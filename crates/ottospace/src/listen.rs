@@ -418,7 +418,11 @@ impl Workspace {
                         }
                         Err(why) => Err(why),
                     };
-                    // Stopped while the model came: nothing is captured.
+                    // Loaded before the capture (seconds cold), then stopped while it came: nothing is captured.
+                    let ready = match ready {
+                        Ok(()) => cx.background_executor().spawn(async move { ear.warm() }).await,
+                        Err(why) => Err(why),
+                    };
                     let on = |this: &Workspace| this.model.listen.on.as_ref().is_some_and(|on| on.id == id);
                     let live = match ready {
                         Ok(()) if !this.update(cx, |this, _| on(this)).unwrap_or(false) => Err("stopped".into()),

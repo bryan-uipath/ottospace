@@ -29,14 +29,30 @@ pub(crate) fn files() -> model_files::Model {
 /// Loaded once and kept: a cold load compiles for the Neural Engine, seconds.
 static LOADED: Mutex<Option<Arc<Parakeet>>> = Mutex::new(None);
 
+/// It is loaded: a start does not wait on it.
+pub(crate) fn is_loaded() -> bool {
+    LOADED.lock().is_ok_and(|loaded| loaded.is_some())
+}
+
+/// Loads it and keeps it. Waits: off the main thread.
+pub(crate) fn warm() -> Result<(), String> {
+    loaded().map(drop)
+}
+
 fn loaded() -> Result<Arc<Parakeet>, String> {
     let mut loaded = LOADED.lock().map_err(|_| "the parakeet model's lock is poisoned".to_string())?;
     if let Some(parakeet) = loaded.as_ref() {
         return Ok(parakeet.clone());
     }
     let folder = model_files::folder().ok_or("the parakeet model has no folder: no OTTOSPACE_HOME")?;
-    // A file that does not load is ours to drop: each not its checksum goes, and the next start downloads it.
-    let parakeet = Arc::new(Parakeet::load(&folder.join(PARAKEET_FOLDER)).inspect_err(|_| files().drop_corrupt())?);
+    // Each file checked before the first load (a second, once): one not its SHA-256 goes, and the
+    // next start downloads it again.
+    let files = files();
+    files.drop_corrupt();
+    if !files.present() {
+        return Err("a Parakeet model file was damaged: start again to download it again".into());
+    }
+    let parakeet = Arc::new(Parakeet::load(&folder.join(PARAKEET_FOLDER))?);
     *loaded = Some(parakeet.clone());
     Ok(parakeet)
 }
@@ -65,6 +81,6 @@ mod tests {
     #[test]
     #[ignore]
     fn parakeet_hears_a_said_sentence() {
-        whisper::tests::hears_a_said_sentence(files(), |rate, on| recogniser(rate, on));
+        whisper::tests::hears_a_said_sentence(files, |rate, on| recogniser(rate, on));
     }
 }

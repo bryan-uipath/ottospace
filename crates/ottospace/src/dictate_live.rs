@@ -108,6 +108,11 @@ impl LiveMic {
         if stop.load(Ordering::Relaxed) {
             return Err(STOPPED.into());
         }
+        // A cold model loads for seconds, never with the mic open: this press starts it and says so.
+        if let Some(files) = ear.files().filter(|files| ear.cold() && files.present()) {
+            std::thread::spawn(move || drop(ear.warm()));
+            return Err(format!("the {} model is loading: dictate again in a moment", files.name));
+        }
         let stopped = stop.clone();
         let mic = Mic::open(
             move |samples, _| {

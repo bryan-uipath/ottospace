@@ -30,6 +30,24 @@ impl Ear {
         }
     }
 
+    /// Its model is not loaded yet: a start would wait on it for seconds. Apple's is the system's.
+    pub(crate) fn cold(self) -> bool {
+        match self {
+            Ear::Apple => false,
+            Ear::Whisper(model) => !whisper::loaded(model),
+            Ear::Parakeet => !parakeet::is_loaded(),
+        }
+    }
+
+    /// Loads its model and keeps it. Waits: off the main thread.
+    pub(crate) fn warm(self) -> Result<(), String> {
+        match self {
+            Ear::Apple => Ok(()),
+            Ear::Whisper(model) => whisper::warm(model),
+            Ear::Parakeet => parakeet::warm(),
+        }
+    }
+
     /// The model ottospace downloads for it; Apple's is the system's.
     pub(crate) fn files(self) -> Option<model_files::Model> {
         match self {
@@ -62,12 +80,13 @@ impl Recogniser {
                 format!("the recogniser did not start: {why}")
             }),
             Ear::Whisper(model) => {
-                whisper::Recogniser::new(model, rate, on).map(Recogniser::Whisper).inspect_err(|why| {
-                    event_log::event("whisper_failed", serde_json::json!({ "model": model.name, "why": why }));
+                whisper::Recogniser::new(model, rate, on).map(Recogniser::Whisper).inspect_err(|_| {
+                    event_log::event("whisper_failed", serde_json::json!({ "model": model.name }));
                 })
             }
-            Ear::Parakeet => parakeet::recogniser(rate, on).map(Recogniser::Whisper).inspect_err(|why| {
-                event_log::event("parakeet_failed", serde_json::json!({ "why": why }));
+            // No why: FluidAudio's error may name a path. The user's notice has it.
+            Ear::Parakeet => parakeet::recogniser(rate, on).map(Recogniser::Whisper).inspect_err(|_| {
+                event_log::event("parakeet_failed", serde_json::json!({ "model": speech::PARAKEET_FOLDER }))
             }),
         }
     }

@@ -137,6 +137,16 @@ pub(crate) fn quit() {
     }
 }
 
+/// `model` is loaded: a start does not wait on it.
+pub(crate) fn loaded(model: Model) -> bool {
+    LOADED.lock().is_ok_and(|loaded| loaded.as_ref().is_some_and(|(name, _)| *name == model.name))
+}
+
+/// Loads `model` and keeps it. Waits: off the main thread.
+pub(crate) fn warm(model: Model) -> Result<(), String> {
+    context(model).map(drop)
+}
+
 fn context(model: Model) -> Result<Arc<WhisperContext>, String> {
     let mut loaded = LOADED.lock().map_err(|_| "the whisper model's lock is poisoned".to_string())?;
     if let Some((_, context)) = loaded.as_ref().filter(|(name, _)| *name == model.name) {
@@ -441,18 +451,20 @@ pub(crate) mod tests {
     #[ignore]
     fn whisper_hears_a_said_sentence() {
         let model = ottospace_core::speech::model("base.en").expect("base.en");
-        hears_a_said_sentence(files(model), |rate, on| Recogniser::new(model, rate, on));
+        hears_a_said_sentence(|| files(model), |rate, on| Recogniser::new(model, rate, on));
         // Freed before exit, or ggml's Metal device aborts the process.
         quit();
     }
 
     /// A recogniser `make` makes, once `model` is in `OTTOSPACE_HOME/models`, hears a sentence.
+    /// The home is checked first: the settings are read only from it, never `~/.ottospace`.
     pub(crate) fn hears_a_said_sentence(
-        model: model_files::Model,
+        model: impl FnOnce() -> model_files::Model,
         make: impl FnOnce(f64, Box<dyn Fn(Heard) + Send + Sync>) -> Result<Recogniser, String>,
     ) {
-        let home = std::env::var_os("OTTOSPACE_HOME").expect("OTTOSPACE_HOME: where the model goes");
-        model_files::download(&model).expect("the model");
+        let home = std::env::var_os("OTTOSPACE_HOME").filter(|home| !home.is_empty());
+        let home = home.expect("OTTOSPACE_HOME: a folder of the test's own, where the model goes");
+        model_files::download(&model()).expect("the model");
         let wav = PathBuf::from(home).join(format!("said-{}.wav", std::process::id()));
         let said = "The quick brown fox jumps over the lazy dog. Then it takes a long nap in the sun.";
         let spoke = std::process::Command::new("/usr/bin/say")
