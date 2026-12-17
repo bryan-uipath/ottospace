@@ -1,0 +1,7 @@
+# A video beside an agent's HTML page (the web bundle): plays in the page, streamed from its file.
+# Before: refused, an empty player at 0:00.
+{"env":{"OTTOSPACE_E2E_WEB":"1"}}
+{"cmd":"open_file","path":"{ROOT}/demo.html"}
+{"settle":2500}
+{"sleep_ms":2000}
+{"shot":"playing"}

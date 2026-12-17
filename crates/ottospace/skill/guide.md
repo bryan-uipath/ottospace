@@ -349,10 +349,12 @@ pane of its own workspace. With no pass: beside the focused pane.
 
 An `.html` or `.htm` file opened with no `line`, in a build that draws web pages, is a page
 instead, right of `beside`, the keyboard left where it was: it loads only its own file, `data:`
-URLs, images (PNG, JPEG, GIF, WebP, AVIF, SVG) in its folder or one under it, and, over `https:` from
+URLs, images (PNG, JPEG, GIF, WebP, AVIF, SVG) and videos (`.webm`, `.mp4`, `.m4v`, `.mov`) in its
+folder or one under it, and, over `https:` from
 public hosts, images, fonts, stylesheets and media (no other network, no other file); one open already reads its file again, so open it again after a change. Show the user an HTML page this way, never in a browser.
 Its pane's `kind` is `{"type":"page","page":{"source":"file","path":...}}`. Elsewhere it is its
-source in a viewer.
+source in a viewer. Encode a video VP9 or AV1 (`ffmpeg -c:v libvpx-vp9`): the page's Chromium
+has no H.264 or HEVC decoder, so such a video stays blank.
 
 `line` (from 1), and `last` for a range, opens the file at those lines: they are drawn marked,
 a few lines below the top, and `state.viewers` has `marked` (`{"first":40,"last":52}`). A line
