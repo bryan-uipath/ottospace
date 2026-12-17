@@ -1,64 +1,44 @@
 //! Stay awake's power assertions and the power source (`docs/ai/awake.md`). macOS drops an
 //! assertion when its process ends: none outlives ottospace.
 
-use std::ffi::{c_char, c_void};
+use std::ffi::c_void;
 use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
 use std::time::Duration;
 
+use objc2_core_foundation::CFString;
 use ottospace_core::awake::{Hold, Power};
 
 #[link(name = "IOKit", kind = "framework")]
 unsafe extern "C" {
-    fn IOPMAssertionCreateWithName(kind: *const c_void, level: u32, name: *const c_void, id: *mut u32) -> i32;
-    fn IOPMAssertionDeclareUserActivity(name: *const c_void, kind: u32, id: *mut u32) -> i32;
+    fn IOPMAssertionCreateWithName(kind: &CFString, level: u32, name: &CFString, id: *mut u32) -> i32;
+    fn IOPMAssertionDeclareUserActivity(name: &CFString, kind: u32, id: *mut u32) -> i32;
     fn IOPMAssertionRelease(id: u32) -> i32;
     fn IOPSCopyPowerSourcesInfo() -> *const c_void;
-    fn IOPSGetProvidingPowerSourceType(blob: *const c_void) -> *const c_void;
+    fn IOPSGetProvidingPowerSourceType(blob: *const c_void) -> *const CFString;
 }
 
 #[link(name = "CoreFoundation", kind = "framework")]
 unsafe extern "C" {
-    fn CFStringCreateWithCString(alloc: *const c_void, s: *const c_char, encoding: u32) -> *const c_void;
-    fn CFStringCompare(a: *const c_void, b: *const c_void, options: usize) -> isize;
     fn CFRelease(cf: *const c_void);
 }
 
-const UTF8: u32 = 0x0800_0100;
 const LEVEL_ON: u32 = 255;
 const USER_ACTIVE_LOCAL: u32 = 0;
 /// As `super-caffeinate`: user activity said again before idle lock's shortest wait.
 const ACTIVITY_EVERY: Duration = Duration::from_secs(240);
-const NAME: &std::ffi::CStr = c"ottospace: stay awake";
-
-/// A CFString made here, released on drop.
-struct CfString(*const c_void);
-
-impl CfString {
-    fn new(s: &std::ffi::CStr) -> Self {
-        // SAFETY: a NUL-terminated UTF-8 string; the result is ours to release.
-        CfString(unsafe { CFStringCreateWithCString(std::ptr::null(), s.as_ptr(), UTF8) })
-    }
-}
-
-impl Drop for CfString {
-    fn drop(&mut self) {
-        if !self.0.is_null() {
-            // SAFETY: created by `CFStringCreateWithCString` above.
-            unsafe { CFRelease(self.0) }
-        }
-    }
-}
+const NAME: &str = "ottospace: stay awake";
 
 /// One assertion of `kind`, released on drop.
 struct Assertion(u32);
 
 impl Assertion {
-    fn new(kind: &std::ffi::CStr) -> Option<Self> {
-        let (kind, name) = (CfString::new(kind), CfString::new(NAME));
+    fn new(kind: &'static str) -> Option<Self> {
         let mut id = 0;
         // SAFETY: valid CFStrings; `id` is written on success.
-        let ok = unsafe { IOPMAssertionCreateWithName(kind.0, LEVEL_ON, name.0, &mut id) } == 0;
-        ok.then_some(Assertion(id))
+        let ok = unsafe {
+            IOPMAssertionCreateWithName(&CFString::from_static_str(kind), LEVEL_ON, &CFString::from_static_str(NAME), &mut id)
+        } == 0;
+        ok.then(|| Assertion(id))
     }
 }
 
@@ -72,37 +52,44 @@ impl Drop for Assertion {
 /// The hold the shell keeps: replaced as a whole on each change, released on drop.
 #[derive(Default)]
 pub struct Keeper {
+    /// The hold made: none if an assertion was refused, so the shell asks again.
+    held: Hold,
     _assertions: Vec<Assertion>,
     /// Unlocked: the thread that says the user is active; it ends when this drops.
     _activity: Option<Sender<()>>,
 }
 
 impl Keeper {
-    /// e.g. `Hold::Unlocked`: no idle sleep, display on, user activity every 4 minutes.
+    /// e.g. `Hold::Unlocked`: no idle sleep, display on, user activity now and every 4 minutes.
     pub fn hold(hold: Hold) -> Self {
-        let kinds: &[&std::ffi::CStr] = match hold {
+        let kinds: &[&'static str] = match hold {
             Hold::None => &[],
-            Hold::System => &[c"PreventUserIdleSystemSleep"],
-            Hold::Unlocked => &[c"PreventUserIdleSystemSleep", c"PreventUserIdleDisplaySleep"],
+            Hold::System => &["PreventUserIdleSystemSleep"],
+            Hold::Unlocked => &["PreventUserIdleSystemSleep", "PreventUserIdleDisplaySleep"],
         };
-        let assertions = kinds.iter().filter_map(|kind| Assertion::new(kind)).collect();
+        let assertions: Option<Vec<Assertion>> = kinds.iter().map(|kind| Assertion::new(kind)).collect();
+        let Some(assertions) = assertions else { return Keeper::default() };
         let activity = (hold == Hold::Unlocked).then(activity);
-        Keeper { _assertions: assertions, _activity: activity }
+        Keeper { held: hold, _assertions: assertions, _activity: activity }
+    }
+
+    pub fn held(&self) -> Hold {
+        self.held
     }
 }
 
-/// Says the user is active now and every `ACTIVITY_EVERY` (`caffeinate -u`), until the sender drops.
+/// Says the user is active now (`caffeinate -u`), then each `ACTIVITY_EVERY` until the sender drops.
 fn activity() -> Sender<()> {
+    let name = CFString::from_static_str(NAME);
+    let mut id = 0;
+    // SAFETY: a valid CFString; `id` names the same assertion on each call.
+    unsafe { IOPMAssertionDeclareUserActivity(&name, USER_ACTIVE_LOCAL, &mut id) };
     let (stop, stopped) = channel::<()>();
     std::thread::spawn(move || {
-        let name = CfString::new(NAME);
-        let mut id = 0;
-        loop {
-            // SAFETY: a valid CFString; `id` names the same assertion on each call.
-            unsafe { IOPMAssertionDeclareUserActivity(name.0, USER_ACTIVE_LOCAL, &mut id) };
-            if stopped.recv_timeout(ACTIVITY_EVERY) != Err(RecvTimeoutError::Timeout) {
-                break;
-            }
+        let name = CFString::from_static_str(NAME);
+        while stopped.recv_timeout(ACTIVITY_EVERY) == Err(RecvTimeoutError::Timeout) {
+            // SAFETY: as above.
+            unsafe { IOPMAssertionDeclareUserActivity(&name, USER_ACTIVE_LOCAL, &mut id) };
         }
         if id != 0 {
             // SAFETY: an id `IOPMAssertionDeclareUserActivity` gave.
@@ -112,18 +99,18 @@ fn activity() -> Sender<()> {
     stop
 }
 
-/// What powers the Mac now: a battery, else the adapter (a Mac with none too).
+/// What powers the Mac now: the adapter only when macOS says so; a battery, a UPS or no answer
+/// is a battery, so Auto never holds on one.
 pub fn source() -> Power {
-    // SAFETY: the blob is ours to release; the type string is borrowed from it.
+    // SAFETY: the blob is ours to release; the type string is borrowed from it, compared first.
     unsafe {
         let blob = IOPSCopyPowerSourcesInfo();
         if blob.is_null() {
-            return Power::Adapter;
+            return Power::Battery;
         }
         let kind = IOPSGetProvidingPowerSourceType(blob);
-        let battery = CfString::new(c"Battery Power");
-        let on_battery = !kind.is_null() && CFStringCompare(kind, battery.0, 0) == 0;
+        let adapter = kind.as_ref().is_some_and(|kind| *kind == *CFString::from_static_str("AC Power"));
         CFRelease(blob);
-        if on_battery { Power::Battery } else { Power::Adapter }
+        if adapter { Power::Adapter } else { Power::Battery }
     }
 }

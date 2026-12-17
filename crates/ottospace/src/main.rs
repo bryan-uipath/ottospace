@@ -1275,8 +1275,9 @@ struct Workspace {
     /// Where ⌘⌘ has got to, and the double taps that returned (`counts.double_cmds`).
     cmd_taps: ottospace_core::double_cmd::Taps,
     double_cmds: u64,
-    /// Stay awake's power assertions (`awake`), and in a test run the holds asked for (`counts.awake_holds`).
+    /// Stay awake's power assertions (`awake`), the hold they make, and in a test run the holds made (`counts.awake_holds`).
     awake: ottospace_mac::power::Keeper,
+    awake_held: ottospace_core::awake::Hold,
     awake_holds: u64,
     /// Stalls in a row, so a locked screen does not fill the log.
     stall_log: event_log::Streak,
@@ -1905,6 +1906,7 @@ impl Workspace {
                         if ticks.every(120, 0) {
                             this.look_at_slots(window, cx);
                             this.read_power(window, cx);
+                            this.keep_awake();
                         }
                         if ticks.every(30, 0) {
                             this.host_new_window(window, cx);
@@ -2199,6 +2201,7 @@ impl Workspace {
             cmd_taps: Default::default(),
             double_cmds: 0,
             awake: Default::default(),
+            awake_held: Default::default(),
             awake_holds: 0,
             stall_log: event_log::Streak::default(),
             key_pending: None,
@@ -2786,7 +2789,7 @@ impl Workspace {
                 // Not wired yet: no shell path sends the desktop's actions (`desktop_tools`, off).
                 Effect::MoveWindows { .. } | Effect::OpenApp { .. } => {}
                 Effect::SaveFeature { feature, on } => self.save_feature(*feature, *on, cx),
-                Effect::KeepAwake { hold } => self.keep_awake(*hold),
+                Effect::KeepAwake { .. } => self.keep_awake(),
                 Effect::SaveAwake { mode, unlocked } => self.save_awake(*mode, *unlocked),
                 Effect::SaveTasksView { view } => {
                     if let Err(why) = config::save_value("tasks_view", &serde_json::json!(view)) {

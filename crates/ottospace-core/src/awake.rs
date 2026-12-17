@@ -107,14 +107,19 @@ impl Awake {
         }
     }
 
+    /// A timed On past its time turns to Auto.
+    pub fn expire(&mut self, now: u64) {
+        if matches!(self.mode, Mode::On { until } if now >= until) {
+            self.mode = Mode::Auto;
+        }
+    }
+
     /// At `now`, with `working` agents: a timed On past its time turns to Auto, then the hold.
     /// e.g. Auto on the adapter, an agent stopped 2 minutes ago: held.
     pub fn judge(&mut self, now: u64, working: bool) -> Hold {
+        self.expire(now);
         if working {
             self.worked = Some(now);
-        }
-        if matches!(self.mode, Mode::On { until } if now >= until) {
-            self.mode = Mode::Auto;
         }
         let held = match self.mode {
             Mode::Off => false,
@@ -136,7 +141,11 @@ impl Model {
     /// The hold after each step; the shell told only of a change. None while the flag is off.
     pub(crate) fn judge_awake(&mut self, effects: &mut Vec<Effect>) {
         let hold = if self.features.on(Feature::Awake) {
-            let working = self.agents().working > 0;
+            // Counted only where it decides: Auto, on the adapter. On's end first, so a step
+            // judges as the one before it did.
+            self.awake.expire(self.now);
+            let counts = self.awake.mode == Mode::Auto && self.awake.power == Power::Adapter;
+            let working = counts && self.agents().working > 0;
             self.awake.judge(self.now, working)
         } else {
             Hold::None

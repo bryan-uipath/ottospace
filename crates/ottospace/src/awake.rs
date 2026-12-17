@@ -39,13 +39,21 @@ pub fn power_now() -> Power {
 }
 
 impl Workspace {
-    /// `Effect::KeepAwake`: the assertions for `hold`, in place of the last. A test run counts it.
-    pub fn keep_awake(&mut self, hold: Hold) {
-        if std::env::var_os("OTTOSPACE_E2E").is_some() {
-            self.awake_holds += u64::from(hold != Hold::None);
+    /// The model's hold carried out, if it differs from the one made: on `Effect::KeepAwake`, and
+    /// about every 2 s, so a hold a step's dropped effects held, or IOKit refused, is made still.
+    /// A test run holds none: it counts each.
+    pub fn keep_awake(&mut self) {
+        let want = self.model.awake.held;
+        if want == self.awake_held {
             return;
         }
-        self.awake = ottospace_mac::power::Keeper::hold(hold);
+        if std::env::var_os("OTTOSPACE_E2E").is_some() {
+            self.awake_holds += u64::from(want != Hold::None);
+            self.awake_held = want;
+            return;
+        }
+        self.awake = ottospace_mac::power::Keeper::hold(want);
+        self.awake_held = self.awake.held();
     }
 
     /// `Effect::SaveAwake`: the user's pick, in the settings file.

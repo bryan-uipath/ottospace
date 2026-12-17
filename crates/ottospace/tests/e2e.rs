@@ -13869,11 +13869,18 @@ fn an_agent_at_work_keeps_the_mac_awake_on_the_adapter_alone() {
     let otto = Otto::launch_with("awake-battery", &[AWAKE, ("OTTOSPACE_POWER", r#"{"source":"battery"}"#)]);
     assert_eq!(holds(&otto), 0, "on battery: none");
     drop(otto);
-    let home = support::temp(&format!("ottospace-e2e-awake-off-{}", std::process::id()));
-    std::fs::create_dir_all(&home).unwrap();
-    std::fs::write(home.join("settings.json"), json!({"awake": "off"}).to_string()).unwrap();
+    let home = user_folder("awake-off", &json!({"awake": "off"}).to_string());
     let otto = Otto::launch_with("awake-off", &[AWAKE, ("OTTOSPACE_HOME", home.to_str().unwrap())]);
     assert_eq!(holds(&otto), 0, "off in the settings: none");
+    drop(otto);
+    // A task kept at work from the run before holds with no step of the user's.
+    let home = user_folder("awake-restored", &json!({"restore_layout": false}).to_string());
+    std::fs::create_dir_all(home.join("tasks")).unwrap();
+    let task = json!({"id": 1, "title": "made-up fix", "state": "running"});
+    std::fs::write(home.join("tasks/1.json"), task.to_string()).unwrap();
+    let otto = Otto::launch_with("awake-restored", &[AWAKE, ("OTTOSPACE_HOME", home.to_str().unwrap())]);
+    let counted = |o: &Otto| o.call(json!({"cmd": "state"}))["counts"]["awake_holds"].clone();
+    otto.wait_for("the restored task's hold", |o| Some(counted(o)).filter(|n| *n == 1));
 }
 
 /// The status bar says the Mac's load (a made-up one: a test run samples none) left of the
