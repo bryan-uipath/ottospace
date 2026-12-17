@@ -7,6 +7,8 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 license = "MIT"
+# Cargo 1.100 reads .cargo/config.toml's cooldown (`global-min-publish-age`); this fails an older one's builds.
+rust-version = "1.100"
 
 # Unused code warns here and fails CI, which runs clippy with `-D unused`: a half-written
 # function does not stop `cargo test`. Each crate opts in with `[lints] workspace = true`.
