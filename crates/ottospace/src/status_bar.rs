@@ -460,7 +460,8 @@ impl Workspace {
     }
 
     /// ☕: lit while it holds, grey in Auto holding none, crossed out when Off; a timed On's time
-    /// left beside it. A click opens its menu.
+    /// left before it. A click opens its menu, anchored on the cup alone: a minute's new width moves
+    /// the time left, never the cup, so the open menu stays.
     fn awake_segment(&self, left: Option<String>, cx: &mut Context<Self>) -> Stateful<Div> {
         let state = &self.model.awake;
         let color = if state.held == Hold::None { theme::MUTED } else { theme::APP };
@@ -474,9 +475,14 @@ impl Workspace {
             .gap(px(6.))
             .cursor_pointer()
             .text_color(rgb(color))
-            .child(svg().path(path).size(px(12.)).flex_none().text_color(rgb(color)))
             .children(left)
-            .child(self.controls.mark("status:awake"))
+            .child(
+                div()
+                    .relative()
+                    .flex_none()
+                    .child(svg().path(path).size(px(12.)).text_color(rgb(color)))
+                    .child(self.controls.mark("status:awake")),
+            )
             .on_click(cx.listener(|this, _, window, cx| this.click_status("awake", window, cx)))
     }
 

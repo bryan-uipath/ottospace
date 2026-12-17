@@ -1956,9 +1956,11 @@ impl Workspace {
                                 this.status_said = said;
                                 cx.notify();
                             }
+                            // A timed On's minute gone: the bar, and the open menu's rows, say it.
                             let left = this.awake_left();
                             if left != this.awake_said {
                                 this.awake_said = left;
+                                this.dispatch(Action::Tick { now }, Origin::System, window, cx);
                                 cx.notify();
                             }
                             // The Marks list says what is missing as it is now.

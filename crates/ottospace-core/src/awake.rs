@@ -145,6 +145,10 @@ impl Awake {
             Pick::Auto => {
                 let why = match (self.power, working) {
                     (Power::Battery, _) => "paused on battery".to_string(),
+                    // Auto's grace: still held a while after the last agent stopped.
+                    (Power::Adapter, 0) if self.mode == Mode::Auto && self.held != Hold::None => {
+                        "held 5 min after the last agent".to_string()
+                    }
                     (Power::Adapter, 0) => "no agent working".to_string(),
                     (Power::Adapter, n) => format!("{n} working · on power"),
                 };
@@ -375,6 +379,10 @@ mod tests {
         assert_eq!(a.label(Pick::Auto, 0, 1), "✓ Auto · 1 working · on power");
         assert_eq!(a.label(Pick::Off, 0, 1), "Off");
         assert_eq!(a.label(Pick::Unlocked, 0, 1), "✓ Keep screen unlocked");
+        assert_eq!(a.label(Pick::Auto, 0, 0), "✓ Auto · no agent working");
+        a.held = Hold::Unlocked;
+        assert_eq!(a.label(Pick::Auto, 0, 0), "✓ Auto · held 5 min after the last agent", "its grace");
+        a.held = Hold::None;
         a.power = Power::Battery;
         assert_eq!(a.label(Pick::Auto, 0, 1), "✓ Auto · paused on battery");
         let crate::model::Action::Awake { mode } = a.action(Pick::Hours(4), 0) else { panic!() };

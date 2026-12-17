@@ -2612,7 +2612,7 @@ function rowMenu(value: unknown, at: string): RowMenu {
       "close", "explorer_here", "review", "open", "open_diff", "open_below", "reveal", "copy_path",
       "terminal_here", "open_link", "copy_link", "model", "base", "pr", "skills", "calendar", "marks", "transcript",
       "open_in_browser",
-      "snooze_needs_you", "snooze_hour", "snooze_3_hours", "snooze_tomorrow",
+      "snooze_needs_you", "snooze_hour", "snooze_3_hours", "snooze_tomorrow", "awake",
     ] as const;
     const known = kinds.find((k) => k === kind);
     if (known === undefined) throw wrong(`${at}.item`, "a menu item", kind);
