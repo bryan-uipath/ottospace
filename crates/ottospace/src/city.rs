@@ -2282,13 +2282,15 @@ impl Workspace {
             .into_any_element()
     }
 
-    /// A new task's city pane, its first picture shown: its camera eases in from where the city
-    /// stood across the workspace, nearer and to the left (over the conversation), to its own.
-    /// Until a picture shows there is no camera: it waits. A pane gone, or no longer a city: none.
+    /// A new task's city pane: its camera eases in from where the city stood across the workspace,
+    /// nearer and over the conversation, to its own. Held at that start until its own folder's first
+    /// picture paints (asked for there, no jump), then eased. No picture yet: no camera, it waits.
     fn city_glide_start(&self, floor: Floor, at: At) {
-        let Some(pane) = self.city_glide.get() else { return };
-        if self.model.pane(pane).is_none_or(|p| p.kind != ottospace_core::Kind::City) {
-            return self.city_glide.set(None);
+        let city = ottospace_core::Kind::City;
+        self.city_glide.borrow_mut().retain(|pane| self.model.pane(*pane).is_some_and(|p| p.kind == city));
+        let At::Pane(pane) = at else { return };
+        if !self.city_glide.borrow().contains(&pane) {
+            return;
         }
         // Its own city: not the checkout's while its new worktree is made.
         let task = self.model.tab_of(pane).and_then(|tab| self.model.tabs.iter().find(|t| t.id == tab));
@@ -2297,35 +2299,36 @@ impl Workspace {
         let shows = self.city_for(at).map(|city| city.dir.to_string());
         let making = task.is_some_and(|task| self.model.worktree_making(task))
             || own.is_some_and(|own| shows.as_ref().is_none_or(|shows| !std::path::Path::new(&own).starts_with(shows)));
-        // Its first picture of that folder painted: before it, the glide would play unseen.
-        let painted = (self.city_drawn.borrow().places.get(&floor))
-            .is_some_and(|place| place.first_ms.is_some() && place.of.is_some() && place.of == shows);
-        if at != At::Pane(pane) || making || !painted {
+        if making {
             return;
         }
-        let Some((_, b, _)) = self.city_camera(floor, at) else { return };
-        self.city_glide.set(None);
-        // The workspace's panes: the city stood across them all.
+        let Some(from) = self.city_glide_from(floor, at, pane) else { return };
+        self.city_ease.set(Some((at, from, std::time::Instant::now(), GLIDE_IN)));
+        let painted = (self.city_drawn.borrow().places.get(&floor))
+            .is_some_and(|place| place.first_ms.is_some() && place.of.is_some() && place.of == shows);
+        if painted {
+            self.city_glide.borrow_mut().retain(|p| *p != pane);
+            self.city_glides.set(self.city_glides.get() + 1);
+        }
+    }
+
+    /// Where a city pane's glide starts: the city as it would stand across its whole workspace.
+    fn city_glide_from(&self, floor: Floor, at: At, pane: ottospace_core::PaneId) -> Option<View> {
+        let (_, b, _) = self.city_camera(floor, at)?;
         let tab = self.model.tab_of(pane);
         let cells = (self.model.panes.iter())
             .filter(|p| self.model.tab_of(p.id) == tab)
             .filter_map(|p| self.cells.get(&p.id).map(|cell| cell.get()))
             .filter(|cell| cell.size.width > px(1.));
-        let Some(all) = cells.reduce(|a, b| a.union(&b)) else { return };
+        let all = cells.reduce(|a, b| a.union(&b))?;
         let to = self.model.city_view(at);
         // As near as the whole workspace was wider: the city filled it.
         let near = (f32::from(b.size.width) / f32::from(all.size.width)).clamp(0.3, 1.);
-        let mid = |x: Pixels| point(x, b.center().y);
-        let (Some(here), Some(there)) =
-            (self.city_ground(floor, at, b.center()), self.city_ground(floor, at, mid(all.center().x)))
-        else {
-            return;
-        };
+        let here = self.city_ground(floor, at, b.center())?;
+        let there = self.city_ground(floor, at, all.center())?;
         // Its middle drawn where the workspace's was: the ground moved by what lies between, nearer.
         let pan = [to.pan[0] + (here[0] - there[0]) * near, to.pan[1] + (here[1] - there[1]) * near];
-        let from = View { zoom: to.zoom * near, pan, ..to }.clamped();
-        self.city_ease.set(Some((at, from, std::time::Instant::now(), GLIDE_IN)));
-        self.city_glides.set(self.city_glides.get() + 1);
+        Some(View { zoom: to.zoom * near, pan, ..to }.clamped())
     }
 
     /// The view a place's picture is made from: the model's, or on the way back to it after a
