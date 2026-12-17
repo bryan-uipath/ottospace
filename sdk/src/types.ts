@@ -630,6 +630,8 @@ export interface Task {
   routine_draft?: boolean;
   /** Filed from an agent's line (the Agents section's + or a row's ✎): its agent writes that agent's file, `""` a new one's. Absent: none. */
   agent_draft?: string;
+  /** A bug report saved for later: its start makes its worktree first. */
+  bug_saved?: boolean;
   /** Its run's verdict, read when its turn last ended. Absent: none yet. The agent's words, data. */
   verdict?: Verdict;
   /** The report its run wrote, as found when its turn last ended. Absent: none. */

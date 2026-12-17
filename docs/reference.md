@@ -845,6 +845,9 @@ window; Screen Recording), then lays it over the window:
   numbers and kinds, rects: no text) and the event log's last 50 lines (names and numbers only).
   No folder for worktrees: nothing is filed, and a toast says so. Done keeps that
   worktree unless the repository is in Repos.
+- **Save for Later** files the same task and brief, but makes no worktree and starts no agent:
+  it waits in Tasks (under Later with the `later` flag) until you start it, e.g. near a usage
+  limit. Its start makes the worktree first, as Send would; the agent starts there.
 - The picture may show anything ottospace draws at that moment (a meeting title, a transcript, a
   terminal's text). It stays on this Mac.
 - Only your click or key starts, marks or cancels a report: a socket client's key, click or

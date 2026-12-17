@@ -4,7 +4,7 @@
 use super::worktrees::Making;
 use super::{Effect, Model, PaneId, Subject};
 use crate::bug::{self, Report};
-use crate::tasks::State;
+use crate::tasks::{State, TaskId};
 
 impl Model {
     /// The bug button shows: the setting names a git checkout that is there.
@@ -43,9 +43,11 @@ impl Model {
     }
 
     /// Send: the report becomes a task of the repository, with its brief, and its agent starts
-    /// in a new worktree once git makes it, as the new-task box's "new worktree" does. Nothing
-    /// is filed without a mark, or without a folder for worktrees (that is said).
-    pub(crate) fn bug_send(&mut self, build: &str, os: &str, log: &[String], effects: &mut Vec<Effect>) {
+    /// in a new worktree once git makes it, as the new-task box's "new worktree" does. `later`
+    /// (Save for Later): filed alone, to wait under Later for the user's start
+    /// (`bug_saved_start`). Nothing is filed without a mark, or without a folder for worktrees
+    /// (that is said).
+    pub(crate) fn bug_send(&mut self, build: &str, os: &str, log: &[String], later: bool, effects: &mut Vec<Effect>) {
         let (Some(report), Some(repo)) = (self.bug.as_ref(), self.bug_repo.clone()) else { return };
         if report.marks.is_empty() {
             return;
@@ -54,11 +56,8 @@ impl Model {
             return effects.push(Effect::Notice { text: bug::NO_WORKTREES.into() });
         };
         let Some(report) = self.bug.take() else { return };
-        // The report's own word after its branch: a repository not in Repos lists no branch, so
-        // "Bug report" twice would ask git for one it has (`bug-report-k3f9`).
-        let tag = report.word.chars().take(4).collect::<String>().to_ascii_lowercase();
         let (title, generated) = report.title();
-        let id = self.file(title.clone(), 2, State::Captured);
+        let id = self.file(title, 2, State::Captured);
         if generated {
             self.tasks.untitled(id);
         }
@@ -70,11 +69,56 @@ impl Model {
         let brief = bug::brief(id, &report, build, os, log);
         let blank = report.blanked();
         effects.push(Effect::BugFiled { word: report.word, dir, blank, brief: Box::new(brief) });
+        if later {
+            if let Some(task) = self.tasks.list.iter_mut().find(|task| task.id == id) {
+                task.bug_saved = true;
+            }
+            return effects.push(Effect::Notice { text: bug::SAVED.into() });
+        }
         let subject = Subject::Task(id);
         // No agent to start (no runner): the task is filed, its conversation shown.
         if self.agent_start(&subject).is_none() {
             return self.start(id, true, effects);
         }
+        self.make_bug_worktree(id, repo, root, effects);
+        // Its own workspace, its conversation open: it says it waits for the worktree.
+        self.talk_to(subject, true, effects);
+    }
+
+    /// The user's start of a bug report saved for later: git makes its worktree first, and its
+    /// agent starts there (`worktree_made`). No folder for worktrees: said, and nothing starts.
+    /// False: not a saved report's start.
+    pub(super) fn bug_saved_start(&mut self, id: TaskId, effects: &mut Vec<Effect>) -> bool {
+        let saved = self.tasks.get(id).filter(|task| Self::bug_saved(task));
+        let Some(repo) = saved.and_then(|task| task.repo.clone()) else { return false };
+        let Some(root) = self.repo_dirs.worktrees.clone() else {
+            effects.push(Effect::Notice { text: bug::NO_WORKTREES_START.into() });
+            return true;
+        };
+        if let Some(task) = self.tasks.list.iter_mut().find(|task| task.id == id) {
+            task.bug_saved = false;
+        }
+        // No agent to start (no runner): it starts in place, as a sent one would.
+        if self.agent_start(&Subject::Task(id)).is_some() {
+            self.make_bug_worktree(id, repo, root, effects);
+        }
+        false
+    }
+
+    /// `task` is a bug report saved for later, not started: its start makes its worktree first.
+    pub(super) fn bug_saved(task: &crate::tasks::Task) -> bool {
+        task.bug_saved && task.session.is_none() && task.repo.is_some()
+    }
+
+    /// Asks git for bug report `id`'s worktree of `repo` in `root`, on a branch named for its
+    /// title and its materials' word (`bug-the-tab-row-k3f9`).
+    fn make_bug_worktree(&mut self, id: TaskId, repo: String, root: String, effects: &mut Vec<Effect>) {
+        let Some(task) = self.tasks.get(id) else { return };
+        let title = task.title.clone();
+        // The report's own word after its branch: a repository not in Repos lists no branch, so
+        // "Bug report" twice would ask git for one it has (`bug-report-k3f9`).
+        let word = task.materials_dir().and_then(|dir| dir.split_once('-')).map_or("", |(_, word)| word);
+        let tag = word.chars().take(4).collect::<String>().to_ascii_lowercase();
         let listed = self.repos.iter().find(|r| r.path == repo);
         let taken = |branch: &str| {
             let dir = crate::repos::worktree_dir(&root, &repo, &self.repos, branch);
@@ -98,8 +142,6 @@ impl Model {
         };
         self.making.push(making);
         effects.push(Effect::AddWorktree { repo, branch, path, root, fresh: true });
-        // Its own workspace, its conversation open: it says it waits for the worktree.
-        self.talk_to(subject, true, effects);
     }
 
     /// A worktree asked for at `asked` is a bug report's: its repository need not be listed.
@@ -144,7 +186,12 @@ mod tests {
     }
 
     fn send() -> Action {
-        Action::BugSend { build: "ottospace 0.1.0 (local build)".into(), os: "macOS 26.1".into(), log: vec![] }
+        send_as(false)
+    }
+
+    fn send_as(later: bool) -> Action {
+        let build = "ottospace 0.1.0 (local build)".into();
+        Action::BugSend { build, os: "macOS 26.1".into(), log: vec![], later }
     }
 
     /// A terminal, the repository set and a folder for worktrees.
@@ -281,6 +328,67 @@ mod tests {
         let rows = m.task_sections(m.now).into_iter().flat_map(|s| s.rows);
         let glyph = rows.into_iter().find(|r| r.id == 1).map(|r| r.glyph);
         assert_eq!(glyph, Some(crate::tasks::Glyph::Branch));
+    }
+
+    #[test]
+    fn save_for_later_files_the_report_to_wait_for_the_users_start_in_its_own_worktree() {
+        let mut m = model();
+        m.update(start());
+        m.update(Action::BugWhole);
+        m.update(Action::FieldEdit { edit: Edit::Insert("The tab row flickers".into()) });
+        let effects = m.update(send_as(true));
+        // Filed with its brief; no worktree, no agent, no conversation in front.
+        assert!(effects.iter().any(|e| matches!(e, Effect::BugFiled { .. })), "{effects:?}");
+        assert!(effects.contains(&Effect::Notice { text: bug::SAVED.into() }));
+        assert!(!effects.iter().any(|e| matches!(e, Effect::AddWorktree { .. } | Effect::StartAgent { .. })));
+        assert!(m.bug.is_none() && m.talk.is_none());
+        let task = m.tasks.get(1).expect("the task");
+        assert_eq!((task.state, task.bug_saved, task.repo.as_deref()), (State::Captured, true, Some(REPO)));
+        let heading = m.task_sections(m.now).into_iter().find(|s| s.rows.iter().any(|r| r.id == 1)).map(|s| s.heading);
+        assert_eq!(heading, Some(crate::tasks::Heading::Later));
+        // Nothing but the user's start starts it: never in the repository's own checkout.
+        assert!(m.agent_start(&Subject::Task(1)).is_none());
+        // Opened, it waits; started, git makes its worktree first.
+        let effects = m.update(Action::TaskTalk { id: 1 });
+        assert!(!effects.iter().any(|e| matches!(e, Effect::AddWorktree { .. } | Effect::StartAgent { .. })));
+        let effects = m.update(Action::TalkStart);
+        let path = "/home/.ottospace/worktrees/ottospace/bug-the-tab-row-k3f9";
+        let asked = Effect::AddWorktree {
+            repo: REPO.into(),
+            branch: "bug-the-tab-row-k3f9".into(),
+            path: path.into(),
+            root: "/home/.ottospace/worktrees".into(),
+            fresh: true,
+        };
+        assert!(effects.contains(&asked), "{effects:?}");
+        assert!(!effects.iter().any(|e| matches!(e, Effect::StartAgent { .. })));
+        assert!(!m.tasks.get(1).is_some_and(|task| task.bug_saved));
+        let made = Action::WorktreeAdded {
+            repo: REPO.into(),
+            path: path.into(),
+            asked: path.into(),
+            fresh: true,
+            repos: vec![],
+        };
+        let started = m.update(made.sent_by(Origin::System)).into_iter().find_map(|e| match e {
+            Effect::StartAgent { cwd, brief, .. } => Some((cwd, brief)),
+            _ => None,
+        });
+        assert_eq!(started, Some((Some(path.into()), Some(format!("1-{WORD}")))));
+    }
+
+    #[test]
+    fn a_saved_report_started_with_no_folder_for_worktrees_starts_nothing_and_says_so() {
+        let mut m = model();
+        m.update(start());
+        m.update(Action::BugWhole);
+        m.update(send_as(true));
+        m.update(Action::SetRepoDirs { dirs: Default::default() });
+        m.update(Action::TaskTalk { id: 1 });
+        let effects = m.update(Action::TalkStart);
+        assert!(effects.contains(&Effect::Notice { text: bug::NO_WORKTREES_START.into() }), "{effects:?}");
+        assert!(!effects.iter().any(|e| matches!(e, Effect::AddWorktree { .. } | Effect::StartAgent { .. })));
+        assert!(m.tasks.get(1).is_some_and(|task| task.bug_saved), "it waits still");
     }
 
     #[test]

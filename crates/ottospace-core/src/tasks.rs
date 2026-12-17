@@ -513,6 +513,10 @@ pub struct Task {
     /// new one's).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_draft: Option<String>,
+    /// A bug report saved for later: the user's start makes its new worktree of `repo` first
+    /// (`Model::bug_saved_start`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub bug_saved: bool,
     /// Its run's verdict, read when its turn last ended (`Model::routine_verdict`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verdict: Option<crate::routines::Verdict>,
@@ -953,6 +957,7 @@ impl Tasks {
             routine: None,
             routine_draft: false,
             agent_draft: None,
+            bug_saved: false,
             verdict: None,
             report: None,
             extra: Default::default(),
@@ -1528,6 +1533,7 @@ mod tests {
             routine: None,
             routine_draft: false,
             agent_draft: None,
+            bug_saved: false,
             verdict: None,
             report: None,
             extra: Default::default(),
