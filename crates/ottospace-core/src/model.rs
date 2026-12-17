@@ -1810,10 +1810,12 @@ pub enum Action {
     BugCancel,
     /// Send: the report becomes a task in a new worktree of the repository, with its brief.
     /// `build`, `os`: what the shell says of itself; `log`: the event log's last lines as written.
+    /// `later`: Save for Later, filed with its brief, its worktree and agent at the user's start.
     BugSend {
         build: String,
         os: String,
         log: Vec<String>,
+        later: bool,
     },
     /// What `developer.ottospace_repo` names, as the shell found it. `None`: it is not set.
     BugRepo {
@@ -9615,7 +9617,7 @@ impl Model {
             Action::BugRemove { mark } => drop(self.bug.as_mut().map(|report| report.remove(mark))),
             Action::BugApps { on } => drop(self.bug.as_mut().map(|report| report.apps = on.unwrap_or(!report.apps))),
             Action::BugCancel => self.bug_drop(effects),
-            Action::BugSend { build, os, log } => self.bug_send(&build, &os, &log, effects),
+            Action::BugSend { build, os, log, later } => self.bug_send(&build, &os, &log, later, effects),
             // Gone: the report goes with it (`settle_bug`).
             Action::BugRepo { facts } => self.bug_repo = facts.as_ref().and_then(crate::bug::repo_of),
             Action::CaptureTaken { draft, material, picture, stale } => {
@@ -10745,6 +10747,11 @@ impl Model {
             }
             _ => start,
         };
+        // A bug report saved for later: its worktree first, its agent then (`bug_saved_start`).
+        let start = match &subject {
+            Subject::Task(id) if start && self.by_user => !self.bug_saved_start(*id, effects),
+            _ => start,
+        };
         // Asked to go on with it (Resume, Take over): never looked at in place, it gets its space.
         let asked = start;
         let brief = match &subject {
@@ -10842,6 +10849,10 @@ impl Model {
         brief: Option<String>,
         effects: &mut Vec<Effect>,
     ) {
+        // A bug report saved for later starts only in its own worktree, once made (`worktree_made`).
+        if subject.task().and_then(|id| self.tasks.get(id)).is_some_and(Self::bug_saved) {
+            return;
+        }
         let runner = match &start {
             agents::Start::New(launch) => Some(launch.runner),
             agents::Start::Resume { .. } => None,
@@ -15687,7 +15698,7 @@ mod tests {
             Action::BugRemove { mark: 1 },
             Action::BugApps { on: None },
             Action::BugCancel,
-            Action::BugSend { build: text(), os: text(), log: Vec::new() },
+            Action::BugSend { build: text(), os: text(), log: Vec::new(), later: false },
             Action::BugRepo { facts: None },
             Action::CaptureTaken { draft: text(), material: 1, picture: true, stale: false },
             Action::CaptureFacts { facts: Vec::new() },

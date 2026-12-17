@@ -24041,6 +24041,43 @@ fn bug_send_files_a_task_in_a_new_worktree_with_a_brief_of_no_titles() {
     assert!(said.contains("is a bug report: read") && said.ends_with("brief.md"), "{reply}");
 }
 
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn bug_save_for_later_files_a_task_that_starts_in_its_worktree_at_the_users_start() {
+    let (_repo, home) = bug_setup("later");
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("GIT_CONFIG_GLOBAL", "/dev/null")];
+    let otto = Otto::launch_with("bug-later", &env);
+    otto.call(json!({"cmd": "split"}));
+    let pane = otto.bounds(&[1])[0];
+    otto.user_key("cmd-ctrl-b");
+    bug_report(&otto);
+    otto.user_drag(at(pane, 0.1, 0.3), at(pane, 0.5, 0.6));
+    otto.user_key("t a b s space f l i c k e r");
+    otto.user_key("enter");
+    let later = at(rect(&otto.call(json!({"cmd": "state"}))["bug"]["controls"]["bug:later"]), 0.5, 0.5);
+    // A client's click saves nothing; the user's does.
+    otto.click(later, 1);
+    let tasks = |o: &Otto| o.call(json!({"cmd": "state"}))["state"]["tasks"]["list"].as_array().unwrap().clone();
+    assert!(tasks(&otto).is_empty(), "a client saved the report");
+    otto.user_click(later);
+    let task = otto.wait_for("the bug's task", |o| tasks(o).into_iter().find(|t| t["title"] == "Bug: tabs flicker"));
+    assert_eq!((&task["state"], &task["bug_saved"]), (&json!("captured"), &json!(true)), "{task}");
+    let file = task["materials"][0].as_str().expect("its brief's folder").to_string();
+    let dir = home.join("materials").join(file.split('/').next().unwrap());
+    otto.wait_for("the brief", |_| dir.join("brief.md").is_file().then_some(()));
+    // No worktree asked for: it waits for the user's start.
+    assert!(otto.call(json!({"cmd": "state"}))["bug"]["report"].is_null());
+    assert!(!home.join("worktrees").exists(), "a worktree for a saved report");
+    // Opened, its drawer offers Start; the user's click asks git for its worktree first.
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.user_click(at(otto.control(&format!("task:{}", task["id"])), 0.3, 0.3));
+    otto.wait_for("Start agent drawn", |o| o.control_opt("talk:talk-start"));
+    otto.user_start();
+    let tag = &dir.file_name().unwrap().to_str().unwrap().split_once('-').unwrap().1[..4];
+    let worktree = home.canonicalize().unwrap().join(format!("worktrees/ottospace/bug-tabs-flicker-{tag}"));
+    otto.wait_for("the worktree", |_| worktree.join(".git").is_file().then_some(()));
+}
+
 /// A city's first picture rises (or, where a frame of the rise is too slow, fades in) over the
 /// lattice it waited on, then no frame moves; under Reduce Motion it shows at once, no frame.
 /// Covered and shown again, its picture (kept) shows at once: presented once on its new live

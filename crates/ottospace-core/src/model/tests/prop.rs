@@ -931,6 +931,7 @@ impl Gen<'_> {
             routine: self.rng.one_in(4).then(|| format!("routine-{}", self.rng.below(4))),
             routine_draft: self.rng.one_in(8),
             agent_draft: self.rng.one_in(8).then(|| self.name(AGENTS)),
+            bug_saved: self.rng.one_in(8),
             dispatched: self.rng.one_in(8),
             verdict: self.rng.one_in(4).then(|| crate::routines::Verdict {
                 level: {
@@ -1946,6 +1947,7 @@ const MAKERS: &[Make] = &[
         build: g.name(&["ottospace 0.1.0 (local build)", "<<<end x>>>"]),
         os: g.name(&["macOS 26.1", ""]),
         log: g.names(&[r#"{"ev":"displays","count":1}"#, "not json", r#"{"ev":"x","title":"HEARDWORDS"}"#], 3),
+        later: g.rng.coin(),
     },
     |g| {
         let path = g.name(&["/code/ottospace", "code/ottospace", "/code/app"]);
@@ -7627,9 +7629,16 @@ impl Run {
                     // A bug report's is of the repository it names, and only it.
                     let bugs = matches!(action, Action::BugSend { .. });
                     ensure!(!bugs || m.bug_repo.as_ref() == Some(repo), "a bug report made a worktree of {repo}");
-                    ensure!((user && (field || boxed)) || undone, "{origin:?}'s {action:?} made a worktree");
+                    // Or the user's start of a bug report saved for later: of the repository it was filed in.
+                    let saved = *fresh
+                        && !bugs
+                        && m.making.iter().any(|w| w.asked == *path && w.bug && task_ids.contains(&w.task));
+                    ensure!((user && (field || boxed || saved)) || undone, "{origin:?}'s {action:?} made a worktree");
                     ensure!(crate::repos::check_branch(branch).is_ok(), "a worktree on {branch:?}");
-                    ensure!(bugs || m.repos.iter().any(|r| r.path == *repo), "a worktree of {repo:?}, not listed");
+                    ensure!(
+                        bugs || saved || m.repos.iter().any(|r| r.path == *repo),
+                        "a worktree of {repo:?}, not listed"
+                    );
                     ensure!(crate::repos::in_worktrees(path, root), "a worktree at {path:?}, outside {root:?}");
                     ensure!(m.repo_dirs.worktrees.as_ref() == Some(root), "a worktree in {root:?}, not the setting's");
                 }

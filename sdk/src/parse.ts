@@ -853,6 +853,7 @@ function task(value: unknown, at: string): Task {
     ...(o.routine === undefined ? {} : { routine: str(o.routine, `${at}.routine`) }),
     ...(o.routine_draft === undefined ? {} : { routine_draft: bool(o.routine_draft, `${at}.routine_draft`) }),
     ...(o.agent_draft === undefined ? {} : { agent_draft: str(o.agent_draft, `${at}.agent_draft`) }),
+    ...(o.bug_saved === undefined ? {} : { bug_saved: bool(o.bug_saved, `${at}.bug_saved`) }),
     ...(o.verdict === undefined ? {} : { verdict: verdict(o.verdict, `${at}.verdict`) }),
     ...(o.report === undefined ? {} : { report: runReport(o.report, `${at}.report`) }),
   };
