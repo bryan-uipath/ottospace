@@ -13968,6 +13968,42 @@ fn an_agent_at_work_keeps_the_mac_awake_on_the_adapter_alone() {
     otto.wait_for("the restored task's hold", |o| Some(counted(o)).filter(|n| *n == 1));
 }
 
+/// The status bar's ☕ says what holds and opens its menu: the user's pick, never a client's.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_cup_in_the_status_bar_picks_what_keeps_the_mac_awake() {
+    let otto = Otto::launch_with("awake-cup", &[AWAKE]);
+    let cup = |o: &Otto| o.drawn()["status_bar"]["awake"].clone();
+    let shown = otto.wait_for("the cup", |o| Some(cup(o)).filter(|c| c["rect"].is_array()));
+    assert_eq!((&shown["mode"], &shown["held"], &shown["left"]), (&json!("auto"), &json!("none"), &Value::Null));
+    let p = at(rect(&shown["rect"]), 0.5, 0.5);
+    // A client's click opens nothing.
+    otto.click(p, 1);
+    assert!(otto.drawn()["row_menu"].is_null(), "a client's click opened it");
+    let open = |o: &Otto| {
+        o.user_click(p);
+        o.drawn()["row_menu"].clone()
+    };
+    let menu = open(&otto);
+    let labels: Vec<&str> = menu["items"].as_array().unwrap().iter().filter_map(|i| i["label"].as_str()).collect();
+    let rows = ["Off", "✓ Auto · no agent working", "On for 1 hour", "On for 4 hours", "On for 8 hours"];
+    assert_eq!(labels, [&rows[..], &["✓ Keep screen unlocked"]].concat(), "{menu}");
+    assert!(rect(&menu["items"][5]["rect"])[1] < p[1], "opens above the bar: {menu}");
+    // On for 4 hours: held, the screen kept unlocked, its time left beside the cup.
+    otto.user_click(at(rect(&menu["items"][3]["rect"]), 0.5, 0.5));
+    let on = otto.wait_for("on", |o| Some(cup(o)).filter(|c| c["mode"] == "on"));
+    assert_eq!((&on["held"], &on["left"]), (&json!("unlocked"), &json!("4h")), "{on}");
+    assert_eq!(otto.call(json!({"cmd": "state"}))["counts"]["awake_holds"], 1);
+    assert!(open(&otto)["items"][3]["label"].as_str().unwrap().starts_with("✓ On for 4 hours · 4h left"));
+    // Off: nothing holds.
+    otto.user_click(at(rect(&otto.drawn()["row_menu"]["items"][0]["rect"]), 0.5, 0.5));
+    let off = otto.wait_for("off", |o| Some(cup(o)).filter(|c| c["mode"] == "off"));
+    assert_eq!((&off["held"], &off["left"]), (&json!("none"), &Value::Null), "{off}");
+    drop(otto);
+    let otto = Otto::launch("awake-cup-off");
+    assert_eq!(otto.drawn()["status_bar"]["awake"], Value::Null, "no cup while its flag is off");
+}
+
 /// The status bar says the Mac's load (a made-up one: a test run samples none) left of the
 /// agents, and leaves it out first when the window is narrow.
 #[test]

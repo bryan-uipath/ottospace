@@ -1452,6 +1452,19 @@ function toast(value: unknown, at: string): Toast {
   };
 }
 
+const awakeMode = oneOf(["off", "auto", "on"] as const, "awake mode");
+const awakeHeld = oneOf(["none", "system", "unlocked"] as const, "awake hold");
+
+function statusAwake(value: unknown, at: string) {
+  const o = fields(value, at);
+  return {
+    rect: orNull(rect)(o.rect, `${at}.rect`),
+    mode: awakeMode(o.mode, `${at}.mode`),
+    held: awakeHeld(o.held, `${at}.held`),
+    left: orNull(str)(o.left, `${at}.left`),
+  };
+}
+
 function statusBar(value: unknown, at: string): Snapshot["status_bar"] {
   const o = fields(value, at);
   const meeting = (v: unknown, p: string) => {
@@ -1465,6 +1478,7 @@ function statusBar(value: unknown, at: string): Snapshot["status_bar"] {
     meeting: orNull(meeting)(o.meeting, `${at}.meeting`),
     agents: agentsCount(o.agents, `${at}.agents`),
     usage: orNull(noticeUndo)(o.usage, `${at}.usage`),
+    awake: orNull(statusAwake)(o.awake, `${at}.awake`),
     shrink: num(o.shrink, `${at}.shrink`),
   };
 }

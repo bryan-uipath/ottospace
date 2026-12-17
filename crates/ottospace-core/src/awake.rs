@@ -45,11 +45,12 @@ pub const PICKS: [Pick; 6] = [Pick::Off, Pick::Auto, Pick::Hours(1), Pick::Hours
 
 const HOUR: u64 = 3_600_000;
 
-/// Time left as the bar and the menu say it: `3h 12m`, `45m`, under a minute `1m`.
+/// Time left as the bar and the menu say it: `3h 12m`, `4h`, `45m`, under a minute `1m`.
 pub fn left_text(ms: u64) -> String {
     let minutes = ms.div_ceil(60_000);
     match (minutes / 60, minutes % 60) {
         (0, m) => format!("{m}m"),
+        (h, 0) => format!("{h}h"),
         (h, m) => format!("{h}h {m}m"),
     }
 }
@@ -394,6 +395,7 @@ mod tests {
         assert_eq!(a.label(Pick::Auto, 0, 0), "Auto · paused on battery");
         assert_eq!(a.action(Pick::Unlocked, 0), crate::model::Action::AwakeUnlocked { on: false });
         assert_eq!((left_text(30_000), left_text(45 * MIN)), ("1m".into(), "45m".into()));
+        assert_eq!(left_text(4 * 60 * MIN - 1_000), "4h");
     }
 
     #[test]

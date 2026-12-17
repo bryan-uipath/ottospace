@@ -7,6 +7,9 @@ use std::sync::mpsc::{Receiver, Sender};
 use std::time::Duration;
 
 use gpui::{AnyView, Context, Div, FontWeight, Rems, Stateful, TextRun, Window, div, prelude::*, px, rems, rgb, svg};
+use ottospace_core::awake::{self, Hold, Mode};
+use ottospace_core::features::Feature;
+use ottospace_core::row_menu::MenuOf;
 use ottospace_core::status_bar::{self, Agents, Fit, Meeting, Part, Place, Usage, Widths};
 use ottospace_core::tasks::Group;
 use ottospace_core::{Action, Kind, theme};
@@ -164,6 +167,7 @@ pub struct Segments {
     pub place: Option<Stateful<Div>>,
     pub meeting: Option<Stateful<Div>>,
     pub agents: Stateful<Div>,
+    pub awake: Option<Stateful<Div>>,
     pub fit: Fit,
 }
 
@@ -261,7 +265,12 @@ impl Workspace {
                 figures + (n - 1) as f32 * (width(window, "·") + 12.) + GAP
             }
         };
+        // ☕ (`awake` flag), and a timed On's time left beside it, which may be left out.
+        let awake = self.model.features.on(Feature::Awake);
+        let left = self.awake_left();
+        let awake_left = left.as_ref().map_or(0., |text| width(window, text) + 6.);
         let widths = Widths {
+            awake_left,
             usage: usage_width,
             folder: place_width(false),
             folder_name: place_width(true),
@@ -271,15 +280,17 @@ impl Workspace {
             agents_short: width(window, &agents.text(true)),
         };
         // The bar's padding, the gaps between what it holds and the line before the agents.
-        let shown = 3 + usize::from(place.is_some()) + usize::from(meeting.is_some());
-        // The load's gap is in its width: it may be left out.
-        let room = f32::from(window.viewport_size().width) - 16. - GAP * (shown - 1) as f32 - 1. - middle;
+        let shown = 3 + usize::from(place.is_some()) + usize::from(meeting.is_some()) + usize::from(awake);
+        // The load's gap is in its width: it may be left out. So is the time left; the cup is not.
+        let cup = if awake { 12. } else { 0. };
+        let room = f32::from(window.viewport_size().width) - 16. - GAP * (shown - 1) as f32 - 1. - middle - cup;
         let fit = status_bar::fit(room, widths);
         Segments {
             usage: (usage_width > 0. && !fit.usage_hidden).then(|| self.usage_segment()),
             place: place.map(|place| self.place_segment(&place, fit.folder_name, cx)),
             meeting: meeting.map(|meeting| self.meeting_segment(&meeting, fit.meeting_short, cx)),
             agents: self.agents_segment(agents, fit.agents_short, cx),
+            awake: awake.then(|| self.awake_segment(left.filter(|_| !fit.awake_left_hidden), cx)),
             fit,
         }
     }
@@ -442,6 +453,32 @@ impl Workspace {
         }
     }
 
+    /// A timed On's time left, as the bar says it: `3h 12m`.
+    pub(crate) fn awake_left(&self) -> Option<String> {
+        self.model.awake.left(now_ms()).map(awake::left_text)
+    }
+
+    /// ☕: lit while it holds, grey in Auto holding none, crossed out when Off; a timed On's time
+    /// left beside it. A click opens its menu.
+    fn awake_segment(&self, left: Option<String>, cx: &mut Context<Self>) -> Stateful<Div> {
+        let state = &self.model.awake;
+        let color = if state.held == Hold::None { theme::MUTED } else { theme::APP };
+        let path = if state.mode == Mode::Off { "icons/coffee-off.svg" } else { "icons/coffee.svg" };
+        div()
+            .id("status-awake")
+            .relative()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .cursor_pointer()
+            .text_color(rgb(color))
+            .child(svg().path(path).size(px(12.)).flex_none().text_color(rgb(color)))
+            .children(left)
+            .child(self.controls.mark("status:awake"))
+            .on_click(cx.listener(|this, _, window, cx| this.click_status("awake", window, cx)))
+    }
+
     /// A click on a segment, or its sneak label: the folder's path is copied (the user's alone),
     /// the meeting joined (the user's alone), the next task that needs you shown (as ⌘J).
     pub(crate) fn click_status(&mut self, name: &str, window: &Window, cx: &mut Context<Self>) {
@@ -458,6 +495,11 @@ impl Workspace {
             }
             "agents" => self.next_task(window, cx),
             "terminal" => drop(self.dispatch(Action::TerminalAgentGo, self.input, window, cx)),
+            "awake" => {
+                // The core's clock as of now: its rows' time left, and an On's end, count from it.
+                self.dispatch(Action::Tick { now: now_ms() }, ottospace_core::Origin::System, window, cx);
+                self.open_row_menu(MenuOf::Awake, false, window, cx)
+            }
             _ => {}
         }
         cx.notify();
@@ -493,6 +535,13 @@ impl Workspace {
                 "terminal": self.controls.bounds("status:terminal").map(crate::rect),
             },
             "usage": drawn(Mark::StatusUsage).map(|rect| serde_json::json!({ "text": self.status_usage.text(), "rect": rect })),
+            // Stay awake's ☕ while its flag is on: what holds, and a timed On's time left as drawn.
+            "awake": self.model.features.on(Feature::Awake).then(|| serde_json::json!({
+                "rect": self.controls.bounds("status:awake").map(crate::rect),
+                "mode": match self.model.awake.mode { Mode::Off => "off", Mode::Auto => "auto", Mode::On { .. } => "on" },
+                "held": match self.model.awake.held { Hold::None => "none", Hold::System => "system", Hold::Unlocked => "unlocked" },
+                "left": self.awake_left().filter(|_| !fit.awake_left_hidden),
+            })),
             "shrink": fit.steps(),
         })
     }

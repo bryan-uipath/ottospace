@@ -230,6 +230,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
       meeting: { rect: [900, 879, 150, 19], join: null },
       agents: { text: "● 2 working · 1 in a terminal · ● 1 needs you", rect: [1200, 879, 180, 19], working: 2, in_terminal: 1, needs_you: 1, terminal: [1290, 879, 90, 19] },
       usage: null,
+      awake: { rect: [1390, 882, 12, 12], mode: "on", held: "unlocked", left: "3h 12m" },
       shrink: 0,
     },
     calendar: {

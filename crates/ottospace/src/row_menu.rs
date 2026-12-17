@@ -34,6 +34,7 @@ fn dots_control(row: &MenuOf) -> Option<String> {
         MenuOf::Snooze(_) => Some("talk:talk-snooze".into()),
         MenuOf::ChangesBase => Some("changes:base".into()),
         MenuOf::ChangesPr => Some("changes:pr".into()),
+        MenuOf::Awake => Some("status:awake".into()),
         // A right click's: the row itself.
         MenuOf::Row(ListRow::Repo(path)) => Some(format!("repo:{path}")),
         MenuOf::Row(ListRow::Task(id)) => Some(format!("task:{id}")),
