@@ -76,6 +76,17 @@ impl Default for Awake {
     }
 }
 
+impl Saved {
+    /// The settings' mode and toggle, as the shell tells the core: none set is Auto, unlocked.
+    pub fn read(saved: Option<Saved>, unlocked: Option<bool>) -> (Mode, bool) {
+        let mode = match saved {
+            Some(Saved::Off) => Mode::Off,
+            Some(Saved::Auto) | None => Mode::Auto,
+        };
+        (mode, unlocked.unwrap_or(true))
+    }
+}
+
 impl Mode {
     /// What the settings file keeps of it: a timed On keeps Auto, where it ends.
     pub fn saved(self) -> Saved {
@@ -96,14 +107,19 @@ impl Awake {
         }
     }
 
+    /// A timed On past its time turns to Auto.
+    pub fn expire(&mut self, now: u64) {
+        if matches!(self.mode, Mode::On { until } if now >= until) {
+            self.mode = Mode::Auto;
+        }
+    }
+
     /// At `now`, with `working` agents: a timed On past its time turns to Auto, then the hold.
     /// e.g. Auto on the adapter, an agent stopped 2 minutes ago: held.
     pub fn judge(&mut self, now: u64, working: bool) -> Hold {
+        self.expire(now);
         if working {
             self.worked = Some(now);
-        }
-        if matches!(self.mode, Mode::On { until } if now >= until) {
-            self.mode = Mode::Auto;
         }
         let held = match self.mode {
             Mode::Off => false,
@@ -122,10 +138,14 @@ impl Awake {
 }
 
 impl Model {
-    /// The hold now; the shell told only of a change. None while the flag is off.
+    /// The hold after each step; the shell told only of a change. None while the flag is off.
     pub(crate) fn judge_awake(&mut self, effects: &mut Vec<Effect>) {
         let hold = if self.features.on(Feature::Awake) {
-            let working = self.agents().working > 0;
+            // Counted only where it decides: Auto, on the adapter. On's end first, so a step
+            // judges as the one before it did.
+            self.awake.expire(self.now);
+            let counts = self.awake.mode == Mode::Auto && self.awake.power == Power::Adapter;
+            let working = counts && self.agents().working > 0;
             self.awake.judge(self.now, working)
         } else {
             Hold::None
@@ -212,8 +232,10 @@ mod tests {
     fn the_shell_is_told_of_each_change_of_hold_once() {
         let mut m = Model::default();
         assert_eq!(tick(&mut m, MIN), [], "nothing at work: none, as it was");
-        working(&mut m);
-        assert_eq!(tick(&mut m, 2 * MIN), [Hold::Unlocked]);
+        let state = crate::tasks::State::Running;
+        let add = Action::TaskAdd { title: "t".into(), priority: 1, state, tab: None, assign: Default::default() };
+        let started = m.update(add.sent_by(Origin::Socket));
+        assert_eq!(holds(&started), [Hold::Unlocked], "held at the step an agent starts, not the next tick");
         assert_eq!(tick(&mut m, 3 * MIN), [], "still held: not said again");
         let unplugged = m.update(Action::SetPower { power: Power::Battery }.sent_by(Origin::System));
         assert_eq!(holds(&unplugged), [Hold::None], "unplugged: released at once");
@@ -275,6 +297,14 @@ mod tests {
         let mut m = Model::default();
         m.update(Action::SetPower { power: Power::Battery }.sent_by(Origin::User));
         assert_eq!(m.awake.power, Power::Adapter);
+    }
+
+    #[test]
+    fn the_settings_say_auto_and_unlocked_unless_they_say_otherwise() {
+        assert_eq!(Saved::read(None, None), (Mode::Auto, true));
+        assert_eq!(Saved::read(Some(Saved::Off), Some(false)), (Mode::Off, false));
+        let (settings, wrong) = crate::settings::Settings::read(r#"{"awake": "off", "awake_unlocked": false}"#);
+        assert_eq!((settings.awake, settings.awake_unlocked, wrong.len()), (Some(Saved::Off), Some(false), 0));
     }
 
     #[test]

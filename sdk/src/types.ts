@@ -208,6 +208,7 @@ export type Feature =
   | "diff_comments"
   | "side_questions"
   | "whisper"
+  | "parakeet"
   | "agents"
   | "later"
   | "say_warm"

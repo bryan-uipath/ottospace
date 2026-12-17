@@ -57,7 +57,12 @@
   function spans(parent, list) {
     for (const s of list) {
       let e;
-      if (s.a != null) { e = el("a", null, s.t); e.dataset.link = s.a; if (s.raw) e.title = s.raw; }
+      if (s.a != null) {
+        // A path in code that opens (`~/r/index.html`): still code, inside its link.
+        e = s.c ? el("a") : el("a", null, s.t);
+        if (s.c) e.appendChild(el("code", null, s.t));
+        e.dataset.link = s.a; if (s.raw) e.title = s.raw;
+      }
       else if (s.c) e = el("code", null, s.t);
       else e = document.createTextNode(s.t);
       let w = e;

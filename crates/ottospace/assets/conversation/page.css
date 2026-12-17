@@ -54,6 +54,8 @@ body { color: var(--fg); font: 14px/1.5 var(--sans); background: var(--surface);
 .say hr { border: 0; border-top: 1px solid var(--border); margin: 10px 0; }
 .say a { color: var(--brand-hi); text-decoration: none; cursor: pointer; }
 .say a:hover { text-decoration: underline; }
+/* A path in code that opens (`~/r/index.html`): the link's colour. */
+.say a code { color: var(--brand-hi); }
 .say .streaming { color: var(--muted); }
 .say .cut { font: 11px var(--mono); color: var(--subtle); }
 /* A message's, a code block's and a call's part's Copy: over its top right, lit while hovered (the native words). */

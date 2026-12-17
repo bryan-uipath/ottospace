@@ -10,7 +10,7 @@ use ottospace_mac::mic::Mic;
 use ottospace_mac::speech;
 
 use crate::ear::{Ear, Recogniser};
-use crate::{listen_live, listen_meter, whisper};
+use crate::{listen_live, listen_meter};
 
 /// The level wakes the loop at most this often (ms); words and the end wake it at once.
 const LEVEL_EVERY_MS: u64 = 50;
@@ -66,9 +66,9 @@ pub(crate) fn model_in(stop: &AtomicBool, ear: Ear) -> Result<(), String> {
     if listen_live::ready(ear)? {
         return Ok(());
     }
-    // Whisper's: the user's press downloads it, on a thread of its own; this press says so.
-    if let Ear::Whisper(model) = ear {
-        return Err(whisper::fetch(model));
+    // Whisper's or Parakeet's: the user's press downloads it, on a thread of its own; this press says so.
+    if let Some(files) = ear.files() {
+        return Err(crate::model_files::fetch(files));
     }
     // A new process's answers: this one's can go stale (`speech_helper`).
     if crate::speech_helper::status()? == speech::Status::Downloading {
@@ -107,6 +107,11 @@ impl LiveMic {
         let gone = taken.clone();
         if stop.load(Ordering::Relaxed) {
             return Err(STOPPED.into());
+        }
+        // A cold model loads for seconds, never with the mic open: this press starts it and says so.
+        if let Some(files) = ear.files().filter(|files| ear.cold() && files.present()) {
+            std::thread::spawn(move || drop(ear.warm()));
+            return Err(format!("the {} model is loading: dictate again in a moment", files.name));
         }
         let stopped = stop.clone();
         let mic = Mic::open(

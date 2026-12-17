@@ -2736,6 +2736,15 @@ pub enum Action {
     },
     /// Puts the windows of the last place or tile back. An agent's needs `desktop_arrange`.
     LayoutUndo,
+    /// ⌥Space: the Ask panel opens (`ask`). Only the user's.
+    AskBarOpen,
+    /// Esc or a click outside: it closes. Only the user's.
+    AskBarClose,
+    /// ↵ on the user's words: done at once if the local match knows them, else the dispatcher's.
+    /// Only the user's.
+    AskBarSubmit {
+        text: String,
+    },
     /// Start the shown conversation's agent, or go on with its session: the drawer's Resume
     /// session (Start agent), Take over, ↵ in an ended composer. Selecting a conversation (its
     /// row, its rail cell, its tab) never starts one. Only the user's.
@@ -3498,6 +3507,7 @@ impl Action {
     pub fn takes_keyboard(&self) -> bool {
         match self {
             Action::Enter { .. }
+            | Action::AskBarOpen
             | Action::OpenPicker { .. }
             | Action::PaletteOpen
             | Action::PaletteTasks
@@ -3838,6 +3848,8 @@ impl Action {
             | Action::WindowTile { .. }
             | Action::AppOpen { .. }
             | Action::LayoutUndo
+            | Action::AskBarClose
+            | Action::AskBarSubmit { .. }
             | Action::SetProjects { .. }
             | Action::SetRoutines { .. }
             | Action::SetRoutineNotes { .. }
@@ -4071,6 +4083,7 @@ impl Action {
             | Action::WindowTile { .. }
             | Action::AppOpen { .. }
             | Action::LayoutUndo => Some(Feature::DesktopTools),
+            Action::AskBarOpen | Action::AskBarClose | Action::AskBarSubmit { .. } => Some(Feature::Ask),
             Action::RemoteAnswer { .. }
             | Action::RemoteInput { .. }
             | Action::RemoteMessage { .. }
@@ -5125,6 +5138,10 @@ pub enum Effect {
     OpenApp {
         app: String,
     },
+    /// The user's words from Ask that no local match knew: the dispatcher's (`ask`).
+    AskDispatch {
+        text: String,
+    },
     /// The terminal's visual-mode cursor turns on or off.
     Visual {
         pane: PaneId,
@@ -5422,6 +5439,7 @@ pub enum TabAt {
 
 pub mod zones;
 
+pub mod ask_bar;
 pub mod decisions;
 pub mod desktop;
 pub mod displays;
@@ -5517,6 +5535,9 @@ pub struct Model {
     /// the state yet: titles are the user's.
     #[serde(skip)]
     pub(crate) desktop: desktop::Desktop,
+    /// The Ask panel while open (`ask`). Not in the state yet.
+    #[serde(skip)]
+    pub(crate) ask_bar: Option<ask_bar::AskBar>,
     /// The uid of the main window's display.
     #[serde(skip)]
     pub(crate) main_display: Option<String>,
@@ -6181,6 +6202,7 @@ impl Default for Model {
             fill_display: false,
             displays: Vec::new(),
             desktop: desktop::Desktop::default(),
+            ask_bar: None,
             main_display: None,
             sidebar: None,
             sidebar_width: crate::sidebar::WIDTH,
@@ -6553,7 +6575,7 @@ impl Model {
         if let Some(why) = remote::refusal(action, origin) {
             return Some(why);
         }
-        if let Some(why) = self.desktop_refusal(action, origin) {
+        if let Some(why) = self.desktop_refusal(action, origin).or(self.ask_bar_refusal(action, origin)) {
             return Some(why);
         }
         let boxed = self.picker.is_some() || self.compose_keys();
@@ -7620,6 +7642,8 @@ impl Model {
         self.settle_images(&mut effects);
         self.settle_names(ticked, &mut effects);
         self.settle_needs(ticked, &mut effects);
+        // Each step: an agent that just started holds at once, not at the next tick.
+        self.judge_awake(&mut effects);
         // However the list was left (Esc, a click on a pane), ⌘⌥← comes back to its row.
         if self.list.is_none() && listed.is_some() {
             self.list_kept = zones::KeptRow(listed);
@@ -7647,9 +7671,12 @@ impl Model {
         let Envelope { action, origin } = sent;
         let user = origin == Origin::User;
         // The user's click on the rail item the drawer shows is ⌘⇧R, as the left rail's open cell. Asked
-        // before the box's line is put aside, which would show the item under it.
+        // before the box's line is put aside, which would show the item under it. A conversation in its
+        // pane (`pane_tabs`) leaves the drawer collapsed: no toggle, which would open the box there (seed 341).
         let action = match action {
-            Action::RailSelect { item } if user && self.rail_shown() == Some(item) => Action::TalkToggle,
+            Action::RailSelect { item } if user && self.rail_shown() == Some(item) && !self.drawer_collapsed() => {
+                Action::TalkToggle
+            }
             action => action,
         };
         let mut effects = Vec::new();
@@ -8084,29 +8111,34 @@ impl Model {
     }
 
     /// A web page opens in a pane beside `pane` (the clicked one), or with `browser` in the browser.
+    /// A local HTML file a chat named (`url` its path, `links::page`) opens in a pane, never the browser.
     pub(crate) fn link_open(&mut self, url: String, pane: Option<PaneId>, browser: bool, effects: &mut Vec<Effect>) {
-        match crate::links::target(&url, None) {
-            Some(crate::links::Target::Web(url)) if !browser => {
-                // A pane takes the keyboard: the list and the rail give it up.
-                (self.list, self.rail_focus) = (None, None);
-                // A pane already open on it is focused, not opened again: one on show first.
-                // Not a closing workspace's: focusing it would cancel the user's close.
-                let shown = self.shown_panes();
-                let on =
-                    |p: &&Pane| matches!(&p.kind, Kind::Web { url: of, .. } if *of == url) && !self.in_closing(p.id);
-                let open: Vec<PaneId> = self.panes.iter().filter(on).map(|p| p.id).collect();
-                match open.iter().find(|id| shown.contains(id)).or(open.first()) {
-                    Some(&id) => self.focus(id, effects),
-                    // A pane on show only: one of another tab would switch tabs.
-                    None => {
-                        let beside = pane.filter(|pane| shown.contains(pane));
-                        let profile = self.web_profile_here();
-                        self.open(Kind::Web { url, profile }, Axis::Right, beside, effects);
-                    }
-                }
+        let target = crate::links::target(&url, None).or_else(|| crate::links::page(&url, None));
+        let url = match target {
+            Some(crate::links::Target::Web(url)) if browser => return effects.push(Effect::OpenWeb { url }),
+            Some(crate::links::Target::Web(url)) => url,
+            // As if the user typed its path in a web pane's address.
+            Some(crate::links::Target::Page(path)) if !browser => match web::address(&path) {
+                Some(url) => url,
+                None => return,
+            },
+            _ => return,
+        };
+        // A pane takes the keyboard: the list and the rail give it up.
+        (self.list, self.rail_focus) = (None, None);
+        // A pane already open on it is focused, not opened again: one on show first.
+        // Not a closing workspace's: focusing it would cancel the user's close.
+        let shown = self.shown_panes();
+        let on = |p: &&Pane| matches!(&p.kind, Kind::Web { url: of, .. } if *of == url) && !self.in_closing(p.id);
+        let open: Vec<PaneId> = self.panes.iter().filter(on).map(|p| p.id).collect();
+        match open.iter().find(|id| shown.contains(id)).or(open.first()) {
+            Some(&id) => self.focus(id, effects),
+            // A pane on show only: one of another tab would switch tabs.
+            None => {
+                let beside = pane.filter(|pane| shown.contains(pane));
+                let profile = self.web_profile_here();
+                self.open(Kind::Web { url, profile }, Axis::Right, beside, effects);
             }
-            Some(crate::links::Target::Web(url)) => effects.push(Effect::OpenWeb { url }),
-            _ => {}
         }
     }
 
@@ -8328,7 +8360,6 @@ impl Model {
                 self.clip = self.clip.take().filter(|clip| clip.shows(now));
                 self.new_window_late(now, effects);
                 self.listen_meetings(now, effects);
-                self.judge_awake(effects);
                 let alerts = self.calendar.tick(now);
                 effects.extend(alerts.into_iter().map(|n| Effect::MeetingAlert { title: n.title, started: n.started }));
                 self.list_back(kept);
@@ -10297,6 +10328,9 @@ impl Model {
             | Action::WindowTile { .. }
             | Action::AppOpen { .. }
             | Action::LayoutUndo => {}
+            action @ (Action::AskBarOpen | Action::AskBarClose | Action::AskBarSubmit { .. }) => {
+                self.ask_bar_act(action, effects)
+            }
             Action::SetProjects { on, listed } => {
                 self.projects.on = on;
                 self.projects.set(listed);
@@ -10354,17 +10388,12 @@ impl Model {
             Action::Awake { mode } => {
                 self.awake.mode = mode;
                 self.save_awake(effects);
-                self.judge_awake(effects);
             }
             Action::AwakeUnlocked { on } => {
                 self.awake.unlocked = on;
                 self.save_awake(effects);
-                self.judge_awake(effects);
             }
-            Action::SetPower { power } if !self.by_user => {
-                self.awake.power = power;
-                self.judge_awake(effects);
-            }
+            Action::SetPower { power } if !self.by_user => self.awake.power = power,
             Action::SetPower { .. } => {}
             // Only the instance that runs routines (it holds their folder) pauses them.
             Action::RoutinesPause { on, now } => {
@@ -10461,10 +10490,7 @@ impl Model {
                 }
             }
             Action::CopyPath { path } => effects.push(Effect::Clip { text: path }),
-            Action::SetFeatures { features } => {
-                self.set_features(features, effects);
-                self.judge_awake(effects);
-            }
+            Action::SetFeatures { features } => self.set_features(features, effects),
             action @ (Action::ListenStart { .. }
             | Action::ListenToggle { .. }
             | Action::ListenPause { .. }
@@ -10546,6 +10572,9 @@ impl Model {
         }
         if !self.features.on(Feature::CookieImport) {
             self.cookie_import_off(effects);
+        }
+        if !self.features.on(Feature::Ask) {
+            self.ask_bar = None;
         }
         if !self.features.on(Feature::PaneTabs) {
             self.talk_panes_off(effects);
@@ -15591,6 +15620,9 @@ mod tests {
         Action::WindowTile { .. },
         Action::AppOpen { .. },
         Action::LayoutUndo,
+        Action::AskBarOpen,
+        Action::AskBarClose,
+        Action::AskBarSubmit { .. },
         Action::TalkStart,
         Action::SetProjects { .. },
         Action::SetRoutines { .. },
@@ -16156,6 +16188,9 @@ mod tests {
             Action::WindowTile { windows: vec![1, 2], display: None },
             Action::AppOpen { app: "Notes".into(), region: None },
             Action::LayoutUndo,
+            Action::AskBarOpen,
+            Action::AskBarClose,
+            Action::AskBarSubmit { text: "open notes".into() },
             Action::TalkStart,
             Action::SetProjects { on: true, listed: Vec::new() },
             Action::SetRoutines { dir: Some("/r".into()), listed: Vec::new(), broken: Vec::new() },
@@ -16969,6 +17004,9 @@ mod tests {
                     Action::DesktopGrant { .. } => Some(desktop::USERS_ALONE),
                     // The samples name windows the desktop does not have.
                     Action::WindowPlace { .. } | Action::WindowTile { .. } => Some(desktop::NO_WINDOW),
+                    Action::AskBarOpen | Action::AskBarClose | Action::AskBarSubmit { .. } => {
+                        Some(ask_bar::USERS_ALONE)
+                    }
                     Action::AgentSendFailed { .. } if origin != Origin::System => Some(chat::RUNNERS_ALONE),
                     Action::AgentEvents { .. } if origin == Origin::Socket => Some(chat::RUNNERS_ALONE),
                     Action::DispatcherJob { .. } if origin != Origin::System => Some(chat::RUNNERS_ALONE),
@@ -21382,6 +21420,17 @@ mod tests {
         );
     }
 
+    /// A worktree typed on the line is not a picker row of its own, yet the list shows it chosen.
+    #[test]
+    fn a_worktree_typed_shows_chosen_in_the_repository_list() {
+        let mut m = composing();
+        keys(&mut m, "fix >app-2 ");
+        m.update(Action::ComposePicker { mark: Some('>') });
+        let menu = m.picker_menu().expect("the repository list");
+        let names: Vec<&str> = menu.rows.iter().map(|row| row.name.as_str()).collect();
+        assert_eq!((names, menu.selected), (vec!["no repository", "app", "app-2"], Some(2)));
+    }
+
     /// The pickers show the default agent at once and follow a typed tag; their own choice is kept
     /// off the line, and a typed tag of theirs goes when they choose.
     #[test]
@@ -21398,11 +21447,11 @@ mod tests {
         m.update(Action::ComposePicker { mark: Some('>') });
         let menu = m.picker_menu().expect("the repository list");
         let names: Vec<&str> = menu.rows.iter().map(|row| row.name.as_str()).collect();
-        assert_eq!((names, menu.selected), (vec!["no repository", "app", "app-2"], Some(1)));
+        assert_eq!((names, menu.selected), (vec!["no repository", "app"], Some(1)), "repositories, not worktrees");
         // A row taken is the picker's: the typed tag goes from the line; the list closes.
-        m.update(Action::ComposeAccept { index: 2 });
+        m.update(Action::ComposeAccept { index: 0 });
         assert_eq!((line(&m), m.picker_menu()), ("fix zoom #canvas ", None));
-        assert_eq!(choices(&m).place.as_deref(), Some("app-2"));
+        assert_eq!(choices(&m).place.as_deref(), None);
         // A tag typed again wins over the picker's choice.
         keys(&mut m, ">app ");
         assert_eq!(choices(&m).place.as_deref(), Some("app"));
@@ -21538,8 +21587,10 @@ mod tests {
         let found = compose::PathFound { typed: "./README.md".into(), resolved: "/code/app/README.md".into() };
         m.update(Action::SetKnown { line, typing: None, names: None, paths: vec![found], entries: vec![] });
         assert!(m.compose_read());
-        m.update(Action::ComposePick { mark: '>', name: Some("app-2".into()) });
-        assert_eq!((m.compose_read(), m.compose_repo().as_deref()), (false, Some("/code/app-2")));
+        let web = Repo { name: "web".into(), path: "/code/web".into(), branch: None, worktrees: vec![] };
+        m.update(Action::SetRepos { repos: [listed(), vec![web]].concat() }.sent_by(Origin::System));
+        m.update(Action::ComposePick { mark: '>', name: Some("web".into()) });
+        assert_eq!((m.compose_read(), m.compose_repo().as_deref()), (false, Some("/code/web")));
     }
 
     /// ⌥↵ in the agent list makes the highlighted one the default, written as the user's own act;
@@ -25398,6 +25449,32 @@ mod tests {
     }
 
     #[test]
+    fn a_chats_html_file_opens_in_a_web_pane_never_the_browser() {
+        let mut m = Model::default();
+        let open = |browser| Action::LinkOpen { url: "/tmp/r/index.html".into(), pane: None, browser };
+        let pages = |m: &Model| {
+            m.panes
+                .iter()
+                .filter(|p| matches!(&p.kind, Kind::Web { url, .. } if url == "file:///tmp/r/index.html"))
+                .count()
+        };
+        // Not the browser, nor a client's.
+        assert_eq!(m.update(open(true)), []);
+        assert_eq!(m.update(open(false).sent_by(Origin::Socket)), []);
+        assert_eq!(pages(&m), 0);
+        m.update(open(false));
+        assert_eq!(pages(&m), 1);
+        // Again: the same pane, focused.
+        m.focused = m.panes.iter().find(|p| !matches!(p.kind, Kind::Web { .. })).map(|p| p.id);
+        m.update(open(false));
+        assert_eq!(pages(&m), 1);
+        assert!(m.focused.and_then(|id| m.pane(id)).is_some_and(|p| matches!(p.kind, Kind::Web { .. })));
+        // Not an HTML file: nothing.
+        let other = Action::LinkOpen { url: "/etc/passwd".into(), pane: None, browser: false };
+        assert_eq!(m.update(other), []);
+    }
+
+    #[test]
     fn a_link_already_open_in_a_pane_focuses_it() {
         let mut m = Model::default();
         let from = m.focused;
@@ -26604,6 +26681,9 @@ mod tests {
                     Action::DesktopGrant { .. } => Some(desktop::USERS_ALONE),
                     // The samples name windows the desktop does not have.
                     Action::WindowPlace { .. } | Action::WindowTile { .. } => Some(desktop::NO_WINDOW),
+                    Action::AskBarOpen | Action::AskBarClose | Action::AskBarSubmit { .. } => {
+                        Some(ask_bar::USERS_ALONE)
+                    }
                     Action::AgentSendFailed { .. } if origin != Origin::System => Some(chat::RUNNERS_ALONE),
                     Action::AgentEvents { .. } if origin == Origin::Socket => Some(chat::RUNNERS_ALONE),
                     Action::DispatcherJob { .. } if origin != Origin::System => Some(chat::RUNNERS_ALONE),

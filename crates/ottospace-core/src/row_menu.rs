@@ -304,7 +304,7 @@ impl Model {
             }
             // A web page: open or copy; a file: its path copied (its click reveals it).
             MenuOf::Link(Target::Web(_), _) => &[Item::OpenLink, Item::CopyLink],
-            MenuOf::Link(Target::File(_), _) => &[Item::CopyPath],
+            MenuOf::Link(Target::File(_) | Target::Page(_), _) => &[Item::CopyPath],
             MenuOf::Row(ListRow::Routine(name)) if self.routines.listed.iter().any(|r| r.name == *name) => {
                 &[Item::RoutineFile, Item::DeleteRoutine]
             }
@@ -615,7 +615,7 @@ impl Model {
         {
             let text = match target {
                 Target::Web(url) => url.clone(),
-                Target::File(path) => path.clone(),
+                Target::File(path) | Target::Page(path) => path.clone(),
             };
             effects.push(crate::model::Effect::CopyText { text });
         }

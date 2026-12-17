@@ -2634,6 +2634,11 @@ const MAKERS: &[Make] = &[
         region: g.rng.coin().then(|| g.region()),
     },
     |_| Action::LayoutUndo,
+    |_| Action::AskBarOpen,
+    |_| Action::AskBarClose,
+    |g| Action::AskBarSubmit {
+        text: g.rng.pick(&["open slack", "tile slack and zoom", "zoom left", "undo", "what is next?", ""]).into(),
+    },
     |g| {
         // A few made-up projects, a path sometimes twice.
         let project = |g: &mut Gen| Project {
@@ -5485,6 +5490,8 @@ impl Run {
         let closes = matches!(action, Action::QuitConfirm) && m.confirm.as_ref().is_some_and(|c| c.close.is_some());
         // Decisions' run before the step, and its tab: the user's step may end the run, its tab with it.
         let deciding = m.decisions.is_some();
+        // Nothing left to decide before it: a card skipped in the run comes back once the run ends.
+        let none_left = m.decisions.as_ref().is_some_and(|run| run.queue.is_empty());
         let decisions_tabs: Vec<u32> = m.tabs.iter().filter(|t| t.space == Owner::Decisions).map(|t| t.id).collect();
         let talks = matches!(
             action,
@@ -6518,7 +6525,8 @@ impl Run {
         }
         let made: Vec<u32> = tabs_now.iter().copied().filter(|id| !tabs_before.contains(id)).collect();
         // e.g. a held card moved at their next step, or a card's row clicked: nothing left to decide.
-        let ended = origin == Origin::User && deciding && m.decisions.is_none() && m.decision_queue().is_empty();
+        let ended =
+            origin == Origin::User && deciding && m.decisions.is_none() && (none_left || m.decision_queue().is_empty());
         let closed = tabs_before.iter().any(|id| !tabs_now.contains(id) && !(ended && decisions_tabs.contains(id)));
         let first =
             |id: &u32| m.tabs.iter().find(|tab| tab.id == *id).is_some_and(|tab| !spaces_before.contains(&tab.space));
@@ -6849,7 +6857,10 @@ impl Run {
         if takes && refused.is_none() {
             ensure!(m.tasks.list.len() == task_ids.len() && m.compose.is_some(), "↵ on a row to take filed a task");
         }
-        if let Some((mark, name, _)) = taken.filter(|_| refused.is_none()) {
+        // A name over `MAX_TAG` is no tag (`compose::knows`): it stays in the title.
+        if let Some((mark, name, _)) =
+            taken.filter(|(_, name, _)| refused.is_none() && name.chars().count() <= tasks::MAX_TAG)
+        {
             // Up to the word taken: of two `>repo` the last counts, and one may follow.
             let upto = m.compose.as_ref().map(|field| &field.text()[..field.cursor()]).unwrap_or_default();
             let draft = m.draft(upto);
@@ -7319,11 +7330,15 @@ impl Run {
                     let front = moves.iter().any(|mv| known(mv.window).is_some_and(|w| w.front));
                     ensure!(!agents || (m.desktop().arrange && !front), "{origin:?}'s {action:?} moved {moves:?}");
                 }
+                // Only the user's own words from Ask go to the dispatcher.
+                Effect::AskDispatch { .. } => {
+                    let ask = origin == Origin::User && matches!(action, Action::AskBarSubmit { .. });
+                    ensure!(ask, "{origin:?}'s {action:?} dispatched")
+                }
                 Effect::OpenApp { app } => {
-                    ensure!(
-                        matches!(&action, Action::AppOpen { app: asked, .. } if asked == app),
-                        "{action:?} opened {app:?}"
-                    )
+                    let asked = matches!(&action, Action::AppOpen { app: asked, .. } if asked == app);
+                    let ask = origin == Origin::User && matches!(action, Action::AskBarSubmit { .. });
+                    ensure!(asked || ask, "{action:?} opened {app:?}")
                 }
                 Effect::Activate { id } => {
                     let own = format!("{:?}", Source::Own { id: id.clone() });
@@ -7899,17 +7914,7 @@ impl Run {
                     ensure!(user && picked && held, "{origin:?}'s {action:?} wrote awake {mode:?}")
                 }
                 // A hold is the model's judgement, said once at its change.
-                Effect::KeepAwake { hold } => {
-                    let judged = matches!(
-                        action,
-                        Action::Tick { .. }
-                            | Action::SetPower { .. }
-                            | Action::SetFeatures { .. }
-                            | Action::Awake { .. }
-                            | Action::AwakeUnlocked { .. }
-                    );
-                    ensure!(judged && m.awake.held == *hold, "{origin:?}'s {action:?} held {hold:?}")
-                }
+                Effect::KeepAwake { hold } => ensure!(m.awake.held == *hold, "{origin:?}'s {action:?} held {hold:?}"),
                 // The box's ✎ asks the shell for a capture: the user's alone, as the capture key is.
                 Effect::PenStart => {
                     ensure!(
@@ -9325,6 +9330,18 @@ fn random_actions_keep_the_model_sound_for_long() {
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
 
+/// With tabs in panes, the user's click on the rail cell of a conversation in its pane toggled it
+/// closed and opened the box in the collapsed drawer (seed 341). The drawer stays collapsed.
+#[test]
+fn a_rail_click_on_a_conversation_in_its_pane_leaves_the_drawer_collapsed() {
+    replay(&[
+        set_features(&["pane_tabs", "place_box"]).sent_by(Origin::User),
+        Action::TaskFromLine { line: "a".into(), known: Known::default(), open: true, body: None, by: None }.into(),
+        Action::RailSelect { item: RailItem::Task { id: 1 } }.into(),
+    ])
+    .unwrap();
+}
+
 /// Decisions came on show with its card's conversation collapsed: its pane beside the card
 /// closed as a stale card's, so hiding a space ended a pane (seed 186). The card's own stays.
 #[test]
@@ -9351,6 +9368,20 @@ fn the_cards_own_conversation_stays_when_decisions_comes_on_show() {
         Action::CloseTabAsked { index: Some(0), running: vec![running(2), running(3)] }.into(),
         Action::ZoomOut.into(),
         Action::SpaceHide { index: Some(0) }.sent_by(Origin::Socket),
+    ])
+    .unwrap();
+}
+
+/// A repository named over `MAX_TAG` (its name 994 chars) completed after `>`: the check wanted it read
+/// as the line's repository, but a name that long is no tag by rule (seed 70).
+#[test]
+fn a_repository_named_past_the_longest_tag_completes_as_title_text() {
+    let repo = Repo { name: "q".repeat(994), path: "/code/app-2".into(), branch: None, worktrees: vec![] };
+    replay(&[
+        Action::SetRepos { repos: vec![repo] }.into(),
+        Action::RepoNewTask { path: "/code/app-2".into(), axis: Axis::Right }.into(),
+        Action::ComposeTag { mark: '>' }.sent_by(Origin::System),
+        Action::ComposeComplete.sent_by(Origin::System),
     ])
     .unwrap();
 }
@@ -13467,6 +13498,48 @@ fn seed_1522_the_box_filed_reopens_with_the_line_put_aside() {
         ])
         .sent_by(Origin::System),
         Action::ComposeSubmit { open: true }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// Seed 50: the run ended on the user's step with nothing left but a card skipped in it, which
+/// comes back to the queue then: Decisions' tab closes with the run.
+#[test]
+fn a_run_ended_with_a_skipped_card_left_closes_its_tab() {
+    replay(&[
+        Action::TaskAdd {
+            title: "a".into(),
+            priority: 2,
+            state: State::Triaged,
+            tab: None,
+            assign: Assign { agent: None, paths: vec![], resolved: vec![], skills: vec![] },
+        }
+        .sent_by(Origin::User),
+        Action::TaskAdd {
+            title: "b".into(),
+            priority: 1,
+            state: State::Triaged,
+            tab: None,
+            assign: Assign { agent: None, paths: vec![], resolved: vec![], skills: vec![] },
+        }
+        .sent_by(Origin::User),
+        Action::TaskTalk { id: 1 }.sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
+        Action::AgentStarted { task: Subject::Task(1), session: None, at: 1 }.sent_by(Origin::System),
+        asks(1).sent_by(Origin::System),
+        Action::TaskTalk { id: 2 }.sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
+        Action::AgentStarted { task: Subject::Task(2), session: None, at: 1 }.sent_by(Origin::System),
+        asks(2).sent_by(Origin::System),
+        Action::DecisionsOpen.sent_by(Origin::User),
+        Action::DecisionsSkip { task: 2, ticket: 1 }.sent_by(Origin::User),
+        Action::RemoteSnooze { task: 1, until: 60000 }.sent_by(Origin::Remote(crate::model::remote::Grants {
+            read: true,
+            answer: true,
+            start: true,
+            control: true,
+        })),
+        Action::TaskTalk { id: 4 }.sent_by(Origin::User),
     ])
     .unwrap();
 }

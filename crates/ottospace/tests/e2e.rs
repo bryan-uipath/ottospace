@@ -22,6 +22,7 @@ const CHANGES: (&str, &str) = ("OTTOSPACE_FEATURES", "changes");
 const DIFF_COMMENTS: (&str, &str) = ("OTTOSPACE_FEATURES", "diff_comments");
 const SIDE_QUESTIONS: (&str, &str) = ("OTTOSPACE_FEATURES", "side_questions");
 const LATER: (&str, &str) = ("OTTOSPACE_FEATURES", "later");
+const AWAKE: (&str, &str) = ("OTTOSPACE_FEATURES", "awake");
 
 /// A running ottospace on a private socket. Killed on drop, so a failed assert leaves no window.
 struct Otto {
@@ -13887,6 +13888,35 @@ fn the_meeting_timeline_alerts_and_only_the_user_joins_or_dismisses() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// Stay awake: an agent at work holds the Mac awake on the adapter, at the step it starts; not
+/// on battery, nor with `awake: off` in the settings. A test run holds no assertion: it counts.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn an_agent_at_work_keeps_the_mac_awake_on_the_adapter_alone() {
+    let holds = |o: &Otto| {
+        o.call(json!({"cmd": "task_add", "title": "fix", "state": "running"}));
+        o.call(json!({"cmd": "state"}))["counts"]["awake_holds"].clone()
+    };
+    let otto = Otto::launch_with("awake", &[AWAKE]);
+    assert_eq!(holds(&otto), 1, "on the adapter: held");
+    drop(otto);
+    let otto = Otto::launch_with("awake-battery", &[AWAKE, ("OTTOSPACE_POWER", r#"{"source":"battery"}"#)]);
+    assert_eq!(holds(&otto), 0, "on battery: none");
+    drop(otto);
+    let home = user_folder("awake-off", &json!({"awake": "off"}).to_string());
+    let otto = Otto::launch_with("awake-off", &[AWAKE, ("OTTOSPACE_HOME", home.to_str().unwrap())]);
+    assert_eq!(holds(&otto), 0, "off in the settings: none");
+    drop(otto);
+    // A task kept at work from the run before holds with no step of the user's.
+    let home = user_folder("awake-restored", &json!({"restore_layout": false}).to_string());
+    std::fs::create_dir_all(home.join("tasks")).unwrap();
+    let task = json!({"id": 1, "title": "made-up fix", "state": "running"});
+    std::fs::write(home.join("tasks/1.json"), task.to_string()).unwrap();
+    let otto = Otto::launch_with("awake-restored", &[AWAKE, ("OTTOSPACE_HOME", home.to_str().unwrap())]);
+    let counted = |o: &Otto| o.call(json!({"cmd": "state"}))["counts"]["awake_holds"].clone();
+    otto.wait_for("the restored task's hold", |o| Some(counted(o)).filter(|n| *n == 1));
+}
+
 /// The status bar says the Mac's load (a made-up one: a test run samples none) left of the
 /// agents, and leaves it out first when the window is narrow.
 #[test]
@@ -22185,13 +22215,20 @@ fn a_transcript_starts_pauses_and_stops_by_the_users_hand_alone() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_transcript_names_the_recogniser_hearing_it() {
-    // Apple's by default; Whisper and its model when the flag and the settings choose it.
+    // Apple's by default; Whisper and its model, or Parakeet, when its flag and the settings choose it.
     let whisper = r#"{"repos": [], "restore_layout": false, "features": {"whisper": true},
         "speech": {"engine": "whisper", "whisper_model": "base.en"}}"#;
+    let parakeet = r#"{"repos": [], "restore_layout": false, "features": {"parakeet": true},
+        "speech": {"engine": "parakeet"}}"#;
+    // Asked for with its flag off: Apple's.
+    let parakeet_off = r#"{"repos": [], "restore_layout": false, "speech": {"engine": "parakeet"}}"#;
     let default = r#"{"repos": [], "restore_layout": false}"#;
-    for (name, settings, want) in
-        [("ear-apple", default, "listen-ear:apple"), ("ear-whisper", whisper, "listen-ear:whisper:base.en")]
-    {
+    for (name, settings, want) in [
+        ("ear-apple", default, "listen-ear:apple"),
+        ("ear-whisper", whisper, "listen-ear:whisper:base.en"),
+        ("ear-parakeet", parakeet, "listen-ear:parakeet"),
+        ("ear-parakeet-off", parakeet_off, "listen-ear:apple"),
+    ] {
         let otto = listen_otto_with(name, LISTEN_FIXTURE, settings);
         otto.call(json!({"cmd": "split"}));
         otto.user_click(at(otto.listen_rect("listen-start:1"), 0.5, 0.5));
@@ -23549,6 +23586,43 @@ fn with_web_panes_a_cmd_click_on_a_viewers_link_opens_the_browser() {
     assert_eq!((webs(&reply), reply["counts"]["link_opens"].as_u64()), (0, Some(1)), "⌘: the browser");
     let reply = click_with(&otto, p, &[], true);
     assert_eq!((webs(&reply), reply["counts"]["link_opens"].as_u64()), (1, Some(1)), "a click: a pane");
+}
+
+/// An HTML file's path as code (as a chat writes a report's) opens in a web pane on the user's click.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_click_on_an_html_files_path_in_code_opens_it_in_a_web_pane() {
+    let dir = support::temp(&format!("ottospace-e2e-page-path-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let dir = std::fs::canonicalize(&dir).unwrap();
+    let page = dir.join("made-up-report-with-a-long-name-across-the-line.html");
+    std::fs::write(&page, "<p>A made-up report.</p>").unwrap();
+    let file = dir.join("paths.md");
+    std::fs::write(&file, format!("`{}`\n\nMore text.\n", page.display())).unwrap();
+    let otto = Otto::launch("page-path");
+    otto.call(json!({"cmd": "open_file", "path": file}));
+    viewer_read(&otto, 1, 3);
+    let pane = rect(&otto.drawn()["bounds"]["1"]);
+    // No link's place is in the state: down the pane's top until a right click finds its menu.
+    let p = (0..40)
+        .map(|n| [pane[0] + 60., pane[1] + 4. + f64::from(n) * 4.])
+        .find(|p| {
+            for action in ["down", "up"] {
+                otto.call(
+                    json!({"cmd": "mouse", "action": action, "button": "right", "x": p[0], "y": p[1], "as": "user"}),
+                );
+            }
+            !otto.drawn()["row_menu"].is_null()
+        })
+        .expect("the path's menu");
+    otto.call(json!({"cmd": "key", "keys": "escape", "as": "user"}));
+    let webs = |reply: &Value| {
+        reply["state"]["panes"].as_array().unwrap().iter().filter(|p| p["kind"]["type"] == "web").count()
+    };
+    let reply = click_with(&otto, p, &[], false);
+    assert_eq!(webs(&reply), 0, "a client's click");
+    let reply = click_with(&otto, p, &[], true);
+    assert_eq!((webs(&reply), reply["counts"]["link_opens"].as_u64()), (1, Some(0)), "a pane, not the browser");
 }
 
 /// The fixture's structure as drawn: callouts, footnotes at the foot, task boxes; a code line

@@ -42,6 +42,7 @@ pub enum Feature {
     DiffComments,
     SideQuestions,
     Whisper,
+    Parakeet,
     Remote,
     Agents,
     Later,
@@ -49,10 +50,11 @@ pub enum Feature {
     DesktopTools,
     Awake,
     CookieImport,
+    Ask,
 }
 
 /// Every flag, in the order the docs and the palette list them.
-pub const ALL: [Feature; 20] = [
+pub const ALL: [Feature; 22] = [
     Feature::Routines,
     Feature::PlaceBox,
     Feature::AxMode,
@@ -66,6 +68,7 @@ pub const ALL: [Feature; 20] = [
     Feature::DiffComments,
     Feature::SideQuestions,
     Feature::Whisper,
+    Feature::Parakeet,
     Feature::Remote,
     Feature::Agents,
     Feature::Later,
@@ -73,6 +76,7 @@ pub const ALL: [Feature; 20] = [
     Feature::DesktopTools,
     Feature::Awake,
     Feature::CookieImport,
+    Feature::Ask,
 ];
 
 /// Flags whose feature is stable now or removed (`REMOVED`): a setting of one is ignored, with a warning.
@@ -126,12 +130,14 @@ impl Feature {
             Feature::DiffComments => "diff_comments",
             Feature::SideQuestions => "side_questions",
             Feature::Whisper => "whisper",
+            Feature::Parakeet => "parakeet",
             Feature::Remote => "remote",
             Feature::Later => "later",
             Feature::SayWarm => "say_warm",
             Feature::DesktopTools => "desktop_tools",
             Feature::Awake => "awake",
             Feature::CookieImport => "cookie_import",
+            Feature::Ask => "ask",
         }
     }
 
@@ -139,13 +145,15 @@ impl Feature {
         match self {
             Feature::SideQuestions
             | Feature::Whisper
+            | Feature::Parakeet
             | Feature::Remote
             | Feature::Agents
             | Feature::Later
             | Feature::SayWarm
             | Feature::DesktopTools
             | Feature::Awake
-            | Feature::CookieImport => Stage::Experimental,
+            | Feature::CookieImport
+            | Feature::Ask => Stage::Experimental,
             Feature::Routines
             | Feature::PlaceBox
             | Feature::AxMode
@@ -182,12 +190,14 @@ impl Feature {
             Feature::DiffComments => "Diff comments",
             Feature::SideQuestions => "Side questions (btw)",
             Feature::Whisper => "Whisper speech to text",
+            Feature::Parakeet => "Parakeet speech to text",
             Feature::Remote => "Remote devices (dev transport)",
             Feature::Later => "Later, with a When",
             Feature::SayWarm => "Say's router kept running",
             Feature::DesktopTools => "Desktop tools: agents arrange the desktop's windows",
             Feature::Awake => "Stay awake",
             Feature::CookieImport => "Import sign-ins from Chrome",
+            Feature::Ask => "Ask: quick asks from any app",
         }
     }
 
@@ -241,6 +251,9 @@ impl Feature {
             Feature::Whisper => {
                 "Transcripts and dictation heard by Whisper on this Mac when settings say speech.engine \"whisper\"; its model downloaded once, on your first start"
             }
+            Feature::Parakeet => {
+                "Transcripts and dictation heard by NVIDIA's Parakeet TDT v3 (25 languages) on this Mac's Neural Engine when settings say speech.engine \"parakeet\"; its model downloaded once, on your first start"
+            }
             Feature::Remote => {
                 "A device on your network (a headset's app, or a phone's browser at the URL `ottospace remote` prints) reads your tasks, their workspaces, cards and conversations, answers cards, messages a task's agent and starts tasks, by text or by a spoken clip the Mac turns into words, over plain HTTP and WebSocket with a token (`ottospace remote` prints it). On loopback and the interfaces remote.interfaces names; remote.control lets it type into terminals. No encryption: for your own network or a tailnet"
             }
@@ -258,6 +271,9 @@ impl Feature {
             }
             Feature::CookieImport => {
                 "In the web build, a web pane's ⋯ imports the sites you tick from a Chrome profile into the pane's profile; with it on, every profile keeps session cookies over a quit. Unfinished: no Refresh yet, and the profile keeps them under Chromium's fixed key, not your Keychain (docs/ai/web-sign-in-via-chrome.md)"
+            }
+            Feature::Ask => {
+                "A pop-up for quick asks: \"open Slack\", \"tile Slack and Zoom\" and \"undo\" are done at once (with desktop_tools on), anything else goes to the dispatcher (design: docs/ai/desktop-tools.md)"
             }
         }
     }
@@ -283,12 +299,14 @@ impl Feature {
             Feature::DiffComments => "feature off: diff_comments",
             Feature::SideQuestions => "feature off: side_questions",
             Feature::Whisper => "feature off: whisper",
+            Feature::Parakeet => "feature off: parakeet",
             Feature::Remote => "feature off: remote",
             Feature::Later => "feature off: later",
             Feature::SayWarm => "feature off: say_warm",
             Feature::DesktopTools => "feature off: desktop_tools",
             Feature::Awake => "feature off: awake",
             Feature::CookieImport => "feature off: cookie_import",
+            Feature::Ask => "feature off: ask",
         }
     }
 }
@@ -406,6 +424,7 @@ mod tests {
         let experimental = [
             Feature::SideQuestions,
             Feature::Whisper,
+            Feature::Parakeet,
             Feature::Remote,
             Feature::Agents,
             Feature::Later,
@@ -413,6 +432,7 @@ mod tests {
             Feature::DesktopTools,
             Feature::Awake,
             Feature::CookieImport,
+            Feature::Ask,
         ];
         assert_eq!(Features::default(), Features::all().only(|f| !experimental.contains(&f)), "the previews today");
     }
@@ -458,13 +478,15 @@ mod tests {
                 Feature::DiffComments,
                 Feature::SideQuestions,
                 Feature::Whisper,
+                Feature::Parakeet,
                 Feature::Remote,
                 Feature::Agents,
                 Feature::Later,
                 Feature::SayWarm,
                 Feature::DesktopTools,
                 Feature::Awake,
-                Feature::CookieImport
+                Feature::CookieImport,
+                Feature::Ask
             ])
         );
         let three = Features::default().with(Feature::Routines, true);
@@ -482,16 +504,18 @@ mod tests {
                 .with(Feature::DiffComments, true)
                 .with(Feature::SideQuestions, true)
                 .with(Feature::Whisper, true)
+                .with(Feature::Parakeet, true)
                 .with(Feature::Remote, true)
                 .with(Feature::Agents, true)
                 .with(Feature::Later, true)
                 .with(Feature::SayWarm, true)
                 .with(Feature::DesktopTools, true)
                 .with(Feature::Awake, true)
-                .with(Feature::CookieImport, true),
+                .with(Feature::CookieImport, true)
+                .with(Feature::Ask, true),
             Features::all()
         );
-        let list = " cookie_import,awake,desktop_tools,say_warm,later,agents,remote,whisper,side_questions,diff_comments,changes,suggested_reply,skills,comment_anywhere,task_summaries,pane_tabs,task_names,ax_mode,place_box,routines ";
+        let list = " ask,cookie_import,awake,desktop_tools,say_warm,later,agents,remote,parakeet,whisper,side_questions,diff_comments,changes,suggested_reply,skills,comment_anywhere,task_summaries,pane_tabs,task_names,ax_mode,place_box,routines ";
         assert_eq!(Features::parse_list(list).unwrap(), Features::all());
         assert_eq!(Features::parse_list("").unwrap(), Features(Vec::new()));
         assert_eq!(Features::parse_list("code_city,routines").unwrap(), Features(vec![Feature::Routines]));
@@ -542,13 +566,15 @@ mod tests {
                     ("diff_comments", true),
                     ("side_questions", false),
                     ("whisper", false),
+                    ("parakeet", false),
                     ("remote", false),
                     ("agents", false),
                     ("later", false),
                     ("say_warm", false),
                     ("desktop_tools", false),
                     ("awake", false),
-                    ("cookie_import", false)
+                    ("cookie_import", false),
+                    ("ask", false)
                 ]
             );
             assert_eq!(m.palette.as_ref().map(|p| p.matches()), Some(Vec::new()), "flags, not commands");
@@ -573,7 +599,7 @@ mod tests {
         assert_eq!(wrong("routines", &yes), None);
         assert_eq!(
             wrong("bookmarks", &yes).unwrap(),
-            "\"bookmarks\" is not a feature: the features are routines, place_box, ax_mode, comment_anywhere, task_names, pane_tabs, task_summaries, skills, suggested_reply, changes, diff_comments, side_questions, whisper, remote, agents, later, say_warm, desktop_tools, awake, cookie_import"
+            "\"bookmarks\" is not a feature: the features are routines, place_box, ax_mode, comment_anywhere, task_names, pane_tabs, task_summaries, skills, suggested_reply, changes, diff_comments, side_questions, whisper, parakeet, remote, agents, later, say_warm, desktop_tools, awake, cookie_import, ask"
         );
         assert_eq!(wrong("routines", &serde_json::json!("on")).unwrap(), "\"routines\" must be true or false");
         assert!(retired("tabs", &["tabs"]).unwrap().contains("stable now") && retired("marks", RETIRED).is_some());

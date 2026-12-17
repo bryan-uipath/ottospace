@@ -142,7 +142,7 @@ pub struct Settings {
     /// Dictation's command card: `{"translate": true, "translate_model": "haiku"}`.
     #[serde(default)]
     pub dictation: Option<Dictation>,
-    /// What hears transcripts and dictation (`whisper` flag): `{"engine": "whisper", "whisper_model": "base.en"}`.
+    /// What hears transcripts and dictation (`whisper`, `parakeet` flags): `{"engine": "whisper", "whisper_model": "base.en"}`.
     #[serde(default)]
     pub speech: Option<crate::speech::Speech>,
     /// Short task names (`task_names` flag): `{"runner": "claude", "model": "haiku"}`.
@@ -194,6 +194,13 @@ pub struct Settings {
     /// user picks one in the section's header.
     #[serde(default)]
     pub tasks_view: Option<crate::model::TasksView>,
+    /// Stay awake (`awake` flag): `auto` (default) or `off`. Written when the user picks in the ☕
+    /// menu; a timed On is not kept.
+    #[serde(default)]
+    pub awake: Option<crate::awake::Saved>,
+    /// Stay awake's Keep screen unlocked (default on).
+    #[serde(default)]
+    pub awake_unlocked: Option<bool>,
     /// Which sessions Elsewhere lists: `today`, `week` (default), `month` or `all`. Set by hand:
     /// nothing on screen picks it.
     #[serde(default)]
@@ -923,6 +930,9 @@ fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
         restore_layout,
         restore_apps,
         tasks_view: _,
+        // Told to the core again on each good read.
+        awake: _,
+        awake_unlocked: _,
         sessions_range: _,
         calendar_ics,
         calendar_workday,
@@ -1696,7 +1706,7 @@ mod tests {
             wrong,
             [
                 "features: \"ax_mode\" must be true or false",
-                "features: \"tabs\" is not a feature: the features are routines, place_box, ax_mode, comment_anywhere, task_names, pane_tabs, task_summaries, skills, suggested_reply, changes, diff_comments, side_questions, whisper, remote, agents, later, say_warm, desktop_tools, awake, cookie_import"
+                "features: \"tabs\" is not a feature: the features are routines, place_box, ax_mode, comment_anywhere, task_names, pane_tabs, task_summaries, skills, suggested_reply, changes, diff_comments, side_questions, whisper, parakeet, remote, agents, later, say_warm, desktop_tools, awake, cookie_import, ask"
             ]
         );
         assert!(Settings::parse(r#"{"features": {"tabs": true}}"#).unwrap_err().contains("routines, place_box"));

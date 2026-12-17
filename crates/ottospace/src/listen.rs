@@ -418,7 +418,11 @@ impl Workspace {
                         }
                         Err(why) => Err(why),
                     };
-                    // Stopped while the model came: nothing is captured.
+                    // Loaded before the capture (seconds cold), then stopped while it came: nothing is captured.
+                    let ready = match ready {
+                        Ok(()) => cx.background_executor().spawn(async move { ear.warm() }).await,
+                        Err(why) => Err(why),
+                    };
                     let on = |this: &Workspace| this.model.listen.on.as_ref().is_some_and(|on| on.id == id);
                     let live = match ready {
                         Ok(()) if !this.update(cx, |this, _| on(this)).unwrap_or(false) => Err("stopped".into()),
@@ -944,6 +948,7 @@ impl Workspace {
             let (label, id) = match ear {
                 Ear::Apple => ("Apple".to_string(), "apple".to_string()),
                 Ear::Whisper(model) => (format!("Whisper {}", model.name), format!("whisper:{}", model.name)),
+                Ear::Parakeet => ("Parakeet v3".to_string(), "parakeet".to_string()),
             };
             // Marked only in a test run: a mark is a sneak target, and the chip does nothing.
             let test_run = std::env::var_os("OTTOSPACE_E2E").is_some();
