@@ -553,7 +553,7 @@ Design note: `docs/ai/attention/plan.md`.
   reason; a licence outside the allow-list goes in `exceptions`, by crate, never in `allow`.
 - Dependency cooldown: `.cargo/config.toml` resolves only versions published 7 days ago or more
   (`global-min-publish-age`, Cargo 1.100; older Cargo ignores it:
-  `rust-version = "1.100"` fails its builds, but its `cargo update` still resolves fresh releases).
+  `rust-version = "1.100"` fails builds with an older rustc, not an older Cargo's `cargo update`).
   Every cargo build, test, clippy and run in a workflow passes `--locked` (`cargo --locked e2e-apps` for an alias), so CI
   fails on a stale `Cargo.lock` instead of resolving. `.github/dependabot.yml`: cargo,
   github-actions and `sdk/` npm, weekly, 7-day cooldown, minor and patch grouped, at most 2 open
