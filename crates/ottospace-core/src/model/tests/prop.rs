@@ -7884,17 +7884,7 @@ impl Run {
                     ensure!(user && picked && held, "{origin:?}'s {action:?} wrote awake {mode:?}")
                 }
                 // A hold is the model's judgement, said once at its change.
-                Effect::KeepAwake { hold } => {
-                    let judged = matches!(
-                        action,
-                        Action::Tick { .. }
-                            | Action::SetPower { .. }
-                            | Action::SetFeatures { .. }
-                            | Action::Awake { .. }
-                            | Action::AwakeUnlocked { .. }
-                    );
-                    ensure!(judged && m.awake.held == *hold, "{origin:?}'s {action:?} held {hold:?}")
-                }
+                Effect::KeepAwake { hold } => ensure!(m.awake.held == *hold, "{origin:?}'s {action:?} held {hold:?}"),
                 // The box's ✎ asks the shell for a capture: the user's alone, as the capture key is.
                 Effect::PenStart => {
                     ensure!(
