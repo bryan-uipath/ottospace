@@ -332,6 +332,8 @@ export type PaneKind =
   | { type: "web_tools"; of: number }
   /** The accessibility inspector on pane `of` (tabs in panes): its rows are `state.inspector`'s. */
   | { type: "inspector"; of: number }
+  /** The code city of its tab's checkout (the palette's Code City). */
+  | { type: "city" }
   /** A conversation in its pane (tabs in panes): a task's, or a session's no task owns. */
   | { type: "conversation"; subject: Subject }
   /** A page of ottospace's own: a routine run's HTML report, by its task, or an HTML file opened (`open_file`). */
@@ -1604,6 +1606,8 @@ export type PickItem =
   | { type: "web" }
   /** "File…": the open panel, then the file in a viewer. */
   | { type: "file" }
+  /** "Code city": a city pane of the checkout on show; listed only where there is one. */
+  | { type: "city" }
   /** A running app. Choosing it lists its windows: the picker's second step (`Picker.app`). */
   | { type: "app"; name: string }
   /** The second step's first row: a new window of `app`, opened by its recipe, owned. */

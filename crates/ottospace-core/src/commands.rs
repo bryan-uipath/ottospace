@@ -115,6 +115,7 @@ commands! {
     CloseTab: "Close Tab", Tabs;
     RenameTab: "Rename Tab", Tabs;
     FileExplorer: "File Explorer", Panes;
+    CodeCity: "Code City", Panes;
     FileExplorerBelow: "File Explorer Below", Panes;
     ReviewChanges: "Review Changes", Panes;
     ShowChanges: "Show Changes", View;

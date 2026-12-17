@@ -7222,7 +7222,8 @@ impl Workspace {
         let apps = self.apps.iter().map(|app| PickItem::App { name: app.name.clone() });
         // A test run's made-up running apps (it runs none of its own).
         let apps = apps.chain(pick::fixture_apps().into_iter().map(|app| PickItem::App { name: app.name }));
-        let items = [PickItem::Terminal, PickItem::File, PickItem::Web].into_iter().chain(apps).collect();
+        let items =
+            [PickItem::Terminal, PickItem::File, PickItem::City, PickItem::Web].into_iter().chain(apps).collect();
         self.offer_installed(cx);
         self.dispatch(Action::OpenPicker { axis, new_tab, items }, self.input, window, cx);
     }
@@ -7364,6 +7365,7 @@ impl Workspace {
             let (tag, color) = match item {
                 PickItem::Terminal => ("TERM", theme::PRIMARY),
                 PickItem::File => ("FILE", theme::PRIMARY),
+                PickItem::City => ("CITY", theme::PRIMARY),
                 PickItem::Web => ("WEB", theme::PRIMARY),
                 PickItem::App { .. } => ("APP", theme::APP),
                 PickItem::Closed { .. } => ("APP", theme::MUTED),
@@ -8111,6 +8113,11 @@ impl Workspace {
             Kind::Page { page } => self.model.page_title(page),
             Kind::Conversation { subject } => self.model.named(subject),
             Kind::Inspector { .. } => "Inspector".into(),
+            // `City · app`: its tab's checkout.
+            Kind::City => {
+                let folder = self.model.empty_folder(ottospace_core::model::city::At::Pane(pane.id));
+                folder.map_or_else(|| "City".into(), |dir| format!("City · {}", viewer::name_and_dir(dir).0))
+            }
         }
     }
 
@@ -9510,6 +9517,13 @@ impl Workspace {
                 // A slot that waits says what for, and what it offers.
                 Kind::Slot { .. } if let Some(body) = self.slot_body(id, cx) => body,
                 Kind::Decision => self.decision_body(cx),
+                // Its tab's city, as an empty place's, without the hints over it.
+                Kind::City => {
+                    let floor = home::Floor::Pane(id);
+                    let at = ottospace_core::model::city::At::Pane(id);
+                    let city = self.render_city(floor, at, self.lattice(floor), cx);
+                    div().relative().size_full().overflow_hidden().child(city).into_any_element()
+                }
                 _ => {
                     // A pane a mark's tab could not fill says why.
                     let why = self.unfilled_why(id).map(|why| div().text_sm().text_color(rgb(theme::MUTED)).child(why));
@@ -10742,6 +10756,7 @@ fn label_of(kind: &Kind, title: String) -> SharedString {
         Kind::Page { .. } => "Page".into(),
         Kind::Conversation { .. } => "Conversation".into(),
         Kind::Inspector { .. } => "Inspector".into(),
+        Kind::City => "City".into(),
     }
 }
 
@@ -11366,6 +11381,9 @@ impl Workspace {
             .on_action(cx.listener(|this, _: &crate::commands::FileExplorer, window, cx| {
                 this.dispatch(Action::ExplorerOpen { root: None, axis: Axis::Right }, this.input, window, cx);
             }))
+            .on_action(cx.listener(|this, _: &crate::commands::CodeCity, window, cx| {
+                this.dispatch(Action::CityPane { axis: Axis::Right }, this.input, window, cx);
+            }))
             .on_action(cx.listener(|this, _: &crate::commands::FileExplorerBelow, window, cx| {
                 this.dispatch(Action::ExplorerOpen { root: None, axis: Axis::Down }, this.input, window, cx);
             }))
@@ -11572,7 +11590,8 @@ impl Render for Workspace {
         self.caps_drawn.set(held);
         self.home.borrow_mut().keep_floors(|floor| match floor {
             home::Floor::Main => true,
-            home::Floor::Pane(id) => self.model.pane(id).is_some(),
+            // An empty pane's alone: one filled since (a city pane) keeps no hints' bounds.
+            home::Floor::Pane(id) => self.model.pane(id).is_some_and(|p| p.kind == Kind::Empty),
         });
         // Zoomed out at rest the tiles cover the panes area: the tab under them is not drawn.
         let (zoom, covered) = self.render_zoom(window, cx);

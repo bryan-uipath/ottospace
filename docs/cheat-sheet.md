@@ -66,6 +66,7 @@ ottospace            # opens on the Repos list
 | Open a building's file (viewer) or a district's folder (terminal) | Double-click it |
 | Make a folder of the city quieter (`archives`, `old`) | `city_draw` in the settings: `{"*": {"archives": "small"}}`: a quarter of the ground, low and muted |
 | See the city behind a terminal, explorer, file viewer or conversation pane | `opacity` under 1 (0.6 to 1) in the settings: the tab's city shows through, dimmed, unnamed |
+| The code city in a pane | ⌘E Code city (or ⌘⇧P Code City): the checkout's city beside the focused pane (no city behind then). `city_beside_task: true` opens one beside each new task |
 | Move the city's camera | Middle drag (wheel held) pans, wheel zooms, left drag turns; trackpad: scroll pans, ⌥ scroll turns, ⌘ scroll zooms. Esc mid-drag puts it back; Reset view (its corner) brings back the overseeing view |
 | Fill the whole display, over the menu bar and Dock | ⌃⌘F, the green button, or the expand button at the top right (again to restore) |
 

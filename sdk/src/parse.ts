@@ -588,6 +588,7 @@ function paneKind(value: unknown, at: string): PaneKind {
   if (o.type === "web") return { type: "web" };
   if (o.type === "web_tools") return { type: "web_tools", of: num(o.of, `${at}.of`) };
   if (o.type === "inspector") return { type: "inspector", of: num(o.of, `${at}.of`) };
+  if (o.type === "city") return { type: "city" };
   if (o.type === "conversation") return { type: "conversation", subject: subject(o.subject, `${at}.subject`) };
   if (o.type === "page") {
     const p = fields(o.page, `${at}.page`);
@@ -2213,6 +2214,7 @@ function pickItem(value: unknown, at: string): PickItem {
   if (o.type === "terminal") return { type: "terminal" };
   if (o.type === "web") return { type: "web" };
   if (o.type === "file") return { type: "file" };
+  if (o.type === "city") return { type: "city" };
   if (o.type === "app") return { type: "app", name: str(o.name, `${at}.name`) };
   if (o.type === "new_window") {
     const bundle = orNull(str)(o.bundle, `${at}.bundle`);

@@ -100,6 +100,9 @@ pub enum Kind {
     /// The accessibility inspector on pane `of` (`pane_tabs`), beside it. Never made from an
     /// action's kind: the inspector's opening makes it (`settle_inspector_pane`).
     Inspector { of: PaneId },
+    /// The code city of its tab's folder, as an empty place draws it, without the hints
+    /// (`Action::CityPane`). Its tab draws no second city behind its panes (`behind_tab`).
+    City,
 }
 
 impl Kind {
@@ -119,6 +122,7 @@ impl Kind {
             Kind::Page { .. } => "page",
             Kind::Conversation { .. } => "conversation",
             Kind::Inspector { .. } => "inspector",
+            Kind::City => "city",
         }
     }
 }
@@ -524,6 +528,9 @@ pub enum PickItem {
     Web,
     /// "File…": the open panel, then the file in a viewer.
     File,
+    /// "Code city": a city pane of the checkout on show (`Action::CityPane`). Listed only where
+    /// there is one.
+    City,
     /// A running app, by name. Choosing it lists its windows: the picker's second step.
     App {
         name: String,
@@ -582,6 +589,7 @@ impl PickItem {
             PickItem::Terminal => "Terminal",
             PickItem::Web => "Web page",
             PickItem::File => "File…",
+            PickItem::City => "Code city",
             PickItem::NewWindow { .. } => "New window",
             PickItem::App { name } | PickItem::Closed { name, .. } | PickItem::Sound { name, .. } => name,
             PickItem::Window { title, .. } if title.is_empty() => "Untitled window",
@@ -2026,6 +2034,11 @@ pub enum Action {
     /// show), beside the focused pane. Only a checkout the Repos section lists.
     ExplorerOpen {
         root: Option<String>,
+        axis: Axis,
+    },
+    /// The palette's Code City: a pane of the code city of the checkout on show, beside the
+    /// focused pane. Only where a checkout the Repos section lists is on show.
+    CityPane {
         axis: Axis,
     },
     /// What the shell listed of folder `dir` (from the root, `""` itself) of explorer `pane`;
@@ -3940,6 +3953,7 @@ impl Action {
             | Action::ViewerPan { .. }
             | Action::ViewerPlay { .. }
             | Action::ExplorerOpen { .. }
+            | Action::CityPane { .. }
             | Action::ExplorerListed { .. }
             | Action::ExplorerMarks { .. }
             | Action::ExplorerKey { .. }
@@ -4566,6 +4580,7 @@ impl Action {
             | Action::ViewerPan { .. }
             | Action::ViewerPlay { .. }
             | Action::ExplorerOpen { .. }
+            | Action::CityPane { .. }
             | Action::ExplorerListed { .. }
             | Action::ExplorerMarks { .. }
             | Action::ExplorerKey { .. }
@@ -5737,6 +5752,9 @@ pub struct Model {
     /// `opacity`, kept in range (`Settings::opacity`).
     #[serde(skip)]
     opacity: f32,
+    /// `city_beside_task`: a new task's conversation pane opens with a city pane beside it.
+    #[serde(skip)]
+    pub(crate) city_beside_task: bool,
     /// Sessions the user hid. Kept between runs, in their own file.
     #[serde(skip)]
     hidden: Vec<sessions::Hidden>,
@@ -6220,6 +6238,7 @@ impl Default for Model {
             in_panes: Vec::new(),
             session_quiet_ms: sessions::QUIET_MS,
             opacity: 1.,
+            city_beside_task: false,
             hidden: Vec::new(),
             cards_live: Vec::new(),
             hidden_peek: false,
@@ -9138,8 +9157,12 @@ impl Model {
                     self.mark_remove(id);
                 }
             }
-            Action::OpenPicker { axis, new_tab, items } => {
+            Action::OpenPicker { axis, new_tab, mut items } => {
                 self.leave(effects);
+                // No checkout on show, or a new tab (it keeps no checkout): no city to open.
+                if new_tab || self.checkout_to_open(None, "", &mut Vec::new()).is_none() {
+                    items.retain(|item| *item != PickItem::City);
+                }
                 let installed = offered(&self.installed.0, &self.installed.1, &items);
                 let (query, transcribe, start) = (Field::new("", MAX_FILTER), false, None);
                 let app = None;
@@ -9246,6 +9269,12 @@ impl Model {
                     Some(PickItem::Window { app, window, .. }) => self.pick_window(&picker, app, window, effects),
                     Some(PickItem::NewWindow { app, bundle, menu_item }) => {
                         self.pick_new_window(&picker, app, bundle, menu_item, effects)
+                    }
+                    // The user's alone, as a palette command: a client opens no city.
+                    Some(PickItem::City) => {
+                        if self.by_user {
+                            self.city_pane(picker.axis, effects);
+                        }
                     }
                     // The shell asks which file (the open panel), then sends `OpenFile` as the user's.
                     Some(PickItem::File) => {
@@ -9755,6 +9784,7 @@ impl Model {
             Action::ViewerPan { pane, by } => self.viewer_pan(pane, by),
             Action::ViewerPlay { pane, play } => self.viewer_play(pane, play),
             Action::ExplorerOpen { root, axis } => self.explorer_open(root, axis, effects),
+            Action::CityPane { axis } => self.city_pane(axis, effects),
             Action::ExplorerListed { pane, dir, entries, cut } => self.explorer_listed(pane, dir, entries, cut),
             Action::ExplorerMarks { pane, marks, lines } => self.explorer_marks(pane, marks, lines),
             Action::ExplorerKey { key } => self.explorer_key(&key, effects),
@@ -11421,7 +11451,8 @@ impl Model {
                 | Kind::WebTools { .. }
                 | Kind::Page { .. }
                 | Kind::Conversation { .. }
-                | Kind::Inspector { .. } => {}
+                | Kind::Inspector { .. }
+                | Kind::City => {}
                 Kind::Terminal => {
                     let info = self.terminals.iter().find(|info| info.pane == pane.id);
                     let cwd = info.and_then(|info| info.cwd.clone()).or(pane.cwd.clone());
@@ -14164,6 +14195,7 @@ impl Model {
             Kind::Page { .. } => Some("a page"),
             Kind::Conversation { .. } => Some("a conversation"),
             Kind::Inspector { .. } => Some("the accessibility inspector"),
+            Kind::City => Some("a code city"),
         };
         if let Some(kind) = kind {
             return Some(format!("pane {id} is {kind}: fit is for an app pane whose window refused the pane's size"));
@@ -14218,6 +14250,7 @@ impl Model {
         self.act(Action::SessionsRange { range: settings.sessions_range.unwrap_or_default() }, effects);
         self.act(Action::SessionQuiet { ms: settings.quiet_ms() }, effects);
         self.opacity = settings.opacity();
+        self.city_beside_task = settings.city_beside_task.unwrap_or(false);
         // For app panes from now: a level set is kept.
         self.agent.default = settings.agent_mode.unwrap_or(crate::agent_mode::Level::Act);
         self.desktop.arrange = settings.desktop_arrange.unwrap_or(true);
@@ -15431,6 +15464,7 @@ mod tests {
         Action::ViewerPan { .. },
         Action::ViewerPlay { .. },
         Action::ExplorerOpen { .. },
+        Action::CityPane { .. },
         Action::ExplorerListed { .. },
         Action::ExplorerMarks { .. },
         Action::ExplorerKey { .. },
@@ -15987,6 +16021,7 @@ mod tests {
             Action::ViewerPan { pane: 1, by: [4., 0.] },
             Action::ViewerPlay { pane: None, play: false },
             Action::ExplorerOpen { root: None, axis: Axis::Right },
+            Action::CityPane { axis: Axis::Right },
             Action::ExplorerListed { pane: 1, dir: String::new(), entries: None, cut: false },
             Action::ExplorerMarks { pane: 1, marks: vec![], lines: vec![] },
             Action::ExplorerKey { key: "down".into() },

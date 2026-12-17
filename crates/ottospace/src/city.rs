@@ -2051,6 +2051,9 @@ impl Workspace {
                 _ => div().into_any_element(),
             }
         };
+        // A city pane has no hints over it: its city in the middle, not low under them.
+        let centred =
+            matches!(at, At::Pane(pane) if self.model.pane(pane).is_some_and(|p| p.kind == ottospace_core::Kind::City));
         let picture = canvas(
             move |floor_bounds, window, _| {
                 if easing {
@@ -2137,9 +2140,11 @@ impl Workspace {
                 // `developer.city_frame`: where the fitted city's middle sits, a share of the room
                 // between the head and the foot; `lower` is of the whole picture's.
                 let frame = crate::config::live().developer.city_frame;
-                let middle = frame
-                    .filter(|f| (0.3..=0.8).contains(f))
-                    .unwrap_or(0.5 + if foot > px(0.) { scene::FOOT_LOWER } else { scene::LOWER });
+                let middle = frame.filter(|f| (0.3..=0.8).contains(f)).unwrap_or(match () {
+                    _ if centred => 0.5,
+                    _ if foot > px(0.) => 0.5 + scene::FOOT_LOWER,
+                    _ => 0.5 + scene::LOWER,
+                });
                 let share = |v: Pixels| f32::from(v) / h.max(1.);
                 let (lower, room) = scene::framed(middle, share(head), share(foot));
                 let mut key = Some(Key {
