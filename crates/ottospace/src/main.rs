@@ -2383,6 +2383,8 @@ impl Workspace {
         this.stored = this.kept_tasks(); // what was read needs no writing back
         this.restore_key_use();
         this.restore_marks(cx);
+        // The user's folder, for a `~/path` typed in a web address.
+        this.tell_terminals();
         // After the tasks and marks it names; the windows a run left were given back already.
         if !this.restore_layout(window, cx) && hosting {
             // Repos is the way in while there are no panes: most work starts in a repository.

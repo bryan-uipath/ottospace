@@ -217,6 +217,16 @@ pub fn address(typed: &str) -> Option<String> {
     web_url(&format!("{scheme}://{typed}"))
 }
 
+/// A typed `~/path` as the path in the user's folder `home`: `~/r/a.html` → `/Users/me/r/a.html`.
+/// Anything else, or no home known, as typed.
+fn in_home(typed: &str, home: Option<&str>) -> String {
+    let typed = typed.trim();
+    match (typed.strip_prefix('~'), home) {
+        (Some(rest), Some(home)) if rest.is_empty() || rest.starts_with('/') => format!("{home}{rest}"),
+        _ => typed.to_string(),
+    }
+}
+
 impl Model {
     /// The user's ⌘B or ⌘⇧B (`axis` its way): a web pane beside the focused one, its address to
     /// type. ⌘B on a web pane: that pane's address.
@@ -287,7 +297,7 @@ impl Model {
     /// ↵ in the address: an address goes (`Effect::WebLoad`) and is the pane's; anything else
     /// leaves the field open, as typed, and the toast says why.
     pub(crate) fn web_address_submit(&mut self, pane: PaneId, typed: &str, effects: &mut Vec<Effect>) {
-        let Some(url) = address(typed) else {
+        let Some(url) = address(&in_home(typed, self.home.as_deref())) else {
             return effects.push(Effect::Notice { text: NOT_AN_ADDRESS.into() });
         };
         self.mark_input = None;
@@ -530,6 +540,25 @@ mod tests {
         // The page says it is there: kept.
         m.update(Action::WebAt { pane, url: file.clone() });
         assert_eq!(url(&m, pane), Some(file));
+        // A path in the user's folder as a chat writes it: `~/…`.
+        m.update(Action::SetTerminals { terminals: Vec::new(), home: Some("/Users/me".into()) });
+        m.update(Action::WebAddressEdit { pane });
+        m.update(Action::FieldEdit { edit: Edit::Insert(" ~/r/index.html".into()) });
+        let effects = m.update(Action::MarkSubmit);
+        assert!(
+            effects.contains(&Effect::WebLoad { pane, url: "file:///Users/me/r/index.html".into() }),
+            "{effects:?}"
+        );
+    }
+
+    #[test]
+    fn a_tilde_is_the_users_folder_only_as_a_paths_start() {
+        let home = Some("/Users/me");
+        assert_eq!(in_home("~/a b.html", home), "/Users/me/a b.html");
+        assert_eq!(in_home("~", home), "/Users/me");
+        assert_eq!(in_home("~bob/a.html", home), "~bob/a.html");
+        assert_eq!(in_home("~/a.html", None), "~/a.html");
+        assert_eq!(in_home("example.com/~/a", home), "example.com/~/a");
     }
 
     #[test]
