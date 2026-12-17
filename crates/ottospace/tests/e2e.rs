@@ -13986,7 +13986,7 @@ fn the_cup_in_the_status_bar_picks_what_keeps_the_mac_awake() {
     };
     let menu = open(&otto);
     let labels: Vec<&str> = menu["items"].as_array().unwrap().iter().filter_map(|i| i["label"].as_str()).collect();
-    let rows = ["Off", "✓ Auto · no agent working", "On for 1 hour", "On for 4 hours", "On for 8 hours"];
+    let rows = ["Off", "✓ Auto · nothing at work or due", "On for 1 hour", "On for 4 hours", "On for 8 hours"];
     assert_eq!(labels, [&rows[..], &["✓ Keep screen unlocked"]].concat(), "{menu}");
     assert!(rect(&menu["items"][5]["rect"])[1] < p[1], "opens above the bar: {menu}");
     // On for 4 hours: held, the screen kept unlocked, its time left beside the cup.
