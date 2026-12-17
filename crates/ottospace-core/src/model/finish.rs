@@ -617,6 +617,28 @@ impl Model {
         true
     }
 
+    /// The user's Resume of a task whose own worktree went outside ottospace (a lander's
+    /// `git worktree remove`): git adds it back where it was, and its session goes on there
+    /// (`readded`). True if one is asked for.
+    pub(super) fn regain_worktree(&mut self, id: TaskId, effects: &mut Vec<Effect>) -> bool {
+        let Some(made) = self.tasks.get(id).and_then(|t| t.made.clone()).filter(|made| !made.removed) else {
+            return false;
+        };
+        // Its repository listed, the worktree not among its own: gone.
+        let repo = self.repos.iter().find(|repo| repo.path == made.repo);
+        if !repo.is_some_and(|repo| repo.worktrees.iter().all(|tree| tree.path != made.path)) {
+            return false;
+        }
+        if let Some(task) = self.tasks.list.iter_mut().find(|t| t.id == id) {
+            task.made = Some(crate::tasks::Made { removed: true, ..made });
+        }
+        let asked = self.readd_worktree(id, effects);
+        if asked && !self.finish.resume.contains(&id) {
+            self.finish.resume.push(id);
+        }
+        asked
+    }
+
     /// Git's answer for a worktree asked for at `asked`: true if an Undo asked for it. Added
     /// (`WorktreeAdded`), its task's again; it opens nothing.
     /// Its workspaces' default is the worktree again, and a task opened again goes on with its session.
@@ -1211,6 +1233,47 @@ mod tests {
         assert_eq!(m.spaces.len(), spaces, "no workspace opened for it");
         assert_eq!(m.tasks.get(1).and_then(|t| t.made.as_ref()).map(|made| made.removed), Some(false));
         assert_eq!((state(&m, 1), m.task_worktree(1)), (Some(State::NeedsYou), Some(WORKTREE)));
+    }
+
+    /// Its worktree removed outside ottospace (a lander), its agent ended: the user's Resume adds
+    /// it back where it was, then goes on with its session there, not in a folder that is gone.
+    #[test]
+    fn resume_of_a_task_whose_worktree_went_adds_it_back_then_resumes() {
+        let mut m = in_its_worktree();
+        m.update(Action::AgentExited { task: ONE }.sent_by(Origin::System));
+        m.update(Action::SetRepos { repos: app(&[]) }.sent_by(Origin::System));
+        let effects = m.update(Action::TalkStart);
+        let add = Effect::AddWorktree {
+            repo: "/code/app".into(),
+            branch: "swift-robin".into(),
+            path: WORKTREE.into(),
+            root: ROOT.into(),
+            fresh: false,
+        };
+        assert!(effects.contains(&add), "{effects:?}");
+        assert!(!effects.iter().any(|e| matches!(e, Effect::StartAgent { .. })), "nothing starts in a gone folder");
+        let made = Action::WorktreeAdded {
+            repo: "/code/app".into(),
+            path: WORKTREE.into(),
+            asked: WORKTREE.into(),
+            fresh: false,
+            repos: app(&[WORKTREE]),
+        };
+        let effects = m.update(made.sent_by(Origin::System));
+        let resumed = effects.iter().any(|e| {
+            matches!(e, Effect::StartAgent { start: crate::agents::Start::Resume { .. }, cwd: Some(cwd), .. } if cwd == WORKTREE)
+        });
+        assert!(resumed, "{effects:?}");
+        assert_eq!(m.tasks.get(1).and_then(|t| t.made.as_ref()).map(|made| made.removed), Some(false));
+        // Listed still: a Resume starts at once, nothing added.
+        m.update(Action::AgentExited { task: ONE }.sent_by(Origin::System));
+        let effects = m.update(Action::TalkStart);
+        assert!(!effects.iter().any(|e| matches!(e, Effect::AddWorktree { .. })), "{effects:?}");
+        // A client's start adds nothing back: only the user's Resume.
+        m.update(Action::SetRepos { repos: app(&[]) }.sent_by(Origin::System));
+        m.update(Action::AgentExited { task: ONE }.sent_by(Origin::System));
+        let effects = m.update(Action::TalkStart.sent_by(Origin::Socket));
+        assert!(!effects.iter().any(|e| matches!(e, Effect::AddWorktree { .. })), "{effects:?}");
     }
 
     /// Git kept it for its changes, after the user's Done: "Remove this worktree?". Yes (the

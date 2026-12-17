@@ -10642,6 +10642,11 @@ impl Model {
         };
         // Asked to go on with it (Resume, Take over): never looked at in place, it gets its space.
         let asked = start;
+        // Its own worktree gone: back first, then its session goes on there (`readded`).
+        let start = match &subject {
+            Subject::Task(id) if start && self.by_user => !self.regain_worktree(*id, effects),
+            _ => start,
+        };
         let brief = match &subject {
             Subject::Task(id) => match self.tasks.get(*id) {
                 Some(task) => task.materials_dir().map(str::to_string),
