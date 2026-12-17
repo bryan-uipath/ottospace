@@ -5477,7 +5477,7 @@ impl Run {
         // Decisions' run before the step, and its tab: the user's step may end the run, its tab with it.
         let deciding = m.decisions.is_some();
         // Nothing left to decide before it: a card skipped in the run comes back once the run ends.
-        let none_left = m.decision_queue().is_empty();
+        let none_left = m.decisions.as_ref().is_some_and(|run| run.queue.is_empty());
         let decisions_tabs: Vec<u32> = m.tabs.iter().filter(|t| t.space == Owner::Decisions).map(|t| t.id).collect();
         let talks = matches!(
             action,
@@ -13473,45 +13473,11 @@ fn a_run_ended_with_a_skipped_card_left_closes_its_tab() {
         Action::TaskTalk { id: 1 }.sent_by(Origin::User),
         Action::TalkStart.sent_by(Origin::User),
         Action::AgentStarted { task: Subject::Task(1), session: None, at: 1 }.sent_by(Origin::System),
-        Action::AgentEvents {
-            task: Subject::Task(1),
-            events: vec![
-                Said::TurnStarted,
-                Said::Permission {
-                    ticket: 1,
-                    tool: "AskUserQuestion".into(),
-                    label: "AskUserQuestion".into(),
-                    detail: Text::new(&"x".repeat(0)),
-                    len: 0,
-                    cut: false,
-                    claim: Text::new(&"x".repeat(0)),
-                    questions: vec![crate::ask::tests::question(2, false)],
-                },
-            ],
-            at: 5,
-        }
-        .sent_by(Origin::System),
+        asks(1).sent_by(Origin::System),
         Action::TaskTalk { id: 2 }.sent_by(Origin::User),
         Action::TalkStart.sent_by(Origin::User),
         Action::AgentStarted { task: Subject::Task(2), session: None, at: 1 }.sent_by(Origin::System),
-        Action::AgentEvents {
-            task: Subject::Task(2),
-            events: vec![
-                Said::TurnStarted,
-                Said::Permission {
-                    ticket: 1,
-                    tool: "AskUserQuestion".into(),
-                    label: "AskUserQuestion".into(),
-                    detail: Text::new(&"x".repeat(0)),
-                    len: 0,
-                    cut: false,
-                    claim: Text::new(&"x".repeat(0)),
-                    questions: vec![crate::ask::tests::question(2, false)],
-                },
-            ],
-            at: 5,
-        }
-        .sent_by(Origin::System),
+        asks(2).sent_by(Origin::System),
         Action::DecisionsOpen.sent_by(Origin::User),
         Action::DecisionsSkip { task: 2, ticket: 1 }.sent_by(Origin::User),
         Action::RemoteSnooze { task: 1, until: 60000 }.sent_by(Origin::Remote(crate::model::remote::Grants {
