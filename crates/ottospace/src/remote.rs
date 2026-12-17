@@ -424,6 +424,7 @@ impl Workspace {
             // As read for the Repos section: the device's read runs no gh.
             Ask::Prs => ok(json!({ "repos": model.remote_prs() })),
             Ask::Agents => ok(json!({ "agents": model.remote_agents() })),
+            Ask::Routines => ok(json!(model.remote_routines())),
             Ask::Conversation(task) => {
                 model.remote_conversation(task).map_or(refused(Refused::NotFound), |c| ok(json!(c)))
             }

@@ -16,6 +16,8 @@ pub enum Route {
     Prs,
     /// `GET agents`: each live agent session, what it does now.
     Agents,
+    /// `GET routines`: the Routines section's rows. Read-only.
+    Routines,
     /// `GET tasks/<id>/conversation`.
     Conversation(u32),
     /// One `tools` row's calls, by its `group`.
@@ -89,6 +91,7 @@ pub fn route(method: &str, target: &str, token: &str) -> Result<Route, u16> {
         ["cards"] => (Route::Cards, false),
         ["prs"] => (Route::Prs, false),
         ["agents"] => (Route::Agents, false),
+        ["routines"] => (Route::Routines, false),
         ["tasks", task, "conversation"] => (Route::Conversation(id(task)?), false),
         ["tasks", task, "conversation", "tools", group] => {
             (Route::ToolCalls { task: id(task)?, group: group.parse().map_err(|_| 404u16)? }, false)
@@ -171,6 +174,8 @@ mod tests {
         assert_eq!(r("GET", "/v1/tok/cards"), Ok(Route::Cards));
         assert_eq!(r("GET", "/v1/tok/prs"), Ok(Route::Prs));
         assert_eq!(r("GET", "/v1/tok/agents"), Ok(Route::Agents));
+        assert_eq!(r("GET", "/v1/tok/routines"), Ok(Route::Routines));
+        assert_eq!(r("POST", "/v1/tok/routines"), Err(405));
         assert_eq!(r("GET", "/v1/tok/tasks/3/conversation"), Ok(Route::Conversation(3)));
         assert_eq!(r("GET", "/v1/tok/tasks/3/workspace"), Ok(Route::Workspace(3)));
         assert_eq!(r("GET", "/v1/tok/tasks/3/conversation/tools/41"), Ok(Route::ToolCalls { task: 3, group: 41 }));
