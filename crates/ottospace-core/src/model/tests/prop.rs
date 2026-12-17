@@ -7924,7 +7924,10 @@ impl Run {
                 }
                 Effect::SaveAwake { mode, unlocked } => {
                     let held = m.awake.mode.saved() == *mode && m.awake.unlocked == *unlocked;
-                    let picked = matches!(action, Action::Awake { .. } | Action::AwakeUnlocked { .. });
+                    // Its own action, or a row of the ☕ menu that stands for one.
+                    let pick =
+                        |a: Option<&Action>| matches!(a, Some(Action::Awake { .. } | Action::AwakeUnlocked { .. }));
+                    let picked = pick(Some(&action)) || pick(menu_chose.as_ref());
                     ensure!(user && picked && held, "{origin:?}'s {action:?} wrote awake {mode:?}")
                 }
                 // A hold is the model's judgement, said once at its change.
@@ -9396,6 +9399,16 @@ fn a_repository_named_past_the_longest_tag_completes_as_title_text() {
         Action::RepoNewTask { path: "/code/app-2".into(), axis: Axis::Right }.into(),
         Action::ComposeTag { mark: '>' }.sent_by(Origin::System),
         Action::ComposeComplete.sent_by(Origin::System),
+    ])
+    .unwrap();
+}
+
+/// A pick in the ☕ menu writes the settings as `Awake` does: its check took only the direct action.
+#[test]
+fn a_pick_in_the_awake_menu_saves_it() {
+    replay(&[
+        Action::RowMenu { row: crate::row_menu::MenuOf::Awake, dots: None, keys: false }.into(),
+        Action::RowMenuChoose { index: Some(2) }.into(),
     ])
     .unwrap();
 }
