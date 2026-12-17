@@ -528,6 +528,9 @@ pub enum PickItem {
     Web,
     /// "File…": the open panel, then the file in a viewer.
     File,
+    /// "Code city": a city pane of the checkout on show (`Action::CityPane`). Listed only where
+    /// there is one.
+    City,
     /// A running app, by name. Choosing it lists its windows: the picker's second step.
     App {
         name: String,
@@ -586,6 +589,7 @@ impl PickItem {
             PickItem::Terminal => "Terminal",
             PickItem::Web => "Web page",
             PickItem::File => "File…",
+            PickItem::City => "Code city",
             PickItem::NewWindow { .. } => "New window",
             PickItem::App { name } | PickItem::Closed { name, .. } | PickItem::Sound { name, .. } => name,
             PickItem::Window { title, .. } if title.is_empty() => "Untitled window",
@@ -8862,8 +8866,12 @@ impl Model {
                     self.mark_remove(id);
                 }
             }
-            Action::OpenPicker { axis, new_tab, items } => {
+            Action::OpenPicker { axis, new_tab, mut items } => {
                 self.leave(effects);
+                // No checkout on show: no city to open.
+                if self.checkout_to_open(None, "", &mut Vec::new()).is_none() {
+                    items.retain(|item| *item != PickItem::City);
+                }
                 let installed = offered(&self.installed.0, &self.installed.1, &items);
                 let (query, transcribe, start) = (Field::new("", MAX_FILTER), false, None);
                 let app = None;
@@ -8970,6 +8978,13 @@ impl Model {
                     Some(PickItem::Window { app, window, .. }) => self.pick_window(&picker, app, window, effects),
                     Some(PickItem::NewWindow { app, bundle, menu_item }) => {
                         self.pick_new_window(&picker, app, bundle, menu_item, effects)
+                    }
+                    Some(PickItem::City) => {
+                        if picker.new_tab {
+                            self.park_active();
+                            self.push_tab_of(self.space().clone());
+                        }
+                        self.city_pane(picker.axis, effects);
                     }
                     // The shell asks which file (the open panel), then sends `OpenFile` as the user's.
                     Some(PickItem::File) => {

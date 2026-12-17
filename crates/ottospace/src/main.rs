@@ -7190,7 +7190,8 @@ impl Workspace {
         let apps = self.apps.iter().map(|app| PickItem::App { name: app.name.clone() });
         // A test run's made-up running apps (it runs none of its own).
         let apps = apps.chain(pick::fixture_apps().into_iter().map(|app| PickItem::App { name: app.name }));
-        let items = [PickItem::Terminal, PickItem::File, PickItem::Web].into_iter().chain(apps).collect();
+        let items =
+            [PickItem::Terminal, PickItem::File, PickItem::City, PickItem::Web].into_iter().chain(apps).collect();
         self.offer_installed(cx);
         self.dispatch(Action::OpenPicker { axis, new_tab, items }, self.input, window, cx);
     }
@@ -7332,6 +7333,7 @@ impl Workspace {
             let (tag, color) = match item {
                 PickItem::Terminal => ("TERM", theme::PRIMARY),
                 PickItem::File => ("FILE", theme::PRIMARY),
+                PickItem::City => ("CITY", theme::PRIMARY),
                 PickItem::Web => ("WEB", theme::PRIMARY),
                 PickItem::App { .. } => ("APP", theme::APP),
                 PickItem::Closed { .. } => ("APP", theme::MUTED),

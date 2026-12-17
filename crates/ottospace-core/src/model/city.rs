@@ -2026,6 +2026,23 @@ src/main.rs:9:loop
         assert!(said.iter().any(|e| matches!(e, Effect::Notice { .. })));
     }
 
+    /// ⌘E lists Code city where a checkout is on show; choosing it opens a city pane there.
+    /// Home has none: the row is left out.
+    #[test]
+    fn the_picker_offers_a_city_only_with_a_checkout_on_show() {
+        use crate::model::PickItem;
+        let items = || vec![PickItem::Terminal, PickItem::City];
+        let open = |m: &mut Model| m.update(Action::OpenPicker { axis: Axis::Right, new_tab: false, items: items() });
+        let mut home = Model::default();
+        open(&mut home);
+        assert_eq!(home.picker.as_ref().map(|p| p.items.clone()), Some(vec![PickItem::Terminal]));
+        let mut m = task_in_app();
+        open(&mut m);
+        assert_eq!(m.picker.as_ref().map(|p| p.items.clone()), Some(items()));
+        m.update(Action::PickerChoose { index: Some(1) });
+        assert_eq!(m.focused.and_then(|id| m.pane(id)).map(|p| &p.kind), Some(&Kind::City));
+    }
+
     /// `city_beside_task`: a new task's conversation pane opens with its checkout's city on the
     /// right, the conversation focused. Off (the default): none.
     #[test]

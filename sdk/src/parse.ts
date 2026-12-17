@@ -2214,6 +2214,7 @@ function pickItem(value: unknown, at: string): PickItem {
   if (o.type === "terminal") return { type: "terminal" };
   if (o.type === "web") return { type: "web" };
   if (o.type === "file") return { type: "file" };
+  if (o.type === "city") return { type: "city" };
   if (o.type === "app") return { type: "app", name: str(o.name, `${at}.name`) };
   if (o.type === "new_window") {
     const bundle = orNull(str)(o.bundle, `${at}.bundle`);

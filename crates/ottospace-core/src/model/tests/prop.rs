@@ -1262,6 +1262,7 @@ const MAKERS: &[Make] = &[
         let item = |g: &mut Gen| match g.rng.coin() {
             true if g.rng.one_in(4) => PickItem::File,
             true if g.rng.one_in(4) => PickItem::Web,
+            true if g.rng.one_in(4) => PickItem::City,
             true => PickItem::Terminal,
             false if g.rng.one_in(4) => PickItem::Closed { name: g.name(APPS), path: g.name(DIRS) },
             false => PickItem::App { name: g.name(APPS) },

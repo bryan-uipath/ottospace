@@ -33,7 +33,8 @@ impl Pick {
             PickItem::Window { window, .. } => Some(Pick::Window(*window)),
             PickItem::NewWindow { .. } => Some(Pick::NewWindow),
             PickItem::Closed { .. } => Some(Pick::App),
-            PickItem::App { .. } | PickItem::Sound { .. } => None,
+            // A city is no window: a slot never takes it.
+            PickItem::App { .. } | PickItem::Sound { .. } | PickItem::City => None,
         }
     }
 
