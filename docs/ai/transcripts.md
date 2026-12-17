@@ -316,9 +316,11 @@ From FluidVoice (fluidvoice.com, GPL-3.0, no API for other apps): its engine, no
   loads before the capture or the mic opens: a transcript waits for it and checks it was not
   stopped meanwhile; a dictation's press that finds it cold starts its load and says so. Its log
   event (`parakeet_failed`) carries the model's name alone: an error may name a path.
-- **Model**: `speech::PARAKEET`, 21 files (483 MB) at one commit of
+- **Model**: `speech::PARAKEET`, 20 files (632 MB) at one commit of
   `FluidInference/parakeet-tdt-0.6b-v3-coreml`, each downloaded and its SHA-256 checked as Whisper's
-  (`model_files.rs`), into `<home>/models/parakeet-tdt-0.6b-v3`. Loaded once, kept.
+  (`model_files.rs`), into `<home>/models/parakeet-tdt-0.6b-v3`. Loaded once, kept. Its encoder is
+  `Encoder_v2` (`.int8V2`): the default `Encoder` corrupts tokens in some contexts (FluidAudio
+  #760); one left from an earlier build is removed at the first load.
 - **Build**: Swift 6.2 (`Package@swift-6.2.swift`, for FluidAudio's traits); an older toolchain
   builds a stub that says so.
 - Measured 2026-12-17 (M-series, `say`'s sentence at 48 kHz): heard right, punctuated, its final

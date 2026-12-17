@@ -47,6 +47,8 @@ fn loaded() -> Result<Arc<Parakeet>, String> {
     let folder = model_files::folder().ok_or("the parakeet model has no folder: no OTTOSPACE_HOME")?;
     // Each file checked before the first load (a second, once): one not its SHA-256 goes, and the
     // next start downloads it again.
+    // The default encoder an earlier build downloaded (445 MB): `Encoder_v2` replaced it.
+    let _ = std::fs::remove_dir_all(folder.join(PARAKEET_FOLDER).join("Encoder.mlmodelc"));
     let files = files();
     files.drop_corrupt();
     if !files.present() {
@@ -76,7 +78,7 @@ mod tests {
     use super::*;
 
     /// Parakeet hears a sentence `say` speaks, through Whisper's worker. Run by hand: it downloads
-    /// its 483 MB into `OTTOSPACE_HOME/models`, never `~/.ottospace`.
+    /// its 632 MB into `OTTOSPACE_HOME/models`, never `~/.ottospace`.
     /// `OTTOSPACE_HOME=$TMPDIR/p cargo test -p ottospace --bin ottospace -- --ignored parakeet_hears`
     #[test]
     #[ignore]
