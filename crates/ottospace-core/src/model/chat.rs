@@ -1306,9 +1306,19 @@ impl Model {
                 if text.trim().is_empty() {
                     return self.chat_act(Action::QueueSendAll, effects);
                 }
+                // Messages queued: the words join them, last, and all go as one, as Send now.
+                let subject = chat.subject.clone();
+                if self.queue_sends(&subject) {
+                    let queued = self.queued(text, self.draft_images(&subject));
+                    if let Some(queue) = self.queue_mut(&subject) {
+                        queue.push(queued);
+                    }
+                    self.clear_draft(&subject);
+                    return self.queue_send_all(&subject, false, effects);
+                }
+                let Some(chat) = self.chat_mut(&subject) else { return };
                 chat.draft = Field::lines(MAX_DRAFT);
                 let images = std::mem::take(&mut chat.images);
-                let subject = chat.subject.clone();
                 self.send_now(subject, text, images, false, effects);
             }
             // Not while the user's editor has the draft: an edit would be written over by its save.
@@ -2354,6 +2364,15 @@ pub(in crate::model) mod tests {
         assert_eq!(m.update(Action::TalkSendNow), [all]);
         assert!(queue(&m).is_empty());
         assert_eq!(m.update(Action::QueueSendAll), [], "nothing queued: nothing sent");
+        // ⌘↵ with words written and some queued: all of them, the words last, as one message.
+        for text in ["ninth", "tenth"] {
+            typed(&mut m, text);
+            m.update(Action::TalkSend);
+        }
+        typed(&mut m, "eleventh");
+        let all = Effect::AgentSend { task: one.clone(), text: "ninth\n\ntenth\n\neleventh".into() };
+        assert_eq!(m.update(Action::TalkSendNow), [all]);
+        assert_eq!((queue(&m), m.chat(&one).map(|chat| chat.draft.text().to_string())), (vec![], Some("".into())));
     }
 
     /// ↑ on an empty composer edits the last queued message; with words written or another key,
