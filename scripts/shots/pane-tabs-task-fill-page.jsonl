@@ -1,0 +1,17 @@
+# Tabs in panes, the web build: ⌘N's box, ↵: the box grows into the new task's pane, which shows
+# its page; never the native conversation first. With --record, the grow is filmed. Made-up lines.
+{"env":{"OTTOSPACE_E2E_WEB":"1"}}
+{"write":"home/settings.json","text":"{\"repos\": []}\n"}
+{"click":"top:new_workspace"}
+{"cmd":"key","keys":"cmd-d","as":"user"}
+{"cmd":"type","pane":1,"text":"clear; echo left pane: build log\r"}
+{"cmd":"key","keys":"cmd-n","as":"user"}
+{"cmd":"key","keys":"f i x space t h e space l o g i n space l o o p","as":"user"}
+{"settle":800}
+{"shot":"open"}
+{"record":"start"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"sleep_ms":2500}
+{"record":"stop"}
+{"settle":300}
+{"shot":"grown"}
