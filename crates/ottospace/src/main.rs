@@ -9407,6 +9407,30 @@ impl Workspace {
             Some(colour) => (Some(line(div()).bottom(px(-1.)).bg(rgb(colour))), None),
             None => (None, None),
         };
+        let tabs = self.pane_tab_strip(id, cx);
+        // A web page in tabs: its address row under the strip, as a browser's.
+        let address_row = match (&tabs, &pane.kind) {
+            (Some(_), Kind::Web { url, profile }) => Some(
+                div()
+                    .flex_none()
+                    .h(px(PANE_HEADER))
+                    .px_2()
+                    .flex()
+                    .items_center()
+                    .bg(rgb(theme::RAISED))
+                    .border_b_1()
+                    .border_color(rgb(theme::BORDER))
+                    .text_xs()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, window, cx| {
+                            this.dispatch(Action::Focus { pane: id }, this.input, window, cx);
+                        }),
+                    )
+                    .child(self.web_header(id, url, profile.as_deref(), cx)),
+            ),
+            _ => None,
+        };
         // The header is the pane's handle: a drag of it carries the pane to a drop zone or a tab.
         let header = div()
             .id(("header", id))
@@ -9446,17 +9470,7 @@ impl Workspace {
                     .items_center()
                     .children(icon.map(|icon| img(icon).size(px(14.)).flex_none()))
                     // A pane of several tabs (`pane_tabs`): their strip in the title's place.
-                    .child(match (self.pane_tab_strip(id, cx), &pane.kind) {
-                        // A web page's address and buttons stay beside its strip.
-                        (Some(strip), Kind::Web { url, profile }) => div()
-                            .flex()
-                            .flex_1()
-                            .min_w_0()
-                            .gap_2()
-                            .items_center()
-                            .child(strip)
-                            .child(self.web_header(id, url, profile.as_deref(), cx))
-                            .into_any_element(),
+                    .child(match (tabs, &pane.kind) {
                         (Some(strip), _) => strip,
                         (None, Kind::Web { url, profile }) => self.web_header(id, url, profile.as_deref(), cx),
                         (None, _) => self.header_title(id, title, cx),
@@ -9808,6 +9822,7 @@ impl Workspace {
                 canvas(move |bounds, _, _| frame.set(bounds), |_, _, _, _| {}).absolute().top_0().left_0().size_full(),
             )
             .child(header)
+            .children(address_row)
             .child(body)
             .children(top_line)
             // The pulse: the border and a tint in the focus colour, over the pane, taking no clicks.
