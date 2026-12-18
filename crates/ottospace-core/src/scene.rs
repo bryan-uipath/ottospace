@@ -65,6 +65,7 @@ pub const FOOT_LOWER: f32 = 0.22;
 const BEAM: f32 = 0.2;
 /// And on screen at least this share of the picture's height, where the picture's top allows.
 const BEAM_SHARE: f32 = 0.22;
+const AGENT_SHARE: f32 = 0.06;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Kind {
@@ -138,6 +139,8 @@ pub struct Scene {
     /// The blocks agents are over and their colours: each drawn with its beam and its roof
     /// glowing (the shell's `city_gpu::perch`). Empty: none.
     pub perched: Vec<(usize, u32)>,
+    /// Minimum room for the badge and its sub-agent row, as a share of the picture.
+    pub agent_room: f32,
 }
 
 /// A slice of building `block`'s box, drawn in place of it: from `y[0]` up to `y[1]` (no higher
@@ -515,6 +518,7 @@ impl Layout {
                 changes: Vec::new(),
                 layers,
                 perched: Vec::new(),
+                agent_room: 0.,
             };
         };
         let camera = fit.camera(view, self.aspect);
@@ -533,6 +537,7 @@ impl Layout {
             changes: Vec::new(),
             layers,
             perched: Vec::new(),
+            agent_room: 0.,
         }
     }
 }
@@ -714,10 +719,17 @@ impl Scene {
         let roof = self.blocks.get(i).filter(|b| b.kind != Kind::Ground)?.top();
         let matrix = camera.matrix();
         let project = |p| camera.project_by(&matrix, p);
-        let floor = (project(roof)?.1 - 0.06).max(MARGIN);
+        let (x, y) = project(roof)?;
+        let reach = self.agent_room.max(AGENT_SHARE);
         let up = |h| [roof[0], roof[1] + h, roof[2]];
-        let inside = |h| project(up(h)).is_some_and(|(_, y)| y >= floor);
-        Some(up(highest_inside(&inside, camera.far)))
+        // At steep pitch the shaft may project sideways, or straight toward the eye.
+        let inside = |h| {
+            project(up(h)).is_some_and(|(u, v)| {
+                v >= MARGIN && ((u - x) * camera.aspect).powi(2) + (v - y).powi(2) <= reach * reach
+            })
+        };
+        let delta = sub(camera.eye, roof);
+        Some(up(highest_inside(&inside, dot(delta, delta).sqrt() * 0.25)))
     }
 
     /// Agents fan out over their roof or, without a file, over the camera target.
@@ -1229,8 +1241,10 @@ mod tests {
             let camera = s.camera.unwrap();
             let roof = s.blocks[i].top();
             let end = s.agent_tip(i).unwrap();
-            let rise = camera.project(roof).unwrap().1 - camera.project(end).unwrap().1;
-            assert!((rise - 0.06).abs() < 0.001, "{rise}");
+            let (x, y) = camera.project(roof).unwrap();
+            let (u, v) = camera.project(end).unwrap();
+            let rise = ((u - x) * camera.aspect).hypot(v - y);
+            assert!((rise - AGENT_SHARE).abs() < 0.001, "{rise}");
             end
         };
         assert_eq!((marks[0].over, marks[0].at, marks[0].fan), (Some(a), end(a), (0, 2)));
@@ -1247,6 +1261,20 @@ mod tests {
         let (_, middle_y) = camera.project(camera.target).unwrap();
         assert!((x - 0.5).abs() < 0.01 && (MARGIN..middle_y).contains(&y), "{x} {y} {middle_y}");
         assert_eq!((hover[0], hover[2]), (camera.target[0], camera.target[2]));
+    }
+
+    #[test]
+    fn steep_views_keep_agents_near_their_roofs() {
+        let mut s = scene(&many(), &[], 1.6, &View { pitch: 80., ..View::default() });
+        let camera = s.camera.unwrap();
+        for reach in [AGENT_SHARE, 32. / 240.] {
+            s.agent_room = reach;
+            for (i, b) in s.blocks.iter().enumerate().skip(1) {
+                let (x, y) = camera.project(b.top()).unwrap();
+                let (u, v) = camera.project(s.agent_tip(i).unwrap()).unwrap();
+                assert!(((u - x) * camera.aspect).hypot(v - y) <= reach + 0.001);
+            }
+        }
     }
 
     #[test]

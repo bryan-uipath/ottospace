@@ -1431,6 +1431,8 @@ fn make(
     };
     let perched = key.perched.iter().filter(|_| key.rise == 1000);
     scene.perched = perched.filter_map(|(id, colour)| Some((block(id)?, *colour))).collect();
+    // Leave room for the lower row and a shell call's dashes even in a short split.
+    scene.agent_room = 32. * key.walls.unwrap_or(100) as f32 / (100. * h as f32);
     last.push((laid, layout, tints, scene.changes.clone(), boxes.clone(), tree.clone()));
     if last.len() > KEPT_LAYOUTS {
         last.remove(0);
