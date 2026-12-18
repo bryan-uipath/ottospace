@@ -89,6 +89,8 @@ pub enum Item {
     Snooze(For),
     /// A web pane's ⋯: the sites of a Chrome profile imported into its profile (`cookie_import`).
     CookieImport,
+    /// A row of the ☕ menu: a mode, or Keep screen unlocked.
+    Awake(crate::awake::Pick),
 }
 
 /// How long Snooze's menu snoozes a task.
@@ -154,6 +156,7 @@ impl Item {
             Item::Snooze(For::Hours3) => "snooze_3_hours",
             Item::Snooze(For::Tomorrow) => "snooze_tomorrow",
             Item::CookieImport => "cookie_import",
+            Item::Awake(_) => "awake",
         }
     }
 
@@ -199,6 +202,7 @@ impl Item {
             Item::Snooze(For::Hours3) => "3 hours",
             Item::Snooze(For::Tomorrow) => "Tomorrow",
             Item::CookieImport => "Import Sign-in from Chrome…",
+            Item::Awake(_) => "Stay awake",
         }
     }
 }
@@ -235,6 +239,8 @@ pub enum MenuOf {
     Title(crate::model::PaneId),
     /// A task's conversation header's Snooze: while it offers Snooze (`Model::finish`).
     Snooze(crate::tasks::TaskId),
+    /// The status bar's ☕ (`awake` flag).
+    Awake,
 }
 
 impl From<ListRow> for MenuOf {
@@ -329,6 +335,7 @@ impl Model {
                 return SNOOZE_FOR.into_iter().map(Item::Snooze).collect();
             }
             MenuOf::Snooze(_) => &[],
+            MenuOf::Awake => return crate::awake::PICKS.map(Item::Awake).to_vec(),
             MenuOf::Model(subject) => {
                 let shown = self.talk.as_ref().is_some_and(|talk| talk.open && talk.task == *subject);
                 let count = if shown { self.talk_models(subject).len().min(u8::MAX.into()) } else { 0 };
@@ -428,6 +435,7 @@ impl Model {
                 let title = crate::ax::truncate(pr.title.as_deref().unwrap_or_default(), MENU_TITLE);
                 format!("{check}#{number} {title}").trim_end().to_string()
             }
+            Item::Awake(pick) => self.awake.label(pick, self.now, self.agents().working),
             item => item.label().into(),
         }
     }
@@ -443,6 +451,7 @@ impl Model {
             // `OTTOSPACE_REPOS` names the list: nothing is added to it.
             MenuOf::ReposAdd => self.sidebar == Some(crate::model::Section::Repos) && !self.repo_dirs.fixed,
             MenuOf::RailTools => self.rail_folded(),
+            MenuOf::Awake => self.features.on(crate::features::Feature::Awake),
             MenuOf::ChangesBase | MenuOf::ChangesPr => {
                 self.sidebar == Some(Section::Changes) && self.changes_root().is_some()
             }
@@ -533,6 +542,7 @@ impl Model {
                 return Some(Action::TaskAwait { id: *id, until });
             }
             (MenuOf::ChangesPr, Item::Pr(number)) => return Some(Action::ChangesPr { number: Some(*number) }),
+            (MenuOf::Awake, Item::Awake(pick)) => return Some(self.awake.action(*pick, at)),
             (_, Item::FromGitHub) => return Some(Action::CloneOpen),
             (_, Item::Tool(section)) => return Some(Action::ToggleSection { section: *section }),
             (_, Item::TranscriptShow) => return Some(Action::ListenShow { on: !self.listen.shown }),
@@ -657,6 +667,7 @@ impl Model {
             | Action::SlotSwap { .. }
             | Action::SlotResort { .. }) => self.slot_act(action, effects),
             Action::CookieImportOpen { pane } => self.cookie_import_open(pane, effects),
+            action @ (Action::Awake { .. } | Action::AwakeUnlocked { .. }) => self.act(action, effects),
             _ => {}
         }
     }

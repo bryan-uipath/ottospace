@@ -638,6 +638,8 @@ impl AssetSource for Assets {
             "icons/agents.svg" => Some(include_bytes!("../assets/icons/agents.svg")),
             "icons/changes.svg" => Some(include_bytes!("../assets/icons/changes.svg")),
             "icons/calendar.svg" => Some(include_bytes!("../assets/icons/calendar.svg")),
+            "icons/coffee.svg" => Some(include_bytes!("../assets/icons/coffee.svg")),
+            "icons/coffee-off.svg" => Some(include_bytes!("../assets/icons/coffee-off.svg")),
             "icons/folder.svg" => Some(include_bytes!("../assets/icons/folder.svg")),
             "icons/waveform.svg" => Some(include_bytes!("../assets/icons/waveform.svg")),
             "icons/split-right.svg" => Some(include_bytes!("../assets/icons/split-right.svg")),
@@ -1487,6 +1489,8 @@ struct Workspace {
     city_under: Option<(PaneId, f32)>,
     status_fit: Cell<ottospace_core::status_bar::Fit>,
     status_said: Option<(u64, Option<u64>, bool)>,
+    /// A timed On's time left as last drawn (`3h 12m`), to draw again when it changes.
+    awake_said: Option<String>,
     pr_opens: u32,
     /// Terminal links the user's ⌘-click opened (a test run opens none).
     link_opens: u32,
@@ -1952,6 +1956,13 @@ impl Workspace {
                                 this.status_said = said;
                                 cx.notify();
                             }
+                            // A timed On's minute gone: the bar, and the open menu's rows, say it.
+                            let left = this.awake_left();
+                            if left != this.awake_said {
+                                this.awake_said = left;
+                                this.dispatch(Action::Tick { now }, Origin::System, window, cx);
+                                cx.notify();
+                            }
                             // The Marks list says what is missing as it is now.
                             if this.model.sidebar == Some(Section::Marks) {
                                 this.check_marks(cx);
@@ -2305,6 +2316,7 @@ impl Workspace {
             city_under: None,
             status_fit: Cell::default(),
             status_said: None,
+            awake_said: None,
             pr_opens: 0,
             link_opens: 0,
             report_opens: 0,
@@ -10576,6 +10588,7 @@ Open the conversation (⌘⇧R)"
             .children(segments.meeting)
             .child(div().flex_none().w(px(1.)).h(px(14.)).bg(rgb(theme::BORDER)))
             .child(segments.agents)
+            .children(segments.awake)
             .children(comment)
     }
 }

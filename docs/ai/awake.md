@@ -17,7 +17,9 @@ A ☕ item on the status bar; a click opens its menu:
   idle lock never fires. Off: only idle sleep is stopped, the display may sleep and lock.
 
 The item alone says what holds, no hover or toast: ☕ lit while held, grey in Auto with none,
-crossed out when Off; a timed On adds the time left (`3h 12m`). The menu's footer says why.
+crossed out when Off; a timed On adds the time left (`3h 12m`). The menu is the app's row menu
+(`MenuOf::Awake`), opening above the bar; its rows say why: `✓ Auto · 1 working · on power`,
+`Auto · paused on battery`, `✓ On for 4 hours · 3h 12m left`, `✓ Keep screen unlocked`.
 
 ## Mechanism
 
@@ -34,7 +36,7 @@ It never wakes a sleeping Mac, never stops lid-close sleep, never runs `pmset`.
 
 `ottospace-core::awake`, behind the experimental flag `awake`:
 
-- `Mode { Off, Auto, On { until } }` and `unlocked`, kept in settings as `awake` (`off`, `auto`:
+- `Mode { Off, Auto, On { until, hours } }` and `unlocked`, kept in settings as `awake` (`off`, `auto`:
   a timed On keeps Auto) and `awake_unlocked`. `Action::Awake` and `Action::AwakeUnlocked`: the
   user's pick (written back, `Effect::SaveAwake`) or the settings' (the shell's, kept while the
   flag is off); a client's is refused. `Action::SetPower { power }` (`Adapter`, `Battery`), the
@@ -43,7 +45,8 @@ It never wakes a sleeping Mac, never stops lid-close sleep, never runs `pmset`.
   (`None`, `System`, `Unlocked`), sent only on a change. A timed On past `until` turns to Auto.
   `due` and `next_due` include the time a hold may end (On's `until`, Auto's grace), so an idle
   shell still ticks then.
-- The menu's footer reads why from the model (mode, `working`, power).
+- The menu's rows read why from the model (`Awake::label`: mode, `working`, power); a pick is
+  `Awake::action`. Opening or choosing in it is the user's alone.
 
 ## Tests
 

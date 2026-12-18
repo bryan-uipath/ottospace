@@ -1914,7 +1914,7 @@ export interface RowMenu {
       | "close" | "explorer_here" | "review" | "open" | "open_diff" | "open_below" | "reveal" | "copy_path"
       | "terminal_here" | "open_link" | "copy_link" | "model" | "base" | "pr" | "skills" | "calendar" | "marks" | "transcript"
       | "open_in_browser"
-      | "snooze_needs_you" | "snooze_hour" | "snooze_3_hours" | "snooze_tomorrow";
+      | "snooze_needs_you" | "snooze_hour" | "snooze_3_hours" | "snooze_tomorrow" | "awake";
     label: string;
     why: string | null;
     rect: Rect | null;
@@ -3096,8 +3096,9 @@ export interface Snapshot {
    * The status bar's segments: the focused pane's folder and branch, or its app (`place`, null on
    * Home or an empty pane); whether a meeting shows (where it and its Join are drawn, never its
    * title); the agents of every workspace; the Mac's load (`usage`: its text,
-   * `CPU 23% · GPU 8% · Mem 61% · 412 GB free`, and where it is drawn, null when left out); how many
-   * steps a narrow window shortened them (0 to 4).
+   * `CPU 23% · GPU 8% · Mem 61% · 412 GB free`, and where it is drawn, null when left out); Stay
+   * awake's ☕ (`awake`, null while its flag is off); how many steps a narrow window shortened them
+   * (0 to 5).
    */
   status_bar: {
     /** The mode's block at the bar's left, while it names a mode (APP, LIST, SELECT, GO TO, LETTER). */
@@ -3119,6 +3120,13 @@ export interface Snapshot {
       terminal: Rect | null;
     };
     usage: { text: string; rect: Rect | null } | null;
+    /** Its mode, what it holds, and a timed On's time left as drawn (`3h 12m`; null when left out). */
+    awake: {
+      rect: Rect | null;
+      mode: "off" | "auto" | "on";
+      held: "none" | "system" | "unlocked";
+      left: string | null;
+    } | null;
     shrink: number;
   };
   /**

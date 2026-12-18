@@ -349,6 +349,7 @@ impl Gen<'_> {
             ),
             9 if self.rng.coin() => MenuOf::Snooze(self.task()),
             9 => MenuOf::Model(Subject::Task(self.task())),
+            7 if self.rng.coin() => MenuOf::Awake,
             7 => MenuOf::Tab(self.tab_id()),
             2 if self.rng.coin() => MenuOf::RailTools,
             2 => MenuOf::Transcript,
@@ -1719,7 +1720,7 @@ const MAKERS: &[Make] = &[
     |g| Action::TasksView { view: g.rng.pick(&[TasksView::State, TasksView::Project]) },
     |g| {
         let until = g.time();
-        let modes = [crate::awake::Mode::Off, crate::awake::Mode::Auto, crate::awake::Mode::On { until }];
+        let modes = [crate::awake::Mode::Off, crate::awake::Mode::Auto, crate::awake::Mode::On { until, hours: 4 }];
         Action::Awake { mode: g.rng.pick(&modes) }
     },
     |g| Action::AwakeUnlocked { on: g.rng.coin() },
@@ -4700,6 +4701,7 @@ fn check(m: &Model) -> Result<(), String> {
             MenuOf::ChangesBase | MenuOf::ChangesPr => {
                 m.sidebar == Some(Section::Changes) && m.changes_root().is_some()
             }
+            MenuOf::Awake => m.features.on(Feature::Awake),
             // The shown conversation's agent runs natively on a runner that changes models.
             MenuOf::Model(subject) => {
                 m.talk.as_ref().is_some_and(|talk| talk.task == *subject) && !m.talk_models(subject).is_empty()
@@ -7922,7 +7924,10 @@ impl Run {
                 }
                 Effect::SaveAwake { mode, unlocked } => {
                     let held = m.awake.mode.saved() == *mode && m.awake.unlocked == *unlocked;
-                    let picked = matches!(action, Action::Awake { .. } | Action::AwakeUnlocked { .. });
+                    // Its own action, or a row of the ☕ menu that stands for one.
+                    let pick =
+                        |a: Option<&Action>| matches!(a, Some(Action::Awake { .. } | Action::AwakeUnlocked { .. }));
+                    let picked = pick(Some(&action)) || pick(menu_chose.as_ref());
                     ensure!(user && picked && held, "{origin:?}'s {action:?} wrote awake {mode:?}")
                 }
                 // A hold is the model's judgement, said once at its change.
@@ -9394,6 +9399,16 @@ fn a_repository_named_past_the_longest_tag_completes_as_title_text() {
         Action::RepoNewTask { path: "/code/app-2".into(), axis: Axis::Right }.into(),
         Action::ComposeTag { mark: '>' }.sent_by(Origin::System),
         Action::ComposeComplete.sent_by(Origin::System),
+    ])
+    .unwrap();
+}
+
+/// A pick in the ☕ menu writes the settings as `Awake` does: its check took only the direct action.
+#[test]
+fn a_pick_in_the_awake_menu_saves_it() {
+    replay(&[
+        Action::RowMenu { row: crate::row_menu::MenuOf::Awake, dots: None, keys: false }.into(),
+        Action::RowMenuChoose { index: Some(2) }.into(),
     ])
     .unwrap();
 }

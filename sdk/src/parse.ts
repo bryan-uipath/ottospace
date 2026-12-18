@@ -1452,6 +1452,19 @@ function toast(value: unknown, at: string): Toast {
   };
 }
 
+const awakeMode = oneOf(["off", "auto", "on"] as const, "awake mode");
+const awakeHeld = oneOf(["none", "system", "unlocked"] as const, "awake hold");
+
+function statusAwake(value: unknown, at: string) {
+  const o = fields(value, at);
+  return {
+    rect: orNull(rect)(o.rect, `${at}.rect`),
+    mode: awakeMode(o.mode, `${at}.mode`),
+    held: awakeHeld(o.held, `${at}.held`),
+    left: orNull(str)(o.left, `${at}.left`),
+  };
+}
+
 function statusBar(value: unknown, at: string): Snapshot["status_bar"] {
   const o = fields(value, at);
   const meeting = (v: unknown, p: string) => {
@@ -1465,6 +1478,7 @@ function statusBar(value: unknown, at: string): Snapshot["status_bar"] {
     meeting: orNull(meeting)(o.meeting, `${at}.meeting`),
     agents: agentsCount(o.agents, `${at}.agents`),
     usage: orNull(noticeUndo)(o.usage, `${at}.usage`),
+    awake: orNull(statusAwake)(o.awake, `${at}.awake`),
     shrink: num(o.shrink, `${at}.shrink`),
   };
 }
@@ -2598,7 +2612,7 @@ function rowMenu(value: unknown, at: string): RowMenu {
       "close", "explorer_here", "review", "open", "open_diff", "open_below", "reveal", "copy_path",
       "terminal_here", "open_link", "copy_link", "model", "base", "pr", "skills", "calendar", "marks", "transcript",
       "open_in_browser",
-      "snooze_needs_you", "snooze_hour", "snooze_3_hours", "snooze_tomorrow",
+      "snooze_needs_you", "snooze_hour", "snooze_3_hours", "snooze_tomorrow", "awake",
     ] as const;
     const known = kinds.find((k) => k === kind);
     if (known === undefined) throw wrong(`${at}.item`, "a menu item", kind);
