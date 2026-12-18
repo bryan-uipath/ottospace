@@ -1521,8 +1521,10 @@ with both collapsed, so opening either moves nothing. Each is for a quick look o
   restart opens). Only the user pins it. `layout.json` keeps the pin;
   the state's `sidebar_pinned` says it, and `overlays.sidebar` is its rect beside the panes. A
   client's opening or closing of it is refused: the panes would move.
-- With tabs in panes the transcript, over the left rail, has the same pin: pinned, it docks beside
-  the panes and a click outside leaves it open.
+- With tabs in panes the transcript, over the left rail, is a section's peer: one at a time with the
+  sections, the same pin (pinned, it docks beside the panes and a click outside leaves it open; a
+  client may put a section in its place, as in another section's), and the new-task box, the editor
+  and ⌘⇧R leave it as they leave a section. Hidden, it goes on transcribing.
 - ⌘N's box (and +'s) floats centred over the dimmed panes, not in the drawer (the canvas
   "NewTaskFly"). ↵ starts the task and the box grows into the drawer as its conversation, which
   takes keys at once; ⇧↵, ⌘↵ and Esc fade it; a click outside folds it into the drawer's rail,

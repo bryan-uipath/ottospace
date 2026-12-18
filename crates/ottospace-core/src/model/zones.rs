@@ -150,7 +150,7 @@ impl Model {
                 } else if self.inspector.is_some() && !self.tools_left() {
                     // The inspector has the drawer's place: its rows take the keys.
                     self.act(Action::InspectorFilter { on: true }, effects);
-                } else if !self.listen_shown()
+                } else if !self.listen.shown
                     && self.talk.as_ref().is_some_and(|talk| talk.open && self.agent_runs(&talk.task))
                 {
                     self.talk_keys(true, effects);

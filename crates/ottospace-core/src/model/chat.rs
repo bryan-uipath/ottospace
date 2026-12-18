@@ -1049,7 +1049,7 @@ impl Model {
     /// is in the drawer's place. What its agent does, with no clock in it.
     pub fn agent_chip(&self) -> Option<Chip> {
         let subject = &self.talk.as_ref().filter(|talk| !talk.open)?.task;
-        if self.drawer_view().shows() || self.inspector.is_some() || self.listen_shown() {
+        if self.drawer_view().shows() || self.inspector.is_some() || self.listen.shown {
             return None;
         }
         let space = self.shown_spaces().iter().position(|space| space.of == *self.space());
