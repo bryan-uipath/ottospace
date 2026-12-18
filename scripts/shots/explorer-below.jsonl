@@ -1,0 +1,9 @@
+# ⌘⇧O opens the File explorer below the focused terminal.
+{"tree": "repos/notes", "files": 120}
+{"cmd": "repo_add", "path": "{ROOT}/repos/notes"}
+{"until": "repos_bar.0"}
+{"cmd": "open_repo", "path": "{ROOT}/repos/notes"}
+{"settle": 1000}
+{"cmd": "key", "keys": "cmd-shift-o", "as": "user"}
+{"settle": 3000}
+{"shot": "pressed"}

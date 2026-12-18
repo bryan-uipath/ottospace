@@ -59,6 +59,42 @@ pub fn as_a_task(model: &str, system: &str, mode: Option<&str>) -> Option<Argv> 
     })
 }
 
+/// `argv` (an `as_a_task`) keeping its session as `id` and streaming its events: a dispatcher job's,
+/// its conversation a task's once it ran a tool (`streamed`).
+pub fn kept(argv: Argv, id: &str) -> Argv {
+    let mut args: Vec<String> = Vec::new();
+    for arg in argv.args {
+        match arg.as_str() {
+            "--no-session-persistence" => args.extend(["--session-id".into(), id.into()]),
+            "text" if args.last().is_some_and(|last| last == "--output-format") => {
+                args.extend(["stream-json".into(), "--verbose".into()])
+            }
+            _ => args.push(arg),
+        }
+    }
+    Argv { program: argv.program, args }
+}
+
+/// A `kept` call's output: its answer, and whether it ran a tool.
+pub fn streamed(out: &str) -> Result<(String, bool), String> {
+    let mut tool = false;
+    for record in out.lines().filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok()) {
+        match record["type"].as_str() {
+            Some("assistant") => {
+                let content = record["message"]["content"].as_array();
+                tool |= content.is_some_and(|items| items.iter().any(|item| item["type"] == "tool_use"));
+            }
+            Some("result") if record["is_error"] == true => return Err("the agent CLI failed".into()),
+            Some("result") => {
+                let answer = record["result"].as_str().ok_or("the agent CLI gave no answer")?;
+                return Ok((answer.to_string(), tool));
+            }
+            _ => {}
+        }
+    }
+    Err("the agent CLI gave no answer".into())
+}
+
 /// The translator's input: the words fenced (their own `<`/`>` taken out, so they cannot close
 /// the fence), the folder and the shell.
 pub fn input(words: &str, folder: &str, shell: &str) -> String {
@@ -87,5 +123,23 @@ mod tests {
         let none = no_tools("haiku", SYSTEM).unwrap();
         assert_eq!(none.args[..3], ["-p", "--tools", ""]);
         assert_eq!(none.args[3..], argv.args[1..]);
+        // A dispatcher job's: its session kept, its events streamed; the rest as it was.
+        let kept = kept(argv.clone(), "1b4e28ba-2fa1-11d2-883f-0016d3cca427");
+        let at = |args: &[String], flag: &str| args.iter().position(|arg| arg == flag).unwrap();
+        assert_eq!(kept.args[at(&kept.args, "--session-id") + 1], "1b4e28ba-2fa1-11d2-883f-0016d3cca427");
+        assert_eq!(kept.args[at(&kept.args, "--output-format") + 1..][..2], ["stream-json", "--verbose"]);
+        assert!(!kept.args.iter().any(|arg| arg == "--no-session-persistence" || arg == "text"));
+        assert_eq!(kept.args[at(&kept.args, "--system-prompt") + 1], SYSTEM);
+    }
+
+    #[test]
+    fn a_streamed_answer_says_whether_a_tool_ran() {
+        let tool = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash"}]}}"#;
+        let said = r#"{"type":"assistant","message":{"content":[{"type":"text","text":"hi"}]}}"#;
+        let done = r#"{"type":"result","is_error":false,"result":"{\"command\":\"ls\"}"}"#;
+        assert_eq!(streamed(&[tool, said, done].join("\n")), Ok(("{\"command\":\"ls\"}".into(), true)));
+        assert_eq!(streamed(&format!("not json\n{said}\n{done}")), Ok(("{\"command\":\"ls\"}".into(), false)));
+        assert!(streamed(r#"{"type":"result","is_error":true,"result":"x"}"#).is_err());
+        assert!(streamed(tool).is_err());
     }
 }

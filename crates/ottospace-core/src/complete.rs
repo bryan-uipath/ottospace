@@ -90,8 +90,8 @@ pub fn matching(typed: &str, name: &str) -> Option<(u8, Vec<usize>)> {
     Some((2, found))
 }
 
-/// The rows for what is typed: the candidates that match, the best first, at most `MAX_ROWS`.
-/// Among equals the order given stays: the caller puts the likelier first.
+/// The rows for what is typed: the candidates that match, the best first; the dropdown shows
+/// `MAX_ROWS` of them, ↑ ↓ the rest. Among equals the order given stays: the caller puts the likelier first.
 pub fn rows(typed: &str, candidates: Vec<Candidate>) -> Vec<Row> {
     let mut seen: Vec<String> = Vec::new();
     let mut ranked: Vec<(u8, Row)> = Vec::new();
@@ -105,7 +105,7 @@ pub fn rows(typed: &str, candidates: Vec<Candidate>) -> Vec<Row> {
         }
     }
     ranked.sort_by_key(|(rank, _)| *rank);
-    ranked.into_iter().take(MAX_ROWS).map(|(_, row)| row).collect()
+    ranked.into_iter().map(|(_, row)| row).collect()
 }
 
 /// The highlighted row, so ↵ always shows what it takes. One the user moved to stays (within the
@@ -166,10 +166,10 @@ mod tests {
         for (typed, name, want) in cases {
             assert_eq!(matching(typed, name), want, "{typed} in {name}");
         }
-        // At most eight rows.
+        // Every match is a row: the dropdown shows eight, ↑ ↓ the rest.
         let many: Vec<String> = (0..20).map(|n| format!("app-{n}")).collect();
         let many: Vec<&str> = many.iter().map(String::as_str).collect();
-        assert_eq!(names("app", &many).len(), MAX_ROWS);
+        assert_eq!(names("app", &many).len(), 20);
     }
 
     #[test]

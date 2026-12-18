@@ -1,0 +1,19 @@
+# A bug report saved for later (`later` flag): the bar's Save for Later clicked, the task waiting
+# under Later in Tasks, its worktree and agent not started. The checkout is made up.
+{"env":{"OTTOSPACE_FEATURES":"later"}}
+{"commit":"repos/canvas"}
+{"write":"home/settings.json","text":"{\"repos\": [\"{ROOT}/repos/canvas\"], \"restore_layout\": false, \"conversation_view\": \"native\", \"developer\": {\"ottospace_repo\": \"{ROOT}/repos/canvas\"}}\n"}
+{"until":"bug.icon","is":true}
+{"cmd":"split"}
+{"cmd":"bug_start"}
+{"until":"bug.report"}
+{"settle":300}
+{"drag":{"rect":"bounds.1"},"at":[0.3,0.3],"by":[200,100]}
+{"cmd":"key","keys":"t h e space t a b s space f l i c k e r","as":"user"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"settle":300}
+{"click":{"rect":"bug.controls.bug:later"}}
+{"settle":500}
+{"section":"tasks"}
+{"settle":800}
+{"shot":"saved"}

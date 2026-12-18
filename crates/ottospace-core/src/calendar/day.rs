@@ -84,17 +84,6 @@ impl DayView {
     }
 }
 
-/// The scroll that shows `top..bottom` in `viewport`, moved as little as it can from `scroll`.
-pub fn reveal(scroll: f32, viewport: f32, (top, bottom): (f32, f32)) -> f32 {
-    if top < scroll {
-        top
-    } else if bottom > scroll + viewport {
-        (bottom - viewport).min(top)
-    } else {
-        scroll
-    }
-}
-
 /// `2 h free`, `1 h 30 m free`: a pressed gap's words, to the minute.
 pub fn free_label(ms: u64) -> String {
     match (ms / MINUTE / 60, ms / MINUTE % 60) {

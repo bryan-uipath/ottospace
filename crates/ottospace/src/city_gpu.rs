@@ -634,6 +634,8 @@ impl Gpu {
             format: wgpu::TextureFormat::R8Unorm,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
+            // Bound as `D2` (`atlas_layout`).
+            texture_binding_view_dimension: Some(wgpu::TextureViewDimension::D2),
         });
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             mag_filter: wgpu::FilterMode::Linear,
@@ -683,7 +685,7 @@ impl Gpu {
                 Some(buffer(&self.device, &data, wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST));
         }
         if let Some(instances) = &text.instances {
-            self.queue.write_buffer(instances, 0, &bytes_of);
+            self.queue.write_buffer(instances, 0, bytes_of);
         }
         text.glyphs.forget();
         (under, (data.len() / city_text::QUAD) as u32 - under)
@@ -842,7 +844,7 @@ impl Gpu {
         frame.extend(reach);
         frame.extend([bg[0], bg[1], bg[2], 1.]);
         frame.extend([-0.45, 1., -0.3, rise.clamp(0., 1.)]);
-        self.queue.write_buffer(&self.uniform, 0, &bytes(&frame));
+        self.queue.write_buffer(&self.uniform, 0, bytes(&frame));
         // The solid boxes first; then the glass ones, the farthest first, each over what is behind
         // it. Each as made once (`Boxes`), standing where the scene has it (a lit one's line of
         // sight may cut others down).
@@ -883,7 +885,11 @@ impl Gpu {
             }
             one
         };
-        let data: Vec<f32> = solid.iter().chain(&clear).map(placed).flatten().collect();
+        // The agents' places, solid, after the solid boxes: a beam and a glowing roof each.
+        let perches: Vec<[f32; 21]> = perches(scene);
+        let solid_count = solid_count + perches.len() as u32;
+        let data: Vec<f32> =
+            (solid.iter().map(placed)).chain(perches).chain(clear.iter().map(placed)).flatten().collect();
         let bytes_of = bytes(&data);
         let boxes_us = boxing.elapsed().as_micros() as u64;
         let allocating = std::time::Instant::now();
@@ -893,7 +899,7 @@ impl Gpu {
         alloc_us += allocating.elapsed().as_micros() as u64;
         let (Some(t), Some(instances)) = (&kept.targets, &kept.instances) else { return Err("no targets".into()) };
         let resolve = into.or(t.back.as_ref().map(|b| &b.into)).ok_or("no target to resolve into")?;
-        self.queue.write_buffer(instances, 0, &bytes_of);
+        self.queue.write_buffer(instances, 0, bytes_of);
         let (under, over) = self.text_instances(labels);
         let text = self.text.borrow();
         let text = text.as_ref().and_then(Option::as_ref).filter(|_| under + over > 0);
@@ -1037,6 +1043,8 @@ fn texture(
         format,
         usage,
         view_formats: &[],
+        // Never bound for sampling: render targets and a copy source.
+        texture_binding_view_dimension: None,
     })
 }
 
@@ -1059,6 +1067,47 @@ fn instance(
     ]
 }
 
+/// The agents' places (`Scene::perched`), each shown once, its first agent's: its roof glowing in
+/// its colour (a slab over its top, more than half way to white, edged whiter), and its beam, a
+/// shaft from the slab up to the icon's point (`Scene::beam`) in its colour a third of the way to
+/// white. Both lit (unfogged), standing (no rise), depth tested as any box.
+fn perches(scene: &Scene) -> Vec<[f32; 21]> {
+    let mut seen = Vec::new();
+    let mut out = Vec::new();
+    for &(i, colour) in &scene.perched {
+        let Some(b) = scene.blocks.get(i).filter(|_| !seen.contains(&i) && scene.is_shown(i)) else { continue };
+        seen.push(i);
+        let side = (b.max[0] - b.min[0]).min(b.max[2] - b.min[2]);
+        let top = roof_top(b);
+        let roof = Block { min: [b.min[0], b.max[1], b.min[2]], max: [b.max[0], top, b.max[2]], ..*b };
+        let bright = ottospace_core::palette::dim(ottospace_core::palette::dim(colour, 0xffffff), 0xffffff);
+        let edge = ottospace_core::palette::dim(bright, 0xffffff);
+        out.push(instance(
+            &Block { kind: Kind::Lit(colour), ..roof },
+            -1.,
+            Some((bright, edge)),
+            1.,
+            roof.min[1],
+            None,
+        ));
+        let Some((_, end)) = scene.beam(i).filter(|(_, end)| end[1] > top) else { continue };
+        let (x, z, w) = ((b.min[0] + b.max[0]) / 2., (b.min[2] + b.max[2]) / 2., side * SHAFT / 2.);
+        let shaft = Block { min: [x - w, top, z - w], max: [x + w, end[1], z + w], ..*b };
+        let hue = ottospace_core::palette::dim(colour, 0xffffff);
+        out.push(instance(&Block { kind: Kind::Lit(colour), ..shaft }, -1., Some((hue, hue)), 1., shaft.min[1], None));
+    }
+    out
+}
+
+/// The top of a perched building's glowing slab: where its radar lies (`city::radar`).
+pub(crate) fn roof_top(b: &Block) -> f32 {
+    b.max[1] + (b.max[0] - b.min[0]).min(b.max[2] - b.min[2]) * ROOF
+}
+
+/// A glowing roof's slab, and a beam's shaft, as shares of the building's shorter side.
+const ROOF: f32 = 0.12;
+const SHAFT: f32 = 0.16;
+
 /// A building's roof cap's height: a thin slab, a quarter of its shorter side thick (it scales
 /// with the city's lots), at most a third of its height.
 fn cap(block: &Block) -> f32 {
@@ -1066,8 +1115,9 @@ fn cap(block: &Block) -> f32 {
     (side * 0.25).min((block.max[1] - block.min[1]) / 3.)
 }
 
-fn bytes(values: &[f32]) -> Vec<u8> {
-    values.iter().flat_map(|v| v.to_ne_bytes()).collect()
+/// `values` as the GPU reads them, in place: no copy (a byte at a time cost half a dev build's picture).
+fn bytes(values: &[f32]) -> &[u8] {
+    bytemuck::cast_slice(values)
 }
 
 fn buffer(device: &wgpu::Device, values: &[f32], usage: wgpu::BufferUsages) -> wgpu::Buffer {

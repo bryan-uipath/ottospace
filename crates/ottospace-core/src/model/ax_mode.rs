@@ -69,7 +69,13 @@ impl Model {
         if let Some(comment) = &mut self.comment {
             let pid = comment.under.as_ref().filter(|under| !under.ignored).map(|under| under.pid);
             // Only once ottospace's write is made: a check may find it on already.
-            comment.building = pid.and_then(|pid| self.ax_mode.app(pid)).is_some_and(|app| app.settling);
+            let app = pid.and_then(|pid| self.ax_mode.app(pid));
+            comment.building = app.is_some_and(|app| app.settling);
+            let refining = app.is_some_and(|app| app.settling || app.by == By::Checking);
+            if refining != comment.refining {
+                comment.refining = refining;
+                comment.repick();
+            }
         }
     }
 
@@ -334,17 +340,29 @@ mod tests {
         assert_eq!(m.ax_mode.app(SLACK).map(|app| app.reasons.clone()), Some(vec![Reason::Comment]));
         // Which apps the pointer went over is not in the state.
         assert_eq!(serde_json::to_value(&m.ax_mode).unwrap_or_default()["apps"], serde_json::json!([]));
-        assert!(m.comment.as_ref().is_some_and(|c| !c.building), "checking: nothing builds yet");
+        assert!(m.comment.as_ref().is_some_and(|c| !c.building && c.refining), "checking: nothing builds yet");
         assert_eq!(writes(&checked(&mut m, SLACK, false)), [(SLACK, true)]);
-        assert!(m.comment.as_ref().is_some_and(|c| c.building), "written: it builds");
-        // The first tree came back thin; the filled one is asked for.
+        assert!(m.comment.as_ref().is_some_and(|c| c.building && c.refining), "written: it builds");
+        // The first tree came back thin: nothing outlined from it, nor taken; the filled one is asked for.
         let read = m.comment.as_ref().map_or(0, |c| c.read);
-        let root = crate::ax::Node { role: "AXWindow".into(), frame: Some(frame), ..Default::default() };
+        let group = crate::ax::Node {
+            role: "AXGroup".into(),
+            frame: Some(crate::ax::Frame::new(0., 0., 400., 300.)),
+            ..Default::default()
+        };
+        let root = crate::ax::Node {
+            role: "AXWindow".into(),
+            frame: Some(frame),
+            children: vec![group],
+            ..Default::default()
+        };
         m.update(Action::CommentTree { window: 7, read, root, truncated: false }.sent_by(Origin::System));
+        assert!(m.comment.as_ref().is_some_and(|c| c.tree.is_some() && c.outline.is_none()), "refining: no outline");
+        assert!(m.update(Action::CommentTake).is_empty() && m.comment.is_some(), "nothing to take");
         // Read again even if the watch did not see it fill (a slow tree, another window).
         let effects = m.update(Action::AxModeFilled { pid: SLACK, filled: false }.sent_by(Origin::System));
         assert_eq!(effects, [Effect::CommentRead { window: 7, pid: SLACK, read: 2 }]);
-        assert!(m.comment.as_ref().is_some_and(|c| c.reading && c.tree.is_none() && !c.building));
+        assert!(m.comment.as_ref().is_some_and(|c| c.reading && c.tree.is_none() && !c.building && !c.refining));
         // Over another app, the mode stays on: the pointer may come back.
         let elsewhere = ScreenWindow { id: 8, pid: 9, family: ax_mode::Family::AppKit, ..window };
         assert_eq!(writes(&m.update(Action::CommentPoint { at: [10., 10.], window: Some(elsewhere) })), []);
@@ -368,7 +386,7 @@ mod tests {
         let effects = checked(&mut m, SLACK, true);
         assert_eq!(writes(&effects), []);
         assert!(!effects.iter().any(|e| matches!(e, Effect::CommentRead { .. })), "{effects:?}");
-        assert!(m.comment.as_ref().is_some_and(|c| !c.building));
+        assert!(m.comment.as_ref().is_some_and(|c| !c.building && !c.refining));
     }
 
     #[test]

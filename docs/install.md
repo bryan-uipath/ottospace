@@ -4,7 +4,7 @@ If `osi install` output looks different from this page, run `osi self-update` on
 
 Short version: [README](../README.md#install).
 
-Apple Silicon, macOS 14 or later:
+Apple Silicon, macOS 15 or later:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/bryan-uipath/ottospace/main/install.sh | sh

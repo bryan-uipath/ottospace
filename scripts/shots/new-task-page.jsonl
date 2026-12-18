@@ -12,7 +12,8 @@
 {"cmd":"repo_add","path":"{ROOT}/repos/notes"}
 {"cmd":"repo_add","path":"{ROOT}/repos/site"}
 {"until":"repos_bar.2"}
-{"click":"top:new_workspace"}
+{"cmd":"open_space","space":{"kind":"home"}}
+{"cmd":"key","keys":"cmd-t","as":"user"}
 {"cmd":"key","keys":"cmd-d","as":"user"}
 {"cmd":"type","pane":1,"text":"clear; echo left pane: build log\r"}
 {"cmd":"key","keys":"cmd-d","as":"user"}

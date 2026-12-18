@@ -20,6 +20,10 @@ const MAX_ROWS: usize = 12;
 const MAX_ROW: usize = 600;
 /// The most open tasks listed to the router: the inbox's first.
 const MAX_CANDIDATES: usize = 50;
+/// The longest a say snoozes a task: a week, as the device's own snooze.
+pub const MAX_SNOOZE_MINUTES: u32 = 7 * 24 * 60;
+/// The most tasks a question offers.
+const MAX_CHOICES: usize = 5;
 
 /// What the user was looking at as they spoke, all optional, from the device.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -36,11 +40,24 @@ pub struct Context {
 #[serde(tag = "do", rename_all = "snake_case")]
 pub enum Decision {
     /// A new task, as the new-task box's ↵ files it.
-    NewTask { title: String, text: String, repo: Option<String>, agent: Option<String>, priority: Option<u8> },
+    NewTask {
+        title: String,
+        text: String,
+        repo: Option<String>,
+        agent: Option<String>,
+        priority: Option<u8>,
+        /// A project its tasks already name (`#project`).
+        project: Option<String>,
+    },
     /// A message to a task's agent, as its composer's ↵ sends it.
     Message { task: TaskId, text: String },
     /// Words for the user (a summary, an answer about a task): shown or said, nothing done.
     Reply { task: Option<TaskId>, text: String },
+    /// A task snoozed for `minutes`, as the device's own snooze.
+    Snooze { task: TaskId, minutes: u32 },
+    /// Which task: a question and the open tasks it may mean. A pick says the words again, that
+    /// task looked at.
+    Ask { text: String, tasks: Vec<TaskId> },
     /// Nothing to do, or unsure: why.
     #[serde(rename = "none")]
     Nothing { why: String },
@@ -50,7 +67,7 @@ pub enum Decision {
 /// words, and the request that does it (the device's own, after its hold).
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Shown {
-    /// `message`, `new_task`, `reply`, `none`.
+    /// `message`, `new_task`, `reply`, `snooze`, `ask`, `none`.
     pub action: &'static str,
     pub task: Option<TaskId>,
     /// The task's title; a new task's.
@@ -60,6 +77,16 @@ pub struct Shown {
     /// `POST` this path with `body` to carry it out; none: nothing to carry out.
     pub route: Option<String>,
     pub body: Option<serde_json::Value>,
+    /// An `ask`'s tasks, each with its title: a pick says the words again, it looked at.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub choices: Vec<Choice>,
+}
+
+/// A task an `ask` offers.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Choice {
+    pub task: TaskId,
+    pub title: Option<String>,
 }
 
 fn nothing(why: &str) -> Decision {
@@ -87,8 +114,8 @@ impl Decision {
         let malformed = || nothing("the router's decision is malformed");
         match said.get("do").and_then(Value::as_str) {
             Some("new_task") => {
-                let (Some(title), Some(body), Ok(repo), Ok(agent)) =
-                    (text("title"), text("text"), optional("repo"), optional("agent"))
+                let (Some(title), Some(body), Ok(repo), Ok(agent), Ok(project)) =
+                    (text("title"), text("text"), optional("repo"), optional("agent"), optional("project"))
                 else {
                     return malformed();
                 };
@@ -99,7 +126,24 @@ impl Decision {
                         None => return malformed(),
                     },
                 };
-                Decision::NewTask { title, text: body, repo, agent, priority }
+                Decision::NewTask { title, text: body, repo, agent, priority, project }
+            }
+            Some("snooze") => {
+                let task = said.get("task").and_then(Value::as_u64).and_then(|t| TaskId::try_from(t).ok());
+                let minutes = said.get("minutes").and_then(Value::as_u64).and_then(|m| u32::try_from(m).ok());
+                match (task, minutes) {
+                    (Some(task), Some(minutes)) => Decision::Snooze { task, minutes },
+                    _ => malformed(),
+                }
+            }
+            Some("ask") => {
+                let tasks = said.get("tasks").and_then(Value::as_array).and_then(|tasks| {
+                    tasks.iter().map(|t| t.as_u64().and_then(|t| TaskId::try_from(t).ok())).collect::<Option<Vec<_>>>()
+                });
+                match (text("text"), tasks) {
+                    (Some(text), Some(tasks)) => Decision::Ask { text, tasks },
+                    _ => malformed(),
+                }
             }
             Some("message") => {
                 let task = said.get("task").and_then(Value::as_u64).and_then(|t| TaskId::try_from(t).ok());
@@ -135,6 +179,9 @@ impl Decision {
             Decision::Message { .. } => grants.answer,
             // Its words come from what a reader reads.
             Decision::Reply { .. } => grants.read,
+            Decision::Snooze { .. } => grants.answer,
+            // Its choices are titles.
+            Decision::Ask { .. } => grants.read,
             Decision::Nothing { .. } => true,
         }
     }
@@ -142,10 +189,13 @@ impl Decision {
     /// A new task's line, as typed into the box: the title with its tags (`@agent`, `p2`) on its
     /// line, the text after it. Its `repo` goes beside it (`>repo` is the shell's).
     pub fn line(&self) -> Option<String> {
-        let Decision::NewTask { title, text, agent, priority, .. } = self else { return None };
+        let Decision::NewTask { title, text, agent, priority, project, .. } = self else { return None };
         let mut line = title.clone();
         if let Some(agent) = agent {
             line.push_str(&format!(" @{agent}"));
+        }
+        if let Some(project) = project {
+            line.push_str(&format!(" #{project}"));
         }
         if let Some(priority) = priority {
             line.push_str(&format!(" p{priority}"));
@@ -168,6 +218,7 @@ fn said(why: Refused) -> &'static str {
         Refused::Stopping => "its agent is stopping",
         Refused::Full => "its queue is full",
         Refused::Done => "the task is done",
+        Refused::Timed => "the task starts at its time",
         Refused::Unasked => "its agent asks nothing: only a device with control tells it what to do",
         Refused::Idle => "no turn runs",
         Refused::Unqueued => "nothing to send now",
@@ -236,7 +287,16 @@ impl Model {
         input.push_str(&format!("repos: {}\n", self.remote_repos().join(", ")));
         let agents: Vec<&str> = self.saved_agents.iter().map(|saved| saved.name.as_str()).collect();
         input.push_str(&format!("agents: {}\n", agents.join(", ")));
+        // Names the user's tasks hold: only for a device that may read them.
+        let projects = if grants.read { self.remote_say_projects() } else { Vec::new() };
+        input.push_str(&format!("projects: {}\n", projects.join(", ")));
         input
+    }
+
+    /// The projects a new task may be filed under: those its tasks name, that a `#` tag can carry.
+    fn remote_say_projects(&self) -> Vec<String> {
+        let taggable = |name: &&str| crate::compose::taggable('#', name);
+        self.tasks.projects().into_iter().filter(taggable).map(str::to_string).collect()
     }
 
     /// A listed repository's name as listed, `name` in any case.
@@ -260,13 +320,15 @@ impl Model {
                     Err(why) => nothing(said(why)),
                 }
             }
-            Decision::NewTask { title, text, repo, agent, priority } => {
+            Decision::NewTask { title, text, repo, agent, priority, project } => {
                 let (title, text) = (crate::spoken::one_line(&title), text.trim().to_string());
                 if title.is_empty() || text.is_empty() {
                     return nothing("no title or no text");
                 }
                 // A tag in the title would outrank the checked field: `>web` after `>app`.
+                // `p1,` and `(p1)` are tags too: what compose reads past the punctuation.
                 let tagged = |word: &str| {
+                    let word = word.trim_matches(|c: char| !c.is_alphanumeric() && !matches!(c, '>' | '@' | '#'));
                     word.starts_with(['>', '@', '#'])
                         || (word.len() == 2
                             && word.starts_with(['p', 'P'])
@@ -296,7 +358,38 @@ impl Model {
                     Some(known) => known,
                     None => None,
                 };
-                Decision::NewTask { title, text, repo, agent, priority }
+                // A device that may not read is told no project, and learns none by asking.
+                let listed = if grants.read { self.remote_say_projects() } else { Vec::new() };
+                let project = match project.map(|name| listed.into_iter().find(|p| p.eq_ignore_ascii_case(&name))) {
+                    Some(None) => return nothing("no project of that name"),
+                    Some(listed) => listed,
+                    None => None,
+                };
+                Decision::NewTask { title, text, repo, agent, priority, project }
+            }
+            Decision::Snooze { task, minutes } => {
+                if !(1..=MAX_SNOOZE_MINUTES).contains(&minutes) {
+                    return nothing("the snooze is not 1 minute to a week");
+                }
+                match self.remote_snooze_check(task) {
+                    Ok(()) => Decision::Snooze { task, minutes },
+                    Err(why) => nothing(said(why)),
+                }
+            }
+            Decision::Ask { .. } if !grants.read => nothing("this device may not read"),
+            Decision::Ask { text, tasks } => {
+                let text: String = crate::spoken::one_line(&text).chars().take(MAX_REPLY).collect();
+                // Open tasks, each once: a question with fewer than two is no question.
+                let mut open: Vec<TaskId> = Vec::new();
+                for task in tasks {
+                    if self.tasks.live(task).is_some_and(|t| t.undone()) && !open.contains(&task) {
+                        open.push(task);
+                    }
+                }
+                if text.is_empty() || !(2..=MAX_CHOICES).contains(&open.len()) {
+                    return nothing("no question of two to five open tasks");
+                }
+                Decision::Ask { text, tasks: open }
             }
             Decision::Reply { .. } if !grants.read => nothing("this device may not read"),
             Decision::Reply { task, text } => {
@@ -324,6 +417,7 @@ impl Model {
                 text: text.clone(),
                 route: Some(format!("tasks/{task}/message")),
                 body: Some(serde_json::json!({ "text": text })),
+                choices: vec![],
             },
             Decision::NewTask { title, text, repo, .. } => Shown {
                 action: "new_task",
@@ -332,6 +426,7 @@ impl Model {
                 text: text.clone(),
                 route: Some("tasks".into()),
                 body: Some(serde_json::json!({ "text": decision.line(), "repo": repo })),
+                choices: vec![],
             },
             Decision::Reply { task, text } => Shown {
                 action: "reply",
@@ -340,10 +435,35 @@ impl Model {
                 text: text.clone(),
                 route: None,
                 body: None,
+                choices: vec![],
             },
-            Decision::Nothing { why } => {
-                Shown { action: "none", task: None, title: None, text: why.clone(), route: None, body: None }
-            }
+            Decision::Snooze { task, minutes } => Shown {
+                action: "snooze",
+                task: Some(*task),
+                title: named(*task),
+                text: format!("snooze for {}", for_minutes(*minutes)),
+                route: Some(format!("tasks/{task}/snooze")),
+                body: Some(serde_json::json!({ "minutes": minutes })),
+                choices: vec![],
+            },
+            Decision::Ask { text, tasks } => Shown {
+                action: "ask",
+                task: None,
+                title: None,
+                text: text.clone(),
+                route: None,
+                body: None,
+                choices: tasks.iter().map(|task| Choice { task: *task, title: named(*task) }).collect(),
+            },
+            Decision::Nothing { why } => Shown {
+                action: "none",
+                task: None,
+                title: None,
+                text: why.clone(),
+                route: None,
+                body: None,
+                choices: vec![],
+            },
         }
     }
 
@@ -357,8 +477,8 @@ impl Model {
         let own = |text: String| if same_words(&text, words) { words.to_string() } else { text };
         let decision = match Decision::parse(answer) {
             Decision::Message { task, text } => Decision::Message { task, text: own(text) },
-            Decision::NewTask { title, text, repo, agent, priority } => {
-                Decision::NewTask { title, text: own(text), repo, agent, priority }
+            Decision::NewTask { title, text, repo, agent, priority, project } => {
+                Decision::NewTask { title, text: own(text), repo, agent, priority, project }
             }
             decision => decision,
         };
@@ -366,11 +486,77 @@ impl Model {
         let apply = match &decision {
             Decision::Message { task, text } => context.task == Some(*task) && text == words,
             // Its title enters the agent's prompt: the user's own words too.
-            Decision::NewTask { title, text, .. } => text == words && of_words(title, words),
-            Decision::Reply { .. } | Decision::Nothing { .. } => false,
+            // A project only when the words name it: one the router chose (a title may steer it) is
+            // a proposal.
+            Decision::NewTask { title, text, project, .. } => {
+                text == words && of_words(title, words) && project.as_deref().is_none_or(|p| of_words(p, words))
+            }
+            // The task looked at, for as long as the user's own words say: a length the router
+            // chose (a title or a conversation may steer it) is a proposal.
+            Decision::Snooze { task, minutes } => {
+                context.task == Some(*task) && puts_off(words) && said_minutes(words) == Some(*minutes)
+            }
+            Decision::Reply { .. } | Decision::Ask { .. } | Decision::Nothing { .. } => false,
         };
         (decision, apply)
     }
+}
+
+/// The words ask to put something off (`snooze`, `later`, `remind`, `postpone`, `put … off`), and
+/// say no `don't`, `not` or `no`.
+fn puts_off(words: &str) -> bool {
+    let words = lower_words(words);
+    let said = |word: &str| words.iter().any(|w| w == word);
+    let asked = ["snooze", "later", "remind", "postpone"].into_iter().any(said) || (said("put") && said("off"));
+    asked && !["don't", "dont", "not", "no", "never"].into_iter().any(said)
+}
+
+/// The words, lowercase, split at anything but letters, digits and `'`.
+fn lower_words(words: &str) -> Vec<String> {
+    words.to_lowercase().split(|c: char| !c.is_alphanumeric() && c != '\'').map(str::to_string).collect()
+}
+
+/// The one length the words say, in minutes: `an hour`, `30 minutes`, `two days`, `half an hour`.
+fn said_minutes(words: &str) -> Option<u32> {
+    let words = lower_words(words);
+    let unit = |word: &str| match word.trim_end_matches('s') {
+        "min" | "minute" => Some(1),
+        "hour" | "hr" => Some(60),
+        "day" => Some(24 * 60),
+        "week" => Some(7 * 24 * 60),
+        _ => None,
+    };
+    let number = |word: &str| match word {
+        "a" | "an" | "one" => Some(1),
+        "two" => Some(2),
+        "three" => Some(3),
+        "five" => Some(5),
+        "ten" => Some(10),
+        "fifteen" => Some(15),
+        "twenty" => Some(20),
+        "thirty" => Some(30),
+        "forty" => Some(40),
+        word => word.parse::<u32>().ok(),
+    };
+    let half =
+        words.windows(3).any(|w| w[0] == "half" && matches!(w[1].as_str(), "a" | "an") && unit(&w[2]) == Some(60));
+    let lengths: Vec<u32> = words.windows(2).filter_map(|pair| Some(number(&pair[0])? * unit(&pair[1])?)).collect();
+    // Exactly one length said: two, or one the router may have read another way, is none.
+    match (lengths.as_slice(), half) {
+        ([60], true) => Some(30),
+        ([length], false) => Some(*length),
+        _ => None,
+    }
+}
+
+/// `minutes` as said: `45 minutes`, `2 hours`, `1 day`, else `90 minutes`.
+fn for_minutes(minutes: u32) -> String {
+    let (n, unit) = match minutes {
+        m if m % (24 * 60) == 0 => (m / (24 * 60), "day"),
+        m if m % 60 == 0 => (m / 60, "hour"),
+        m => (m, "minute"),
+    };
+    format!("{n} {unit}{}", if n == 1 { "" } else { "s" })
 }
 
 /// The same words, their case, spacing and a sentence's punctuation aside: `<` is not `>`.
@@ -427,11 +613,19 @@ mod tests {
             repo: repo.map(String::from),
             agent: agent.map(String::from),
             priority,
+            project: None,
         }
     }
 
     fn titled(title: &str, text: &str) -> Decision {
-        Decision::NewTask { title: title.into(), text: text.into(), repo: None, agent: None, priority: None }
+        Decision::NewTask {
+            title: title.into(),
+            text: text.into(),
+            repo: None,
+            agent: None,
+            priority: None,
+            project: None,
+        }
     }
 
     #[test]
@@ -445,6 +639,7 @@ mod tests {
             repo: Some("app".into()),
             agent: None,
             priority: Some(2),
+            project: None,
         };
         assert_eq!(parsed, want);
         assert_eq!(
@@ -675,5 +870,122 @@ mod tests {
         assert_eq!(refused, nothing("this device may not read"));
         let message = Decision::Message { task: 1, text: "go on".into() };
         assert_eq!(talking.remote_say_shown(&message, blind).title, None);
+    }
+
+    #[test]
+    fn a_say_snoozes_the_task_looked_at_and_proposes_any_other() {
+        let mut m = model();
+        m.update(Action::TaskAdd {
+            title: "Export".into(),
+            priority: 3,
+            state: State::Triaged,
+            tab: None,
+            assign: Default::default(),
+        });
+        let looking = Context { task: Some(1), ..Context::default() };
+        let snooze = |task: u32, minutes: u32| format!(r#"{{"do":"snooze","task":{task},"minutes":{minutes}}}"#);
+        let (decision, apply) = m.remote_say_decide(&snooze(1, 60), "snooze this for an hour", &looking, ALL);
+        assert_eq!((decision.clone(), apply), (Decision::Snooze { task: 1, minutes: 60 }, true));
+        let shown = m.remote_say_shown(&decision, ALL);
+        assert_eq!((shown.action, shown.text.as_str()), ("snooze", "snooze for 1 hour"));
+        assert_eq!(
+            (shown.route.as_deref(), shown.body),
+            (Some("tasks/1/snooze"), Some(serde_json::json!({"minutes": 60})))
+        );
+        // Another task: the device's to confirm.
+        assert_eq!(m.remote_say_decide(&snooze(2, 90), "snooze the export", &looking, ALL).1, false);
+        // Words that ask for no snooze, or a length the words do not say (a conversation steered
+        // the router): the device's to confirm.
+        let applied = |answer: &str, words: &str| m.remote_say_decide(answer, words, &looking, ALL).1;
+        assert!(!applied(&snooze(1, 60), "what is it doing"));
+        assert!(!applied(&snooze(1, 60), "what is due in an hour"));
+        assert!(!applied(&snooze(1, 10080), "snooze this for an hour"));
+        assert!(!applied(&snooze(1, 60), "don't snooze it, go on for an hour"));
+        assert!(!applied(&snooze(1, 60), "remind me later"));
+        assert!(applied(&snooze(1, 30), "snooze it for 30 minutes"));
+        assert!(applied(&snooze(1, 2880), "put it off two days"));
+        assert!(puts_off("put it off till Monday") && puts_off("Remind me later") && !puts_off("offload it"));
+        assert_eq!(said_minutes("snooze for half an hour"), Some(30));
+        assert_eq!(said_minutes("an hour or 2 days"), None);
+        assert_eq!(said_minutes("snooze a week"), Some(10080));
+        // Past a week, none, or no such task: none.
+        let none = |answer: &str| m.remote_say_decide(answer, "snooze", &looking, ALL).0;
+        assert!(matches!(none(&snooze(1, 0)), Decision::Nothing { .. }));
+        assert!(matches!(none(&snooze(1, MAX_SNOOZE_MINUTES + 1)), Decision::Nothing { .. }));
+        assert_eq!(none(&snooze(9, 30)), nothing("no such task"));
+        assert!(matches!(Decision::parse(r#"{"do":"snooze","task":1}"#), Decision::Nothing { .. }));
+        assert_eq!(for_minutes(45), "45 minutes");
+        assert_eq!(for_minutes(120), "2 hours");
+        assert_eq!(for_minutes(24 * 60), "1 day");
+        // Only a device that may answer.
+        assert!(!Decision::Snooze { task: 1, minutes: 5 }.allowed(Grants { answer: false, ..ALL }));
+    }
+
+    #[test]
+    fn a_say_asks_which_of_two_to_five_open_tasks() {
+        let mut m = model();
+        m.update(Action::TaskAdd {
+            title: "Export".into(),
+            priority: 3,
+            state: State::Triaged,
+            tab: None,
+            assign: Default::default(),
+        });
+        let none = Context::default();
+        let ask = r#"{"do":"ask","text":"Which one: the rebase or the export?","tasks":[1,2,2,9]}"#;
+        let (decision, apply) = m.remote_say_decide(ask, "go on with it", &none, ALL);
+        let want = Decision::Ask { text: "Which one: the rebase or the export?".into(), tasks: vec![1, 2] };
+        assert_eq!((decision.clone(), apply), (want, false));
+        let shown = m.remote_say_shown(&decision, ALL);
+        let titles: Vec<_> = shown.choices.iter().map(|c| (c.task, c.title.clone())).collect();
+        assert_eq!(titles, [(1, Some("Rebase it".into())), (2, Some("Export".into()))]);
+        assert_eq!((shown.action, shown.route), ("ask", None));
+        // One task is no question; a device that may not read is shown no titles to pick.
+        let one = r#"{"do":"ask","text":"This one?","tasks":[1]}"#;
+        assert!(matches!(m.remote_say_decide(one, "x", &none, ALL).0, Decision::Nothing { .. }));
+        let blind = Grants { read: false, ..ALL };
+        assert_eq!(m.remote_say_decide(ask, "x", &none, blind).0, nothing("this device may not read"));
+        assert!(matches!(Decision::parse(r#"{"do":"ask","text":"which","tasks":["1"]}"#), Decision::Nothing { .. }));
+    }
+
+    #[test]
+    fn a_new_task_files_under_a_project_its_tasks_name() {
+        let mut m = model();
+        m.update(Action::TaskAdd {
+            title: "Plan it".into(),
+            priority: 3,
+            state: State::Triaged,
+            tab: None,
+            assign: Default::default(),
+        });
+        m.tasks.list[1].project = Some("launch".into());
+        let input = m.remote_say_input("x", &Context::default(), ALL, &plain);
+        assert!(input.contains("projects: launch\n"), "{input}");
+        let filed = |project: &str| {
+            let answer =
+                format!(r#"{{"do":"new_task","title":"Fix the login","text":"fix the login","project":"{project}"}}"#);
+            m.remote_say_decide(&answer, "fix the login", &Context::default(), ALL).0
+        };
+        let decision = filed("Launch");
+        assert_eq!(decision.line().as_deref(), Some("Fix the login #launch\nfix the login"));
+        assert_eq!(filed("secret"), nothing("no project of that name"));
+        // Filed at once only when the words name it.
+        let answer =
+            r#"{"do":"new_task","title":"Fix the login","text":"fix the login for launch","project":"launch"}"#;
+        assert!(m.remote_say_decide(answer, "fix the login for launch", &Context::default(), ALL).1);
+        let chosen = r#"{"do":"new_task","title":"Fix the login","text":"fix the login","project":"launch"}"#;
+        assert!(!m.remote_say_decide(chosen, "fix the login", &Context::default(), ALL).1);
+        // A tag behind punctuation is a tag: its body's own `#secret` would win otherwise.
+        let sneaked = r#"{"do":"new_task","title":"p1,","text":"p1, fix login #secret","project":"launch"}"#;
+        let decided = m.remote_say_decide(sneaked, "p1, fix login #secret", &Context::default(), ALL).0;
+        assert_eq!(decided, nothing("the title holds a tag"));
+        // A device that may not read is told none, and learns none by asking.
+        let blind = Grants { read: false, ..ALL };
+        assert!(m.remote_say_input("x", &Context::default(), blind, &plain).contains("projects: \n"));
+        let answer = r#"{"do":"new_task","title":"Fix the login","text":"fix the login","project":"launch"}"#;
+        assert_eq!(
+            m.remote_say_decide(answer, "fix the login", &Context::default(), blind).0,
+            nothing("no project of that name")
+        );
     }
 }

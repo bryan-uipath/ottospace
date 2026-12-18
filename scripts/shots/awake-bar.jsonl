@@ -1,0 +1,5 @@
+# The status bar with Stay awake's flag on while an agent works: before and after the ☕ (`awake`).
+{"write":"home/settings.json","text":"{\"features\":{\"awake\":true}}","first":true}
+{"cmd":"task_add","title":"Fix the retry loop","state":"running"}
+{"settle":1000}
+{"shot":"bar"}
