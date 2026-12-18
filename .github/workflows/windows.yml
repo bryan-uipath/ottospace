@@ -39,4 +39,4 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Unit tests
-        run: cargo test -p ottospace-core -p ottospace-link -p ottospace-remote -p ottospace-agents -p ottospace-sessions -p ottospace-routines --locked --no-fail-fast
+        run: cargo test -p ottospace-core -p ottospace-link -p ottospace-worker-core -p ottospace-remote -p ottospace-agents -p ottospace-sessions -p ottospace-routines --locked --no-fail-fast

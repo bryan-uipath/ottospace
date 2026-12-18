@@ -1,0 +1,20 @@
+[package]
+name = "ottospace-worker-core"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+# A remote worker's rules (`docs/ai/remote-workers/plan.md` §1, §5): policy, jobs, leases,
+# approvals. Pure: no I/O, clock or randomness of its own.
+[dependencies]
+# `Key`, `JobId`, `Ticket`: the link's own types.
+ottospace-link = { path = "../ottospace-link" }
+serde = { version = "1.0.229", features = ["derive"] }
+
+[dev-dependencies]
+serde_json = "1"
