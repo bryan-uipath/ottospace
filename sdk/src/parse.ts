@@ -3,9 +3,7 @@
 // Keys the types do not name are dropped, so a test can compare the result with the raw reply.
 
 import type {
-  ActMark,
   ActRect,
-  ActTo,
   ChatPage,
   PageStopped,
   ChatPageFoot,
@@ -311,25 +309,15 @@ function rect(value: unknown, at: string): Rect {
   return [num(value[0], at), num(value[1], at), num(value[2], at), num(value[3], at)];
 }
 
-function actTo(value: unknown, at: string): ActTo {
-  if (value === "robot" || value === "target" || value === "header") return value;
-  throw wrong(at, "robot, target or header", value);
-}
-
-function actMark(value: unknown, at: string): ActMark {
-  const marks = ["ring", "caret", "sweep", "key_cap", "address", "words", "cross"] as const;
-  const mark = marks.find((m) => m === value);
-  if (mark === undefined) throw wrong(at, "a ghost cursor's mark", value);
-  return mark;
-}
+const ACT_MARKS = ["ring", "caret", "sweep", "key_cap", "address", "words", "cross"] as const;
 
 function actRect(value: unknown, at: string): ActRect {
   const o = fields(value, at);
   return {
     cursor: pair(o.cursor, `${at}.cursor`),
     target: orNull(rect)(o.target, `${at}.target`),
-    to: actTo(o.to, `${at}.to`),
-    mark: orNull(actMark)(o.mark, `${at}.mark`),
+    to: oneOf(["robot", "target", "header"] as const, "robot, target or header")(o.to, `${at}.to`),
+    mark: orNull(oneOf(ACT_MARKS, "a ghost cursor's mark"))(o.mark, `${at}.mark`),
   };
 }
 

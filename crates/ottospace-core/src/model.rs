@@ -3182,19 +3182,21 @@ pub enum Action {
         refused: Option<String>,
         at: u64,
     },
-    /// The shell's (`ghost_cursor`): `task`'s act on `pane` was sent at `at`, aimed at `target` in
-    /// the pane's points (none: nothing to aim at). It replaces the pane's last (`crate::act`).
+    /// The shell's (`ghost_cursor`): `task`'s act number `act` on `pane` was sent at `at`, aimed at
+    /// `target` in the pane's points (none: nothing to aim at). It replaces an older one
+    /// (`crate::act`).
     ActStarted {
         pane: PaneId,
+        act: u64,
         task: TaskId,
         what: crate::agent_mode::AppUse,
         target: Option<Rect>,
         at: u64,
     },
-    /// The shell's: the act on `pane` sent at `started` landed (`ok`) or failed, at `at`.
+    /// The shell's: act number `act` on `pane` landed (`ok`) or failed, at `at`.
     ActEnded {
         pane: PaneId,
-        started: u64,
+        act: u64,
         ok: bool,
         at: u64,
     },
@@ -16411,8 +16413,15 @@ mod tests {
             },
             Action::WorkerLost { worker: crate::workers::WorkerId(1), at: 0 },
             Action::TaskMachine { task: 1, machine: None },
-            Action::ActStarted { pane: 1, task: 1, what: crate::agent_mode::AppUse::Click, target: None, at: 0 },
-            Action::ActEnded { pane: 1, started: 0, ok: true, at: 0 },
+            Action::ActStarted {
+                pane: 1,
+                act: 1,
+                task: 1,
+                what: crate::agent_mode::AppUse::Click,
+                target: None,
+                at: 0,
+            },
+            Action::ActEnded { pane: 1, act: 1, ok: true, at: 0 },
             Action::RoutineArmsChanged,
             Action::RoutineVerdict { task: 1, text: None, report: None },
             Action::RestoreProjects { placed: Vec::new(), used: Vec::new() },

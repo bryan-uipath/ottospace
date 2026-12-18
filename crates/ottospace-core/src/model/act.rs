@@ -12,14 +12,18 @@ impl Model {
             return;
         }
         match action {
-            Action::ActStarted { pane, task, what: kind, target, at } if act::replays(kind) && self.acts_on(pane) => {
+            Action::ActStarted { pane, act: id, task, what: kind, target, at } if kind.acts() && self.acts_on(pane) => {
+                // An older act told late (its box asked after a newer one's) replaces nothing.
+                if self.acts.get(&pane).is_some_and(|last| last.id > id) {
+                    return;
+                }
                 // From where the last act's cursor is bound: a quick run of acts goes to the latest.
                 let from = self.acts.get(&pane).map_or(act::Place::Robot, |last| last.place_at(at));
                 let target = act::aimable(target);
-                self.acts.insert(pane, Act { task, kind, target, at, from, ended: None });
+                self.acts.insert(pane, Act { id, task, kind, target, at, from, ended: None });
             }
-            Action::ActEnded { pane, started, ok, at } => {
-                if let Some(act) = self.acts.get_mut(&pane).filter(|act| act.at == started && act.ended.is_none()) {
+            Action::ActEnded { pane, act: id, ok, at } => {
+                if let Some(act) = self.acts.get_mut(&pane).filter(|act| act.id == id && act.ended.is_none()) {
                     act.ended = Some((ok, at));
                 }
             }
@@ -59,8 +63,9 @@ mod tests {
         (m, pane)
     }
 
+    /// Act number `at` (its time too).
     fn started(pane: u32, at: u64) -> Action {
-        Action::ActStarted { pane, task: 1, what: AppUse::Click, target: Some(BOX), at }
+        Action::ActStarted { pane, act: at, task: 1, what: AppUse::Click, target: Some(BOX), at }
     }
 
     #[test]
@@ -70,10 +75,12 @@ mod tests {
         m.update(started(pane, 200).sent_by(Origin::System));
         let act = &m.acts[&pane];
         assert_eq!((act.at, act.from), (200, Place::Target(BOX)), "from where the last was bound");
-        // The older act's end: not this one's.
-        m.update(Action::ActEnded { pane, started: 100, ok: false, at: 210 }.sent_by(Origin::System));
+        // The older act told late replaces nothing; its end is not this one's.
+        m.update(started(pane, 100).sent_by(Origin::System));
+        assert_eq!(m.acts[&pane].at, 200);
+        m.update(Action::ActEnded { pane, act: 100, ok: false, at: 210 }.sent_by(Origin::System));
         assert_eq!(m.acts[&pane].ended, None);
-        m.update(Action::ActEnded { pane, started: 200, ok: false, at: 220 }.sent_by(Origin::System));
+        m.update(Action::ActEnded { pane, act: 200, ok: false, at: 220 }.sent_by(Origin::System));
         assert_eq!(m.acts[&pane].ended, Some((false, 220)));
         let spots =
             crate::act::Spots { robot: crate::act::Point { x: 0., y: 0. }, header: crate::act::Point { x: 0., y: 0. } };
@@ -86,7 +93,10 @@ mod tests {
         assert_eq!(m.refusal(&started(pane, 1), Origin::Socket), Some(crate::act::SHELLS_ALONE));
         m.update(started(pane, 1));
         assert!(m.acts.is_empty(), "the user's hand shows none");
-        m.update(Action::ActStarted { pane, task: 1, what: AppUse::Read, target: None, at: 1 }.sent_by(Origin::System));
+        m.update(
+            Action::ActStarted { pane, act: 9, task: 1, what: AppUse::Read, target: None, at: 1 }
+                .sent_by(Origin::System),
+        );
         assert!(m.acts.is_empty(), "a read is no act");
         m.update(started(pane, 1).sent_by(Origin::System));
         assert!(m.acts.contains_key(&pane));
