@@ -10090,13 +10090,17 @@ Open the conversation (⌘⇧R)"
     /// Comment, then new tab and split buttons: a new empty tab, or the picker for that split. Then Fill the
     /// Whole Display, its arrows out while off and in while on.
     fn render_top_buttons(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let comment = self.comment_button(cx);
         // Each the same: an icon, its sneak label, its tip.
         let keymap = cx.key_bindings();
         let keymap = keymap.borrow();
         // Its key, which sneak mode shows in place of letters.
         let key = |action: &dyn gpui::Action| commands::action_key(&keymap, action).map(Shortcut::Key);
-        let button = |id: ElementId, icon: &'static str, name: String, tip: &'static str, key: Option<Shortcut>| {
+        let button = |id: ElementId,
+                      icon: &'static str,
+                      name: String,
+                      tip: &'static str,
+                      key: Option<Shortcut>,
+                      lit: bool| {
             div()
                 .id(id)
                 .w(px(28.))
@@ -10107,26 +10111,38 @@ Open the conversation (⌘⇧R)"
                 .justify_center()
                 .cursor_pointer()
                 .hover(|s| s.bg(rgb(theme::SELECTED)))
-                .child(svg().path(icon).size(px(16.)).text_color(rgb(theme::MUTED)))
+                .child(svg().path(icon).size(px(16.)).text_color(rgb(if lit { theme::PRIMARY } else { theme::MUTED })))
                 .child(self.controls.mark_key(format!("top:{name}"), key))
                 .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.into()))))
         };
+        // Comment mode, while its flag is on: lit while on.
+        let comment = self.on(Feature::CommentAnywhere).then(|| {
+            let tip = "Comment on any window: pick a block, file a task";
+            let lit = self.model.comment.is_some();
+            button("top-comment".into(), "icons/comment.svg", "comment".into(), tip, None, lit).on_click(cx.listener(
+                |this, _, window, cx| {
+                    this.error = this.comment_start(this.input, window, cx).err();
+                    cx.notify();
+                },
+            ))
+        });
         let splits = SPLITS.iter().enumerate().map(|(i, (name, icon, tip, axis))| {
             let axis = *axis;
             let pick: &dyn gpui::Action = if axis == Axis::Right { &PickPane } else { &PickPaneDown };
-            button(("split", i).into(), icon, name.to_string(), tip, key(pick))
+            button(("split", i).into(), icon, name.to_string(), tip, key(pick), false)
                 .on_click(cx.listener(move |this, _, window, cx| this.top_button(axis, window, cx)))
         });
         let on = self.model.fill_display;
         let tip = if on { "Back from the whole display  ⌃⌘F" } else { "Fill the whole display  ⌃⌘F" };
-        let fill = button("fill-display".into(), FILL_ICONS[usize::from(on)], "fill".into(), tip, key(&FillDisplay))
-            .on_click(cx.listener(|this, _, window, cx| {
-                this.dispatch(Action::FillDisplay, this.input, window, cx);
-            }));
+        let fill =
+            button("fill-display".into(), FILL_ICONS[usize::from(on)], "fill".into(), tip, key(&FillDisplay), false)
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.dispatch(Action::FillDisplay, this.input, window, cx);
+                }));
         // Report a bug in ottospace: only while the settings name a checkout of it.
         let report = self.model.bug_icon().then(|| {
             let tip = "Report a bug in ottospace  ⌃⌘B";
-            button("report-bug".into(), BUG_ICON, "bug".into(), tip, key(&ReportBug)).on_click(cx.listener(
+            button("report-bug".into(), BUG_ICON, "bug".into(), tip, key(&ReportBug), false).on_click(cx.listener(
                 |this, _, window, cx| {
                     this.error = this.bug_start(this.input, window, cx).err();
                     cx.notify();
@@ -11571,7 +11587,9 @@ impl Render for Workspace {
         let centre = f32::from(window.viewport_size().width) - left;
         // The chip whole only while the selected space keeps its room; else its badge alone.
         let whole = self.chip_reserve(window);
-        let free = centre - (TRAFFIC_LIGHTS - left).max(0.) - 140.;
+        // The comment button and its gap, while shown.
+        let comment = if self.on(Feature::CommentAnywhere) { 32. } else { 0. };
+        let free = centre - (TRAFFIC_LIGHTS - left).max(0.) - 140. - comment;
         let reserve = if whole <= free - TITLED_SPACE { whole } else { self.chip_badge().min(whole) };
         let room = free - reserve;
         // The city's live layers under this window (`city_live_layer`): the background is painted

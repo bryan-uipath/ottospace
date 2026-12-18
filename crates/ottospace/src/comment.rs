@@ -5,8 +5,7 @@
 //! window is read: `comment_fixture` stands for the screen, `comment_input` for the user's hand.
 
 use gpui::{
-    AnyElement, AnyView, Bounds, Context, MouseButton, Pixels, ScrollWheelEvent, Window, actions, div, prelude::*, px,
-    rgb, rgba, svg,
+    AnyElement, Bounds, Context, MouseButton, Pixels, ScrollWheelEvent, Window, actions, div, prelude::*, px, rgb, rgba,
 };
 use ottospace_core::ax::{Frame, Node};
 use ottospace_core::ax_mode::{self, Family};
@@ -18,7 +17,7 @@ use ottospace_mac::hotkey::{self, CommentKey};
 use ottospace_mac::{ax, on_screen as screen};
 use serde::Deserialize;
 
-use crate::{Mark, Tooltip, Workspace, ax_debug, collect, config, float_panel, ns_view, rect, viewer};
+use crate::{Mark, Workspace, ax_debug, collect, config, float_panel, ns_view, rect, viewer};
 
 actions!(ottospace, [CommentAnywhere]);
 
@@ -498,37 +497,6 @@ impl Workspace {
             });
         })
         .detach();
-    }
-
-    /// The comment button in the top bar, left of the splits, while the flag is on: comment mode, as the user's click.
-    pub(crate) fn comment_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.on(ottospace_core::features::Feature::CommentAnywhere) {
-            return None;
-        }
-        let on = self.model.comment.is_some();
-        let colour = if on { theme::PRIMARY } else { theme::MUTED };
-        // Sized as the top bar's other buttons.
-        let button = div()
-            .id("top-comment")
-            .w(px(28.))
-            .h(px(22.))
-            .rounded_md()
-            .flex()
-            .items_center()
-            .justify_center()
-            .cursor_pointer()
-            .hover(|button| button.bg(rgb(theme::SELECTED)))
-            .child(svg().path("icons/comment.svg").size(px(16.)).text_color(rgb(colour)))
-            .child(self.controls.mark("top:comment"))
-            .tooltip(|_, cx| {
-                AnyView::from(cx.new(|_| Tooltip("Comment on any window: pick a block, file a task".into())))
-            })
-            .on_click(cx.listener(|this, _, window, cx| {
-                cx.stop_propagation();
-                this.error = this.comment_start(this.input, window, cx).err();
-                cx.notify();
-            }));
-        Some(button.into_any_element())
     }
 
     /// A panel's click or wheel, for the main window's next tick.
