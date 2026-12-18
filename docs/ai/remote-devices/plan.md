@@ -47,7 +47,7 @@ device turned into text.
 
 | Option | Verdict |
 |---|---|
-| SSH from the phone to a machine running a TUI (herdr's way) | Not for this: there is no TUI, and a headset wants an API. Still the plan for worker machines. |
+| SSH from the phone to a machine running a TUI (herdr's way) | Not for this: there is no TUI, and a headset wants an API. Worker machines: no longer SSH, a Noise link of their own ([remote-workers/plan.md](../remote-workers/plan.md)). |
 | A Cloudflare tunnel with Cloudflare Access | The away-from-home path, later, under the owner's own account: real TLS and a sign-in, but a third party reads the content. It would carry the same routes (§6). |
 | LAN, TLS with a pinned certificate | Would do for installed apps. Not chosen: the device proving itself needs client certificates on top, where Noise does both sides in one handshake; and the owner chose no TLS. |
 | LAN, plain HTTP, signed requests | Stops replay and forgery; anything on the Wi-Fi reads every reply. |

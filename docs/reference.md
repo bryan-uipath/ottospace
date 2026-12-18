@@ -2351,6 +2351,7 @@ first brainstorm:
 - [remote-devices/vr-app.md](ai/remote-devices/vr-app.md): guidelines for the headset app: how it connects, what it shows, speech and typing, what it must never do with what it reads. Proposed.
 - [remote-devices/slice-0.md](ai/remote-devices/slice-0.md): the seven checks before any listener, on the Mac and on the headset: how to run each, what passing means, what changes if one fails.
 - [remote-devices/data-model.md](ai/remote-devices/data-model.md): what a device reads and writes over the dev transport, one entity at a time: fields, routes, topics, errors.
+- [remote-workers/plan.md](ai/remote-workers/plan.md): other machines (a Mac Mini, Windows, Linux) run tasks: the worker dials, `XXpsk3` pairing with a code typed on the Mac, pinned keys, a policy only the worker's user changes, the robot overlay, the Workers tool. Proposed.
 - [multi-monitor.md](ai/1-initial-brainstorm/multi-monitor.md): options for more than one display, and a staged recommendation. Nothing measured yet.
 - `background/`: mockup images.
 
