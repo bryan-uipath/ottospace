@@ -71,6 +71,7 @@
 {"cmd":"capture_start","pane":1}
 {"cmd":"bug_start"}
 {"cmd":"city_spin"}
+{"cmd":"auth_answer","ok":true}
 {"cmd":"typing_time","full":true,"busy":true}
 {"cmd":"city_under","pane":1,"opacity":0.85}
 {"cmd":"inspector_fixture","app":"Fixture","tree":{"root":{"role":"AXWindow","children":[{"role":"AXButton","actions":["AXPress"]}]},"count":2,"truncated":{"depth":false,"nodes":false,"timeout":false}}}

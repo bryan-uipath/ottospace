@@ -408,6 +408,7 @@ mod tests {
             status: Status::Modified,
             added: 3,
             removed: 1,
+            commits: 0,
             binary: false,
         };
         let read = Action::ReviewListed {
@@ -688,6 +689,7 @@ mod tests {
             status: Status::Added,
             added: 1,
             removed: 0,
+            commits: 0,
             binary: false,
         };
         let read = Action::ReviewListed {
@@ -830,7 +832,15 @@ mod tests {
         let own = m.changes_bar.own.clone().unwrap_or_default();
         assert_eq!((own.head.as_deref(), own.asked.first().map(String::as_str)), (Some(OID), Some("origin/store")));
         assert_eq!(m.changes_base_label(), "vs store");
-        let file = File { path: "d.md".into(), from: None, status: Status::Added, added: 1, removed: 0, binary: false };
+        let file = File {
+            path: "d.md".into(),
+            from: None,
+            status: Status::Added,
+            added: 1,
+            removed: 0,
+            commits: 0,
+            binary: false,
+        };
         let read = |head: Option<&str>| Action::ReviewListed {
             root: ROOT.into(),
             asked: own.asked.clone(),

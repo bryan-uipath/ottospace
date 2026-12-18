@@ -67,6 +67,7 @@ macro_rules! commands {
                     Command::CommentAnywhere => Some(Feature::CommentAnywhere),
                     Command::PauseRoutines => Some(Feature::Routines),
                     Command::ShowChanges => Some(Feature::Changes),
+                    Command::DrawCurtain => Some(Feature::Curtain),
                     _ => None,
                 }
             }
@@ -180,6 +181,7 @@ commands! {
     OpenFolder: "Open the ottospace Folder", Developer;
     BringBack: "Bring All Windows Back", Developer;
     About: "About ottospace", App;
+    DrawCurtain: "Draw the Curtain", App;
     Hide: "Hide ottospace", App;
     Quit: "Quit ottospace", App;
 }

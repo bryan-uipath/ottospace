@@ -100,6 +100,7 @@ import type {
   Amount,
   Clip,
   Confirm,
+  Curtain,
   Discard,
   Unsent,
   ComposeMenu,
@@ -792,6 +793,15 @@ function owner(value: unknown, at: string): Owner {
     default:
       throw new Error(`${at}.kind: not a space: ${JSON.stringify(o.kind)}`);
   }
+}
+
+function curtain(value: unknown, at: string): Curtain {
+  const o = fields(value, at);
+  return {
+    since: num(o.since, `${at}.since`),
+    prompt_until: orNull(num)(o.prompt_until, `${at}.prompt_until`),
+    asking: bool(o.asking, `${at}.asking`),
+  };
 }
 
 function reorder(value: unknown, at: string): { item: ReorderItem; to: number } {
@@ -2320,7 +2330,7 @@ function paletteFeature(value: unknown, at: string): PaletteFeature {
 
 function feature(value: unknown, at: string): Feature {
   if (value === "ax_mode" || value === "task_names" || value === "pane_tabs" || value === "task_summaries" || value === "comment_anywhere" || value === "skills" || value === "suggested_reply" || value === "changes" || value === "diff_comments") return value;
-  if (value === "routines" || value === "place_box" || value === "side_questions" || value === "whisper" || value === "parakeet" || value === "agents" || value === "later" || value === "say_warm" || value === "cookie_import" || value === "history") return value;
+  if (value === "routines" || value === "place_box" || value === "side_questions" || value === "whisper" || value === "parakeet" || value === "agents" || value === "later" || value === "say_warm" || value === "cookie_import" || value === "history" || value === "curtain") return value;
   throw wrong(at, "a feature", value);
 }
 
@@ -2701,6 +2711,7 @@ function model(value: unknown, at: string): Model {
     palette: orNull(palette)(o.palette, `${at}.palette`),
     inspector: orNull(inspectorState)(o.inspector, `${at}.inspector`),
     confirm: orNull(confirm)(o.confirm, `${at}.confirm`),
+    curtain: orNull(curtain)(o.curtain, `${at}.curtain`),
     reorder: orNull(reorder)(o.reorder, `${at}.reorder`),
     clip: orNull(clip)(o.clip, `${at}.clip`),
     keys: bool(o.keys, `${at}.keys`),
@@ -3510,6 +3521,12 @@ export function snapshot(value: unknown): Snapshot {
     offer_rects: orNull(map(rect))(o.offer_rects, "offer_rects"),
     ax_mode_rects: orNull(map(rect))(o.ax_mode_rects, "ax_mode_rects"),
     heading_rects: orNull(map(rect))(o.heading_rects, "heading_rects"),
+    curtain_covers: orNull(
+      list((value, at) => {
+        const c = fields(value, at);
+        return { frame: rect(c.frame, `${at}.frame`), prompt: bool(c.prompt, `${at}.prompt`), blur: bool(c.blur, `${at}.blur`) };
+      }),
+    )(o.curtain_covers, "curtain_covers"),
     clip_lights: orNull((value, at) => {
       const lit = fields(value, at);
       return { cells: list(triple)(lit.cells, `${at}.cells`), ring: bool(lit.ring, `${at}.ring`) };

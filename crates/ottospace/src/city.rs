@@ -610,12 +610,22 @@ pub(crate) struct Changes {
 
 impl Changes {
     /// The core's `files`, the copy kept if it is of them.
-    fn of(files: &[ottospace_core::review::File], kept: Option<&Changes>) -> Changes {
+    pub(crate) fn of(files: &[ottospace_core::review::File], kept: Option<&Changes>) -> Changes {
         let at = files.as_ptr() as usize;
         match kept {
             Some(kept) if kept.at == at && kept.files.len() == files.len() => kept.clone(),
-            _ => Changes { at, files: files.into() },
+            _ => {
+                let mut files = files.to_vec();
+                files.sort_unstable_by(|a, b| a.path.cmp(&b.path));
+                Changes { at, files: files.into() }
+            }
         }
+    }
+
+    pub(crate) fn file(&self, id: &str) -> Option<&ottospace_core::review::File> {
+        let path = id.strip_suffix('/').unwrap_or(id);
+        let i = self.files.binary_search_by(|f| f.path.as_str().cmp(path)).ok()?;
+        self.files.get(i)
     }
 
     fn is_empty(&self) -> bool {
@@ -1416,7 +1426,7 @@ fn make(
     let boxes = boxes.unwrap_or_else(|| {
         scene.tints = tints.clone();
         scene.caps = if key.kinds { city_kinds::caps(plan, &scene.blocks) } else { Vec::new() };
-        Arc::new(Boxes::new(&scene, key.glass))
+        Arc::new(Boxes::for_city(&scene, key.glass, plan, &key.changes, &layout.blocks))
     });
     let tree = tree.unwrap_or_else(|| {
         let tree = lod::Tree::new(plan, &layout.blocks);
@@ -1748,7 +1758,10 @@ fn changes(made: &Made, [x, y, w, h]: [f32; 4], cursor: Option<[f32; 4]>) -> ser
 /// How many buildings drawn each kind's cap (`city_kinds`), by its name: never a path.
 fn kinds(made: &Made) -> serde_json::Value {
     let caps = city_kinds::caps(&made.plan, &made.scene.blocks);
-    let shown = caps.iter().enumerate().filter(|(i, _)| made.scene.is_shown(*i));
+    let shown = caps
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| made.scene.is_shown(*i) && made.scene.changes.get(*i).is_none_or(Option::is_none));
     let mut counts = serde_json::Map::new();
     for kind in city_kinds::ALL {
         counts.insert(kind.name().into(), shown.clone().filter(|(_, c)| **c == Some(kind)).count().into());
@@ -2329,6 +2342,26 @@ impl Workspace {
             Floor::Pane(id) => id.to_string(),
         };
         let moved = self.model.city_view(at) != View::default();
+        let follow =
+            matches!(at, At::Pane(pane) if self.model.pane(pane).is_some_and(|p| p.kind == ottospace_core::Kind::City))
+                .then(|| {
+                    let label =
+                        if self.model.following_city() == Some(at) { "Following terminal" } else { "Follow terminal" };
+                    let button = crate::ui::button(
+                        SharedString::from(format!("city-follow-{floor:?}")),
+                        crate::ui::Button::Ghost(crate::ui::Face::Label(label.into())),
+                        crate::ui::State::Rest,
+                    );
+                    div().absolute().bottom(px(8.)).left(px(8.)).child(
+                        button.child(self.controls.mark(format!("city:follow:{id}"))).on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _: &MouseDownEvent, window, cx| {
+                                cx.stop_propagation();
+                                this.city_step(at, CameraStep::Follow, window, cx);
+                            }),
+                        ),
+                    )
+                });
         let reset = moved.then(|| {
             let button = crate::ui::button(
                 SharedString::from(format!("city-reset-{floor:?}")),
@@ -2362,6 +2395,7 @@ impl Workspace {
                 cx.listener(move |this, e: &ScrollWheelEvent, window, cx| this.city_wheel(floor, at, e, window, cx)),
             )
             .child(backdrop)
+            .children(follow)
             .children(reset)
             .into_any_element()
     }
@@ -2466,6 +2500,35 @@ impl Workspace {
         let (camera, b, _) = self.city_camera(floor, at)?;
         let share = |v: Pixels, from: Pixels, size: Pixels| f32::from(v - from) / f32::from(size);
         camera.ground(share(p.x, b.left(), b.size.width), share(p.y, b.top(), b.size.height))
+    }
+
+    pub(crate) fn follow_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let Some((at @ At::Pane(id), terminal, last)) = self.model.city_terminal() else { return };
+        let Some(cwd) = self.terminals.get(&terminal).and_then(|t| t.shell_cwd()) else { return };
+        let Some(root) = self.model.empty_folder(at) else { return };
+        let Some(folder) = Path::new(&cwd).strip_prefix(root).ok().and_then(Path::to_str) else { return };
+        let drawn = self.city_drawn.borrow();
+        let Some(made) = drawn.places.get(&Floor::Pane(id)).and_then(|place| drawn.city_picture(place)) else { return };
+        if made.key.dir != root || made.key.rise != 1000 {
+            return;
+        }
+        // Only resolve the folder again when the directory, plan or pane size changed.
+        let mut hash = DefaultHasher::new();
+        (&cwd, made.key.plan, made.key.size).hash(&mut hash);
+        let stamp = hash.finish();
+        if last == Some(stamp) {
+            return;
+        }
+        let was = self.model.city_view(at);
+        let view = made.scene.folder_view(&made.plan, folder, was);
+        drop(drawn);
+        let from = self.eased_view(at, was);
+        self.dispatch(Action::CityCamera { at, step: CameraStep::Tracked { stamp, view } }, Origin::System, window, cx);
+        if self.model.city_view(at) != was {
+            self.city_ease.set(Some((at, from, Instant::now(), EASE)));
+            cx.notify();
+        }
     }
 
     fn city_step(&mut self, at: At, step: CameraStep, window: &Window, cx: &mut Context<Self>) {
@@ -4250,6 +4313,14 @@ fn beacon(
     let lead = tag.as_ref().map_or(px(0.), |tag| px(SWATCH + 4. + 8.) + tag.width);
     let most = (most - lead).max(px(40.));
     let mut text: String = place.id.chars().map(|c| if c.is_control() { '?' } else { c }).collect();
+    if !folder && let Some(file) = made.key.changes.file(&place.id) {
+        if file.commits > 0 {
+            text.push_str(&format!(" · {} commit{}", file.commits, if file.commits == 1 { "" } else { "s" }));
+        }
+        if !file.binary {
+            text.push_str(&format!(" · +{} −{}", file.added, file.removed));
+        }
+    }
     let line = loop {
         let line = shape(&text, colour, theme::TEXT_XS, window);
         let count = text.chars().count();

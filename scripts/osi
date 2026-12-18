@@ -27,7 +27,9 @@ webzip="ottospace-$target-web.app.zip"
 marker="# ottospace-installer"
 # Bump on every change to this file: an install replaces an older installed osi with the one
 # its build carries, never with an older or equal one.
-OSI_VERSION=6
+OSI_VERSION=7
+# The oldest macOS the app runs on (LSMinimumSystemVersion).
+min_macos=15
 
 tmp=""
 bg=""
@@ -184,6 +186,15 @@ setup() {
   tmp="$(mktemp -d)"
   dl="$tmp/dl"
   mkdir "$dl"
+}
+
+# Refuses a macOS older than the app's: the `ottospace` command runs the binary directly, past
+# Finder's minimum check. OSI_MACOS_VERSION stands for sw_vers' answer, for tests.
+need_macos() {
+  macos="${OSI_MACOS_VERSION:-$(sw_vers -productVersion)}"
+  major="${macos%%.*}"
+  is_number "$major" && [ "$major" -ge "$min_macos" ] ||
+    die "ottospace needs macOS $min_macos or later; this Mac has $macos."
 }
 
 # Finds gh on the caller's PATH. OSI_GH names another program, for tests.
@@ -860,6 +871,7 @@ cmd_install() {
   # The web build is the app.
   if [ "$kind" = web ]; then want_app=1; fi
   setup
+  need_macos
   install_build "$channel" "$ref"
 }
 
@@ -971,6 +983,8 @@ cmd_update() {
   done
   setup
   [ -f "$state_dir/current" ] || die "nothing is installed by osi (osi install main)"
+  # --check only reports.
+  if [ "$check" = 0 ]; then need_macos; fi
   channel="$(get channel "$state_dir/current")"
   ref="$(get ref "$state_dir/current")"
   have="$(get commit "$state_dir/current")"

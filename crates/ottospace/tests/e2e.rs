@@ -24,6 +24,7 @@ const SIDE_QUESTIONS: (&str, &str) = ("OTTOSPACE_FEATURES", "side_questions");
 const LATER: (&str, &str) = ("OTTOSPACE_FEATURES", "later");
 const AWAKE: (&str, &str) = ("OTTOSPACE_FEATURES", "awake");
 const HISTORY: (&str, &str) = ("OTTOSPACE_FEATURES", "history");
+const CURTAIN: (&str, &str) = ("OTTOSPACE_FEATURES", "curtain");
 
 /// A running ottospace on a private socket. Killed on drop, so a failed assert leaves no window.
 struct Otto {
@@ -78,6 +79,8 @@ impl Otto {
             .env_remove("OTTOSPACE_FEATURES")
             // Never read skills unless the test names a home of its own.
             .env_remove("OTTOSPACE_SKILLS_HOME")
+            // The Curtain's blur as the test says, never the caller's shell.
+            .env_remove("OTTOSPACE_REDUCE_TRANSPARENCY")
             .envs(env.iter().copied())
             .spawn()
             .expect("launch ottospace");
@@ -13940,6 +13943,58 @@ fn the_meeting_timeline_alerts_and_only_the_user_joins_or_dismisses() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// The Curtain: the user's command draws it; their keys and clicks reach no pane, open its prompt
+/// and ask macOS once; macOS's no keeps it up, its yes lifts it. No client draws it or asks.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_curtain_takes_every_key_and_only_the_systems_yes_lifts_it() {
+    let otto = Otto::launch_with("curtain", &[CURTAIN]);
+    assert_eq!(otto.call(json!({"cmd": "split"}))["state"]["panes"][0]["kind"]["type"], "terminal");
+    let state = |o: &Otto| o.call(json!({"cmd": "state"}))["state"].clone();
+    let asks = |o: &Otto| o.call(json!({"cmd": "state"}))["counts"]["auth_asks"].clone();
+    let typed = |o: &Otto| o.call(json!({"cmd": "capture", "pane": 1}))["text"].as_str().unwrap_or("").to_string();
+    // A client's palette is refused: no client draws it.
+    assert!(otto.raw(r#"{"cmd":"key","keys":"cmd-shift-p"}"#)["state"]["palette"].is_null());
+    let up = otto.user_key("cmd-shift-p d r a w space t h e space c u r t a i n enter");
+    assert!(up["state"]["curtain"].is_object(), "{}", up["state"]["curtain"]);
+    assert_eq!(up["state"]["curtain"]["prompt_until"], Value::Null, "drawn closed");
+    // A window over each display, laid out again as they change: a test run opens none, the
+    // state says what it would. The prompt shows on the main window's display.
+    let built_in = json!({"uid": "built-in", "frame": [0, 0, 1728, 1117], "scale": 2});
+    let left = json!({"uid": "left", "frame": [-1920, 0, 1920, 1080], "scale": 1});
+    let two = otto.call(json!({"cmd": "displays_set", "displays": [built_in, left], "main": "built-in"}));
+    let expected = json!([
+        {"frame": [-1920.0, 0.0, 1920.0, 1080.0], "prompt": false, "blur": true},
+        {"frame": [0.0, 0.0, 1728.0, 1117.0], "prompt": true, "blur": true},
+    ]);
+    assert_eq!(two["curtain_covers"], expected, "{}", two["curtain_covers"]);
+    let one = otto.call(json!({"cmd": "displays_set", "displays": [built_in], "main": "built-in"}));
+    assert_eq!(one["curtain_covers"].as_array().map(Vec::len), Some(1), "{}", one["curtain_covers"]);
+    // The user's keys reach no terminal: the first opens the prompt and asks macOS, once.
+    let keyed = otto.user_key("z q z");
+    assert_eq!(keyed["state"]["curtain"]["asking"], true, "{}", keyed["state"]["curtain"]);
+    assert!(keyed["state"]["curtain"]["prompt_until"].is_u64());
+    assert_eq!(asks(&otto), 1);
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!typed(&otto).contains("zqz"), "a key reached the terminal: {}", typed(&otto));
+    // macOS's no keeps it up; a client's key asks nothing, the user's click asks again.
+    otto.call(json!({"cmd": "auth_answer", "ok": false}));
+    assert_eq!(state(&otto)["curtain"]["asking"], false);
+    otto.call(json!({"cmd": "key", "keys": "y"}));
+    assert_eq!(asks(&otto), 1, "a client's key asks nothing");
+    // A right click asks too: any button.
+    let right =
+        |action: &str| json!({"cmd": "mouse", "action": action, "x": 200, "y": 200, "button": "right", "as": "user"});
+    otto.call(right("down"));
+    otto.call(right("up"));
+    assert_eq!(asks(&otto), 2, "the user's click asks again");
+    // Its yes lifts it; the user's keys reach the terminal again.
+    let lifted = otto.call(json!({"cmd": "auth_answer", "ok": true}));
+    assert_eq!((&lifted["state"]["curtain"], &lifted["curtain_covers"]), (&Value::Null, &json!([])));
+    otto.user_key("e c h o space l i f t e d enter");
+    otto.wait_for("the terminal typed into", |o| typed(o).contains("lifted").then_some(()));
+}
+
 /// Stay awake: an agent at work holds the Mac awake on the adapter, at the step it starts; not
 /// on battery, nor with `awake: off` in the settings. A test run holds no assertion: it counts.
 #[test]
@@ -24730,6 +24785,9 @@ fn a_city_pane_draws_the_city_and_none_behind_its_tab() {
     for i in 0..20 {
         std::fs::write(app.join(format!("src/f{i}.rs")), "x".repeat(200 + i * 50)).unwrap();
     }
+    for i in 0..100 {
+        std::fs::write(app.join(format!("other{i}.rs")), "fn other() {}\n".repeat(30)).unwrap();
+    }
     let app = app.canonicalize().unwrap().to_string_lossy().into_owned();
     let settings = json!({"repos": [app], "restore_layout": false, "opacity": 0.8}).to_string();
     let home = user_folder("city-pane", &settings);
@@ -24746,6 +24804,12 @@ fn a_city_pane_draws_the_city_and_none_behind_its_tab() {
     let kinds: Vec<Value> =
         state["state"]["panes"].as_array().unwrap().iter().map(|p| p["kind"]["type"].clone()).collect();
     assert_eq!(kinds, [json!("terminal"), json!("city")]);
+    otto.user_click(at(otto.control("city:follow:2"), 0.5, 0.5));
+    otto.call(json!({"cmd": "focus", "pane": 1}));
+    otto.call(json!({"cmd": "type", "pane": 1, "text": "cd src\r"}));
+    otto.wait_for("the city follows cd", |o| city(o)["view"]["zoom"].as_f64().filter(|z| *z < 0.95));
+    otto.call(json!({"cmd": "type", "pane": 1, "text": "cd ..\r"}));
+    otto.wait_for("back at the root", |o| city(o)["view"]["zoom"].as_f64().filter(|z| *z == 1.0));
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&home);

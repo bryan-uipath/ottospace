@@ -1343,7 +1343,11 @@ says so.
   the pull request's base is known, and again when Review is chosen with the list on show. The state has its rows' kinds and counts, never a
   path or the base's name.
 - A city of a checkout lights its change from that base: added
-  files green, modified (and renamed) blue, every other building dimmed to glass; a closed
+  files green, modified (and renamed) blue. The solid base inside the glass shows the change.
+  Its area estimates the fraction edited (the larger of additions and deletions divided by the larger file size,
+  using the checkout's line count). Tiny changes keep a minimum mark. Its height shows non-merge commits
+  touching that path on the branch, up to the visible history. A missing count gets one level.
+  Hover for counts. A closed
   folder glows in the strongest kind under it (added over modified). A review list's cursor puts
   a beam on its file in the city on its tab. A click on a lit building opens its diff, through
   that list if there is one (ticked), else in the city's place. Changed files are named first.
@@ -1739,6 +1743,7 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `cookie_import` | Experimental | off | Import sign-ins from Chrome: In the web build, a web pane's ⋯ imports the sites you tick from a Chrome profile into the pane's profile; with it on, every profile keeps session cookies over a quit. Unfinished: no Refresh yet, and the profile keeps them under Chromium's fixed key, not your Keychain (docs/ai/web-sign-in-via-chrome.md) |
 | `ask` | Experimental | off | Ask: quick asks from any app: A pop-up for quick asks: "open Slack", "tile Slack and Zoom" and "undo" are done at once (with desktop_tools on), anything else goes to the dispatcher (design: docs/ai/desktop-tools.md) |
 | `history` | Experimental | off | History: The past Claude Code and Codex sessions of your listed repositories on the left rail, newest first (design: docs/ai/history.md) |
+| `curtain` | Experimental | off | The Curtain: Dims every display, blurred, and keeps the Mac awake and unlocked while you are away; Touch ID or your password lifts it. Not a lock: Force Quit still gets past it (design: docs/ai/curtain/proposals.md) |
 
 - `routines` off: no Routines cell or section, and `section` `routines` answers
   `feature off: routines`. `~/.ottospace/routines` is not read; the state's `routines_bar` is off and
@@ -1756,6 +1761,15 @@ then does nothing (a toast says so). A preference is a normal setting.
   open the box for its change, the comments its line; ⌃G edits it. Deleting a built-in's file restores it.
 - `place_box` off: an empty place's New task row opens the box centred, as ⌘N anywhere. On, see
   [Empty places](#empty-places).
+- `curtain` on: Draw the Curtain (the ottospace menu, the palette; no key) covers ottospace's window
+  with the agents' counts, never a title, and holds the display on and unlocked while it is up,
+  whatever Stay awake says. Your keys and clicks reach no pane: the first opens its prompt and
+  macOS asks for Touch ID or your password; yes lifts it at once, no keeps it. Agents and clients
+  go on under it. A window of its own over each display, over every app, a hosted app's window, a
+  web pane and the menu bar, laid out again as displays come and go; what is behind shows blurred
+  under 75% black (opaque under Reduce Transparency), the counts and prompt on the display of
+  ottospace's window. While macOS asks, it goes under the system's sheet (the menu bar and Dock
+  show then). A click on it brings ottospace forward, so keys go to it. Not a lock (design: [proposals.md](ai/curtain/proposals.md)).
 
 ### Decisions
 
@@ -2090,6 +2104,9 @@ a file or a folder changes no other building's colour. A lit building keeps its 
   it back as an empty pane. A new task's workspace opens one right of its conversation pane
   (tabs in panes; `city_beside_task: false`: none). With the task focused and the city alone on its right,
   ⌘D opens the terminal above the city and keeps the task’s width.
+  **Follow terminal** frames the focused terminal’s shell directory within that checkout.
+  Return to the root to zoom out. Moving the camera or clicking the button again stops following.
+  One dedicated city follows at a time.
 - While Go to lists a checkout's files, its city on show lights the best matches, the
   highlighted one brighter, and is not dimmed.
 - Pointing at a building shows a beam: a thin line straight up from its top to a dot, with the
