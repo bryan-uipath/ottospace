@@ -2,6 +2,9 @@
 //! none. `Policy::decide` answers each request: a job's start, a runner's permission request, a
 //! change of the policy. What nothing on this machine enforces is refused or asked locally.
 
+use std::path::Path;
+
+use ottospace_core::paths::inside;
 use serde::{Deserialize, Serialize};
 
 use crate::Origin;
@@ -12,6 +15,9 @@ const HOUR: u64 = 60 * MINUTE;
 pub const OFFLINE_LIMIT: u64 = HOUR;
 /// The longest `offline_limit` the editor takes.
 pub const MAX_OFFLINE_LIMIT: u64 = 24 * HOUR;
+
+/// The one permission mode a job may name: `bypassPermissions`.
+pub const BYPASS: &str = "bypass";
 
 /// Apps never on the allowlist: password managers and system settings, by bundle id prefix.
 const NEVER_APPS: &[&str] = &[
@@ -31,6 +37,7 @@ const NEVER_APPS: &[&str] = &[
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Folder {
     pub alias: String,
+    /// Canonical (links resolved): the worker resolves it when the user sets it.
     pub path: String,
     #[serde(default)]
     pub write: bool,
@@ -103,11 +110,13 @@ pub struct Host {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Request<'a> {
-    /// A job's start, in the folder `alias`, under the main's `policy_rev`. `bypass`: the job
-    /// asks for `bypassPermissions`.
-    Start { alias: &'a str, bypass: bool, policy_rev: u64 },
-    /// A running job's runner asks the user (its permission request), in its folder `alias`.
-    Tool { alias: &'a str, tool: Tool<'a> },
+    /// A job's start, in the folder `alias`, under the main's `policy_rev`. `mode`: the runner's
+    /// permission mode: none (it asks), or `BYPASS`. Any other is refused: a mode that edits
+    /// unasked would pass a read-only folder.
+    Start { alias: &'a str, mode: Option<&'a str>, policy_rev: u64 },
+    /// A running job's runner asks the user (its permission request), in its folder `alias`,
+    /// which was `bound` (a path) when the job was accepted.
+    Tool { alias: &'a str, bound: &'a str, tool: Tool<'a> },
     /// The policy replaced by this one.
     Change(&'a Policy),
 }
@@ -115,8 +124,12 @@ pub enum Request<'a> {
 /// What a permission request reaches, by its station.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tool<'a> {
-    /// An edit, or a read the runner asks about: outside its folder, or a write.
-    Files,
+    /// A file the runner asks to read or write. `path`: canonical, as the worker resolved it
+    /// (its deepest existing ancestor's links, then the rest).
+    Files {
+        path: &'a str,
+        write: bool,
+    },
     Shell,
     Network,
     /// The app of this bundle id.
@@ -140,9 +153,13 @@ pub enum Why {
     FromMain,
     /// No folder of that alias.
     Alias,
+    /// A file outside the job's folder: never the main's to allow.
+    OutsideFolder,
     /// The policy changed since the main chose.
     Stale,
     Bypass,
+    /// A permission mode other than none or `BYPASS`.
+    Mode,
     ReadOnly,
     ShellOff,
     App,
@@ -162,8 +179,10 @@ impl Why {
         match self {
             Self::FromMain => "only this machine's user changes its policy",
             Self::Alias => "no folder of that name is granted",
+            Self::OutsideFolder => "the file is outside the job's folder",
             Self::Stale => "the policy changed: choose again",
             Self::Bypass => "bypassing permissions needs a folder that allows it, inside a sandbox",
+            Self::Mode => "that permission mode is not allowed",
             Self::ReadOnly => "the folder is read-only",
             Self::ShellOff => "the shell is off",
             Self::App => "that app is not allowed",
@@ -188,14 +207,20 @@ impl Policy {
                 Ok(()) => Decision::Allow,
                 Err(why) => Decision::Deny(why),
             },
-            Request::Start { alias, bypass, policy_rev } => match self.folder(alias) {
-                None => Decision::Deny(Why::Alias),
-                Some(_) if policy_rev != self.rev => Decision::Deny(Why::Stale),
-                Some(f) if bypass && !(f.bypass && host.sandbox) => Decision::Deny(Why::Bypass),
-                Some(_) => Decision::Allow,
+            Request::Start { policy_rev, .. } if policy_rev != self.rev => Decision::Deny(Why::Stale),
+            Request::Start { alias, mode, .. } => match (self.folder(alias), self.check(host)) {
+                (None, _) => Decision::Deny(Why::Alias),
+                // What it restricts can no longer be enforced here (the sandbox went).
+                (_, Err(why)) => Decision::Deny(why),
+                (Some(_), Ok(())) if mode.is_none() => Decision::Allow,
+                (Some(f), Ok(())) if mode == Some(BYPASS) && f.bypass && host.sandbox => Decision::Allow,
+                (Some(_), Ok(())) if mode == Some(BYPASS) => Decision::Deny(Why::Bypass),
+                (Some(_), Ok(())) => Decision::Deny(Why::Mode),
             },
-            Request::Tool { alias, tool } => match self.folder(alias) {
+            Request::Tool { alias, bound, tool } => match self.folder(alias) {
                 None => Decision::Deny(Why::Alias),
+                // The alias now names another folder than the job's.
+                Some(folder) if folder.path != bound => Decision::Deny(Why::Stale),
                 Some(folder) => self.tool(folder, tool, host),
             },
         };
@@ -207,8 +232,13 @@ impl Policy {
 
     fn tool(&self, folder: &Folder, tool: Tool, host: Host) -> Decision {
         match tool {
-            Tool::Files if folder.write => Decision::AskMain,
-            Tool::Files => Decision::Deny(Why::ReadOnly),
+            // Sandbox or not: approving on the main never reaches past the folder.
+            Tool::Files { path, .. } if !Path::new(path).is_absolute() || !inside(&folder.path, path) => {
+                Decision::Deny(Why::OutsideFolder)
+            }
+            Tool::Files { write: false, .. } => Decision::Allow,
+            Tool::Files { .. } if folder.write => Decision::AskMain,
+            Tool::Files { .. } => Decision::Deny(Why::ReadOnly),
             Tool::Shell => match self.shell {
                 Shell::Off => Decision::Deny(Why::ShellOff),
                 Shell::Ask => Decision::AskLocal,
@@ -292,7 +322,10 @@ impl Policy {
             Mode::Attended => "attended".into(),
             Mode::Dedicated => "dedicated".into(),
         });
-        lines.push(format!("offline limit: {} min", self.offline_limit / MINUTE));
+        lines.push(match self.offline_limit {
+            ms if ms < MINUTE => format!("offline limit: {} s", ms / 1_000),
+            ms => format!("offline limit: {} min", ms / MINUTE),
+        });
         lines
     }
 }
@@ -303,9 +336,9 @@ fn is_alias(alias: &str) -> bool {
         && alias.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
 }
 
-/// `/a/b`: absolute, no `.` or `..`, no NUL. A Windows path joins in slice 4b.
+/// Absolute, with no `..` (nor, on Windows, a name Win32 rewrites), no NUL.
 fn is_plain_absolute(path: &str) -> bool {
-    path.starts_with('/') && !path.contains('\0') && path.split('/').skip(1).all(|c| c != "." && c != "..")
+    Path::new(path).is_absolute() && !path.contains('\0') && inside(path, path)
 }
 
 fn never(app: &str) -> bool {
@@ -321,8 +354,13 @@ mod tests {
     const MAIN: Origin = Origin::Main([7; 32]);
     const HERE: Host = Host { sandbox: false, locked: false, local_ui: true };
 
+    /// `/code/<rest>`, or `C:\code\<rest>` on Windows.
+    fn at(rest: &str) -> String {
+        if cfg!(windows) { format!(r"C:\code\{}", rest.replace('/', r"\")) } else { format!("/code/{rest}") }
+    }
+
     fn folder(alias: &str, write: bool) -> Folder {
-        Folder { alias: alias.into(), path: format!("/code/{alias}"), write, bypass: false }
+        Folder { alias: alias.into(), path: at(alias), write, bypass: false }
     }
 
     fn policy() -> Policy {
@@ -334,7 +372,7 @@ mod tests {
         let p = Policy::default();
         assert_eq!((p.folders.len(), p.apps.len(), p.shell, p.mode), (0, 0, Shell::Ask, Mode::Attended));
         assert_eq!(p.offline_limit, OFFLINE_LIMIT);
-        let start = Request::Start { alias: "app", bypass: false, policy_rev: 0 };
+        let start = Request::Start { alias: "app", mode: None, policy_rev: 0 };
         assert_eq!(p.decide(&start, MAIN, HERE), Decision::Deny(Why::Alias));
     }
 
@@ -358,21 +396,24 @@ mod tests {
     #[test]
     fn a_start_names_a_granted_alias_and_the_current_revision() {
         let p = Policy { rev: 3, ..policy() };
-        let start = |alias, policy_rev| Request::Start { alias, bypass: false, policy_rev };
+        let start = |alias, policy_rev| Request::Start { alias, mode: None, policy_rev };
         assert_eq!(p.decide(&start("app", 3), MAIN, HERE), Decision::Allow);
         assert_eq!(p.decide(&start("app", 2), MAIN, HERE), Decision::Deny(Why::Stale));
         assert_eq!(p.decide(&start("/code/app", 3), MAIN, HERE), Decision::Deny(Why::Alias));
+        assert_eq!(p.decide(&start("gone", 2), MAIN, HERE), Decision::Deny(Why::Stale), "the revision first");
+        let edits = Request::Start { alias: "app", mode: Some("acceptEdits"), policy_rev: 3 };
+        assert_eq!(p.decide(&edits, MAIN, HERE), Decision::Deny(Why::Mode));
     }
 
     #[test]
     fn bypass_needs_the_folders_leave_and_a_sandbox() {
         let mut p = policy();
         p.folders[0].bypass = true;
-        let start = Request::Start { alias: "app", bypass: true, policy_rev: 0 };
-        assert_eq!(p.decide(&start, MAIN, HERE), Decision::Deny(Why::Bypass));
+        let start = Request::Start { alias: "app", mode: Some(BYPASS), policy_rev: 0 };
+        assert_eq!(p.decide(&start, MAIN, HERE), Decision::Deny(Why::Unenforced), "no sandbox");
         let sandboxed = Host { sandbox: true, ..HERE };
         assert_eq!(p.decide(&start, MAIN, sandboxed), Decision::Allow);
-        let docs = Request::Start { alias: "docs", bypass: true, policy_rev: 0 };
+        let docs = Request::Start { alias: "docs", mode: Some(BYPASS), policy_rev: 0 };
         assert_eq!(p.decide(&docs, MAIN, sandboxed), Decision::Deny(Why::Bypass));
     }
 
@@ -387,7 +428,8 @@ mod tests {
     #[test]
     fn an_unconfined_shell_is_asked_here_and_headless_denied() {
         let p = Policy { shell: Shell::Allowed, ..policy() };
-        let shell = Request::Tool { alias: "app", tool: Tool::Shell };
+        let app = at("app");
+        let shell = Request::Tool { alias: "app", bound: &app, tool: Tool::Shell };
         assert_eq!(p.decide(&shell, MAIN, HERE), Decision::AskLocal);
         assert_eq!(p.decide(&shell, MAIN, Host { sandbox: true, ..HERE }), Decision::AskMain);
         let headless = Host { local_ui: false, ..HERE };
@@ -399,14 +441,62 @@ mod tests {
     #[test]
     fn files_follow_the_folder_and_apps_the_list_and_the_lock() {
         let p = Policy { apps: vec!["com.apple.TextEdit".into()], ..policy() };
-        let tool = |alias, tool| Request::Tool { alias, tool };
-        assert_eq!(p.decide(&tool("app", Tool::Files), MAIN, HERE), Decision::AskMain);
-        assert_eq!(p.decide(&tool("docs", Tool::Files), MAIN, HERE), Decision::Deny(Why::ReadOnly));
+        let (app, docs) = (at("app"), at("docs"));
+        let tool = |alias, tool| Request::Tool { alias, bound: if alias == "docs" { &docs } else { &app }, tool };
+        let (a, d) = (at("app/src/a.rs"), at("docs/a.md"));
+        let files = |path, write| Tool::Files { path, write };
+        assert_eq!(p.decide(&tool("app", files(&a, true)), MAIN, HERE), Decision::AskMain);
+        assert_eq!(p.decide(&tool("app", files(&a, false)), MAIN, HERE), Decision::Allow);
+        assert_eq!(p.decide(&tool("docs", files(&d, true)), MAIN, HERE), Decision::Deny(Why::ReadOnly));
+        assert_eq!(p.decide(&tool("docs", files(&d, false)), MAIN, HERE), Decision::Allow);
         assert_eq!(p.decide(&tool("gone", Tool::Other), MAIN, HERE), Decision::Deny(Why::Alias));
         let edit = tool("app", Tool::App("com.apple.TextEdit"));
         assert_eq!(p.decide(&edit, MAIN, HERE), Decision::AskMain);
         assert_eq!(p.decide(&edit, MAIN, Host { locked: true, ..HERE }), Decision::Deny(Why::Locked));
         assert_eq!(p.decide(&tool("app", Tool::App("com.x")), MAIN, HERE), Decision::Deny(Why::App));
+    }
+
+    /// A file outside the job's folder is denied, never the main's to allow: sandbox or not.
+    #[test]
+    fn a_file_outside_the_folder_is_denied_whoever_would_approve_it() {
+        let p = policy();
+        let own = at("app");
+        let sandboxed = Host { sandbox: true, ..HERE };
+        for outside in
+            [at("etc/passwd"), at("app/../docs/x"), at("app/src/../../x"), at("app2/x"), at("ap"), "x".into()]
+        {
+            for write in [false, true] {
+                let req = Request::Tool { alias: "app", bound: &own, tool: Tool::Files { path: &outside, write } };
+                for host in [HERE, sandboxed] {
+                    assert_eq!(p.decide(&req, MAIN, host), Decision::Deny(Why::OutsideFolder), "{outside}");
+                }
+            }
+        }
+        let req = Request::Tool { alias: "app", bound: &own, tool: Tool::Files { path: &own, write: true } };
+        assert_eq!(p.decide(&req, MAIN, HERE), Decision::AskMain, "the folder itself");
+    }
+
+    /// A job keeps the folder it was bound to: an alias moved to another folder is stale for it.
+    #[test]
+    fn a_moved_alias_is_stale_for_a_running_job() {
+        let mut p = policy();
+        let (old, new) = (at("docs"), at("current"));
+        let mut moved = policy();
+        moved.folders[1] = Folder { alias: "docs".into(), path: new.clone(), write: true, bypass: false };
+        p.change(moved, Origin::Local, HERE).unwrap();
+        let file = at("docs/a.md");
+        let req = Request::Tool { alias: "docs", bound: &old, tool: Tool::Files { path: &file, write: true } };
+        assert_eq!(p.decide(&req, MAIN, HERE), Decision::Deny(Why::Stale));
+    }
+
+    #[test]
+    fn a_start_refuses_what_the_host_can_no_longer_enforce() {
+        let mut p = policy();
+        let sandboxed = Host { sandbox: true, ..HERE };
+        p.change(Policy { network: false, ..policy() }, Origin::Local, sandboxed).unwrap();
+        let start = Request::Start { alias: "app", mode: None, policy_rev: 1 };
+        assert_eq!(p.decide(&start, MAIN, sandboxed), Decision::Allow);
+        assert_eq!(p.decide(&start, MAIN, HERE), Decision::Deny(Why::Unenforced));
     }
 
     #[test]
@@ -422,7 +512,7 @@ mod tests {
             |p| p.apps.push("com.apple.systempreferences".into()),
             |p| p.folders[1].alias = "app".into(),
             |p| p.folders[1].alias = "../x".into(),
-            |p| p.folders[1].path = "/code/../etc".into(),
+            |p| p.folders[1].path = at("../etc"),
             |p| p.folders[1].path = "code".into(),
             |p| p.offline_limit = 0,
         ];
@@ -435,7 +525,7 @@ mod tests {
     #[test]
     fn its_lines_say_what_it_allows() {
         let lines = policy().lines();
-        assert_eq!(lines[0], "folder app: /code/app (read and write)");
+        assert_eq!(lines[0], format!("folder app: {} (read and write)", at("app")));
         assert_eq!(lines[2], "shell: each command asked here");
         assert_eq!(Policy::default().lines()[0], "no folders");
     }
@@ -465,22 +555,30 @@ mod tests {
                         continue;
                     }
                     1 => {
-                        let start =
-                            Request::Start { alias, bypass: r.coin(), policy_rev: p.rev - r.below(2).min(p.rev) };
+                        let mode = [None, Some(BYPASS), Some("acceptEdits")][r.below(3) as usize];
+                        let start = Request::Start { alias, mode, policy_rev: p.rev - r.below(2).min(p.rev) };
                         let d = p.decide(&start, origin, host);
-                        if let Request::Start { bypass: true, .. } = start {
-                            assert!(host.sandbox || d != Decision::Allow, "seed {seed} step {step}");
-                        }
+                        assert!(mode.is_none() || host.sandbox || d != Decision::Allow, "seed {seed} step {step}");
                         d
                     }
                     _ => {
+                        let path = at(["app/a", "docs/a", "app2/a", "app/../x"][r.below(4) as usize]);
+                        let files = Tool::Files { path: &path, write: r.coin() };
                         let tool =
-                            [Tool::Files, Tool::Shell, Tool::Network, Tool::App("a"), Tool::Other][r.below(5) as usize];
-                        let d = p.decide(&Request::Tool { alias, tool }, origin, host);
+                            [files, Tool::Shell, Tool::Network, Tool::App("a"), Tool::Other][r.below(5) as usize];
+                        let bound = at(["app", "docs"][r.below(2) as usize]);
+                        let d = p.decide(&Request::Tool { alias, bound: &bound, tool }, origin, host);
+                        assert!(p.folder(alias).is_some_and(|f| f.path == bound) || matches!(d, Decision::Deny(_)));
                         if tool == Tool::Shell && !host.sandbox {
                             assert_ne!(d, Decision::AskMain, "seed {seed} step {step}");
                         }
-                        assert_ne!(d, Decision::Allow, "a tool is never allowed unasked: seed {seed} step {step}");
+                        if let Tool::Files { path, write } = tool {
+                            let ok = p.folder(alias).is_some_and(|f| inside(&f.path, path));
+                            assert!(ok || matches!(d, Decision::Deny(_)), "outside, seed {seed} step {step}");
+                            assert!(write || d != Decision::AskMain, "seed {seed} step {step}");
+                        } else {
+                            assert_ne!(d, Decision::Allow, "a tool is never allowed unasked: seed {seed} step {step}");
+                        }
                         d
                     }
                 };
