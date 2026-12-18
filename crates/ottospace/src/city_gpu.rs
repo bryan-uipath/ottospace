@@ -140,14 +140,28 @@ fn fs(in: Out) -> @location(0) vec4<f32> {
     // A roof cap (`city_kinds`): the box's top `cap.w` in its kind's colour.
     let capped = in.cap.w > 0. && in.world.y >= in.hi.y - in.cap.w;
     var colour = mix(select(in.colour, in.cap.rgb, capped), edge, line);
-    // A narrow rim in the existing pass. Keep agents and review glass clear.
+    // Light pools around the corners of the dark terraces. File hues still identify their folders.
     if frame.fog.w > 0. && in.lit == 0. && in.alpha >= 0.75 {
-        let rim = (1. - smoothstep(0., 4., to_edge)) * smoothstep(6., 22., size);
-        // Only plinths dim their sides. Leave file and commit hues intact.
+        let ice = vec3(0.04, 1., 0.97);
+        let pink = vec3(1., 0.06, 0.51);
+        let tint = mix(ice, pink, smoothstep(-0.36, 0.36, in.world.x - 0.8 - 0.32 * (in.world.z - 0.5)));
+        let rim = 1. - smoothstep(0., 5., to_edge);
+        let roof = in.axis == 1u;
         if in.sides < 1. {
-            colour = mix(colour * vec3(0.72, 0.58, 1.2), vec3(0.29, 0.96, 1.), line);
+            let dist = min(in.world.xz - in.lo.xz, in.hi.xz - in.world.xz) / max(step.xz, vec2(1e-6));
+            let corner = select(min(dist.x + dist.y + to_edge, 100.), max(dist.x, dist.y), roof);
+            let lamp = 1. - smoothstep(1.2, 3.2, corner);
+            let spill = 1. / (1. + 0.024 * corner * corner);
+            let strip = 1. - smoothstep(0.35, 1.7, to_edge);
+            let lit = select(0.45, 1., roof);
+            colour = in.colour * vec3(0.27, 0.18, 0.55)
+                + tint * (strip * 0.9 + rim * 0.38 + 0.8 * spill) * lit
+                + vec3(lamp) * lit;
+        } else {
+            let accent = mix(in.edge, tint, 0.44);
+            colour = select(in.colour * vec3(0.78, 0.64, 0.93), in.cap.rgb, capped)
+                + accent * (line * 1.04 + 0.32 * rim * smoothstep(5., 20., size));
         }
-        colour += in.edge * (rim * 0.34 + line * 0.22);
     }
     // Fog: from nothing at `fog.x` from the eye to `fog.z` at `fog.y`.
     let far = clamp((distance(in.world, frame.eye.xyz) - frame.fog.x) / (frame.fog.y - frame.fog.x), 0., 1.);
@@ -188,10 +202,20 @@ fn fs_grid(in: GridOut) -> @location(0) vec4<f32> {
     let crowd = 1. - smoothstep(0.15, 0.4, max(step.x, step.y));
     let far = pow(max(1. - distance(in.world, frame.eye.xyz) / (frame.eye.w * 2.5), 0.), 1.6);
     if frame.fog.w > 0. {
-        let hue = smoothstep(-0.65, 0.65, in.world.x + 0.45 * in.world.z);
-        let neon = mix(vec3(1., 0.19, 0.65), vec3(0.16, 0.96, 1.), hue);
-        let glow = 1. - smoothstep(0., 4., min(to.x, to.y));
-        return vec4(neon, (0.86 * line + 0.15 * glow) * crowd * sqrt(far));
+        // World-space colour washes stay put through a turn. The line cores approach white.
+        let p = in.world.xz - vec2(0.8, 0.5);
+        let hue = smoothstep(-0.84, 0.84, p.x - 0.32 * p.y);
+        let neon = mix(vec3(0.03, 0.98, 1.), vec3(1., 0.055, 0.49), hue);
+        let d = min(to.x, to.y);
+        let core = 1. - smoothstep(0.25, 1.65, d);
+        let halo = 1. / (1. + 0.18 * d * d);
+        let radius = max(abs(p.x) * 0.625, abs(p.y));
+        let wash = 1. / (1. + 6. * (radius - 0.53) * (radius - 0.53));
+        let fade = smoothstep(0.04, 0.69, far);
+        let power = crowd * fade * (0.57 + 0.43 * wash);
+        let colour = neon * (power * (core + 0.35 * halo) + 0.19 * wash)
+            + vec3(0.62, 0.52, 0.75) * core * power;
+        return vec4(frame.background.rgb + colour, smoothstep(0., 0.09, far));
     }
     return vec4(GRID.rgb, GRID.a * line * crowd * far);
 }
