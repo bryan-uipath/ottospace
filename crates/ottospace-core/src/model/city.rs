@@ -248,7 +248,7 @@ fn file_of(s: &crate::sessions::Found) -> Option<&str> {
 }
 
 impl Model {
-    /// The empty places on show: the tab if it has no pane, else its empty panes.
+    /// The empty places on show: the tab if it has no pane, else its empty panes and city panes.
     pub fn empty_places(&self) -> Vec<At> {
         let Some(tab) = self.tabs.get(self.active) else { return Vec::new() };
         match &self.layout {
@@ -257,8 +257,24 @@ impl Model {
         }
     }
 
+    /// An empty pane, or a city pane: either draws its tab's folder's city.
     fn is_empty_pane(&self, id: PaneId) -> bool {
-        self.pane(id).is_some_and(|pane| pane.kind == crate::Kind::Empty)
+        self.pane(id).is_some_and(|pane| matches!(pane.kind, crate::Kind::Empty | crate::Kind::City))
+    }
+
+    /// The tab on show shows a city pane (one kept behind in a stack does not count).
+    pub(crate) fn city_pane_shown(&self) -> bool {
+        self.shown_panes().into_iter().any(|id| self.pane(id).is_some_and(|pane| pane.kind == crate::Kind::City))
+    }
+
+    /// The palette's Code City: a city pane of the checkout on show, beside the focused pane.
+    pub(super) fn city_pane(&mut self, axis: Axis, effects: &mut Vec<Effect>) {
+        if self
+            .checkout_to_open(None, "No checkout on show: open one from Repos or ⌘P, then Code City", effects)
+            .is_some()
+        {
+            self.open(crate::Kind::City, axis, None, effects);
+        }
     }
 
     /// The folder an empty place is the map of, the nearest that has one: its pane's (an empty
@@ -305,6 +321,10 @@ impl Model {
         let tree = self.layout.as_ref()?;
         let tab = self.tabs.get(self.active)?.id;
         self.empty_folder(At::Tab(tab))?;
+        // A city pane on show is the tab's city: none a second time behind.
+        if self.city_pane_shown() {
+            return None;
+        }
         tree.leaves().into_iter().any(|id| self.see_through(id) < 1.).then_some(tab)
     }
 
@@ -870,7 +890,7 @@ mod tests {
     use crate::activity::Station;
     use crate::features::Features;
     use crate::layout::Axis;
-    use crate::model::{Action, Kind, Origin};
+    use crate::model::{Action, Effect, Kind, Origin};
     use crate::repos::{Repo, Worktree};
     use crate::scene::View;
     use crate::transcript::{Event, Outcome, Text};
@@ -1971,6 +1991,9 @@ src/main.rs:9:loop
         m.update(Action::SetFeatures { features: Features::all() }.sent_by(Origin::System));
         let talk = m.panes.iter().find(|pane| matches!(pane.kind, Kind::Conversation { .. })).map(|pane| pane.id);
         let talk = talk.expect("the task's conversation in a pane");
+        // Its city pane beside it (`city_beside_task`) closed: the conversation alone.
+        let city = m.panes.iter().find(|pane| pane.kind == Kind::City).map(|pane| pane.id);
+        m.update(Action::Close { pane: Some(city.expect("its city pane")) });
         let settings = |m: &mut Model, text: &str| {
             m.update(Action::SettingsRead { text: text.into(), written: true }.sent_by(Origin::System))
         };
@@ -1979,6 +2002,120 @@ src/main.rs:9:loop
         assert!(m.city_behind().is_some());
         assert_eq!(m.pane_opacity(talk), 0.7);
         assert_eq!(m.see_through_panes(), [(talk, 0.7)]);
+    }
+
+    /// The palette's Code City: a pane of the checkout's city beside the focused one, drawn as an
+    /// empty place's; its tab then draws none behind. No checkout on show: none, and said.
+    #[test]
+    fn a_city_pane_draws_its_checkouts_city_and_none_behind() {
+        let mut m = task_in_app();
+        m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
+        let terminal = m.focused.unwrap();
+        m.update(Action::SettingsRead { text: r#"{"opacity": 0.8}"#.into(), written: true }.sent_by(Origin::System));
+        assert!(m.city_behind().is_some());
+        let opened = m.update(Action::CityPane { axis: Axis::Right });
+        let city = m.focused.unwrap();
+        assert_eq!(m.pane(city).map(|p| &p.kind), Some(&Kind::City));
+        // The user's own city pane opens where asked: no glide, which is a new task's.
+        assert!(!opened.iter().any(|e| matches!(e, Effect::CityGlide(_))));
+        assert_eq!(m.city_at(At::Pane(city)).map(|c| c.dir), Some("/code/app"));
+        assert!(m.empty_places().contains(&At::Pane(city)));
+        // One city: the pane's. The terminal is opaque again.
+        assert!(m.behind_tab().is_none());
+        assert_eq!(m.pane_opacity(terminal), 1.);
+        // Closed, the city behind comes back.
+        m.update(Action::Close { pane: Some(city) });
+        assert!(m.city_behind().is_some());
+        // Home has no checkout: nothing opens, and the user is told.
+        let mut home = Model::default();
+        let said = home.update(Action::CityPane { axis: Axis::Right }.sent_by(Origin::User));
+        assert!(home.panes.iter().all(|p| p.kind != Kind::City));
+        assert!(said.iter().any(|e| matches!(e, Effect::Notice { .. })));
+    }
+
+    /// ⌘E lists Code city where a checkout is on show; choosing it opens a city pane there.
+    /// Home has none: the row is left out.
+    #[test]
+    fn the_picker_offers_a_city_only_with_a_checkout_on_show() {
+        use crate::model::PickItem;
+        let items = || vec![PickItem::Terminal, PickItem::City];
+        let open = |m: &mut Model| m.update(Action::OpenPicker { axis: Axis::Right, new_tab: false, items: items() });
+        let mut home = Model::default();
+        open(&mut home);
+        assert_eq!(home.picker.as_ref().map(|p| p.items.clone()), Some(vec![PickItem::Terminal]));
+        let mut m = task_in_app();
+        open(&mut m);
+        assert_eq!(m.picker.as_ref().map(|p| p.items.clone()), Some(items()));
+        // A client's choice opens none: a city is the user's to open.
+        m.update(Action::PickerChoose { index: Some(1) }.sent_by(Origin::Socket));
+        assert!(m.panes.iter().all(|p| p.kind != Kind::City));
+        open(&mut m);
+        m.update(Action::PickerChoose { index: Some(1) }.sent_by(Origin::User));
+        assert_eq!(m.focused.and_then(|id| m.pane(id)).map(|p| &p.kind), Some(&Kind::City));
+        // A new tab keeps no checkout: no row.
+        m.update(Action::OpenPicker { axis: Axis::Right, new_tab: true, items: items() });
+        assert_eq!(m.picker.as_ref().map(|p| p.items.clone()), Some(vec![PickItem::Terminal]));
+    }
+
+    /// `city_beside_task`: a new task's conversation pane opens with its checkout's city on the
+    /// right, the conversation focused: by default. Off: none.
+    #[test]
+    fn a_new_task_opens_its_city_beside_its_conversation_unless_off() {
+        let start = |setting: &str| {
+            let mut m = Model::default();
+            m.update(Action::SetFeatures { features: Features::all() }.sent_by(Origin::System));
+            m.update(Action::SettingsRead { text: setting.into(), written: true }.sent_by(Origin::System));
+            let repo = Repo { name: "app".into(), path: "/code/app".into(), branch: None, worktrees: vec![] };
+            m.update(Action::SetRepos { repos: vec![repo] }.sent_by(Origin::System));
+            let mut opened = Vec::new();
+            for act in [
+                Action::RepoClick { path: "/code/app".into(), axis: Axis::Right },
+                Action::OpenCompose { text: "fix it".into() },
+                Action::ComposeEnter,
+            ] {
+                opened = m.update(act.sent_by(Origin::User));
+            }
+            // The shell is told of every pane opened: the city's too, and that it glides in.
+            let city = m.panes.iter().find(|p| p.kind == Kind::City).map(|p| p.id);
+            let told = |city| [Effect::Opened(city), Effect::CityGlide(city)].iter().all(|e| opened.contains(e));
+            assert!(city.is_none_or(told));
+            m
+        };
+        let kinds =
+            |m: &Model| m.leaves_of(m.active).into_iter().map(|id| m.pane(id).unwrap().kind.name()).collect::<Vec<_>>();
+        let m = start("{}");
+        assert_eq!(kinds(&m), ["conversation", "city"]);
+        assert_eq!(m.focused.and_then(|id| m.pane(id)).map(|p| p.kind.name()), Some("conversation"));
+        assert!(m.behind_tab().is_none());
+        let m = start(r#"{"city_beside_task": false}"#);
+        assert_eq!(kinds(&m), ["conversation"]);
+    }
+
+    /// While a new task's worktree is made, its conversation collapsed and opened again brings no
+    /// city back the user closed: the city opens once, as the task starts.
+    #[test]
+    fn a_closed_city_stays_closed_while_the_tasks_worktree_is_made() {
+        let mut m = Model::default();
+        m.update(Action::SetFeatures { features: Features::all() }.sent_by(Origin::System));
+        let setting = r#"{"city_beside_task": true}"#.into();
+        m.update(Action::SettingsRead { text: setting, written: true }.sent_by(Origin::System));
+        let repo = Repo { name: "app".into(), path: "/code/app".into(), branch: None, worktrees: vec![] };
+        m.update(Action::SetRepos { repos: vec![repo] }.sent_by(Origin::System));
+        let dirs =
+            crate::repos::RepoDirs { worktrees: Some("/home/.ottospace/worktrees".into()), ..Default::default() };
+        m.update(Action::SetRepoDirs { dirs }.sent_by(Origin::System));
+        m.update(Action::RepoClick { path: "/code/app".into(), axis: Axis::Right });
+        m.update(Action::OpenCompose { text: "fix it".into() });
+        m.update(Action::ComposeWorktree { new: Some(true) });
+        let effects = m.update(Action::ComposeEnter);
+        assert!(effects.iter().any(|e| matches!(e, Effect::AddWorktree { .. })), "{effects:?}");
+        let city = || m.panes.iter().find(|p| p.kind == Kind::City).map(|p| p.id);
+        let Some(id) = city() else { panic!("no city beside the new task") };
+        m.update(Action::Close { pane: Some(id) });
+        m.update(Action::TalkToggle);
+        m.update(Action::TalkToggle);
+        assert!(m.talk.as_ref().is_some_and(|talk| talk.open));
+        assert_eq!(m.panes.iter().find(|p| p.kind == Kind::City).map(|p| p.id), None);
     }
 
     /// A routine's report pane lets its tab's city show as a conversation does; another page does not.

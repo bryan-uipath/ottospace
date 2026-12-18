@@ -62,6 +62,12 @@ const ZOOM_PER_LINE: f32 = 1.15;
 const ZOOM_PER_POINT: f32 = 1.006;
 /// A reset eases back over this long; at once under Reduce Motion.
 const EASE: Duration = Duration::from_millis(200);
+/// A new task's city glides into its pane over this long; at once under Reduce Motion.
+const GLIDE_IN: Duration = Duration::from_millis(450);
+/// A new task's city held at its glide's start this long after its first picture, before it eases.
+const GLIDE_HOLD: Duration = Duration::from_millis(100);
+/// A glide not started this long after its pane opened is given up: its city shows as it would.
+const GLIDE_WAIT: Duration = Duration::from_secs(5);
 
 /// How long `git ls-files` may take, how much it may say, and how many files a city has. Past
 /// any of them there is no city: half of one would put files where the whole one does not.
@@ -156,6 +162,11 @@ impl Rules {
 /// A thread of its own that answers each job with `work`, in order: of the jobs waiting, only
 /// the last of each `key` (a newer ask for the same thing replaces the older), the others answered
 /// `None`. Each job comes back with its answer, and `answered` is called after each.
+/// A view as a picture's key holds it.
+fn bits(view: &View) -> [u32; 6] {
+    [view.yaw, view.pitch, view.zoom, view.pan[0], view.pan[1], view.lift].map(f32::to_bits)
+}
+
 fn latest_each<J, K, R>(
     key: fn(&J) -> K,
     mut work: impl FnMut(&J) -> R + Send + 'static,
@@ -708,6 +719,17 @@ struct Made {
     settling: bool,
 }
 
+/// What a city pane waiting to glide shows and asks for (`Place::glide`).
+#[derive(Clone, Copy, PartialEq)]
+enum Hold {
+    /// Not its own folder's city yet (its worktree made): the grid alone, no picture asked.
+    Hidden,
+    /// Its own folder's: a picture made for its fit alone, none shown.
+    Fit,
+    /// Only pictures at the glide's start, asked and shown.
+    At([u32; 6]),
+}
+
 /// One empty place's city, as the last frame drew it.
 #[derive(Default)]
 struct Place {
@@ -766,6 +788,8 @@ struct Place {
     glimmer: Glimmer,
     /// Behind its tab's panes (`city_behind`): no names, no hints, no pointer.
     behind: bool,
+    /// A glide's hold (`city_glide_start`): never a picture at its end shows, to jump back from.
+    glide: Option<Hold>,
 }
 
 impl Place {
@@ -1532,11 +1556,21 @@ impl Drawn {
     /// The picture `place` paints: the one it asks for once made, else the one it showed, if of
     /// the same folder. None with no GPU, or a place too small.
     fn picture(&self, place: &Place) -> Option<&Made> {
+        self.picture_held(place, place.glide)
+    }
+
+    /// `picture`, a glide's hold aside: for its layout's fit alone.
+    fn fitted(&self, place: &Place) -> Option<&Made> {
+        self.picture_held(place, None)
+    }
+
+    fn picture_held(&self, place: &Place, glide: Option<Hold>) -> Option<&Made> {
         let dir = &place.asked.as_ref()?.dir;
         // The one asked for, else the newest made for it (a rise's or a drag's frame, while a
         // newer is on its way), else the one shown.
         let made = [&place.asked, &place.newest, &place.shown].into_iter().flatten();
-        let made = made.filter_map(|key| self.pictures.get(key)).find(|made| made.key.dir == *dir);
+        let held = |made: &&Made| glide.is_none_or(|hold| made.key.grid() || hold == Hold::At(made.key.view));
+        let made = made.filter_map(|key| self.pictures.get(key)).find(|made| made.key.dir == *dir && held(made));
         made.filter(|_| !place.small && self.failure(place).is_none())
     }
 
@@ -1887,6 +1921,7 @@ impl Workspace {
         // An empty pane over its tab's city paints as an image: GPUI's beams and icons of the city
         // behind would show over a live layer of its own.
         let over_behind = matches!(at, At::Pane(pane) if behind_tab.is_some() && self.model.tab_of(pane) == behind_tab);
+        self.city_glide_start(floor, at);
         let view = self.eased_view(at, city.view);
         let easing = self.city_ease.get().is_some_and(|(of, ..)| of == at);
         // Its camera moving: the user's drag of it that has moved, a reset easing back, or a
@@ -2051,6 +2086,9 @@ impl Workspace {
                 _ => div().into_any_element(),
             }
         };
+        // A city pane has no hints over it: its city in the middle, not low under them.
+        let centred =
+            matches!(at, At::Pane(pane) if self.model.pane(pane).is_some_and(|p| p.kind == ottospace_core::Kind::City));
         let picture = canvas(
             move |floor_bounds, window, _| {
                 if easing {
@@ -2133,13 +2171,15 @@ impl Workspace {
                 }
                 let place = held.places.entry(floor).or_default();
                 place.since.get_or_insert_with(Instant::now);
-                let view = [view.yaw, view.pitch, view.zoom, view.pan[0], view.pan[1], view.lift].map(f32::to_bits);
+                let view = bits(&view);
                 // `developer.city_frame`: where the fitted city's middle sits, a share of the room
                 // between the head and the foot; `lower` is of the whole picture's.
                 let frame = crate::config::live().developer.city_frame;
-                let middle = frame
-                    .filter(|f| (0.3..=0.8).contains(f))
-                    .unwrap_or(0.5 + if foot > px(0.) { scene::FOOT_LOWER } else { scene::LOWER });
+                let middle = frame.filter(|f| (0.3..=0.8).contains(f)).unwrap_or(match () {
+                    _ if centred => 0.5,
+                    _ if foot > px(0.) => 0.5 + scene::FOOT_LOWER,
+                    _ => 0.5 + scene::LOWER,
+                });
                 let share = |v: Pixels| f32::from(v) / h.max(1.);
                 let (lower, room) = scene::framed(middle, share(head), share(foot));
                 let mut key = Some(Key {
@@ -2185,7 +2225,13 @@ impl Workspace {
                 place.asked = key.clone();
                 // Each picture asked for once: not made, not on its way, not failed. A camera
                 // that moved on leaves the picture of where it was to be skipped (`latest_each`).
-                if let Some(key) = key {
+                // A city held for its glide asks for none at its end (a live layer would show it).
+                let asks = |key: &Key| match place.glide {
+                    Some(Hold::Hidden) => key.grid(),
+                    Some(Hold::At(start)) => key.grid() || key.view == start,
+                    Some(Hold::Fit) | None => true,
+                };
+                if let Some(key) = key.filter(asks) {
                     // A live picture made already but not the one this place's layer holds (made for
                     // another place, or before its layer was made again): presented again.
                     let stale = key.live && held.presented.get(&floor) != Some(&key);
@@ -2248,7 +2294,8 @@ impl Workspace {
                     MouseButton::Left,
                     cx.listener(move |this, _: &MouseDownEvent, window, cx| {
                         cx.stop_propagation();
-                        this.city_ease.set(Some((at, this.model.city_view(at), std::time::Instant::now())));
+                        let now = std::time::Instant::now();
+                        this.city_ease.set(Some((at, this.model.city_view(at), now, EASE)));
                         this.city_step(at, CameraStep::Reset, window, cx);
                     }),
                 ),
@@ -2273,11 +2320,72 @@ impl Workspace {
             .into_any_element()
     }
 
+    /// A new task's city pane: its camera eases in from where the city stood across the workspace,
+    /// nearer and over the conversation, to its own. Its own folder's city is held at that start
+    /// (none at its end shows, to jump back from) until its first picture paints, then eased.
+    /// Given up after `GLIDE_WAIT`: the city shows as it would.
+    fn city_glide_start(&self, floor: Floor, at: At) {
+        let city = ottospace_core::Kind::City;
+        (self.city_glide.borrow_mut()).retain(|(pane, since)| {
+            since.elapsed() < GLIDE_WAIT && self.model.pane(*pane).is_some_and(|p| p.kind == city)
+        });
+        let hold = |glide| {
+            if let Some(place) = self.city_drawn.borrow_mut().places.get_mut(&floor) {
+                place.glide = glide;
+            }
+        };
+        let At::Pane(pane) = at else { return };
+        if !self.city_glide.borrow().iter().any(|(p, _)| *p == pane) {
+            return hold(None);
+        }
+        // Its own city: not the checkout's while its new worktree is made (none shows meanwhile).
+        let task = self.model.tab_of(pane).and_then(|tab| self.model.tabs.iter().find(|t| t.id == tab));
+        let task = task.and_then(|tab| tab.space.task());
+        let own = task.and_then(|task| self.model.tasks.get(task)?.dir().cloned());
+        let shows = self.city_for(at).map(|city| city.dir.to_string());
+        let making = task.is_some_and(|task| self.model.worktree_making(task))
+            || own.is_some_and(|own| shows.as_ref().is_none_or(|shows| !std::path::Path::new(&own).starts_with(shows)));
+        if making {
+            return hold(Some(Hold::Hidden));
+        }
+        let Some(from) = self.city_glide_from(floor, at, pane) else { return hold(Some(Hold::Fit)) };
+        hold(Some(Hold::At(bits(&from))));
+        // Its clock not started (`eased_view` at `from` exactly: one picture, not one a frame).
+        let soon = std::time::Instant::now() + GLIDE_HOLD;
+        self.city_ease.set(Some((at, from, soon, GLIDE_IN)));
+        let painted = (self.city_drawn.borrow().places.get(&floor))
+            .is_some_and(|place| place.first_ms.is_some() && place.of.is_some() && place.of == shows);
+        if painted {
+            self.city_glide.borrow_mut().retain(|(p, _)| *p != pane);
+            self.city_glides.set(self.city_glides.get() + 1);
+            hold(None);
+        }
+    }
+
+    /// Where a city pane's glide starts: the city as it would stand across its whole workspace.
+    fn city_glide_from(&self, floor: Floor, at: At, pane: ottospace_core::PaneId) -> Option<View> {
+        let (_, b, _) = self.city_camera(floor, at)?;
+        let tab = self.model.tab_of(pane);
+        let cells = (self.model.panes.iter())
+            .filter(|p| self.model.tab_of(p.id) == tab)
+            .filter_map(|p| self.cells.get(&p.id).map(|cell| cell.get()))
+            .filter(|cell| cell.size.width > px(1.));
+        let all = cells.reduce(|a, b| a.union(&b))?;
+        let to = self.model.city_view(at);
+        // As near as the whole workspace was wider: the city filled it.
+        let near = (f32::from(b.size.width) / f32::from(all.size.width)).clamp(0.3, 1.);
+        let here = self.city_ground(floor, at, b.center())?;
+        let there = self.city_ground(floor, at, all.center())?;
+        // Its middle drawn where the workspace's was: the ground moved by what lies between, nearer.
+        let pan = [to.pan[0] + (here[0] - there[0]) * near, to.pan[1] + (here[1] - there[1]) * near];
+        Some(View { zoom: to.zoom * near, pan, ..to }.clamped())
+    }
+
     /// The view a place's picture is made from: the model's, or on the way back to it after a
-    /// reset (eased, frames asked and counted; none under Reduce Motion).
+    /// reset or a glide in (eased, frames asked and counted; none under Reduce Motion).
     fn eased_view(&self, at: At, to: View) -> View {
-        let Some((_, from, since)) = self.city_ease.get().filter(|(of, ..)| *of == at) else { return to };
-        let t = since.elapsed().as_secs_f32() / EASE.as_secs_f32();
+        let Some((_, from, since, over)) = self.city_ease.get().filter(|(of, ..)| *of == at) else { return to };
+        let t = since.elapsed().as_secs_f32() / over.as_secs_f32();
         if t >= 1. || crate::dial::calm() {
             self.city_ease.set(None);
             return to;
@@ -2301,7 +2409,7 @@ impl Workspace {
     fn city_camera(&self, floor: Floor, at: At) -> Option<(Camera, Bounds<Pixels>, [f32; 3])> {
         let drawn = self.city_drawn.borrow();
         let place = drawn.places.get(&floor)?;
-        let fit = drawn.picture(place)?.scene.fit?;
+        let fit = drawn.fitted(place)?.scene.fit?;
         let b = place.bounds;
         let aspect = f32::from(b.size.width) / f32::from(b.size.height);
         Some((fit.camera(&self.model.city_view(at), aspect), b, fit.target))

@@ -1,0 +1,9 @@
+# A `~/path` in a web pane's address, as a chat writes it (the web bundle): the page in the
+# user's folder shows it.
+{"env":{"OTTOSPACE_E2E_WEB":"1"}}
+{"cmd":"split","kind":"terminal"}
+{"cmd":"key","keys":"cmd-b","as":"user"}
+{"keys_typed":"~/report/index.html"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"sleep_ms":2000}
+{"shot":"home"}

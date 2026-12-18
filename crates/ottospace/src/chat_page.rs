@@ -720,12 +720,12 @@ impl Workspace {
             Subject::Task(id) => self.model.tasks.get(*id)?.title.clone(),
             Subject::Session { runner, id } => self.model.session_title(runner, id),
         };
-        let title = title.replace('\n', " ");
+        let (title, prompt) = self.head_name(subject, &title);
         let line = self.agent_line(subject);
         // Not its running time: the line shows it, and a tip that changes each second is a push each second.
         let facts = line.facts.iter().filter(|(name, _)| *name != "Running");
         let facts: Vec<String> = facts.map(|(name, value)| format!("{name}: {value}")).collect();
-        let tip = [vec![title.clone()], facts].concat().join("\n");
+        let tip = [vec![prompt.clone().unwrap_or_else(|| title.clone())], facts].concat().join("\n");
         let badge = self.mono_of(subject).unwrap_or_else(|| ottospace_core::talk::monogram(&title));
         let mut controls = Vec::new();
         let control = |id, label: &str, kbd, tip: String, look| Control { id, label: label.into(), kbd, tip, look };
@@ -737,7 +737,8 @@ impl Workspace {
         }
         let buttons = self.model.finish(subject).filter(|_| subject.task().is_some());
         if buttons.is_some_and(|b| b.snooze) {
-            controls.push(control("talk-snooze", "Snooze", None, crate::finish::SNOOZE_TIP.into(), ControlLook::Plain));
+            let tip = crate::finish::SNOOZE_TIP.into();
+            controls.push(control("talk-snooze", crate::finish::SNOOZE, None, tip, ControlLook::Plain));
         }
         // Stop while a turn runs (esc), as the native header's.
         let open = self.model.talk.as_ref().is_some_and(|talk| talk.task == *subject);
@@ -755,6 +756,7 @@ impl Workspace {
             readout: chat_page::readout(t, now),
             badge,
             title,
+            prompt,
             tip,
             place: self.head_place(subject),
             controls,

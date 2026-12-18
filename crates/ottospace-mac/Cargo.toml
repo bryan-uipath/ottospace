@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 publish.workspace = true
 license.workspace = true
+rust-version.workspace = true
 
 [lints]
 workspace = true
@@ -16,6 +17,8 @@ objc2-application-services = { version = "0.3", features = ["HIServices", "AXUIE
 # macos_14_0: one-off screenshots (corner radius measurement).
 screencapturekit = { version = "12", features = ["macos_14_0"] }
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "libc", "block2", "NSRunningApplication", "NSResponder", "NSEvent", "NSScreen", "NSView", "NSWindow", "NSApplication", "NSImage", "NSImageRep", "NSBitmapImageRep", "NSGraphicsContext", "NSGraphics", "NSWorkspace", "NSAccessibility", "NSPasteboard", "NSPasteboardItem", "objc2-core-graphics", "NSBezierPath", "NSColor", "NSFont", "NSStringDrawing", "NSAttributedString", "NSControl", "NSButton", "NSAlert", "NSTextField", "NSText", "NSCell", "NSSound", "NSStatusBar", "NSStatusItem", "NSStatusBarButton", "NSMenu", "NSMenuItem", "objc2-core-foundation", "objc2-quartz-core"] }
+# A Chromium browser's Safe Storage password, from the Keychain (`safe_storage`). In the lock already (rustls-native-certs).
+security-framework = "3"
 # ⌘⌘'s event monitor takes a block.
 block2 = "0.6"
 # The Dock icon is handed to AppKit as NSData.

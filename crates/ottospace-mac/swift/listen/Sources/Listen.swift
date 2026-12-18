@@ -20,7 +20,7 @@ public typealias ListenDone = @convention(c) (UnsafeMutableRawPointer?, Bool, Un
 
 /// Runs `body` on a task and waits for it: for the C ABI's calls that answer at once. Called
 /// only off the main thread.
-private func blocking<T>(_ body: @escaping @Sendable () async -> T) -> T {
+func blocking<T>(_ body: @escaping @Sendable () async -> T) -> T {
     let done = DispatchSemaphore(value: 0)
     var out: T?
     Task.detached {
@@ -31,12 +31,12 @@ private func blocking<T>(_ body: @escaping @Sendable () async -> T) -> T {
     return out!
 }
 
-private func say(_ text: String, _ f: (UnsafePointer<CChar>) -> Void) {
+func say(_ text: String, _ f: (UnsafePointer<CChar>) -> Void) {
     text.withCString(f)
 }
 
 /// The name given, as Swift holds it: a C string does not cross into a task.
-private func named(_ name: UnsafePointer<CChar>?) -> String? {
+func named(_ name: UnsafePointer<CChar>?) -> String? {
     name.map { String(cString: $0) }
 }
 

@@ -1,0 +1,16 @@
+{"env":{"OTTOSPACE_FEATURES":"cookie_import","OTTOSPACE_CHROME_HOME":"{ROOT}/chrome","OTTOSPACE_CHROME_KEY":"made-up"}}
+# Import Sign-in from Chrome: the web pane's ⋯, its menu, the dialog on a made-up Chrome (two
+# profiles, three sites; the pane's own ticked).
+{"cmd":"split"}
+{"cmd":"wait","pattern":"^\\$"}
+{"cmd":"type","text":"mkdir -p '{ROOT}/chrome/Default/Network' && sqlite3 '{ROOT}/chrome/Default/Network/Cookies' \"CREATE TABLE meta(key, value); INSERT INTO meta VALUES('version','24'); CREATE TABLE cookies(host_key, name, path, is_secure, is_httponly, samesite, expires_utc, encrypted_value, value); INSERT INTO cookies VALUES('.github.com','user_session','/',1,1,1,13537929600000000,x'','made-up'),('.atlassian.net','tenant','/',1,1,1,13537929600000000,x'','made-up'),('www.google.com','NID','/',1,1,1,13537929600000000,x'','made-up');\"; clear; echo 'see https://github.com/login (made-up)'\r"}
+{"cmd":"wait","pattern":"\\(made-up\\)$"}
+{"click":{"rect":"bounds.1"},"at":[0.06,0.012],"modifiers":["cmd","shift"]}
+{"settle":300}
+{"click":"slot-dots:2"}
+{"settle":300}
+{"shot":"menu"}
+{"click":"row-menu:0"}
+{"until":"cookie_import.stage","is":"picking"}
+{"settle":300}
+{"shot":"dialog"}

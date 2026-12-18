@@ -1,6 +1,6 @@
 //! Later, with a When (`docs/ai/later.md`, `later` flag): a task off the person's plate says when
-//! it comes back and what happens then. So far one kind: a task not started yet, filed to start
-//! by itself at a time. Snoozes keep `Task::snoozed_until` until they move here.
+//! it comes back and what happens then. Two kinds so far: a task not started yet, filed to start
+//! by itself at a time (`Then::Start`), and a snoozed one, back in view at its time (`Then::Back`).
 //!
 //! A start the person is not there for needs their consent, and a task file is not it: anyone
 //! with the tasks folder can write one. The person's own act records an `Arm` beside the tasks
@@ -39,6 +39,8 @@ pub enum When {
 pub enum Then {
     /// Its agent starts, unattended.
     Start,
+    /// It comes back into view (a snooze): nothing starts, no arm.
+    Back,
 }
 
 /// A new worktree of `repo` (a listed repository's path), its branch the pair of `seed`, free when
@@ -53,6 +55,11 @@ impl Later {
     /// To start at `at`, in a new worktree or not.
     pub fn start_at(at: u64, worktree: Option<Fresh>) -> Self {
         Later { when: When::At(at), then: Then::Start, worktree, missed: false }
+    }
+
+    /// Snoozed until `at`: back in view then.
+    pub fn back_at(at: u64) -> Self {
+        Later { when: When::At(at), then: Then::Back, worktree: None, missed: false }
     }
 
     /// Its time, if it has one.
@@ -296,5 +303,7 @@ mod tests {
             serde_json::json!({"when": {"at": 5000}, "then": "start", "worktree": {"repo": "/r/app", "seed": 7}})
         );
         assert_eq!(serde_json::from_value::<Later>(json).unwrap(), later);
+        let back = serde_json::to_value(Later::back_at(9)).unwrap();
+        assert_eq!(back, serde_json::json!({"when": {"at": 9}, "then": "back"}));
     }
 }

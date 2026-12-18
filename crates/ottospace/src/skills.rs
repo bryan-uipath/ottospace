@@ -1,6 +1,6 @@
 //! The Skills section in the shell (`skills` flag): the user's home and the workspace's folder
 //! read on a thread of its own while the section is open (`ottospace_routines::skills`), and its
-//! rows drawn under a heading per runner. Read-only: a row opens its `SKILL.md` in a viewer.
+//! rows drawn under a heading per scope, then per runner. Read-only: a row opens its `SKILL.md` in a viewer.
 
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -11,7 +11,7 @@ use ottospace_core::skills::{Group, Scope, Skill};
 use ottospace_core::{Action, Axis, Origin, Section, projects, theme};
 use ottospace_routines::skills::Globals;
 
-use crate::{Mark, Tooltip, Workspace, config, cut_text, mark, now_ms, rect, row_meta, sidebar_row};
+use crate::{Mark, Tooltip, Workspace, config, cut_text, mark, now_ms, rect, row_meta, sidebar_row, ui, well};
 
 /// What to read: the global folders, and the workspace's folder.
 type Ask = (Globals, Option<PathBuf>);
@@ -88,7 +88,8 @@ impl Workspace {
         }
     }
 
-    /// The Skills section: a heading per runner, the workspace's skills before the global ones.
+    /// The Skills section, as Routines: a heading over each scope (the workspace's repository,
+    /// then Global) that folds, its skills in a well under it, a runner's name over each of its runs.
     /// A skill listed through a link is dimmed, a link icon on it; its hover says where it is.
     pub(crate) fn render_skills_section(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let skills = &self.model.skills.listed;
@@ -97,13 +98,27 @@ impl Workspace {
             div().px_2().text_xs().text_color(rgb(theme::MUTED)).child(hint)
         });
         let home = config::user_home();
-        let mut children = Vec::new();
+        let (mut children, mut rows) = (Vec::new(), Vec::new());
+        // `listed`: a row's place among list mode's rows, headings and unfolded skills.
+        let mut listed = 0;
         for (at, skill) in skills.iter().enumerate() {
-            if skills.get(at.wrapping_sub(1)).is_none_or(|before| before.runner != skill.runner) {
-                let count = skills.iter().filter(|s| s.runner == skill.runner).count();
-                children.push(heading(skill.runner, count).into_any_element());
+            let before = skills.get(at.wrapping_sub(1));
+            let folded = self.model.skills.is_folded(skill.scope);
+            if before.is_none_or(|before| before.scope != skill.scope) {
+                children.extend(well(std::mem::take(&mut rows), 0.));
+                let count = skills.iter().filter(|s| s.scope == skill.scope).count();
+                children.push(self.skill_heading(skill.scope, count, listed, cx));
+                listed += 1;
             }
-            let row = sidebar_row(("skill", at), self.model.list == Some(at));
+            if folded {
+                continue;
+            }
+            if before.is_none_or(|before| (before.scope, before.runner) != (skill.scope, skill.runner)) {
+                let count = skills.iter().filter(|s| (s.scope, s.runner) == (skill.scope, skill.runner)).count();
+                rows.push(runner_heading(skill.runner, count).into_any_element());
+            }
+            let row = sidebar_row(("skill", at), self.model.list == Some(listed));
+            listed += 1;
             let name = match skill.why {
                 Some(_) => cut_text(skill.name.clone()).flex_1().text_color(rgb(theme::ERROR)),
                 None => cut_text(skill.name.clone()).flex_1(),
@@ -112,11 +127,7 @@ impl Workspace {
                 let icon = "icons/codicons/file-symlink-file.svg";
                 svg().path(icon).flex_none().size(px(theme::ICON_SM)).text_color(rgb(theme::MUTED))
             });
-            let meta = match (&skill.why, skill.scope) {
-                (Some(_), _) => Some(row_meta("can't read")),
-                (None, Scope::Workspace) => Some(row_meta("workspace")),
-                (None, Scope::Global) => None,
-            };
+            let meta = skill.why.as_ref().map(|_| row_meta("can't read"));
             let (file, tip) = (skill.file.clone(), tip(skill, &home));
             let row = row
                 .when(skill.source.is_some(), |row| row.opacity(0.55))
@@ -136,11 +147,69 @@ impl Workspace {
                     };
                     this.dispatch(open, this.input, window, cx);
                 }));
-            children.push(row.into_any_element());
+            rows.push(row.into_any_element());
         }
-        let list = div().id("skills").flex_1().flex().flex_col().gap_1().p_2().overflow_y_scroll();
+        children.extend(well(rows, 0.));
+        let list = div().id("skills").flex_1().flex().flex_col().p_2().overflow_y_scroll();
         let list = list.track_scroll(&self.list_scroll).children(empty).children(children);
         self.bars.tracked("skills", list, &self.list_scroll, theme::RAISED).min_h(px(0.))
+    }
+
+    /// A scope's heading: a chevron, the workspace's repository name (or Global) and how many; a
+    /// click or ↵ folds it. Its hover says its folders. `listed`: its place among the list's rows.
+    fn skill_heading(&self, scope: Scope, count: usize, listed: usize, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let home = config::user_home();
+        let short = |path: &str| crate::routines::short(path, &home);
+        let (name, tip, control) = match (scope, self.model.skills.dir.as_deref()) {
+            // A worktree's skills under its repository's name.
+            (Scope::Workspace, Some(dir)) => {
+                let name = self.model.where_at(dir, None).repo.unwrap_or_else(|| ottospace_core::repos::name_of(dir));
+                (name, format!("{}: .claude/skills, .codex/skills, .agents/skills", short(dir)), "workspace")
+            }
+            _ => ("Global".to_string(), "Your home's skills folders and installed plugins".into(), "global"),
+        };
+        let control = format!("skill-group:{control}");
+        let selected = self.model.list == Some(listed);
+        ui::section_heading(
+            gpui::SharedString::from(control.clone()),
+            !self.model.skills.is_folded(scope),
+            name,
+            count,
+            None,
+            ui::State::focus(selected),
+        )
+        .when(listed > 0, |d| d.mt_1())
+        .mb_1()
+        .child(self.controls.mark(control))
+        .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone().into()))))
+        .on_click(cx.listener(move |this, _, window, cx| {
+            this.dispatch(Action::SkillGroupFold { scope }, this.input, window, cx);
+        }))
+        .into_any_element()
+    }
+
+    /// List mode's row `at` as a child of the list: the runners' names among the rows are not rows.
+    pub(crate) fn skills_child(&self, at: usize) -> usize {
+        let skills = &self.model.skills;
+        let (mut row, mut names) = (0, 0);
+        for (n, skill) in skills.listed.iter().enumerate() {
+            let before = skills.listed.get(n.wrapping_sub(1));
+            if before.is_none_or(|b| b.scope != skill.scope) {
+                if row > at {
+                    break;
+                }
+                row += 1; // its scope's heading
+            }
+            if skills.is_folded(skill.scope) {
+                continue;
+            }
+            if row > at {
+                break;
+            }
+            names += usize::from(before.is_none_or(|b| (b.scope, b.runner) != (skill.scope, skill.runner)));
+            row += 1;
+        }
+        at + names
     }
 
     /// The section as the state gives it: no name, description or path, only each row's runner,
@@ -160,8 +229,8 @@ impl Workspace {
     }
 }
 
-/// A runner's heading: its name and how many skills it has.
-fn heading(runner: Group, count: usize) -> impl IntoElement {
+/// A runner's name over its skills in a scope's well, and how many it has.
+fn runner_heading(runner: Group, count: usize) -> impl IntoElement {
     let muted = |text: String| div().flex_none().text_xs().text_color(rgb(theme::MUTED)).child(text);
     div()
         .flex()
@@ -169,7 +238,7 @@ fn heading(runner: Group, count: usize) -> impl IntoElement {
         .gap_1()
         .px_2()
         .pt_1()
-        .child(div().text_xs().text_color(rgb(theme::TEXT)).child(runner.label()))
+        .child(div().text_xs().text_color(rgb(theme::MUTED)).child(runner.label()))
         .child(muted(format!("· {count}")))
 }
 

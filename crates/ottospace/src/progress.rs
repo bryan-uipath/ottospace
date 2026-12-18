@@ -24,6 +24,12 @@ fn ago(age: String) -> String {
 
 /// A hover card's frame: its title, then a dot and its state. The task's, the session's and a pull request's.
 pub(crate) fn frame(title: String, color: u32, state: String) -> Div {
+    frame_with(title, None, color, state)
+}
+
+/// `frame` with a muted line right under its title: a named task's prompt.
+fn frame_with(title: String, under: Option<String>, color: u32, state: String) -> Div {
+    let under = under.map(|text| div().text_xs().text_color(rgb(theme::MUTED)).child(text));
     div()
         .w(px(330.))
         .p_3()
@@ -35,7 +41,14 @@ pub(crate) fn frame(title: String, color: u32, state: String) -> Div {
         .border_1()
         .border_color(rgb(theme::BORDER_STRONG))
         .text_color(rgb(theme::TEXT))
-        .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(title))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_0p5()
+                .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(title))
+                .children(under),
+        )
         .child(
             div()
                 .flex()
@@ -120,7 +133,12 @@ impl Render for CardView {
                         .child(div().h_full().w(relative(share)).rounded_full().bg(rgb(theme::PRIMARY))),
                 )
         });
-        frame(card.title.clone(), color, state.join(" · "))
+        // Named: the name, its prompt under it, as the conversation's header.
+        let (title, prompt) = match &card.name {
+            Some(name) => (name.clone(), Some(card.title.clone())),
+            None => (card.title.clone(), None),
+        };
+        frame_with(title, prompt, color, state.join(" · "))
             .when(!card.tags.is_empty(), |d| {
                 d.child(div().flex().flex_wrap().gap_1().children(card.tags.iter().map(chip)))
             })
@@ -401,7 +419,7 @@ pub fn snapshot(workspace: &Workspace) -> serde_json::Value {
         .list
         .iter()
         // The listed tasks, those snoozed for a time (under Snoozed) too.
-        .filter(|task| task.group().is_some() || (task.snoozed_until.is_some() && task.undone()))
+        .filter(|task| task.group().is_some() || (task.snoozed_until().is_some() && task.undone()))
         .filter_map(|task| Some((task.id.to_string(), serde_json::json!(model.card(task.id, now)?))))
         .collect();
     serde_json::json!({
