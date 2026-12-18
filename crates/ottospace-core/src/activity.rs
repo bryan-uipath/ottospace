@@ -443,10 +443,7 @@ impl Activity {
             Some(label).filter(|l| !l.trim().is_empty() && !l.eq_ignore_ascii_case(station.name()))
         };
         // Ended: its records' times are when they were read; the file's last change stands for them.
-        let ago = |at: u64| match crate::tasks::age(is.ended.map_or(at, |ended| ended.at), now).as_str() {
-            "now" => "just now".to_string(),
-            age => format!("{age} ago"),
-        };
+        let ago = |at: u64| ago(is.ended.map_or(at, |ended| ended.at), now);
         let newest = self.running.last();
         // The running time, under the centre: the newest call's, else the model's.
         let timer = match (is.asking, newest) {
@@ -560,10 +557,15 @@ pub struct Ended {
 impl Ended {
     /// The watch chip's words: `Ended · 3d ago`, `Ended · just now`.
     pub fn line(&self, now: u64) -> String {
-        match crate::tasks::age(self.at, now).as_str() {
-            "now" => "Ended · just now".into(),
-            age => format!("Ended · {age} ago"),
-        }
+        format!("Ended · {}", ago(self.at, now))
+    }
+}
+
+/// How long ago `at` was: `just now`, `3d ago`.
+fn ago(at: u64, now: u64) -> String {
+    match crate::tasks::age(at, now).as_str() {
+        "now" => "just now".to_string(),
+        age => format!("{age} ago"),
     }
 }
 

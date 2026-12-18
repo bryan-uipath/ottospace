@@ -1250,7 +1250,8 @@ pub fn readout(t: &Transcript, now: u64, ended: Option<crate::activity::Ended>) 
         let tip = if tips.is_empty() { of.name().to_string() } else { tips.join("\n") };
         Dot { station: of, lit, tip }
     });
-    let calling = t.calling_station();
+    // Ended: a call its file never closed is no station at work.
+    let calling = t.calling_station().filter(|_| ended.is_none());
     let spent = t.spent.view(now, calling, state == HeadState::Need, t.live);
     let calls = spent.as_ref().map_or(0, |w| w.calls);
     let now_line = dial.lines.now.clone();
