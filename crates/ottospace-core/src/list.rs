@@ -45,25 +45,11 @@ pub enum ListRow {
     Change(crate::changes::Area, String),
 }
 
-/// Where a vim motion takes list mode's selection, never wrapping: `gg` the first row, `G` the
-/// last, `⌃d` `⌃u` half a page (`By`, rows the shell counts).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Jump {
-    First,
-    Last,
-    By(i32),
-}
-
 /// What a key does in list mode.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ListKey {
     /// Down (positive) or up.
     Move(i32),
-    /// `g`: `gg`'s first half.
-    G,
-    Jump(Jump),
-    /// `⌃d` (positive) or `⌃u`: half a page.
-    Page(i32),
     /// Open the selected row. `down`: split down, not right.
     Open {
         down: bool,
@@ -91,7 +77,7 @@ pub enum ListKey {
     Leave,
 }
 
-/// List-mode keys: arrows or `j`/`k` move, `gg` and `G` go to the first and last row, ↵ opens (⇧↵ splits down; space opens too, for a
+/// List-mode keys: arrows or `j`/`k` move, ↵ opens (⇧↵ splits down; space opens too, for a
 /// heading that folds), Tab changes section, `s` `h` `x` `u` act on a task, Esc leaves. On a mark: `x` removes it, `r` renames
 /// it, `m` gives it a letter, ⇧J ⇧K (or ⇧↓ ⇧↑) move it.
 /// On a workbook: `a` adds the tab on show to it. In the Calendar: ← and → a day, `t` today. In
@@ -100,8 +86,6 @@ pub fn list_key(key: &str, shift: bool) -> Option<ListKey> {
     Some(match key {
         "down" | "j" if shift => ListKey::Reorder(1),
         "up" | "k" if shift => ListKey::Reorder(-1),
-        "g" if shift => ListKey::Jump(Jump::Last),
-        "g" => ListKey::G,
         "down" | "j" => ListKey::Move(1),
         "up" | "k" => ListKey::Move(-1),
         "enter" => ListKey::Open { down: shift },
@@ -135,15 +119,6 @@ pub fn reveal(scroll: f32, viewport: f32, (top, bottom): (f32, f32)) -> f32 {
     }
 }
 
-/// A list-mode key with ⌃: `⌃d` and `⌃u` page down and up.
-pub fn list_ctrl_key(key: &str) -> Option<ListKey> {
-    match key {
-        "d" => Some(ListKey::Page(1)),
-        "u" => Some(ListKey::Page(-1)),
-        _ => None,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -174,10 +149,5 @@ mod tests {
         );
         assert_eq!((list_key("r", false), list_key("m", false)), (Some(ListKey::Rename), Some(ListKey::Letter)));
         assert_eq!(list_key("q", false), None);
-        assert_eq!((list_key("g", false), list_key("g", true)), (Some(ListKey::G), Some(ListKey::Jump(Jump::Last))));
-        assert_eq!(
-            (list_ctrl_key("d"), list_ctrl_key("u"), list_ctrl_key("x")),
-            (Some(ListKey::Page(1)), Some(ListKey::Page(-1)), None)
-        );
     }
 }

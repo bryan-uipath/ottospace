@@ -38,7 +38,7 @@ use ottospace_core::fill;
 use ottospace_core::hosted::{self as hosting, Click};
 use ottospace_core::key_use::{Binding, Line};
 use ottospace_core::keys::{self, FilterKey, Mods};
-use ottospace_core::list::{Jump, ListKey, list_ctrl_key, list_key};
+use ottospace_core::list::{ListKey, list_key};
 use ottospace_core::marks::{Field, MarkInput, MarkOf, MarkRef, letter};
 use ottospace_core::model::reorder::ReorderItem;
 use ottospace_core::model::zones::RailFocus;
@@ -1385,8 +1385,6 @@ struct Workspace {
     /// Where list mode's selected row was drawn, and whether a key asked to bring it into view.
     list_focus: ui::Focused,
     reveal_pending: Rc<Cell<bool>>,
-    /// List mode's `g`, waiting for a second (`gg`).
-    list_g: bool,
     /// The Calendar section's own: at the top when it opens and when its day changes. The frame
     /// it was last drawn in and the day it showed (`calendar::render_calendar`).
     calendar_scroll: ScrollHandle,
@@ -2264,7 +2262,6 @@ impl Workspace {
             list_scroll: ScrollHandle::new(),
             list_focus: Rc::default(),
             reveal_pending: Rc::default(),
-            list_g: false,
             calendar_scroll: ScrollHandle::new(),
             calendar_shown: std::cell::Cell::new((0, 0)),
             calendar_opening: std::cell::Cell::new(false),
@@ -7027,15 +7024,27 @@ impl Workspace {
             return; // ⌘ shortcuts still reach their bindings; ⌘⌃E leaves
         }
         cx.stop_propagation();
-        // ⌃X is not `x`: with ⌃ only `⌃d` `⌃u`. A held key only moves: one press dismisses or opens one row.
-        let pressed = match (key.modifiers.control, key.modifiers.alt) {
-            (false, false) => list_key(&key.key, key.modifiers.shift),
-            (true, false) => list_ctrl_key(&key.key),
-            _ => None,
-        };
-        // `gg`: a `g` waits for the next key, which ends the wait whatever it is.
-        let after_g = std::mem::take(&mut self.list_g);
-        let repeats = |key: &ListKey| matches!(key, ListKey::Move(_) | ListKey::Reorder(_) | ListKey::Page(_));
+        // Vim's motions: counts, `gg`, `G`, ⌃d ⌃u ⌃f ⌃b. Not on a rail; held, only ⌃d and the like.
+        let vim = viewer::key_name(event).filter(|name| !event.is_held || name.starts_with("ctrl-"));
+        if let Some(key) = vim
+            && let Some(takes) = self.model.list_vim(&key)
+        {
+            // Pages are rows on show, none in the Calendar (its blocks are no rows).
+            let rows = f32::from(self.list_scroll.bounds().size.height) / ROW;
+            let page = if self.model.sidebar == Some(Section::Calendar) { 0 } else { rows as u32 };
+            self.dispatch(Action::ListVim { key, page }, self.input, window, cx);
+            if takes {
+                if self.model.sidebar == Some(Section::Calendar) {
+                    self.reveal_meeting();
+                } else {
+                    self.reveal_pending.set(true);
+                }
+                return cx.notify();
+            }
+        }
+        // ⌃X is not `x`. A held key only moves: one press dismisses or opens one row.
+        let pressed = list_key(&key.key, key.modifiers.shift).filter(|_| !key.modifiers.control && !key.modifiers.alt);
+        let repeats = |key: &ListKey| matches!(key, ListKey::Move(_) | ListKey::Reorder(_));
         let pressed = pressed.filter(|key| !event.is_held || repeats(key));
         // On the left rail's …, ↵ and → open its menu where it is drawn.
         if self.model.rail_focus == Some(RailFocus::More)
@@ -7045,17 +7054,6 @@ impl Workspace {
         }
         let action = match pressed {
             Some(ListKey::Move(delta)) => Action::ListMove { delta },
-            Some(ListKey::G) if after_g => Action::ListJump { to: Jump::First },
-            Some(ListKey::G) => {
-                self.list_g = true;
-                return;
-            }
-            Some(ListKey::Jump(to)) => Action::ListJump { to },
-            // Half the rows the list shows, at least one.
-            Some(ListKey::Page(sign)) => {
-                let shown = f32::from(self.list_scroll.bounds().size.height) / ROW;
-                Action::ListJump { to: Jump::By(sign * ((shown / 2.) as i32).max(1)) }
-            }
             // In Repos: a new worktree of the selected row's repository.
             Some(ListKey::Add) if self.model.sidebar == Some(Section::Repos) => {
                 if let Some(path) = self.model.selected_repo() {
