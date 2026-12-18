@@ -2738,6 +2738,7 @@ const MAKERS: &[Make] = &[
     |_| Action::RoutineNew,
     |g| Action::RoutineFold { name: format!("Routine-{}", g.rng.below(4)) },
     |g| Action::RoutineGroupFold { repo: g.rng.coin().then(|| g.repo_path()) },
+    |g| Action::SkillGroupFold { scope: if g.rng.coin() { Scope::Workspace } else { Scope::Global } },
     |g| Action::PageOpen { page: crate::model::web::Page::Report { task: g.task() } },
     |g| Action::RoutineArm { name: format!("routine-{}", g.rng.below(4)), on: g.rng.coin() },
     |g| {
@@ -3899,7 +3900,7 @@ fn check(m: &Model) -> Result<(), String> {
         m.sidebar == Some(Section::Skills) || m.rail_focus == Some(zones::RailFocus::Left(Section::Skills));
     ensure!(!skills_shown || m.skills.on, "the Skills section with no home");
     ensure!(m.skills.rows().len() == m.skills.listed.len(), "skill rows");
-    let order: Vec<_> = m.skills.listed.iter().map(|s| (s.runner, s.scope)).collect();
+    let order: Vec<_> = m.skills.listed.iter().map(|s| (s.scope, s.runner)).collect();
     ensure!(order.is_sorted(), "skills out of order: {order:?}");
 
     // The Calendar is open, or has the rail's keyboard, only while a feed is set.
@@ -4704,11 +4705,15 @@ fn check(m: &Model) -> Result<(), String> {
             }
             // A task's Snooze: while its header offers it.
             MenuOf::Snooze(id) => m.finish(&Subject::Task(*id)).is_some_and(|b| b.snooze),
-            // A pane's ⋯: on show, an app pane or a slot.
+            // A pane's ⋯: on show, an app pane or a slot, or a web pane with cookie import.
             MenuOf::Pane(id) => {
                 let shown = m.layout.as_ref().is_some_and(|layout| layout.leaves().contains(id));
-                let kind = m.pane(*id).map(|pane| &pane.kind);
-                shown && matches!(kind, Some(Kind::App { .. } | Kind::Slot { .. }))
+                let web = m.features.on(Feature::CookieImport);
+                match m.pane(*id).map(|pane| &pane.kind) {
+                    Some(Kind::App { .. } | Kind::Slot { .. }) => shown,
+                    Some(Kind::Web { .. }) => shown && web,
+                    _ => false,
+                }
             }
         };
         ensure!(listed, "a menu of {:?}, which is not listed", menu.row);

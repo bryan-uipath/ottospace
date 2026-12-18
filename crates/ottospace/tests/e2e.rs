@@ -27851,11 +27851,26 @@ fn the_skills_section_lists_made_up_skills_by_runner_links_dimmed_and_a_click_op
     assert!(tops.windows(2).all(|w| w[0] < w[1]), "rows drawn in order: {tops:?}");
     assert!(!otto.call(json!({"cmd": "state"})).to_string().contains("made-up"), "no name in the state");
 
-    // A tab in the repository: its skill listed first under Claude, as the workspace's.
+    // A tab in the repository: its skill listed first, its own group over Global's.
     otto.call(json!({"cmd": "open_repo", "path": repo_s}));
     let (bar, rows) = otto.wait_for("the workspace's skill drawn", |o| drawn(o, 6));
     assert_eq!(bar["workspace"], true);
-    assert_eq!((rows[1]["runner"].as_str(), rows[1]["scope"].as_str()), (Some("claude"), Some("workspace")));
+    assert_eq!((rows[0]["runner"].as_str(), rows[0]["scope"].as_str()), (Some("claude"), Some("workspace")));
+    let (repo_head, global) = (otto.control("skill-group:workspace"), otto.control("skill-group:global"));
+    assert!(
+        repo_head[1] < rect(&rows[0]["row"])[1] && rect(&rows[0]["row"])[1] < global[1],
+        "headings over their rows"
+    );
+
+    // Global's heading folds its skills away, and again unfolds them.
+    otto.click(at(global, 0.5, 0.5), 1);
+    otto.wait_for("Global folded", |o| {
+        let rows = o.call(json!({"cmd": "state"}))["skills_bar"]["rows"].clone();
+        let drawn: Vec<bool> = rows.as_array()?.iter().map(|r| !r["row"].is_null()).collect();
+        (drawn == [true, false, false, false, false, false]).then_some(())
+    });
+    otto.click(at(otto.control("skill-group:global"), 0.5, 0.5), 1);
+    let (_, rows) = otto.wait_for("Global unfolded", |o| drawn(o, 6));
 
     // A click on Codex's skill opens its SKILL.md in a viewer.
     otto.click(at(rect(&rows[4]["row"]), 0.3, 0.5), 1);

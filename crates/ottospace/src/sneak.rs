@@ -16,6 +16,7 @@ use gpui::{
 };
 use ottospace_core::ax::{Frame, Labelled, Shortcut, Source, Target};
 use ottospace_core::marks::Field;
+use ottospace_core::skills::Scope;
 use ottospace_core::sneak::{Sneak, SneakKey, sneak_key};
 use ottospace_core::sneak_place;
 use ottospace_core::{Action, Axis, Origin, PaneId, theme};
@@ -531,6 +532,9 @@ impl Workspace {
             ("routine-group", _) => {
                 Some(Action::RoutineGroupFold { repo: Some(name.to_string()).filter(|n| !n.is_empty()) })
             }
+            // A Skills scope's heading: `workspace` or `global`.
+            ("skill-group", "workspace") => Some(Action::SkillGroupFold { scope: Scope::Workspace }),
+            ("skill-group", _) => Some(Action::SkillGroupFold { scope: Scope::Global }),
             ("task-heading", _) => {
                 if let Ok(heading) = serde_json::from_value(serde_json::json!(name)) {
                     self.click_heading(heading, window, cx);

@@ -7096,13 +7096,8 @@ impl Workspace {
             }
             // The offer to put a mark back, if it shows, is above the rows.
             Some(Section::Marks) => return Some(at + usize::from(self.mark_offered().is_some())),
-            // A heading over each runner's skills, drawn among the rows.
-            Some(Section::Skills) => {
-                let listed = &self.model.skills.listed;
-                let headings = listed.iter().take(at + 1).enumerate();
-                let headings = headings.filter(|(n, s)| *n == 0 || listed[n - 1].runner != s.runner).count();
-                return Some(at + headings);
-            }
+            // A runner's name over its skills, drawn among the rows.
+            Some(Section::Skills) => return Some(self.skills_child(at)),
             Some(Section::Changes) => return Some(self.changes_child(at)),
             _ => return Some(at),
         }
@@ -11619,6 +11614,7 @@ impl Render for Workspace {
                 Mark::Repo(_)
                     | Mark::Checkout(_)
                     | Mark::Routine(_)
+                    | Mark::Skill(_)
                     | Mark::BarHeader
                     | Mark::TasksDot
                     | Mark::Tab(_)
