@@ -2333,6 +2333,26 @@ impl Workspace {
             Floor::Pane(id) => id.to_string(),
         };
         let moved = self.model.city_view(at) != View::default();
+        let follow =
+            matches!(at, At::Pane(pane) if self.model.pane(pane).is_some_and(|p| p.kind == ottospace_core::Kind::City))
+                .then(|| {
+                    let label =
+                        if self.model.following_city() == Some(at) { "Following terminal" } else { "Follow terminal" };
+                    let button = crate::ui::button(
+                        SharedString::from(format!("city-follow-{floor:?}")),
+                        crate::ui::Button::Ghost(crate::ui::Face::Label(label.into())),
+                        crate::ui::State::Rest,
+                    );
+                    div().absolute().bottom(px(8.)).left(px(8.)).child(
+                        button.child(self.controls.mark(format!("city:follow:{id}"))).on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _: &MouseDownEvent, window, cx| {
+                                cx.stop_propagation();
+                                this.city_step(at, CameraStep::Follow, window, cx);
+                            }),
+                        ),
+                    )
+                });
         let reset = moved.then(|| {
             let button = crate::ui::button(
                 SharedString::from(format!("city-reset-{floor:?}")),
@@ -2366,6 +2386,7 @@ impl Workspace {
                 cx.listener(move |this, e: &ScrollWheelEvent, window, cx| this.city_wheel(floor, at, e, window, cx)),
             )
             .child(backdrop)
+            .children(follow)
             .children(reset)
             .into_any_element()
     }
@@ -2470,6 +2491,35 @@ impl Workspace {
         let (camera, b, _) = self.city_camera(floor, at)?;
         let share = |v: Pixels, from: Pixels, size: Pixels| f32::from(v - from) / f32::from(size);
         camera.ground(share(p.x, b.left(), b.size.width), share(p.y, b.top(), b.size.height))
+    }
+
+    pub(crate) fn follow_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let Some((at @ At::Pane(id), terminal, last)) = self.model.city_terminal() else { return };
+        let Some(cwd) = self.terminals.get(&terminal).and_then(|t| t.shell_cwd()) else { return };
+        let Some(root) = self.model.empty_folder(at) else { return };
+        let Some(folder) = Path::new(&cwd).strip_prefix(root).ok().and_then(Path::to_str) else { return };
+        let drawn = self.city_drawn.borrow();
+        let Some(made) = drawn.places.get(&Floor::Pane(id)).and_then(|place| drawn.city_picture(place)) else { return };
+        if made.key.dir != root || made.key.rise != 1000 {
+            return;
+        }
+        // Only resolve the folder again when the directory, plan or pane size changed.
+        let mut hash = DefaultHasher::new();
+        (&cwd, made.key.plan, made.key.size).hash(&mut hash);
+        let stamp = hash.finish();
+        if last == Some(stamp) {
+            return;
+        }
+        let was = self.model.city_view(at);
+        let view = made.scene.folder_view(&made.plan, folder, was);
+        drop(drawn);
+        let from = self.eased_view(at, was);
+        self.dispatch(Action::CityCamera { at, step: CameraStep::Tracked { stamp, view } }, Origin::System, window, cx);
+        if self.model.city_view(at) != was {
+            self.city_ease.set(Some((at, from, Instant::now(), EASE)));
+            cx.notify();
+        }
     }
 
     fn city_step(&mut self, at: At, step: CameraStep, window: &Window, cx: &mut Context<Self>) {

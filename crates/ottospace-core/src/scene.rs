@@ -664,6 +664,44 @@ impl Camera {
 }
 
 impl Scene {
+    /// Fit a folder in the existing plan, including folders with no plinth.
+    pub fn folder_view(&self, plan: &Atlas, folder: &str, view: View) -> Option<View> {
+        if folder.is_empty() {
+            return Some(View::default());
+        }
+        let fit = self.fit?;
+        let aspect = self.camera?.aspect;
+        let prefix = format!("{folder}/");
+        let mut matching = self.blocks.iter().filter(|b| {
+            b.place
+                .and_then(|i| plan.places.get(i))
+                .is_some_and(|p| p.id.starts_with(&prefix) || (p.group && p.id == folder))
+        });
+        let mut area = *matching.next()?;
+        for b in matching {
+            for i in 0..3 {
+                area.min[i] = area.min[i].min(b.min[i]);
+                area.max[i] = area.max[i].max(b.max[i]);
+            }
+        }
+        let [x, _, z] = area.top();
+        let mut to = View { pan: [x - fit.target[0], z - fit.target[2]], lift: 0., ..view }.clamped();
+        let (mut near, mut far) = ZOOM_RANGE;
+        for _ in 0..15 {
+            to.zoom = (near + far) / 2.;
+            let inside = fit
+                .camera(&to, aspect)
+                .bounds(&area)
+                .is_some_and(|[x, y, w, h]| x >= 0.08 && y >= 0.08 && x + w <= 0.92 && y + h <= 0.92);
+            if inside {
+                far = to.zoom;
+            } else {
+                near = to.zoom;
+            }
+        }
+        Some(View { zoom: far, ..to })
+    }
+
     /// Whether block `i` is drawn (`shown`; all when it is empty).
     pub fn is_shown(&self, i: usize) -> bool {
         self.shown.get(i).is_none_or(|shown| *shown)
@@ -1261,6 +1299,16 @@ mod tests {
         let (_, middle_y) = camera.project(camera.target).unwrap();
         assert!((x - 0.5).abs() < 0.01 && (MARGIN..middle_y).contains(&y), "{x} {y} {middle_y}");
         assert_eq!((hover[0], hover[2]), (camera.target[0], camera.target[2]));
+    }
+
+    #[test]
+    fn framing_a_folder_uses_only_its_descendants() {
+        let atlas = crate::atlas::atlas(&crate::atlas::repo(&[("a/b/x.rs".into(), 1), ("a/bb/y.rs".into(), 500)]));
+        let s = scene(&atlas, &[], 1.6, &View::default());
+        let view = s.folder_view(&atlas, "a/b", View::default()).unwrap();
+        assert!(view.zoom < 1. && view.pan != [0., 0.]);
+        assert_eq!(s.folder_view(&atlas, "", view), Some(View::default()));
+        assert_eq!(s.folder_view(&atlas, "unknown", view), None);
     }
 
     #[test]
