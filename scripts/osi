@@ -188,6 +188,15 @@ setup() {
   mkdir "$dl"
 }
 
+# Refuses a macOS older than the app's: the `ottospace` command runs the binary directly, past
+# Finder's minimum check. OSI_MACOS_VERSION stands for sw_vers' answer, for tests.
+need_macos() {
+  macos="${OSI_MACOS_VERSION:-$(sw_vers -productVersion)}"
+  major="${macos%%.*}"
+  is_number "$major" && [ "$major" -ge "$min_macos" ] ||
+    die "ottospace needs macOS $min_macos or later; this Mac has $macos."
+}
+
 # Finds gh on the caller's PATH. OSI_GH names another program, for tests.
 gh_find() {
   gh_cmd="${OSI_GH:-}"
@@ -584,13 +593,6 @@ install_build() {
   channel="$1"
   ref="$2"
 
-  # The `ottospace` command runs the binary directly, past Finder's minimum check.
-  # OSI_MACOS_VERSION stands for sw_vers' answer, for tests.
-  macos="${OSI_MACOS_VERSION:-$(sw_vers -productVersion)}"
-  major="${macos%%.*}"
-  is_number "$major" && [ "$major" -ge "$min_macos" ] ||
-    die "ottospace needs macOS $min_macos or later; this Mac has $macos."
-
   # Never replace an `ottospace` command osi has no record of.
   if { [ -e "$cmd" ] || [ -L "$cmd" ]; } && [ ! -f "$state_dir/current" ] && [ "$force" != 1 ]; then
     die "$cmd exists and osi did not install it. Remove it, or run again with --force."
@@ -869,6 +871,7 @@ cmd_install() {
   # The web build is the app.
   if [ "$kind" = web ]; then want_app=1; fi
   setup
+  need_macos
   install_build "$channel" "$ref"
 }
 
@@ -980,6 +983,8 @@ cmd_update() {
   done
   setup
   [ -f "$state_dir/current" ] || die "nothing is installed by osi (osi install main)"
+  # --check only reports.
+  if [ "$check" = 0 ]; then need_macos; fi
   channel="$(get channel "$state_dir/current")"
   ref="$(get ref "$state_dir/current")"
   have="$(get commit "$state_dir/current")"

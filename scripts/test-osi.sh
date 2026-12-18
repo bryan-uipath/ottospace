@@ -217,7 +217,6 @@ check "says it uses the terminal's permissions" says "terminal's Accessibility a
 check "names the build in one line" says "Installed ottospace (lite) 0.1.0 (aaaaaaa) from main"
 check "a first install has no commits to list" says "first install of main"
 not_says() { ! says "$1"; }
-not_installed() { ! installed_is "$1"; }
 check "no download URL" not_says "file://"
 check "no command path when the bin directory is on PATH" eval "! PATH='$bin:$PATH' '$bin/osi' install --lite main --force 2>&1 | grep -q '$bin'"
 check "no app without --app" [ ! -e "$app" ]
@@ -876,10 +875,11 @@ make_build "$main_dir" M "$(commit f)"
 run env OSI_MACOS_VERSION=14.6.1 "$osi" install --lite main --force
 check "macOS 14: install refused" [ "$status" != 0 ]
 check "and says found and required" says "ottospace needs macOS 15 or later; this Mac has 14.6.1."
-check "and installs nothing" not_installed M
+check "and keeps the installed build" installed_is P
 run env OSI_MACOS_VERSION=14.6.1 "$osi" update
-check "macOS 14: update refused" says "needs macOS 15 or later"
-check "and updates nothing" not_installed M
+check "macOS 14: update refused" [ "$status" != 0 ]
+check "and says why" says "ottospace needs macOS 15 or later; this Mac has 14.6.1."
+check "and keeps the installed build" installed_is P
 run env OSI_MACOS_VERSION=14.6.1 "$osi" update --check
 check "macOS 14: update --check still reports" says "Run: osi update"
 run env OSI_MACOS_VERSION=15.1 "$osi" install --lite main --force
