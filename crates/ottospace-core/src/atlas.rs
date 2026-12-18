@@ -40,6 +40,7 @@ pub struct Node {
     /// Its levels' colours, the base first (drawn only, as `height`). The code city's: a file's
     /// commits (`strata`).
     pub strata: Vec<u32>,
+    pub lines: u32,
     /// Drawn small (`city_draw`): a group's ground squeezed (`squeeze`), it and all in it muted.
     pub quiet: bool,
     /// In the order they are laid out: one that keeps old things before new ones keeps them
@@ -59,6 +60,7 @@ pub struct Place {
     pub group: bool,
     pub height: Option<f32>,
     pub strata: Vec<u32>,
+    pub lines: u32,
     /// In a folder drawn small (`Node::quiet`).
     pub quiet: bool,
 }
@@ -173,7 +175,17 @@ impl Layout {
             let group = !first.children.is_empty();
             let (id, label) = (first.id.clone(), first.label.clone());
             let (height, strata, quiet) = (first.height, first.strata.clone(), first.quiet);
-            self.atlas.places.push(Place { id, label, depth, rect: area.rect(), group, height, strata, quiet });
+            self.atlas.places.push(Place {
+                id,
+                label,
+                depth,
+                rect: area.rect(),
+                group,
+                height,
+                strata,
+                quiet,
+                lines: first.lines,
+            });
             return self.group(first, area, depth + 1);
         }
         let middle = from + (to - from) / 2;
@@ -253,7 +265,15 @@ impl Folder<'_> {
             let strata = strata(&join(name));
             let height = Some(crate::scene::height(strata.len() as u32));
             let footprint = path_weight(&join(name), *lines);
-            Node { id, label: name.to_string(), footprint, height, strata, ..Node::default() }
+            Node {
+                id,
+                label: name.to_string(),
+                footprint,
+                height,
+                strata,
+                lines: (*lines).min(u32::MAX as u64) as u32,
+                ..Node::default()
+            }
         };
         let children = folders.chain(self.files.iter().map(file)).collect();
         Node { id: path.to_string(), label: label.to_string(), children, ..Node::default() }

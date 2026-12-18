@@ -2208,6 +2208,7 @@ const MAKERS: &[Make] = &[
                 status: statuses[g.rng.below(statuses.len())],
                 added: g.rng.below(50) as u32,
                 removed: g.rng.below(50) as u32,
+                commits: 0,
                 binary: g.rng.one_in(6),
             })
             .collect();
