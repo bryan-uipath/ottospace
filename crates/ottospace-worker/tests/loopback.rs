@@ -662,3 +662,45 @@ fn a_second_main_of_the_same_name_is_refused_at_pairing() {
     let mains = std::fs::read_to_string(w.dir.0.join("home/worker/mains.json")).unwrap();
     assert_eq!(mains.matches("test-main").count(), 1, "the first alone");
 }
+
+/// Not a test: a live worker, paired, with a job waiting on an approval, for the window's
+/// screenshots (`OW_DEMO=<file>`: its home and the main's address are written there). A pairing
+/// code written to `<file>.code` is then paired as a second main, up to its digits. Ends when
+/// `<file>.done` exists, or after 5 minutes.
+#[test]
+#[ignore]
+fn window_demo() {
+    let Some(file) = std::env::var_os("OW_DEMO").map(PathBuf::from) else { return };
+    let (w, mut conn) = World::started("demo", 3_600_000, false);
+    w.start(&mut conn, "j1");
+    conn.until(|m| matches!(m, ToMain::Pending { .. }), 10);
+    std::fs::write(&file, format!("{}\n{}\n", w.home().display(), w.addr())).unwrap();
+    let (code_file, done) = (file.with_extension("code"), file.with_extension("done"));
+    let deadline = Instant::now() + Duration::from_secs(300);
+    while !code_file.exists() && !done.exists() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    if let Ok(code) = std::fs::read_to_string(&code_file) {
+        let other = Keypair::from_private(random32(21));
+        let mut window = PairingWindow::open(&PairingCode::parse(code.trim()).unwrap(), now());
+        let (mut stream, _) = w.listener.accept().unwrap();
+        stream.set_read_timeout(Some(Duration::from_millis(100))).unwrap();
+        let mut pairing = window.accept(1, &other, random32(22), random32(23), "studio-mac", now()).unwrap();
+        let (mut decoder, mut buf) = (Decoder::default(), [0u8; 65_536]);
+        while !done.exists() && Instant::now() < deadline {
+            let n = match stream.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => n,
+                Err(_) => continue,
+            };
+            for frame in decoder.push(&buf[..n]).unwrap() {
+                let Ok(step) = pairing.read(&mut window, &frame, now()) else { break };
+                let _ = stream.write_all(&step.send);
+            }
+        }
+    }
+    while !done.exists() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    drop(conn);
+}

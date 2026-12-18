@@ -1,8 +1,9 @@
 //! A remote worker's rules (`docs/ai/remote-workers/plan.md` §1, §5): its policy and what it
 //! decides (`policy`), the job table its journal replays (`jobs`), leases (`lease`) and pending
-//! approvals (`approvals`). Pure: the worker passes the time in and carries out what this returns.
+//! approvals (`approvals`), the local control socket's messages (`control`). Pure: the worker passes the time in and carries out what this returns.
 
 pub mod approvals;
+pub mod control;
 pub mod jobs;
 pub mod lease;
 pub mod policy;

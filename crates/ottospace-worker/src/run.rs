@@ -38,6 +38,7 @@ use crate::journal::Journal;
 use crate::keys::Store;
 use crate::paths;
 use crate::tree::{self, Procs};
+use ottospace_worker_core::control::{JobRow, MainRow, State as Shown};
 
 /// Events a job keeps for a main that has not acked them.
 const RING: usize = 4096;
@@ -300,7 +301,7 @@ fn read_frames(main: Key, link: u64, mut stream: TcpStream, mut decoder: Decoder
 
 impl Worker<'_> {
     fn serve(&mut self, rx: &Receiver<In>) {
-        let (mut last_lease, mut last_vitals) = (0, 0);
+        let (mut last_lease, mut last_vitals, mut last_lock) = (0, 0, 0);
         loop {
             match rx.recv_timeout(TICK) {
                 Ok(msg) => self.take(msg),
@@ -312,6 +313,10 @@ impl Worker<'_> {
             if now >= last_lease + 250 {
                 last_lease = now;
                 self.leases(now);
+            }
+            if now >= last_lock + 1_000 {
+                last_lock = now;
+                self.lock_changed(crate::screen::locked());
             }
             if now >= last_vitals + VITALS_MS {
                 last_vitals = now;
@@ -770,7 +775,9 @@ impl Worker<'_> {
                 // This run's nonce in it: an answer from before a restart (whose tickets restart
                 // at 1) matches nothing now.
                 let digest = ottospace_link::digest(&[&self.nonce[..], full.as_bytes()].concat());
-                let pending = Pending { main, job: job.clone(), digest, policy_rev: self.policy.rev, who: Who::Main };
+                let app = station == Station::Apps;
+                let pending =
+                    Pending { main, job: job.clone(), digest, policy_rev: self.policy.rev, who: Who::Main, app };
                 let t = self.approvals.raise(pending);
                 let shown = msg::Pending { ticket: t, digest, tool, label, detail, questions };
                 let Some(live) = self.live.get_mut(&(main, job.clone())) else { return };
@@ -795,6 +802,13 @@ impl Worker<'_> {
     }
 
     fn answer(&mut self, main: Key, a: msg::Answer, now: u64) {
+        // An app tool's answer while locked: never forwarded (`lock_changed` voided it already).
+        if self.approvals.get(a.ticket).is_some_and(|p| p.main == main)
+            && !self.approvals.open(a.ticket, self.host.locked)
+        {
+            self.void(main, a.ticket, "The screen is locked: app control is paused.");
+            return self.reject(main, a.job, Rejection::Stale);
+        }
         let bound = approvals::Answer {
             ticket: a.ticket,
             job: &a.job,
@@ -965,6 +979,25 @@ impl Worker<'_> {
         }
     }
 
+    /// Locked: app control paused (`Policy::decide` denies app tools); shell jobs go on, as a
+    /// dedicated worker's must. The mains hear it in `Vitals`.
+    fn lock_changed(&mut self, locked: bool) {
+        if locked == self.host.locked {
+            return;
+        }
+        self.host.locked = locked;
+        if locked {
+            for t in self.approvals.lock() {
+                self.close_ticket(t, "The screen locked: app control is paused.");
+            }
+        }
+        let (screen, apps) = if locked { ("locked", "paused") } else { ("unlocked", "resumed") };
+        eprintln!("screen {screen}: app control {apps}");
+        for main in self.conns.keys().copied().collect::<Vec<_>>() {
+            self.vitals(main);
+        }
+    }
+
     fn hello_changed(&mut self) {
         let mut s = lock(&self.shared);
         s.hello.aliases = self.policy.folders.iter().map(|f| f.alias.clone()).collect();
@@ -1000,6 +1033,34 @@ impl Worker<'_> {
                     lines.push(format!("job {}: {state}", job.0));
                 }
                 Reply::ok(lines.join("\n"))
+            }
+            Req::State => {
+                let s = lock(&self.shared);
+                let mains = s
+                    .mains
+                    .iter()
+                    .map(|(k, m)| MainRow {
+                        name: m.name.clone(),
+                        fingerprint: home::fingerprint(k),
+                        addr: m.addr.clone(),
+                        connected: self.conns.contains_key(k),
+                        pending: m.pin.state == PinState::Pending,
+                    })
+                    .collect();
+                let now = home::now();
+                let jobs = self
+                    .live
+                    .iter()
+                    .map(|((main, job), live)| JobRow {
+                        id: job.0.clone(),
+                        main: s.mains.get(main).map_or_else(|| "?".into(), |m| m.name.clone()),
+                        alias: self.jobs.get(main, job).map(|j| j.spec.alias.clone()).unwrap_or_default(),
+                        running: live.driver.is_some(),
+                        lease_left: live.driver.is_some().then(|| live.lease.left(now, self.policy.offline_limit)),
+                    })
+                    .collect();
+                let state = Shown { mains, jobs, policy: self.policy.clone(), locked: self.host.locked };
+                Reply { state: Some(Box::new(state)), ..Reply::ok("") }
             }
             Req::Stop { job } => {
                 let targets: Vec<(Key, JobId)> = self
@@ -1059,6 +1120,23 @@ impl Worker<'_> {
                 }
             }
         }
+    }
+
+    /// An approval voided here: the runner told no, the main that it closed.
+    fn void(&mut self, main: Key, t: Ticket, why: &str) {
+        if self.approvals.get(t).is_some_and(|p| p.main == main) {
+            self.approvals.close(t);
+        }
+        self.close_ticket(t, why);
+    }
+
+    /// A ticket already out of `approvals`: its runner request denied, `PermissionClosed` sent.
+    fn close_ticket(&mut self, t: Ticket, why: &str) {
+        let found = self.live.iter_mut().find_map(|(k, l)| l.tickets.remove(&t).map(|(ticket, _)| (k.clone(), ticket)));
+        let Some(((main, job), ticket)) = found else { return };
+        let message = Some(why.to_string());
+        self.input(main, &job, Input::Answer { ticket, answer: agents::Answer::Deny { message } });
+        self.emit(main, &job, msg::Event::PermissionClosed { ticket: t });
     }
 
     /// Answers raised under the old policy are stale: each is denied, and the runner told.

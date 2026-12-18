@@ -321,7 +321,7 @@ impl Policy {
         lines.push(
             match self.shell {
                 Shell::Off => "shell: off",
-                Shell::Ask => "shell: each command asked here",
+                Shell::Ask => "shell: ask (no local prompt yet: refused)",
                 Shell::Allowed => "shell: allowed",
             }
             .into(),
@@ -566,7 +566,7 @@ mod tests {
     fn its_lines_say_what_it_allows() {
         let lines = policy().lines();
         assert_eq!(lines[0], format!("folder app: {} (read and write)", at("app")));
-        assert_eq!(lines[2], "shell: each command asked here");
+        assert_eq!(lines[2], "shell: ask (no local prompt yet: refused)");
         assert_eq!(Policy::default().lines()[0], "no folders");
     }
 

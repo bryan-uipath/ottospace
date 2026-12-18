@@ -23,6 +23,8 @@ pub struct Pending {
     pub digest: Key,
     pub policy_rev: u64,
     pub who: Who,
+    /// An app tool's: void while the screen is locked (app control paused).
+    pub app: bool,
 }
 
 /// What an answer names.
@@ -116,6 +118,16 @@ impl Approvals {
         self.void(|p| p.main == *main && p.job == *job)
     }
 
+    /// The screen locked: every app tool's approval is void (app control paused), answered or not.
+    pub fn lock(&mut self) -> Vec<Ticket> {
+        self.void(|p| p.app)
+    }
+
+    /// Whether an answer may go through now: never an app tool's while locked.
+    pub fn open(&self, ticket: Ticket, locked: bool) -> bool {
+        self.pending.get(&ticket).is_some_and(|p| !(p.app && locked))
+    }
+
     /// The main was removed: its approvals are void.
     pub fn forget(&mut self, main: &Key) -> Vec<Ticket> {
         self.void(|p| p.main == *main)
@@ -137,11 +149,23 @@ mod tests {
     const B: Key = [2; 32];
 
     fn pending(main: Key, job: &str, who: Who) -> Pending {
-        Pending { main, job: JobId(job.into()), digest: [9; 32], policy_rev: 1, who }
+        Pending { main, job: JobId(job.into()), digest: [9; 32], policy_rev: 1, who, app: false }
     }
 
     fn answer<'a>(ticket: Ticket, job: &'a JobId, digest: &'a Key) -> Answer<'a> {
         Answer { ticket, job, digest, policy_rev: 1, expires: 100 }
+    }
+
+    /// Locked: an app tool's approval is void and cannot be answered; a file tool's stays.
+    #[test]
+    fn a_lock_voids_app_approvals() {
+        let mut a = Approvals::default();
+        let app = a.raise(Pending { app: true, ..pending(A, "j", Who::Main) });
+        let file = a.raise(pending(A, "j", Who::Main));
+        assert!(a.open(app, false) && !a.open(app, true), "an app answer waits for the unlock");
+        assert!(a.open(file, true));
+        assert_eq!(a.lock(), vec![app]);
+        assert!(a.get(app).is_none() && a.get(file).is_some());
     }
 
     #[test]
@@ -207,7 +231,14 @@ mod tests {
                 match r.below(4) {
                     0 => {
                         let who = if r.coin() { Who::Local } else { Who::Main };
-                        a.raise(Pending { main, job, digest: [r.below(2) as u8; 32], policy_rev: rev, who });
+                        a.raise(Pending {
+                            main,
+                            job,
+                            digest: [r.below(2) as u8; 32],
+                            policy_rev: rev,
+                            who,
+                            app: false,
+                        });
                     }
                     1 => rev += u64::from(r.coin()),
                     _ => {
