@@ -744,9 +744,8 @@ review the export PR >canvas-app @codex $code-review /src/export
   `$skill` are kept as their file or folder spells them, whatever the case typed.
 - **A runner and a model.** `@claude-opus-5-5` is Claude Code with the model `claude-opus-5-5`
   (Claude's ids start with `claude-`, so the tag is the id); `@codex-gpt-6-astra` is Codex with
-  `gpt-6-astra`. The dropdown offers `claude-fable-5-2`, `claude-opus-5-5`, `claude-sonnet-5-5`,
-  `claude-haiku-5-5` and `codex-gpt-6-astra`; the `agent_models` [setting](#settings) replaces a
-  runner's list. A word of the name finds a row: `@opus`. A model that is not listed works by
+  `gpt-6-astra`. The dropdown offers each runner's built-in models (the `agent_models` default), 8 rows on show,
+  ↑ ↓ the rest; the `agent_models` [setting](#settings) replaces a runner's list. A word of the name finds a row: `@opus`. A model that is not listed works by
   typing it: any `@claude-<name>` or `@codex-<name>` (small letters; then letters, digits, `.`,
   `-`, `_`) is a runner and a model, kept as typed. So a saved agent whose file is named as a
   runner, or `claude-…` or `codex-…`, is not offered: the name means the runner or its model.

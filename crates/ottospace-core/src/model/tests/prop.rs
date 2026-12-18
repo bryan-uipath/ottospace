@@ -4112,7 +4112,8 @@ fn check(m: &Model) -> Result<(), String> {
     ensure!(menu.is_none() || m.field().is_some_and(|(of, _)| of == "compose"), "a dropdown with no line to finish");
     if let Some(menu) = &menu {
         let rows = menu.rows.len();
-        ensure!(rows <= complete::MAX_ROWS, "the dropdown has {rows} rows");
+        // A path's rows are cut; a name's are all there, the shell showing eight (↑ ↓ the rest).
+        ensure!(menu.mark != '/' || rows <= complete::MAX_ROWS, "the dropdown has {rows} rows");
         ensure!(menu.selected.is_none_or(|at| at < rows), "the dropdown highlights row {:?} of {rows}", menu.selected);
         ensure!(!menu.rows.is_empty() || menu.note.is_some(), "a dropdown with no row and nothing to say");
         // What ↵ takes is on show: a row is highlighted, but while rows are read or at a folder's end.
