@@ -26,7 +26,7 @@ use ottospace_link::reconnect::{Dial, Welcomed};
 use ottospace_link::{Key, Keypair, Session};
 use ottospace_worker_core::Origin;
 use ottospace_worker_core::approvals::{self, Approvals, Pending, Who};
-use ottospace_worker_core::jobs::{Bind, Jobs, Spec, Start, State};
+use ottospace_worker_core::jobs::{Bind, Job, Jobs, Spec, Start, State};
 use ottospace_worker_core::lease::{Due, Lease};
 use ottospace_worker_core::policy::{Decision, Host, Policy, Request, Tool, Why};
 
@@ -134,15 +134,14 @@ pub(crate) fn run(home: &Home) -> Result<(), String> {
     let _held = home.lock()?;
     let keys = Store::of(home).load(false).map_err(|why| format!("offline: {why}"))?;
     let now = home::now();
-    let mut mains = BTreeMap::new();
-    for m in home.mains() {
-        if m.pin.lapsed(now) {
+    let kept = home.edit_mains(|all| {
+        for m in all.iter().filter(|m| m.pin.lapsed(now)) {
             eprintln!("the pairing with {} lapsed before it completed: pair again", m.name);
-        } else {
-            mains.insert(m.pin.peer, m);
         }
-    }
-    home.save_mains(&mains.values().cloned().collect::<Vec<_>>())?;
+        all.retain(|m| !m.pin.lapsed(now));
+        Ok(all.clone())
+    })?;
+    let mains: BTreeMap<Key, home::Main> = kept.into_iter().map(|m| (m.pin.peer, m)).collect();
     let policy = home.policy();
     let (journal, jobs) = Journal::open(home).map_err(|e| format!("journal: {e}"))?;
     let (tx, rx) = mpsc::channel();
@@ -568,8 +567,10 @@ impl Worker<'_> {
             .and_then(|r| {
                 // The worker's settings alone: a folder's allow rules, MCP servers or hooks never
                 // reach past `Policy::decide`.
-                let confined = r.spec().confined?.args.iter().map(|f| f.to_string()).collect();
-                agents::structured(r, Path::new(&j.path), j.spec.model.as_deref(), &start, confined)
+                let c = r.spec().confined?;
+                let mut args: Vec<String> = c.args.iter().map(|f| f.to_string()).collect();
+                args.extend([c.tools_flag.to_string(), self.tools(&j, c).join(",")]);
+                agents::structured(r, Path::new(&j.path), j.spec.model.as_deref(), &start, args)
             })
             .ok_or_else(|| std::io::Error::other("no structured mode"))
             .and_then(|(argv, wire)| {
@@ -627,6 +628,23 @@ impl Worker<'_> {
                 self.exited(main, job, None, None);
             }
         }
+    }
+
+    /// The runner's tools for a job: its file tools and questions, the network's and the shell's
+    /// only when the policy could let one through. Each request is still decided as it comes.
+    fn tools(&self, j: &Job, c: ottospace_core::runner::Confined) -> Vec<&'static str> {
+        let open = |tool| {
+            let request = Request::Tool { alias: &j.spec.alias, bound: &j.path, tool };
+            !matches!(self.policy.decide(&request, Origin::Main(j.main), self.host), Decision::Deny(_))
+        };
+        let mut tools: Vec<&'static str> = c.files.iter().chain(c.asks).copied().collect();
+        if open(Tool::Network) {
+            tools.extend(c.web);
+        }
+        if open(Tool::Shell) {
+            tools.extend(c.shell);
+        }
+        tools
     }
 
     fn input(&mut self, main: Key, job: &JobId, input: Input) {
@@ -704,6 +722,10 @@ impl Worker<'_> {
                 for path in list {
                     let d = match paths::canonical(&j.path, &path) {
                         None => (Decision::Deny(Why::OutsideFolder), None),
+                        // The worker's own files (keys, pins, journal, policy, runner config).
+                        Some(p) if self.home.holds(&p) => {
+                            (Decision::Deny(Why::OutsideFolder), Some("the worker's own files are not a job's"))
+                        }
                         // The runner's own settings: a job that rewrote them would widen its next run.
                         Some(p) if write && paths::runner_config(&j.path, &p) => {
                             (Decision::Deny(Why::ReadOnly), Some("runner settings and instructions are the worker's"))
@@ -1000,9 +1022,17 @@ impl Worker<'_> {
                 let Some(policy) = policy else {
                     return Reply::ok(serde_json::to_string_pretty(&self.policy).unwrap_or_default());
                 };
+                // Each folder canonical and a folder, whoever sent it; never in the worker's home.
+                let mut policy = *policy;
+                for f in &mut policy.folders {
+                    match paths::canonical("/", &f.path).filter(|p| Path::new(p).is_dir()) {
+                        Some(p) if self.home.may_grant(&p) => f.path = p,
+                        _ => return Reply::err(format!("{}: not a folder a job may have", f.path)),
+                    }
+                }
                 // Saved before it applies: a restart never comes back to the old one.
                 let mut next = self.policy.clone();
-                match next.change(*policy, Origin::Local, self.host) {
+                match next.change(policy, Origin::Local, self.host) {
                     Ok(rev) => {
                         if let Err(e) = self.home.save_policy(&next) {
                             return Reply::err(format!("not saved, not applied: {e}"));

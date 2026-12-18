@@ -65,13 +65,43 @@ impl Home {
     /// One main's entry in `mains.json` replaced (or, `None`, removed), the rest as on disk: a
     /// pairing made meanwhile is kept.
     pub(crate) fn update_main(&self, key: &[u8; 32], main: Option<Main>) -> Result<(), String> {
-        let mut mains: Vec<Main> = self.mains().into_iter().filter(|m| m.pin.peer != *key).collect();
-        mains.extend(main);
-        self.save_mains(&mains)
+        self.edit_mains(|mains| {
+            mains.retain(|m| m.pin.peer != *key);
+            mains.extend(main);
+            Ok(())
+        })
     }
 
-    pub(crate) fn save_mains(&self, mains: &[Main]) -> Result<(), String> {
-        write_json(&self.path("mains.json"), &mains)
+    /// `mains.json` read, changed and written under its own lock (`mains.lock`): `pair` and a
+    /// running worker never write over each other (a revocation undone by a pairing's stale copy).
+    /// Not written if `edit` refuses.
+    pub(crate) fn edit_mains<R>(&self, edit: impl FnOnce(&mut Vec<Main>) -> Result<R, String>) -> Result<R, String> {
+        use std::os::fd::AsRawFd;
+        let file =
+            fs::OpenOptions::new().create(true).truncate(false).write(true).mode(0o600).open(self.path("mains.lock"));
+        let file = file.map_err(|e| e.to_string())?;
+        // SAFETY: a plain call on our own fd; released when `file` drops.
+        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } != 0 {
+            return Err("mains.lock".into());
+        }
+        let mut mains = self.mains();
+        let out = edit(&mut mains)?;
+        write_json(&self.path("mains.json"), &mains)?;
+        Ok(out)
+    }
+
+    /// Whether a folder (canonical) may be granted: neither in this home nor holding it.
+    pub(crate) fn may_grant(&self, folder: &str) -> bool {
+        let dir = fs::canonicalize(&self.dir).unwrap_or_else(|_| self.dir.clone());
+        let holds_home = dir.to_str().is_none_or(|d| ottospace_core::paths::inside(folder, d));
+        !self.holds(folder) && !holds_home
+    }
+
+    /// Whether `path` (canonical) is in this home: its keys, pins, journal, policy and runner
+    /// config. No job reads or writes there, whatever folder it was given.
+    pub(crate) fn holds(&self, path: &str) -> bool {
+        let dir = fs::canonicalize(&self.dir).unwrap_or_else(|_| self.dir.clone());
+        dir.to_str().is_some_and(|d| ottospace_core::paths::inside(d, path))
     }
 
     pub(crate) fn policy(&self) -> ottospace_worker_core::policy::Policy {
@@ -193,5 +223,24 @@ mod tests {
             assert!(!name_ok(bad), "{bad:?}");
         }
         assert!(name_ok("0123456789abcdeg"), "not hex");
+    }
+
+    #[test]
+    fn a_folder_holding_or_in_the_home_is_not_granted() {
+        let root = std::env::temp_dir().join(format!("ottospace-worker-home-{}", std::process::id()));
+        let dir = root.join("worker");
+        fs::create_dir_all(&dir).unwrap();
+        let home = Home { dir: dir.clone() };
+        let root_c = fs::canonicalize(&root).unwrap();
+        let r = root_c.to_str().unwrap().to_string();
+        let (holds_root, grant_root) = (home.holds(&r), home.may_grant(&r));
+        let inner = format!("{r}/worker/runners/claude");
+        let (holds_inner, grant_inner) = (home.holds(&inner), home.may_grant(&inner));
+        let sibling = format!("{r}-work");
+        let grant_sibling = home.may_grant(&sibling);
+        let _ = fs::remove_dir_all(&root);
+        assert!(!holds_root && !grant_root, "holds the home");
+        assert!(holds_inner && !grant_inner, "in the home");
+        assert!(grant_sibling);
     }
 }

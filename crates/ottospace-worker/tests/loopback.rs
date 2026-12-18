@@ -426,6 +426,11 @@ fn pairing_a_job_reconnect_and_resume() {
     assert_eq!(Path::new(&config), w.dir.0.join("home/worker/runners/claude"), "the worker's config folder");
     let argv = std::fs::read_to_string(w.dir.0.join("fake/argv")).unwrap();
     assert!(argv.lines().any(|a| a == "--disable-slash-commands"), "{argv}");
+    // Its tools: files, questions, the network (on by default); no shell, as nobody is here to be
+    // asked; no sub-agents or others.
+    let tools: Vec<&str> = argv.lines().collect();
+    let at = tools.iter().position(|a| *a == "--tools").unwrap();
+    assert_eq!(tools[at + 1], "Read,Write,Edit,NotebookEdit,AskUserQuestion,WebFetch,WebSearch");
     let Some(ToMain::Pending { pending, .. }) = seen.last() else { unreachable!() };
     let p = pending[0].clone();
     assert_eq!(p.tool, "Edit");
