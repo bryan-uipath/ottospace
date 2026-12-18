@@ -50,6 +50,15 @@ fn dh() -> Box<dyn Dh> {
     DefaultResolver.resolve_dh(&DHChoice::Curve25519).expect("snow's curve25519 is compiled in")
 }
 
+/// The peer's static key is not a low-order point: whoever holds its pin proved a private key.
+/// A clamped scalar is a multiple of 8, so such a point times any of them is all zeros.
+pub(crate) fn contributory(remote: &Key) -> bool {
+    let mut dh = dh();
+    dh.set(&[1; 32]);
+    let mut out = [0u8; 32];
+    dh.dh(remote, &mut out).is_ok() && out.iter().fold(0, |acc, b| acc | b) != 0
+}
+
 /// BLAKE2s over `parts`, in order.
 pub(crate) fn blake2s(parts: &[&[u8]]) -> Key {
     let mut hash = DefaultResolver.resolve_hash(&HashChoice::Blake2s).expect("snow's blake2 is compiled in");
@@ -185,20 +194,17 @@ impl Session {
         }
         let room = MAX_FRAME - TAG - 1;
         let mut out = Vec::new();
-        let mut chunks = json.chunks(room).peekable();
+        let last = json.len().div_ceil(room) - 1;
         let mut part = Vec::with_capacity(room + 1);
         let mut buf = vec![0; MAX_FRAME];
-        loop {
-            let chunk = chunks.next().unwrap_or(&[]);
+        for (i, chunk) in json.chunks(room).enumerate() {
             part.clear();
-            part.push(if chunks.peek().is_some() { MORE } else { LAST });
+            part.push(if i == last { LAST } else { MORE });
             part.extend_from_slice(chunk);
             let n = self.transport.write_message(&part, &mut buf).map_err(|_| self.fail(Error::Noise))?;
             out.extend(frame::encode(&buf[..n]));
-            if chunks.peek().is_none() {
-                return Ok(out);
-            }
         }
+        Ok(out)
     }
 
     /// Reads one frame: the message it completes, or `None` while more parts are due.
@@ -224,11 +230,6 @@ impl Session {
         }
     }
 
-    /// Reads one frame that must be a whole message.
-    pub(crate) fn open_whole<T: DeserializeOwned>(&mut self, frame: &[u8]) -> Result<T, Error> {
-        self.open(frame)?.ok_or_else(|| self.fail(Error::Malformed))
-    }
-
     pub(crate) fn fail(&mut self, error: Error) -> Error {
         self.dead = true;
         self.inbox = Vec::new();
@@ -239,6 +240,8 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const DIGITS_0_1_2: &str = "994129";
 
     /// The prologue names the roles: a peer that claims others fails the first authenticated message.
     #[test]
@@ -255,6 +258,21 @@ mod tests {
         // With a psk, message 1's empty payload already carries a tag over the prologue.
         let msg1 = write(&mut i).unwrap();
         assert_eq!(read(&mut r, &msg1[2..]), Err(Error::Noise));
+    }
+
+    #[test]
+    fn a_low_order_key_is_not_contributory() {
+        assert!(!contributory(&[0; 32]));
+        let mut one = [0; 32];
+        one[0] = 1;
+        assert!(!contributory(&one), "the identity's u-coordinate");
+        assert!(contributory(&Keypair::from_private([2; 32]).public()));
+    }
+
+    /// Pins the formulas: a peer built from `plan.md` §3 must agree.
+    #[test]
+    fn commit_and_digits_vectors() {
+        assert_eq!(digits(&[0; 32], &[1; 32], &[2; 32]), DIGITS_0_1_2);
     }
 
     #[test]
