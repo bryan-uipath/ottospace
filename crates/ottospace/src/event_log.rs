@@ -199,7 +199,7 @@ fn fields_of(event: &str) -> &'static [&'static str] {
         "page_stopped" => &["page", "stop", "end"],
         "listen_counts" => &["bundle", "buffers", "loud", "lines"],
         "listen_failed" => &["why", "up_min", "ports"],
-        // The mic's side of a transcript: why it stopped (`MicLost`); a failed start says no why (it may name a path).
+        // Why the mic stopped (`MicLost`); `listen_mic_failed` has none (it may name a path).
         "listen_mic_lost" => &["why"],
         // A speech model's name; never why (its error may name a path).
         "whisper_failed" | "parakeet_failed" => &["model"],
