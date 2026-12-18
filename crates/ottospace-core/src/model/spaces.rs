@@ -872,6 +872,8 @@ impl Model {
     pub(crate) fn follow_space(&mut self, origin: Origin, drawer_keys: bool) {
         // A session looked at in place goes with the space it was opened over, or once a task has it.
         let adopted = |s: &Subject| matches!(s, Subject::Session { runner, id } if self.tasks.adopted(runner, id));
+        // History's look at a task's session stays.
+        let adopted = |s: &Subject| adopted(s) && !self.history_inspects(s);
         if self.glance.as_ref().is_some_and(|(over, s)| over != self.space() || adopted(s)) {
             self.glance = None;
         }

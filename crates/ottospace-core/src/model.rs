@@ -9120,8 +9120,6 @@ impl Model {
             }
             Action::SessionOpen { runner, id } => {
                 let pane = self.session(&runner, &id).and_then(|s| self.found_pane(s));
-                // Its row's open goes on with it: no longer History's read-only look.
-                self.history.open = None;
                 self.talk_to(Subject::Session { runner, id }, false, effects);
                 // It runs in a terminal of the tab on show: that one is focused too. Not one left behind (its own space opened).
                 let shown = self.tabs.get(self.active).map(|tab| tab.id);
@@ -9131,12 +9129,16 @@ impl Model {
             }
             // Placed as Elsewhere's open (`talk_to`), never resumed: `watch_target` reads it, read-only.
             Action::HistoryOpen { runner, id } => {
-                let Some(found) = self.history.find(&runner, &id) else { return };
-                let title = found.title.clone().unwrap_or_else(|| self.session_name(found));
-                self.history.open = Some((runner.clone(), id.clone()));
-                self.talk_to(Subject::Session { runner: runner.clone(), id: id.clone() }, false, effects);
-                self.talk_titles.retain(|(r, i, _)| (r, i) != (&runner, &id));
-                self.talk_titles.push((runner, id, title));
+                if self.history.find(&runner, &id).is_none() {
+                    return;
+                }
+                let subject = Subject::Session { runner: runner.clone(), id: id.clone() };
+                // Its agent runs here: its own conversation, not a look at its file.
+                let look = !self.agent_runs(&subject);
+                self.talk_to(subject.clone(), false, effects);
+                if look && self.talk.as_ref().is_some_and(|talk| talk.task == subject) {
+                    self.history.open = Some((runner, id));
+                }
             }
             Action::SessionsRange { range } => self.sessions_range = range,
             // List mode's selection stays on its row, or goes to the routine whose runs folded away.
@@ -10171,6 +10173,8 @@ impl Model {
             | Action::TaskAwait { .. }
             | Action::DoneUndo
             | Action::WorktreeRemoved { .. }) => self.finish_act(action, effects),
+            // History's look resumes nothing.
+            Action::TalkStart if self.talk.as_ref().is_some_and(|talk| self.history_inspects(&talk.task)) => {}
             Action::TalkStart => {
                 // Words written in a task not started go with its start, as its ↵ sends them.
                 let written = self.shown_draft_chat().is_some_and(|chat| {
@@ -10881,7 +10885,7 @@ impl Model {
     /// or cannot be started from here: `talk_note` says why).
     pub fn talk_resumes(&self) -> Option<bool> {
         let subject = &self.talk.as_ref().filter(|talk| talk.open)?.task;
-        if self.talk_live(subject) {
+        if self.talk_live(subject) || self.history_inspects(subject) {
             return None;
         }
         let start = self.agent_start(subject).map(|(start, _)| matches!(start, agents::Start::Resume { .. }));
@@ -10966,6 +10970,8 @@ impl Model {
     pub fn session_title(&self, runner: &str, id: &str) -> String {
         let found = self.found.iter().find(|s| s.runner == runner && s.id == id);
         let kept = || self.talk_titles.iter().find(|(r, i, _)| (r.as_str(), i.as_str()) == (runner, id));
+        // Else as History read it.
+        let found = found.or_else(|| self.history.find(runner, id));
         match found {
             Some(s) => s.title.clone().unwrap_or_else(|| self.session_name(s)),
             None => kept().map_or_else(|| runner.to_string(), |(_, _, title)| title.clone()),
@@ -11195,7 +11201,7 @@ impl Model {
                     || self.drawn_cards().iter().any(|c| (&c.row.runner, &c.row.id) == (runner, id))
                     || (!self.tasks.adopted(runner, id) && self.spaces.iter().any(|s| s.of == Owner::of(&subject)))
                     || self.glanced(&subject)
-                    || self.history.open.as_ref().is_some_and(|(r, i)| (r, i) == (runner, id))
+                    || self.history.find(runner, id).is_some()
                     // Its agent in a city on show (hidden from the lists, still drawn there).
                     || (!self.tasks.adopted(runner, id) && self.at_work.iter().any(|s| (&s.runner, &s.id) == (runner, id))) =>
             {
@@ -11242,6 +11248,8 @@ impl Model {
         let making = subject.task().is_some_and(|id| self.making.iter().any(|making| making.task == id));
         let keys = self.talk_live(&subject) || start.is_some() || making;
         self.talk = Some(Talk { task: subject.clone(), open: true, keys });
+        // Any open ends History's look; `HistoryOpen` sets it again after.
+        self.history.open = None;
         self.opened.retain(|seen| *seen != subject);
         self.opened.push(subject.clone());
         // Its name, kept for while it is not listed.
@@ -13607,9 +13615,7 @@ impl Model {
     pub fn history_inspects(&self, subject: &Subject) -> bool {
         let Subject::Session { runner, id } = subject else { return false };
         let shown = self.talk.as_ref().is_some_and(|talk| talk.task == *subject);
-        shown
-            && self.features.on(Feature::History)
-            && self.history.open.as_ref().is_some_and(|(r, i)| (r, i) == (runner, id))
+        shown && self.history.open.as_ref().is_some_and(|(r, i)| (r, i) == (runner, id))
     }
 
     pub fn history_shown(&self) -> Vec<&crate::sessions::Found> {

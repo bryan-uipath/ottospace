@@ -38,9 +38,12 @@ gpt-6.3-astra, then cross-checked against the code.
 ## Slice 2
 
 - `Action::HistoryOpen { runner, id }` (a row's click, ↵ in list mode): a listed session only.
-  `history.open` names it; `talk_to` lets it in, its title kept for the header.
-- `history_inspects`: the shown conversation is that one, the flag on. `watch_target` then
-  follows its file (in use or not), `watched_elsewhere` says read-only, `take_over_ready` says no.
-  Elsewhere's `SessionOpen` of the same session ends the look.
-- Shell: the drawer's `Watch` with images off; the banner says "Read-only: from History.", no
-  Take over.
+  `talk_to` lets it in (titled as History read it), then `history.open` names it. Any other open
+  (`talk_to`) ends the look. One whose agent runs here opens as its own conversation, no look.
+- `history_inspects`: the shown conversation is History's look. `watch_target` then follows its
+  file (in use or not), `watched_elsewhere` says read-only; no Take over, Track, Resume or
+  `TalkStart`. A task's session looked at so is not given back to the space's conversation.
+- Shell: the drawer's `Watch` with images off (a change of look starts it again); the banner says
+  "Read-only: from History.".
+- Placed as Elsewhere's open: with `pane_tabs`, a conversation pane that takes the focus, its
+  title in the state's pane titles as Elsewhere's are.

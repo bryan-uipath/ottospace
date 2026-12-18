@@ -239,6 +239,8 @@ pub struct Watch {
     following: Arc<std::sync::atomic::AtomicBool>,
     /// What the header last drew of `following`: a change is drawn though nothing was read.
     told: std::cell::Cell<bool>,
+    /// Its messages' images are kept (`Follow::images`).
+    images: bool,
 }
 
 /// How often a watched session's file is read again, and how much of it at once.
@@ -357,7 +359,7 @@ impl Watch {
                 }
             }
         });
-        Self { subject, read, stop, following, told: std::cell::Cell::new(false) }
+        Self { subject, read, stop, following, told: std::cell::Cell::new(false), images }
     }
 
     /// Its file was found and read at the last look.
@@ -840,13 +842,16 @@ impl Workspace {
     /// reader as the target changes, and gives the core what it read. True if it read anything.
     fn sync_watch(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
         let target = self.model.watch_target();
-        let same = |watch: &Watch| target.as_ref().is_some_and(|(subject, ..)| *subject == watch.subject);
+        // History's look keeps no copies of its images (`kept_images`): a change of look starts again.
+        let images = |subject: &Subject| !self.model.history_inspects(subject);
+        let same = |watch: &Watch| {
+            target.as_ref().is_some_and(|(subject, ..)| *subject == watch.subject && images(subject) == watch.images)
+        };
         if self.drawer.watch.as_ref().is_some_and(|watch| !same(watch)) {
             self.drawer.watch = None;
         }
         if let (None, Some((subject, runner, id, cwd))) = (&self.drawer.watch, target) {
-            // History's look keeps no copies of its images (`kept_images`).
-            let images = !self.model.history_inspects(&subject);
+            let images = images(&subject);
             self.drawer.watch =
                 crate::config::session_dirs().map(|dirs| Watch::start(subject, runner, id, cwd, dirs, images));
         }
