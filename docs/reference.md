@@ -247,13 +247,14 @@ a click that would put it aside waits too.
   worktree, the checkout of the task in front, or the line's `>repo`), not in a folder you took,
   and there is a folder for worktrees (`worktrees_dir`), the drawer offers `new worktree`
   (the default) or `this checkout`; ⌥⌘N switches. With `new worktree`, the line above says
-  "↵ will start claude in a new worktree of app on brisk-otter". ↵ puts the task in a new
-  workspace at once, named for the task, selected (the one you were in stays as it was; its
-  place on the row is its place among the workspaces), and asks git for a new branch from the repository's HEAD, two words picked
+  "↵ will start claude in a new worktree of app on brisk-otter". ↵ puts the task in the
+  workspace you are in, as without (its tabs stay; from Home, a new workspace named for the
+  task, selected), and asks git for a new branch from the repository's HEAD, two words picked
   when the box opened (`brisk-otter`, another pair if a listed checkout has it), whatever the
   task says (its title stays the task's words), in
   `<worktrees_dir>/<repo>/<branch>`; the drawer says "making its worktree …", and the agent
-  starts there once it is made, the workspace's default with it. A name a local or remote branch has already
+  starts there once it is made; the workspace keeps its checkout (one made for the task, from
+  Home, takes the worktree as its default). A name a local or remote branch has already
   (one Done kept): the next pair; refused 8 times, nothing is
   made, a toast says so, and the task waits unstarted in the checkout (its Start starts it there). Only your choice and your ↵: a socket client's key, click or ↵
   makes no worktree.

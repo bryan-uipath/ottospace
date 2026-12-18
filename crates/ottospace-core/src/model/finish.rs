@@ -341,13 +341,13 @@ impl Model {
     }
 
     /// Done would close the task's workspace: the one made for it (with its own worktree,
-    /// `Task::made`, or one git still makes), no other task there not done.
+    /// `Made::own`, or one git still makes), no other task there not done. Never one it joined.
     fn done_closes(&self, id: TaskId) -> bool {
         let of = Owner::Task { id };
         let done = |t: &TaskId| *t == id || self.tasks.get(*t).is_none_or(|t| !t.undone());
         let alone = self.task_space(id) == of && self.members(&of).iter().all(done);
-        let making = self.making.iter().any(|making| making.task == id && !making.bug);
-        let made = making || self.tasks.get(id).is_some_and(|t| t.made.is_some());
+        let making = self.making.iter().any(|making| making.task == id && !making.bug && making.own);
+        let made = making || self.tasks.get(id).and_then(|t| t.made.as_ref()).is_some_and(|made| made.own);
         alone && made && self.shown_spaces().iter().any(|space| space.of == of)
     }
 
@@ -1155,8 +1155,8 @@ mod tests {
         }]
     }
 
-    /// The user's workspace of `app`, a task started there in a new worktree the box made, its
-    /// agent answered and idle.
+    /// The user's workspace of `app`; from Home, a task of `app` in a new worktree the box made,
+    /// in a workspace of its own, its agent answered and idle.
     fn in_its_worktree() -> Model {
         let mut m = Model::default();
         m.update(Action::SetRepos { repos: app(&[]) });
@@ -1164,7 +1164,8 @@ mod tests {
         m.update(Action::SetRepoDirs { dirs });
         m.update(Action::RepoClick { path: "/code/app".into(), axis: crate::Axis::Right });
         m.update(Action::Split { axis: crate::Axis::Right, kind: crate::model::Kind::Terminal });
-        m.update(Action::OpenCompose { text: "fix login".into() });
+        m.update(Action::SpaceOpen { space: crate::model::Owner::Home });
+        m.update(Action::OpenCompose { text: "fix login >app".into() });
         m.update(Action::ComposeWorktree { new: Some(true) });
         m.update(Action::ComposeEnter);
         let made = Action::WorktreeAdded {
@@ -1546,7 +1547,8 @@ mod tests {
         m.update(Action::RepoClick { path: "/code/app".into(), axis: crate::Axis::Right });
         m.update(Action::OpenCompose { text: "fix login".into() });
         m.update(Action::ComposeEnter);
-        let tip = "I'm done: stop the agent, finish the task (⌘↵) · Closes its workspace";
+        // It joined the repository's workspace: Done leaves that open.
+        let tip = "I'm done: stop the agent, finish the task (⌘↵)";
         assert_eq!(m.done_tip(1), format!("{tip} · Removes worktree swift-robin once made, unless it has changes"));
         let made = Action::WorktreeAdded {
             repo: "/code/app".into(),
@@ -1725,8 +1727,9 @@ mod tests {
         assert!(!effects.iter().any(|e| matches!(e, Effect::StartAgent { .. })), "{effects:?}");
         assert_eq!(state(&m, 1), Some(State::Done));
         assert!(removes(&effects), "removed as its Done would have: {effects:?}");
-        assert_eq!(m.workbooks.bound_to(1), None, "its workspace with it");
-        assert!(!m.shown_spaces().iter().any(|space| space.of == Owner::Task { id: 1 }));
+        // The workspace it joined stays, as the user left it.
+        assert!(m.workbooks.bound_to(1).is_some());
+        assert!(m.shown_spaces().iter().any(|space| space.of == Owner::Task { id: 1 }));
     }
 
     fn adds_back(effects: &[Effect]) -> bool {
