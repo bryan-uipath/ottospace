@@ -140,7 +140,7 @@ pub(crate) fn forget(home: &Home, main: &str) -> Result<(), String> {
     }
     let (_, record) = jobs.forget(key, home::now());
     journal.append(&record).map_err(|e| e.to_string())?;
-    home.save_mains(&mains.iter().filter(|m| m.pin.peer != key).cloned().collect::<Vec<_>>())?;
+    home.update_main(&key, None)?;
     print(Reply::ended(&survivors))
 }
 
@@ -158,8 +158,8 @@ pub(crate) fn policy(home: &Home, file: Option<&str>) -> Result<(), String> {
     let mut new: Policy = serde_json::from_str(&text).map_err(|e| format!("{file}: {e}"))?;
     for f in &mut new.folders {
         f.path = paths::canonical("/", &f.path)
-            .filter(|p| std::path::Path::new(p).is_dir())
-            .ok_or_else(|| format!("{}: not a folder", f.path))?;
+            .filter(|p| std::path::Path::new(p).is_dir() && home.may_grant(p))
+            .ok_or_else(|| format!("{}: not a folder a job may have (or the worker's home is in it)", f.path))?;
     }
     if let Some(reply) = ask(home, &Req::Policy { policy: Some(Box::new(new.clone())) }) {
         return print(reply);

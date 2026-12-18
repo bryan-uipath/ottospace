@@ -109,10 +109,20 @@ fn talk(
                         steps.push(pairing.allow(home::now()).map_err(|e| format!("{e:?}"))?);
                     }
                     Some(Notice::Commit(pin)) => {
-                        let mut mains: Vec<Main> =
-                            home.mains().into_iter().filter(|m| m.pin.peer != pin.peer).collect();
-                        mains.push(Main { name: main_name.clone(), addr: addr.into(), pin });
-                        home.save_mains(&mains)?;
+                        // Checked again under the lock: a main of this name paired meanwhile.
+                        let entry = Main { name: main_name.clone(), addr: addr.into(), pin };
+                        let saved = home.edit_mains(|mains| {
+                            if mains.iter().any(|m| m.name == entry.name && m.pin.peer != entry.pin.peer) {
+                                return Err(format!("a main named {} paired meanwhile", entry.name));
+                            }
+                            mains.retain(|m| m.pin.peer != entry.pin.peer);
+                            mains.push(entry);
+                            Ok(())
+                        });
+                        if let Err(e) = saved {
+                            let _ = stream.write_all(&pairing.reject());
+                            return Err(format!("{e}; the code is spent"));
+                        }
                         steps.push(pairing.committed().map_err(|e| format!("{e:?}"))?);
                     }
                     Some(Notice::Paired) => {
