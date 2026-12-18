@@ -352,8 +352,8 @@ fn ctrl_minus_goes_back_to_the_workspace_visited_before() {
     }
     otto.call(json!({"cmd": "split", "axis": "right"}));
     let selected =
-        |reply: &Value| reply["state"]["spaces"].as_array().and_then(|s| s.iter().position(|s| s["selected"] == true));
-    let second = selected(&otto.call(json!({"cmd": "state"})));
+        |reply: &Value| reply["spaces"].as_array().and_then(|s| s.iter().position(|s| s["selected"] == true));
+    let second = selected(&otto.drawn());
     assert!(second.is_some());
     let back = selected(&otto.user_key("ctrl--"));
     assert!(back.is_some() && back != second, "back to the first: {back:?}");
