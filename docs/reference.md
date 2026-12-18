@@ -1764,7 +1764,7 @@ then does nothing (a toast says so). A preference is a normal setting.
   web pane and the menu bar, laid out again as displays come and go; what is behind shows blurred
   under 75% black (opaque under Reduce Transparency), the counts and prompt on the display of
   ottospace's window. While macOS asks, it goes under the system's sheet (the menu bar and Dock
-  show then). Not a lock (design: [proposals.md](ai/curtain/proposals.md)).
+  show then). A click on it brings ottospace forward, so keys go to it. Not a lock (design: [proposals.md](ai/curtain/proposals.md)).
 
 ### Decisions
 

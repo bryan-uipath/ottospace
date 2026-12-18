@@ -3448,7 +3448,9 @@ impl Workspace {
             return;
         }
         self.displays_on = on;
-        let settled = self.displays_changed.is_none_or(|at| at.elapsed() >= Duration::from_secs(1));
+        // Under the Curtain a new display is covered at once, not after the change settles.
+        let settled = self.model.curtain.is_some()
+            || self.displays_changed.is_none_or(|at| at.elapsed() >= Duration::from_secs(1));
         let mut list = display::list();
         if !settled {
             let known: Vec<String> =
@@ -5639,9 +5641,6 @@ impl Workspace {
                 }
                 drawn
             }),
-            // Test runs only: what a copy or paste lights while its notice shows (`Clip::lights`;
-            // the pulse is its first `PULSE_MS`): the cells, by (row, first column, last column),
-            // and whether the pane's border. Null outside a test run.
             // Test runs only: the Curtain's windows a run would open (it opens none), one per
             // display in screen order: its frame, whether it shows the prompt, blurred behind or not.
             "curtain_covers": std::env::var_os("OTTOSPACE_E2E").map(|_| {
@@ -5649,6 +5648,9 @@ impl Workspace {
                 let covers = self.model.curtain_covers().into_iter();
                 covers.map(|c| serde_json::json!({"frame": curtain::rect(c.frame), "prompt": c.prompt, "blur": blur})).collect::<Vec<_>>()
             }),
+            // Test runs only: what a copy or paste lights while its notice shows (`Clip::lights`;
+            // the pulse is its first `PULSE_MS`): the cells, by (row, first column, last column),
+            // and whether the pane's border. Null outside a test run.
             "clip_lights": std::env::var_os("OTTOSPACE_E2E").and_then(|_| {
                 let (lit, _) = self.model.clip.as_ref().and_then(|clip| self.clip_lights(clip.pane?))?;
                 Some(serde_json::json!({"cells": lit.cells, "ring": lit.ring}))

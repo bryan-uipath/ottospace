@@ -79,6 +79,8 @@ impl Otto {
             .env_remove("OTTOSPACE_FEATURES")
             // Never read skills unless the test names a home of its own.
             .env_remove("OTTOSPACE_SKILLS_HOME")
+            // The Curtain's blur as the test says, never the caller's shell.
+            .env_remove("OTTOSPACE_REDUCE_TRANSPARENCY")
             .envs(env.iter().copied())
             .spawn()
             .expect("launch ottospace");
