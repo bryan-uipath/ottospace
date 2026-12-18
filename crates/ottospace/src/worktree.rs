@@ -1,6 +1,7 @@
 //! `git worktree add` for the Repos section's +, and `git worktree remove` of a done task's own
 //! worktree (the core says which). Fixed argvs, the branch checked by the core
-//! (`repos::check_branch`), the folder checked here to be new and inside `worktrees_dir`. Runs off
+//! (`repos::check_branch`), the folder checked here to be new (or, not a new task's, a plain one
+//! with no `.git`: its files moved into the checkout) and inside `worktrees_dir`. Runs off
 //! the main thread. Nothing is deleted but a folder made here, empty, and a worktree git removes
 //! without `--force`: a dirty one stays.
 
@@ -144,7 +145,58 @@ fn taken_said(branch: &str) -> String {
 /// Makes the worktree: a local branch is checked out; one only a remote has (`origin/feat`, of one
 /// remote) is made to track it; any other name is a new branch from the repository's HEAD.
 /// `fresh`: only the last; a name any ref has is refused, so no one's code is checked out.
+/// Not `fresh`: files left where the worktree was (written after Done removed it, e.g. `.vite/`)
+/// are moved aside for git, then back into the checkout.
 fn add(repo: &Path, branch: &str, path: &Path, root: &Path, fresh: bool) -> Result<PathBuf, String> {
+    let aside = if fresh { None } else { set_aside(path, root)? };
+    let made = add_new(repo, branch, path, root, fresh);
+    if let Some((left, at)) = aside {
+        match &made {
+            Ok(target) => merge(&left, target).map_err(|err| format!("{}: {err}", left.display()))?,
+            Err(_) => fs::rename(&left, &at).map_err(|err| format!("{}: {err}", left.display()))?,
+        }
+    }
+    made
+}
+
+/// A plain folder with no `.git` at `path` (resolved, under `root`): renamed to a free sibling
+/// (`quiet-oak.left`). The renamed folder and where it was.
+fn set_aside(path: &Path, root: &Path) -> Result<Option<(PathBuf, PathBuf)>, String> {
+    let (Ok(rest), Ok(root)) = (path.strip_prefix(root), root.canonicalize()) else { return Ok(None) };
+    let at = root.join(rest);
+    let plain = fs::symlink_metadata(&at).is_ok_and(|meta| meta.is_dir());
+    if !plain || fs::symlink_metadata(at.join(".git")).is_ok() {
+        return Ok(None);
+    }
+    let name = at.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let left = (1..)
+        .map(|n| match n {
+            1 => at.with_file_name(format!("{name}.left")),
+            n => at.with_file_name(format!("{name}.left-{n}")),
+        })
+        .find(|left| fs::symlink_metadata(left).is_err())
+        .unwrap_or_default();
+    fs::rename(&at, &left).map_err(|err| format!("{}: {err}", at.display()))?;
+    Ok(Some((left, at)))
+}
+
+/// Moves what `from` holds into `into`, folder into folder. A name `into` has already stays in
+/// `from`, which goes once empty: nothing is overwritten.
+fn merge(from: &Path, into: &Path) -> io::Result<()> {
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        let to = into.join(entry.file_name());
+        match fs::symlink_metadata(&to) {
+            Err(err) if err.kind() == io::ErrorKind::NotFound => fs::rename(entry.path(), &to)?,
+            Ok(meta) if meta.is_dir() && entry.file_type()?.is_dir() => merge(&entry.path(), &to)?,
+            _ => {}
+        }
+    }
+    let _ = fs::remove_dir(from);
+    Ok(())
+}
+
+fn add_new(repo: &Path, branch: &str, path: &Path, root: &Path, fresh: bool) -> Result<PathBuf, String> {
     let local = format!("refs/heads/{branch}");
     let exists = git(repo, &["rev-parse", "--verify", "--quiet", &local])?.0;
     if fresh && (exists || !remote_refs(repo, branch)?.is_empty()) {
@@ -330,6 +382,39 @@ mod tests {
         let err = add(&scratch.join("none"), "x", &root.join("none/x"), &root, false).unwrap_err();
         assert!(err.starts_with("git"), "{err}");
         assert!(!root.join("none").exists());
+    }
+
+    /// Done removed the worktree, then a tool wrote into its folder again (`.vite/`): adding it
+    /// back takes those files into the checkout, and a fresh one is still refused there.
+    #[test]
+    fn files_left_where_a_worktree_was_go_back_into_it() {
+        let scratch = Scratch::dir(&format!("ottospace-worktree-left-{}", std::process::id()));
+        let repo = scratch.join("app");
+        repository(&repo);
+        fs::write(repo.join("README"), "r").unwrap();
+        git_in(&repo, &["add", "README"]);
+        git_in(&repo, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "two"]);
+        let root = scratch.join("worktrees");
+        let path = root.join("app/quiet-oak");
+        let made = add(&repo, "quiet-oak", &path, &root, true).unwrap();
+        remove(&repo, &made, Some(&root), None).unwrap();
+        fs::create_dir_all(made.join("web/.vite")).unwrap();
+        fs::write(made.join("web/.vite/deps.json"), "{}").unwrap();
+        fs::write(made.join("README"), "mine").unwrap();
+        assert!(add(&repo, "x", &path, &root, true).unwrap_err().ends_with("is there already"));
+        assert_eq!(add(&repo, "quiet-oak", &path, &root, false).unwrap(), made);
+        assert!(made.join(".git").is_file());
+        assert!(made.join("web/.vite/deps.json").is_file(), "moved back in");
+        assert_eq!(fs::read_to_string(made.join("README")).unwrap(), "r", "the checkout's file wins");
+        let left = made.with_file_name("quiet-oak.left");
+        assert_eq!(fs::read_to_string(left.join("README")).unwrap(), "mine", "a clash stays aside");
+        assert!(!left.join("web").exists());
+        // git refuses: the files go back where they were.
+        let elsewhere = root.join("app/again");
+        fs::create_dir_all(&elsewhere).unwrap();
+        fs::write(elsewhere.join("a"), "a").unwrap();
+        assert!(add(&repo, "quiet-oak", &elsewhere, &root, false).is_err());
+        assert!(elsewhere.join("a").is_file());
     }
 
     /// A new task's worktree is always a new branch from HEAD: a name a local branch or any
