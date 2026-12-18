@@ -11742,7 +11742,9 @@ impl Render for Workspace {
                 "handed": f.handed, "shown": f.shown, "dropped": f.dropped, "wait_us": f.drawable_wait_us,
             })
         });
+        let trace_us = start.elapsed().as_micros() as u64;
         terminal::frame_begun();
+        let web_start = Instant::now();
         // A web pane closed: its page closes too; one not on show is hidden; the one with the
         // keyboard, in the window that has it, is focused.
         let shown = self.model.shown_panes();
@@ -11770,6 +11772,7 @@ impl Render for Workspace {
         });
         let local = local.collect();
         self.web.sync(webs.collect(), tools.collect(), local);
+        let chat_start = Instant::now();
         // The conversation's page, made warm with the flag, painting only while on show; told what a
         // change outside an action did (a clock, a picture read).
         let chat_shown = self.chat_page_subject().is_some();
@@ -11782,7 +11785,9 @@ impl Render for Workspace {
         self.chat_kept_sync();
         self.chat_page_sync();
         // The new-task box's page (`chat_page::task_box`).
+        let compose_start = Instant::now();
         self.box_page_sync(cx);
+        let compose_us = compose_start.elapsed().as_micros() as u64;
         // The cell on this display's pixel grid: again once the window moves to another scale.
         self.cell = terminal::cell_size(window);
         self.scale = window.scale_factor();
@@ -11956,10 +11961,15 @@ impl Render for Workspace {
         // round them, so they show through; while opaque, as one fill.
         let around = self.city_background(window);
         let frame = Rc::new(typing_log::Frame {
+            sidebar: self.model.sidebar,
             start,
             built: Cell::new(start),
             prepaint: Cell::new(start),
             paint: Cell::new(start),
+            trace_us,
+            web_us: chat_start.duration_since(web_start).as_micros() as u64,
+            chat_us: compose_start.duration_since(chat_start).as_micros() as u64,
+            compose_us,
             panes_us,
             drawer_us,
             sidebar_us: self.sidebar_us.get(),
@@ -12117,7 +12127,7 @@ fn frame_probe(
         let now = Instant::now();
         let stages = frame.stages(now);
         let us = now.duration_since(frame.start).as_micros() as u64;
-        typing.borrow_mut().paint(now, us, stages);
+        typing.borrow_mut().paint(now, us, stages, frame.sidebar);
         chat_trace::mark("frame_paint", || serde_json::json!({ "n": number, "stages_us": stages }));
         let took = us as f64 / 1000.0;
         trace::record("frame", serde_json::json!({ "number": number, "seq": seq, "took_ms": took }));

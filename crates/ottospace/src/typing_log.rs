@@ -1,9 +1,11 @@
-//! Ordinary typing to the next workspace paint and the next observed GPU timestamp.
+//! Workspace frame costs by sidebar and ordinary typing to the next workspace paint and the next observed GPU timestamp.
 //! Neither proves the frame contains the echo.
 
 use std::cell::Cell;
+use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
+use ottospace_core::Section;
 use ottospace_core::typing::{Dist, frame_times};
 use serde_json::{Value, json};
 
@@ -12,10 +14,15 @@ const TIMEOUT: Duration = Duration::from_secs(1);
 
 /// The first root child timestamps the start of prepaint and paint. The last ends the sample.
 pub(crate) struct Frame {
+    pub sidebar: Option<Section>,
     pub start: Instant,
     pub built: Cell<Instant>,
     pub prepaint: Cell<Instant>,
     pub paint: Cell<Instant>,
+    pub trace_us: u64,
+    pub web_us: u64,
+    pub chat_us: u64,
+    pub compose_us: u64,
     pub panes_us: u64,
     pub sidebar_us: u64,
     pub drawer_us: u64,
@@ -27,6 +34,10 @@ pub(crate) struct Stages {
     layout: u64,
     prepaint: u64,
     paint: u64,
+    trace_start: u64,
+    web_sync: u64,
+    chat_sync: u64,
+    compose_sync: u64,
     panes_build: u64,
     sidebar_build: u64,
     drawer_build: u64,
@@ -40,6 +51,10 @@ impl Frame {
             layout: us(self.built.get(), self.prepaint.get()),
             prepaint: us(self.prepaint.get(), self.paint.get()),
             paint: us(self.paint.get(), end),
+            trace_start: self.trace_us,
+            web_sync: self.web_us,
+            chat_sync: self.chat_us,
+            compose_sync: self.compose_us,
             panes_build: self.panes_us,
             sidebar_build: self.sidebar_us,
             drawer_build: self.drawer_us,
@@ -51,6 +66,51 @@ impl Frame {
 pub(crate) struct Log {
     pub terminal: Samples,
     pub compose: Samples,
+    since: Option<Instant>,
+    frames: BTreeMap<&'static str, Frames>,
+}
+
+/// Bounded even when an animation runs for the entire five minutes.
+#[derive(Default)]
+struct Frames {
+    n: u64,
+    total: u64,
+    layout: u64,
+    layout_max: u64,
+    max: u64,
+    slowest: Stages,
+    over_10: u64,
+    over_16: u64,
+    over_33: u64,
+    over_100: u64,
+}
+
+impl Frames {
+    fn add(&mut self, us: u64, stages: Stages) {
+        self.n += 1;
+        self.total += us;
+        self.layout += stages.layout;
+        self.layout_max = self.layout_max.max(stages.layout);
+        if us > self.max {
+            self.max = us;
+            self.slowest = stages;
+        }
+        self.over_10 += u64::from(us > 10_000);
+        self.over_16 += u64::from(us > 16_000);
+        self.over_33 += u64::from(us > 33_000);
+        self.over_100 += u64::from(us > 100_000);
+    }
+
+    fn summary(&self, sidebar: &str) -> Value {
+        let ms = |us: u64| us as f64 / 1000.;
+        json!({
+            "sidebar": sidebar, "frames": self.n,
+            "mean_ms": ms(self.total) / self.n as f64, "max_ms": ms(self.max),
+            "layout_mean_ms": ms(self.layout) / self.n as f64, "layout_max_ms": ms(self.layout_max),
+            "over_10": self.over_10, "over_16": self.over_16, "over_33": self.over_33, "over_100": self.over_100,
+            "slowest_us": self.slowest,
+        })
+    }
 }
 
 #[derive(Default)]
@@ -107,6 +167,8 @@ impl Samples {
             "stages_ms": {
                 "build": dist(|s| s.build), "layout": dist(|s| s.layout),
                 "prepaint": dist(|s| s.prepaint), "paint": dist(|s| s.paint),
+                "trace_start": dist(|s| s.trace_start), "web_sync": dist(|s| s.web_sync),
+                "chat_sync": dist(|s| s.chat_sync), "compose_sync": dist(|s| s.compose_sync),
                 "panes_build": dist(|s| s.panes_build), "sidebar_build": dist(|s| s.sidebar_build),
                 "drawer_build": dist(|s| s.drawer_build),
             },
@@ -118,12 +180,20 @@ impl Samples {
 }
 
 impl Log {
-    pub fn paint(&mut self, now: Instant, render_us: u64, stages: Stages) {
+    pub fn paint(&mut self, now: Instant, render_us: u64, stages: Stages, sidebar: Option<Section>) {
+        self.since.get_or_insert(now);
+        self.frames.entry(sidebar.map_or("closed", Section::name)).or_default().add(render_us, stages);
         self.terminal.paint(now, render_us, stages);
         self.compose.paint(now, render_us, stages);
     }
 
     pub fn tick(&mut self, now: Instant, shown: Option<Instant>, quit: bool) {
+        if self.since.is_some_and(|start| quit || now.duration_since(start) >= PERIOD) {
+            self.since = None;
+            for (sidebar, frames) in std::mem::take(&mut self.frames) {
+                crate::event_log::event("workspace_frames", frames.summary(sidebar));
+            }
+        }
         for (surface, batch) in [("terminal", &mut self.terminal), ("compose", &mut self.compose)] {
             if !quit {
                 batch.observe(now, shown);
@@ -138,6 +208,26 @@ impl Log {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn frames_without_typing_keep_the_slowest_breakdown_per_sidebar() {
+        let mut log = Log::default();
+        let now = Instant::now();
+        let tasks = Some(Section::Tasks);
+        log.paint(now, 110_000, Stages { layout: 5_000, ..Stages::default() }, tasks);
+        log.paint(now, 10_000, Stages { layout: 7_000, ..Stages::default() }, tasks);
+        log.paint(now, 800, Stages::default(), None);
+        let summary = log.frames["tasks"].summary("tasks");
+        assert_eq!(summary["mean_ms"], 60.);
+        assert_eq!(summary["layout_mean_ms"], 6.);
+        assert_eq!(summary["layout_max_ms"], 7.);
+        assert_eq!(summary["slowest_us"]["layout"], 5000);
+        for field in ["over_10", "over_16", "over_33", "over_100"] {
+            assert_eq!(summary[field], 1);
+        }
+        assert_eq!(log.frames["closed"].n, 1);
+        assert_eq!(log.terminal.n, 0);
+    }
 
     #[test]
     fn a_show_in_the_paint_millisecond_cannot_be_timed_before_paint() {

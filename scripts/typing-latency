@@ -10,7 +10,7 @@ Use --no-record to measure rendering and Metal waits without capturing pixels.
 
 Times start inside GPUI after the socket and test setup draw. Dispatch measures
 the synchronous key call. Render covers all traced frames, including unrelated
-animation. The three *_build timers are parts of build. Layout runs from the
+animation. The *_build, *_sync and trace_start timers are parts of build. Layout runs from the
 built tree to the first root child's prepaint. Shown ends at the first matching ScreenCaptureKit display timestamp
 (60 fps maximum). The stages overlap. Hardware input and scanout are excluded.
 """
@@ -182,8 +182,9 @@ def measure(inst, name, count, stress, record):
     report("render", [(e["us"] - renders[e["n"]]) / 1000 for e in events
                       if e["ev"] == "frame_paint" and e["n"] in renders])
     stages = [e["stages_us"] for e in events if e["ev"] == "frame_paint" and e["n"] in renders and "stages_us" in e]
-    for stage in ("build", "panes_build", "sidebar_build", "drawer_build", "layout", "prepaint", "paint"):
-        report(stage, [row[stage] / 1000 for row in stages])
+    for stage in ("build", "trace_start", "web_sync", "chat_sync", "compose_sync", "panes_build",
+                  "sidebar_build", "drawer_build", "layout", "prepaint", "paint"):
+        report(stage, [row[stage] / 1000 for row in stages if stage in row])
     print("forced draws", sum(e["ev"] == "forced_draw" for e in events), flush=True)
     print("CEF paints", sum(e["ev"] == "cef_paint" for e in events), "seconds", round((stop - start) / 1e6, 2))
     if frames and "wait_us" in frames[0]:
