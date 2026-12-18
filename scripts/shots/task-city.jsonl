@@ -16,3 +16,6 @@
 {"click":"task:2","at":[0.3,0.3]}
 {"settle":2000}
 {"shot":"filed"}
+{"cmd":"key","keys":"cmd-d","as":"user"}
+{"settle":900}
+{"shot":"terminal"}

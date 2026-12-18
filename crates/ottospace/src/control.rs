@@ -405,6 +405,11 @@ pub enum Request {
     /// as the user: the city on show turns once round, a step a frame; its numbers then in the
     /// state's `city.spin`. Refused outside a test run: only the user moves the city's camera.
     CitySpin,
+    /// For tests (`OTTOSPACE_E2E`): macOS's answer to the Curtain's ask for Touch ID or the
+    /// password (`counts.auth_asks`), as the system's. Refused outside a test run: only macOS answers.
+    AuthAnswer {
+        ok: bool,
+    },
     /// For tests (`OTTOSPACE_E2E`): the Developer command "Time Typing in This Terminal", run as
     /// the user: made-up keys into a throwaway `cat` in a new pane (`full`: a full-screen program;
     /// `busy`: a pane printing without end beside it), each timed to the frame that paints its
@@ -433,6 +438,13 @@ pub enum Request {
         pane: Option<PaneId>,
         app: String,
         tree: ottospace_core::ax::Tree,
+    },
+    /// A stop on a user-enabled tour of a visible city.
+    CityFocus {
+        pane: PaneId,
+        path: String,
+        #[serde(default)]
+        trail: String,
     },
     /// The workspace of the task whose agent asks (its pass), else of `pane`: its tabs, what each
     /// pane holds and each app pane's agent mode grant. The reply is `{"ok":true,"task":7,
@@ -912,7 +924,7 @@ fn two() -> f32 {
 /// own, and end sneak mode or answer the quit question in their place. `capture_start`: a
 /// capture hands over a hosted app's picture and text, and outside a test only the user starts one.
 /// `bug_start`: a bug report pictures the window, and outside a test only the user starts one.
-/// `city_spin`: it would turn the user's city, which only their pointer moves. `typing_time`: it
+/// `city_spin`: it would turn the user's city, which only their pointer moves. `auth_answer`: it would lift the Curtain without Touch ID. `typing_time`: it
 /// opens panes and types keys into the window, as only the user's own command does. `city_under`:
 /// a test's city under a terminal, not a feature.
 /// `repo_add`: it writes the user's settings, as only the user's own choice in the folder picker does.
@@ -949,6 +961,9 @@ pub fn test_refusal(request: &Request, e2e: bool) -> Option<&'static str> {
         }
         Request::CitySpin => {
             Some("city_spin is for tests (OTTOSPACE_E2E): only the user turns the city, with the Developer command")
+        }
+        Request::AuthAnswer { .. } => {
+            Some("auth_answer is for tests (OTTOSPACE_E2E): only macOS answers the Curtain's ask")
         }
         Request::TypingTime { .. } => {
             Some("typing_time is for tests (OTTOSPACE_E2E): only the user times typing, with the Developer command")

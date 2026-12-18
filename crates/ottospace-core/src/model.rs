@@ -1405,6 +1405,20 @@ pub enum Action {
     AwakeUnlocked {
         on: bool,
     },
+    /// Draw the Curtain over ottospace (`curtain`): the user's palette command or menu item.
+    CurtainDraw {
+        now: u64,
+    },
+    /// The user's key or click while the Curtain is up: its prompt opens, and the system is asked
+    /// (Touch ID or the password) if it is not already.
+    CurtainStir {
+        now: u64,
+    },
+    /// The system's answer to the Curtain's ask, for the Curtain drawn at `since`. The shell's alone.
+    CurtainAnswer {
+        since: u64,
+        ok: bool,
+    },
     /// The power source, at launch and on each change. The shell's alone.
     SetPower {
         power: crate::awake::Power,
@@ -3536,6 +3550,7 @@ impl Action {
         match self {
             Action::Enter { .. }
             | Action::AskBarOpen
+            | Action::CurtainDraw { .. }
             | Action::OpenPicker { .. }
             | Action::PaletteOpen
             | Action::PaletteTasks
@@ -3841,6 +3856,8 @@ impl Action {
             | Action::QuickPill { .. }
             | Action::Awake { .. }
             | Action::AwakeUnlocked { .. }
+            | Action::CurtainStir { .. }
+            | Action::CurtainAnswer { .. }
             | Action::SetPower { .. } => false,
             | Action::SetAgents { .. }
             | Action::ComposeEnter
@@ -4116,6 +4133,9 @@ impl Action {
             | Action::AppOpen { .. }
             | Action::LayoutUndo => Some(Feature::DesktopTools),
             Action::AskBarOpen | Action::AskBarClose | Action::AskBarSubmit { .. } => Some(Feature::Ask),
+            Action::CurtainDraw { .. } | Action::CurtainStir { .. } | Action::CurtainAnswer { .. } => {
+                Some(Feature::Curtain)
+            }
             Action::RemoteAnswer { .. }
             | Action::RemoteInput { .. }
             | Action::RemoteMessage { .. }
@@ -4825,6 +4845,11 @@ pub enum Effect {
     KeepAwake {
         hold: crate::awake::Hold,
     },
+    /// Ask the system for the person (Touch ID or the password) to lift the Curtain: its answer
+    /// comes back as `CurtainAnswer` with the same `since`: an answer to an older Curtain's lifts none.
+    CurtainAsk {
+        since: u64,
+    },
     /// The user's ☕ pick: write `awake` and `awake_unlocked` in the settings file.
     SaveAwake {
         mode: crate::awake::Saved,
@@ -4950,13 +4975,15 @@ pub enum Effect {
     },
     /// The user asked for a worktree of the repository at `repo` on `branch` (checked) at `path`,
     /// inside `root` (`worktrees_dir`): `git worktree add`, then `Action::WorktreeAdded`.
-    /// `fresh`: a new task's, whose branch must be new (taken: not made).
+    /// `fresh`: a new task's, whose branch must be new (taken: not made). `restore`: a done task's,
+    /// added back where it was: files left in its folder since go into the checkout.
     AddWorktree {
         repo: String,
         branch: String,
         path: String,
         root: String,
         fresh: bool,
+        restore: bool,
     },
     /// Pane `pane` was just opened (`Opened`) for the user's editor on `settings.json`: its
     /// terminal runs that, not a shell. Carried out with the pane's `Opened`.
@@ -6097,6 +6124,8 @@ pub struct Model {
     /// Stay awake: the ☕ menu's pick, the power source, the hold (`awake`).
     #[serde(skip)]
     pub awake: crate::awake::Awake,
+    /// The Curtain over ottospace while it is up (`curtain`). In the state: when, its prompt, its ask.
+    pub curtain: Option<crate::curtain::Curtain>,
     /// The Skills section's list. Not in the state: names and paths are the user's (`skills_bar`).
     #[serde(skip)]
     pub skills: crate::skills::Skills,
@@ -6432,6 +6461,7 @@ impl Default for Model {
             later: crate::later::Arms::default(),
             zone: crate::later::Zone::default(),
             awake: crate::awake::Awake::default(),
+            curtain: None,
             skills: crate::skills::Skills::default(),
             history: crate::history::History::default(),
             changes_bar: crate::changes::Changes::default(),
@@ -6849,6 +6879,8 @@ impl Model {
                 Some(crate::awake::USERS_ALONE)
             }
             Action::SetPower { .. } if origin != Origin::System => Some(crate::awake::POWER_SHELLS),
+            Action::CurtainDraw { .. } | Action::CurtainStir { .. } => Some(crate::curtain::USERS_ALONE),
+            Action::CurtainAnswer { .. } if origin != Origin::System => Some(crate::curtain::SYSTEMS_ALONE),
             Action::SetZone { .. } if origin != Origin::System => Some(crate::later::ZONE_SHELLS),
             Action::ListChoose { .. } if self.sidebar == Some(Section::Routines) && self.rail_focus.is_none() => {
                 Some(crate::routines::USERS_ALONE)
@@ -7212,6 +7244,12 @@ impl Model {
             Action::DialToggle => Some(chat::DIAL_USERS),
             Action::TalkDrill { .. } | Action::TalkBack | Action::TalkFaces { .. } => Some(chat::DRILL_USERS),
             Action::FillDisplay => Some(crate::fill::USERS_ALONE),
+            Action::CityCamera { at, step: city::CameraStep::Visit { caller, .. } }
+                if origin == Origin::Socket && self.can_visit(*at, *caller) =>
+            {
+                None
+            }
+            Action::CityCamera { step: city::CameraStep::Tracked { .. }, .. } if origin == Origin::System => None,
             Action::CityCamera { .. } => Some(city::USERS_ALONE),
             Action::CityOpen { .. } | Action::CityDiff { .. } => Some(city::OPEN_USERS),
             // Only the shell's display watcher says what the displays are.
@@ -8222,7 +8260,7 @@ impl Model {
             }
             Action::Split { axis, kind } => {
                 self.leave(effects);
-                let id = self.add(kind, self.focused, axis);
+                let id = self.split_focused(kind, axis);
                 effects.push(Effect::Opened(id));
             }
             Action::Open { kind, axis, beside } => drop(self.open(kind, axis, beside, effects)),
@@ -8416,6 +8454,7 @@ impl Model {
                 self.finish_tick(now);
                 self.retry_moves(effects);
                 self.undo_offer = self.undo_offer.filter(|offer| offer.until > now);
+                self.curtain_tick(now);
                 self.clip = self.clip.take().filter(|clip| clip.shows(now));
                 self.new_window_late(now, effects);
                 self.listen_meetings(now, effects);
@@ -10499,6 +10538,11 @@ impl Model {
                 self.awake.unlocked = on;
                 self.save_awake(effects);
             }
+            Action::CurtainDraw { now } => self.curtain_draw(now),
+            Action::CurtainStir { now } => self.curtain_stir(now, effects),
+            // The user's own made-up answer lifts nothing: only the system's.
+            Action::CurtainAnswer { since, ok } if !self.by_user => self.curtain_answer(since, ok),
+            Action::CurtainAnswer { .. } => {}
             Action::SetPower { power } if !self.by_user => self.awake.power = power,
             Action::SetPower { .. } => {}
             // Only the instance that runs routines (it holds their folder) pauses them.
@@ -10681,6 +10725,9 @@ impl Model {
         }
         if !self.features.on(Feature::Ask) {
             self.ask_bar = None;
+        }
+        if !self.features.on(Feature::Curtain) {
+            self.curtain = None;
         }
         if !self.features.on(Feature::PaneTabs) {
             self.talk_panes_off(effects);
@@ -12706,6 +12753,7 @@ impl Model {
             || self.names_wanted().next().is_some()
             || self.needs_wanted().next().is_some()
             || self.awake_ends().is_some_and(|at| at <= now)
+            || self.curtain_ends().is_some_and(|at| at <= now)
     }
 
     /// When the city's file holds end (`HOLD_MS`) and its agents' sent messages stop showing
@@ -12730,6 +12778,7 @@ impl Model {
         let routine = self.routines.next_due().filter(|_| self.features.on(Feature::Routines));
         let later = self.later_next();
         let awake = self.awake_ends();
+        let curtain = self.curtain_ends();
         // A name wanted: due now.
         let names = (self.names_wanted().next().is_some() || self.needs_wanted().next().is_some()).then_some(0);
         let snoozed = self.finish.snoozed.iter().filter_map(|snooze| snooze.until).min();
@@ -12748,6 +12797,7 @@ impl Model {
             later,
             names,
             awake,
+            curtain,
         ]
         .into_iter()
         .flatten()
@@ -14246,6 +14296,7 @@ impl Model {
                 self.show_tab_of(id, effects);
                 id
             }
+            None if beside.is_none() => self.split_focused(kind, axis),
             None => self.add(kind, target, axis),
         };
         self.focused = Some(id);
@@ -14833,7 +14884,7 @@ impl Model {
             return effects.push(Effect::Notice { text: repos::BEING_MADE.into() });
         }
         self.mark_input = None;
-        effects.push(Effect::AddWorktree { repo, branch, path, root, fresh: false });
+        effects.push(Effect::AddWorktree { repo, branch, path, root, fresh: false, restore: false });
     }
 
     /// "Remove" on a repository's name or a group's: its entry comes off the settings, or a
@@ -15046,6 +15097,23 @@ impl Model {
             effects.push(Effect::CloseWindow { pane: id, window: *window });
         }
         effects.push(Effect::Closed(closed));
+    }
+
+    // Keep the task's width when its right half is a dedicated city.
+    fn split_focused(&mut self, kind: Kind, axis: Axis) -> PaneId {
+        if self.by_user
+            && kind == Kind::Terminal
+            && axis == Axis::Right
+            && let Some(task) = self.focused
+            && matches!(self.pane(task).map(|p| &p.kind), Some(Kind::Conversation { subject: Subject::Task(_) }))
+            && let Some(city) = self.layout.as_mut().and_then(|tree| tree.right_leaf(task))
+            && self.pane(city).is_some_and(|p| p.kind == Kind::City)
+        {
+            let id = self.add(kind, Some(city), Axis::Down);
+            self.layout.as_mut().unwrap().swap(city, id);
+            return id;
+        }
+        self.add(kind, self.focused, axis)
     }
 
     fn add(&mut self, kind: Kind, beside: Option<PaneId>, axis: Axis) -> PaneId {
@@ -15808,6 +15876,9 @@ mod tests {
         Action::SetZone { .. },
         Action::Awake { .. },
         Action::AwakeUnlocked { .. },
+        Action::CurtainDraw { .. },
+        Action::CurtainStir { .. },
+        Action::CurtainAnswer { .. },
         Action::SetPower { .. },
         Action::RoutineArmsChanged,
         Action::RoutineVerdict { .. },
@@ -16378,6 +16449,9 @@ mod tests {
             Action::SetZone { zone: crate::later::Zone::default() },
             Action::Awake { mode: crate::awake::Mode::On { until: 60_000, hours: 1 } },
             Action::AwakeUnlocked { on: false },
+            Action::CurtainDraw { now: 0 },
+            Action::CurtainStir { now: 0 },
+            Action::CurtainAnswer { since: 0, ok: true },
             Action::SetPower { power: crate::awake::Power::Battery },
             Action::RoutineArmsChanged,
             Action::RoutineVerdict { task: 1, text: None, report: None },
@@ -17226,6 +17300,8 @@ mod tests {
                         Some(crate::awake::USERS_ALONE)
                     }
                     Action::SetPower { .. } if origin == Origin::Socket => Some(crate::awake::POWER_SHELLS),
+                    Action::CurtainDraw { .. } | Action::CurtainStir { .. } => Some(crate::curtain::USERS_ALONE),
+                    Action::CurtainAnswer { .. } if origin == Origin::Socket => Some(crate::curtain::SYSTEMS_ALONE),
                     Action::EditorOpen | Action::EditorKeys { .. } => Some(editor::USERS_ALONE),
                     Action::EditorDone { .. } if origin == Origin::Socket => Some(editor::SHELLS_ALONE),
                     Action::ViewerRead { .. } | Action::ViewerScrolled { .. } if origin == Origin::Socket => {
@@ -19844,6 +19920,7 @@ mod tests {
             path: path.into(),
             root: root.into(),
             fresh: true,
+            restore: false,
         };
         let effects = m.update(Action::ComposeEnter);
         assert!(effects.contains(&asked("swift-robin", &path)), "{effects:?}");
@@ -25287,6 +25364,7 @@ mod tests {
             path: path.into(),
             root: "/home/.ottospace/worktrees".into(),
             fresh: false,
+            restore: false,
         };
         assert_eq!((m.update(Action::MarkSubmit), &m.mark_input), (vec![asked], &None));
         // Made: the list as read again, and an empty workspace named for it, the worktree its default.
@@ -26923,6 +27001,8 @@ mod tests {
                         Some(crate::awake::USERS_ALONE)
                     }
                     Action::SetPower { .. } if origin == Origin::Socket => Some(crate::awake::POWER_SHELLS),
+                    Action::CurtainDraw { .. } | Action::CurtainStir { .. } => Some(crate::curtain::USERS_ALONE),
+                    Action::CurtainAnswer { .. } if origin == Origin::Socket => Some(crate::curtain::SYSTEMS_ALONE),
                     Action::EditorOpen | Action::EditorKeys { .. } => Some(editor::USERS_ALONE),
                     Action::EditorDone { .. } if origin == Origin::Socket => Some(editor::SHELLS_ALONE),
                     Action::ViewerRead { .. } | Action::ViewerScrolled { .. } if origin == Origin::Socket => {

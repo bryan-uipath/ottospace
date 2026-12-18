@@ -99,6 +99,7 @@ mod confirm;
 mod control;
 mod conversation;
 mod cookie_import;
+mod curtain;
 mod decisions;
 #[cfg(feature = "web")]
 mod devtools_bridge;
@@ -1288,6 +1289,8 @@ struct Workspace {
     awake: ottospace_mac::power::Keeper,
     awake_held: ottospace_core::awake::Hold,
     awake_holds: u64,
+    /// The Curtain's asks of macOS and their answers (`curtain`).
+    curtain: curtain::Answers,
     /// Stalls in a row, so a locked screen does not fill the log.
     stall_log: event_log::Streak,
     /// A ⌘ shortcut on its way through GPUI, logged once it is taken (`key_arrived`).
@@ -1746,6 +1749,11 @@ impl Workspace {
                     // After the whole dispatch: a key no binding logged went to a key handler.
                     let workspace = cx.entity();
                     cx.defer(move |cx| workspace.update(cx, |this, _| this.key_taken("handler")));
+                    // The Curtain up takes every key whole.
+                    if this.curtain_intercepts(window, cx) {
+                        this.key_taken("curtain");
+                        return true;
+                    }
                     let confirm = this.confirm_intercepts(&event.keystroke, window, cx);
                     if confirm {
                         this.key_taken("confirm");
@@ -1874,6 +1882,7 @@ impl Workspace {
                     this.store_layout(false);
                     this.store_key_use(false);
                     if ticks.every(15, 0) {
+                        this.follow_terminal(window, cx);
                         this.poll_sessions(window, cx);
                         this.read_titles(cx);
                         this.read_status_checkout(cx);
@@ -1888,7 +1897,9 @@ impl Workspace {
                     // The green button, Window ▸ Zoom or a title bar double-click: only the user's hand.
                     // SAFETY: GPUI's own view, on the main thread.
                     let main = ns_view(window).map(|view| unsafe { ottospace_mac::window::number(view) });
-                    if ottospace_mac::window::take_zoom().is_some_and(|zoomed| main == Some(zoomed)) {
+                    // Under the Curtain the user's global keys, pinches and zoom are taken, never acted on.
+                    let covered = this.model.curtain.is_some();
+                    if ottospace_mac::window::take_zoom().is_some_and(|zoomed| main == Some(zoomed) && !covered) {
                         this.dispatch(Action::FillDisplay, Origin::User, window, cx);
                     }
                     if hotkey::take_press() {
@@ -1900,14 +1911,16 @@ impl Workspace {
                         this.modifier_changes(changes, window, cx);
                     }
                     let presses = ottospace_mac::right_option::take();
-                    if window.is_window_active() {
+                    if window.is_window_active() && !covered {
                         this.dictate_presses(presses, window, cx);
                     }
                     this.dictate_take(window, cx);
                     // Trackpad pinches over this window (GPUI delivers none): the user's own.
                     // SAFETY: GPUI's own view, on the main thread.
                     let here = ns_view(window).map(|view| unsafe { ottospace_mac::window::number(view) });
-                    for pinch in ottospace_mac::magnify::take().into_iter().filter(|p| Some(p.window) == here) {
+                    for pinch in
+                        ottospace_mac::magnify::take().into_iter().filter(|p| Some(p.window) == here && !covered)
+                    {
                         let at = point(px(pinch.x as f32), px(pinch.y as f32));
                         this.pinch(at, pinch.magnification as f32, Origin::User, window, cx);
                     }
@@ -1916,7 +1929,7 @@ impl Workspace {
                         this.cmd_taps = Default::default();
                     }
                     this.comment_tick(window, cx);
-                    if hotkey::take_capture() {
+                    if hotkey::take_capture() && !covered {
                         this.key_used(Binding::CaptureKey);
                         // From any app: ottospace comes forward with the picture to draw on.
                         this.error = this.capture_pane(None, Origin::User, window, cx).err();
@@ -2034,6 +2047,8 @@ impl Workspace {
                         this.tick_timeline(window, cx);
                         this.take_worktrees(window, cx);
                         this.take_clones(window, cx);
+                        this.take_curtain_answers(window, cx);
+                        this.sync_curtain_covers(cx);
                         this.take_cookie_news(window, cx);
                         this.tell_day(window, cx);
                         this.tick_prs(window, cx);
@@ -2233,6 +2248,7 @@ impl Workspace {
             awake: Default::default(),
             awake_held: Default::default(),
             awake_holds: 0,
+            curtain: Default::default(),
             stall_log: event_log::Streak::default(),
             key_pending: None,
             on_display: None,
@@ -2834,6 +2850,7 @@ impl Workspace {
                 Effect::MoveWindows { .. } | Effect::OpenApp { .. } | Effect::AskDispatch { .. } => {}
                 Effect::SaveFeature { feature, on } => self.save_feature(*feature, *on, cx),
                 Effect::KeepAwake { .. } => self.keep_awake(),
+                Effect::CurtainAsk { since } => self.curtain_ask(*since),
                 Effect::SaveAwake { mode, unlocked } => self.save_awake(*mode, *unlocked),
                 Effect::SaveTasksView { view } => {
                     if let Err(why) = config::save_value("tasks_view", &serde_json::json!(view)) {
@@ -2933,11 +2950,11 @@ impl Workspace {
                     Some(_) => self.link_opens += 1,
                     None => drop(ottospace_mac::meeting::open_url(url)),
                 },
-                Effect::AddWorktree { repo, branch, path, root, fresh } => {
+                Effect::AddWorktree { repo, branch, path, root, fresh, restore } => {
                     let done = self.worktrees.0.clone();
                     // Only in the folder the settings name now, whatever the core was told.
                     let root = Some(root.clone()).filter(|root| config::worktrees_dir().as_ref() == Some(root));
-                    worktree::start(repo.clone(), branch.clone(), path.clone(), root, *fresh, done);
+                    worktree::start(repo.clone(), branch.clone(), path.clone(), root, *fresh, *restore, done);
                 }
                 Effect::SaveHiddenSessions { hidden } => sessions::hidden_write(hidden),
                 Effect::RoutineVerdictRead { task } => {
@@ -3432,7 +3449,9 @@ impl Workspace {
             return;
         }
         self.displays_on = on;
-        let settled = self.displays_changed.is_none_or(|at| at.elapsed() >= Duration::from_secs(1));
+        // Under the Curtain a new display is covered at once, not after the change settles.
+        let settled = self.model.curtain.is_some()
+            || self.displays_changed.is_none_or(|at| at.elapsed() >= Duration::from_secs(1));
         let mut list = display::list();
         if !settled {
             let known: Vec<String> =
@@ -4111,6 +4130,12 @@ impl Workspace {
                     self.with_origin(Origin::User, |this| this.city_spin_start(Origin::User, window, cx));
                     None
                 }
+                // A test run only: macOS's answer to the ask, as the system's.
+                Request::AuthAnswer { ok } => {
+                    let since = self.model.curtain.map_or(0, |c| c.since);
+                    self.curtain_answered(since, ok, window, cx);
+                    None
+                }
                 // A test run only: the Developer command's timed typing, as the user's.
                 Request::TypingTime { full, busy } => {
                     self.with_origin(Origin::User, |this| this.typing_start(Origin::User, (full, busy), window, cx));
@@ -4130,6 +4155,15 @@ impl Workspace {
                         None
                     }
                 },
+                Request::CityFocus { pane, path, trail } => {
+                    let caller = self.caller(pass.as_ref());
+                    let result = self.city_visit(pane, caller, &path, &trail, window, cx);
+                    let _ = reply.send(match result {
+                        Ok(()) => r#"{"ok":true}"#.into(),
+                        Err(why) => control::error(why),
+                    });
+                    continue;
+                }
                 Request::Workspace { pane } => {
                     let caller = self.caller(pass.as_ref());
                     let message = match self.model.workspace_view(caller, pane).map(serde_json::to_value) {
@@ -5569,6 +5603,7 @@ impl Workspace {
                 "double_cmds": self.double_cmds,
                 // Stay awake's holds asked for (`awake`): a test run holds no assertion.
                 "awake_holds": self.awake_holds,
+                "auth_asks": self.curtain.asks,
                 // Runs of the tick (`cadence`): each frame just after a change, else few at rest.
                 "ticks": self.ticks,
                 "frame_reads": self.hosted.values().map(|h| h.frame_reads).sum::<u64>(),
@@ -5615,6 +5650,13 @@ impl Workspace {
                     drawn.insert("picker-list".into(), rect(self.field.borrow().menu));
                 }
                 drawn
+            }),
+            // Test runs only: the Curtain's windows a run would open (it opens none), one per
+            // display in screen order: its frame, whether it shows the prompt, blurred behind or not.
+            "curtain_covers": std::env::var_os("OTTOSPACE_E2E").map(|_| {
+                let blur = curtain::blurred();
+                let covers = self.model.curtain_covers().into_iter();
+                covers.map(|c| serde_json::json!({"frame": curtain::rect(c.frame), "prompt": c.prompt, "blur": blur})).collect::<Vec<_>>()
             }),
             // Test runs only: what a copy or paste lights while its notice shows (`Clip::lights`;
             // the pulse is its first `PULSE_MS`): the cells, by (row, first column, last column),
@@ -11902,6 +11944,8 @@ impl Render for Workspace {
             // Over the window's own controls: the bug report's frozen picture.
             .children(self.render_bug(window, cx))
             .children(self.model.confirm.as_ref().map(|confirm| self.render_confirm(confirm, cx)))
+            // Over everything: nothing under it takes a click.
+            .children(self.model.curtain.as_ref().map(|curtain| self.render_curtain(curtain, cx)))
             .children(self.gallery.map(ui::gallery::view))
             .children(seal)
             .children(card_seal)
@@ -12271,7 +12315,7 @@ mod tests {
     /// them (see `AGENTS.md`).
     #[test]
     fn the_agent_guide_covers_every_request() {
-        const TESTS_ONLY: [&str; 31] = [
+        const TESTS_ONLY: [&str; 32] = [
             "capture_start",
             "bug_start",
             "city_spin",
@@ -12303,6 +12347,7 @@ mod tests {
             "slot_windows",
             "slot_make",
             "displays_set",
+            "auth_answer",
         ];
         assert!(TESTS_ONLY.iter().all(|name| !SKILL_GUIDE.contains(name)));
         for name in request_names().into_iter().filter(|name| !TESTS_ONLY.contains(&name.as_str())) {

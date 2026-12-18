@@ -1343,7 +1343,11 @@ says so.
   the pull request's base is known, and again when Review is chosen with the list on show. The state has its rows' kinds and counts, never a
   path or the base's name.
 - A city of a checkout lights its change from that base: added
-  files green, modified (and renamed) blue, every other building dimmed to glass; a closed
+  files green, modified (and renamed) blue. The solid base inside the glass shows the change.
+  Its area estimates the fraction edited (the larger of additions and deletions divided by the larger file size,
+  using the checkout's line count). Tiny changes keep a minimum mark. Its height shows non-merge commits
+  touching that path on the branch, up to the visible history. A missing count gets one level.
+  Hover for counts. A closed
   folder glows in the strongest kind under it (added over modified). A review list's cursor puts
   a beam on its file in the city on its tab. A click on a lit building opens its diff, through
   that list if there is one (ticked), else in the city's place. Changed files are named first.
@@ -1691,6 +1695,7 @@ A change is read when the file is saved: what is wrong in it is said in a toast 
 | `calendar_colors` | Colours by title, first match wins: `[{"match": "1:1", "color": "teal"}]`. `match`: plain text the title holds, case ignored (not a pattern); `color`: `red`, `indigo`, `orange`, `pink`, `lime`, `purple`, `tan` or `teal`. At most 64. A rule wins over a focus block's green | none: colours by kind |
 | `city_exclude` | Folders the code city leaves out, by checkout: `{"*": ["archive"], "~/notes": ["old/drafts"]}`. `*`: every checkout; any other key is a checkout's path (`~` for your home). An entry is a folder's name, left out wherever it is, or a path from the checkout's root (`notes/archive`), left out with all under it; no patterns, nothing outside the checkout (no `/` first, no `..`). `!target` keeps a built-in one. At most 256 | `.git`, `node_modules`, `bower_components`, `jspm_packages`, `target`, `dist`, `.next`, `.nuxt`, `.turbo`, `.gradle`, `.venv`, `venv`, `__pycache__`, `.tox`, `Pods` |
 | `city_draw` | How the code city draws folders, by checkout, named as `city_exclude` names them: `{"~/notes": {"archives": "small"}}`. `small`: a quarter of its ground, its files as low as one with no commits, muted; still opening as the camera nears (the only way yet; `!` entries are refused) | none |
+| `city_layer` | Set a minimum count with `{"hotspots": 10}` (amber) or `{"fixes": 3}` (red). Other levels turn slate. Counts use the available past year of Git history. Fixes are estimated from commit subjects. Changes take precedence. Remove the setting to restore commit colours. | unset |
 | `city_folder_colors` | The code city's colours by folder name, over the built-in ones: `{"notes": "teal", "docs": "red"}`. A name is one folder's (case ignored), a colour `red`, `orange`, `yellow`, `green`, `teal`, `cyan`, `blue`, `indigo`, `violet`, `pink`, `brown` or `slate`. At most 64 | `docs`/`doc` green, `tests`/`test`/`__tests__`/`spec` violet, `e2e` pink, `src`/`lib` blue, `crates`/`packages`/`pkg` teal, `apps` cyan, `scripts`/`tools` slate, `assets` brown, `examples` yellow |
 | `opacity` | How opaque terminals', file explorers', file viewers' and conversation panes' backgrounds are over their tab's city: 0.6 to 1, kept in that range. Under 1, the tab's city is drawn once behind its panes, dimmed by the background, with no names and taking no clicks; app panes stay opaque. Replaces `terminal_opacity` and `explorer_opacity` | `1` |
 | `city_beside_task` | A new task's conversation pane opens with its checkout's code city in a pane on its right (tabs in panes), once: when its workspace is made, started or not, or as it starts; a task started unseen (at its time) at its first open; closed, it stays closed. The conversation keeps the keyboard | `true` |
@@ -1738,6 +1743,7 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `cookie_import` | Experimental | off | Import sign-ins from Chrome: In the web build, a web pane's ⋯ imports the sites you tick from a Chrome profile into the pane's profile; with it on, every profile keeps session cookies over a quit. Unfinished: no Refresh yet, and the profile keeps them under Chromium's fixed key, not your Keychain (docs/ai/web-sign-in-via-chrome.md) |
 | `ask` | Experimental | off | Ask: quick asks from any app: A pop-up for quick asks: "open Slack", "tile Slack and Zoom" and "undo" are done at once (with desktop_tools on), anything else goes to the dispatcher (design: docs/ai/desktop-tools.md) |
 | `history` | Experimental | off | History: The past Claude Code and Codex sessions of your listed repositories on the left rail, newest first; a row shows its transcript, read-only (design: docs/ai/history.md) |
+| `curtain` | Experimental | off | The Curtain: Dims every display, blurred, and keeps the Mac awake and unlocked while you are away; Touch ID or your password lifts it. Not a lock: Force Quit still gets past it (design: docs/ai/curtain/proposals.md) |
 
 - `routines` off: no Routines cell or section, and `section` `routines` answers
   `feature off: routines`. `~/.ottospace/routines` is not read; the state's `routines_bar` is off and
@@ -1755,6 +1761,15 @@ then does nothing (a toast says so). A preference is a normal setting.
   open the box for its change, the comments its line; ⌃G edits it. Deleting a built-in's file restores it.
 - `place_box` off: an empty place's New task row opens the box centred, as ⌘N anywhere. On, see
   [Empty places](#empty-places).
+- `curtain` on: Draw the Curtain (the ottospace menu, the palette; no key) covers ottospace's window
+  with the agents' counts, never a title, and holds the display on and unlocked while it is up,
+  whatever Stay awake says. Your keys and clicks reach no pane: the first opens its prompt and
+  macOS asks for Touch ID or your password; yes lifts it at once, no keeps it. Agents and clients
+  go on under it. A window of its own over each display, over every app, a hosted app's window, a
+  web pane and the menu bar, laid out again as displays come and go; what is behind shows blurred
+  under 75% black (opaque under Reduce Transparency), the counts and prompt on the display of
+  ottospace's window. While macOS asks, it goes under the system's sheet (the menu bar and Dock
+  show then). A click on it brings ottospace forward, so keys go to it. Not a lock (design: [proposals.md](ai/curtain/proposals.md)).
 
 ### Decisions
 
@@ -1985,6 +2000,18 @@ rect, the base's `picked`, `gone`, `choices` and `button` rect, the stack's `pla
 
 ### Code city
 
+Choose **Allow local tour** on a dedicated city to let a local client frame a file or folder.
+A task agent can only guide a city in its workspace. **End tour** restores the prior view.
+Manual navigation ends access. Only one pane can be enabled at a time.
+
+The MCP tool and control command `city_focus` take a pane ID, a checkout-relative path
+(empty for an overview) and an optional `trail` of up to 8 newline-separated file paths.
+The numbered list preserves repeated frames. Each request replaces the trail. No source is read.
+
+Double-click a building to see the file’s structure beside the source. The bars track nested
+types, functions, branches, loops, calls and exits at the first token of each visible line.
+Support depends on the grammar. Plain text and fallback highlighting have no bars.
+
 An empty place (see [Empty places](#empty-places)) draws the city of its
 folder, rendered on the GPU, where the lattice was. Its folder is the nearest of: the tab's own (a
 repository's tab, opened from Repos or `open_repo`, keeps its checkout after its last pane
@@ -2088,7 +2115,11 @@ a file or a folder changes no other building's colour. A lit building keeps its 
   beside the focused one, `City · app` in its header: the same city an empty pane draws, without
   its hints, centred in the pane. While one is on show its tab draws no city behind its panes. A restored layout brings
   it back as an empty pane. A new task's workspace opens one right of its conversation pane
-  (tabs in panes; `city_beside_task: false`: none).
+  (tabs in panes; `city_beside_task: false`: none). With the task focused and the city alone on its right,
+  ⌘D opens the terminal above the city and keeps the task’s width.
+  **Follow terminal** frames the focused terminal’s shell directory within that checkout.
+  Return to the root to zoom out. Moving the camera or clicking the button again stops following.
+  One dedicated city follows at a time.
 - While Go to lists a checkout's files, its city on show lights the best matches, the
   highlighted one brighter, and is not dimmed.
 - Pointing at a building shows a beam: a thin line straight up from its top to a dot, with the

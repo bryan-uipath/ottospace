@@ -1,0 +1,29 @@
+# The Curtain (`curtain` flag): a terminal with made-up output and agents at work; the user's
+# palette draws it; a key opens its prompt; macOS's no keeps it up, its yes lifts it.
+{"env":{"OTTOSPACE_FEATURES":"curtain"}}
+{"cmd":"split"}
+{"cmd":"task_add","title":"made-up fix","state":"running"}
+{"cmd":"task_add","title":"made-up docs","state":"running"}
+{"cmd":"task_add","title":"made-up review","state":"needs_you"}
+{"cmd":"type","text":"echo 'made-up build: 42 tests passed'\r"}
+{"sleep_ms":600}
+{"shot":"terminal"}
+{"record":"start"}
+{"sleep_ms":800}
+{"cmd":"key","keys":"cmd-shift-p","as":"user"}
+{"sleep_ms":500}
+{"keys_typed":"Draw the Curtain"}
+{"sleep_ms":700}
+{"cmd":"key","keys":"enter","as":"user"}
+{"sleep_ms":1500}
+{"shot":"drawn"}
+{"cmd":"key","keys":"z","as":"user"}
+{"sleep_ms":1500}
+{"shot":"prompt"}
+{"cmd":"auth_answer","ok":false}
+{"sleep_ms":1200}
+{"cmd":"key","keys":"z","as":"user"}
+{"sleep_ms":1500}
+{"cmd":"auth_answer","ok":true}
+{"sleep_ms":1200}
+{"shot":"lifted"}

@@ -14,7 +14,7 @@ use crate::model::{Action, Effect, Model, Origin};
 use crate::runner::{RunnerId, Support};
 use crate::scene::View;
 use crate::talk::{self, Subject};
-use crate::tasks::TaskId;
+use crate::tasks::{Caller, TaskId};
 use crate::transcript::{Event, Transcript};
 
 /// A file an agent is at, as its call names it (the last two parts of its path), and the
@@ -176,8 +176,19 @@ fn glimpse(who: &str, colour: Option<u8>, glance: &Glance, dir: &str, from: &str
 }
 
 /// A step of the city's camera, the user's pointer's (the shell translates it).
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum CameraStep {
+    Tour,
+    Visit {
+        caller: Caller,
+        view: View,
+        trail: Vec<(String, usize)>,
+    },
+    Follow,
+    Tracked {
+        stamp: u64,
+        view: Option<View>,
+    },
     /// Turned round the point looked at, in degrees.
     Orbit {
         yaw: f32,
@@ -228,6 +239,17 @@ pub(crate) struct Cameras {
     places: BTreeMap<(At, String), View>,
     /// A drag in flight: its place and checkout, and both cameras before it (Esc puts both back).
     grab: Option<Grab>,
+    follow: Option<(At, Option<u64>)>,
+    tour: Option<Tour>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Tour {
+    at: At,
+    tab: u32,
+    dir: String,
+    from: View,
+    trail: Vec<(String, usize)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -800,6 +822,32 @@ impl Model {
         }
     }
 
+    pub fn dedicated_city(&self, at: At) -> bool {
+        matches!(at, At::Pane(id) if self.pane(id).is_some_and(|p| p.kind == crate::Kind::City))
+    }
+
+    pub fn tour(&self, at: At) -> Option<&[(String, usize)]> {
+        let tour = self.cameras.tour.as_ref()?;
+        (tour.at == at && self.tab_at(at)? == tour.tab && self.empty_folder(at)? == tour.dir).then_some(&tour.trail)
+    }
+
+    pub fn can_visit(&self, at: At, caller: Caller) -> bool {
+        matches!(at, At::Pane(pane) if self.zoom.is_none() && self.tour(at).is_some() && self.empty_places().contains(&at)
+            && self.pane_access(pane, caller).is_ok() && self.dedicated_city(at))
+    }
+
+    pub fn following_city(&self) -> Option<At> {
+        self.cameras.follow.map(|(at, _)| at)
+    }
+
+    /// Observe only the focused terminal beside a visible, opted-in city.
+    pub fn city_terminal(&self) -> Option<(At, crate::PaneId, Option<u64>)> {
+        let (at, last) = self.cameras.follow?;
+        let terminal = self.focused?;
+        (self.pane(terminal)?.kind == crate::Kind::Terminal && self.empty_places().contains(&at))
+            .then_some((at, terminal, last))
+    }
+
     /// The checkout whose last camera a place starts from: its folder's.
     fn camera_of(&self, at: At) -> Option<String> {
         Some(self.empty_folder(at)?.to_string())
@@ -846,6 +894,49 @@ impl Model {
             _ => {}
         }
         let Some(key) = self.camera_of(at).filter(|_| self.city_at(at).is_some()) else { return };
+        if let CameraStep::Visit { caller, view, trail } = step {
+            if self.can_visit(at, caller) && view.sound() && trail.len() <= 8 {
+                if let Some(tour) = &mut self.cameras.tour {
+                    tour.trail = trail;
+                }
+                self.cameras.places.insert((at, key), view);
+            }
+            return;
+        }
+        if step == CameraStep::Tour {
+            if self.tour(at).is_some() {
+                if let Some(Tour { from, .. }) = self.cameras.tour.take() {
+                    self.cameras.places.insert((at, key), from);
+                }
+            } else if self.dedicated_city(at) {
+                self.cameras.follow = None;
+                self.cameras.tour =
+                    self.tab_at(at).map(|tab| Tour { at, tab, dir: key, from: self.city_view(at), trail: Vec::new() });
+            }
+            return;
+        }
+        if !matches!(step, CameraStep::Tracked { .. }) && self.tour(at).is_some() {
+            self.cameras.tour = None;
+        }
+        match step {
+            CameraStep::Follow => {
+                if self.dedicated_city(at) {
+                    self.cameras.follow = (self.following_city() != Some(at)).then_some((at, None));
+                }
+                return;
+            }
+            CameraStep::Tracked { stamp, view } => {
+                if self.city_terminal().is_some_and(|(place, ..)| place == at) {
+                    self.cameras.follow = Some((at, Some(stamp)));
+                    if let Some(view) = view.filter(|v| v.sound()) {
+                        self.cameras.places.insert((at, key), view);
+                    }
+                }
+                return;
+            }
+            _ if self.following_city() == Some(at) => self.cameras.follow = None,
+            _ => {}
+        }
         let now = self.city_view(at);
         let view = match step {
             CameraStep::Orbit { yaw, pitch } => now.orbited(yaw, pitch),
@@ -858,7 +949,12 @@ impl Model {
                 return;
             }
             // Taken above.
-            CameraStep::Let | CameraStep::Cancel => return,
+            CameraStep::Tour
+            | CameraStep::Visit { .. }
+            | CameraStep::Let
+            | CameraStep::Cancel
+            | CameraStep::Follow
+            | CameraStep::Tracked { .. } => return,
             CameraStep::Reset => View::default(),
         };
         // A step of no number moves nothing.
@@ -911,6 +1007,9 @@ impl Model {
             self.open_terminal_at(Axis::Right, Some(path), effects);
         } else {
             self.open_file(path, Axis::Right, pane, false, None, effects);
+            if let Some(viewer) = self.focused.and_then(|id| self.viewers.get_mut(&id)) {
+                viewer.structure = true;
+            }
         }
     }
 
@@ -2033,6 +2132,7 @@ src/main.rs:9:loop
             assert_eq!(open(&mut m, at, bad, false, Origin::User), None, "{bad}");
         }
         assert_eq!(open(&mut m, at, "src/a.rs", false, Origin::User), file("/code/app/src/a.rs"));
+        assert!(m.viewer(m.focused.unwrap()).unwrap().structure);
         // The viewer covers the floor: no city there now, so no second open.
         assert_eq!(open(&mut m, at, "src/b.rs", false, Origin::User), None);
         // A district: a terminal in its folder. A file that shares a folder's name (`a/`) is the file.
@@ -2221,6 +2321,60 @@ src/main.rs:9:loop
     /// The palette's Code City: a pane of the checkout's city beside the focused one, drawn as an
     /// empty place's; its tab then draws none behind. No checkout on show: none, and said.
     #[test]
+    fn tours_require_a_user_grant_and_end_on_manual_navigation() {
+        let mut m = task_in_app();
+        m.update(Action::CityPane { axis: Axis::Right });
+        let pane = m.focused.unwrap();
+        let at = At::Pane(pane);
+        let step = |step| Action::CityCamera { at, step };
+        let allow = || step(CameraStep::Tour);
+        let view = View { zoom: 0.25, ..View::default() };
+        let stop =
+            |caller| step(CameraStep::Visit { caller, view, trail: vec![("a.rs".into(), 0)] }).sent_by(Origin::Socket);
+        m.update(allow().sent_by(Origin::Socket));
+        m.update(stop(Caller::Anyone));
+        assert!(m.tour(at).is_none());
+        m.update(allow().sent_by(Origin::User));
+        m.update(Action::ZoomOut.sent_by(Origin::User));
+        assert!(!m.can_visit(at, Caller::Anyone));
+        m.update(Action::ZoomOut.sent_by(Origin::User));
+        m.update(stop(Caller::Unknown));
+        assert_eq!(m.city_view(at), View::default());
+        m.update(stop(Caller::Anyone));
+        assert_eq!(m.city_view(at), view);
+        assert_eq!(m.focused, Some(pane));
+        m.update(step(CameraStep::Reset).sent_by(Origin::User));
+        m.update(stop(Caller::Anyone));
+        assert!(m.tour(at).is_none());
+        assert_eq!(m.city_view(at), View::default());
+    }
+
+    #[test]
+    fn following_the_shell_is_local_and_manual_navigation_stops_it() {
+        let mut m = task_in_app();
+        m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
+        let terminal = m.focused.unwrap();
+        m.update(Action::CityPane { axis: Axis::Right });
+        let at = At::Pane(m.focused.unwrap());
+        let step = |step| Action::CityCamera { at, step };
+        m.update(step(CameraStep::Follow).sent_by(Origin::Socket));
+        assert_eq!(m.following_city(), None);
+        m.update(step(CameraStep::Follow).sent_by(Origin::User));
+        m.update(Action::Focus { pane: terminal }.sent_by(Origin::User));
+        let view = View { zoom: 0.4, ..View::default() };
+        let tracked = CameraStep::Tracked { stamp: 1, view: Some(view) };
+        m.update(step(tracked.clone()).sent_by(Origin::Socket));
+        assert_eq!(m.city_view(at), View::default());
+        m.update(step(tracked.clone()).sent_by(Origin::System));
+        assert_eq!(m.city_view(at), view);
+        assert!(m.cameras.views.is_empty());
+        m.update(step(CameraStep::Reset).sent_by(Origin::User));
+        m.update(step(tracked).sent_by(Origin::System));
+        assert_eq!(m.city_view(at), View::default());
+        assert_eq!(m.following_city(), None);
+    }
+
+    #[test]
     fn a_city_pane_draws_its_checkouts_city_and_none_behind() {
         let mut m = task_in_app();
         m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
@@ -2301,6 +2455,30 @@ src/main.rs:9:loop
         assert_eq!(kinds(&m), ["conversation", "city"]);
         assert_eq!(m.focused.and_then(|id| m.pane(id)).map(|p| p.kind.name()), Some("conversation"));
         assert!(m.behind_tab().is_none());
+        for (action, origin, above) in [
+            (Action::Split { axis: Axis::Right, kind: Kind::Terminal }, Origin::User, true),
+            (Action::Open { axis: Axis::Right, kind: Kind::Terminal, beside: None }, Origin::User, true),
+            (Action::Split { axis: Axis::Right, kind: Kind::Terminal }, Origin::Socket, false),
+            (Action::Split { axis: Axis::Down, kind: Kind::Terminal }, Origin::User, false),
+        ] {
+            let mut m = start("{}");
+            let city = m.leaves_of(m.active)[1];
+            let before = m.layout.clone();
+            m.update(action.sent_by(origin));
+            let terminal =
+                m.leaves_of(m.active).into_iter().find(|id| m.pane(*id).unwrap().kind == Kind::Terminal).unwrap();
+            if origin == Origin::User {
+                assert_eq!(m.focused, Some(terminal));
+            }
+            assert_eq!(m.layout.as_ref().unwrap().is_split(city, terminal, Axis::Down, true), above);
+            assert_eq!(m.layout.unwrap().remove(terminal), before);
+        }
+        let mut m = start("{}");
+        let (task, city) = (m.focused.unwrap(), m.leaves_of(m.active)[1]);
+        m.update(Action::Split { axis: Axis::Down, kind: Kind::Terminal }.sent_by(Origin::User));
+        m.update(Action::Focus { pane: task }.sent_by(Origin::User));
+        m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal }.sent_by(Origin::User));
+        assert!(m.layout.unwrap().is_split(city, m.focused.unwrap(), Axis::Down, true));
         let m = start(r#"{"city_beside_task": false}"#);
         assert_eq!(kinds(&m), ["conversation"]);
     }
@@ -2399,8 +2577,15 @@ src/main.rs:9:loop
         let mut m = task_in_app();
         let asked = m.changes_asked().first().map(|(_, bases, _)| bases.to_vec()).unwrap_or_default();
         assert!(!asked.is_empty(), "a city on show asks its checkout's change");
-        let file =
-            |path: &str, status| File { path: path.into(), from: None, status, added: 3, removed: 1, binary: false };
+        let file = |path: &str, status| File {
+            path: path.into(),
+            from: None,
+            status,
+            added: 3,
+            removed: 1,
+            commits: 0,
+            binary: false,
+        };
         let files = vec![
             file("src/a.rs", Status::Modified),
             file("src/new.rs", Status::Added),

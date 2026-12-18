@@ -226,6 +226,15 @@ impl Node {
         Some(moved)
     }
 
+    /// The single pane across the right divider, even when another pane sits below this one.
+    pub(crate) fn right_leaf(&mut self, pane: u32) -> Option<u32> {
+        let Node::Split { b, .. } = self.border(pane, Axis::Right, true)? else { return None };
+        match **b {
+            Node::Leaf(id) => Some(id),
+            _ => None,
+        }
+    }
+
     /// The nearest split on `on` that holds `pane` in `a` (`in_a`) or in `b`: with `in_a`, the
     /// split whose divider is the pane's right or bottom border.
     fn border(&mut self, pane: u32, on: Axis, in_a: bool) -> Option<&mut Node> {

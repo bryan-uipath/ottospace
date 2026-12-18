@@ -728,9 +728,9 @@ pub const MCP_TOOLS: [&str; 13] = [
     "guide",
 ];
 
-/// The tools that act on a web page (agent mode's See and act): served, never let run unasked, so
+/// Tools acting on a web page or moving a city camera are served, never let run unasked, so
 /// the runner asks the user before each, as its own permission mode says.
-pub const MCP_ACTS: [&str; 5] = ["web_click", "web_type", "web_key", "web_scroll", "web_go"];
+pub const MCP_ACTS: [&str; 6] = ["city_focus", "web_click", "web_type", "web_key", "web_scroll", "web_go"];
 
 /// What ottospace's MCP server tells an agent at its start (`initialize`'s `instructions`): the
 /// guidance with its tools.

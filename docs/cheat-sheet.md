@@ -62,6 +62,7 @@ ottospace            # opens on the Repos list
 | Zoomed out: zoom, pan, fit | A pinch, ⌘-scroll or a wheel zooms, two-finger scroll or a drag pans; ⌘= ⌘- ⌘0 |
 | Zoomed out: place a tile, tidy | Drag a tile; T (or Tidy) puts them all back on the grid |
 | See a checkout as a 3D city, the file its agents are at lit | An empty tab or pane of a task, a workspace with a default worktree, or a repository's tab |
+| Highlight busy files or likely fixes | In settings, set `city_layer` to `{"hotspots": 10}` or `{"fixes": 3}` for the minimum count |
 | Name a building or district of the city | Point at it |
 | Open a building's file (viewer) or a district's folder (terminal) | Double-click it |
 | Make a folder of the city quieter (`archives`, `old`) | `city_draw` in the settings: `{"*": {"archives": "small"}}`: a quarter of the ground, low and muted |

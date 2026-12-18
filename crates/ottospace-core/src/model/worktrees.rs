@@ -311,7 +311,14 @@ impl Model {
         let branch = self.free_pair(&making.repo, &making.root, making.seed, &making.refused);
         let path = crate::repos::worktree_dir(&making.root, &making.repo, &self.repos, &branch);
         let (repo, root) = (making.repo.clone(), making.root.clone());
-        effects.push(Effect::AddWorktree { repo, branch: branch.clone(), path: path.clone(), root, fresh: true });
+        effects.push(Effect::AddWorktree {
+            repo,
+            branch: branch.clone(),
+            path: path.clone(),
+            root,
+            fresh: true,
+            restore: false,
+        });
         (making.asked, making.branch) = (path, branch);
         self.making.push(making);
         true
@@ -383,7 +390,7 @@ impl Model {
             refused,
         };
         self.making.push(making);
-        effects.push(Effect::AddWorktree { repo, branch, path, root, fresh: true });
+        effects.push(Effect::AddWorktree { repo, branch, path, root, fresh: true, restore: false });
     }
 
     /// A new task's worktree is made at `path`: the task works there (and its workspace's

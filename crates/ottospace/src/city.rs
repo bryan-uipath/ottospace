@@ -146,6 +146,7 @@ type Asked = (Vec<String>, Rules, Vec<(String, bool)>);
 /// `city_exclude`, and `city_draw`'s folders drawn small: by checkout key (`*`, or a path), entries.
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Rules {
+    layer: Option<strata::Layer>,
     exclude: Vec<(String, Vec<String>)>,
     small: Vec<(String, Vec<String>)>,
 }
@@ -155,7 +156,11 @@ impl Rules {
     fn live() -> Rules {
         let settings = crate::config::live();
         let exclude = settings.city_exclude.clone().unwrap_or_default().into_iter().collect();
-        Rules { exclude, small: settings.city_draw.as_ref().map(city_filter::small).unwrap_or_default() }
+        Rules {
+            layer: settings.city_layer,
+            exclude,
+            small: settings.city_draw.as_ref().map(city_filter::small).unwrap_or_default(),
+        }
     }
 }
 
@@ -364,10 +369,14 @@ fn read(
     };
     let (small, plan) = (exclude_for(dir, &rules.small), atlas::repo_with(&lined, &commits));
     let small = (!small.is_empty()).then(|| city_filter::Exclude::only(&small));
-    Some(atlas::atlas(&match small {
+    let mut atlas = atlas::atlas(&match small {
         Some(small) => atlas::quieted(plan, &|folder| small.holds(folder)),
         None => plan,
-    }))
+    });
+    if let Some(layer) = rules.layer {
+        atlas.highlight(&commits, layer);
+    }
+    Some(atlas)
 }
 
 /// Each of `files` (path, bytes) with its lines: git's count of the commit checked out (`head`)
@@ -601,12 +610,22 @@ pub(crate) struct Changes {
 
 impl Changes {
     /// The core's `files`, the copy kept if it is of them.
-    fn of(files: &[ottospace_core::review::File], kept: Option<&Changes>) -> Changes {
+    pub(crate) fn of(files: &[ottospace_core::review::File], kept: Option<&Changes>) -> Changes {
         let at = files.as_ptr() as usize;
         match kept {
             Some(kept) if kept.at == at && kept.files.len() == files.len() => kept.clone(),
-            _ => Changes { at, files: files.into() },
+            _ => {
+                let mut files = files.to_vec();
+                files.sort_unstable_by(|a, b| a.path.cmp(&b.path));
+                Changes { at, files: files.into() }
+            }
         }
+    }
+
+    pub(crate) fn file(&self, id: &str) -> Option<&ottospace_core::review::File> {
+        let path = id.strip_suffix('/').unwrap_or(id);
+        let i = self.files.binary_search_by(|f| f.path.as_str().cmp(path)).ok()?;
+        self.files.get(i)
     }
 
     fn is_empty(&self) -> bool {
@@ -1407,7 +1426,7 @@ fn make(
     let boxes = boxes.unwrap_or_else(|| {
         scene.tints = tints.clone();
         scene.caps = if key.kinds { city_kinds::caps(plan, &scene.blocks) } else { Vec::new() };
-        Arc::new(Boxes::new(&scene, key.glass))
+        Arc::new(Boxes::for_city(&scene, key.glass, plan, &key.changes, &layout.blocks))
     });
     let tree = tree.unwrap_or_else(|| {
         let tree = lod::Tree::new(plan, &layout.blocks);
@@ -1431,6 +1450,8 @@ fn make(
     };
     let perched = key.perched.iter().filter(|_| key.rise == 1000);
     scene.perched = perched.filter_map(|(id, colour)| Some((block(id)?, *colour))).collect();
+    // Leave room for the lower row and a shell call's dashes even in a short split.
+    scene.agent_room = 32. * key.walls.unwrap_or(100) as f32 / (100. * h as f32);
     last.push((laid, layout, tints, scene.changes.clone(), boxes.clone(), tree.clone()));
     if last.len() > KEPT_LAYOUTS {
         last.remove(0);
@@ -1737,7 +1758,10 @@ fn changes(made: &Made, [x, y, w, h]: [f32; 4], cursor: Option<[f32; 4]>) -> ser
 /// How many buildings drawn each kind's cap (`city_kinds`), by its name: never a path.
 fn kinds(made: &Made) -> serde_json::Value {
     let caps = city_kinds::caps(&made.plan, &made.scene.blocks);
-    let shown = caps.iter().enumerate().filter(|(i, _)| made.scene.is_shown(*i));
+    let shown = caps
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| made.scene.is_shown(*i) && made.scene.changes.get(*i).is_none_or(Option::is_none));
     let mut counts = serde_json::Map::new();
     for kind in city_kinds::ALL {
         counts.insert(kind.name().into(), shown.clone().filter(|(_, c)| **c == Some(kind)).count().into());
@@ -1967,6 +1991,8 @@ impl Workspace {
                 places.map(move |place| (place.id.clone(), colour)).collect::<Vec<_>>()
             })
             .collect();
+        let trail = self.model.tour(at);
+        let markers = trail.unwrap_or_default().to_vec();
         let changes = {
             let mut kept = self.city_changes.borrow_mut();
             let changes = Changes::of(city.changes, kept.get(city.dir));
@@ -2121,8 +2147,7 @@ impl Workspace {
             }
         };
         // A city pane has no hints over it: its city in the middle, not low under them.
-        let centred =
-            matches!(at, At::Pane(pane) if self.model.pane(pane).is_some_and(|p| p.kind == ottospace_core::Kind::City));
+        let centred = self.model.dedicated_city(at);
         let picture = canvas(
             move |floor_bounds, window, _| {
                 if easing {
@@ -2285,7 +2310,7 @@ impl Workspace {
                 let cursor = cursor.as_deref();
                 let goto = (&goto[..], goto_selected.as_deref());
                 with_asked_camera(&drawn, floor, || {
-                    paint(&drawn, floor, hints, &floating, &glimpses, cursor, goto, window, cx)
+                    paint(&drawn, floor, hints, &floating, &glimpses, cursor, goto, &markers, window, cx)
                 })
             },
         );
@@ -2318,6 +2343,55 @@ impl Workspace {
             Floor::Pane(id) => id.to_string(),
         };
         let moved = self.model.city_view(at) != View::default();
+        let follow = self.model.dedicated_city(at).then(|| {
+            let label = if self.model.following_city() == Some(at) { "Following terminal" } else { "Follow terminal" };
+            let button = crate::ui::button(
+                SharedString::from(format!("city-follow-{floor:?}")),
+                crate::ui::Button::Ghost(crate::ui::Face::Label(label.into())),
+                crate::ui::State::Rest,
+            );
+            div().absolute().bottom(px(8.)).left(px(8.)).child(
+                button.child(self.controls.mark(format!("city:follow:{id}"))).on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _: &MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        this.city_step(at, CameraStep::Follow, window, cx);
+                    }),
+                ),
+            )
+        });
+        let tour = follow.as_ref().map(|_| {
+            let label = if trail.is_some() { "End tour" } else { "Allow local tour" };
+            let button = crate::ui::button(
+                SharedString::from(format!("city-tour-{floor:?}")),
+                crate::ui::Button::Ghost(crate::ui::Face::Label(label.into())),
+                crate::ui::State::Rest,
+            );
+            div()
+                .absolute()
+                .top(px(8.))
+                .left(px(8.))
+                .flex()
+                .flex_col()
+                .items_start()
+                .child(button.child(self.controls.mark(format!("city:tour:{id}"))).on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _: &MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        this.city_step(at, CameraStep::Tour, window, cx);
+                    }),
+                ))
+                .children(trail.unwrap_or_default().iter().enumerate().map(|(n, (path, _))| {
+                    let first = trail.unwrap_or_default().iter().position(|(id, _)| id == path).unwrap_or(n);
+                    let name = path.rsplit('/').next().unwrap_or_default();
+                    div()
+                        .bg(rgb(0x111115))
+                        .px_1()
+                        .text_xs()
+                        .text_color(rgb(theme::identity(Some(first as u8))))
+                        .child(format!("{}  {}", n + 1, name))
+                }))
+        });
         let reset = moved.then(|| {
             let button = crate::ui::button(
                 SharedString::from(format!("city-reset-{floor:?}")),
@@ -2351,6 +2425,8 @@ impl Workspace {
                 cx.listener(move |this, e: &ScrollWheelEvent, window, cx| this.city_wheel(floor, at, e, window, cx)),
             )
             .child(backdrop)
+            .children(tour)
+            .children(follow)
             .children(reset)
             .into_any_element()
     }
@@ -2455,6 +2531,94 @@ impl Workspace {
         let (camera, b, _) = self.city_camera(floor, at)?;
         let share = |v: Pixels, from: Pixels, size: Pixels| f32::from(v - from) / f32::from(size);
         camera.ground(share(p.x, b.left(), b.size.width), share(p.y, b.top(), b.size.height))
+    }
+
+    pub(crate) fn city_visit(
+        &mut self,
+        pane: ottospace_core::PaneId,
+        caller: ottospace_core::tasks::Caller,
+        path: &str,
+        trail: &str,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), &'static str> {
+        let at = At::Pane(pane);
+        if !self.model.can_visit(at, caller) {
+            return Err("a visible city with Allow local tour is required");
+        }
+        let drawn = self.city_drawn.borrow();
+        let made = drawn
+            .places
+            .get(&Floor::Pane(pane))
+            .and_then(|p| drawn.city_picture(p))
+            .filter(|m| m.key.rise == 1000 && Some(m.key.dir.as_str()) == self.model.empty_folder(at))
+            .ok_or("city is loading")?;
+        if path.len() > 1024 || trail.len() > 4096 || trail.lines().count() > 8 {
+            return Err("use a path up to 1024 bytes and at most 8 frames within 4096 bytes");
+        }
+        let was = self.model.city_view(at);
+        let view = made.scene.folder_view(&made.plan, path, was).ok_or("unknown city path")?;
+        let paths: Vec<&str> = if trail.is_empty() { vec![path] } else { trail.lines().collect() };
+        let wanted: HashSet<&str> = paths.iter().copied().collect();
+        let mut indices = HashMap::new();
+        for (i, block) in made.scene.blocks.iter().enumerate() {
+            let Some(place) = block.place.and_then(|at| made.plan.places.get(at)) else { continue };
+            if !place.group && wanted.contains(place.id.as_str()) {
+                indices.insert(place.id.as_str(), i);
+            }
+        }
+        let mut frames = Vec::new();
+        for file in paths {
+            if file.chars().any(char::is_control) {
+                return Err("invalid trail file");
+            }
+            if let Some(&i) = indices.get(file) {
+                frames.push((file.to_string(), i));
+            } else if !trail.is_empty() {
+                return Err("unknown trail file");
+            }
+        }
+        drop(drawn);
+        let from = self.eased_view(at, was);
+        let action = Action::CityCamera { at, step: CameraStep::Visit { caller, view, trail: frames } };
+        if let Some(reason) = self.model.refusal(&action, Origin::Socket) {
+            return Err(reason);
+        }
+        self.dispatch(action, Origin::Socket, window, cx);
+        if self.model.city_view(at) != was {
+            self.city_ease.set(Some((at, from, Instant::now(), EASE)));
+            cx.notify();
+        }
+        Ok(())
+    }
+
+    pub(crate) fn follow_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let Some((at @ At::Pane(id), terminal, last)) = self.model.city_terminal() else { return };
+        let Some(cwd) = self.terminals.get(&terminal).and_then(|t| t.shell_cwd()) else { return };
+        let Some(root) = self.model.empty_folder(at) else { return };
+        let Some(folder) = Path::new(&cwd).strip_prefix(root).ok().and_then(Path::to_str) else { return };
+        let drawn = self.city_drawn.borrow();
+        let Some(made) = drawn.places.get(&Floor::Pane(id)).and_then(|place| drawn.city_picture(place)) else { return };
+        if made.key.dir != root || made.key.rise != 1000 {
+            return;
+        }
+        // Only resolve the folder again when the directory, plan or pane size changed.
+        let mut hash = DefaultHasher::new();
+        (&cwd, made.key.plan, made.key.size).hash(&mut hash);
+        let stamp = hash.finish();
+        if last == Some(stamp) {
+            return;
+        }
+        let was = self.model.city_view(at);
+        let view = made.scene.folder_view(&made.plan, folder, was);
+        drop(drawn);
+        let from = self.eased_view(at, was);
+        self.dispatch(Action::CityCamera { at, step: CameraStep::Tracked { stamp, view } }, Origin::System, window, cx);
+        if self.model.city_view(at) != was {
+            self.city_ease.set(Some((at, from, Instant::now(), EASE)));
+            cx.notify();
+        }
     }
 
     fn city_step(&mut self, at: At, step: CameraStep, window: &Window, cx: &mut Context<Self>) {
@@ -3195,6 +3359,7 @@ fn paint(
     glimpses: &[Glimpse],
     cursor: Option<&str>,
     goto: (&[String], Option<&str>),
+    markers: &[(String, usize)],
     window: &mut Window,
     cx: &mut gpui::App,
 ) {
@@ -3373,8 +3538,9 @@ fn paint(
         let (x, y) = made.scene.camera?.project(p)?;
         Some(bounds.origin + point(px(x * w), px(y * h)))
     };
+    let height = std::cell::OnceCell::new();
     let beam_of = |i: usize| {
-        let (foot, end) = made.scene.beam(i)?;
+        let (foot, end) = made.scene.beam_at(i, *height.get_or_init(|| made.scene.beam_height()))?;
         Some((to_window(foot)?, to_window(end)?))
     };
     // Each lit building's beam, steady and thin in its task's colour (a hovered one's over it).
@@ -3407,6 +3573,26 @@ fn paint(
         {
             paint_beam(window, foot, end, Hsla::from(rgb(colour)), 1.5, 3., true);
             cursor_beam = Some([foot.x, foot.y, end.x, end.y].map(f32::from));
+        }
+    }
+    // Overlay the existing roofs. A tour never raises a building or invalidates the layout.
+    for (n, (path, index)) in markers.iter().enumerate().rev() {
+        let Some(place) = made.scene.blocks.get(*index).and_then(|b| b.place).and_then(|i| made.plan.places.get(i))
+        else {
+            continue;
+        };
+        if place.id != *path {
+            continue;
+        }
+        let Some(i) = shown_for(made, *index) else { continue };
+        let colour = Hsla::from(rgb(theme::identity(Some(n as u8))));
+        if let Some(face) = made.scene.outline(i) {
+            fill_face(&face.map(|(x, y)| bounds.origin + point(px(x * w), px(y * h))), colour.opacity(0.85), window);
+        }
+        if let Some((foot, end)) = beam_of(i)
+            && let Some((end, _)) = fit_beam(foot, end, None, bounds, Bounds::default())
+        {
+            paint_beam(window, foot, end, colour, 1.5, 3., true);
         }
     }
     let (goto_lit, goto_beams, goto_selected) = goto_lights(made, goto, bounds, window);
@@ -3890,7 +4076,7 @@ fn agents(
         let in_row = blocks.iter().filter(|b| b.is_none()).count().min(width.max(1));
         let mut k = 0;
         for (sub, block) in agent.subs.iter().zip(&blocks).take(SUBS) {
-            let to = match block.and_then(|i| Some((i, to_window(made.scene.beam(i)?.1)?))) {
+            let to = match block.and_then(|i| Some((i, to_window(made.scene.agent_tip(i)?)?))) {
                 Some((i, end)) => {
                     let fanned = marks.iter().filter(|m| m.over == Some(i)).count() as f32;
                     let j = beside.entry(i).or_default();
@@ -4239,6 +4425,14 @@ fn beacon(
     let lead = tag.as_ref().map_or(px(0.), |tag| px(SWATCH + 4. + 8.) + tag.width);
     let most = (most - lead).max(px(40.));
     let mut text: String = place.id.chars().map(|c| if c.is_control() { '?' } else { c }).collect();
+    if !folder && let Some(file) = made.key.changes.file(&place.id) {
+        if file.commits > 0 {
+            text.push_str(&format!(" · {} commit{}", file.commits, if file.commits == 1 { "" } else { "s" }));
+        }
+        if !file.binary {
+            text.push_str(&format!(" · +{} −{}", file.added, file.removed));
+        }
+    }
     let line = loop {
         let line = shape(&text, colour, theme::TEXT_XS, window);
         let count = text.chars().count();

@@ -71,6 +71,7 @@
 {"cmd":"capture_start","pane":1}
 {"cmd":"bug_start"}
 {"cmd":"city_spin"}
+{"cmd":"auth_answer","ok":true}
 {"cmd":"typing_time","full":true,"busy":true}
 {"cmd":"city_under","pane":1,"opacity":0.85}
 {"cmd":"inspector_fixture","app":"Fixture","tree":{"root":{"role":"AXWindow","children":[{"role":"AXButton","actions":["AXPress"]}]},"count":2,"truncated":{"depth":false,"nodes":false,"timeout":false}}}
@@ -122,6 +123,7 @@
 {"cmd":"decision","id":1763500000000}
 {"cmd":"week_focus"}
 {"cmd":"focus_set","week":"2026-W48","areas":[{"name":"Login rewrite","projects":["atlas"]},{"name":"Hiring"}],"provenance":{"path":"~/notes/weekly/2026-w48.md","lines":[5,9],"quote":"- Login rewrite"}}
+{"cmd":"city_focus","pane":3,"path":"src","trail":"src/app.rs\nsrc/map.rs"}
 {"cmd":"workspace","pane":3}
 {"cmd":"marks"}
 {"cmd":"mark_add","pane":1,"name":"notes","key":"n"}

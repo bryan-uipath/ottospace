@@ -240,6 +240,8 @@ pub struct Settings {
     /// (`city_colours`).
     #[serde(default)]
     pub city_folder_colors: Option<std::collections::BTreeMap<String, String>>,
+    #[serde(default)]
+    pub city_layer: Option<crate::strata::Layer>,
     /// Folders the code city leaves out, by checkout: `{"*": ["archive"], "~/notes": ["old"]}`
     /// (`city_filter`).
     #[serde(default)]
@@ -947,6 +949,7 @@ fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
         calendar_colors: _,
         // The code city reads it for each picture.
         city_folder_colors: _,
+        city_layer: _,
         // The code city reads it for each read of a checkout.
         city_exclude: _,
         city_draw: _,
@@ -1706,7 +1709,7 @@ mod tests {
             wrong,
             [
                 "features: \"ax_mode\" must be true or false",
-                "features: \"tabs\" is not a feature: the features are routines, place_box, ax_mode, comment_anywhere, task_names, pane_tabs, task_summaries, skills, suggested_reply, changes, diff_comments, side_questions, whisper, parakeet, remote, agents, later, say_warm, desktop_tools, awake, cookie_import, ask, history"
+                "features: \"tabs\" is not a feature: the features are routines, place_box, ax_mode, comment_anywhere, task_names, pane_tabs, task_summaries, skills, suggested_reply, changes, diff_comments, side_questions, whisper, parakeet, remote, agents, later, say_warm, desktop_tools, awake, cookie_import, ask, history, curtain"
             ]
         );
         assert!(Settings::parse(r#"{"features": {"tabs": true}}"#).unwrap_err().contains("routines, place_box"));
