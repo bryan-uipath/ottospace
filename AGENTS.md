@@ -480,7 +480,7 @@ Design note: `docs/ai/attention/plan.md`.
   `check`, on pull requests, `merge_group` and pushes to `main`, on `ubuntu-latest`: `cargo fmt -p
   ottospace -p ottospace-core -p ottospace-sessions -p ottospace-agents -p ottospace-routines -p ottospace-remote -p ottospace-link --check`, `cargo clippy --
   -D unused -D unreachable_pub` on the six pure crates, for Linux and again with `--target
-  aarch64-apple-darwin` (no link, no Apple SDK) (errors and unused code fail, other warnings do not;
+  aarch64-apple-darwin` (no link, no Apple SDK), and for `x86_64-pc-windows-msvc` on core, remote and link (no link; the rest join when ported) (errors and unused code fail, other warnings do not;
   locally unused code only warns; a `pub` the crate root cannot reach: make it `pub(crate)`),
   `cargo machete --with-metadata` (an unused dependency fails), `cargo test` of the pure crates, and
   the SDK's type check and request-fixture tests (`sdk/`, Node).

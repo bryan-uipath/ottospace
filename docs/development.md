@@ -262,7 +262,8 @@ whether the regression is real and accepted.
 
 - `.github/workflows/ci.yml`'s `check`, on pull requests, the merge queue and pushes to `main`, on
   Linux: `cargo fmt --check` on the formatted crates; on the four pure crates `cargo clippy -- -D
-  unused -D unreachable_pub`, for Linux and for `aarch64-apple-darwin` (checked, not linked),
+  unused -D unreachable_pub`, for Linux and for `aarch64-apple-darwin` (checked, not linked), and core, remote and link for
+  `x86_64-pc-windows-msvc`,
   and `cargo test`; `cargo machete`; the SDK's type check and the tests that need no app. A pull
   request takes no macOS runner unless labelled (an installer change still runs `scripts.yml` on one). `check` does not compile `ottospace-mac` or the
   app: their build scripts need Apple's SDK (Swift bridges, `cc`, `bindgen`), which is not put on
