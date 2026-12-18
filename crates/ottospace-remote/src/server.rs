@@ -789,7 +789,7 @@ mod tests {
         #[cfg(unix)]
         assert_eq!(wrote.map_err(|e| e.kind()), Err(io::ErrorKind::TimedOut));
         #[cfg(windows)]
-        drop(wrote);
+        assert!(matches!(wrote.map_err(|e| e.kind()), Ok(()) | Err(io::ErrorKind::TimedOut)));
         assert!(started.elapsed() < Duration::from_secs(2), "{:?}", started.elapsed());
     }
 }
