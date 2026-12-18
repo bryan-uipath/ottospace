@@ -1,0 +1,17 @@
+# Two tasks in new worktrees, from a repository's workspace with a terminal open: each joins it,
+# the terminal kept.
+{"commit":"repos/canvas"}
+{"cmd":"section","section":"repos"}
+{"until":"repos_bar.0"}
+{"click":"repo:{ROOT}/repos/canvas"}
+{"cmd":"key","keys":"cmd-d","as":"user"}
+{"cmd":"key","keys":"cmd-n","as":"user"}
+{"cmd":"key","keys":"f i x space t h e space z o o m","as":"user"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"settle":1500}
+{"shot":"one-task"}
+{"cmd":"key","keys":"cmd-n","as":"user"}
+{"cmd":"key","keys":"t r y space t h e space n e w space f l o w","as":"user"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"settle":1500}
+{"shot":"two-tasks"}
