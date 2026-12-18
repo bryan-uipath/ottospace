@@ -2700,6 +2700,11 @@ const MAKERS: &[Make] = &[
     // A few found sessions, some listed already, or sessions not read at all.
     |g| Action::SetHistory { on: g.rng.coin(), listed: (0..g.rng.below(5)).map(|_| g.found()).collect() },
     |g| {
+        let real: Vec<(String, String)> = g.m.history.listed.iter().map(|s| (s.runner.clone(), s.id.clone())).collect();
+        let (runner, id) = g.one_of(&real, |g| (g.runner(), g.name(SESSIONS)));
+        Action::HistoryOpen { runner, id }
+    },
+    |g| {
         // Saved agents of the pool's names: a runner and model, ottobot's form, none, or one that is no name.
         let models = [None, Some("gpt-6-astra"), Some("claude/opus@high"), Some("--yolo")];
         let saved = (0..g.rng.below(3))
@@ -3179,6 +3184,7 @@ fn selects_tab(action: &Action) -> bool {
             | Action::RoutineRunOpen { .. }
             | Action::TaskCard { .. }
             | Action::SessionOpen { .. }
+            | Action::HistoryOpen { .. }
             | Action::SessionAdopt { .. }
             | Action::ComposeSubmit { .. }
             | Action::ComposeEnter
@@ -3914,6 +3920,11 @@ fn check(m: &Model) -> Result<(), String> {
     let newest: Vec<_> = m.history.listed.iter().map(|s| std::cmp::Reverse(s.last_activity)).collect();
     ensure!(newest.is_sorted() && newest.len() <= crate::history::MAX_READ, "history out of order");
     ensure!(m.history_shown().len() <= crate::history::MAX_HISTORY, "history rows over the cap");
+    // History's look is read-only: nothing to write, resume or take over.
+    if let Some(talk) = m.talk.as_ref().filter(|talk| m.history_inspects(&talk.task)) {
+        let live = m.chat(&talk.task).is_some_and(|chat| chat.transcript.live);
+        ensure!(!live && m.composer_button().is_none() && !m.take_over_ready(&talk.task), "History's look writable");
+    }
 
     // The Calendar is open, or has the rail's keyboard, only while a feed is set.
     let calendar_shown =
@@ -5531,6 +5542,7 @@ impl Run {
             Action::TaskTalk { .. }
                 | Action::TaskCard { .. }
                 | Action::SessionOpen { .. }
+                | Action::HistoryOpen { .. }
                 | Action::SessionAdopt { .. }
                 | Action::BugSend { .. }
         );
@@ -5542,6 +5554,7 @@ impl Run {
             Action::TaskTalk { .. }
                 | Action::TaskCard { .. }
                 | Action::SessionOpen { .. }
+                | Action::HistoryOpen { .. }
                 | Action::TaskGo { .. }
                 | Action::ListChoose { .. }
                 | Action::SelectTab { .. }

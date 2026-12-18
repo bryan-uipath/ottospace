@@ -845,8 +845,10 @@ impl Workspace {
             self.drawer.watch = None;
         }
         if let (None, Some((subject, runner, id, cwd))) = (&self.drawer.watch, target) {
+            // History's look keeps no copies of its images (`kept_images`).
+            let images = !self.model.history_inspects(&subject);
             self.drawer.watch =
-                crate::config::session_dirs().map(|dirs| Watch::start(subject, runner, id, cwd, dirs, true));
+                crate::config::session_dirs().map(|dirs| Watch::start(subject, runner, id, cwd, dirs, images));
         }
         let Some(watch) = &self.drawer.watch else { return false };
         let following = watch.following();
@@ -1564,6 +1566,20 @@ impl Workspace {
     /// Over a watched transcript: it is read-only, and Take over goes on with the session here
     /// once it is idle (the user's click: the same as on its row).
     fn watch_banner(&self, subject: &Subject, cx: &mut Context<Self>) -> Div {
+        let banner = div()
+            .px_3()
+            .py_1()
+            .flex()
+            .items_center()
+            .gap_2()
+            .border_b_1()
+            .border_color(rgb(theme::BORDER))
+            .text_xs()
+            .text_color(rgb(theme::MUTED));
+        // History's look: nothing to take over.
+        if self.model.history_inspects(subject) {
+            return banner.child(div().flex_1().min_w_0().child("Read-only: from History."));
+        }
         let ready = self.model.take_over_ready(subject);
         // Not ready: the line says how, by the runner's spec. One that records its holder
         // (Claude Code) is ready once quit there; one that doesn't (Codex), once idle.
@@ -1598,18 +1614,7 @@ impl Workspace {
                 }
             }),
         );
-        div()
-            .px_3()
-            .py_1()
-            .flex()
-            .items_center()
-            .gap_2()
-            .border_b_1()
-            .border_color(rgb(theme::BORDER))
-            .text_xs()
-            .text_color(rgb(theme::MUTED))
-            .child(div().flex_1().min_w_0().child(line))
-            .child(take)
+        banner.child(div().flex_1().min_w_0().child(line)).child(take)
     }
 
     /// The header's chip on a watched conversation: it follows another process's file, a

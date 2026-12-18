@@ -113,7 +113,7 @@ impl Workspace {
 
     /// The History section: one row a session, newest first: a dot (lit while it works), its title
     /// (else its repository) and how long ago. The rest is in its hover card, as Elsewhere's.
-    pub(crate) fn render_history_section(&self, _cx: &mut Context<Self>) -> impl IntoElement {
+    pub(crate) fn render_history_section(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let rows = self.model.history_rows();
         let empty = rows.is_empty().then(|| {
             let hint = "No sessions yet: Claude Code and Codex sessions in your listed repositories show here.";
@@ -127,6 +127,7 @@ impl Workspace {
                 (None, false) => theme::BORDER_STRONG,
             };
             let card = row.clone();
+            let (runner, id) = (row.runner.clone(), row.id.clone());
             sidebar_row(("past", at), self.model.list == Some(at))
                 .child(home::dot(color))
                 // The title may be text a model wrote: drawn as it is, on one line.
@@ -134,6 +135,11 @@ impl Workspace {
                 .children(row.age.clone().map(row_meta))
                 .child(mark(&self.marks, Mark::Past(at)))
                 .tooltip(move |_, cx| AnyView::from(cx.new(|_| progress::SessionCard(card.clone()))))
+                // Its transcript in the drawer, read-only.
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    let open = Action::HistoryOpen { runner: runner.clone(), id: id.clone() };
+                    this.dispatch(open, this.input, window, cx);
+                }))
         });
         let list = div().id("history").flex_1().flex().flex_col().p_2().overflow_y_scroll();
         let list = list.track_scroll(&self.list_scroll).children(empty).children(drawn);

@@ -2786,6 +2786,12 @@ pub enum Action {
         on: bool,
         listed: Vec<crate::sessions::Found>,
     },
+    /// A click or ↵ on a History row: that session's transcript in the drawer, read-only. Nothing
+    /// is resumed or focused; nothing is written.
+    HistoryOpen {
+        runner: String,
+        id: String,
+    },
     /// The saved agents as last read (`~/.ottospace/agents`): who an `@name` of one starts. The shell's alone.
     SetSavedAgents {
         saved: Vec<agents::Saved>,
@@ -3507,6 +3513,7 @@ impl Action {
                 | Action::TaskTalk { .. }
                 | Action::TaskCard { .. }
                 | Action::SessionOpen { .. }
+                | Action::HistoryOpen { .. }
                 | Action::TalkStart
                 | Action::TalkToggle
                 | Action::TalkKeys { .. }
@@ -3878,6 +3885,7 @@ impl Action {
             | Action::SetRoutineNotes { .. }
             | Action::SetSkills { .. }
             | Action::SetHistory { .. }
+            | Action::HistoryOpen { .. }
             | Action::SetSavedAgents { .. }
             | Action::SetRoutineArms { .. }
             | Action::SetLaterArms { .. }
@@ -4153,7 +4161,9 @@ impl Action {
                 Some(Feature::Agents)
             }
             Action::ToggleSection { section: Section::Changes } => Some(Feature::Changes),
-            Action::ToggleSection { section: Section::History } => Some(Feature::History),
+            Action::ToggleSection { section: Section::History } | Action::HistoryOpen { .. } => {
+                Some(Feature::History)
+            }
             Action::ChangesBase { .. } | Action::ChangesPr { .. } => Some(Feature::Changes),
             Action::DiffCommentQuote { .. }
             | Action::DiffCommentsAnchored { .. }
@@ -7424,8 +7434,10 @@ impl Model {
         let holds = modal || self.pen_marking() || self.palette.is_some() || self.clone.is_some();
         let over_other = (holds && picker) || (boxed && opens) || under;
         // A conversation the user opens takes the drawer from the new task being written.
-        let talks = matches!(action, Action::TaskTalk { .. } | Action::TaskCard { .. } | Action::SessionOpen { .. })
-            && self.picker.is_none();
+        let talks = matches!(
+            action,
+            Action::TaskTalk { .. } | Action::TaskCard { .. } | Action::SessionOpen { .. } | Action::HistoryOpen { .. }
+        ) && self.picker.is_none();
         // So does ⌘⇧R, collapsing it, its line put aside (a client's is refused), but while the editor has the line.
         let aside = modal && self.picker.is_none() && self.palette.is_none() && !self.edits_compose();
         let talks = talks || (matches!(action, Action::TalkToggle) && aside);
@@ -7939,6 +7951,7 @@ impl Model {
                 | Action::TaskTalk { .. }
                 | Action::TaskCard { .. }
                 | Action::SessionOpen { .. }
+                | Action::HistoryOpen { .. }
                 | Action::TalkStart
                 | Action::TalkKeys { on: true }
         );
@@ -9107,12 +9120,23 @@ impl Model {
             }
             Action::SessionOpen { runner, id } => {
                 let pane = self.session(&runner, &id).and_then(|s| self.found_pane(s));
+                // Its row's open goes on with it: no longer History's read-only look.
+                self.history.open = None;
                 self.talk_to(Subject::Session { runner, id }, false, effects);
                 // It runs in a terminal of the tab on show: that one is focused too. Not one left behind (its own space opened).
                 let shown = self.tabs.get(self.active).map(|tab| tab.id);
                 if let Some(pane) = pane.filter(|pane| self.tab_of(*pane) == shown) {
                     self.focus(pane, effects);
                 }
+            }
+            // Placed as Elsewhere's open (`talk_to`), never resumed: `watch_target` reads it, read-only.
+            Action::HistoryOpen { runner, id } => {
+                let Some(found) = self.history.find(&runner, &id) else { return };
+                let title = found.title.clone().unwrap_or_else(|| self.session_name(found));
+                self.history.open = Some((runner.clone(), id.clone()));
+                self.talk_to(Subject::Session { runner: runner.clone(), id: id.clone() }, false, effects);
+                self.talk_titles.retain(|(r, i, _)| (r, i) != (&runner, &id));
+                self.talk_titles.push((runner, id, title));
             }
             Action::SessionsRange { range } => self.sessions_range = range,
             // List mode's selection stays on its row, or goes to the routine whose runs folded away.
@@ -9275,8 +9299,8 @@ impl Model {
                     }
                 }
                 Some(ListRow::Agent(key)) => self.agent_fold(&key, None),
-                // ↵ on a past session: nothing yet; it opens read-only later (`docs/ai/history.md`).
-                Some(ListRow::RoutineFile(_) | ListRow::Past(..)) | None => {}
+                Some(ListRow::Past(runner, id)) => self.act(Action::HistoryOpen { runner, id }, effects),
+                Some(ListRow::RoutineFile(_)) | None => {}
             },
             Action::ListSnooze { until } => {
                 if let Some(id) = self.selected_task() {
@@ -11171,6 +11195,7 @@ impl Model {
                     || self.drawn_cards().iter().any(|c| (&c.row.runner, &c.row.id) == (runner, id))
                     || (!self.tasks.adopted(runner, id) && self.spaces.iter().any(|s| s.of == Owner::of(&subject)))
                     || self.glanced(&subject)
+                    || self.history.open.as_ref().is_some_and(|(r, i)| (r, i) == (runner, id))
                     // Its agent in a city on show (hidden from the lists, still drawn there).
                     || (!self.tasks.adopted(runner, id) && self.at_work.iter().any(|s| (&s.runner, &s.id) == (runner, id))) =>
             {
@@ -13578,6 +13603,15 @@ impl Model {
     }
 
     /// The History section's sessions as drawn: those the user hid left out.
+    /// The drawer's conversation is History's look at a past session (`HistoryOpen`): read-only.
+    pub fn history_inspects(&self, subject: &Subject) -> bool {
+        let Subject::Session { runner, id } = subject else { return false };
+        let shown = self.talk.as_ref().is_some_and(|talk| talk.task == *subject);
+        shown
+            && self.features.on(Feature::History)
+            && self.history.open.as_ref().is_some_and(|(r, i)| (r, i) == (runner, id))
+    }
+
     pub fn history_shown(&self) -> Vec<&crate::sessions::Found> {
         let shown = self.history.listed.iter().filter(|s| !self.is_hidden(&s.runner, &s.id));
         shown.take(crate::history::MAX_HISTORY).collect()
@@ -15743,6 +15777,7 @@ mod tests {
         Action::SetRoutines { .. },
         Action::SetSkills { .. },
         Action::SetHistory { .. },
+        Action::HistoryOpen { .. },
         Action::SetSavedAgents { .. },
         Action::RestoreProjects { .. },
         Action::ProjectOpen { .. },
@@ -16314,6 +16349,7 @@ mod tests {
             Action::SetRoutines { dir: Some("/r".into()), listed: Vec::new(), broken: Vec::new() },
             Action::SetSkills { on: true, dir: None, listed: Vec::new() },
             Action::SetHistory { on: true, listed: Vec::new() },
+            Action::HistoryOpen { runner: "claude".into(), id: "h".into() },
             Action::SetSavedAgents { saved: Vec::new(), dir: None },
             Action::RoutineRun { name: "ci".into() },
             Action::RoutineRunOpen { task: 1 },
