@@ -1243,9 +1243,9 @@ it as a page right of the focused pane instead, as a routine's report is drawn: 
 `data:`, images in its folder or under it, and `https:` images, fonts, stylesheets and media from
 public hosts, nothing else. The keyboard stays where it was; opened again, it reads its file again.
 
-A task's agent's `open_file` opens in that task's workspace: beside its conversation while it is on
-show; else there, behind, the workspace on show untouched, and the task's row says `opened` until
-you go there.
+A task's agent's `open_file`, `split` and `open_repo` open in that task's workspace: beside its
+conversation while it is on show; else there, behind, the workspace on show untouched, and the
+task's row says `opened` until you go there.
 
 - It reads only a regular file (no folder, device or pipe), at most 5 MB ("Too large"); "File not
   found" with the path when it is gone, and the file again when it is back.
