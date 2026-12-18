@@ -8089,7 +8089,9 @@ impl Workspace {
             let top = f32::from(row.top() - view.top()) + scroll;
             // The list's padding kept round the row: the first row shows the list's top, the last
             // clears the edge's fade.
-            let room = (top - theme::SPACE_2, top + f32::from(row.size.height) + theme::SPACE_2);
+            // 1: a row's border lies outside its probe.
+            let pad = theme::SPACE_2 + 1.;
+            let room = (top - pad, top + f32::from(row.size.height) + pad);
             let most = f32::from(handle.max_offset().height);
             let to = ottospace_core::list::reveal(scroll, f32::from(view.size.height), room).clamp(0., most.max(0.));
             if to != scroll {
@@ -8330,6 +8332,7 @@ impl Workspace {
             .cursor_pointer()
             .hover(|s| s.text_color(rgb(theme::TEXT)))
             .when(selected, |d| d.pb_0p5().rounded_md().bg(rgb(theme::SELECTED)))
+            .children(ui::focus_probe(selected))
             .child(div().flex_none().size(px(8.)).relative().child(fold).child(part(0)))
             .child(div().relative().child(heading.title()).child(part(1)))
             .child(div().relative().text_color(rgb(theme::MUTED)).child(format!("· {count}")).child(part(2)))

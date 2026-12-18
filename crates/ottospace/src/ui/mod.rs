@@ -275,8 +275,6 @@ pub(crate) enum Row {
     Dim,
 }
 
-/// A list row: no outline at rest, so a long list stays quiet; hover fills it, and list mode's
-/// selection (`Focus`) fills and outlines it.
 /// Where list mode's selected row was drawn this frame (`reveal_scope`).
 pub(crate) type Focused = Rc<Cell<Option<gpui::Bounds<gpui::Pixels>>>>;
 
@@ -296,10 +294,15 @@ pub(crate) fn reveal_scope<T>(slot: &Focused, build: impl FnOnce() -> T) -> T {
 
 /// A selected row's note of where it is drawn, inside `reveal_scope`; elsewhere none.
 pub(crate) fn focus_probe(selected: bool) -> Option<impl IntoElement> {
-    let slot = FOCUS.with(|focus| focus.borrow().clone()).filter(|_| selected)?;
+    if !selected {
+        return None;
+    }
+    let slot = FOCUS.with(|focus| focus.borrow().clone())?;
     Some(canvas(move |bounds, _, _| slot.set(Some(bounds)), |_, _, _, _| {}).absolute().top_0().left_0().size_full())
 }
 
+/// A list row: no outline at rest, so a long list stays quiet; hover fills it, and list mode's
+/// selection (`Focus`) fills and outlines it.
 pub(crate) fn list_row(id: impl Into<ElementId>, row: Row, state: State) -> Stateful<Div> {
     let d = div()
         .id(id)

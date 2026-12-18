@@ -300,6 +300,7 @@ impl Workspace {
                     .cursor_pointer()
                     .hover(|s| s.text_color(rgb(theme::TEXT)))
                     .when(selected, |d| d.pb_0p5().rounded_md().bg(rgb(theme::SELECTED)))
+                    .children(crate::ui::focus_probe(selected))
                     .child(crate::ui::fold_mark(!group.folded).text_color(rgb(theme::MUTED)))
                     .child(crate::cut_text(name).flex_1())
                     .child(
@@ -366,6 +367,7 @@ impl Workspace {
                         .cursor_pointer()
                         .hover(|s| s.text_color(rgb(theme::TEXT)))
                         .when(selected, |d| d.rounded_md().bg(rgb(theme::SELECTED)))
+                        .children(crate::ui::focus_probe(selected))
                         .child(crate::ui::fold_mark(group.done_open).text_color(rgb(theme::MUTED)))
                         .child(format!("Done · {}", group.done))
                         .relative()

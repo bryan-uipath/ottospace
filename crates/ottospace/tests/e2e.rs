@@ -27881,6 +27881,36 @@ fn list_mode_keeps_its_selected_row_in_view_past_headings() {
 
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
+fn list_mode_brings_a_task_heading_back_into_view() {
+    let otto = Otto::launch("reveal-tasks");
+    otto.call(json!({"cmd": "section", "section": "tasks"}));
+    for i in 0..40 {
+        otto.call(json!({"cmd": "task_add", "title": format!("made-up task {i}")}));
+    }
+    let (track, ..) = otto.wait_for("the list overflows", |o| scrollbar(&o.drawn(), "tasks"));
+    otto.call(json!({"cmd": "key", "keys": "cmd-ctrl-e"}));
+    // From the first task (list row 0 is the heading) down to the last, the heading scrolled away.
+    otto.wait_for("the first task", |o| (o.drawn()["state"]["list"] == 1).then_some(()));
+    for want in 2..=40 {
+        otto.call(json!({"cmd": "key", "keys": "j"}));
+        otto.wait_for(&format!("task {want}"), |o| (o.drawn()["state"]["list"] == want).then_some(()));
+    }
+    let top = |o: &Otto| {
+        let rects = o.drawn()["heading_rects"].clone();
+        let folds = rects.as_object()?.iter().filter(|(k, _)| k.ends_with(":fold"));
+        folds.map(|(_, r)| rect(r)[1]).reduce(f64::min)
+    };
+    assert!(top(&otto).is_none_or(|y| y < track[1]), "the heading scrolled away");
+    // Back up to the heading: it comes into view, a heading being a row as a task is.
+    for want in (0..40).rev() {
+        otto.call(json!({"cmd": "key", "keys": "k"}));
+        otto.wait_for(&format!("row {want}"), |o| (o.drawn()["state"]["list"] == want).then_some(()));
+    }
+    otto.wait_for("the heading shown", |o| top(o).filter(|y| *y >= track[1] - 1.5).map(|_| ()));
+}
+
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
 fn the_skills_section_lists_made_up_skills_by_runner_links_dimmed_and_a_click_opens_one() {
     // A made-up home: a skill of any agent's, Claude's own and a link to the shared one, Codex's,
     // a plugin's; and a listed repository with a skill of its own.
