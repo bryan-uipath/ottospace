@@ -1,15 +1,25 @@
 //! The Curtain, drawn (`curtain` flag, `docs/ai/curtain/proposals.md`): ottospace's window covered
 //! while the person is away. Their keys and clicks open its prompt and ask macOS for Touch ID or
 //! the password; the answer, the system's, lifts it. A test run asks macOS nothing: it counts the
-//! asks (`counts.auth_asks`) and answers with `auth_answer`.
+//! asks (`counts.auth_asks`) and answers with `auth_answer`. Over the screens, a window of its own
+//! on each display (`float_panel`, raised by `ottospace_mac::window::curtain_panel`), what is
+//! behind blurred under 75% black; a test run opens none and draws it inside its window.
 
 use std::sync::mpsc::{Receiver, Sender, channel};
 
-use gpui::{Context, InteractiveElement, IntoElement, ParentElement, Styled, Window, div, px, rgb};
+use gpui::{
+    AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement, Styled, Window,
+    WindowBackgroundAppearance, div, px, rgb, rgba,
+};
+use ottospace_core::ax::Frame;
 use ottospace_core::curtain::Curtain;
 use ottospace_core::{Action, Origin, theme};
 
-use crate::{Workspace, now_ms};
+use crate::{Workspace, float_panel, now_ms};
+
+/// How dark a window over a display is, over the blur of what is behind it: shapes show, no text
+/// reads. Opaque under Reduce Transparency (no blur).
+const OVER_BLUR: u32 = 0x0b0c0e_bf;
 
 /// The system's answers, from LocalAuthentication's thread to the loop.
 pub struct Answers {
@@ -18,12 +28,18 @@ pub struct Answers {
     take: Receiver<(u64, bool)>,
     /// Asks made (`counts.auth_asks`).
     pub asks: u64,
+    /// Its windows over the displays, by place in `Model::curtain_covers`.
+    pub covers: Vec<float_panel::Panel>,
+    /// The level last set (`curtain_asking`): below macOS's sheet while it asks, over how many open windows.
+    lowered: (bool, usize),
+    /// What the windows last drew: the counts and prompt, which has them, and the blur.
+    drawn: Option<(String, bool, Vec<bool>, bool)>,
 }
 
 impl Default for Answers {
     fn default() -> Self {
         let (send, take) = channel();
-        Self { send, take, asks: 0 }
+        Self { send, take, asks: 0, covers: Vec::new(), lowered: (false, 0), drawn: None }
     }
 }
 
@@ -65,28 +81,84 @@ impl Workspace {
         true
     }
 
-    /// Over the whole window: opaque, the agents' counts (never a title), and while a key or
-    /// click asked, Touch ID's prompt. A click anywhere opens it; nothing under it gets one.
-    pub(crate) fn render_curtain(&self, curtain: &Curtain, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    /// Its windows follow the model each tick: one over each display, opened, moved or closed; a
+    /// test run opens none (`counts`, `curtain_covers` say what it would). While macOS asks, under its sheet.
+    pub(crate) fn sync_curtain_covers(&mut self, cx: &mut Context<Self>) {
+        let want = if std::env::var_os("OTTOSPACE_E2E").is_some() { Vec::new() } else { self.model.curtain_covers() };
+        // Nothing to draw or close: no system call each tick.
+        if want.is_empty() && !self.covered() {
+            return;
+        }
+        let curtain = self.model.curtain.filter(|_| !want.is_empty());
+        let drawn = curtain.map(|c| {
+            let prompts = want.iter().map(|cover| cover.prompt).collect();
+            (self.model.agents().text(false), c.prompt(now_ms()), prompts, blurred())
+        });
+        let redraw = drawn != self.curtain.drawn;
+        self.curtain.drawn = drawn;
+        let n = want.len().max(self.curtain.covers.len());
+        self.curtain.covers.resize_with(n, Default::default);
+        for at in 0..n {
+            let frame = want.get(at).map(|cover| cover.frame);
+            let slot: float_panel::Slot = |ws, at| &mut ws.curtain.covers[at];
+            self.curtain.covers[at].cover = true;
+            self.curtain.covers[at].sync(frame, redraw, at, Self::draw_cover, slot, cx);
+        }
+        // Again when a window opens: one opened while macOS asks goes under its sheet too.
+        let lowered = (
+            curtain.is_some_and(|c| c.asking),
+            self.curtain.covers.iter().filter_map(float_panel::Panel::handle).count(),
+        );
+        if lowered != self.curtain.lowered {
+            self.curtain.lowered = lowered;
+            let asking = lowered.0;
+            for handle in self.curtain.covers.iter().filter_map(float_panel::Panel::handle) {
+                cx.defer(move |cx| {
+                    let _ = handle.update(cx, |_, window, _| {
+                        if let Some(view) = crate::ns_view(window) {
+                            // SAFETY: GPUI's own view, on the main thread.
+                            unsafe { ottospace_mac::window::curtain_asking(view, asking) };
+                        }
+                    });
+                });
+            }
+        }
+    }
+
+    /// Whether its windows cover the displays: the window's own curtain then draws nothing.
+    fn covered(&self) -> bool {
+        self.curtain.covers.iter().any(|panel| panel.frame().is_some())
+    }
+
+    /// The window over display `at`: dark over the blur, the counts and prompt on the main one's.
+    /// A click anywhere opens the prompt.
+    fn draw_cover(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let covers = self.model.curtain_covers();
+        let (Some(curtain), Some(cover)) = (self.model.curtain, covers.get(at)) else {
+            return div().into_any_element();
+        };
+        // GPUI's behind-window blur; dropped again if Reduce Transparency comes on while drawn.
+        let blur = self.curtain.drawn.as_ref().is_none_or(|drawn| drawn.3);
+        window.set_background_appearance(match blur {
+            true => WindowBackgroundAppearance::Blurred,
+            false => WindowBackgroundAppearance::Opaque,
+        });
+        let bg = if blur { rgba(OVER_BLUR) } else { rgba(0x0b0c0e_ff) };
+        let base = div().size_full().bg(bg).on_any_mouse_down(cx.listener(stirred));
+        let base = if cover.prompt { self.curtain_words(base, &curtain) } else { base };
+        base.into_any_element()
+    }
+
+    /// The counts (never a title), and while a key or click asked, Touch ID's prompt, in the middle of `base`.
+    fn curtain_words(&self, base: Div, curtain: &Curtain) -> Div {
         let counts = self.model.agents().text(false);
         let prompt = curtain.prompt(now_ms());
         let line = |text: String, color: u32| div().text_size(px(theme::TEXT_SM)).text_color(rgb(color)).child(text);
-        let curtain = div()
-            .id("curtain")
-            .absolute()
-            .inset_0()
-            .occlude()
-            .bg(rgb(0x0b0c0e))
-            .flex()
+        base.flex()
             .flex_col()
             .items_center()
             .justify_center()
             .gap(px(theme::SPACE_3))
-            .on_any_mouse_down(cx.listener(|this, _, window, cx| {
-                this.dispatch(Action::CurtainStir { now: now_ms() }, this.input, window, cx);
-                cx.stop_propagation();
-                cx.notify();
-            }))
             .child(line(counts, theme::MUTED))
             .children(prompt.then(|| {
                 div()
@@ -98,8 +170,42 @@ impl Workspace {
                     .text_size(px(theme::TEXT_SM))
                     .text_color(rgb(theme::TEXT))
                     .child("Touch ID or your password lifts the Curtain")
-            }));
+            }))
+    }
+
+    /// Over the whole window: opaque, the counts and prompt (`curtain_words`); under its windows,
+    /// nothing drawn. A click anywhere opens the prompt; nothing under it gets one.
+    pub(crate) fn render_curtain(&self, curtain: &Curtain, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let base = div().id("curtain").absolute().inset_0().occlude().on_any_mouse_down(cx.listener(stirred));
+        // Under its windows it only takes the clicks: they draw it, blurred.
+        let curtain = if self.covered() {
+            base
+        } else {
+            base.bg(rgb(0x0b0c0e)).children([self.curtain_words(div().size_full(), curtain)])
+        };
         // After every other deferred element (a picker's list, a dropdown): nothing draws over it.
         gpui::deferred(curtain).with_priority(1)
     }
+}
+
+/// Whether its windows blur what is behind them: not under Reduce Transparency. A test run's is
+/// `OTTOSPACE_REDUCE_TRANSPARENCY`, never the machine's.
+pub(crate) fn blurred() -> bool {
+    match std::env::var_os("OTTOSPACE_E2E") {
+        Some(_) => std::env::var_os("OTTOSPACE_REDUCE_TRANSPARENCY").is_none(),
+        None => !ottospace_mac::window::reduce_transparency(),
+    }
+}
+
+/// A cover's frame as the state says it: `[x, y, w, h]`.
+pub(crate) fn rect(frame: Frame) -> [f64; 4] {
+    [frame.x, frame.y, frame.w, frame.h]
+}
+
+/// A click on it, any button: the prompt opens, nothing under it gets the click.
+fn stirred(ws: &mut Workspace, _: &gpui::MouseDownEvent, window: &mut Window, cx: &mut Context<Workspace>) {
+    ws.curtain_intercepts(window, cx);
+    // The covers never take keys: a click brings ottospace forward, so they come to its window.
+    cx.activate(true);
+    cx.stop_propagation();
 }

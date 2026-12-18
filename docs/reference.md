@@ -1738,7 +1738,7 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `cookie_import` | Experimental | off | Import sign-ins from Chrome: In the web build, a web pane's ⋯ imports the sites you tick from a Chrome profile into the pane's profile; with it on, every profile keeps session cookies over a quit. Unfinished: no Refresh yet, and the profile keeps them under Chromium's fixed key, not your Keychain (docs/ai/web-sign-in-via-chrome.md) |
 | `ask` | Experimental | off | Ask: quick asks from any app: A pop-up for quick asks: "open Slack", "tile Slack and Zoom" and "undo" are done at once (with desktop_tools on), anything else goes to the dispatcher (design: docs/ai/desktop-tools.md) |
 | `history` | Experimental | off | History: The past Claude Code and Codex sessions of your listed repositories on the left rail, newest first (design: docs/ai/history.md) |
-| `curtain` | Experimental | off | The Curtain: Dims ottospace's window and keeps the Mac awake and unlocked while you are away; Touch ID or your password lifts it. Not a lock: Force Quit still gets past it (design: docs/ai/curtain/proposals.md) |
+| `curtain` | Experimental | off | The Curtain: Dims every display, blurred, and keeps the Mac awake and unlocked while you are away; Touch ID or your password lifts it. Not a lock: Force Quit still gets past it (design: docs/ai/curtain/proposals.md) |
 
 - `routines` off: no Routines cell or section, and `section` `routines` answers
   `feature off: routines`. `~/.ottospace/routines` is not read; the state's `routines_bar` is off and
@@ -1760,8 +1760,11 @@ then does nothing (a toast says so). A preference is a normal setting.
   with the agents' counts, never a title, and holds the display on and unlocked while it is up,
   whatever Stay awake says. Your keys and clicks reach no pane: the first opens its prompt and
   macOS asks for Touch ID or your password; yes lifts it at once, no keeps it. Agents and clients
-  go on under it. Covers ottospace's own window only (not other apps, a web pane or a hosted app's
-  window); not a lock (design: [proposals.md](ai/curtain/proposals.md)).
+  go on under it. A window of its own over each display, over every app, a hosted app's window, a
+  web pane and the menu bar, laid out again as displays come and go; what is behind shows blurred
+  under 75% black (opaque under Reduce Transparency), the counts and prompt on the display of
+  ottospace's window. While macOS asks, it goes under the system's sheet (the menu bar and Dock
+  show then). A click on it brings ottospace forward, so keys go to it. Not a lock (design: [proposals.md](ai/curtain/proposals.md)).
 
 ### Decisions
 

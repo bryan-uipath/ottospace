@@ -3017,6 +3017,9 @@ export interface Snapshot {
   /** Test runs only: where each Tasks heading's fold mark, name and count were drawn
    * (`done:fold`, `done:label`, `done:count`). Else null. */
   heading_rects: Record<string, Rect> | null;
+  /** Test runs only: the Curtain's windows a run would open (it opens none), one per display in
+   * screen order: its frame, whether it shows the prompt, blurred behind or not. Else null. */
+  curtain_covers: Array<{ frame: [number, number, number, number]; prompt: boolean; blur: boolean }> | null;
   /** Test runs only: what a copy or paste lights while its notice shows (the pulse is its first
    * 600 ms): cells (row, first column, last column) or the pane's border (`ring`). Else null. */
   clip_lights: { cells: Array<[number, number, number]>; ring: boolean } | null;

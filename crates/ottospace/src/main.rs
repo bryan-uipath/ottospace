@@ -2047,6 +2047,7 @@ impl Workspace {
                         this.take_worktrees(window, cx);
                         this.take_clones(window, cx);
                         this.take_curtain_answers(window, cx);
+                        this.sync_curtain_covers(cx);
                         this.take_cookie_news(window, cx);
                         this.tell_day(window, cx);
                         this.tick_prs(window, cx);
@@ -3447,7 +3448,9 @@ impl Workspace {
             return;
         }
         self.displays_on = on;
-        let settled = self.displays_changed.is_none_or(|at| at.elapsed() >= Duration::from_secs(1));
+        // Under the Curtain a new display is covered at once, not after the change settles.
+        let settled = self.model.curtain.is_some()
+            || self.displays_changed.is_none_or(|at| at.elapsed() >= Duration::from_secs(1));
         let mut list = display::list();
         if !settled {
             let known: Vec<String> =
@@ -5637,6 +5640,13 @@ impl Workspace {
                     drawn.insert("picker-list".into(), rect(self.field.borrow().menu));
                 }
                 drawn
+            }),
+            // Test runs only: the Curtain's windows a run would open (it opens none), one per
+            // display in screen order: its frame, whether it shows the prompt, blurred behind or not.
+            "curtain_covers": std::env::var_os("OTTOSPACE_E2E").map(|_| {
+                let blur = curtain::blurred();
+                let covers = self.model.curtain_covers().into_iter();
+                covers.map(|c| serde_json::json!({"frame": curtain::rect(c.frame), "prompt": c.prompt, "blur": blur})).collect::<Vec<_>>()
             }),
             // Test runs only: what a copy or paste lights while its notice shows (`Clip::lights`;
             // the pulse is its first `PULSE_MS`): the cells, by (row, first column, last column),

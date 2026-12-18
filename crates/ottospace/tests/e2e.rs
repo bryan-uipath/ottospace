@@ -79,6 +79,8 @@ impl Otto {
             .env_remove("OTTOSPACE_FEATURES")
             // Never read skills unless the test names a home of its own.
             .env_remove("OTTOSPACE_SKILLS_HOME")
+            // The Curtain's blur as the test says, never the caller's shell.
+            .env_remove("OTTOSPACE_REDUCE_TRANSPARENCY")
             .envs(env.iter().copied())
             .spawn()
             .expect("launch ottospace");
@@ -13956,6 +13958,18 @@ fn the_curtain_takes_every_key_and_only_the_systems_yes_lifts_it() {
     let up = otto.user_key("cmd-shift-p d r a w space t h e space c u r t a i n enter");
     assert!(up["state"]["curtain"].is_object(), "{}", up["state"]["curtain"]);
     assert_eq!(up["state"]["curtain"]["prompt_until"], Value::Null, "drawn closed");
+    // A window over each display, laid out again as they change: a test run opens none, the
+    // state says what it would. The prompt shows on the main window's display.
+    let built_in = json!({"uid": "built-in", "frame": [0, 0, 1728, 1117], "scale": 2});
+    let left = json!({"uid": "left", "frame": [-1920, 0, 1920, 1080], "scale": 1});
+    let two = otto.call(json!({"cmd": "displays_set", "displays": [built_in, left], "main": "built-in"}));
+    let expected = json!([
+        {"frame": [-1920.0, 0.0, 1920.0, 1080.0], "prompt": false, "blur": true},
+        {"frame": [0.0, 0.0, 1728.0, 1117.0], "prompt": true, "blur": true},
+    ]);
+    assert_eq!(two["curtain_covers"], expected, "{}", two["curtain_covers"]);
+    let one = otto.call(json!({"cmd": "displays_set", "displays": [built_in], "main": "built-in"}));
+    assert_eq!(one["curtain_covers"].as_array().map(Vec::len), Some(1), "{}", one["curtain_covers"]);
     // The user's keys reach no terminal: the first opens the prompt and asks macOS, once.
     let keyed = otto.user_key("z q z");
     assert_eq!(keyed["state"]["curtain"]["asking"], true, "{}", keyed["state"]["curtain"]);
@@ -13975,8 +13989,8 @@ fn the_curtain_takes_every_key_and_only_the_systems_yes_lifts_it() {
     otto.call(right("up"));
     assert_eq!(asks(&otto), 2, "the user's click asks again");
     // Its yes lifts it; the user's keys reach the terminal again.
-    otto.call(json!({"cmd": "auth_answer", "ok": true}));
-    assert_eq!(state(&otto)["curtain"], Value::Null);
+    let lifted = otto.call(json!({"cmd": "auth_answer", "ok": true}));
+    assert_eq!((&lifted["state"]["curtain"], &lifted["curtain_covers"]), (&Value::Null, &json!([])));
     otto.user_key("e c h o space l i f t e d enter");
     otto.wait_for("the terminal typed into", |o| typed(o).contains("lifted").then_some(()));
 }

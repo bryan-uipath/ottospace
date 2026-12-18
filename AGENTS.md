@@ -227,7 +227,11 @@ Design note: `docs/ai/attention/plan.md`.
   - `auth_answer` (`"ok"`): macOS's answer to the Curtain's ask for Touch ID or the password
     (`curtain` flag), as the system's: yes lifts it. A test run never asks macOS: the state's
     `counts.auth_asks` counts the asks. Outside a test run only macOS answers. The user draws it
-    with the palette's Draw the Curtain (`"as":"user"` keys).
+    with the palette's Draw the Curtain (`"as":"user"` keys). It opens no window of its own over
+    the screens: the state's `curtain_covers` (null outside a test run) lists the ones it would,
+    one per display in screen order (`frame`, `prompt`, `blur`; `displays_set` changes them).
+    `OTTOSPACE_REDUCE_TRANSPARENCY` (read only under `OTTOSPACE_E2E`) stands for the system's
+    Reduce Transparency: no blur, opaque.
   - `typing_time` (`"full"`, `"busy"`, both optional): the Developer command "Time Typing in This
     Terminal", as the user's: made-up keys into a throwaway `cat` in a new pane (`full`: the made-up
     full-screen `ottospace typing-echo`; `busy`: a pane printing without end beside it), each timed
