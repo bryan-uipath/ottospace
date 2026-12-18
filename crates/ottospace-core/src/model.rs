@@ -4681,13 +4681,15 @@ pub enum Effect {
     },
     /// The user asked for a worktree of the repository at `repo` on `branch` (checked) at `path`,
     /// inside `root` (`worktrees_dir`): `git worktree add`, then `Action::WorktreeAdded`.
-    /// `fresh`: a new task's, whose branch must be new (taken: not made).
+    /// `fresh`: a new task's, whose branch must be new (taken: not made). `restore`: a done task's,
+    /// added back where it was: files left in its folder since go into the checkout.
     AddWorktree {
         repo: String,
         branch: String,
         path: String,
         root: String,
         fresh: bool,
+        restore: bool,
     },
     /// Pane `pane` was just opened (`Opened`) for the user's editor on `settings.json`: its
     /// terminal runs that, not a shell. Carried out with the pane's `Opened`.
@@ -14216,7 +14218,7 @@ impl Model {
             return effects.push(Effect::Notice { text: repos::BEING_MADE.into() });
         }
         self.mark_input = None;
-        effects.push(Effect::AddWorktree { repo, branch, path, root, fresh: false });
+        effects.push(Effect::AddWorktree { repo, branch, path, root, fresh: false, restore: false });
     }
 
     /// "Remove" on a repository's name or a group's: its entry comes off the settings, or a
@@ -19141,6 +19143,7 @@ mod tests {
             path: path.into(),
             root: root.into(),
             fresh: true,
+            restore: false,
         };
         let effects = m.update(Action::ComposeEnter);
         assert!(effects.contains(&asked("swift-robin", &path)), "{effects:?}");
@@ -24548,6 +24551,7 @@ mod tests {
             path: path.into(),
             root: "/home/.ottospace/worktrees".into(),
             fresh: false,
+            restore: false,
         };
         assert_eq!((m.update(Action::MarkSubmit), &m.mark_input), (vec![asked], &None));
         // Made: the list as read again, and an empty workspace named for it, the worktree its default.

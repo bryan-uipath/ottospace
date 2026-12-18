@@ -7508,7 +7508,7 @@ impl Run {
                 }
                 // A worktree is the user's own ↵ in its field, or on a new task with the box's choice
                 // (a new branch, and the task waits for it): a branch git takes, in a folder of `root`.
-                Effect::AddWorktree { repo, branch, path, root, fresh } => {
+                Effect::AddWorktree { repo, branch, path, root, fresh, .. } => {
                     let field = !fresh && matches!(action, Action::MarkSubmit);
                     let boxed = *fresh
                         && matches!(

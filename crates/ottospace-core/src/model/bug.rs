@@ -97,7 +97,7 @@ impl Model {
             refused,
         };
         self.making.push(making);
-        effects.push(Effect::AddWorktree { repo, branch, path, root, fresh: true });
+        effects.push(Effect::AddWorktree { repo, branch, path, root, fresh: true, restore: false });
         // Its own workspace, its conversation open: it says it waits for the worktree.
         self.talk_to(subject, true, effects);
     }
@@ -258,6 +258,7 @@ mod tests {
             path: path.into(),
             root: "/home/.ottospace/worktrees".into(),
             fresh: true,
+            restore: false,
         };
         assert!(effects.contains(&asked), "{effects:?}");
         assert!(m.bug_worktree(path) && !m.bug_worktree("/elsewhere"));
