@@ -13,6 +13,9 @@ the synchronous key call. Render covers all traced frames, including unrelated
 animation. The *_build, *_sync and trace_start timers are parts of build. Layout runs from the
 built tree to the first root child's prepaint. Shown ends at the first matching ScreenCaptureKit display timestamp
 (60 fps maximum). The stages overlap. Hardware input and scanout are excluded.
+Scheduling uses the first render with terminal output or a fresh New Task
+surface. Only pixel matching checks the actual echo. Capture can affect Metal
+presentation, so compare with --no-record.
 """
 import argparse
 import json
@@ -108,7 +111,7 @@ def visible(folder, keys, stop=float("inf")):
         raise shot.Failed("no consistent visible echo")
 
     # Accept antialiasing noise. Require a transition, so a missed insert cannot time its erase.
-    rows = []
+    rows = {}
     for j, (at, span) in enumerate(zip(keys, spans)):
         target = before if j % 2 else before ^ mask
         prev = max(n for t, n in frames if t <= at)
@@ -119,7 +122,7 @@ def visible(folder, keys, stop=float("inf")):
         if not matches(prev):
             shown = next((t for t, n in span if matches(n)), None)
             if shown is not None:
-                rows.append((shown - at) / 1000)
+                rows[at] = shown
     return rows
 
 
@@ -128,17 +131,42 @@ def report(label, values):
         print(f"{label:20} {len(values):4}", *[f"{chat['pct'](values, p):7.2f}" for p in (.5, .95, 1)], flush=True)
 
 
+def scheduling(name, keys, stop, frames, events):
+    """Match each key to one candidate frame before the next key, excluding setup draws."""
+    paints = {e["n"]: e["us"] for e in events if e["ev"] == "frame_paint"}
+    candidates = {}
+    for at, until in zip(keys, keys[1:] + [stop]):
+        for frame in frames:
+            start = frame["us"]
+            if start < at or paints.get(frame["n"], until) >= until:
+                continue
+            age = frame.get("compose_age_us")
+            if name == "compose":
+                if age is None or start - age < at:
+                    continue
+            elif not frame.get("output"):
+                continue
+            candidates[at] = frame
+            break
+    if name == "compose":
+        report("dispatch to CEF", [(f["us"] - f["compose_age_us"] - at) / 1000 for at, f in candidates.items()])
+        report("CEF to render", [f["compose_age_us"] / 1000 for f in candidates.values()])
+    report("dispatch to render", [(f["us"] - at) / 1000 for at, f in candidates.items()])
+    report("last tick to render", [f["tick_age_us"] / 1000 for f in candidates.values() if f.get("tick_age_us") is not None])
+    return {at: paints[f["n"]] for at, f in candidates.items()}
+
+
 def measure(inst, name, count, stress, record):
     def key(k):
         inst.ok({"cmd": "key", "keys": k, "as": "user"})
 
     key("a")
     time.sleep(1)
+    if name == "compose":
+        inst.wait("New Task web surface", lambda: inst.state()["drawer"]["task_box_page"]["shown"])
     state = inst.state()
     if state["mode"] != ("normal" if name == "terminal" else "compose"):
         raise shot.Failed("wrong field")
-    if name == "compose" and not state["drawer"]["task_box_page"]["shown"]:
-        raise shot.Failed("web task box missing")
     city = bool((state.get("city") or {}).get("picture"))
     if stress in ("repos", "changes", "tasks", "agents", "skills") and state["state"].get("sidebar") != stress:
         raise shot.Failed(f"{stress} sidebar closed")
@@ -179,6 +207,7 @@ def measure(inst, name, count, stress, record):
     # A delayed reply includes socket work and settling. It can also expose a blocked main thread.
     report("key round trip", replies)
     report("dispatch", [(end - at) / 1000 for at, end in zip(keys, ends)])
+    painted = scheduling(name, keys, stop, frames, events)
     report("render", [(e["us"] - renders[e["n"]]) / 1000 for e in events
                       if e["ev"] == "frame_paint" and e["n"] in renders])
     stages = [e["stages_us"] for e in events if e["ev"] == "frame_paint" and e["n"] in renders and "stages_us" in e]
@@ -192,6 +221,8 @@ def measure(inst, name, count, stress, record):
             return frames[-1][key] - frames[0][key]
 
         print("presents", delta("handed"), "ticks", delta("steps"), "dropped", delta("dropped"))
+        if "no_drawable" in frames[0]:
+            print("shown callbacks", delta("shown"), "no drawable", delta("no_drawable"))
         if delta("handed"):
             print("mean drawable wait per present (ms)", round(delta("wait_us") / 1000 / delta("handed"), 3))
     if not record:
@@ -199,7 +230,10 @@ def measure(inst, name, count, stress, record):
     # How far the recorder trailed the displayed frame, including writing its pixels to disk.
     report("capture to disk", [max(0, f["ms"] - f["shown_us"] / 1000) for f in shot.read_frames(folder)
                                if f.get("shown_us") and start <= f["shown_us"] < stop])
-    rows = visible(folder, keys, stop)
+    echoes = visible(folder, keys, stop)
+    rows = [(shown - at) / 1000 for at, shown in echoes.items()]
+    report("paint to capture", [(shown - painted[at]) / 1000 for at, shown in echoes.items()
+                                if at in painted and painted[at] <= shown])
     report("dispatch to shown", rows)
     print(f"under 10 ms {sum(t < 10 for t in rows)}/{len(rows)}, "
           f"over 100 ms {sum(t > 100 for t in rows)}/{len(rows)}, "

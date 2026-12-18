@@ -11779,7 +11779,11 @@ impl Render for Workspace {
         self.renders += 1;
         chat_trace::mark("render", || {
             let f = window.frame_facts().unwrap_or_default();
+            let age = |at: Instant| start.saturating_duration_since(at).as_micros() as u64;
+            let page = self.model.compose.as_ref().and_then(|_| self.web.chat_painted(web::ChatHost::Compose));
             serde_json::json!({
+                "output": self.output, "compose_age_us": page.map(age),
+                "tick_age_us": f.stepped.map(age), "no_drawable": f.no_drawable,
                 "n": self.renders, "forced": self.injected, "steps": f.steps,
                 "handed": f.handed, "shown": f.shown, "dropped": f.dropped, "wait_us": f.drawable_wait_us,
             })
