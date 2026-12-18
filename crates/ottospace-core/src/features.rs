@@ -45,10 +45,11 @@ pub enum Feature {
     WebDevtools,
     Editor,
     Workers,
+    GhostCursor,
 }
 
 /// Every flag, in the order the docs and the palette list them.
-pub const ALL: [Feature; 16] = [
+pub const ALL: [Feature; 17] = [
     Feature::PlaceBox,
     Feature::TaskNames,
     Feature::PaneTabs,
@@ -65,6 +66,7 @@ pub const ALL: [Feature; 16] = [
     Feature::WebDevtools,
     Feature::Editor,
     Feature::Workers,
+    Feature::GhostCursor,
 ];
 
 /// Flags whose feature is stable now or removed (`REMOVED`): a setting of one is ignored, with a warning.
@@ -132,6 +134,7 @@ impl Feature {
             Feature::WebDevtools => "web_devtools",
             Feature::Editor => "editor",
             Feature::Workers => "workers",
+            Feature::GhostCursor => "ghost_cursor",
         }
     }
 
@@ -147,7 +150,8 @@ impl Feature {
             | Feature::NativeEditing
             | Feature::WebDevtools
             | Feature::Editor
-            | Feature::Workers => Stage::Experimental,
+            | Feature::Workers
+            | Feature::GhostCursor => Stage::Experimental,
             Feature::PlaceBox
             | Feature::TaskNames
             | Feature::PaneTabs
@@ -180,6 +184,7 @@ impl Feature {
             Feature::WebDevtools => "Web DevTools for agents",
             Feature::Editor => "Editor",
             Feature::Workers => "Remote workers",
+            Feature::GhostCursor => "Ghost cursor",
         }
     }
 
@@ -239,6 +244,9 @@ impl Feature {
             Feature::Workers => {
                 "Other machines paired with this Mac run its tasks; a %name tag picks one. Unfinished: no link, pairing or Workers tool yet (design: docs/ai/remote-workers/plan.md)"
             }
+            Feature::GhostCursor => {
+                "A cursor with the task's badge glides from the robot to what an agent clicked, typed into, keyed or scrolled on a web page, and marks it. A replay: never your pointer or keyboard (design: docs/ai/remote-workers/plan.md)"
+            }
         }
     }
 
@@ -265,6 +273,7 @@ impl Feature {
             Feature::WebDevtools => "feature off: web_devtools",
             Feature::Editor => "feature off: editor",
             Feature::Workers => "feature off: workers",
+            Feature::GhostCursor => "feature off: ghost_cursor",
         }
     }
 }
@@ -391,6 +400,7 @@ mod tests {
             Feature::WebDevtools,
             Feature::Editor,
             Feature::Workers,
+            Feature::GhostCursor,
         ];
         assert_eq!(Features::default(), Features::all().only(|f| !experimental.contains(&f)), "the previews today");
     }
@@ -423,7 +433,8 @@ mod tests {
                 Feature::NativeEditing,
                 Feature::WebDevtools,
                 Feature::Editor,
-                Feature::Workers
+                Feature::Workers,
+                Feature::GhostCursor
             ])
         );
         assert_eq!(
@@ -443,10 +454,11 @@ mod tests {
                 .with(Feature::NativeEditing, true)
                 .with(Feature::WebDevtools, true)
                 .with(Feature::Editor, true)
-                .with(Feature::Workers, true),
+                .with(Feature::Workers, true)
+                .with(Feature::GhostCursor, true),
             Features::all()
         );
-        let list = " workers,editor,web_devtools,native_editing,ask,cookie_import,awake,desktop_tools,remote,whisper,side_questions,suggested_reply,task_summaries,pane_tabs,task_names,place_box ";
+        let list = " ghost_cursor,workers,editor,web_devtools,native_editing,ask,cookie_import,awake,desktop_tools,remote,whisper,side_questions,suggested_reply,task_summaries,pane_tabs,task_names,place_box ";
         assert_eq!(Features::parse_list(list).unwrap(), Features::all());
         assert_eq!(Features::parse_list("").unwrap(), Features(Vec::new()));
         assert_eq!(Features::parse_list("code_city,routines,place_box").unwrap(), Features(vec![Feature::PlaceBox]));
@@ -499,7 +511,8 @@ mod tests {
                     ("native_editing", false),
                     ("web_devtools", false),
                     ("editor", false),
-                    ("workers", false)
+                    ("workers", false),
+                    ("ghost_cursor", false)
                 ]
             );
             assert_eq!(m.palette.as_ref().map(|p| p.matches()), Some(Vec::new()), "flags, not commands");
@@ -524,7 +537,7 @@ mod tests {
         assert_eq!(wrong("place_box", &yes), None);
         assert_eq!(
             wrong("bookmarks", &yes).unwrap(),
-            "\"bookmarks\" is not a feature: the features are place_box, task_names, pane_tabs, task_summaries, suggested_reply, side_questions, whisper, remote, desktop_tools, awake, cookie_import, ask, native_editing, web_devtools, editor, workers"
+            "\"bookmarks\" is not a feature: the features are place_box, task_names, pane_tabs, task_summaries, suggested_reply, side_questions, whisper, remote, desktop_tools, awake, cookie_import, ask, native_editing, web_devtools, editor, workers, ghost_cursor"
         );
         assert_eq!(wrong("place_box", &serde_json::json!("on")).unwrap(), "\"place_box\" must be true or false");
         assert!(retired("tabs", &["tabs"]).unwrap().contains("stable now") && retired("routines", RETIRED).is_some());
