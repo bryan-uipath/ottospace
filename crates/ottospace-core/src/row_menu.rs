@@ -747,7 +747,7 @@ mod tests {
     const DOTS: Option<Rect> = Some(Rect { x: 280., y: 150., w: 20., h: 16. });
 
     /// A workspace of three tasks: its `▾` lists them as they joined, the one in front checked;
-    /// taking one puts it in front. Done leaves it off; one left, there is nothing to pick.
+    /// taking one puts it in front. Snoozed or done leaves it off; one left, there is nothing to pick.
     #[test]
     fn a_spaces_tasks_menu_puts_the_one_taken_in_front() {
         let mut m = Model::default();
@@ -767,7 +767,8 @@ mod tests {
         assert_eq!(m.row_menu_action(Some(0)), Some(take));
         m.update(Action::RowMenuChoose { index: Some(0) });
         assert_eq!((m.row_menu.is_none(), m.front(&of), m.space_stack(&of)), (true, Some(1), vec![1, 2, 3]));
-        m.update(Action::TaskDone { id: 2 });
+        m.update(Action::TaskAwait { id: 2 });
+        assert_eq!(m.space_picks(&of), [1, 3], "the rail could not put it in front");
         m.update(Action::TaskDone { id: 3 });
         m.update(Action::RowMenu { row: MenuOf::SpaceTasks(of), dots: DOTS, keys: true });
         assert!(m.row_menu.is_none(), "one task: nothing to pick");

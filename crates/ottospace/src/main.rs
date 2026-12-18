@@ -739,6 +739,8 @@ const RESTING_MODE: &str = "NORMAL";
 const MIN_SPACE: f32 = 72.;
 /// The least the selected space has: its title.
 const TITLED_SPACE: f32 = 150.;
+/// `N tasks ▾` on the selected space's item, with its gap.
+const TASKS_PILL: f32 = 72.;
 const MAX_SPACE: f32 = 220.;
 /// Narrower than this, a space not selected has no ×.
 const NARROW_SPACE: f32 = 100.;
@@ -9887,6 +9889,11 @@ impl Workspace {
         let others = shown.iter().filter(|space| !header && space.of != selected).count();
         let titled = usize::from(selected != Owner::Home);
         let selected_width = if room < BADGE_SPACE + TITLED_SPACE { MIN_SPACE } else { TITLED_SPACE };
+        // Several tasks: room for `N tasks ▾` and the badges past the first (11 points each), or
+        // a long title would clip them.
+        let picks = self.model.space_picks(&selected).len();
+        let stack = (picks.min(5).saturating_sub(1) * 11) as f32;
+        let selected_width = selected_width + if picks > 1 { TASKS_PILL + stack } else { 0. };
         let even = room / (others + titled).max(1) as f32;
         let share =
             if titled == 0 || even >= selected_width { even } else { (room - selected_width) / others.max(1) as f32 };
@@ -9983,7 +9990,8 @@ Open the conversation (⌘⇧R)"
                 // Its tasks' badges, the one in front first and on top, the others dimmed behind it.
                 (Glyph::Tasks, _) => {
                     let tasks = self.model.space_stack(&of);
-                    // The first (most urgent) carries the space's activity when no badge drawn says it.
+                    // The most urgent carries the space's activity when no badge drawn says it.
+                    let urgent = self.model.space_badges(&of).first().copied();
                     let space = self.model.space_activity(&of);
                     let badges: Vec<Div> = tasks
                         .iter()
@@ -9991,7 +9999,7 @@ Open the conversation (⌘⇧R)"
                         .take(if small { ((share - 18.) / 11.) as usize + 1 } else { 5 }.min(5))
                         .enumerate()
                         .filter_map(|(at, id)| {
-                            let least = if at == 0 { space } else { repo_dots::Activity::Idle };
+                            let least = if Some(*id) == urgent { space } else { repo_dots::Activity::Idle };
                             self.activity_badge(*id, 18., least, breath, &breathing)
                         })
                         .collect();
