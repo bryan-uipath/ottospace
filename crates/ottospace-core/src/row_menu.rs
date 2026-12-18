@@ -767,7 +767,7 @@ mod tests {
         assert_eq!(m.row_menu_action(Some(0)), Some(take));
         m.update(Action::RowMenuChoose { index: Some(0) });
         assert_eq!((m.row_menu.is_none(), m.front(&of), m.space_stack(&of)), (true, Some(1), vec![1, 2, 3]));
-        m.update(Action::TaskAwait { id: 2 });
+        m.update(Action::TaskAwait { id: 2, until: None });
         assert_eq!(m.space_picks(&of), [1, 3], "the rail could not put it in front");
         m.update(Action::TaskDone { id: 3 });
         m.update(Action::RowMenu { row: MenuOf::SpaceTasks(of), dots: DOTS, keys: true });
