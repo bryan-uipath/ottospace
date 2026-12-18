@@ -1,0 +1,75 @@
+name: GPUI Windows spike
+
+# Spike, not for merge (remote-workers plan, slice 3): builds spikes/gpui-windows on Windows, runs
+# it, and keeps its probe output and screenshots as an artifact.
+on:
+  workflow_dispatch:
+  push:
+    branches: [remote-workers-gpui-spike]
+
+permissions:
+  contents: read
+
+jobs:
+  spike:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Line endings
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust toolchain
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustc --version
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: spikes/gpui-windows
+          save-if: false
+      - name: Build
+        working-directory: spikes/gpui-windows
+        run: cargo build --locked
+      - name: Run and screenshot
+        working-directory: spikes/gpui-windows
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          New-Item -ItemType Directory -Force shots | Out-Null
+          function Shot($name) {
+            $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
+            $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            $g.CopyFromScreen($b.Left, $b.Top, 0, 0, $bmp.Size)
+            $bmp.Save("shots/$name.png")
+            return $bmp
+          }
+          $before = Shot before
+          $p = Start-Process -FilePath target\debug\gpui-windows-spike.exe -RedirectStandardOutput out.txt -RedirectStandardError err.txt -PassThru
+          Start-Sleep -Milliseconds 2200
+          $d1 = Shot during-1
+          Start-Sleep -Milliseconds 600
+          $d2 = Shot during-2
+          if (-not $p.WaitForExit(60000)) { $p.Kill(); "spike: still running after 60 s, killed" }
+          "exit code: $($p.ExitCode)"
+          Get-Content out.txt
+          "--- stderr (tail)"
+          Get-Content err.txt -Tail 40
+          # Transparency: under the overlay, away from the glyph's path, the backdrop's colour (#1f8a70)
+          # shows (physical pixels: 96 dpi on the runner); outside the backdrop, the screen as before.
+          $inBackdrop = $d1.GetPixel(130, 660)
+          $outside = $d1.GetPixel(1200, 150); $outsideBefore = $before.GetPixel(1200, 150)
+          "pixel in the backdrop under the overlay: $inBackdrop"
+          "pixel outside the backdrop: during $outside, before $outsideBefore"
+          "screen: $($before.Width)x$($before.Height)"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: gpui-windows-spike
+          path: |
+            spikes/gpui-windows/shots
+            spikes/gpui-windows/out.txt
+            spikes/gpui-windows/err.txt
