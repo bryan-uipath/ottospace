@@ -241,8 +241,8 @@ fn read(
     if text.len() > 1_000_000 || text.contains('\0') {
         return None;
     }
-    let lines = text.lines().count().max(1);
     let mut parts = scopes(rel, &text).unwrap_or_default();
+    let source = Source::new(text, &mut parts);
     if let (Some(base), Some((ancestor, head))) = (base, &revisions) {
         let rels: Vec<_> = base
             .from
@@ -252,10 +252,10 @@ fn read(
             .chain([rel])
             .collect();
         if let Ok(patch) = crate::viewer::git_patch(top.to_str()?, &["-M", ancestor, head], &rels) {
-            parts.extend(edits(patch, lines));
+            parts.extend(edits(patch, source.rows.len()));
         }
     }
-    Some((Source::new(text, &mut parts), parts, revisions))
+    Some((source, parts, revisions))
 }
 
 impl Workspace {
@@ -281,8 +281,8 @@ impl Workspace {
         camera.zoom_face(
             view,
             factor,
-            f32::from(p.x - b.left()) / f32::from(b.size.width),
-            f32::from(p.y - b.top()) / f32::from(b.size.height),
+            [f32::from(p.x - b.left()) / f32::from(b.size.width), f32::from(p.y - b.top()) / f32::from(b.size.height)],
+            drawn.picture(place)?.scene.blocks.get(place.roof.as_ref()?.block)?.interior(),
             tile.axis,
             tile.plane,
         )
@@ -330,7 +330,8 @@ impl Workspace {
                 made.scene.interior_view(made.scene.blocks[block].interior(), from)
             }
         });
-        if !target.group && (window.is_some() || (made.key.view().zoom < 0.95 && large(made, block, place.bounds))) {
+        if !target.group && (window.is_some() || (made.key.view().zoom < 0.95 && broad_roof(made, block, place.bounds)))
+        {
             let plan = Arc::downgrade(&made.plan);
             let base = self.model.city_base(at, id.trim_end_matches('/'));
             if window.is_none()
@@ -343,6 +344,9 @@ impl Workspace {
             {
                 return;
             }
+            let fallback = window.zip(view).and_then(|(w, expected)| {
+                Some((w.window_handle(), expected, made.scene.folder_view(&made.plan, &id, from)?))
+            });
             let dir = made.key.dir.clone();
             let requested = Instant::now();
             let roots = self.model.checkout_roots();
@@ -351,7 +355,7 @@ impl Workspace {
                     plan,
                     source: Source::default(),
                     block,
-                    turn: (from.yaw / 90.).round() as i32,
+                    turn: from.quarter_turn(),
                     revisions: None,
                     requested,
                     base: base.clone(),
@@ -360,6 +364,28 @@ impl Workspace {
             }
             cx.spawn(async move |this, cx| {
                 let result = cx.background_executor().spawn(async move { read(dir, id, base, roots) }).await;
+                // A binary or unavailable file has only a roof. Never undo a later camera gesture.
+                if result.is_none()
+                    && let Some((handle, expected, to)) = fallback
+                {
+                    let _ = handle.update(cx, |_, window, cx| {
+                        this.update(cx, |this, cx| {
+                            if this.model.city_view(at) == expected
+                                && this
+                                    .city_drawn
+                                    .borrow()
+                                    .places
+                                    .get(&floor)
+                                    .and_then(|p| p.roof.as_ref())
+                                    .is_some_and(|r| r.requested == requested)
+                            {
+                                let current = this.eased_view(at, expected);
+                                this.frame_inspection(at, current, to, window, cx);
+                            }
+                        })
+                    });
+                    return;
+                }
                 let _ = this.update(cx, |this, cx| {
                     if let Some((source, parts, revisions)) = result
                         && let Some(roof) = this
@@ -371,9 +397,7 @@ impl Workspace {
                             .filter(|r| r.requested == requested)
                     {
                         roof.parts = parts;
-
                         roof.source = source;
-
                         roof.revisions = revisions;
                         cx.notify();
                     }
@@ -383,21 +407,37 @@ impl Workspace {
         }
         drop(drawn);
         if let (Some(view), Some(window)) = (view, window) {
-            self.city_step(at, CameraStep::Frame(view), window, cx);
-            if !crate::dial::calm() {
-                self.city_ease.set(Some((at, from, Instant::now(), EASE)));
-            }
+            self.frame_inspection(at, from, view, window, cx);
+        }
+    }
+
+    fn frame_inspection(&mut self, at: At, from: View, view: View, window: &Window, cx: &mut Context<Self>) {
+        self.city_step(at, CameraStep::Frame(view), window, cx);
+        if !crate::dial::calm() {
+            self.city_ease.set(Some((at, from, Instant::now(), EASE)));
         }
     }
 }
 
 fn large(made: &Made, i: usize, b: Bounds<Pixels>) -> bool {
+    let Some(camera) = made.scene.camera else { return false };
+    let Some(block) = made.scene.blocks.get(i) else { return false };
+    let volume = block.interior();
+    if let Some([_, _, _, h]) = camera.inspection(volume).bounds(&volume)
+        && h * f32::from(b.size.height) > 160.
+    {
+        return true;
+    }
+    broad_roof(made, i, b)
+}
+
+fn broad_roof(made: &Made, i: usize, b: Bounds<Pixels>) -> bool {
     made.scene.outline(i).is_some_and(|corners| {
         let edge = |j: usize| {
             ((corners[0].0 - corners[j].0) * f32::from(b.size.width))
                 .hypot((corners[0].1 - corners[j].1) * f32::from(b.size.height))
         };
-        edge(1).max(edge(3)) > 115.
+        edge(1).min(edge(3)) > 140.
     })
 }
 
@@ -425,7 +465,7 @@ pub(super) fn paint(
     made: &Made,
     window: &mut Window,
     cx: &mut gpui::App,
-    shape: &impl Fn(&str, Hsla, f32, &mut Window) -> gpui::ShapedLine,
+    shape: &impl Fn(&str, Hsla, f32, bool, &mut Window) -> gpui::ShapedLine,
 ) -> Vec<Tile> {
     let Some(roof) = &place.roof else { return vec![] };
     let i = roof.block;
@@ -436,6 +476,7 @@ pub(super) fn paint(
     }
     let Some(camera) = s.camera else { return vec![] };
     let block = s.blocks[i].interior();
+    let camera = camera.inspection(block);
     let turn = roof.turn.rem_euclid(4);
     let world = |u: f32, row: f32, v: f32| {
         let (a, c) = match turn {
@@ -468,8 +509,30 @@ pub(super) fn paint(
     let spacing = span / roof.source.rows.len() as f32;
     let code = spacing > 21.;
     let detail = ((spacing - 13.) / 10.).clamp(0., 1.);
-    let relief = 0.069 - 0.055 * detail;
-    let backing = 0.19 + 0.21 * detail;
+    let scale = (31. / roof.source.rows.len() as f32).min(1.);
+    let relief = (0.069 - 0.055 * detail) * scale;
+    let backing = 0.44 - (0.25 - 0.21 * detail) * scale;
+    // Perspective changes row spacing. Search the projected baselines once for the file.
+    let left = b.center().x - (b.size.width * 0.24).min(px(280.));
+    let baseline = |y| {
+        let a = project(world(0., y, 0.44))?;
+        let c = project(world(1., y, 0.44))?;
+        let fraction = (f32::from(left + px(76.) - a.x) / f32::from(c.x - a.x)).clamp(0., 1.);
+        Some(a.y + (c.y - a.y) * fraction)
+    };
+    let first_at = |edge| {
+        let (mut lo, mut hi) = (0, roof.source.rows.len());
+        while lo < hi {
+            let mid = (lo + hi) / 2;
+            if baseline(mid as f32 + 0.5).is_some_and(|y| y < edge) {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        lo
+    };
+    let visible = if code { first_at(b.top())..first_at(b.bottom()) } else { 0..0 };
     let mut labels = Vec::new();
     let minimum = remaining.map(|n| (5.0_f32 / span).min(1. / n.max(1) as f32) * roof.source.rows.len() as f32);
     for (index, part) in roof.parts.iter().enumerate() {
@@ -487,13 +550,13 @@ pub(super) fn paint(
             d = d.max(t + min).min(limit);
             prev[lane] = d;
             let x = 0.9 + lane as f32 * 0.05;
-            (x, x + 0.044, backing, 0.48)
+            (x, x + 0.044, backing, 0.44 + 0.04 * scale)
         } else {
             t += 0.045;
             d -= 0.045;
             let front = 0.44 + depth * relief;
             (
-                0.015 + depth * relief,
+                0.015 + depth * (0.069 - 0.055 * detail),
                 0.88 - depth * 0.012,
                 if part.depth == 0 { backing } else { front - relief },
                 front,
@@ -567,19 +630,19 @@ pub(super) fn paint(
             if leading * (count as f32) < 15. || width < 30. {
                 continue;
             }
-            let first =
-                if code { ((f32::from(b.top() - a.y) / leading) as usize).saturating_sub(2).min(count) } else { 0 };
-            let last = if code { count.min(first + 96) } else { 1 };
-            for n in first..last {
-                let row = part.start + n;
+            let rows = if code {
+                part.start.max(visible.start)..part.end.min(visible.end)
+            } else {
+                part.start..part.start + 1
+            };
+            for row in rows {
                 let y = if code { row as f32 + 0.5 } else { t + (0.5 * (d - t)).min((12. / leading).max(0.5)) };
                 let Some(mut anchor) = project(world(l, y, front)) else { continue };
                 if code {
-                    // Align baselines across depth changes, especially at closing braces.
-                    let Some(baseline) = project(world(0.10, y, 0.45)) else { continue };
-                    anchor.y = baseline.y;
+                    let Some(y) = baseline(y) else { continue };
+                    anchor.y = y;
                 }
-                anchor.x = anchor.x.max(b.left());
+                anchor.x = anchor.x.max(left);
                 let Some(right) = project(world(r, y, front)) else { continue };
                 let width = f32::from(right.x.min(b.right()) - anchor.x);
                 if !b.contains(&anchor) || width < 30. {
@@ -594,18 +657,7 @@ pub(super) fn paint(
                     part.label.clone()
                 };
                 let typeset = |text: &str, window: &mut Window| {
-                    if !code {
-                        return shape(text, gpui::white(), 13., window);
-                    }
-                    let run = TextRun {
-                        len: text.len(),
-                        font: gpui::font("Menlo"),
-                        color: gpui::white(),
-                        background_color: None,
-                        underline: None,
-                        strikethrough: None,
-                    };
-                    window.text_system().shape_line(text.to_string().into(), px(14.), &[run], None)
+                    shape(text, gpui::white(), if code { 14. } else { 13. }, code, window)
                 };
                 let mut line = typeset(&text, window);
                 if let Some(end) = line.index_for_x(px(width - 27.))
@@ -633,7 +685,7 @@ pub(super) fn paint(
             None => format!("{file}    ·    Zoom for code · Double-click to open"),
         };
         if !info.contains(char::is_control) {
-            let line = shape(&info, gpui::white(), 13., window);
+            let line = shape(&info, gpui::white(), 13., false, window);
             if line.width + px(32.) < b.size.width {
                 let origin = point(b.center().x - line.width * 0.5, b.top() + px(16.));
                 window.paint_quad(

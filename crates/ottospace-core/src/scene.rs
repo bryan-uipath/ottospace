@@ -201,6 +201,10 @@ impl View {
         }
     }
 
+    pub fn quarter_turn(self) -> i32 {
+        (self.yaw / 90.).round() as i32
+    }
+
     fn nearest(&self) -> f32 {
         if self.elevation > 0. { 0.002 } else { ZOOM_RANGE.0 }
     }
@@ -686,16 +690,44 @@ impl Camera {
         std::array::from_fn(|i| f[i] + r[i] * dx + u[i] * dy)
     }
 
-    /// Scale the eye and target about the point on a vertical face under the cursor.
-    pub fn zoom_face(&self, view: View, factor: f32, x: f32, y: f32, axis: usize, plane: f32) -> Option<View> {
-        let ray = self.ray(x, y);
-        let t = (plane - self.eye.get(axis)?) / ray[axis];
+    /// Keep the whole stack ahead of the lens at reading distance. Narrowing the
+    /// field of view preserves the scale at the target as the eye backs away.
+    pub fn inspection(self, block: Block) -> Self {
+        let offset = sub(self.eye, self.target);
+        let distance = dot(offset, offset).sqrt();
+        let scale = (1.6 * (block.max[1] - block.min[1]) / distance).max(1.);
+        let eye = std::array::from_fn(|i| self.target[i] + offset[i] * scale);
+        let fov = 2. * ((self.fov * 0.5).tan() / scale).atan();
+        Self { eye, fov, ..self }
+    }
+
+    /// Keep the same point under the cursor as both distance and field of view change.
+    pub fn zoom_face(
+        &self,
+        view: View,
+        factor: f32,
+        cursor: [f32; 2],
+        block: Block,
+        axis: usize,
+        plane: f32,
+    ) -> Option<View> {
+        let lens = self.inspection(block);
+        let ray = lens.ray(cursor[0], cursor[1]);
+        let t = (plane - lens.eye.get(axis)?) / ray[axis];
         if !t.is_finite() || t <= 0. {
             return None;
         }
-        let delta = |i: usize| self.eye[i] + t * ray[i] - self.target[i];
-        let mut to = view.zoomed(factor, [view.pan[0] + delta(0), view.pan[1] + delta(2)]);
-        to.elevation += (1. - to.zoom / view.zoom) * delta(1);
+        let delta = |i: usize| lens.eye[i] + t * ray[i] - lens.target[i];
+        // Auto-inspection may start at the ground camera's zoom limit.
+        let mut to = View { elevation: view.elevation.max(f32::EPSILON), ..view }.zoomed(factor, view.pan);
+        let ratio = to.zoom / view.zoom;
+        let eye = std::array::from_fn(|i| self.target[i] + (self.eye[i] - self.target[i]) * ratio);
+        let next = Self { eye, ..*self }.inspection(block);
+        let depth = dot(sub(lens.target, lens.eye), lens.axes().2);
+        let shift = 1. - ratio * depth / (t - (t - depth) * (next.fov * 0.5).tan() / (lens.fov * 0.5).tan());
+        to.pan = [view.pan[0] + shift * delta(0), view.pan[1] + shift * delta(2)];
+        let rise = shift * delta(1);
+        to.elevation = view.elevation + if ratio > 1. { rise.min(0.) } else { rise };
         Some(to.clamped())
     }
 
@@ -719,7 +751,7 @@ impl Block {
 
 impl Scene {
     pub fn interior_view(&self, area: Block, view: View) -> Option<View> {
-        let yaw = (view.yaw / 90.).round() * 90. + 22.;
+        let yaw = view.quarter_turn() as f32 * 90. + 22.;
         self.frame_area(area, View { yaw, pitch: 19., ..view }, Some((area.min[1] + area.max[1]) * 0.5))
     }
 
@@ -742,8 +774,11 @@ impl Scene {
         let height = area.max[1];
         // Face a file squarely from above, turning at most 45 degrees. Keep a district's bearing.
         let file = area.place.and_then(|i| plan.places.get(i)).is_some_and(|p| !p.group && p.id == folder);
-        let view =
-            if file { View { yaw: (view.yaw / 90.).round() * 90., pitch: view.pitch.max(72.), ..view } } else { view };
+        let view = if file {
+            View { yaw: view.quarter_turn() as f32 * 90., pitch: view.pitch.max(72.), ..view }
+        } else {
+            view
+        };
         if file {
             area.min[1] = height;
         }
@@ -1387,10 +1422,27 @@ mod tests {
         let [x, y, w, h] = camera.bounds(&block).unwrap();
         assert!(x > 0. && y > 0. && x + w < 1. && y + h < 1.);
         let point = block.min;
-        let (u, v) = camera.project(point).unwrap();
-        let to = camera.zoom_face(view, 0.45, u, v, 2, point[2]).unwrap();
-        let (a, b) = fit.camera(&to, 1.6).project(point).unwrap();
+        let (u, v) = camera.inspection(block).project(point).unwrap();
+        let to = camera.zoom_face(view, 0.15, [u, v], block, 2, point[2]).unwrap();
+        let (a, b) = fit.camera(&to, 1.6).inspection(block).project(point).unwrap();
         assert!((a - u).abs() < 1e-4 && (b - v).abs() < 1e-4);
+        // A thousand-line function must still project once each line has room for text.
+        let close = fit.camera(&View { zoom: 0.002, ..view }, 1.6).inspection(block);
+        let [_, _, _, height] = close.bounds(&block).unwrap();
+        assert!(height * 800. / 1000. > 21.);
+    }
+
+    #[test]
+    fn an_auto_opened_face_can_zoom_past_the_ground_limit() {
+        let atlas = crate::atlas::atlas(&crate::atlas::repo(&[("x.rs".into(), 100)]));
+        let view = View { zoom: ZOOM_RANGE.0, ..View::default() };
+        let s = scene(&atlas, &[], 1.6, &view);
+        let block = s.blocks.last().unwrap().interior();
+        let camera = s.camera.unwrap();
+        let point = block.top();
+        let (u, v) = camera.inspection(block).project(point).unwrap();
+        let to = camera.zoom_face(view, 0.7, [u, v], block, 1, point[1]).unwrap();
+        assert!(to.elevation > 0. && to.zoom < view.zoom);
     }
 
     #[test]

@@ -3522,10 +3522,10 @@ fn paint(
         return;
     }
     let style = window.text_style();
-    let shape = |text: &str, color: Hsla, size: f32, window: &mut Window| {
+    let typeset = |text: &str, color: Hsla, size: f32, code: bool, window: &mut Window| {
         let run = TextRun {
             len: text.len(),
-            font: style.font(),
+            font: if code { gpui::font(crate::terminal::font_family()) } else { style.font() },
             color,
             background_color: None,
             underline: None,
@@ -3533,6 +3533,7 @@ fn paint(
         };
         window.text_system().shape_line(text.to_string().into(), px(size), &[run], None)
     };
+    let shape = |text: &str, color, size, window: &mut Window| typeset(text, color, size, false, window);
     let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
     // Names by `city_labels`: the things large enough on screen, the largest shaped, placed with
     // no overlap and clear of the hints. One with a line break is not named: `shape_line` takes one.
@@ -3551,7 +3552,7 @@ fn paint(
         Vec::new()
     } else {
         window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
-            roof::paint(&drawn.places[&floor], made, window, cx, &shape)
+            roof::paint(&drawn.places[&floor], made, window, cx, &typeset)
         })
     };
     let mut marks: Vec<(&Mark, [f32; 4])> = (made.marks.iter())
