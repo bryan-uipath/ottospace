@@ -163,17 +163,33 @@ pub fn children(pid: i32) -> Vec<i32> {
     pids[..count].iter().copied().filter(|pid| *pid > 0).collect()
 }
 
-/// `RUSAGE_INFO_V0` (`<sys/resource.h>`): a 16-byte uuid, then `u64`s; `ri_phys_footprint` is the
-/// 8th of them, what Activity Monitor's Memory and jetsam count (compressed pages too, unlike RSS).
+/// `RUSAGE_INFO_V0` and its `struct rusage_info_v0` (`<sys/resource.h>`). `phys_footprint` is what
+/// Activity Monitor's Memory and jetsam count (compressed pages too, unlike RSS).
 const RUSAGE_V0: c_int = 0;
-const FOOTPRINT_AT: usize = 9;
+
+#[repr(C)]
+#[derive(Default)]
+struct RusageV0 {
+    uuid: [u8; 16],
+    times: [u64; 2],
+    wakeups: [u64; 2],
+    pageins: u64,
+    wired: u64,
+    resident: u64,
+    phys_footprint: u64,
+    start_end: [u64; 2],
+}
+const _: () = assert!(size_of::<RusageV0>() == 96);
 
 /// The physical footprint of process `pid`, in bytes. `None`: it is gone, or another user's.
 pub fn footprint(pid: i32) -> Option<u64> {
-    let mut info = [0u64; 11];
-    // SAFETY: `rusage_info_v0` is 88 bytes, the buffer's size; the kernel writes no more.
-    let read = unsafe { proc_pid_rusage(pid, RUSAGE_V0, info.as_mut_ptr().cast()) };
-    (pid > 0 && read == 0).then_some(info[FOOTPRINT_AT])
+    if pid <= 0 {
+        return None;
+    }
+    let mut info = RusageV0::default();
+    // SAFETY: the buffer is a whole `rusage_info_v0`, all the kernel writes for this flavor.
+    let read = unsafe { proc_pid_rusage(pid, RUSAGE_V0, (&raw mut info).cast()) };
+    (read == 0).then_some(info.phys_footprint)
 }
 
 /// The most processes `tree` reads: a fork bomb's tree is not walked to its end.
