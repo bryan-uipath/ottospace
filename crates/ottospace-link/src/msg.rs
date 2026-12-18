@@ -1,0 +1,321 @@
+//! What crosses the link, inside a session. Our own types: `ottospace-agents`' `Event` and `Input`
+//! are converted to and from these by a `match` with no wildcard (the adapter, a later slice), so
+//! a new variant there fails to compile until it is carried here. Changes only by adding.
+
+use serde::{Deserialize, Serialize};
+
+use crate::Key;
+use crate::pairing::PinState;
+
+/// The main's id for a job: random, from the shell. The worker keys its journal by it.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct JobId(pub String);
+
+/// The worker's number for one pending approval.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Ticket(pub u64);
+
+/// The worker, during pairing: what the main's screen shows beside the digits.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkerHello {
+    pub name: String,
+    pub os: String,
+    pub arch: String,
+    /// What it will allow, one line each, as its screen shows it.
+    pub policy: Vec<String>,
+}
+
+/// Pairing, worker to main.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "t", rename_all = "snake_case")]
+pub enum PairToMain {
+    Request {
+        hello: WorkerHello,
+    },
+    /// The worker's nonce, sent after the main's commitment.
+    Nonce {
+        nonce: Key,
+    },
+    /// The worker's user pressed Allow. `hash`: the handshake's.
+    Confirm {
+        hash: Key,
+    },
+    /// Its pin is written (pending).
+    Paired,
+    Reject,
+}
+
+/// Pairing, main to worker.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "t", rename_all = "snake_case")]
+pub enum PairToWorker {
+    /// `commit`: to the main's nonce, revealed after the worker's.
+    Hello {
+        name: String,
+        commit: Key,
+    },
+    Reveal {
+        nonce: Key,
+    },
+    /// The main's user pressed Pair, after the worker's Allow.
+    Confirm {
+        hash: Key,
+    },
+    Paired,
+    Reject,
+}
+
+/// The worker's first message after `IK`. `pairing` and `pin`: its pin, for reconciliation.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Hello {
+    pub pairing: Key,
+    pub pin: PinState,
+    pub version: u32,
+    pub os: String,
+    pub arch: String,
+    pub runners: Vec<String>,
+    pub aliases: Vec<String>,
+    pub apps: Vec<String>,
+    pub policy_rev: u64,
+}
+
+/// A user's answer to a pending approval. Bound to the request: a stale one is refused.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Answer {
+    pub job: JobId,
+    pub ticket: Ticket,
+    /// The request's digest, as the worker sent it in `Pending`.
+    pub digest: Key,
+    pub policy_rev: u64,
+    /// Unix milliseconds, the main's clock.
+    pub expires: u64,
+    pub answer: Reply,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "t", rename_all = "snake_case")]
+pub enum Reply {
+    Allow,
+    Deny {
+        message: Option<String>,
+    },
+    /// One answer per question, in order.
+    Questions {
+        answers: Vec<String>,
+    },
+}
+
+/// Main to worker, after `Welcome`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "t", rename_all = "snake_case")]
+pub enum ToWorker {
+    /// `paired`: its pin matched ours; else both discard and pair again.
+    Welcome {
+        paired: bool,
+    },
+    /// `alias`: one of the worker's folders, never a path. No argv: the worker builds it.
+    /// `policy_rev`: the policy the main chose under; another is `Rejected { reason: Stale }`.
+    Start {
+        job: JobId,
+        runner: String,
+        model: Option<String>,
+        alias: String,
+        mode: Option<String>,
+        prompt: String,
+        policy_rev: u64,
+    },
+    /// Go on with the job's session. Never a session id: the worker bound it to the job.
+    Resume {
+        job: JobId,
+    },
+    /// Text only: images stay where they are. `op`: journalled, so a retry is applied once.
+    Send {
+        job: JobId,
+        op: u64,
+        text: String,
+    },
+    Answer(Answer),
+    Interrupt {
+        job: JobId,
+    },
+    Stop {
+        job: JobId,
+    },
+    /// Events up to `seq` are in.
+    Ack {
+        job: JobId,
+        seq: u64,
+    },
+    /// The lease goes on for these jobs.
+    Renew {
+        jobs: Vec<JobId>,
+    },
+    /// The main forgot the worker: its jobs end.
+    Revoke,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "t", rename_all = "snake_case")]
+pub enum Rejection {
+    /// The alias is not one of the worker's.
+    Alias,
+    /// The runner, model or mode is not allowed or not installed.
+    Runner,
+    /// The same job id came with other content.
+    Conflict,
+    /// The answer's digest, policy revision or expiry no longer matches.
+    Stale,
+    Policy,
+}
+
+/// The worker's reading of itself. Percentages; `disk`: free and total bytes.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Vitals {
+    pub cpu: u8,
+    pub memory: u8,
+    pub disk: (u64, u64),
+    pub on_battery: bool,
+    pub locked: bool,
+    pub jobs: Vec<JobId>,
+}
+
+/// One pending approval, resent after every reconnect.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Pending {
+    pub ticket: Ticket,
+    pub digest: Key,
+    pub tool: String,
+    pub label: String,
+    pub detail: String,
+    pub questions: Vec<String>,
+}
+
+/// Worker to main.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "t", rename_all = "snake_case")]
+pub enum ToMain {
+    Hello(Hello),
+    Vitals(Vitals),
+    Accepted {
+        job: JobId,
+    },
+    Rejected {
+        job: JobId,
+        reason: Rejection,
+    },
+    Ev {
+        job: JobId,
+        seq: u64,
+        event: Event,
+    },
+    Pending {
+        job: JobId,
+        pending: Vec<Pending>,
+    },
+    /// Events `from..to` are gone from the ring: a `Snapshot` follows.
+    Gap {
+        job: JobId,
+        from: u64,
+        to: u64,
+    },
+    Snapshot {
+        job: JobId,
+        seq: u64,
+        running: bool,
+        last_turn: String,
+    },
+    Exited {
+        job: JobId,
+        code: Option<i32>,
+        signal: Option<i32>,
+    },
+    /// A routine's run, bounded: the main checks them before it writes them.
+    Artifacts {
+        job: JobId,
+        verdict: String,
+        report: String,
+        notes: String,
+    },
+}
+
+/// A runner's event, as the link carries it. `ottospace-agents`' `Event`, its text untrusted, with
+/// no image: frames stay on the worker. `station`, `status` and `by` are names. No session id:
+/// the worker binds it to the job. Side questions come later.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "t", rename_all = "snake_case")]
+pub enum Event {
+    Started {
+        model: Option<String>,
+        mode: Option<String>,
+    },
+    TurnStarted,
+    TextDelta {
+        text: String,
+    },
+    Text {
+        text: String,
+    },
+    ToolStart {
+        id: String,
+        parent: Option<String>,
+        tool: String,
+        station: String,
+        label: String,
+        detail: String,
+    },
+    ToolEnd {
+        id: String,
+        failed: bool,
+        output: String,
+    },
+    Subtask {
+        id: Option<String>,
+        description: String,
+    },
+    SubtaskEnded {
+        id: Option<String>,
+        status: String,
+        summary: String,
+    },
+    Note {
+        text: String,
+    },
+    DeniedBy {
+        tool: String,
+        by: String,
+    },
+    ModelFallback {
+        from: Option<String>,
+        to: String,
+    },
+    /// The approval itself comes as `ToMain::Pending`.
+    Permission {
+        ticket: Ticket,
+    },
+    AutoDenied {
+        tool: String,
+        label: String,
+        reason: String,
+        detail: String,
+    },
+    PermissionClosed {
+        ticket: Ticket,
+    },
+    Usage {
+        context: Option<u64>,
+        window: Option<u64>,
+        cost_micro_usd: Option<u64>,
+        output: Option<u64>,
+    },
+    Compaction,
+    TurnFinished {
+        outcome: String,
+    },
+    Error {
+        kind: String,
+        retrying: bool,
+    },
+    Unknown {
+        kind: String,
+    },
+}
