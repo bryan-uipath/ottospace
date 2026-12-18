@@ -1,5 +1,5 @@
 <!doctype html>
-<html><head><meta charset="utf-8"><title>Curtain: three designs</title>
+<html><head><meta charset="utf-8"><title>Curtain: designs</title>
 <style>
   :root { color-scheme: dark; }
   body { margin: 0; background: #111214; color: #d8d8dc; font: 13px/1.45 -apple-system, system-ui, sans-serif; }
@@ -26,7 +26,7 @@
 </style></head>
 <body>
 <header>
-  <h1>Curtain: three designs</h1>
+  <h1>Curtain: designs</h1>
   <label><input type="checkbox" id="rm"> Reduce Motion</label>
   <label><input type="checkbox" id="pupils"> Pupils (off: shape only)</label>
   <button id="reset">Draw all curtains again</button>
@@ -59,7 +59,7 @@ const DESIGNS = [
     pointerSquint: false, wrong: 'shake3side', counts: true,
     caption: '', city: true, prompt: 'Touch ID · type PIN',
     notes: ['Opus\'s curtain: blur + 75% black, counts always on, no caption', 'Behind it, a faint code city: agents hop between buildings, lighting the one they work on; the one that needs you pulses amber', 'Eyes hidden; every so often they fade in, look left, look right, blink, fade out (every 5–10 s here; slower for real)',
-            'Key or click: the eyes fade in at once, squinting, and follow the pointer while the prompt is up', 'No input for 5 s: the prompt goes and the eyes fade back out'] },
+            'Key or click: the eyes fade in at once, squinting, and follow the pointer while the prompt is up', 'No input for 5 s: the prompt goes and the eyes fade back out', 'Reduce Motion: no peeks; the face shows only with the prompt, still'] },
   { key: 'opus', title: 'Opus · “Curtain”',
     curtain: el => { el.style.backdropFilter = 'blur(14px)'; el.style.background = 'rgba(0,0,0,.75)'; },
     eye: '#ecebe8', pupil: '#16171b', brow: '#ecebe8', shape: 'round', rim: null,
@@ -123,6 +123,7 @@ function stir(s, kind) {
   const now = performance.now(); s.lastInput = now;
   if (s.lifted) return;
   if (kind === 'pointer') {
+    if (s.d.peek && s.prompt && now < s.awakeUntil) s.awakeUntil = now + PEEK.awakeMs;
     if (s.d.pointerSquint && now > s.squintUntil - 1500) s.squintUntil = now + 2000;
     if (s.d.raiseBrow) s.browRaise = 1;
   } else {
@@ -141,7 +142,7 @@ function fades(s, now) {
   const clamp = v => Math.max(0, Math.min(1, v));
   if (s.wink) {
     const t = now - s.wink - FADE.winkMs;
-    return [1 - clamp(t / FADE.curtainOut), 1 - clamp(t / FADE.eyesOut)];
+    return [1 - clamp((t - FADE.eyesOut) / FADE.curtainOut), 1 - clamp(t / FADE.eyesOut)];
   }
   const t = now - s.shownAt;
   return [clamp(t / FADE.curtainIn), clamp((t - FADE.eyesDelay) / FADE.eyesIn)];
@@ -152,6 +153,7 @@ const PEEK = { left: 500, right: 1300, center: 2100, blink: 2300, out: 2900, tot
 function peek(s, now, dt, rm, inside, r, cx, cy, W, H) {
   const awake = now < s.awakeUntil;
   if (awake) s.nextPeek = s.awakeUntil + rnd(...PEEK.every);
+  else if (rm) s.peekAt = 0;
   else if (!s.peekAt && now > s.nextPeek) { s.peekAt = now; s.peekBlinked = false; }
   const t = s.peekAt ? now - s.peekAt : -1;
   if (t > PEEK.total) { s.peekAt = 0; s.nextPeek = now + rnd(...PEEK.every); }
@@ -178,12 +180,12 @@ document.addEventListener('keydown', e => {
   e.preventDefault(); stir(s, 'key');
   if (/^[0-9]$/.test(e.key) && s.pin.length < 8) { s.pin += e.key; s.msg = ''; }
   else if (e.key === 'Backspace') s.pin = s.pin.slice(0, -1);
-  else if (e.key === 'Enter') { if (s.pin === '1234') unlock(s); else wrong(s); s.pin = ''; }
-  else if (e.key === 'Escape') { s.prompt = false; s.pin = ''; s.msg = ''; }
+  else if (e.key === 'Enter') { if (s.pin === '1234' || (s.d.key === 'fable' && !s.pin)) unlock(s); else wrong(s); s.pin = ''; }
+  else if (e.key === 'Escape') { if (s.d.key === 'astra') unlock(s); else { s.prompt = false; s.pin = ''; s.msg = ''; } }
 });
 document.addEventListener('mousemove', e => { pointer = { x: e.clientX, y: e.clientY }; });
 document.getElementById('reset').onclick = () => screens.forEach(s => {
-  Object.assign(s, { lifted: false, prompt: false, pin: '', wrongs: 0, wink: 0, msg: '', lastInput: performance.now(), shownAt: performance.now() });
+  Object.assign(s, { lifted: false, prompt: false, pin: '', wrongs: 0, wink: 0, msg: '', lastInput: performance.now(), shownAt: performance.now(), peekA: 0, peekAt: 0, awakeUntil: 0, nextPeek: performance.now() + 1500 });
   s.screen.classList.remove('lifted');
 });
 
@@ -208,7 +210,7 @@ function frame(s, now) {
   const inside = pointer.x >= r.left && pointer.x <= r.right && pointer.y >= r.top && pointer.y <= r.bottom;
 
   const dt = s.lastFrame ? now - s.lastFrame : 0; s.lastFrame = now;
-  const awake = d.peek && peek(s, now, dt, rm, inside, r, cx, cy, W, H);
+  const awake = d.peek && now < s.awakeUntil;
   // Gaze target: pointer when inside, else idle darts.
   const squint = now < s.squintUntil || awake, side = now < s.sideUntil;
   if (side) s.tgt = { x: d.keySnapToPointer && now < s.sideUntil - 2000 && inside ? clampG((pointer.x - r.left - cx) / (W * .25)) : 1, y: 0 };
@@ -223,7 +225,7 @@ function frame(s, now) {
   } else if (rm && !inside) s.tgt = { x: 0, y: 0 };
   if (s.pairAt && now > s.pairAt) { s.tgt = { x: -s.tgt.x * (d.doubleTake ? .4 : 1), y: s.tgt.y }; s.pairAt = 0; }
   if (d.keyCenter && squint && s.prompt && now - s.lastInput < 300) s.tgt = { x: 0, y: 0 };
-  if (d.peek) peek(s, now, 0, rm, inside, r, cx, cy, W, H);
+  if (d.peek) peek(s, now, dt, rm, inside, r, cx, cy, W, H);
   const gk = rm ? 1 : Math.min(1, 16 / d.saccade * .6);
   s.gaze.x = ease(s.gaze.x, s.tgt.x, gk); s.gaze.y = ease(s.gaze.y, s.tgt.y, gk);
 
@@ -366,12 +368,12 @@ function drawCity(ctx, s, now, W, H, rm) {
   for (const a of s.agents) {
     if (a.working) {
       const [bx, by] = top(a.to);
-      ctx.strokeStyle = a.c; ctx.globalAlpha *= .6; ctx.lineWidth = 1.5; line(ctx, a.x, a.y, bx, by); ctx.globalAlpha /= .6;
+      ctx.save(); ctx.strokeStyle = a.c; ctx.globalAlpha *= .6; ctx.lineWidth = 1.5; line(ctx, a.x, a.y, bx, by); ctx.restore();
     }
     if (a.needs && !rm) {
       const p = (now % 1600) / 1600;
-      ctx.strokeStyle = a.c; ctx.lineWidth = 2; ctx.globalAlpha *= 1 - p;
-      ctx.beginPath(); ctx.arc(a.x, a.y, W * .008 + p * W * .02, 0, Math.PI * 2); ctx.stroke(); ctx.globalAlpha /= Math.max(.001, 1 - p);
+      ctx.save(); ctx.strokeStyle = a.c; ctx.lineWidth = 2; ctx.globalAlpha *= 1 - p;
+      ctx.beginPath(); ctx.arc(a.x, a.y, W * .008 + p * W * .02, 0, Math.PI * 2); ctx.stroke(); ctx.restore();
     }
     ctx.fillStyle = a.c; ctx.beginPath(); ctx.arc(a.x, a.y, W * .008, 0, Math.PI * 2); ctx.fill();
   }

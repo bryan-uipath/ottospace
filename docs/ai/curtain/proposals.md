@@ -6,6 +6,9 @@ covers it, and a suspicious face darts its eyes around. Maybe a PIN to unlock.
 Three independent proposals: Opus, Fable 5.2, Codex gpt-6.3-astra. All three were read-only and
 started from the same brief. None of this is built.
 
+Where the sections below disagree, **Decided** (at the end) wins, then **Slices** and
+**Recommendation**; the proposals' sections are the record of what each one said.
+
 ## Where all three agree
 
 - **Name it honestly.** It is a privacy curtain, not a lock. Opus and Fable call it *Curtain*;
@@ -50,42 +53,71 @@ started from the same brief. None of this is built.
 ## Recommendation (merged)
 
 - **Window level: screen saver.** Shielding hides the Force Quit dialog, which is the way out.
-- **Turn on `DisableProcessSwitching`** while ottospace is frontmost. Without it, ⌘Tab sends keys
-  to a hidden app. Keep Force Quit.
+- **Presentation options `DisableProcessSwitching | HideDock`** while ottospace is frontmost:
+  AppKit refuses `DisableProcessSwitching` without `HideDock` or `AutoHideDock`. It turns off ⌘Tab;
+  whether it also stops Mission Control and Exposé is checked in slice 2, not assumed. Without it,
+  ⌘Tab sends keys to a hidden app. Keep Force Quit.
 - **Unlock: never by a bare key.** Any key or click shows the prompt; only Touch ID or the Mac
   password (`LAContext`, `deviceOwnerAuthentication`) lifts it. An optional PIN (slice 4) is a
   faster way in, with backoff; after too many wrong tries only Touch ID or the password works.
   Force Quit stays the one way past it, and the curtain is drawn again if ottospace relaunches
   while it was up.
+- **Origins.** Only the user's key, click or menu item draws it or opens the prompt (`Origin::User`;
+  the socket and remote devices get a refusal, as `awake::USERS_ALONE`). The lift is the shell's
+  authentication result (`Origin::System`), taken only while a prompt the user opened waits for it.
+  Restoring it at relaunch is its own transition, from a saved user start, not a new start.
+- **Lifting never waits for its animation.** The model lifts and input reaches the workspace at
+  once; the wink and the fade play over it, letting input through.
 - **Agent counts: on.** They make the screen useful from across the room. A passer-by learns only
   that work is happening.
-- **Manual start only in v1**, with ⌃⌥⌘L. Nothing covers the screen uninvited.
+- **Manual start only.** Nothing covers the screen uninvited: no idle start without the owner
+  asking for one (a timer's start would be `Origin::System`).
+- **Awake.** The curtain holds `awake::Hold::Unlocked` while it is up, whatever the ☕ mode, its
+  flag or the Keep screen unlocked toggle say: `judge_awake` takes the stronger of Stay awake's
+  hold and the curtain's (`Hold` gets an order). On the adapter it holds for as long as the curtain
+  is up; on battery, until the charge falls below a floor (proposed 20%), which needs the battery's
+  level read (`power.rs` reads only the source today).
+- **Frames.** No frames between peeks: each peek and each prompt is woken by a timer and capped at
+  30 fps. The city behind keeps its own frame rules (#1104: the radar pings 1.6 s, then rests).
+- **The city behind is quiet about names.** Drawn in a curtain mode: no file or folder names, no
+  agents' lines, no hover and no task titles; buildings, agents' icons by colour, beams, glow and
+  the radar only. It shows on the display the curtain was drawn from; the others are curtain alone.
+- **Test runs.** A test run sets no presentation options, holds no power assertion, opens no
+  `LAContext` and covers no screen: the curtain draws inside the test window, and the state counts
+  what it would have done. Tests draw and answer it through requests that answer only under
+  `OTTOSPACE_E2E` (`control::test_refusal`), documented in CLAUDE.md, never in the guide.
 
 ## Slices
 
-1. **Core and an in-window curtain.** The `curtain` flag, the Actions and Effects, the eyes math
-   (darts and blinks), the curtain drawn over ottospace's window only, Touch ID or the password to
-   lift, `awake::Hold::Unlocked` while it is up, a shot scenario, and the tests.
-2. **Real cover.** Per-display windows at screen-saver level, presentation options, display
-   changes, burn-in drift and doze, and the first-use sheet that says it is not a lock.
-3. **The face fully alive.** Pointer follow, squint, wrong-try reactions, agent counts, the
-   curtain restored on relaunch.
-4. **Optional PIN** with backoff, and an opt-in idle start.
+1. **Core and an in-window curtain.** The `curtain` flag; its Actions, Effects and origins; the
+   face as decided (hidden, the peek: fade in, look left, look right, blink, fade out; a key or
+   click: in at once squinting, with the prompt; 5 s idle: out); the curtain's fade in and the
+   wink over a lifted model; drawn over ottospace's window only; Touch ID or the password to lift;
+   the awake hold above; a shot scenario, and the tests.
+2. **Real cover.** Per-display windows at screen-saver level, the presentation options (Mission
+   Control and Exposé checked), display changes, burn-in drift, the battery floor, and the
+   first-use sheet that says it is not a lock.
+3. **The city behind and reactions.** The real city in its curtain mode behind the face, agent
+   counts, pointer follow while the prompt is up, wrong-try reactions, the curtain restored on
+   relaunch.
+4. **Optional PIN** with backoff.
 
 ## Decided (the owner, 2026-12-17)
 
 1. **Name: Curtain.**
-2. **⌘Tab and Exposé are off while it is up** (`DisableProcessSwitching`); Force Quit stays.
+2. **⌘Tab and Exposé are off while it is up** (`DisableProcessSwitching | HideDock`); Force Quit
+   stays.
 3. **Not trivially dismissed**: no Esc or Return lift; Touch ID or the Mac password, or a PIN.
-4. **It holds off auto-lock and the screen saver on power**, released on low battery.
+4. **It holds off auto-lock and the screen saver on power**, released on low battery (the floor
+   proposed: 20%).
 5. **Opus's design** (`mockups.html`, the top panel): blur plus 75% black, counts always on.
 6. **No caption on the curtain.** That it is not a lock is said once, in the first-use sheet and
    the setting's description, not over the face.
 7. **The eyes are shapes, no pupils, and mostly hidden.** Every so often they fade in, look left,
    look right, blink and fade out. A key or click fades them in at once in a suspicious squint
    (slanted lids), with the unlock prompt; 5 s without input and they fade out again. The curtain
-   fades in when drawn; on unlock the eyes wink and fade, then the curtain lifts. Reduce Motion: at
-   once.
+   fades in when drawn; on unlock the eyes wink and the curtain fades, over a workspace already
+   taking input. Reduce Motion: at once, and no peeks: the face shows only with the prompt, still.
 8. **The code city behind the face is ottospace's own** (`city.rs`), faint, its agents live: the
    mockup's city stands in for it. Its radar ring (an agent that needs you), beam and rooftop glow
    were ported to the real city first, as their own change (#1104, merged): the beam and glow in
