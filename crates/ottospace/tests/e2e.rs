@@ -9221,7 +9221,7 @@ fn comment_mode_takes_a_block_of_any_window_as_the_boxs_pill() {
     let window = json!({"id": 4242, "frame": {"x": 100, "y": 100, "w": 800, "h": 600}, "app": "Made-up Mail",
         "title": "Private inbox", "tree": tree});
     otto.call(json!({"cmd": "comment_fixture", "windows": [window]}));
-    let button = at(otto.control("status:comment"), 0.5, 0.5);
+    let button = at(otto.control("top:comment"), 0.5, 0.5);
     let theirs = otto.click(button, 1);
     assert_eq!(theirs["state"]["comment"], Value::Null, "a client's click starts none");
     let on = otto.user_click(button);
@@ -9279,7 +9279,7 @@ fn comment_mode_takes_a_line_of_a_file_viewed_in_ottospace() {
     let state = viewer_read(&otto, 2, 80);
     // A test run's own window is from 0, 0: the pointer is in window points.
     let pane = rect(&state["bounds"]["2"]);
-    otto.user_click(at(otto.control("status:comment"), 0.5, 0.5));
+    otto.user_click(at(otto.control("top:comment"), 0.5, 0.5));
     let input = |input: Value| otto.call(json!({"cmd": "comment_input", "input": input}));
     input(json!({"at": [pane[0] + pane[2] * 0.5, pane[1] + pane[3] * 0.3]}));
     let outline = otto.wait_for("the line under the pointer", |o| {
@@ -9326,7 +9326,7 @@ fn comment_mode_turns_an_electron_apps_mode_on_and_picks_from_its_filled_tree() 
         {"role": "AXList", "frame": {"x": 100, "y": 140, "w": 800, "h": 400}, "children": [message(140.0), message(200.0)]}]});
     let window = json!({"id": 4243, "frame": frame, "app": "Made-up Chat", "tree": thin, "filled": full});
     otto.call(json!({"cmd": "comment_fixture", "windows": [window]}));
-    otto.user_click(at(otto.control("status:comment"), 0.5, 0.5));
+    otto.user_click(at(otto.control("top:comment"), 0.5, 0.5));
     otto.call(json!({"cmd": "comment_input", "input": {"at": [150, 210]}}));
     let outline = otto.wait_for("a message outlined from the filled tree", |o| {
         let state = o.call(json!({"cmd": "state"}));
