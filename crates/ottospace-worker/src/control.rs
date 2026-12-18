@@ -8,55 +8,11 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::sync::mpsc::{self, Sender};
 
 use ottospace_worker_core::Origin;
+pub(crate) use ottospace_worker_core::control::{Reply, Req};
 use ottospace_worker_core::policy::{Host, Policy};
-use serde::{Deserialize, Serialize};
 
 use crate::home::{self, Home};
 use crate::{journal, paths};
-
-#[derive(Serialize, Deserialize)]
-#[serde(tag = "t", rename_all = "snake_case")]
-pub(crate) enum Req {
-    Status,
-    /// One job, or every one.
-    Stop {
-        job: Option<String>,
-    },
-    Forget {
-        main: String,
-    },
-    /// Show it, or replace it.
-    Policy {
-        policy: Option<Box<Policy>>,
-    },
-}
-
-#[derive(Serialize, Deserialize)]
-pub(crate) struct Reply {
-    ok: bool,
-    text: String,
-}
-
-impl Reply {
-    pub(crate) fn ok(text: impl Into<String>) -> Self {
-        Self { ok: true, text: text.into() }
-    }
-
-    pub(crate) fn err(text: impl Into<String>) -> Self {
-        Self { ok: false, text: text.into() }
-    }
-
-    /// What a stop says: never "ended" while a process the worker found is alive.
-    pub(crate) fn ended(survivors: &[i32]) -> Self {
-        if survivors.is_empty() {
-            Self::ok(
-                "ended: no process the worker can find is left (one started through launchd, or one that left the tree and closed its inherited files, cannot be found)",
-            )
-        } else {
-            Self::err(format!("NOT stopped: {} processes survive: {survivors:?}", survivors.len()))
-        }
-    }
-}
 
 const SOCKET: &str = "control.sock";
 

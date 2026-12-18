@@ -20,5 +20,7 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1"
 # Process lists, signals, the lifeline pipe. Already in the lock file.
 libc = "0.2"
+# The screen's lock state (`screen.rs`): the same version security-framework uses.
+core-foundation = "0.10"
 # The worker's key in the Keychain (`WhenUnlockedThisDeviceOnly`, the data protection keychain).
 security-framework = { version = "3", features = ["OSX_10_15"] }
