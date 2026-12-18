@@ -27859,12 +27859,13 @@ fn list_mode_keeps_its_selected_row_in_view_past_headings() {
     otto.wait_for("40 skills", |o| (o.drawn()["skills_bar"]["rows"].as_array()?.len() == 40).then_some(()));
     let (track, _, _) = otto.wait_for("the list overflows", |o| scrollbar(&o.drawn(), "skills"));
     otto.call(json!({"cmd": "key", "keys": "cmd-ctrl-e"}));
-    // The selected skill (list row 0 is Global's heading) wholly inside the list's track.
+    // The selected skill (list row 0 is Global's heading) wholly inside the list: its scrollbar's
+    // track, 1 point in from the list's edges.
     let shown = |o: &Otto, want: u64| {
         let reply = o.drawn();
         let at = reply["state"]["list"].as_u64().filter(|at| *at == want)?;
         let row = rect(&reply["skills_bar"]["rows"][at as usize - 1]["row"]);
-        (row[1] >= track[1] - 0.5 && row[1] + row[3] <= track[1] + track[3] + 0.5).then_some(())
+        (row[1] >= track[1] - 1.5 && row[1] + row[3] <= track[1] + track[3] + 1.5).then_some(())
     };
     otto.wait_for("the first skill", |o| shown(o, 1));
     // Down past the bottom, then back up past the top: each step's row scrolled into view.
