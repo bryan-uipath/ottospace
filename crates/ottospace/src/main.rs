@@ -2448,7 +2448,11 @@ impl Workspace {
                         this.chat_page_heard(window, cx);
                         this.box_page_heard(window, cx);
                         cx.notify();
-                        (this.web.chat_seq(web::ChatHost::Talk), this.chat_page_shown())
+                        // Let the display link coalesce background chat paints while typing elsewhere.
+                        let draw = this.chat_page_shown()
+                            && this.model.compose.is_none()
+                            && this.model.keyboard_terminal().is_none();
+                        (this.web.chat_seq(web::ChatHost::Talk), draw)
                     });
                     let Ok((seq, draw)) = told else { return };
                     // The drawer page's new frame drawn now, presented at the display-link tick: one
