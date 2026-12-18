@@ -341,17 +341,17 @@ mod tests {
         let mut m = Model::default();
         let open = Action::ToggleSection { section: Section::Projects };
         m.update(open.clone());
-        assert!(!m.sections().contains(&Section::Projects) && m.sidebar.is_none());
+        assert!(!m.sections().contains(&Section::Projects) && m.sidebar().is_none());
         let listed = vec![project("/p/old", "Old", 1), project("/p/new", "New", 2)];
         m.update(Action::SetProjects { on: true, listed }.sent_by(Origin::System));
         assert_eq!(m.sections()[..3], [Section::Repos, Section::Projects, Section::Tasks]);
         m.update(open.clone());
-        assert_eq!(m.sidebar, Some(Section::Projects));
+        assert_eq!(m.sidebar(), Some(Section::Projects));
         let rows = [ListRow::ProjectEntry("/p/new".into()), ListRow::ProjectEntry("/p/old".into())];
         assert_eq!(m.list_rows(), rows);
         // The setting gone: the section closes.
         m.update(Action::SetProjects { on: false, listed: Vec::new() }.sent_by(Origin::System));
-        assert!(m.sidebar.is_none() && !m.sections().contains(&Section::Projects));
+        assert!(m.sidebar().is_none() && !m.sections().contains(&Section::Projects));
     }
 
     #[test]

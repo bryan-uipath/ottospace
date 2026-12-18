@@ -560,7 +560,7 @@ impl Model {
             snoozed: self.timed_snoozes().into_iter().filter(|(task, _)| self.tasks.live(*task).is_some()).collect(),
         };
         // Not the Calendar, Agents, Projects, Routines, Skills, Changes or History: a build without it could not read the file back.
-        let section = self.sidebar.filter(|s| {
+        let section = self.sidebar().filter(|s| {
             !matches!(
                 s,
                 Section::Calendar
@@ -833,7 +833,7 @@ impl Model {
         self.last_spaces.retain(|of| matches!(of, Owner::Task { .. } | Owner::Workbook { .. }));
         // A Calendar left open by a run that had a feed: none without one.
         // Not a section that is not on the rail: Calendar with no feed, one behind a flag that is off.
-        self.sidebar = layout.section.filter(|s| self.sections().contains(s));
+        self.set_sidebar(layout.section.filter(|s| self.sections().contains(s)));
         self.talk_width = talk::width(layout.drawer.width);
         self.sidebar_width = sidebar::width(layout.sidebar_width);
         self.sidebar_pinned = layout.sidebar_pinned;
@@ -1436,7 +1436,7 @@ mod tests {
         assert_eq!((r.panes.len(), r.pane(1).and_then(|pane| pane.cwd.as_deref())), (3, Some("/code/app")));
         assert_eq!(effects.iter().filter(|effect| matches!(effect, Effect::Opened(_))).count(), 3);
         // The section the file had open stays shut: a restore (no user's act) opens no overlay.
-        assert_eq!((r.tab_panes()[3].len(), r.sidebar), (0, None));
+        assert_eq!((r.tab_panes()[3].len(), r.sidebar()), (0, None));
         // Written again, it names the workspace; read again, the same: no second one is made.
         let again = parse(&write(&r.layout_file(&[], &[], 0))).unwrap();
         let kinds: Vec<&str> = again.spaces.iter().map(|space| space.kind.as_str()).collect();
@@ -1590,7 +1590,7 @@ mod tests {
         let task = tab("fix zoom", Owner::Task { id: 1 });
         assert_eq!(titles(&r), [tab("Tab 1", book.clone()), tab("Tab 2", book), task, tab("Welcome", Owner::Home)]);
         // The section stays shut: a restore (no user's act) opens no overlay.
-        assert_eq!((r.tab_task(), r.active, r.sidebar), (Some(1), 2, None));
+        assert_eq!((r.tab_task(), r.active, r.sidebar()), (Some(1), 2, None));
         // As written, but the section and the drawer, shut.
         let mut shut = m.layout_file(&cwds, &[], 0);
         (shut.section, shut.drawer.open) = (None, false);
@@ -1688,8 +1688,7 @@ mod tests {
         if let Some(link) = r.tasks.list[0].session.as_mut() {
             link.runner = "codex".into();
         }
-        // A Codex task is drawn in its terminal: no past read for a chat it has not.
-        let read = Effect::ReadSession { runner: "codex".into(), id: ID.into(), past: false };
+        let read = Effect::ReadSession { runner: "codex".into(), id: ID.into(), past: true };
         assert_eq!(r.update(Action::Tick { now: 5_000 }.sent_by(Origin::System)), [read]);
         let mut idle = found(false);
         idle.runner = "codex".into();
@@ -1882,7 +1881,7 @@ mod tests {
         let pane = r.focused.and_then(|id| r.pane(id)).map(|pane| pane.kind.clone());
         let leaves = r.layout.as_ref().map(Node::leaves).map(|leaves| leaves.len());
         assert_eq!((r.tabs.len(), r.active, leaves, pane), (m.tabs.len(), m.active, Some(1), Some(Kind::Empty)));
-        assert_eq!((m.sidebar, r.sidebar), (Some(Section::Tasks), None));
+        assert_eq!((m.sidebar(), r.sidebar()), (Some(Section::Tasks), None));
     }
 
     /// A file of a build with the Workspaces section, open: it reads, with none open.

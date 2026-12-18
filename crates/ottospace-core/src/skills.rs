@@ -227,11 +227,11 @@ mod tests {
         let mut m = Model::default();
         let open = Action::ToggleSection { section: Section::Skills };
         m.update(open.clone());
-        assert!(!m.sections().contains(&Section::Skills) && m.sidebar.is_none());
+        assert!(!m.sections().contains(&Section::Skills) && m.sidebar().is_none());
         let set = |listed| Action::SetSkills { on: true, dir: None, listed }.sent_by(Origin::System);
         m.update(set(vec![skill("b", Group::Codex, Scope::Global), skill("a", Group::Claude, Scope::Global)]));
         m.update(open.clone());
-        assert_eq!(m.sidebar, Some(Section::Skills));
+        assert_eq!(m.sidebar(), Some(Section::Skills));
         let global = ListRow::SkillGroup(Scope::Global);
         let rows = [global.clone(), ListRow::Skill("/Claude/a".into()), ListRow::Skill("/Codex/b".into())];
         assert_eq!(m.list_rows(), rows);
@@ -261,7 +261,7 @@ mod tests {
         assert!(m.skills.is_folded(Scope::Workspace), "back in app: folded as left");
         // No home: the section closes.
         m.update(Action::SetSkills { on: false, dir: None, listed: Vec::new() }.sent_by(Origin::System));
-        assert!(m.sidebar.is_none() && !m.sections().contains(&Section::Skills));
+        assert!(m.sidebar().is_none() && !m.sections().contains(&Section::Skills));
         // No listed checkout: no workspace folder.
         assert_eq!(m.workspace_folder(), None);
         // The flag off: no cell.
@@ -269,7 +269,7 @@ mod tests {
         let off = Features::all().with(Feature::Skills, false);
         m.update(Action::SetFeatures { features: off }.sent_by(Origin::System));
         m.update(open);
-        assert!(!m.sections().contains(&Section::Skills) && m.sidebar.is_none());
+        assert!(!m.sections().contains(&Section::Skills) && m.sidebar().is_none());
     }
 
     #[test]

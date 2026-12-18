@@ -914,8 +914,8 @@ impl Gen<'_> {
                 let branch = self.name(WORDS);
                 let root = self.rng.pick(&["/w", "/w", "/elsewhere"]).to_string();
                 let path = if self.rng.coin() { format!("{root}/app/{branch}") } else { self.name(CWDS) };
-                let removed = self.rng.coin();
-                tasks::Made { repo: self.name(DIRS), branch, asked: path.clone(), path, root, removed }
+                let (removed, own) = (self.rng.coin(), self.rng.coin());
+                tasks::Made { repo: self.name(DIRS), branch, asked: path.clone(), path, root, removed, own }
             }),
             agent: self.rng.coin().then(|| self.name(AGENTS)),
             persona: self.rng.coin().then(|| self.name(AGENTS)),
@@ -1612,6 +1612,11 @@ const MAKERS: &[Make] = &[
             entries: known.entries,
         }
     },
+    |g| Action::TaskDecision {
+        id: g.task(),
+        ticket: 12,
+        question: Box::new(crate::ask::task_question("What?", "Now", "Wait", vec![], true).unwrap()),
+    },
     |g| Action::TaskSetState { id: g.task(), state: g.state() },
     |g| Action::TaskSnooze { id: g.task(), until: g.time() },
     |g| Action::TaskHold { id: g.task() },
@@ -1727,6 +1732,7 @@ const MAKERS: &[Make] = &[
     |g| Action::CurtainDraw { now: g.time() },
     |g| Action::CurtainStir { now: g.time() },
     |g| Action::CurtainAnswer { since: g.m.curtain.map_or(0, |c| c.since), ok: g.rng.coin() },
+    |_| Action::CurtainFrontLost,
     |g| Action::SetPower { power: g.rng.pick(&[crate::awake::Power::Adapter, crate::awake::Power::Battery]) },
     |g| {
         let named: Vec<Option<String>> = g.m.tasks.list.iter().map(|t| t.project.clone()).collect();
@@ -3901,7 +3907,7 @@ fn check(m: &Model) -> Result<(), String> {
     // Projects is open, or has the rail's keyboard, only while a folder is set; each listed once,
     // those the user placed first.
     let projects_shown =
-        m.sidebar == Some(Section::Projects) || m.rail_focus == Some(zones::RailFocus::Left(Section::Projects));
+        m.sidebar() == Some(Section::Projects) || m.rail_focus == Some(zones::RailFocus::Left(Section::Projects));
     ensure!(!projects_shown || m.projects.on, "the Projects section with no folder");
     let order: Vec<&String> = m.projects.ordered().into_iter().map(|p| &p.path).collect();
     ensure!(unique(&order) && order.len() == m.projects.listed.len(), "projects listed as {order:?}");
@@ -3910,7 +3916,7 @@ fn check(m: &Model) -> Result<(), String> {
     // Routines is open, or has the rail's keyboard, only while there is a folder; each name once,
     // a row for each routine and each file that did not read.
     let routines_shown =
-        m.sidebar == Some(Section::Routines) || m.rail_focus == Some(zones::RailFocus::Left(Section::Routines));
+        m.sidebar() == Some(Section::Routines) || m.rail_focus == Some(zones::RailFocus::Left(Section::Routines));
     ensure!(!routines_shown || m.routines.on(), "the Routines section with no folder");
     let names: Vec<String> = m.routines.listed.iter().map(|r| r.name.to_lowercase()).collect();
     ensure!(unique(&names), "routines named twice: {names:?}");
@@ -3922,7 +3928,7 @@ fn check(m: &Model) -> Result<(), String> {
 
     // Skills is open, or has the rail's keyboard, only while there is a home; a row each skill.
     let skills_shown =
-        m.sidebar == Some(Section::Skills) || m.rail_focus == Some(zones::RailFocus::Left(Section::Skills));
+        m.sidebar() == Some(Section::Skills) || m.rail_focus == Some(zones::RailFocus::Left(Section::Skills));
     ensure!(!skills_shown || m.skills.on, "the Skills section with no home");
     ensure!(m.skills.rows().len() == m.skills.listed.len(), "skill rows");
     let order: Vec<_> = m.skills.listed.iter().map(|s| (s.scope, s.runner)).collect();
@@ -3930,7 +3936,7 @@ fn check(m: &Model) -> Result<(), String> {
 
     // History is open, or has the rail's keyboard, only while sessions are read; newest first.
     let history_shown =
-        m.sidebar == Some(Section::History) || m.rail_focus == Some(zones::RailFocus::Left(Section::History));
+        m.sidebar() == Some(Section::History) || m.rail_focus == Some(zones::RailFocus::Left(Section::History));
     ensure!(!history_shown || m.history.on, "the History section with no sessions read");
     let newest: Vec<_> = m.history.listed.iter().map(|s| std::cmp::Reverse(s.last_activity)).collect();
     ensure!(newest.is_sorted() && newest.len() <= crate::history::MAX_READ, "history out of order");
@@ -3943,7 +3949,7 @@ fn check(m: &Model) -> Result<(), String> {
 
     // The Calendar is open, or has the rail's keyboard, only while a feed is set.
     let calendar_shown =
-        m.sidebar == Some(Section::Calendar) || m.rail_focus == Some(zones::RailFocus::Left(Section::Calendar));
+        m.sidebar() == Some(Section::Calendar) || m.rail_focus == Some(zones::RailFocus::Left(Section::Calendar));
     ensure!(!calendar_shown || m.calendar.on, "the Calendar section with no feed");
     ensure!((-7..=7).contains(&m.calendar.day), "the Calendar's day {} is not held", m.calendar.day);
     ensure!(m.calendar.day >= m.calendar.first_day(), "the Calendar shows day {}, cut by the cap", m.calendar.day);
@@ -3997,7 +4003,7 @@ fn check(m: &Model) -> Result<(), String> {
         let paused = on.status == crate::listen::Status::Paused;
         ensure!(paused == on.paused_at.is_some(), "{:?} with a pause at {:?}", on.status, on.paused_at);
     }
-    ensure!(!m.listen.shown || m.listen_item(), "the drawer on a transcript the rail does not hold");
+    ensure!(!m.listen_shown() || m.listen_item(), "the drawer on a transcript the rail does not hold");
     // The open box is pinned to a space on the row, shown: its ↵ has somewhere to go.
     ensure!(
         m.compose.is_none() || m.capture.is_some() || m.compose_space().is_some(),
@@ -4008,7 +4014,7 @@ fn check(m: &Model) -> Result<(), String> {
     let today = &m.transcripts.today;
     ensure!(today.windows(2).all(|two| two[0].started_ms >= two[1].started_ms), "Today out of order");
     if let Some(open) = &m.transcripts.open {
-        let idle = m.listen.shown && m.listen.on.is_none();
+        let idle = m.listen_shown() && m.listen.on.is_none();
         ensure!(idle && today.iter().any(|past| past.name == *open), "{open} open, idle: {idle}");
     }
     // The transcript's picker: the apps playing sound first.
@@ -4047,7 +4053,7 @@ fn check(m: &Model) -> Result<(), String> {
     if let Some(lost) = m.listen.lost {
         ensure!(m.pane(lost).is_some() && m.listen.on.is_none(), "a lost mark on {lost} with {:?}", m.listen.on);
     }
-    ensure!(!m.listen.shown || !m.listen_hidden(), "the transcript over what has the keyboard in the drawer");
+    ensure!(!m.listen_shown() || !m.listen_hidden(), "the transcript over what has the keyboard in the drawer");
     // Tabs, their trees and the panes.
     ensure!(!m.tabs.is_empty(), "no tabs");
     ensure!(m.active < m.tabs.len(), "tab {} is on show, of {}", m.active, m.tabs.len());
@@ -4102,7 +4108,7 @@ fn check(m: &Model) -> Result<(), String> {
     // is in the drawer's place: no conversation open, new task, draft, inspector or
     // transcript. It is that conversation's, and names its space's place on the row.
     let busy = m.talk.as_ref().is_some_and(|talk| talk.open) || m.compose.is_some() || m.capture.is_some();
-    let busy = busy || m.inspector.is_some() || m.listen.shown;
+    let busy = busy || m.inspector.is_some() || m.listen_shown();
     let chip = m.agent_chip();
     ensure!(
         chip.is_some() == (m.space_subject(m.space()).is_some() && !busy),
@@ -4481,7 +4487,7 @@ fn check(m: &Model) -> Result<(), String> {
     }
     let rows = m.list_rows();
     if let Some(at) = m.list {
-        ensure!(m.sidebar.is_some(), "the list has a selection and the bar is closed");
+        ensure!(m.sidebar().is_some(), "the list has a selection and the bar is closed");
         ensure!(at < rows.len().max(1), "the list selects row {at} of {}", rows.len());
     }
     match &m.mark_input {
@@ -4731,12 +4737,12 @@ fn check(m: &Model) -> Result<(), String> {
             MenuOf::Explorer(pane, _) => m.shown_panes().contains(pane),
             // A file pane's title, on show.
             MenuOf::Title(pane) => m.shown_panes().contains(pane) && m.title_path(*pane).is_some(),
-            MenuOf::Transcript => m.listen.shown && !items.is_empty(),
+            MenuOf::Transcript => m.listen_shown() && !items.is_empty(),
             MenuOf::Link(..) => !items.is_empty(),
-            MenuOf::ReposAdd => m.sidebar == Some(Section::Repos) && !m.repo_dirs.fixed,
+            MenuOf::ReposAdd => m.sidebar() == Some(Section::Repos) && !m.repo_dirs.fixed,
             MenuOf::RailTools => m.rail_folded() && !items.is_empty(),
             MenuOf::ChangesBase | MenuOf::ChangesPr => {
-                m.sidebar == Some(Section::Changes) && m.changes_root().is_some()
+                m.sidebar() == Some(Section::Changes) && m.changes_root().is_some()
             }
             MenuOf::Awake => m.features.on(Feature::Awake),
             // The shown conversation's agent runs natively on a runner that changes models.
@@ -5158,13 +5164,14 @@ fn check_zones(m: &Model) -> Result<(), String> {
     ensure!(placed && transcript.is_some() == (m.listen_item() && !m.tools_left()), "the transcript on {rail:?}");
     // Tabs in panes: no right rail; over the left one, a section or the transcript.
     ensure!(!m.tools_left() || rail.is_empty(), "with tabs in panes, a right rail {rail:?}");
-    let both = m.transcript_left() && m.sidebar.is_some();
-    ensure!(!both, "the transcript and section {:?} both over the left rail", m.sidebar);
+    // The transcript is the left rail's with tabs in panes, the drawer's without: never the other's.
+    ensure!(!(m.tools_left() && m.listen.shown), "the drawer's transcript with tabs in panes");
+    ensure!(m.tools_left() || !m.transcript_left(), "the transcript over the left rail without tabs in panes");
     let sections = rail.windows(2).all(|two| two[0].section() <= two[1].section());
     ensure!(sections, "the rail's sections out of order: {rail:?}");
     let ordered = tasks.windows(2).all(|two| m.urgency(two[0]) <= m.urgency(two[1]));
     ensure!(unique(&tasks) && ordered, "the rail's tasks out of order: {tasks:?}");
-    if m.listen.shown && !m.tools_left() {
+    if m.listen_shown() && !m.tools_left() {
         ensure!(m.rail_selected() == Some(RailItem::Transcript), "the transcript shown, the rail on {rail:?}");
     }
     Ok(())
@@ -5323,7 +5330,7 @@ fn check_state(m: &Model) -> Result<(), String> {
     // A web pane's URL is never written (it may carry a token), and no request reads one back.
     let reads_back = |pane: &Pane| matches!(pane.kind, Kind::Web { .. }) || round_trips(&pane.kind);
     ensure!(m.panes.iter().all(reads_back), "a pane's kind does not read back as written");
-    ensure!(round_trips(&(m.sidebar, m.collapsed.clone())), "the bar does not read back as written");
+    ensure!(round_trips(&(m.sidebar(), m.collapsed.clone())), "the bar does not read back as written");
     // Elsewhere: each row once and in range; under All every listed one, unless folded.
     let bar = m.sessions_bar();
     let ids: Vec<(String, String)> = bar.rows.iter().map(|row| (row.runner.clone(), row.id.clone())).collect();
@@ -5682,7 +5689,7 @@ impl Run {
         let offer_before = m.workbooks.notice();
         // The new task in the drawer with the keyboard, the bar beside it, and the user's line.
         let beside = (m.compose_modal() && m.mode() == Mode::Compose && !m.keys && gated.is_none())
-            .then(|| (m.sidebar, m.compose.clone().filter(|field| !field.text().is_empty() && !m.compose_theirs)));
+            .then(|| (m.sidebar(), m.compose.clone().filter(|field| !field.text().is_empty() && !m.compose_theirs)));
         let kept_before = m.compose_kept.clone().filter(|kept| !kept.theirs).map(|kept| kept.line);
         let kept_any = m.compose_kept.as_ref().map(|kept| kept.line.line().clone());
         let listen_before = m.listen.on.as_ref().map(|on| on.id.clone());
@@ -5757,8 +5764,8 @@ impl Run {
         // Not while something over the workspace waits for the click (the palette, a question, a bug report).
         let over = m.confirm.is_some() || m.bug.is_some();
         let rail_shown = m.rail_shown().filter(|_| m.waits_for(&action, origin).is_none() && !over);
-        let (sidebar_was, collapsed_was, pinned_was) = (m.sidebar.is_some(), m.drawer_collapsed(), m.sidebar_pinned);
-        let section_was = m.sidebar;
+        let (sidebar_was, collapsed_was, pinned_was) = (m.sidebar().is_some(), m.drawer_collapsed(), m.sidebar_pinned);
+        let section_was = m.sidebar();
         let transcript_was = m.transcript_left();
         let paned_was = m.paned_talk();
         let (pane_tabs_was, folded_was) = (m.features.on(crate::features::Feature::PaneTabs), m.folded);
@@ -5853,12 +5860,12 @@ impl Run {
         if origin != Origin::User && !Model::opens_overlay(&action, origin) {
             let restored = m.restores_pinned(&action);
             ensure!(
-                sidebar_was || restored || m.sidebar.is_none(),
+                sidebar_was || restored || m.sidebar().is_none(),
                 "{action:?} from {origin:?} opened the sidebar overlay"
             );
             // Tabs in panes turned off: the welcome, which had no drawer, is in it again (seed 1421), and
             // so is the transcript off the left rail (seed 1981).
-            let undrawn = tabs_were && !m.tools_left() && (m.welcome_shown() || m.listen.shown);
+            let undrawn = tabs_were && !m.tools_left() && (m.welcome_shown() || m.listen_shown());
             let opened = collapsed_was && !m.drawer_collapsed() && !m.unpaned(paned_was.as_ref()) && !undrawn;
             ensure!(!opened, "{action:?} from {origin:?} opened the drawer overlay");
         }
@@ -5867,7 +5874,7 @@ impl Run {
         let gone = section_was.is_some_and(|section| !m.sections().contains(&section));
         if origin != Origin::User && !m.restores_pinned(&action) && pinned_was && m.sidebar_pinned && !gone {
             ensure!(
-                sidebar_was == m.sidebar.is_some(),
+                sidebar_was == m.sidebar().is_some(),
                 "{action:?} from {origin:?} opened or closed the pinned sidebar"
             );
             // Pinned, the transcript over the left rail docks too: it moves the panes the same.
@@ -6097,11 +6104,11 @@ impl Run {
                 let user = origin == Origin::User;
                 let kept = m.mode() == Mode::Compose && (field.is_none() || m.compose == field);
                 ensure!(
-                    !user || (m.sidebar == asked && kept),
+                    !user || (m.sidebar() == asked && kept),
                     "the user's {action:?} beside the new task: {:?}",
-                    m.sidebar
+                    m.sidebar()
                 );
-                ensure!(user || m.sidebar == sidebar, "{origin:?}'s {action:?} changed the bar behind the new task");
+                ensure!(user || m.sidebar() == sidebar, "{origin:?}'s {action:?} changed the bar behind the new task");
             }
             let clicks = matches!(
                 action,
@@ -6978,7 +6985,15 @@ impl Run {
                 let named = draft.repo.as_deref().and_then(|name| m.repo_named(name)).is_some();
                 // "no repository" chosen, none named: the home folder, not the workspace's.
                 if box_no_repo && !named && box_folder.is_none() {
-                    ensure!(task.dir().is_none(), "{task:?}: no repository chosen, yet it took a folder");
+                    // Authoring tasks still work in their own settings folder.
+                    let expected = if task.routine_draft {
+                        m.routines.dir.as_ref()
+                    } else if task.agent_draft.is_some() {
+                        m.agents_dir.as_ref()
+                    } else {
+                        None
+                    };
+                    ensure!(task.dir() == expected, "{task:?}: no repository chosen, expected {expected:?}");
                 }
                 if let Some(default) = joins_default.as_ref().filter(|_| joined && box_folder.is_none() && !box_no_repo)
                 {
@@ -7994,6 +8009,13 @@ impl Run {
                     user && matches!(action, Action::CurtainStir { .. }) && m.curtain.is_some_and(|c| c.asking),
                     "{origin:?}'s {action:?} asked to lift the Curtain"
                 ),
+                // Brought back in front only by the system: another app came forward, or macOS's no.
+                Effect::CurtainFront => ensure!(
+                    origin == Origin::System
+                        && matches!(action, Action::CurtainFrontLost | Action::CurtainAnswer { ok: false, .. })
+                        && m.curtain.is_some_and(|c| !c.asking),
+                    "{origin:?}'s {action:?} brought ottospace in front"
+                ),
                 // A hold is the model's judgement, said once at its change.
                 Effect::KeepAwake { hold } => ensure!(m.awake.held == *hold, "{origin:?}'s {action:?} held {hold:?}"),
                 // The box's ✎ asks the shell for a capture: the user's alone, as the capture key is.
@@ -8881,6 +8903,12 @@ fn code(sent: &Envelope) -> String {
             sent.origin
         );
     }
+    if let Action::TaskDecision { id, ticket, .. } = &sent.action {
+        return format!(
+            r#"Action::TaskDecision {{ id: {id}, ticket: {ticket}, question: Box::new(crate::ask::task_question("What?", "Now", "Wait", vec![], true).unwrap()) }}.sent_by(Origin::{:?})"#,
+            sent.origin
+        );
+    }
     // An agent's events carry text whose `Debug` is its length: written as that many `x`.
     if let Action::AgentEvents { task, events, at } = &sent.action {
         let task = subject_code(task);
@@ -9259,7 +9287,7 @@ fn every_start_is_in_its_mode() {
     let (splits, tasks, hosted, marks) = (model(1), model(2), model(3), model(4));
     assert_eq!((splits.tabs.len(), splits.panes.len()), (3, 6));
     // In normal mode: Esc closed the Tasks section the base opened (an overlay).
-    assert_eq!((tasks.tasks.list.len(), tasks.sessions_bar().count, tasks.sidebar), (3, 2, None));
+    assert_eq!((tasks.tasks.list.len(), tasks.sessions_bar().count, tasks.sidebar()), (3, 2, None));
     assert!(hosted.pane(1).is_some_and(|pane| pane.fit.is_some()));
     assert_eq!((marks.marks.list.len(), marks.marks.unfilled().len(), marks.marks.removed().is_some()), (3, 1, true));
 }
@@ -9493,7 +9521,7 @@ fn pane_tabs_off_keeps_the_transcript_shown_in_the_drawer() {
     }
     assert_eq!((m.transcript_left(), m.rail_selected()), (true, Some(RailItem::Transcript)));
     m.update(set_features(&[]).sent_by(Origin::System));
-    assert_eq!((m.listen.shown, m.drawer_collapsed(), m.rail_selected()), (true, false, Some(RailItem::Transcript)));
+    assert_eq!((m.listen_shown(), m.drawer_collapsed(), m.rail_selected()), (true, false, Some(RailItem::Transcript)));
 }
 
 /// A routine's report page, marked: recorded as a terminal, so the mark stood for a pane of
@@ -11357,7 +11385,7 @@ fn enter_on_a_meeting_row_is_the_users_join_alone() {
         m.update(Action::FocusList);
         m.update(Action::CalendarDay { step: DayStep::Today });
         let row = m.list.and_then(|at| m.list_rows().into_iter().nth(at));
-        assert_eq!((m.sidebar, row), (Some(Section::Calendar), Some(ListRow::Meeting(1))));
+        assert_eq!((m.sidebar(), row), (Some(Section::Calendar), Some(ListRow::Meeting(1))));
         m
     };
     let enter = Action::ListChoose { axis: Axis::Right };
@@ -13123,7 +13151,7 @@ fn tabs_in_panes_off_moves_the_transcript_into_the_drawer() {
         set_features(&[]).sent_by(Origin::System),
     ];
     steps.into_iter().try_for_each(|sent| run.step(sent)).unwrap();
-    assert!(run.m.listen.shown && !run.m.drawer_collapsed(), "the transcript left the drawer");
+    assert!(run.m.listen_shown() && !run.m.drawer_collapsed(), "the transcript left the drawer");
 }
 
 /// As above, the conversation keyed: it keeps the keys in the drawer, and the transcript hides.
@@ -13142,7 +13170,7 @@ fn tabs_in_panes_off_keeps_the_keyed_conversation_over_the_transcript() {
     ];
     steps.into_iter().try_for_each(|sent| run.step(sent)).unwrap();
     assert!(run.m.talk.as_ref().is_some_and(|talk| talk.open && talk.keys), "the chat lost its keys");
-    assert!(!run.m.listen.shown, "the transcript still shows");
+    assert!(!run.m.listen_shown(), "the transcript still shows");
 }
 
 /// A client's restore snoozed the card's task while the user typed to it: the card is held until

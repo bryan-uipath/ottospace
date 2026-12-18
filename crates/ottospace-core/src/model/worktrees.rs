@@ -42,6 +42,8 @@ pub(crate) struct Making {
     pub(crate) root: String,
     pub(crate) seed: u64,
     pub(crate) refused: Vec<String>,
+    /// Its task has a workspace made for it (`Made::own`).
+    pub(crate) own: bool,
 }
 
 /// How many branches git may refuse for one new task before it waits in its checkout.
@@ -331,17 +333,20 @@ impl Model {
         Some(WorktreeChoice { new: self.compose_worktree, repo, branch })
     }
 
-    /// The user's ↵ with a new worktree chosen: the task gets a new workspace, named for
-    /// its branch, selected, its conversation in front; the workspace
-    /// it was asked from stays as it was. Git makes the worktree (`Effect::AddWorktree`), the
-    /// workspace's default follows, and its agent starts there (`worktree_made`). A saved
-    /// agent: as without.
+    /// The user's ↵ with a new worktree chosen: the task joins the box's workspace as any ↵ does
+    /// (its tabs stay in view), else gets a new one named for it; its conversation in front.
+    /// Git makes the worktree (`Effect::AddWorktree`), and its agent starts there (`worktree_made`).
+    /// A saved agent: as without.
     pub(crate) fn start_in_worktree(&mut self, id: TaskId, new: NewWorktree, effects: &mut Vec<Effect>) {
         if self.agent_start(&super::Subject::Task(id)).is_none() {
             return self.start(id, true, effects);
         }
         self.later_drop(id, effects);
-        self.make_worktree_for(id, new, effects);
+        let joins = self.joins().is_some();
+        if joins {
+            self.join_space(id, true);
+        }
+        self.make_worktree_for(id, new, !joins, effects);
         self.talk_to(super::Subject::Task(id), true, effects);
     }
 
@@ -354,7 +359,7 @@ impl Model {
         }
         let branch = self.free_pair(&fresh.repo, &root, fresh.seed, &[]);
         let new = NewWorktree { repo: fresh.repo.clone(), branch, root, seed: fresh.seed };
-        self.make_worktree_for(id, new, effects);
+        self.make_worktree_for(id, new, true, effects);
         true
     }
 
@@ -364,13 +369,15 @@ impl Model {
     }
 
     /// Asks git for task `id`'s new worktree; its agent starts there once made (`worktree_made`).
-    fn make_worktree_for(&mut self, id: TaskId, new: NewWorktree, effects: &mut Vec<Effect>) {
+    /// `own`: the task gets a new workspace of its own.
+    fn make_worktree_for(&mut self, id: TaskId, new: NewWorktree, own: bool, effects: &mut Vec<Effect>) {
         // Its repository's checkout until git makes the worktree, the new workspace's default.
         self.share_place(id);
         let NewWorktree { repo, branch, root, seed } = new;
         // Named for the task, not its branch (`brisk-otter`).
         let title = self.tasks.get(id).map(|task| task.title.clone());
-        if let Owner::Workbook { id: book } = self.stray_workspace(title) {
+        let made = if own { Some(self.stray_workspace(title)) } else { None };
+        if let Some(Owner::Workbook { id: book }) = made {
             let checkout = self.tasks.get(id).and_then(|task| task.dir()).and_then(|dir| self.checkout_at(dir));
             self.workbooks.set_worktree(book, checkout.map(String::from));
             self.workbooks.bind(book, Some(id));
@@ -388,17 +395,19 @@ impl Model {
             root: root.clone(),
             seed,
             refused,
+            own,
         };
         self.making.push(making);
         effects.push(Effect::AddWorktree { repo, branch, path, root, fresh: true, restore: false });
     }
 
-    /// A new task's worktree is made at `path`: the task works there (and its workspace's
-    /// default with it, if it is its one task), and its agent starts, unless it went or runs.
-    pub(crate) fn worktree_made(&mut self, id: TaskId, path: String, effects: &mut Vec<Effect>) {
+    /// A new task's worktree is made at `path`: the task works there (and, `own`, its workspace's
+    /// default with it, if it is its one task: a workspace it joined keeps the user's, which
+    /// outlives the worktree Done removes), and its agent starts, unless it went or runs.
+    pub(crate) fn worktree_made(&mut self, id: TaskId, path: String, own: bool, effects: &mut Vec<Effect>) {
         let Some(task) = self.tasks.live(id) else { return };
         let (was, brief) = (task.dir().cloned(), task.materials_dir().map(str::to_string));
-        if let Some(was) = was.as_deref().and_then(|dir| self.checkout_at(dir)).map(String::from) {
+        if let Some(was) = was.as_deref().and_then(|dir| self.checkout_at(dir)).filter(|_| own).map(String::from) {
             self.default_follows(id, &was, &path);
         }
         if let Some(task) = self.tasks.list.iter_mut().find(|task| task.id == id) {

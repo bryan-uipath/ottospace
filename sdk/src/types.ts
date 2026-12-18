@@ -1028,6 +1028,11 @@ export interface Filed {
   rows: FiledRow[];
 }
 
+export type TaskDecisionReply =
+  | { ok: true; declined: true }
+  | { ok: true; declined: false; option: number; other: null }
+  | { ok: true; declined: false; option: null; other: string };
+
 export interface TaskBriefReply {
   ok: true;
   task: TaskId;
@@ -3020,6 +3025,9 @@ export interface Snapshot {
   /** Test runs only: the Curtain's windows a run would open (it opens none), one per display in
    * screen order: its frame, whether it shows the prompt, blurred behind or not. Else null. */
   curtain_covers: Array<{ frame: [number, number, number, number]; prompt: boolean; blur: boolean }> | null;
+  /** Test runs only, while the Curtain is up: the presentation options its guard would set (bits of
+   * `NSApplicationPresentationOptions`) and its covers' window level. Else null. */
+  curtain_guard: { options: number; level: number; all_spaces: boolean } | null;
   /** Test runs only: what a copy or paste lights while its notice shows (the pulse is its first
    * 600 ms): cells (row, first column, last column) or the pane's border (`ring`). Else null. */
   clip_lights: { cells: Array<[number, number, number]>; ring: boolean } | null;
@@ -3293,6 +3301,7 @@ export interface Scrollbar {
 /** The user's `settings.json` now: its keys, the private ones only named in `withheld`. */
 export interface SettingsReply {
   ok: true;
+  descriptions: Record<string, string>;
   values: Record<string, unknown>;
   withheld: string[];
   wrong: string[];

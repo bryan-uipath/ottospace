@@ -4,6 +4,11 @@
 //! asks (`counts.auth_asks`) and answers with `auth_answer`. Over the screens, a window of its own
 //! on each display (`float_panel`, raised by `ottospace_mac::window::curtain_panel`), what is
 //! behind blurred under 75% black; a test run opens none and draws it inside its window.
+//! While it is up, ⌘Tab, the Dock and the menu bar are kept away (presentation options), and
+//! ottospace is brought back when another app comes forward; a test run sets none and brings
+//! nothing forward: the state's `curtain_guard` and `counts.curtain_fronts` say what it would.
+
+use std::time::{Duration, Instant};
 
 use std::sync::mpsc::{Receiver, Sender, channel};
 
@@ -12,7 +17,7 @@ use gpui::{
     WindowBackgroundAppearance, div, px, rgb, rgba,
 };
 use ottospace_core::ax::Frame;
-use ottospace_core::curtain::Curtain;
+use ottospace_core::curtain::{self as rules, Curtain};
 use ottospace_core::{Action, Origin, theme};
 
 use crate::{Workspace, float_panel, now_ms};
@@ -30,8 +35,16 @@ pub struct Answers {
     pub asks: u64,
     /// Its windows over the displays, by place in `Model::curtain_covers`.
     pub covers: Vec<float_panel::Panel>,
-    /// The level last set (`curtain_asking`): below macOS's sheet while it asks, over how many open windows.
-    lowered: (bool, usize),
+    /// The level last set (`rules::cover_level`), over how many open windows.
+    level: (i64, usize),
+    /// While macOS asks: since when, and its sheet's level as last read (`auth::sheet_level`).
+    asked: Option<(Instant, Option<i64>)>,
+    /// Whether the guard's presentation options are set (`Model::curtain_guarded`).
+    guarded: bool,
+    /// When ottospace was last brought forward for another app's (`CurtainFrontLost`).
+    told_lost: Option<Instant>,
+    /// Times brought back in front (`counts.curtain_fronts`); a test run brings none.
+    pub fronts: u64,
     /// What the windows last drew: the counts and prompt, which has them, and the blur.
     drawn: Option<(String, bool, Vec<bool>, bool)>,
 }
@@ -39,7 +52,18 @@ pub struct Answers {
 impl Default for Answers {
     fn default() -> Self {
         let (send, take) = channel();
-        Self { send, take, asks: 0, covers: Vec::new(), lowered: (false, 0), drawn: None }
+        Self {
+            send,
+            take,
+            asks: 0,
+            covers: Vec::new(),
+            level: (rules::COVER_LEVEL, 0),
+            asked: None,
+            guarded: false,
+            told_lost: None,
+            fronts: 0,
+            drawn: None,
+        }
     }
 }
 
@@ -81,9 +105,114 @@ impl Workspace {
         true
     }
 
+    /// The covers' level now (`rules::cover_level`): while macOS asks, its sheet read again each
+    /// run (a sheet replaced by another is followed), its level logged when it changes. A test run
+    /// reads none.
+    pub(crate) fn curtain_level(&mut self) -> i64 {
+        let asking = self.model.curtain.is_some_and(|c| c.asking);
+        if !asking {
+            self.curtain.asked = None;
+            return rules::COVER_LEVEL;
+        }
+        let (since, sheet) = self.curtain.asked.get_or_insert((Instant::now(), None));
+        let waited = since.elapsed().as_millis() as u64;
+        if std::env::var_os("OTTOSPACE_E2E").is_none() {
+            let read = ottospace_mac::auth::sheet_level();
+            if let Some(level) = read.filter(|_| read != *sheet) {
+                crate::event_log::event("curtain_sheet", serde_json::json!({ "level": level, "after_ms": waited }));
+            }
+            *sheet = read;
+        }
+        rules::cover_level(asking, *sheet, waited)
+    }
+
+    /// While macOS asks and its sheet is not found yet: the loop runs each frame to find it.
+    pub(crate) fn curtain_seeks(&self) -> bool {
+        self.curtain.asked.is_some_and(|(since, sheet)| {
+            sheet.is_none() && since.elapsed() < Duration::from_millis(rules::SHEET_WAIT_MS + 100)
+        })
+    }
+
+    /// The guard follows the model (`Model::curtain_guarded`): its presentation options, and the
+    /// main window on every Space; set when it is drawn, what was there set again when it lifts.
+    /// A test run sets none (`curtain_guard`).
+    pub(crate) fn sync_curtain_guard(&mut self, window: &Window) {
+        let want = self.model.curtain_guarded();
+        if want != self.curtain.guarded {
+            self.curtain.guarded = want;
+            if std::env::var_os("OTTOSPACE_E2E").is_none() {
+                ottospace_mac::window::curtain_guard(want);
+                if let Some(view) = crate::ns_view(window) {
+                    // SAFETY: GPUI's own view, on the main thread.
+                    unsafe { ottospace_mac::window::curtain_spaces(view, want) };
+                }
+            }
+        }
+    }
+
+    /// On quit: the presentation options as they were (they end with the process anyway; the
+    /// main window's Spaces end with it).
+    pub(crate) fn curtain_quit(&mut self) {
+        if self.curtain.guarded && std::env::var_os("OTTOSPACE_E2E").is_none() {
+            ottospace_mac::window::curtain_guard(false);
+        }
+    }
+
+    /// While it is up, another app in front (its window is on every Space, so a Space switch is
+    /// one too): told to the core, at most twice a second. A test run's window is never in front:
+    /// `app_activated`.
+    pub(crate) fn watch_curtain_front(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if !self.curtain.guarded || std::env::var_os("OTTOSPACE_E2E").is_some() {
+            return;
+        }
+        if window.is_window_active() {
+            // In front again: the next loss is told at once.
+            self.curtain.told_lost = None;
+            return;
+        }
+        let recent = self.curtain.told_lost.is_some_and(|at| at.elapsed() < Duration::from_millis(500));
+        // Never over the screen saver or a locked screen: they are the system's, not an app hiding.
+        if recent || ottospace_mac::auth::system_in_front() {
+            return;
+        }
+        self.curtain.told_lost = Some(Instant::now());
+        self.curtain_front_lost(window, cx);
+    }
+
+    /// Another app came forward: the core says whether to bring ottospace back.
+    pub(crate) fn curtain_front_lost(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.dispatch(Action::CurtainFrontLost, Origin::System, window, cx);
+    }
+
+    /// `Effect::CurtainFront`: ottospace in front again, its window key, so keys come to the
+    /// Curtain. A test run brings nothing forward: it counts.
+    pub(crate) fn curtain_front(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.curtain.fronts += 1;
+        if std::env::var_os("OTTOSPACE_E2E").is_some() {
+            return;
+        }
+        cx.activate(true);
+        window.activate_window();
+    }
+
+    /// What a test run would have set: the guard's presentation options, the covers' level, and
+    /// the main window on every Space.
+    /// Null while it is down.
+    pub(crate) fn curtain_guard_state(&self) -> serde_json::Value {
+        if !self.curtain.guarded {
+            return serde_json::Value::Null;
+        }
+        let level = self.curtain.level.0;
+        serde_json::json!({ "options": ottospace_mac::window::CURTAIN_GUARD, "level": level, "all_spaces": true })
+    }
+
     /// Its windows follow the model each tick: one over each display, opened, moved or closed; a
     /// test run opens none (`counts`, `curtain_covers` say what it would). While macOS asks, under its sheet.
     pub(crate) fn sync_curtain_covers(&mut self, cx: &mut Context<Self>) {
+        let level = self.curtain_level();
+        if std::env::var_os("OTTOSPACE_E2E").is_some() {
+            self.curtain.level.0 = level;
+        }
         let want = if std::env::var_os("OTTOSPACE_E2E").is_some() { Vec::new() } else { self.model.curtain_covers() };
         // Nothing to draw or close: no system call each tick.
         if want.is_empty() && !self.covered() {
@@ -105,19 +234,15 @@ impl Workspace {
             self.curtain.covers[at].sync(frame, redraw, at, Self::draw_cover, slot, cx);
         }
         // Again when a window opens: one opened while macOS asks goes under its sheet too.
-        let lowered = (
-            curtain.is_some_and(|c| c.asking),
-            self.curtain.covers.iter().filter_map(float_panel::Panel::handle).count(),
-        );
-        if lowered != self.curtain.lowered {
-            self.curtain.lowered = lowered;
-            let asking = lowered.0;
+        let open = self.curtain.covers.iter().filter_map(float_panel::Panel::handle).count();
+        if (level, open) != self.curtain.level {
+            self.curtain.level = (level, open);
             for handle in self.curtain.covers.iter().filter_map(float_panel::Panel::handle) {
                 cx.defer(move |cx| {
                     let _ = handle.update(cx, |_, window, _| {
                         if let Some(view) = crate::ns_view(window) {
                             // SAFETY: GPUI's own view, on the main thread.
-                            unsafe { ottospace_mac::window::curtain_asking(view, asking) };
+                            unsafe { ottospace_mac::window::curtain_level(view, level) };
                         }
                     });
                 });

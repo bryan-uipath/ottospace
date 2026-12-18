@@ -93,11 +93,18 @@ impl Model {
     }
 
     pub(super) fn settle_listen(&mut self) {
-        if self.listen_hidden() || !self.listen_item() {
+        // Tabs in panes turned on or off: the transcript shown goes to the left rail, or back to the drawer.
+        if self.tools_left() && self.listen.shown {
             self.listen.shown = false;
+            self.show_listen(true);
+        } else if !self.tools_left() && self.transcript_left() {
+            (self.on_left, self.listen.shown) = (None, true);
+        }
+        if self.listen_hidden() || !self.listen_item() {
+            self.show_listen(false);
         }
         // A past one is open only on the idle view, and only while Today lists it.
-        let idle = self.listen.shown && self.listen.on.is_none();
+        let idle = self.listen_shown() && self.listen.on.is_none();
         let listed = |name: &String| self.transcripts.today.iter().any(|past| past.name == *name);
         if !idle || !self.transcripts.open.as_ref().is_some_and(listed) {
             self.transcripts.open = None;
@@ -192,9 +199,9 @@ impl Model {
                 if let Some(pane) = self.listen.pane().filter(|_| !self.tools_left()) {
                     self.show_tab_of(pane, effects);
                 }
-                self.listen.shown = self.listen_item();
+                self.show_listen(self.listen_item());
             }
-            Action::ListenShow { on: false } => self.listen.shown = false,
+            Action::ListenShow { on: false } => self.show_listen(false),
             Action::ListenPicker { apps, id, at } => self.listen_picker(apps, id, at, effects),
             Action::ListenOpenPast { name } => self.transcripts.open = name,
             // The shell's alone: a key or click of the user's reports nothing.
@@ -716,7 +723,7 @@ mod tests {
         let effects = m.update(Action::Close { pane: Some(2) }.sent_by(Origin::System));
         assert!(effects.contains(&Effect::ListenClose { id: "t2".into() }), "{effects:?}");
         // The drawer stays on the transcript, idle.
-        assert!(m.listen.on.is_none() && m.listen.shown);
+        assert!(m.listen.on.is_none() && m.listen_shown());
     }
 
     #[test]
@@ -773,12 +780,12 @@ mod tests {
     fn the_top_rows_mark_shows_its_pane_and_the_drawer_on_it() {
         let mut m = model();
         m.update(start(2));
-        assert!(m.listen.shown, "a start opens the drawer on it");
+        assert!(m.listen_shown(), "a start opens the drawer on it");
         m.update(Action::ListenShow { on: false });
         m.update(Action::NewTab);
         let tab = m.active;
         m.update(Action::ListenShow { on: true });
-        assert!(m.listen.shown && m.active != tab);
+        assert!(m.listen_shown() && m.active != tab);
         assert!(m.layout.as_ref().is_some_and(|l| l.leaves().contains(&2)));
     }
 
@@ -788,9 +795,9 @@ mod tests {
         let mut m = model();
         m.update(start(2));
         m.update(Action::TalkToggle);
-        assert!(!m.listen.shown && m.listen.on.is_some(), "closed, and still on");
+        assert!(!m.listen_shown() && m.listen.on.is_some(), "closed, and still on");
         m.update(Action::ListenShow { on: true });
-        assert!(m.listen.shown);
+        assert!(m.listen_shown());
     }
 
     /// Pause and Resume are in the header's ⋯: one item, the one that fits its status, the user's alone.
@@ -834,10 +841,10 @@ mod tests {
         let mut m = model();
         m.update(start(2));
         m.update(Action::OpenCompose { text: String::new() });
-        assert!(!m.listen.shown, "the new-task box is not typed in unseen");
+        assert!(!m.listen_shown(), "the new-task box is not typed in unseen");
         m.update(Action::CloseCompose);
         m.update(Action::ListenShow { on: true });
-        assert!(m.listen.shown);
+        assert!(m.listen_shown());
     }
 
     #[test]

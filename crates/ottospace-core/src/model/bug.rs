@@ -141,6 +141,7 @@ impl Model {
             root: root.clone(),
             seed: 0,
             refused,
+            own: true,
         };
         self.making.push(making);
         effects.push(Effect::AddWorktree { repo, branch, path, root, fresh: true, restore: false });

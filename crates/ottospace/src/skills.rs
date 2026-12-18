@@ -71,7 +71,7 @@ impl Workspace {
             self.dispatch(set, Origin::System, window, cx);
             (self.skills.last, self.skills.of) = (None, of.clone());
         }
-        let open = self.model.sidebar == Some(Section::Skills);
+        let open = self.model.sidebar() == Some(Section::Skills);
         let opened = open && !self.skills.open;
         self.skills.open = open;
         let now = now_ms();

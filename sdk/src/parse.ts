@@ -97,6 +97,7 @@ import type {
   Shape,
   Subject,
   TaskBriefReply,
+  TaskDecisionReply,
   Amount,
   Clip,
   Confirm,
@@ -1337,6 +1338,15 @@ function filed(value: unknown, at: string): Filed {
     trusted: num(o.trusted, `${at}.trusted`),
     rows: list(filedRow)(o.rows, `${at}.rows`),
   };
+}
+
+export function taskDecisionReply(value: unknown): TaskDecisionReply {
+  const o = fields(value, "reply");
+  if (bool(o.declined, "declined")) return { ok: true, declined: true };
+  if (o.option === null) return { ok: true, declined: false, option: null, other: str(o.other, "other") };
+  const option = num(o.option, "option");
+  if (!Number.isInteger(option) || option < 1 || o.other !== null) throw wrong("reply", "one choice", o);
+  return { ok: true, declined: false, option, other: null };
 }
 
 export function taskBriefReply(value: unknown): TaskBriefReply {
@@ -3532,6 +3542,14 @@ export function snapshot(value: unknown): Snapshot {
         return { frame: rect(c.frame, `${at}.frame`), prompt: bool(c.prompt, `${at}.prompt`), blur: bool(c.blur, `${at}.blur`) };
       }),
     )(o.curtain_covers, "curtain_covers"),
+    curtain_guard: orNull((value, at) => {
+      const g = fields(value, at);
+      return {
+        options: num(g.options, `${at}.options`),
+        level: num(g.level, `${at}.level`),
+        all_spaces: bool(g.all_spaces, `${at}.all_spaces`),
+      };
+    })(o.curtain_guard, "curtain_guard"),
     clip_lights: orNull((value, at) => {
       const lit = fields(value, at);
       return { cells: list(triple)(lit.cells, `${at}.cells`), ring: bool(lit.ring, `${at}.ring`) };
@@ -3781,6 +3799,7 @@ export function settingsReply(value: unknown): SettingsReply {
     values: fields(o.values, "values"),
     withheld: list(str)(o.withheld, "withheld"),
     wrong: list(str)(o.wrong, "wrong"),
+    descriptions: map(str)(o.descriptions ?? {}, "descriptions"),
     proposable: list(str)(o.proposable, "proposable"),
   };
 }

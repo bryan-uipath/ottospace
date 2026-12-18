@@ -423,10 +423,13 @@ impl Model {
         on.is_some_and(|on| on.strip_suffix("[1m]").unwrap_or(on) == model)
     }
 
-    /// True if the conversation can be drawn natively: its runner's structured mode is verified
-    /// (Claude Code's; Codex's app server is experimental and stays in a terminal).
+    /// True if the conversation can be drawn natively: its runner's structured mode is verified.
     pub fn drawable(&self, subject: &Subject) -> bool {
         self.runner_of(subject).is_some_and(|runner| runner.spec().structured.status == Status::Verified)
+    }
+
+    pub fn can_deny_note(&self, subject: &Subject) -> bool {
+        self.runner_of(subject).is_some_and(|runner| runner.spec().structured.deny_note)
     }
 
     /// How the drawer shows a conversation: the user's pick for it, else `conversation_view`
@@ -1046,7 +1049,7 @@ impl Model {
     /// is in the drawer's place. What its agent does, with no clock in it.
     pub fn agent_chip(&self) -> Option<Chip> {
         let subject = &self.talk.as_ref().filter(|talk| !talk.open)?.task;
-        if self.drawer_view().shows() || self.inspector.is_some() || self.listen.shown {
+        if self.drawer_view().shows() || self.inspector.is_some() || self.listen_shown() {
             return None;
         }
         let space = self.shown_spaces().iter().position(|space| space.of == *self.space());
@@ -1160,6 +1163,42 @@ impl Model {
         match action {
             // The shell's runner alone reports events: a key or click of the user's is none.
             Action::AgentEvents { .. } if self.by_user => {}
+            Action::TaskDecision { id, ticket, question } => {
+                let subject = Subject::Task(id);
+                let now = self.now;
+                if self.put_away(id)
+                    || self.snoozed(id)
+                    || self.is_ending(&subject)
+                    || !self
+                        .tasks
+                        .get(id)
+                        .is_some_and(|t| t.state == State::Running && !t.dismissed && t.snoozed_until().is_none())
+                {
+                    return;
+                }
+                let Some(chat) = self.chat_mut(&subject) else { return };
+                let t = &mut chat.transcript;
+                if !t.live || t.turn.is_none() || !t.cards.is_empty() {
+                    return;
+                }
+                t.fold(
+                    Event::Permission {
+                        ticket,
+                        tool: if question.panes.is_empty() { "task_decision" } else { "pane_focus" }.into(),
+                        label: "Task decision".into(),
+                        detail: Default::default(),
+                        len: 0,
+                        cut: false,
+                        claim: Default::default(),
+                        questions: vec![question.question],
+                    },
+                    now,
+                );
+                if let Some(form) = t.form_mut() {
+                    form.panes = question.panes;
+                }
+                self.chat_state(&subject);
+            }
             // A watched session's file: what it shows, read-only. No turn, no card: nothing here
             // can be answered or stopped, and nothing reaches its agent.
             Action::AgentEvents { task: subject, events, at }
@@ -1410,7 +1449,8 @@ impl Model {
                 }
             }
             // Not while the editor has the draft: the message would have nowhere to be typed.
-            Action::TalkDenyNote if shown.as_ref().is_some_and(|subject| self.edits(subject)) => {}
+            Action::TalkDenyNote
+                if shown.as_ref().is_some_and(|subject| self.edits(subject) || !self.can_deny_note(subject)) => {}
             Action::TalkDenyNote => {
                 if let Some(chat) = self.shown_chat_mut().filter(|chat| !chat.transcript.cards.is_empty()) {
                     (chat.deny, chat.note) = (true, Field::lines(MAX_DRAFT));
@@ -1523,7 +1563,27 @@ impl Model {
                 effects.push(Effect::AgentAnswer { task: subject.clone(), ticket, allow: false, message });
             }
             Act::Submit => {
-                let Some((_, answers)) = chat.transcript.reply(now) else { return };
+                let Some(form) = chat.transcript.form_mut() else { return };
+                let Some(answers) = form.submit() else { return };
+                let target = answers[0]
+                    .options
+                    .first()
+                    .and_then(|&index| Some((*form.panes.get(index)?, form.questions[0].options[index].clone())));
+                if let Some((pane, choice)) = &target
+                    && (!self.by_user
+                        || subject.task().and_then(|task| self.pane_choice(task, *pane)).as_ref() != Some(choice))
+                {
+                    effects.push(Effect::Notice { text: "That pane changed. Ask again.".into() });
+                    return self.ask_act(subject, ticket, Act::Decline, effects);
+                }
+                let Some(chat) = self.chat_mut(subject) else { return };
+                let Some((_, answers)) = chat.transcript.replied_with(answers, now) else { return };
+                if let Some((pane, _)) = target {
+                    if self.decisions.is_some() {
+                        self.end_decisions(effects);
+                    }
+                    self.focus(pane, effects);
+                }
                 effects.push(Effect::AgentAnswers { task: subject.clone(), ticket, answers });
             }
             act => {
@@ -2064,10 +2124,10 @@ pub(in crate::model) mod tests {
         let source = crate::listen::Source::Pane(m.focused.unwrap_or_default());
         m.update(Action::ListenStart { source, mic: false, id: "t".into(), at: 1 });
         m.update(Action::ListenShow { on: true });
-        assert!(m.listen.shown);
+        assert!(m.listen_shown());
         assert_eq!(m.agent_chip(), None);
         m.update(Action::SpaceClick { index: at.unwrap_or_default() });
-        assert!(m.listen.shown && m.talk.as_ref().is_some_and(|talk| !talk.open));
+        assert!(m.listen_shown() && m.talk.as_ref().is_some_and(|talk| !talk.open));
     }
 
     /// A session looked at over Home: its chip names no place on the row (Home is off it), and
@@ -2140,7 +2200,7 @@ pub(in crate::model) mod tests {
     }
 
     #[test]
-    fn with_no_setting_a_verified_runner_shows_natively_and_codex_in_a_terminal() {
+    fn both_runners_default_to_native_and_respect_terminal() {
         let read = |m: &mut Model, text: &str| {
             m.update(Action::SettingsRead { text: text.into(), written: false }.sent_by(Origin::System));
         };
@@ -2151,8 +2211,9 @@ pub(in crate::model) mod tests {
         read(&mut m, "{}");
         assert_eq!(m.talk_view(&one), View::Native, "no key: Claude Code natively");
         read(&mut m, r#"{"default_agent": "codex"}"#);
-        assert_eq!(m.talk_view(&one), View::Terminal, "Codex's structured mode is not verified");
-        read(&mut m, r#"{"conversation_view": "terminal"}"#);
+        assert_eq!(m.talk_view(&one), View::Native, "no key: Codex natively");
+        assert!(!m.can_deny_note(&one));
+        read(&mut m, r#"{"default_agent": "codex", "conversation_view": "terminal"}"#);
         assert_eq!(m.talk_view(&one), View::Terminal, "named: respected");
         read(&mut m, "{}");
         assert_eq!(m.talk_view(&one), View::Native, "the key removed: native again");
@@ -2172,7 +2233,7 @@ pub(in crate::model) mod tests {
         });
         add(&mut m, "codex one");
         let codex = Subject::Task(m.tasks.list.last().map(|task| task.id).unwrap_or_default());
-        assert_eq!(m.talk_view(&codex), View::Terminal, "Codex has no native view yet");
+        assert_eq!(m.talk_view(&codex), View::Native);
         m.update(Action::SetAgents { claude: vec![], codex: vec![], default: None, shows: View::Terminal });
         assert_eq!(m.talk_view(&second(&m)), View::Terminal);
     }
@@ -2824,6 +2885,84 @@ pub(in crate::model) mod tests {
         assert_eq!(ask_key("tab", none, 4, true), act(Act::Tab { forward: true }));
         assert_eq!(ask_key("tab", shift, 4, false), act(Act::Tab { forward: false }));
         assert_eq!(ask_key("q", Mods { cmd: true, ..none }, 4, false), Key::Pass);
+    }
+
+    #[test]
+    fn pane_picker_only_moves_on_the_users_choice() {
+        use crate::ask::Act;
+        use crate::model::Kind;
+        let mut m = two_live();
+        let one = first(&m);
+        let id = one.task().unwrap();
+        let mut panes = Vec::new();
+        for title in ["GitHub", "Docs"] {
+            let kind = Kind::App {
+                name: "Browser".into(),
+                title: title.into(),
+                window: 100 + panes.len() as u32,
+                bundle: None,
+            };
+            m.update(Action::Split { axis: crate::Axis::Right, kind });
+            panes.push(m.focused.unwrap());
+        }
+        events(&mut m, &one, vec![Event::TurnStarted]);
+        assert!(m.pane_question(id, vec![panes[0], panes[0]]).is_err());
+        assert!(m.pane_question(id, vec![99999]).is_err());
+        let question = m.pane_question(id, panes.clone()).unwrap();
+        assert!(question.question.options[0].label.text().contains("GitHub"));
+        m.update(Action::TaskDecision { id, ticket: 3, question: Box::new(question) }.sent_by(Origin::Socket));
+        assert_eq!(m.focused, Some(panes[1]));
+        m.update(Action::DecisionsOpen);
+        let pick = Action::DecisionsAsk { task: id, ticket: 3, act: Act::Submit };
+        m.update(pick.clone().sent_by(Origin::Socket));
+        assert_eq!(m.decision_card(), Some((id, 3)));
+        assert!(m.remote_cards().is_empty());
+        assert!(!m.chat(&one).unwrap().form().unwrap().summary().contains("GitHub"));
+        m.update(pick);
+        assert_eq!(m.focused, Some(panes[0]));
+        assert_eq!(m.decision_card(), None);
+
+        let question = m.pane_question(id, vec![panes[1]]).unwrap();
+        m.update(Action::TaskDecision { id, ticket: 4, question: Box::new(question) }.sent_by(Origin::Socket));
+        m.update(Action::DecisionsOpen);
+        assert_eq!(m.decision_card(), Some((id, 4)));
+        m.agent.panes.get_mut(&panes[1]).unwrap().level = crate::agent_mode::Level::Off;
+        let effects = m.update(Action::DecisionsAsk { task: id, ticket: 4, act: Act::Submit });
+        assert!(effects.iter().any(|e| matches!(e, Effect::AgentAnswer { allow: false, .. })));
+        assert_eq!(m.focused, Some(panes[0]));
+    }
+
+    #[test]
+    fn task_decision_waits_once_for_the_user_without_switching_chats() {
+        use crate::ask::{Act, task_question};
+        let mut m = two_live();
+        let one = first(&m);
+        let two = second(&m);
+        let id = two.task().unwrap();
+        let question = task_question("Ship?", "Checks failed", "Wait", vec![], true).unwrap();
+        assert!(question.question.question.text().starts_with("Critical"));
+        assert_eq!(question.question.options[0].label.text(), "Acknowledge");
+        let ask =
+            |ticket| Action::TaskDecision { id, ticket, question: Box::new(question.clone()) }.sent_by(Origin::Socket);
+        m.update(ask(1));
+        assert!(m.chat(&two).unwrap().transcript.cards.is_empty(), "idle");
+        events(&mut m, &two, vec![Event::TurnStarted]);
+        m.update(ask(2));
+        m.update(ask(3));
+        assert_eq!(m.chat(&two).unwrap().transcript.cards.len(), 1);
+        assert_eq!(m.tasks.get(id).unwrap().state, State::NeedsYou);
+        assert_eq!(m.talk.as_ref().unwrap().task, one);
+        m.update(m.next_needs_you());
+        assert_eq!(m.decision_card(), Some((id, 2)));
+        m.update(Action::DecisionsClose);
+        m.update(Action::TaskTalk { id });
+        let send = Action::TalkAsk { ticket: 2, act: Act::Submit };
+        assert!(m.update(send.clone().sent_by(Origin::Socket)).is_empty());
+        assert!(matches!(&m.update(send)[..], [Effect::AgentAnswers { ticket: 2, .. }]));
+        assert_eq!(m.tasks.get(id).unwrap().state, State::Running);
+        m.update(Action::TaskSnooze { id, until: 100_000 });
+        m.update(ask(4));
+        assert!(m.chat(&two).unwrap().transcript.cards.is_empty());
     }
 
     fn ask(ticket: u64) -> Event {

@@ -45,6 +45,23 @@ impl RepoEntry {
     }
 }
 
+// Keep each key's agent description beside its type. A field without docs fails to compile.
+macro_rules! settings {
+    ($(#[$outer:meta])* pub struct Settings {
+        $($(#[doc = $line:literal])+ #[serde($($attr:tt)*)] pub $key:ident: $ty:ty,)*
+    }) => {
+        $(#[$outer])*
+        pub struct Settings {
+            $($(#[doc = $line])+ #[serde($($attr)*)] pub $key: $ty,)*
+        }
+
+        fn descriptions() -> std::collections::BTreeMap<&'static str, &'static str> {
+            [$( (stringify!($key), concat!($($line),+).trim()), )*].into()
+        }
+    };
+}
+
+settings! {
 /// `~/.ottospace/settings.json`. Every key is optional. An unknown key is an error, so a typing
 /// mistake does not pass for a setting that silently does nothing.
 ///
@@ -70,6 +87,7 @@ impl RepoEntry {
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Settings {
+    /// Terminal font, font_size in points (6 to 72) and cell_width (round_up or round_down).
     #[serde(default)]
     pub terminal: Terminal,
     /// The repositories the Repos section lists, in its order: added by the user (none by
@@ -123,20 +141,17 @@ pub struct Settings {
     /// runner's CLI takes them. `@claude-opus-5-5`, `@codex-gpt-6-astra`.
     #[serde(default)]
     pub agent_models: Option<AgentModels>,
-    /// What the user's shell runs in place of a runner's program, its arguments after it:
-    /// `{"claude": "ja claude"}`. Shell text, so an alias works. Only this file sets it.
+    /// Shell commands that replace runner programs. Only the user can set them.
     #[serde(default)]
     pub agent_commands: Option<std::collections::BTreeMap<String, String>>,
-    /// What picks the account a runner's agent starts on: shell text put before its command at
-    /// every start, `{"claude": "ja"}` (`ja claude`). Set, a turn its account's limit refused
-    /// offers Try another account. Only this file sets it.
+    /// Per-runner command prefixes for account selection. Enables Try another account after a usage limit.
     #[serde(default)]
     pub account_switch: Option<std::collections::BTreeMap<String, String>>,
     /// The agent a task with no `@agent` starts with: a name `@` takes. Default: `claude`.
     #[serde(default)]
     pub default_agent: Option<String>,
-    /// How the drawer shows a Claude Code conversation: `native` (default: drawn by ottospace) or
-    /// `terminal` (the CLI's own TUI). Codex always shows in a terminal for now.
+    /// How the drawer shows a Claude Code or Codex conversation: `native` (default: drawn by ottospace) or
+    /// `terminal` (the CLI's own TUI).
     #[serde(default)]
     pub conversation_view: Option<crate::transcript::View>,
     /// Dictation's command card: `{"translate": true, "translate_model": "haiku"}`.
@@ -176,6 +191,7 @@ pub struct Settings {
     /// at start, taken out at quit (`caps_return`). Default: false. Only this file sets it.
     #[serde(default)]
     pub return_caps_lock: Option<bool>,
+    /// Capture options keep_images and ax control image storage and accessibility reads. Both default to true.
     #[serde(default)]
     pub capture: Capture,
     /// How many of a terminal's last lines a workbook keeps when it is saved, shown again above
@@ -240,8 +256,10 @@ pub struct Settings {
     /// (`city_colours`).
     #[serde(default)]
     pub city_folder_colors: Option<std::collections::BTreeMap<String, String>>,
+    /// Highlight Git history in the city with a minimum count, e.g. {"hotspots": 10} or {"fixes": 3}.
     #[serde(default)]
     pub city_layer: Option<crate::strata::Layer>,
+    /// Use an indigo city with cyan and pink grid lighting. Off by default.
     #[serde(default)]
     pub city_synthwave: bool,
     /// Folders the code city leaves out, by checkout: `{"*": ["archive"], "~/notes": ["old"]}`
@@ -270,6 +288,7 @@ pub struct Settings {
     /// For working on ottospace itself: `{ "ottospace_repo": "~/code/ottospace" }`.
     #[serde(default)]
     pub developer: Developer,
+}
 }
 
 /// `developer`: settings for working on ottospace itself.
@@ -1086,10 +1105,7 @@ pub fn value_of(text: &str, key: &str) -> Option<String> {
 /// command may name one.
 pub const WITHHELD: [&str; 4] = ["calendar_ics", "calendar_email", "agent_commands", "account_switch"];
 
-/// The file as the `settings` request gives it: `values` (its keys, those of `WITHHELD` left
-/// out), `withheld` (those of them it sets) and `wrong` (what is wrong, `Settings::read`'s lines;
-/// a withheld key's line without its words). e.g. `{"calendar_ics": "https://…", "opacity": 2}` →
-/// `{"values": {"opacity": 2}, "withheld": ["calendar_ics"], "wrong": ["opacity: …"]}`.
+/// Describe every key, even when unset. Hide private values in both the file and its errors.
 pub fn for_clients(text: &str) -> serde_json::Value {
     let (mut keys, mut wrong) = match object(text) {
         Ok(keys) => (keys, Settings::read(text).1),
@@ -1101,7 +1117,9 @@ pub fn for_clients(text: &str) -> serde_json::Value {
             *line = format!("{key}: not as it should be (its value is withheld)");
         }
     }
-    serde_json::json!({ "values": keys, "withheld": withheld, "wrong": wrong })
+    let mut catalog = descriptions();
+    catalog.insert("assistant", catalog["dispatcher"]);
+    serde_json::json!({ "descriptions": catalog, "values": keys, "withheld": withheld, "wrong": wrong })
 }
 
 /// The settings file's keys: no file or an empty one is `{}`. `Err`: it is not a JSON object.
@@ -1216,6 +1234,17 @@ pub fn expand_home(path: &str, home: &str) -> String {
 mod tests {
     use super::*;
 
+    #[test]
+    fn settings_describe_unset_keys_and_every_proposal() {
+        let catalog = &for_clients("")["descriptions"];
+        assert_eq!(catalog["assistant"], catalog["dispatcher"]);
+        for key in crate::setting_ask::PROPOSABLE {
+            assert!(catalog[key].as_str().is_some_and(|s| !s.trim().is_empty()), "{key}");
+        }
+        assert!(catalog["terminal"].as_str().unwrap().contains("font_size"));
+        assert!(catalog["conversation_view"].as_str().unwrap().contains("terminal"));
+    }
+
     /// A client sees every key but the private ones, which it is told are set; a mistake in one
     /// is said without its words.
     #[test]
@@ -1230,7 +1259,8 @@ mod tests {
         assert!(wrong.contains(&"calendar_email: not as it should be (its value is withheld)"), "{wrong:?}");
         assert!(wrong.iter().any(|l| l.starts_with("nope:")), "{wrong:?}");
         assert!(!seen.to_string().contains("s3cret") && !seen.to_string().contains("ja claude"));
-        let empty = serde_json::json!({ "values": {}, "withheld": [], "wrong": [] });
+        let empty =
+            serde_json::json!({ "values": {}, "withheld": [], "wrong": [], "descriptions": seen["descriptions"] });
         assert_eq!(for_clients(""), empty, "no file: the defaults");
         assert_eq!(for_clients("[1]")["wrong"], serde_json::json!(["the file must be a JSON object: { ... }"]));
     }
