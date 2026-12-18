@@ -1795,6 +1795,10 @@ const MAKERS: &[Make] = &[
     |_| Action::FocusList,
     |_| Action::LeaveList,
     |g| Action::ListMove { delta: g.delta() },
+    |g| {
+        let to = [crate::list::Jump::First, crate::list::Jump::Last, crate::list::Jump::By(g.delta())];
+        Action::ListJump { to: to[g.rng.below(3)] }
+    },
     |g| Action::ListSection { delta: g.delta() },
     |g| Action::ListChoose { axis: g.axis() },
     |g| Action::ListSnooze { until: g.time() },

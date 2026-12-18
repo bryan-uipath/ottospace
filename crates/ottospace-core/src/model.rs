@@ -1604,6 +1604,10 @@ pub enum Action {
     ListMove {
         delta: i32,
     },
+    /// Move the list selection by a vim motion (`list::Jump`). It never wraps.
+    ListJump {
+        to: crate::list::Jump,
+    },
     /// Show the next (positive) or previous section, with its first row selected.
     ListSection {
         delta: i32,
@@ -3737,6 +3741,7 @@ impl Action {
             | Action::FocusList
             | Action::LeaveList
             | Action::ListMove { .. }
+            | Action::ListJump { .. }
             | Action::ListSection { .. }
             | Action::ListChoose { .. }
             | Action::ListSnooze { .. }
@@ -4467,6 +4472,7 @@ impl Action {
             | Action::FocusList
             | Action::LeaveList
             | Action::ListMove { .. }
+            | Action::ListJump { .. }
             | Action::ListSection { .. }
             | Action::ListChoose { .. }
             | Action::ListSnooze { .. }
@@ -7921,6 +7927,7 @@ impl Model {
         let own_move = matches!(
             action,
             Action::ListMove { .. }
+                | Action::ListJump { .. }
                 | Action::ListSection { .. }
                 | Action::ListSnooze { .. }
                 | Action::ListHold
@@ -9169,6 +9176,19 @@ impl Model {
                 let rows = self.list_rows().len() as i64;
                 if let Some(at) = self.list.filter(|_| rows > 0) {
                     self.list = Some((at as i64 + i64::from(delta)).rem_euclid(rows) as usize);
+                }
+            }
+            // Not on a rail: its cells are no list.
+            Action::ListJump { to } => {
+                let rows = self.list_rows().len() as i64;
+                if let Some(at) = self.list.filter(|_| rows > 0 && self.rail_focus.is_none()) {
+                    let to = match to {
+                        crate::list::Jump::First => 0,
+                        crate::list::Jump::Last => rows - 1,
+                        // i64: `delta` may be any i32.
+                        crate::list::Jump::By(delta) => (at as i64 + i64::from(delta)).clamp(0, rows - 1),
+                    };
+                    self.list = Some(to as usize);
                 }
             }
             Action::ListSection { delta } => {
@@ -15491,6 +15511,7 @@ mod tests {
         Action::FocusList,
         Action::LeaveList,
         Action::ListMove { .. },
+        Action::ListJump { .. },
         Action::ListSection { .. },
         Action::ListChoose { .. },
         Action::ListSnooze { .. },
@@ -16035,6 +16056,7 @@ mod tests {
             Action::FocusList,
             Action::LeaveList,
             Action::ListMove { delta: 1 },
+            Action::ListJump { to: crate::list::Jump::Last },
             Action::ListSection { delta: 1 },
             Action::ListChoose { axis: Right },
             Action::ListSnooze { until: 0 },
@@ -20416,6 +20438,18 @@ mod tests {
         assert_eq!(m.list_rows(), rows);
         m.update(Action::ListMove { delta: -2 }); // wraps to the last row
         assert_eq!(m.list, Some(2));
+        // Vim's motions never wrap: `gg` the first row, `G` the last, a page stops at either end.
+        use crate::list::Jump;
+        let jump = |m: &mut Model, to| {
+            m.update(Action::ListJump { to });
+            m.list
+        };
+        assert_eq!(jump(&mut m, Jump::First), Some(0));
+        assert_eq!(jump(&mut m, Jump::By(-5)), Some(0));
+        assert_eq!(jump(&mut m, Jump::By(1)), Some(1));
+        assert_eq!(jump(&mut m, Jump::By(i32::MAX)), Some(2));
+        assert_eq!(jump(&mut m, Jump::First), Some(0));
+        assert_eq!(jump(&mut m, Jump::Last), Some(2));
         // Opening the row: the worktree's empty workspace, no terminal.
         assert_eq!(m.update(Action::ListChoose { axis: Down }), []);
         assert_eq!((m.space_worktree(m.space()), m.panes.len(), m.mode()), (Some("/code/app-2"), 0, Mode::Normal));
