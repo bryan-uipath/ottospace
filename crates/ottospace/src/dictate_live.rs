@@ -88,7 +88,7 @@ pub(crate) fn model_in(stop: &AtomicBool, ear: Ear) -> Result<(), String> {
 }
 
 /// Until the recogniser is made (it needs the mic's rate), the samples wait.
-enum Fed {
+pub(crate) enum Fed {
     Waiting(Vec<f32>),
     To(Arc<Recogniser>),
 }

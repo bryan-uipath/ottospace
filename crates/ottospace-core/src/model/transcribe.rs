@@ -406,7 +406,9 @@ mod tests {
     /// `transcribe_mic` (default true) makes every start hear the mic: `me` lines, `Microphone: on`.
     #[test]
     fn the_settings_say_whether_a_start_hears_the_mic() {
-        for (text, mic) in [("{}", true), (r#"{"transcribe_mic": false}"#, false)] {
+        // A wrong key elsewhere at start: the rest still applies.
+        let wrong = [(r#"{"nope": 1}"#, true), (r#"{"transcribe_mic": false, "nope": 1}"#, false)];
+        for (text, mic) in [("{}", true), (r#"{"transcribe_mic": false}"#, false)].into_iter().chain(wrong) {
             let mut m = model();
             m.update(Action::SettingsRead { text: text.into(), written: false }.sent_by(Origin::System));
             let effects = m.update(start(2).sent_by(Origin::User));

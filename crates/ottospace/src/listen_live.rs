@@ -1,6 +1,6 @@
 //! A transcript's real sound: the source pane's app's audio by ScreenCaptureKit
 //! (`ottospace_mac::app_audio`), and with `transcribe_mic` the user's microphone
-//! (`ottospace_mac::mic`, its lines `me`), each fed to its own the recogniser the settings choose (`ear.rs`): Apple's
+//! (`ottospace_mac::mic`, its lines `me`), each fed to its own recogniser the settings choose (`ear.rs`): Apple's
 //! on-device one (`ottospace_mac::speech`), or Whisper (`whisper.rs`).
 //! What the recogniser says and the sound's level wait here, on SCK's and the recogniser's
 //! threads, until the shell's next frame takes them (`listen.rs`): lines in its fixed-tick batch,
@@ -9,7 +9,7 @@
 //! In a test run only the app `OTTOSPACE_HOST_ONLY` names (the canary) is ever heard, and the
 //! speech model is never downloaded.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -18,6 +18,7 @@ use ottospace_mac::app_audio::{self, AppAudio};
 use ottospace_mac::mic::Mic;
 use ottospace_mac::speech::{self, Status};
 
+use crate::dictate_live::Fed;
 use crate::ear::{Ear, Recogniser};
 use crate::{event_log, listen_meter, whisper};
 
@@ -147,7 +148,13 @@ impl Live {
         let log = |why: speech::NotStarted| {
             event_log::event("listen_failed", process_fields(serde_json::json!({ "why": why.code() })));
         };
-        let heard = said(Speaker::Them, taken.clone(), counts.clone());
+        // The mic first: its permission's question waits, and would shift the app's clock.
+        let (mic_began, shift) = (Instant::now(), Arc::new(AtomicU64::new(0)));
+        // The mic failing keeps the app's lines: logged, the transcript goes on without `me`.
+        let mic = mic.then(|| hear_mic(ear, taken.clone(), counts.clone(), shift.clone())).and_then(|mic| {
+            mic.inspect_err(|why| event_log::event("listen_mic_failed", serde_json::json!({ "why": why }))).ok()
+        });
+        let heard = said(Speaker::Them, taken.clone(), counts.clone(), Arc::default());
         let recogniser = Recogniser::new(ear, rate, heard, log)?;
         let recogniser = Arc::new(recogniser);
         let (into, fed) = (taken.clone(), recogniser.clone());
@@ -171,11 +178,9 @@ impl Live {
         };
         let audio = AppAudio::start(pid, samples, stopped)?;
         log_start(&audio);
-        // The mic failing keeps the app's lines: logged, the transcript goes on without `me`.
-        let mic = mic.then(|| hear_mic(ear, taken.clone(), counts.clone())).and_then(|mic| {
-            mic.inspect_err(|why| event_log::event("listen_mic_failed", serde_json::json!({ "why": why }))).ok()
-        });
         let (audio, began) = (Arc::new(audio), Instant::now());
+        // `me`'s clock started this much before `them`'s: its lines count from the app's start.
+        shift.store(began.saturating_duration_since(mic_began).as_millis() as u64, Ordering::Relaxed);
         let counted = (began, false);
         Ok(Live { taken, audio, _recogniser: recogniser, _mic: mic, counts, counted, refreshed: began })
     }
@@ -215,8 +220,14 @@ impl Live {
     }
 }
 
-/// What a recogniser says, into `taken` as `from`'s lines.
-fn said(from: Speaker, taken: Arc<Mutex<Taken>>, counts: Arc<Counts>) -> impl Fn(speech::Heard) + Send + Sync {
+/// What a recogniser says, into `taken` as `from`'s lines, `shift` ms earlier. The mic's failing
+/// is logged: the app's lines go on.
+fn said(
+    from: Speaker,
+    taken: Arc<Mutex<Taken>>,
+    counts: Arc<Counts>,
+    shift: Arc<AtomicU64>,
+) -> impl Fn(speech::Heard) + Send + Sync {
     move |said| {
         let Ok(mut taken) = taken.lock() else { return };
         match said {
@@ -224,7 +235,11 @@ fn said(from: Speaker, taken: Arc<Mutex<Taken>>, counts: Arc<Counts>) -> impl Fn
                 if is_final {
                     counts.lines.fetch_add(1, Ordering::Relaxed);
                 }
+                let start_ms = start_ms.saturating_sub(shift.load(Ordering::Relaxed));
                 taken.lines.push(Heard { from, start_ms, text, is_final })
+            }
+            speech::Heard::Failed(why) if from == Speaker::Me => {
+                event_log::event("listen_mic_failed", serde_json::json!({ "why": why.to_string() }))
             }
             speech::Heard::Failed(why) => taken.failed = Some(format!("the recogniser: {why}")),
             speech::Heard::Finished => {}
@@ -233,24 +248,28 @@ fn said(from: Speaker, taken: Arc<Mutex<Taken>>, counts: Arc<Counts>) -> impl Fn
 }
 
 /// The user's microphone to a recogniser of its own, its lines `me`. Asks the user the first time.
-fn hear_mic(ear: Ear, taken: Arc<Mutex<Taken>>, counts: Arc<Counts>) -> Result<(Mic, Arc<Recogniser>), String> {
-    // Samples before the recogniser starts are kept for it: the mic's rate is known only once open.
-    let waiting: Arc<Mutex<Result<Arc<Recogniser>, Vec<f32>>>> = Arc::new(Mutex::new(Err(Vec::new())));
+fn hear_mic(
+    ear: Ear,
+    taken: Arc<Mutex<Taken>>,
+    counts: Arc<Counts>,
+    shift: Arc<AtomicU64>,
+) -> Result<(Mic, Arc<Recogniser>), String> {
+    let waiting = Arc::new(Mutex::new(Fed::Waiting(Vec::new())));
     let fed = waiting.clone();
     let samples = move |samples: &[f32], _: f64| match fed.lock().as_deref_mut() {
-        Ok(Ok(recogniser)) => recogniser.feed(samples),
-        Ok(Err(kept)) => kept.extend_from_slice(samples),
+        Ok(Fed::To(recogniser)) => recogniser.feed(samples),
+        Ok(Fed::Waiting(kept)) => kept.extend_from_slice(samples),
         Err(_) => {}
     };
     // Another input (a headset plugged in): it hears no more; the app's lines go on.
     let gone = || event_log::event("listen_mic_gone", serde_json::json!({}));
     let mic = Mic::open(samples, gone).map_err(|why| why.to_string())?;
-    let recogniser = Arc::new(Recogniser::new(ear, mic.rate, said(Speaker::Me, taken, counts), |_| {})?);
+    let recogniser = Arc::new(Recogniser::new(ear, mic.rate, said(Speaker::Me, taken, counts, shift), |_| {})?);
     if let Ok(mut waiting) = waiting.lock() {
-        if let Err(kept) = &*waiting {
+        if let Fed::Waiting(kept) = &*waiting {
             recogniser.feed(kept);
         }
-        *waiting = Ok(recogniser.clone());
+        *waiting = Fed::To(recogniser.clone());
     }
     Ok((mic, recogniser))
 }

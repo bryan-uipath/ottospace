@@ -13863,6 +13863,7 @@ impl Model {
             self.brief_hosts = brief_hosts(started);
             self.legacy_models = legacy_models(started);
             self.dispatcher_mode = dispatcher_mode(started);
+            self.listen.mic = started.transcribe_mic.unwrap_or(true);
         }
         // A dismissed line that is fixed, or says something else now, is dismissed no more.
         let line = self.settings_file.line();
