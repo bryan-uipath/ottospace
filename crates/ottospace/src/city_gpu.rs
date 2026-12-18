@@ -219,7 +219,7 @@ fn fs_grid(in: GridOut) -> @location(0) vec4<f32> {
         let wash = 1. / (1. + 6. * (radius - 0.53) * (radius - 0.53));
         let fade = smoothstep(0.04, 0.69, far);
         let power = crowd * fade * (0.57 + 0.43 * wash);
-        let colour = neon * (power * (core + 0.35 * halo) + 0.19 * wash)
+        let colour = neon * (power * (core + 0.30 * halo) + 0.15 * wash)
             + vec3(0.62, 0.52, 0.75) * core * power;
         return vec4(frame.background.rgb + colour, smoothstep(0., 0.09, far));
     }
