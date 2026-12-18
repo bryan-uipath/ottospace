@@ -219,7 +219,7 @@ Permissions:
   if one were asked for.
 
 macOS versions: SCK audio 13.0, `captureMicrophone` 15.0, `SpeechAnalyzer` 26.0. The bundle's
-`LSMinimumSystemVersion` stays 14.0: below 26 the feature is absent (no button, no command), and
+`LSMinimumSystemVersion` is 15.0: below 26 the feature is absent (no button, no command), and
 the Features list says "needs macOS 26".
 
 Rejected:
@@ -253,7 +253,7 @@ setting overrides it. If its assets are not installed, Start says so and offers 
 click, once; that is the OS's own model store, not ottospace sending audio anywhere.
 
 **Fallback: none in v1** (below macOS 26 the feature is absent). If the owner needs a language
-`SpeechTranscriber` lacks, or macOS 14–15: whisper.cpp with a model file the user places
+`SpeechTranscriber` lacks, or macOS 15: whisper.cpp with a model file the user places
 (`transcripts_whisper_model`), never downloaded by ottospace. `SFSpeechRecognizer` is rejected:
 on device it covers fewer languages than `SpeechTranscriber` here (measured), and is dictation,
 not long-form.
@@ -264,9 +264,9 @@ crate already builds its own Swift bridge, behind a C ABI: `listen_new(locale) -
 (`text`, `start`, `end`, `final`). Audio conversion (SCK's 16 kHz Float32 to the analyzer's
 `bestAvailableAudioFormat`, measured as 16 kHz mono Int16) is done in Swift with `AVAudioConverter`.
 The build checks the SDK is 26 or later and builds a stub that says "unavailable" otherwise, so
-CI on an older Xcode still builds. The package targets macOS 14 and guards every Speech call with
-`#available(macOS 26, *)`, so the new symbols are weak-linked and the binary still launches on 14
-(checked in slice 2: `otool -l` shows Speech.framework as `LC_LOAD_WEAK_DYLIB`; it is on 14 too,
+CI on an older Xcode still builds. The package targets macOS 15 and guards every Speech call with
+`#available(macOS 26, *)`, so the new symbols are weak-linked and the binary launches below 26
+(checked on 14 in slice 2: `otool -l` shows Speech.framework as `LC_LOAD_WEAK_DYLIB`; it is on 14 too,
 for `SFSpeechRecognizer`). The shell reads the OS version once and sends `ListenAvailable { on }`
 (`System`): the core, which has no system data, then shows or hides the feature's controls. Rejected: a separate helper executable (the bundle ships only
 the `ottospace` binary); objc2 bindings (there are none for a Swift-only API).

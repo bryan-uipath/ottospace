@@ -8,7 +8,7 @@ use std::process::Command;
 // The recogniser's shim (`swift/listen`, `speech.rs`), built here as the `screencapturekit` crate
 // builds its bridge: `swift build` into OUT_DIR, linked static. With an SDK of 26 or later it is
 // built with `OTTOSPACE_SPEECH_SDK`; with an older one it is a stub that says "unavailable". The
-// binary still launches on macOS 14: Speech.framework is there (SFSpeechRecognizer), and the
+// binary still launches on macOS 15: Speech.framework is there (SFSpeechRecognizer), and the
 // macOS 26 symbols are weak because every call is behind `#available`.
 fn main() {
     println!("cargo:rustc-link-arg=-Wl,-rpath,/usr/lib/swift");
@@ -28,7 +28,7 @@ fn main() {
     };
     let out = env::var("OUT_DIR").expect("OUT_DIR");
     let scratch = format!("{out}/listen-{arch}-{}", if speech { "speech" } else { "stub" });
-    let triple = format!("{arch}-apple-macosx14.0");
+    let triple = format!("{arch}-apple-macosx15.0");
     // Built from a copy: SwiftPM rewrites a package's `Package.resolved`, never the tree's.
     let package = format!("{out}/listen-package");
     let _ = fs::remove_dir_all(&package);
