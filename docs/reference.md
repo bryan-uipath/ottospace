@@ -76,7 +76,7 @@ None of these is in the app today.
 
 ## Requirements and permissions
 
-- macOS 14 or later.
+- macOS 15 or later.
 - Accessibility permission for the terminal that launches ottospace: System Settings > Privacy &
   Security > Accessibility. The app exits at start without it.
 - Screen Recording permission for the same terminal: System Settings > Privacy & Security > Screen

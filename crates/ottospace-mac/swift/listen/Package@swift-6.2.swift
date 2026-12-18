@@ -6,7 +6,7 @@ import PackageDescription
 // checksum-checked, when it resolves). Older toolchains read `Package.swift`: Parakeet is a stub there.
 let package = Package(
     name: "OttospaceListen",
-    platforms: [.macOS("14.0")],
+    platforms: [.macOS("15.0")],
     products: [.library(name: "OttospaceListen", type: .static, targets: ["OttospaceListen"])],
     dependencies: [.package(url: "https://github.com/FluidInference/FluidAudio.git", exact: "0.18.6", traits: [])],
     targets: [

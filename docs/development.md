@@ -7,7 +7,7 @@ Architecture rules and the test loops in full: [AGENTS.md](../AGENTS.md).
 
 Requirements:
 
-- macOS 14 or later.
+- macOS 15 or later.
 - Rust 1.100 or later: `rust-version` checks rustc; Cargo before 1.100 ignores the dependency cooldown.
 - The two permissions in [the reference](reference.md#requirements-and-permissions).
 - Xcode 26 (Swift 6.2) for Parakeet: its first build fetches FluidAudio (pinned in
