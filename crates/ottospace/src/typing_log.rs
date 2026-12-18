@@ -1,5 +1,5 @@
 //! Ordinary typing to the next workspace paint and the next observed GPU timestamp.
-//! Neither proves the frame contains the echo. Only scripts/typing-latency checks pixels.
+//! Neither proves the frame contains the echo.
 
 use std::time::{Duration, Instant};
 
