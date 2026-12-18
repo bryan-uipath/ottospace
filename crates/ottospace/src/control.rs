@@ -287,6 +287,20 @@ pub enum Request {
         #[serde(default)]
         skills: Vec<String>,
     },
+    /// Let the user choose a pane to focus from a task's native chat.
+    PaneFocus {
+        panes: Vec<PaneId>,
+    },
+    /// One question for the live native task named by the caller's pass. Waits for a user answer.
+    TaskDecision {
+        question: String,
+        why: String,
+        recommend: String,
+        #[serde(default)]
+        options: Vec<String>,
+        #[serde(default)]
+        critical: bool,
+    },
     /// An agent reports where its task is: `running`, `needs_you`, `done`, ...
     TaskSetState {
         id: TaskId,
@@ -723,7 +737,7 @@ pub enum Request {
         days: Option<u32>,
     },
     /// The user's `settings.json` as it is now: `{"ok":true,"values":{..},"withheld":["calendar_ics"],
-    /// "wrong":[..],"proposable":[..]}`, not the state. Read-only; the keys of `settings::WITHHELD`
+    /// "wrong":[..],"descriptions":{..},"proposable":[..]}`, not the state. Read-only; the keys of `settings::WITHHELD`
     /// are left out, only named. No file, or a test run that names no folder: `values` empty. A file
     /// that cannot be read: an error. Only the user changes them.
     Settings,
@@ -1063,6 +1077,7 @@ pub struct Call {
     pub request: Request,
     pub reply: Sender<String>,
     pub pass: Option<Pass>,
+    pub client: Option<UnixStream>,
 }
 
 /// A request line: its request, and its top-level `pass` if it has one (any request may: `ctl`
@@ -1160,7 +1175,13 @@ fn handle(stream: UnixStream, calls: Sender<Call>) {
                 let (reply, answer) = channel();
                 let (cmd, received) = (crate::trace::name(&request), std::time::Instant::now());
                 crate::trace::record("request", serde_json::json!({ "cmd": cmd }));
-                if calls.send(Call { request, reply, pass }).is_err() {
+                let client = if matches!(request, Request::TaskDecision { .. } | Request::PaneFocus { .. }) {
+                    let Ok(client) = out.try_clone() else { return };
+                    Some(client)
+                } else {
+                    None
+                };
+                if calls.send(Call { request, reply, pass, client }).is_err() {
                     return;
                 }
                 ottospace_mac::wake::post();

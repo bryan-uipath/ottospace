@@ -28,6 +28,18 @@ below. Its rules hold for both.
 
 ## Rules
 
+- **Take the user to a pane.** When asked, use `workspace` and, for web pages, `app_read`
+  to find matches. Call `pane_focus` with one to eight distinct pane IDs. The user picks the
+  destination. The reply is the one-based choice, their own words or a decline. Do not send
+  keys. Only include app or web panes at See or higher, or your own task's terminals and files.
+
+- **A blocker in native chat.** Use `task_decision` when only the user can unblock your task.
+  Give the question, why it matters now and a recommendation. Mark `critical` only when delay
+  risks harm or blocks progress. Omit options for acknowledgement. This grants no permission.
+- **Config changes.** Read `settings` and `guide` topic `settings`. For a `proposable` key use
+  `settings_propose` with the whole new value, preserving unrelated fields. The user applies it
+  in Decisions. Re-read `settings` to verify. A pending proposal replaces the previous one.
+
 - **Look before you act.** Start with `state`. Pane ids and tab indexes come from it.
 - **`type` is keyboard input to a shell.** It can run anything the user can. Send only commands
   the user asked for, and end a command with `\r` to run it.
@@ -190,6 +202,7 @@ Panes:
 ```sh
 ottospace ctl '{"cmd":"split"}'
 ottospace ctl '{"cmd":"split","axis":"down","kind":"terminal"}'
+ottospace ctl '{"cmd":"pane_focus","panes":[2,3]}'
 ottospace ctl '{"cmd":"focus","pane":2}'
 ottospace ctl '{"cmd":"focus_dir","dir":"left"}'
 ottospace ctl '{"cmd":"focus_cycle","delta":1}'
@@ -379,6 +392,7 @@ ottospace ctl '{"cmd":"task_new","line":"fix zoom flicker #canvas >flow-workbenc
 ottospace ctl '{"cmd":"task_new","line":"review the export PR >flow-workbench @codex $code-review /src/export"}'
 ottospace ctl '{"cmd":"task_new","line":"fix the retry backoff #api p2","body":"It retries at once on 429.\nSee src/retry.rs."}'
 ottospace ctl '{"cmd":"compose","text":"reply to Ana about the retry bug #support"}'
+ottospace ctl '{"cmd":"task_decision","question":"Ship now?","why":"A check failed","recommend":"Wait","options":["Wait","Ship"],"critical":true}'
 ottospace ctl '{"cmd":"task_set_state","id":1,"state":"needs_you"}'
 ottospace ctl '{"cmd":"task_list"}'
 ottospace ctl '{"cmd":"task_pop"}'
@@ -407,6 +421,12 @@ States: `captured` (default), `triaged`, `running`, `needs_you`, `review`, `stal
 `needs_you`, `stale`), `running` (`running`, `review`), `captured` (`captured`, `triaged`),
 `on_hold` (`parked`), `done`. In a group: priority, then oldest first. `cleaned` tasks are not listed.
 
+- `task_decision` waits for the user on the calling task's live native turn. It needs the
+  agent's pass. Send `question`, `why`, `recommend` (each a single line up to 280 characters),
+  optionally `critical` (boolean) and `options` (up to eight distinct strings of up to 80
+  characters). Without choices, option 1 is Acknowledge. The reply has `declined` or a
+  one-based `option` or typed `other`. Do not retry while a card waits. A snoozed task stays
+  snoozed. If the turn ends, the question closes unanswered.
 - `task_new` files a task from one line, the way the user's new-task box (⌘N) reads it. Tags:
 
   | Tag | Means | Counts when |
@@ -628,7 +648,8 @@ The user's settings (`~/.ottospace/settings.json`), as they are now:
 ottospace ctl '{"cmd":"settings"}'
 ```
 
-It replies `{"ok":true,"values":{..},"withheld":[..],"wrong":[..]}`, not the state. Read-only.
+The read-only reply includes `descriptions` for every top-level key, even unset ones.
+`proposable` lists the keys that accept a `settings_propose` request.
 `values`: the file's keys as written (none: every default applies). `withheld`: the private keys it
 sets (`calendar_ics`, `calendar_email`, `agent_commands`, `account_switch`), named, never their values. `wrong`: what
 is wrong in it, one line a key, as the user's toast says it. What each key means and its default

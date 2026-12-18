@@ -1350,7 +1350,7 @@ impl Transcript {
         self.replied_with(chosen, at)
     }
 
-    fn replied_with(&mut self, chosen: Vec<Chosen>, at: u64) -> Option<(u64, Vec<Chosen>)> {
+    pub(crate) fn replied_with(&mut self, chosen: Vec<Chosen>, at: u64) -> Option<(u64, Vec<Chosen>)> {
         let card = self.cards.pop_front()?;
         self.prompts_answered((at > 0).then_some(at));
         let form = card.ask.as_ref()?;

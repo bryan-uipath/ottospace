@@ -1375,6 +1375,11 @@ pub enum Action {
         /// The user's folder: a path inside it is shown as `~/..` on a dropdown's row.
         home: Option<String>,
     },
+    TaskDecision {
+        id: TaskId,
+        ticket: u64,
+        question: Box<crate::ask::TaskQuestion>,
+    },
     TaskSetState {
         id: TaskId,
         state: State,
@@ -3752,6 +3757,7 @@ impl Action {
             | Action::ComposeAttach { .. }
             | Action::ComposeRef { .. }
             | Action::ComposePick { .. }
+            | Action::TaskDecision { .. }
             | Action::TaskSetState { .. }
             | Action::TaskSnooze { .. }
             | Action::TaskHold { .. }
@@ -4496,6 +4502,7 @@ impl Action {
             | Action::TaskAdd { .. }
             | Action::SetKnown { .. }
             | Action::SetTerminals { .. }
+            | Action::TaskDecision { .. }
             | Action::TaskSetState { .. }
             | Action::TaskSnooze { .. }
             | Action::TaskHold { .. }
@@ -10163,7 +10170,8 @@ impl Model {
                 self.default_agent = default;
                 self.conversation_view = shows;
             }
-            action @ (Action::AgentEvents { .. }
+            action @ (Action::TaskDecision { .. }
+            | Action::AgentEvents { .. }
             | Action::AgentSendFailed { .. }
             | Action::ImagePaste { .. }
             | Action::ImageRemove { .. }
@@ -15671,6 +15679,7 @@ mod tests {
         Action::ComposeAttach { .. },
         Action::ComposeRef { .. },
         Action::ComposePick { .. },
+        Action::TaskDecision { .. },
         Action::TaskSetState { .. },
         Action::TaskSnooze { .. },
         Action::TaskHold { .. },
@@ -16227,6 +16236,11 @@ mod tests {
             Action::ComposeAttach { paths: Vec::new(), home: None, unreadable: 0 },
             Action::ComposeRef { target: Pointed::Tab(1) },
             Action::ComposePick { mark: '>', name: None },
+            Action::TaskDecision {
+                id: 1,
+                ticket: 1,
+                question: Box::new(crate::ask::task_question("What?", "Now", "Wait", vec![], true).unwrap()),
+            },
             Action::TaskSetState { id: 1, state: State::Done },
             Action::TaskSnooze { id: 1, until: 0 },
             Action::TaskHold { id: 1 },

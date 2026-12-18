@@ -88,6 +88,14 @@ const CALLS: Array<(client: Client) => Promise<unknown>> = [
       paths: ["/src/export"],
       skills: ["code-review"],
     }),
+  (c) => c.paneFocus({ panes: [1, 2] }),
+  (c) => c.taskDecision({
+    question: "Ship now?",
+    why: "A check failed",
+    recommend: "Wait",
+    options: ["Wait", "Ship"],
+    critical: true,
+  }),
   (c) => c.taskSetState({ id: 1, state: "running" }),
   (c) => c.taskSnooze({ id: 1, seconds: 3600 }),
   (c) => c.taskHold({ id: 1 }),
@@ -220,7 +228,7 @@ const CALLS: Array<(client: Client) => Promise<unknown>> = [
 ];
 
 /** Not requests: the connection's own methods. */
-const NOT_REQUESTS = ["constructor", "disconnect", "send", "over", "snapshot"];
+const NOT_REQUESTS = ["constructor", "disconnect", "send", "over", "snapshot", "waitForReply"];
 
 /** Keeps each line the client sends, and refuses it. */
 async function record(): Promise<string[]> {

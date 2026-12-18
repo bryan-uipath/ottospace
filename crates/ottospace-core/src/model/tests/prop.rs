@@ -1612,6 +1612,11 @@ const MAKERS: &[Make] = &[
             entries: known.entries,
         }
     },
+    |g| Action::TaskDecision {
+        id: g.task(),
+        ticket: 12,
+        question: Box::new(crate::ask::task_question("What?", "Now", "Wait", vec![], true).unwrap()),
+    },
     |g| Action::TaskSetState { id: g.task(), state: g.state() },
     |g| Action::TaskSnooze { id: g.task(), until: g.time() },
     |g| Action::TaskHold { id: g.task() },
@@ -6980,7 +6985,15 @@ impl Run {
                 let named = draft.repo.as_deref().and_then(|name| m.repo_named(name)).is_some();
                 // "no repository" chosen, none named: the home folder, not the workspace's.
                 if box_no_repo && !named && box_folder.is_none() {
-                    ensure!(task.dir().is_none(), "{task:?}: no repository chosen, yet it took a folder");
+                    // Authoring tasks still work in their own settings folder.
+                    let expected = if task.routine_draft {
+                        m.routines.dir.as_ref()
+                    } else if task.agent_draft.is_some() {
+                        m.agents_dir.as_ref()
+                    } else {
+                        None
+                    };
+                    ensure!(task.dir() == expected, "{task:?}: no repository chosen, expected {expected:?}");
                 }
                 if let Some(default) = joins_default.as_ref().filter(|_| joined && box_folder.is_none() && !box_no_repo)
                 {
@@ -8887,6 +8900,12 @@ fn code(sent: &Envelope) -> String {
         let (task, n, p) = (subject_code(task), text.len(), plain.len());
         return format!(
             "Action::BtwAnswered {{ task: {task}, id: {id}, text: Text::new(&\"x\".repeat({n})), plain: Text::new(&\"x\".repeat({p})), synthetic: {synthetic} }}.sent_by(Origin::{:?})",
+            sent.origin
+        );
+    }
+    if let Action::TaskDecision { id, ticket, .. } = &sent.action {
+        return format!(
+            r#"Action::TaskDecision {{ id: {id}, ticket: {ticket}, question: Box::new(crate::ask::task_question("What?", "Now", "Wait", vec![], true).unwrap()) }}.sent_by(Origin::{:?})"#,
             sent.origin
         );
     }
