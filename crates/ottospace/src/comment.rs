@@ -87,8 +87,8 @@ pub(crate) struct Comments {
     queued: Vec<Input>,
     /// Counts the modes started: an answer of an earlier one is dropped.
     session: u64,
-    /// What the panels last drew: the outline, and whether it read or built.
-    drawn: (Option<Frame>, bool, bool),
+    /// What the panels last drew: the outline, and whether it read, built or refined.
+    drawn: (Option<Frame>, bool, bool, bool, Option<[f64; 2]>),
     pub(crate) fixture: Option<Vec<FixtureWindow>>,
     /// A take of ottospace's own window waits for its picture, taken before the box opens over it.
     taking: bool,
@@ -240,7 +240,10 @@ impl Workspace {
     pub(crate) fn comment_drawn(&mut self, cx: &mut Context<Self>) {
         let comment = self.model.comment.as_ref();
         let outline = comment.and_then(|c| c.outline.as_ref()).map(|o| o.frame);
-        let drawn = (outline, comment.is_some_and(|c| c.reading), comment.is_some_and(|c| c.building));
+        let state = |f: fn(&ottospace_core::model::comment::Comment) -> bool| comment.is_some_and(f);
+        // While refining, the pointer too: its 🧐 follows it.
+        let pointer = self.comments.last.filter(|_| state(|c| c.refining));
+        let drawn = (outline, state(|c| c.reading), state(|c| c.building), state(|c| c.refining), pointer);
         if drawn != self.comments.drawn && comment.is_some() {
             self.comments.drawn = drawn;
             self.sync_comment_panels(true, cx);
@@ -556,14 +559,40 @@ impl Workspace {
                 .bg(rgba((theme::PRIMARY << 8) | 0x1a))
         });
         let comment = self.model.comment.as_ref();
-        let (reading, building) = (comment.is_some_and(|c| c.reading), comment.is_some_and(|c| c.building));
+        let reading = comment.is_some_and(|c| c.reading);
+        let refining = comment.is_some_and(|c| c.refining);
         // Drawn on the user's screen only: the app's name is never in the state.
         let app = self.comments.known.as_ref().map(|known| known.source.name());
-        let words: String = match (building, reading) {
-            (true, _) => format!("Comment · {} is building its full tree…", app.unwrap_or_else(|| "the app".into())),
+        let app = app.unwrap_or_else(|| "the app".into());
+        let words: String = match (refining, reading) {
+            (true, _) => format!("Comment · 🧐 {app}"),
             (false, true) => "Comment · reading…".into(),
             (false, false) => "Comment · click a block · ↑↓ size · Esc".into(),
         };
+        // While its tree is refined, in place of an outline that would be wrong: the window under
+        // the pointer framed, dashed, and a 🧐 beside the pointer.
+        let window = self.comments.known.as_ref().map(|known| known.frame).filter(|_| refining);
+        let frame = window.filter(|f| f.intersects(&cover)).map(|f| {
+            div()
+                .absolute()
+                .left(px((f.x - cover.x) as f32))
+                .top(px((f.y - cover.y) as f32))
+                .w(px(f.w as f32))
+                .h(px(f.h as f32))
+                .rounded(px(theme::RADIUS_SM))
+                .border_2()
+                .border_dashed()
+                .border_color(rgb(theme::PRIMARY))
+        });
+        let inside = |[x, y]: [f64; 2]| x >= cover.x && x < cover.x + cover.w && y >= cover.y && y < cover.y + cover.h;
+        let monocle = self.comments.last.filter(|at| refining && inside(*at)).map(|[x, y]| {
+            // Below right of the pointer; flipped to its other side near the display's edge.
+            const ROOM: f64 = 40.;
+            let (x, y) = (x - cover.x, y - cover.y);
+            let x = if x + 14. + ROOM > cover.w { x - 14. - ROOM } else { x + 14. };
+            let y = if y + 10. + ROOM > cover.h { y - 10. - ROOM } else { y + 10. };
+            div().absolute().left(px(x as f32)).top(px(y as f32)).text_xl().child("🧐")
+        });
         let pill = (at == 0).then(|| {
             div().absolute().top(px(12.)).w_full().flex().justify_center().child(
                 div()
@@ -600,6 +629,8 @@ impl Workspace {
                 }
             }))
             .children(outline)
+            .children(frame)
+            .children(monocle)
             .children(pill)
             .into_any_element()
     }

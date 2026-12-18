@@ -66,6 +66,10 @@ Not built yet: a big text area's paragraph (§2 rule 5 of the pick design: needs
   visited is not a client's to see). Once the write's watch ends (`AxModeFilled`), the window under
   the pointer is read again (Bryan, 2026-12-06: "for slack, i can't pick a conversation - i can only pick the whole
   screen").
+  Until then (the check, then the build: about 2 s in Chrome) nothing is outlined or taken: the
+  thin tree's blocks are wrong (Chrome's page is one empty group). The state's `comment.refining`
+  says so; the overlay frames the window, dashed, and a 🧐 follows the pointer (Bryan,
+  2026-12-17: an emoji, not words).
 - A window the window rules ignore is never picked; nor a secure text field's value (macOS gives
   none).
 - Everything taken is untrusted input to the brief's reader (capture.md, Trust): fenced, prefixed,

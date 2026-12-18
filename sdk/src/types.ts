@@ -2221,6 +2221,8 @@ export interface Comment {
   reading: boolean;
   /** The window under the pointer is of an app building its full accessibility tree. */
   building: boolean;
+  /** Whether that app's tree is whole is not known yet: no outline until it is. */
+  refining: boolean;
 }
 
 /** The extended accessibility mode of each app ottospace has a reason for. */
