@@ -579,6 +579,52 @@ impl Colours {
         Colours { lang, tree, text, lines, chunks, inner, waiting, deferred, pending, outer, until, parsed }
     }
 
+    /// The scopes enclosing the first token on this visible row, outside first.
+    pub fn scopes(&self, row: usize) -> Vec<(&'static str, bool)> {
+        let Some(line) = self.lines.get(row) else { return Vec::new() };
+        let start = line.end - self.text[line.clone()].trim_start().len();
+        if start == line.end {
+            return Vec::new();
+        }
+        let mut node = self.tree.root_node().named_descendant_for_byte_range(start, start + 1);
+        let mut scopes = Vec::new();
+        for _ in 0..64 {
+            let Some(n) = node else { break };
+            node = n.parent();
+            let kind = match n.kind() {
+                "struct_item"
+                | "enum_item"
+                | "type_item"
+                | "class_declaration"
+                | "class_definition"
+                | "interface_declaration"
+                | "type_alias_declaration"
+                | "trait_item" => "type",
+                "impl_item" => "impl",
+                "function_item"
+                | "function_declaration"
+                | "function_definition"
+                | "method_definition"
+                | "arrow_function"
+                | "closure_expression" => "fn",
+                "if_expression" | "if_statement" | "match_expression" | "match_statement" | "switch_statement" => {
+                    "branch"
+                }
+                "for_expression" | "while_expression" | "loop_expression" | "for_statement" | "for_in_statement"
+                | "while_statement" => "loop",
+                "return_expression" | "return_statement" | "break_expression" | "throw_statement" => "exit",
+                "call_expression" | "call" => "call",
+                _ => continue,
+            };
+            scopes.push((kind, n.start_position().row == row));
+            if scopes.len() == 6 {
+                break;
+            }
+        }
+        scopes.reverse();
+        scopes
+    }
+
     pub fn lang(&self) -> Lang {
         self.lang
     }
@@ -1102,6 +1148,19 @@ mod tests {
         colours.line(1);
         assert!(!left(&colours, 0), "all parsed: kept");
         assert!(colours.line(5).contains(&(0..2, Token::Keyword)), "{:?}", colours.line(5));
+    }
+
+    #[test]
+    fn scope_rows_reuse_the_parsed_file() {
+        for (lang, text) in [
+            (Lang::Rust, "impl Map {\n fn add() {\n  if ready {\n   return;\n  }\n }\n}"),
+            (Lang::TypeScript, "class Map {\n add() {\n  if (ready) {\n   return;\n  }\n }\n}"),
+        ] {
+            let tree = parse(lang, text, deadline(Duration::from_secs(1))).unwrap();
+            let file = Colours::new(lang, tree, text.into());
+            assert_eq!(file.scopes(3)[1..], [("fn", false), ("branch", false), ("exit", true)]);
+            assert_eq!(file.scopes(1).last(), Some(&("fn", true)));
+        }
     }
 
     fn parses(draw: impl FnOnce()) -> usize {
