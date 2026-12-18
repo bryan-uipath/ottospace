@@ -26,6 +26,17 @@ use crate::{Workspace, float_panel, now_ms};
 /// reads. Opaque under Reduce Transparency (no blur).
 const OVER_BLUR: u32 = 0x0b0c0e_bf;
 
+/// What the Curtain draws besides the counts and the prompt.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Shows {
+    /// The first one: it is not a lock (`Curtain::note`).
+    note: bool,
+    /// Its hold let go on a low battery: `⌃⌘Q locks it` (`Model::curtain_low_battery`).
+    low: bool,
+    /// Where its words sit from the middle (`rules::drift`), in points.
+    drift: (f32, f32),
+}
+
 /// The system's answers, from LocalAuthentication's thread to the loop.
 pub struct Answers {
     /// Each answer with the `since` of the Curtain it was asked for.
@@ -45,8 +56,10 @@ pub struct Answers {
     told_lost: Option<Instant>,
     /// Times brought back in front (`counts.curtain_fronts`); a test run brings none.
     pub fronts: u64,
-    /// What the windows last drew: the counts and prompt, which has them, and the blur.
-    drawn: Option<(String, bool, Vec<bool>, bool)>,
+    /// What the windows last drew: the counts and prompt, which has them, the blur, and the rest.
+    drawn: Option<(String, bool, Vec<bool>, bool, Shows)>,
+    /// What the window's own curtain last drew besides the counts and prompt.
+    shown: Option<Shows>,
 }
 
 impl Default for Answers {
@@ -63,6 +76,7 @@ impl Default for Answers {
             told_lost: None,
             fronts: 0,
             drawn: None,
+            shown: None,
         }
     }
 }
@@ -209,6 +223,12 @@ impl Workspace {
     /// Its windows follow the model each tick: one over each display, opened, moved or closed; a
     /// test run opens none (`counts`, `curtain_covers` say what it would). While macOS asks, under its sheet.
     pub(crate) fn sync_curtain_covers(&mut self, cx: &mut Context<Self>) {
+        // The window's own curtain drawn again when its words move or change.
+        let shown = self.model.curtain.map(|c| self.curtain_shows(&c));
+        if shown != self.curtain.shown {
+            self.curtain.shown = shown;
+            cx.notify();
+        }
         let level = self.curtain_level();
         if std::env::var_os("OTTOSPACE_E2E").is_some() {
             self.curtain.level.0 = level;
@@ -221,7 +241,7 @@ impl Workspace {
         let curtain = self.model.curtain.filter(|_| !want.is_empty());
         let drawn = curtain.map(|c| {
             let prompts = want.iter().map(|cover| cover.prompt).collect();
-            (self.model.agents().text(false), c.prompt(now_ms()), prompts, blurred())
+            (self.model.agents().text(false), c.prompt(now_ms()), prompts, blurred(), self.curtain_shows(&c))
         });
         let redraw = drawn != self.curtain.drawn;
         self.curtain.drawn = drawn;
@@ -274,17 +294,44 @@ impl Workspace {
         base.into_any_element()
     }
 
-    /// The counts (never a title), and while a key or click asked, Touch ID's prompt, in the middle of `base`.
+    /// What it draws now besides the counts and prompt: its note, the low battery's line, its drift.
+    pub(crate) fn curtain_shows(&self, curtain: &Curtain) -> Shows {
+        let drift = rules::drift(curtain.since, now_ms(), crate::dial::calm());
+        Shows { note: curtain.note, low: self.model.curtain_low_battery(), drift }
+    }
+
+    /// What a test run's curtain draws besides the counts and prompt; null while it is down.
+    pub(crate) fn curtain_drawn_state(&self) -> serde_json::Value {
+        match self.model.curtain {
+            Some(c) => {
+                let shows = self.curtain_shows(&c);
+                serde_json::json!({ "note": shows.note, "low_battery": shows.low, "drift": [shows.drift.0, shows.drift.1] })
+            }
+            None => serde_json::Value::Null,
+        }
+    }
+
+    /// The counts (never a title); the first one's note that it is not a lock; on a low battery,
+    /// how to lock; while a key or click asked, Touch ID's prompt. Near the middle of `base`,
+    /// moved each minute (`rules::drift`) so nothing burns in.
     fn curtain_words(&self, base: Div, curtain: &Curtain) -> Div {
         let counts = self.model.agents().text(false);
         let prompt = curtain.prompt(now_ms());
+        let shows = self.curtain_shows(curtain);
         let line = |text: String, color: u32| div().text_size(px(theme::TEXT_SM)).text_color(rgb(color)).child(text);
-        base.flex()
+        let note = "The Curtain is not a lock: Force Quit gets past it · ⌃⌘Q locks your Mac";
+        let low = "Battery low: your Mac may sleep and lock · ⌃⌘Q locks it";
+        let words = div()
+            .relative()
+            .left(px(shows.drift.0))
+            .top(px(shows.drift.1))
+            .flex()
             .flex_col()
             .items_center()
-            .justify_center()
             .gap(px(theme::SPACE_3))
             .child(line(counts, theme::MUTED))
+            .children(shows.note.then(|| line(note.into(), theme::TEXT)))
+            .children(shows.low.then(|| line(low.into(), theme::SNEAK)))
             .children(prompt.then(|| {
                 div()
                     .px(px(14.))
@@ -295,7 +342,8 @@ impl Workspace {
                     .text_size(px(theme::TEXT_SM))
                     .text_color(rgb(theme::TEXT))
                     .child("Touch ID or your password lifts the Curtain")
-            }))
+            }));
+        base.flex().items_center().justify_center().child(words)
     }
 
     /// Over the whole window: opaque, the counts and prompt (`curtain_words`); under its windows,

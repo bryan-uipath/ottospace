@@ -166,7 +166,8 @@ Design note: `docs/ai/attention/plan.md`.
   bytes) is the Mac's load the status bar says, read only under `OTTOSPACE_E2E`; a
   test run that names none says none, and never samples the real Mac. The state's `status_bar.usage`
   (its `text` and `rect`) is null while none shows.
-- `OTTOSPACE_POWER` (`{"source":"battery"}`, else the adapter) is what powers the Mac for Stay awake,
+- `OTTOSPACE_POWER` (`{"source":"battery","level":15}`, else the adapter; `level`, the battery's charge in
+  percent, optional) is what powers the Mac for Stay awake and the Curtain's battery floor,
   read only under `OTTOSPACE_E2E`; a test run never reads the real power source and holds no power
   assertion: `counts.awake_holds` counts the holds asked for.
 - `OTTOSPACE_SKILLS_HOME` (a made-up home) stands for the user's home whose skills folders the Skills
@@ -236,6 +237,10 @@ Design note: `docs/ai/attention/plan.md`.
     (`NSApplicationPresentationOptions` bits), the covers' `level` and `all_spaces` (the main window
     joins every Space) (under modals once macOS's
     sheet, never found in a test run, is a second late).
+  - State field `curtain_drawn`: what the Curtain draws besides the counts and prompt while it is up:
+    its first-use `note` (once ever, `curtain_noted` in the settings), the `low_battery` line (on
+    battery below 20% its hold is let go) and its words' `drift` from the middle (points; a jump each
+    minute, none under `OTTOSPACE_REDUCE_MOTION`). Null outside a test run and while it is down.
   - `app_activated`: another app came to the front, as the shell would see it: under the Curtain
     ottospace is brought back, but not while macOS asks; a test run brings nothing forward, the
     state's `counts.curtain_fronts` counts it. Outside a test run only macOS says which app is in front.

@@ -3550,6 +3550,14 @@ export function snapshot(value: unknown): Snapshot {
         all_spaces: bool(g.all_spaces, `${at}.all_spaces`),
       };
     })(o.curtain_guard, "curtain_guard"),
+    curtain_drawn: orNull((value, at) => {
+      const d = fields(value, at);
+      return {
+        note: bool(d.note, `${at}.note`),
+        low_battery: bool(d.low_battery, `${at}.low_battery`),
+        drift: pair(d.drift, `${at}.drift`),
+      };
+    })(o.curtain_drawn, "curtain_drawn"),
     clip_lights: orNull((value, at) => {
       const lit = fields(value, at);
       return { cells: list(triple)(lit.cells, `${at}.cells`), ring: bool(lit.ring, `${at}.ring`) };

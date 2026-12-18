@@ -84,6 +84,8 @@ pub struct Awake {
     /// Keep screen unlocked.
     pub unlocked: bool,
     pub power: Power,
+    /// The battery's charge in percent; None with no battery, or unread.
+    pub battery: Option<u8>,
     /// The last tick an agent worked at.
     pub worked: Option<u64>,
     /// The hold the shell was last told.
@@ -92,7 +94,7 @@ pub struct Awake {
 
 impl Default for Awake {
     fn default() -> Self {
-        Awake { mode: Mode::Auto, unlocked: true, power: Power::Adapter, worked: None, held: Hold::None }
+        Awake { mode: Mode::Auto, unlocked: true, power: Power::Adapter, battery: None, worked: None, held: Hold::None }
     }
 }
 
@@ -336,7 +338,7 @@ mod tests {
         let started = m.update(add.sent_by(Origin::Socket));
         assert_eq!(holds(&started), [Hold::Unlocked], "held at the step an agent starts, not the next tick");
         assert_eq!(tick(&mut m, 3 * MIN), [], "still held: not said again");
-        let unplugged = m.update(Action::SetPower { power: Power::Battery }.sent_by(Origin::System));
+        let unplugged = m.update(Action::SetPower { power: Power::Battery, battery: None }.sent_by(Origin::System));
         assert_eq!(holds(&unplugged), [Hold::None], "unplugged: released at once");
     }
 
@@ -347,7 +349,7 @@ mod tests {
         assert_eq!((m.awake.mode, holds(&socket)), (Mode::Auto, vec![]), "a client keeps no Mac awake");
         m.update(Action::AwakeUnlocked { on: false }.sent_by(Origin::Socket));
         assert!(m.awake.unlocked);
-        m.update(Action::SetPower { power: Power::Battery }.sent_by(Origin::Socket));
+        m.update(Action::SetPower { power: Power::Battery, battery: None }.sent_by(Origin::Socket));
         assert_eq!(m.awake.power, Power::Adapter, "nor makes up the power source");
 
         let read = m.update(Action::Awake { mode: Mode::Off }.sent_by(Origin::System));
@@ -394,7 +396,7 @@ mod tests {
     #[test]
     fn the_users_own_power_source_is_refused_too() {
         let mut m = Model::default();
-        m.update(Action::SetPower { power: Power::Battery }.sent_by(Origin::User));
+        m.update(Action::SetPower { power: Power::Battery, battery: None }.sent_by(Origin::User));
         assert_eq!(m.awake.power, Power::Adapter);
     }
 

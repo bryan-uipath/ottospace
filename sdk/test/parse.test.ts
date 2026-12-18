@@ -218,6 +218,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
     ax_mode_rects: null,
     curtain_covers: null,
     curtain_guard: null,
+    curtain_drawn: null,
     clip_lights: null,
     heading_rects: null,
     marks: [],

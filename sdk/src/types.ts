@@ -3028,6 +3028,9 @@ export interface Snapshot {
   /** Test runs only, while the Curtain is up: the presentation options its guard would set (bits of
    * `NSApplicationPresentationOptions`) and its covers' window level. Else null. */
   curtain_guard: { options: number; level: number; all_spaces: boolean } | null;
+  /** Test runs only, while the Curtain is up: its first-use `note`, the `low_battery` line, and its
+   * words' `drift` from the middle (points). Else null. */
+  curtain_drawn: { note: boolean; low_battery: boolean; drift: [number, number] } | null;
   /** Test runs only: what a copy or paste lights while its notice shows (the pulse is its first
    * 600 ms): cells (row, first column, last column) or the pane's border (`ring`). Else null. */
   clip_lights: { cells: Array<[number, number, number]>; ring: boolean } | null;

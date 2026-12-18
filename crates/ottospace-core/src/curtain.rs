@@ -5,7 +5,7 @@
 
 use serde::Serialize;
 
-use crate::awake::Hold;
+use crate::awake::{Hold, Power};
 use crate::ax::Frame;
 use crate::features::Feature;
 use crate::model::{Effect, Model};
@@ -26,6 +26,13 @@ pub const COVER_LEVEL: i64 = 1_000;
 pub const UNDER_MODALS: i64 = 7;
 /// How long the covers wait, over the sheet, for it to be found before they drop under modals.
 pub const SHEET_WAIT_MS: u64 = 1_000;
+/// On battery below this charge (percent) the Curtain holds the Mac awake no more: it may sleep
+/// and lock, so a Curtain left up never runs the battery flat.
+pub const BATTERY_FLOOR: u8 = 20;
+/// What it draws moves to another place each this often, so nothing burns in.
+pub const DRIFT_MS: u64 = 60_000;
+/// How far it moves from the middle, at most: points across and down.
+pub const DRIFT_PT: (f32, f32) = (40., 24.);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct Curtain {
@@ -35,6 +42,8 @@ pub struct Curtain {
     pub prompt_until: Option<u64>,
     /// The system was asked for a prompt the user opened: its answer lifts the Curtain, or not.
     pub asking: bool,
+    /// The first one drawn: it says once that it is not a lock.
+    pub note: bool,
 }
 
 /// One of the Curtain's windows: a display's whole frame, and whether it shows the counts and
@@ -53,10 +62,16 @@ impl Curtain {
 }
 
 impl Model {
-    /// Drawn now, its prompt closed; already up, it stays as it is.
-    pub(crate) fn curtain_draw(&mut self, now: u64) {
+    /// Drawn now, its prompt closed; already up, it stays as it is. The first one ever carries
+    /// the note that it is not a lock, remembered in the settings.
+    pub(crate) fn curtain_draw(&mut self, now: u64, effects: &mut Vec<Effect>) {
         if self.curtain.is_none() {
-            self.curtain = Some(Curtain { since: now.max(self.now), prompt_until: None, asking: false });
+            let note = !self.curtain_noted;
+            self.curtain = Some(Curtain { since: now.max(self.now), prompt_until: None, asking: false, note });
+            if note {
+                self.curtain_noted = true;
+                effects.push(Effect::SaveCurtainNoted);
+            }
         }
     }
 
@@ -122,9 +137,17 @@ impl Model {
         self.displays().iter().enumerate().map(|(at, d)| Cover { frame: d.frame, prompt: at == prompt }).collect()
     }
 
-    /// While it is up the display stays on and unlocked, whatever Stay awake's pick.
+    /// While it is up the display stays on and unlocked, whatever Stay awake's pick; on battery
+    /// below `BATTERY_FLOOR`, not.
     pub(crate) fn curtain_hold(&self) -> Hold {
-        if self.curtain.is_some() && self.features.on(Feature::Curtain) { Hold::Unlocked } else { Hold::None }
+        let up = self.curtain.is_some() && self.features.on(Feature::Curtain);
+        if up && !self.curtain_low_battery() { Hold::Unlocked } else { Hold::None }
+    }
+
+    /// Up on battery below `BATTERY_FLOOR`: its hold let go, it says `⌃⌘Q locks it`.
+    pub fn curtain_low_battery(&self) -> bool {
+        let low = self.awake.battery.is_some_and(|charge| charge < BATTERY_FLOOR);
+        self.curtain.is_some() && self.awake.power == Power::Battery && low
     }
 }
 
@@ -139,6 +162,20 @@ pub fn cover_level(asking: bool, sheet: Option<i64>, waited: u64) -> i64 {
         (true, None) if waited < SHEET_WAIT_MS => COVER_LEVEL,
         (true, None) => UNDER_MODALS,
     }
+}
+
+/// Where what it draws sits at `now`, from the middle, in points: in the middle at first, then
+/// each `DRIFT_MS` another place within `DRIFT_PT`, a jump (no frames between). `still` (Reduce
+/// Motion): in the middle.
+pub fn drift(since: u64, now: u64, still: bool) -> (f32, f32) {
+    let step = now.saturating_sub(since) / DRIFT_MS;
+    if still || step == 0 {
+        return (0., 0.);
+    }
+    // Steps of 9 places across and 7 down, walked by primes: no two steps in a row alike.
+    let across = (step * 5 % 9) as f32 - 4.;
+    let down = (step * 3 % 7) as f32 - 3.;
+    (across / 4. * DRIFT_PT.0, down / 3. * DRIFT_PT.1)
 }
 
 #[cfg(test)]
@@ -339,6 +376,65 @@ mod tests {
         assert_eq!(cover_level(true, Some(8), 50), 7);
         assert_eq!(cover_level(true, Some(0), 50), UNDER_MODALS, "never under apps' windows");
         assert_eq!(cover_level(true, None, SHEET_WAIT_MS), UNDER_MODALS, "never found: under modals");
+    }
+
+    #[test]
+    fn on_a_low_battery_its_hold_is_let_go_and_it_says_how_to_lock() {
+        let power =
+            |m: &mut Model, power, battery| m.update(Action::SetPower { power, battery }.sent_by(Origin::System));
+        let mut m = Model::default();
+        m.update(Action::Awake { mode: Mode::Off }.sent_by(Origin::User));
+        power(&mut m, Power::Battery, Some(BATTERY_FLOOR));
+        up(&mut m);
+        assert_eq!((m.awake.held, m.curtain_low_battery()), (Hold::Unlocked, false), "at the floor: held");
+        let low = power(&mut m, Power::Battery, Some(BATTERY_FLOOR - 1));
+        assert_eq!((holds(&low), m.curtain_low_battery()), (vec![Hold::None], true), "below it: let go");
+        let plugged = power(&mut m, Power::Adapter, Some(BATTERY_FLOOR - 1));
+        assert_eq!((holds(&plugged), m.curtain_low_battery()), (vec![Hold::Unlocked], false), "plugged in");
+        power(&mut m, Power::Battery, None);
+        assert_eq!(m.awake.held, Hold::Unlocked, "no charge read: held");
+        // A client makes up no battery.
+        power(&mut m, Power::Battery, Some(5));
+        m.update(Action::SetPower { power: Power::Adapter, battery: Some(90) }.sent_by(Origin::Socket));
+        assert!(m.curtain_low_battery());
+        m.update(Action::CurtainStir { now: 2_000 }.sent_by(Origin::User));
+        m.update(Action::CurtainAnswer { since: 1_000, ok: true }.sent_by(Origin::System));
+        assert!(!m.curtain_low_battery(), "lifted: says nothing");
+    }
+
+    #[test]
+    fn the_first_one_drawn_says_once_it_is_not_a_lock() {
+        let saved = |e: &[Effect]| e.contains(&Effect::SaveCurtainNoted);
+        let mut m = Model::default();
+        let first = m.update(Action::CurtainDraw { now: 1_000 }.sent_by(Origin::User));
+        assert!(saved(&first) && m.curtain.is_some_and(|c| c.note), "the first: noted, remembered");
+        let again = m.update(Action::CurtainDraw { now: 1_500 }.sent_by(Origin::User));
+        assert!(!saved(&again), "already up: nothing");
+        m.update(Action::CurtainStir { now: 2_000 }.sent_by(Origin::User));
+        m.update(Action::CurtainAnswer { since: 1_000, ok: true }.sent_by(Origin::System));
+        let second = m.update(Action::CurtainDraw { now: 3_000 }.sent_by(Origin::User));
+        assert!(!saved(&second) && m.curtain.is_some_and(|c| !c.note), "the next: no note");
+        // Remembered in the settings: a new run reads it.
+        let mut m = Model::default();
+        m.update(
+            Action::SettingsRead { text: r#"{"curtain_noted": true}"#.into(), written: false }.sent_by(Origin::System),
+        );
+        let read = m.update(Action::CurtainDraw { now: 1_000 }.sent_by(Origin::User));
+        assert!(!saved(&read) && m.curtain.is_some_and(|c| !c.note));
+    }
+
+    #[test]
+    fn what_it_draws_drifts_each_minute_but_under_reduce_motion() {
+        assert_eq!(drift(1_000, 1_000 + DRIFT_MS - 1, false), (0., 0.), "the middle at first");
+        let mut last = (0., 0.);
+        for step in 1..40 {
+            let at = drift(1_000, 1_000 + step * DRIFT_MS, false);
+            assert!(at.0.abs() <= DRIFT_PT.0 && at.1.abs() <= DRIFT_PT.1, "{at:?} within reach");
+            assert_ne!(at, last, "step {step} moved");
+            assert_eq!(at, drift(1_000, 1_000 + step * DRIFT_MS + DRIFT_MS - 1, false), "a jump, then still");
+            last = at;
+        }
+        assert_eq!(drift(1_000, 1_000 + 7 * DRIFT_MS, true), (0., 0.), "Reduce Motion: still");
     }
 
     #[test]
