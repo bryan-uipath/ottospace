@@ -26445,9 +26445,13 @@ fn a_shell_line_in_the_city_stands_its_agent_over_the_path_it_names_and_pulses()
             Some(agent(o)).filter(|a| a["cone"] == json!(false) && (calm || a["pulsing"] == json!(true)))
         });
         assert_eq!(hovers["pulsing"], json!(!calm), "{hovers}");
+        let start = Instant::now();
         let before = pulses(&otto);
         std::thread::sleep(Duration::from_millis(400));
-        assert!(if calm { pulses(&otto) == 0 } else { pulses(&otto) > before }, "pulse frames while busy");
+        let after = pulses(&otto);
+        assert!(if calm { after == 0 } else { after > before }, "pulse frames while busy");
+        // The pulse alone asks for at most one frame every 66 ms.
+        assert!(after - before <= 1 + start.elapsed().as_millis() as u64 / 66, "pulse asked for every refresh");
         // The turn over: it waits on the user (needs you), no pulse frame.
         otto.wait_for("the turn over", |o| {
             Some(agent(o)).filter(|a| a["needs"] == json!(true) && a["pulsing"] == json!(false))

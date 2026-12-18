@@ -1033,6 +1033,7 @@ pub struct Drawn {
     agent_frames: u64,
     /// Frames a busy agent's pulse asked for: none once its calls end, none under Reduce Motion.
     pulse_frames: u64,
+    pulse_wake: Option<Instant>,
     /// Frames a running call's beam or antenna asked for: none once it ends, none under Reduce Motion.
     station_frames: u64,
     /// Frames a read's flash, a search's sweep or its result's light asked for: none once they
@@ -3667,7 +3668,7 @@ fn paint(
     if fades {
         window.request_animation_frame();
     }
-    if gliding || pulsing || glimmering || stationing || radar.pinging {
+    if gliding || glimmering || stationing || radar.pinging {
         window.request_animation_frame();
     }
     drawn.paints += 1;
@@ -3680,7 +3681,18 @@ fn paint(
     drawn.fade_frames += u64::from(fading_in);
     drawn.rise_frames += u64::from(rising);
     drawn.agent_frames += u64::from(gliding);
-    drawn.pulse_frames += u64::from(pulsing);
+    // A 1.6 s pulse needs no full-window redraw every refresh. Other frames still sample its clock.
+    if pulsing && drawn.pulse_wake.is_none_or(|due| due <= Instant::now()) {
+        let delay = Duration::from_millis(66);
+        drawn.pulse_wake = Some(Instant::now() + delay);
+        drawn.pulse_frames += 1;
+        let handle = window.window_handle();
+        cx.spawn(async move |cx| {
+            cx.background_executor().timer(delay).await;
+            let _ = handle.update(cx, |_, window, _| window.refresh());
+        })
+        .detach();
+    }
     drawn.radar_frames += u64::from(radar.pinging);
     // A radar resting: the window drawn again when the next ping starts, no frames meanwhile.
     if let Some(rest) = radar.rest.filter(|_| drawn.radar_wake.is_none_or(|due| due <= Instant::now())) {
