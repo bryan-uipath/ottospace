@@ -14812,10 +14812,8 @@ impl Model {
 
     /// The open pull request of the branch checked out at `path`, by `prs::pick`.
     pub fn checkout_pr(&self, path: &str) -> Option<&crate::prs::Pr> {
-        // The branch read with the pull requests must be the one listed now: none after a switch.
-        let now = self.repos.iter().flat_map(Repo::checkouts).find(|c| c.path == path)?.branch;
-        let (_, prs, branches) = self.prs.iter().find(|(_, _, branches)| branches.iter().any(|b| b.path == path))?;
-        crate::prs::pick(prs, branches.iter().find(|b| b.path == path).filter(|b| b.name == now)?)
+        let (prs, branch) = self.checkout_prs(path)?;
+        crate::prs::pick(prs, branch)
     }
 
     /// The merged pull request of the branch checked out at `path` (`prs::merged`), while it has no open one.
@@ -14835,9 +14833,23 @@ impl Model {
     /// The branch checked out at `path` as last read with its pull requests, if it is the one
     /// listed now.
     pub(crate) fn checkout_branch(&self, path: &str) -> Option<&crate::prs::Branch> {
-        let now = self.repos.iter().flat_map(Repo::checkouts).find(|c| c.path == path)?.branch;
-        let (_, _, branches) = self.prs.iter().find(|(_, _, branches)| branches.iter().any(|b| b.path == path))?;
-        branches.iter().find(|b| b.path == path).filter(|b| b.name == now)
+        self.checkout_prs(path).map(|(_, branch)| branch)
+    }
+
+    /// Reject stale PRs after a branch switch without cloning every checkout for each row.
+    fn checkout_prs(&self, path: &str) -> Option<(&[crate::prs::Pr], &crate::prs::Branch)> {
+        let (prs, branch) = self
+            .prs
+            .iter()
+            .find_map(|(_, prs, branches)| branches.iter().find(|b| b.path == path).map(|b| (prs.as_slice(), b)))?;
+        let current = self.repos.iter().find_map(|repo| {
+            if repo.path == path {
+                Some(&repo.branch)
+            } else {
+                repo.worktrees.iter().find(|w| w.path == path).map(|w| &w.branch)
+            }
+        })?;
+        (branch.name == current.as_deref().unwrap_or("(no branch)")).then_some((prs, branch))
     }
 
     /// The repository whose rows list mode's selection is on: its name or one of its checkouts;
