@@ -201,10 +201,6 @@ impl View {
         }
     }
 
-    pub fn quarter_turn(self) -> i32 {
-        (self.yaw / 90.).round() as i32
-    }
-
     fn nearest(&self) -> f32 {
         if self.elevation > 0. { 0.002 } else { ZOOM_RANGE.0 }
     }
@@ -385,7 +381,7 @@ impl Camera {
     }
 
     /// `project`, by the camera's matrix made once.
-    pub fn project_by(&self, m: &[[f32; 4]; 4], p: [f32; 3]) -> Option<(f32, f32)> {
+    pub(crate) fn project_by(&self, m: &[[f32; 4]; 4], p: [f32; 3]) -> Option<(f32, f32)> {
         let clip = |row: usize| m[0][row] * p[0] + m[1][row] * p[1] + m[2][row] * p[2] + m[3][row];
         let w = clip(3);
         (w > self.near * 0.5).then(|| ((clip(0) / w + 1.) / 2., (1. - clip(1) / w) / 2.))
@@ -690,47 +686,6 @@ impl Camera {
         std::array::from_fn(|i| f[i] + r[i] * dx + u[i] * dy)
     }
 
-    /// Keep the whole stack ahead of the lens at reading distance. Narrowing the
-    /// field of view preserves the scale at the target as the eye backs away.
-    pub fn inspection(self, block: Block) -> Self {
-        let offset = sub(self.eye, self.target);
-        let distance = dot(offset, offset).sqrt();
-        let scale = (1.6 * (block.max[1] - block.min[1]) / distance).max(1.);
-        let eye = std::array::from_fn(|i| self.target[i] + offset[i] * scale);
-        let fov = 2. * ((self.fov * 0.5).tan() / scale).atan();
-        Self { eye, fov, ..self }
-    }
-
-    /// Keep the same point under the cursor as both distance and field of view change.
-    pub fn zoom_face(
-        &self,
-        view: View,
-        factor: f32,
-        cursor: [f32; 2],
-        block: Block,
-        axis: usize,
-        plane: f32,
-    ) -> Option<View> {
-        let lens = self.inspection(block);
-        let ray = lens.ray(cursor[0], cursor[1]);
-        let t = (plane - lens.eye.get(axis)?) / ray[axis];
-        if !t.is_finite() || t <= 0. {
-            return None;
-        }
-        let delta = |i: usize| lens.eye[i] + t * ray[i] - lens.target[i];
-        // Auto-inspection may start at the ground camera's zoom limit.
-        let mut to = View { elevation: view.elevation.max(f32::EPSILON), ..view }.zoomed(factor, view.pan);
-        let ratio = to.zoom / view.zoom;
-        let eye = std::array::from_fn(|i| self.target[i] + (self.eye[i] - self.target[i]) * ratio);
-        let next = Self { eye, ..*self }.inspection(block);
-        let depth = dot(sub(lens.target, lens.eye), lens.axes().2);
-        let shift = 1. - ratio * depth / (t - (t - depth) * (next.fov * 0.5).tan() / (lens.fov * 0.5).tan());
-        to.pan = [view.pan[0] + shift * delta(0), view.pan[1] + shift * delta(2)];
-        let rise = shift * delta(1);
-        to.elevation = view.elevation + if ratio > 1. { rise.min(0.) } else { rise };
-        Some(to.clamped())
-    }
-
     /// The point on the target plane under a point of the picture, as plan x and z; none above
     /// the horizon.
     pub fn ground(&self, x: f32, y: f32) -> Option<[f32; 2]> {
@@ -740,26 +695,14 @@ impl Camera {
     }
 }
 
-impl Block {
-    /// The stack occupies the file footprint above its roof.
-    pub fn interior(mut self) -> Self {
-        self.min[1] = self.max[1];
-        self.max[1] += 1.22 * (self.max[0] - self.min[0]).max(self.max[2] - self.min[2]);
-        self
-    }
-}
-
 impl Scene {
-    pub fn interior_view(&self, area: Block, view: View) -> Option<View> {
-        let yaw = view.quarter_turn() as f32 * 90. + 22.;
-        self.frame_area(area, View { yaw, pitch: 19., ..view }, Some((area.min[1] + area.max[1]) * 0.5))
-    }
-
     /// Fit a folder in the existing plan, including folders with no plinth.
     pub fn folder_view(&self, plan: &Atlas, folder: &str, view: View) -> Option<View> {
         if folder.is_empty() {
             return Some(View::default());
         }
+        let fit = self.fit?;
+        let aspect = self.camera?.aspect;
         let prefix = format!("{folder}/");
         let mut matching = self.blocks.iter().filter(|b| {
             b.place.and_then(|i| plan.places.get(i)).is_some_and(|p| p.id.starts_with(&prefix) || p.id == folder)
@@ -771,28 +714,17 @@ impl Scene {
                 area.max[i] = area.max[i].max(b.max[i]);
             }
         }
-        let height = area.max[1];
+        let [x, height, z] = area.top();
         // Face a file squarely from above, turning at most 45 degrees. Keep a district's bearing.
         let file = area.place.and_then(|i| plan.places.get(i)).is_some_and(|p| !p.group && p.id == folder);
-        let view = if file {
-            View { yaw: view.quarter_turn() as f32 * 90., pitch: view.pitch.max(72.), ..view }
-        } else {
-            view
-        };
+        let view = if file { View { yaw: (view.yaw / 90.).round() * 90., pitch: PITCH_RANGE.1, ..view } } else { view };
         if file {
             area.min[1] = height;
         }
-        self.frame_area(area, view, file.then_some(height))
-    }
-
-    fn frame_area(&self, area: Block, view: View, elevation: Option<f32>) -> Option<View> {
-        let fit = self.fit?;
-        let aspect = self.camera?.aspect;
-        let [x, _, z] = area.top();
         let mut to = View {
-            elevation: elevation.unwrap_or_default(),
+            elevation: if file { height } else { 0. },
             pan: [x - fit.target[0], z - fit.target[2]],
-            lift: if elevation.is_some() { fit.lower } else { 0. },
+            lift: if file { fit.lower } else { 0. },
             ..view
         }
         .clamped();
@@ -1412,49 +1344,15 @@ mod tests {
     }
 
     #[test]
-    fn inspection_frames_the_stack_and_zoom_keeps_the_line_under_the_pointer() {
-        let atlas = crate::atlas::atlas(&crate::atlas::repo(&[("x.rs".into(), 1), ("y.rs".into(), 500)]));
-        let s = scene(&atlas, &[], 1.6, &View::default());
-        let block = s.blocks.last().unwrap().interior();
-        let view = s.interior_view(block, View::default()).unwrap();
-        let fit = s.fit.unwrap();
-        let camera = fit.camera(&view, 1.6);
-        let [x, y, w, h] = camera.bounds(&block).unwrap();
-        assert!(x > 0. && y > 0. && x + w < 1. && y + h < 1.);
-        let point = block.min;
-        let (u, v) = camera.inspection(block).project(point).unwrap();
-        let to = camera.zoom_face(view, 0.15, [u, v], block, 2, point[2]).unwrap();
-        let (a, b) = fit.camera(&to, 1.6).inspection(block).project(point).unwrap();
-        assert!((a - u).abs() < 1e-4 && (b - v).abs() < 1e-4);
-        // A thousand-line function must still project once each line has room for text.
-        let close = fit.camera(&View { zoom: 0.002, ..view }, 1.6).inspection(block);
-        let [_, _, _, height] = close.bounds(&block).unwrap();
-        assert!(height * 800. / 1000. > 21.);
-    }
-
-    #[test]
-    fn an_auto_opened_face_can_zoom_past_the_ground_limit() {
-        let atlas = crate::atlas::atlas(&crate::atlas::repo(&[("x.rs".into(), 100)]));
-        let view = View { zoom: ZOOM_RANGE.0, ..View::default() };
-        let s = scene(&atlas, &[], 1.6, &view);
-        let block = s.blocks.last().unwrap().interior();
-        let camera = s.camera.unwrap();
-        let point = block.top();
-        let (u, v) = camera.inspection(block).project(point).unwrap();
-        let to = camera.zoom_face(view, 0.7, [u, v], block, 1, point[1]).unwrap();
-        assert!(to.elevation > 0. && to.zoom < view.zoom);
-    }
-
-    #[test]
     fn framing_a_folder_uses_only_its_descendants() {
         let atlas = crate::atlas::atlas(&crate::atlas::repo(&[("a/b/x.rs".into(), 1), ("a/bb/y.rs".into(), 500)]));
         let s = scene(&atlas, &[], 1.6, &View::default());
         let view = s.folder_view(&atlas, "a/b", View::default()).unwrap();
         assert!(view.zoom < 1. && view.pan != [0., 0.]);
         let roof = s.folder_view(&atlas, "a/b/x.rs", View { yaw: 353., ..view }).unwrap();
-        assert_eq!((roof.yaw, roof.pitch), (0., 72.));
+        assert_eq!((roof.yaw, roof.pitch), (0., PITCH_RANGE.1));
         let lit = scene(&atlas, &[("a/b/x.rs", 0x00ff00)], 1.6, &View::default());
-        assert_eq!(lit.folder_view(&atlas, "a/b/x.rs", view).unwrap().pitch, 72.);
+        assert_eq!(lit.folder_view(&atlas, "a/b/x.rs", view).unwrap().pitch, PITCH_RANGE.1);
         assert_eq!(s.folder_view(&atlas, "", view), Some(View::default()));
         assert_eq!(s.folder_view(&atlas, "unknown", view), None);
     }

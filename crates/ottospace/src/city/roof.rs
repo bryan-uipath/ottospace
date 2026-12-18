@@ -1,4 +1,4 @@
-//! A file expands into nested volumes in source order.
+//! File roofs show types and functions in source order, with edits aligned above them.
 use super::*;
 use ottospace_core::model::city::Hunk;
 use ottospace_core::{
@@ -9,53 +9,23 @@ use ottospace_core::{
 use std::{io::Read, os::unix::fs::OpenOptionsExt};
 
 pub(super) struct Roof {
-    pub(super) plan: std::sync::Weak<Atlas>,
-    source: Source,
-    pub(super) block: usize,
+    plan: std::sync::Weak<Atlas>,
+    visible: std::cell::Cell<Option<(Camera, bool)>>,
+    block: usize,
     turn: i32,
     revisions: Option<(String, String)>,
     requested: Instant,
     base: Option<review::Base>,
     parts: Vec<Part>,
+    lines: usize,
+    pub(super) selected: Option<Lines>,
+    source: Rc<Source>,
+    pub(super) reading: Option<(gpui::UniformListScrollHandle, Instant)>,
 }
-
 #[derive(Default)]
 struct Source {
-    text: String,
-    rows: Vec<(u32, u16)>,
-}
-
-impl Source {
-    fn new(text: String, parts: &mut Vec<Part>) -> Self {
-        // The backing slab carries imports and lines outside any syntax node.
-        let mut rows: Vec<_> = std::iter::once(0)
-            .chain(text.match_indices('\n').filter(|(i, _)| i + 1 < text.len()).map(|(i, _)| (i + 1) as u32))
-            .map(|offset| (offset, 0))
-            .collect();
-        parts.sort_by_key(|p| (p.hunk.is_some(), p.depth, p.start));
-        parts
-            .insert(0, Part { start: 0, end: rows.len(), depth: 0, label: "file".into(), color: 0x455477, hunk: None });
-        // A line appears once, on the deepest face. Offsets and owners fit the byte and node caps.
-        for (index, p) in parts.iter().enumerate().take_while(|(_, p)| p.hunk.is_none()) {
-            for (_, owner) in rows.iter_mut().take(p.end).skip(p.start) {
-                *owner = index as u16;
-            }
-        }
-        Self { text, rows }
-    }
-
-    fn line(&self, row: usize, index: usize) -> Option<String> {
-        let &(offset, owner) = self.rows.get(row)?;
-        if owner as usize != index {
-            return None;
-        }
-        let mut chars = self.text[offset as usize..].chars().take_while(|c| *c != '\n');
-        let mut line: String = chars.by_ref().take(150).filter(|c| !c.is_control() || *c == '\t').collect();
-        if chars.next().is_some() {
-            line.push('…');
-        }
-        Some(format!("{:>3}    {}", row + 1, line.trim().replace('\t', "    ")))
-    }
+    lines: Vec<String>,
+    colours: Option<crate::syntax::Colours>,
 }
 
 struct Part {
@@ -67,7 +37,7 @@ struct Part {
     hunk: Option<u32>,
 }
 
-fn scopes(id: &str, text: &str) -> Option<Vec<Part>> {
+fn scopes(id: &str, text: &str) -> Option<(Vec<Part>, tree_sitter::Tree)> {
     let lang = ottospace_core::viewer::lang_of(id)?;
     let until = crate::syntax::deadline(Duration::from_millis(100));
     let tree = crate::syntax::parse(lang, text, until)?;
@@ -77,7 +47,7 @@ fn scopes(id: &str, text: &str) -> Option<Vec<Part>> {
     let mut cursor = tree.walk();
     let mut parts = Vec::new();
     let mut stack = Vec::new();
-    for _ in 0..30_000 {
+    'nodes: for _ in 0..30_000 {
         if Instant::now() >= until || parts.len() >= 256 {
             break;
         }
@@ -101,25 +71,11 @@ fn scopes(id: &str, text: &str) -> Option<Vec<Part>> {
             | "function_declaration"
             | "method_declaration"
             | "method_definition"
-            | "arrow_function"
-            | "closure_expression" => Some(("fn", theme::PRIMARY)),
-            "if_expression" | "if_statement" | "match_expression" | "match_statement" | "switch_statement" => {
-                Some(("branch", theme::SNEAK))
-            }
-            "for_expression" | "while_expression" | "loop_expression" | "for_statement" | "for_in_statement"
-            | "while_statement" => Some(("loop", theme::SNEAK)),
-            "return_expression"
-            | "return_statement"
-            | "break_expression"
-            | "break_statement"
-            | "continue_expression"
-            | "continue_statement"
-            | "throw_statement" => Some(("exit", theme::ERROR)),
-            "call_expression" | "call" | "macro_invocation" => Some(("call", theme::PICK)),
+            | "arrow_function" => Some(("fn", theme::PRIMARY)),
             _ => None,
         };
         if let Some((kind, color)) = kind {
-            let name = ["name", "type", "function", "macro"]
+            let name = ["name", "type"]
                 .into_iter()
                 .find_map(|f| n.child_by_field_name(f))
                 .or_else(|| (n.kind() == "arrow_function").then(|| n.parent()?.child_by_field_name("name")).flatten())
@@ -141,11 +97,12 @@ fn scopes(id: &str, text: &str) -> Option<Vec<Part>> {
         }
         while !cursor.goto_next_sibling() {
             if !cursor.goto_parent() {
-                return Some(parts);
+                break 'nodes;
             }
         }
     }
-    Some(parts)
+    drop(cursor);
+    Some((parts, tree))
 }
 
 fn edits(patch: review::Patch, lines: usize) -> Vec<Part> {
@@ -200,7 +157,7 @@ fn read(
     id: String,
     base: Option<review::Base>,
     roots: Vec<String>,
-) -> Option<(Source, Vec<Part>, Option<(String, String)>)> {
+) -> Option<(Vec<Part>, Source, Option<(String, String)>)> {
     let top = crate::explorer_pane::listed_top(&dir, &roots)?;
     let rel = id.trim_end_matches('/');
     if !rel.split('/').all(ottospace_core::explorer::listable) {
@@ -241,8 +198,14 @@ fn read(
     if text.len() > 1_000_000 || text.contains('\0') {
         return None;
     }
-    let mut parts = scopes(rel, &text).unwrap_or_default();
-    let source = Source::new(text, &mut parts);
+    let lines = text.lines().count().max(1);
+    let rows = text.lines().map(str::to_owned).collect();
+    let (mut parts, colours) = match scopes(rel, &text) {
+        Some((parts, tree)) => {
+            (parts, Some(crate::syntax::Colours::new(ottospace_core::viewer::lang_of(rel)?, tree, text)))
+        }
+        None => (vec![], None),
+    };
     if let (Some(base), Some((ancestor, head))) = (base, &revisions) {
         let rels: Vec<_> = base
             .from
@@ -252,14 +215,19 @@ fn read(
             .chain([rel])
             .collect();
         if let Ok(patch) = crate::viewer::git_patch(top.to_str()?, &["-M", ancestor, head], &rels) {
-            parts.extend(edits(patch, source.rows.len()));
+            parts.extend(edits(patch, lines));
         }
     }
-    Some((source, parts, revisions))
+    Some((parts, Source { lines: rows, colours }, revisions))
 }
 
 impl Workspace {
     pub(crate) fn inspecting_city(&self, floor: Floor) -> bool {
+        // Keep shortcuts off the district when a breadcrumb takes us up from its roof.
+        let view = self.model.city_view(self.at_of(floor));
+        if view.pitch == scene::PITCH_RANGE.1 && view.zoom < 1. {
+            return true;
+        }
         let drawn = self.city_drawn.borrow();
         drawn.places.get(&floor).is_some_and(|p| {
             p.roof.as_ref().is_some_and(|r| {
@@ -269,23 +237,6 @@ impl Workspace {
                         .is_some_and(|m| r.plan.as_ptr() == Arc::as_ptr(&m.plan) && large(m, r.block, p.bounds))
             })
         })
-    }
-
-    pub(super) fn zoom_tile(&self, at: At, p: Point<Pixels>, factor: f32) -> Option<View> {
-        let floor = self.floor_of(at);
-        let (camera, b, _) = self.city_camera(floor, at)?;
-        let drawn = self.city_drawn.borrow();
-        let place = drawn.places.get(&floor)?;
-        let tile = place.tiles.iter().rev().find(|t| t.contains(p))?;
-        let view = self.eased_view(at, self.model.city_view(at));
-        camera.zoom_face(
-            view,
-            factor,
-            [f32::from(p.x - b.left()) / f32::from(b.size.width), f32::from(p.y - b.top()) / f32::from(b.size.height)],
-            drawn.picture(place)?.scene.blocks.get(place.roof.as_ref()?.block)?.interior(),
-            tile.axis,
-            tile.plane,
-        )
     }
 
     pub(super) fn city_tile(&self, floor: Floor, p: Point<Pixels>) -> Option<(Lines, Option<Hunk>)> {
@@ -309,7 +260,8 @@ impl Workspace {
         &mut self,
         floor: Floor,
         position: Point<Pixels>,
-        window: Option<&Window>,
+        window: &Window,
+        explicit: bool,
         cx: &mut Context<Self>,
     ) {
         let at = self.at_of(floor);
@@ -320,21 +272,18 @@ impl Workspace {
         let Some(made) = drawn.picture(place) else { return };
         let Some(target) = made.scene.blocks[block].place.and_then(|i| made.plan.places.get(i)) else { return };
         let id = target.id.clone();
-        if window.is_none() && place.tiles.iter().any(|t| t.contains(position)) {
-            return;
-        }
-        let view = window.and_then(|_| {
-            if target.group {
-                made.scene.folder_view(&made.plan, &id, from)
-            } else {
-                made.scene.interior_view(made.scene.blocks[block].interior(), from)
-            }
-        });
-        if !target.group && (window.is_some() || (made.key.view().zoom < 0.95 && broad_roof(made, block, place.bounds)))
-        {
+        let close = !target.group && made.key.view().zoom < 0.95 && large(made, block, place.bounds);
+        let frame = explicit
+            || (close
+                && !place
+                    .roof
+                    .as_ref()
+                    .is_some_and(|r| r.block == block && r.plan.as_ptr() == Arc::as_ptr(&made.plan)));
+        let view = if frame { made.scene.folder_view(&made.plan, &id, from) } else { None };
+        if !target.group && (explicit || close) {
             let plan = Arc::downgrade(&made.plan);
             let base = self.model.city_base(at, id.trim_end_matches('/'));
-            if window.is_none()
+            if !explicit
                 && place.roof.as_ref().is_some_and(|r| {
                     r.block == block
                         && r.plan.ptr_eq(&plan)
@@ -344,50 +293,29 @@ impl Workspace {
             {
                 return;
             }
-            let fallback = window.zip(view).and_then(|(w, expected)| {
-                Some((w.window_handle(), expected, made.scene.folder_view(&made.plan, &id, from)?))
-            });
             let dir = made.key.dir.clone();
             let requested = Instant::now();
             let roots = self.model.checkout_roots();
             if let Some(place) = drawn.places.get_mut(&floor) {
                 place.roof = Some(Roof {
                     plan,
-                    source: Source::default(),
+                    visible: Default::default(),
                     block,
-                    turn: from.quarter_turn(),
+                    turn: (from.yaw / 90.).round() as i32,
                     revisions: None,
                     requested,
                     base: base.clone(),
                     parts: Vec::new(),
+                    lines: 1,
+                    selected: None,
+                    source: Default::default(),
+                    reading: None,
                 });
             }
             cx.spawn(async move |this, cx| {
                 let result = cx.background_executor().spawn(async move { read(dir, id, base, roots) }).await;
-                // A binary or unavailable file has only a roof. Never undo a later camera gesture.
-                if result.is_none()
-                    && let Some((handle, expected, to)) = fallback
-                {
-                    let _ = handle.update(cx, |_, window, cx| {
-                        this.update(cx, |this, cx| {
-                            if this.model.city_view(at) == expected
-                                && this
-                                    .city_drawn
-                                    .borrow()
-                                    .places
-                                    .get(&floor)
-                                    .and_then(|p| p.roof.as_ref())
-                                    .is_some_and(|r| r.requested == requested)
-                            {
-                                let current = this.eased_view(at, expected);
-                                this.frame_inspection(at, current, to, window, cx);
-                            }
-                        })
-                    });
-                    return;
-                }
                 let _ = this.update(cx, |this, cx| {
-                    if let Some((source, parts, revisions)) = result
+                    if let Some((parts, source, revisions)) = result
                         && let Some(roof) = this
                             .city_drawn
                             .borrow_mut()
@@ -397,7 +325,8 @@ impl Workspace {
                             .filter(|r| r.requested == requested)
                     {
                         roof.parts = parts;
-                        roof.source = source;
+                        roof.lines = source.lines.len().max(1);
+                        roof.source = Rc::new(source);
                         roof.revisions = revisions;
                         cx.notify();
                     }
@@ -406,32 +335,16 @@ impl Workspace {
             .detach();
         }
         drop(drawn);
-        if let (Some(view), Some(window)) = (view, window) {
-            self.frame_inspection(at, from, view, window, cx);
-        }
-    }
-
-    fn frame_inspection(&mut self, at: At, from: View, view: View, window: &Window, cx: &mut Context<Self>) {
-        self.city_step(at, CameraStep::Frame(view), window, cx);
-        if !crate::dial::calm() {
-            self.city_ease.set(Some((at, from, Instant::now(), EASE)));
+        if let Some(view) = view {
+            self.city_step(at, CameraStep::Frame(view), window, cx);
+            if !crate::dial::calm() {
+                self.city_ease.set(Some((at, from, Instant::now(), EASE)));
+            }
         }
     }
 }
 
 fn large(made: &Made, i: usize, b: Bounds<Pixels>) -> bool {
-    let Some(camera) = made.scene.camera else { return false };
-    let Some(block) = made.scene.blocks.get(i) else { return false };
-    let volume = block.interior();
-    if let Some([_, _, _, h]) = camera.inspection(volume).bounds(&volume)
-        && h * f32::from(b.size.height) > 160.
-    {
-        return true;
-    }
-    broad_roof(made, i, b)
-}
-
-fn broad_roof(made: &Made, i: usize, b: Bounds<Pixels>) -> bool {
     made.scene.outline(i).is_some_and(|corners| {
         let edge = |j: usize| {
             ((corners[0].0 - corners[j].0) * f32::from(b.size.width))
@@ -444,8 +357,6 @@ fn broad_roof(made: &Made, i: usize, b: Bounds<Pixels>) -> bool {
 type Face = [Point<Pixels>; 4];
 pub(super) struct Tile {
     face: Face,
-    axis: usize,
-    plane: f32,
     lines: Lines,
     hunk: Option<u32>,
 }
@@ -465,7 +376,7 @@ pub(super) fn paint(
     made: &Made,
     window: &mut Window,
     cx: &mut gpui::App,
-    shape: &impl Fn(&str, Hsla, f32, bool, &mut Window) -> gpui::ShapedLine,
+    shape: &impl Fn(&str, Hsla, f32, &mut Window) -> gpui::ShapedLine,
 ) -> Vec<Tile> {
     let Some(roof) = &place.roof else { return vec![] };
     let i = roof.block;
@@ -475,263 +386,342 @@ pub(super) fn paint(
         return vec![];
     }
     let Some(camera) = s.camera else { return vec![] };
-    let block = s.blocks[i].interior();
-    let camera = camera.inspection(block);
-    let turn = roof.turn.rem_euclid(4);
-    let world = |u: f32, row: f32, v: f32| {
-        let (a, c) = match turn {
+    let block = s.blocks[i];
+    let Some((x, y)) = camera.project(block.top()) else { return vec![] };
+    let visible = if made.key.moving {
+        roof.visible.get().is_some_and(|(_, v)| v)
+    } else {
+        roof.visible.get().filter(|(c, _)| *c == camera).map(|(_, v)| v).unwrap_or_else(|| {
+            let v = s.hit(x, y) == Some(i);
+            roof.visible.set(Some((camera, v)));
+            v
+        })
+    };
+    if !visible {
+        return vec![];
+    }
+    let turn = roof.turn;
+    let project = |u: f32, v: f32| {
+        let (a, c) = match turn.rem_euclid(4) {
             0 => (1. - u, 1. - v),
             1 => (1. - v, u),
             2 => (u, v),
             _ => (v, 1. - u),
         };
-        let at = |j: usize, t: f32| block.min[j] + (block.max[j] - block.min[j]) * t;
-        [at(0, a), at(1, 1. - row / roof.source.rows.len() as f32), at(2, c)]
-    };
-    let matrix = camera.matrix();
-    let project = |p| {
-        let (x, y) = camera.project_by(&matrix, p)?;
+        let p = |j: usize, t: f32| block.min[j] + (block.max[j] - block.min[j]) * t;
+        let (x, y) = camera.project([p(0, a), block.max[1], p(2, c)])?;
         Some(b.origin + point(b.size.width * x, b.size.height * y))
     };
-    let mut tiles = Vec::new();
-    let mut hovered = None;
+    let rows = roof.parts.iter().filter(|p| p.hunk.is_none()).map(|p| p.depth + 1).max().unwrap_or(0);
+    let edits = roof.parts.iter().any(|p| p.hunk.is_some());
     let mut remaining = [0usize; 2];
     for p in &roof.parts {
         if p.hunk.is_some() {
             remaining[usize::from(p.color == theme::PICK)] += 1;
         }
     }
-    let mut prev = [0.; 2];
-    let span = project(world(0.5, 0., 0.5))
-        .zip(project(world(0.5, roof.source.rows.len() as f32, 0.5)))
-        .map_or(1., |(a, c)| f32::from(c.y - a.y).max(1.));
-    // Shallow steps at reading distance keep neighboring lines in view.
-    let spacing = span / roof.source.rows.len() as f32;
-    let code = spacing > 21.;
-    let detail = ((spacing - 13.) / 10.).clamp(0., 1.);
-    let scale = (31. / roof.source.rows.len() as f32).min(1.);
-    let relief = (0.069 - 0.055 * detail) * scale;
-    let backing = 0.44 - (0.25 - 0.21 * detail) * scale;
-    // Perspective changes row spacing. Search the projected baselines once for the file.
-    let left = b.center().x - (b.size.width * 0.24).min(px(280.));
-    let baseline = |y| {
-        let a = project(world(0., y, 0.44))?;
-        let c = project(world(1., y, 0.44))?;
-        let fraction = (f32::from(left + px(76.) - a.x) / f32::from(c.x - a.x)).clamp(0., 1.);
-        Some(a.y + (c.y - a.y) * fraction)
-    };
-    let first_at = |edge| {
-        let (mut lo, mut hi) = (0, roof.source.rows.len());
-        while lo < hi {
-            let mid = (lo + hi) / 2;
-            if baseline(mid as f32 + 0.5).is_some_and(|y| y < edge) {
-                lo = mid + 1;
+    let mut prev = [0.025; 2];
+    let span = project(0., 0.).zip(project(1., 0.)).map_or(1., |(a, c)| ((c - a).magnitude() as f32).max(1.));
+    let minimum = remaining.map(|n| (5. / span).min(0.95 / n.max(1) as f32));
+    let mut tiles = Vec::new();
+
+    for part in &roof.parts {
+        let lane = if part.hunk.is_some() { usize::from(part.color == theme::PICK) } else { part.depth };
+        let x = |n: usize| 0.025 + 0.95 * n as f32 / roof.lines as f32;
+        let y = |n: usize| {
+            if part.hunk.is_some() {
+                0.04 + 0.06 * n as f32
             } else {
-                hi = mid;
+                let start = if edits { 0.17 } else { 0.04 };
+                start + (0.96 - start) * n as f32 / rows.max(1) as f32
             }
-        }
-        lo
-    };
-    let visible = if code { first_at(b.top())..first_at(b.bottom()) } else { 0..0 };
-    let mut labels = Vec::new();
-    let minimum = remaining.map(|n| (5.0_f32 / span).min(1. / n.max(1) as f32) * roof.source.rows.len() as f32);
-    for (index, part) in roof.parts.iter().enumerate() {
-        let depth = part.depth as f32;
-        let mut t = part.start as f32;
-        let mut d = part.end as f32;
-        let (l, r, back, front) = if index == 0 {
-            (0., 1., 0., backing)
-        } else if part.hunk.is_some() {
-            let lane = usize::from(part.color == theme::PICK);
+        };
+        let (mut l, mut r, t, d) =
+            (x(part.start), x(part.end), y(lane), y(if part.hunk.is_some() { lane + 1 } else { rows }));
+        if part.hunk.is_some() {
+            // Reserve a separate hit area for every edit, even on adjacent lines.
             let min = minimum[lane];
             remaining[lane] -= 1;
-            let limit = roof.source.rows.len() as f32 - remaining[lane] as f32 * min;
-            t = ((t + d - min) * 0.5).min(t).max(prev[lane]).min(limit - min);
-            d = d.max(t + min).min(limit);
-            prev[lane] = d;
-            let x = 0.9 + lane as f32 * 0.05;
-            (x, x + 0.044, backing, 0.44 + 0.04 * scale)
-        } else {
-            t += 0.045;
-            d -= 0.045;
-            let front = 0.44 + depth * relief;
-            (
-                0.015 + depth * (0.069 - 0.055 * detail),
-                0.88 - depth * 0.012,
-                if part.depth == 0 { backing } else { front - relief },
-                front,
-            )
+            let limit = 0.975 - remaining[lane] as f32 * min;
+            l = ((l + r - min) * 0.5).min(l).max(prev[lane]).min(limit - min);
+            r = r.max(l + min).min(limit);
+            prev[lane] = r;
+        }
+        let (Some(a), Some(c), Some(e), Some(f)) = (project(l, t), project(r, t), project(r, d), project(l, d)) else {
+            continue;
         };
-        let color = Hsla::from(rgb(part.color));
-        let corners = |v| [world(l, t, v), world(r, t, v), world(r, d, v), world(l, d, v)];
-        let [a, c, e, f] = corners(front);
-        let [g, h, j, k] = corners(back);
-        let z = if turn % 2 == 0 { 2 } else { 0 };
-        let x = 2 - z;
-        for (face, axis, opposite, shade) in [
-            ([g, h, c, a], 1, f, 0.56),
-            ([f, e, j, k], 1, a, 0.14),
-            ([g, a, f, k], x, c, 0.22),
-            ([c, h, j, e], x, a, 0.27),
-            ([h, g, k, j], z, a, 0.18),
-            ([a, c, e, f], z, g, 0.36),
-        ] {
-            let plane = face[0][axis];
-            if (camera.eye[axis] - plane) * (opposite[axis] - plane) >= 0. {
-                continue;
-            }
-            let [Some(a), Some(c), Some(e), Some(f)] = face.map(project) else { continue };
-            let face = [a, c, e, f];
-            if face.iter().all(|v| v.y < b.top())
-                || face.iter().all(|v| v.y > b.bottom())
-                || face.iter().all(|v| v.x < b.left())
-                || face.iter().all(|v| v.x > b.right())
-            {
-                continue;
-            }
-            let tile = Tile {
-                face,
-                axis,
-                plane,
-                lines: Lines { first: part.start as u32 + 1, last: part.end as u32 },
-                hunk: part.hunk,
-            };
-            let over = place.pointer.is_some_and(|p| tile.contains(p));
-            if over {
-                hovered = Some(part);
-            }
-            fill_face(&face, Hsla::from(rgb(0x0b1122)), window);
-            fill_face(
-                &face,
-                color.opacity(if part.hunk.is_some() {
-                    0.92
-                } else if over {
-                    0.54
-                } else {
-                    shade
-                }),
-                window,
-            );
-            tiles.push(tile);
-            if axis != z || part.hunk.is_some() || c.x <= a.x {
-                continue;
-            }
-            let edge = (c - a) * (3.0_f32 / f32::from(c.x - a.x)).min(0.12);
-            fill_face(&[a, a + edge, f + edge, f], color, window);
-            let count = part.end - part.start;
-            let leading = f32::from(f.y - a.y) / (d - t);
+        let center = a + (e - a) * 0.5;
+        let width = f32::from(c.x - a.x).abs();
+        let height = f32::from(f.y - a.y).abs();
+        if ((c - a).magnitude() as f32) < 0.1 || ((f - a).magnitude() as f32) < 2. {
+            continue;
+        }
+        let tile = Tile {
+            face: [a, c, e, f].map(|p| p + (center - p) * 0.04),
+            lines: Lines { first: part.start as u32 + 1, last: part.end as u32 },
+            hunk: part.hunk,
+        };
+        let over = place.pointer.is_some_and(|p| tile.contains(p));
 
-            if !code
-                && (index == 0 || roof.source.rows.get(part.start).is_some_and(|&(_, owner)| owner as usize != index))
-            {
-                continue;
-            }
-            let width = f32::from((c.x - a.x).min(e.x - f.x));
-            if leading * (count as f32) < 15. || width < 30. {
-                continue;
-            }
-            let rows = if code {
-                part.start.max(visible.start)..part.end.min(visible.end)
+        let color = Hsla::from(rgb(part.color));
+        fill_face(&tile.face, Hsla::from(rgb(theme::BACKGROUND)), window);
+        fill_face(
+            &tile.face,
+            color.opacity(if over || (part.hunk.is_none() && roof.selected == Some(tile.lines)) {
+                0.8
+            } else if part.hunk.is_some() {
+                0.65
             } else {
-                part.start..part.start + 1
+                0.32
+            }),
+            window,
+        );
+        if height > 17. && width > 23. && b.contains(&center) {
+            let text = if width > part.label.len() as f32 * 6.2 + 5. {
+                part.label.as_str()
+            } else if let Some((_, name)) = part.label.split_once(' ') {
+                name
+            } else {
+                &part.label
             };
-            for row in rows {
-                let y = if code { row as f32 + 0.5 } else { t + (0.5 * (d - t)).min((12. / leading).max(0.5)) };
-                let Some(mut anchor) = project(world(l, y, front)) else { continue };
-                if code {
-                    let Some(y) = baseline(y) else { continue };
-                    anchor.y = y;
-                }
-                anchor.x = anchor.x.max(left);
-                let Some(right) = project(world(r, y, front)) else { continue };
-                let width = f32::from(right.x.min(b.right()) - anchor.x);
-                if !b.contains(&anchor) || width < 30. {
-                    continue;
-                }
-                let text = if code {
-                    let Some(text) = roof.source.line(row, index) else {
-                        continue;
-                    };
-                    text
-                } else {
-                    part.label.clone()
-                };
-                let typeset = |text: &str, window: &mut Window| {
-                    shape(text, gpui::white(), if code { 14. } else { 13. }, code, window)
-                };
-                let mut line = typeset(&text, window);
-                if let Some(end) = line.index_for_x(px(width - 27.))
-                    && f32::from(line.width) >= width - 12.
-                {
-                    line = typeset(&format!("{}…", &text[..end]), window);
-                }
-                if f32::from(line.width) < width - 12. {
-                    labels.push((anchor, line));
-                }
+            let sized = format!("{text}  ·  {}", part.end - part.start);
+            let label = if part.hunk.is_none() && width > sized.len() as f32 * 7. + 6. { &sized } else { text };
+            let line = shape(label, gpui::white(), 12., window);
+            let center = if part.hunk.is_none() && part.depth + 1 < rows {
+                a + (c - a) * 0.5 + (f - a) * (0.5 / (rows - part.depth) as f32)
+            } else {
+                center
+            };
+            if f32::from(line.width) < width - 4. {
+                let _ = line.paint(center - point(line.width * 0.5, px(8.)), px(16.), window, cx);
             }
         }
-    }
-    for (anchor, line) in labels {
-        let _ = line.paint(anchor + point(px(9.), px(-9.)), px(18.), window, cx);
-    }
-    if !code
-        && !tiles.is_empty()
-        && let Some(id) = block.place.and_then(|i| made.plan.places.get(i))
-    {
-        let file = id.id.trim_end_matches('/').rsplit('/').next().unwrap_or("");
-        let info = match hovered {
-            Some(part) => format!("{}   ·   {}    L{}–{}", file, part.label, part.start + 1, part.end),
-            None if roof.base.is_some() => format!("{file}    ·    Click an edit to open its hunk"),
-            None => format!("{file}    ·    Zoom for code · Double-click to open"),
-        };
-        if !info.contains(char::is_control) {
-            let line = shape(&info, gpui::white(), 13., false, window);
-            if line.width + px(32.) < b.size.width {
-                let origin = point(b.center().x - line.width * 0.5, b.top() + px(16.));
-                window.paint_quad(
-                    fill(
-                        Bounds::new(origin - point(px(10.), px(4.)), gpui::size(line.width + px(20.), px(26.))),
-                        Hsla::from(rgb(theme::BACKGROUND)).opacity(0.94),
-                    )
-                    .corner_radii(px(6.)),
-                );
-                let _ = line.paint(origin, px(18.), window, cx);
-            }
-        }
+        tiles.push(tile);
     }
     tiles
 }
 
+impl Workspace {
+    pub(super) fn roof_controls(&self, floor: Floor, at: At, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let drawn = self.city_drawn.borrow();
+        let place = drawn.places.get(&floor)?;
+        let roof = place.roof.as_ref()?;
+        let made = drawn.picture(place)?;
+        if roof.plan.as_ptr() != Arc::as_ptr(&made.plan)
+            || roof.parts.is_empty()
+            || !large(made, roof.block, place.bounds)
+        {
+            return None;
+        }
+        let path = made.plan.places.get(made.scene.blocks[roof.block].place?)?.id.trim_end_matches('/');
+        let file = path.rsplit('/').next()?;
+        let selected = roof.selected;
+        let reading = roof.reading.is_some();
+        let mut bar = div()
+            .id(SharedString::from(format!("city-crumbs-{floor:?}")))
+            .max_w(gpui::relative(1.))
+            .overflow_x_scroll()
+            .whitespace_nowrap()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .flex()
+            .items_center()
+            .gap_1()
+            .bg(rgb(theme::BACKGROUND))
+            .text_color(rgb(theme::TEXT))
+            .text_sm()
+            .p_1()
+            .rounded_md()
+            .occlude();
+        let button = |label: String| {
+            div()
+                .px_2()
+                .py_1()
+                .rounded_sm()
+                .cursor_pointer()
+                .text_color(rgb(theme::PRIMARY))
+                .hover(|d| d.bg(rgb(theme::VISUAL)))
+                .child(SharedString::from(label))
+        };
+        if reading {
+            bar = bar.child(button("← Back".into()).on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    if let Some(r) = this.city_drawn.borrow_mut().places.get_mut(&floor).and_then(|p| p.roof.as_mut()) {
+                        r.reading = None;
+                    }
+                    cx.notify();
+                }),
+            ));
+        }
+        let folders = path.match_indices('/').map(|(end, _)| {
+            let folder = &path[..end];
+            (folder.rsplit('/').next().unwrap_or(folder), folder)
+        });
+        for (label, path) in std::iter::once(("City", "")).chain(folders) {
+            let path = path.to_string();
+            bar = bar
+                .child(button(label.to_string()).on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _: &MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        let from = this.eased_view(at, this.model.city_view(at));
+                        let mut drawn = this.city_drawn.borrow_mut();
+                        let Some(view) = drawn
+                            .places
+                            .get(&floor)
+                            .and_then(|p| drawn.picture(p))
+                            .and_then(|m| m.scene.folder_view(&m.plan, &path, from))
+                        else {
+                            return;
+                        };
+                        if let Some(p) = drawn.places.get_mut(&floor) {
+                            p.roof = None;
+                        }
+                        drop(drawn);
+                        this.city_step(at, CameraStep::Frame(view), window, cx);
+                        if !crate::dial::calm() {
+                            this.city_ease.set(Some((at, from, Instant::now(), EASE)));
+                        }
+                    }),
+                ))
+                .child("›");
+        }
+        bar = bar.child(SharedString::from(file.to_owned()));
+        if let Some(lines) = selected {
+            bar = bar.child(SharedString::from(format!("  L{}–{}", lines.first, lines.last)));
+        }
+        if !reading {
+            bar = bar.child(button("Read →".into()).on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    if let Some(r) = this.city_drawn.borrow_mut().places.get_mut(&floor).and_then(|p| p.roof.as_mut()) {
+                        let scroll = gpui::UniformListScrollHandle::default();
+                        if let Some(lines) = r.selected {
+                            scroll.scroll_to_item(lines.first.saturating_sub(2) as usize, gpui::ScrollStrategy::Top);
+                        }
+                        r.reading = Some((scroll, Instant::now()));
+                        cx.notify();
+                    }
+                }),
+            ));
+        }
+        let bar = div().absolute().top(px(10.)).left_0().right_0().flex().justify_center().child(bar);
+        let Some((scroll, start)) = &roof.reading else { return Some(bar.into_any_element()) };
+        let source = roof.source.clone();
+        let list = gpui::uniform_list(
+            SharedString::from(format!("roof-{floor:?}")),
+            source.lines.len(),
+            move |range, _, _| {
+                range
+                    .map(|i| {
+                        let line: String = source.lines[i].chars().take(crate::viewer::MAX_DRAWN).collect();
+                        let marks = source.colours.as_ref().map(|c| c.line(i)).unwrap_or_default();
+                        let text = crate::viewer::source_line(line, marks);
+                        let on = selected.is_some_and(|s| (s.first..=s.last).contains(&(i as u32 + 1)));
+                        div()
+                            .flex()
+                            .gap_3()
+                            .h(px(21.))
+                            .min_w(gpui::relative(1.))
+                            .whitespace_nowrap()
+                            .when(on, |d| d.bg(Hsla::from(rgb(theme::PRIMARY)).opacity(0.12)))
+                            .child(
+                                div()
+                                    .w(px(48.))
+                                    .flex_none()
+                                    .text_right()
+                                    .text_color(rgb(theme::MUTED))
+                                    .child(SharedString::from((i + 1).to_string())),
+                            )
+                            .child(text)
+                    })
+                    .collect()
+            },
+        )
+        .track_scroll(scroll.clone())
+        .size_full()
+        .font_family(crate::terminal::font_family())
+        .text_sm();
+        let t = if crate::dial::calm() { 1. } else { (start.elapsed().as_secs_f32() / 0.24).min(1.) };
+        let t = t * t * (3. - 2. * t);
+        let mut panel = div()
+            .absolute()
+            .inset_0()
+            .overflow_hidden()
+            .occlude()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_mouse_down(MouseButton::Middle, |_, _, cx| cx.stop_propagation())
+            .on_scroll_wheel(|_, _, cx| cx.stop_propagation());
+        if t < 1. {
+            panel = panel.child(canvas(|_, _, _| {}, |_, _, window, _| window.request_animation_frame()).absolute());
+        }
+        let width = place.bounds.size.width;
+        let height = place.bounds.size.height;
+        // Grow from the selected section in pane coordinates.
+        let origin = place
+            .tiles
+            .iter()
+            .rev()
+            .find(|tile| tile.hunk.is_none() && Some(tile.lines) == selected)
+            .map(|tile| tile.face[0] + (tile.face[2] - tile.face[0]) * 0.5)
+            .or_else(|| {
+                made.scene
+                    .camera?
+                    .project(made.scene.blocks[roof.block].top())
+                    .map(|(x, y)| place.bounds.origin + point(width * x, height * y))
+            })
+            .unwrap_or(place.bounds.center())
+            - place.bounds.origin;
+        let w = width * (0.35 + 0.61 * t);
+        let h = height * (0.35 + 0.55 * t);
+        let center = origin * (1. - t) + point(width, height) * (0.5 * t);
+        Some(
+            panel
+                .child(
+                    div()
+                        .absolute()
+                        .left(center.x - w * 0.5)
+                        .top(center.y - h * 0.5)
+                        .w(w)
+                        .h(h)
+                        .rounded_lg()
+                        .overflow_hidden()
+                        .bg(rgb(theme::BACKGROUND))
+                        .text_color(rgb(theme::TEXT))
+                        .opacity(t)
+                        .pt(px(54.))
+                        .pb_3()
+                        .child(list)
+                        .child(bar),
+                )
+                .into_any_element(),
+        )
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
-    fn a_line_belongs_to_the_innermost_scope() {
-        let text = "use a::b;\r\nfn f() {\n    go();\n}\n";
-        let mut parts = scopes("x.rs", text).unwrap();
-        let source = Source::new(text.into(), &mut parts);
-        assert_eq!(source.rows.len(), 4);
-        assert_eq!(source.line(0, 0).unwrap().trim(), "1    use a::b;");
-        assert_eq!(source.line(2, 1), None);
-        assert_eq!(source.line(2, 2).unwrap().trim(), "3    go();");
-    }
-
-    #[test]
     fn nesting_and_source_ranges() {
         let text = "impl A {\n fn go() {\n  if ok { send(); }\n }\n}\nfn next() {}";
-        let parts = scopes("a.rs", text).unwrap();
+        let (parts, _) = scopes("a.rs", text).unwrap();
         assert_eq!(
             parts.iter().map(|p| (p.label.as_str(), p.depth, p.start, p.end)).collect::<Vec<_>>(),
-            vec![
-                ("impl A", 0, 0, 5),
-                ("fn go", 1, 1, 4),
-                ("branch", 2, 2, 3),
-                ("call send", 3, 2, 3),
-                ("fn next", 0, 5, 6)
-            ]
+            vec![("impl A", 0, 0, 5), ("fn go", 1, 1, 4), ("fn next", 0, 5, 6)]
         );
         assert!(scopes("x.rs", "fn broken( {").is_none());
         assert!(scopes("x.unknown", text).is_none());
+    }
+    #[test]
+    fn only_types_and_functions_occupy_the_roof() {
+        let text = "class Routes {\n  send() { while (active) { next(); } }\n}\nconst show = () => routes.send();";
+        let (parts, _) = scopes("routes.ts", text).unwrap();
+        assert_eq!(
+            parts.iter().map(|p| (p.label.as_str(), p.depth, p.end - p.start)).collect::<Vec<_>>(),
+            [("type Routes", 0, 3), ("fn send", 1, 1), ("fn show", 0, 1)]
+        );
     }
     #[test]
     fn replacements_and_trailing_deletion_keep_their_hunk() {
