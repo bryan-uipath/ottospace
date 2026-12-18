@@ -245,8 +245,8 @@ fn said(
                 taken.lines.push(Heard { from, start_ms, text, is_final })
             }
             // `lose_mic` would lock `taken` again.
-            speech::Heard::Failed(why) if from == Speaker::Me => {
-                event_log::event("listen_mic_failed", serde_json::json!({ "why": why.to_string() }));
+            speech::Heard::Failed(_) if from == Speaker::Me => {
+                event_log::event("listen_mic_failed", serde_json::json!({}));
                 event_log::event("listen_mic_lost", serde_json::json!({ "why": "Failed" }));
                 taken.mic_lost = Some(MicLost::Failed);
             }
@@ -278,11 +278,10 @@ fn hear_mic(
         NotOpened::NoInput => MicLost::NoInput,
         NotOpened::TestRun | NotOpened::Failed => MicLost::Failed,
     })?;
-    let recogniser =
-        Recogniser::new(ear, mic.rate, said(Speaker::Me, taken, counts, shift), |_| {}).map_err(|why| {
-            event_log::event("listen_mic_failed", serde_json::json!({ "why": why }));
-            MicLost::Failed
-        })?;
+    let recogniser = Recogniser::new(ear, mic.rate, said(Speaker::Me, taken, counts, shift), |_| {}).map_err(|_| {
+        event_log::event("listen_mic_failed", serde_json::json!({}));
+        MicLost::Failed
+    })?;
     let recogniser = Arc::new(recogniser);
     if let Ok(mut waiting) = waiting.lock() {
         if let Fed::Waiting(kept) = &*waiting {
