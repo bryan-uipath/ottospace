@@ -2,7 +2,7 @@
 //! `$FAKE_ROLE` picks one. `claude` and `codex` do what their scripts do for `tests/driver.rs`
 //! (no sessions, side questions, passes or `ctl`); `huge-request` as its script; `sleep` sleeps;
 //! `spawn` starts a `sleep` of itself, writes its pid to `$FAKE_DIR/pid`, then reads stdin to its
-//! end (`$FAKE_THEN=cat`) or exits 5.
+//! end (`$FAKE_THEN=cat`) or exits 5 once `$FAKE_DIR/go` is there.
 
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
@@ -132,6 +132,10 @@ fn spawn() -> i32 {
     std::fs::rename(pid.with_extension("new"), pid).unwrap();
     if var("FAKE_THEN") == "cat" {
         let _ = std::io::copy(&mut std::io::stdin().lock(), &mut std::io::sink());
+    }
+    // Else it exits once `$FAKE_DIR/go` is there: the test holds the child by then.
+    while var("FAKE_THEN") != "cat" && !dir().join("go").exists() {
+        std::thread::sleep(Duration::from_millis(10));
     }
     5
 }
