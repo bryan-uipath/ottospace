@@ -1,0 +1,15 @@
+# Routines' rows line up (`routines` flag): one made-up routine with runs and a report, one with
+# neither; their times and ⋯ share a column. Its runs unfolded, each with its verdict's headline.
+{"env":{"OTTOSPACE_FEATURES":"routines"}}
+{"cmd":"split","kind":"empty"}
+{"cmd":"section","section":"routines"}
+{"until":"routines_bar.rows","len":2}
+{"settle":500}
+{"shot":"rows"}
+{"click":"bar:pin"}
+{"settle":300}
+{"click":{"rect":"routines_bar.rows.0.row"},"at":[0.3,0.5]}
+{"settle":500}
+{"hover":{"rect":"routines_bar.rows.0.row"},"at":[0.5,12]}
+{"settle":200}
+{"shot":"runs"}
