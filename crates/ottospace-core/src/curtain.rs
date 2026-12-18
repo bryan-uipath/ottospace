@@ -14,8 +14,18 @@ use crate::model::{Effect, Model};
 pub const USERS_ALONE: &str = "only you draw the Curtain or open its prompt";
 /// What anyone's made-up answer answers: only the system's lifts it.
 pub const SYSTEMS_ALONE: &str = "only the system's answer lifts the Curtain";
+/// What anyone's made-up "another app came forward" answers.
+pub const FRONT_SHELLS: &str = "only ottospace sees another app come to the front";
 /// How long the prompt shows after a key or click (each one more keeps it).
 pub const PROMPT_MS: u64 = 5_000;
+/// The covers' window level while nothing asks: over every app, the Dock (20) and the menu bar
+/// (24, its status items 25); the Force Quit panel still shows (`NSScreenSaverWindowLevel`).
+pub const COVER_LEVEL: i64 = 1_000;
+/// While macOS asks and its sheet is not found: just under modal panels (`NSModalPanelWindowLevel`
+/// 8), so a sheet of any level shows; the Dock and menu bar show too.
+pub const UNDER_MODALS: i64 = 7;
+/// How long the covers wait, over the sheet, for it to be found before they drop under modals.
+pub const SHEET_WAIT_MS: u64 = 1_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct Curtain {
@@ -63,15 +73,31 @@ impl Model {
     }
 
     /// The system's answer, to an ask the user's prompt made of this Curtain: yes lifts it at
-    /// once, no keeps it (the next key asks again). An answer no prompt asked for, or one for a
-    /// Curtain drawn before, does nothing.
-    pub(crate) fn curtain_answer(&mut self, since: u64, ok: bool) {
+    /// once, no keeps it (the next key asks again) and brings ottospace back in front of the
+    /// sheet's app. An answer no prompt asked for, or one for a Curtain drawn before, does nothing.
+    pub(crate) fn curtain_answer(&mut self, since: u64, ok: bool, effects: &mut Vec<Effect>) {
         if let Some(curtain) = self.curtain.as_mut().filter(|c| c.asking && c.since == since) {
             curtain.asking = false;
             if ok {
                 self.curtain = None;
+            } else {
+                effects.push(Effect::CurtainFront);
             }
         }
+    }
+
+    /// Another app came forward, or another Space shows: ottospace is brought back, so keys reach
+    /// no hidden app. Not while macOS asks: its sheet's app is in front then.
+    pub(crate) fn curtain_front_lost(&self, effects: &mut Vec<Effect>) {
+        if self.curtain.is_some_and(|c| !c.asking) && self.features.on(Feature::Curtain) {
+            effects.push(Effect::CurtainFront);
+        }
+    }
+
+    /// Whether the shell keeps ⌘Tab, the Dock and the menu bar away while ottospace is in front
+    /// (its presentation options): while the Curtain is up.
+    pub fn curtain_guarded(&self) -> bool {
+        self.curtain.is_some() && self.features.on(Feature::Curtain)
     }
 
     /// The prompt's time over: it closes (an ask still out may still lift it).
@@ -99,6 +125,19 @@ impl Model {
     /// While it is up the display stays on and unlocked, whatever Stay awake's pick.
     pub(crate) fn curtain_hold(&self) -> Hold {
         if self.curtain.is_some() && self.features.on(Feature::Curtain) { Hold::Unlocked } else { Hold::None }
+    }
+}
+
+/// The covers' window level. While macOS asks (`asking`), its sheet's app is in front, so the Dock
+/// and menu bar are covered only by the covers: they go just under the sheet (`sheet`, its level,
+/// once found), never above screen-saver level; not found within `SHEET_WAIT_MS` (`waited`), under
+/// modals, so the sheet shows whatever its level.
+pub fn cover_level(asking: bool, sheet: Option<i64>, waited: u64) -> i64 {
+    match (asking, sheet) {
+        (false, _) => COVER_LEVEL,
+        (true, Some(level)) => (level - 1).min(COVER_LEVEL),
+        (true, None) if waited < SHEET_WAIT_MS => COVER_LEVEL,
+        (true, None) => UNDER_MODALS,
     }
 }
 
@@ -263,6 +302,42 @@ mod tests {
             Action::SetFeatures { features: Features::all().with(Feature::Curtain, false) }.sent_by(Origin::System),
         );
         assert!(m.curtain_covers().is_empty(), "its flag off: lifted");
+    }
+
+    #[test]
+    fn another_app_in_front_brings_ottospace_back_but_not_while_macos_asks() {
+        let fronts = |e: &[Effect]| e.iter().filter(|e| **e == Effect::CurtainFront).count();
+        let mut m = Model::default();
+        let lost = |m: &mut Model, origin| m.update(Action::CurtainFrontLost.sent_by(origin));
+        assert_eq!(fronts(&lost(&mut m, Origin::System)), 0, "down: nothing");
+        up(&mut m);
+        assert!(m.curtain_guarded());
+        assert_eq!(m.refusal(&Action::CurtainFrontLost, Origin::Socket), Some(FRONT_SHELLS));
+        for origin in [Origin::User, Origin::Socket] {
+            assert_eq!(fronts(&lost(&mut m, origin)), 0, "{origin:?}'s does nothing");
+        }
+        assert_eq!(fronts(&lost(&mut m, Origin::System)), 1, "brought back");
+        // macOS's sheet takes the front while it asks: left there; its no brings ottospace back.
+        m.update(Action::CurtainStir { now: 2_000 }.sent_by(Origin::User));
+        assert_eq!(fronts(&lost(&mut m, Origin::System)), 0, "asking: the sheet's app stays in front");
+        let no = m.update(Action::CurtainAnswer { since: 1_000, ok: false }.sent_by(Origin::System));
+        assert_eq!(fronts(&no), 1, "a no: back in front");
+        m.update(Action::CurtainStir { now: 3_000 }.sent_by(Origin::User));
+        let yes = m.update(Action::CurtainAnswer { since: 1_000, ok: true }.sent_by(Origin::System));
+        assert_eq!((fronts(&yes), m.curtain_guarded()), (0, false), "lifted: unguarded, nothing pulled");
+    }
+
+    #[test]
+    fn covers_stay_over_the_dock_and_menu_bar_under_macos_sheet() {
+        assert_eq!(cover_level(false, Some(2_000), 0), COVER_LEVEL, "nothing asks: screen-saver level");
+        assert_eq!(cover_level(true, None, 0), COVER_LEVEL, "not found yet: still over it all");
+        assert_eq!(cover_level(true, Some(1_500), 50), COVER_LEVEL, "a sheet higher: never above screen saver");
+        // A sheet over the menu bar: just under it, so the Dock (20) and the menu bar (24, 25) stay covered.
+        assert_eq!(cover_level(true, Some(102), 50), 101);
+        assert!(cover_level(true, Some(102), 50) > 25);
+        // A low sheet shows all the same: the Dock and menu bar show with it.
+        assert_eq!(cover_level(true, Some(8), 50), 7);
+        assert_eq!(cover_level(true, None, SHEET_WAIT_MS), UNDER_MODALS, "never found: under modals");
     }
 
     #[test]

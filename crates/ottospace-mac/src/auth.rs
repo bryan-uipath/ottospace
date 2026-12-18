@@ -38,3 +38,18 @@ pub fn ask(reason: &str, done: impl FnOnce(bool) + Send + 'static) {
     let _: () =
         unsafe { msg_send![&*context, evaluatePolicy: DEVICE_OWNER, localizedReason: &*reason, reply: &*reply] };
 }
+
+/// The app that draws LocalAuthentication's sheet (`coreautha`): it comes to the front while it asks.
+const SHEET_APP: &str = "com.apple.LocalAuthentication.UIAgent";
+
+/// The level of macOS's Touch ID or password sheet while it is on screen: its app's highest window
+/// layer. None while it shows none. Asks the window server, never the app.
+pub fn sheet_level() -> Option<i64> {
+    let id = NSString::from_str(SHEET_APP);
+    let apps = objc2_app_kit::NSRunningApplication::runningApplicationsWithBundleIdentifier(&id);
+    let pids: Vec<i32> = apps.iter().map(|app| app.processIdentifier()).collect();
+    if pids.is_empty() {
+        return None;
+    }
+    crate::on_screen::windows().into_iter().filter(|w| pids.contains(&w.pid)).map(|w| w.layer).max()
+}

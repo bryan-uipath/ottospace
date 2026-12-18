@@ -1727,6 +1727,7 @@ const MAKERS: &[Make] = &[
     |g| Action::CurtainDraw { now: g.time() },
     |g| Action::CurtainStir { now: g.time() },
     |g| Action::CurtainAnswer { since: g.m.curtain.map_or(0, |c| c.since), ok: g.rng.coin() },
+    |_| Action::CurtainFrontLost,
     |g| Action::SetPower { power: g.rng.pick(&[crate::awake::Power::Adapter, crate::awake::Power::Battery]) },
     |g| {
         let named: Vec<Option<String>> = g.m.tasks.list.iter().map(|t| t.project.clone()).collect();
@@ -7993,6 +7994,13 @@ impl Run {
                 Effect::CurtainAsk { .. } => ensure!(
                     user && matches!(action, Action::CurtainStir { .. }) && m.curtain.is_some_and(|c| c.asking),
                     "{origin:?}'s {action:?} asked to lift the Curtain"
+                ),
+                // Brought back in front only by the system: another app came forward, or macOS's no.
+                Effect::CurtainFront => ensure!(
+                    origin == Origin::System
+                        && matches!(action, Action::CurtainFrontLost | Action::CurtainAnswer { ok: false, .. })
+                        && m.curtain.is_some_and(|c| !c.asking),
+                    "{origin:?}'s {action:?} brought ottospace in front"
                 ),
                 // A hold is the model's judgement, said once at its change.
                 Effect::KeepAwake { hold } => ensure!(m.awake.held == *hold, "{origin:?}'s {action:?} held {hold:?}"),

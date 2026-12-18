@@ -1727,6 +1727,8 @@ impl Workspace {
                 cx.notify();
                 if !window.is_window_active() {
                     this.left_on_activation = None;
+                    // Another app came forward under the Curtain: brought back at once.
+                    this.watch_curtain_front(window, cx);
                     return;
                 }
                 let settled = this.live_since.is_some_and(|at| at.elapsed() > Duration::from_millis(400));
@@ -1781,6 +1783,7 @@ impl Workspace {
                 this.store_key_use(true);
                 // A transcript's file gets its end now: lines were written as they came.
                 this.listen_quit();
+                this.curtain_quit();
                 remote::quit();
                 // Its agents end with it: none is left on a session, to hold it from the next run.
                 this.drawer.agents.values().for_each(|agent| agent.terminal.signal(libc::SIGHUP));
@@ -2055,6 +2058,8 @@ impl Workspace {
                         this.take_clones(window, cx);
                         this.take_curtain_answers(window, cx);
                         this.sync_curtain_covers(cx);
+                        this.sync_curtain_guard();
+                        this.watch_curtain_front(window, cx);
                         this.take_cookie_news(window, cx);
                         this.tell_day(window, cx);
                         this.tick_prs(window, cx);
@@ -2859,6 +2864,7 @@ impl Workspace {
                 Effect::SaveFeature { feature, on } => self.save_feature(*feature, *on, cx),
                 Effect::KeepAwake { .. } => self.keep_awake(),
                 Effect::CurtainAsk { since } => self.curtain_ask(*since),
+                Effect::CurtainFront => self.curtain_front(window, cx),
                 Effect::SaveAwake { mode, unlocked } => self.save_awake(*mode, *unlocked),
                 Effect::SaveTasksView { view } => {
                     if let Err(why) = config::save_value("tasks_view", &serde_json::json!(view)) {
@@ -3414,7 +3420,8 @@ impl Workspace {
             || self.stall.watching()
             || !self.drawer.native.is_empty()
             || !self.drawer.stopping.is_empty()
-            || model.calendar.on && (self.timeline.pulse || self.timeline.sliding);
+            || model.calendar.on && (self.timeline.pulse || self.timeline.sliding)
+            || self.curtain_seeks();
         // An app hosted once: its new windows are adopted, its panes all gone or not.
         let slow = !self.terminals.is_empty()
             || !self.known.is_empty()
@@ -3427,7 +3434,9 @@ impl Workspace {
             || model.listen.shown
             || model.fill_display
             || self.drawer.editor.is_some()
-            || self.notice_shown().is_some();
+            || self.notice_shown().is_some()
+            // Under the Curtain: another app in front, or another Space, with no event of ours.
+            || model.curtain.is_some();
         // In the loop's ms: a time of the wall clock, or an instant.
         let (ms, instant) = (loop_ms(), Instant::now());
         let wall = |at: u64| ms + at.saturating_sub(now);
@@ -4144,6 +4153,11 @@ impl Workspace {
                 Request::AuthAnswer { ok } => {
                     let since = self.model.curtain.map_or(0, |c| c.since);
                     self.curtain_answered(since, ok, window, cx);
+                    None
+                }
+                // A test run only: another app came to the front, as the shell would see it.
+                Request::AppActivated => {
+                    self.curtain_front_lost(window, cx);
                     None
                 }
                 // A test run only: the Developer command's timed typing, as the user's.
@@ -5614,6 +5628,7 @@ impl Workspace {
                 // Stay awake's holds asked for (`awake`): a test run holds no assertion.
                 "awake_holds": self.awake_holds,
                 "auth_asks": self.curtain.asks,
+                "curtain_fronts": self.curtain.fronts,
                 // Runs of the tick (`cadence`): each frame just after a change, else few at rest.
                 "ticks": self.ticks,
                 "frame_reads": self.hosted.values().map(|h| h.frame_reads).sum::<u64>(),
@@ -5663,6 +5678,9 @@ impl Workspace {
             }),
             // Test runs only: the Curtain's windows a run would open (it opens none), one per
             // display in screen order: its frame, whether it shows the prompt, blurred behind or not.
+            // Test runs only: the presentation options the Curtain's guard would set (bits of
+            // `NSApplicationPresentationOptions`) and its covers' window level. Null while it is down.
+            "curtain_guard": std::env::var_os("OTTOSPACE_E2E").map(|_| self.curtain_guard_state()),
             "curtain_covers": std::env::var_os("OTTOSPACE_E2E").map(|_| {
                 let blur = curtain::blurred();
                 let covers = self.model.curtain_covers().into_iter();
@@ -12371,7 +12389,7 @@ mod tests {
     /// them (see `AGENTS.md`).
     #[test]
     fn the_agent_guide_covers_every_request() {
-        const TESTS_ONLY: [&str; 32] = [
+        const TESTS_ONLY: [&str; 33] = [
             "capture_start",
             "bug_start",
             "city_spin",
@@ -12404,6 +12422,7 @@ mod tests {
             "slot_make",
             "displays_set",
             "auth_answer",
+            "app_activated",
         ];
         assert!(TESTS_ONLY.iter().all(|name| !SKILL_GUIDE.contains(name)));
         for name in request_names().into_iter().filter(|name| !TESTS_ONLY.contains(&name.as_str())) {
