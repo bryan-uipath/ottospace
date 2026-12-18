@@ -57,7 +57,9 @@ pub enum Notice {
     Allowed,
     /// Write this pin, pending, then call `committed`.
     Commit(Pin),
-    /// Both pins are written: mark it active and erase the code.
+    /// Both pins are written: erase the code. The main marks its pin active; the worker's stays
+    /// pending until its first `reconnect` says paired, so neither side holds an active pin the
+    /// other may let lapse. The worker dials at once.
     Paired,
 }
 
@@ -141,29 +143,48 @@ pub struct WorkerPairing {
     state: Worker,
     hello: WorkerHello,
     nonce: Key,
+    /// When the code lapses on the worker's screen too, unless both confirms are in.
+    closes: u64,
 }
 
 impl WorkerPairing {
     /// Message 1, to the main the user picked. `ephemeral` and `nonce`: fresh random bytes.
+    /// `made`: when the code was made and shown.
     pub fn start(
         keys: &Keypair,
         code: &PairingCode,
         ephemeral: Key,
         nonce: Key,
         hello: WorkerHello,
+        made: u64,
     ) -> Result<(Self, Vec<u8>), Error> {
         let mut hs = noise::handshake(PAIR, keys, ephemeral, Some(&code.psk()), None, true)?;
         let msg1 = noise::write(&mut hs)?;
-        Ok((Self { state: Worker::Msg2(Box::new(hs)), hello, nonce }, msg1))
+        let worker = Self { state: Worker::Msg2(Box::new(hs)), hello, nonce, closes: made + WINDOW_MS };
+        Ok((worker, msg1))
+    }
+
+    /// Past the window with the confirms not both in: the code is spent here too.
+    fn lapsed(&mut self, now: u64) -> Result<(), Error> {
+        let confirmed = matches!(&self.state, Worker::Talk(t, _) if t.sent && t.got);
+        if now >= self.closes && !confirmed {
+            self.state = Worker::Dead;
+            return Err(Error::Expired);
+        }
+        Ok(())
     }
 
     /// One frame from the main. An error ends the pairing.
     pub fn read(&mut self, frame: &[u8], now: u64) -> Result<Step, Error> {
+        self.lapsed(now)?;
         match std::mem::replace(&mut self.state, Worker::Dead) {
             Worker::Msg2(mut hs) => {
                 noise::read(&mut hs, frame)?;
                 let mut send = noise::write(&mut hs)?;
                 let mut session = Session::new(*hs)?;
+                if !noise::contributory(&session.remote()) {
+                    return Err(Error::Noise);
+                }
                 send.extend(session.seal(&PairToMain::Request { hello: self.hello.clone() })?);
                 self.state = Worker::Talk(Box::new(Talk::new(session, self.nonce)), None);
                 Ok(Step::send(send))
@@ -178,7 +199,8 @@ impl WorkerPairing {
     }
 
     fn talk(t: &mut Talk, main: &mut Option<(String, Key)>, frame: &[u8], now: u64) -> Result<Step, Error> {
-        match t.session.open_whole(frame)? {
+        let Some(msg) = t.session.open(frame)? else { return Ok(Step::default()) };
+        match msg {
             PairToWorker::Hello { name, commit } if main.is_none() => {
                 *main = Some((name, commit));
                 Ok(Step::send(t.session.seal(&PairToMain::Nonce { nonce: t.nonce })?))
@@ -204,7 +226,8 @@ impl WorkerPairing {
     }
 
     /// The worker's user pressed Allow, having compared.
-    pub fn allow(&mut self) -> Result<Step, Error> {
+    pub fn allow(&mut self, now: u64) -> Result<Step, Error> {
+        self.lapsed(now)?;
         let Worker::Talk(t, _) = &mut self.state else { return Err(Error::Closed) };
         if !t.compared || t.sent {
             return Err(Error::NotYet);
@@ -275,7 +298,7 @@ impl PairingWindow {
     ) -> Result<MainPairing, Error> {
         self.usable(now)?;
         let hs = noise::handshake(PAIR, keys, ephemeral, Some(&self.psk), None, false)?;
-        Ok(MainPairing { conn, name: name.to_string(), nonce, state: Main::Msg1(hs) })
+        Ok(MainPairing { conn, psk: self.psk, name: name.to_string(), nonce, state: Main::Msg1(hs) })
     }
 
     fn usable(&self, now: u64) -> Result<(), Error> {
@@ -288,9 +311,10 @@ impl PairingWindow {
         }
     }
 
-    /// The candidate's own connection may go on; every other is refused.
-    fn check(&mut self, conn: ConnId, now: u64) -> Result<(), Error> {
-        if now >= self.closes {
+    /// The candidate's own connection may go on; every other is refused. Once both confirms are
+    /// in (`confirmed`), the window running out no longer matters: the commit finishes.
+    fn check(&mut self, conn: ConnId, now: u64, confirmed: bool) -> Result<(), Error> {
+        if now >= self.closes && !confirmed {
             self.state = Window::Spent;
             return Err(Error::Expired);
         }
@@ -306,7 +330,8 @@ impl PairingWindow {
         Ok(())
     }
 
-    fn burn(&mut self) {
+    /// The main's user closed the panel, or the held candidate failed: the code is spent.
+    pub fn close(&mut self) {
         self.state = Window::Spent;
     }
 }
@@ -322,6 +347,8 @@ enum Main {
 /// The main's side of one connection in a pairing window.
 pub struct MainPairing {
     conn: ConnId,
+    /// The window it was accepted in: another window's is refused.
+    psk: Key,
     name: String,
     nonce: Key,
     state: Main,
@@ -331,6 +358,10 @@ impl MainPairing {
     /// One frame from the worker. An error ends this connection; once it is the held candidate's,
     /// it burns the code. A wrong code (`Error::Noise` at message 3) leaves the window as it was.
     pub fn read(&mut self, window: &mut PairingWindow, frame: &[u8], now: u64) -> Result<Step, Error> {
+        if window.psk != self.psk {
+            self.state = Main::Dead;
+            return Err(Error::Spent);
+        }
         match std::mem::replace(&mut self.state, Main::Dead) {
             Main::Msg1(mut hs) => {
                 window.usable(now)?;
@@ -342,25 +373,31 @@ impl MainPairing {
             Main::Msg3(mut hs) => {
                 noise::read(&mut hs, frame)?;
                 window.hold(self.conn, now)?;
-                match Session::new(hs) {
+                match Session::new(hs)
+                    .and_then(|s| if noise::contributory(&s.remote()) { Ok(s) } else { Err(Error::Noise) })
+                {
                     Ok(session) => {
                         self.state = Main::Talk(Box::new(Talk::new(session, self.nonce)), None);
                         Ok(Step::default())
                     }
                     Err(e) => {
-                        window.burn();
+                        window.close();
                         Err(e)
                     }
                 }
             }
             Main::Talk(mut t, mut hello) => {
-                match window.check(self.conn, now).and_then(|()| self.talk(&mut t, &mut hello, window, frame)) {
+                let confirmed = t.sent && t.got;
+                match window
+                    .check(self.conn, now, confirmed)
+                    .and_then(|()| self.talk(&mut t, &mut hello, window, frame))
+                {
                     Ok(step) => {
                         self.state = Main::Talk(t, hello);
                         Ok(step)
                     }
                     Err(e) => {
-                        window.burn();
+                        window.close();
                         Err(e)
                     }
                 }
@@ -376,7 +413,8 @@ impl MainPairing {
         window: &mut PairingWindow,
         frame: &[u8],
     ) -> Result<Step, Error> {
-        match t.session.open_whole(frame)? {
+        let Some(msg) = t.session.open(frame)? else { return Ok(Step::default()) };
+        match msg {
             PairToMain::Request { hello: h } if hello.is_none() && !t.compared => {
                 *hello = Some(h);
                 let commit = noise::commit(&t.nonce);
@@ -394,7 +432,7 @@ impl MainPairing {
                 Ok(Step::notice(Notice::Allowed))
             }
             PairToMain::Paired => Ok(if t.got_paired()? {
-                window.burn();
+                window.close();
                 Step::notice(Notice::Paired)
             } else {
                 Step::default()
@@ -410,7 +448,11 @@ impl MainPairing {
         if !t.got || t.sent {
             return Err(Error::NotYet);
         }
-        if let Err(e) = window.check(self.conn, now) {
+        if window.psk != self.psk {
+            self.state = Main::Dead;
+            return Err(Error::Spent);
+        }
+        if let Err(e) = window.check(self.conn, now, false) {
             self.state = Main::Dead;
             return Err(e);
         }
@@ -422,11 +464,11 @@ impl MainPairing {
 
     /// The main's user pressed Reject (or closed the panel): the code is burned.
     pub fn reject(&mut self, window: &mut PairingWindow) -> Vec<u8> {
+        if window.psk == self.psk {
+            window.close();
+        }
         let sent = match &mut self.state {
-            Main::Talk(t, _) => {
-                window.burn();
-                t.session.seal(&PairToWorker::Reject).unwrap_or_default()
-            }
+            Main::Talk(t, _) => t.session.seal(&PairToWorker::Reject).unwrap_or_default(),
             _ => Vec::new(),
         };
         self.state = Main::Dead;
@@ -438,8 +480,8 @@ impl MainPairing {
         let Main::Talk(t, _) = &mut self.state else { return Err(Error::Closed) };
         let done = t.commit()?;
         let send = t.session.seal(&PairToWorker::Paired)?;
-        if done {
-            window.burn();
+        if done && window.psk == self.psk {
+            window.close();
         }
         Ok(Step { send, notice: done.then_some(Notice::Paired) })
     }

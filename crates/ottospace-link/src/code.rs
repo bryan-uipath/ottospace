@@ -1,6 +1,6 @@
 //! The pairing code: 100 random bits shown on the worker and typed on the main, then a check
-//! character. Crockford's alphabet: no I, L, O or U; `i` and `l` read as 1, `o` as 0; case,
-//! spaces and dashes ignored. `K7QF29M-XTA4HJ8-CWD3RN7`.
+//! character (a weighted sum). Crockford's alphabet: no I, L, O or U; `i` and `l` read as 1, `o` as 0; case,
+//! spaces and dashes ignored. `K7QF29M-XTA4HJ8-CWD3RNY`.
 
 use std::fmt;
 
@@ -80,8 +80,11 @@ fn symbol(c: char) -> Option<u8> {
     ALPHABET.iter().position(|a| char::from(*a) == c).map(|p| p as u8)
 }
 
+/// A weighted sum mod 32, the weights odd: every single wrong character is caught, and every
+/// swap of two neighbours but those 16 apart.
 fn check_symbol(data: &[u8]) -> u8 {
-    blake2s(&[b"ottospace-pair-check", data])[0] & 31
+    let sum: usize = data.iter().enumerate().map(|(i, s)| (2 * i + 1) * usize::from(*s)).sum();
+    (sum % 32) as u8
 }
 
 /// Three groups of seven. Shown on the worker's screen only.
@@ -134,6 +137,26 @@ mod tests {
         assert_eq!(PairingCode::parse(&typo), Err(CodeError::Check));
         assert_eq!(PairingCode::parse(&text[..22]), Err(CodeError::Length));
         assert_eq!(PairingCode::parse("U234567-8901234-5678901"), Err(CodeError::Char('U')));
+    }
+
+    #[test]
+    fn the_documented_example_parses() {
+        assert!(PairingCode::parse("K7QF29M-XTA4HJ8-CWD3RNY").is_ok());
+    }
+
+    #[test]
+    fn every_single_wrong_character_is_caught() {
+        let text: Vec<char> = code().to_string().chars().filter(|c| *c != '-').collect();
+        for at in 0..text.len() {
+            for &c in ALPHABET {
+                let c = char::from(c);
+                if c != text[at] {
+                    let mut typo = text.clone();
+                    typo[at] = c;
+                    assert!(PairingCode::parse(&typo.iter().collect::<String>()).is_err(), "{at} {c}");
+                }
+            }
+        }
     }
 
     #[test]

@@ -101,8 +101,25 @@ pub enum Reply {
     },
     /// One answer per question, in order.
     Questions {
-        answers: Vec<String>,
+        answers: Vec<Chosen>,
     },
+}
+
+/// `ottospace_core::ask::Chosen`: the options picked, by index, and any words under "Other…".
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Chosen {
+    pub options: Vec<usize>,
+    pub other: Option<String>,
+}
+
+/// `ottospace_core::ask::Question`, its text untrusted.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Question {
+    pub header: String,
+    pub question: String,
+    /// Each option's label and description.
+    pub options: Vec<(String, String)>,
+    pub multi: bool,
 }
 
 /// Main to worker, after `Welcome`.
@@ -187,7 +204,7 @@ pub struct Pending {
     pub tool: String,
     pub label: String,
     pub detail: String,
-    pub questions: Vec<String>,
+    pub questions: Vec<Question>,
 }
 
 /// Worker to main.
