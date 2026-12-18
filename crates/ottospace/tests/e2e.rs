@@ -81,6 +81,7 @@ impl Otto {
             .env_remove("OTTOSPACE_SKILLS_HOME")
             // The Curtain's blur as the test says, never the caller's shell.
             .env_remove("OTTOSPACE_REDUCE_TRANSPARENCY")
+            .env_remove("OTTOSPACE_POWER")
             .envs(env.iter().copied())
             .spawn()
             .expect("launch ottospace");

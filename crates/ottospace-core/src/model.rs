@@ -14582,6 +14582,7 @@ impl Model {
             self.legacy_models = legacy_models(started);
             self.dispatcher_mode = dispatcher_mode(started);
             self.desktop.arrange = started.desktop_arrange.unwrap_or(true);
+            self.curtain_noted = started.curtain_noted.unwrap_or(false);
         }
         // A dismissed line that is fixed, or says something else now, is dismissed no more.
         let line = self.settings_file.line();

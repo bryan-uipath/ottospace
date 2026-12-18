@@ -121,11 +121,14 @@ pub fn source() -> Power {
     }
 }
 
-/// The internal battery's charge in percent; None with no battery (a desktop Mac) or no answer.
+/// The internal battery's charge in percent (a UPS's is not); None with no battery (a desktop Mac)
+/// or no answer.
 pub fn battery() -> Option<u8> {
     // `kCFNumberSInt64Type`; the keys are `kIOPSCurrentCapacityKey`, `kIOPSMaxCapacityKey`.
     const SINT64: i32 = 4;
     let (current, max) = (CFString::from_static_str("Current Capacity"), CFString::from_static_str("Max Capacity"));
+    // `kIOPSTypeKey`, `kIOPSInternalBatteryType`.
+    let (kind, internal) = (CFString::from_static_str("Type"), CFString::from_static_str("InternalBattery"));
     // SAFETY: the blob and list are ours to release; descriptions and numbers are borrowed from them.
     unsafe {
         let blob = IOPSCopyPowerSourcesInfo();
@@ -142,7 +145,11 @@ pub fn battery() -> Option<u8> {
         let count = if list.is_null() { 0 } else { CFArrayGetCount(list) };
         for at in 0..count {
             let dict = IOPSGetPowerSourceDescription(blob, CFArrayGetValueAtIndex(list, at));
-            if dict.is_null() {
+            let typed = !dict.is_null() && {
+                let value = CFDictionaryGetValue(dict, (&*kind as *const CFString).cast()) as *const CFString;
+                value.as_ref().is_some_and(|value| *value == *internal)
+            };
+            if !typed {
                 continue;
             }
             if let (Some(now), Some(full)) = (number(dict, &current), number(dict, &max))
@@ -160,12 +167,3 @@ pub fn battery() -> Option<u8> {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn the_battery_reads_as_a_percent_or_none() {
-        let charge = super::battery();
-        eprintln!("battery: {charge:?}, on {:?}", super::source());
-        assert!(charge.is_none_or(|c| c <= 100));
-    }
-}

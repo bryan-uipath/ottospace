@@ -42,7 +42,9 @@ pub struct Curtain {
     pub prompt_until: Option<u64>,
     /// The system was asked for a prompt the user opened: its answer lifts the Curtain, or not.
     pub asking: bool,
-    /// The first one drawn: it says once that it is not a lock.
+    /// The first one drawn: it says once that it is not a lock. Not in the state: the shell's
+    /// test-only `curtain_drawn` says it.
+    #[serde(skip)]
     pub note: bool,
 }
 
@@ -141,13 +143,19 @@ impl Model {
     /// below `BATTERY_FLOOR`, not.
     pub(crate) fn curtain_hold(&self) -> Hold {
         let up = self.curtain.is_some() && self.features.on(Feature::Curtain);
-        if up && !self.curtain_low_battery() { Hold::Unlocked } else { Hold::None }
+        if up && !self.curtain_below_floor() { Hold::Unlocked } else { Hold::None }
     }
 
-    /// Up on battery below `BATTERY_FLOOR`: its hold let go, it says `⌃⌘Q locks it`.
-    pub fn curtain_low_battery(&self) -> bool {
+    /// Up on battery below `BATTERY_FLOOR`: its own hold let go.
+    pub(crate) fn curtain_below_floor(&self) -> bool {
         let low = self.awake.battery.is_some_and(|charge| charge < BATTERY_FLOOR);
         self.curtain.is_some() && self.awake.power == Power::Battery && low
+    }
+
+    /// Below the floor and nothing else keeps the screen unlocked (Stay awake's On may): it says
+    /// `⌃⌘Q locks it`.
+    pub fn curtain_low_battery(&self) -> bool {
+        self.curtain_below_floor() && self.awake.held != Hold::Unlocked
     }
 }
 
@@ -400,6 +408,12 @@ mod tests {
         m.update(Action::CurtainStir { now: 2_000 }.sent_by(Origin::User));
         m.update(Action::CurtainAnswer { since: 1_000, ok: true }.sent_by(Origin::System));
         assert!(!m.curtain_low_battery(), "lifted: says nothing");
+        // Stay awake's On still holds it unlocked: the line would not be true, so none.
+        let mut m = Model::default();
+        m.update(Action::Awake { mode: Mode::On { until: 3_600_000, hours: 1 } }.sent_by(Origin::User));
+        power(&mut m, Power::Battery, Some(5));
+        up(&mut m);
+        assert_eq!((m.awake.held, m.curtain_low_battery()), (Hold::Unlocked, false));
     }
 
     #[test]
@@ -421,6 +435,12 @@ mod tests {
         );
         let read = m.update(Action::CurtainDraw { now: 1_000 }.sent_by(Origin::User));
         assert!(!saved(&read) && m.curtain.is_some_and(|c| !c.note));
+        // Read at start with a wrong key elsewhere: still remembered.
+        let mut m = Model::default();
+        let text = r#"{"curtain_noted": true, "terminal": 42}"#.into();
+        m.update(Action::SettingsRead { text, written: false }.sent_by(Origin::System));
+        let wrong = m.update(Action::CurtainDraw { now: 1_000 }.sent_by(Origin::User));
+        assert!(!saved(&wrong), "a wrong key elsewhere brings it back");
     }
 
     #[test]

@@ -3719,7 +3719,7 @@ fn check(m: &Model) -> Result<(), String> {
     ensure!(
         m.curtain.is_none()
             || !m.features.on(crate::features::Feature::Curtain)
-            || m.curtain_low_battery()
+            || m.curtain_below_floor()
             || m.awake.held == crate::awake::Hold::Unlocked,
         "the Curtain is up but {:?} is held",
         m.awake.held
