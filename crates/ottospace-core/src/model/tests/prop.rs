@@ -6964,7 +6964,15 @@ impl Run {
                 let named = draft.repo.as_deref().and_then(|name| m.repo_named(name)).is_some();
                 // "no repository" chosen, none named: the home folder, not the workspace's.
                 if box_no_repo && !named && box_folder.is_none() {
-                    ensure!(task.dir().is_none(), "{task:?}: no repository chosen, yet it took a folder");
+                    // Authoring tasks still work in their own settings folder.
+                    let expected = if task.routine_draft {
+                        m.routines.dir.as_ref()
+                    } else if task.agent_draft.is_some() {
+                        m.agents_dir.as_ref()
+                    } else {
+                        None
+                    };
+                    ensure!(task.dir() == expected, "{task:?}: no repository chosen, expected {expected:?}");
                 }
                 if let Some(default) = joins_default.as_ref().filter(|_| joined && box_folder.is_none() && !box_no_repo)
                 {

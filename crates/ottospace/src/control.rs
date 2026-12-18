@@ -1070,6 +1070,7 @@ pub struct Call {
     pub request: Request,
     pub reply: Sender<String>,
     pub pass: Option<Pass>,
+    pub client: Option<UnixStream>,
 }
 
 /// A request line: its request, and its top-level `pass` if it has one (any request may: `ctl`
@@ -1167,7 +1168,13 @@ fn handle(stream: UnixStream, calls: Sender<Call>) {
                 let (reply, answer) = channel();
                 let (cmd, received) = (crate::trace::name(&request), std::time::Instant::now());
                 crate::trace::record("request", serde_json::json!({ "cmd": cmd }));
-                if calls.send(Call { request, reply, pass }).is_err() {
+                let client = if matches!(request, Request::TaskDecision { .. } | Request::PaneFocus { .. }) {
+                    let Ok(client) = out.try_clone() else { return };
+                    Some(client)
+                } else {
+                    None
+                };
+                if calls.send(Call { request, reply, pass, client }).is_err() {
                     return;
                 }
                 ottospace_mac::wake::post();

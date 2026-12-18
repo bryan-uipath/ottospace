@@ -1117,7 +1117,9 @@ pub fn for_clients(text: &str) -> serde_json::Value {
             *line = format!("{key}: not as it should be (its value is withheld)");
         }
     }
-    serde_json::json!({ "descriptions": descriptions(), "values": keys, "withheld": withheld, "wrong": wrong })
+    let mut catalog = descriptions();
+    catalog.insert("assistant", catalog["dispatcher"]);
+    serde_json::json!({ "descriptions": catalog, "values": keys, "withheld": withheld, "wrong": wrong })
 }
 
 /// The settings file's keys: no file or an empty one is `{}`. `Err`: it is not a JSON object.
@@ -1235,6 +1237,7 @@ mod tests {
     #[test]
     fn settings_describe_unset_keys_and_every_proposal() {
         let catalog = &for_clients("")["descriptions"];
+        assert_eq!(catalog["assistant"], catalog["dispatcher"]);
         for key in crate::setting_ask::PROPOSABLE {
             assert!(catalog[key].as_str().is_some_and(|s| !s.trim().is_empty()), "{key}");
         }

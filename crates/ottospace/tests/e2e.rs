@@ -20368,6 +20368,11 @@ fn a_task_decision_answers_only_its_agent_and_only_on_user_input() {
     let second = ask();
     otto.user_key("escape");
     assert_eq!(read(second), json!({"ok":true, "declined":true}));
+    drop(ask());
+    otto.wait_for("disconnected caller withdrawn", |o| {
+        let state = o.call(json!({"cmd":"state"}));
+        state["drawer"]["native"]["chats"]["1"]["transcript"]["cards"].as_array()?.is_empty().then_some(())
+    });
     let pending = ask();
     stop_the_agent(&otto);
     assert_eq!(read(pending)["error"], "turn ended before the user answered");

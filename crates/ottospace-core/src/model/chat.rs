@@ -1551,24 +1551,22 @@ impl Model {
                 effects.push(Effect::AgentAnswer { task: subject.clone(), ticket, allow: false, message });
             }
             Act::Submit => {
-                let picker = chat.form().filter(|form| !form.panes.is_empty()).cloned();
-                let Some((_, answers)) = chat.transcript.reply(now) else { return };
-                if let Some(form) = picker
-                    && let Some(&index) = answers[0].options.first()
+                let Some(form) = chat.transcript.form_mut() else { return };
+                let Some(answers) = form.submit() else { return };
+                let target = answers[0]
+                    .options
+                    .first()
+                    .and_then(|&index| Some((*form.panes.get(index)?, form.questions[0].options[index].clone())));
+                if let Some((pane, choice)) = &target
+                    && (!self.by_user
+                        || subject.task().and_then(|task| self.pane_choice(task, *pane)).as_ref() != Some(choice))
                 {
-                    let pane = form.panes[index];
-                    let current = subject.task().and_then(|task| self.pane_choice(task, pane));
-                    if !self.by_user || current.as_ref() != form.questions[0].options.get(index) {
-                        effects.push(Effect::Notice { text: "That pane changed. Ask again.".into() });
-                        effects.push(Effect::AgentAnswer {
-                            task: subject.clone(),
-                            ticket,
-                            allow: false,
-                            message: None,
-                        });
-                        self.chat_state(subject);
-                        return;
-                    }
+                    effects.push(Effect::Notice { text: "That pane changed. Ask again.".into() });
+                    return self.ask_act(subject, ticket, Act::Decline, effects);
+                }
+                let Some(chat) = self.chat_mut(subject) else { return };
+                let Some((_, answers)) = chat.transcript.replied_with(answers, now) else { return };
+                if let Some((pane, _)) = target {
                     if self.decisions.is_some() {
                         self.end_decisions(effects);
                     }
@@ -2905,6 +2903,8 @@ pub(in crate::model) mod tests {
         let pick = Action::DecisionsAsk { task: id, ticket: 3, act: Act::Submit };
         m.update(pick.clone().sent_by(Origin::Socket));
         assert_eq!(m.decision_card(), Some((id, 3)));
+        assert!(m.remote_cards().is_empty());
+        assert!(!m.chat(&one).unwrap().form().unwrap().summary().contains("GitHub"));
         m.update(pick);
         assert_eq!(m.focused, Some(panes[0]));
         assert_eq!(m.decision_card(), None);

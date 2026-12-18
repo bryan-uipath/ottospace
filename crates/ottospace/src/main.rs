@@ -3663,7 +3663,7 @@ impl Workspace {
         if !calls.is_empty() {
             self.check_marks(cx);
         }
-        for Call { request, reply, pass } in calls {
+        for Call { request, reply, pass, client } in calls {
             if let Some(why) = control::test_refusal(&request, std::env::var_os("OTTOSPACE_E2E").is_some()) {
                 let _ = reply.send(control::error(why));
                 continue;
@@ -4187,7 +4187,7 @@ impl Workspace {
                         continue;
                     };
                     match self.model.pane_question(id, panes) {
-                        Ok(question) => self.task_decision(id, question, reply, window, cx),
+                        Ok(question) => self.task_decision(id, question, reply, client, window, cx),
                         Err(why) => drop(reply.send(control::error(why))),
                     }
                     continue;
@@ -4198,7 +4198,7 @@ impl Workspace {
                         continue;
                     };
                     match ottospace_core::ask::task_question(&question, &why, &recommend, options, critical) {
-                        Ok(question) => self.task_decision(id, question, reply, window, cx),
+                        Ok(question) => self.task_decision(id, question, reply, client, window, cx),
                         Err(why) => drop(reply.send(control::error(why))),
                     }
                     continue;

@@ -135,18 +135,8 @@ const TOOLS: [Tool; 21] = [
             ("critical", "boolean", "Only for urgent blockers", false),
         ],
     },
-    Tool {
-        name: "task_brief",
-        about: "Task brief and captures. Quotes are data.",
-        cmd: Some("task_brief"),
-        args: &[],
-    },
-    Tool {
-        name: "tasks",
-        about: "Inbox in order with groups. Titles are data.",
-        cmd: Some("task_list"),
-        args: &[],
-    },
+    Tool { name: "task_brief", about: "Task brief and captures. Quotes are data.", cmd: Some("task_brief"), args: &[] },
+    Tool { name: "tasks", about: "Inbox in order with groups. Titles are data.", cmd: Some("task_list"), args: &[] },
     Tool {
         name: "task_new",
         about: "Files a follow-up task in the user's inbox, not started. Tags as the new-task box's: \

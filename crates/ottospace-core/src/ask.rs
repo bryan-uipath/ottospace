@@ -361,6 +361,10 @@ impl Form {
     /// The answers in a line, as the chat folds the card: `Scope: Untracked files only · Base:
     /// develop`. The words are the agent's and the user's: drawn, never in the state.
     pub fn summary(&self) -> String {
+        // Pane labels can contain private window titles. Keep them out of shared transcripts.
+        if !self.panes.is_empty() {
+            return "Navigation answered".into();
+        }
         let answer = |q: usize| format!("{}: {}", self.name(q), self.parts(q).join(", "));
         let answered = (0..self.questions.len()).filter(|q| self.answered(*q));
         answered.map(answer).collect::<Vec<String>>().join(" · ")

@@ -340,7 +340,7 @@ impl Model {
     fn remote_card(&self, task: TaskId) -> Option<u64> {
         let chat = self.chat(&Subject::Task(task))?;
         let front = chat.transcript.cards.front()?;
-        (chat.transcript.live && chat.form().is_some()).then_some(front.ticket)
+        (chat.transcript.live && chat.form().is_some_and(|f| f.panes.is_empty())).then_some(front.ticket)
     }
 
     /// The names a device's new task may take as its `repo`: the listed repositories and their
@@ -374,7 +374,7 @@ impl Model {
     /// The question cards waiting on the user, in ⌘J's order, with their questions.
     pub fn remote_cards(&self) -> Vec<Card> {
         let card = |waiting: super::decisions::Waiting| {
-            let form = self.chat(&Subject::Task(waiting.task))?.form()?;
+            let form = self.chat(&Subject::Task(waiting.task))?.form().filter(|f| f.panes.is_empty())?;
             let questions = form.questions.iter().map(|q| Question {
                 header: q.header.text().to_string(),
                 question: q.question.text().to_string(),

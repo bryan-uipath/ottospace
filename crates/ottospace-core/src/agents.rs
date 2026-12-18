@@ -470,6 +470,10 @@ pub fn mcp_args(runner: RunnerId, server: &McpServer) -> Vec<String> {
                 format!("{}={}", key("command"), toml(&server.program)),
                 format!(r#"{}=["mcp"]"#, key("args")),
                 format!(r#"{}="writes""#, key("default_tools_approval_mode")),
+                // The user answers these cards directly. Leave time for an asynchronous reply.
+                format!("{}=86400", key("tool_timeout_sec")),
+                format!(r#"{}="approve""#, key("tools.task_decision.approval_mode")),
+                format!(r#"{}="approve""#, key("tools.pane_focus.approval_mode")),
             ];
             set.extend(env.iter().map(|(name, value)| format!("{}={}", key(&format!("env.{name}")), toml(value))));
             set.into_iter().flat_map(|one| ["-c".to_string(), one]).collect()
@@ -1109,6 +1113,9 @@ mod tests {
                 r#"mcp_servers.ottospace_task.command="/Applications/otto space.app/ottospace""#,
                 r#"mcp_servers.ottospace_task.args=["mcp"]"#,
                 r#"mcp_servers.ottospace_task.default_tools_approval_mode="writes""#,
+                "mcp_servers.ottospace_task.tool_timeout_sec=86400",
+                r#"mcp_servers.ottospace_task.tools.task_decision.approval_mode="approve""#,
+                r#"mcp_servers.ottospace_task.tools.pane_focus.approval_mode="approve""#,
                 r#"mcp_servers.ottospace_task.env.OTTOSPACE_SOCKET="/tmp/a\"b/ottospace.sock""#,
                 r#"mcp_servers.ottospace_task.env.OTTOSPACE_TASK_PASS_FILE="/tmp/ottospace.sock.passes/7""#,
             ]

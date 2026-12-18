@@ -2322,7 +2322,7 @@ The guide itself: [`crates/ottospace/skill/guide.md`](../crates/ottospace/skill/
 ### MCP server
 
 When you ask an agent to take you to a pane, `pane_focus` offers up to eight destinations
-in Needs You. Choose one and press Return to switch. Esc leaves you in place. Ottospace
+in Needs You. Choose one and press Return to switch. Decline leaves you in place. Ottospace
 checks the pane and its access again before switching. A web pane shows its host only.
 
 The `settings` tool includes `descriptions` for every top-level key, even when you keep the
@@ -2331,8 +2331,8 @@ controls which settings an agent may suggest.
 
 A native task agent can ask you directly with `task_decision`. Its card in Needs You (⌘J)
 shows the question, why it matters now and a recommendation. A critical request starts with
-**Critical** and keeps the usual queue order. Pick a choice, type your own answer or press Esc
-to decline. With no choices, Acknowledge confirms you saw it and grants no permission.
+**Critical** and keeps the usual queue order. Pick a choice, type your own answer or click Decline.
+Esc closes Decisions without answering. In the task drawer, Esc declines. With no choices, Acknowledge confirms you saw it and grants no permission.
 Only the agent's own live turn can ask. A second request while a card waits is refused.
 The answer goes back to the caller. Ending the turn closes any unanswered card.
 

@@ -72,7 +72,7 @@ pub struct Native {
     driver: Driver,
     tickets: Vec<(u64, Ticket)>,
     // MCP answers return over the requesting socket, never the runner's permission channel.
-    decision: Option<(u64, Sender<String>)>,
+    decision: Option<(u64, Sender<String>, std::os::unix::net::UnixStream)>,
     next: u64,
     pub since: Instant,
     /// What the header names: the model, else the runner.
@@ -652,9 +652,11 @@ impl Workspace {
         id: TaskId,
         question: ottospace_core::ask::TaskQuestion,
         reply: Sender<String>,
+        client: Option<std::os::unix::net::UnixStream>,
         window: &Window,
         cx: &mut Context<Self>,
     ) {
+        let Some(client) = client else { return };
         let subject = Subject::Task(id);
         let Some(native) = self.drawer.native.get_mut(&subject) else {
             return drop(reply.send(crate::control::error("task_decision requires native chat")));
@@ -666,7 +668,7 @@ impl Workspace {
         if shown.is_some_and(|card| card.ticket == ticket)
             && let Some(native) = self.drawer.native.get_mut(&subject)
         {
-            native.decision = Some((ticket, reply));
+            native.decision = Some((ticket, reply, client));
         } else {
             let _ = reply.send(crate::control::error("requires an active, unsnoozed turn with no pending card"));
         }
@@ -735,6 +737,14 @@ impl Workspace {
                 native.pass = None;
             }
             let mut events = Vec::new();
+            if let Some((ticket, _, _)) = native.decision.take_if(|(_, _, client)| {
+                use std::os::fd::AsRawFd;
+                let mut fd = libc::pollfd { fd: client.as_raw_fd(), events: 0, revents: 0 };
+                // SAFETY: one live fd, checked without blocking the UI.
+                unsafe { libc::poll(&mut fd, 1, 0) > 0 && fd.revents & (libc::POLLHUP | libc::POLLERR) != 0 }
+            }) {
+                events.push(Event::PermissionClosed { ticket });
+            }
             while let Ok(said) = native.driver.events().try_recv() {
                 let task = subject.clone();
                 match said {
@@ -3623,13 +3633,13 @@ impl Native {
     }
 
     fn end_decision(&mut self) {
-        if let Some((_, reply)) = self.decision.take() {
+        if let Some((_, reply, _)) = self.decision.take() {
             let _ = reply.send(crate::control::error("turn ended before the user answered"));
         }
     }
 
     fn reply_decision(&mut self, ticket: u64, result: serde_json::Value) -> bool {
-        if let Some((_, reply)) = self.decision.take_if(|(n, _)| *n == ticket) {
+        if let Some((_, reply, _)) = self.decision.take_if(|(n, _, _)| *n == ticket) {
             let _ = reply.send(result.to_string());
             return true;
         }
