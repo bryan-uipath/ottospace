@@ -6,7 +6,7 @@ use ottospace_link::msg::{Hello, JobId, ToMain, ToWorker, WorkerHello};
 use ottospace_link::pairing::{
     MainPairing, Notice, PENDING_MS, PairingWindow, Pin, PinState, Step, WINDOW_MS, WorkerPairing,
 };
-use ottospace_link::reconnect::{self, Accept, Dial, Reconciled};
+use ottospace_link::reconnect::{Accept, Dial, Greeted, Greeting, Reconciled, Welcomed};
 use ottospace_link::{Error, Keypair, Session};
 
 const MAIN: [u8; 32] = [1; 32];
@@ -63,6 +63,7 @@ fn handshake(
         [20 + conn as u8; 32],
         [60; 32],
         hello("atlas"),
+        0,
     )?;
     let msg2 = main.read(&mut window, &one(&msg1), 0)?.send;
     let wire = worker.read(&one(&msg2), 0)?.send; // message 3, then the request
@@ -78,7 +79,7 @@ fn handshake(
 
 /// Allow, Pair, both commits. Returns each side's pin.
 fn confirm(p: &mut Pairing) -> (Pin, Pin) {
-    let allow = p.worker.allow().unwrap().send;
+    let allow = p.worker.allow(0).unwrap().send;
     assert_eq!(p.main.read(&mut p.window, &one(&allow), 0).unwrap().notice, Some(Notice::Allowed));
     let Step { send, notice: Some(Notice::Commit(main_pin)) } = p.main.pair(&mut p.window, 0).unwrap() else {
         panic!()
@@ -123,7 +124,7 @@ fn a_wrong_code_fails_at_message_3_and_leaves_the_window_open() {
     let mut window = PairingWindow::open(&code(), 0);
     let mut main = window.accept(1, &Keypair::from_private(MAIN), [11; 32], [50; 32], "studio", 0).unwrap();
     let (mut worker, msg1) =
-        WorkerPairing::start(&Keypair::from_private(WORKER), &wrong, [21; 32], [60; 32], hello("atlas")).unwrap();
+        WorkerPairing::start(&Keypair::from_private(WORKER), &wrong, [21; 32], [60; 32], hello("atlas"), 0).unwrap();
     let msg2 = main.read(&mut window, &one(&msg1), 0).unwrap().send;
     let wire = worker.read(&one(&msg2), 0).unwrap().send;
     assert_eq!(main.read(&mut window, &frames(&wire)[0], 0), Err(Error::Noise));
@@ -132,7 +133,7 @@ fn a_wrong_code_fails_at_message_3_and_leaves_the_window_open() {
     // The right worker still pairs in the same window.
     let mut main = window.accept(2, &Keypair::from_private(MAIN), [12; 32], [50; 32], "studio", 0).unwrap();
     let (mut worker, msg1) =
-        WorkerPairing::start(&Keypair::from_private(WORKER), &code(), [22; 32], [60; 32], hello("atlas")).unwrap();
+        WorkerPairing::start(&Keypair::from_private(WORKER), &code(), [22; 32], [60; 32], hello("atlas"), 0).unwrap();
     let msg2 = main.read(&mut window, &one(&msg1), 0).unwrap().send;
     let wire = worker.read(&one(&msg2), 0).unwrap().send;
     let steps = feed(&wire, |f| main.read(&mut window, f, 0)).unwrap();
@@ -146,9 +147,10 @@ fn two_workers_one_code_the_second_is_refused() {
     let mut a = window.accept(1, &main_keys, [11; 32], [50; 32], "studio", 0).unwrap();
     let mut b = window.accept(2, &main_keys, [12; 32], [50; 32], "studio", 0).unwrap();
     let (mut wa, a1) =
-        WorkerPairing::start(&Keypair::from_private(WORKER), &code(), [21; 32], [60; 32], hello("atlas")).unwrap();
+        WorkerPairing::start(&Keypair::from_private(WORKER), &code(), [21; 32], [60; 32], hello("atlas"), 0).unwrap();
     let (mut wb, b1) =
-        WorkerPairing::start(&Keypair::from_private(OTHER_WORKER), &code(), [22; 32], [60; 32], hello("evil")).unwrap();
+        WorkerPairing::start(&Keypair::from_private(OTHER_WORKER), &code(), [22; 32], [60; 32], hello("evil"), 0)
+            .unwrap();
     let a2 = a.read(&mut window, &one(&a1), 0).unwrap().send;
     let b2 = b.read(&mut window, &one(&b1), 0).unwrap().send;
     let a3 = wa.read(&one(&a2), 0).unwrap().send;
@@ -183,7 +185,7 @@ fn a_rejected_candidate_burns_the_code() {
 #[test]
 fn the_window_runs_out() {
     let (mut p, ..) = handshake(PairingWindow::open(&code(), 0), 1, WORKER, &code()).unwrap();
-    let allow = p.worker.allow().unwrap().send;
+    let allow = p.worker.allow(0).unwrap().send;
     assert_eq!(p.main.read(&mut p.window, &one(&allow), WINDOW_MS), Err(Error::Expired));
     assert!(p.window.is_spent(WINDOW_MS));
 }
@@ -192,7 +194,7 @@ fn the_window_runs_out() {
 fn a_frame_from_another_pairing_burns_the_code() {
     let (mut p, ..) = handshake(PairingWindow::open(&code(), 0), 1, WORKER, &code()).unwrap();
     let (mut q, ..) = handshake(PairingWindow::open(&code(), 0), 2, WORKER, &code()).unwrap();
-    let other = q.worker.allow().unwrap().send;
+    let other = q.worker.allow(0).unwrap().send;
     // `other` is sealed for q's session: p's main cannot open it at all.
     assert_eq!(p.main.read(&mut p.window, &one(&other), 0), Err(Error::Noise));
     assert!(p.window.is_spent(0));
@@ -202,7 +204,7 @@ fn a_frame_from_another_pairing_burns_the_code() {
 fn replayed_messages_end_the_connection() {
     // A transport frame read twice.
     let (mut p, ..) = handshake(PairingWindow::open(&code(), 0), 1, WORKER, &code()).unwrap();
-    let allow = p.worker.allow().unwrap().send;
+    let allow = p.worker.allow(0).unwrap().send;
     p.main.read(&mut p.window, &one(&allow), 0).unwrap();
     assert_eq!(p.main.read(&mut p.window, &one(&allow), 0), Err(Error::Noise));
 
@@ -210,13 +212,62 @@ fn replayed_messages_end_the_connection() {
     let mut window = PairingWindow::open(&code(), 0);
     let mut main = window.accept(1, &Keypair::from_private(MAIN), [11; 32], [50; 32], "studio", 0).unwrap();
     let (mut worker, msg1) =
-        WorkerPairing::start(&Keypair::from_private(WORKER), &code(), [21; 32], [60; 32], hello("atlas")).unwrap();
+        WorkerPairing::start(&Keypair::from_private(WORKER), &code(), [21; 32], [60; 32], hello("atlas"), 0).unwrap();
     let msg2 = main.read(&mut window, &one(&msg1), 0).unwrap().send;
     let old3 = frames(&worker.read(&one(&msg2), 0).unwrap().send)[0].clone();
     let mut again = window.accept(2, &Keypair::from_private(MAIN), [99; 32], [50; 32], "studio", 0).unwrap();
     again.read(&mut window, &one(&msg1), 0).unwrap();
     assert_eq!(again.read(&mut window, &old3, 0), Err(Error::Noise));
     assert!(window.is_open(0));
+}
+
+#[test]
+fn a_handshake_from_another_window_cannot_claim_this_one() {
+    let old_code = PairingCode::from_random([8; 13]);
+    let mut old = PairingWindow::open(&old_code, 0);
+    let mut main = old.accept(1, &Keypair::from_private(MAIN), [11; 32], [50; 32], "studio", 0).unwrap();
+    let (mut worker, msg1) =
+        WorkerPairing::start(&Keypair::from_private(WORKER), &old_code, [21; 32], [60; 32], hello("atlas"), 0).unwrap();
+    let msg2 = main.read(&mut old, &one(&msg1), 0).unwrap().send;
+    let msg3 = frames(&worker.read(&one(&msg2), 0).unwrap().send).remove(0);
+    old.close();
+    let mut new = PairingWindow::open(&code(), 0);
+    assert_eq!(main.read(&mut new, &msg3, 0), Err(Error::Spent));
+    assert!(new.is_open(0), "the new window is untouched");
+}
+
+#[test]
+fn rejecting_before_message_3_still_burns_the_code() {
+    let mut window = PairingWindow::open(&code(), 0);
+    let keys = Keypair::from_private(MAIN);
+    let mut a = window.accept(1, &keys, [11; 32], [50; 32], "studio", 0).unwrap();
+    let mut b = window.accept(2, &keys, [12; 32], [50; 32], "studio", 0).unwrap();
+    let (mut wb, b1) =
+        WorkerPairing::start(&Keypair::from_private(WORKER), &code(), [22; 32], [60; 32], hello("atlas"), 0).unwrap();
+    let b2 = b.read(&mut window, &one(&b1), 0).unwrap().send;
+    assert_eq!(a.reject(&mut window), Vec::<u8>::new());
+    let b3 = frames(&wb.read(&one(&b2), 0).unwrap().send).remove(0);
+    assert_eq!(b.read(&mut window, &b3, 0), Err(Error::Spent));
+}
+
+#[test]
+fn a_commit_that_crosses_the_window_end_still_finishes() {
+    let (mut p, ..) = handshake(PairingWindow::open(&code(), 0), 1, WORKER, &code()).unwrap();
+    confirm(&mut p);
+    let from_main = p.main.committed(&mut p.window).unwrap();
+    let from_worker = p.worker.committed().unwrap();
+    assert_eq!(p.worker.read(&one(&from_main.send), WINDOW_MS + 1).unwrap().notice, Some(Notice::Paired));
+    assert_eq!(
+        p.main.read(&mut p.window, &one(&from_worker.send), WINDOW_MS + 1).unwrap().notice,
+        Some(Notice::Paired)
+    );
+}
+
+#[test]
+fn the_code_lapses_on_the_worker_too() {
+    let (mut p, ..) = handshake(PairingWindow::open(&code(), 0), 1, WORKER, &code()).unwrap();
+    assert_eq!(p.worker.allow(WINDOW_MS), Err(Error::Expired));
+    assert_eq!(p.worker.allow(0), Err(Error::Closed));
 }
 
 fn worker_hello(pin: &Pin) -> Hello {
@@ -242,27 +293,52 @@ fn paired() -> (Pin, Pin) {
     (main_pin, worker_pin)
 }
 
-/// Reconnects with `IK`: the main's view of pins, the worker's pin of the main.
+/// The main reads every frame of the worker's `Hello`.
+fn greet(mut greeting: Greeting, wire: &[u8], now: u64) -> Result<Greeted, Error> {
+    let fs = frames(wire);
+    let (last, rest) = fs.split_last().unwrap();
+    for f in rest {
+        let Greeted::More(g) = greeting.read(f, now)? else { panic!("done early") };
+        greeting = g;
+    }
+    greeting.read(last, now)
+}
+
+/// Reconnects with `IK`: the main's view of pins, the worker's pin of the main. Each side's session
+/// for jobs, if paired.
+fn reconnect_with(
+    main_pins: &[Pin],
+    worker_key: [u8; 32],
+    worker_pin: &Pin,
+    hello: &Hello,
+    now: u64,
+) -> Result<(Option<Session>, Option<Session>, Reconciled), Error> {
+    let (dial, msg1) = Dial::start(&Keypair::from_private(worker_key), worker_pin, [31; 32], now)?;
+    let accept = Accept::new(&Keypair::from_private(MAIN), [41; 32])?;
+    let (greeting, msg2) = accept.read(&one(&msg1), now, |k| main_pins.iter().find(|p| p.peer == *k).cloned())?;
+    let (dialed, wire) = dial.finish(&one(&msg2), hello)?;
+    let Greeted::Done { reconciled, send, session: main, .. } = greet(greeting, &wire, now)? else { panic!() };
+    let worker = match dialed.read(&one(&send), worker_pin, now)? {
+        Welcomed::Paired(s) => Some(s),
+        Welcomed::RePair => None,
+        Welcomed::More(_) => panic!("Welcome is one frame"),
+    };
+    Ok((main, worker, reconciled))
+}
+
 fn reconnect(
     main_pins: &[Pin],
     worker_key: [u8; 32],
     worker_pin: &Pin,
-) -> Result<(Session, Session, Reconciled, bool), Error> {
-    let (dial, msg1) = Dial::start(&Keypair::from_private(worker_key), worker_pin, [31; 32], 0)?;
-    let accept = Accept::new(&Keypair::from_private(MAIN), [41; 32])?;
-    let (mut main, pin, msg2) = accept.read(&one(&msg1), 0, |k| main_pins.iter().find(|p| p.peer == *k).cloned())?;
-    let mut worker = dial.finish(&one(&msg2))?;
-    let hello = worker.seal(&ToMain::Hello(worker_hello(worker_pin)))?;
-    let (_, r, welcome) = reconnect::welcome(&mut main, &pin, &one(&hello))?;
-    let paired = reconnect::welcomed(&mut worker, &one(&welcome))?;
-    Ok((main, worker, r, paired))
+) -> Result<(Option<Session>, Option<Session>, Reconciled), Error> {
+    reconnect_with(main_pins, worker_key, worker_pin, &worker_hello(worker_pin), 0)
 }
 
 #[test]
 fn ik_reconnects_with_pinned_keys_and_carries_jobs() {
     let (main_pin, worker_pin) = paired();
-    let (mut main, mut worker, r, paired) = reconnect(&[main_pin], WORKER, &worker_pin).unwrap();
-    assert_eq!((r, paired), (Reconciled::Active, true));
+    let (Some(mut main), Some(mut worker), r) = reconnect(&[main_pin], WORKER, &worker_pin).unwrap() else { panic!() };
+    assert_eq!(r, Reconciled::Active);
     let start = ToWorker::Start {
         job: JobId("j1".into()),
         runner: "claude".into(),
@@ -276,6 +352,15 @@ fn ik_reconnects_with_pinned_keys_and_carries_jobs() {
     assert_eq!(worker.open::<ToWorker>(&one(&wire)), Ok(Some(start)));
     let wire = worker.seal(&ToMain::Accepted { job: JobId("j1".into()) }).unwrap();
     assert_eq!(main.open::<ToMain>(&one(&wire)), Ok(Some(ToMain::Accepted { job: JobId("j1".into()) })));
+}
+
+#[test]
+fn a_hello_larger_than_one_frame_is_read_whole() {
+    let (main_pin, worker_pin) = paired();
+    let mut hello = worker_hello(&worker_pin);
+    hello.apps = (0..5_000).map(|i| format!("Some Application {i}")).collect();
+    let (main, worker, r) = reconnect_with(&[main_pin], WORKER, &worker_pin, &hello, 0).unwrap();
+    assert_eq!((main.is_some(), worker.is_some(), r), (true, true, Reconciled::Active));
 }
 
 #[test]
@@ -293,15 +378,15 @@ fn ik_message_1_replayed_gets_a_reply_but_no_session() {
     let (main_pin, worker_pin) = paired();
     let (dial, msg1) = Dial::start(&Keypair::from_private(WORKER), &worker_pin, [31; 32], 0).unwrap();
     let pins = |k: &[u8; 32]| (main_pin.peer == *k).then(|| main_pin.clone());
-    let (mut first, pin, msg2) =
+    let (first, msg2) =
         Accept::new(&Keypair::from_private(MAIN), [41; 32]).unwrap().read(&one(&msg1), 0, pins).unwrap();
-    let hello = dial.finish(&one(&msg2)).unwrap().seal(&ToMain::Hello(worker_hello(&worker_pin))).unwrap();
-    reconnect::welcome(&mut first, &pin, &one(&hello)).unwrap();
+    let (_, hello) = dial.finish(&one(&msg2), &worker_hello(&worker_pin)).unwrap();
+    assert!(matches!(greet(first, &hello, 0), Ok(Greeted::Done { .. })));
     // The attacker replays message 1 and then the worker's Hello: the main's new ephemeral
     // makes other keys, so the Hello fails and nothing is acted on.
-    let (mut replayed, pin, _) =
+    let (replayed, _) =
         Accept::new(&Keypair::from_private(MAIN), [42; 32]).unwrap().read(&one(&msg1), 0, pins).unwrap();
-    assert_eq!(reconnect::welcome(&mut replayed, &pin, &one(&hello)).err(), Some(Error::Noise));
+    assert_eq!(greet(replayed, &hello, 0).err(), Some(Error::Noise));
 }
 
 #[test]
@@ -309,10 +394,10 @@ fn an_interrupted_commit_is_reconciled_or_forces_pairing_again() {
     // Both pins written, the Paired messages lost: one or both still pending.
     let (mut p, ..) = handshake(PairingWindow::open(&code(), 0), 1, WORKER, &code()).unwrap();
     let (main_pin, worker_pin) = confirm(&mut p);
-    let (.., r, paired) = reconnect(std::slice::from_ref(&main_pin), WORKER, &worker_pin).unwrap();
-    assert_eq!((r, paired), (Reconciled::Activate, true));
+    let (main, worker, r) = reconnect(std::slice::from_ref(&main_pin), WORKER, &worker_pin).unwrap();
+    assert_eq!((main.is_some(), worker.is_some(), r), (true, true, Reconciled::Activate));
     let active = Pin { state: PinState::Active, ..main_pin.clone() };
-    let (.., r, _) = reconnect(&[active], WORKER, &worker_pin).unwrap();
+    let (.., r) = reconnect(&[active], WORKER, &worker_pin).unwrap();
     assert_eq!(r, Reconciled::Activate);
 
     // The main never wrote its pin: the worker's key is unknown, which looks like a network
@@ -328,16 +413,30 @@ fn an_interrupted_commit_is_reconciled_or_forces_pairing_again() {
     assert_eq!(accept.read(&one(&msg1), PENDING_MS, |_| Some(pending.clone())).err(), Some(Error::UnknownPeer));
     assert!(!Pin { state: PinState::Active, ..main_pin.clone() }.lapsed(u64::MAX), "an active pin never lapses");
 
+    // A pending pin that lapses between the handshake and the Hello: no session for jobs.
+    let (dial, msg1) = Dial::start(&keys, &worker_pin, [31; 32], PENDING_MS - 1).unwrap();
+    let pins = |_: &[u8; 32]| Some(main_pin.clone());
+    let (greeting, msg2) =
+        Accept::new(&Keypair::from_private(MAIN), [41; 32]).unwrap().read(&one(&msg1), PENDING_MS - 1, pins).unwrap();
+    let (dialed, hello) = dial.finish(&one(&msg2), &worker_hello(&worker_pin)).unwrap();
+    let Ok(Greeted::Done { reconciled, send, session, .. }) = greet(greeting, &hello, PENDING_MS) else { panic!() };
+    assert_eq!((reconciled, session.is_none()), (Reconciled::RePair, true));
+    assert!(matches!(dialed.read(&one(&send), &worker_pin, PENDING_MS), Ok(Welcomed::RePair)));
+
     // The main kept a pin of another pairing with the same keys: both discard.
     let stale = Pin { pairing: [5; 32], ..main_pin };
-    let (.., r, paired) = reconnect(&[stale], WORKER, &worker_pin).unwrap();
-    assert_eq!((r, paired), (Reconciled::RePair, false));
+    let (main, worker, r) = reconnect(&[stale], WORKER, &worker_pin).unwrap();
+    assert_eq!((main.is_none(), worker.is_none(), r), (true, true, Reconciled::RePair));
 }
 
 #[test]
 fn malformed_and_oversized_messages_end_the_session() {
     let (main_pin, worker_pin) = paired();
-    let (mut main, mut worker, ..) = reconnect(std::slice::from_ref(&main_pin), WORKER, &worker_pin).unwrap();
+    let (Some(mut main), Some(mut worker), _) =
+        reconnect(std::slice::from_ref(&main_pin), WORKER, &worker_pin).unwrap()
+    else {
+        panic!()
+    };
 
     // A message over 4 MB is refused before it is sent.
     let big = ToMain::Artifacts {
@@ -366,22 +465,13 @@ fn malformed_and_oversized_messages_end_the_session() {
     assert_eq!(main.open::<ToMain>(&wire), Err(Error::Closed));
 
     // Not a message of this protocol: ended.
-    let (mut main, mut worker, ..) = reconnect(std::slice::from_ref(&main_pin), WORKER, &worker_pin).unwrap();
+    let (Some(mut main), Some(mut worker), _) =
+        reconnect(std::slice::from_ref(&main_pin), WORKER, &worker_pin).unwrap()
+    else {
+        panic!()
+    };
     let wire = worker.seal(&serde_json::json!({"t": "launch_missiles"})).unwrap();
     assert_eq!(main.open::<ToMain>(&one(&wire)), Err(Error::Malformed));
-
-    // A job message where the Hello must be.
-    let (dial, msg1) = Dial::start(&Keypair::from_private(WORKER), &worker_pin, [31; 32], 0).unwrap();
-    let pins = |k: &[u8; 32]| (main_pin.peer == *k).then(|| main_pin.clone());
-    let (mut main, pin, msg2) =
-        Accept::new(&Keypair::from_private(MAIN), [41; 32]).unwrap().read(&one(&msg1), 0, pins).unwrap();
-    let mut worker = dial.finish(&one(&msg2)).unwrap();
-    let job = worker.seal(&ToMain::Accepted { job: JobId("j".into()) }).unwrap();
-    assert_eq!(
-        reconnect::welcome(&mut main, &pin, &one(&job)).err(),
-        Some(Error::Malformed),
-        "the Hello must come first"
-    );
 }
 
 #[test]
@@ -389,7 +479,7 @@ fn handshake_messages_never_exceed_the_pre_handshake_budget() {
     let mut window = PairingWindow::open(&code(), 0);
     let mut main = window.accept(1, &Keypair::from_private(MAIN), [11; 32], [50; 32], "studio", 0).unwrap();
     let (mut worker, msg1) =
-        WorkerPairing::start(&Keypair::from_private(WORKER), &code(), [21; 32], [60; 32], hello("atlas")).unwrap();
+        WorkerPairing::start(&Keypair::from_private(WORKER), &code(), [21; 32], [60; 32], hello("atlas"), 0).unwrap();
     let msg2 = main.read(&mut window, &one(&msg1), 0).unwrap().send;
     let msg3 = frames(&worker.read(&one(&msg2), 0).unwrap().send)[0].len() + 2;
     let limits = ottospace_link::limits::Limits::default();

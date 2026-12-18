@@ -1,7 +1,7 @@
 //! What a peer gets before its handshake passes: a few connections, seconds and bytes, and a
 //! back-off after a failure. No queue, job or approval exists for a peer without a key.
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::net::IpAddr;
 
 /// The shell's number for one connection.
@@ -70,16 +70,17 @@ struct Block {
 /// caller's clock in milliseconds.
 pub struct Gate {
     limits: Limits,
-    pending: HashMap<ConnId, Pending>,
-    blocked: HashMap<IpAddr, Block>,
+    pending: BTreeMap<ConnId, Pending>,
+    blocked: BTreeMap<IpAddr, Block>,
 }
 
 impl Gate {
     pub fn new(limits: Limits) -> Self {
-        Self { limits, pending: HashMap::new(), blocked: HashMap::new() }
+        Self { limits, pending: BTreeMap::new(), blocked: BTreeMap::new() }
     }
 
     pub fn admit(&mut self, conn: ConnId, source: IpAddr, now: u64) -> Result<(), Refusal> {
+        let source = network(source);
         if self.blocked.get(&source).is_some_and(|b| now < b.until) {
             return Err(Refusal::BackOff);
         }
@@ -94,8 +95,12 @@ impl Gate {
     /// `bytes` more read from `conn` before its handshake passed. A refusal fails it.
     pub fn read(&mut self, conn: ConnId, bytes: usize, now: u64) -> Result<(), Refusal> {
         let p = self.pending.get_mut(&conn).ok_or(Refusal::Unknown)?;
+        let age = now.saturating_sub(p.started);
+        let silent = p.bytes == 0 && age > self.limits.silent_ms;
         p.bytes += bytes;
-        let refusal = if p.bytes > self.limits.handshake_bytes {
+        let refusal = if silent {
+            Refusal::TooSlow
+        } else if p.bytes > self.limits.handshake_bytes {
             Refusal::TooLarge
         } else if now.saturating_sub(p.started) > self.limits.handshake_ms {
             Refusal::TooSlow
@@ -130,7 +135,7 @@ impl Gate {
     /// close; each counts as failed.
     pub fn expired(&mut self, now: u64) -> Vec<ConnId> {
         let l = self.limits;
-        let mut late: Vec<_> = self
+        let late: Vec<_> = self
             .pending
             .iter()
             .filter(|(_, p)| {
@@ -139,9 +144,16 @@ impl Gate {
             })
             .map(|(c, _)| *c)
             .collect();
-        late.sort_unstable();
         late.iter().for_each(|c| self.failed(*c, now));
         late
+    }
+}
+
+/// What one host holds: its IPv4 address, or its IPv6 /64 (a host picks any address in it).
+fn network(ip: IpAddr) -> IpAddr {
+    match ip {
+        IpAddr::V4(_) => ip,
+        IpAddr::V6(v6) => IpAddr::V6((u128::from(v6) & !u128::from(u64::MAX)).into()),
     }
 }
 
@@ -194,8 +206,21 @@ mod tests {
         g.admit(3, ip(3), 9_500).unwrap();
         g.read(3, 32, 9_600).unwrap();
         assert_eq!(g.expired(10_001), vec![1], "too slow");
+        g.admit(4, ip(4), 10_000).unwrap();
+        assert_eq!(g.read(4, 32, 11_001), Err(Refusal::TooSlow), "a first byte after 1 s");
         assert_eq!(g.expired(10_501), vec![2], "silent");
         assert_eq!(g.admit(3, A, 10_002), Err(Refusal::BackOff));
+    }
+
+    #[test]
+    fn an_ipv6_host_is_its_64() {
+        let mut g = Gate::new(Limits::default());
+        let a: IpAddr = "2001:db8::1".parse().unwrap();
+        let b: IpAddr = "2001:db8::ffff:2".parse().unwrap();
+        g.admit(1, a, 0).unwrap();
+        g.failed(1, 0);
+        assert_eq!(g.admit(2, b, 1), Err(Refusal::BackOff));
+        assert_eq!(g.admit(2, "2001:db8:0:1::1".parse().unwrap(), 1), Ok(()));
     }
 
     #[test]

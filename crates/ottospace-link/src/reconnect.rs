@@ -1,6 +1,7 @@
 //! After pairing (`plan.md` §4): the worker dials with `IK` and the main's pinned key. The main
 //! ends a handshake from a key it has not pinned and acts on nothing in message 1 (replayable).
-//! The worker's first message is `Hello`; its pin is reconciled with the main's before any job.
+//! The worker's first message is `Hello`; its pin is reconciled with the main's, and only then is
+//! the session released for jobs: a pending pin authorizes nothing but this.
 
 use snow::HandshakeState;
 
@@ -25,10 +26,38 @@ impl Dial {
         Ok((Self { hs }, msg1))
     }
 
-    /// Message 2: the session. Its first message is `ToMain::Hello`.
-    pub fn finish(mut self, frame: &[u8]) -> Result<Session, Error> {
+    /// Message 2; sends `hello`, which carries the pin's pairing and state.
+    pub fn finish(mut self, frame: &[u8], hello: &Hello) -> Result<(Dialed, Vec<u8>), Error> {
         noise::read(&mut self.hs, frame)?;
-        Session::new(self.hs)
+        let mut session = Session::new(self.hs)?;
+        let send = session.seal(&ToMain::Hello(hello.clone()))?;
+        Ok((Dialed { session }, send))
+    }
+}
+
+/// The worker waits for `Welcome`.
+pub struct Dialed {
+    session: Session,
+}
+
+pub enum Welcomed {
+    /// More parts are due.
+    More(Dialed),
+    /// The pin is active (mark it so, if it was pending), and jobs may flow.
+    Paired(Session),
+    /// The main has another pairing, or the pin lapsed meanwhile: discard it and pair again.
+    RePair,
+}
+
+impl Dialed {
+    /// `pin`: the worker's pin of the main, rechecked here: it may lapse during the handshake.
+    pub fn read(mut self, frame: &[u8], pin: &Pin, now: u64) -> Result<Welcomed, Error> {
+        match self.session.open(frame)? {
+            None => Ok(Welcomed::More(self)),
+            Some(ToWorker::Welcome { paired: true }) if !pin.lapsed(now) => Ok(Welcomed::Paired(self.session)),
+            Some(ToWorker::Welcome { .. }) => Ok(Welcomed::RePair),
+            Some(_) => Err(self.session.fail(Error::Malformed)),
+        }
     }
 }
 
@@ -43,18 +72,46 @@ impl Accept {
     }
 
     /// Message 1. `pins` finds a worker's pin by its key; none, or a lapsed one, is `UnknownPeer`,
-    /// before any reply. Returns the session, the pin and message 2.
+    /// before any reply. Returns the greeting to finish and message 2.
     pub fn read(
         mut self,
         frame: &[u8],
         now: u64,
         pins: impl Fn(&Key) -> Option<Pin>,
-    ) -> Result<(Session, Pin, Vec<u8>), Error> {
+    ) -> Result<(Greeting, Vec<u8>), Error> {
         noise::read(&mut self.hs, frame)?;
         let remote: Key = self.hs.get_remote_static().and_then(|k| k.try_into().ok()).ok_or(Error::Noise)?;
         let pin = pins(&remote).filter(|p| !p.lapsed(now)).ok_or(Error::UnknownPeer)?;
         let msg2 = noise::write(&mut self.hs)?;
-        Ok((Session::new(self.hs)?, pin, msg2))
+        Ok((Greeting { session: Session::new(self.hs)?, pin }, msg2))
+    }
+}
+
+/// The main waits for the worker's `Hello`.
+pub struct Greeting {
+    session: Session,
+    pin: Pin,
+}
+
+pub enum Greeted {
+    /// More parts are due.
+    More(Greeting),
+    /// `send` is the `Welcome`. `session`: for jobs, unless `RePair`.
+    Done { hello: Hello, reconciled: Reconciled, send: Vec<u8>, session: Option<Session> },
+}
+
+impl Greeting {
+    pub fn read(mut self, frame: &[u8], now: u64) -> Result<Greeted, Error> {
+        let hello = match self.session.open(frame)? {
+            None => return Ok(Greeted::More(self)),
+            Some(ToMain::Hello(hello)) => hello,
+            Some(_) => return Err(self.session.fail(Error::Malformed)),
+        };
+        let reconciled =
+            if self.pin.lapsed(now) { Reconciled::RePair } else { reconcile(&self.pin, &hello.pairing, hello.pin) };
+        let paired = reconciled != Reconciled::RePair;
+        let send = self.session.seal(&ToWorker::Welcome { paired })?;
+        Ok(Greeted::Done { hello, reconciled, send, session: paired.then_some(self.session) })
     }
 }
 
@@ -75,21 +132,5 @@ pub fn reconcile(mine: &Pin, pairing: &Key, theirs: PinState) -> Reconciled {
         Reconciled::Active
     } else {
         Reconciled::Activate
-    }
-}
-
-/// The main reads the worker's first message, which must be `Hello`, and answers `Welcome`.
-pub fn welcome(session: &mut Session, pin: &Pin, frame: &[u8]) -> Result<(Hello, Reconciled, Vec<u8>), Error> {
-    let ToMain::Hello(hello) = session.open_whole(frame)? else { return Err(session.fail(Error::Malformed)) };
-    let r = reconcile(pin, &hello.pairing, hello.pin);
-    let send = session.seal(&ToWorker::Welcome { paired: r != Reconciled::RePair })?;
-    Ok((hello, r, send))
-}
-
-/// The worker reads `Welcome`: true, its pin is active; false, discard it and pair again.
-pub fn welcomed(session: &mut Session, frame: &[u8]) -> Result<bool, Error> {
-    match session.open_whole(frame)? {
-        ToWorker::Welcome { paired } => Ok(paired),
-        _ => Err(session.fail(Error::Malformed)),
     }
 }
