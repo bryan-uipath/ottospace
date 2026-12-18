@@ -593,9 +593,8 @@ impl Workspace {
         let monocle = self.comments.last.filter(|at| refining && inside(*at)).map(|[x, y]| {
             // Below right of the pointer; flipped to its other side near the display's edge.
             const ROOM: f64 = 40.;
-            let (x, y) = (x - origin.x, y - origin.y);
-            let x = if x + 14. + ROOM > origin.w { x - 14. - ROOM } else { x + 14. };
-            let y = if y + 10. + ROOM > origin.h { y - 10. - ROOM } else { y + 10. };
+            let x = (if x + 14. + ROOM > cover.x + cover.w { x - 14. - ROOM } else { x + 14. }) - origin.x;
+            let y = (if y + 10. + ROOM > cover.y + cover.h { y - 10. - ROOM } else { y + 10. }) - origin.y;
             div().absolute().left(px(x as f32)).top(px(y as f32)).text_xl().child("🧐")
         });
         let pill = (at == 0).then(|| {
