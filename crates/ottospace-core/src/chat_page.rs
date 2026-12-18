@@ -446,6 +446,7 @@ pub struct CardView {
     /// How many more cards wait behind it.
     pub more: usize,
     pub allowable: bool,
+    pub can_note: bool,
     /// The Deny's words while the user writes them (`m`), drawn in the card.
     pub note: Option<Draft>,
 }
@@ -456,6 +457,7 @@ pub fn card(
     chat: &crate::model::chat::Chat,
     full: Option<&str>,
     note: Option<Draft>,
+    can_note: bool,
     repo: Option<&str>,
 ) -> Option<CardView> {
     let t = &chat.transcript;
@@ -488,6 +490,7 @@ pub fn card(
         why: why_asks(t, card),
         more: t.cards.len() - 1,
         allowable: card.allowable(),
+        can_note,
         note: note.filter(|_| chat.deny),
     })
 }
@@ -1711,7 +1714,7 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                 Some("allow") if card.allowable => CardAct::Allow,
                 Some("deny") => CardAct::Deny,
                 Some("all") if card.cut.is_some() => CardAct::All,
-                Some("note") if card.note.is_none() => CardAct::Note,
+                Some("note") if card.can_note && card.note.is_none() => CardAct::Note,
                 Some("send") if card.note.is_some() => CardAct::Send,
                 _ => return Err("not a button on show".into()),
             };
@@ -1912,7 +1915,7 @@ fn card_control(card: &CardView, name: &str) -> bool {
     match name {
         "chat-card" | "chat-card-payload" | "chat-allow" | "chat-deny" => true,
         "chat-show-all" => card.cut.is_some(),
-        "chat-deny-note" => card.note.is_none(),
+        "chat-deny-note" => card.can_note && card.note.is_none(),
         "deny-note" | "chat-deny-send" => card.note.is_some(),
         _ => false,
     }
@@ -2817,6 +2820,7 @@ mod tests {
             why: None,
             more: 0,
             allowable: !cut,
+            can_note: true,
             note: note.then(|| Draft { text: String::new(), caret: 0, sel: [0, 0], marked: None, keys: true }),
         }
     }
@@ -2907,7 +2911,7 @@ mod tests {
     }
 
     fn drawn(chat: &crate::model::chat::Chat) -> CardView {
-        card(chat, None, None, Some("/r")).expect("a card")
+        card(chat, None, None, true, Some("/r")).expect("a card")
     }
 
     fn added(view: &CardView) -> Vec<String> {

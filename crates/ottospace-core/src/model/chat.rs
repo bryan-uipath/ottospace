@@ -428,6 +428,10 @@ impl Model {
         self.runner_of(subject).is_some_and(|runner| runner.spec().structured.status == Status::Verified)
     }
 
+    pub fn can_deny_note(&self, subject: &Subject) -> bool {
+        self.runner_of(subject).is_some_and(|runner| runner.spec().structured.deny_note)
+    }
+
     /// How the drawer shows a conversation: the user's pick for it, else `conversation_view`
     /// if it can be drawn natively, else in a terminal.
     pub fn talk_view(&self, subject: &Subject) -> View {
@@ -1402,7 +1406,8 @@ impl Model {
                 }
             }
             // Not while the editor has the draft: the message would have nowhere to be typed.
-            Action::TalkDenyNote if shown.as_ref().is_some_and(|subject| self.edits(subject)) => {}
+            Action::TalkDenyNote
+                if shown.as_ref().is_some_and(|subject| self.edits(subject) || !self.can_deny_note(subject)) => {}
             Action::TalkDenyNote => {
                 if let Some(chat) = self.shown_chat_mut().filter(|chat| !chat.transcript.cards.is_empty()) {
                     (chat.deny, chat.note) = (true, Field::lines(MAX_DRAFT));
@@ -2144,6 +2149,7 @@ pub(in crate::model) mod tests {
         assert_eq!(m.talk_view(&one), View::Native, "no key: Claude Code natively");
         read(&mut m, r#"{"default_agent": "codex"}"#);
         assert_eq!(m.talk_view(&one), View::Native, "no key: Codex natively");
+        assert!(!m.can_deny_note(&one));
         read(&mut m, r#"{"default_agent": "codex", "conversation_view": "terminal"}"#);
         assert_eq!(m.talk_view(&one), View::Terminal, "named: respected");
         read(&mut m, "{}");
