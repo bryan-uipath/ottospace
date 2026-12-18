@@ -3,6 +3,7 @@
 
 Build with scripts/web-bundle --release. Compare --loaded with --lattice
 (same layout with a grid in place of the city) or --loaded --reduce-motion.
+Use --repos 200 or --changes 500 to isolate a long pinned Git list.
 Recording requires Screen Recording and several GB of temporary space.
 Use --no-record to measure rendering and Metal waits without capturing pixels.
 
@@ -42,6 +43,41 @@ def loaded(inst):
     inst.wait("web conversation", lambda: inst.state()["drawer"]["page"]["ready"])
     inst.wait("populated conversation", lambda: (inst.state()["drawer"]["page"]["rows"] or {}).get("groups", 0) >= 2)
     inst.ok({"cmd": "key", "keys": "escape", "as": "user"})
+
+
+def git_list(inst, section, rows):
+    repo = Path(inst.root).resolve() / "bench-repo"
+    subprocess.run(["git", "init", "-q", "-b", "main", repo], check=True)
+    if section == "repos":
+        # As in e2e's fake_worktree. Include the main checkout in the requested count.
+        for n in range(1, rows):
+            tree = repo.parent / f"checkout-{n}"
+            admin = repo / ".git/worktrees" / tree.name
+            tree.mkdir()
+            admin.mkdir(parents=True)
+            (admin / "HEAD").write_text(f"ref: refs/heads/feature-{n}\n")
+            (admin / "gitdir").write_text(f"{tree}/.git\n")
+            (tree / ".git").write_text(f"gitdir: {admin}\n")
+    else:
+        for n in range(rows):
+            (repo / f"change-{n}.rs").write_text("new file\n")
+    inst.ok({"cmd": "repo_add", "path": str(repo)})
+    inst.wait("repository", lambda: inst.state()["repos_bar"])
+    inst.ok({"cmd": "open_repo", "path": str(repo)})
+    if inst.state()["state"].get("sidebar") != section:
+        inst.ok({"cmd": "section", "section": section, "as": "user"})
+
+    def populated():
+        state = inst.state()
+        bar = state["repos_bar"][0] if section == "repos" else state["changes_bar"]
+        return bar and len(bar["rows"]) == rows
+
+    inst.wait("Git rows", populated)
+    time.sleep(.4)
+    chat["click"](inst, *inst.control("bar:pin", [.5, .5]))
+    time.sleep(.4)
+    x, y, w, h = next(iter(inst.state()["bounds"].values()))
+    chat["click"](inst, x + w / 2, y + h / 2)
 
 
 def visible(folder, keys, stop=float("inf")):
@@ -102,7 +138,9 @@ def measure(inst, name, count, stress, record):
     if name == "compose" and not state["drawer"]["task_box_page"]["shown"]:
         raise shot.Failed("web task box missing")
     city = bool((state.get("city") or {}).get("picture"))
-    if stress and not (state["state"].get("sidebar") == "tasks" and city == (stress == "loaded")
+    if stress in ("repos", "changes") and state["state"].get("sidebar") != stress:
+        raise shot.Failed("Git sidebar closed")
+    if stress in ("loaded", "lattice") and not (state["state"].get("sidebar") == "tasks" and city == (stress == "loaded")
                        and state["drawer"]["page"]["rows"]):
         raise shot.Failed("missing tasks, city or web conversation")
     print(stress or "bare", name, flush=True)
@@ -173,34 +211,51 @@ def main():
     layout = ap.add_mutually_exclusive_group()
     layout.add_argument("--loaded", action="store_true", help="run only the populated workspace")
     layout.add_argument("--lattice", action="store_true", help="run only the loaded layout with the city GPU disabled")
+    layout.add_argument("--repos", type=int, metavar="N", help="pin Repos with N checkouts")
+    layout.add_argument("--changes", type=int, metavar="N", help="pin Changes with N untracked files")
     args = ap.parse_args()
+    git_rows = args.repos if args.repos is not None else args.changes
+    if git_rows is not None and git_rows < 1:
+        ap.error("Git row count must be positive")
     if args.keys < 8 or args.keys % 2:
         ap.error("--keys must be even and at least 8")
     print("ms                      n     p50     p95     max")
     layouts = ["loaded"] if args.loaded else [None, "loaded"]
-    for stress in (["lattice"] if args.lattice else layouts):
+    if args.lattice:
+        layouts = ["lattice"]
+    if git_rows:
+        layouts = ["repos" if args.repos else "changes"]
+    for stress in layouts:
         env = {"OTTOSPACE_E2E_WINDOW": "1400x900", "OTTOSPACE_CHAT_TRACE": "{ROOT}/trace.jsonl", "OTTOSPACE_E2E_WEB": "1"}
         if args.reduce_motion:
             env["OTTOSPACE_REDUCE_MOTION"] = "1"
         if args.lattice:
             env["OTTOSPACE_CITY_NO_GPU"] = "1"
-        inst = shot.Instance(os.path.abspath(args.bin), "chat-page-city" if stress else None, env,
-                             ["agents", "web_panes", "web_conversation", "pane_tabs", "code_city", "city_behind", "city_live_layer"])
+        flags = ["agents", "web_panes", "web_conversation", "pane_tabs", "code_city", "city_behind", "city_live_layer"]
+        if git_rows:
+            env.update(GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1")
+        if args.changes:
+            flags.append("changes")
+        fixture = "chat-page-city" if stress in ("loaded", "lattice") else None
+        inst = shot.Instance(os.path.abspath(args.bin), fixture, env, flags)
         try:
-            if stress:
-                loaded(inst)
-            state = inst.ok({"cmd": "split"})
-            pane = max(map(int, state["terminals"]))
-            if stress:
-                for n in range(12):
-                    inst.ok({"cmd": "task_new", "line": f"Investigate typing {n}"})
-                if inst.state()["state"].get("sidebar") != "tasks":
-                    inst.ok({"cmd": "section", "section": "tasks", "as": "user"})
-                time.sleep(.4)
-                chat["click"](inst, *inst.control("bar:pin", [.5, .5]))
-                time.sleep(.4)
-            x, y, w, h = inst.state()["bounds"][str(pane)]
-            chat["click"](inst, x + w / 2, y + h / 2)
+            if git_rows:
+                git_list(inst, stress, git_rows)
+            else:
+                if stress:
+                    loaded(inst)
+                state = inst.ok({"cmd": "split"})
+                pane = max(map(int, state["terminals"]))
+                if stress:
+                    for n in range(12):
+                        inst.ok({"cmd": "task_new", "line": f"Investigate typing {n}"})
+                    if inst.state()["state"].get("sidebar") != "tasks":
+                        inst.ok({"cmd": "section", "section": "tasks", "as": "user"})
+                    time.sleep(.4)
+                    chat["click"](inst, *inst.control("bar:pin", [.5, .5]))
+                    time.sleep(.4)
+                x, y, w, h = inst.state()["bounds"][str(pane)]
+                chat["click"](inst, x + w / 2, y + h / 2)
             time.sleep(.5)
             measure(inst, "terminal", args.keys, stress, not args.no_record)
             inst.ok({"cmd": "key", "keys": "cmd-n", "as": "user"})
