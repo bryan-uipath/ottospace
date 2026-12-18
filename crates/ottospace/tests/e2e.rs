@@ -22124,6 +22124,37 @@ fn a_transcript_is_kept_in_a_private_markdown_file_written_as_lines_come() {
     assert_eq!(mode_of(&file), 0o600);
 }
 
+/// The mic denied mid-transcript: a toast says why, the file a line, its header `Microphone: off`
+/// at the end; the app's words go on.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_transcript_whose_mic_is_lost_says_so_and_goes_on() {
+    let notes = support::temp(&format!("ottospace-e2e-listen-mic-{}", std::process::id()));
+    let dir = notes.join("transcripts");
+    let settings = json!({"repos": [], "restore_layout": false, "transcripts_dir": dir}).to_string();
+    let fixture = r#"{"after_ms":100,"from":"me","text":"made-up before","final":true}
+{"after_ms":100,"mic_lost":"denied"}
+{"after_ms":100,"from":"them","text":"made-up after","final":true}
+"#;
+    let otto = listen_otto_with("mic", fixture, &settings);
+    otto.call(json!({"cmd": "split"}));
+    otto.user_key("cmd-ctrl-t");
+    let said = "Transcript hears the app alone: ottospace may not use the microphone \
+                (System Settings, Privacy & Security, Microphone)";
+    otto.wait_for("the mic's toast", |o| Some(o.call(json!({"cmd": "state"}))).filter(|s| s["notice"] == said));
+    otto.listen_finals(2);
+    otto.user_key("cmd-ctrl-t");
+    let file = otto.wait_for("the transcript's file", |_| files_in(&dir).pop());
+    let text = otto.wait_for("the end in the header", |_| {
+        let text = std::fs::read_to_string(&file).ok()?;
+        (!text.contains("still transcribing")).then_some(text)
+    });
+    assert!(text.contains("- Microphone: off\n"), "{text}");
+    let (before, off, after) =
+        (text.find("made-up before"), text.find("*microphone off*: ottospace may not"), text.find("made-up after"));
+    assert!(before < off && off < after && before.is_some(), "in order: {text}");
+}
+
 /// A transcript started during made-up meetings of the test's own feed: the file's header names
 /// them, the likeliest first; their titles are in no reply.
 fn transcript_header(name: &str, events: &[(&str, &str, i64, i64, &str)]) -> String {

@@ -13,9 +13,9 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use ottospace_core::listen::{Heard, Speaker};
+use ottospace_core::listen::{Heard, MicLost, Speaker};
 use ottospace_mac::app_audio::{self, AppAudio};
-use ottospace_mac::mic::Mic;
+use ottospace_mac::mic::{Mic, NotOpened};
 use ottospace_mac::speech::{self, Status};
 
 use crate::dictate_live::Fed;
@@ -36,6 +36,8 @@ pub(crate) struct Taken {
     pub(crate) level: Option<f32>,
     /// Why the sound stopped coming, if it did.
     pub(crate) failed: Option<String>,
+    /// Why the mic stopped being heard, if it did: the app's lines go on.
+    pub(crate) mic_lost: Option<MicLost>,
 }
 
 /// The streams of one run (a start or a resume): its times count from 0.
@@ -150,9 +152,10 @@ impl Live {
         };
         // The mic first: its permission's question waits, and would shift the app's clock.
         let (mic_began, shift) = (Instant::now(), Arc::new(AtomicU64::new(0)));
-        // The mic failing keeps the app's lines: logged, the transcript goes on without `me`.
+        // The mic failing keeps the app's lines: the core is told, the transcript goes on without `me`.
         let mic = mic.then(|| hear_mic(ear, taken.clone(), counts.clone(), shift.clone())).and_then(|mic| {
-            mic.inspect_err(|why| event_log::event("listen_mic_failed", serde_json::json!({ "why": why }))).ok()
+            let lost = |why: &MicLost| lose_mic(&taken, *why);
+            mic.inspect_err(lost).ok()
         });
         let heard = said(Speaker::Them, taken.clone(), counts.clone(), Arc::default());
         let recogniser = Recogniser::new(ear, rate, heard, log)?;
@@ -239,7 +242,8 @@ fn said(
                 taken.lines.push(Heard { from, start_ms, text, is_final })
             }
             speech::Heard::Failed(why) if from == Speaker::Me => {
-                event_log::event("listen_mic_failed", serde_json::json!({ "why": why.to_string() }))
+                event_log::event("listen_mic_failed", serde_json::json!({ "why": why.to_string() }));
+                taken.mic_lost = Some(MicLost::Failed);
             }
             speech::Heard::Failed(why) => taken.failed = Some(format!("the recogniser: {why}")),
             speech::Heard::Finished => {}
@@ -253,7 +257,7 @@ fn hear_mic(
     taken: Arc<Mutex<Taken>>,
     counts: Arc<Counts>,
     shift: Arc<AtomicU64>,
-) -> Result<(Mic, Arc<Recogniser>), String> {
+) -> Result<(Mic, Arc<Recogniser>), MicLost> {
     let waiting = Arc::new(Mutex::new(Fed::Waiting(Vec::new())));
     let fed = waiting.clone();
     let samples = move |samples: &[f32], _: f64| match fed.lock().as_deref_mut() {
@@ -262,9 +266,19 @@ fn hear_mic(
         Err(_) => {}
     };
     // Another input (a headset plugged in): it hears no more; the app's lines go on.
-    let gone = || event_log::event("listen_mic_gone", serde_json::json!({}));
-    let mic = Mic::open(samples, gone).map_err(|why| why.to_string())?;
-    let recogniser = Arc::new(Recogniser::new(ear, mic.rate, said(Speaker::Me, taken, counts, shift), |_| {})?);
+    let into = taken.clone();
+    let gone = move || lose_mic(&into, MicLost::Changed);
+    let mic = Mic::open(samples, gone).map_err(|why| match why {
+        NotOpened::Denied => MicLost::Denied,
+        NotOpened::NoInput => MicLost::NoInput,
+        NotOpened::TestRun | NotOpened::Failed => MicLost::Failed,
+    })?;
+    let recogniser =
+        Recogniser::new(ear, mic.rate, said(Speaker::Me, taken, counts, shift), |_| {}).map_err(|why| {
+            event_log::event("listen_mic_failed", serde_json::json!({ "why": why }));
+            MicLost::Failed
+        })?;
+    let recogniser = Arc::new(recogniser);
     if let Ok(mut waiting) = waiting.lock() {
         if let Fed::Waiting(kept) = &*waiting {
             recogniser.feed(kept);
@@ -272,6 +286,14 @@ fn hear_mic(
         *waiting = Fed::To(recogniser.clone());
     }
     Ok((mic, recogniser))
+}
+
+/// The mic is heard no more: logged, and the core told on the next frame.
+fn lose_mic(taken: &Mutex<Taken>, why: MicLost) {
+    event_log::event("listen_mic_lost", serde_json::json!({ "why": format!("{why:?}") }));
+    if let Ok(mut taken) = taken.lock() {
+        taken.mic_lost = Some(why);
+    }
 }
 
 /// Names `audio`'s app's helpers again, and logs a change. Waits on the system: off the main thread.

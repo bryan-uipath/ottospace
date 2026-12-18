@@ -2887,6 +2887,12 @@ pub enum Action {
         why: listen::Ended,
         at: u64,
     },
+    /// The shell's: the mic did not open, or stopped being heard; the app's lines go on.
+    ListenMicLost {
+        id: String,
+        why: listen::MicLost,
+        at: u64,
+    },
     /// The user's "Transcribe a window…": the picker lists `apps` (the shell's reading of the
     /// apps that can play sound), and a pick starts transcript `id` at `at`, or later.
     ListenPicker {
@@ -3747,6 +3753,7 @@ impl Action {
             | Action::ListenHeard { .. }
             | Action::ListenWindows { .. }
             | Action::ListenEnded { .. }
+            | Action::ListenMicLost { .. }
             | Action::ListenPicker { .. }
             | Action::ListenPast { .. }
             | Action::ListenOpenPast { .. }
@@ -4060,6 +4067,7 @@ impl Action {
             | Action::ListenHeard { .. }
             | Action::ListenWindows { .. }
             | Action::ListenEnded { .. }
+            | Action::ListenMicLost { .. }
             | Action::ListenPicker { .. }
             | Action::ListenPast { .. }
             | Action::ListenOpenPast { .. }
@@ -6382,6 +6390,7 @@ impl Model {
             | Action::ListenHeard { .. }
             | Action::ListenWindows { .. }
             | Action::ListenEnded { .. }
+            | Action::ListenMicLost { .. }
             | Action::ListenPast { .. }
                 if origin == Origin::Socket =>
             {
@@ -10091,6 +10100,7 @@ impl Model {
             | Action::ListenHeard { .. }
             | Action::ListenWindows { .. }
             | Action::ListenEnded { .. }
+            | Action::ListenMicLost { .. }
             | Action::ListenPicker { .. }
             | Action::ListenPast { .. }
             | Action::ListenOpenPast { .. }) => self.listen_act(action, effects),
@@ -15268,6 +15278,7 @@ mod tests {
         Action::ListenHeard { .. },
         Action::ListenWindows { .. },
         Action::ListenEnded { .. },
+        Action::ListenMicLost { .. },
         Action::ListenPicker { .. },
         Action::ListenPast { .. },
         Action::ListenOpenPast { .. },
@@ -15806,6 +15817,7 @@ mod tests {
             Action::ListenHeard { id: text(), lines: Vec::new() },
             Action::ListenWindows { id: text(), windows: Vec::new(), at: 0 },
             Action::ListenEnded { id: text(), why: listen::Ended::AppQuit, at: 0 },
+            Action::ListenMicLost { id: text(), why: listen::MicLost::Denied, at: 0 },
             Action::ListenPicker { apps: Vec::new(), id: text(), at: 0 },
             Action::ListenPast { files: Vec::new(), today: text() },
             Action::ListenOpenPast { name: None },
@@ -15916,6 +15928,7 @@ mod tests {
             | Action::ListenHeard { .. }
             | Action::ListenWindows { .. }
             | Action::ListenEnded { .. }
+            | Action::ListenMicLost { .. }
             | Action::ListenPast { .. }
                 if origin == Origin::Socket =>
             {

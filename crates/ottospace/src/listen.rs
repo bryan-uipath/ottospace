@@ -53,6 +53,9 @@ struct Said {
     level: Option<f32>,
     #[serde(default)]
     windows: Option<Vec<u32>>,
+    /// The mic stops being heard, as the real one's loss would say.
+    #[serde(default)]
+    mic_lost: Option<listen::MicLost>,
     #[serde(flatten)]
     heard: Option<Heard>,
 }
@@ -102,8 +105,10 @@ fn read_fixture(path: &str) -> Result<VecDeque<Said>, String> {
     let said = |line: &str| -> Result<Said, String> {
         let said: Said = serde_json::from_str(line).map_err(|why| format!("the fixture: {why}"))?;
         // A flattened `Option` takes words it cannot read as none: `"from":"Them"` is a mistake, not a pause.
-        match (&said.level, &said.heard, &said.windows) {
-            (None, None, None) => Err(format!("the fixture: neither a level, words nor windows: {line}")),
+        match (&said.level, &said.heard, &said.windows, &said.mic_lost) {
+            (None, None, None, None) => {
+                Err(format!("the fixture: neither a level, words, windows nor mic_lost: {line}"))
+            }
             _ => Ok(said),
         }
     };
@@ -585,6 +590,7 @@ impl Workspace {
         if let Some(audio) = feed.live.as_mut().filter(|_| batch).and_then(|live| live.tick(now)) {
             cx.background_executor().spawn(async move { listen_live::refresh(&audio) }).detach();
         }
+        let mut mic_lost = None;
         if let Some(taken) = feed.live.as_ref().map(Live::take) {
             if let Some(meter) = self.listen_meter.as_mut() {
                 if let Some(level) = taken.level {
@@ -595,6 +601,7 @@ impl Workspace {
                 }
             }
             feed.pending.extend(taken.lines);
+            mic_lost = taken.mic_lost;
             if let Some(why) = taken.failed {
                 self.listen_stream_lost(id, why, window, cx);
                 return false;
@@ -630,6 +637,7 @@ impl Workspace {
                 meter.level(level, now);
             }
             looks.extend(said.windows);
+            mic_lost = said.mic_lost.or(mic_lost);
             if let Some(heard) = said.heard {
                 feed.pending.push(Heard { start_ms: feed.run_ms, ..heard });
                 if let Some(meter) = self.listen_meter.as_mut() {
@@ -640,6 +648,12 @@ impl Workspace {
         }
         for windows in looks {
             self.dispatch(Action::ListenWindows { id: id.into(), windows, at: now_ms() }, Origin::System, window, cx);
+        }
+        if let Some(why) = mic_lost {
+            // What was heard before it goes first: the file's line follows the words.
+            let lines = self.listen_feed.as_mut().map(|feed| std::mem::take(&mut feed.pending)).unwrap_or_default();
+            self.dispatch(Action::ListenHeard { id: id.into(), lines }, Origin::System, window, cx);
+            self.dispatch(Action::ListenMicLost { id: id.into(), why, at: now_ms() }, Origin::System, window, cx);
         }
         let Some(feed) = self.listen_feed.as_mut().filter(|feed| feed.id == id) else { return false };
         if batch {

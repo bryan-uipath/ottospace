@@ -143,6 +143,31 @@ impl Ended {
     }
 }
 
+/// Why a transcript stopped hearing the mic: the app's lines go on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MicLost {
+    /// The user said no, or System Settings does.
+    Denied,
+    NoInput,
+    /// Another input (a headset plugged in).
+    Changed,
+    /// It or its recogniser failed.
+    Failed,
+}
+
+impl MicLost {
+    /// Why, in the file and on the toast.
+    pub fn said(self) -> &'static str {
+        match self {
+            MicLost::Denied => "ottospace may not use the microphone (System Settings, Privacy & Security, Microphone)",
+            MicLost::NoInput => "no microphone",
+            MicLost::Changed => "the microphone changed",
+            MicLost::Failed => "the microphone failed",
+        }
+    }
+}
+
 /// A line the shell heard, `start_ms` into this run of the streams. The shell hands them over in
 /// batches on a fixed tick, so when a client's reply moves says nothing of when someone spoke.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -166,6 +191,8 @@ pub enum Record {
     Paused { at: u64, ms: u64 },
     /// A meeting on the calendar began while it was on: a line at its start.
     Meeting(file::Meeting),
+    /// The mic stopped being heard at `at`: a line, and the header says `Microphone: off`.
+    MicOff { at: u64, why: MicLost },
     /// It ended at `at`: the header is written again with the end.
     End { at: u64 },
     /// It never began: the streams did not start. The file, with no line, goes.
