@@ -6772,7 +6772,7 @@ fn a_saved_agent_starts_its_files_runner_and_model_told_its_instructions() {
         std::fs::create_dir_all(skills.join(folder).join("skills").join(name)).unwrap();
         std::fs::write(skills.join(folder).join("skills").join(name).join("SKILL.md"), "").unwrap();
     }
-    let settings = json!({"repos": [], "restore_layout": false, "sessions": false, "conversation_view": "native"});
+    let settings = json!({"repos": [], "restore_layout": false, "sessions": false, "conversation_view": "terminal"});
     let home = user_folder("saved-agent", &settings.to_string());
     std::fs::create_dir_all(home.join("agents")).unwrap();
     let file = "---\nrunner: codex\nmodel: gpt-6-astra\n---\n\nMade-up instructions: answer as \"Bob\".\n";
@@ -15658,6 +15658,10 @@ fn a_codex_conversation_offers_no_btw() {
     let argv = std::fs::read_to_string(record.join("argv")).unwrap();
     assert_eq!(argv.lines().next(), Some("app-server"));
     assert!(argv.lines().any(|a| a.starts_with("mcp_servers.ottospace_task.command=")));
+    assert!(argv.lines().any(|a| a == r#"mcp_servers.ottospace_task.args=["mcp"]"#));
+    for key in ["OTTOSPACE_SOCKET", "OTTOSPACE_TASK_PASS_FILE"] {
+        assert!(argv.lines().any(|a| a.starts_with(&format!("mcp_servers.ottospace_task.env.{key}="))));
+    }
     let stdin = std::fs::read_to_string(record.join("stdin")).unwrap();
     assert!(stdin.contains("Task: try codex") && stdin.contains("gpt-6-astra"));
     otto.user_key("a");

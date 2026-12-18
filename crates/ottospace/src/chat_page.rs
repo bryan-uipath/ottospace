@@ -879,7 +879,13 @@ impl Workspace {
         let ticket = front.ticket;
         let full = (front.cut && front.expanded).then(|| self.drawer.native.get(subject)?.full(ticket)).flatten();
         let note = chat.deny.then(|| self.page_draft(&chat.note, true));
-        chat_page::card(chat, full.as_deref(), note, self.repo_of(subject).as_deref())
+        chat_page::card(
+            chat,
+            full.as_deref(),
+            note,
+            self.model.can_deny_note(subject),
+            self.repo_of(subject).as_deref(),
+        )
     }
 
     /// What the view of `subject` is made from: its rows' looks, what the user opened, the turn,

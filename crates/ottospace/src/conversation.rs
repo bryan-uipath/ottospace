@@ -2832,7 +2832,14 @@ impl Workspace {
                 .child(body)
                 .children(cut)
                 .children(claim)
-                .child(div().flex().gap_1().child(allow).child(deny).child(note)),
+                .child(
+                    div()
+                        .flex()
+                        .gap_1()
+                        .child(allow)
+                        .child(deny)
+                        .children(self.model.can_deny_note(subject).then_some(note)),
+                ),
         )
     }
 
