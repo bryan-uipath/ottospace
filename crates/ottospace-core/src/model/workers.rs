@@ -1,0 +1,191 @@
+//! The paired workers and each task's machine (`workers` flag; `crate::workers`).
+
+use super::{Action, Model};
+use crate::compose::Draft;
+use crate::talk::Subject;
+use crate::tasks::TaskId;
+use crate::workers::{self, Ask, Choice, Link, Said, Worker, WorkerId};
+
+impl Model {
+    /// A worker's, or the user's, action on the list or a task's machine.
+    pub(super) fn worker_act(&mut self, action: Action) {
+        match action {
+            Action::WorkerPaired { worker } => {
+                let taken = self.workers.iter().any(|w| w.id == worker.id || w.name.eq_ignore_ascii_case(&worker.name));
+                if !taken {
+                    self.workers.push(worker);
+                }
+            }
+            Action::WorkerRemove { worker } => self.workers.retain(|w| w.id != worker),
+            Action::WorkerSaid { worker, said } => {
+                let Some(w) = self.workers.iter_mut().find(|w| w.id == worker) else { return };
+                match said {
+                    Said::Hello { os, arch, runners, aliases, policy_rev } => {
+                        (w.os, w.arch, w.runners, w.aliases, w.policy_rev) = (os, arch, runners, aliases, policy_rev);
+                        w.link = Link::Up;
+                    }
+                    Said::Vitals(vitals) => w.vitals = Some(vitals),
+                }
+            }
+            Action::WorkerLost { worker, at } => {
+                if let Some(w) = self.workers.iter_mut().find(|w| w.id == worker && w.link == Link::Up) {
+                    w.link = Link::Lost { since: at };
+                }
+            }
+            Action::TaskMachine { task, machine } => {
+                let paired = machine.is_none_or(|id| self.workers.iter().any(|w| w.id == id));
+                if paired && !self.task_started(task) {
+                    self.tasks.set_machine(task, machine);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Whether a task's agent ever started, or is starting: it is never re-routed.
+    pub(crate) fn task_started(&self, id: TaskId) -> bool {
+        let subject = Subject::Task(id);
+        let ran = |t: &crate::tasks::Task| t.started_at.is_some() || t.session.is_some() || !t.work.is_empty();
+        self.agents.contains(&subject)
+            || self.starting.iter().any(|(s, _)| *s == subject)
+            || self.tasks.get(id).is_some_and(ran)
+    }
+
+    /// The paired worker a `%name` tag names, whatever the case; none with the flag off.
+    pub(crate) fn worker_named(&self, name: &str) -> Option<&Worker> {
+        let on = self.features.on(crate::features::Feature::Workers);
+        self.workers.iter().filter(|_| on).find(|w| w.name.eq_ignore_ascii_case(name))
+    }
+
+    /// Where `draft` would run and why: its chip (`workers::suggest`).
+    pub fn machine_for(&self, draft: &Draft) -> Choice {
+        let path = draft.repo.as_deref().and_then(|name| self.repo_named(name));
+        let last = path.as_deref().and_then(|path| {
+            self.tasks.list.iter().rev().filter(|t| t.repo.as_deref() == Some(path)).find_map(|t| t.machine)
+        });
+        let ask = Ask {
+            runner: self.agent_runner(draft.agent.as_deref()),
+            alias: draft.repo.as_deref(),
+            write: true,
+            here: path.is_some(),
+            tag: draft.machine.as_deref(),
+            os: None,
+            last,
+            words: &draft.title,
+        };
+        workers::suggest(&self.workers, &ask)
+    }
+
+    /// The machine a task filed from the user's own line takes: its `%` tag's, if that worker
+    /// can take it. Nothing else moves a task off this Mac by itself (plan rule 7).
+    pub(super) fn tagged_machine(&self, draft: &Draft) -> Option<WorkerId> {
+        draft.machine.as_ref().and_then(|_| self.machine_for(draft).machine)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::features::{Feature, Features};
+    use crate::model::Origin;
+    use crate::runner::RunnerId;
+    use crate::workers::{Alias, Os, State, Vitals};
+
+    fn atlas() -> Worker {
+        Worker {
+            id: WorkerId(9),
+            name: "atlas".into(),
+            os: Os::Windows,
+            arch: "x86_64".into(),
+            link: Link::Up,
+            runners: vec![RunnerId::Claude],
+            aliases: vec![Alias { name: "app".into(), write: true }],
+            policy_rev: 1,
+            vitals: None,
+        }
+    }
+
+    fn paired() -> Model {
+        let mut m = Model::default();
+        m.update(Action::WorkerPaired { worker: atlas() }.sent_by(Origin::User));
+        m
+    }
+
+    #[test]
+    fn the_user_pairs_and_removes_and_the_worker_says_its_status() {
+        let mut m = Model::default();
+        assert!(m.update(Action::WorkerPaired { worker: atlas() }.sent_by(Origin::Socket)).is_empty());
+        assert!(m.workers.is_empty(), "only the user pairs");
+        let mut m = paired();
+        let twin = Worker { id: WorkerId(10), name: "Atlas".into(), ..atlas() };
+        m.update(Action::WorkerPaired { worker: twin }.sent_by(Origin::User));
+        assert_eq!(m.workers.len(), 1, "one name, one worker: a tag names one");
+        let vitals = Vitals { cpu: 12, memory: 50, battery: Some(80), jobs: 1, at: 5 };
+        let said = |said| Action::WorkerSaid { worker: WorkerId(9), said };
+        m.update(said(Said::Vitals(vitals)).sent_by(Origin::Worker(WorkerId(9))));
+        assert_eq!(m.workers[0].state(5), State::Busy);
+        m.update(Action::WorkerLost { worker: WorkerId(9), at: 100 }.sent_by(Origin::System));
+        assert_eq!(m.workers[0].state(100), State::Reconnecting);
+        let hello = Said::Hello {
+            os: Os::Windows,
+            arch: "aarch64".into(),
+            runners: vec![RunnerId::Claude, RunnerId::Codex],
+            aliases: Vec::new(),
+            policy_rev: 2,
+        };
+        // Another worker's word for it is refused, whole.
+        assert!(m.update(said(hello.clone()).sent_by(Origin::Worker(WorkerId(3)))).is_empty());
+        assert_eq!(m.workers[0].link, Link::Lost { since: 100 });
+        m.update(said(hello).sent_by(Origin::Worker(WorkerId(9))));
+        assert_eq!((m.workers[0].link, m.workers[0].policy_rev, m.workers[0].arch.as_str()), (Link::Up, 2, "aarch64"));
+        assert!(m.update(Action::WorkerRemove { worker: WorkerId(9) }.sent_by(Origin::Worker(WorkerId(9)))).is_empty());
+        m.update(Action::WorkerRemove { worker: WorkerId(9) }.sent_by(Origin::User));
+        assert!(m.workers.is_empty());
+    }
+
+    #[test]
+    fn a_started_task_is_never_re_routed() {
+        let mut m = paired();
+        let id = m.file("fix it".into(), 3, crate::tasks::State::Captured);
+        let assign = |machine| Action::TaskMachine { task: id, machine };
+        assert!(m.update(assign(Some(WorkerId(9))).sent_by(Origin::Socket)).is_empty());
+        m.update(assign(Some(WorkerId(4))).sent_by(Origin::User));
+        assert_eq!(m.tasks.get(id).and_then(|t| t.machine), None, "no such worker");
+        m.update(assign(Some(WorkerId(9))).sent_by(Origin::User));
+        assert_eq!(m.tasks.get(id).and_then(|t| t.machine), Some(WorkerId(9)));
+        m.tasks.started(id, Some(1_000));
+        m.update(assign(None).sent_by(Origin::User));
+        assert_eq!(m.tasks.get(id).and_then(|t| t.machine), Some(WorkerId(9)));
+    }
+
+    #[test]
+    fn a_tag_in_the_users_line_picks_the_worker_and_is_kept() {
+        let mut m = paired();
+        let app =
+            crate::repos::Repo { name: "app".into(), path: "/code/app".into(), branch: None, worktrees: Vec::new() };
+        m.repos.push(app);
+        let draft = m.draft("build the .exe %atlas >app");
+        assert_eq!((draft.title.as_str(), draft.machine.as_deref()), ("build the .exe", Some("atlas")));
+        assert_eq!(m.machine_for(&draft).reason, "→ atlas · tagged");
+        assert_eq!(m.machine_for(&m.draft("build the .exe >app")).reason, "→ atlas · mentions .exe");
+        // A tag of a worker without the repository leaves it here, and says why.
+        assert_eq!(m.machine_for(&m.draft("fix it %atlas")).reason, "→ this Mac · atlas needs a repository");
+        m.update(Action::OpenCompose { text: "build the .exe %atlas >app".into() });
+        m.update(Action::ComposeSubmit { open: false });
+        let task = m.tasks.list.last().cloned();
+        assert_eq!(task.as_ref().and_then(|t| t.machine), Some(WorkerId(9)));
+        let json = serde_json::to_value(&task).unwrap_or_default();
+        assert_eq!(json["machine"], 9);
+        let back: crate::tasks::Task = serde_json::from_value(json).expect("a task file");
+        assert_eq!(back.machine, Some(WorkerId(9)));
+        // A suggestion alone moves nothing.
+        m.update(Action::OpenCompose { text: "build the .exe >app".into() });
+        m.update(Action::ComposeSubmit { open: false });
+        assert_eq!(m.tasks.list.last().and_then(|t| t.machine), None);
+        // With the flag off, `%atlas` is a word of the title.
+        m.update(
+            Action::SetFeatures { features: Features::all().with(Feature::Workers, false) }.sent_by(Origin::System),
+        );
+        assert_eq!(m.draft("build it %atlas").title, "build it %atlas");
+    }
+}

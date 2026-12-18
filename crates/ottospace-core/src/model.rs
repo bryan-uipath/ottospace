@@ -283,7 +283,7 @@ impl Confirm {
             ("q", Origin::User) if cmd => Some(Action::QuitConfirm),
             ("escape", _) if plain => Some(Action::QuitCancel),
             (_, Origin::User) => Some(Action::QuitCancel),
-            (_, Origin::Socket | Origin::System | Origin::Remote(_)) => None,
+            (_, Origin::Socket | Origin::System | Origin::Remote(_) | Origin::Worker(_)) => None,
         }
     }
 
@@ -1403,6 +1403,29 @@ pub enum Action {
     /// The power source, at launch and on each change. The shell's alone.
     SetPower {
         power: crate::awake::Power,
+    },
+    /// The user paired a worker (`workers` flag): it joins the list, its link up.
+    WorkerPaired {
+        worker: crate::workers::Worker,
+    },
+    /// The user removed a worker: it leaves the list. Its tasks keep their machine.
+    WorkerRemove {
+        worker: crate::workers::WorkerId,
+    },
+    /// What a worker says of itself, from that worker alone.
+    WorkerSaid {
+        worker: crate::workers::WorkerId,
+        said: crate::workers::Said,
+    },
+    /// A worker's link dropped at `at`. The shell's alone.
+    WorkerLost {
+        worker: crate::workers::WorkerId,
+        at: u64,
+    },
+    /// The user's choice of where a task runs: `None` this Mac. A started task stays where it is.
+    TaskMachine {
+        task: TaskId,
+        machine: Option<crate::workers::WorkerId>,
     },
     /// Open the new-task box, with `text` already in it (an agent's draft for the user to edit).
     OpenCompose {
@@ -3342,6 +3365,8 @@ pub enum Origin {
     System,
     /// A device on the network (`remote` flag, `remote::refusal`): only what its grants name.
     Remote(remote::Grants),
+    /// A paired worker (`workers` flag, `workers::refusal`): its own status alone.
+    Worker(crate::workers::WorkerId),
 }
 
 /// An action and who sent it: what `Model::update` takes.
@@ -3823,7 +3848,12 @@ impl Action {
             | Action::QuickPill { .. }
             | Action::Awake { .. }
             | Action::AwakeUnlocked { .. }
-            | Action::SetPower { .. } => false,
+            | Action::SetPower { .. }
+            | Action::WorkerPaired { .. }
+            | Action::WorkerRemove { .. }
+            | Action::WorkerSaid { .. }
+            | Action::WorkerLost { .. }
+            | Action::TaskMachine { .. } => false,
             | Action::SetAgents { .. }
             | Action::ComposeEnter
             | Action::AgentStarted { .. }
@@ -4096,6 +4126,11 @@ impl Action {
             | Action::AppOpen { .. }
             | Action::LayoutUndo => Some(Feature::DesktopTools),
             Action::AskBarOpen | Action::AskBarClose | Action::AskBarSubmit { .. } => Some(Feature::Ask),
+            Action::WorkerPaired { .. }
+            | Action::WorkerRemove { .. }
+            | Action::WorkerSaid { .. }
+            | Action::WorkerLost { .. }
+            | Action::TaskMachine { .. } => Some(Feature::Workers),
             Action::RemoteAnswer { .. }
             | Action::RemoteInput { .. }
             | Action::RemoteMessage { .. }
@@ -5513,6 +5548,7 @@ mod review;
 pub mod slots;
 mod transcribe;
 mod viewer;
+mod workers;
 pub mod worktrees;
 pub mod zoom;
 pub(crate) use worktrees::subagent_path;
@@ -5906,6 +5942,9 @@ pub struct Model {
     /// The cookie import dialog (`cookie_import`), while open. Never in the state: its sites are the user's.
     #[serde(skip)]
     pub cookie_import: Option<crate::cookie_import::Dialog>,
+    /// The paired workers (`workers` flag), in pairing order.
+    #[serde(skip)]
+    pub workers: Vec<crate::workers::Worker>,
     #[serde(skip)]
     cookie_import_asks: u64,
     /// The clone on its way, the dialog open or not; and the last clone's id.
@@ -6335,6 +6374,7 @@ impl Default for Model {
             swept: None,
             clone: None,
             cookie_import: None,
+            workers: Vec::new(),
             cookie_import_asks: 0,
             cloning: None,
             clone_asks: 0,
@@ -6592,7 +6632,7 @@ impl Model {
         if let Action::CloseTabAsked { .. } = action {
             return self.refusal(&self.close_tab_asked(action.clone().sent_by(origin)).action, origin);
         }
-        if let Some(why) = remote::refusal(action, origin) {
+        if let Some(why) = remote::refusal(action, origin).or(crate::workers::refusal(action, origin)) {
             return Some(why);
         }
         if let Some(why) = self.desktop_refusal(action, origin).or(self.ask_bar_refusal(action, origin)) {
@@ -7511,7 +7551,9 @@ impl Model {
         let sent = sent.into();
         // A remote device's action outside its grants, or a remote action from anyone else, is
         // refused before anything reads it.
-        if remote::refusal(&sent.action, sent.origin).is_some() {
+        if remote::refusal(&sent.action, sent.origin).is_some()
+            || crate::workers::refusal(&sent.action, sent.origin).is_some()
+        {
             return Vec::new();
         }
         let sent = self.done_new_task(self.close_tab_asked(self.space_click(self.app_wheel(sent))));
@@ -10443,6 +10485,11 @@ impl Model {
             }
             Action::SetPower { power } if !self.by_user => self.awake.power = power,
             Action::SetPower { .. } => {}
+            action @ (Action::WorkerPaired { .. }
+            | Action::WorkerRemove { .. }
+            | Action::WorkerSaid { .. }
+            | Action::WorkerLost { .. }
+            | Action::TaskMachine { .. }) => self.worker_act(action),
             // Only the instance that runs routines (it holds their folder) pauses them.
             Action::RoutinesPause { on, now } => {
                 if self.routines.on() && self.routines.pause(on, now.max(self.now)) {
@@ -11397,17 +11444,17 @@ impl Model {
     /// What `line` would file, given what was read for it. `captures`: the line is the box's
     /// own, and a `^name` may be one it kept. A line from a client is read without them.
     fn draft_knowing(&self, line: &str, known: &compose::Known, captures: bool) -> Draft {
-        let (repo, pointed) =
-            (|name: &str| self.repo_named(name).is_some(), |name: &str| self.pointed(name, captures).is_some());
-        compose::read(line, repo, pointed, &self.loaded(line, known, captures))
+        let (listed, pointed) =
+            (|mark: char, name: &str| self.tag_listed(mark, name), |name: &str| self.pointed(name, captures).is_some());
+        compose::read(line, listed, pointed, &self.loaded(line, known, captures))
     }
 
     /// `known`, with only the skills `line`'s runner loads: its `@agent`'s, else (the box's) the
     /// picked agent's, else the default's. `fix @codex $x` takes a Codex skill, `fix $x` a Claude one.
     fn loaded(&self, line: &str, known: &compose::Known, captures: bool) -> compose::Known {
-        let (repo, pointed) =
-            (|name: &str| self.repo_named(name).is_some(), |name: &str| self.pointed(name, captures).is_some());
-        let typed = compose::read(line, repo, pointed, known).agent;
+        let (listed, pointed) =
+            (|mark: char, name: &str| self.tag_listed(mark, name), |name: &str| self.pointed(name, captures).is_some());
+        let typed = compose::read(line, listed, pointed, known).agent;
         let agent = typed.or_else(|| self.compose_picked.agent.clone().filter(|_| captures));
         let names = known.names.loaded(self.agent_runner(agent.as_deref()));
         compose::Known { names, paths: known.paths.clone(), entries: Vec::new() }
@@ -11416,9 +11463,9 @@ impl Model {
     /// Where the tags of the line in the new-task box are: what it draws as understood.
     pub fn compose_spans(&self) -> Vec<compose::Span> {
         let Some(line) = self.compose_line() else { return Vec::new() };
-        let (repo, pointed) =
-            (|name: &str| self.repo_named(name).is_some(), |name: &str| self.pointed(name, true).is_some());
-        compose::read_spans(line, repo, pointed, &self.loaded(line, &self.known, true))
+        let (listed, pointed) =
+            (|mark: char, name: &str| self.tag_listed(mark, name), |name: &str| self.pointed(name, true).is_some());
+        compose::read_spans(line, listed, pointed, &self.loaded(line, &self.known, true))
     }
 
     /// Where the new-task box is drawn: in the right bar while a draft is collected there; else in
@@ -11733,9 +11780,9 @@ impl Model {
             word.strip_prefix(mark).is_some_and(|rest| compose::taggable(mark, rest))
         };
         // Only the title's tags: the body is text.
-        let (repo, pointed) =
-            (|name: &str| self.repo_named(name).is_some(), |name: &str| self.pointed(name, true).is_some());
-        let head = compose::read_body_start(line, repo, pointed, &self.known).unwrap_or(line.len());
+        let (listed, pointed) =
+            (|mark: char, name: &str| self.tag_listed(mark, name), |name: &str| self.pointed(name, true).is_some());
+        let head = compose::read_body_start(line, listed, pointed, &self.known).unwrap_or(line.len());
         let tags = compose::spaced(line).into_iter().filter(|word| word.start < head && tag(&line[word.clone()]));
         for word in tags {
             text.push_str(&line[at..word.start]);
@@ -11862,9 +11909,9 @@ impl Model {
     fn menu_key(&self) -> Option<(usize, char, String)> {
         let field = self.compose.as_ref()?;
         // In the body no tag is read: nothing to finish there.
-        let (repo, pointed) =
-            (|name: &str| self.repo_named(name).is_some(), |name: &str| self.pointed(name, true).is_some());
-        if compose::read_body_start(field.text(), repo, pointed, &self.known).is_some_and(|at| field.cursor() >= at) {
+        let (listed, pointed) =
+            (|mark: char, name: &str| self.tag_listed(mark, name), |name: &str| self.pointed(name, true).is_some());
+        if compose::read_body_start(field.text(), listed, pointed, &self.known).is_some_and(|at| field.cursor() >= at) {
             return None;
         }
         let before = &field.text()[..field.cursor()];
@@ -12158,7 +12205,10 @@ impl Model {
         let path = draft.repo.as_deref().and_then(|name| self.repo_named(name));
         // The folder the user took for the box's own line.
         let folder = self.compose_taken().filter(|_| own).map(|taken| taken.place.clone());
+        // Only the user's own line picks a worker.
+        let machine = self.tagged_machine(&draft).filter(|_| own && self.by_user && !self.compose_theirs);
         let id = self.file(draft.title, draft.priority.unwrap_or(3), State::Captured);
+        self.tasks.set_machine(id, machine);
         // The line as typed, for the first message's bubble; not a title made up for it.
         if !made_up {
             self.tasks.set_line(id, line);
@@ -13898,6 +13948,15 @@ impl Model {
     /// letters. Of two with one name, the first listed.
     fn repo_named(&self, name: &str) -> Option<String> {
         self.repo_names().find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, path)| path.to_string())
+    }
+
+    /// Whether a `>name` names a listed repository, or a `%name` a paired worker.
+    fn tag_listed(&self, mark: char, name: &str) -> bool {
+        match mark {
+            '>' => self.repo_named(name).is_some(),
+            '%' => self.worker_named(name).is_some(),
+            _ => false,
+        }
     }
 
     /// The text field that is open, and whose it is: a mark's name being typed, the picker's
@@ -15718,6 +15777,11 @@ mod tests {
         Action::Awake { .. },
         Action::AwakeUnlocked { .. },
         Action::SetPower { .. },
+        Action::WorkerPaired { .. },
+        Action::WorkerRemove { .. },
+        Action::WorkerSaid { .. },
+        Action::WorkerLost { .. },
+        Action::TaskMachine { .. },
         Action::RoutineArmsChanged,
         Action::RoutineVerdict { .. },
         Action::SetCalendar { .. },
@@ -15879,6 +15943,20 @@ mod tests {
         Action::OfferList { .. },
         Action::OfferGone { .. }
     );
+
+    fn sample_worker() -> crate::workers::Worker {
+        crate::workers::Worker {
+            id: crate::workers::WorkerId(1),
+            name: "atlas".into(),
+            os: crate::workers::Os::Windows,
+            arch: "x86_64".into(),
+            link: crate::workers::Link::Up,
+            runners: Vec::new(),
+            aliases: Vec::new(),
+            policy_rev: 0,
+            vitals: None,
+        }
+    }
 
     /// One of each action.
     fn samples() -> Vec<Action> {
@@ -16286,6 +16364,20 @@ mod tests {
             Action::Awake { mode: crate::awake::Mode::On { until: 60_000, hours: 1 } },
             Action::AwakeUnlocked { on: false },
             Action::SetPower { power: crate::awake::Power::Battery },
+            Action::WorkerPaired { worker: sample_worker() },
+            Action::WorkerRemove { worker: crate::workers::WorkerId(1) },
+            Action::WorkerSaid {
+                worker: crate::workers::WorkerId(1),
+                said: crate::workers::Said::Vitals(crate::workers::Vitals {
+                    cpu: 1,
+                    memory: 1,
+                    battery: None,
+                    jobs: 0,
+                    at: 0,
+                }),
+            },
+            Action::WorkerLost { worker: crate::workers::WorkerId(1), at: 0 },
+            Action::TaskMachine { task: 1, machine: None },
             Action::RoutineArmsChanged,
             Action::RoutineVerdict { task: 1, text: None, report: None },
             Action::RestoreProjects { placed: Vec::new(), used: Vec::new() },
@@ -17009,6 +17101,13 @@ mod tests {
                 sneak(&mut m, 3);
                 let refused = match action {
                     _ if remote::sent_by_devices(action) => Some(remote::REMOTES_ALONE),
+                    Action::WorkerSaid { .. } => Some(crate::workers::WORKERS_ALONE),
+                    Action::WorkerPaired { .. } | Action::WorkerRemove { .. } | Action::TaskMachine { .. }
+                        if origin != Origin::User =>
+                    {
+                        Some(crate::workers::USERS_ALONE)
+                    }
+                    Action::WorkerLost { .. } if origin != Origin::System => Some(crate::workers::SHELLS_ALONE),
                     Action::TaskNamed { .. } | Action::TaskNeeds { .. } | Action::TaskSummarized { .. }
                         if origin == Origin::Socket =>
                     {
@@ -17260,6 +17359,8 @@ mod tests {
                     Action::NoticeDismiss { .. } => false,
                     // A device's alone: refused from anyone else.
                     _ if remote::sent_by_devices(action) => false,
+                    // A worker's status, a pairing or a lost link from the wrong sender.
+                    _ if crate::workers::refusal(action, origin).is_some() => false,
                     // Of a feature off (`pane_tabs` in these tests): it does nothing.
                     _ if action.feature().is_some_and(|feature| !m.features.on(feature)) => false,
                     _ => origin == Origin::User,
@@ -26706,6 +26807,13 @@ mod tests {
                 let user = origin == Origin::User;
                 let refused = match action {
                     _ if remote::sent_by_devices(action) => Some(remote::REMOTES_ALONE),
+                    Action::WorkerSaid { .. } => Some(crate::workers::WORKERS_ALONE),
+                    Action::WorkerPaired { .. } | Action::WorkerRemove { .. } | Action::TaskMachine { .. }
+                        if origin != Origin::User =>
+                    {
+                        Some(crate::workers::USERS_ALONE)
+                    }
+                    Action::WorkerLost { .. } if origin != Origin::System => Some(crate::workers::SHELLS_ALONE),
                     Action::TaskNamed { .. } | Action::TaskNeeds { .. } | Action::TaskSummarized { .. }
                         if origin == Origin::Socket =>
                     {
