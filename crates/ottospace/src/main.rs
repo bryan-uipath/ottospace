@@ -2047,6 +2047,7 @@ impl Workspace {
                         this.take_worktrees(window, cx);
                         this.take_clones(window, cx);
                         this.take_curtain_answers(window, cx);
+                        this.sync_curtain_covers(cx);
                         this.take_cookie_news(window, cx);
                         this.tell_day(window, cx);
                         this.tick_prs(window, cx);
@@ -5641,6 +5642,13 @@ impl Workspace {
             // Test runs only: what a copy or paste lights while its notice shows (`Clip::lights`;
             // the pulse is its first `PULSE_MS`): the cells, by (row, first column, last column),
             // and whether the pane's border. Null outside a test run.
+            // Test runs only: the Curtain's windows a run would open (it opens none), one per
+            // display in screen order: its frame, whether it shows the prompt, blurred behind or not.
+            "curtain_covers": std::env::var_os("OTTOSPACE_E2E").map(|_| {
+                let blur = curtain::blurred();
+                let covers = self.model.curtain_covers().into_iter();
+                covers.map(|c| serde_json::json!({"frame": curtain::rect(c.frame), "prompt": c.prompt, "blur": blur})).collect::<Vec<_>>()
+            }),
             "clip_lights": std::env::var_os("OTTOSPACE_E2E").and_then(|_| {
                 let (lit, _) = self.model.clip.as_ref().and_then(|clip| self.clip_lights(clip.pane?))?;
                 Some(serde_json::json!({"cells": lit.cells, "ring": lit.ring}))

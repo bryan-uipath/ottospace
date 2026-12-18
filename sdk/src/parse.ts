@@ -3521,6 +3521,12 @@ export function snapshot(value: unknown): Snapshot {
     offer_rects: orNull(map(rect))(o.offer_rects, "offer_rects"),
     ax_mode_rects: orNull(map(rect))(o.ax_mode_rects, "ax_mode_rects"),
     heading_rects: orNull(map(rect))(o.heading_rects, "heading_rects"),
+    curtain_covers: orNull(
+      list((value, at) => {
+        const c = fields(value, at);
+        return { frame: rect(c.frame, `${at}.frame`), prompt: bool(c.prompt, `${at}.prompt`), blur: bool(c.blur, `${at}.blur`) };
+      }),
+    )(o.curtain_covers, "curtain_covers"),
     clip_lights: orNull((value, at) => {
       const lit = fields(value, at);
       return { cells: list(triple)(lit.cells, `${at}.cells`), ring: bool(lit.ring, `${at}.ring`) };

@@ -6,6 +6,7 @@
 use serde::Serialize;
 
 use crate::awake::Hold;
+use crate::ax::Frame;
 use crate::features::Feature;
 use crate::model::{Effect, Model};
 
@@ -24,6 +25,14 @@ pub struct Curtain {
     pub prompt_until: Option<u64>,
     /// The system was asked for a prompt the user opened: its answer lifts the Curtain, or not.
     pub asking: bool,
+}
+
+/// One of the Curtain's windows: a display's whole frame, and whether it shows the counts and
+/// the prompt (the main window's display: the person is in front of it).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct Cover {
+    pub frame: Frame,
+    pub prompt: bool,
 }
 
 impl Curtain {
@@ -75,6 +84,16 @@ impl Model {
     /// When a `Tick` is due to close the prompt.
     pub(crate) fn curtain_ends(&self) -> Option<u64> {
         self.curtain.and_then(|c| c.prompt_until).filter(|_| self.features.on(Feature::Curtain))
+    }
+
+    /// While it is up, a window over each display, in screen order; the counts and prompt on the
+    /// main window's display, else the first. None while it is down, or no display is known.
+    pub fn curtain_covers(&self) -> Vec<Cover> {
+        if self.curtain.is_none() || !self.features.on(Feature::Curtain) {
+            return Vec::new();
+        }
+        let prompt = self.main_display().unwrap_or(0);
+        self.displays().iter().enumerate().map(|(at, d)| Cover { frame: d.frame, prompt: at == prompt }).collect()
     }
 
     /// While it is up the display stays on and unlocked, whatever Stay awake's pick.
@@ -217,6 +236,33 @@ mod tests {
         let lifted = m.update(Action::CurtainAnswer { since: 1_000, ok: true }.sent_by(Origin::System));
         assert_eq!((holds(&lifted), m.awake.held), (vec![], Hold::Unlocked), "Stay awake's On still holds");
         assert!(Hold::None < Hold::System && Hold::System < Hold::Unlocked);
+    }
+
+    #[test]
+    fn a_window_over_each_display_follows_them_the_prompt_on_the_main_ones() {
+        use crate::model::displays::Display;
+        let display =
+            |uid: &str, x: f64| Display { uid: uid.into(), frame: Frame::new(x, 0., 1728., 1117.), scale: 2. };
+        let set = |m: &mut Model, displays: Vec<Display>, main: &str| {
+            m.update(Action::SetDisplays { displays, main: Some(main.into()) }.sent_by(Origin::System));
+        };
+        let prompts = |m: &Model| m.curtain_covers().iter().map(|c| c.prompt).collect::<Vec<_>>();
+        let mut m = Model::default();
+        set(&mut m, vec![display("a", 0.)], "a");
+        assert!(m.curtain_covers().is_empty(), "down: none");
+        up(&mut m);
+        assert_eq!(m.curtain_covers(), [Cover { frame: Frame::new(0., 0., 1728., 1117.), prompt: true }]);
+        // One plugged in to the left, the main window still on "a": its prompt stays there.
+        set(&mut m, vec![display("a", 0.), display("b", -1728.)], "a");
+        assert_eq!(prompts(&m), [false, true], "screen order: b, then a");
+        assert_eq!(m.curtain_covers()[0].frame.x, -1728.);
+        // Unplugged again, and the main window's display not known: the first holds it.
+        set(&mut m, vec![display("b", -1728.)], "gone");
+        assert_eq!(prompts(&m), [true]);
+        m.update(
+            Action::SetFeatures { features: Features::all().with(Feature::Curtain, false) }.sent_by(Origin::System),
+        );
+        assert!(m.curtain_covers().is_empty(), "its flag off: lifted");
     }
 
     #[test]

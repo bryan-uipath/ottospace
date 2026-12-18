@@ -6,11 +6,12 @@ use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicPtr, Ordering};
 use objc2::ffi::{class_addMethod, class_getInstanceMethod, method_getImplementation};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
-use objc2::{AnyThread, MainThreadMarker, msg_send, sel};
+use objc2::{AnyThread, MainThreadMarker, MainThreadOnly, msg_send, sel};
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationPolicy, NSApplicationPresentationOptions, NSEvent, NSEventModifierFlags,
-    NSEventType, NSFloatingWindowLevel, NSImage, NSScreen, NSView, NSWindow, NSWindowCollectionBehavior,
-    NSWindowOcclusionState,
+    NSAutoresizingMaskOptions, NSEventType, NSFloatingWindowLevel, NSImage, NSModalPanelWindowLevel, NSScreen,
+    NSScreenSaverWindowLevel, NSView, NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState,
+    NSVisualEffectView, NSWindow, NSWindowCollectionBehavior, NSWindowOcclusionState, NSWindowOrderingMode,
 };
 use objc2_core_foundation::CGPoint;
 use objc2_core_graphics::{CGEvent, CGEventField, CGEventFlags, CGEventType, CGMouseButton, CGScrollEventUnit};
@@ -473,6 +474,54 @@ pub unsafe fn float_panel(ns_view: *mut c_void) {
             behavior | NSWindowCollectionBehavior::Managed | NSWindowCollectionBehavior::IgnoresCycle,
         );
     }
+}
+
+/// A window of the Curtain's (`curtain`): over every app, the menu bar, full-screen apps and
+/// every Space; out of the window cycle; a click never makes it key, so the keys stay with
+/// ottospace's window. With `blur`, what is behind it shows blurred under what it draws (a
+/// behind-window `NSVisualEffectView` beneath its content).
+///
+/// # Safety
+/// `ns_view` must point to a live `NSView`, and this must run on the main thread.
+pub unsafe fn curtain_panel(ns_view: *mut c_void, blur: bool) {
+    let Some(mtm) = MainThreadMarker::new() else { return };
+    let view = unsafe { &*(ns_view as *const NSView) };
+    let Some(window) = view.window() else { return };
+    window.setLevel(NSScreenSaverWindowLevel);
+    window.setHidesOnDeactivate(false);
+    let _: () = unsafe { msg_send![&*window, setBecomesKeyOnlyIfNeeded: true] };
+    window.setCollectionBehavior(
+        NSWindowCollectionBehavior::CanJoinAllSpaces
+            | NSWindowCollectionBehavior::Stationary
+            | NSWindowCollectionBehavior::FullScreenAuxiliary
+            | NSWindowCollectionBehavior::IgnoresCycle,
+    );
+    let (Some(content), true) = (window.contentView(), blur) else { return };
+    // Beside GPUI's view in the window's frame, under it: GPUI's view hosts a layer of its own.
+    let Some(frame) = (unsafe { content.superview() }) else { return };
+    let effect = NSVisualEffectView::initWithFrame(NSVisualEffectView::alloc(mtm), frame.bounds());
+    effect.setMaterial(NSVisualEffectMaterial::HUDWindow);
+    effect.setBlendingMode(NSVisualEffectBlendingMode::BehindWindow);
+    effect.setState(NSVisualEffectState::Active);
+    effect.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable);
+    frame.addSubview_positioned_relativeTo(&effect, NSWindowOrderingMode::Below, Some(&content));
+}
+
+/// While macOS asks for Touch ID or the password, the Curtain's windows go below its sheet (and
+/// the menu bar's), still over every app's window; at screen-saver level again after.
+///
+/// # Safety
+/// As `curtain_panel`.
+pub unsafe fn curtain_asking(ns_view: *mut c_void, asking: bool) {
+    let view = unsafe { &*(ns_view as *const NSView) };
+    if let Some(window) = view.window() {
+        window.setLevel(if asking { NSModalPanelWindowLevel - 1 } else { NSScreenSaverWindowLevel });
+    }
+}
+
+/// The system's Reduce Transparency.
+pub fn reduce_transparency() -> bool {
+    objc2_app_kit::NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceTransparency()
 }
 
 /// Whether the view's window is on the Space shown.

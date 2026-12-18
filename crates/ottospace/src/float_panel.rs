@@ -42,12 +42,19 @@ pub(crate) struct Panel {
     frame: Option<Frame>,
     /// Where its parts are drawn, from the panel's top left.
     pub(crate) marks: Marks,
+    /// One of the Curtain's (`ottospace_mac::window::curtain_panel`), blurred behind or not: else over a live app.
+    pub(crate) cover: Option<bool>,
 }
 
 impl Panel {
     /// Where it shows, while it is open or opening.
     pub(crate) fn frame(&self) -> Option<Frame> {
         self.frame.filter(|_| self.handle.is_some() || self.opening)
+    }
+
+    /// Its window, while open.
+    pub(crate) fn handle(&self) -> Option<AnyWindowHandle> {
+        self.handle
     }
 
     /// Where it shows, once it has drawn what it shows (its marks noted).
@@ -127,13 +134,17 @@ fn open(ws: WeakEntity<Workspace>, frame: Frame, at: usize, draw: Draw, slot: Sl
         ..Default::default()
     };
     let view = ws.clone();
+    let cover = ws.update(cx, |ws, _| slot(ws, at).cover).ok().flatten();
     let opened = cx.open_window(options, move |_, cx| cx.new(|_| View { ws: view, draw, at }));
     let handle: Option<AnyWindowHandle> = opened.ok().map(Into::into);
     if let Some(handle) = handle {
         let _ = handle.update(cx, |_, window, _| {
             if let Some(view) = ns_view(window) {
                 // SAFETY: GPUI's own view, on the main thread. Over other apps' windows, then placed.
-                unsafe { ottospace_mac::window::float_panel(view) };
+                match cover {
+                    Some(blur) => unsafe { ottospace_mac::window::curtain_panel(view, blur) },
+                    None => unsafe { ottospace_mac::window::float_panel(view) },
+                }
             }
         });
         place(handle, frame, cx);
