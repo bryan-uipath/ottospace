@@ -704,7 +704,7 @@ impl Workspace {
             }
         };
         if let Err(err) = native.driver.send(input) {
-            self.broke(format!("claude: {err}"));
+            self.broke(err.to_string());
             return !sends;
         }
         true
