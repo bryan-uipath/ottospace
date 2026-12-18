@@ -48,15 +48,16 @@ impl Model {
             curtain.prompt_until = Some(now.saturating_add(PROMPT_MS));
             if !curtain.asking {
                 curtain.asking = true;
-                effects.push(Effect::CurtainAsk);
+                effects.push(Effect::CurtainAsk { since: curtain.since });
             }
         }
     }
 
-    /// The system's answer, to an ask the user's prompt made: yes lifts it at once, no keeps it
-    /// (the next key asks again). An answer no prompt asked for does nothing.
-    pub(crate) fn curtain_answer(&mut self, ok: bool) {
-        if let Some(curtain) = self.curtain.as_mut().filter(|c| c.asking) {
+    /// The system's answer, to an ask the user's prompt made of this Curtain: yes lifts it at
+    /// once, no keeps it (the next key asks again). An answer no prompt asked for, or one for a
+    /// Curtain drawn before, does nothing.
+    pub(crate) fn curtain_answer(&mut self, since: u64, ok: bool) {
+        if let Some(curtain) = self.curtain.as_mut().filter(|c| c.asking && c.since == since) {
             curtain.asking = false;
             if ok {
                 self.curtain = None;
@@ -108,7 +109,7 @@ mod tests {
         }
         up(&mut m);
         let asked = m.update(Action::CurtainStir { now: 2_000 }.sent_by(Origin::Socket));
-        assert!(!asked.contains(&Effect::CurtainAsk), "a client's key opens no prompt");
+        assert!(!asked.contains(&Effect::CurtainAsk { since: 1_000 }), "a client's key opens no prompt");
         assert_eq!(m.curtain.and_then(|c| c.prompt_until), None);
     }
 
@@ -117,11 +118,11 @@ mod tests {
         let mut m = Model::default();
         up(&mut m);
         let first = m.update(Action::CurtainStir { now: 2_000 }.sent_by(Origin::User));
-        assert!(first.contains(&Effect::CurtainAsk), "{first:?}");
+        assert!(first.contains(&Effect::CurtainAsk { since: 1_000 }), "{first:?}");
         let curtain = m.curtain.expect("up");
         assert!(curtain.prompt(2_000) && curtain.asking);
         let again = m.update(Action::CurtainStir { now: 4_000 }.sent_by(Origin::User));
-        assert!(!again.contains(&Effect::CurtainAsk), "asked already: not twice");
+        assert!(!again.contains(&Effect::CurtainAsk { since: 1_000 }), "asked already: not twice");
         assert_eq!(m.curtain.and_then(|c| c.prompt_until), Some(4_000 + PROMPT_MS), "kept open");
     }
 
@@ -130,20 +131,20 @@ mod tests {
         let mut m = Model::default();
         up(&mut m);
         // No prompt asked: an answer does nothing.
-        m.update(Action::CurtainAnswer { ok: true }.sent_by(Origin::System));
+        m.update(Action::CurtainAnswer { since: 1_000, ok: true }.sent_by(Origin::System));
         assert!(m.curtain.is_some(), "no ask out");
         m.update(Action::CurtainStir { now: 2_000 }.sent_by(Origin::User));
-        assert_eq!(m.refusal(&Action::CurtainAnswer { ok: true }, Origin::Socket), Some(SYSTEMS_ALONE));
+        assert_eq!(m.refusal(&Action::CurtainAnswer { since: 1_000, ok: true }, Origin::Socket), Some(SYSTEMS_ALONE));
         for origin in [Origin::User, Origin::Socket] {
-            m.update(Action::CurtainAnswer { ok: true }.sent_by(origin));
+            m.update(Action::CurtainAnswer { since: 1_000, ok: true }.sent_by(origin));
             assert!(m.curtain.is_some(), "{origin:?} lifts nothing");
         }
-        m.update(Action::CurtainAnswer { ok: false }.sent_by(Origin::System));
+        m.update(Action::CurtainAnswer { since: 1_000, ok: false }.sent_by(Origin::System));
         let curtain = m.curtain.expect("a no keeps it up");
         assert!(!curtain.asking, "the next key asks again");
         let asked = m.update(Action::CurtainStir { now: 3_000 }.sent_by(Origin::User));
-        assert!(asked.contains(&Effect::CurtainAsk));
-        m.update(Action::CurtainAnswer { ok: true }.sent_by(Origin::System));
+        assert!(asked.contains(&Effect::CurtainAsk { since: 1_000 }));
+        m.update(Action::CurtainAnswer { since: 1_000, ok: true }.sent_by(Origin::System));
         assert_eq!(m.curtain, None, "lifted at once");
     }
 
@@ -160,6 +161,24 @@ mod tests {
     }
 
     #[test]
+    fn an_answer_to_a_curtain_drawn_before_lifts_none() {
+        let mut m = Model::default();
+        up(&mut m);
+        m.update(Action::CurtainStir { now: 2_000 }.sent_by(Origin::User));
+        // Its flag off and on, drawn again and asked again: the first ask's yes comes late.
+        m.update(
+            Action::SetFeatures { features: Features::all().with(Feature::Curtain, false) }.sent_by(Origin::System),
+        );
+        m.update(Action::SetFeatures { features: Features::all() }.sent_by(Origin::System));
+        m.update(Action::CurtainDraw { now: 3_000 }.sent_by(Origin::User));
+        m.update(Action::CurtainStir { now: 3_500 }.sent_by(Origin::User));
+        m.update(Action::CurtainAnswer { since: 1_000, ok: true }.sent_by(Origin::System));
+        assert!(m.curtain.is_some_and(|c| c.asking), "the old ask's yes lifts none");
+        m.update(Action::CurtainAnswer { since: 3_000, ok: true }.sent_by(Origin::System));
+        assert_eq!(m.curtain, None);
+    }
+
+    #[test]
     fn the_prompt_closes_on_its_tick_and_a_late_answer_still_lifts() {
         let mut m = Model::default();
         up(&mut m);
@@ -169,7 +188,7 @@ mod tests {
         let curtain = m.curtain.expect("up");
         assert_eq!(curtain.prompt_until, None, "closed");
         assert_eq!(m.curtain_ends(), None);
-        m.update(Action::CurtainAnswer { ok: true }.sent_by(Origin::System));
+        m.update(Action::CurtainAnswer { since: 1_000, ok: true }.sent_by(Origin::System));
         assert_eq!(m.curtain, None, "the person answered the system's sheet after the prompt closed");
     }
 
@@ -184,18 +203,18 @@ mod tests {
         let off = m.update(Action::SetFeatures { features: awake_off }.sent_by(Origin::System));
         assert_eq!((holds(&off), m.awake.held), (vec![], Hold::Unlocked), "Stay awake's flag off: held");
         m.update(Action::CurtainStir { now: 2_000 }.sent_by(Origin::User));
-        let lifted = m.update(Action::CurtainAnswer { ok: true }.sent_by(Origin::System));
+        let lifted = m.update(Action::CurtainAnswer { since: 1_000, ok: true }.sent_by(Origin::System));
         assert_eq!(holds(&lifted), [Hold::None], "lifted: released");
     }
 
     #[test]
     fn stay_awakes_hold_wins_when_it_is_the_stronger() {
         let mut m = Model::default();
-        m.update(Action::Awake { mode: Mode::On { until: 60_000 } }.sent_by(Origin::User));
+        m.update(Action::Awake { mode: Mode::On { until: 60_000, hours: 1 } }.sent_by(Origin::User));
         assert_eq!(m.awake.held, Hold::Unlocked);
         up(&mut m);
         m.update(Action::CurtainStir { now: 2_000 }.sent_by(Origin::User));
-        let lifted = m.update(Action::CurtainAnswer { ok: true }.sent_by(Origin::System));
+        let lifted = m.update(Action::CurtainAnswer { since: 1_000, ok: true }.sent_by(Origin::System));
         assert_eq!((holds(&lifted), m.awake.held), (vec![], Hold::Unlocked), "Stay awake's On still holds");
         assert!(Hold::None < Hold::System && Hold::System < Hold::Unlocked);
     }

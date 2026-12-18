@@ -13968,7 +13968,11 @@ fn the_curtain_takes_every_key_and_only_the_systems_yes_lifts_it() {
     assert_eq!(state(&otto)["curtain"]["asking"], false);
     otto.call(json!({"cmd": "key", "keys": "y"}));
     assert_eq!(asks(&otto), 1, "a client's key asks nothing");
-    otto.user_click([200., 200.]);
+    // A right click asks too: any button.
+    let right =
+        |action: &str| json!({"cmd": "mouse", "action": action, "x": 200, "y": 200, "button": "right", "as": "user"});
+    otto.call(right("down"));
+    otto.call(right("up"));
     assert_eq!(asks(&otto), 2, "the user's click asks again");
     // Its yes lifts it; the user's keys reach the terminal again.
     otto.call(json!({"cmd": "auth_answer", "ok": true}));

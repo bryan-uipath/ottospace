@@ -5,7 +5,7 @@
 
 use std::sync::mpsc::{Receiver, Sender, channel};
 
-use gpui::{Context, InteractiveElement, IntoElement, MouseButton, ParentElement, Styled, Window, div, px, rgb};
+use gpui::{Context, InteractiveElement, IntoElement, ParentElement, Styled, Window, div, px, rgb};
 use ottospace_core::curtain::Curtain;
 use ottospace_core::{Action, Origin, theme};
 
@@ -13,8 +13,9 @@ use crate::{Workspace, now_ms};
 
 /// The system's answers, from LocalAuthentication's thread to the loop.
 pub struct Answers {
-    send: Sender<bool>,
-    take: Receiver<bool>,
+    /// Each answer with the `since` of the Curtain it was asked for.
+    send: Sender<(u64, bool)>,
+    take: Receiver<(u64, bool)>,
     /// Asks made (`counts.auth_asks`).
     pub asks: u64,
 }
@@ -28,29 +29,29 @@ impl Default for Answers {
 
 impl Workspace {
     /// `Effect::CurtainAsk`: macOS asks for Touch ID or the password. A test run only counts it.
-    pub(crate) fn curtain_ask(&mut self) {
+    pub(crate) fn curtain_ask(&mut self, since: u64) {
         self.curtain.asks += 1;
         if std::env::var_os("OTTOSPACE_E2E").is_some() {
             return;
         }
         let send = self.curtain.send.clone();
         ottospace_mac::auth::ask("lift the Curtain", move |ok| {
-            let _ = send.send(ok);
+            let _ = send.send((since, ok));
             ottospace_mac::wake::post();
         });
     }
 
     /// The system's answers come to the core as the system's.
     pub(crate) fn take_curtain_answers(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let answers: Vec<bool> = self.curtain.take.try_iter().collect();
-        for ok in answers {
-            self.curtain_answered(ok, window, cx);
+        let answers: Vec<(u64, bool)> = self.curtain.take.try_iter().collect();
+        for (since, ok) in answers {
+            self.curtain_answered(since, ok, window, cx);
         }
     }
 
     /// An answer to the ask out: `auth_answer` in a test run, else LocalAuthentication's.
-    pub(crate) fn curtain_answered(&mut self, ok: bool, window: &Window, cx: &mut Context<Self>) {
-        self.dispatch(Action::CurtainAnswer { ok }, Origin::System, window, cx);
+    pub(crate) fn curtain_answered(&mut self, since: u64, ok: bool, window: &Window, cx: &mut Context<Self>) {
+        self.dispatch(Action::CurtainAnswer { since, ok }, Origin::System, window, cx);
         cx.notify();
     }
 
@@ -70,7 +71,7 @@ impl Workspace {
         let counts = self.model.agents().text(false);
         let prompt = curtain.prompt(now_ms());
         let line = |text: String, color: u32| div().text_size(px(theme::TEXT_SM)).text_color(rgb(color)).child(text);
-        div()
+        let curtain = div()
             .id("curtain")
             .absolute()
             .inset_0()
@@ -81,14 +82,11 @@ impl Workspace {
             .items_center()
             .justify_center()
             .gap(px(theme::SPACE_3))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, window, cx| {
-                    this.dispatch(Action::CurtainStir { now: now_ms() }, this.input, window, cx);
-                    cx.stop_propagation();
-                    cx.notify();
-                }),
-            )
+            .on_any_mouse_down(cx.listener(|this, _, window, cx| {
+                this.dispatch(Action::CurtainStir { now: now_ms() }, this.input, window, cx);
+                cx.stop_propagation();
+                cx.notify();
+            }))
             .child(line(counts, theme::MUTED))
             .children(prompt.then(|| {
                 div()
@@ -100,6 +98,8 @@ impl Workspace {
                     .text_size(px(theme::TEXT_SM))
                     .text_color(rgb(theme::TEXT))
                     .child("Touch ID or your password lifts the Curtain")
-            }))
+            }));
+        // After every other deferred element (a picker's list, a dropdown): nothing draws over it.
+        gpui::deferred(curtain).with_priority(1)
     }
 }

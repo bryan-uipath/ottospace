@@ -1896,7 +1896,9 @@ impl Workspace {
                     // The green button, Window ▸ Zoom or a title bar double-click: only the user's hand.
                     // SAFETY: GPUI's own view, on the main thread.
                     let main = ns_view(window).map(|view| unsafe { ottospace_mac::window::number(view) });
-                    if ottospace_mac::window::take_zoom().is_some_and(|zoomed| main == Some(zoomed)) {
+                    // Under the Curtain the user's global keys, pinches and zoom are taken, never acted on.
+                    let covered = this.model.curtain.is_some();
+                    if ottospace_mac::window::take_zoom().is_some_and(|zoomed| main == Some(zoomed) && !covered) {
                         this.dispatch(Action::FillDisplay, Origin::User, window, cx);
                     }
                     if hotkey::take_press() {
@@ -1908,14 +1910,16 @@ impl Workspace {
                         this.modifier_changes(changes, window, cx);
                     }
                     let presses = ottospace_mac::right_option::take();
-                    if window.is_window_active() {
+                    if window.is_window_active() && !covered {
                         this.dictate_presses(presses, window, cx);
                     }
                     this.dictate_take(window, cx);
                     // Trackpad pinches over this window (GPUI delivers none): the user's own.
                     // SAFETY: GPUI's own view, on the main thread.
                     let here = ns_view(window).map(|view| unsafe { ottospace_mac::window::number(view) });
-                    for pinch in ottospace_mac::magnify::take().into_iter().filter(|p| Some(p.window) == here) {
+                    for pinch in
+                        ottospace_mac::magnify::take().into_iter().filter(|p| Some(p.window) == here && !covered)
+                    {
                         let at = point(px(pinch.x as f32), px(pinch.y as f32));
                         this.pinch(at, pinch.magnification as f32, Origin::User, window, cx);
                     }
@@ -1924,7 +1928,7 @@ impl Workspace {
                         this.cmd_taps = Default::default();
                     }
                     this.comment_tick(window, cx);
-                    if hotkey::take_capture() {
+                    if hotkey::take_capture() && !covered {
                         this.key_used(Binding::CaptureKey);
                         // From any app: ottospace comes forward with the picture to draw on.
                         this.error = this.capture_pane(None, Origin::User, window, cx).err();
@@ -2844,7 +2848,7 @@ impl Workspace {
                 Effect::MoveWindows { .. } | Effect::OpenApp { .. } | Effect::AskDispatch { .. } => {}
                 Effect::SaveFeature { feature, on } => self.save_feature(*feature, *on, cx),
                 Effect::KeepAwake { .. } => self.keep_awake(),
-                Effect::CurtainAsk => self.curtain_ask(),
+                Effect::CurtainAsk { since } => self.curtain_ask(*since),
                 Effect::SaveAwake { mode, unlocked } => self.save_awake(*mode, *unlocked),
                 Effect::SaveTasksView { view } => {
                     if let Err(why) = config::save_value("tasks_view", &serde_json::json!(view)) {
@@ -4124,7 +4128,8 @@ impl Workspace {
                 }
                 // A test run only: macOS's answer to the ask, as the system's.
                 Request::AuthAnswer { ok } => {
-                    self.curtain_answered(ok, window, cx);
+                    let since = self.model.curtain.map_or(0, |c| c.since);
+                    self.curtain_answered(since, ok, window, cx);
                     None
                 }
                 // A test run only: the Developer command's timed typing, as the user's.

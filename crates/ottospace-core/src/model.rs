@@ -1414,8 +1414,9 @@ pub enum Action {
     CurtainStir {
         now: u64,
     },
-    /// The system's answer to the Curtain's ask. The shell's alone.
+    /// The system's answer to the Curtain's ask, for the Curtain drawn at `since`. The shell's alone.
     CurtainAnswer {
+        since: u64,
         ok: bool,
     },
     /// The power source, at launch and on each change. The shell's alone.
@@ -4835,8 +4836,10 @@ pub enum Effect {
         hold: crate::awake::Hold,
     },
     /// Ask the system for the person (Touch ID or the password) to lift the Curtain: its answer
-    /// comes back as `CurtainAnswer`.
-    CurtainAsk,
+    /// comes back as `CurtainAnswer` with the same `since`: an answer to an older Curtain's lifts none.
+    CurtainAsk {
+        since: u64,
+    },
     /// The user's ☕ pick: write `awake` and `awake_unlocked` in the settings file.
     SaveAwake {
         mode: crate::awake::Saved,
@@ -10502,7 +10505,7 @@ impl Model {
             Action::CurtainDraw { now } => self.curtain_draw(now),
             Action::CurtainStir { now } => self.curtain_stir(now, effects),
             // The user's own made-up answer lifts nothing: only the system's.
-            Action::CurtainAnswer { ok } if !self.by_user => self.curtain_answer(ok),
+            Action::CurtainAnswer { since, ok } if !self.by_user => self.curtain_answer(since, ok),
             Action::CurtainAnswer { .. } => {}
             Action::SetPower { power } if !self.by_user => self.awake.power = power,
             Action::SetPower { .. } => {}
@@ -16380,7 +16383,7 @@ mod tests {
             Action::AwakeUnlocked { on: false },
             Action::CurtainDraw { now: 0 },
             Action::CurtainStir { now: 0 },
-            Action::CurtainAnswer { ok: true },
+            Action::CurtainAnswer { since: 0, ok: true },
             Action::SetPower { power: crate::awake::Power::Battery },
             Action::RoutineArmsChanged,
             Action::RoutineVerdict { task: 1, text: None, report: None },
