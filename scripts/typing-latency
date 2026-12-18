@@ -129,6 +129,7 @@ def measure(inst, name, count, stress):
     report("dispatch", [(end - at) / 1000 for at, end in zip(keys, ends)])
     report("render", [(e["us"] - renders[e["n"]]) / 1000 for e in events
                       if e["ev"] == "frame_paint" and e["n"] in renders])
+    print("forced draws", sum(e["ev"] == "forced_draw" for e in events), flush=True)
     rows = visible(folder, keys, stop)
     report("dispatch to shown", rows)
     print(f"under 10 ms {sum(t < 10 for t in rows)}/{len(rows)}, "
