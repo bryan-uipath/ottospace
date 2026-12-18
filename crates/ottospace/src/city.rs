@@ -2076,7 +2076,13 @@ impl Workspace {
             })
             .collect();
         drop(badges);
-        let perched: Vec<(String, u32)> = (floating.iter()).filter_map(|a| Some((a.at.clone()?, a.colour))).collect();
+        // Each place once, its first agent's colour (as `perches` draws it): one more there renders nothing.
+        let mut perched: Vec<(String, u32)> = Vec::new();
+        for (at, colour) in floating.iter().filter_map(|a| Some((a.at.clone()?, a.colour))) {
+            if !perched.iter().any(|(p, _)| *p == at) {
+                perched.push((at, colour));
+            }
+        }
         let surface = floor.surface(&self.model);
         let (dir, drawn, jobs) = (city.dir.to_string(), self.city_drawn.clone(), self.city_painter.jobs.clone());
         // Drawn on a live layer of its own.
@@ -3799,7 +3805,9 @@ fn agents(
         // One that needs the person: its radar pings, flat on its roof (round its icon at none).
         if agent.needs {
             radars = Radar { pinging: ping.is_some() && !calm, rest };
-            let roof = block.map(|b| (b.top(), (b.max[0] - b.min[0]).max(b.max[2] - b.min[2])));
+            // On its glowing slab's top, not under it.
+            let top = |b: &scene::Block| [b.top()[0], crate::city_gpu::roof_top(b), b.top()[2]];
+            let roof = block.map(|b| (top(b), (b.max[0] - b.min[0]).max(b.max[2] - b.min[2])));
             radar(window, roof, shown, &to_window, ping);
         }
         // The call it runs, below and above it: a shell line's beam falls from it to its building

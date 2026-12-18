@@ -1074,7 +1074,7 @@ fn perches(scene: &Scene) -> Vec<[f32; 21]> {
         let Some(b) = scene.blocks.get(i).filter(|_| !seen.contains(&i) && scene.is_shown(i)) else { continue };
         seen.push(i);
         let side = (b.max[0] - b.min[0]).min(b.max[2] - b.min[2]);
-        let top = b.max[1] + side * ROOF;
+        let top = roof_top(b);
         let roof = Block { min: [b.min[0], b.max[1], b.min[2]], max: [b.max[0], top, b.max[2]], ..*b };
         let bright = ottospace_core::palette::dim(ottospace_core::palette::dim(colour, 0xffffff), 0xffffff);
         let edge = ottospace_core::palette::dim(bright, 0xffffff);
@@ -1093,6 +1093,11 @@ fn perches(scene: &Scene) -> Vec<[f32; 21]> {
         out.push(instance(&Block { kind: Kind::Lit(colour), ..shaft }, -1., Some((hue, hue)), 1., shaft.min[1], None));
     }
     out
+}
+
+/// The top of a perched building's glowing slab: where its radar lies (`city::radar`).
+pub(crate) fn roof_top(b: &Block) -> f32 {
+    b.max[1] + (b.max[0] - b.min[0]).min(b.max[2] - b.min[2]) * ROOF
 }
 
 /// A glowing roof's slab, and a beam's shaft, as shares of the building's shorter side.

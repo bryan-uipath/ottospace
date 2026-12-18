@@ -26126,6 +26126,11 @@ fn an_agent_that_needs_you_stands_over_its_last_file_its_radar_pinging() {
                 still = still.max(at - since.0);
             }
             assert!(still >= Duration::from_millis(2000), "a rest with no frames: {counts:?}");
+            // Left alone (a state asked for draws a frame): the next ping comes by itself, and plays.
+            let before = radar(&otto);
+            std::thread::sleep(Duration::from_millis(4500));
+            let after = radar(&otto);
+            assert!(after >= before + 10, "a ping, unasked: {before} then {after}");
         }
         drop(otto);
         let _ = std::fs::remove_dir_all(&root);
