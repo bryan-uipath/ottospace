@@ -683,7 +683,7 @@ impl Gpu {
                 Some(buffer(&self.device, &data, wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST));
         }
         if let Some(instances) = &text.instances {
-            self.queue.write_buffer(instances, 0, &bytes_of);
+            self.queue.write_buffer(instances, 0, bytes_of);
         }
         text.glyphs.forget();
         (under, (data.len() / city_text::QUAD) as u32 - under)
@@ -842,7 +842,7 @@ impl Gpu {
         frame.extend(reach);
         frame.extend([bg[0], bg[1], bg[2], 1.]);
         frame.extend([-0.45, 1., -0.3, rise.clamp(0., 1.)]);
-        self.queue.write_buffer(&self.uniform, 0, &bytes(&frame));
+        self.queue.write_buffer(&self.uniform, 0, bytes(&frame));
         // The solid boxes first; then the glass ones, the farthest first, each over what is behind
         // it. Each as made once (`Boxes`), standing where the scene has it (a lit one's line of
         // sight may cut others down).
@@ -897,7 +897,7 @@ impl Gpu {
         alloc_us += allocating.elapsed().as_micros() as u64;
         let (Some(t), Some(instances)) = (&kept.targets, &kept.instances) else { return Err("no targets".into()) };
         let resolve = into.or(t.back.as_ref().map(|b| &b.into)).ok_or("no target to resolve into")?;
-        self.queue.write_buffer(instances, 0, &bytes_of);
+        self.queue.write_buffer(instances, 0, bytes_of);
         let (under, over) = self.text_instances(labels);
         let text = self.text.borrow();
         let text = text.as_ref().and_then(Option::as_ref).filter(|_| under + over > 0);
@@ -1111,8 +1111,9 @@ fn cap(block: &Block) -> f32 {
     (side * 0.25).min((block.max[1] - block.min[1]) / 3.)
 }
 
-fn bytes(values: &[f32]) -> Vec<u8> {
-    values.iter().flat_map(|v| v.to_ne_bytes()).collect()
+/// `values` as the GPU reads them, in place: no copy (a byte at a time cost half a dev build's picture).
+fn bytes(values: &[f32]) -> &[u8] {
+    bytemuck::cast_slice(values)
 }
 
 fn buffer(device: &wgpu::Device, values: &[f32], usage: wgpu::BufferUsages) -> wgpu::Buffer {
