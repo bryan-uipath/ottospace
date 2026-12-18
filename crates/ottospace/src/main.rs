@@ -5048,7 +5048,9 @@ impl Workspace {
                 if this.read_with(cx, |this, _| this.model.field().is_some()).unwrap_or(false) {
                     window.draw(cx).clear();
                 }
+                chat_trace::mark("dispatch_key", || serde_json::json!({}));
                 window.dispatch_keystroke(keystroke, cx);
+                chat_trace::mark("dispatched", || serde_json::json!({}));
                 // The keys after the one that ended sneak mode were for labels, not a terminal.
                 if client && was && !labelled(cx) {
                     break;
