@@ -4,7 +4,7 @@ name: Windows
 # main and by hand only: a pull request takes no Windows runner. Not part of "main is red" yet.
 on:
   push:
-    branches: [main]
+    branches: [main, remote-workers-windows] # TEMP: drop before review
     paths-ignore: ['docs/**', 'site/**', 'README.md', 'AGENTS.md', 'CLAUDE.md', 'LICENSE']
   workflow_dispatch:
 
