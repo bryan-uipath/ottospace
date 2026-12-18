@@ -182,7 +182,7 @@ pub enum CameraStep {
     Visit {
         caller: Caller,
         view: View,
-        trail: Vec<String>,
+        trail: Vec<(String, usize)>,
     },
     Follow,
     Tracked {
@@ -240,7 +240,16 @@ pub(crate) struct Cameras {
     /// A drag in flight: its place and checkout, and both cameras before it (Esc puts both back).
     grab: Option<Grab>,
     follow: Option<(At, Option<u64>)>,
-    tour: Option<(At, String, View, Vec<String>)>,
+    tour: Option<Tour>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Tour {
+    at: At,
+    tab: u32,
+    dir: String,
+    from: View,
+    trail: Vec<(String, usize)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -813,14 +822,18 @@ impl Model {
         }
     }
 
-    pub fn tour(&self, at: At) -> Option<&[String]> {
-        let (place, dir, _, trail) = self.cameras.tour.as_ref()?;
-        (*place == at && self.empty_folder(at)? == dir).then_some(trail)
+    pub fn dedicated_city(&self, at: At) -> bool {
+        matches!(at, At::Pane(id) if self.pane(id).is_some_and(|p| p.kind == crate::Kind::City))
+    }
+
+    pub fn tour(&self, at: At) -> Option<&[(String, usize)]> {
+        let tour = self.cameras.tour.as_ref()?;
+        (tour.at == at && self.tab_at(at)? == tour.tab && self.empty_folder(at)? == tour.dir).then_some(&tour.trail)
     }
 
     pub fn can_visit(&self, at: At, caller: Caller) -> bool {
-        matches!(at, At::Pane(pane) if self.tour(at).is_some() && self.empty_places().contains(&at)
-            && self.pane_access(pane, caller).is_ok() && self.pane(pane).is_some_and(|p| p.kind == crate::Kind::City))
+        matches!(at, At::Pane(pane) if self.zoom.is_none() && self.tour(at).is_some() && self.empty_places().contains(&at)
+            && self.pane_access(pane, caller).is_ok() && self.dedicated_city(at))
     }
 
     pub fn following_city(&self) -> Option<At> {
@@ -884,7 +897,7 @@ impl Model {
         if let CameraStep::Visit { caller, view, trail } = step {
             if self.can_visit(at, caller) && view.sound() && trail.len() <= 8 {
                 if let Some(tour) = &mut self.cameras.tour {
-                    tour.3 = trail;
+                    tour.trail = trail;
                 }
                 self.cameras.places.insert((at, key), view);
             }
@@ -892,12 +905,13 @@ impl Model {
         }
         if step == CameraStep::Tour {
             if self.tour(at).is_some() {
-                if let Some((_, _, from, _)) = self.cameras.tour.take() {
+                if let Some(Tour { from, .. }) = self.cameras.tour.take() {
                     self.cameras.places.insert((at, key), from);
                 }
-            } else if matches!(at, At::Pane(id) if self.pane(id).is_some_and(|p| p.kind == crate::Kind::City)) {
+            } else if self.dedicated_city(at) {
                 self.cameras.follow = None;
-                self.cameras.tour = Some((at, key, self.city_view(at), Vec::new()));
+                self.cameras.tour =
+                    self.tab_at(at).map(|tab| Tour { at, tab, dir: key, from: self.city_view(at), trail: Vec::new() });
             }
             return;
         }
@@ -906,7 +920,7 @@ impl Model {
         }
         match step {
             CameraStep::Follow => {
-                if matches!(at, At::Pane(id) if self.pane(id).is_some_and(|p| p.kind == crate::Kind::City)) {
+                if self.dedicated_city(at) {
                     self.cameras.follow = (self.following_city() != Some(at)).then_some((at, None));
                 }
                 return;
@@ -2312,11 +2326,14 @@ src/main.rs:9:loop
         let allow = || step(CameraStep::Tour);
         let view = View { zoom: 0.25, ..View::default() };
         let stop =
-            |caller| step(CameraStep::Visit { caller, view, trail: vec!["a.rs".into()] }).sent_by(Origin::Socket);
+            |caller| step(CameraStep::Visit { caller, view, trail: vec![("a.rs".into(), 0)] }).sent_by(Origin::Socket);
         m.update(allow().sent_by(Origin::Socket));
         m.update(stop(Caller::Anyone));
         assert!(m.tour(at).is_none());
         m.update(allow().sent_by(Origin::User));
+        m.update(Action::ZoomOut.sent_by(Origin::User));
+        assert!(!m.can_visit(at, Caller::Anyone));
+        m.update(Action::ZoomOut.sent_by(Origin::User));
         m.update(stop(Caller::Unknown));
         assert_eq!(m.city_view(at), View::default());
         m.update(stop(Caller::Anyone));

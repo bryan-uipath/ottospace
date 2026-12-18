@@ -1975,7 +1975,7 @@ impl Workspace {
         // The checkout's own name: a file in its root is labelled with it.
         let folder =
             Path::new(city.dir).file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-        let mut lit: Vec<(String, u32)> = (city.lit.iter())
+        let lit: Vec<(String, u32)> = (city.lit.iter())
             .flat_map(|lit| {
                 let colour = theme::identity(lit.colour);
                 let places = plan.labelled(lit.label, &folder);
@@ -1983,9 +1983,7 @@ impl Workspace {
             })
             .collect();
         let trail = self.model.tour(at);
-        if let Some(paths) = trail {
-            lit.extend(paths.iter().enumerate().map(|(n, path)| (path.clone(), theme::identity(Some(n as u8)))));
-        }
+        let markers = trail.unwrap_or_default().to_vec();
         let changes = {
             let mut kept = self.city_changes.borrow_mut();
             let changes = Changes::of(city.changes, kept.get(city.dir));
@@ -2140,8 +2138,7 @@ impl Workspace {
             }
         };
         // A city pane has no hints over it: its city in the middle, not low under them.
-        let centred =
-            matches!(at, At::Pane(pane) if self.model.pane(pane).is_some_and(|p| p.kind == ottospace_core::Kind::City));
+        let centred = self.model.dedicated_city(at);
         let picture = canvas(
             move |floor_bounds, window, _| {
                 if easing {
@@ -2304,7 +2301,7 @@ impl Workspace {
                 let cursor = cursor.as_deref();
                 let goto = (&goto[..], goto_selected.as_deref());
                 with_asked_camera(&drawn, floor, || {
-                    paint(&drawn, floor, hints, &floating, &glimpses, cursor, goto, window, cx)
+                    paint(&drawn, floor, hints, &floating, &glimpses, cursor, goto, &markers, window, cx)
                 })
             },
         );
@@ -2337,26 +2334,23 @@ impl Workspace {
             Floor::Pane(id) => id.to_string(),
         };
         let moved = self.model.city_view(at) != View::default();
-        let follow =
-            matches!(at, At::Pane(pane) if self.model.pane(pane).is_some_and(|p| p.kind == ottospace_core::Kind::City))
-                .then(|| {
-                    let label =
-                        if self.model.following_city() == Some(at) { "Following terminal" } else { "Follow terminal" };
-                    let button = crate::ui::button(
-                        SharedString::from(format!("city-follow-{floor:?}")),
-                        crate::ui::Button::Ghost(crate::ui::Face::Label(label.into())),
-                        crate::ui::State::Rest,
-                    );
-                    div().absolute().bottom(px(8.)).left(px(8.)).child(
-                        button.child(self.controls.mark(format!("city:follow:{id}"))).on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |this, _: &MouseDownEvent, window, cx| {
-                                cx.stop_propagation();
-                                this.city_step(at, CameraStep::Follow, window, cx);
-                            }),
-                        ),
-                    )
-                });
+        let follow = self.model.dedicated_city(at).then(|| {
+            let label = if self.model.following_city() == Some(at) { "Following terminal" } else { "Follow terminal" };
+            let button = crate::ui::button(
+                SharedString::from(format!("city-follow-{floor:?}")),
+                crate::ui::Button::Ghost(crate::ui::Face::Label(label.into())),
+                crate::ui::State::Rest,
+            );
+            div().absolute().bottom(px(8.)).left(px(8.)).child(
+                button.child(self.controls.mark(format!("city:follow:{id}"))).on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _: &MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        this.city_step(at, CameraStep::Follow, window, cx);
+                    }),
+                ),
+            )
+        });
         let tour = follow.as_ref().map(|_| {
             let label = if trail.is_some() { "End tour" } else { "Allow local tour" };
             let button = crate::ui::button(
@@ -2378,13 +2372,14 @@ impl Workspace {
                         this.city_step(at, CameraStep::Tour, window, cx);
                     }),
                 ))
-                .children(trail.unwrap_or_default().iter().enumerate().map(|(n, path)| {
+                .children(trail.unwrap_or_default().iter().enumerate().map(|(n, (path, _))| {
+                    let first = trail.unwrap_or_default().iter().position(|(id, _)| id == path).unwrap_or(n);
                     let name = path.rsplit('/').next().unwrap_or_default();
                     div()
                         .bg(rgb(0x111115))
                         .px_1()
                         .text_xs()
-                        .text_color(rgb(theme::identity(Some(n as u8))))
+                        .text_color(rgb(theme::identity(Some(first as u8))))
                         .child(format!("{}  {}", n + 1, name))
                 }))
         });
@@ -2547,32 +2542,41 @@ impl Workspace {
             .places
             .get(&Floor::Pane(pane))
             .and_then(|p| drawn.city_picture(p))
-            .filter(|m| Some(m.key.dir.as_str()) == self.model.empty_folder(at))
+            .filter(|m| m.key.rise == 1000 && Some(m.key.dir.as_str()) == self.model.empty_folder(at))
             .ok_or("city is loading")?;
         if path.len() > 1024 || trail.len() > 4096 || trail.lines().count() > 8 {
             return Err("use a path up to 1024 bytes and at most 8 frames within 4096 bytes");
         }
         let was = self.model.city_view(at);
         let view = made.scene.folder_view(&made.plan, path, was).ok_or("unknown city path")?;
-        let mut frames: Vec<String> = trail.lines().map(str::to_owned).collect();
-        if frames.is_empty() && made.plan.places.iter().any(|p| !p.group && p.id == path) {
-            frames.push(path.to_owned());
+        let paths: Vec<&str> = if trail.is_empty() { vec![path] } else { trail.lines().collect() };
+        let wanted: HashSet<&str> = paths.iter().copied().collect();
+        let mut indices = HashMap::new();
+        for (i, block) in made.scene.blocks.iter().enumerate() {
+            let Some(place) = block.place.and_then(|at| made.plan.places.get(at)) else { continue };
+            if !place.group && wanted.contains(place.id.as_str()) {
+                indices.insert(place.id.as_str(), i);
+            }
         }
-        if frames
-            .iter()
-            .any(|f| f.chars().any(char::is_control) || !made.plan.places.iter().any(|p| !p.group && p.id == *f))
-        {
-            return Err("unknown trail file");
+        let mut frames = Vec::new();
+        for file in paths {
+            if file.chars().any(char::is_control) {
+                return Err("invalid trail file");
+            }
+            if let Some(&i) = indices.get(file) {
+                frames.push((file.to_string(), i));
+            } else if !trail.is_empty() {
+                return Err("unknown trail file");
+            }
         }
         drop(drawn);
         let from = self.eased_view(at, was);
-        self.dispatch(
-            Action::CityCamera { at, step: CameraStep::Visit { caller, view, trail: frames } },
-            Origin::Socket,
-            window,
-            cx,
-        );
-        if view != was {
+        let action = Action::CityCamera { at, step: CameraStep::Visit { caller, view, trail: frames } };
+        if let Some(reason) = self.model.refusal(&action, Origin::Socket) {
+            return Err(reason);
+        }
+        self.dispatch(action, Origin::Socket, window, cx);
+        if self.model.city_view(at) != was {
             self.city_ease.set(Some((at, from, Instant::now(), EASE)));
             cx.notify();
         }
@@ -3346,6 +3350,7 @@ fn paint(
     glimpses: &[Glimpse],
     cursor: Option<&str>,
     goto: (&[String], Option<&str>),
+    markers: &[(String, usize)],
     window: &mut Window,
     cx: &mut gpui::App,
 ) {
@@ -3524,8 +3529,9 @@ fn paint(
         let (x, y) = made.scene.camera?.project(p)?;
         Some(bounds.origin + point(px(x * w), px(y * h)))
     };
+    let height = std::cell::OnceCell::new();
     let beam_of = |i: usize| {
-        let (foot, end) = made.scene.beam(i)?;
+        let (foot, end) = made.scene.beam_at(i, *height.get_or_init(|| made.scene.beam_height()))?;
         Some((to_window(foot)?, to_window(end)?))
     };
     // Each lit building's beam, steady and thin in its task's colour (a hovered one's over it).
@@ -3558,6 +3564,26 @@ fn paint(
         {
             paint_beam(window, foot, end, Hsla::from(rgb(colour)), 1.5, 3., true);
             cursor_beam = Some([foot.x, foot.y, end.x, end.y].map(f32::from));
+        }
+    }
+    // Overlay the existing roofs. A tour never raises a building or invalidates the layout.
+    for (n, (path, index)) in markers.iter().enumerate().rev() {
+        let Some(place) = made.scene.blocks.get(*index).and_then(|b| b.place).and_then(|i| made.plan.places.get(i))
+        else {
+            continue;
+        };
+        if place.id != *path {
+            continue;
+        }
+        let Some(i) = shown_for(made, *index) else { continue };
+        let colour = Hsla::from(rgb(theme::identity(Some(n as u8))));
+        if let Some(face) = made.scene.outline(i) {
+            fill_face(&face.map(|(x, y)| bounds.origin + point(px(x * w), px(y * h))), colour.opacity(0.85), window);
+        }
+        if let Some((foot, end)) = beam_of(i)
+            && let Some((end, _)) = fit_beam(foot, end, None, bounds, Bounds::default())
+        {
+            paint_beam(window, foot, end, colour, 1.5, 3., true);
         }
     }
     let (goto_lit, goto_beams, goto_selected) = goto_lights(made, goto, bounds, window);

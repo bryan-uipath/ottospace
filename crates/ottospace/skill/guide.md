@@ -1041,6 +1041,17 @@ line, oldest first. Each has `ms` (since the app started) and `ev`: `action` (`n
 `terminal_spawn`, `terminal_exit`, `host`, `park`, `unpark`, `window_gone` (pane and window ids),
 `timeout`. Names, times and ids only: never text, titles or paths. It only reads.
 
+### City tours
+
+When asked for a tour, use `city_focus` on a visible city pane from `workspace` after the
+user enables Allow local tour there. Send a checkout-relative `path`, empty for an overview.
+For a call stack, supply up to 8 relative file paths in `trail`, separated by newlines.
+Each request replaces the prior trail and returns only success or an error. Stop on refusal.
+
+```sh
+ottospace ctl '{"cmd":"city_focus","pane":2,"path":"src","trail":"src/app.rs\nsrc/view.rs"}'
+```
+
 ## Recipes
 
 Run a command in a new terminal beside the current pane, and read its output:
@@ -1076,15 +1087,4 @@ Open a second workspace for a different job:
 ```sh
 ottospace ctl '{"cmd":"new_tab"}'
 ottospace ctl '{"cmd":"split"}'
-```
-
-## City tours
-
-When asked for a tour, use `city_focus` on a visible city pane from `workspace` after the
-user enables Allow local tour there. Send a checkout-relative `path`, empty for an overview.
-For a call stack, supply up to 8 relative file paths in `trail`, separated by newlines.
-Each request replaces the prior trail and returns only success or an error. Stop on refusal.
-
-```sh
-ottospace ctl '{"cmd":"city_focus","pane":2,"path":"src","trail":"src/app.rs\nsrc/view.rs"}'
 ```

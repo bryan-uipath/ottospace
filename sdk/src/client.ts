@@ -779,6 +779,10 @@ export class Client {
   async calendar(args: CalendarArgs = {}): Promise<CalendarReply> {
     return calendarReply(await this.send({ cmd: "calendar", ...args }));
   }
+  /** Frame a path on a city with Allow local tour enabled. Trail files are newline-separated. */
+  async cityFocus(args: { pane: number; path: string; trail?: string }): Promise<void> {
+    await this.send({ cmd: "city_focus", ...args });
+  }
   /** The workspace of the task whose agent asks (its pass), else of `pane`: tabs, panes, grants. */
   async workspace(args: { pane?: number } = {}): Promise<WorkspaceReply> {
     return workspaceReply(await this.send({ cmd: "workspace", ...args }));
