@@ -1,0 +1,5 @@
+# Go Back and Go Forward in the palette, with their keys (⌃-, ⌃⇧-).
+{"cmd":"split","kind":"empty"}
+{"cmd":"key","keys":"cmd-shift-p","as":"user"}
+{"cmd":"key","keys":"g o space","as":"user"}
+{"shot":"palette"}
