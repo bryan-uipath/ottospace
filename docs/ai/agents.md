@@ -53,9 +53,16 @@ take the old name; the setting is `dispatcher.permission_mode`, `assistant` stil
      private folder, removed after; a yes to dictation's card from before (`translate`, "no tools")
      asks once more (`translate_tools`).
    - 3b′. Each dispatcher job that runs a tool is recorded as a task done at once (`stream-json`), its
-     calls readable under the dispatcher's row.
+     calls readable under the dispatcher's row. Done: the call keeps its Claude session
+     (`--session-id`, `translate::kept`) and runs in `<home>/dispatcher/<session>` (0700), kept for a
+     job that ran a tool (`Action::DispatcherJob`: a done task, its title the words, that session
+     its conversation, continued as any task's), else removed. Its group in Tasks is Dispatcher
+     (folded, after Done); the dispatcher's row lists its latest 10. A call with no tools, or a test
+     run with no home, keeps nothing.
    - 3c. More decisions the dispatcher may return: answer from what it was given, ask which task,
-     snooze, file under a project.
+     snooze, file under a project. Done: `reply` already answers; `ask` (a question and 2 to 5 open
+     tasks: a pick says the words again, that task looked at), `snooze` (at once for the task looked
+     at, else proposed), `new_task`'s `project` (one a task already names).
    - 3d. Codex as either, only through a PreToolUse hook that denies all but an allowlist
      (`onFailure="block"`, the hook trusted per run, a gate that denies by default), web search off in
      config, and a canary probe before each job: a refused probe keeps Claude and says why. Verified on
@@ -72,5 +79,10 @@ take the old name; the setting is `dispatcher.permission_mode`, `assistant` stil
    folder, carries `Task.agent_draft` and its agent is told how to write that file. The agent writes
    it, not the core: no `Effect::WriteAgent`. Reset is deleting a built-in's file (a later step may
    add ↺).
+   6b. `feat(agents): a row's ✎ opens its file`: `Action::AgentOpen` opens the file as its source in
+   a viewer; comments on it and ⌘↵ open its draft's box, the comments its line (one more ↵ files
+   it, the box showing what goes). A built-in with no file gets one first (`Effect::AgentSeed`, never
+   over one there): the only file the core writes, of what it runs now. The worker with no saved
+   default has no file: ✎ is its draft's box, as before.
 7. `feat(agents): an icon per agent that shows its work`.
 8. `chore(settings): retire summarize.model and dictation.translate_model`.

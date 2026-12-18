@@ -17,7 +17,8 @@
 {"until":"sessions_bar.rows.0"}
 {"shot":"elsewhere"}
 {"cmd":"open_space","space":{"kind":"task","id":2}}
-{"click":"top:new_workspace"}
+{"cmd":"open_space","space":{"kind":"home"}}
+{"cmd":"key","keys":"cmd-t","as":"user"}
 {"cmd":"split"}
 {"cmd":"split","axis":"right"}
 {"cmd":"split","axis":"right"}

@@ -144,6 +144,23 @@ impl Model {
             }
             (None, None) => self.add(kind, None, Axis::Right),
         };
+        // Its agent's first start, this step, or once its new worktree is made: a new task, which the
+        // shell grows into its pane.
+        let started =
+            |e: &Effect| matches!(e, Effect::StartAgent { task, start: Start::New(_), .. } if *task == talk.task);
+        let making = matches!(talk.task, Subject::Task(id) if self.making.iter().any(|m| m.task == id));
+        let new_task = matches!(talk.task, Subject::Task(_)) && (making || effects.iter().any(started));
+        // `city_beside_task`: its checkout's city on the right, at its first pane since it started or
+        // its workspace was made.
+        // Beside a Decisions card that pane has none, and its chance is spent.
+        if let Subject::Task(task) = talk.task
+            && let Some(due) = self.city_due.iter_mut().find(|(id, given)| *id == task && !given)
+        {
+            due.1 = true;
+            if card.is_none() {
+                self.city_beside(id, effects);
+            }
+        }
         // A live window keeps the focus (e.g. Back to app ending an annotation); in Decisions the card
         // keeps it unless the conversation was asked for the keys.
         match (self.live, card) {
@@ -161,37 +178,68 @@ impl Model {
         if self.visual.is_some_and(|pane| self.focused != Some(pane)) {
             self.leave_visual(effects);
         }
-        // Its agent's first start, this step, or once its new worktree is made: a new task, which the
-        // shell grows into its pane.
-        let started =
-            |e: &Effect| matches!(e, Effect::StartAgent { task, start: Start::New(_), .. } if *task == talk.task);
-        let making = matches!(talk.task, Subject::Task(id) if self.making.iter().any(|m| m.task == id));
-        if matches!(talk.task, Subject::Task(_)) && (making || effects.iter().any(started)) {
+        if new_task {
             effects.push(Effect::TaskFill(id));
         }
         effects.push(Effect::Opened(id));
     }
 
+    /// `city_beside_task`: a city pane right of new task conversation pane `id`, unless its tab
+    /// shows one, a live window is on show, or there is no checkout to draw. The caller sets the focus after.
+    fn city_beside(&mut self, id: PaneId, effects: &mut Vec<Effect>) {
+        // Not while a live window is on show: the conversation waits behind it, and the city would split it.
+        let shown = self.city_beside_task && self.live.is_none() && !self.city_pane_shown();
+        if !shown || self.empty_folder(super::city::At::Pane(id)).is_none() {
+            return;
+        }
+        let city = self.add(Kind::City, Some(id), Axis::Right);
+        effects.push(Effect::Opened(city));
+    }
+
     /// Decisions: a conversation pane of a card no longer on show is the shown card's while its
-    /// conversation is open (nothing moves), else it closes.
+    /// conversation is open (nothing moves), else it closes. The shown card's own stays, collapsed or not.
     fn settle_card_talk(&mut self, effects: &mut Vec<Effect>) {
         let talk = self.talk.clone().filter(|talk| talk.open);
+        let card = self.decision_card().map(|(task, _)| Subject::Task(task));
         let of = |m: &Model, id: &PaneId| match m.pane(*id).map(|p| &p.kind) {
             Some(Kind::Conversation { subject }) => Some(subject.clone()),
             _ => None,
         };
-        let stale: Vec<PaneId> = self
+        let mut stale: Vec<PaneId> = self
             .talk_panes_of(self.active)
             .into_iter()
+            .filter(|id| of(self, id) != card)
             .filter(|id| talk.as_ref().is_none_or(|talk| of(self, id).as_ref() != Some(&talk.task)))
             .collect();
-        match talk {
-            Some(talk) if self.talk_pane(&talk.task).is_none() => {
-                for pane in self.panes.iter_mut().filter(|p| stale.contains(&p.id)) {
-                    pane.kind = Kind::Conversation { subject: talk.task.clone() };
-                }
+        // One stale pane becomes the shown card's; any others close, so it never has two.
+        if let Some(talk) = talk.filter(|talk| self.talk_pane(&talk.task).is_none())
+            && !stale.is_empty()
+        {
+            let first = stale.remove(0);
+            if let Some(pane) = self.panes.iter_mut().find(|p| p.id == first) {
+                pane.kind = Kind::Conversation { subject: talk.task };
             }
-            _ => self.close_talk_panes(stale, effects),
+        }
+        self.close_talk_panes(stale, effects);
+    }
+
+    /// `city_beside_task`: a task this step started (its agent, or its worktree asked for) is due
+    /// its city once, at its conversation's first pane after: now, or when the user first opens it.
+    pub(crate) fn note_city_due(&mut self, effects: &[Effect]) {
+        if !self.city_beside_task {
+            return;
+        }
+        for effect in effects {
+            let task = match effect {
+                Effect::StartAgent { task: Subject::Task(id), start: Start::New(_), .. } => Some(*id),
+                Effect::AddWorktree { path, .. } => self.making.iter().find(|m| m.asked == *path).map(|m| m.task),
+                _ => None,
+            };
+            // Its conversation already has a pane: its first pane came before the start, no city.
+            if let Some(task) = task.filter(|task| !self.city_due.iter().any(|(id, _)| id == task)) {
+                let shown = self.talk_pane(&Subject::Task(task)).is_some();
+                self.city_due.push((task, shown));
+            }
         }
     }
 

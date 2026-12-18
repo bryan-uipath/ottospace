@@ -122,6 +122,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
     palette_rows: null,
     goto_rows: null,
     clone: null,
+    cookie_import: null,
     inspector: null,
     field: null,
     inbox: [],
@@ -422,6 +423,16 @@ test("sneak's targets parse: a letter, a key's pill, and a row that draws its ke
   assert.deepEqual(parsed.sneak?.targets, targets);
 });
 
+test("Snooze's menu parses: how long, each its item", () => {
+  const items = ["snooze_needs_you", "snooze_hour", "snooze_3_hours", "snooze_tomorrow"].map((item) => ({ item, label: "1 hour", why: null, rect: null }));
+  const row_menu = {
+    workbook: null, space: false, transcript: false, worktree: null, pane: null, open_tab: null, explorer: null, title: null, rail_tools: false,
+    selected: null, items,
+  };
+  const parsed = snapshot({ ...replyWith(null), row_menu });
+  assert.deepEqual(parsed.row_menu?.items.map((i) => i.item), items.map((i) => i.item));
+});
+
 test("the field of each owner parses", () => {
   const field = (of: string) => ({
     of, text: "sk", cursor: 2, selection: [2, 2], selected: "", marked: null, bounds: [0, 0, 100, 20], cursor_x: 12,
@@ -472,10 +483,24 @@ test("a conversation pane parses: whose it is", () => {
 test("task_names parses as a flag, and a task's name as its row's words", () => {
   const reply = replyWith(null);
   const state = reply.state as Record<string, unknown>;
-  const task = { id: 1, title: "hi, can you help me with the made-up thing", state: "needs_you", priority: 3, snoozed_until: null, dismissed: false, project: null, repo: null, agent: null, paths: [], resolved: [], skills: [], created: null, session: null, refs: [], title_generated: false, materials: [], name: "Made-up thing" };
+  const task = { id: 1, title: "hi, can you help me with the made-up thing", state: "needs_you", priority: 3, dismissed: false, project: null, repo: null, agent: null, paths: [], resolved: [], skills: [], created: null, session: null, refs: [], title_generated: false, materials: [], name: "Made-up thing" };
   const parsed = snapshot({ ...reply, state: { ...state, features: ["task_names"], tasks: { ...(state.tasks as object), list: [task] } } });
   assert.deepEqual(parsed.state.features, ["task_names"]);
   assert.equal(parsed.state.tasks.list[0]?.name, "Made-up thing");
+});
+
+test("a task's later parses: a snooze comes back, a time to start starts", () => {
+  const reply = replyWith(null);
+  const state = reply.state as Record<string, unknown>;
+  const base = { title: "made-up", state: "running", priority: 3, dismissed: false, project: null, repo: null, agent: null, paths: [], resolved: [], skills: [], created: null, session: null, refs: [], title_generated: false, materials: [] };
+  const list = [
+    { ...base, id: 1, later: { when: { at: 9 }, then: "back" } },
+    { ...base, id: 2, later: { when: { at: 7 }, then: "start", missed: true } },
+  ];
+  const parsed = snapshot({ ...reply, state: { ...state, tasks: { ...(state.tasks as object), list } } });
+  assert.deepEqual(parsed.state.tasks.list.map((t) => t.later), list.map((t) => t.later));
+  const odd = [{ ...base, id: 3, later: { when: { at: 7 }, then: "resume" } }];
+  assert.throws(() => snapshot({ ...reply, state: { ...state, tasks: { ...(state.tasks as object), list: odd } } }), /then: not "start" or "back"/);
 });
 
 test("a calendar reply parses whole, and with no feed says only that", () => {

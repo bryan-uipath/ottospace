@@ -22,7 +22,7 @@ video player. Not built. Nothing here was recorded: see [Feasibility](#feasibili
    meeting ends (§1b); never because a client asked. A client's `close` of the source pane is
    refused while it is on.
 2. **Nothing leaves the Mac.** Audio and text go to no network, no cloud recognizer. No model
-   is fetched but by the user's own start: Apple's by the system, Whisper's (§3a) by ottospace
+   is fetched but by the user's own start: Apple's by the system, Whisper's (§3a) and Parakeet's (§3b) by ottospace
    from a fixed list, its SHA-256 checked (owner, 2026-12-10: "download on user click"). A recognizer that may use a server (`SFSpeechRecognizer` without
    `requiresOnDeviceRecognition`) is never used.
 3. **Always shown while on.** The menu bar's dot always (from slice 2, where real audio
@@ -271,6 +271,12 @@ for `SFSpeechRecognizer`). The shell reads the OS version once and sends `Listen
 (`System`): the core, which has no system data, then shows or hides the feature's controls. Rejected: a separate helper executable (the bundle ships only
 the `ottospace` binary); objc2 bindings (there are none for a Swift-only API).
 
+A transcript's recogniser, and the status and install before it, run in a child: the same
+binary, `ottospace speech-helper` (`speech_helper.rs`), Float32 LE on its stdin, JSON lines on its
+stdout. A process up for hours can read the model as not installed while a new one reads it
+installed (2026-12-03 and 12-14, after macOS re-targeted its model catalog); a child per start
+reads it fresh, so no restart is needed. Dictation's recogniser still runs in the app.
+
 ## 3a. Whisper (built, `whisper` flag)
 
 The owner, 2026-12-10: "experiment with using the whisper model for transcription and speaker
@@ -292,6 +298,34 @@ voice and transcribing app windows". Speaker detection waits for a later slice.
   downloads none.
 - Measured 2026-12-10 (M-series, `base.en`, `say`'s sentence at 48 kHz): heard right, its lines
   within 0.4 s of the input's end, model cold; 0.1 s warm.
+
+## 3b. Parakeet (built, `parakeet` flag)
+
+From FluidVoice (fluidvoice.com, GPL-3.0, no API for other apps): its engine, not the app.
+
+- **Choice**: Parakeet while the `parakeet` flag is on and settings say
+  `"speech": {"engine": "parakeet"}`; Apple's otherwise (`speech::engine`).
+- **Runtime**: NVIDIA's Parakeet TDT v3 (25 European languages, punctuation), by FluidAudio 0.18.6
+  (Apache-2.0, CoreML on the Neural Engine) in the Swift shim (`ottospace_mac::parakeet`), ASR only.
+  It loads its folder alone (`AsrModels.loadLocal`): FluidAudio's downloader is never called. It
+  is Whisper's worker with Parakeet's decoder (`parakeet.rs`): the same steps, pauses and cuts, a
+  segment a sentence (FluidAudio's word times), so a line cut at 20 s keeps its last sentence for
+  the rest of its words. Under 300 ms is padded with silence. A build before Swift 6.2 has a stub:
+  choosing Parakeet there says so before any download. Each file's SHA-256 is checked before the
+  first load (once a run): one that differs is removed for the next start to fetch. A cold model
+  loads before the capture or the mic opens: a transcript waits for it and checks it was not
+  stopped meanwhile; a dictation's press that finds it cold starts its load and says so. Its log
+  event (`parakeet_failed`) carries the model's name alone: an error may name a path.
+- **Model**: `speech::PARAKEET`, 20 files (632 MB) at one commit of
+  `FluidInference/parakeet-tdt-0.6b-v3-coreml`, each downloaded and its SHA-256 checked as Whisper's
+  (`model_files.rs`), into `<home>/models/parakeet-tdt-0.6b-v3`. Loaded once, kept. Its encoder is
+  `Encoder_v2` (`.int8V2`): the default `Encoder` corrupts tokens in some contexts (FluidAudio
+  #760); one left from an earlier build is removed before any download.
+- **Build**: Swift 6.2 (`Package@swift-6.2.swift`, for FluidAudio's traits); an older toolchain
+  builds a stub that says so.
+- Measured 2026-12-17 (M-series, `say`'s sentence at 48 kHz): heard right, punctuated, its final
+  0.6 s after the input's end; model load 16 s cold (CoreML compiles), 0.3 s warm; a 6 s clip
+  decodes in 60 ms.
 
 ## 4. Model
 

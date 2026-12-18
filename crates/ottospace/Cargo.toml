@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 publish.workspace = true
 license.workspace = true
+rust-version.workspace = true
 # The package also builds `ottospace-canary`, a test app (src/bin).
 default-run = "ottospace"
 
@@ -94,6 +95,12 @@ url = "2"
 whisper-rs = { version = "=0.16.0", features = ["metal"] }
 # A downloaded model's checksum (`whisper.rs`). In the lock already.
 sha2 = "0.10"
+# Reads a copy of Chrome's cookie file for an import (`cookie_import.rs`), read-only. MIT; links
+# the system's libsqlite3 (no `bundled`).
+rusqlite = { version = "0.44.0", default-features = false }
+# The public suffix list, compiled in: a cookie's site, its registrable domain (`cookie_import.rs`).
+# MIT OR Apache-2.0, no I/O.
+psl = "2.1.276"
 
 [features]
 web = ["dep:cef", "dep:tungstenite", "dep:metal", "core-video/metal"]

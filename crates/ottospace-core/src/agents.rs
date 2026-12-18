@@ -100,6 +100,8 @@ pub fn read(name: &str, models: &Models) -> Agent {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Saved {
     pub name: String,
+    /// Its file's name in the agents folder, as found (`Bob.MD`); `<name>.md` where not read.
+    pub file: String,
     pub runner: Option<RunnerId>,
     pub model: Option<String>,
     pub instructions: String,
@@ -120,7 +122,8 @@ impl Saved {
         };
         // An alias no tag names (`haiku`, `claude/opus`): kept for `--model`, not the runner's default.
         let model = model.or_else(|| alias(runner?, model_text?));
-        Saved { name, runner, model, instructions: instructions.trim().to_string() }
+        let file = format!("{name}.md");
+        Saved { name, file, runner, model, instructions: instructions.trim().to_string() }
     }
 }
 

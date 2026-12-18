@@ -14,6 +14,7 @@ import type {
   ReviewRow,
   ReviewShape,
   CloneDrawn,
+  CookieImportDrawn,
   Display,
   BugMark,
   BugReport,
@@ -398,7 +399,7 @@ function railRow(value: unknown, at: string): Snapshot["drawer"]["rail"][number]
 
 function heading(value: unknown, at: string): Heading {
   if (value === "needs_you" || value === "running" || value === "snoozed" || value === "later") return value;
-  if (value === "done_today" || value === "done" || value === "sessions") return value;
+  if (value === "done_today" || value === "done" || value === "dispatcher" || value === "sessions") return value;
   throw wrong(at, "a heading", value);
 }
 
@@ -588,6 +589,7 @@ function paneKind(value: unknown, at: string): PaneKind {
   if (o.type === "web") return { type: "web" };
   if (o.type === "web_tools") return { type: "web_tools", of: num(o.of, `${at}.of`) };
   if (o.type === "inspector") return { type: "inspector", of: num(o.of, `${at}.of`) };
+  if (o.type === "city") return { type: "city" };
   if (o.type === "conversation") return { type: "conversation", subject: subject(o.subject, `${at}.subject`) };
   if (o.type === "page") {
     const p = fields(o.page, `${at}.page`);
@@ -821,7 +823,6 @@ function task(value: unknown, at: string): Task {
     title: str(o.title, `${at}.title`),
     state: taskState(o.state, `${at}.state`),
     priority: num(o.priority, `${at}.priority`),
-    snoozed_until: orNull(num)(o.snoozed_until, `${at}.snoozed_until`),
     ...(o.later === undefined ? {} : { later: later(o.later, `${at}.later`) }),
     dismissed: bool(o.dismissed, `${at}.dismissed`),
     project: orNull(str)(o.project, `${at}.project`),
@@ -854,6 +855,7 @@ function task(value: unknown, at: string): Task {
     ...(o.routine === undefined ? {} : { routine: str(o.routine, `${at}.routine`) }),
     ...(o.routine_draft === undefined ? {} : { routine_draft: bool(o.routine_draft, `${at}.routine_draft`) }),
     ...(o.agent_draft === undefined ? {} : { agent_draft: str(o.agent_draft, `${at}.agent_draft`) }),
+    ...(o.bug_saved === undefined ? {} : { bug_saved: bool(o.bug_saved, `${at}.bug_saved`) }),
     ...(o.verdict === undefined ? {} : { verdict: verdict(o.verdict, `${at}.verdict`) }),
     ...(o.report === undefined ? {} : { report: runReport(o.report, `${at}.report`) }),
   };
@@ -2213,6 +2215,7 @@ function pickItem(value: unknown, at: string): PickItem {
   if (o.type === "terminal") return { type: "terminal" };
   if (o.type === "web") return { type: "web" };
   if (o.type === "file") return { type: "file" };
+  if (o.type === "city") return { type: "city" };
   if (o.type === "app") return { type: "app", name: str(o.name, `${at}.name`) };
   if (o.type === "new_window") {
     const bundle = orNull(str)(o.bundle, `${at}.bundle`);
@@ -2284,7 +2287,7 @@ function paletteFeature(value: unknown, at: string): PaletteFeature {
 
 function feature(value: unknown, at: string): Feature {
   if (value === "ax_mode" || value === "task_names" || value === "pane_tabs" || value === "task_summaries" || value === "comment_anywhere" || value === "skills" || value === "suggested_reply" || value === "changes" || value === "diff_comments") return value;
-  if (value === "routines" || value === "place_box" || value === "side_questions" || value === "whisper" || value === "agents" || value === "later") return value;
+  if (value === "routines" || value === "place_box" || value === "side_questions" || value === "whisper" || value === "parakeet" || value === "agents" || value === "later" || value === "say_warm" || value === "cookie_import") return value;
   throw wrong(at, "a feature", value);
 }
 
@@ -2445,11 +2448,11 @@ function unsent(value: unknown, at: string): Unsent {
 function later(value: unknown, at: string): Later {
   const o = fields(value, at);
   const when = fields(o.when, `${at}.when`);
-  if (o.then !== "start") throw new Error(`${at}.then: not "start"`);
+  if (o.then !== "start" && o.then !== "back") throw new Error(`${at}.then: not "start" or "back"`);
   const worktree = o.worktree === undefined ? undefined : fields(o.worktree, `${at}.worktree`);
   return {
     when: { at: num(when.at, `${at}.when.at`) },
-    then: "start",
+    then: o.then,
     ...(worktree === undefined ? {} : { worktree: { repo: str(worktree.repo, `${at}.worktree.repo`), seed: num(worktree.seed, `${at}.worktree.seed`) } }),
     ...(o.missed === undefined ? {} : { missed: bool(o.missed, `${at}.missed`) }),
   };
@@ -2542,6 +2545,22 @@ function workbook(value: unknown, at: string): Workbook {
   };
 }
 
+function cookieImportDrawn(value: unknown, at: string): CookieImportDrawn {
+  const o = fields(value, at);
+  const stage = o.stage;
+  if (stage !== "listing" && stage !== "picking" && stage !== "reading" && stage !== "writing") {
+    throw wrong(`${at}.stage`, "a stage", stage);
+  }
+  return {
+    stage,
+    sources: num(o.sources, `${at}.sources`),
+    source: num(o.source, `${at}.source`),
+    sites: num(o.sites, `${at}.sites`),
+    ticked: num(o.ticked, `${at}.ticked`),
+    said: orNull(str)(o.said, `${at}.said`),
+  };
+}
+
 function cloneDrawn(value: unknown, at: string): CloneDrawn {
   const o = fields(value, at);
   const dialog = (value: unknown, at: string): CloneDrawn["dialog"] => {
@@ -2571,10 +2590,12 @@ function rowMenu(value: unknown, at: string): RowMenu {
     const i = fields(value, at);
     const kind = i.item;
     const kinds = [
-      "rename", "pause", "resume", "routine_file", "delete_routine", "delete_worktree", "lock_worktree", "unlock_worktree", "local_folder", "from_github",
+      "rename", "pause", "resume", "routine_file", "delete_routine", "cookie_import", "delete_worktree", "lock_worktree", "unlock_worktree", "local_folder", "from_github",
       "slot_keep", "slot_edit", "slot_look_again", "slot_give_back", "slot_swap", "slot_resort", "slot_clear",
       "close", "explorer_here", "review", "open", "open_diff", "open_below", "reveal", "copy_path",
       "terminal_here", "open_link", "copy_link", "model", "base", "pr", "skills", "calendar", "marks", "transcript",
+      "open_in_browser",
+      "snooze_needs_you", "snooze_hour", "snooze_3_hours", "snooze_tomorrow",
     ] as const;
     const known = kinds.find((k) => k === kind);
     if (known === undefined) throw wrong(`${at}.item`, "a menu item", kind);
@@ -2593,6 +2614,7 @@ function rowMenu(value: unknown, at: string): RowMenu {
     pane: orNull(num)(o.pane, `${at}.pane`),
     open_tab: orNull(num)(o.open_tab, `${at}.open_tab`),
     explorer: orNull(num)(o.explorer, `${at}.explorer`),
+    title: orNull(num)(o.title, `${at}.title`),
     rail_tools: bool(o.rail_tools, `${at}.rail_tools`),
     selected: orNull(num)(o.selected, `${at}.selected`),
     items: list(item)(o.items, `${at}.items`),
@@ -3390,6 +3412,8 @@ export function snapshot(value: unknown): Snapshot {
     palette_rows: orNull(list(paletteRow))(o.palette_rows, "palette_rows"),
     goto_rows: orNull(list(goToRow))(o.goto_rows, "goto_rows"),
     clone: orNull(cloneDrawn)(o.clone, "clone"),
+    // Absent from an older build's reply: null.
+    cookie_import: o.cookie_import === undefined ? null : orNull(cookieImportDrawn)(o.cookie_import, "cookie_import"),
     inspector: orNull(inspector)(o.inspector, "inspector"),
     field: orNull(field)(o.field, "field"),
     inbox: list(inboxRow)(o.inbox, "inbox"),
