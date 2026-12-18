@@ -1874,6 +1874,7 @@ impl Workspace {
                     this.store_layout(false);
                     this.store_key_use(false);
                     if ticks.every(15, 0) {
+                        this.follow_terminal(window, cx);
                         this.poll_sessions(window, cx);
                         this.read_titles(cx);
                         this.read_status_checkout(cx);
