@@ -47,8 +47,8 @@ Linux machine."
 | SSH to each worker (`remote-devices` plan's earlier line) | Rejected. A key is a whole shell where a closed set is wanted; it bypasses the worker's policy; a Windows SSH session has no desktop, so no overlay and no app control; no event push, no place for local consent. |
 | The main drives tools on the worker (remote MCP) | Rejected. A round trip per call, and it bypasses the CLIs' own sandboxes. |
 | Reuse the dev transport (`ottospace-remote`) | Rejected. Plain HTTP and a token in the path; behind it sits `control`. |
-| Reuse the devices' listener (`remote-devices` §1) | Rejected. Unbuilt, Wi-Fi only, refuses VPNs: workers must reach the main over a tailnet. Behind this listener sits report-only. |
-| iroh / QUIC hole-punching | Deferred. Third-party relays; tokio and quinn against a std-only workspace. |
+| Reuse the devices' listener (`remote-devices` §1) | Rejected. Unbuilt, Wi-Fi only, refuses VPNs: workers must reach the main over a tailnet. Its grants (`start`, `control`) are a device's, not a worker's. |
+| iroh / QUIC hole-punching | Deferred. Third-party relays; the link takes no async runtime. |
 | A relay of our own | Rejected: the owner asked for no central server. |
 | **Noise over TCP, any carrier (LAN, a tailnet, a typed address)** | Proposed. Pinned keys both ways, forward secrecy, no certificate. |
 
@@ -72,15 +72,17 @@ session UUID is bound to its job, runner and alias: `Resume{job}` names the job,
 
 | Main → worker | Worker → main |
 |---|---|
-| `Start{job, runner, model, alias, mode, prompt}` | `Hello{pairing, pin, os, arch, version, runners, aliases, apps, policy_rev}` |
-| `Resume{job}`, `Send{job, text}` | `Accepted{job}`, `Rejected{job, reason}` |
+| `Start{job, runner, model, alias, mode, prompt, policy_rev}` | `Hello{pairing, pin, os, arch, version, runners, aliases, apps, policy_rev}` |
+| `Resume{job}`, `Send{job, op, text}` | `Accepted{job}`, `Rejected{job, reason}` |
 | `Answer{job, ticket, digest, policy_rev, expires, answer}` | `Ev{job, seq, event}`, `Pending{job, tickets}` |
 | `Interrupt{job}`, `Stop{job}` | `Gap{job, from, to}`, `Snapshot{job, …}` |
 | `Ack{job, seq}`, `Renew{jobs}` | `Exited{job, code, signal}`, `Vitals{cpu, memory, disk, power, locked, jobs}` |
 | `Welcome{paired}`, `Revoke` | `Artifacts{job, verdict, report, notes}` |
 
 An answer is bound to its job, the request's digest, the policy revision and an expiry: one that
-no longer matches is refused.
+no longer matches is refused. `Start` names the policy revision the main chose under; another
+one is `Rejected{stale}`, the alias resolved and bound to the job at that moment. `Send` carries
+an `op` the worker journals: a retry after a reconnect is applied once.
 
 **Reconnect.** A per-job event ring with `seq`. Pending approvals live outside it and are always
 resent. A gap too old gets `Snapshot`, and the drawer marks the gap.
@@ -104,6 +106,10 @@ comes back as a branch or a pull request.
 The overlay's toolkit: a spike of the pinned GPUI fork on Windows and Linux first (*amended*);
 thin native windows if transparency or click-through fails. No egui: a second UI stack.
 
+**Stopping reaches every descendant.** Stop, lease expiry and *Remove* end the job's whole tree:
+a Job Object on Windows, a cgroup on Linux. macOS has neither: a descendant that left the
+process group survives `killpg`, so the worker lists survivors and says so, never "stopped".
+
 **Porting debt.** `driver.rs` (`setsid`, `killpg`, `waitid` → Job Objects);
 `ottospace-sessions` (unix `MetadataExt`); `codex.rs` accepts only `/`-rooted paths;
 `ottospace-routines` links `libc`.
@@ -116,17 +122,20 @@ thin native windows if transparency or click-through fails. No egui: a second UI
   included; empty is malformed. A message longer than one frame goes as parts, each its own
   Noise message, put together after each has passed its check; over 4 MB whole is refused before
   more is read. A repeated, reordered or altered frame ends the connection.
-- **Limits before a handshake passes** (*amended*): at most 8 connections pending, 10 seconds and
-  4 kB each; a source whose handshake fails is not heard again for 2 s, doubling to 60 s; the
-  back-off table is bounded. No queue, job or approval exists for a peer without a key.
+- **Limits before a handshake passes** (*amended*): at most 8 connections pending, 2 from one
+  source; 10 seconds and 4 kB each, the first byte within 1 second; a source whose handshake fails
+  is not heard again for 2 s, doubling to 60 s; the back-off table is bounded. These bound the
+  work, not availability: many addresses on the same network can still keep a worker from
+  connecting while they last (§8). No queue, job or approval exists for a peer without a key.
 - **The listener** is turned on by the user only, bound to named interfaces (`workers.interfaces`:
   Wi-Fi, a tailnet's `utun*`), and closed while no worker is paired and no pairing is open.
 - **Finding the main.** Addresses learned at pairing and refreshed in the channel: the tailnet
   name, `<host>.local`, the last addresses, one typed. Retry with back-off. Away from the LAN:
   Tailscale or WireGuard, untrusted, Noise inside.
 - **Keys.** macOS Keychain (`WhenUnlockedThisDeviceOnly`), Windows DPAPI (user scope), Linux Secret
-  Service. No secure store: the worker stays offline and says why (*amended*: no 0600 file).
-  A Mac Mini needs a logged-in session (auto-login, FileVault), which the overlay needs anyway.
+  Service, or on a headless box `systemd-creds` sealed to its TPM. No secure store: the worker
+  stays offline and says why (*amended*: no 0600 file).
+  A Mac Mini needs a logged-in session, which the overlay needs anyway (open decision 4).
 
 ## 3. Pairing
 
@@ -135,7 +144,8 @@ can read its screen). The code is the pre-shared key of `XXpsk3`. A pairing wind
 two minutes.
 
 1. **Worker:** the user presses *Pair*. The worker makes `S` (100 bits) and shows it as 21
-   characters, a check character last: `K7QF29M-XTA4HJ8-CWD3RN7`. Crockford's alphabet: no `I`,
+   characters, a check character last (5 bits of a hash of the 20, in the same alphabet):
+   `K7QF29M-XTA4HJ8-CWD3RN7`. Crockford's alphabet: no `I`,
    `L`, `O`, `U`; `i`, `l` read as `1`, `o` as `0`; case, spaces and dashes ignored. A typo fails
    the check on the main before any handshake.
 2. **Main:** the user presses *Add worker* and types `S` into a masked field. **The secret is
@@ -149,10 +159,15 @@ two minutes.
    closes no window (the source backs off). The first peer whose message 3 passes is **held**:
    `S` is now spent, and a second peer with the right `S` is refused (*amended*: astra). Every
    handshake payload is empty and ignored.
-7. Worker → main: `PairRequest{name, os, arch, policy}`. Main → worker: `PairHello{name}`. Any
-   message from the main proves it holds `S`.
-8. Both screens show the peer's name and **6 digits** of the handshake hash. The worker shows what
-   it will allow (grants start at none; pairing asks for one folder).
+7. Worker → main: `Request{name, os, arch, policy}`. Main → worker: `Hello{name, commit}`, where
+   `commit = BLAKE2s(n_m)` for a random `n_m`. Worker → main: `Nonce{n_w}`. Main → worker:
+   `Reveal{n_m}`; the worker checks it against `commit`. Any message from the main proves it
+   holds `S`.
+8. Both screens show the peer's name and **6 digits** of `BLAKE2s(hash ‖ n_m ‖ n_w)`, `hash` the
+   handshake's. The commitment stops a middleman who knows `S` from grinding its ephemeral key
+   until one side's digits match the other's: each side's digits are fixed before it sees the
+   other's nonce. The worker shows what it will allow (grants start at none; pairing asks for one
+   folder).
 9. **Two-phase commit** (*amended*). The user presses *Allow* on the worker: `Confirm{hash}`. Only
    then is *Pair* on the main enabled: `Confirm{hash}`. A side that has sent and received one
    writes its pin, *pending*, and sends `Paired`; on the peer's `Paired` the pin is *active* and
@@ -163,12 +178,15 @@ two minutes.
 **An interrupted commit** (*amended*). A pin still pending authorizes nothing but its
 reconciliation. At the next connection the worker's `Hello` carries the pairing's hash and its pin
 state; the main compares them with its own pin. The same hash: both mark the pin active. Another
-hash, or a key the main does not know (it never wrote its pin): both discard, and the user pairs
-again.
+hash: both discard, and the user pairs again. When only one side wrote its pin, the other never
+completes a handshake with it (the main ends `IK` from a key it has not pinned; a worker without
+a pin never dials), and a refusal looks like a network fault. So a pending pin lapses on its own
+10 minutes after it was written: discarded, and the screen says to pair again.
 
 **What each part covers.** The 100-bit psk stops every network attacker, online and offline: six
-digits as the psk would be brute-forced from one transcript. The 6-digit compare covers a leaked
-`S` and a program on the main that races the user: it would show digits the worker does not.
+digits as the psk would be brute-forced from one transcript. The 6-digit compare, committed,
+covers a leaked `S` and a program on the main that races the user: it would show digits the
+worker does not, but for a one-in-a-million chance.
 
 ## 4. After pairing
 
@@ -177,9 +195,11 @@ digits as the psk would be brute-forced from one transcript. The 6-digit compare
   session the worker's fresh ephemeral made: none can be replayed to it.
 - **Revocation.** On the worker (*Remove*, or `ottospace-worker forget` over any remote login):
   deletes the pin, kills that main's jobs, voids pending approvals. On the main: `Revoke` if
-  connected, else the lease ends the jobs.
-- A stolen main's key is unusable while it is locked. Unlocked, it has the policy's reach until
-  *Remove* on the worker. No "unseen for N days" re-confirm: a thief's main is seen.
+  connected; offline, the main keeps the revocation and sends it at the worker's next connection,
+refusing all else. The lease ends the jobs meanwhile. A main whose key was copied is revoked
+only on the worker: the copy holds the same key.
+- A stolen main has the policy's reach until *Remove* on the worker: its open sessions outlive a
+  screen lock, and the Keychain releases its key when unlocked. No "unseen for N days" re-confirm: a thief's main is seen.
 
 ## 5. Permissions
 
@@ -200,10 +220,10 @@ Attendance and bypass are separate switches: running with nobody there grants no
 
 | Capability | macOS | Linux | Windows |
 |---|---|---|---|
-| Folders | Seatbelt | Landlock or bubblewrap | The account's ACLs: **not contained** |
+| Folders | Seatbelt | Landlock or bubblewrap | Aliases only: the agent reaches what the account can. `write: false` is refused; the grant and the main's row say *account-wide* (*amended*) |
 | Shell `allowed` | Inside Seatbelt | Inside the sandbox | Attended: explicit *account-wide* mode, each command asked locally. Unattended: a dedicated VM only (*amended*) |
 | `bypass` | Inside Seatbelt | Inside the sandbox | Refused |
-| Network off | Seatbelt | Kernel 6.7+ or bubblewrap | Refused (*amended*: not offered unenforced) |
+| Network off | Seatbelt | A network namespace (bubblewrap `--unshare-net`): Landlock before ABI v10 leaves UDP open | Refused (*amended*: not offered unenforced) |
 | App control | The allowed app, whole | Same | Same |
 
 - A restriction the OS cannot enforce is refused, not shown as on (*amended*).
@@ -247,11 +267,15 @@ Attendance and bypass are separate switches: running with nobody there grants no
   `os:`; the machine last chosen for that repository; OS words (PowerShell, `.exe`) only ever
   suggest. The chip shows the choice and the reason before ↵ (`→ atlas · mentions PowerShell`);
   the user confirms the destination (*amended*).
-- **Routines.** Frontmatter `machine:`, `on_offline: skip | local`. The main keeps cron, overlap
+- **Routines.** Frontmatter `machine:`; a fire while the worker is offline is skipped and recorded
+  as missed (no automatic failover; *Run here* is the user's). The main keeps cron, overlap
   and missed fires, and sends the routine's snapshot per fire. `Arm` gains the worker's key, the
   alias and the policy revision: a change means arming again. The worker returns bounded
-  `Artifacts`; the main validates them before writing them where `routine_run` and
-  `settle_verdicts` expect them (*amended*). Remote `bypassPermissions` is refused.
+  `Artifacts`; the main validates them before writing them where `routine_run` expects them
+  (*amended*). A remote run never takes the local `RoutineVerdictRead`: its turn settles on the
+  job's validated `Artifacts` (none: unassessed), and its verdict settles that run alone, never
+  an incident another machine's run opened. `bypassPermissions` reaches the worker only as the
+  routine asks; the worker's policy for that folder decides.
 - **Offline.** "Waiting for mini", with *Run here*. No automatic failover. *Reconnecting* (same
   job) is shown apart from *Resume* (a new process, the same session).
 
@@ -265,6 +289,7 @@ Attendance and bypass are separate switches: running with nobody there grants no
 | A middleman later | Needs a pinned private key |
 | Replay | Nonces end the connection; nothing acted on in `IK` message 1; jobs are idempotent |
 | A scan of a café LAN | The worker: no port. The main: a handshake, within the limits of §2 |
+| Flooding the main's listener | Bounded work; pairing and reconnecting can be denied while it lasts |
 | Interrupted pairing | Pending pins reconcile against the same hash, or both are discarded |
 | A compromised main, or an injected agent | The policy's ceiling, as §5 enforces it |
 | A compromised worker | Lies about its own jobs; sees their prompts |
@@ -303,7 +328,9 @@ Isolation and stop come before remote execution; routines after local approvals.
    shell at first; attended runs ask locally.
 3. **Schedules held by the worker,** so routines fire with the main asleep. Recommended: later,
    on the Mac Mini, by an explicit transfer.
-4. **Auto-login on the Mac Mini.** Recommended: yes, with FileVault and a screen lock.
+4. **The Mac Mini after a reboot.** FileVault turns automatic login off, so the worker waits for
+   someone to log in. Recommended: FileVault on, and accept that; auto-login without FileVault is
+   the other choice.
 5. **Diffs in the review pane.** Recommended: branches and pull requests only, at first.
 6. **One link crate for devices too?** `remote-devices` §3 plans the same Noise framing in
    `ottospace-remote`. Recommended: devices reuse `ottospace-link`'s frames when they are built.
