@@ -10345,13 +10345,10 @@ Open the conversation (⌘⇧R)"
     }
 
     /// The task whose checkout the header shows: the selected space's front one (a joined task's
-    /// own worktree), else a task's space's own.
-    pub(crate) fn header_task(&self) -> Option<TaskId> {
+    /// own worktree), else a task's space's own. Decisions' card changes: none, as before.
+    fn header_task(&self) -> Option<TaskId> {
         let space = self.model.space();
-        self.model.front(space).or(match space {
-            Owner::Task { id } => Some(*id),
-            _ => None,
-        })
+        self.model.tab_task().filter(|_| *space != Owner::Decisions).or(space.task())
     }
 
     /// The checkout the header (`pane_tabs`) shows: `header_task`'s conversation's (`chat_checkout`);
