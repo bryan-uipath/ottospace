@@ -339,19 +339,19 @@ impl Workspace {
                                 }
                             }))
                     });
-                    // `notes` and ⋯ float over the time on hover, taking no room at rest, so every
-                    // row's time lines up. Shown in line while sneak labels or its menu is open.
+                    // `notes` and ⋯ float over the time on hover (the time hidden), taking no room, so
+                    // every row's time lines up. Shown at rest while sneak labels or its menu is open.
                     let inline = self.model.sneak.is_some() || menu_open;
-                    let hovered = div().flex().items_center().gap_1().children(notes).child(dots).when(!inline, |d| {
-                        d.absolute()
-                            .top_0()
-                            .bottom_0()
-                            .right(gpui::relative(1.))
-                            .px_1()
-                            .bg(rgb(theme::SELECTED))
-                            .invisible()
-                            .group_hover("routine-row", |s| s.visible())
-                    });
+                    let hovered = crate::words::words("routine-row", inline)
+                        .right(gpui::relative(1.))
+                        .top_0()
+                        .bottom_0()
+                        .items_center()
+                        .gap_1()
+                        .px_1()
+                        .children(notes)
+                        .child(dots);
+                    let meta = meta.group_hover("routine-row", |s| s.invisible());
                     // ▤ keeps its room when absent, so ▶ and the time line up.
                     let end = div()
                         .relative()
