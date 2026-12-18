@@ -10,8 +10,10 @@ work machine, and this would connect to another work machine"). Unlike
 [remote-devices](../remote-devices/plan.md), the organisation's rules decide what may listen and
 which carrier is allowed. Precedent (the owner, 2026-12-18): IT allows Orca, herdr and T3 Code,
 which reach other machines over SSH, and T3 also by a listener on a LAN or tailnet address with
-pairing. So the carrier is direct TCP on a LAN or tailnet, else an SSH port forward, Noise inside
-either way; no third-party relay.
+pairing. So the carrier is direct TCP on a LAN or tailnet, else an SSH port forward the worker
+opens (§2, "SSH carrier"), Noise inside either way; no third-party relay. The precedent covers the
+carrier only: whether IT's application control (WDAC, AppLocker, EDR) lets a self-built worker
+spawn shells is open decision 8.
 
 The owner, 2026-12-17: "I have several machines I'd like to interact with ottospace. For example,
 I have a windows laptop - and it'd be ideal if i could kick off tasks here that run on that
@@ -37,7 +39,8 @@ Linux machine."
    CA, no bearer token. Trust never rests on the network.
 5. **Policy is a ceiling only the worker's local user changes.** Nothing from the main raises it.
    Each capability says what enforces it on each OS; what nothing enforces is refused or asked
-   locally, and the worker says which.
+   locally, and the worker says which. Where the agent runs as the account that holds the policy
+   (Windows, dedicated, §5), the ceiling is what that account's ACLs reach, and the note says so.
 6. **A worker's events are `Origin::Worker(id)`,** never `User`, `Socket` or `System`: status, and
    events of the jobs assigned to it, nothing else. Pairing, removal and assignment are the
    user's acts alone.
@@ -49,7 +52,7 @@ Linux machine."
 
 | Option | Verdict |
 |---|---|
-| SSH to each worker (`remote-devices` plan's earlier line) | Rejected. A key is a whole shell where a closed set is wanted; it bypasses the worker's policy; a Windows SSH session has no desktop, so no overlay and no app control; no event push, no place for local consent. As a carrier only (a port forward with Noise inside), allowed: see Scope. |
+| SSH to each worker (`remote-devices` plan's earlier line) | Rejected. A key is a whole shell where a closed set is wanted; it bypasses the worker's policy; a Windows SSH session has no desktop, so no overlay and no app control; no event push, no place for local consent. As a carrier only (a forward-only key the worker uses, Noise inside), allowed: §2. |
 | The main drives tools on the worker (remote MCP) | Rejected. A round trip per call, and it bypasses the CLIs' own sandboxes. |
 | Reuse the dev transport (`ottospace-remote`) | Rejected. Plain HTTP and a token in the path; behind it sits `control`. |
 | Reuse the devices' listener (`remote-devices` §1) | Rejected. Unbuilt, Wi-Fi only, refuses VPNs: workers must reach the main over a tailnet. Its grants (`start`, `control`) are a device's, not a worker's. |
@@ -115,9 +118,12 @@ thin native windows if transparency or click-through fails. No egui: a second UI
 a Job Object on Windows, a cgroup on Linux. macOS has neither: a descendant that left the
 process group survives `killpg`, so the worker lists survivors and says so, never "stopped".
 
-**Porting debt.** `driver.rs` (`setsid`, `killpg`, `waitid` → Job Objects);
-`ottospace-sessions` (unix `MetadataExt`); `codex.rs` accepts only `/`-rooted paths;
-`ottospace-routines` links `libc`.
+**Porting debt.** Not `cfg`-gated: `std::os::unix` is imported unconditionally
+(`driver.rs:6`, `ottospace-sessions/src/lib.rs:23,431`). `driver.rs` (`setsid`, `killpg`,
+`waitid`, PTYs, `/bin/kill` → Job Objects); `ottospace-sessions` (unix `MetadataExt`: Windows file
+identity instead); `codex.rs` accepts only `/`-rooted paths (`:98`, `:148`); `ottospace-routines`
+links `libc`. The fakes (`ottospace-agents/tests/fakes`) are `#!/bin/sh`: Windows needs native fake
+executables.
 
 ## 2. The link
 
@@ -133,7 +139,17 @@ process group survives `killpg`, so the worker lists survivors and says so, neve
   work, not availability: many addresses on the same network can still keep a worker from
   connecting while they last (§8). No queue, job or approval exists for a peer without a key.
 - **The listener** is turned on by the user only, bound to named interfaces (`workers.interfaces`:
-  Wi-Fi, a tailnet's `utun*`), and closed while no worker is paired and no pairing is open.
+  Wi-Fi, a tailnet's `utun*`, or loopback alone in SSH mode), and closed while no worker is
+  paired and no pairing is open.
+- **SSH carrier** (where only SSH is allowed). The worker opens it, so the worker still opens no
+  port and the main's shell spawns no `ssh`: `ssh -N -L 127.0.0.1:<p>:127.0.0.1:<q> <fwd>@<main>`.
+  On the main: Remote Login, a forward-only account, its `authorized_keys` line
+  `restrict,port-forwarding,permitopen="127.0.0.1:<q>"` (no shell, no subsystem, one destination;
+  `sshd_config` `ForceCommand /usr/bin/false`, `PermitTTY no` for that account). The worker pins the
+  main's host key. The listener binds loopback only; discovery and direct addresses are off. A
+  compromised worker reaches the listener's port, nothing else. Main→worker (`sshd` on the worker)
+  is rejected: rule 3. Every tunnelled peer is 127.0.0.1, so §2's per-source limits become one
+  bucket; the global ones hold. Noise pairing and revocation are unchanged.
 - **Finding the main.** Addresses learned at pairing and refreshed in the channel: the tailnet
   name, `<host>.local`, the last addresses, one typed. Retry with back-off. Away from the LAN:
   Tailscale or WireGuard, untrusted, Noise inside.
@@ -148,7 +164,8 @@ The code is shown on the worker and typed on the main, out of reach of agents on
 can read its screen). The code is the pre-shared key of `XXpsk3`. A pairing window is open for
 two minutes.
 
-1. **Worker:** the user presses *Pair*. The worker makes `S` (100 bits) and shows it as 21
+1. **Worker:** the user presses *Pair* at the worker's own screen (a headless worker shows `S` on its
+   local console only: read over SSH from the main, agents there could read it). The worker makes `S` (100 bits) and shows it as 21
    characters, a check character last (a sum of the 20 weighted by odd numbers, mod 32: every
    single wrong character is caught): `K7QF29M-XTA4HJ8-CWD3RNY`. Crockford's alphabet: no `I`,
    `L`, `O`, `U`; `i`, `l` read as `1`, `o` as `0`; case, spaces and dashes ignored. A typo fails
@@ -227,12 +244,25 @@ Attendance and bypass are separate switches: running with nobody there grants no
 
 | Capability | macOS | Linux | Windows |
 |---|---|---|---|
-| Folders | Seatbelt | Landlock or bubblewrap | Aliases only: the agent reaches what the account can. `write: false` is refused; the grant and the main's row say *account-wide* (*amended*) |
-| Shell `allowed` | Inside Seatbelt | Inside the sandbox | Attended: explicit *account-wide* mode, each command asked locally. Unattended: a dedicated Windows user only, its reach set by folder ACLs (the owner, 2026-12-18) |
-| `bypass` | Inside Seatbelt | Inside the sandbox | Refused |
+| Folders | Seatbelt | Landlock or bubblewrap | Attended (the owner's account): aliases only, *account-wide*, `write: false` refused. Dedicated: NTFS ACLs set from an admin account; `write: false` by ACL |
+| Shell `allowed` | Inside Seatbelt | Inside the sandbox | Attended: explicit *account-wide* mode, each command asked locally. Unattended: the dedicated account only (below; the owner, 2026-12-18) |
+| `bypass` | Inside Seatbelt | Inside the sandbox | Attended: refused. Dedicated: within the account's ACLs |
 | Network off | Seatbelt | A network namespace (bubblewrap `--unshare-net`): Landlock before ABI v10 leaves UDP open | Refused (*amended*: not offered unenforced) |
 | App control | The allowed app, whole | Same | Same |
 
+**The dedicated Windows account** (the owner, 2026-12-18; reviewed):
+
+- Local, non-admin, no Entra or domain identity, no corporate resources of its own. Its folders
+  are checkouts made for it, never the owner's working trees. Its CLI logins are its own.
+- **The boundary is the account, not the policy.** The worker and the agent run as it, so an
+  unattended shell can read and rewrite the policy, the pins, the Noise key (DPAPI user scope
+  hides nothing from the same user) and the CLI logins, and persist. What holds: the ACLs set from
+  an admin account (what it can reach at all) and the Job Object (every process it starts ends
+  with the job). Accepted for v1 and shown in the worker's detail; the worker's state under a
+  second principal is open decision 7.
+- **Auto-login** stores the account's password (LSA secret) and leaves an unlocked desktop that
+  holds its CLI logins: the machine sits where only the owner reaches it. A managed lock-at-logon
+  policy locks it; *Paused while locked* applies to app control only, shell jobs run on.
 - A restriction the OS cannot enforce is refused, not shown as on (*amended*).
 - The worker checks the runner's effective configuration (project MCP servers and plugins really
   off) before it advertises a restricted capability (*amended*).
@@ -241,6 +271,53 @@ Attendance and bypass are separate switches: running with nobody there grants no
 
 ## 6. The worker's overlay
 
+**One way to show an agent acting, on every machine** (the owner, 2026-12-18: "a common UI paradigm
+for the _worker_ interacting with the machine and _ottospace_ interacting with the machine … if you
+direct ottospace to 'act' on its own browser window or on the same machine - we should have that
+same UI experience of showing a cursor going to do the action"):
+
+- **The robot is where the cursor comes from.** On the Mac: the robot in the acted-on pane's
+  header (`agent-mode.md`, "Drawn"). On a worker: the robot at the screen's edge.
+- **The ghost cursor** carries the task's badge, glides from the robot to the act's target, then
+  marks it: a ring for a press, a caret for typing, a sweep for a scroll, a key cap for a key, the
+  header's address for a navigation; a cross if the act failed. It rests back at the robot when
+  the turn ends.
+- **It is a replay.** The act is sent first and lands in milliseconds; the cursor follows (about
+  300 ms) to the rectangle taken at dispatch. A target that moved or vanished: it ends at the
+  pane's header with the act's words. Acts faster than it coalesce: it goes to the latest.
+- **The target is optional**, as the acts give it (`crates/ottospace/src/agent_mode.rs:676-773`):
+
+  | Act | Target |
+  |---|---|
+  | `web_click` | The hit-tested quad (`DOM.getContentQuads`) |
+  | `web_type` | The verified focused node's box, fetched at dispatch; else the pane |
+  | `web_key` | The focused node's box when there is one; else the pane |
+  | `web_scroll` | The viewport's middle |
+  | `web_go` | No rectangle: the pane's header |
+  | an app press (later, agent-mode.md) | The AX element's frame |
+
+- **Same rules everywhere.** It never moves the real pointer or takes the keyboard, never delays the
+  act, and under Reduce Motion it is an outline at once. Not uninvited: it marks only an act the
+  user delegated, in the pane acted on, while it runs; never in a pane the user is in (act is
+  refused while a pane is live, agent-mode.md:438). This replaces agent-mode.md's unbuilt "the
+  control about to be pressed is outlined".
+- **Core decides, the shell draws.** `ottospace-core::act` (a module, not a crate): the shell
+  dispatches `ActStarted { pane, kind, target: Option<Rect>, at }` when the act is actually sent
+  (not at `AppUsed`, which precedes it), and `ActEnded { ok, at }`; the core keeps one act per pane,
+  and the cursor's position and mark are a pure function of it and the time. The shell converts
+  coordinates and paints. Behind a `ghost_cursor` flag.
+- **Drawn by GPUI on the Mac, no overlay window.** A web pane is a GPUI surface (CEF offscreen,
+  `web.rs`): CSS pixels × the page's scale → the pane. An app pane shows its parked window's
+  stream (`main.rs:4`): AX screen coordinates → the parked position, less the title-bar crop,
+  × the pane's scale.
+- **On a worker:** a click-through, non-activating overlay window (Windows: layered,
+  `WS_EX_TRANSPARENT | WS_EX_NOACTIVATE`, per-monitor DPI; UIA coordinates), separate from the
+  interactive robot. Until app control exists there (slice 7), the cursor is the shell strip's
+  caret. Rectangles stay on the worker: the main's row shows the act's words from `Ev`, never a
+  cursor, so nothing is added to the wire.
+
+Built first on the Mac, on a web pane's acts, before any worker exists (slice 2b).
+
 - **The robot** at a screen edge: grey idle, coloured working, a badge when it needs the local
   user. A click opens a box: task, sender, alias, current step, any local card, *Stop*. A tray
   icon always.
@@ -248,8 +325,8 @@ Attendance and bypass are separate switches: running with nobody there grants no
   (no live output in v1); the ghost cursor rests as its caret.
 - **Apps:** an MCP server for the worker's CLI (`look`, `read`, `press`, `type`), accessibility
   actions first (AX press, UIA Invoke). The ghost cursor glides from the robot to the element and
-  rings. It never delays the action; under Reduce Motion it is a static marker. Only the
-  synthetic-input fallback moves the real pointer, and the box says so.
+  rings, as above. Synthetic input (it moves the real pointer) is outside that guarantee: an
+  exceptional capability of its own, off by default, and the box says so while it runs.
 - **Take over:** real input pauses app control until *Resume*. A hotkey and the robot's menu:
   Pause, Stop, Stop all and disconnect. Paused while locked.
 - **Privacy:** captures of allowed apps only, during a call, an eye on the robot; nothing stored,
@@ -298,8 +375,9 @@ Attendance and bypass are separate switches: running with nobody there grants no
 | A scan of a café LAN | The worker: no port. The main: a handshake, within the limits of §2 |
 | Flooding the main's listener | Bounded work; pairing and reconnecting can be denied while it lasts |
 | Interrupted pairing | Pending pins reconcile against the same hash, or both are discarded |
-| A compromised main, or an injected agent | The policy's ceiling, as §5 enforces it |
-| A compromised worker | Lies about its own jobs; sees their prompts |
+| A compromised main, or an injected agent | The policy's ceiling, as §5 enforces it. On a dedicated Windows account with shell: the account's reach (its ACLs), not the policy |
+| A compromised worker | Lies about its own jobs; sees their prompts. Over the SSH carrier: the main's listener port, no shell |
+| A stolen SSH forwarding key | The listener's port on loopback; still needs a pinned Noise key |
 
 ## Tests
 
@@ -309,27 +387,44 @@ Attendance and bypass are separate switches: running with nobody there grants no
   forces re-pairing; malformed, oversized and over-budget frames; `IK` with a pinned key and an
   unknown one.
 - **Core:** `Origin::Worker` under the property test; `route` eligibility and ranking.
-- **Loopback:** a headless worker and the fake CLI (`ottospace-agents/tests/fakes`), pairing and a
-  job end to end, keys in `OTTOSPACE_HOME`, never the Keychain.
+- **Loopback:** a headless worker and the fake CLI (`ottospace-agents/tests/fakes`; native fakes on
+  Windows), pairing and a job end to end, keys in `OTTOSPACE_HOME`, never the Keychain. Stop,
+  lease expiry and a worker crash each end every descendant.
+- **Ghost cursor:** the core's act lifecycle under the property test (a `MAKERS` maker); e2e state
+  gives each pane's act rectangles and a frame count, none under Reduce Motion; a `scripts/shot`
+  scenario.
 
 ## Slices
 
 Isolation and stop come before remote execution; routines after local approvals. Windows is the
 first worker (the owner, 2026-12-18): no Mac Mini yet.
 
+From slice 1, Linux `check` also runs clippy with `--target x86_64-pc-windows-msvc` on the pure
+crates (no link), as it does for darwin. Pull requests take no Windows runner; main's run does,
+from slice 3.
+
 1. **`ottospace-link`:** frames and limits, both handshakes, the held candidate, the code, the
-   two-phase confirm, `msg`. No sockets, no app change.
+   two-phase confirm, `msg`. No sockets, no app change. (#1117; the Windows clippy target is a
+   follow-up.)
 2. **Core:** `workers`, `Origin::Worker` and its property test, `Task::machine`, `route`, the `%`
    tag. Lands before anything uses the link (*amended*).
-3. **Adapter:** `Process::reaped`, `Box<dyn Process>`, provenance; `driver.rs` and
-   `ottospace-sessions` built for Windows (today `cfg(unix)`/`libc`). Local behaviour unchanged.
-   A Windows CI job (`cargo test` of the pure crates and the worker) starts here.
-4. **Headless worker** (Windows, and macOS for tests): policy, the dedicated Windows user and
-   folder ACLs, Job Objects, Windows paths, DPAPI, journal, leases, `stop` and `forget`.
-5. **Main:** listener, pairing, the Workers tool. A first task on the Windows laptop.
-6. **The worker's window** (Windows first): tray, robot, strip, local approvals, kill switch,
-   policy editor; the GPUI spike on Windows decides its toolkit. Then routines: `machine:`,
-   arming, artifacts.
+2b. **The ghost cursor on the Mac** (after 2, for the act's machine): `ottospace-core::act`, the
+   `ghost_cursor` flag, GPUI drawing over a web pane for all five `MCP_ACTS` (`agents.rs:733`).
+   Useful alone; app panes when their presses exist; the worker's overlay reuses it.
+3. **Adapter and Windows groundwork:** `Process::reaped`, `Box<dyn Process>`, provenance; `driver.rs`
+   and `ottospace-sessions` ported (unguarded `std::os::unix` today), `codex.rs`'s paths, native
+   fakes. Local behaviour unchanged. A Windows job on main (explicit packages: the pure crates,
+   `ottospace-agents`, `ottospace-sessions`). **The GPUI spike on Windows** (transparency,
+   click-through, non-activation, mixed DPI): it decides 2b's reuse and slice 6's toolkit.
+4a. **Worker over loopback** (macOS): policy, journal, leases, `stop` and `forget`; a minimal local
+   window: pairing screen, grants shown, policy editor, Stop, revocation, lock handling. Stop,
+   lease expiry and a worker crash proven to end every descendant before any job runs.
+4b. **Windows port of the worker:** the dedicated account and its ACLs, Job Objects, Windows
+   paths, DPAPI, the same window.
+5. **Main:** listener (and the SSH carrier), pairing, the Workers tool. A first task on the Windows
+   laptop, attended (local approvals exist from 4a).
+6. **The worker's overlay** (Windows first): robot, strip, kill switch, the ghost cursor's worker
+   drawer. Then routines: `machine:`, arming, artifacts.
 7. **macOS and Linux workers:** Seatbelt, Landlock or bubblewrap, their overlays. Then app
    control per OS.
 
@@ -347,3 +442,9 @@ first worker (the owner, 2026-12-18): no Mac Mini yet.
 5. **Diffs in the review pane.** Recommended: branches and pull requests only, at first.
 6. **One link crate for devices too?** `remote-devices` §3 plans the same Noise framing in
    `ottospace-remote`. Recommended: devices reuse `ottospace-link`'s frames when they are built.
+7. **The worker's state under a second principal** (a Windows service account holding policy,
+   pins and the key; the agent as the dedicated user), so an unattended shell cannot rewrite its
+   own ceiling. Recommended: after slice 5, once a first task runs; needs a service install.
+8. **IT's application control.** Whether WDAC, AppLocker or the EDR lets an unsigned, self-built
+   `ottospace-worker.exe` spawn shells, and allows a local auto-login account. Recommended: ask
+   before slice 4b; code signing if required.
