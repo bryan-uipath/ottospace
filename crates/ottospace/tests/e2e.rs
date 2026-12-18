@@ -28348,6 +28348,11 @@ fn the_history_section_lists_a_repositorys_past_sessions_newest_first() {
         usage["output"].as_u64() > Some(0) && !usage["cache_write"].is_null(),
         "Claude records cache writes: {usage}"
     );
+    // The drawer folded: the look ends, and its numbers with it.
+    otto.user_key("cmd-shift-r");
+    otto.wait_for("no tokens once folded", |o| {
+        o.call(json!({"cmd": "state"}))["history_usage"].is_null().then_some(())
+    });
     drop(otto);
 
     // The flag off: no cell, and the section answers so.

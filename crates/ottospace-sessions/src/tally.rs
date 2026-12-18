@@ -13,14 +13,6 @@ pub const UNKNOWN: &str = "unknown";
 /// The most main-loop requests kept in `Tally::steps`: those after are summed, not listed.
 pub const MAX_STEPS: usize = 5000;
 
-/// One main-loop request: when, the context it used (prompt and reply) and its reply's tokens.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Step {
-    pub at: u64,
-    pub context: u64,
-    pub output: u64,
-}
-
 /// Tokens of a session's model requests, summed.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Tally {
@@ -31,8 +23,8 @@ pub struct Tally {
     pub window: Option<u64>,
     /// The folder the main loop last recorded working in.
     pub cwd: Option<PathBuf>,
-    /// The main loop's requests, oldest first, at most `MAX_STEPS`.
-    pub steps: Vec<Step>,
+    /// The context each main-loop request used (prompt and reply), oldest first, at most `MAX_STEPS`.
+    pub steps: Vec<u64>,
     /// Each main-loop compaction, as how many `steps` came before it.
     pub compactions: Vec<usize>,
     /// `Skill` calls (not `ToolSearch`), sub-agents' too, by the skill's label (`station::name`).
@@ -70,7 +62,7 @@ impl Tally {
             self.context = Some(context);
             self.window = window.or(self.window);
             if self.steps.len() < MAX_STEPS {
-                self.steps.push(Step { at: event.at, context, output: usage.output });
+                self.steps.push(context);
             }
         }
     }
@@ -193,8 +185,7 @@ mod tests {
         for (at, (what, sub)) in events.into_iter().enumerate() {
             tally.apply(&Event { at: at as u64, what }, sub);
         }
-        let steps: Vec<(u64, u64)> = tally.steps.iter().map(|s| (s.at, s.context)).collect();
-        assert_eq!((steps, tally.compactions.clone()), (vec![(0, 15), (3, 25)], vec![1]));
+        assert_eq!((tally.steps.clone(), tally.compactions.clone()), (vec![15, 25], vec![1]));
         assert_eq!(tally.skills.into_iter().collect::<Vec<_>>(), [("review".to_string(), 2)]);
         let main = tally.models[&(UNKNOWN.to_string(), false)];
         assert_eq!((main.cache_write, tally.context), (Some(7), Some(25)), "a compaction that says none keeps it");

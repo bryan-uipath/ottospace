@@ -860,6 +860,8 @@ enum Mark {
     Skill(usize),
     /// A row of the History section, by its place in the list.
     Past(usize),
+    /// History's look's token strip: the state's `history_usage.rect`.
+    HistoryUsage,
     /// A row of the Agents section, a persona's or a task's, by its place in the list.
     AgentRow(usize),
     /// A row of the Changes section, by its place in the list.
@@ -11735,6 +11737,7 @@ impl Render for Workspace {
                     | Mark::Routine(_)
                     | Mark::Skill(_)
                     | Mark::Past(_)
+                    | Mark::HistoryUsage
                     | Mark::BarHeader
                     | Mark::TasksDot
                     | Mark::Tab(_)

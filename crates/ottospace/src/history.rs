@@ -59,7 +59,7 @@ impl Tally {
         std::thread::spawn(move || {
             let Some(reader) = ottospace_sessions::reader(runner, &dirs) else { return };
             let (mut session, mut tally) = (None, ottospace_sessions::tally::Reader::default());
-            let mut sent = false;
+            let mut sent = None;
             while !stopped.load(Ordering::Relaxed) {
                 let find = || reader.sessions(std::slice::from_ref(&cwd)).ok()?.into_iter().find(|s| s.id == id);
                 session = session.or_else(find);
@@ -68,13 +68,13 @@ impl Tally {
                     match tally.advance(reader.as_ref(), at, TALLY_BUDGET) {
                         Ok(read) => {
                             more = !read.caught_up;
-                            // Sent once whole, then on each change.
-                            let changed = !read.times.is_empty() || read.restarted || !sent;
-                            if !more && changed {
-                                if send.send(usage(&tally.tally)).is_err() {
+                            // Sent once whole, then on each change (over batches, compactions too).
+                            let now = (!more).then(|| usage(&tally.tally)).filter(|now| sent.as_ref() != Some(now));
+                            if let Some(now) = now {
+                                if send.send(now.clone()).is_err() {
                                     return;
                                 }
-                                sent = true;
+                                sent = Some(now);
                                 ottospace_mac::wake::post();
                             }
                         }
@@ -93,7 +93,7 @@ impl Tally {
 
 /// A tally as the core keeps it.
 fn usage(tally: &ottospace_sessions::tally::Tally) -> ottospace_core::history::Tokens {
-    use ottospace_core::history::{ModelTokens, RequestTokens, Tokens};
+    use ottospace_core::history::{ModelTokens, Tokens};
     let models = tally.models.iter().map(|((model, sub), u)| ModelTokens {
         model: model.clone(),
         sub: *sub,
@@ -102,11 +102,11 @@ fn usage(tally: &ottospace_sessions::tally::Tally) -> ottospace_core::history::T
         cache_write: u.cache_write,
         output: u.output,
     });
-    let steps = tally.steps.iter().map(|s| RequestTokens { at: s.at, context: s.context, output: s.output });
     let mut skills: Vec<(String, u32)> = tally.skills.iter().map(|(name, n)| (name.clone(), *n)).collect();
     skills.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     let compactions = tally.compactions.clone();
-    Tokens { models: models.collect(), steps: steps.collect(), compactions, skills, window: tally.window }
+    let (steps, context, window) = (tally.steps.clone(), tally.context, tally.window);
+    Tokens { models: models.collect(), steps, compactions, skills, context, window }
 }
 
 impl Reader {
@@ -251,13 +251,14 @@ impl Workspace {
         const HIGH: f32 = 24.;
         let (bars, marks) = usage.bars(BARS);
         let mut row = div().w_full().flex().items_end().gap(gpui::px(1.)).h(gpui::px(HIGH));
+        let cut = || div().w(gpui::px(2.)).h_full().bg(rgb(theme::SNEAK));
+        let len = bars.len();
         for (at, bar) in bars.into_iter().enumerate() {
-            if marks.contains(&at) {
-                row = row.child(div().w(gpui::px(2.)).h_full().bg(rgb(theme::SNEAK)));
-            }
+            row = row.children(marks.contains(&at).then(cut));
             let high = (bar * HIGH).max(1.);
             row = row.child(div().flex_1().max_w(gpui::px(10.)).h(gpui::px(high)).bg(rgb(theme::PRIMARY)).opacity(0.7));
         }
+        row = row.children(marks.contains(&len).then(cut));
         let estimated = self.model.runner_of(subject).is_some_and(|runner| !runner.spec().disk.window);
         let text = |line: String| div().w_full().child(line);
         Some(
@@ -270,15 +271,17 @@ impl Workspace {
                 .child(row)
                 .children(usage.context_line(estimated).map(text))
                 .children(usage.skills_line().map(text))
-                .child(self.controls.mark("talk:history-usage".to_string())),
+                .child(mark(&self.marks, Mark::HistoryUsage)),
         )
     }
 
     /// History's look's tokens as the state gives them: numbers only, and where the strip was drawn.
     pub(crate) fn history_usage(&self) -> serde_json::Value {
-        let Some(usage) = self.model.history.open_usage() else { return serde_json::Value::Null };
+        // Null once the look closes (the drawer folded): its tally stops.
+        let looked = self.model.history_looked().is_some();
+        let Some(usage) = self.model.history.open_usage().filter(|_| looked) else { return serde_json::Value::Null };
         let mut state = serde_json::json!(usage.state());
-        state["rect"] = serde_json::json!(self.controls.bounds("talk:history-usage").map(rect));
+        state["rect"] = serde_json::json!(self.marks.borrow().get(&Mark::HistoryUsage).copied().map(rect));
         state
     }
 

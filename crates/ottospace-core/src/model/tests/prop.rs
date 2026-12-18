@@ -16,7 +16,7 @@ use crate::compose::{Known, Names, PathFound, SkillName};
 use crate::dictation::{Ended, Press};
 use crate::features::{self, Feature, Features};
 use crate::fuzz::{self, Rng};
-use crate::history::{ModelTokens, RequestTokens, Tokens};
+use crate::history::{ModelTokens, Tokens};
 use crate::ics::Show;
 use crate::layout_file;
 use crate::listen::Heard;
@@ -2715,7 +2715,6 @@ const MAKERS: &[Make] = &[
     |g| {
         let real: Vec<(String, String)> = g.m.history.listed.iter().map(|s| (s.runner.clone(), s.id.clone())).collect();
         let (runner, id) = g.one_of(&real, |g| (g.runner(), g.name(SESSIONS)));
-        let step = |g: &mut Gen<'_>| RequestTokens { at: g.time(), context: g.time(), output: g.time() };
         let model = |g: &mut Gen<'_>| ModelTokens {
             model: g.name(&["claude-opus-5-5", "gpt-6"]),
             sub: g.rng.coin(),
@@ -2726,9 +2725,10 @@ const MAKERS: &[Make] = &[
         };
         let usage = Tokens {
             models: (0..g.rng.below(3)).map(|_| model(g)).collect(),
-            steps: (0..g.rng.below(4)).map(|_| step(g)).collect(),
+            steps: (0..g.rng.below(4)).map(|_| g.time()).collect(),
             compactions: (0..g.rng.below(2)).map(|_| g.rng.below(5)).collect(),
             skills: (0..g.rng.below(2)).map(|_| (g.name(&["review"]), g.rng.below(3) as u32)).collect(),
+            context: g.rng.coin().then(|| g.time()),
             window: g.rng.coin().then(|| g.time()),
         };
         Action::HistoryUsage { runner, id, usage }
@@ -8750,7 +8750,6 @@ fn code(sent: &Envelope) -> String {
         "Anchored",
         "Tokens",
         "ModelTokens",
-        "RequestTokens",
     ];
     const ENUM_OF: &[(&str, &str)] = &[
         ("when", "crate::later::When"),
