@@ -48,7 +48,8 @@ fn fixtures(runner: &str) -> Vec<String> {
 
 /// A Codex past its handshake, with its thread known: every rule that needs one is reachable.
 fn codex() -> Codex {
-    let mut codex = Codex::new(Path::new("/work/app"), None, &Start::New { id: String::new() }).unwrap();
+    let work = if cfg!(windows) { r"C:\work\app" } else { "/work/app" };
+    let mut codex = Codex::new(Path::new(work), None, &Start::New { id: String::new() }).unwrap();
     codex.opening();
     codex.read(r#"{"id":0,"result":{}}"#);
     codex.read(&fixtures("codex").into_iter().find(|line| line.starts_with(r#"{"id":1"#)).unwrap());

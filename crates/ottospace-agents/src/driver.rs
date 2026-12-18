@@ -48,11 +48,15 @@ type Group = Arc<windows::Job>;
 
 /// Kills the CLI's process group, unless the CLI was reaped: its id may then name another group.
 #[cfg(unix)]
-fn kill_group(group: i32, reaped: &Mutex<bool>) -> io::Result<()> {
+fn kill_group(group: &i32, reaped: &Mutex<bool>) -> io::Result<()> {
     // Held while killing, so the CLI is not reaped (and its id freed) in between.
     let reaped = lock(reaped);
     // SAFETY: `killpg` takes plain integers and touches no memory of ours.
-    if *reaped || unsafe { libc::killpg(group, libc::SIGKILL) } == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
+    if *reaped || unsafe { libc::killpg(*group, libc::SIGKILL) } == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
 }
 
 /// One running agent CLI.
@@ -94,7 +98,11 @@ impl Driver {
         let protocol: Arc<Mutex<dyn Wire>> = Arc::new(Mutex::new(protocol));
         let reaped = Arc::new(Mutex::new(false));
         let (exit_tx, exit) = mpsc::channel();
-        let (waiting, ending) = (reaped.clone(), group.clone());
+        #[cfg(unix)]
+        let (ending, killed) = (group, group);
+        #[cfg(windows)]
+        let (ending, killed) = (group.clone(), group.clone());
+        let waiting = reaped.clone();
         thread::spawn(move || {
             let _ = exit_tx.send(wait(child, ending, &waiting));
         });
@@ -105,8 +113,8 @@ impl Driver {
         let keeping = tail.clone();
         let tailing = stderr.map(|stderr| thread::spawn(move || keep_tail(stderr, &keeping)));
         let _ = writes.send(Some(opening));
-        let (reading, replies, killing, killed) = (protocol.clone(), writes.clone(), reaped.clone(), group.clone());
-        let kill = move || drop(kill_group(killed.clone(), &killing));
+        let (reading, replies, killing) = (protocol.clone(), writes.clone(), reaped.clone());
+        let kill = move || drop(kill_group(&killed, &killing));
         thread::spawn(move || read(stdout, &reading, &replies, &tx, (&tail, tailing), &exit, kill));
         Ok(Self { group, reaped, writes: Some(writes), protocol, events })
     }
@@ -231,7 +239,7 @@ impl Process for Driver {
 
     /// Kills the CLI's whole process group: its shell commands and MCP servers with it.
     fn kill(&mut self) -> io::Result<()> {
-        kill_group(self.group.clone(), &self.reaped)
+        kill_group(&self.group, &self.reaped)
     }
 
     /// True once the CLI has exited and been reaped: maybe before `Exited`, which waits for the end
@@ -255,13 +263,14 @@ impl Drop for Driver {
 
 /// Kills the CLI's job (what it started too), unless it was reaped: what it left then ended with it.
 #[cfg(windows)]
-fn kill_group(job: Group, reaped: &Mutex<bool>) -> io::Result<()> {
+fn kill_group(job: &Group, reaped: &Mutex<bool>) -> io::Result<()> {
     let reaped = lock(reaped);
     if *reaped { Ok(()) } else { job.kill() }
 }
 
-/// Waits for the CLI to exit, ends what it left in its job, and gives its code: none if killed,
-/// as a signal leaves none on unix. Windows has no signals.
+/// Waits for the CLI to exit, ends what it left in its job, and gives its code: none if `kill`
+/// ended it (its code then `windows::KILLED`), as a signal leaves none on unix. Windows has no
+/// signals. A CLI that exited by itself just before a kill keeps its own code.
 #[cfg(windows)]
 fn wait(mut child: Child, job: Group, reaped: &Mutex<bool>) -> (Option<i32>, Option<i32>) {
     let status = child.wait().ok();
@@ -269,7 +278,8 @@ fn wait(mut child: Child, job: Group, reaped: &Mutex<bool>) -> (Option<i32>, Opt
     job.end();
     *reaped = true;
     let killed = job.killed.load(std::sync::atomic::Ordering::SeqCst);
-    (status.and_then(|status| status.code()).filter(|_| !killed), None)
+    let ours = |code: &i32| killed && code.cast_unsigned() == windows::KILLED;
+    (status.and_then(|status| status.code()).filter(|code| !ours(code)), None)
 }
 
 /// The Job Object a CLI runs in: the Windows tree `killpg` reaches on unix, and more, as no
@@ -300,6 +310,9 @@ mod windows {
     pub(super) fn prepare(command: &mut Command) {
         command.creation_flags(CREATE_SUSPENDED | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW);
     }
+
+    /// The exit code `kill` gives what it ends: not one a CLI gives itself ("OTKL").
+    pub(super) const KILLED: u32 = 0x4F54_4B4C;
 
     pub(crate) struct Job {
         handle: HANDLE,
@@ -353,7 +366,11 @@ mod windows {
         pub(super) fn kill(&self) -> io::Result<()> {
             self.killed.store(true, Ordering::SeqCst);
             // SAFETY: the job's handle is open until drop.
-            if unsafe { TerminateJobObject(self.handle, 1) } == 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
+            if unsafe { TerminateJobObject(self.handle, KILLED) } == 0 {
+                Err(io::Error::last_os_error())
+            } else {
+                Ok(())
+            }
         }
 
         /// Ends what the CLI left behind once it exited: its code is already set.

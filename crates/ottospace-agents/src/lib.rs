@@ -634,7 +634,8 @@ mod tests {
     fn every_runner_with_a_structured_mode_has_a_wire_and_its_program() {
         let start = Start::New { id: "8f14e45f-ceea-467f-a8d3-0242ac130003".into() };
         for id in RunnerId::ALL {
-            let found = structured(id, Path::new("/code/app"), Some("m-1"), &start, Vec::new());
+            let cwd = Path::new(if cfg!(windows) { r"C:\code\app" } else { "/code/app" });
+            let found = structured(id, cwd, Some("m-1"), &start, Vec::new());
             assert_eq!(found.is_some(), id.spec().structured.status != Status::None, "{id:?}");
             let program = found.map(|(argv, _)| argv.program);
             assert!(program.is_none_or(|program| program == id.spec().terminal.program), "{id:?}");
