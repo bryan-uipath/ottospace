@@ -100,16 +100,41 @@ fn inside(cwd: &str, path: &str) -> bool {
     !path.iter().any(|part| part == "..") && path.starts_with(&parts(cwd))
 }
 
-/// As on unix, with either slash, and parts compared without case (`C:\Work` is `c:/work`). A
-/// path with a drive or a leading slash is not read from `cwd`: `C:x` and `\x` are outside it.
+/// As on unix, by Windows' own parse, parts compared without case (`C:\Work` is `c:/work`). Its
+/// prefix (a drive, a UNC share, a verbatim or device path) and root must be `cwd`'s, kind and all:
+/// `C:x`, `\x` (the drive's root) and `\\C:\x` (a share) are outside `C:\`.
 #[cfg(windows)]
 fn inside(cwd: &str, path: &str) -> bool {
-    let parts = |path: &str| -> Vec<String> {
-        path.split(['/', '\\']).filter(|part| !part.is_empty() && *part != ".").map(str::to_lowercase).collect()
+    use std::path::{Component, Prefix};
+    // Each part; the prefix as one, named by its kind. `None`: a `..`.
+    let parts = |path: &Path| -> Option<Vec<String>> {
+        let lower = |text: &std::ffi::OsStr| text.to_string_lossy().to_lowercase();
+        let mut parts = Vec::new();
+        for component in path.components() {
+            parts.push(match component {
+                Component::Prefix(prefix) => match prefix.kind() {
+                    Prefix::Disk(drive) => format!("disk {}", char::from(drive).to_ascii_lowercase()),
+                    Prefix::VerbatimDisk(drive) => format!("verbatim disk {}", char::from(drive).to_ascii_lowercase()),
+                    Prefix::UNC(server, share) => format!("unc {}\\{}", lower(server), lower(share)),
+                    Prefix::VerbatimUNC(server, share) => format!("verbatim unc {}\\{}", lower(server), lower(share)),
+                    Prefix::Verbatim(name) => format!("verbatim {}", lower(name)),
+                    Prefix::DeviceNS(name) => format!("device {}", lower(name)),
+                },
+                Component::RootDir => "\\".to_string(),
+                Component::CurDir => continue,
+                Component::ParentDir => return None,
+                Component::Normal(part) => lower(part),
+            });
+        }
+        Some(parts)
     };
-    let rooted = path.starts_with(['/', '\\']) || path.contains(':');
-    let path = if rooted { parts(path) } else { parts(&format!("{cwd}/{path}")) };
-    !path.iter().any(|part| part == "..") && path.starts_with(&parts(cwd))
+    let (cwd, path) = (Path::new(cwd), Path::new(path));
+    let rooted = path.has_root() || matches!(path.components().next(), Some(Component::Prefix(_)));
+    let full = if rooted { path.to_path_buf() } else { cwd.join(path) };
+    match (parts(cwd), parts(&full)) {
+        (Some(cwd), Some(full)) => full.starts_with(&cwd),
+        _ => false,
+    }
 }
 
 /// The answer to a server request this client does not handle: JSON-RPC's "method not found".
@@ -953,6 +978,26 @@ mod tests {
     #[test]
     fn its_limit_codes_are_known_errors() {
         assert!(RunnerId::Codex.spec().structured.limited.iter().all(|code| ERRORS.contains(code)));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_windows_path_is_inside_only_under_the_same_prefix_and_root() {
+        assert!(inside(r"C:\Work\App", r"c:/work/app/src/a.rs") && inside(r"C:\work\app", r"src\a.rs"));
+        assert!(inside(r"\\srv\share\w", r"\\SRV\Share\w\x"));
+        for (cwd, path) in [
+            (r"C:\work", r"C:x"),
+            (r"C:\work", r"\work\x"),
+            (r"C:\work", r"D:\work\x"),
+            (r"C:\work", r"\\C:\work\x"),
+            (r"C:\work", r"\\?\C:\work\x"),
+            (r"C:\work", r"C:\work\..\x"),
+            (r"C:\work", r"src\..\..\x"),
+            (r"\\srv\share\w", r"\srv\share\w\x"),
+            (r"\\srv\share\w", r"\\srv\other\w\x"),
+        ] {
+            assert!(!inside(cwd, path), "{path} in {cwd}");
+        }
     }
 
     #[test]
