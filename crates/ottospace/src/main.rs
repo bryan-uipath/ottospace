@@ -8087,11 +8087,11 @@ impl Workspace {
             let (view, offset) = (handle.bounds(), handle.offset());
             let scroll = -f32::from(offset.y);
             let top = f32::from(row.top() - view.top()) + scroll;
-            let to = ottospace_core::list::reveal(
-                scroll,
-                f32::from(view.size.height),
-                (top, top + f32::from(row.size.height)),
-            );
+            // The list's padding kept round the row: the first row shows the list's top, the last
+            // clears the edge's fade.
+            let room = (top - theme::SPACE_2, top + f32::from(row.size.height) + theme::SPACE_2);
+            let most = f32::from(handle.max_offset().height);
+            let to = ottospace_core::list::reveal(scroll, f32::from(view.size.height), room).clamp(0., most.max(0.));
             if to != scroll {
                 handle.set_offset(point(offset.x, px(-to)));
                 window.request_animation_frame();
