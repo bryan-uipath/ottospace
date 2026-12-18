@@ -9,6 +9,7 @@ unsafe extern "C" {
     fn proc_name(pid: c_int, buffer: *mut c_void, size: u32) -> c_int;
     fn proc_pidinfo(pid: c_int, flavor: c_int, arg: u64, buffer: *mut c_void, size: c_int) -> c_int;
     fn proc_listchildpids(parent: c_int, buffer: *mut c_void, size: c_int) -> c_int;
+    fn proc_pid_rusage(pid: c_int, flavor: c_int, buffer: *mut c_void) -> c_int;
     fn sysctl(
         name: *const c_int,
         len: u32,
@@ -156,10 +157,70 @@ pub fn parse_args(buffer: &[u8]) -> Option<Vec<String>> {
 
 /// The children of process `pid`: a shell's jobs. Empty: none, or they could not be read.
 pub fn children(pid: i32) -> Vec<i32> {
-    let mut pids = [0 as c_int; 256];
-    let count = unsafe { proc_listchildpids(pid, pids.as_mut_ptr().cast(), size_of_val(&pids) as c_int) };
-    let count = usize::try_from(count).unwrap_or(0).min(pids.len());
-    pids[..count].iter().copied().filter(|pid| *pid > 0).collect()
+    // A full buffer may have left some out: read again into one twice as large, up to 8192.
+    let mut room = 256;
+    loop {
+        let mut pids = vec![0 as c_int; room];
+        let size = (room * size_of::<c_int>()) as c_int;
+        // SAFETY: the buffer is `size` bytes; the kernel writes no more.
+        let count = unsafe { proc_listchildpids(pid, pids.as_mut_ptr().cast(), size) };
+        let count = usize::try_from(count).unwrap_or(0).min(room);
+        if count < room || room >= 8192 {
+            pids.truncate(count);
+            pids.retain(|pid| *pid > 0);
+            return pids;
+        }
+        room *= 2;
+    }
+}
+
+/// `RUSAGE_INFO_V0` and its `struct rusage_info_v0` (`<sys/resource.h>`). `phys_footprint` is what
+/// Activity Monitor's Memory and jetsam count (compressed pages too, unlike RSS).
+const RUSAGE_V0: c_int = 0;
+
+#[repr(C)]
+#[derive(Default)]
+struct RusageV0 {
+    uuid: [u8; 16],
+    times: [u64; 2],
+    wakeups: [u64; 2],
+    pageins: u64,
+    wired: u64,
+    resident: u64,
+    phys_footprint: u64,
+    start_end: [u64; 2],
+}
+const _: () = assert!(size_of::<RusageV0>() == 96);
+
+/// The physical footprint of process `pid`, in bytes. `None`: it is gone, or another user's.
+pub fn footprint(pid: i32) -> Option<u64> {
+    if pid <= 0 {
+        return None;
+    }
+    let mut info = RusageV0::default();
+    // SAFETY: the buffer is a whole `rusage_info_v0`, all the kernel writes for this flavor.
+    let read = unsafe { proc_pid_rusage(pid, RUSAGE_V0, (&raw mut info).cast()) };
+    (read == 0).then_some(info.phys_footprint)
+}
+
+/// The most processes `tree` reads: a fork bomb's tree is not walked to its end.
+const TREE_MAX: usize = 2000;
+
+/// Process `root` and everything under it, each by name and footprint (`footprint`): a
+/// terminal's shell and its jobs, e.g. `[("zsh", 4 MB), ("claude", 300 MB), ("tsc", 6 GB)]`.
+/// Those gone or unreadable meanwhile are left out.
+pub fn tree(root: i32) -> Vec<(String, u64)> {
+    let (mut found, mut queue, mut seen) = (Vec::new(), vec![root], std::collections::HashSet::new());
+    while let Some(pid) = queue.pop() {
+        if seen.len() >= TREE_MAX || !seen.insert(pid) {
+            continue;
+        }
+        if let (Some(name), Some(bytes)) = (name(pid), footprint(pid)) {
+            found.push((name, bytes));
+        }
+        queue.extend(children(pid));
+    }
+    found
 }
 
 #[cfg(test)]
@@ -232,6 +293,12 @@ mod tests {
         assert_eq!(args(empty.id() as i32), None);
         empty.kill().expect("kill");
         empty.wait().expect("wait");
+        // Its footprint, and its tree from ours: it and us, each named.
+        assert!(footprint(pid).is_some_and(|bytes| bytes > 0) && footprint(i32::MAX).is_none());
+        let ours = tree(own);
+        assert!(ours.iter().any(|(name, _)| name == "sleep"), "{ours:?}");
+        assert!(ours.iter().any(|(name, _)| name.starts_with("ottospace_mac")), "{ours:?}");
+        assert_eq!(tree(i32::MAX), vec![]);
         child.kill().expect("kill");
         child.wait().expect("wait");
         assert!(!children(own).contains(&pid));

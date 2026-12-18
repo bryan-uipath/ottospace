@@ -543,6 +543,11 @@ impl Terminal {
         foreground.and_then(process::cwd).or_else(|| process::cwd(self.child as i32))
     }
 
+    /// The process started in the PTY: the root of everything run in it.
+    pub fn pid(&self) -> i32 {
+        self.child as i32
+    }
+
     /// The process in front of the shell, `None` at a prompt: a suspended job behind it is not.
     pub fn front_pid(&self) -> Option<i32> {
         let foreground = self.pty.as_ref().and_then(|pty| process::foreground(pty.as_fd()))?;

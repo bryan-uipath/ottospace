@@ -3574,6 +3574,11 @@ pub enum NativeInput {
 }
 
 impl Native {
+    /// Its CLI's process id.
+    pub(crate) fn pid(&self) -> i32 {
+        self.driver.pid()
+    }
+
     /// Its process has exited.
     pub(crate) fn reaped(&self) -> bool {
         self.driver.reaped()
