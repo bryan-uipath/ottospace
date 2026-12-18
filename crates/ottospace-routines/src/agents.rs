@@ -95,7 +95,7 @@ mod tests {
         for (file, text) in files {
             std::fs::write(dir.join(file), text).unwrap();
         }
-        std::os::unix::fs::symlink(dir.join("real.txt"), dir.join("eve.md")).unwrap();
+        crate::tests::link(dir.join("real.txt"), dir.join("eve.md"));
         let read: Vec<_> =
             read(dir).into_iter().map(|agent| (agent.name, agent.runner, agent.model, agent.instructions)).collect();
         let some = |text: &str| Some(text.to_string());

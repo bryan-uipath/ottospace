@@ -235,9 +235,18 @@ fn walk(dir: &Path, depth: usize, global: bool, files: &mut Vec<std::path::PathB
 /// pipe (as the shell's `collect::read_plain`), and checked and capped as opened.
 pub(crate) fn plain(path: &Path) -> Result<String, String> {
     use std::io::Read;
+    #[cfg(unix)]
     use std::os::unix::fs::OpenOptionsExt;
+    #[cfg(windows)]
+    use std::os::windows::fs::OpenOptionsExt;
+    #[cfg(unix)]
+    let flags = libc::O_NOFOLLOW | libc::O_NONBLOCK;
+    // `FILE_FLAG_OPEN_REPARSE_POINT`: a link is opened as itself, so it is not a plain file.
+    // A pipe is never at a path there.
+    #[cfg(windows)]
+    let flags = 0x0020_0000;
     let mut open = std::fs::OpenOptions::new();
-    let opened = open.read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path);
+    let opened = open.read(true).custom_flags(flags).open(path);
     let opened = opened.map_err(|e| e.to_string())?;
     let meta = opened.metadata().map_err(|e| e.to_string())?;
     let big = || format!("larger than {} KB", MAX_FILE_BYTES / 1024);
@@ -266,6 +275,17 @@ pub(crate) mod tests {
         let dir = std::env::temp_dir().join(format!("ottospace-routines-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         Temp(dir)
+    }
+
+    /// A link at `at` to `target`: a file's or a folder's on Windows, as `target` is now.
+    pub(crate) fn link(target: impl AsRef<Path>, at: impl AsRef<Path>) {
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target, at).unwrap();
+        #[cfg(windows)]
+        match target.as_ref().is_dir() {
+            true => std::os::windows::fs::symlink_dir(target, at).unwrap(),
+            false => std::os::windows::fs::symlink_file(target, at).unwrap(),
+        }
     }
 
     const CI: &str = "---\nname: ci-superfan\ndescription: CI.\nmodel: investigate\ntrigger:\n  cron: \"30 7 * * *\"\ntimeout: 60m\n---\n\nBody.\n";
@@ -342,7 +362,7 @@ pub(crate) mod tests {
         std::fs::write(root.join(".git/hidden.md"), CI).unwrap();
         std::fs::write(root.join("node_modules/dep.md"), CI).unwrap();
         std::fs::write(root.join("big.md"), "x".repeat(MAX_FILE_BYTES as usize + 1)).unwrap();
-        std::os::unix::fs::symlink(root.join("superfans/ci.md"), root.join("linked.md")).unwrap();
+        link(root.join("superfans/ci.md"), root.join("linked.md"));
         let (listed, broken) = read(root, &[], 0);
         let at = |file: &str| root.join(file).to_string_lossy().into_owned();
         assert_eq!(listed.iter().map(|r| r.file.clone()).collect::<Vec<_>>(), [at("superfans/ci.md")]);
@@ -370,7 +390,7 @@ pub(crate) mod tests {
         // A repository whose `.ottospace` is a link: its folder is not read.
         let linked = dir.0.join("code/linked");
         std::fs::create_dir_all(&linked).unwrap();
-        std::os::unix::fs::symlink(repo.join(".ottospace"), linked.join(".ottospace")).unwrap();
+        link(repo.join(".ottospace"), linked.join(".ottospace"));
         let linked = linked.to_string_lossy().into_owned();
         assert_eq!(read(&dir.0.join("none"), std::slice::from_ref(&linked), 0), (Vec::new(), Vec::new()));
         let (listed, _) = read(&home, std::slice::from_ref(&repo_path), 0);
@@ -388,7 +408,7 @@ pub(crate) mod tests {
         assert_eq!(found, want);
         // Its dashed folder a link (to the repository's own): not read as the user's.
         std::fs::remove_dir_all(&mine).unwrap();
-        std::os::unix::fs::symlink(repo.join(IN_REPO), &mine).unwrap();
+        link(repo.join(IN_REPO), &mine);
         let (listed, _) = read(&home, std::slice::from_ref(&repo_path), 0);
         assert!(listed.iter().filter(|r| r.repo.is_some()).all(|r| r.own));
         // Two repositories of one dashed name: their folder is read for neither, and says why.

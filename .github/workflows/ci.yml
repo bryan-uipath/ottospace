@@ -62,11 +62,10 @@ jobs:
         run: >-
           cargo clippy -p ottospace-core -p ottospace-sessions -p ottospace-agents -p ottospace-routines -p ottospace-remote -p ottospace-link --all-targets --locked
           --target aarch64-apple-darwin -- -D unused -D unreachable_pub
-      # The crates a Windows worker needs that build there today, without linking: no MSVC.
-      # Sessions, agents and routines join when ported (remote-workers plan, slice 3).
+      # The crates a Windows worker needs, without linking: no MSVC. windows.yml runs their tests.
       - name: Clippy for Windows
         run: >-
-          cargo clippy -p ottospace-core -p ottospace-remote -p ottospace-link --all-targets --locked
+          cargo clippy -p ottospace-core -p ottospace-sessions -p ottospace-agents -p ottospace-routines -p ottospace-remote -p ottospace-link --all-targets --locked
           --target x86_64-pc-windows-msvc -- -D unused -D unreachable_pub
       - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:

@@ -1,0 +1,42 @@
+name: Windows
+
+# The crates a Windows worker runs, tested on Windows (remote-workers plan, slice 3). Pushes to
+# main and by hand only: a pull request takes no Windows runner. Not part of "main is red" yet.
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['docs/**', 'site/**', 'README.md', 'AGENTS.md', 'CLAUDE.md', 'LICENSE']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      # Fixtures as committed: tests compare their bytes, which CRLF would change.
+      - name: Line endings
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust toolchain
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustc --version
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Unit tests
+        run: cargo test -p ottospace-core -p ottospace-link -p ottospace-remote -p ottospace-agents -p ottospace-sessions -p ottospace-routines --locked

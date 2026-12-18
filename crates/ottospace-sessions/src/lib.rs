@@ -20,7 +20,6 @@ pub mod tally;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::io;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 
 use ottospace_core::activity::Station;
@@ -428,12 +427,33 @@ fn track(open: &mut BTreeSet<String>, id: String) -> bool {
 fn open(path: &Path, cursor: Cursor) -> io::Result<(File, Cursor, bool)> {
     let file = jsonl::open(path)?;
     let meta = file.metadata()?;
-    let id = (meta.dev(), meta.ino());
+    let id = identity(&file, &meta)?;
     let restarted = cursor.file.is_some_and(|seen| seen != id) || meta.len() < cursor.offset;
     let mut cursor =
         if restarted { Cursor { edits: cursor.edits, words: cursor.words, ..Cursor::default() } } else { cursor };
     cursor.file = Some(id);
     Ok((file, cursor, restarted))
+}
+
+/// The file's identity: its device and inode.
+#[cfg(unix)]
+fn identity(_: &File, meta: &std::fs::Metadata) -> io::Result<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    Ok((meta.dev(), meta.ino()))
+}
+
+/// The file's identity: its volume's serial number and its file index (std's are unstable).
+#[cfg(windows)]
+fn identity(file: &File, _: &std::fs::Metadata) -> io::Result<(u64, u64)> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle};
+    // SAFETY: a zeroed plain struct the call writes into; the handle is the open file's.
+    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let index = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
+    Ok((u64::from(info.dwVolumeSerialNumber), index))
 }
 
 #[cfg(test)]

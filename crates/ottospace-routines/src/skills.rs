@@ -210,7 +210,7 @@ mod tests {
         let (home, ws) = (dir.0.join("home"), dir.0.join("ws"));
         skill(&home.join(".agents/skills/shared"), "---\nname: shared\ndescription: Any agent's.\n---\n");
         skill(&home.join(".claude/skills/own"), "---\nname: own-name\n---\n");
-        std::os::unix::fs::symlink(home.join(".agents/skills/shared"), home.join(".claude/skills/shared")).unwrap();
+        crate::tests::link(home.join(".agents/skills/shared"), home.join(".claude/skills/shared"));
         // No SKILL.md, a hidden name: no skill.
         std::fs::create_dir_all(home.join(".claude/skills/empty")).unwrap();
         skill(&home.join(".claude/skills/.hidden"), "---\nname: h\n---\n");
@@ -218,7 +218,7 @@ mod tests {
         // A SKILL.md that is itself a link (stow) reads as the file it points to.
         std::fs::create_dir_all(home.join(".codex/skills/stowed")).unwrap();
         std::fs::write(dir.0.join("stowed.md"), "---\nname: stowed\n---\n").unwrap();
-        std::os::unix::fs::symlink(dir.0.join("stowed.md"), home.join(".codex/skills/stowed/SKILL.md")).unwrap();
+        crate::tests::link(dir.0.join("stowed.md"), home.join(".codex/skills/stowed/SKILL.md"));
         skill(&ws.join(".claude/skills/repo-only"), "no frontmatter");
         let plugin = dir.0.join("cache/tools");
         skill(&plugin.join("skills/lint"), "---\nname: lint\n---\n");
@@ -256,7 +256,7 @@ mod tests {
 
         // A runner's whole folder a link: each of its skills is linked.
         std::fs::remove_dir_all(home.join(".codex/skills")).unwrap();
-        std::os::unix::fs::symlink(home.join(".agents/skills"), home.join(".codex/skills")).unwrap();
+        crate::tests::link(home.join(".agents/skills"), home.join(".codex/skills"));
         let codex: Vec<bool> = read(&Globals::of_home(&home), None)
             .iter()
             .filter(|s| s.runner == Group::Codex)

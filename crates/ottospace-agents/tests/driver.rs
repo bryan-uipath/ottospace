@@ -1,6 +1,7 @@
 //! The driver against fake `claude` and `codex` scripts (`tests/fakes`) that replay hand-written
 //! fixtures and record their argv and stdin: a turn with a permission asked and allowed, then a
-//! turn interrupted, then stdin closed. No real CLI runs.
+//! turn interrupted, then stdin closed. No real CLI runs. Windows runs no `#!/bin/sh`: there each
+//! fake is `tests/fakes/fake.rs`, by its role.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -50,9 +51,22 @@ impl AsRef<Path> for Scratch {
     }
 }
 
+/// The fake named `role`.
+#[cfg(unix)]
+fn fake(role: &str) -> Command {
+    Command::new(here().join("fakes").join(role))
+}
+
+#[cfg(windows)]
+fn fake(role: &str) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_ottospace-agents-fake"));
+    command.env("FAKE_ROLE", role);
+    command
+}
+
 /// The fake in place of `argv.program`, with the table's arguments.
 fn spawn(argv: &Argv, dir: &Path, protocol: impl Wire) -> Driver {
-    let mut command = Command::new(here().join("fakes").join(argv.program));
+    let mut command = fake(argv.program);
     command.args(&argv.args).current_dir(dir);
     command.env("FAKE_DIR", dir).env("FAKE_FIXTURES", here().join("fixtures").join(argv.program));
     Driver::spawn(command, protocol).unwrap()
@@ -201,6 +215,7 @@ fn a_missing_cli_is_an_error() {
 
 /// What the CLI started (a background command holding its stdout) ends with it, whether the CLI
 /// is killed or exits by itself, and `Exited` still comes.
+#[cfg(unix)]
 #[test]
 fn what_the_cli_started_ends_with_it() {
     for (name, script, killed) in [("kill", "exec cat", true), ("exit", "exit 5", false)] {
@@ -243,8 +258,42 @@ fn what_the_cli_started_ends_with_it() {
     }
 }
 
+/// As above, on Windows: its job ends what it started. Killed, it has no code (unix: a signal).
+#[cfg(windows)]
+#[test]
+fn what_the_cli_started_ends_with_it() {
+    use windows_sys::Win32::Foundation::{CloseHandle, WAIT_TIMEOUT};
+    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject};
+    for (name, then, killed) in [("kill", "cat", true), ("exit", "exit", false)] {
+        let dir = record_dir(name);
+        let mut command = fake("spawn");
+        command.env("FAKE_DIR", &*dir).env("FAKE_THEN", then);
+        let mut driver = Driver::spawn(command, Claude::new()).unwrap();
+        let pid_file = dir.join("pid");
+        while std::fs::read_to_string(&pid_file).map_or(true, |pid| !pid.ends_with('\n')) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let pid: u32 = std::fs::read_to_string(&pid_file).unwrap().trim().parse().unwrap();
+        // SAFETY: a handle to wait on, closed below; null if the process is gone.
+        let process = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
+        assert!(!process.is_null(), "{name}: the child {pid} is not running");
+        if killed {
+            driver.kill().unwrap();
+        }
+        let events = until(&driver, |event| matches!(event, Event::Exited { .. }));
+        let Some(Event::Exited { code, signal, .. }) = events.last() else { unreachable!() };
+        assert_eq!((*code, *signal), if killed { (None, None) } else { (Some(5), None) });
+        // SAFETY: the handle opened above.
+        let running = unsafe { WaitForSingleObject(process, 10_000) } == WAIT_TIMEOUT;
+        unsafe { CloseHandle(process) };
+        assert!(!running, "{name}: the child {pid} still runs");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
 /// The CLI's exit is known when it is reaped, though a process it left in a group of its own
-/// still holds stdout open, so `Exited` waits.
+/// still holds stdout open, so `Exited` waits. Not on Windows: no descendant leaves its job.
+#[cfg(unix)]
 #[test]
 fn the_cli_is_known_gone_before_its_stdout_closes() {
     let dir = record_dir("reaped");
@@ -269,6 +318,7 @@ fn the_cli_is_known_gone_before_its_stdout_closes() {
 
 /// The CLI has no controlling terminal, even when ottospace was started from one: an
 /// interactive login shell before it cannot take that terminal (`zsh -i` would).
+#[cfg(unix)]
 #[test]
 fn the_cli_runs_in_a_session_of_its_own() {
     let dir = record_dir("session");
@@ -283,7 +333,7 @@ fn the_cli_runs_in_a_session_of_its_own() {
 /// A permission request too long to read cannot be answered: the session ends, not hangs.
 #[test]
 fn an_unreadable_request_ends_the_session() {
-    let driver = Driver::spawn(Command::new(here().join("fakes/huge-request")), Claude::new()).unwrap();
+    let driver = Driver::spawn(fake("huge-request"), Claude::new()).unwrap();
     let events = until(&driver, |event| matches!(event, Event::Exited { .. }));
     let error = Event::Error { kind: "oversized_request".into(), retrying: false };
     assert!(events.contains(&error), "{events:#?}");
@@ -293,8 +343,14 @@ fn an_unreadable_request_ends_the_session() {
 /// A CLI that does not read its stdin never blocks a send: writes queue on their own thread.
 #[test]
 fn a_send_never_waits_on_the_cli() {
-    let mut command = Command::new("/bin/sh");
-    command.args(["-c", "exec sleep 1000"]);
+    #[cfg(unix)]
+    let command = {
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", "exec sleep 1000"]);
+        command
+    };
+    #[cfg(windows)]
+    let command = fake("sleep");
     let mut driver = Driver::spawn(command, Claude::new()).unwrap();
     assert_eq!(driver.machine(), None);
     let big = "x".repeat(1 << 20);
@@ -306,8 +362,10 @@ fn a_send_never_waits_on_the_cli() {
 }
 
 /// Hands each line read back as an event, and sends text as a line: to see a line go through.
+#[cfg(unix)]
 struct Echo;
 
+#[cfg(unix)]
 impl Wire for Echo {
     fn opening(&mut self) -> Vec<String> {
         Vec::new()
@@ -331,6 +389,7 @@ impl Wire for Echo {
 /// own was stopped over it before it ran the CLI, which never read its prompt. Here a helper
 /// (this test binary again) runs with a pseudo-terminal as its controlling terminal and spawns
 /// `zsh -lic 'exec "$@"' x /bin/cat` by `Driver::spawn`: a line sent must come back.
+#[cfg(unix)]
 #[test]
 fn an_interactive_login_shell_runs_the_cli_when_ottospace_has_a_terminal() {
     use std::os::unix::process::CommandExt;
@@ -368,6 +427,7 @@ fn an_interactive_login_shell_runs_the_cli_when_ottospace_has_a_terminal() {
 }
 
 /// The helper of the test above: a process with a controlling terminal. Runs only from it.
+#[cfg(unix)]
 #[test]
 #[ignore = "run by an_interactive_login_shell_runs_the_cli_when_ottospace_has_a_terminal"]
 fn pty_helper() {
