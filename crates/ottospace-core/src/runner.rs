@@ -72,6 +72,10 @@ pub struct RunnerSpec {
     pub instructions: Instructions,
     /// The skills folders it loads (`skills::Group`): what `$skill` offers for it.
     pub skills: &'static [crate::skills::Group],
+    /// Flags that start its structured mode on the caller's settings alone: none of the folder's
+    /// or the user's allow rules, MCP servers or hooks, every tool asked. A remote worker runs
+    /// only a runner that has them (plan §5). `None`: not known, so not run there.
+    pub confined: Option<&'static [&'static str]>,
 }
 
 /// How a runner takes an MCP server for one run, and lets its read-only tools run unasked.
@@ -278,6 +282,18 @@ const CLAUDE: RunnerSpec = RunnerSpec {
     instructions: Instructions::SystemPrompt { flag: "--append-system-prompt" },
     // `.claude/skills` and its plugins' skills; not `.agents/skills`.
     skills: &[crate::skills::Group::Claude, crate::skills::Group::Plugins],
+    // `claude --help` (2.1.353): `--setting-sources` (empty: no user, project or local settings,
+    // so no allow rules, hooks or enabled plugins of theirs), `--strict-mcp-config` with no
+    // `--mcp-config` (no servers), `--settings` the caller's own (hooks off).
+    confined: Some(&[
+        "--setting-sources",
+        "",
+        "--permission-mode",
+        "default",
+        "--strict-mcp-config",
+        "--settings",
+        r#"{"disableAllHooks":true}"#,
+    ]),
 };
 
 const CODEX: RunnerSpec = RunnerSpec {
@@ -346,11 +362,26 @@ const CODEX: RunnerSpec = RunnerSpec {
     instructions: Instructions::Config { flag: "-c", key: "developer_instructions" },
     // `$CODEX_HOME/skills` and the shared `.agents/skills`.
     skills: &[crate::skills::Group::Codex, crate::skills::Group::Agents],
+    // Not known: its user config (approval policy, MCP servers, trusted projects' config) is not
+    // shown to be shut out by `app-server`'s flags.
+    confined: None,
 };
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Confined: no settings file of the folder's or user's, no MCP servers, every tool asked.
+    #[test]
+    fn a_confined_claude_loads_no_settings_servers_or_hooks() {
+        let flags = RunnerId::Claude.spec().confined.unwrap();
+        let after = |f: &str| flags.iter().position(|x| *x == f).map(|i| flags[i + 1]);
+        assert_eq!(after("--setting-sources"), Some(""));
+        assert_eq!(after("--permission-mode"), Some("default"));
+        assert!(flags.contains(&"--strict-mcp-config") && !flags.contains(&"--mcp-config"));
+        assert!(after("--settings").is_some_and(|s| s.contains(r#""disableAllHooks":true"#)));
+        assert_eq!(RunnerId::Codex.spec().confined, None, "not known: refused on a worker");
+    }
 
     #[test]
     fn a_process_is_a_runners_by_its_programs_name() {
