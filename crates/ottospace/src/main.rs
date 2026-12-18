@@ -974,7 +974,7 @@ actions!(
 // The picker for a pane below the focused one.
 actions!(ottospace, [PickPaneDown]);
 // The top row: the next or previous space, and hiding the selected one.
-actions!(ottospace, [NextSpace, PrevSpace, HideSpace, GoHome, NextChat, PrevChat]);
+actions!(ottospace, [NextSpace, PrevSpace, HideSpace, GoHome, GoBack, GoForward, NextChat, PrevChat]);
 // Pane arrangement.
 actions!(
     ottospace,
@@ -1072,6 +1072,8 @@ fn keymap() -> Vec<KeyBinding> {
         // The top row: ⌘⌃1..⌘⌃9 select a space (`key_down`).
         KeyBinding::new("cmd-ctrl-]", NextSpace, None),
         KeyBinding::new("cmd-ctrl-[", PrevSpace, None),
+        KeyBinding::new("ctrl--", GoBack, None),
+        KeyBinding::new("ctrl-shift--", GoForward, None),
         KeyBinding::new("cmd-alt-]", NextChat, None),
         KeyBinding::new("cmd-alt-[", PrevChat, None),
         KeyBinding::new("cmd-ctrl-w", HideSpace, None),
@@ -11256,6 +11258,12 @@ impl Workspace {
                     return;
                 }
                 this.dispatch(Action::SpaceCycle { delta: -1 }, this.input, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &GoBack, window, cx| {
+                this.dispatch(Action::SpaceHistory { steps: -1 }, this.input, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &GoForward, window, cx| {
+                this.dispatch(Action::SpaceHistory { steps: 1 }, this.input, window, cx);
             }))
             .on_action(cx.listener(|this, _: &NextChat, window, cx| {
                 this.dispatch(Action::TalkCycle { delta: 1 }, this.input, window, cx);

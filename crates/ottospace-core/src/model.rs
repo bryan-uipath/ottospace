@@ -901,6 +901,10 @@ pub enum Action {
     SpaceCycle {
         delta: i32,
     },
+    /// ⌃- (negative) and ⌃⇧-: back or forward that many spaces through those visited.
+    SpaceHistory {
+        steps: i32,
+    },
     /// Take a space (default: the selected one; `index` on the top row) off the row. Nothing in
     /// it ends. Home stays.
     SpaceHide {
@@ -3321,6 +3325,7 @@ impl Action {
                 | Action::SpaceSelect { .. }
                 | Action::SpaceClick { .. }
                 | Action::SpaceCycle { .. }
+                | Action::SpaceHistory { .. }
                 | Action::TalkFront { .. }
                 | Action::TalkCycle { .. }
                 | Action::RailSelect { .. }
@@ -3537,6 +3542,7 @@ impl Action {
             | Action::SpaceSelect { .. }
             | Action::SpaceClick { .. }
             | Action::SpaceCycle { .. }
+            | Action::SpaceHistory { .. }
             | Action::TalkFront { .. }
             | Action::TalkCycle { .. }
             | Action::RailSelect { .. }
@@ -4142,6 +4148,7 @@ impl Action {
             | Action::SpaceSelect { .. }
             | Action::SpaceClick { .. }
             | Action::SpaceCycle { .. }
+            | Action::SpaceHistory { .. }
             | Action::TalkFront { .. }
             | Action::TalkCycle { .. }
             | Action::RailSelect { .. }
@@ -5191,6 +5198,7 @@ pub mod decisions;
 pub mod displays;
 mod filed;
 pub mod focus;
+mod history;
 pub mod inspector_pane;
 pub mod rail;
 pub mod remote;
@@ -5296,6 +5304,9 @@ pub struct Model {
     /// The workspaces selected, the last one last, each once: where a stray tab goes.
     #[serde(skip)]
     pub(crate) last_spaces: Vec<Owner>,
+    /// The spaces left, to go back and forward to (`history`).
+    #[serde(skip)]
+    pub(crate) history: history::History,
     /// The folder each task's agent last said it works in (`agent_cwd`).
     #[serde(skip)]
     agent_cwds: Vec<(TaskId, String)>,
@@ -6084,6 +6095,7 @@ impl Default for Model {
             departed: Vec::new(),
             joined_before: Vec::new(),
             last_spaces: Vec::new(),
+            history: history::History::default(),
             agent_cwds: Vec::new(),
             moving: Vec::new(),
             making: Vec::new(),
@@ -7071,7 +7083,7 @@ impl Model {
             return matches!(action, Action::ToggleSection { .. } | Action::CloseSidebar).then_some(false);
         }
         // A cycle that goes nowhere (one space on the row) leaves the box as it is.
-        if matches!(action, Action::SpaceCycle { .. }) && !self.changes_space(action) {
+        if matches!(action, Action::SpaceCycle { .. } | Action::SpaceHistory { .. }) && !self.changes_space(action) {
             return None;
         }
         // At an empty place's foot it is the place's: what fills it or moves the view puts it aside.
@@ -7083,7 +7095,11 @@ impl Model {
             // The user's editor has the line: there is none to put aside until it is back.
             _ if self.edits_compose() => None,
             // A change of space keeps the box open, pinned where it was opened (`compose_space`).
-            Action::SpaceSelect { .. } | Action::SpaceClick { .. } | Action::SpaceCycle { .. } | Action::SpaceOpen { .. }
+            Action::SpaceSelect { .. }
+            | Action::SpaceClick { .. }
+            | Action::SpaceCycle { .. }
+            | Action::SpaceHistory { .. }
+            | Action::SpaceOpen { .. }
                 if self.changes_space(action) =>
             {
                 Some(false)
@@ -7205,6 +7221,7 @@ impl Model {
         let sneak_was = self.sneak.is_some();
         let dictated = matches!(sent.action, Action::DictateClosed { .. });
         let ticked = matches!(sent.action, Action::Tick { .. });
+        let (space_was, travels) = (self.space().clone(), matches!(sent.action, Action::SpaceHistory { .. }));
         let mut effects = self.step(sent);
         self.close_emptied_task_spaces(&task_spaces_held, &mut effects);
         self.settle_verdicts(&states, &mut effects);
@@ -7317,6 +7334,7 @@ impl Model {
         // are the user's own.
         let changed = origin != Origin::User && !dictated && self.compose_line() != line.as_ref();
         self.compose_theirs = (self.compose_theirs || changed) && self.compose_line().is_some_and(|l| !l.is_empty());
+        self.settle_history(space_was, travels);
         effects
     }
 
@@ -7523,6 +7541,7 @@ impl Model {
                 | Action::SpaceSelect { .. }
                 | Action::SpaceClick { .. }
                 | Action::SpaceCycle { .. }
+                | Action::SpaceHistory { .. }
                 | Action::TalkFront { .. }
                 | Action::TalkCycle { .. }
                 | Action::RailSelect { .. }
@@ -8118,6 +8137,7 @@ impl Model {
             // A click is one of the two by now (`space_click`).
             Action::SpaceSelect { index } | Action::SpaceClick { index } => self.select_space(index, effects),
             Action::SpaceCycle { delta } => self.cycle_space(delta, effects),
+            Action::SpaceHistory { steps } => self.travel(steps, effects),
             Action::SpaceHide { index } => self.hide_space(index, effects),
             Action::SpaceHideAsked { index, running } => self.hide_space_asked(index, running, effects),
             Action::SpaceOpen { space: Owner::Workbook { id } } => self.workbook_open(id, effects),
@@ -14951,6 +14971,7 @@ mod tests {
         Action::SpaceSelect { .. },
         Action::SpaceClick { .. },
         Action::SpaceCycle { .. },
+        Action::SpaceHistory { .. },
         Action::TalkFront { .. },
         Action::TalkCycle { .. },
         Action::RailSelect { .. },
@@ -15470,6 +15491,7 @@ mod tests {
             Action::SpaceSelect { index: 0 },
             Action::SpaceClick { index: 0 },
             Action::SpaceCycle { delta: 1 },
+            Action::SpaceHistory { steps: -1 },
             Action::SpaceHide { index: None },
             Action::SpaceHideAsked { index: None, running: Vec::new() },
             Action::TaskDoneAsked { id: 1, running: Vec::new() },

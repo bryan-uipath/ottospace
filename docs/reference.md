@@ -120,6 +120,7 @@ Short version: [cheat-sheet.md](cheat-sheet.md).
 | ⌘⇧] / ⌘⇧[ or ⌃Tab / ⌃⇧Tab | Next / previous tab of the selected task |
 | ⌘⌃1 … ⌘⌃9 | Select a space of the top row: each open task and workspace, in order. Not ⌥1…⌥9: ⌥ is Meta in a terminal. With `pane_tabs` (on by default) retired: ⌘P goes to a workspace |
 | ⌘⌃] / ⌘⌃[ | Next / previous space of the top row. With `pane_tabs` retired: ⌘P |
+| ⌃- / ⌃⇧- | Back / forward through the spaces visited, as a browser's history: the last 10, closed ones dropped. Go Back, Go Forward in the palette |
 | ⌘⌥] / ⌘⌥[ | Next / previous item of the drawer's rail: this workspace's tasks, then the transcript (`pane_tabs` off: with it there is no drawer's rail) |
 | ⌘⌃W | Hide the selected task: it leaves the top row and nothing in it stops; its row in Tasks, or go-to (⌘P), opens it again. On a workspace: close it, Undo on a toast for six seconds. Not Home |
 | ⌘⇧W | Close the tab and its panes |

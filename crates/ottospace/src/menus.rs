@@ -103,7 +103,12 @@ pub fn app_menus(features: &ottospace_core::features::Features) -> Vec<Menu> {
                 item("Previous Tab", PrevTab),
                 item("Zoom Out or In", zoom::ZoomToggle),
             ])
-            .chain([MenuItem::separator(), item("Go to Welcome", GoHome)])
+            .chain([
+                MenuItem::separator(),
+                item("Go to Welcome", GoHome),
+                item("Go Back", GoBack),
+                item("Go Forward", GoForward),
+            ])
             // Tabs in panes retire the workspace keys: ⌘P and the Tasks tab switch.
             .chain((!pane_tabs).then(|| item("Next Tab Group", NextSpace)))
             .chain((!pane_tabs).then(|| item("Previous Tab Group", PrevSpace)))
