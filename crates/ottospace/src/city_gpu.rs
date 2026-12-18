@@ -159,7 +159,7 @@ fn fs(in: Out) -> @location(0) vec4<f32> {
                 + vec3(lamp) * lit;
         } else {
             let accent = mix(in.edge, tint, 0.44);
-            colour = select(in.colour * vec3(0.78, 0.64, 0.93), in.cap.rgb, capped)
+            colour = select(in.colour * 0.78, in.cap.rgb, capped)
                 + accent * (line * 1.04 + 0.32 * rim * smoothstep(5., 20., size));
         }
     }
