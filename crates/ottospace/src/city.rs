@@ -3808,7 +3808,8 @@ fn agents(
             // On its glowing slab's top, not under it.
             let top = |b: &scene::Block| [b.top()[0], crate::city_gpu::roof_top(b), b.top()[2]];
             let roof = block.map(|b| (top(b), (b.max[0] - b.min[0]).max(b.max[2] - b.min[2])));
-            radar(window, roof, shown, &to_window, ping);
+            // At rest, the still ring: no frames, still marked.
+            radar(window, roof, shown, &to_window, ping.unwrap_or(STILL));
         }
         // The call it runs, below and above it: a shell line's beam falls from it to its building
         // or the ground, a network call's waves rise over it. Moving while it runs (still under
@@ -4007,7 +4008,7 @@ const PING: Duration = Duration::from_millis(1600);
 const RADAR: Duration = Duration::from_millis(4000);
 
 /// Where every radar is in its ping, one clock for all: `Some(0 to 1)` while one plays, none
-/// while they rest; under Reduce Motion `Some(STILL)`, a still ring, and no frames asked.
+/// while they rest (a still ring); under Reduce Motion `Some(STILL)`, and no frames asked.
 fn ping_now(calm: bool) -> (Option<f32>, Option<Duration>) {
     static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
     if calm {
@@ -4022,7 +4023,7 @@ fn ping_now(calm: bool) -> (Option<f32>, Option<Duration>) {
     }
 }
 
-/// A still radar's share of its swell (Reduce Motion).
+/// A still radar's share of its swell (at rest, and under Reduce Motion).
 const STILL: f32 = 0.6;
 
 /// An agent's radar (`Floating::needs`): an amber ring in needs-you's colour, swelling from `p` 0
@@ -4034,9 +4035,8 @@ fn radar(
     roof: Option<([f32; 3], f32)>,
     at: Point<Pixels>,
     to_window: &dyn Fn([f32; 3]) -> Option<Point<Pixels>>,
-    p: Option<f32>,
+    p: f32,
 ) {
-    let Some(p) = p else { return };
     let hue = Hsla::from(rgb(theme::task(Group::NeedsYou))).opacity(0.9 * (1. - p).max(0.15));
     // As wide on screen whatever the building's size: from `RING_FROM` to `RING_TO` points across.
     let wide = RING_FROM + (RING_TO - RING_FROM) * p;
