@@ -9700,6 +9700,8 @@ impl Workspace {
                 let border = div().absolute().inset_0().border_2().border_color(color.opacity(ring));
                 d.child(border.when(tint, |b| b.bg(color.opacity(ring * 0.1))))
             })
+            // An agent's act replayed over the pane (`ghost_cursor`): under the overlays, taking no click.
+            .children(self.ghosts.layers.borrow_mut().remove(&id))
             .on_drop(cx.listener(move |this, dragged: &DraggedPane, window, cx| {
                 let zone = this.drop_zone(dragged.0, window.mouse_position()).filter(|(target, _)| *target == id);
                 if let Some((target, zone)) = zone {
@@ -11649,7 +11651,7 @@ impl Render for Workspace {
             self.frames.entry(pane.id).or_default();
         }
         // Where the robots, headers and pages were is last frame's: read before it is cleared.
-        let ghosts = self.render_ghosts(window, cx);
+        self.render_ghosts(window, cx);
         self.controls.begin();
         self.chip_line.set(None);
         // Before anything is drawn this frame: where the drawer and the rail were is last frame's.
@@ -11882,8 +11884,6 @@ impl Render for Workspace {
                     .filter(|o| self.model.shown_panes().contains(&o.pane))
                     .map(ax_debug::Overlay::render),
             )
-            // An agent's act replayed over its pane (`ghost_cursor`): it takes no click.
-            .children(ghosts)
             .children(self.render_inspector_outline())
             // The toast, over the panes at the bottom right, clear of the overlays: it takes no room.
             // A live app's window is above it.

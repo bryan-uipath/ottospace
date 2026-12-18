@@ -4,7 +4,7 @@
 //! moves. It takes no click and never moves the real pointer or takes the keyboard.
 
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use gpui::{AnyElement, Bounds, Context, Hsla, PathBuilder, Pixels, Window, canvas, div, point, prelude::*, px, rgb};
 use ottospace_core::act::{self, Ghost, Mark, Place, Point, Spots};
@@ -18,12 +18,23 @@ const ARROW: [(f32, f32); 7] = [(0., 0.), (0., 16.), (4., 12.5), (7., 19.), (9.5
 const BADGE: f32 = 16.;
 
 /// The frames the cursors asked for (`counts.ghost_frames`: none at rest or under Reduce Motion),
-/// the wake asked for at rest, and what each pane's cursor drew this frame (test runs' state).
+/// the wake asked for at rest, what each pane's cursor drew this frame (test runs' state), and
+/// the acts sent (each act's number), and each pane's cursor layer for `render_pane` to take.
 #[derive(Default)]
 pub(crate) struct Ghosts {
     pub(crate) frames: Cell<u64>,
+    pub(crate) layers: RefCell<HashMap<PaneId, AnyElement>>,
     wake: Cell<Option<u64>>,
     pub(crate) drawn: RefCell<BTreeMap<PaneId, serde_json::Value>>,
+    sent: Cell<u64>,
+}
+
+impl Ghosts {
+    /// The next act's number: a later one replaces an earlier one told late.
+    pub(crate) fn next_act(&self) -> u64 {
+        self.sent.set(self.sent.get() + 1);
+        self.sent.get()
+    }
 }
 
 /// `p` of the page whose top left is at `origin`, in the window.
@@ -40,14 +51,15 @@ fn place_name(place: Place) -> &'static str {
 }
 
 impl Workspace {
-    /// Each shown pane's cursor now, over the panes, in the window's points; none at rest.
-    pub(crate) fn render_ghosts(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// Each shown pane's cursor now, a layer its pane draws over itself (under the overlays); none
+    /// at rest.
+    pub(crate) fn render_ghosts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.ghosts.drawn.borrow_mut().clear();
+        self.ghosts.layers.borrow_mut().clear();
         if self.model.acts.is_empty() {
-            return None;
+            return;
         }
         let (now, calm, shown) = (crate::now_ms(), crate::dial::calm(), self.model.shown_panes());
-        let mut layers = Vec::new();
         let (mut moving, mut wake) = (false, None::<u64>);
         for (pane, act) in self.model.acts.iter().filter(|(pane, _)| shown.contains(pane)) {
             let (Some(page), Some(whole), Some(header)) = (
@@ -60,7 +72,7 @@ impl Workspace {
             let origin = page.origin;
             let from = |p: gpui::Point<Pixels>| Point { x: f32::from(p.x - origin.x), y: f32::from(p.y - origin.y) };
             // The robot's middle; none drawn (a narrow header): the header's right end.
-            let robot = self.controls.bounds(&format!("agent:{pane}")).map(|b| b.center());
+            let robot = self.controls.bounds(&crate::agent_mode::robot_control(*pane)).map(|b| b.center());
             let robot = robot.unwrap_or(point(header.right() - px(24.), header.center().y));
             // The address: a third of the way along the header, where a web pane's address is.
             let address = point(header.left() + header.size.width * 0.35, header.center().y);
@@ -85,7 +97,8 @@ impl Workspace {
                 self.ghosts.drawn.borrow_mut().insert(*pane, drawn);
             }
             let badge = self.task_badge(act.task, BADGE);
-            layers.push(ghost_layer(whole, &ghost, (tip, target, address), act::words(act.kind), badge));
+            let layer = ghost_layer(whole, &ghost, (tip, target, address), act::words(act.kind), badge);
+            self.ghosts.layers.borrow_mut().insert(*pane, layer);
         }
         if moving {
             self.ghosts.frames.set(self.ghosts.frames.get() + 1);
@@ -100,11 +113,10 @@ impl Workspace {
             })
             .detach();
         }
-        (!layers.is_empty()).then(|| div().absolute().top_0().left_0().size_full().children(layers).into_any_element())
     }
 }
 
-/// One pane's cursor and mark, clipped to the pane `whole`. Window points throughout.
+/// One pane's cursor and mark, filling and clipped to the pane `whole`; given in window points.
 fn ghost_layer(
     whole: Bounds<Pixels>,
     ghost: &Ghost,
@@ -207,10 +219,9 @@ fn ghost_layer(
     });
     div()
         .absolute()
-        .left(whole.origin.x)
-        .top(whole.origin.y)
-        .w(whole.size.width)
-        .h(whole.size.height)
+        .top_0()
+        .left_0()
+        .size_full()
         .overflow_hidden()
         .children(marks)
         .child(arrow)

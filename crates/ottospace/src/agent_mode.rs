@@ -120,7 +120,7 @@ impl Default for Looks {
 }
 
 /// The control id of the robot of `pane`, and of an item of the open menu.
-fn robot_control(pane: PaneId) -> String {
+pub(crate) fn robot_control(pane: PaneId) -> String {
     format!("agent:{pane}")
 }
 
@@ -407,19 +407,24 @@ impl Workspace {
             Err(why) => return drop(reply.send(control::error(&why))),
         };
         let done = act.done();
+        let what = act.used();
         cx.spawn_in(window, async move |this, cx| {
             let mut sent = None;
-            let acted = web_act(&this, cx, pane, (task, pass), act, &mut sent).await;
-            // Its ghost cursor's end (`ghost_cursor`): only an act that was sent has one.
-            if let Some(started) = sent {
-                let ended = Action::ActEnded { pane, started, ok: acted.is_ok(), at: now_ms() };
-                let _ = this.update_in(cx, |this, window, cx| this.dispatch(ended, Origin::System, window, cx));
-            }
+            let acted = web_act(&this, cx, pane, (task, pass.as_ref()), act, &mut sent).await;
+            let (ok, ended) = (acted.is_ok(), now_ms());
             let answer = match acted {
                 Ok(()) => serde_json::json!({ "ok": true, "pane": pane, "task": task, "done": done }).to_string(),
                 Err(why) => control::error(&why),
             };
             let _ = reply.send(answer);
+            // Its ghost cursor (`ghost_cursor`), after the reply: a box asked for it delays no act.
+            let Some(sent) = sent.filter(|_| ghost_on(&this, cx)) else { return };
+            let target = aimed(&this, cx, pane, (task, pass.as_ref(), Level::Act), sent.aim).await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                let started = Action::ActStarted { pane, act: sent.act, task, what, target, at: sent.at };
+                this.dispatch(started, Origin::System, window, cx);
+                this.dispatch(Action::ActEnded { pane, act: sent.act, ok, at: ended }, Origin::System, window, cx);
+            });
         })
         .detach();
     }
@@ -665,12 +670,22 @@ async fn ask(
     serde_json::from_slice(&json).map_err(|_| format!("the page's answer to {method} could not be read"))
 }
 
-/// What the ghost cursor aims an act at: a box of the page in CSS pixels (`[x, y, w, h]`), the
-/// whole page, or nothing (the header).
+/// Where the ghost cursor aims an act, in the page's CSS pixels (one to a point from the pane's
+/// top left: no page zoom): a box known when sent; a node's box after the act, the one it had
+/// when sent if known (gone or moved: the header); what has the keys after it (else the page); or
+/// nothing (the header).
 enum Aim {
     Css([f64; 4]),
-    Page,
+    After(u64, Option<[f64; 4]>),
+    Focused,
     Nothing,
+}
+
+/// An act that reached the page: its number (a later one replaces it), when, and its aim.
+struct Sent {
+    act: u64,
+    at: u64,
+    aim: Aim,
 }
 
 /// The box around a content quad (`DOM.getContentQuads`: four corners, x then y).
@@ -686,63 +701,81 @@ fn ghost_on(this: &gpui::WeakEntity<Workspace>, cx: &mut gpui::AsyncApp) -> bool
     this.update(cx, |this, _| this.model.features.on(Feature::GhostCursor)).unwrap_or(false)
 }
 
-/// `node`'s box on the page, if it is drawn.
-async fn node_box(
+/// `node`'s first content quad (`DOM.getContentQuads`): eight numbers, or none when not drawn.
+async fn node_quad(
     this: &gpui::WeakEntity<Workspace>,
     cx: &mut gpui::AsyncApp,
     pane: PaneId,
     who: (TaskId, Option<&Pass>, Level),
     node: u64,
-) -> Option<[f64; 4]> {
-    let quads =
-        ask(this, cx, pane, who, "DOM.getContentQuads", serde_json::json!({ "backendNodeId": node })).await.ok()?;
-    let quad: Vec<f64> = quads["quads"][0].as_array()?.iter().filter_map(|v| v.as_f64()).collect();
-    quad_box(&quad)
+) -> Result<Vec<f64>, String> {
+    let quads = ask(this, cx, pane, who, "DOM.getContentQuads", serde_json::json!({ "backendNodeId": node })).await?;
+    Ok(quads["quads"][0].as_array().map(|q| q.iter().filter_map(|v| v.as_f64()).collect()).unwrap_or_default())
 }
 
-/// The ghost cursor's start (`ghost_cursor`): `task`'s act sent at `at`, aimed at `aim`. A web
-/// page draws CSS pixels one to a point from the pane's top left (no page zoom), so a box is the
-/// pane's as it is.
-fn act_sent(
+/// Whether an ask reached the page: done, or sent and not done. Refused before (the grant gone,
+/// no page), nothing was sent.
+fn reached<T>(asked: &Result<T, String>) -> bool {
+    asked.as_ref().err().is_none_or(|why| why.starts_with(PAGE_FAILED) || why.ends_with("could not be read"))
+}
+
+/// The act's number and time, once its first event `asked` reached the page.
+fn mark_sent<T>(
     this: &gpui::WeakEntity<Workspace>,
-    cx: &mut gpui::AsyncWindowContext,
-    (pane, task, what): (PaneId, TaskId, AppUse),
-    aim: Aim,
+    cx: &mut gpui::AsyncApp,
+    asked: &Result<T, String>,
     at: u64,
-) {
-    let _ = this.update_in(cx, |this, window, cx| {
-        if !this.model.features.on(Feature::GhostCursor) {
-            return;
-        }
-        let rect = |[x, y, w, h]: [f64; 4]| ottospace_core::Rect { x: x as f32, y: y as f32, w: w as f32, h: h as f32 };
-        let page = || {
-            this.cells
-                .get(&pane)
-                .map(|cell| cell.get().size)
-                .map(|size| [0., 0., f32::from(size.width).into(), f32::from(size.height).into()])
-        };
-        let target = match aim {
-            Aim::Css(css) => Some(rect(css)),
-            Aim::Page => page().map(rect),
-            Aim::Nothing => None,
-        };
-        this.dispatch(Action::ActStarted { pane, task, what, target, at }, Origin::System, window, cx);
-    });
+    aim: Aim,
+) -> Option<Sent> {
+    let act = this.update(cx, |this, _| this.ghosts.next_act()).ok()?;
+    reached(asked).then_some(Sent { act, at, aim })
 }
 
-/// A task's act on its web page, step by step through DevTools. `sent`: when it reached the page,
-/// once it did (its ghost cursor's start).
+/// Where `aim` is now, in the pane's points: none for the header.
+async fn aimed(
+    this: &gpui::WeakEntity<Workspace>,
+    cx: &mut gpui::AsyncApp,
+    pane: PaneId,
+    who: (TaskId, Option<&Pass>, Level),
+    aim: Aim,
+) -> Option<ottospace_core::Rect> {
+    let css = match aim {
+        Aim::Css(css) => Some(css),
+        Aim::After(node, before) => {
+            let now = node_quad(this, cx, pane, who, node).await.ok().and_then(|quad| quad_box(&quad))?;
+            let moved = before.is_some_and(|b| b.iter().zip(now).any(|(a, b)| (a - b).abs() > 2.));
+            (!moved).then_some(now)
+        }
+        Aim::Focused => match focused(this, cx, pane, who).await {
+            Ok((Some(node), name, _)) if !matches!(name.as_str(), "BODY" | "HTML") => {
+                node_quad(this, cx, pane, who, node).await.ok().and_then(|quad| quad_box(&quad))
+            }
+            _ => None,
+        }
+        .or_else(|| page_box(this, cx, pane)),
+        Aim::Nothing => None,
+    };
+    css.map(|[x, y, w, h]| ottospace_core::Rect { x: x as f32, y: y as f32, w: w as f32, h: h as f32 })
+}
+
+/// The whole page, as last laid out.
+fn page_box(this: &gpui::WeakEntity<Workspace>, cx: &mut gpui::AsyncApp, pane: PaneId) -> Option<[f64; 4]> {
+    let size = this.update(cx, |this, _| this.cells.get(&pane).map(|cell| cell.get().size)).ok()??;
+    Some([0., 0., f32::from(size.width).into(), f32::from(size.height).into()])
+}
+
+/// A task's act on its web page, step by step through DevTools. `sent`: once it reached the page,
+/// its ghost cursor's number, time and aim.
 async fn web_act(
     this: &gpui::WeakEntity<Workspace>,
-    cx: &mut gpui::AsyncWindowContext,
+    cx: &mut gpui::AsyncApp,
     pane: PaneId,
-    (task, pass): (TaskId, Option<Pass>),
+    (task, pass): (TaskId, Option<&Pass>),
     act: WebAct,
-    sent: &mut Option<u64>,
+    sent: &mut Option<Sent>,
 ) -> Result<(), String> {
     use serde_json::json;
-    let who = (task, pass.as_ref(), Level::Act);
-    let shown = (pane, task, act.used());
+    let who = (task, pass, Level::Act);
     // The page could not do it for this node: it is gone. Any other refusal stands as it is.
     let gone = |node: u64| {
         move |why: String| match why.starts_with(PAGE_FAILED) {
@@ -755,11 +788,7 @@ async fn web_act(
             ask(this, cx, pane, who, "DOM.scrollIntoViewIfNeeded", json!({ "backendNodeId": node }))
                 .await
                 .map_err(gone(node))?;
-            let quads = ask(this, cx, pane, who, "DOM.getContentQuads", json!({ "backendNodeId": node }))
-                .await
-                .map_err(gone(node))?;
-            let quad: Vec<f64> =
-                quads["quads"][0].as_array().map(|q| q.iter().filter_map(|v| v.as_f64()).collect()).unwrap_or_default();
+            let quad = node_quad(this, cx, pane, who, node).await.map_err(gone(node))?;
             if quad.len() != 8 {
                 return Err(format!("node {node} is not drawn: nothing to click"));
             }
@@ -781,9 +810,10 @@ async fn web_act(
             }
             let mouse =
                 |kind: &str, button: &str| json!({ "type": kind, "x": x, "y": y, "button": button, "clickCount": 1 });
-            let at = *sent.insert(now_ms());
-            act_sent(this, cx, shown, quad_box(&quad).map_or(Aim::Page, Aim::Css), at);
-            ask(this, cx, pane, who, "Input.dispatchMouseEvent", mouse("mouseMoved", "none")).await?;
+            let at = now_ms();
+            let moved = ask(this, cx, pane, who, "Input.dispatchMouseEvent", mouse("mouseMoved", "none")).await;
+            *sent = mark_sent(this, cx, &moved, at, Aim::After(node, quad_box(&quad)));
+            moved?;
             ask(this, cx, pane, who, "Input.dispatchMouseEvent", mouse("mousePressed", "left")).await?;
             // Pressed, it is let go whatever happens: an Off meanwhile must not leave the button down.
             let release = this.update(cx, |this, _| {
@@ -811,14 +841,9 @@ async fn web_act(
             if id != Some(node) || !ottospace_core::ax_web::typable(&name, &attributes) {
                 return Err(format!("node {node} did not take the keys as itself: nothing typed"));
             }
-            let at = *sent.insert(now_ms());
+            let at = now_ms();
             let typed = ask(this, cx, pane, who, "Input.insertText", json!({ "text": text })).await;
-            // Its box after the text (never before: the act waits for nothing); gone, the header.
-            let aim = match ghost_on(this, cx) {
-                true => node_box(this, cx, pane, who, node).await.map_or(Aim::Nothing, Aim::Css),
-                false => Aim::Nothing,
-            };
-            act_sent(this, cx, shown, aim, at);
+            *sent = mark_sent(this, cx, &typed, at, Aim::After(node, None));
             typed?;
         }
         WebAct::Key(name) => {
@@ -832,46 +857,37 @@ async fn web_act(
                 }
             }
             let down = if key.text.is_some() { "keyDown" } else { "rawKeyDown" };
-            let at = *sent.insert(now_ms());
-            let mut pressed = Ok(());
+            let at = now_ms();
             for kind in [down, "keyUp"] {
                 let mut event =
                     json!({ "type": kind, "key": key.key, "code": key.code, "windowsVirtualKeyCode": key.windows });
                 if let (Some(text), true) = (key.text, kind == "keyDown") {
                     event["text"] = text.into();
                 }
-                pressed = ask(this, cx, pane, who, "Input.dispatchKeyEvent", event).await.map(drop);
-                if pressed.is_err() {
-                    break;
+                let pressed = ask(this, cx, pane, who, "Input.dispatchKeyEvent", event).await;
+                // What has the keys once pressed (asked after the reply, never before the act).
+                if sent.is_none() {
+                    *sent = mark_sent(this, cx, &pressed, at, Aim::Focused);
                 }
+                pressed?;
             }
-            // What has the keys once pressed (asked after, never before); none but the page itself: the page.
-            let aim = match ghost_on(this, cx) {
-                true => match focused(this, cx, pane, who).await {
-                    Ok((Some(node), name, _)) if !matches!(name.as_str(), "BODY" | "HTML") => {
-                        node_box(this, cx, pane, who, node).await.map_or(Aim::Page, Aim::Css)
-                    }
-                    _ => Aim::Page,
-                },
-                false => Aim::Page,
-            };
-            act_sent(this, cx, shown, aim, at);
-            pressed?;
         }
         WebAct::Scroll(dy) => {
             let metrics = ask(this, cx, pane, who, "Page.getLayoutMetrics", json!({})).await?;
             let view = &metrics["cssVisualViewport"];
             let (w, h) = (view["clientWidth"].as_f64().unwrap_or(800.), view["clientHeight"].as_f64().unwrap_or(600.));
             let event = json!({ "type": "mouseWheel", "x": w / 2., "y": h / 2., "deltaX": 0, "deltaY": dy });
-            let at = *sent.insert(now_ms());
-            act_sent(this, cx, shown, Aim::Css([0., 0., w, h]), at);
-            ask(this, cx, pane, who, "Input.dispatchMouseEvent", event).await?;
+            let at = now_ms();
+            let wheeled = ask(this, cx, pane, who, "Input.dispatchMouseEvent", event).await;
+            *sent = mark_sent(this, cx, &wheeled, at, Aim::Css([0., 0., w, h]));
+            wheeled?;
         }
         WebAct::Go(url) => {
             let url = ottospace_core::ax_web::agent_address(&url)?;
-            let at = *sent.insert(now_ms());
-            act_sent(this, cx, shown, Aim::Nothing, at);
-            ask(this, cx, pane, who, "Page.navigate", json!({ "url": url })).await?;
+            let at = now_ms();
+            let went = ask(this, cx, pane, who, "Page.navigate", json!({ "url": url })).await;
+            *sent = mark_sent(this, cx, &went, at, Aim::Nothing);
+            went?;
         }
     }
     Ok(())

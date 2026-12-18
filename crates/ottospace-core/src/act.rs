@@ -6,16 +6,17 @@
 
 use crate::Rect;
 use crate::agent_mode::AppUse;
+use crate::seal::ease_out;
 use crate::tasks::TaskId;
 
 /// Who may say an act started or ended.
-pub const SHELLS_ALONE: &str = "only ottospace shows an agent's act";
+pub(crate) const SHELLS_ALONE: &str = "only ottospace shows an agent's act";
 
 /// The glide from where the cursor was to the target, the mark's stay once the act ended, and
 /// the glide back to the robot, in ms.
-pub const GLIDE_MS: u64 = 300;
-pub const HOLD_MS: u64 = 700;
-pub const BACK_MS: u64 = 300;
+pub(crate) const GLIDE_MS: u64 = 300;
+pub(crate) const HOLD_MS: u64 = 700;
+pub(crate) const BACK_MS: u64 = 300;
 
 /// A point in the pane, in points.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -36,6 +37,8 @@ pub enum Place {
 /// or it vanished), when, where the cursor came from, and how and when it ended.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Act {
+    /// Its number: a lower one never replaces it.
+    pub id: u64,
     pub task: TaskId,
     pub kind: AppUse,
     pub target: Option<Rect>,
@@ -93,13 +96,8 @@ pub struct Spots {
     pub header: Point,
 }
 
-/// Whether `kind` is an act the cursor replays: a read or a look is none.
-pub fn replays(kind: AppUse) -> bool {
-    !matches!(kind, AppUse::Read | AppUse::Look)
-}
-
 /// A target the cursor can aim at: finite, of no negative size. Anything else is none.
-pub fn aimable(target: Option<Rect>) -> Option<Rect> {
+pub(crate) fn aimable(target: Option<Rect>) -> Option<Rect> {
     target.filter(|r| [r.x, r.y, r.w, r.h].iter().all(|v| v.is_finite()) && r.w >= 0. && r.h >= 0.)
 }
 
@@ -160,10 +158,6 @@ fn point(place: Place, spots: Spots) -> Point {
     }
 }
 
-fn ease_out(x: f32) -> f32 {
-    1. - (1. - x.clamp(0., 1.)).powi(3)
-}
-
 fn mix(a: Point, b: Point, at: f32) -> Point {
     Point { x: a.x + (b.x - a.x) * at, y: a.y + (b.y - a.y) * at }
 }
@@ -184,7 +178,7 @@ pub fn ghost(act: &Act, now: u64, calm: bool, spots: Spots) -> Option<Ghost> {
     }
     if now < there {
         let t = now.saturating_sub(act.at) as f32 / GLIDE_MS as f32;
-        let at = mix(point(act.from, spots), point(to, spots), ease_out(t));
+        let at = mix(point(act.from, spots), point(to, spots), ease_out(t.clamp(0., 1.)));
         return Some(Ghost { at, mark: None, to, moving: true, wake: None });
     }
     match leaves {
@@ -192,7 +186,7 @@ pub fn ghost(act: &Act, now: u64, calm: bool, spots: Spots) -> Option<Ghost> {
         Some(leaves) if now < leaves => Some(rest(Some(leaves))),
         Some(leaves) if now < leaves.saturating_add(BACK_MS) => {
             let t = (now - leaves) as f32 / BACK_MS as f32;
-            let at = mix(point(to, spots), spots.robot, ease_out(t));
+            let at = mix(point(to, spots), spots.robot, ease_out(t.clamp(0., 1.)));
             Some(Ghost { at, mark: None, to: Place::Robot, moving: true, wake: None })
         }
         Some(_) => None,
@@ -207,7 +201,7 @@ mod tests {
     const BOX: Rect = Rect { x: 10., y: 20., w: 100., h: 40. };
 
     fn act(kind: AppUse, target: Option<Rect>) -> Act {
-        Act { task: 1, kind, target, at: 1_000, from: Place::Robot, ended: None }
+        Act { id: 1, task: 1, kind, target, at: 1_000, from: Place::Robot, ended: None }
     }
 
     #[test]

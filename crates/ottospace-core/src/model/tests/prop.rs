@@ -3023,14 +3023,21 @@ const MAKERS: &[Make] = &[
             Some(Rect { x: 0., y: 0., w: -1., h: f32::INFINITY }),
         ]);
         let kind = g.rng.pick(&[AppUse::Click, AppUse::Type, AppUse::Key, AppUse::Scroll, AppUse::Go, AppUse::Read]);
-        Action::ActStarted { pane: g.app_pane(), task: g.task(), what: kind, target, at: g.time() }
+        Action::ActStarted {
+            pane: g.app_pane(),
+            act: g.rng.pick(&[0, 1, 2, u64::MAX]),
+            task: g.task(),
+            what: kind,
+            target,
+            at: g.time(),
+        }
     },
     |g| {
         // Mostly the end of the pane's act, now and then an older one's.
         let pane = g.app_pane();
-        let at = g.m.acts.get(&pane).map(|act| act.at);
-        let started = at.filter(|_| g.rng.below(4) > 0).unwrap_or_else(|| g.time());
-        Action::ActEnded { pane, started, ok: g.rng.coin(), at: g.time() }
+        let id = g.m.acts.get(&pane).map(|act| act.id);
+        let act = id.filter(|_| g.rng.below(4) > 0).unwrap_or_else(|| g.rng.pick(&[0, 1, 2]));
+        Action::ActEnded { pane, act, ok: g.rng.coin(), at: g.time() }
     },
     |g| Action::AppUsed {
         task: g.task(),
@@ -3779,7 +3786,7 @@ fn check_acts(m: &Model) -> Result<(), String> {
         let at = m.agent.panes.get(pane).map(|grant| grant.level);
         ensure!(m.features.on(Feature::GhostCursor), "an act on pane {pane} with ghost_cursor off");
         ensure!(at == Some(Level::Act), "an act on pane {pane} at {at:?}");
-        ensure!(crate::act::replays(act.kind), "a {:?} replayed on pane {pane}", act.kind);
+        ensure!(act.kind.acts(), "a {:?} replayed on pane {pane}", act.kind);
         ensure!(crate::act::aimable(act.target) == act.target, "pane {pane}'s act aims at {:?}", act.target);
         let times = [0, act.at, act.at.saturating_add(150), act.at.saturating_add(crate::act::GLIDE_MS), u64::MAX];
         for (now, calm) in times.into_iter().flat_map(|now| [(now, false), (now, true)]) {
