@@ -1,6 +1,6 @@
 //! The new-task box: one line of text becomes a task. Tags: `#project`, `>repo`, `@agent`,
-//! `/path`, `$skill`, `^reference`, `p1`..`p9`; the rest, and every path, is the title. See "Tags"
-//! in `docs/reference.md`.
+//! `%worker`, `/path`, `$skill`, `^reference`, `p1`..`p9`; the rest, and every path, is the title.
+//! See "Tags" in `docs/reference.md`.
 
 use crate::tasks::MAX_TAG;
 
@@ -14,6 +14,8 @@ pub struct Draft {
     pub repo: Option<String>,
     /// From `@claude`: who works the task. From `read`: as spelled where it was read.
     pub agent: Option<String>,
+    /// From `%atlas`: the paired worker it runs on (`workers` flag), as typed.
+    pub machine: Option<String>,
     /// From `/src/export`, `~/notes` or `./src`: paths the task is about, as typed, each once.
     /// Each stays in the title too: the agent reads it there.
     pub paths: Vec<String>,
@@ -223,8 +225,8 @@ fn references(word: &str) -> Vec<String> {
 }
 
 /// What a word is: the mark of its tag and what it names (`p`: a priority, named by its digit).
-/// `None`: a word of the title. `known(mark, name)`: true if a `>repo`, `@agent`, `$skill`,
-/// `/path` or `^reference` names something that exists; any other stays in the title.
+/// `None`: a word of the title. `known(mark, name)`: true if a `>repo`, `@agent`, `%worker`,
+/// `$skill`, `/path` or `^reference` names something that exists; any other stays in the title.
 fn tag(word: &str, known: &impl Fn(char, &str) -> bool) -> Option<(char, String)> {
     let named = |mark| name(word, mark).filter(|name| known(mark, name)).map(|name| (mark, name.to_string()));
     // `p1,` is a priority: the comma ends the clause.
@@ -238,11 +240,12 @@ fn tag(word: &str, known: &impl Fn(char, &str) -> bool) -> Option<(char, String)
     };
     let pointed = || references(word).into_iter().find(|name| known('^', name)).map(|name| ('^', name));
     let project = name(word, '#').map(|project| ('#', project.to_string()));
-    let tag = project.or_else(|| named('>')).or_else(|| named('@')).or_else(|| named('$')).or_else(path);
+    let tag = project.or_else(|| named('>')).or_else(|| named('@')).or_else(|| named('%'));
+    let tag = tag.or_else(|| named('$')).or_else(path);
     tag.or_else(pointed).or_else(|| priority.map(|digit| ('p', digit.to_string())))
 }
 
-/// Reads a line, or several: the first with words is the title, the rest its body. `known(mark, name)`: see `tag`. Of two `#project`, `>repo`, `@agent` or
+/// Reads a line, or several: the first with words is the title, the rest its body. `known(mark, name)`: see `tag`. Of two `#project`, `>repo`, `@agent`, `%worker` or
 /// priorities the last one counts; every `/path`, `$skill` and `^reference` is kept. A path also
 /// stays in the title: what the agent reads keeps every word of it.
 pub fn parse(line: &str, known: impl Fn(char, &str) -> bool) -> Draft {
@@ -260,6 +263,7 @@ pub fn parse(line: &str, known: impl Fn(char, &str) -> bool) -> Draft {
             Some(('#', project)) => draft.project = Some(project),
             Some(('>', repo)) => draft.repo = Some(repo),
             Some(('@', agent)) => draft.agent = Some(agent),
+            Some(('%', machine)) => draft.machine = Some(machine),
             Some(('$', skill)) => once(&mut draft.skills, skill),
             Some(('/', path)) => {
                 once(&mut draft.paths, path);
@@ -365,18 +369,19 @@ pub fn agent(names: &Names, typed: &str) -> Option<String> {
     spelled(&names.agents, typed).cloned().or_else(model)
 }
 
-/// Whether a tag names something, given what is known: `repo(name)` says if a repository of
-/// that name is listed, `pointed(name)` if something open has that name. A name longer than a
-/// task may keep (`MAX_TAG`) is no tag: it stays in the title, so nothing typed goes missing.
+/// Whether a tag names something, given what is known: `listed(mark, name)` says if a repository
+/// (`>`) or a paired worker (`%`) of that name is listed, `pointed(name)` if something open has
+/// that name. A name longer than a task may keep (`MAX_TAG`) is no tag: it stays in the title, so
+/// nothing typed goes missing.
 fn knows<'a>(
-    repo: impl Fn(&str) -> bool + 'a,
+    listed: impl Fn(char, &str) -> bool + 'a,
     pointed: impl Fn(&str) -> bool + 'a,
     known: &'a Known,
 ) -> impl Fn(char, &str) -> bool + 'a {
     move |mark, name| {
         name.chars().count() <= MAX_TAG
             && match mark {
-                '>' => repo(name),
+                '>' | '%' => listed(mark, name),
                 '@' => agent(&known.names, name).is_some(),
                 '$' => known.names.skill(name).is_some(),
                 '^' => pointed(name),
@@ -387,9 +392,9 @@ fn knows<'a>(
 
 /// Reads a line against what is known (see `knows`). Agents and skills come back as they are
 /// spelled where they were read, each skill once; each path with where it was found.
-pub fn read(line: &str, repo: impl Fn(&str) -> bool, pointed: impl Fn(&str) -> bool, known: &Known) -> Draft {
+pub fn read(line: &str, listed: impl Fn(char, &str) -> bool, pointed: impl Fn(&str) -> bool, known: &Known) -> Draft {
     let found = |typed: &str| known.paths.iter().find(|path| path.typed == typed);
-    let mut draft = parse(line, knows(repo, pointed, known));
+    let mut draft = parse(line, knows(listed, pointed, known));
     draft.agent = draft.agent.and_then(|typed| agent(&known.names, &typed));
     let mut skills: Vec<String> = Vec::new();
     for skill in draft.skills.iter().filter_map(|typed| known.names.skill(typed)) {
@@ -403,18 +408,23 @@ pub fn read(line: &str, repo: impl Fn(&str) -> bool, pointed: impl Fn(&str) -> b
 }
 
 /// As `spans`, against what is known.
-pub fn read_spans(line: &str, repo: impl Fn(&str) -> bool, pointed: impl Fn(&str) -> bool, known: &Known) -> Vec<Span> {
-    spans(line, knows(repo, pointed, known))
+pub fn read_spans(
+    line: &str,
+    listed: impl Fn(char, &str) -> bool,
+    pointed: impl Fn(&str) -> bool,
+    known: &Known,
+) -> Vec<Span> {
+    spans(line, knows(listed, pointed, known))
 }
 
 /// As `body_start`, against what is known.
 pub fn read_body_start(
     line: &str,
-    repo: impl Fn(&str) -> bool,
+    listed: impl Fn(char, &str) -> bool,
     pointed: impl Fn(&str) -> bool,
     known: &Known,
 ) -> Option<usize> {
-    body_start(line, knows(repo, pointed, known))
+    body_start(line, knows(listed, pointed, known))
 }
 
 /// The first of `agent` and `skills` that names nothing known, for a caller that gives them
@@ -688,7 +698,7 @@ mod tests {
         };
         let line =
             format!("ship >app @claude-opus-9 @Codex $Deploy $deploy $DEPLOY /src/export {long} >web @ana $nope");
-        let draft = read(&line, |name| name == "app", |_| false, &known);
+        let draft = read(&line, |_, name| name == "app", |_| false, &known);
         // Spelled as they were read, each skill once; the path with where it was found.
         assert_eq!(
             (draft.repo.as_deref(), draft.agent.as_deref(), draft.skills),
@@ -703,9 +713,9 @@ mod tests {
         assert_eq!(unknown(&known.names, Some("ana"), &skills), Some("ana"));
         assert_eq!(unknown(&known.names, None, &skills[..1]), None);
         // A runner's model typed outright is an agent, listed or not, as typed; `@claude-` is none.
-        let draft = read("try @codex @codex-gpt-7 on @claude- @Codex-x", |_| false, |_| false, &known);
+        let draft = read("try @codex @codex-gpt-7 on @claude- @Codex-x", |_, _| false, |_| false, &known);
         assert_eq!((draft.agent.as_deref(), draft.title.as_str()), (Some("codex-gpt-7"), "try on @claude- @Codex-x"));
-        let alone = read("@claude-opus-9", |_| false, |_| false, &Known::default());
+        let alone = read("@claude-opus-9", |_, _| false, |_| false, &Known::default());
         assert_eq!(alone.agent.as_deref(), Some("claude-opus-9"));
         assert_eq!(unknown(&known.names, Some("claude-opus-9"), &[]), None);
     }
@@ -817,7 +827,8 @@ mod tests {
         let skills = draft.skills.iter().map(|skill| format!("${skill}"));
         let priority = draft.priority.map(|n| format!("p{n}"));
         let title = Some(draft.title.clone()).filter(|title| !title.is_empty());
-        let one = [tag('#', &draft.project), tag('>', &draft.repo), tag('@', &draft.agent)].into_iter().flatten();
+        let one = [tag('#', &draft.project), tag('>', &draft.repo), tag('@', &draft.agent), tag('%', &draft.machine)];
+        let one = one.into_iter().flatten();
         let line = one.chain(skills).chain(priority).chain(title).collect::<Vec<_>>().join("\t");
         // The body on the lines after.
         draft.body.as_ref().map_or(line.clone(), |body| format!("{line}\n{body}"))
@@ -829,7 +840,7 @@ mod tests {
         let typed = words(line);
         let draft = parse(line, known);
         // A tag found is a word of the line, from its start: nothing is read out of the middle of one.
-        let one = [('#', &draft.project), ('>', &draft.repo), ('@', &draft.agent)];
+        let one = [('#', &draft.project), ('>', &draft.repo), ('@', &draft.agent), ('%', &draft.machine)];
         let one = one.into_iter().filter_map(|(mark, name)| Some(format!("{mark}{}", name.as_ref()?)));
         for tag in one.chain(draft.skills.iter().map(|skill| format!("${skill}"))) {
             check(typed.iter().any(|word| word.starts_with(&tag)), format!("the tag {tag:?} is no word of the line"))?;
@@ -860,7 +871,7 @@ mod tests {
             paths: names.iter().map(|name| PathFound { typed: name.clone(), resolved: format!("/r{name}") }).collect(),
             entries: Vec::new(),
         };
-        let drafted = read(line, |name| known('>', name), |name| known('^', name), &lists);
+        let drafted = read(line, |mark, name| known(mark, name), |name| known('^', name), &lists);
         check(drafted.resolved.len() == drafted.paths.len(), "a path was read and not found".into())?;
         check(drafted.skills.len() <= draft_all(line).skills.len(), "a skill came from nowhere".into())?;
         let _ = path_words(line);
@@ -902,6 +913,14 @@ mod tests {
             }
         }
         Ok(())
+    }
+
+    #[test]
+    fn a_percent_tag_names_a_paired_worker_and_the_last_counts() {
+        let workers = |mark: char, name: &str| mark == '%' && ["atlas", "mini"].contains(&name);
+        let draft = parse("build %atlas the .exe at 50% %mini, %5 %nope", workers);
+        assert_eq!((draft.machine.as_deref(), draft.title.as_str()), (Some("mini"), "build the .exe at 50% %5 %nope"));
+        assert_eq!(completing("run on %at"), None, "no dropdown yet");
     }
 
     /// The line with every name known.
@@ -955,12 +974,14 @@ mod tests {
     #[test]
     fn any_line_reads_the_same_again_and_completes_to_its_tag() {
         use crate::fuzz::{self, HOSTILE, Rng};
-        const WORDS: [&str; 18] = [
+        const WORDS: [&str; 20] = [
             "fix",
             "zoom",
             "#canvas",
             ">app",
             "@claude",
+            "%atlas",
+            "50%",
             "$deploy",
             "/src/export",
             "~/My\\ Notes/",
