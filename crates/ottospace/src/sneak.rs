@@ -405,7 +405,7 @@ impl Workspace {
                 None
             }
             ("bar", "add") => {
-                if let Some(section) = self.model.sidebar {
+                if let Some(section) = self.model.sidebar() {
                     self.bar_add(section, window, cx);
                 }
                 None

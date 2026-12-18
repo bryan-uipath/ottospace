@@ -72,7 +72,7 @@ impl Workspace {
     /// every 10 s while the flag is on (the rail's count is of it too).
     pub(crate) fn tick_changes(&mut self, window: &gpui::Window, cx: &mut Context<Self>) {
         let of = self.model.changes_root().map(str::to_string).filter(|_| self.on(Feature::Changes));
-        let open = self.model.sidebar == Some(Section::Changes);
+        let open = self.model.sidebar() == Some(Section::Changes);
         let opened = open && !self.changes.open;
         self.changes.open = open;
         if of != self.changes.of {
