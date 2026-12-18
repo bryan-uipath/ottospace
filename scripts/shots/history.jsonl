@@ -1,0 +1,15 @@
+# History (`history` flag): a listed repository's past sessions, three Claude Code and one Codex,
+# their files aged by a terminal's touch (then closed), newest first. Then a row's hover card.
+{"cmd": "split"}
+{"cmd": "wait", "pane": 1, "pattern": "\\$"}
+{"cmd": "type", "pane": 1, "text": "cd {ROOT}/claude/projects/*-repos-app && touch -A -000300 2* && touch -A -020000 3* && touch -A -260000 4* && touch -A -900000 {ROOT}/codex/sessions/2026/11/12/*.jsonl && echo done\r"}
+{"cmd": "wait", "pane": 1, "pattern": "^done$"}
+{"cmd": "close"}
+{"cmd": "split", "kind": "empty"}
+{"cmd": "section", "section": "history"}
+{"until": "history_bar.rows", "len": 4}
+{"settle": 300}
+{"shot": "list"}
+{"hover": {"rect": "history_bar.rows.1.row"}}
+{"settle": 800}
+{"shot": "hover"}

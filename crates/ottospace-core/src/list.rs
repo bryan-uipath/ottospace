@@ -43,6 +43,8 @@ pub enum ListRow {
     Agent(String),
     /// A changed file of the Changes section, by where it is and its path.
     Change(crate::changes::Area, String),
+    /// A session of the History section, by runner and id.
+    Past(String, String),
 }
 
 /// What a key does in list mode.

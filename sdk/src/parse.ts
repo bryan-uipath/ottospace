@@ -189,6 +189,8 @@ import type {
   ProjectRow,
   RoutinesBar,
   SkillsBar,
+  HistoryBar,
+  HistoryRow,
   AgentsBar,
   AgentRow,
   SkillRow,
@@ -340,7 +342,7 @@ function mode(value: unknown, at: string): Mode {
 function section(value: unknown, at: string): Section {
   if (value === "tasks" || value === "repos") return value;
   if (value === "marks" || value === "calendar" || value === "projects" || value === "routines") return value;
-  if (value === "skills" || value === "changes" || value === "agents") return value;
+  if (value === "skills" || value === "changes" || value === "agents" || value === "history") return value;
   throw wrong(at, "a section", value);
 }
 
@@ -2094,6 +2096,21 @@ function skillsBar(value: unknown, at: string): SkillsBar {
   };
 }
 
+function historyBar(value: unknown, at: string): HistoryBar {
+  const o = fields(value, at);
+  return { on: bool(o.on, `${at}.on`), rows: list(historyRow)(o.rows, `${at}.rows`) };
+}
+
+function historyRow(value: unknown, at: string): HistoryRow {
+  const o = fields(value, at);
+  return {
+    runner: str(o.runner, `${at}.runner`),
+    last_activity: orNull(num)(o.last_activity, `${at}.last_activity`),
+    titled: bool(o.titled, `${at}.titled`),
+    row: orNull(rect)(o.row, `${at}.row`),
+  };
+}
+
 function agentsBar(value: unknown, at: string): AgentsBar {
   const o = fields(value, at);
   return { on: bool(o.on, `${at}.on`), rows: list(agentRow)(o.rows, `${at}.rows`) };
@@ -2303,7 +2320,7 @@ function paletteFeature(value: unknown, at: string): PaletteFeature {
 
 function feature(value: unknown, at: string): Feature {
   if (value === "ax_mode" || value === "task_names" || value === "pane_tabs" || value === "task_summaries" || value === "comment_anywhere" || value === "skills" || value === "suggested_reply" || value === "changes" || value === "diff_comments") return value;
-  if (value === "routines" || value === "place_box" || value === "side_questions" || value === "whisper" || value === "parakeet" || value === "agents" || value === "later" || value === "say_warm" || value === "cookie_import") return value;
+  if (value === "routines" || value === "place_box" || value === "side_questions" || value === "whisper" || value === "parakeet" || value === "agents" || value === "later" || value === "say_warm" || value === "cookie_import" || value === "history") return value;
   throw wrong(at, "a feature", value);
 }
 
@@ -2610,7 +2627,7 @@ function rowMenu(value: unknown, at: string): RowMenu {
       "rename", "pause", "resume", "routine_file", "delete_routine", "cookie_import", "delete_worktree", "lock_worktree", "unlock_worktree", "local_folder", "from_github",
       "slot_keep", "slot_edit", "slot_look_again", "slot_give_back", "slot_swap", "slot_resort", "slot_clear",
       "close", "explorer_here", "review", "open", "open_diff", "open_below", "reveal", "copy_path",
-      "terminal_here", "open_link", "copy_link", "model", "base", "pr", "skills", "calendar", "marks", "transcript",
+      "terminal_here", "open_link", "copy_link", "model", "base", "pr", "skills", "calendar", "marks", "transcript", "history",
       "open_in_browser",
       "snooze_needs_you", "snooze_hour", "snooze_3_hours", "snooze_tomorrow", "awake",
     ] as const;
@@ -3468,6 +3485,7 @@ export function snapshot(value: unknown): Snapshot {
     projects_bar: projectsBar(o.projects_bar, "projects_bar"),
     routines_bar: routinesBar(o.routines_bar, "routines_bar"),
     skills_bar: skillsBar(o.skills_bar, "skills_bar"),
+    history_bar: historyBar(o.history_bar, "history_bar"),
     agents_bar: agentsBar(o.agents_bar, "agents_bar"),
     changes_bar: changesBar(o.changes_bar, "changes_bar"),
     // Null from an older build with `decision_sources` off.

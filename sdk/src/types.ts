@@ -192,7 +192,7 @@ export interface AgentLine {
 
 export type Axis = "right" | "down";
 export type Dir = "left" | "right" | "up" | "down";
-export type Section = "tasks" | "repos" | "marks" | "calendar" | "projects" | "agents" | "routines" | "skills" | "changes";
+export type Section = "tasks" | "repos" | "marks" | "calendar" | "projects" | "agents" | "routines" | "skills" | "changes" | "history";
 /** A feature flag (`features` in `settings.json`). Off, its requests answer "feature off: <name>". */
 export type Feature =
   | "ax_mode"
@@ -212,7 +212,8 @@ export type Feature =
   | "agents"
   | "later"
   | "say_warm"
-  | "cookie_import";
+  | "cookie_import"
+  | "history";
 /** Pane kinds `split` may create. App panes come from `open_app`. */
 export type SplitKind = "terminal" | "empty";
 /** The clone dialog and the clone on its way, in a test run. */
@@ -1304,6 +1305,24 @@ export interface SkillRow {
   row: Rect | null;
 }
 
+export interface HistoryBar {
+  /** Sessions are read and the `history` flag is on. */
+  on: boolean;
+  /** The listed repositories' past sessions, newest first. Never a title, model or path. */
+  rows: HistoryRow[];
+}
+
+export interface HistoryRow {
+  /** Its runner: `claude`, `codex`. */
+  runner: string;
+  /** When its file last changed (ms since 1970). */
+  last_activity: number | null;
+  /** It has a title; else the row says its repository. */
+  titled: boolean;
+  /** Where it was drawn, while the section shows it. */
+  row: Rect | null;
+}
+
 export interface AgentsBar {
   /** The `agents` flag is on. */
   on: boolean;
@@ -1912,7 +1931,7 @@ export interface RowMenu {
     item: "rename" | "pause" | "resume" | "routine_file" | "delete_routine" | "cookie_import" | "delete_worktree" | "lock_worktree" | "unlock_worktree" | "local_folder" | "from_github"
       | "slot_keep" | "slot_edit" | "slot_look_again" | "slot_give_back" | "slot_swap" | "slot_resort" | "slot_clear"
       | "close" | "explorer_here" | "review" | "open" | "open_diff" | "open_below" | "reveal" | "copy_path"
-      | "terminal_here" | "open_link" | "copy_link" | "model" | "base" | "pr" | "skills" | "calendar" | "marks" | "transcript"
+      | "terminal_here" | "open_link" | "copy_link" | "model" | "base" | "pr" | "skills" | "calendar" | "marks" | "transcript" | "history"
       | "open_in_browser"
       | "snooze_needs_you" | "snooze_hour" | "snooze_3_hours" | "snooze_tomorrow" | "awake";
     label: string;
@@ -2946,6 +2965,7 @@ export interface Snapshot {
   projects_bar: ProjectsBar;
   routines_bar: RoutinesBar;
   skills_bar: SkillsBar;
+  history_bar: HistoryBar;
   agents_bar: AgentsBar;
   changes_bar: ChangesBar;
   /** Decisions filed from any source. Null only from an older build with `decision_sources` off. */
