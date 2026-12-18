@@ -1,5 +1,6 @@
 //! A transcript's real sound: the source pane's app's audio by ScreenCaptureKit
-//! (`ottospace_mac::app_audio`), fed to the recogniser the settings choose (`ear.rs`): Apple's
+//! (`ottospace_mac::app_audio`), and with `transcribe_mic` the user's microphone
+//! (`ottospace_mac::mic`, its lines `me`), each fed to its own the recogniser the settings choose (`ear.rs`): Apple's
 //! on-device one (`ottospace_mac::speech`), or Whisper (`whisper.rs`).
 //! What the recogniser says and the sound's level wait here, on SCK's and the recogniser's
 //! threads, until the shell's next frame takes them (`listen.rs`): lines in its fixed-tick batch,
@@ -14,6 +15,7 @@ use std::time::{Duration, Instant};
 
 use ottospace_core::listen::{Heard, Speaker};
 use ottospace_mac::app_audio::{self, AppAudio};
+use ottospace_mac::mic::Mic;
 use ottospace_mac::speech::{self, Status};
 
 use crate::ear::{Ear, Recogniser};
@@ -41,6 +43,8 @@ pub(crate) struct Live {
     /// Dropped first: no more samples, then the recogniser's input ends.
     audio: Arc<AppAudio>,
     _recogniser: Arc<Recogniser>,
+    /// The user's voice, its own recogniser: closed before it (field order).
+    _mic: Option<(Mic, Arc<Recogniser>)>,
     counts: Arc<Counts>,
     /// When `counts` were last logged, and whether they ever were.
     counted: (Instant, bool),
@@ -134,29 +138,16 @@ pub(crate) fn install(ear: Ear) -> Result<(), String> {
 }
 
 impl Live {
-    /// Hears the app of `pid`: its audio to the recogniser. Off the main thread: both wait on the system.
-    pub(crate) fn start(pid: i32, ear: Ear) -> Result<Live, String> {
+    /// Hears the app of `pid`: its audio to the recogniser; with `mic`, the user's microphone to a
+    /// second one. Off the main thread: both wait on the system.
+    pub(crate) fn start(pid: i32, ear: Ear, mic: bool) -> Result<Live, String> {
         let taken = Arc::new(Mutex::new(Taken::default()));
-        let into = taken.clone();
         let counts = Arc::new(Counts::default());
-        let said_counts = counts.clone();
-        let heard = move |said: speech::Heard| {
-            let Ok(mut taken) = into.lock() else { return };
-            match said {
-                speech::Heard::Line { text, start_ms, is_final, .. } => {
-                    if is_final {
-                        said_counts.lines.fetch_add(1, Ordering::Relaxed);
-                    }
-                    taken.lines.push(Heard { from: Speaker::Them, start_ms, text, is_final })
-                }
-                speech::Heard::Failed(why) => taken.failed = Some(format!("the recogniser: {why}")),
-                speech::Heard::Finished => {}
-            }
-        };
         let rate = f64::from(app_audio::RATE);
         let log = |why: speech::NotStarted| {
             event_log::event("listen_failed", process_fields(serde_json::json!({ "why": why.code() })));
         };
+        let heard = said(Speaker::Them, taken.clone(), counts.clone());
         let recogniser = Recogniser::new(ear, rate, heard, log)?;
         let recogniser = Arc::new(recogniser);
         let (into, fed) = (taken.clone(), recogniser.clone());
@@ -180,8 +171,13 @@ impl Live {
         };
         let audio = AppAudio::start(pid, samples, stopped)?;
         log_start(&audio);
+        // The mic failing keeps the app's lines: logged, the transcript goes on without `me`.
+        let mic = mic.then(|| hear_mic(ear, taken.clone(), counts.clone())).and_then(|mic| {
+            mic.inspect_err(|why| event_log::event("listen_mic_failed", serde_json::json!({ "why": why }))).ok()
+        });
         let (audio, began) = (Arc::new(audio), Instant::now());
-        Ok(Live { taken, audio, _recogniser: recogniser, counts, counted: (began, false), refreshed: began })
+        let counted = (began, false);
+        Ok(Live { taken, audio, _recogniser: recogniser, _mic: mic, counts, counted, refreshed: began })
     }
 
     /// On the transcript's tick: every `COUNTS`, logs what the stream gave, and after the first
@@ -217,6 +213,46 @@ impl Live {
     pub(crate) fn take_lines(&self) -> Vec<Heard> {
         self.taken.lock().map(|mut taken| std::mem::take(&mut taken.lines)).unwrap_or_default()
     }
+}
+
+/// What a recogniser says, into `taken` as `from`'s lines.
+fn said(from: Speaker, taken: Arc<Mutex<Taken>>, counts: Arc<Counts>) -> impl Fn(speech::Heard) + Send + Sync {
+    move |said| {
+        let Ok(mut taken) = taken.lock() else { return };
+        match said {
+            speech::Heard::Line { text, start_ms, is_final, .. } => {
+                if is_final {
+                    counts.lines.fetch_add(1, Ordering::Relaxed);
+                }
+                taken.lines.push(Heard { from, start_ms, text, is_final })
+            }
+            speech::Heard::Failed(why) => taken.failed = Some(format!("the recogniser: {why}")),
+            speech::Heard::Finished => {}
+        }
+    }
+}
+
+/// The user's microphone to a recogniser of its own, its lines `me`. Asks the user the first time.
+fn hear_mic(ear: Ear, taken: Arc<Mutex<Taken>>, counts: Arc<Counts>) -> Result<(Mic, Arc<Recogniser>), String> {
+    // Samples before the recogniser starts are kept for it: the mic's rate is known only once open.
+    let waiting: Arc<Mutex<Result<Arc<Recogniser>, Vec<f32>>>> = Arc::new(Mutex::new(Err(Vec::new())));
+    let fed = waiting.clone();
+    let samples = move |samples: &[f32], _: f64| match fed.lock().as_deref_mut() {
+        Ok(Ok(recogniser)) => recogniser.feed(samples),
+        Ok(Err(kept)) => kept.extend_from_slice(samples),
+        Err(_) => {}
+    };
+    // Another input (a headset plugged in): it hears no more; the app's lines go on.
+    let gone = || event_log::event("listen_mic_gone", serde_json::json!({}));
+    let mic = Mic::open(samples, gone).map_err(|why| why.to_string())?;
+    let recogniser = Arc::new(Recogniser::new(ear, mic.rate, said(Speaker::Me, taken, counts), |_| {})?);
+    if let Ok(mut waiting) = waiting.lock() {
+        if let Err(kept) = &*waiting {
+            recogniser.feed(kept);
+        }
+        *waiting = Ok(recogniser.clone());
+    }
+    Ok((mic, recogniser))
 }
 
 /// Names `audio`'s app's helpers again, and logs a change. Waits on the system: off the main thread.

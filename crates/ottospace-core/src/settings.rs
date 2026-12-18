@@ -92,6 +92,9 @@ pub struct Settings {
     /// beside the settings file (`~/.ottospace/transcripts`).
     #[serde(default)]
     pub transcripts_dir: Option<String>,
+    /// A transcript also hears the microphone: the user's voice, its lines `me`. Default: true.
+    #[serde(default)]
+    pub transcribe_mic: Option<bool>,
     /// The folder of projects the Projects section lists: each folder in it, or
     /// lone `.md` file, is one. Only read, never written. None (the default): nothing is read.
     #[serde(default)]
@@ -881,6 +884,8 @@ fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
         worktrees_dir: _,
         clone_dir: _,
         transcripts_dir: _,
+        // Read at each start.
+        transcribe_mic: _,
         projects_dir: _,
         repos_prs: _,
         wheel_to_apps: _,

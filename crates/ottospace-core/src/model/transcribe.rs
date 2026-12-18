@@ -234,6 +234,7 @@ impl Model {
         if let Some(why) = refused {
             return effects.push(Effect::Notice { text: why.into() });
         }
+        let mic = mic || self.listen.mic;
         let (head, meetings) = self.listen_file_head(source, mic, at);
         // The source pane's window is its meeting's.
         let picked = match source.pane().and_then(|pane| self.pane(pane)).map(|pane| &pane.kind) {
@@ -400,6 +401,19 @@ mod tests {
 
     fn status(m: &Model) -> Option<Status> {
         m.listen.on.as_ref().map(|on| on.status)
+    }
+
+    /// `transcribe_mic` (default true) makes every start hear the mic: `me` lines, `Microphone: on`.
+    #[test]
+    fn the_settings_say_whether_a_start_hears_the_mic() {
+        for (text, mic) in [("{}", true), (r#"{"transcribe_mic": false}"#, false)] {
+            let mut m = model();
+            m.update(Action::SettingsRead { text: text.into(), written: false }.sent_by(Origin::System));
+            let effects = m.update(start(2).sent_by(Origin::User));
+            assert!(effects.contains(&Effect::ListenOpen { id: "t2".into(), source: Source::Pane(2), mic }), "{text}");
+            let Some(Effect::ListenWrite { records, .. }) = effects.first() else { panic!("{effects:?}") };
+            assert!(matches!(&records[..], [Record::Begin(head)] if head.mic == mic), "{text}");
+        }
     }
 
     #[test]

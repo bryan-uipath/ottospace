@@ -13878,6 +13878,7 @@ impl Model {
         self.act(Action::SessionsRange { range: settings.sessions_range.unwrap_or_default() }, effects);
         self.act(Action::SessionQuiet { ms: settings.quiet_ms() }, effects);
         self.opacity = settings.opacity();
+        self.listen.mic = settings.transcribe_mic.unwrap_or(true);
         // For app panes from now: a level set is kept.
         self.agent.default = settings.agent_mode.unwrap_or(crate::agent_mode::Level::Act);
         // The models are read only at start (`agent_models`).

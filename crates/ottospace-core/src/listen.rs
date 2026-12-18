@@ -311,6 +311,8 @@ pub struct Listening {
     pub lost: Option<PaneId>,
     /// The apps the picker last listed (`ListenPicker`): a pick names one by its pid. Not in the state.
     pub apps: Vec<SoundApp>,
+    /// A start hears the mic too (`transcribe_mic`, told on each settings read). Not in the state.
+    pub mic: bool,
 }
 
 /// `transcripts` in the state: today's finished ones (`file::today`), by file name, start and

@@ -586,7 +586,7 @@ Test-only, under `OTTOSPACE_E2E` (`control::test_refusal`, documented in CLAUDE.
    menu-bar status item, the first-use explanation and the start reminder, the asset install
    offer; the e2e-apps test; heard lines on a fixed tick, so `frame.seq` says nothing (§4). Evidence: a recording of a canary's made-up speech, and the file it
    wrote.
-3. **The mic.** `captureMicrophone`, `them`/`me`, the Microphone permission and usage key.
+3. **The mic.** In (2026-12-18): `transcribe_mic` (default on, the owner's call), dictation's `Mic` (AVAudioEngine's input, not SCK's `captureMicrophone`) to a second recogniser, its lines `me`. No toggle in the drawer yet.
 4. **App rules and meeting detection.** `transcribe` rules (`button`, `mic`, `meeting`, `start`),
    `identifier` in `rules::Facts`, the built-in Zoom rule, §1b's signals and the stop with its
    notice, the offer with `Always for Zoom`, **auto start**, episodes. Auto belongs here: it is only

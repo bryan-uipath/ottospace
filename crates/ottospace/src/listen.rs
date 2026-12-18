@@ -417,9 +417,10 @@ impl Workspace {
                     };
                     // Stopped while the model came: nothing is captured.
                     let on = |this: &Workspace| this.model.listen.on.as_ref().is_some_and(|on| on.id == id);
+                    let mic = this.update(cx, |this, _| this.listen_mic()).unwrap_or(false);
                     let live = match ready {
                         Ok(()) if !this.update(cx, |this, _| on(this)).unwrap_or(false) => Err("stopped".into()),
-                        Ok(()) => cx.background_executor().spawn(async move { Live::start(pid, ear) }).await,
+                        Ok(()) => cx.background_executor().spawn(async move { Live::start(pid, ear, mic) }).await,
                         Err(why) => Err(why),
                     };
                     live.map(|live| (VecDeque::new(), Some(live), Some((pid, ear))))
@@ -440,6 +441,11 @@ impl Workspace {
             }
         })
         .detach();
+    }
+
+    /// The one on hears the mic too.
+    fn listen_mic(&self) -> bool {
+        self.model.listen.on.as_ref().is_some_and(|on| on.mic)
     }
 
     /// Where the sound of `id` comes from, or why there is none.
@@ -533,7 +539,8 @@ impl Workspace {
             if !this.update(cx, |this, _| wanted(this)).unwrap_or(false) {
                 return;
             }
-            let live = cx.background_executor().spawn(async move { Live::start(pid, ear) }).await;
+            let mic = this.update(cx, |this, _| this.listen_mic()).unwrap_or(false);
+            let live = cx.background_executor().spawn(async move { Live::start(pid, ear, mic) }).await;
             let _ = this.update_in(cx, |this, window, cx| match (wanted(this), live) {
                 (true, Ok(live)) => {
                     if let Some(feed) = this.listen_feed.as_mut() {
