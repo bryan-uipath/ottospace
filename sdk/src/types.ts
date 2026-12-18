@@ -3151,7 +3151,8 @@ export interface Snapshot {
       needs_you: number;
       terminal: Rect | null;
     };
-    usage: { text: string; rect: Rect | null } | null;
+    /** `heaviest`: the Mem hover's tasks, heaviest first, at most 3: `Fix the form 28 GB · tsc ×5`. */
+    usage: { text: string; rect: Rect | null; heaviest: string[] } | null;
     /** Its mode, what it holds, and a timed On's time left as drawn (`3h 12m`; null when left out). */
     awake: {
       rect: Rect | null;

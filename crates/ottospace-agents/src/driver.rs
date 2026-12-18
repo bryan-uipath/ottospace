@@ -96,6 +96,11 @@ impl Driver {
         Ok(Self { group, reaped, writes: Some(writes), protocol, events })
     }
 
+    /// The CLI's process id (its group's too).
+    pub fn pid(&self) -> i32 {
+        self.group
+    }
+
     /// True once the CLI has exited and been reaped: maybe before `Exited`, which waits for the end
     /// of stdout, and a process it left in another group may hold that open.
     pub fn reaped(&self) -> bool {

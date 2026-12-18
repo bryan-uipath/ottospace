@@ -1990,7 +1990,7 @@ const MAKERS: &[Make] = &[
         let places = g.m.empty_places();
         let at = g.one_of(&places, |g| crate::model::city::At::Pane(g.pane()));
         let id = ["src/a.rs", "src", "docs/b.md/", "../x", "", "/etc"][g.rng.below(6)].to_string();
-        Action::CityOpen { at, id, folder: g.rng.coin() }
+        Action::CityOpen { at, id, lines: None, folder: g.rng.coin() }
     },
     |g| {
         // A changed file of a city on show, sometimes; else any path.
@@ -1999,7 +1999,7 @@ const MAKERS: &[Make] = &[
         let changed: Vec<String> =
             g.m.changes.values().flat_map(|c| c.files().iter().map(|f| f.path.clone())).collect();
         let id = g.one_of(&changed, |g| g.name(&["src/main.rs", "README.md", "../x", ""]));
-        Action::CityDiff { at, id }
+        Action::CityDiff { at, id, hunk: None }
     },
     |g| Action::BugPress { at: g.point() },
     |g| Action::BugDrag { to: g.point() },

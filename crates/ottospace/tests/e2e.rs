@@ -9221,7 +9221,7 @@ fn comment_mode_takes_a_block_of_any_window_as_the_boxs_pill() {
     let window = json!({"id": 4242, "frame": {"x": 100, "y": 100, "w": 800, "h": 600}, "app": "Made-up Mail",
         "title": "Private inbox", "tree": tree});
     otto.call(json!({"cmd": "comment_fixture", "windows": [window]}));
-    let button = at(otto.control("status:comment"), 0.5, 0.5);
+    let button = at(otto.control("top:comment"), 0.5, 0.5);
     let theirs = otto.click(button, 1);
     assert_eq!(theirs["state"]["comment"], Value::Null, "a client's click starts none");
     let on = otto.user_click(button);
@@ -9279,7 +9279,7 @@ fn comment_mode_takes_a_line_of_a_file_viewed_in_ottospace() {
     let state = viewer_read(&otto, 2, 80);
     // A test run's own window is from 0, 0: the pointer is in window points.
     let pane = rect(&state["bounds"]["2"]);
-    otto.user_click(at(otto.control("status:comment"), 0.5, 0.5));
+    otto.user_click(at(otto.control("top:comment"), 0.5, 0.5));
     let input = |input: Value| otto.call(json!({"cmd": "comment_input", "input": input}));
     input(json!({"at": [pane[0] + pane[2] * 0.5, pane[1] + pane[3] * 0.3]}));
     let outline = otto.wait_for("the line under the pointer", |o| {
@@ -9326,7 +9326,7 @@ fn comment_mode_turns_an_electron_apps_mode_on_and_picks_from_its_filled_tree() 
         {"role": "AXList", "frame": {"x": 100, "y": 140, "w": 800, "h": 400}, "children": [message(140.0), message(200.0)]}]});
     let window = json!({"id": 4243, "frame": frame, "app": "Made-up Chat", "tree": thin, "filled": full});
     otto.call(json!({"cmd": "comment_fixture", "windows": [window]}));
-    otto.user_click(at(otto.control("status:comment"), 0.5, 0.5));
+    otto.user_click(at(otto.control("top:comment"), 0.5, 0.5));
     otto.call(json!({"cmd": "comment_input", "input": {"at": [150, 210]}}));
     let outline = otto.wait_for("a message outlined from the filled tree", |o| {
         let state = o.call(json!({"cmd": "state"}));
@@ -14109,6 +14109,27 @@ fn the_status_bar_says_the_macs_load_and_leaves_it_out_first_in_a_narrow_window(
     otto.call(json!({"cmd": "window_width", "width": 340}));
     let narrow = otto.wait_for("the narrow bar", |o| Some(bar(o)).filter(|b| b["shrink"].as_u64() >= Some(1)));
     assert_eq!(narrow["usage"], Value::Null, "left out first: {narrow}");
+}
+
+/// The Mem hover names the terminal whose processes weigh the most, by its largest program: what a
+/// test run weighs is its own terminals' processes, never the Mac's load.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_mem_hover_names_the_terminal_whose_processes_weigh_the_most() {
+    let usage = r#"{"cpu":23,"memory":91}"#;
+    let otto = Otto::launch_with("usage-tasks", &[("OTTOSPACE_SYSTEM_USAGE", usage)]);
+    otto.call(json!({"cmd": "split"}));
+    // A program holding 400 MB, written to so it is counted.
+    otto.call(json!({"cmd": "type", "text": "perl -e '$x = \"a\" x 400_000_000; sleep 600'\r"}));
+    let heaviest = |o: &Otto| o.drawn()["status_bar"]["usage"]["heaviest"].clone();
+    let lines = otto.wait_for("the heavy terminal named", |o| {
+        let lines = heaviest(o);
+        lines.as_array()?.iter().any(|l| l.as_str().is_some_and(|l| l.ends_with("· perl"))).then_some(lines)
+    });
+    assert_eq!(lines.as_array().map(Vec::len), Some(1), "an idle shell is not named: {lines}");
+    // Ended, it is named no more.
+    otto.call(json!({"cmd": "key", "keys": "ctrl-c"}));
+    otto.wait_for("the terminal no longer named", |o| heaviest(o).as_array()?.is_empty().then_some(()));
 }
 
 #[test]

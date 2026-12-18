@@ -164,6 +164,8 @@ pub struct View {
     pub zoom: f32,
     pub pan: [f32; 2],
     pub lift: f32,
+    /// The plane a close camera turns and zooms about.
+    pub elevation: f32,
 }
 
 /// Pitch is kept between these (degrees): never under the ground, never straight down.
@@ -179,7 +181,7 @@ pub const LIFT_LOWEST: f32 = LOWER - (0.5 - MARGIN);
 
 impl Default for View {
     fn default() -> Self {
-        View { yaw: YAW, pitch: PITCH, zoom: 1., pan: [0., 0.], lift: 0. }
+        View { yaw: YAW, pitch: PITCH, zoom: 1., pan: [0., 0.], elevation: 0., lift: 0. }
     }
 }
 
@@ -192,10 +194,40 @@ impl View {
         View {
             yaw: or(self.yaw, fitted.yaw).rem_euclid(360.),
             pitch: or(self.pitch, fitted.pitch).clamp(PITCH_RANGE.0, PITCH_RANGE.1),
-            zoom: or(self.zoom, 1.).clamp(ZOOM_RANGE.0, ZOOM_RANGE.1),
+            zoom: or(self.zoom, 1.).clamp(self.nearest(), ZOOM_RANGE.1),
             pan: [or(self.pan[0], 0.).clamp(-WIDE / 2., WIDE / 2.), or(self.pan[1], 0.).clamp(-0.5, 0.5)],
+            elevation: or(self.elevation, 0.).clamp(0., 8.),
             lift: or(self.lift, 0.).clamp(LIFT_LOWEST, LIFT_MAX),
         }
+    }
+
+    fn nearest(&self) -> f32 {
+        if self.elevation > 0. { 0.002 } else { ZOOM_RANGE.0 }
+    }
+
+    /// A continuous flight with a constant ratio of scales and the shorter turn.
+    pub fn towards(self, to: View, t: f32) -> View {
+        if t <= 0. {
+            return self;
+        }
+        if t >= 1. {
+            return to;
+        }
+        let k = t * t * (3. - 2. * t);
+        let turn = (to.yaw - self.yaw + 540.).rem_euclid(360.) - 180.;
+        let lerp = |a: f32, b: f32| a + (b - a) * k;
+        let zoom = self.zoom * (to.zoom / self.zoom).powf(k);
+        // Cover more ground when far away. This keeps the target from sliding at arrival.
+        let f = if (to.zoom - self.zoom).abs() < 0.0001 { k } else { (zoom - self.zoom) / (to.zoom - self.zoom) };
+        View {
+            yaw: self.yaw + turn * k,
+            pitch: lerp(self.pitch, to.pitch),
+            zoom,
+            pan: std::array::from_fn(|i| self.pan[i] + (to.pan[i] - self.pan[i]) * f),
+            lift: lerp(self.lift, to.lift),
+            elevation: self.elevation + (to.elevation - self.elevation) * f,
+        }
+        .clamped()
     }
 
     /// Turned round the point looked at by `yaw` and tilted by `pitch` degrees.
@@ -211,7 +243,7 @@ impl View {
     /// Nearer by `factor` (under 1: in), keeping `about` (a point of the plan, from the city's
     /// middle) where it is in the picture: the point looked at moves toward it as much.
     pub fn zoomed(self, factor: f32, about: [f32; 2]) -> View {
-        let zoom = (self.zoom * factor).clamp(ZOOM_RANGE.0, ZOOM_RANGE.1);
+        let zoom = (self.zoom * factor).clamp(self.nearest(), ZOOM_RANGE.1);
         let f = zoom / self.zoom;
         let pan = [about[0] + (self.pan[0] - about[0]) * f, about[1] + (self.pan[1] - about[1]) * f];
         View { zoom, pan, ..self }.clamped()
@@ -219,7 +251,7 @@ impl View {
 
     /// Inside its clamps and finite: for the model's check.
     pub fn sound(&self) -> bool {
-        let all = [self.yaw, self.pitch, self.zoom, self.pan[0], self.pan[1], self.lift];
+        let all = [self.yaw, self.pitch, self.zoom, self.pan[0], self.pan[1], self.lift, self.elevation];
         all.iter().all(|v| v.is_finite()) && *self == self.clamped()
     }
 }
@@ -239,7 +271,7 @@ impl Fit {
         let (pitch, yaw) = (view.pitch.to_radians(), view.yaw.to_radians());
         // From the camera to the target: down by the pitch, into the plan turned by the yaw.
         let back = [-yaw.sin() * pitch.cos(), pitch.sin(), -yaw.cos() * pitch.cos()];
-        let target = [self.target[0] + view.pan[0], self.target[1], self.target[2] + view.pan[1]];
+        let target = [self.target[0] + view.pan[0], view.elevation, self.target[2] + view.pan[1]];
         let distance = self.distance * view.zoom;
         let eye = std::array::from_fn(|i| target[i] + back[i] * distance);
         // The point looked at stays in the picture whatever `lower` is (`developer.city_frame`).
@@ -654,11 +686,11 @@ impl Camera {
         std::array::from_fn(|i| f[i] + r[i] * dx + u[i] * dy)
     }
 
-    /// The point of the ground (y = 0) under a point of the picture, as plan x and z; none above
+    /// The point on the target plane under a point of the picture, as plan x and z; none above
     /// the horizon.
     pub fn ground(&self, x: f32, y: f32) -> Option<[f32; 2]> {
         let d = self.ray(x, y);
-        let t = -self.eye[1] / d[1];
+        let t = (self.target[1] - self.eye[1]) / d[1];
         (d[1] < 0. && t.is_finite()).then(|| [self.eye[0] + d[0] * t, self.eye[2] + d[2] * t])
     }
 }
@@ -682,9 +714,22 @@ impl Scene {
                 area.max[i] = area.max[i].max(b.max[i]);
             }
         }
-        let [x, _, z] = area.top();
-        let mut to = View { pan: [x - fit.target[0], z - fit.target[2]], lift: 0., ..view }.clamped();
-        let (mut near, mut far) = ZOOM_RANGE;
+        let [x, height, z] = area.top();
+        // Face a file squarely from above, turning at most 45 degrees. Keep a district's bearing.
+        let file = area.place.and_then(|i| plan.places.get(i)).is_some_and(|p| !p.group && p.id == folder);
+        let view =
+            if file { View { yaw: (view.yaw / 90.).round() * 90., pitch: view.pitch.max(72.), ..view } } else { view };
+        if file {
+            area.min[1] = height;
+        }
+        let mut to = View {
+            elevation: if file { height } else { 0. },
+            pan: [x - fit.target[0], z - fit.target[2]],
+            lift: if file { fit.lower } else { 0. },
+            ..view
+        }
+        .clamped();
+        let (mut near, mut far) = (to.nearest(), ZOOM_RANGE.1);
         for _ in 0..15 {
             to.zoom = (near + far) / 2.;
             let inside = fit
@@ -1305,8 +1350,37 @@ mod tests {
         let s = scene(&atlas, &[], 1.6, &View::default());
         let view = s.folder_view(&atlas, "a/b", View::default()).unwrap();
         assert!(view.zoom < 1. && view.pan != [0., 0.]);
+        let roof = s.folder_view(&atlas, "a/b/x.rs", View { yaw: 353., ..view }).unwrap();
+        assert_eq!((roof.yaw, roof.pitch), (0., 72.));
+        let lit = scene(&atlas, &[("a/b/x.rs", 0x00ff00)], 1.6, &View::default());
+        assert_eq!(lit.folder_view(&atlas, "a/b/x.rs", view).unwrap().pitch, 72.);
         assert_eq!(s.folder_view(&atlas, "", view), Some(View::default()));
         assert_eq!(s.folder_view(&atlas, "unknown", view), None);
+    }
+
+    #[test]
+    fn focus_fits_a_tall_roof_and_can_be_redirected_mid_turn() {
+        let atlas = crate::atlas::atlas(&crate::atlas::repo(&[("a.rs".into(), 1), ("z.rs".into(), 100)]));
+        let mut s = scene(&atlas, &[], 1.6, &View::default());
+        let b = s.blocks.iter_mut().find(|b| b.place.is_some_and(|i| atlas.places[i].id == "a.rs")).unwrap();
+        b.min = [0., 0., 0.];
+        b.max = [0.02, 3.2, 0.02];
+        let mut roof = *b;
+        roof.min[1] = roof.max[1];
+        let from = View { yaw: 353., ..View::default() };
+        let to = s.folder_view(&atlas, "a.rs", from).unwrap();
+        let camera = s.fit.unwrap().camera(&to, 1.6);
+        let [_, _, w, h] = camera.bounds(&roof).unwrap();
+        assert!(w * 1440. > 140. && h * 900. > 140.);
+        let mut prev = from;
+        for i in 1..=120 {
+            let v = from.towards(to, i as f32 / 120.);
+            assert!(v.sound() && (v.zoom / prev.zoom).ln().abs() < 0.09);
+            assert!(((v.yaw - prev.yaw + 540.).rem_euclid(360.) - 180.).abs() < 0.2);
+            assert_eq!(v.towards(from, 0.), v);
+            prev = v;
+        }
+        assert_eq!(prev, to);
     }
 
     #[test]
@@ -1486,7 +1560,14 @@ mod tests {
         assert_eq!(View::default().zoomed(1e6, [0., 0.]).zoom, ZOOM_RANGE.1);
         assert_eq!(View::default().panned(9., -9., 9.).pan, [WIDE / 2., -0.5]);
         assert_eq!(View::default().panned(0., 0., -9.).lift, LIFT_LOWEST);
-        let nan = View { yaw: f32::NAN, pitch: f32::INFINITY, zoom: f32::NAN, pan: [f32::NAN, 1.], lift: f32::NAN };
+        let nan = View {
+            yaw: f32::NAN,
+            pitch: f32::INFINITY,
+            zoom: f32::NAN,
+            pan: [f32::NAN, 1.],
+            elevation: f32::NAN,
+            lift: f32::NAN,
+        };
         assert_eq!(nan.clamped(), View { pan: [0., 0.5], ..View::default() });
         for v in [View::default(), v, nan.clamped(), View::default().zoomed(0.3, [0.2, 0.1])] {
             assert!(v.sound(), "{v:?}");

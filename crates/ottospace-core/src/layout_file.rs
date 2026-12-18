@@ -85,6 +85,8 @@ pub struct SavedCamera {
     /// A file of a build before it: none.
     #[serde(default)]
     pub lift: f32,
+    #[serde(default)]
+    pub elevation: f32,
 }
 
 /// At most this many cameras kept: the most recent folders' are enough.
@@ -588,6 +590,7 @@ impl Model {
                 zoom: v.zoom,
                 pan: v.pan,
                 lift: v.lift,
+                elevation: v.elevation,
             })
             .collect();
         let mut layout = Layout {
@@ -664,7 +667,14 @@ impl Model {
         self.agents_folded.clone_from(&layout.agents_folded);
         // A camera out of its clamps (a file edited by hand) is not kept.
         for c in &layout.cameras {
-            let view = crate::scene::View { yaw: c.yaw, pitch: c.pitch, zoom: c.zoom, pan: c.pan, lift: c.lift };
+            let view = crate::scene::View {
+                yaw: c.yaw,
+                pitch: c.pitch,
+                zoom: c.zoom,
+                pan: c.pan,
+                lift: c.lift,
+                elevation: c.elevation,
+            };
             if view.sound() {
                 self.cameras.views.insert(c.folder.clone(), view);
             }
