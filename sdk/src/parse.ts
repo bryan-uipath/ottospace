@@ -1439,6 +1439,11 @@ function noticeUndo(value: unknown, at: string): { text: string; rect: Rect | nu
   return { text: str(o.text, `${at}.text`), rect: orNull(rect)(o.rect, `${at}.rect`) };
 }
 
+function statusUsage(value: unknown, at: string): { text: string; rect: Rect | null; heaviest: string[] } {
+  const o = fields(value, at);
+  return { ...noticeUndo(value, at), heaviest: list(str)(o.heaviest, `${at}.heaviest`) };
+}
+
 function toastCard(value: unknown, at: string): ToastCard {
   const o = fields(value, at);
   return {
@@ -1489,7 +1494,7 @@ function statusBar(value: unknown, at: string): Snapshot["status_bar"] {
     place: orNull(noticeUndo)(o.place, `${at}.place`),
     meeting: orNull(meeting)(o.meeting, `${at}.meeting`),
     agents: agentsCount(o.agents, `${at}.agents`),
-    usage: orNull(noticeUndo)(o.usage, `${at}.usage`),
+    usage: orNull(statusUsage)(o.usage, `${at}.usage`),
     awake: orNull(statusAwake)(o.awake, `${at}.awake`),
     shrink: num(o.shrink, `${at}.shrink`),
   };

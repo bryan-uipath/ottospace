@@ -9,6 +9,7 @@ unsafe extern "C" {
     fn proc_name(pid: c_int, buffer: *mut c_void, size: u32) -> c_int;
     fn proc_pidinfo(pid: c_int, flavor: c_int, arg: u64, buffer: *mut c_void, size: c_int) -> c_int;
     fn proc_listchildpids(parent: c_int, buffer: *mut c_void, size: c_int) -> c_int;
+    fn proc_pid_rusage(pid: c_int, flavor: c_int, buffer: *mut c_void) -> c_int;
     fn sysctl(
         name: *const c_int,
         len: u32,
@@ -162,6 +163,39 @@ pub fn children(pid: i32) -> Vec<i32> {
     pids[..count].iter().copied().filter(|pid| *pid > 0).collect()
 }
 
+/// `RUSAGE_INFO_V0` (`<sys/resource.h>`): a 16-byte uuid, then `u64`s; `ri_phys_footprint` is the
+/// 8th of them, what Activity Monitor's Memory and jetsam count (compressed pages too, unlike RSS).
+const RUSAGE_V0: c_int = 0;
+const FOOTPRINT_AT: usize = 9;
+
+/// The physical footprint of process `pid`, in bytes. `None`: it is gone, or another user's.
+pub fn footprint(pid: i32) -> Option<u64> {
+    let mut info = [0u64; 11];
+    // SAFETY: `rusage_info_v0` is 88 bytes, the buffer's size; the kernel writes no more.
+    let read = unsafe { proc_pid_rusage(pid, RUSAGE_V0, info.as_mut_ptr().cast()) };
+    (pid > 0 && read == 0).then_some(info[FOOTPRINT_AT])
+}
+
+/// The most processes `tree` reads: a fork bomb's tree is not walked to its end.
+const TREE_MAX: usize = 2000;
+
+/// Process `root` and everything under it, each by name and footprint (`footprint`): a
+/// terminal's shell and its jobs, e.g. `[("zsh", 4 MB), ("claude", 300 MB), ("tsc", 6 GB)]`.
+/// Those gone or unreadable meanwhile are left out.
+pub fn tree(root: i32) -> Vec<(String, u64)> {
+    let (mut found, mut queue, mut seen) = (Vec::new(), vec![root], std::collections::HashSet::new());
+    while let Some(pid) = queue.pop() {
+        if seen.len() >= TREE_MAX || !seen.insert(pid) {
+            continue;
+        }
+        if let (Some(name), Some(bytes)) = (name(pid), footprint(pid)) {
+            found.push((name, bytes));
+        }
+        queue.extend(children(pid));
+    }
+    found
+}
+
 #[cfg(test)]
 mod tests {
     use std::os::fd::AsFd;
@@ -232,6 +266,12 @@ mod tests {
         assert_eq!(args(empty.id() as i32), None);
         empty.kill().expect("kill");
         empty.wait().expect("wait");
+        // Its footprint, and its tree from ours: it and us, each named.
+        assert!(footprint(pid).is_some_and(|bytes| bytes > 0) && footprint(i32::MAX).is_none());
+        let ours = tree(own);
+        assert!(ours.iter().any(|(name, _)| name == "sleep"), "{ours:?}");
+        assert!(ours.iter().any(|(name, _)| name.starts_with("ottospace_mac")), "{ours:?}");
+        assert_eq!(tree(i32::MAX), vec![]);
         child.kill().expect("kill");
         child.wait().expect("wait");
         assert!(!children(own).contains(&pid));

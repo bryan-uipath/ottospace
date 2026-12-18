@@ -14111,6 +14111,27 @@ fn the_status_bar_says_the_macs_load_and_leaves_it_out_first_in_a_narrow_window(
     assert_eq!(narrow["usage"], Value::Null, "left out first: {narrow}");
 }
 
+/// The Mem hover names the terminal whose processes weigh the most, by its largest program: what a
+/// test run weighs is its own terminals' processes, never the Mac's load.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_mem_hover_names_the_terminal_whose_processes_weigh_the_most() {
+    let usage = r#"{"cpu":23,"memory":91}"#;
+    let otto = Otto::launch_with("usage-tasks", &[("OTTOSPACE_SYSTEM_USAGE", usage)]);
+    otto.call(json!({"cmd": "split"}));
+    // A program holding 400 MB, written to so it is counted.
+    otto.call(json!({"cmd": "type", "text": "perl -e '$x = \"a\" x 400_000_000; sleep 600'\r"}));
+    let heaviest = |o: &Otto| o.drawn()["status_bar"]["usage"]["heaviest"].clone();
+    let lines = otto.wait_for("the heavy terminal named", |o| {
+        let lines = heaviest(o);
+        lines.as_array()?.iter().any(|l| l.as_str().is_some_and(|l| l.ends_with("· perl"))).then_some(lines)
+    });
+    assert_eq!(lines.as_array().map(Vec::len), Some(1), "an idle shell is not named: {lines}");
+    // Ended, it is named no more.
+    otto.call(json!({"cmd": "key", "keys": "ctrl-c"}));
+    otto.wait_for("the terminal no longer named", |o| heaviest(o).as_array()?.is_empty().then_some(()));
+}
+
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_status_bar_says_where_you_are_whats_next_and_whos_working_and_shortens_in_a_narrow_window() {

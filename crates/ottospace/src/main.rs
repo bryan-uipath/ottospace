@@ -1457,6 +1457,8 @@ struct Workspace {
     status_git: status_bar::Reader,
     /// The Mac's load as last sampled (`system_usage`), and its sampler (none in a test run).
     status_usage: ottospace_core::status_bar::Usage,
+    /// Each terminal's and agent's processes, as last weighed: the Mem hover's heaviest tasks.
+    status_trees: Vec<ottospace_core::status_bar::Tree>,
     usage_reader: Option<status_bar::UsageReader>,
     /// The code city behind a task's empty tab: its files, read off the main thread, and what
     /// the last frame drew of it.
@@ -2319,6 +2321,7 @@ impl Workspace {
             breath_due: Cell::default(),
             status_git: status_bar::Reader::new(),
             status_usage: Default::default(),
+            status_trees: Vec::new(),
             usage_reader: None,
             city: city::Reader::new(),
             goto_files: goto::Reader::new(),
