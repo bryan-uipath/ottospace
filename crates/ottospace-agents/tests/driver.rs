@@ -270,7 +270,9 @@ fn what_the_cli_started_ends_with_it() {
         command.env("FAKE_DIR", &*dir).env("FAKE_THEN", then);
         let mut driver = Driver::spawn(command, Claude::new()).unwrap();
         let pid_file = dir.join("pid");
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
         while std::fs::read_to_string(&pid_file).map_or(true, |pid| !pid.ends_with('\n')) {
+            assert!(std::time::Instant::now() < deadline, "{name}: no pid from the fake");
             std::thread::sleep(Duration::from_millis(10));
         }
         let pid: u32 = std::fs::read_to_string(&pid_file).unwrap().trim().parse().unwrap();

@@ -460,6 +460,24 @@ fn identity(file: &File, _: &std::fs::Metadata) -> io::Result<(u64, u64)> {
 mod tests {
     use super::*;
 
+    /// One file is one identity, opened twice; another file another: what `open`'s restart reads.
+    #[test]
+    fn a_files_identity_is_its_own() {
+        let dir = std::env::temp_dir().join(format!("ottospace-sessions-identity-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (a, b) = (dir.join("a.jsonl"), dir.join("b.jsonl"));
+        std::fs::write(&a, "{}\n").unwrap();
+        std::fs::write(&b, "{}\n").unwrap();
+        let id = |path: &Path| {
+            let file = File::open(path).unwrap();
+            identity(&file, &file.metadata().unwrap()).unwrap()
+        };
+        let (first, again, other) = (id(&a), id(&a), id(&b));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(first, again);
+        assert_ne!(first, other);
+    }
+
     #[cfg(windows)]
     #[test]
     fn a_recorded_cwd_on_windows_has_its_drive() {
