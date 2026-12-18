@@ -683,7 +683,13 @@ impl Scene {
             }
         }
         let [x, _, z] = area.top();
-        let mut to = View { pan: [x - fit.target[0], z - fit.target[2]], lift: 0., ..view }.clamped();
+        // Face a file squarely from above, turning at most 45 degrees. Keep a district's bearing.
+        let file = area.kind == Kind::Building && area.place.is_some_and(|i| plan.places[i].id == folder);
+        let view =
+            if file { View { yaw: (view.yaw / 90.).round() * 90., pitch: view.pitch.max(72.), ..view } } else { view };
+        let mut to =
+            View { pan: [x - fit.target[0], z - fit.target[2]], lift: if file { fit.lower } else { 0. }, ..view }
+                .clamped();
         let (mut near, mut far) = ZOOM_RANGE;
         for _ in 0..15 {
             to.zoom = (near + far) / 2.;
@@ -1305,6 +1311,8 @@ mod tests {
         let s = scene(&atlas, &[], 1.6, &View::default());
         let view = s.folder_view(&atlas, "a/b", View::default()).unwrap();
         assert!(view.zoom < 1. && view.pan != [0., 0.]);
+        let roof = s.folder_view(&atlas, "a/b/x.rs", View { yaw: 353., ..view }).unwrap();
+        assert_eq!((roof.yaw, roof.pitch), (0., 72.));
         assert_eq!(s.folder_view(&atlas, "", view), Some(View::default()));
         assert_eq!(s.folder_view(&atlas, "unknown", view), None);
     }

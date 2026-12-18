@@ -4,6 +4,7 @@
 //! empty place of that folder and size paints it. Where each file stands and the camera are the
 //! core's (`ottospace_core::atlas`, `ottospace_core::scene`). Design: `docs/ai/code-city/plan.md`.
 
+mod roof;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -756,6 +757,8 @@ enum Hold {
 /// One empty place's city, as the last frame drew it.
 #[derive(Default)]
 struct Place {
+    roof: Option<roof::Roof>,
+    tiles: Vec<roof::Tile>,
     /// The picture it asks for, and the one it painted last (shown, stretched, until the asked
     /// one is made).
     asked: Option<Key>,
@@ -2622,6 +2625,11 @@ impl Workspace {
     }
 
     fn city_step(&mut self, at: At, step: CameraStep, window: &Window, cx: &mut Context<Self>) {
+        if matches!(step, CameraStep::Reset | CameraStep::Follow | CameraStep::Tour)
+            && let Some(place) = self.city_drawn.borrow_mut().places.get_mut(&self.floor_of(at))
+        {
+            place.roof = None;
+        }
         self.dispatch(Action::CityCamera { at, step }, self.input, window, cx);
     }
 
@@ -2644,6 +2652,11 @@ impl Workspace {
         if !on || !hit {
             return;
         }
+        if e.button == MouseButton::Left && e.modifiers.alt {
+            self.inspect_roof(floor, e.position, Some(window), cx);
+            cx.stop_propagation();
+            return;
+        }
         // A double-click opens what is under it: a building's file, a district's folder. On the
         // ground, a press as any other.
         let target = (e.button == MouseButton::Left && e.click_count == 2).then(|| self.city_target(floor, e.position));
@@ -2651,7 +2664,8 @@ impl Workspace {
         let target = target.flatten().filter(|(id, folder)| *folder || !self.model.city_changed(at, id));
         if let Some((id, folder)) = target {
             cx.stop_propagation();
-            self.dispatch(Action::CityOpen { at, id, folder }, self.input, window, cx);
+            let lines = self.city_tile(floor, e.position).map(|t| t.0);
+            self.dispatch(Action::CityOpen { at, id, folder, lines }, self.input, window, cx);
             return;
         }
         let moving = e.button == MouseButton::Middle;
@@ -2709,7 +2723,8 @@ impl Workspace {
             Some(drag) if drag.moving => self.city_step(drag.at, CameraStep::Let, window, cx),
             Some(drag) if drag.button == MouseButton::Left => {
                 if let Some((id, false)) = self.city_target(drag.floor, drag.from) {
-                    self.dispatch(Action::CityDiff { at: drag.at, id }, self.input, window, cx);
+                    let hunk = self.city_tile(drag.floor, drag.from).and_then(|t| t.1);
+                    self.dispatch(Action::CityDiff { at: drag.at, id, hunk }, self.input, window, cx);
                 }
             }
             _ => {}
@@ -2749,7 +2764,7 @@ impl Workspace {
             }
         };
         if let Some(step) = step {
-            self.city_stepped(at, step, window, cx);
+            self.city_stepped(at, e.position, step, window, cx);
             cx.stop_propagation();
         }
     }
@@ -2776,11 +2791,25 @@ impl Workspace {
 
     /// A step of the wheel or a pinch: moving until the steps stop, then drawn once more, full size
     /// and named.
-    fn city_stepped(&mut self, at: At, step: CameraStep, window: &Window, cx: &mut Context<Self>) {
-        self.city_wheeled.set(Some((at, Instant::now())));
+    fn city_stepped(
+        &mut self,
+        at: At,
+        position: Point<Pixels>,
+        step: CameraStep,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let when = Instant::now();
+        let closer = matches!(step,CameraStep::Zoom {factor,..} if factor<1.);
+        self.city_wheeled.set(Some((at, when)));
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(WHEELING + Duration::from_millis(20)).await;
-            let _ = this.update(cx, |_, cx| cx.notify());
+            let _ = this.update(cx, |this, cx| {
+                if closer && this.city_wheeled.get() == Some((at, when)) && this.at_of(this.floor_of(at)) == at {
+                    this.inspect_roof(this.floor_of(at), position, None, cx);
+                }
+                cx.notify()
+            });
         })
         .detach();
         self.city_step(at, step, window, cx);
@@ -2801,7 +2830,7 @@ impl Workspace {
         let at = self.at_of(floor);
         // The city's zoom is a share of the distance: under 1, nearer.
         if let Some(about) = self.city_about(floor, at, position) {
-            self.city_stepped(at, CameraStep::Zoom { factor: nearer.recip(), about }, window, cx);
+            self.city_stepped(at, position, CameraStep::Zoom { factor: nearer.recip(), about }, window, cx);
         }
     }
 
@@ -2822,7 +2851,8 @@ impl Workspace {
             let icon = |at: Option<Point<Pixels>>| {
                 at.and_then(|at| place.icons.iter().rev().position(|icon| icon.rect.contains(&at)))
             };
-            let icon_changed = icon(place.pointer) != icon(pointer);
+            let tile = |p: Option<Point<Pixels>>| p.and_then(|p| place.tiles.iter().rposition(|t| t.contains(p)));
+            let icon_changed = icon(place.pointer) != icon(pointer) || tile(place.pointer) != tile(pointer);
             let hovered = pointer.and_then(|at| drawn.under(floor, at, home.borrow().hints_at(floor)));
             if let Some(place) = drawn.places.get_mut(&floor) {
                 place.pointer = pointer;
@@ -3368,6 +3398,7 @@ fn paint(
     // Nothing of an earlier paint is on show until this one draws it.
     let kept: Vec<usize> = place.names.drain(..).map(|(key, ..)| key).collect();
     (place.beacon, place.window) = (None, Some(window.window_handle().window_id()));
+    place.tiles.clear();
     place.lit_beams.clear();
     (place.goto_lit, place.goto_beams, place.goto_selected) = (0, Vec::new(), None);
     let behind = place.behind;
@@ -3494,6 +3525,7 @@ fn paint(
     let moved = made.live && asked_view.is_some_and(|view| view != made.key.view);
     // Behind panes, no names: text under text is noise.
     let moved = moved || behind;
+    let tiles = if moved { Vec::new() } else { roof::paint(&drawn.places[&floor], made, window, cx) };
     let mut marks: Vec<(&Mark, [f32; 4])> = (made.marks.iter())
         .filter(|_| !moved)
         .filter(|m| !m.text.contains(char::is_control))
@@ -3607,7 +3639,8 @@ fn paint(
         name_agent(icon.rect, title, bounds, window, cx, &shape);
     }
     // An icon under the pointer wins over the box under it.
-    let hovered = hovered.filter(|_| hovered_agent.is_none());
+    let hovered =
+        hovered.filter(|_| hovered_agent.is_none() && !pointer.is_some_and(|p| tiles.iter().any(|t| t.contains(p))));
     // The hovered box's beam fades in, at once under Reduce Motion.
     let since = match (hovered, drawn.places.get(&floor).and_then(|place| place.fading)) {
         (Some(i), Some((was, since))) if was == i => Some((i, since)),
@@ -3657,6 +3690,7 @@ fn paint(
         (made.used, made.painted) = (Instant::now(), true);
     }
     if let Some(place) = drawn.places.get_mut(&floor) {
+        place.tiles = tiles;
         (place.names, place.beacon, place.shown) = (names, beacon, Some(shown));
         (place.fading, place.lit_beams, place.cursor_beam) = (since, lit_beams, cursor_beam);
         (place.goto_lit, place.goto_beams, place.goto_selected) = (goto_lit, goto_beams, goto_selected);

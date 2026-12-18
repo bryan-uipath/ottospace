@@ -277,8 +277,15 @@ fn worktree_lines(path: &str) -> Option<Loaded> {
 /// No line changed: the file on the diff's right side (the working tree, the index, the reviewed
 /// commit), as code. None: no file there, empty or not text.
 fn right_side(top: &str, base: &review::Base, rel: &str, path: &str) -> Option<Loaded> {
+    if matches!(base.base.as_str(), review::UNSTAGED | review::CONFLICTED) {
+        return worktree_lines(path);
+    }
+    Some(lines_of(path, Shows::Code, revision_text(top, base, rel)?))
+}
+
+pub(super) fn revision_text(top: &str, base: &review::Base, rel: &str) -> Option<String> {
     let rev = match base.base.as_str() {
-        review::UNSTAGED | review::CONFLICTED => return worktree_lines(path),
+        review::UNSTAGED | review::CONFLICTED => return None,
         review::STAGED => String::new(),
         _ => base.head.clone().unwrap_or_else(|| "HEAD".into()),
     };
@@ -288,7 +295,7 @@ fn right_side(top: &str, base: &review::Base, rel: &str, path: &str) -> Option<L
     let said = crate::child::run(show, DIFF_TIME, MAX_BYTES).ok()?;
     let text = Some(said.out).filter(|text| said.ok && (text.len() as u64) < MAX_BYTES);
     let text = text.filter(|text| !text.is_empty() && !text.contains(['\0', char::REPLACEMENT_CHARACTER]))?;
-    Some(lines_of(path, Shows::Code, text))
+    Some(text)
 }
 
 /// The change to the file at `path` from the merge base of a review list's base to `HEAD` (`git
@@ -796,9 +803,6 @@ impl Workspace {
             }
             Some(Body::Lines(lines, marks, colours)) => {
                 let (lines, marks, colours) = (lines.clone(), marks.clone(), colours.clone());
-                let structure = view.is_some_and(|v| v.handle().bounds().size.width >= px(400.))
-                    && self.model.viewer(id).is_some_and(|v| v.structure)
-                    && colours.is_some();
                 let digits = lines.len().max(1).to_string().len();
                 // The marked lines, by place in `lines`; a test run notes where the first is drawn.
                 let marked = self.model.viewer(id).and_then(|view| view.marked);
@@ -858,23 +862,6 @@ impl Workspace {
                                             .text_color(rgb(theme::MUTED))
                                             .child(SharedString::from((at + 1).to_string())),
                                     )
-                                    .when(structure, |row| {
-                                        let scopes = colours.as_ref().map(|c| c.scopes(at)).unwrap_or_default();
-                                        let mut gutter =
-                                            div().flex().items_center().flex_none().w(px(76.)).h(px(LINE)).gap(px(2.));
-                                        let mut label = None;
-                                        for &syntax::Scope { label: kind, starts, colour } in scopes.iter() {
-                                            gutter = gutter.child(
-                                                div().w(px(3.)).h(px(if starts { 14. } else { 18. })).bg(rgb(colour)),
-                                            );
-                                            if starts {
-                                                label = Some((kind, colour));
-                                            }
-                                        }
-                                        row.child(gutter.when_some(label, |g, (kind, colour)| {
-                                            g.child(div().ml_1().text_color(rgb(colour)).child(kind))
-                                        }))
-                                    })
                                     .child(div().text_color(rgb(theme::TEXT)).child(text))
                             })
                             .collect()

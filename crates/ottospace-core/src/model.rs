@@ -1863,6 +1863,7 @@ pub enum Action {
     /// The user's double-click in the code city of an empty place: the file `id` (a path from
     /// the checkout's root) in a viewer, or the folder (`folder`) in a terminal (`model::city`).
     CityOpen {
+        lines: Option<crate::viewer::Lines>,
         at: city::At,
         id: String,
         folder: bool,
@@ -1870,6 +1871,7 @@ pub enum Action {
     /// The user's click on a building of the code city of an empty place (`review`): the file
     /// `id`'s diff from its checkout's base, if it is in the change (`model::city`).
     CityDiff {
+        hunk: Option<u32>,
         at: city::At,
         id: String,
     },
@@ -10011,8 +10013,8 @@ impl Model {
                 self.bug_start(word, size, (controls, panes), picture, effects)
             }
             Action::CityCamera { at, step } => self.camera(at, step),
-            Action::CityOpen { at, id, folder } => self.city_open(at, &id, folder, effects),
-            Action::CityDiff { at, id } => self.city_diff(at, &id, effects),
+            Action::CityOpen { at, id, folder, lines } => self.city_open(at, &id, folder, lines, effects),
+            Action::CityDiff { at, id, hunk } => self.city_diff(at, &id, hunk, effects),
             Action::BugPress { at } => drop(self.bug.as_mut().map(|report| report.press(at))),
             Action::BugDrag { to } => drop(self.bug.as_mut().map(|report| report.drag_to(to))),
             Action::BugRelease { at } => drop(self.bug.as_mut().map(|report| report.release(at))),
@@ -16248,8 +16250,8 @@ mod tests {
                 picture: true,
             },
             Action::CityCamera { at: city::At::Tab(1), step: city::CameraStep::Reset },
-            Action::CityOpen { at: city::At::Tab(1), id: "src/a.rs".into(), folder: false },
-            Action::CityDiff { at: city::At::Tab(1), id: "src/a.rs".into() },
+            Action::CityOpen { lines: None, at: city::At::Tab(1), id: "src/a.rs".into(), folder: false },
+            Action::CityDiff { hunk: None, at: city::At::Tab(1), id: "src/a.rs".into() },
             Action::BugPress { at: [0.5, 0.5] },
             Action::BugDrag { to: [0.5, 0.5] },
             Action::BugRelease { at: [0.5, 0.5] },

@@ -2007,9 +2007,15 @@ The MCP tool and control command `city_focus` take a pane ID, a checkout-relativ
 (empty for an overview) and an optional `trail` of up to 8 newline-separated file paths.
 The numbered list preserves repeated frames. Each request replaces the trail. No source is read.
 
-Double-click a building to see the file’s structure beside the source. The bars track nested
-types, functions, branches, loops, calls and exits at the first token of each visible line.
-Support depends on the grammar. Plain text and fallback highlighting have no bars.
+Option-click a building to face its roof, or zoom in over it. Read across in source order.
+Purple marks types, cyan functions, gold branches and loops, mint calls and pink exits.
+Each row nests inside the one above. Double-click a scope to open its lines.
+A changed file shows separate red deletion and green addition strips above the scopes.
+Click a strip to open its hunk. Deletions sit at the next surviving line or the end.
+**Reset view** returns to the city. Option-click a folder to frame its district.
+
+Detail loads on demand for one file up to 1 MB. The map shows up to 256 scopes six deep
+and 128 runs of edits. Syntax depends on the grammar and a clean parse.
 
 An empty place (see [Empty places](#empty-places)) draws the city of its
 folder, rendered on the GPU, where the lattice was. Its folder is the nearest of: the tab's own (a

@@ -335,6 +335,7 @@ impl Workspace {
         let (view, drawn) = (cx.entity_id(), &self.home);
         let folder = self.model.empty_folder(self.at_of(floor)).is_some();
         let hints = self.foot_hints(empty::empty(surface, (f32::MAX, f32::MAX), false, folder).hints, floor, surface);
+        let hide_hints = above.is_none() && self.inspecting_city(floor);
         let list = div()
             .relative()
             .flex()
@@ -353,7 +354,12 @@ impl Workspace {
         // With a folder: its city, where the lattice was.
         let backdrop = self.render_city(floor, at, lines, cx);
         let foot = self.place_box(floor, held, cx);
-        let place = place.child(list);
+        let place = if hide_hints {
+            drawn.borrow_mut().bare.remove(&floor);
+            place
+        } else {
+            place.child(list)
+        };
         div().relative().size_full().overflow_hidden().child(backdrop).child(place).children(foot).into_any_element()
     }
 
@@ -655,6 +661,12 @@ impl Workspace {
         );
         // A task's empty tab, its files read: the city is the floor.
         let tab = At::Tab(self.model.tabs[self.model.active].id);
+        let panel = if !on_home && self.inspecting_city(Floor::Main) {
+            drawn.borrow_mut().bare.remove(&Floor::Main);
+            None
+        } else {
+            Some(panel)
+        };
         let floor = self.render_city(Floor::Main, tab, lines.absolute().size_full().into_any_element(), cx);
         div()
             .relative()
@@ -662,7 +674,7 @@ impl Workspace {
             .overflow_hidden()
             .child(floor)
             .children(nodes)
-            .child(panel)
+            .children(panel)
             .children(legend)
             .children((!on_home).then(|| self.place_box(Floor::Main, held, cx)).flatten())
             .into_any_element()
