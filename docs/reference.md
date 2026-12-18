@@ -1999,6 +1999,10 @@ rect, the base's `picked`, `gone`, `choices` and `button` rect, the stack's `pla
 
 ### Code city
 
+Double-click a building to see the file’s structure beside the source. The bars track nested
+types, functions, branches, loops, calls and exits at the first token of each visible line.
+Support depends on the grammar. Plain text and fallback highlighting have no bars.
+
 An empty place (see [Empty places](#empty-places)) draws the city of its
 folder, rendered on the GPU, where the lattice was. Its folder is the nearest of: the tab's own (a
 repository's tab, opened from Repos or `open_repo`, keeps its checkout after its last pane

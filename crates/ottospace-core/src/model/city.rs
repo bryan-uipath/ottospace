@@ -948,6 +948,9 @@ impl Model {
             self.open_terminal_at(Axis::Right, Some(path), effects);
         } else {
             self.open_file(path, Axis::Right, pane, false, None, effects);
+            if let Some(viewer) = self.focused.and_then(|id| self.viewers.get_mut(&id)) {
+                viewer.structure = true;
+            }
         }
     }
 
@@ -2070,6 +2073,7 @@ src/main.rs:9:loop
             assert_eq!(open(&mut m, at, bad, false, Origin::User), None, "{bad}");
         }
         assert_eq!(open(&mut m, at, "src/a.rs", false, Origin::User), file("/code/app/src/a.rs"));
+        assert!(m.viewer(m.focused.unwrap()).unwrap().structure);
         // The viewer covers the floor: no city there now, so no second open.
         assert_eq!(open(&mut m, at, "src/b.rs", false, Origin::User), None);
         // A district: a terminal in its folder. A file that shares a folder's name (`a/`) is the file.
