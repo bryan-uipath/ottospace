@@ -143,6 +143,10 @@ fn fs(in: Out) -> @location(0) vec4<f32> {
     // A narrow rim in the existing pass. Keep agents and review glass clear.
     if frame.fog.w > 0. && in.lit == 0. && in.alpha >= 0.75 {
         let rim = (1. - smoothstep(0., 4., to_edge)) * smoothstep(6., 22., size);
+        // Only plinths dim their sides. Leave file and commit hues intact.
+        if in.sides < 1. {
+            colour = mix(colour * vec3(0.72, 0.58, 1.2), vec3(0.29, 0.96, 1.), line);
+        }
         colour += in.edge * (rim * 0.34 + line * 0.22);
     }
     // Fog: from nothing at `fog.x` from the eye to `fog.z` at `fog.y`.
@@ -329,7 +333,6 @@ struct Back {
 /// opaque, the solid first, then the glass. Made once a layout (`Boxes::new`); a camera move only
 /// orders the glass and copies each box's corners.
 pub struct Boxes {
-    synthwave: bool,
     base: Vec<[f32; 21]>,
     /// Each instance's block, and a stratum's slice of its height (`Scene::layers`).
     owner: Vec<u32>,
@@ -346,13 +349,12 @@ pub struct Boxes {
 
 impl Boxes {
     pub fn new(scene: &Scene, glass: bool) -> Self {
-        Self::for_city(scene, glass, false, &Default::default(), &Default::default(), &scene.blocks)
+        Self::for_city(scene, glass, &Default::default(), &Default::default(), &scene.blocks)
     }
 
     pub fn for_city(
         scene: &Scene,
         glass: bool,
-        synthwave: bool,
         plan: &ottospace_core::atlas::Atlas,
         changes: &crate::city::Changes,
         uncut: &[Block],
@@ -362,11 +364,7 @@ impl Boxes {
         let changed = |i: usize| scene.changes.get(i).is_some_and(Option::is_some);
         let ground = 0x111115;
         let tint = |i: usize| {
-            let original = scene.tints.get(i).copied().flatten().or_else(|| match scene.blocks[i].kind {
-                Kind::Plate(n) if synthwave => Some((0x191336 + 0x05050a * n.min(5) as u32, 0x49f6ff)),
-                Kind::Building if synthwave => Some((0x514183, 0xff69c5)),
-                _ => None,
-            });
+            let original = scene.tints.get(i).copied().flatten();
             if review && (scene.blocks[i].kind == Kind::Building || changed(i)) {
                 original.map(|(top, edge)| {
                     let dim = |c: u32| ottospace_core::palette::dim(ottospace_core::palette::dim(c, ground), ground);
@@ -384,7 +382,6 @@ impl Boxes {
             }
         }
         let mut boxes = Self {
-            synthwave,
             base: Vec::new(),
             owner: Vec::new(),
             layer: Vec::new(),
@@ -778,7 +775,7 @@ impl Gpu {
         glass: bool,
         labels: &[Label],
     ) -> Result<Picture, String> {
-        self.render_boxes(scene, &Boxes::new(scene, glass), width, height, rise, labels)
+        self.render_boxes(scene, &Boxes::new(scene, glass), width, height, rise, false, labels)
     }
 
     /// A surface over a live layer's `CAMetalLayer` (`ottospace_mac::live_layer`), to draw to
@@ -815,6 +812,7 @@ impl Gpu {
         scene: &Scene,
         boxes: &Boxes,
         rise: f32,
+        synthwave: bool,
         labels: &[Label],
     ) -> Result<Picture, String> {
         let frame = match surface.get_current_texture() {
@@ -823,7 +821,7 @@ impl Gpu {
         };
         let (width, height) = (frame.texture.width(), frame.texture.height());
         let view = frame.texture.create_view(&Default::default());
-        let picture = self.checked(|| self.draw(scene, boxes, width, height, rise, labels, Some(&view)))?;
+        let picture = self.checked(|| self.draw(scene, boxes, width, height, rise, synthwave, labels, Some(&view)))?;
         self.queue.present(frame);
         Ok(picture)
     }
@@ -836,9 +834,10 @@ impl Gpu {
         width: u32,
         height: u32,
         rise: f32,
+        synthwave: bool,
         labels: &[Label],
     ) -> Result<Picture, String> {
-        self.checked(|| self.draw(scene, boxes, width, height, rise, labels, None))
+        self.checked(|| self.draw(scene, boxes, width, height, rise, synthwave, labels, None))
     }
 
     /// `draw` with the GPU's errors caught: a picture fails instead of wgpu panicking.
@@ -869,6 +868,7 @@ impl Gpu {
         width: u32,
         height: u32,
         rise: f32,
+        synthwave: bool,
         labels: &[Label],
         into: Option<&wgpu::TextureView>,
     ) -> Result<Picture, String> {
@@ -897,8 +897,8 @@ impl Gpu {
         // The frame: the camera, the eye, the fog (from a bit before the target to far past it,
         // at most this thick) and the light.
         let d: f32 = (0..3).map(|i| (camera.eye[i] - camera.target[i]).powi(2)).sum::<f32>().sqrt();
-        let reach = [d * 0.75, d * 1.6, 0.85, if boxes.synthwave { 1. } else { 0. }];
-        let bg = rgb(if boxes.synthwave { 0x0b0620 } else { theme::BACKGROUND });
+        let reach = [d * 0.75, d * 1.6, 0.85, if synthwave { 1. } else { 0. }];
+        let bg = rgb(if synthwave { 0x0b0620 } else { theme::BACKGROUND });
         let mut frame: Vec<f32> = camera.matrix().iter().flatten().copied().collect();
         frame.extend([camera.eye[0], camera.eye[1], camera.eye[2], d]);
         frame.extend(reach);
@@ -1220,7 +1220,7 @@ pub(crate) mod tests {
         for b in &mut scene.blocks {
             b.max[1] = (b.min[1] + b.max[1]) / 2.;
         }
-        let boxes = Boxes::for_city(&scene, false, false, &plan, &changes, &uncut);
+        let boxes = Boxes::for_city(&scene, false, &plan, &changes, &uncut);
         assert_eq!((boxes.glass.len(), boxes.insets.len()), (1, 1));
         let (i, inset) = boxes.insets[0];
         let b = &scene.blocks[i];
@@ -1391,7 +1391,7 @@ pub(crate) mod tests {
         // Boxes made while a line of sight cut it to its floor still cap it standing whole.
         let mut cut = scene.clone();
         cut.blocks[i].max[1] = b.min[1];
-        let kept = gpu.render_boxes(&scene, &Boxes::new(&cut, false), w, h, 1., &[]).unwrap();
+        let kept = gpu.render_boxes(&scene, &Boxes::new(&cut, false), w, h, 1., false, &[]).unwrap();
         assert_eq!(pixel(&kept, roof), pixel(&capped, roof), "its cap as it stands now");
     }
 
@@ -1408,8 +1408,8 @@ pub(crate) mod tests {
         let fresh = gpu.render(&scene, 320, 200, 1., true, &[]).unwrap();
         let boxes = Boxes::new(&scene, true);
         let other = ottospace_core::scene::scene(&plan, &[], 1.6, &View::default());
-        drop(gpu.render_boxes(&other, &boxes, 160, 100, 1., &[]).unwrap());
-        let kept = gpu.render_boxes(&scene, &boxes, 320, 200, 1., &[]).unwrap();
+        drop(gpu.render_boxes(&other, &boxes, 160, 100, 1., false, &[]).unwrap());
+        let kept = gpu.render_boxes(&scene, &boxes, 320, 200, 1., false, &[]).unwrap();
         assert!(kept.bgra == fresh.bgra, "the kept picture differs");
     }
 
@@ -1571,7 +1571,7 @@ pub(crate) mod tests {
         let view = drawable.create_view(&Default::default());
         gpu.checked(|| gpu.draw(&scene, &boxes, 320, 200, 1., &[], Some(&view))).unwrap();
         assert!(gpu.kept.borrow().targets.as_ref().is_some_and(|t| t.back.is_none()), "a read back was made");
-        let read = gpu.render_boxes(&scene, &boxes, 320, 200, 1., &[]).unwrap();
+        let read = gpu.render_boxes(&scene, &boxes, 320, 200, 1., false, &[]).unwrap();
         assert!(gpu.kept.borrow().targets.as_ref().is_some_and(|t| t.back.is_some()));
         assert!(read.bgra == gpu.render(&scene, 320, 200, 1., true, &[]).unwrap().bgra, "the picture differs");
     }

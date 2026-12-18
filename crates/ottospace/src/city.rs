@@ -679,6 +679,7 @@ impl Key {
             moving: false,
             detail_at: 0,
             calm: false,
+            synthwave: false,
             live: false,
             walls: None,
             perched: Vec::new(),
@@ -1427,7 +1428,7 @@ fn make(
     let boxes = boxes.unwrap_or_else(|| {
         scene.tints = tints.clone();
         scene.caps = if key.kinds { city_kinds::caps(plan, &scene.blocks) } else { Vec::new() };
-        Arc::new(Boxes::for_city(&scene, key.glass, key.synthwave, plan, &key.changes, &layout.blocks))
+        Arc::new(Boxes::for_city(&scene, key.glass, plan, &key.changes, &layout.blocks))
     });
     let tree = tree.unwrap_or_else(|| {
         let tree = lod::Tree::new(plan, &layout.blocks);
@@ -1516,8 +1517,8 @@ fn make(
     let (rw, rh) = key.render_size();
     let rise = f32::from(key.rise) / 1000.;
     let picture = match live {
-        Some(surface) => gpu.render_into(surface, &scene, &boxes, rise, &labels)?,
-        None => gpu.render_boxes(&scene, &boxes, rw, rh, rise, &labels)?,
+        Some(surface) => gpu.render_into(surface, &scene, &boxes, rise, key.synthwave, &labels)?,
+        None => gpu.render_boxes(&scene, &boxes, rw, rh, rise, key.synthwave, &labels)?,
     };
     let Picture { width, height, bgra, gpu_us, copy_us, prep_us, boxes_us, alloc_us } = picture;
     // The place spinning: its presents, waits and renders.
