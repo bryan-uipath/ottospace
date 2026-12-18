@@ -1028,6 +1028,11 @@ export interface Filed {
   rows: FiledRow[];
 }
 
+export type TaskDecisionReply =
+  | { ok: true; declined: true }
+  | { ok: true; declined: false; option: number; other: null }
+  | { ok: true; declined: false; option: null; other: string };
+
 export interface TaskBriefReply {
   ok: true;
   task: TaskId;
@@ -3293,6 +3298,7 @@ export interface Scrollbar {
 /** The user's `settings.json` now: its keys, the private ones only named in `withheld`. */
 export interface SettingsReply {
   ok: true;
+  descriptions: Record<string, string>;
   values: Record<string, unknown>;
   withheld: string[];
   wrong: string[];

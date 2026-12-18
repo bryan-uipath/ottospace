@@ -6,7 +6,16 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { calendarReply, decisionReply, snapshot } from "../src/parse.ts";
+import { calendarReply, decisionReply, settingsReply, snapshot, taskDecisionReply } from "../src/parse.ts";
+
+test("a task decision is declined, one choice or the user's text", () => {
+  for (const reply of [
+    { ok: true, declined: true },
+    { ok: true, declined: false, option: 2, other: null },
+    { ok: true, declined: false, option: null, other: "Later" },
+  ]) assert.deepEqual(taskDecisionReply(reply), reply);
+  assert.throws(() => taskDecisionReply({ declined: false, option: 0, other: null }));
+});
 
 /** A real `state` reply of an empty app, with `ax_overlay` put in. */
 function replyWith(overlay: unknown): Record<string, unknown> {
@@ -536,4 +545,11 @@ test("a filed decision parses: the state's row, and its words labelled untrusted
   };
   assert.deepEqual(decisionReply({ ok: true, decision }).decision, decision);
   assert.throws(() => decisionReply({ ok: true, decision: { ...decision, untrusted: false } }), /untrusted/);
+});
+
+test("settings describe unset keys and accept older servers", () => {
+  const reply = { values: {}, withheld: [], wrong: [], proposable: [] };
+  const descriptions = { opacity: "Window opacity" };
+  assert.deepEqual(settingsReply({ ...reply, descriptions }).descriptions, descriptions);
+  assert.deepEqual(settingsReply(reply).descriptions, {});
 });

@@ -226,6 +226,56 @@ impl Model {
         Ok(WorkspaceView { task, space, name, tabs, elsewhere, agent_mode: true })
     }
 
+    /// The user sees the real destination, never a label supplied by the requesting agent.
+    pub(super) fn pane_choice(&self, task: TaskId, id: PaneId) -> Option<crate::ask::Choice> {
+        use crate::transcript::{Text, clean};
+        let pane = self.pane(id)?;
+        let granted = self.agent.panes.get(&id).is_some_and(|g| g.level >= Level::See);
+        let own = self.pane_access(id, Caller::Task(task)).is_ok();
+        let label = match &pane.kind {
+            Kind::App { name, title, .. } if granted => format!("{name} · {title}"),
+            Kind::Web { url, .. } if granted && !self.shows_no_web_page(id) => {
+                let host = url.split_once("://")?.1.split(['/', '?', '#']).next()?.rsplit('@').next()?;
+                format!("Web · {host}")
+            }
+            Kind::Terminal if own => format!("Terminal · {}", pane.cwd.as_deref().unwrap_or("Shell")),
+            Kind::File { path } if own => format!("File · {path}"),
+            Kind::Explorer { root } if own => format!("Explorer · {root}"),
+            Kind::Review { root } if own => format!("Review · {root}"),
+            _ => return None,
+        };
+        let title: String = clean(&label).replace('\n', " ").chars().take(100).collect();
+        let tab = self.tab_of(id)?;
+        Some(crate::ask::Choice {
+            label: Text::new(&format!("{title} · pane {id}")),
+            description: Text::new(&format!("Tab {tab}")),
+        })
+    }
+
+    pub fn pane_question(&self, task: TaskId, panes: Vec<PaneId>) -> Result<crate::ask::TaskQuestion, &'static str> {
+        use crate::ask::{MAX_OPTIONS, Question, TaskQuestion};
+        use crate::transcript::Text;
+        if panes.is_empty()
+            || panes.len() > MAX_OPTIONS
+            || panes.iter().enumerate().any(|(i, id)| panes[..i].contains(id))
+        {
+            return Err("choose one to eight distinct pane ids from workspace");
+        }
+        let options = panes
+            .iter()
+            .map(|&id| self.pane_choice(task, id).ok_or("pane unavailable to this task"))
+            .collect::<Result<_, _>>()?;
+        Ok(TaskQuestion {
+            panes,
+            question: Question {
+                header: Text::new("Navigation"),
+                question: Text::new("Which pane should open?"),
+                options,
+                multi: false,
+            },
+        })
+    }
+
     /// The pane the menu, a level or the key is for: the one named, else the focused one.
     fn agent_pane(&self, pane: Option<PaneId>) -> Option<PaneId> {
         pane.or(self.focused).filter(|pane| self.agent.panes.contains_key(pane))

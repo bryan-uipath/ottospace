@@ -1612,6 +1612,11 @@ const MAKERS: &[Make] = &[
             entries: known.entries,
         }
     },
+    |g| Action::TaskDecision {
+        id: g.task(),
+        ticket: 12,
+        question: Box::new(crate::ask::task_question("What?", "Now", "Wait", vec![], true).unwrap()),
+    },
     |g| Action::TaskSetState { id: g.task(), state: g.state() },
     |g| Action::TaskSnooze { id: g.task(), until: g.time() },
     |g| Action::TaskHold { id: g.task() },
@@ -8859,6 +8864,12 @@ fn code(sent: &Envelope) -> String {
         let (task, n, p) = (subject_code(task), text.len(), plain.len());
         return format!(
             "Action::BtwAnswered {{ task: {task}, id: {id}, text: Text::new(&\"x\".repeat({n})), plain: Text::new(&\"x\".repeat({p})), synthetic: {synthetic} }}.sent_by(Origin::{:?})",
+            sent.origin
+        );
+    }
+    if let Action::TaskDecision { id, ticket, .. } = &sent.action {
+        return format!(
+            r#"Action::TaskDecision {{ id: {id}, ticket: {ticket}, question: Box::new(crate::ask::task_question("What?", "Now", "Wait", vec![], true).unwrap()) }}.sent_by(Origin::{:?})"#,
             sent.origin
         );
     }

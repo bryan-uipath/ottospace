@@ -568,7 +568,7 @@ impl Model {
         let chat = self.chat(&Subject::Task(task)).ok_or(Refused::Stale)?;
         let waits = chat.transcript.live && chat.run == run && chat.front_is(ticket) && !chat.deny;
         let form = chat.form().filter(|_| waits).ok_or(Refused::Stale)?;
-        if form.fits(answers) { Ok(()) } else { Err(Refused::Invalid) }
+        if form.panes.is_empty() && form.fits(answers) { Ok(()) } else { Err(Refused::Invalid) }
     }
 
     /// Whether a device's message `text` to task `task`'s agent would be taken: sent, or queued

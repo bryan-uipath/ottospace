@@ -604,7 +604,7 @@ impl Model {
     /// Decisions ends: its card closes, and a pane the person added goes with its tab to the card
     /// task's workspace (or, the task gone, to a workspace as a stray tab does), still on show. Else, on show, the tab it was opened
     /// from shows again (else its neighbour's); in the background nothing on show changes.
-    fn end_decisions(&mut self, effects: &mut Vec<Effect>) {
+    pub(super) fn end_decisions(&mut self, effects: &mut Vec<Effect>) {
         let run = self.decisions.take();
         let (from, task) = (run.as_ref().and_then(|run| run.from), run.and_then(|run| run.task));
         // A pane the person added stays on show, its tab a workspace's now: nothing moves under them.

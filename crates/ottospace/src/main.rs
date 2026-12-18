@@ -4181,6 +4181,28 @@ impl Workspace {
                     let _ = reply.send(message);
                     continue;
                 }
+                Request::PaneFocus { panes } => {
+                    let Caller::Task(id) = self.caller(pass.as_ref()) else {
+                        let _ = reply.send(control::error("pane_focus requires a live task pass"));
+                        continue;
+                    };
+                    match self.model.pane_question(id, panes) {
+                        Ok(question) => self.task_decision(id, question, reply, window, cx),
+                        Err(why) => drop(reply.send(control::error(why))),
+                    }
+                    continue;
+                }
+                Request::TaskDecision { question, why, recommend, options, critical } => {
+                    let Caller::Task(id) = self.caller(pass.as_ref()) else {
+                        let _ = reply.send(control::error("task_decision requires a live task pass"));
+                        continue;
+                    };
+                    match ottospace_core::ask::task_question(&question, &why, &recommend, options, critical) {
+                        Ok(question) => self.task_decision(id, question, reply, window, cx),
+                        Err(why) => drop(reply.send(control::error(why))),
+                    }
+                    continue;
+                }
                 Request::TaskBrief { id, tab } => {
                     let caller = self.caller(pass.as_ref());
                     let _ = reply.send(self.serve_brief(id, caller, tab));

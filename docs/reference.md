@@ -2321,6 +2321,21 @@ The guide itself: [`crates/ottospace/skill/guide.md`](../crates/ottospace/skill/
 
 ### MCP server
 
+When you ask an agent to take you to a pane, `pane_focus` offers up to eight destinations
+in Needs You. Choose one and press Return to switch. Esc leaves you in place. Ottospace
+checks the pane and its access again before switching. A web pane shows its host only.
+
+The `settings` tool includes `descriptions` for every top-level key, even when you keep the
+default. These come from the field docs in `settings.rs`. The separate `proposable` list
+controls which settings an agent may suggest.
+
+A native task agent can ask you directly with `task_decision`. Its card in Needs You (⌘J)
+shows the question, why it matters now and a recommendation. A critical request starts with
+**Critical** and keeps the usual queue order. Pick a choice, type your own answer or press Esc
+to decline. With no choices, Acknowledge confirms you saw it and grants no permission.
+Only the agent's own live turn can ask. A second request while a card waits is refused.
+The answer goes back to the caller. Ending the turn closes any unanswered card.
+
 `ottospace mcp` is a stdio MCP server over the same socket: read-only tools `workspace`,
 `app_read`, `app_look`, `capture`, `wait`, `task_brief`, `tasks` (the inbox, no snoozed or dismissed task: where each is, never its body or paths), `calendar` (your meetings: times, titles, places, busy/free; never a link, description, attendees or the feed), `settings` (your `settings.json`, without
 `calendar_ics`, `calendar_email`, `agent_commands` and `account_switch`, which it only names) and `guide` (also

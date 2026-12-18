@@ -5201,6 +5201,7 @@ fn a_client_reads_the_settings_without_their_secrets() {
     let home = user_folder("settings-read", text);
     let otto = Otto::launch_with("settings-read", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
     let reply = otto.call(json!({"cmd": "settings"}));
+    assert!(reply["descriptions"]["terminal"].as_str().unwrap().contains("font_size"));
     assert_eq!(reply["values"], json!({"restore_layout": false, "opacity": 0.8, "nope": 1}));
     assert_eq!(reply["withheld"], json!(["calendar_ics", "agent_commands"]));
     assert!(reply["wrong"].as_array().unwrap().iter().any(|l| l.as_str().unwrap().starts_with("nope:")), "{reply}");
@@ -20328,6 +20329,52 @@ fn a_narrow_app_panes_header_keeps_its_robot_dots_and_close_inside_the_pane() {
     }
 }
 
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_task_decision_answers_only_its_agent_and_only_on_user_input() {
+    let (root, record, env) = native_setup("task-decision", &[], &[("FAKE_SAY_PASS", "1")]);
+    let otto = launch_env("task-decision", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "first >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.start_task(1);
+    let pass =
+        otto.wait_for("its pass", |_| std::fs::read_to_string(record.join("pass")).ok().filter(|t| t.ends_with('\n')));
+    let mut line = json!({"cmd":"task_decision", "critical":true, "question":"Ship now?",
+        "why":"Canary failed", "recommend":"Wait", "options":["Ship", "Wait"]});
+    assert_eq!(otto.raw(&line.to_string())["ok"], false);
+    line["pass"] = json!(pass.trim());
+    let ask = || {
+        let mut stream = UnixStream::connect(&otto.socket).unwrap();
+        stream.set_read_timeout(Some(std::time::Duration::from_secs(10))).unwrap();
+        writeln!(stream, "{line}").unwrap();
+        otto.wait_for("a task question", |o| {
+            let state = o.call(json!({"cmd":"state"}));
+            let cards = &state["drawer"]["native"]["chats"]["1"]["transcript"]["cards"];
+            (cards[0]["ask"].is_object() && cards[0]["tool"] == "task_decision").then_some(())
+        });
+        stream
+    };
+    let read = |stream| {
+        let mut reply = String::new();
+        BufReader::new(stream).read_line(&mut reply).unwrap();
+        serde_json::from_str::<Value>(&reply).unwrap()
+    };
+    let first = ask();
+    assert_eq!(otto.raw(&line.to_string())["ok"], false, "one pending question");
+    otto.call(json!({"cmd":"key", "keys":"enter"}));
+    otto.user_key("down enter");
+    assert_eq!(read(first), json!({"ok":true, "declined":false, "option":2, "other":null}));
+    let second = ask();
+    otto.user_key("escape");
+    assert_eq!(read(second), json!({"ok":true, "declined":true}));
+    let pending = ask();
+    stop_the_agent(&otto);
+    assert_eq!(read(pending)["error"], "turn ended before the user answered");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// `ottospace mcp`, driven by a stand-in client over its stdio: the task's agent's pass (its
 /// file) makes `workspace` that task's; an app pane at Off answers with the fix (choose See), one
 /// at See or more is read (a test run hosts no window: "no window"); a terminal of another
@@ -20418,6 +20465,20 @@ fn the_mcp_server_answers_a_tasks_agent_on_the_sockets_terms() {
     assert!(text(&anyone[1]).contains("only a task's agent"), "{}", text(&anyone[1]));
     let theirs: Value = serde_json::from_str(&text(&anyone[2])).expect("the pane's workspace");
     assert_eq!(theirs["task"], Value::Null);
+    let mut stream = UnixStream::connect(&otto.socket).unwrap();
+    stream.set_read_timeout(Some(std::time::Duration::from_secs(10))).unwrap();
+    writeln!(stream, "{}", json!({"cmd":"pane_focus","pass":pass,"panes":[mail]})).unwrap();
+    otto.wait_for("a pane picker", |o| {
+        let state = o.call(json!({"cmd":"state"}));
+        let cards = &state["drawer"]["native"]["chats"]["1"]["transcript"]["cards"];
+        cards[0]["ask"].is_object().then_some(())
+    });
+    assert_eq!(otto.call(json!({"cmd":"state"}))["state"]["focused"], notes);
+    otto.user_key("cmd-j");
+    assert_eq!(otto.user_key("enter")["state"]["focused"], mail);
+    let mut reply = String::new();
+    BufReader::new(stream).read_line(&mut reply).unwrap();
+    assert_eq!(serde_json::from_str::<Value>(&reply).unwrap()["option"], 1);
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }

@@ -48,6 +48,55 @@ pub struct Choice {
     pub description: Text,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct TaskQuestion {
+    pub question: Question,
+    pub(crate) panes: Vec<crate::PaneId>,
+}
+
+/// A task's MCP question uses the same card as a runner's question. No choices means acknowledgement.
+pub fn task_question(
+    question: &str,
+    why: &str,
+    recommend: &str,
+    mut options: Vec<String>,
+    critical: bool,
+) -> Result<TaskQuestion, &'static str> {
+    let valid = |s: &str, max| {
+        !s.trim().is_empty()
+            && s.chars().count() <= max
+            && !s.contains(char::is_control)
+            && crate::transcript::clean(s) == s
+    };
+    if ![question, why, recommend].iter().all(|s| valid(s, 280)) {
+        return Err("question, why and recommend must each be one nonempty line of at most 280 characters");
+    }
+    if options.is_empty() {
+        options.push("Acknowledge".into());
+    }
+    if options.len() > MAX_OPTIONS
+        || options
+            .iter()
+            .enumerate()
+            .any(|(i, s)| !valid(s, 80) || shown(s).1 || options[..i].iter().any(|other| other.trim() == s.trim()))
+    {
+        return Err("give up to eight distinct plain choices of at most 80 characters each");
+    }
+    let prefix = if critical { "Critical · " } else { "" };
+    Ok(TaskQuestion {
+        panes: vec![],
+        question: Question {
+            header: Text::new("Task decision"),
+            question: Text::new(&format!("{prefix}{question} — {why} · Recommendation: {recommend}")),
+            options: options
+                .iter()
+                .map(|s| Choice { label: Text::new(s.trim()), description: Text::default() })
+                .collect(),
+            multi: false,
+        },
+    })
+}
+
 /// The user's act on the card shown.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Act {
@@ -95,6 +144,8 @@ impl fmt::Debug for Chosen {
 /// The card's state: its questions, the tab on show, the cursor and what is picked.
 #[derive(Clone, PartialEq)]
 pub struct Form {
+    /// Only a picker built by ottospace can move focus. Runner text never names a target.
+    pub(crate) panes: Vec<crate::PaneId>,
     pub questions: Vec<Question>,
     /// (tab, row). A tab is a question, its last row, `options.len()`, "Other…"; with several
     /// questions the tab `questions.len()` is Review, a row per question.
@@ -118,7 +169,7 @@ impl Form {
         }
         let picked = questions.iter().map(|q| vec![false; q.options.len() + 1]).collect();
         let other = questions.iter().map(|_| Field::new("", MAX_OTHER)).collect();
-        let mut form = Self { questions, cursor: (0, 0), picked, other };
+        let mut form = Self { panes: Vec::new(), questions, cursor: (0, 0), picked, other };
         form.show(0);
         Some(form)
     }
@@ -387,6 +438,15 @@ pub(crate) mod tests {
 
     fn chosen(options: &[usize], other: Option<&str>) -> Chosen {
         Chosen { options: options.to_vec(), other: other.map(str::to_string) }
+    }
+
+    #[test]
+    fn task_decisions_reject_ambiguous_choices_and_hidden_text() {
+        let ask = |options| super::task_question("Ship?", "Ready", "Wait", options, false);
+        assert!(ask(vec!["Yes".into(), " Yes ".into()]).is_err());
+        assert!(ask(vec!["Yes".into(); 9]).is_err());
+        assert!(ask(vec!["\u{202e}No".into()]).is_err());
+        assert!(ask(vec!["Yes".into(), "No".into()]).is_ok());
     }
 
     #[test]
