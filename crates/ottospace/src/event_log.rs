@@ -238,9 +238,17 @@ fn fields_of(event: &str) -> &'static [&'static str] {
         "city_gpu_lost" => &["error"],
         // Why a waiting slot is offered nothing: counts by reason code, never a title or id.
         "slot_miss" => &["pane", "bundle", "why"],
-        "typing_frames" => {
-            &["surface", "samples", "missing", "paint_ms", "render_ms", "observed_ms", "under_10", "over_100"]
-        }
+        "typing_frames" => &[
+            "surface",
+            "samples",
+            "missing",
+            "paint_ms",
+            "render_ms",
+            "stages_ms",
+            "observed_ms",
+            "under_10",
+            "over_100",
+        ],
         // The developer's timed typing: times by stage and counts only.
         "typing_time" => &[
             "keys",
@@ -507,7 +515,7 @@ mod tests {
             (
                 "typing_frames",
                 json!({"surface": "compose", "samples": 1, "missing": 0, "paint_ms": {},
-                "render_ms": {}, "observed_ms": {}, "under_10": 0, "over_100": 1}),
+                "render_ms": {}, "stages_ms": {"layout": {"n": 1}}, "observed_ms": {}, "under_10": 0, "over_100": 1}),
             ),
             (
                 "typing_time",

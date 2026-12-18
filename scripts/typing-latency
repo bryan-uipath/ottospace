@@ -3,13 +3,15 @@
 
 Build with scripts/web-bundle --release. Compare --loaded with --lattice
 (same layout with a grid in place of the city) or --loaded --reduce-motion.
-Use --repos 200 or --changes 500 to isolate a long pinned Git list.
+Compare --tasks 200, --agents 200, --skills 200, --repos 200 or --changes 200
+to isolate different pinned sidebar lists.
 Recording requires Screen Recording and several GB of temporary space.
 Use --no-record to measure rendering and Metal waits without capturing pixels.
 
 Times start inside GPUI after the socket and test setup draw. Dispatch measures
 the synchronous key call. Render covers all traced frames, including unrelated
-animation. Shown ends at the first matching ScreenCaptureKit display timestamp
+animation. The three *_build timers are parts of build. Layout runs from the
+built tree to the first root child's prepaint. Shown ends at the first matching ScreenCaptureKit display timestamp
 (60 fps maximum). The stages overlap. Hardware input and scanout are excluded.
 """
 import argparse
@@ -138,8 +140,8 @@ def measure(inst, name, count, stress, record):
     if name == "compose" and not state["drawer"]["task_box_page"]["shown"]:
         raise shot.Failed("web task box missing")
     city = bool((state.get("city") or {}).get("picture"))
-    if stress in ("repos", "changes") and state["state"].get("sidebar") != stress:
-        raise shot.Failed("Git sidebar closed")
+    if stress in ("repos", "changes", "tasks", "agents", "skills") and state["state"].get("sidebar") != stress:
+        raise shot.Failed(f"{stress} sidebar closed")
     if stress in ("loaded", "lattice") and not (state["state"].get("sidebar") == "tasks" and city == (stress == "loaded")
                        and state["drawer"]["page"]["rows"]):
         raise shot.Failed("missing tasks, city or web conversation")
@@ -179,6 +181,9 @@ def measure(inst, name, count, stress, record):
     report("dispatch", [(end - at) / 1000 for at, end in zip(keys, ends)])
     report("render", [(e["us"] - renders[e["n"]]) / 1000 for e in events
                       if e["ev"] == "frame_paint" and e["n"] in renders])
+    stages = [e["stages_us"] for e in events if e["ev"] == "frame_paint" and e["n"] in renders and "stages_us" in e]
+    for stage in ("build", "panes_build", "sidebar_build", "drawer_build", "layout", "prepaint", "paint"):
+        report(stage, [row[stage] / 1000 for row in stages])
     print("forced draws", sum(e["ev"] == "forced_draw" for e in events), flush=True)
     print("CEF paints", sum(e["ev"] == "cef_paint" for e in events), "seconds", round((stop - start) / 1e6, 2))
     if frames and "wait_us" in frames[0]:
@@ -213,18 +218,23 @@ def main():
     layout.add_argument("--lattice", action="store_true", help="run only the loaded layout with the city GPU disabled")
     layout.add_argument("--repos", type=int, metavar="N", help="pin Repos with N checkouts")
     layout.add_argument("--changes", type=int, metavar="N", help="pin Changes with N untracked files")
+    layout.add_argument("--tasks", type=int, metavar="N", help="pin Tasks with N tasks")
+    layout.add_argument("--agents", type=int, metavar="N", help="pin Agents with N tasks")
+    layout.add_argument("--skills", type=int, metavar="N", help="pin Skills with N skills")
     args = ap.parse_args()
-    git_rows = args.repos if args.repos is not None else args.changes
-    if git_rows is not None and git_rows < 1:
-        ap.error("Git row count must be positive")
+    sections = ("repos", "changes", "tasks", "agents", "skills")
+    section = next((name for name in sections if getattr(args, name) is not None), None)
+    rows = getattr(args, section) if section else 12
+    if rows < 1:
+        ap.error("sidebar row count must be positive")
     if args.keys < 8 or args.keys % 2:
         ap.error("--keys must be even and at least 8")
     print("ms                      n     p50     p95     max")
     layouts = ["loaded"] if args.loaded else [None, "loaded"]
     if args.lattice:
         layouts = ["lattice"]
-    if git_rows:
-        layouts = ["repos" if args.repos else "changes"]
+    if section:
+        layouts = [section]
     for stress in layouts:
         env = {"OTTOSPACE_E2E_WINDOW": "1400x900", "OTTOSPACE_CHAT_TRACE": "{ROOT}/trace.jsonl", "OTTOSPACE_E2E_WEB": "1"}
         if args.reduce_motion:
@@ -232,25 +242,37 @@ def main():
         if args.lattice:
             env["OTTOSPACE_CITY_NO_GPU"] = "1"
         flags = ["agents", "web_panes", "web_conversation", "pane_tabs", "code_city", "city_behind", "city_live_layer"]
-        if git_rows:
+        if stress in ("repos", "changes"):
             env.update(GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1")
         if args.changes:
             flags.append("changes")
+        if args.skills:
+            env["OTTOSPACE_SKILLS_HOME"] = "{ROOT}/skills-home"
+            flags.append("skills")
         fixture = "chat-page-city" if stress in ("loaded", "lattice") else None
         inst = shot.Instance(os.path.abspath(args.bin), fixture, env, flags)
         try:
-            if git_rows:
-                git_list(inst, stress, git_rows)
+            if stress in ("repos", "changes"):
+                git_list(inst, stress, rows)
             else:
-                if stress:
+                if fixture:
                     loaded(inst)
                 state = inst.ok({"cmd": "split"})
                 pane = max(map(int, state["terminals"]))
                 if stress:
-                    for n in range(12):
-                        inst.ok({"cmd": "task_new", "line": f"Investigate typing {n}"})
-                    if inst.state()["state"].get("sidebar") != "tasks":
-                        inst.ok({"cmd": "section", "section": "tasks", "as": "user"})
+                    bar = section or "tasks"
+                    for n in range(rows):
+                        if args.skills:
+                            name = f"example-{n}"
+                            folder = Path(inst.root) / "skills-home/.agents/skills" / name
+                            folder.mkdir(parents=True)
+                            (folder / "SKILL.md").write_text(f"---\nname: {name}\n---\n")
+                        else:
+                            inst.ok({"cmd": "task_new", "line": f"Investigate typing {n}"})
+                    if inst.state()["state"].get("sidebar") != bar:
+                        inst.ok({"cmd": "section", "section": bar, "as": "user"})
+                    if args.skills:
+                        inst.wait("skills", lambda: len(inst.state()["skills_bar"]["rows"]) == rows)
                     time.sleep(.4)
                     chat["click"](inst, *inst.control("bar:pin", [.5, .5]))
                     time.sleep(.4)
