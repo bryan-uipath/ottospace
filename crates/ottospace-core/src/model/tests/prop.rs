@@ -5759,6 +5759,7 @@ impl Run {
         let rail_shown = m.rail_shown().filter(|_| m.waits_for(&action, origin).is_none() && !over);
         let (sidebar_was, collapsed_was, pinned_was) = (m.sidebar.is_some(), m.drawer_collapsed(), m.sidebar_pinned);
         let section_was = m.sidebar;
+        let transcript_was = m.transcript_left();
         let paned_was = m.paned_talk();
         let (pane_tabs_was, folded_was) = (m.features.on(crate::features::Feature::PaneTabs), m.folded);
         let tabs_were = m.tools_left();
@@ -5868,6 +5869,11 @@ impl Run {
             ensure!(
                 sidebar_was == m.sidebar.is_some(),
                 "{action:?} from {origin:?} opened or closed the pinned sidebar"
+            );
+            // Pinned, the transcript over the left rail docks too: it moves the panes the same.
+            ensure!(
+                transcript_was == m.transcript_left() || tabs_were != m.tools_left(),
+                "{action:?} from {origin:?} showed or hid the pinned transcript"
             );
         }
         // The overview is a view: its steps add, close and move no tab or pane. Only the user opens

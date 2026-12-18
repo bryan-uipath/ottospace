@@ -391,7 +391,7 @@ Other keys go to the focused terminal. ⌃ sends control codes, ⌥ is Meta.
    their windows, the one playing now first and marked "sound now"; your pick hears that app,
    in a pane or not) and **Earlier today**, the day's finished transcripts in `transcripts_dir` of a
    minute or more with a line heard (app, start, length), each a click from read-only in the drawer
-   (‹ Earlier today goes back). The top
+   (‹ Earlier today goes back), its file under the header a click from a viewer (⌃G there edits it). The top
    row shows the workspace's badges stacked, the most urgent first; a done task's shows only in Tasks'
    Done, so a workspace whose tasks are all done shows its name (`Workspace` if it had none). A task dismissed (or one you
    mark done) leaves the rail and the most urgent remaining is in front; the last one gone, a
@@ -1522,6 +1522,8 @@ with both collapsed, so opening either moves nothing. Each is for a quick look o
   restart opens). Only the user pins it. `layout.json` keeps the pin;
   the state's `sidebar_pinned` says it, and `overlays.sidebar` is its rect beside the panes. A
   client's opening or closing of it is refused: the panes would move.
+- With tabs in panes the transcript, over the left rail, has the same pin: pinned, it docks beside
+  the panes and a click outside leaves it open.
 - ⌘N's box (and +'s) floats centred over the dimmed panes, not in the drawer (the canvas
   "NewTaskFly"). ↵ starts the task and the box grows into the drawer as its conversation, which
   takes keys at once; ⇧↵, ⌘↵ and Esc fade it; a click outside folds it into the drawer's rail,
