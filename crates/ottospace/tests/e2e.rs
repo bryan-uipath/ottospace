@@ -26062,10 +26062,12 @@ fn a_task_that_joined_a_space_floats_on_its_city() {
 fn an_agent_that_needs_you_stands_over_its_last_file_its_radar_pinging() {
     const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003""#;
     for calm in [false, true] {
-        let extra: Vec<(&str, &str)> = calm.then_some(("OTTOSPACE_REDUCE_MOTION", "1")).into_iter().collect();
+        let mut extra = vec![("GIT_CONFIG_GLOBAL", "/dev/null")];
+        extra.extend(calm.then_some(("OTTOSPACE_REDUCE_MOTION", "1")));
         let name = if calm { "city-needs-calm" } else { "city-needs" };
         let (root, _, env) = native_setup(name, &[], &extra);
         let app = root.join("repos/app");
+        git(&app, &["init", "-q"]);
         for (file, bytes) in [("src/main.rs", 3000), ("src/ui/mod.rs", 9000), ("docs/a.md", 500)] {
             let path = app.join(file);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -26103,9 +26105,9 @@ fn an_agent_that_needs_you_stands_over_its_last_file_its_radar_pinging() {
             Some(agent(o)).filter(|a| a["needs"] == json!(true) && a["cone"] == json!(true))
         });
         assert_eq!(waits["pulsing"], json!(false), "{waits}");
-        // A ping, then a rest: frames come, then none for a while.
+        // A ping, then a rest: frames come, then none for a while. 6.5 s holds a whole rest.
         let (mut counts, start) = (Vec::new(), Instant::now());
-        while start.elapsed() < Duration::from_millis(4600) {
+        while start.elapsed() < Duration::from_millis(6500) {
             counts.push((start.elapsed(), radar(&otto)));
             std::thread::sleep(Duration::from_millis(100));
         }
@@ -26123,7 +26125,7 @@ fn an_agent_that_needs_you_stands_over_its_last_file_its_radar_pinging() {
                 }
                 still = still.max(at - since.0);
             }
-            assert!(still >= Duration::from_millis(1800), "a rest with no frames: {counts:?}");
+            assert!(still >= Duration::from_millis(2000), "a rest with no frames: {counts:?}");
         }
         drop(otto);
         let _ = std::fs::remove_dir_all(&root);
@@ -26668,8 +26670,9 @@ fn a_tasks_empty_tab_draws_its_checkout_as_a_city_and_lights_the_file_its_agent_
         let (dx, dy) = (beam[2] - beam[0], beam[1] - beam[3]);
         (beam[0] - top[0]).abs() < 1. && (beam[1] - top[1]).abs() < 1. && dy > 8. && dx.abs() < dy
     };
+    // Its agent's beam is the picture's: no 2D beam over it.
     let beams = city(&otto)["lit_beams"].clone();
-    assert!(beams.as_array().is_some_and(|b| b.len() == 1 && rises(&numbers(&b[0]))), "{beams} from {top:?}");
+    assert_eq!(beams, json!([]), "{beams} from {top:?}");
     // The user's pointer on the lit building's top: its beam, from the top up, with a label beside
     // its dot, a file's, lit, clear of the hints; it fades in; nothing rendered again. A client's
     // pointer, and the user's over the hints: no beam.
@@ -26707,7 +26710,7 @@ fn a_tasks_empty_tab_draws_its_checkout_as_a_city_and_lights_the_file_its_agent_
     assert_eq!(one, (Some(1), &json!(1), &json!(true), &json!([0, 1])), "{agents}");
     // On its beam (vertical in the world, slanted in perspective), above the top.
     let centre = (icon[0] + icon[2] / 2., icon[1] + icon[3] / 2.);
-    let beam = numbers(&beams[0]);
+    let beam = numbers(&hovered["beam"]);
     let x = beam[0] + (centre.1 - beam[1]) / (beam[3] - beam[1]) * (beam[2] - beam[0]);
     assert!((centre.0 - x).abs() < 2. && centre.1 < top[1], "{icon:?} on {beam:?} over {top:?}");
     assert!(apart(&icon, &hints), "{icon:?} over {hints:?}");
