@@ -833,7 +833,7 @@ mod tests {
         let models = Models::with(Some(&settings));
         assert_eq!(
             (models.claude.clone(), models.codex.clone()),
-            (list(&["opus", "claude-next-1"]), list(&["gpt-6-astra"]))
+            (list(&["opus", "claude-next-1"]), Models::default().codex)
         );
         assert_eq!(Models::with(None), Models::default());
         // A listed id is given back as listed: `opus` is what the CLI takes, not `claude-opus`.
@@ -864,14 +864,21 @@ mod tests {
             "claude-sonnet-5-5",
             "claude-haiku-5-5",
             "codex",
+            "codex-gpt-6.3-astra",
+            "codex-gpt-6.2-astra",
+            "codex-gpt-6.2-sol",
+            "codex-gpt-6.1-terra",
+            "codex-gpt-6.1-sol",
             "codex-gpt-6-astra",
+            "codex-gpt-6-sol",
+            "codex-gpt-6-luna",
             "ana",
             "reviewer",
         ];
         // A saved agent named as a built-in is not offered twice, nor one that reads as a model.
         assert_eq!(names(&Models::default(), saved), want);
         // Every built-in offered is a tag's name, and its row says what `read` reads.
-        for name in &want[..7] {
+        for name in &want[..want.len() - 2] {
             let read = read(name, &Models::default());
             assert!(crate::compose::taggable('@', name) && read.runner.is_some(), "{name}");
             assert_eq!(kind(name) == "runner", read.model.is_none(), "{name}");

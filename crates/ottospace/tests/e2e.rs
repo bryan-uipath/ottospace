@@ -6827,7 +6827,18 @@ fn an_agent_tag_names_a_runner_and_a_model() {
         let key = |keys: &str| otto.call(json!({"cmd": "key", "keys": keys}));
         // Each runner, then its models.
         let claude = ["claude", "claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"];
-        let reply = offered(&otto, "fix @", &[&claude[..], &["codex", "codex-gpt-6-astra"]].concat());
+        let codex = [
+            "codex",
+            "codex-gpt-6.3-astra",
+            "codex-gpt-6.2-astra",
+            "codex-gpt-6.2-sol",
+            "codex-gpt-6.1-terra",
+            "codex-gpt-6.1-sol",
+            "codex-gpt-6-astra",
+            "codex-gpt-6-sol",
+            "codex-gpt-6-luna",
+        ];
+        let reply = offered(&otto, "fix @", &[&claude[..], &codex[..]].concat());
         let said = details(&reply);
         assert_eq!((said[0].as_str(), said[2].as_str(), said[5].as_str()), ("runner", "claude model", "runner"));
         assert_eq!(said[6], "codex model");
@@ -6907,7 +6918,8 @@ fn the_new_task_dropdown_finishes_the_tag_at_the_cursor() {
         ("fix #canvas >flow-app ", Some("compose"), Some(3))
     );
     // Esc closes the dropdown and keeps the box; Esc again closes the box.
-    assert_eq!(menu(&key("@ c o d")).0, ["codex", "codex-gpt-6-astra"]);
+    let (rows, _) = menu(&key("@ c o d"));
+    assert_eq!((rows.len(), rows[0].as_str(), rows[8].as_str()), (9, "codex", "codex-gpt-6-luna"));
     let reply = key("escape");
     assert_eq!((&reply["compose_menu"], reply["mode"].as_str()), (&Value::Null, Some("compose")));
     assert_eq!(key("escape")["mode"], "normal");

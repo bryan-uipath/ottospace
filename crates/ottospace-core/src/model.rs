@@ -20796,7 +20796,7 @@ mod tests {
         let details: Vec<&str> = rows.iter().map(|row| row.detail.as_str()).collect();
         assert_eq!(offered(&m)[..3], ["claude", "claude-fable-5-2", "claude-opus-5-5"]);
         assert_eq!(
-            (details[0], details[1], details[6], details[7]),
+            (details[0], details[1], details[6], details[14]),
             ("runner", "claude model", "codex model", "saved agent")
         );
         // A word of the name finds it: `opus`, `gpt`.
