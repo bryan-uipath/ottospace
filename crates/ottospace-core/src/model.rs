@@ -11461,6 +11461,8 @@ impl Model {
             }
             // Its worktree is being made: it starts there once it is (`worktree_made`).
             Subject::Task(id) if self.making.iter().any(|making| making.task == *id) => None,
+            // A worker's task: this Mac never starts it (plan rule 7).
+            Subject::Task(id) if self.tasks.get(*id).is_some_and(|t| t.machine.is_some()) => None,
             Subject::Task(id) => {
                 let task = self.tasks.get(*id)?;
                 match &task.session {
@@ -12916,7 +12918,7 @@ impl Model {
         // The folder the user took for the box's own line.
         let folder = self.compose_taken().filter(|_| own).map(|taken| taken.place.clone());
         // Only the user's own line picks a worker.
-        let machine = self.tagged_machine(&draft).filter(|_| own && self.by_user && !self.compose_theirs);
+        let machine = (own && self.by_user && !self.compose_theirs).then(|| self.tagged_machine(&draft)).flatten();
         let id = self.file(draft.title, draft.priority.unwrap_or(3), State::Captured);
         self.tasks.set_machine(id, machine);
         // The line as typed, for the first message's bubble; not a title made up for it.
@@ -17251,7 +17253,7 @@ mod tests {
                 said: crate::workers::Said::Vitals(crate::workers::Vitals {
                     cpu: 1,
                     memory: 1,
-                    battery: None,
+                    on_battery: false,
                     jobs: 0,
                     at: 0,
                 }),
