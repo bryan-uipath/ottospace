@@ -182,6 +182,7 @@ mod text_runs;
 mod toast;
 mod trace;
 mod typing;
+mod typing_log;
 mod ui;
 mod viewer;
 mod viewer_picture;
@@ -1495,6 +1496,7 @@ struct Workspace {
     /// The developer's timed turn of a city in flight, and the last one's numbers.
     city_spin: Option<city::Spin>,
     city_spun: Option<city::Spun>,
+    typing_log: Rc<RefCell<typing_log::Log>>,
     /// The developer's timed typing in flight, the last run's numbers, and the program the
     /// next terminal opened runs instead of a shell (`typing::Program`).
     typing: Option<typing::Typing>,
@@ -1772,6 +1774,7 @@ impl Workspace {
                     this.drop_capture(&draft, None);
                 }
                 // Every quit ends here: ⌘Q, the menu, the close button, `ctl quit`, a signal.
+                this.typing_log.borrow_mut().tick(Instant::now(), None, true);
                 event_log::event("quit", serde_json::json!({ "hosted": this.hosted.len() }));
                 // The layout first, while its panes and terminals are all there.
                 this.store_layout(true);
@@ -2344,6 +2347,7 @@ impl Workspace {
             city_frames: Cell::new(0),
             city_spin: None,
             city_spun: None,
+            typing_log: Rc::default(),
             typing: None,
             typing_timed: None,
             typing_program: None,
@@ -3590,7 +3594,9 @@ impl Workspace {
         }
         // Frames handed to Metal, not renders: a page's paint renders at once (`window.draw`), so a
         // dead display link that presents none would pass for drawing. Renders where GPUI says none.
-        let presents = window.frame_facts().map_or(self.renders, |facts| facts.handed);
+        let facts = window.frame_facts();
+        self.typing_log.borrow_mut().tick(now, facts.as_ref().and_then(|f| f.shown_at), false);
+        let presents = facts.map_or(self.renders, |facts| facts.handed);
         match self.stall.check(now, presents, wants, shown) {
             stall::Verdict::Nothing => {}
             stall::Verdict::HiddenWait => {
@@ -6636,6 +6642,9 @@ impl Workspace {
             cx.notify();
             cx.stop_propagation();
             return;
+        }
+        if self.input == Origin::User && !m.platform && !m.control && key.key_char.is_some() {
+            self.typing_log.borrow_mut().terminal.input(Instant::now());
         }
         terminal::send_key(terminal, event, cx);
     }
@@ -11977,17 +11986,25 @@ impl Render for Workspace {
             .children(self.gallery.map(ui::gallery::view))
             .children(seal)
             .children(card_seal)
-            .child(frame_probe(self.frame_start.clone(), self.renders, self.seq))
+            .child(frame_probe(self.frame_start.clone(), self.typing_log.clone(), self.renders, self.seq))
     }
 }
 
 /// Painted last: notes in the trace that frame `number` is drawn, and how long it took from
 /// `render` (layout, prepaint and paint).
-fn frame_probe(start: Rc<Cell<Option<Instant>>>, number: u64, seq: u64) -> impl IntoElement {
+fn frame_probe(
+    start: Rc<Cell<Option<Instant>>>,
+    typing: Rc<RefCell<typing_log::Log>>,
+    number: u64,
+    seq: u64,
+) -> impl IntoElement {
     let paint = move |_, _, _: &mut Window, _: &mut App| {
         chat_trace::mark("frame_paint", || serde_json::json!({ "n": number }));
         if let Some(start) = start.take() {
-            let took = start.elapsed().as_micros() as f64 / 1000.0;
+            let now = Instant::now();
+            let us = now.duration_since(start).as_micros() as u64;
+            typing.borrow_mut().paint(now, us);
+            let took = us as f64 / 1000.0;
             trace::record("frame", serde_json::json!({ "number": number, "seq": seq, "took_ms": took }));
         }
     };
