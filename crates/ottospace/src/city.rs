@@ -146,6 +146,7 @@ type Asked = (Vec<String>, Rules, Vec<(String, bool)>);
 /// `city_exclude`, and `city_draw`'s folders drawn small: by checkout key (`*`, or a path), entries.
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Rules {
+    layer: Option<strata::Layer>,
     exclude: Vec<(String, Vec<String>)>,
     small: Vec<(String, Vec<String>)>,
 }
@@ -155,7 +156,11 @@ impl Rules {
     fn live() -> Rules {
         let settings = crate::config::live();
         let exclude = settings.city_exclude.clone().unwrap_or_default().into_iter().collect();
-        Rules { exclude, small: settings.city_draw.as_ref().map(city_filter::small).unwrap_or_default() }
+        Rules {
+            layer: settings.city_layer,
+            exclude,
+            small: settings.city_draw.as_ref().map(city_filter::small).unwrap_or_default(),
+        }
     }
 }
 
@@ -364,10 +369,14 @@ fn read(
     };
     let (small, plan) = (exclude_for(dir, &rules.small), atlas::repo_with(&lined, &commits));
     let small = (!small.is_empty()).then(|| city_filter::Exclude::only(&small));
-    Some(atlas::atlas(&match small {
+    let mut atlas = atlas::atlas(&match small {
         Some(small) => atlas::quieted(plan, &|folder| small.holds(folder)),
         None => plan,
-    }))
+    });
+    if let Some(layer) = rules.layer {
+        atlas.highlight(&commits, layer);
+    }
+    Some(atlas)
 }
 
 /// Each of `files` (path, bytes) with its lines: git's count of the commit checked out (`head`)
