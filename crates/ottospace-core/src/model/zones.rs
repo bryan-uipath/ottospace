@@ -11,7 +11,7 @@ use crate::model::PaneId;
 
 /// The left rail's sections, top to bottom, as the shell draws them; the tools (`Section::tool`)
 /// last, in its foot. Calendar only while a feed is set: `Model::sections`.
-pub const SECTIONS: [Section; 9] = [
+pub const SECTIONS: [Section; 10] = [
     Section::Repos,
     Section::Projects,
     Section::Tasks,
@@ -21,6 +21,7 @@ pub const SECTIONS: [Section; 9] = [
     Section::Calendar,
     Section::Marks,
     Section::Changes,
+    Section::History,
 ];
 
 /// The fewest cells the left rail's scrolling sections keep before its tools fold (`rail_folded`).

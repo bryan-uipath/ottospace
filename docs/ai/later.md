@@ -10,8 +10,12 @@ behind the `later` flag:
   holds `When::At` and `Then::Start` (and the box's worktree choice); the arm is a copy of what
   will run (`later::Runs`), compared whole, in `<home>/later.json`: a task file alone, or one
   changed since, starts nothing. A time passed while ottospace was closed, or unarmed, is
-  `missed` and waits for the person. Snoozes keep `snoozed_until` and `Finishing::snoozed` until
-  they move into `When`. Nothing files a time yet: the clock in the new-task box is slice 2.
+  `missed` and waits for the person. Nothing files a time yet: the clock in the new-task box is
+  slice 2.
+- 1c: a row's timed snooze is a Later too: `When::At` and `Then::Back` (back in view; nothing
+  starts, no arm). A file's old `snoozed_until` loads as one (`Tasks::restore`). A snooze of a
+  task filed to start replaces its start; Undo puts it back, its arm untouched. The header's
+  snooze keeps `Finishing::snoozed` until `When::NeedsYou`.
 
 Source (Bryan, 2026-12-11):
 
@@ -75,9 +79,9 @@ at its time or at its agent's next news, whichever is first). Both become a When
 In the core: `Task::later: Option<Later { when: When, then: Then }>`.
 
 - `When`: `NeedsYou`, `At(time)`, `SpareUsage`, `LimitResets(time)`, `Someday`.
-- `Then`: `Start`, `Return` or `Resume` (the session is sent `continue`). Fixed when the When is
+- `Then`: `Start`, `Back` or `Resume` (the session is sent `continue`). Fixed when the When is
   set, from the task's state then, and kept: a task with an old `snoozed_until` and no agent yet
-  becomes `Return` (it comes back into view), never `Start`.
+  becomes `Back` (it comes back into view), never `Start`.
 - Kept with the task in `~/.ottospace/tasks`. A `NeedsYou` When loaded with no live agent (ottospace
   quit while it was snoozed) comes back at once: nothing else would ever end it.
 - **Consent to start or resume unattended is not in the task file.** A task file is data anyone
@@ -289,7 +293,7 @@ not a second one.
   as a new task's is, from the repository's checkout as it is then; the owner, 2026-12-13), or its
   folder with no repository. No tab
   opens, nothing takes focus.
-- **Return** (an agent ran): the task leaves Later for its state's group: Running if its agent is
+- **Back** (an agent ran): the task leaves Later for its state's group: Running if its agent is
   still at work, Needs you only if it needs the person. Never Needs you for a timer alone.
 - **A long When over a working agent** (the owner, 2026-12-11): it is left to run. Its turn's end
   brings it back ("at the latest"); the usage limit bounds a turn that runs on.
@@ -343,7 +347,8 @@ Readings come only from ottospace's own structured agents: a runner whose tasks 
 Settings `later.lead`, `later.ceiling`, `later.weekly_ceiling`, `later.fresh`, `later.idle`,
 `later.at_once` (per runner, default 1).
 
-**Awake** (the owner, 2026-12-11: on by default): overnight runs need the Mac awake and ottospace
+**Awake** (the owner, 2026-12-11: on by default; the status bar's control, screen lock and timed
+On: `awake.md`): overnight runs need the Mac awake and ottospace
 open. While something that may start by itself is due within `later.awake.within` (proposed 12 h),
 or one started by a When is at work, ottospace holds a power assertion that stops
 idle sleep (as `caffeinate -i`; the display may sleep), released as soon as none is. It replaces a
@@ -422,7 +427,7 @@ then e2e with made-up readings and times (`usage_fixture` under `OTTOSPACE_E2E`,
 
 | Slice | What | Proves |
 |---|---|---|
-| 1. The model | `Task::later`, kept on disk, and the arms; header Snooze is `NeedsYou`, `snoozed_until` is `At` with `Return` (back at its time or sooner when it needs you, as today), Captured and On hold are `Someday` (a parked session kept); Tasks' headings | Nothing behaves differently; the words change |
+| 1. The model | `Task::later`, kept on disk, and the arms; header Snooze is `NeedsYou`, `snoozed_until` is `At` with `Back` (back at its time or sooner when it needs you, as today), Captured and On hold are `Someday` (a parked session kept); Tasks' headings | Nothing behaves differently; the words change |
 | 2. The clock, times | The picker in the box, header and row; `At(time)` starts or returns; missed; the check log | The whole path, no usage reading |
 | 3. Routines: two headings | Schedule (past and upcoming), All routines (Global; per repository `repo` and `mine`) | One view of what starts by itself |
 | 4. Usage readings | `UsageReading` per runner, shown in the status bar's popover | The readings are right before anything spends them |

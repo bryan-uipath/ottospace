@@ -789,15 +789,12 @@ impl Model {
         Some(Action::QueueEdit { id: last.id })
     }
 
-    /// ⌘↵ in the shown conversation sends (`TalkSendNow`), not Done: a message written while its
-    /// turn runs, or with the box empty, a queue Send now sends.
+    /// ⌘↵ in the shown conversation sends (`TalkSendNow`), not Done: a queue Send now sends (with
+    /// what is written, idle too), or a message written while its turn runs.
     pub fn talk_sends(&self) -> bool {
         self.shown_chat().filter(|chat| !chat.deny).is_some_and(|chat| {
-            if chat.draft.text().trim().is_empty() {
-                self.queue_sends(&chat.subject)
-            } else {
-                chat.transcript.turn.is_some()
-            }
+            let written = !chat.draft.text().trim().is_empty();
+            self.queue_sends(&chat.subject) || (written && chat.transcript.turn.is_some())
         })
     }
 
@@ -1306,9 +1303,25 @@ impl Model {
                 if text.trim().is_empty() {
                     return self.chat_act(Action::QueueSendAll, effects);
                 }
+                // Messages queued: the words join them, last, and all go as one, as Send now; only
+                // if all fit one message (`MAX_IMAGES`, `MAX_QUEUE`), else the words alone go now.
+                let subject = chat.subject.clone();
+                let images = self.draft_images(&subject);
+                let queue = self.queue_of(&subject);
+                let pictures = images.len() + queue.iter().map(|queued| queued.images.len()).sum::<usize>();
+                let chars =
+                    text.chars().count() + queue.iter().map(|queued| queued.text.chars().count() + 2).sum::<usize>();
+                if self.queue_sends(&subject) && pictures <= MAX_IMAGES && chars <= MAX_QUEUE {
+                    let queued = self.queued(text, images);
+                    if let Some(queue) = self.queue_mut(&subject) {
+                        queue.push(queued);
+                    }
+                    self.clear_draft(&subject);
+                    return self.queue_send_all(&subject, false, effects);
+                }
+                let Some(chat) = self.chat_mut(&subject) else { return };
                 chat.draft = Field::lines(MAX_DRAFT);
                 let images = std::mem::take(&mut chat.images);
-                let subject = chat.subject.clone();
                 self.send_now(subject, text, images, false, effects);
             }
             // Not while the user's editor has the draft: an edit would be written over by its save.
@@ -2354,6 +2367,15 @@ pub(in crate::model) mod tests {
         assert_eq!(m.update(Action::TalkSendNow), [all]);
         assert!(queue(&m).is_empty());
         assert_eq!(m.update(Action::QueueSendAll), [], "nothing queued: nothing sent");
+        // ⌘↵ with words written and some queued: all of them, the words last, as one message.
+        for text in ["ninth", "tenth"] {
+            typed(&mut m, text);
+            m.update(Action::TalkSend);
+        }
+        typed(&mut m, "eleventh");
+        let all = Effect::AgentSend { task: one.clone(), text: "ninth\n\ntenth\n\neleventh".into() };
+        assert_eq!(m.update(Action::TalkSendNow), [all]);
+        assert_eq!((queue(&m), m.chat(&one).map(|chat| chat.draft.text().to_string())), (vec![], Some("".into())));
     }
 
     /// ↑ on an empty composer edits the last queued message; with words written or another key,
@@ -2577,6 +2599,44 @@ pub(in crate::model) mod tests {
         gone.chat_exited(&one);
         assert!(!gone.talk_sends());
         assert!(gone.update(Action::QueueSendAll).is_empty());
+    }
+
+    /// ⌘↵ with words written and a queue, idle too: all as one message (not Done); words that
+    /// would not fit one message with the queue (images, length) go alone, first.
+    #[test]
+    fn send_now_with_words_takes_the_queue_while_all_fit() {
+        use crate::tasks::{Pasted, Queued};
+        let image = |n: u8| Pasted::new(&format!("{n:016x}"), "png").unwrap_or_else(|| panic!("{n}"));
+        let queued = |text: &str, images: Vec<Pasted>| Queued { id: 1, text: text.into(), images, device: false };
+        let three = |from: u8| (from..from + 3).map(image).collect::<Vec<_>>();
+        let setup = |text: &str, images: Vec<Pasted>| {
+            let mut m = two_live();
+            let one = first(&m);
+            if let Some(queue) = m.queue_mut(&one) {
+                *queue = vec![queued(text, images)];
+            }
+            (m, one)
+        };
+        let (mut m, one) = setup("a", vec![]);
+        typed(&mut m, "b");
+        assert!(m.talk_sends(), "idle, a queue and words: ⌘↵ sends, never Done");
+        assert_eq!(m.update(Action::TalkSendNow), [Effect::AgentSend { task: one.clone(), text: "a\n\nb".into() }]);
+        assert!(texts(&m, &one).is_empty());
+        // Six images in all: the words and theirs go alone.
+        let (mut m, one) = setup("a", three(1));
+        typed(&mut m, "b");
+        if let Some(chat) = m.chat_mut(&one) {
+            chat.images = three(4);
+        }
+        let with = Effect::AgentSendWith { task: one.clone(), text: "b".into(), images: three(4) };
+        assert_eq!(m.update(Action::TalkSendNow).first(), Some(&with));
+        assert_eq!(texts(&m, &one), ["a"]);
+        // Past `MAX_QUEUE` together: the words alone.
+        let (mut m, one) = setup(&"a".repeat(super::MAX_QUEUE / 2 + 1), vec![]);
+        let words = "b".repeat(super::MAX_QUEUE / 2);
+        typed(&mut m, &words);
+        assert_eq!(m.update(Action::TalkSendNow), [Effect::AgentSend { task: one.clone(), text: words }]);
+        assert_eq!(texts(&m, &one).len(), 1);
     }
 
     /// A stopped agent's call cut mid-run ends when the stop lands, not at 0s.

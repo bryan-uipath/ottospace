@@ -2,7 +2,7 @@
 //! at a time, the user's alone; any other move of the user's closes it, and so does its … moving
 //! (the list under it changed). It holds the keyboard: ↓ ↑ move, ↵ takes, any other key closes.
 //! No item has a letter: a key meant for what is behind the menu must never delete.
-//! Today a workspace's item on the top row has one (Rename), the drawer's transcript header (its ⋯: Pause or Resume), and a linked worktree's
+//! Today a workspace's item on the top row has one (Rename), a task's row (Rename), the drawer's transcript header (its ⋯: Pause or Resume), and a linked worktree's
 //! row of the Repos section (a right click: Delete worktree…, Lock or Unlock worktree), and the Repos section's + (Local
 //! folder…, From GitHub…), and an app pane's or a slot's ⋯ (`slots` on: Create slot…, or Edit
 //! slot…, Offer again, Give back the window and Clear slot), and the conversation's model (its
@@ -19,6 +19,9 @@ use crate::workbook::WorkbookId;
 
 /// Why a client's request that takes the keyboard waits: the user's keys are in a row's menu.
 pub const MENU_OPEN: &str = "a row's menu is open";
+
+/// Why a client may not use a file pane's title menu: it copies, reveals and opens outside the sandbox.
+pub const TITLE_USERS: &str = "a file pane's title menu is the user's alone";
 
 /// What a row's menu offers. In the state by its name (`Item::name`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -80,7 +83,29 @@ pub enum Item {
     /// A routine's ⋯: its file in the viewer; or moved to the Trash, after a question.
     RoutineFile,
     DeleteRoutine,
+    /// A page an agent opened (its title's menu): its file in the default browser.
+    OpenInBrowser,
+    /// A conversation header's Snooze: until it needs the user, or for a time.
+    Snooze(For),
+    /// A web pane's ⋯: the sites of a Chrome profile imported into its profile (`cookie_import`).
+    CookieImport,
+    /// A row of the ☕ menu: a mode, or Keep screen unlocked.
+    Awake(crate::awake::Pick),
 }
+
+/// How long Snooze's menu snoozes a task.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum For {
+    /// Until its agent's news, as Snooze did alone.
+    NeedsYou,
+    Hour,
+    Hours3,
+    /// 09:00 tomorrow, the local clock's.
+    Tomorrow,
+}
+
+/// Snooze's menu, in its order.
+pub const SNOOZE_FOR: [For; 4] = [For::NeedsYou, For::Hour, For::Hours3, For::Tomorrow];
 
 impl Serialize for Item {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
@@ -125,6 +150,13 @@ impl Item {
             Item::TranscriptShow => "transcript",
             Item::RoutineFile => "routine_file",
             Item::DeleteRoutine => "delete_routine",
+            Item::OpenInBrowser => "open_in_browser",
+            Item::Snooze(For::NeedsYou) => "snooze_needs_you",
+            Item::Snooze(For::Hour) => "snooze_hour",
+            Item::Snooze(For::Hours3) => "snooze_3_hours",
+            Item::Snooze(For::Tomorrow) => "snooze_tomorrow",
+            Item::CookieImport => "cookie_import",
+            Item::Awake(_) => "awake",
         }
     }
 
@@ -164,6 +196,13 @@ impl Item {
             Item::TranscriptShow => "Transcript",
             Item::RoutineFile => "Open file",
             Item::DeleteRoutine => "Delete routine…",
+            Item::OpenInBrowser => "Open in browser",
+            Item::Snooze(For::NeedsYou) => "Until it needs you",
+            Item::Snooze(For::Hour) => "1 hour",
+            Item::Snooze(For::Hours3) => "3 hours",
+            Item::Snooze(For::Tomorrow) => "Tomorrow",
+            Item::CookieImport => "Import Sign-in from Chrome…",
+            Item::Awake(_) => "Stay awake",
         }
     }
 }
@@ -196,6 +235,12 @@ pub enum MenuOf {
     ChangesBase,
     /// The pull request button of the Changes section's branch group: the task's and its stack's.
     ChangesPr,
+    /// A file pane's title (a viewer's, or a page an agent opened): a click on it.
+    Title(crate::model::PaneId),
+    /// A task's conversation header's Snooze: while it offers Snooze (`Model::finish`).
+    Snooze(crate::tasks::TaskId),
+    /// The status bar's ☕ (`awake` flag).
+    Awake,
 }
 
 impl From<ListRow> for MenuOf {
@@ -265,10 +310,11 @@ impl Model {
             }
             // A web page: open or copy; a file: its path copied (its click reveals it).
             MenuOf::Link(Target::Web(_), _) => &[Item::OpenLink, Item::CopyLink],
-            MenuOf::Link(Target::File(_), _) => &[Item::CopyPath],
+            MenuOf::Link(Target::File(_) | Target::Page(_), _) => &[Item::CopyPath],
             MenuOf::Row(ListRow::Routine(name)) if self.routines.listed.iter().any(|r| r.name == *name) => {
                 &[Item::RoutineFile, Item::DeleteRoutine]
             }
+            MenuOf::Row(ListRow::Task(id)) if self.tasks.get(*id).is_some() => &[Item::Rename],
             MenuOf::Row(_) => &[],
             // On the top row: Rename.
             MenuOf::Space(_) => &[Item::Rename],
@@ -285,6 +331,11 @@ impl Model {
             MenuOf::ChangesPr => {
                 return self.changes_prs().iter().map(|pr| Item::Pr(pr.number)).collect();
             }
+            MenuOf::Snooze(id) if self.finish(&crate::talk::Subject::Task(*id)).is_some_and(|b| b.snooze) => {
+                return SNOOZE_FOR.into_iter().map(Item::Snooze).collect();
+            }
+            MenuOf::Snooze(_) => &[],
+            MenuOf::Awake => return crate::awake::PICKS.map(Item::Awake).to_vec(),
             MenuOf::Model(subject) => {
                 let shown = self.talk.as_ref().is_some_and(|talk| talk.open && talk.task == *subject);
                 let count = if shown { self.talk_models(subject).len().min(u8::MAX.into()) } else { 0 };
@@ -294,7 +345,16 @@ impl Model {
             MenuOf::Pane(id) if self.slots.contains_key(id) => return self.slot_items(*id),
             MenuOf::Pane(id) => match self.pane(*id).map(|pane| &pane.kind) {
                 Some(Kind::App { .. }) => &[Item::SlotKeep],
+                Some(Kind::Web { .. }) if self.features.on(crate::features::Feature::CookieImport) => {
+                    &[Item::CookieImport]
+                }
                 _ => &[],
+            },
+            // Its file's path copied or shown in Finder; a page's also opened in the browser.
+            MenuOf::Title(id) => match self.title_path(*id) {
+                Some((_, true)) => &[Item::CopyPath, Item::Reveal, Item::OpenInBrowser],
+                Some((_, false)) => &[Item::CopyPath, Item::Reveal],
+                None => &[],
             },
             // One decision with the palette's and the menu bar's (`listen_pause_action`).
             MenuOf::Transcript => match self.listen_pause_action(0).filter(|_| self.listen.shown) {
@@ -362,6 +422,11 @@ impl Model {
                 format!("{check}{} · {}", choice.label, choice.why)
             }
             // Its number and title, the one shown checked: `✓ #991 Filling an empty tab closes…`.
+            // Its time on the clock: `Tomorrow 09:00`.
+            Item::Snooze(For::Tomorrow) => match crate::later::Clock::Tomorrow.at(self.now, &self.zone) {
+                Some(at) => format!("Tomorrow {}", crate::calendar::clock(at, self.zone.at(at))),
+                None => item.label().into(),
+            },
             Item::Pr(number) => {
                 let Some(pr) = self.changes_prs().into_iter().find(|pr| pr.number == number) else {
                     return String::new();
@@ -370,6 +435,7 @@ impl Model {
                 let title = crate::ax::truncate(pr.title.as_deref().unwrap_or_default(), MENU_TITLE);
                 format!("{check}#{number} {title}").trim_end().to_string()
             }
+            Item::Awake(pick) => self.awake.label(pick, self.now, self.agents().working, self.awake_due()),
             item => item.label().into(),
         }
     }
@@ -379,19 +445,20 @@ impl Model {
         let there = match of {
             MenuOf::Row(row) => self.list_rows().contains(row),
             MenuOf::Space(id) => self.shown_spaces().iter().any(|space| space.of == Owner::Workbook { id: *id }),
-            MenuOf::Transcript | MenuOf::Model(_) => true,
+            MenuOf::Transcript | MenuOf::Model(_) | MenuOf::Snooze(_) => true,
             // A link is not the model's: it may be open over whatever drew it.
             MenuOf::Link(..) => true,
             // `OTTOSPACE_REPOS` names the list: nothing is added to it.
             MenuOf::ReposAdd => self.sidebar == Some(crate::model::Section::Repos) && !self.repo_dirs.fixed,
             MenuOf::RailTools => self.rail_folded(),
+            MenuOf::Awake => self.features.on(crate::features::Feature::Awake),
             MenuOf::ChangesBase | MenuOf::ChangesPr => {
                 self.sidebar == Some(Section::Changes) && self.changes_root().is_some()
             }
             // On the tab on show.
             MenuOf::Pane(id) => self.layout.as_ref().is_some_and(|layout| layout.leaves().contains(id)),
-            // A row of an explorer on show.
-            MenuOf::Explorer(pane, _) => self.shown_panes().contains(pane),
+            // A row of an explorer on show; a file pane's title on show.
+            MenuOf::Explorer(pane, _) | MenuOf::Title(pane) => self.shown_panes().contains(pane),
             // On the row of the space on show; never Home's own, nor Decisions'.
             MenuOf::Tab(id) => self.space_tabs(self.space()).iter().any(|at| {
                 self.tabs
@@ -465,7 +532,17 @@ impl Model {
                 let base = self.changes_choices().into_iter().nth(usize::from(*at))?.base;
                 return Some(Action::ChangesBase { base });
             }
+            (MenuOf::Snooze(id), Item::Snooze(how)) => {
+                let until = match how {
+                    For::NeedsYou => None,
+                    For::Hour => Some(at.saturating_add(crate::filed::HOUR_MS)),
+                    For::Hours3 => Some(at.saturating_add(3 * crate::filed::HOUR_MS)),
+                    For::Tomorrow => Some(crate::later::Clock::Tomorrow.at(at, &self.zone)?),
+                };
+                return Some(Action::TaskAwait { id: *id, until });
+            }
             (MenuOf::ChangesPr, Item::Pr(number)) => return Some(Action::ChangesPr { number: Some(*number) }),
+            (MenuOf::Awake, Item::Awake(pick)) => return Some(self.awake.action(*pick, at)),
             (_, Item::FromGitHub) => return Some(Action::CloneOpen),
             (_, Item::Tool(section)) => return Some(Action::ToggleSection { section: *section }),
             (_, Item::TranscriptShow) => return Some(Action::ListenShow { on: !self.listen.shown }),
@@ -481,6 +558,8 @@ impl Model {
                 return Some(Action::LinkOpen { url: url.clone(), pane: *pane, browser: false });
             }
             (MenuOf::Link(..), _) => return Some(Action::RowMenuClose),
+            // A title's acts: done as the menu closes (`title_act`), none to wait for.
+            (MenuOf::Title(_), _) => return Some(Action::RowMenuClose),
             (MenuOf::Row(ListRow::Repo(path)), Item::DeleteWorktree) => {
                 return Some(Action::WorktreeDelete { path: path.clone() });
             }
@@ -496,7 +575,9 @@ impl Model {
             (MenuOf::Pane(pane), Item::SlotGiveBack) => return Some(Action::SlotGiveBack { pane: *pane }),
             (MenuOf::Pane(pane), Item::SlotSwap(with)) => return Some(Action::SlotSwap { pane: *pane, with: *with }),
             (MenuOf::Pane(pane), Item::SlotResort) => return Some(Action::SlotResort { pane: *pane }),
+            (MenuOf::Pane(pane), Item::CookieImport) => return Some(Action::CookieImportOpen { pane: *pane }),
             (MenuOf::Tab(tab), Item::Rename) => return Some(Action::TabEdit { tab: Some(*tab) }),
+            (MenuOf::Row(ListRow::Task(id)), Item::Rename) => return Some(Action::TaskRename { id: *id }),
             // The shell closes it as its × does: asking first while a program runs there.
             (MenuOf::Tab(tab), Item::Close) => {
                 let index = self.tabs.iter().position(|open| open.id == *tab);
@@ -528,6 +609,12 @@ impl Model {
             }
             return;
         }
+        if let Some(RowMenu { row: MenuOf::Title(pane), selected, items, .. }) = &menu {
+            if let Some(item) = index.or(*selected).and_then(|at| items.get(at)) {
+                self.title_act(*pane, *item, effects);
+            }
+            return;
+        }
         if let Some(RowMenu { row: MenuOf::Row(ListRow::Routine(name)), selected, items, .. }) = &menu
             && let Some(Item::DeleteRoutine) = index.or(*selected).and_then(|at| items.get(at))
         {
@@ -538,9 +625,16 @@ impl Model {
         {
             let text = match target {
                 Target::Web(url) => url.clone(),
-                Target::File(path) => path.clone(),
+                Target::File(path) | Target::Page(path) => path.clone(),
             };
             effects.push(crate::model::Effect::CopyText { text });
+        }
+        // A name typed from the menu takes the keyboard from the new task: its line goes aside,
+        // as for the same act by a click (`beside_box`). Renames only: other items stay as they were.
+        let renames =
+            matches!(action, Action::TaskRename { .. } | Action::TabEdit { .. } | Action::WorkbookEdit { .. });
+        if renames && self.beside_box(&action) == Some(true) {
+            self.put_compose_aside();
         }
         match action {
             Action::LinkOpen { url, pane, browser } => self.link_open(url, pane, browser, effects),
@@ -548,6 +642,7 @@ impl Model {
             Action::ReviewOpen { root } => self.review_open(root, effects),
             Action::WorkbookEdit { workbook } => self.workbook_edit(workbook),
             Action::TabEdit { tab } => self.tab_edit(tab),
+            Action::TaskRename { id } => self.task_rename_edit(id),
             // The shell asks, as the ×'s click does (`ask_close_tab`).
             Action::CloseTab { .. } => {}
             action @ (Action::ListenPause { .. } | Action::ListenResume { .. } | Action::ListenShow { .. }) => {
@@ -560,6 +655,7 @@ impl Model {
             Action::ChangesBase { base } => self.changes_base(base),
             Action::ChangesPr { number } => self.changes_pick_pr(number),
             action @ Action::TalkModel { .. } => self.chat_act(action, effects),
+            action @ Action::TaskAwait { .. } => self.finish_act(action, effects),
             // ↵ on a tool: its list with the keys, as ↵ on its cell; a click toggles, as its click.
             Action::ToggleSection { section } if index.is_none() => self.open_section(section, effects),
             action @ Action::ToggleSection { .. } => self.act(action, effects),
@@ -570,6 +666,29 @@ impl Model {
             | Action::SlotGiveBack { .. }
             | Action::SlotSwap { .. }
             | Action::SlotResort { .. }) => self.slot_act(action, effects),
+            Action::CookieImportOpen { pane } => self.cookie_import_open(pane, effects),
+            action @ (Action::Awake { .. } | Action::AwakeUnlocked { .. }) => self.act(action, effects),
+            _ => {}
+        }
+    }
+
+    /// A file pane's path, and whether it is a page an agent opened (`Page::File`). None: no file's pane.
+    pub fn title_path(&self, pane: crate::model::PaneId) -> Option<(&str, bool)> {
+        match &self.pane(pane)?.kind {
+            Kind::File { path } => Some((path, false)),
+            Kind::Page { page: crate::model::web::Page::File { path } } => Some((path, true)),
+            _ => None,
+        }
+    }
+
+    /// A title menu's item taken: the path copied, shown in Finder, or a page opened in the browser.
+    fn title_act(&mut self, pane: crate::model::PaneId, item: Item, effects: &mut Vec<crate::model::Effect>) {
+        use crate::model::Effect;
+        let Some((path, page)) = self.title_path(pane).map(|(path, page)| (path.to_string(), page)) else { return };
+        match item {
+            Item::CopyPath => effects.push(Effect::CopyText { text: path }),
+            Item::Reveal => effects.push(Effect::Reveal { path }),
+            Item::OpenInBrowser if page => effects.push(Effect::OpenFileInBrowser { path }),
             _ => {}
         }
     }
@@ -795,6 +914,46 @@ mod tests {
         assert!(m.row_menu().is_none());
     }
 
+    /// A right click on a task's row: Rename, its name typed in the row.
+    #[test]
+    fn a_tasks_row_menu_renames_it() {
+        let mut m = Model::default();
+        let assign = crate::tasks::Assign::default();
+        let state = crate::tasks::State::NeedsYou;
+        m.update(Action::TaskAdd { title: "Fix login".into(), priority: 3, state, tab: None, assign });
+        m.update(Action::ToggleSection { section: Section::Tasks });
+        m.update(open(ListRow::Task(1).into(), true));
+        assert_eq!(m.row_menu().map(|(_, items)| items.to_vec()), Some(vec![Item::Rename]));
+        m.update(Action::RowMenuChoose { index: None });
+        assert!(matches!(m.mark_input, Some(MarkInput::Task { task: 1, .. })));
+    }
+
+    /// Review: with the new task open in the drawer, Rename from a menu did nothing (the box held
+    /// the keyboard). Its line goes aside, kept, and the name is typed: a tab's, a task's.
+    #[test]
+    fn rename_from_a_menu_puts_the_new_task_aside() {
+        let mut m = Model::default();
+        m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
+        m.update(Action::NewTab);
+        let tab = m.tabs[m.active].id;
+        let assign = crate::tasks::Assign::default();
+        let state = crate::tasks::State::NeedsYou;
+        m.update(Action::TaskAdd { title: "Fix login".into(), priority: 3, state, tab: None, assign });
+        m.update(Action::ToggleSection { section: Section::Tasks });
+        for row in [MenuOf::Tab(tab), ListRow::Task(1).into()] {
+            m.update(Action::OpenCompose { text: "half".into() });
+            assert_eq!(m.mode(), crate::model::Mode::Compose);
+            m.update(open(row.clone(), false));
+            assert!(m.row_menu().is_some(), "{row:?}: no menu");
+            m.update(Action::RowMenuChoose { index: Some(0) });
+            assert!(m.mark_input.as_ref().and_then(MarkInput::text).is_some(), "{row:?}: no name typed");
+            m.update(Action::MarkCancel);
+            m.update(Action::OpenCompose { text: String::new() });
+            assert_eq!(m.compose_line().map(String::as_str), Some("half"), "{row:?}: line kept");
+            m.update(Action::CloseCompose);
+        }
+    }
+
     /// A right click on a tab: Rename, Close as its × does.
     #[test]
     fn a_tabs_menu_renames_or_closes_it() {
@@ -913,5 +1072,44 @@ mod tests {
         assert_eq!(m.row_menu().map(|(_, items)| items), Some(vec![Item::CopyPath]));
         let effects = m.update(Action::RowMenuChoose { index: Some(0) });
         assert!(effects.contains(&crate::model::Effect::CopyText { text: "/code/app/a.rs".into() }));
+    }
+
+    #[test]
+    fn a_file_panes_title_copies_reveals_or_opens_its_page_and_only_the_users() {
+        use crate::model::Effect;
+        let mut m = Model::default();
+        let path = "/tmp/brief/index.html";
+        m.update(Action::OpenPage { path: path.into(), beside: None, owner: None }.sent_by(Origin::Socket));
+        let page = m.page_pane(&crate::model::web::Page::File { path: path.into() }).expect("a page pane");
+        let open =
+            |m: &mut Model, pane| m.update(Action::RowMenu { row: MenuOf::Title(pane), dots: DOTS, keys: false });
+        // A client opens none.
+        let socket = Action::RowMenu { row: MenuOf::Title(page), dots: DOTS, keys: false };
+        assert_eq!(m.refusal(&socket, Origin::Socket), Some(TITLE_USERS));
+        // A page an agent opened: copy, reveal, or the browser, each its full path.
+        open(&mut m, page);
+        assert_eq!(m.row_menu().map(|(_, items)| items), Some(vec![Item::CopyPath, Item::Reveal, Item::OpenInBrowser]));
+        assert!(m.update(Action::RowMenuChoose { index: Some(0) }).contains(&Effect::CopyText { text: path.into() }));
+        assert!(m.row_menu.is_none());
+        open(&mut m, page);
+        assert!(m.update(Action::RowMenuChoose { index: Some(1) }).contains(&Effect::Reveal { path: path.into() }));
+        open(&mut m, page);
+        let browser = Effect::OpenFileInBrowser { path: path.into() };
+        assert!(m.update(Action::RowMenuChoose { index: Some(2) }).contains(&browser));
+        // A viewer: copy and reveal, no browser.
+        let shot = "/tmp/brief/shot.png";
+        let file =
+            Action::OpenFile { path: shot.into(), axis: Right, beside: None, reuse: false, at: None, owner: None };
+        m.update(file);
+        let viewer =
+            m.panes.iter().find(|p| p.kind == Kind::File { path: shot.into() }).map(|p| p.id).expect("a viewer");
+        open(&mut m, viewer);
+        assert_eq!(m.row_menu().map(|(_, items)| items), Some(vec![Item::CopyPath, Item::Reveal]));
+        assert!(m.update(Action::RowMenuChoose { index: Some(0) }).contains(&Effect::CopyText { text: shot.into() }));
+        // A terminal's title has no menu.
+        m.update(Action::Split { axis: Right, kind: Kind::Terminal });
+        let terminal = m.focused.expect("a terminal");
+        open(&mut m, terminal);
+        assert!(m.row_menu.is_none());
     }
 }

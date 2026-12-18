@@ -76,6 +76,8 @@ pub(crate) struct Snooze {
     pub(crate) task: TaskId,
     pub(crate) worked: bool,
     mark: u64,
+    /// Snoozed until this time (ms since 1970): only it wakes the task, not its agent's news.
+    pub(crate) until: Option<u64>,
 }
 
 /// "Done · <task>" on the toast, with Undo, until `until` (ms since 1970).
@@ -112,6 +114,31 @@ impl Model {
     /// True if the user snoozed the task and it has not needed them since.
     pub fn snoozed(&self, id: TaskId) -> bool {
         self.finish.snoozed.iter().any(|snooze| snooze.task == id)
+    }
+
+    /// When the user's snooze of the task in its header ends, if they gave it a time.
+    pub fn snooze_until(&self, id: TaskId) -> Option<u64> {
+        self.finish.snoozed.iter().find(|snooze| snooze.task == id).and_then(|snooze| snooze.until)
+    }
+
+    /// When a snoozed task is back: the later of its row's snooze and its header's, the one that hides it.
+    pub(crate) fn back_at(&self, task: &crate::tasks::Task) -> Option<u64> {
+        task.snoozed_until().max(self.snooze_until(task.id))
+    }
+
+    /// The header's snoozes for a time, kept across a restart: each task and its time.
+    pub(crate) fn timed_snoozes(&self) -> Vec<(TaskId, u64)> {
+        self.finish.snoozed.iter().filter_map(|snooze| Some((snooze.task, snooze.until?))).collect()
+    }
+
+    /// Those snoozes read back: put away until their time.
+    pub(crate) fn restore_snoozes(&mut self, snoozes: Vec<(TaskId, u64)>) {
+        for (task, until) in snoozes {
+            if !self.finish.away.contains(&task) {
+                self.finish.away.push(task);
+            }
+            self.finish.snoozed.push(Snooze { task, worked: false, mark: 0, until: Some(until) });
+        }
     }
 
     /// A native turn runs, or a background task it started does: it goes on when that ends.
@@ -182,7 +209,7 @@ impl Model {
         Some(Notice { kind: notice::Kind::Undo, text })
     }
 
-    pub(super) fn finish_act(&mut self, action: Action, effects: &mut Vec<Effect>) {
+    pub(crate) fn finish_act(&mut self, action: Action, effects: &mut Vec<Effect>) {
         match action {
             Action::TaskDone { id } => {
                 let subject = Subject::Task(id);
@@ -213,7 +240,7 @@ impl Model {
                 self.leave(effects);
                 self.confirm = Some(super::Confirm { running, done: Some(id), ..Default::default() });
             }
-            Action::TaskAwait { id } => {
+            Action::TaskAwait { id, until } => {
                 let Some(title) = self.tasks.live(id).filter(|t| t.state != State::Done).map(|t| t.title.clone())
                 else {
                     return;
@@ -224,10 +251,16 @@ impl Model {
                 let subject = Subject::Task(id);
                 let worked = self.works(&subject);
                 let last = self.chat(&subject).and_then(|chat| chat.transcript.items().last().map(|item| item.id));
+                let until = until.filter(|at| *at > self.now);
                 self.finish.snoozed.retain(|snooze| snooze.task != id);
-                self.finish.snoozed.push(Snooze { task: id, worked, mark: last.map_or(0, |id| id + 1) });
+                let mark = last.map_or(0, |id| id + 1);
+                self.finish.snoozed.push(Snooze { task: id, worked, mark, until });
                 self.set_aside(id, effects);
-                effects.push(Effect::Told { text: format!("Snoozed · {title}: back when it needs you") });
+                let back = match until {
+                    Some(_) => format!("back {}", crate::tasks::back(until, self.now)),
+                    None => "back when it needs you".into(),
+                };
+                effects.push(Effect::Told { text: format!("Snoozed · {title}: {back}") });
             }
             Action::DoneUndo => {
                 let Some(offer) = self.finish.offer.take() else { return };
@@ -400,6 +433,13 @@ impl Model {
         let mut snoozed = std::mem::take(&mut self.finish.snoozed);
         let mut woke = Vec::new();
         snoozed.retain_mut(|snooze| {
+            if let Some(until) = snooze.until {
+                let sleeps = self.now < until && self.tasks.live(snooze.task).is_some();
+                if !sleeps {
+                    woke.push(snooze.task);
+                }
+                return sleeps;
+            }
             let subject = Subject::Task(snooze.task);
             let running = self.tasks.live(snooze.task).is_some_and(|t| t.state == State::Running);
             let chat = self.chat(&subject).map(|chat| &chat.transcript);
@@ -617,6 +657,34 @@ impl Model {
         true
     }
 
+    /// The user's Resume of a task whose own worktree went outside ottospace (a lander's
+    /// `git worktree remove`): git adds it back where it was, and its session goes on there
+    /// (`readded`). True if one is asked for.
+    pub(super) fn regain_worktree(&mut self, id: TaskId, effects: &mut Vec<Effect>) -> bool {
+        // A session to go on with: a new one starts as asked, in a folder that is there or not.
+        let task = self.tasks.get(id).filter(|t| t.session.is_some());
+        let Some(made) = task.and_then(|t| t.made.clone()) else { return false };
+        // Its repository listed, the worktree not among its own: gone. Also after a failed add back.
+        let repo = self.repos.iter().find(|repo| repo.path == made.repo);
+        if !repo.is_some_and(|repo| repo.worktrees.iter().all(|tree| tree.path != made.path)) {
+            return false;
+        }
+        let set = |m: &mut Self, made: crate::tasks::Made| {
+            if let Some(task) = m.tasks.list.iter_mut().find(|t| t.id == id) {
+                task.made = Some(made);
+            }
+        };
+        set(self, crate::tasks::Made { removed: true, ..made.clone() });
+        let asked = self.readd_worktree(id, effects);
+        match asked {
+            true if !self.finish.resume.contains(&id) => self.finish.resume.push(id),
+            true => {}
+            // Not ours to add back (`own_worktree`): its record as it was.
+            false => set(self, made),
+        }
+        asked
+    }
+
     /// Git's answer for a worktree asked for at `asked`: true if an Undo asked for it. Added
     /// (`WorktreeAdded`), its task's again; it opens nothing.
     /// Its workspaces' default is the worktree again, and a task opened again goes on with its session.
@@ -643,7 +711,11 @@ impl Model {
         let start = self.agent_start(&subject).filter(|_| resumes && !self.agent_runs(&subject));
         let start = start.filter(|(start, _)| matches!(start, crate::agents::Start::Resume { .. }));
         if let Some(start) = start {
-            self.launch(subject, start, None, effects);
+            // Its session not listed: read first, as any resume; `SessionRead` goes on with it if idle.
+            self.read_before_resume(&subject, effects);
+            if !self.awaiting.contains(&subject) {
+                self.launch(subject, start, None, effects);
+            }
         }
         true
     }
@@ -764,7 +836,7 @@ mod tests {
     #[test]
     fn a_snoozed_idle_agents_whole_turn_in_one_step_brings_it_back() {
         let mut m = idle();
-        m.update(Action::TaskAwait { id: 1 });
+        m.update(Action::TaskAwait { id: 1, until: None });
         replied(&mut m);
         assert_eq!((m.put_away(1), m.rail()), (false, vec![RailItem::Task { id: 1 }]));
     }
@@ -774,7 +846,7 @@ mod tests {
     fn a_state_reported_while_snoozed_ends_it() {
         let mut m = idle();
         events(&mut m, vec![Event::TurnStarted]);
-        m.update(Action::TaskAwait { id: 1 });
+        m.update(Action::TaskAwait { id: 1, until: None });
         m.update(Action::TaskSetState { id: 1, state: State::Done }.sent_by(Origin::System));
         assert_eq!((m.put_away(1), m.snoozed(1)), (false, false));
     }
@@ -783,7 +855,7 @@ mod tests {
     fn snooze_while_a_turn_runs_keeps_its_agent_and_the_turns_end_brings_it_back() {
         let mut m = idle();
         events(&mut m, vec![Event::TurnStarted]);
-        let effects = m.update(Action::TaskAwait { id: 1 });
+        let effects = m.update(Action::TaskAwait { id: 1, until: None });
         assert!(!effects.iter().any(|e| matches!(e, Effect::StopAgent { .. })), "{effects:?}");
         assert_eq!((m.put_away(1), m.rail(), m.agent_runs(&ONE)), (true, vec![], true));
         assert_eq!(state(&m, 1), Some(State::Running));
@@ -795,12 +867,65 @@ mod tests {
         );
     }
 
+    /// Snoozed for a time: its turn's end does not wake it; the time does.
+    #[test]
+    fn snooze_for_a_time_sleeps_through_its_news_until_then() {
+        let mut m = idle();
+        m.update(Action::Tick { now: 10_000 }.sent_by(Origin::System));
+        events(&mut m, vec![Event::TurnStarted]);
+        let effects = m.update(Action::TaskAwait { id: 1, until: Some(20_000) });
+        assert!(
+            effects.iter().any(|e| matches!(e, Effect::Told { text } if text.ends_with(": back in 1m"))),
+            "{effects:?}"
+        );
+        assert_eq!((m.put_away(1), m.snooze_until(1)), (true, Some(20_000)));
+        let text = Event::Text { text: Text::new("Merged.") };
+        events(&mut m, vec![text, Event::TurnFinished { outcome: Outcome::Completed }]);
+        assert_eq!((m.put_away(1), m.needs_you()), (true, 0), "its news waits for its time");
+        m.update(Action::Tick { now: 20_000 }.sent_by(Origin::System));
+        assert_eq!((m.put_away(1), m.rail(), m.needs_you()), (false, vec![RailItem::Task { id: 1 }], 1));
+    }
+
+    /// A row's snooze and a header's both: the task is back at the later, and says so.
+    #[test]
+    fn a_rows_and_a_headers_snooze_say_the_later_time() {
+        let mut m = idle();
+        m.update(Action::Tick { now: 10_000 }.sent_by(Origin::System));
+        m.update(Action::TaskAwait { id: 1, until: Some(10_000 + 3 * 3_600_000) });
+        m.update(Action::RowSnooze { id: 1, until: 10_000 + 3_600_000 });
+        let task = m.tasks.get(1).cloned().expect("task 1");
+        assert_eq!(m.back_at(&task), Some(10_000 + 3 * 3_600_000));
+    }
+
+    /// Snooze's menu: until it needs you, or for a time; only the user's.
+    #[test]
+    fn snoozes_menu_picks_how_long() {
+        use crate::row_menu::{For, Item, MenuOf, SNOOZE_FOR};
+        let mut m = idle();
+        m.update(Action::Tick { now: 10_000 }.sent_by(Origin::System));
+        let open = Action::RowMenu { row: MenuOf::Snooze(1), dots: None, keys: false };
+        assert!(m.update(open.clone().sent_by(Origin::Socket)).is_empty());
+        assert_eq!(m.row_menu(), None, "a client opens none");
+        m.update(open);
+        let items = m.row_menu().map(|(_, items)| items).unwrap_or_default();
+        assert_eq!(items, SNOOZE_FOR.map(Item::Snooze));
+        assert_eq!(m.menu_label(Item::Snooze(For::Tomorrow)), "Tomorrow 09:00");
+        m.update(Action::RowMenuChoose { index: Some(1) });
+        assert_eq!((m.row_menu(), m.put_away(1)), (None, true));
+        assert_eq!(m.snooze_until(1), Some(10_000 + 3_600_000));
+        // Until it needs you: no time.
+        let mut m = idle();
+        m.update(Action::RowMenu { row: MenuOf::Snooze(1), dots: None, keys: true });
+        m.update(Action::RowMenuChoose { index: None });
+        assert_eq!((m.snoozed(1), m.snooze_until(1)), (true, None));
+    }
+
     /// Idle, waiting on work of its own (a background review): Snooze waits for its next turn's end.
     #[test]
     fn snooze_on_an_idle_agent_waits_for_its_next_turn() {
         let mut m = idle();
         assert_eq!(m.finish(&ONE), Some(Buttons { done: true, snooze: true }));
-        m.update(Action::TaskAwait { id: 1 });
+        m.update(Action::TaskAwait { id: 1, until: None });
         assert_eq!((m.put_away(1), state(&m, 1)), (true, Some(State::NeedsYou)), "no news yet");
         events(&mut m, vec![Event::TurnStarted]);
         assert!(m.put_away(1), "at work: still snoozed");
@@ -819,7 +944,7 @@ mod tests {
             rows.map(|(_, t)| t.id).collect::<Vec<_>>()
         };
         assert_eq!((needs(&m), m.next_task()), (vec![1, 2], Some(1)));
-        m.update(Action::TaskAwait { id: 1 });
+        m.update(Action::TaskAwait { id: 1, until: None });
         assert_eq!((needs(&m), m.next_task()), (vec![2, 1], Some(2)));
         // The user's click previews it: still snoozed, still last, until its agent's news.
         m.update(Action::TaskTalk { id: 1 });
@@ -843,7 +968,7 @@ mod tests {
                 |s: &crate::tasks::TaskSection| s.rows.iter().map(|r| (r.id, r.fact.clone())).collect::<Vec<_>>();
             sections.iter().map(|s| (s.heading, rows(s))).collect::<Vec<_>>()
         };
-        m.update(Action::TaskAwait { id: 1 });
+        m.update(Action::TaskAwait { id: 1, until: None });
         m.update(Action::RowSnooze { id: 2, until: 3_600_000 });
         let snoozed = vec![(1, Some("on reply".to_string())), (2, Some("in 1h".to_string()))];
         assert_eq!((shown(&m, 0), m.needs_you(), m.agents().needs_you), ([(Heading::Snoozed, snoozed)].to_vec(), 0, 0));
@@ -872,7 +997,7 @@ mod tests {
                 |s: &crate::tasks::TaskSection| s.rows.iter().map(|r| (r.id, r.fact.clone())).collect::<Vec<_>>();
             sections.iter().map(|s| (s.heading, rows(s))).collect::<Vec<_>>()
         };
-        m.update(Action::TaskAwait { id: 1 });
+        m.update(Action::TaskAwait { id: 1, until: None });
         m.update(Action::RowSnooze { id: 2, until: 3_600_000 });
         let fact = |s: &str| Some(s.to_string());
         let later = vec![(2, fact("back in 1h")), (1, fact("when it needs you")), (3, None)];
@@ -894,7 +1019,7 @@ mod tests {
         use crate::tasks::{Group, Heading};
         let mut m = idle();
         events(&mut m, vec![Event::TurnStarted]);
-        m.update(Action::TaskAwait { id: 1 });
+        m.update(Action::TaskAwait { id: 1, until: None });
         let place =
             |m: &Model| m.task_places().into_iter().map(|p| (p.heading, p.group, p.task.id)).collect::<Vec<_>>();
         assert_eq!(place(&m), [(Heading::Later, Group::Running, 1)]);
@@ -906,7 +1031,7 @@ mod tests {
         let mut m = idle();
         let off = m.features.clone().with(crate::features::Feature::Later, false);
         m.update(Action::SetFeatures { features: off });
-        m.update(Action::TaskAwait { id: 1 });
+        m.update(Action::TaskAwait { id: 1, until: None });
         m.update(Action::RowHold { id: 1 });
         assert!(m.snoozed(1), "the snooze is kept over the hold");
         assert_ne!(fact(&m).as_deref(), Some("when it needs you"));
@@ -928,14 +1053,14 @@ mod tests {
         let mut m = idle();
         events(&mut m, vec![Event::TurnStarted, ask.clone()]);
         assert_eq!(m.finish(&ONE), Some(Buttons { done: true, snooze: false }));
-        assert_eq!(m.update(Action::TaskAwait { id: 1 }), []);
+        assert_eq!(m.update(Action::TaskAwait { id: 1, until: None }), []);
         // Mid-turn, and idle: a question in the same step its turn starts.
         for working in [true, false] {
             let mut m = idle();
             if working {
                 events(&mut m, vec![Event::TurnStarted]);
             }
-            m.update(Action::TaskAwait { id: 1 });
+            m.update(Action::TaskAwait { id: 1, until: None });
             events(&mut m, vec![Event::TurnStarted, ask.clone()]);
             assert_eq!((m.put_away(1), state(&m, 1)), (false, Some(State::NeedsYou)), "working {working}");
         }
@@ -944,20 +1069,23 @@ mod tests {
     #[test]
     fn a_snoozed_task_whose_agent_ends_comes_back() {
         let mut m = idle();
-        m.update(Action::TaskAwait { id: 1 });
+        m.update(Action::TaskAwait { id: 1, until: None });
         m.update(Action::AgentExited { task: ONE }.sent_by(Origin::System));
         assert_eq!((m.put_away(1), m.rail()), (false, vec![RailItem::Task { id: 1 }]));
         assert_eq!(m.finish(&ONE), Some(Buttons { done: true, snooze: false }), "no agent: nothing to wait on");
-        assert_eq!(m.update(Action::TaskAwait { id: 1 }), []);
+        assert_eq!(m.update(Action::TaskAwait { id: 1, until: None }), []);
     }
 
     #[test]
     fn only_the_user_marks_done_snoozes_or_takes_back() {
         let m = idle();
         for origin in [Origin::Socket, Origin::System] {
-            for action in
-                [Action::TaskDone { id: 1 }, Action::TaskAwait { id: 1 }, Action::DoneUndo, Action::TalkInterrupt]
-            {
+            for action in [
+                Action::TaskDone { id: 1 },
+                Action::TaskAwait { id: 1, until: None },
+                Action::DoneUndo,
+                Action::TalkInterrupt,
+            ] {
                 assert!(m.refusal(&action, origin).is_some(), "{action:?} from {origin:?}");
             }
             assert_eq!(m.refusal(&Action::TaskDone { id: 1 }, origin), Some(USERS_ALONE));
@@ -989,7 +1117,7 @@ mod tests {
     #[test]
     fn the_keyboard_on_its_row_brings_a_task_put_away_back() {
         let mut m = idle();
-        m.update(Action::TaskAwait { id: 1 });
+        m.update(Action::TaskAwait { id: 1, until: None });
         // The user's opening gives its list the keyboard.
         m.update(Action::ToggleSection { section: crate::model::Section::Tasks });
         let at = m.list_rows().iter().position(|row| *row == crate::model::ListRow::Task(1));
@@ -1212,6 +1340,94 @@ mod tests {
         assert_eq!(m.spaces.len(), spaces, "no workspace opened for it");
         assert_eq!(m.tasks.get(1).and_then(|t| t.made.as_ref()).map(|made| made.removed), Some(false));
         assert_eq!((state(&m, 1), m.task_worktree(1)), (Some(State::NeedsYou), Some(WORKTREE)));
+    }
+
+    /// Its worktree removed outside ottospace (a lander), its agent ended: the user's Resume adds
+    /// it back where it was, reads its session (held elsewhere: not gone on with), then goes on
+    /// with it there, not in a folder that is gone. A failed add back is tried again.
+    #[test]
+    fn resume_of_a_task_whose_worktree_went_adds_it_back_then_resumes() {
+        const ID: &str = "8f14e45f-ceea-467f-a8d3-0242ac130003";
+        let add = Effect::AddWorktree {
+            repo: "/code/app".into(),
+            branch: "swift-robin".into(),
+            path: WORKTREE.into(),
+            root: ROOT.into(),
+            fresh: false,
+            restore: true,
+        };
+        let added = |m: &mut Model| {
+            let made = Action::WorktreeAdded {
+                repo: "/code/app".into(),
+                path: WORKTREE.into(),
+                asked: WORKTREE.into(),
+                fresh: false,
+                repos: app(&[WORKTREE]),
+            };
+            m.update(made.sent_by(Origin::System))
+        };
+        let read_again = |m: &mut Model| {
+            let read = Action::SessionRead { runner: "claude".into(), id: ID.into(), found: None, past: Vec::new() };
+            m.update(read.sent_by(Origin::System))
+        };
+        let starts = |effects: &[Effect]| effects.iter().any(|e| matches!(e, Effect::StartAgent { .. }));
+        let mut m = in_its_worktree();
+        m.update(Action::AgentExited { task: ONE }.sent_by(Origin::System));
+        m.update(Action::SetRepos { repos: app(&[]) }.sent_by(Origin::System));
+        // A client's start adds nothing back: only the user's Resume.
+        let effects = m.update(Action::TalkStart.sent_by(Origin::Socket));
+        assert!(!effects.contains(&add), "{effects:?}");
+        m.update(Action::TaskStop { id: ONE });
+        let effects = m.update(Action::TalkStart);
+        assert!(effects.contains(&add), "{effects:?}");
+        assert!(!starts(&effects), "nothing starts in a gone folder");
+        // Git refused (its branch checked out elsewhere): the next Resume asks again.
+        let failed = Action::WorktreeFailed { asked: WORKTREE.into(), fresh: false, taken: false, repos: app(&[]) };
+        m.update(failed.sent_by(Origin::System));
+        let effects = m.update(Action::TalkStart);
+        assert!(effects.contains(&add), "{effects:?}");
+        // Added: its session is read first, then gone on with there.
+        let effects = added(&mut m);
+        assert!(effects.iter().any(|e| matches!(e, Effect::ReadSession { .. })), "{effects:?}");
+        assert!(!starts(&effects), "{effects:?}");
+        let effects = read_again(&mut m);
+        let resumed = effects.iter().any(|e| {
+            matches!(e, Effect::StartAgent { start: crate::agents::Start::Resume { .. }, cwd: Some(cwd), .. } if cwd == WORKTREE)
+        });
+        assert!(resumed, "{effects:?}");
+        assert_eq!(m.tasks.get(1).and_then(|t| t.made.as_ref()).map(|made| made.removed), Some(false));
+        // Listed still: a Resume adds nothing.
+        m.update(Action::AgentExited { task: ONE }.sent_by(Origin::System));
+        let effects = m.update(Action::TalkStart);
+        assert!(!effects.contains(&add), "{effects:?}");
+        // Its session read, then the worktree gone: Resume is offered still, and adds it back.
+        m.update(Action::TaskStop { id: ONE });
+        m.update(Action::AgentExited { task: ONE }.sent_by(Origin::System));
+        let found = crate::sessions::Found {
+            runner: "claude".into(),
+            id: ID.into(),
+            cwd: WORKTREE.into(),
+            repo: WORKTREE.into(),
+            started: None,
+            last_activity: Some(1),
+            len: None,
+            active: false,
+            station: None,
+            label: None,
+            title: None,
+            model: None,
+            held: false,
+            subagents: 0,
+            sub_files: Vec::new(),
+        };
+        let read = Action::SessionRead { runner: "claude".into(), id: ID.into(), found: Some(found), past: Vec::new() };
+        m.update(read.sent_by(Origin::System));
+        m.update(Action::SetRepos { repos: app(&[]) }.sent_by(Origin::System));
+        assert_eq!(m.talk_resumes(), Some(true));
+        let effects = m.update(Action::TalkStart);
+        assert!(effects.contains(&add) && !starts(&effects), "{effects:?}");
+        added(&mut m);
+        assert!(starts(&read_again(&mut m)), "gone on with once read again");
     }
 
     /// Git kept it for its changes, after the user's Done: "Remove this worktree?". Yes (the
@@ -1568,6 +1784,11 @@ mod tests {
             }
             .sent_by(Origin::System),
         );
+        // Its session read first: held elsewhere, it is not gone on with.
+        assert!(effects.iter().any(|e| matches!(e, Effect::ReadSession { .. })), "{effects:?}");
+        let id = "8f14e45f-ceea-467f-a8d3-0242ac130003".into();
+        let read = Action::SessionRead { runner: "claude".into(), id, found: None, past: Vec::new() };
+        let effects = m.update(read.sent_by(Origin::System));
         let resumed = effects.iter().any(|e| matches!(e, Effect::StartAgent { start: crate::agents::Start::Resume { .. }, cwd: Some(cwd), .. } if cwd == WORKTREE));
         assert!(resumed, "{effects:?}");
     }

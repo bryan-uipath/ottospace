@@ -62,7 +62,7 @@ jobs:
         run: >-
           cargo clippy -p ottospace-core -p ottospace-sessions -p ottospace-agents -p ottospace-routines -p ottospace-remote --all-targets --locked
           --target aarch64-apple-darwin -- -D unused -D unreachable_pub
-      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
           tool: cargo-machete@0.9.2
       # A dependency no source names fails: reads source only, every crate. False positives:

@@ -11,3 +11,10 @@
 {"shot":"task-badge"}
 {"click":"repo:{ROOT}/repos/canvas-app"}
 {"shot":"task-selected"}
+# The new-task box's repository picker lists the repositories, not their worktrees.
+{"cmd":"compose","text":"fix the export"}
+{"until":"compose_rects","exists":true}
+{"click":{"rect":"compose_rects.picker:>"}}
+{"until":"compose_rects.picker-list","exists":true}
+{"settle":800}
+{"shot":"repo-picker"}

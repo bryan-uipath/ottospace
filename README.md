@@ -49,7 +49,7 @@ ottospace ctl '{"cmd":"task_set_state","id":1,"state":"needs_you"}'
 
 ## Install
 
-macOS 14 or later, on Apple silicon:
+macOS 15 or later, on Apple silicon:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/bryan-uipath/ottospace/main/install.sh | sh
