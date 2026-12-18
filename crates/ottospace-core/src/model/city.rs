@@ -58,6 +58,31 @@ pub struct Agent<'a> {
     /// The sub-agents it runs, each a small icon tied to it: a chat's with its newest call; a
     /// session read from its file, one at each file its sub-agents are at (`Found::sub_files`).
     pub subs: Vec<crate::transcript::SubAgent<'a>>,
+    /// It needs the person, as `needs_you` counts it (its task under Needs you, not snoozed; a
+    /// session no task has, its card's): drawn with its radar, over the file it was last at.
+    pub needs: bool,
+}
+
+impl<'a> Agent<'a> {
+    /// One that waits on the person: no call, mood or sub-agent, over the file it was last at.
+    fn waiting(who: Who<'a>, colour: Option<u8>, at: Option<&'a str>) -> Self {
+        Agent {
+            who,
+            colour,
+            at,
+            near: Vec::new(),
+            busy: false,
+            subagents: 0,
+            station: None,
+            line: None,
+            followed: false,
+            context: None,
+            mood: None,
+            sent_at: None,
+            subs: Vec::new(),
+            needs: true,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -428,6 +453,7 @@ impl Model {
                         mood,
                         sent_at: transcript.sent_at(),
                         subs,
+                        needs: false,
                     },
                 )
             })
@@ -452,22 +478,46 @@ impl Model {
             })
             .collect();
         tasks.extend(in_terminal);
+        // Those that need the person, as `needs_you` counts them: a task of this checkout under
+        // Needs you, not snoozed, drawn at work or not, over the file it was last at.
+        let needing = |task: TaskId| works(task) && self.task_waits(task);
+        for (task, agent) in &mut tasks {
+            agent.needs = needing(*task);
+        }
+        let waiting: Vec<(TaskId, Agent)> = (self.tasks.list.iter())
+            .filter(|t| needing(t.id) && !tasks.iter().any(|(id, _)| *id == t.id))
+            .map(|t| (t.id, Agent::waiting(Who::Task(t.id), t.colour, self.task_file_last(t.id))))
+            .collect();
+        tasks.extend(waiting);
         tasks.sort_by_key(|(task, _)| *task);
-        // A session no task has, at work in this checkout (as its Repos dot says), a task's space too.
+        // A session no task has, at work in this checkout (as its Repos dot says), a task's space
+        // too; or one whose card needs the person, at work or not.
+        let cards = self.sessions_waiting();
+        let needs = |s: &crate::sessions::Found| cards.iter().any(|(runner, id)| (runner, id) == (&s.runner, &s.id));
         let free: Vec<&crate::sessions::Found> =
             (self.at_work.iter()).filter(|s| s.repo == dir && !self.tasks.adopted(&s.runner, &s.id)).collect();
+        let waits: Vec<&crate::sessions::Found> = (self.found.iter())
+            .filter(|s| s.repo == dir && needs(s) && !self.tasks.adopted(&s.runner, &s.id))
+            .filter(|s| !free.iter().any(|f| (&f.runner, &f.id) == (&s.runner, &s.id)))
+            .collect();
         drawn.extend(free.iter().copied());
-        let sessions = free.into_iter().map(|s| {
+        let at_work = free.into_iter().map(|s| {
             let who = Who::Session { runner: &s.runner, id: &s.id, title: s.title.as_deref() };
-            self.session_agent(s, who, None, dir)
+            Agent { needs: needs(s), ..self.session_agent(s, who, None, dir) }
         });
+        let waiting = waits.iter().map(|s| {
+            let who = Who::Session { runner: &s.runner, id: &s.id, title: s.title.as_deref() };
+            Agent::waiting(who, None, self.session_file_last(s))
+        });
+        let sessions = at_work.chain(waiting);
         // An agent CLI in one of our panes, working in this checkout, no session of it on show
         // here: by its process alone (no setting needed), hovering. A task's space: its own panes.
         // Drawn: the session its pane runs (`in_panes`); its session not known, one of its runner
         // in its folder. Another session in the same folder hides no known pane's.
         let shown = |p: &crate::sessions::PaneAgent| match self.in_panes.iter().find(|at| at.pane == p.pane) {
-            Some(at) => drawn.iter().any(|s| s.id == at.id),
-            None => drawn.iter().any(|s| s.runner == p.runner && s.cwd == p.cwd),
+            // A session that waits is drawn by its task or itself.
+            Some(at) => drawn.iter().chain(&waits).any(|s| s.id == at.id) || cards.iter().any(|(_, id)| *id == at.id),
+            None => drawn.iter().chain(&waits).any(|s| s.runner == p.runner && s.cwd == p.cwd),
         };
         // In this checkout, not one listed below it (a worktree inside it).
         let inside = |cwd: &str| self.checkout_at(cwd) == Some(dir);
@@ -494,6 +544,7 @@ impl Model {
                 mood: None,
                 sent_at: None,
                 subs: Vec::new(),
+                needs: false,
             });
         let agents: Vec<Agent> = tasks.into_iter().map(|(_, agent)| agent).chain(sessions).chain(in_panes).collect();
         // A session's files are lit too, in its task's colour if a task has it, else in none: as a
@@ -590,6 +641,7 @@ impl Model {
                 mood,
                 sent_at: None,
                 subs: sub_files(s),
+                needs: false,
             };
         };
         let at = t.file_at();
@@ -607,7 +659,52 @@ impl Model {
         // A session's file says nothing of its sub-agents' calls (theirs are files of their own):
         // one at each file they are at, as last read.
         let subs = sub_files(s);
-        Agent { who, colour, at, near, busy, subagents, station, line, followed: true, context, mood, sent_at, subs }
+        let needs = false;
+        Agent {
+            who,
+            colour,
+            at,
+            near,
+            busy,
+            subagents,
+            station,
+            line,
+            followed: true,
+            context,
+            mood,
+            sent_at,
+            subs,
+            needs,
+        }
+    }
+
+    /// The file task `id`'s agent was last at: its chat's, else its session's.
+    fn task_file_last(&self, id: TaskId) -> Option<&str> {
+        let chat = self.chat(&Subject::Task(id)).and_then(|chat| chat.transcript.file_last());
+        chat.or_else(|| {
+            let s = (self.found.iter()).find(|s| self.tasks.adopter(&s.runner, &s.id).is_some_and(|t| t.id == id))?;
+            self.session_file_last(s)
+        })
+    }
+
+    /// The file a session's agent was last at: followed, its transcript's; else as last read.
+    fn session_file_last<'a>(&'a self, s: &'a crate::sessions::Found) -> Option<&'a str> {
+        self.followed(s).map_or_else(|| file_of(s), Transcript::file_last)
+    }
+
+    /// Whether task `id` waits on the person, as `needs_you` counts it: under Needs you, not snoozed.
+    fn task_waits(&self, id: TaskId) -> bool {
+        !self.snoozed(id) && self.tasks.live(id).is_some_and(|t| t.group() == Some(crate::tasks::Group::NeedsYou))
+    }
+
+    /// The sessions that wait on the person: a card that needs you, or one its task under Needs
+    /// you has. Each runner and id.
+    fn sessions_waiting(&self) -> Vec<(String, String)> {
+        let cards = self.session_cards().into_iter().filter(|card| card.state == crate::sessions::CardState::NeedsYou);
+        let tasks = (self.found.iter())
+            .filter(|s| self.tasks.adopter(&s.runner, &s.id).is_some_and(|t| self.task_waits(t.id)))
+            .map(|s| (s.runner.clone(), s.id.clone()));
+        cards.map(|card| (card.row.runner, card.row.id)).chain(tasks).collect()
     }
 
     /// The transcript of a session's file a city follows, once read to its end (`CaughtUp`):
@@ -617,7 +714,7 @@ impl Model {
     }
 
     /// The sessions the code cities on show follow by their files, so they show as chats do:
-    /// each at work in a checkout a city on show maps, no task's or a task's whose agent runs in
+    /// each at work (or waiting on the person) in a checkout a city on show maps, no task's or a task's whose agent runs in
     /// a terminal (a live chat is its own), its runner one whose files are watched. Its runner,
     /// id and folder, for the shell's readers (`Action::SessionEvents`).
     pub fn city_follows(&self) -> Vec<(RunnerId, String, String)> {
@@ -627,7 +724,13 @@ impl Model {
             let task = self.tasks.adopter(&s.runner, &s.id);
             task.is_some_and(|task| self.chat(&Subject::Task(task.id)).is_some_and(|chat| chat.transcript.live))
         };
-        (self.at_work.iter())
+        // One that waits on the person too: its file says where it was last.
+        let waiting = self.sessions_waiting();
+        let waits = (self.found.iter()).filter(|s| {
+            waiting.iter().any(|(runner, id)| (runner, id) == (&s.runner, &s.id))
+                && !self.at_work.iter().any(|w| (&w.runner, &w.id) == (&s.runner, &s.id))
+        });
+        (self.at_work.iter().chain(waits))
             .filter(|s| dirs.contains(&s.repo.as_str()) && !live(s))
             .filter_map(|s| {
                 let runner = RunnerId::named(&s.runner).filter(|r| r.spec().attach.watch == Support::Yes)?;
@@ -970,6 +1073,52 @@ mod tests {
         assert!(!agents.contains(&Who::Task(3)), "{agents:?}");
     }
 
+    /// An agent that needs the person is drawn too, marked: over the file it was last at, while
+    /// it waits; answered, it works on unmarked; snoozed, its city leaves it out.
+    #[test]
+    fn an_agent_that_needs_you_floats_over_its_last_file() {
+        let mut m = task_in_app();
+        let read = call("r", Station::Files, "src/lib.rs");
+        events(&mut m, vec![Event::TurnStarted, read, end("r")]);
+        fn needs(m: &Model) -> Option<Vec<(Who<'_>, Option<&str>, bool)>> {
+            city(m).map(|c| c.agents.iter().map(|a| (a.who, a.at, a.needs)).collect())
+        }
+        assert_eq!(needs(&m), Some(vec![(Who::Task(1), Some("src/lib.rs"), false)]), "at work: not marked");
+        let ask = Event::Permission {
+            ticket: 7,
+            tool: "Bash".into(),
+            label: "git".into(),
+            detail: Text::default(),
+            len: 3,
+            cut: false,
+            claim: Text::default(),
+            questions: Vec::new(),
+        };
+        events(&mut m, vec![ask]);
+        // Long after its file's hold: still over it, as long as it waits.
+        m.update(Action::Tick { now: 10_000_000 }.sent_by(Origin::System));
+        assert_eq!(needs(&m), Some(vec![(Who::Task(1), Some("src/lib.rs"), true)]), "it waits on the person");
+        events(&mut m, vec![Event::PermissionClosed { ticket: 7 }]);
+        let marked = city(&m).map(|c| c.agents.iter().any(|a| a.needs));
+        assert_eq!(marked, Some(false), "answered: no longer marked");
+        events(
+            &mut m,
+            vec![Event::Permission {
+                ticket: 8,
+                tool: "Bash".into(),
+                label: "git".into(),
+                detail: Text::default(),
+                len: 3,
+                cut: false,
+                claim: Text::default(),
+                questions: Vec::new(),
+            }],
+        );
+        assert_eq!(city(&m).map(|c| c.agents.iter().any(|a| a.needs)), Some(true));
+        m.update(Action::TaskSnooze { id: 1, until: 20_000_000 }.sent_by(Origin::User));
+        assert_eq!(city(&m).map(|c| c.agents.iter().any(|a| a.needs)), Some(false), "snoozed: not marked");
+    }
+
     #[test]
     fn a_tasks_empty_tab_is_the_city_of_its_checkout() {
         let mut m = task_in_app();
@@ -1165,6 +1314,7 @@ mod tests {
                 mood: None,
                 sent_at: None,
                 subs: Vec::new(),
+                needs: false,
             }]
         );
         assert_eq!(city.lit, vec![Lit { label: "src/main.rs", colour: None, running: true }]);
@@ -1172,6 +1322,11 @@ mod tests {
         assert_eq!(agents(&m), Some(vec![(0, None)]), "a shell line: at no file");
         m.update(Action::SetSessions { found: vec![found(false, "files", "src/main.rs")], day: 0 });
         assert_eq!(agents(&m), Some(vec![]));
+        // Quiet long enough, its card needs the person: back, marked, over its last file.
+        m.update(Action::SessionQuiet { ms: 1_000 });
+        m.update(Action::Tick { now: 60_000 }.sent_by(Origin::System));
+        assert_eq!(agents(&m), Some(vec![(0, Some("src/main.rs"))]));
+        assert!(m.empty_places().first().and_then(|at| m.city_at(*at)).is_some_and(|c| c.agents[0].needs));
         // A task's space of the checkout: there too.
         let mut m = task_in_app();
         m.update(Action::SetSessions { found: vec![found(true, "files", "src/main.rs")], day: 0 });
@@ -1249,6 +1404,17 @@ mod tests {
         session(&mut m, vec![end("r")], 2_010);
         assert_eq!(city(&m).map(|c| c.agents[0].at), Some(Some("src/main.rs")));
         assert_eq!(m.next_due(), Some(2_010 + crate::activity::HOLD_MS));
+        // Quiet, its card needs the person: followed, and it waits over the file it read, though
+        // the listing names none.
+        let quiet = crate::sessions::Found { active: false, station: None, label: None, ..found.clone() };
+        m.update(Action::SetSessions { found: vec![quiet], day: 0 }.sent_by(Origin::System));
+        m.update(Action::SessionQuiet { ms: 1_000 });
+        m.update(Action::Tick { now: 60_000 }.sent_by(Origin::System));
+        assert_eq!(m.city_follows().len(), 1);
+        // Followed again from the start (its reader went with its work): its history says where.
+        session(&mut m, vec![Event::WatchFromStart, read("r", "src/main.rs"), end("r"), Event::CaughtUp], 60_000);
+        let waits = city(&m).map(|c| c.agents.iter().map(|a| (a.at, a.needs)).collect::<Vec<_>>());
+        assert_eq!(waits, Some(vec![(Some("src/main.rs"), true)]));
         // No longer at work: nothing followed.
         m.update(Action::SetSessions { found: vec![], day: 0 }.sent_by(Origin::System));
         assert!(m.city_follows().is_empty());
@@ -1311,7 +1477,7 @@ mod tests {
     }
 
     /// An agent floats over the file it is at now: its newest call's; with a shell line its
-    /// newest, at none, still working; its turn over, it is gone.
+    /// newest, at none, still working; its turn over, it waits on the person.
     #[test]
     fn an_agent_is_at_its_newest_file_while_it_works() {
         let mut m = task_in_app();
@@ -1329,7 +1495,9 @@ mod tests {
         m.update(Action::Tick { now: 5 + crate::activity::HOLD_MS }.sent_by(Origin::System));
         assert_eq!(agents(&m), Some(vec![(1, None)]), "a shell line, the hold over: at no file");
         events(&mut m, vec![end("c"), Event::TurnFinished { outcome: Outcome::Completed }]);
-        assert_eq!(agents(&m), Some(vec![]));
+        // Its turn over, the task needs the person: it waits, marked, over its last file.
+        assert_eq!(agents(&m), Some(vec![(1, Some("src/main.rs"))]));
+        assert!(city(&m).is_some_and(|c| c.agents[0].needs));
     }
 
     /// The owner's case: a chat whose turn is a Skill call, then shell lines, no file read or
@@ -1459,6 +1627,52 @@ mod tests {
         m.update(Action::PaneAgents { found: vec![found("/code/app")] }.sent_by(Origin::System));
         m.update(Action::Close { pane: Some(pane) });
         assert_eq!(who(&m).map(|w| w.len()), Some(0), "its pane closed");
+    }
+
+    /// A task under Needs you whose session runs in one of our panes: drawn by its task, once,
+    /// not by its pane's process too.
+    #[test]
+    fn a_waiting_tasks_agent_in_a_pane_shows_once() {
+        let mut m = task_in_app();
+        m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
+        let pane = m.focus_terminal(true).unwrap();
+        m.update(Action::NewTab);
+        let link = crate::sessions::Link { runner: "claude".into(), id: "s1".into(), state: None };
+        m.tasks.list[0].session = Some(link);
+        events(&mut m, vec![Event::TurnStarted, Event::TurnFinished { outcome: Outcome::Completed }]);
+        let agent = crate::sessions::PaneAgent { pane, runner: "claude".into(), cwd: "/code/app".into() };
+        m.update(Action::PaneAgents { found: vec![agent] }.sent_by(Origin::System));
+        let session = crate::sessions::Found {
+            runner: "claude".into(),
+            id: "s1".into(),
+            cwd: "/code/app".into(),
+            repo: "/code/app".into(),
+            started: Some(1),
+            len: None,
+            last_activity: Some(2),
+            active: false,
+            station: None,
+            label: None,
+            title: None,
+            model: None,
+            held: true,
+            subagents: 0,
+            sub_files: Vec::new(),
+        };
+        m.update(Action::SetSessions { found: vec![session], day: 0 }.sent_by(Origin::System));
+        let mine = crate::sessions::InPane {
+            pane,
+            runner: "claude".into(),
+            id: "s1".into(),
+            len: None,
+            last_activity: Some(1),
+            waits_for: None,
+            cwd: Some("/code/app".into()),
+            busy: false,
+        };
+        m.update(Action::SessionsInPanes { found: vec![mine] }.sent_by(Origin::System));
+        let who = city(&m).map(|c| c.agents.iter().map(|a| (a.who, a.needs)).collect::<Vec<_>>());
+        assert_eq!(who, Some(vec![(Who::Task(1), true)]));
     }
 
     /// A file read for an instant stays lit, and its agent over it, `HOLD_MS` after its call
