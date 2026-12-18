@@ -72,10 +72,19 @@ pub struct RunnerSpec {
     pub instructions: Instructions,
     /// The skills folders it loads (`skills::Group`): what `$skill` offers for it.
     pub skills: &'static [crate::skills::Group],
-    /// Flags that start its structured mode on the caller's settings alone: none of the folder's
-    /// or the user's allow rules, MCP servers or hooks, every tool asked. A remote worker runs
-    /// only a runner that has them (plan §5). `None`: not known, so not run there.
-    pub confined: Option<&'static [&'static str]>,
+    /// How its structured mode starts on the caller's settings alone: none of the folder's or the
+    /// user's allow rules, MCP servers, hooks, skills or commands, every tool asked. A remote
+    /// worker runs only a runner that has it (plan §5). `None`: not known, so not run there.
+    pub confined: Option<Confined>,
+}
+
+/// `RunnerSpec::confined`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Confined {
+    pub args: &'static [&'static str],
+    /// The environment variable naming its config folder: set to one the caller owns, so the
+    /// user's (their settings, plugins, skills, login) is not read. Logged in there on its own.
+    pub config_env: &'static str,
 }
 
 /// How a runner takes an MCP server for one run, and lets its read-only tools run unasked.
@@ -284,16 +293,22 @@ const CLAUDE: RunnerSpec = RunnerSpec {
     skills: &[crate::skills::Group::Claude, crate::skills::Group::Plugins],
     // `claude --help` (2.1.353): `--setting-sources` (empty: no user, project or local settings,
     // so no allow rules, hooks or enabled plugins of theirs), `--strict-mcp-config` with no
-    // `--mcp-config` (no servers), `--settings` the caller's own (hooks off).
-    confined: Some(&[
-        "--setting-sources",
-        "",
-        "--permission-mode",
-        "default",
-        "--strict-mcp-config",
-        "--settings",
-        r#"{"disableAllHooks":true}"#,
-    ]),
+    // `--mcp-config` (no servers), `--settings` the caller's own (hooks off),
+    // `--disable-slash-commands` ("all skills and commands"). Probed 2026-12-18 with a folder
+    // holding all of those and an agent: its `init` listed none, and no hook ran.
+    confined: Some(Confined {
+        args: &[
+            "--setting-sources",
+            "",
+            "--permission-mode",
+            "default",
+            "--strict-mcp-config",
+            "--settings",
+            r#"{"disableAllHooks":true}"#,
+            "--disable-slash-commands",
+        ],
+        config_env: "CLAUDE_CONFIG_DIR",
+    }),
 };
 
 const CODEX: RunnerSpec = RunnerSpec {
@@ -362,8 +377,8 @@ const CODEX: RunnerSpec = RunnerSpec {
     instructions: Instructions::Config { flag: "-c", key: "developer_instructions" },
     // `$CODEX_HOME/skills` and the shared `.agents/skills`.
     skills: &[crate::skills::Group::Codex, crate::skills::Group::Agents],
-    // Not known: its user config (approval policy, MCP servers, trusted projects' config) is not
-    // shown to be shut out by `app-server`'s flags.
+    // Not known: its approval policy and a trusted project's config are not shown to be pinned by
+    // `app-server`'s flags (its config folder would be `CODEX_HOME`).
     confined: None,
 };
 
@@ -374,7 +389,10 @@ mod tests {
     /// Confined: no settings file of the folder's or user's, no MCP servers, every tool asked.
     #[test]
     fn a_confined_claude_loads_no_settings_servers_or_hooks() {
-        let flags = RunnerId::Claude.spec().confined.unwrap();
+        let confined = RunnerId::Claude.spec().confined.unwrap();
+        let flags = confined.args;
+        assert_eq!(confined.config_env, "CLAUDE_CONFIG_DIR");
+        assert!(flags.contains(&"--disable-slash-commands"));
         let after = |f: &str| flags.iter().position(|x| *x == f).map(|i| flags[i + 1]);
         assert_eq!(after("--setting-sources"), Some(""));
         assert_eq!(after("--permission-mode"), Some("default"));

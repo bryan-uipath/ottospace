@@ -422,6 +422,10 @@ fn pairing_a_job_reconnect_and_resume() {
     // The folder's allow-all settings are not loaded (the fake exits if they would be).
     let seen = conn.until(|m| matches!(m, ToMain::Pending { .. }), 10);
     assert!(!w.dir.0.join("fake/unconfined").exists());
+    let config = std::fs::read_to_string(w.dir.0.join("fake/config_dir")).unwrap();
+    assert_eq!(Path::new(&config), w.dir.0.join("home/worker/runners/claude"), "the worker's config folder");
+    let argv = std::fs::read_to_string(w.dir.0.join("fake/argv")).unwrap();
+    assert!(argv.lines().any(|a| a == "--disable-slash-commands"), "{argv}");
     let Some(ToMain::Pending { pending, .. }) = seen.last() else { unreachable!() };
     let p = pending[0].clone();
     assert_eq!(p.tool, "Edit");
