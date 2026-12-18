@@ -91,6 +91,8 @@ pub enum Item {
     CookieImport,
     /// A row of the ☕ menu: a mode, or Keep screen unlocked.
     Awake(crate::awake::Pick),
+    /// A task of the space's `▾`: its conversation in front, its workspace on show.
+    Task(crate::tasks::TaskId),
 }
 
 /// How long Snooze's menu snoozes a task.
@@ -157,6 +159,7 @@ impl Item {
             Item::Snooze(For::Tomorrow) => "snooze_tomorrow",
             Item::CookieImport => "cookie_import",
             Item::Awake(_) => "awake",
+            Item::Task(_) => "task",
         }
     }
 
@@ -203,6 +206,7 @@ impl Item {
             Item::Snooze(For::Tomorrow) => "Tomorrow",
             Item::CookieImport => "Import Sign-in from Chrome…",
             Item::Awake(_) => "Stay awake",
+            Item::Task(_) => "Task",
         }
     }
 }
@@ -241,6 +245,8 @@ pub enum MenuOf {
     Snooze(crate::tasks::TaskId),
     /// The status bar's ☕ (`awake` flag).
     Awake,
+    /// A space's `· 3 ▾` on the top row: its tasks, to put one in front.
+    SpaceTasks(Owner),
 }
 
 impl From<ListRow> for MenuOf {
@@ -336,6 +342,7 @@ impl Model {
             }
             MenuOf::Snooze(_) => &[],
             MenuOf::Awake => return crate::awake::PICKS.map(Item::Awake).to_vec(),
+            MenuOf::SpaceTasks(of) => return self.space_picks(of).into_iter().map(Item::Task).collect(),
             MenuOf::Model(subject) => {
                 let shown = self.talk.as_ref().is_some_and(|talk| talk.open && talk.task == *subject);
                 let count = if shown { self.talk_models(subject).len().min(u8::MAX.into()) } else { 0 };
@@ -436,6 +443,16 @@ impl Model {
                 format!("{check}#{number} {title}").trim_end().to_string()
             }
             Item::Awake(pick) => self.awake.label(pick, self.now, self.agents().working, self.awake_due()),
+            // Its title, the one in front checked, its worktree where the space's are apart:
+            // `✓ Fix the zoom · swift-robin`.
+            Item::Task(id) => {
+                let MenuOf::SpaceTasks(of) = &menu.row else { return String::new() };
+                let Some(task) = self.tasks.get(id) else { return String::new() };
+                let check = if self.front(of) == Some(id) { "✓ " } else { "" };
+                let title = crate::ax::truncate(&task.title, MENU_TITLE);
+                let place = self.worktree_label(id).map(|name| format!(" · {name}")).unwrap_or_default();
+                format!("{check}{title}{place}")
+            }
             item => item.label().into(),
         }
     }
@@ -452,6 +469,10 @@ impl Model {
             MenuOf::ReposAdd => self.sidebar() == Some(crate::model::Section::Repos) && !self.repo_dirs.fixed,
             MenuOf::RailTools => self.rail_folded(),
             MenuOf::Awake => self.features.on(crate::features::Feature::Awake),
+            // Two tasks or more: one has nothing to pick.
+            MenuOf::SpaceTasks(of) => {
+                self.shown_spaces().iter().any(|space| space.of == *of) && self.space_picks(of).len() > 1
+            }
             MenuOf::ChangesBase | MenuOf::ChangesPr => {
                 self.sidebar() == Some(Section::Changes) && self.changes_root().is_some()
             }
@@ -543,6 +564,11 @@ impl Model {
             }
             (MenuOf::ChangesPr, Item::Pr(number)) => return Some(Action::ChangesPr { number: Some(*number) }),
             (MenuOf::Awake, Item::Awake(pick)) => return Some(self.awake.action(*pick, at)),
+            // In front, as the rail's click; another space's: it is shown too, as a task's row.
+            (MenuOf::SpaceTasks(of), Item::Task(id)) if of == self.space() => {
+                return Some(Action::RailSelect { item: crate::model::rail::RailItem::Task { id: *id } });
+            }
+            (MenuOf::SpaceTasks(_), Item::Task(id)) => return Some(Action::TaskGo { id: Some(*id) }),
             (_, Item::FromGitHub) => return Some(Action::CloneOpen),
             (_, Item::Tool(section)) => return Some(Action::ToggleSection { section: *section }),
             (_, Item::TranscriptShow) => return Some(Action::ListenShow { on: !self.listen_shown() }),
@@ -668,6 +694,7 @@ impl Model {
             | Action::SlotResort { .. }) => self.slot_act(action, effects),
             Action::CookieImportOpen { pane } => self.cookie_import_open(pane, effects),
             action @ (Action::Awake { .. } | Action::AwakeUnlocked { .. }) => self.act(action, effects),
+            action @ (Action::RailSelect { .. } | Action::TaskGo { .. }) => self.act(action, effects),
             _ => {}
         }
     }
@@ -718,6 +745,34 @@ mod tests {
     const UID: &str = "9f3a61c2d4e5b708";
     const UID_2: &str = "1b7c0e9a55d2f346";
     const DOTS: Option<Rect> = Some(Rect { x: 280., y: 150., w: 20., h: 16. });
+
+    /// A workspace of three tasks: its `▾` lists them as they joined, the one in front checked;
+    /// taking one puts it in front. Snoozed or done leaves it off; one left, there is nothing to pick.
+    #[test]
+    fn a_spaces_tasks_menu_puts_the_one_taken_in_front() {
+        let mut m = Model::default();
+        m.update(Action::Split { axis: Right, kind: Kind::Terminal });
+        for title in ["one", "two", "three"] {
+            m.update(Action::OpenCompose { text: title.into() });
+            m.update(Action::ComposeSubmit { open: true });
+        }
+        let of = m.space().clone();
+        assert_eq!((m.space_picks(&of), m.space_stack(&of)), (vec![1, 2, 3], vec![3, 1, 2]));
+        m.update(Action::RowMenu { row: MenuOf::SpaceTasks(of.clone()), dots: DOTS, keys: true });
+        let items = m.row_menu().map(|(_, items)| items).unwrap_or_default();
+        assert_eq!(items, [Item::Task(1), Item::Task(2), Item::Task(3)]);
+        let labels: Vec<String> = items.iter().map(|item| m.menu_label(*item)).collect();
+        assert_eq!(labels, ["one", "two", "✓ three"]);
+        let take = Action::RailSelect { item: crate::model::rail::RailItem::Task { id: 1 } };
+        assert_eq!(m.row_menu_action(Some(0)), Some(take));
+        m.update(Action::RowMenuChoose { index: Some(0) });
+        assert_eq!((m.row_menu.is_none(), m.front(&of), m.space_stack(&of)), (true, Some(1), vec![1, 2, 3]));
+        m.update(Action::TaskAwait { id: 2, until: None });
+        assert_eq!(m.space_picks(&of), [1, 3], "the rail could not put it in front");
+        m.update(Action::TaskDone { id: 3 });
+        m.update(Action::RowMenu { row: MenuOf::SpaceTasks(of), dots: DOTS, keys: true });
+        assert!(m.row_menu.is_none(), "one task: nothing to pick");
+    }
 
     /// One workspace, "Workspace 2", on the top row.
     fn listed() -> Model {

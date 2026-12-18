@@ -300,6 +300,30 @@ impl Model {
         self.space_tasks(of).into_iter().filter(undone).collect()
     }
 
+    /// A space's tasks the rail could put in front (not done, nor put away), in the order they
+    /// joined: its `▾`'s rows (stay put as states change).
+    pub fn space_picks(&self, of: &Owner) -> Vec<TaskId> {
+        let undone = |id: &TaskId| self.tasks.get(*id).is_some_and(Task::undone) && !self.put_away(*id);
+        self.members(of).into_iter().filter(undone).collect()
+    }
+
+    /// The badges of a space's item (`space_badges`); a task's space: the one in front first,
+    /// then as they joined.
+    pub fn space_stack(&self, of: &Owner) -> Vec<TaskId> {
+        let mut badges = self.space_badges(of);
+        if !matches!(of, Owner::Task { .. }) {
+            return badges;
+        }
+        let members = self.members(of);
+        badges.sort_by_key(|id| members.iter().position(|member| member == id));
+        let front = self.front(of).and_then(|id| badges.iter().position(|badge| *badge == id));
+        if let Some(at) = front {
+            let id = badges.remove(at);
+            badges.insert(0, id);
+        }
+        badges
+    }
+
     /// The task a space's item stands for, by its title and colour: its own while not done,
     /// else its most urgent one not done. None once all are done: a done task shows only in Tasks.
     pub fn space_task(&self, of: &Owner) -> Option<TaskId> {

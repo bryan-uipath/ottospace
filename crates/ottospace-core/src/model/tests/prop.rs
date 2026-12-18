@@ -352,6 +352,7 @@ impl Gen<'_> {
             9 => MenuOf::Model(Subject::Task(self.task())),
             7 if self.rng.coin() => MenuOf::Awake,
             7 => MenuOf::Tab(self.tab_id()),
+            6 if self.rng.coin() => MenuOf::SpaceTasks(Owner::Task { id: self.task() }),
             2 if self.rng.coin() => MenuOf::RailTools,
             2 => MenuOf::Transcript,
             4 => ListRow::Repo(self.checkout()).into(),
@@ -4767,6 +4768,8 @@ fn check(m: &Model) -> Result<(), String> {
             MenuOf::Link(..) => !items.is_empty(),
             MenuOf::ReposAdd => m.sidebar() == Some(Section::Repos) && !m.repo_dirs.fixed,
             MenuOf::RailTools => m.rail_folded() && !items.is_empty(),
+            // A space of the row with two tasks or more to pick.
+            MenuOf::SpaceTasks(of) => m.shown_spaces().iter().any(|space| space.of == *of) && items.len() > 1,
             MenuOf::ChangesBase | MenuOf::ChangesPr => {
                 m.sidebar() == Some(Section::Changes) && m.changes_root().is_some()
             }

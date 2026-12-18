@@ -1958,6 +1958,8 @@ export interface RowMenu {
   title: PaneId | null;
   /** The left rail's … (its tools folded in a short window): Skills, Calendar, Marks, the transcript (tabs in panes). */
   rail_tools: boolean;
+  /** The selected space's `N tasks ▾` (two tasks or more): a task each, to put it in front. */
+  space_tasks: boolean;
   /** The item the keys are on; null: none (a click opened it). */
   selected: number | null;
   /** `why`: the item does nothing now, and why (drawn dimmed, why in its tooltip). */
@@ -1967,7 +1969,7 @@ export interface RowMenu {
       | "close" | "explorer_here" | "review" | "open" | "open_diff" | "open_below" | "reveal" | "copy_path"
       | "terminal_here" | "open_link" | "copy_link" | "model" | "base" | "pr" | "skills" | "calendar" | "marks" | "transcript" | "history"
       | "open_in_browser"
-      | "snooze_needs_you" | "snooze_hour" | "snooze_3_hours" | "snooze_tomorrow" | "awake";
+      | "snooze_needs_you" | "snooze_hour" | "snooze_3_hours" | "snooze_tomorrow" | "awake" | "task";
     label: string;
     why: string | null;
     rect: Rect | null;

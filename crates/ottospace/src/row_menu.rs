@@ -35,6 +35,7 @@ fn dots_control(row: &MenuOf) -> Option<String> {
         MenuOf::ChangesBase => Some("changes:base".into()),
         MenuOf::ChangesPr => Some("changes:pr".into()),
         MenuOf::Awake => Some("status:awake".into()),
+        MenuOf::SpaceTasks(_) => Some("space-tasks".into()),
         // A right click's: the row itself.
         MenuOf::Row(ListRow::Repo(path)) => Some(format!("repo:{path}")),
         MenuOf::Row(ListRow::Task(id)) => Some(format!("task:{id}")),
@@ -257,6 +258,9 @@ impl Workspace {
             items.iter().map(|item| self.model.menu_label(*item).replace(char::is_control, " ")).collect();
         let longest = labels.iter().map(|text| status_bar::width_at(window, text, rems(0.875))).fold(0., f32::max);
         let room = f32::from(view.width) - 8.;
+        // An icon or a task's badge beside the label: its 18 points and the gap.
+        let icons = items.iter().any(|item| matches!(item, Item::Tool(_) | Item::TranscriptShow | Item::Task(_)));
+        let longest = longest + if icons { 26. } else { 0. };
         let (width, cut) = (WIDTH.max(longest + PAD).min(room), longest + PAD > room);
         let left = dots.x.min(f32::from(view.width) - width - 4.).max(4.);
         let height = items.len() as f32 * ITEM + 10.;
@@ -274,7 +278,17 @@ impl Workspace {
                 Item::TranscriptShow => Some("icons/waveform.svg"),
                 _ => None,
             };
-            let icon = icon.map(|icon| svg().path(icon).flex_none().size(px(16.)).text_color(rgb(theme::MUTED)));
+            let icon = icon.map(|icon| {
+                svg().path(icon).flex_none().size(px(16.)).text_color(rgb(theme::MUTED)).into_any_element()
+            });
+            // A task's: its badge, as on the top row.
+            let idle = ottospace_core::model::repo_dots::Activity::Idle;
+            let icon = icon.or_else(|| match items[index] {
+                Item::Task(id) => self
+                    .activity_badge(id, 18., idle, None, &std::cell::Cell::new(false))
+                    .map(IntoElement::into_any_element),
+                _ => None,
+            });
             // An item that does nothing now is dimmed, why in its tooltip.
             let why = self.model.row_menu_why(index);
             div()
@@ -315,6 +329,7 @@ impl Workspace {
         };
         let (transcript, space) = (menu.row == MenuOf::Transcript, matches!(menu.row, MenuOf::Space(_)));
         let rail_tools = menu.row == MenuOf::RailTools;
+        let space_tasks = matches!(menu.row, MenuOf::SpaceTasks(_));
         let open_tab = match menu.row {
             MenuOf::Tab(id) => Some(id),
             _ => None,
@@ -352,6 +367,7 @@ impl Workspace {
         serde_json::json!({
             "workbook": workbook, "space": space, "transcript": transcript, "worktree": worktree, "pane": pane,
             "open_tab": open_tab, "explorer": explorer, "title": title, "rail_tools": rail_tools,
+            "space_tasks": space_tasks,
             "selected": menu.selected, "items": items
         })
     }
