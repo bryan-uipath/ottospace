@@ -164,6 +164,7 @@ pub(crate) fn print_info() -> i32 {
     println!("remote flag: {}", if on { "on" } else { "off (Settings → Experimental → remote)" });
     println!("control (type into terminals): {}", remote.control.unwrap_or(false));
     println!("token: {token}");
+    println!("URLs (each also the phone's page, in a browser on the same network):");
     for url in urls(&addresses(&remote), &token) {
         println!("{url}");
     }
@@ -423,6 +424,11 @@ impl Workspace {
             // As read for the Repos section: the device's read runs no gh.
             Ask::Prs => ok(json!({ "repos": model.remote_prs() })),
             Ask::Agents => ok(json!({ "agents": model.remote_agents() })),
+            Ask::Routines => {
+                // Followed: their folder is read, the section open or not (`Model::remote_routines_followed`).
+                self.dispatch(Action::RemoteRoutines, Origin::Remote(grants), window, cx);
+                ok(json!(self.model.remote_routines()))
+            }
             Ask::Conversation(task) => {
                 model.remote_conversation(task).map_or(refused(Refused::NotFound), |c| ok(json!(c)))
             }
@@ -563,7 +569,7 @@ impl Workspace {
 }
 
 /// `https://me:pw@host:8080/a?x#y`'s `host`: no sign-in, port, path, query or fragment.
-fn host(url: &str) -> &str {
+pub(crate) fn host(url: &str) -> &str {
     let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
     let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
     let host = authority.rsplit_once('@').map_or(authority, |(_, host)| host);

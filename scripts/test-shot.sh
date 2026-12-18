@@ -15,7 +15,7 @@ trap 'rm -rf "$work"' EXIT
 
 bin="${1:-}"
 if [ -z "$bin" ]; then
-  cargo build -q -p ottospace --bin ottospace --manifest-path "$root/Cargo.toml"
+  cargo build -q --locked -p ottospace --bin ottospace --manifest-path "$root/Cargo.toml"
   bin="$(cargo metadata --format-version 1 --no-deps --manifest-path "$root/Cargo.toml" |
     /usr/bin/python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')/debug/ottospace"
 fi

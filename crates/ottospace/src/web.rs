@@ -56,6 +56,32 @@ pub(crate) enum ChatHost {
 /// Rung as a page paints, from Chromium's work: the workspace draws again.
 pub(crate) static PAINTED: ottospace_mac::wake::Bell = ottospace_mac::wake::Bell::new();
 
+/// A cookie to write into a profile (`cookie_import`): `domain` none for a host-only one, set
+/// from `url`'s host; `expires` in seconds since 1970, none for a session cookie.
+// Read by Chromium's side, a build with `--features web`, alone.
+#[cfg_attr(not(feature = "web"), allow(dead_code))]
+pub(crate) struct CookieOut {
+    pub(crate) url: String,
+    pub(crate) name: String,
+    pub(crate) value: String,
+    pub(crate) domain: Option<String>,
+    pub(crate) path: String,
+    pub(crate) secure: bool,
+    pub(crate) http_only: bool,
+    pub(crate) same_site: ottospace_core::cookie_import::SameSite,
+    pub(crate) expires: Option<u64>,
+    /// Its domain as the profile keeps it (`host_key`: `.github.com`, or the host alone): a
+    /// shadow is told from it.
+    pub(crate) kept_as: String,
+}
+
+/// An import's writes done: landed, refused, and whether it stopped (no profile to write in).
+pub(crate) struct Written {
+    pub(crate) written: usize,
+    pub(crate) refused: usize,
+    pub(crate) fatal: bool,
+}
+
 /// Why a web pane shows no page.
 fn unavailable(why: &str, url: &str) -> AnyElement {
     div()
@@ -80,7 +106,7 @@ impl Pages {
         false
     }
 
-    pub(crate) fn start(&mut self) {}
+    pub(crate) fn start(&mut self, _persist: bool) {}
 
     pub(crate) fn sync(
         &mut self,
@@ -92,6 +118,16 @@ impl Pages {
 
     pub(crate) fn profiles(&self) -> Vec<String> {
         Vec::new()
+    }
+
+    /// No browser: nothing written.
+    pub(crate) fn write_cookies(
+        &self,
+        _profile: Option<&str>,
+        cookies: Vec<CookieOut>,
+        done: Box<dyn FnOnce(Written)>,
+    ) {
+        done(Written { written: 0, refused: cookies.len(), fatal: true });
     }
 
     pub(crate) fn pointer(&self, _pane: PaneId, _at: Point<Pixels>, _pointer: Pointer, _modifiers: Modifiers) {}
@@ -220,8 +256,8 @@ pub(crate) fn local_url(path: &std::path::Path) -> String {
     url
 }
 
-/// Where an image beside a page of ours is served from (`beside_image`): a host of its own, so the
-/// page draws it but cannot read its pixels back (a canvas of it is tainted).
+/// Where an image or video beside a page of ours is served from (`beside_image`, `beside_video`): a
+/// host of its own, so the page draws it but cannot read its pixels back (a canvas of it is tainted).
 const IMAGES: &str = "ottospace://image";
 
 /// An image beside a page of ours (`allowed`, its `local_url`): `url` in the page's folder or one
@@ -229,6 +265,47 @@ const IMAGES: &str = "ottospace://image";
 /// `IMAGES` (where that is sent). Its file and type. No `..`, `?` or empty segment.
 #[cfg_attr(not(feature = "web"), allow(dead_code))]
 pub(crate) fn beside_image(allowed: &str, url: &str) -> Option<(std::path::PathBuf, &'static str)> {
+    beside(allowed, url, &IMAGE_TYPES)
+}
+
+/// A video beside a page of ours, as `beside_image` finds an image: `clip.mp4`. Its file and type.
+#[cfg_attr(not(feature = "web"), allow(dead_code))]
+pub(crate) fn beside_video(allowed: &str, url: &str) -> Option<(std::path::PathBuf, &'static str)> {
+    beside(allowed, url, &VIDEO_TYPES)
+}
+
+/// A Range header's one span in a file of `len` bytes, its first and last byte, as CEF reads it:
+/// `bytes=A-` or `bytes=A-B` (cut at the end). None: none CEF skips for (a suffix, several, none),
+/// or one starting past the end.
+#[cfg_attr(not(feature = "web"), allow(dead_code))]
+pub(crate) fn byte_range(header: &str, len: u64) -> Option<(u64, u64)> {
+    let spans = header.trim().strip_prefix("bytes")?.trim_start().strip_prefix('=')?;
+    let (first, last) = spans.trim().split_once('-').filter(|_| !spans.contains(','))?;
+    let first: u64 = first.trim().parse().ok()?;
+    let last = match last.trim() {
+        "" => len.checked_sub(1)?,
+        last => last.parse::<u64>().ok()?.min(len.checked_sub(1)?),
+    };
+    (first <= last).then_some((first, last))
+}
+
+/// An image's type by its name's extension (lower case).
+const IMAGE_TYPES: [(&str, &str); 7] = [
+    ("png", "image/png"),
+    ("jpg", "image/jpeg"),
+    ("jpeg", "image/jpeg"),
+    ("gif", "image/gif"),
+    ("webp", "image/webp"),
+    ("avif", "image/avif"),
+    ("svg", "image/svg+xml"),
+];
+
+/// A video's type by its name's extension (lower case).
+const VIDEO_TYPES: [(&str, &str); 4] =
+    [("mp4", "video/mp4"), ("m4v", "video/mp4"), ("webm", "video/webm"), ("mov", "video/quicktime")];
+
+/// A file beside a page of ours named as one of `types`: its file and type.
+fn beside(allowed: &str, url: &str, types: &[(&str, &'static str)]) -> Option<(std::path::PathBuf, &'static str)> {
     let url = url.split('#').next()?;
     let rest = url.strip_prefix(LOCAL).or_else(|| url.strip_prefix(IMAGES))?;
     let dir = allowed.strip_prefix(LOCAL)?.rsplit_once('/')?.0;
@@ -238,19 +315,12 @@ pub(crate) fn beside_image(allowed: &str, url: &str) -> Option<(std::path::PathB
     if rest.contains('?') || path.contains('\0') || below.split('/').any(odd) {
         return None;
     }
-    let mime = match below.rsplit_once('.')?.1.to_ascii_lowercase().as_str() {
-        "png" => "image/png",
-        "jpg" | "jpeg" => "image/jpeg",
-        "gif" => "image/gif",
-        "webp" => "image/webp",
-        "avif" => "image/avif",
-        "svg" => "image/svg+xml",
-        _ => return None,
-    };
+    let ext = below.rsplit_once('.')?.1.to_ascii_lowercase();
+    let mime = types.iter().find(|(name, _)| *name == ext)?.1;
     Some((path.into(), mime))
 }
 
-/// Whether `image` (`beside_image`'s) really is in page `allowed`'s folder or under it: no symlinked
+/// Whether `image` (`beside_image`'s, or `beside_video`'s) really is in page `allowed`'s folder or under it: no symlinked
 /// folder between them leads out.
 #[cfg_attr(not(feature = "web"), allow(dead_code))]
 pub(crate) fn really_beside(allowed: &str, image: &std::path::Path) -> bool {
@@ -547,7 +617,7 @@ mod cef_pages {
             // or nothing.
             fn create(
                 &self,
-                _browser: Option<&mut Browser>,
+                browser: Option<&mut Browser>,
                 _frame: Option<&mut cef::Frame>,
                 _scheme_name: Option<&CefString>,
                 request: Option<&mut Request>,
@@ -559,13 +629,21 @@ mod cef_pages {
                 if let Some(bytes) = pages.get(own) {
                     return Some(Report::new(bytes.clone(), Default::default(), "text/html", None));
                 }
-                // An image beside an open page: sent to its own host first, then read (plain, capped).
-                let beside = |page: &String| super::beside_image(page, own).filter(|(path, _)| super::really_beside(page, path));
-                let (path, mime) = pages.keys().find_map(beside)?;
+                // An image or video beside an open page: sent to its own host first, then read (plain;
+                // an image capped, a video streamed from its file).
+                // Beside the page that asks (its main frame's), never another open page's folder.
+                let asker = browser.and_then(|browser| browser.main_frame()).map(|frame| CefString::from(&frame.url()).to_string())?;
+                let page = pages.get_key_value(asker.split('#').next().unwrap_or_default())?.0;
+                let found = super::beside_image(page, own).or_else(|| super::beside_video(page, own));
+                let (path, mime) = found.filter(|(path, _)| super::really_beside(page, path))?;
                 drop(served);
                 if let Some(rest) = own.strip_prefix(super::LOCAL) {
                     let to = format!("{}{rest}", super::IMAGES);
                     return Some(Report::new(std::sync::Arc::from([]), Default::default(), mime, Some(to)));
+                }
+                if mime.starts_with("video/") {
+                    let (file, len) = crate::collect::open_plain(&path)?;
+                    return Some(Clip::new(std::sync::Arc::new(file), Default::default(), len, mime, Default::default()));
                 }
                 let bytes = crate::collect::read_plain(&path, super::MAX_PAGE)?;
                 Some(Report::new(bytes.into(), Default::default(), mime, None))
@@ -635,6 +713,113 @@ mod cef_pages {
                 // Safety: Chromium hands `bytes_to_read` bytes at `data_out`.
                 unsafe { std::ptr::copy_nonoverlapping(rest.as_ptr(), data_out, n) };
                 self.at.store(at + n, std::sync::atomic::Ordering::Relaxed);
+                *read = n as ::std::os::raw::c_int;
+                (n > 0).into()
+            }
+        }
+    }
+
+    // A video beside a page of ours, read from its file as played: a seek's Range is a `skip`.
+    wrap_resource_handler! {
+        struct Clip {
+            file: std::sync::Arc<std::fs::File>,
+            at: std::sync::Arc<std::sync::atomic::AtomicU64>,
+            len: u64,
+            mime: &'static str,
+            range: std::sync::Arc<std::sync::Mutex<Option<(u64, u64)>>>,
+        }
+
+        impl ResourceHandler {
+            // CEF skips to a Range's first byte itself, then asks for headers: the 206 and its
+            // Content-Range are ours to say (`libcef/browser/net_service/stream_reader_url_loader.cc`).
+            fn open(
+                &self,
+                request: Option<&mut Request>,
+                handle_request: Option<&mut ::std::os::raw::c_int>,
+                _callback: Option<&mut Callback>,
+            ) -> ::std::os::raw::c_int {
+                let header = request.map(|request| CefString::from(&request.header_by_name(Some(&"Range".into()))).to_string());
+                if let (Some(range), Ok(mut kept)) = (header.and_then(|h| super::byte_range(&h, self.len)), self.range.lock()) {
+                    *kept = Some(range);
+                }
+                if let Some(handle) = handle_request {
+                    *handle = 1;
+                }
+                1
+            }
+
+            fn response_headers(
+                &self,
+                response: Option<&mut Response>,
+                response_length: Option<&mut i64>,
+                _redirect_url: Option<&mut CefString>,
+            ) {
+                let range = self.range.lock().ok().and_then(|range| *range);
+                // CEF skipped for a Range ours did not read (`bytes=<len>-`): nothing satisfies it.
+                if range.is_none() && self.at.load(std::sync::atomic::Ordering::Relaxed) > 0 {
+                    if let Some(response) = response {
+                        response.set_status(416);
+                    }
+                    if let Some(length) = response_length {
+                        *length = 0;
+                    }
+                    return;
+                }
+                if let Some(response) = response {
+                    response.set_status(if range.is_some() { 206 } else { 200 });
+                    response.set_mime_type(Some(&self.mime.into()));
+                    response.set_header_by_name(Some(&"Accept-Ranges".into()), Some(&"bytes".into()), 1);
+                    if let Some((first, last)) = range {
+                        let said = format!("bytes {first}-{last}/{}", self.len);
+                        response.set_header_by_name(Some(&"Content-Range".into()), Some(&said.as_str().into()), 1);
+                    }
+                }
+                if let Some(length) = response_length {
+                    let sent = range.map_or(self.len, |(first, last)| last + 1 - first);
+                    *length = i64::try_from(sent).unwrap_or(i64::MAX);
+                }
+            }
+
+            fn skip(
+                &self,
+                bytes_to_skip: i64,
+                bytes_skipped: Option<&mut i64>,
+                _callback: Option<&mut ResourceSkipCallback>,
+            ) -> ::std::os::raw::c_int {
+                let Some(skipped) = bytes_skipped else { return 0 };
+                let at = self.at.load(std::sync::atomic::Ordering::Relaxed);
+                // Past the end fails (-2, ERR_FAILED): 0 skipped would mean "later", and hang.
+                let Some(n) = u64::try_from(bytes_to_skip).ok().filter(|n| *n > 0 && *n <= self.len.saturating_sub(at)) else {
+                    *skipped = -2;
+                    return 0;
+                };
+                self.at.store(at + n, std::sync::atomic::Ordering::Relaxed);
+                *skipped = n as i64;
+                1
+            }
+
+            #[allow(clippy::not_unsafe_ptr_arg_deref)]
+            fn read(
+                &self,
+                data_out: *mut u8,
+                bytes_to_read: ::std::os::raw::c_int,
+                bytes_read: Option<&mut ::std::os::raw::c_int>,
+                _callback: Option<&mut ResourceReadCallback>,
+            ) -> ::std::os::raw::c_int {
+                use std::os::unix::fs::FileExt;
+                let Some(read) = bytes_read else { return 0 };
+                let at = self.at.load(std::sync::atomic::Ordering::Relaxed);
+                // A bounded Range stops at its last byte.
+                let end = self.range.lock().ok().and_then(|range| *range).map_or(self.len, |(_, last)| last + 1);
+                let want = usize::try_from(bytes_to_read).unwrap_or(0).min(usize::try_from(end.saturating_sub(at)).unwrap_or(usize::MAX));
+                // Safety: Chromium hands `bytes_to_read` bytes at `data_out`; `want` is no more.
+                let out = unsafe { std::slice::from_raw_parts_mut(data_out, want) };
+                // A read that fails (the file cut short under it) fails the request, not a short end.
+                let Ok(n) = self.file.read_at(out, at) else {
+                    *read = -2;
+                    return 0;
+                };
+                self.at.store(at + n as u64, std::sync::atomic::Ordering::Relaxed);
                 *read = n as ::std::os::raw::c_int;
                 (n > 0).into()
             }
@@ -1283,8 +1468,10 @@ mod cef_pages {
                 let url = CefString::from(&request.url()).to_string();
                 let allows = if self.report {
                     let image = self.images && request.resource_type() == ResourceType::IMAGE;
+                    let video = self.images && request.resource_type() == ResourceType::MEDIA;
                     super::report_loads(&self.allowed, &url, REPORT_PARTS.contains(&request.resource_type()))
                         || image && super::beside_image(&self.allowed, &url).is_some()
+                        || video && super::beside_video(&self.allowed, &url).is_some()
                 } else {
                     super::local_allows(&self.allowed, &url)
                 };
@@ -1392,14 +1579,16 @@ mod cef_pages {
         /// Starts Chromium, once, on the main thread after GPUI made `NSApp` (its class speaks
         /// Chromium's `CrAppProtocol`), as the app starts: started later (in a draw), Chromium's
         /// run-loop observer trips a check and the app crashes. A test run starts none, unless it asks (`OTTOSPACE_E2E_WEB`),
-        /// its profile then in the folder it names (`OTTOSPACE_HOME`).
-        pub(crate) fn start(&mut self) {
+        /// its profile then in the folder it names (`OTTOSPACE_HOME`). `persist`: every profile keeps
+        /// its session cookies over a quit (`cookie_import`: an imported sign-in's are often session ones).
+        pub(crate) fn start(&mut self, persist: bool) {
             if let Pages::Idle = self {
-                *self = Pages::started();
+                PERSIST.store(persist, std::sync::atomic::Ordering::Relaxed);
+                *self = Pages::started(persist);
             }
         }
 
-        fn started() -> Self {
+        fn started(persist: bool) -> Self {
             if std::env::var_os("OTTOSPACE_E2E").is_some() && std::env::var_os("OTTOSPACE_E2E_WEB").is_none() {
                 return Pages::Off("A test run starts no browser");
             }
@@ -1425,12 +1614,18 @@ mod cef_pages {
             let _ = std::fs::create_dir_all(&root);
             let root = std::fs::canonicalize(&root).unwrap_or(root);
             let _ = ROOT.set(root.clone());
-            let settings = Settings {
+            let mut settings = Settings {
                 root_cache_path: root.to_string_lossy().as_ref().into(),
                 windowless_rendering_enabled: 1,
                 external_message_pump: 1,
                 ..Default::default()
             };
+            // The default profile's folder named, as CEF asks for its session cookies to persist:
+            // where it already is (`<home>/web/Default`).
+            if persist {
+                settings.cache_path = root.join("Default").to_string_lossy().as_ref().into();
+                settings.persist_session_cookies = 1;
+            }
             let args = Args::new();
             let started = initialize(
                 Some(args.as_main_args()),
@@ -1994,6 +2189,59 @@ mod cef_pages {
             names
         }
 
+        /// `cookies` written into profile `profile` (none: the default, CEF's global context),
+        /// orca's merge: each over the one of its name, domain and path; a refused one counted and
+        /// skipped. Then a cookie of a landed one's name that a request would send with it (another
+        /// domain spelling or path over the same host: a shadow) is deleted, never one in a refused
+        /// write's slot; the store flushed, and `done` told.
+        pub(crate) fn write_cookies(
+            &self,
+            profile: Option<&str>,
+            cookies: Vec<super::CookieOut>,
+            done: Box<dyn FnOnce(super::Written)>,
+        ) {
+            let context = match (self.running(), profile) {
+                (false, _) => None,
+                (true, Some(name)) => context(name),
+                (true, None) => request_context_get_global_context(),
+            };
+            let Some(manager) = context.and_then(|context| context.cookie_manager(None)) else {
+                return done(super::Written { written: 0, refused: cookies.len(), fatal: true });
+            };
+            // The loop holds one count, so the last callback cannot end the job before it is all asked.
+            let job = Rc::new(RefCell::new(CookieJob {
+                manager: manager.clone(),
+                pending: 1,
+                written: 0,
+                refused: 0,
+                landed: Vec::new(),
+                kept: Vec::new(),
+                done: Some(done),
+            }));
+            for out in cookies {
+                let cookie = Cookie {
+                    name: out.name.as_str().into(),
+                    value: out.value.as_str().into(),
+                    domain: out.domain.as_deref().unwrap_or_default().into(),
+                    path: out.path.as_str().into(),
+                    secure: out.secure.into(),
+                    httponly: out.http_only.into(),
+                    has_expires: out.expires.is_some().into(),
+                    expires: Basetime { val: out.expires.map_or(0, chromium_time) },
+                    same_site: same_site(out.same_site),
+                    ..Default::default()
+                };
+                let key = (out.name, out.kept_as, out.path);
+                job.borrow_mut().pending += 1;
+                // Answered by its callback, or else as refused when CEF lets it go (refused at once,
+                // or its pipe dropped): never left pending.
+                let answer = Rc::new(CookieAnswer { job: job.clone(), key, answered: std::cell::Cell::new(false) });
+                let mut callback = CookieSet::new(answer);
+                manager.set_cookie(Some(&out.url.as_str().into()), Some(&cookie), Some(&mut callback));
+            }
+            cookie_settled(&job);
+        }
+
         /// A DevTools method (`Accessibility.getFullAXTree`) on pane `pane`'s page: its result on the
         /// channel. None: no page open there.
         pub(crate) fn devtools(
@@ -2452,6 +2700,138 @@ mod cef_pages {
         static CHAT: RefCell<HashMap<ChatHost, Page>> = RefCell::new(HashMap::new());
     }
 
+    /// One import's writes on their way (`Pages::write_cookies`), on the main thread.
+    struct CookieJob {
+        manager: CookieManager,
+        /// Writes asked and not answered, and the asking loop's own one.
+        pending: usize,
+        written: usize,
+        refused: usize,
+        /// Each landed cookie's name, domain as kept, and path; and each refused one's, whose
+        /// slot keeps the profile's own cookie.
+        landed: Vec<(String, String, String)>,
+        kept: Vec<(String, String, String)>,
+        done: Option<Box<dyn FnOnce(super::Written)>>,
+    }
+
+    type Job = Rc<RefCell<CookieJob>>;
+
+    /// Seconds since 1970 as Chromium's time: microseconds since 1601.
+    fn chromium_time(secs: u64) -> i64 {
+        ((secs + crate::cookie_import::EPOCH_1601) * 1_000_000) as i64
+    }
+
+    fn same_site(same_site: ottospace_core::cookie_import::SameSite) -> CookieSameSite {
+        use ottospace_core::cookie_import::SameSite;
+        match same_site {
+            SameSite::Unspecified => CookieSameSite::UNSPECIFIED,
+            SameSite::None => CookieSameSite::NO_RESTRICTION,
+            SameSite::Lax => CookieSameSite::LAX_MODE,
+            SameSite::Strict => CookieSameSite::STRICT_MODE,
+        }
+    }
+
+    /// One write's answer, given once: by its callback, or as refused when the last hold on it goes.
+    struct CookieAnswer {
+        job: Job,
+        key: (String, String, String),
+        answered: std::cell::Cell<bool>,
+    }
+
+    impl CookieAnswer {
+        fn give(&self, landed: bool) {
+            if self.answered.replace(true) {
+                return;
+            }
+            {
+                let mut job = self.job.borrow_mut();
+                if landed {
+                    job.written += 1;
+                    job.landed.push(self.key.clone());
+                } else {
+                    job.refused += 1;
+                    job.kept.push(self.key.clone());
+                }
+            }
+            cookie_settled(&self.job);
+        }
+    }
+
+    impl Drop for CookieAnswer {
+        fn drop(&mut self) {
+            self.give(false);
+        }
+    }
+
+    wrap_set_cookie_callback! {
+        struct CookieSet { answer: Rc<CookieAnswer> }
+
+        impl SetCookieCallback {
+            fn on_complete(&self, success: ::std::os::raw::c_int) {
+                self.answer.give(success == 1);
+            }
+        }
+    }
+
+    /// One write answered (or the loop done): at the last, the shadows go.
+    fn cookie_settled(job: &Job) {
+        let last = {
+            let mut job = job.borrow_mut();
+            job.pending -= 1;
+            job.pending == 0
+        };
+        if !last {
+            return;
+        }
+        let manager = job.borrow().manager.clone();
+        let mut visitor = CookieShadows::new(job.clone(), Rc::new(CookieEnd(job.clone())));
+        // The visitor is let go when the visit ends, or at once if there is none: `CookieEnd` then ends the job.
+        manager.visit_all_cookies(Some(&mut visitor));
+    }
+
+    wrap_cookie_visitor! {
+        struct CookieShadows { job: Job, end: Rc<CookieEnd> }
+
+        impl CookieVisitor {
+            fn visit(
+                &self,
+                cookie: Option<&Cookie>,
+                _count: ::std::os::raw::c_int,
+                _total: ::std::os::raw::c_int,
+                delete_cookie: Option<&mut ::std::os::raw::c_int>,
+            ) -> ::std::os::raw::c_int {
+                let (Some(cookie), Some(delete)) = (cookie, delete_cookie) else { return 1 };
+                let key = (cookie.name.to_string(), cookie.domain.to_string(), cookie.path.to_string());
+                let job = self.job.borrow();
+                let shadows = job.landed.iter().any(|landed| landed.0 == key.0 && crate::cookie_import::overlap(landed, &key));
+                if shadows && !job.landed.contains(&key) && !job.kept.contains(&key) {
+                    *delete = 1;
+                }
+                1
+            }
+        }
+    }
+
+    /// The job's end, when the last visitor holding it is let go: the store flushed, `done` told.
+    struct CookieEnd(Job);
+
+    impl Drop for CookieEnd {
+        fn drop(&mut self) {
+            let (done, written) = {
+                let mut job = self.0.borrow_mut();
+                job.manager.flush_store(None);
+                (job.done.take(), super::Written { written: job.written, refused: job.refused, fatal: false })
+            };
+            if let Some(done) = done {
+                done(written);
+            }
+            super::PAINTED.ring();
+        }
+    }
+
+    /// Whether profiles keep session cookies over a quit, as `Pages::start` was told.
+    static PERSIST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
     /// Profile `name`'s request context: its own folder (`profile-<name>`), made at first use.
     fn context(name: &str) -> Option<RequestContext> {
         if let Some(found) = CONTEXTS.with_borrow(|all| all.get(name).map(|c| Clone::clone(&**c))) {
@@ -2462,6 +2842,7 @@ mod cef_pages {
         let settings = RequestContextSettings {
             size: std::mem::size_of::<sys::cef_request_context_settings_t>(),
             cache_path: path.to_string_lossy().as_ref().into(),
+            persist_session_cookies: PERSIST.load(std::sync::atomic::Ordering::Relaxed).into(),
             ..Default::default()
         };
         let made = request_context_create_context(Some(&settings), Some(&mut Ready::new(Host, false)))?;
@@ -2699,6 +3080,42 @@ mod tests {
             "ottospace://local/w/my%20briefcase/shot.png",
         ];
         for url in refused {
+            assert_eq!(found(url), None, "{url}");
+        }
+    }
+
+    #[test]
+    fn a_range_is_one_span_cut_at_the_end() {
+        assert_eq!(byte_range("bytes=0-", 100), Some((0, 99)));
+        assert_eq!(byte_range("bytes=40-", 100), Some((40, 99)));
+        assert_eq!(byte_range("bytes=10-19", 100), Some((10, 19)));
+        assert_eq!(byte_range(" bytes = 10 - 500", 100), Some((10, 99)));
+        for none in ["", "bytes=-50", "bytes=0-1,5-9", "bytes=100-", "bytes=20-10", "items=0-", "bytes=a-"] {
+            assert_eq!(byte_range(none, 100), None, "{none}");
+        }
+        assert_eq!(byte_range("bytes=0-", 0), None);
+    }
+
+    #[test]
+    fn a_local_page_loads_videos_beside_it_alone() {
+        let own = local_url(std::path::Path::new("/w/my brief/index.html"));
+        let found = |url: &str| beside_video(&own, url);
+        let clip = Some((std::path::PathBuf::from("/w/my brief/clip.mp4"), "video/mp4"));
+        assert_eq!(found("ottospace://local/w/my%20brief/clip.mp4"), clip);
+        assert_eq!(found("ottospace://image/w/my%20brief/clip.mp4"), clip);
+        assert_eq!(
+            found("ottospace://local/w/my%20brief/v/a.WEBM"),
+            Some(("/w/my brief/v/a.WEBM".into(), "video/webm"))
+        );
+        assert_eq!(found("ottospace://local/w/my%20brief/a.mov").map(|(_, mime)| mime), Some("video/quicktime"));
+        // An image is no video, nor a video an image; and the image rules hold.
+        assert_eq!(found("ottospace://local/w/my%20brief/shot.png"), None);
+        assert_eq!(beside_image(&own, "ottospace://local/w/my%20brief/clip.mp4"), None);
+        for url in [
+            "ottospace://local/w/other/clip.mp4",
+            "ottospace://local/w/my%20brief/../clip.mp4",
+            "ottospace://local/w/my%20brief/clip.mp4?x",
+        ] {
             assert_eq!(found(url), None, "{url}");
         }
     }

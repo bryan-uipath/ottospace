@@ -1039,7 +1039,10 @@ pub struct Head {
     pub readout: Readout,
     /// The task's letters (`Model::badges`), else the runner's.
     pub badge: String,
+    /// A task's name as its row says it, else its title.
     pub title: String,
+    /// Its prompt, under a name that is not it.
+    pub prompt: Option<String>,
     /// The title's hover: the title whole, then the agent's facts.
     pub tip: String,
     pub place: Option<Place>,
@@ -2669,6 +2672,7 @@ mod tests {
             readout,
             badge: "FL".into(),
             title: "fix login".into(),
+            prompt: None,
             tip: String::new(),
             place: None,
             controls: vec![done],
@@ -2751,6 +2755,7 @@ mod tests {
             readout: readout(&t, 0),
             badge: "FL".into(),
             title: "fix login".into(),
+            prompt: None,
             tip: String::new(),
             place: None,
             controls: Vec::new(),

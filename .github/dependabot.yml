@@ -62,3 +62,17 @@ updates:
       prefix: build
       include: scope
     open-pull-requests-limit: 2
+
+  # FluidAudio, the Swift shim's (`crates/ottospace-mac/swift/listen/Package.resolved`). Its
+  # bump also takes Parakeet's file list (`speech::PARAKEET`) if FluidAudio's loader changed.
+  - package-ecosystem: swift
+    directory: /crates/ottospace-mac/swift/listen
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    # `build(deps): bump …`: pr-title.yml's form.
+    commit-message:
+      prefix: build
+      include: scope
+    open-pull-requests-limit: 1
