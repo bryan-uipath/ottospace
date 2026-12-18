@@ -11,7 +11,7 @@ use std::thread;
 use std::time::Duration;
 
 use crate::lines::{Line, Lines, MAX_LINE};
-use crate::{Event, Input, Process, Untrusted, Wire};
+use crate::{Event, Input, Process, Provenance, Untrusted, Wire};
 
 /// How much of stderr is kept for `Exited`.
 const STDERR_TAIL: usize = 4096;
@@ -99,12 +99,6 @@ impl Driver {
     /// The CLI's process id (its group's too).
     pub fn pid(&self) -> i32 {
         self.group
-    }
-
-    /// True once the CLI has exited and been reaped: maybe before `Exited`, which waits for the end
-    /// of stdout, and a process it left in another group may hold that open.
-    pub fn reaped(&self) -> bool {
-        *lock(&self.reaped)
     }
 }
 
@@ -227,6 +221,16 @@ impl Process for Driver {
     /// Kills the CLI's whole process group: its shell commands and MCP servers with it.
     fn kill(&mut self) -> io::Result<()> {
         kill_group(self.group, &self.reaped)
+    }
+
+    /// True once the CLI has exited and been reaped: maybe before `Exited`, which waits for the end
+    /// of stdout, and a process it left in another group may hold that open.
+    fn reaped(&self) -> bool {
+        *lock(&self.reaped)
+    }
+
+    fn provenance(&self) -> Provenance {
+        Provenance::Local
     }
 }
 
