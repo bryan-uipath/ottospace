@@ -3107,6 +3107,12 @@ pub enum Action {
         why: listen::Ended,
         at: u64,
     },
+    /// The shell's: the mic did not open, or stopped being heard; the app's lines go on.
+    ListenMicLost {
+        id: String,
+        why: listen::MicLost,
+        at: u64,
+    },
     /// The user's "Transcribe a window…": the picker lists `apps` (the shell's reading of the
     /// apps that can play sound), and a pick starts transcript `id` at `at`, or later.
     ListenPicker {
@@ -4006,6 +4012,7 @@ impl Action {
             | Action::ListenHeard { .. }
             | Action::ListenWindows { .. }
             | Action::ListenEnded { .. }
+            | Action::ListenMicLost { .. }
             | Action::ListenPicker { .. }
             | Action::ListenPast { .. }
             | Action::ListenOpenPast { .. }
@@ -4352,6 +4359,7 @@ impl Action {
             | Action::ListenHeard { .. }
             | Action::ListenWindows { .. }
             | Action::ListenEnded { .. }
+            | Action::ListenMicLost { .. }
             | Action::ListenPicker { .. }
             | Action::ListenPast { .. }
             | Action::ListenOpenPast { .. }
@@ -6810,6 +6818,7 @@ impl Model {
             | Action::ListenHeard { .. }
             | Action::ListenWindows { .. }
             | Action::ListenEnded { .. }
+            | Action::ListenMicLost { .. }
             | Action::ListenPast { .. }
                 if origin == Origin::Socket =>
             {
@@ -10727,6 +10736,7 @@ impl Model {
             | Action::ListenHeard { .. }
             | Action::ListenWindows { .. }
             | Action::ListenEnded { .. }
+            | Action::ListenMicLost { .. }
             | Action::ListenPicker { .. }
             | Action::ListenPast { .. }
             | Action::ListenOpenPast { .. }) => self.listen_act(action, effects),
@@ -14604,6 +14614,7 @@ impl Model {
             self.brief_hosts = brief_hosts(started);
             self.legacy_models = legacy_models(started);
             self.dispatcher_mode = dispatcher_mode(started);
+            self.listen.mic = started.transcribe_mic.unwrap_or(true);
             self.desktop.arrange = started.desktop_arrange.unwrap_or(true);
             self.curtain_noted = started.curtain_noted.unwrap_or(false);
         }
@@ -14621,6 +14632,7 @@ impl Model {
         self.act(Action::SessionsRange { range: settings.sessions_range.unwrap_or_default() }, effects);
         self.act(Action::SessionQuiet { ms: settings.quiet_ms() }, effects);
         self.opacity = settings.opacity();
+        self.listen.mic = settings.transcribe_mic.unwrap_or(true);
         self.city_beside_task = settings.city_beside_task.unwrap_or(true);
         self.curtain_noted = settings.curtain_noted.unwrap_or(false);
         // For app panes from now: a level set is kept.
@@ -16065,6 +16077,7 @@ mod tests {
         Action::ListenHeard { .. },
         Action::ListenWindows { .. },
         Action::ListenEnded { .. },
+        Action::ListenMicLost { .. },
         Action::ListenPicker { .. },
         Action::ListenPast { .. },
         Action::ListenOpenPast { .. },
@@ -16642,6 +16655,7 @@ mod tests {
             Action::ListenHeard { id: text(), lines: Vec::new() },
             Action::ListenWindows { id: text(), windows: Vec::new(), at: 0 },
             Action::ListenEnded { id: text(), why: listen::Ended::AppQuit, at: 0 },
+            Action::ListenMicLost { id: text(), why: listen::MicLost::Denied, at: 0 },
             Action::ListenPicker { apps: Vec::new(), id: text(), at: 0 },
             Action::ListenPast { files: Vec::new(), today: text() },
             Action::ListenOpenPast { name: None },
@@ -16753,6 +16767,7 @@ mod tests {
             | Action::ListenHeard { .. }
             | Action::ListenWindows { .. }
             | Action::ListenEnded { .. }
+            | Action::ListenMicLost { .. }
             | Action::ListenPast { .. }
                 if origin == Origin::Socket =>
             {

@@ -2903,6 +2903,11 @@ const MAKERS: &[Make] = &[
         why: g.rng.pick(&[crate::listen::Ended::AppQuit, crate::listen::Ended::StreamFailed]),
         at: g.time(),
     },
+    |g| Action::ListenMicLost {
+        id: g.listen_id(),
+        why: g.rng.pick(&[crate::listen::MicLost::Denied, crate::listen::MicLost::Changed]),
+        at: g.time(),
+    },
     // Window titles carry the heard marker: a title must never reach the state either.
     |g| {
         let apps = (0..g.rng.pick(&[0, 1, 3]))
@@ -7199,6 +7204,11 @@ impl Run {
                                 ensure!(!text.is_empty(), "an empty line written")
                             }
                             crate::listen::Record::Paused { .. } => {}
+                            // The mic's loss, said by the shell, into a file of a transcript that heard it.
+                            crate::listen::Record::MicOff { .. } => {
+                                let lost = matches!(action, Action::ListenMicLost { .. }) && origin == Origin::System;
+                                ensure!(lost && !armed_before, "{action:?} wrote a mic's loss")
+                            }
                             // A meeting's line comes with the clock, never with what was heard.
                             crate::listen::Record::Meeting(_) => {
                                 ensure!(matches!(action, Action::Tick { .. }), "{action:?} wrote a meeting's line")

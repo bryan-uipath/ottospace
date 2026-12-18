@@ -132,7 +132,7 @@ impl Writer {
 /// temporary file in the same folder renamed over it; with no line and no start, the file goes.
 /// Ends when the transcript does, or when ottospace quits (the header then says it is still on:
 /// read as ended at its last line).
-fn write(receiver: mpsc::Receiver<Vec<Record>>, mut made: File, path: PathBuf, head: Head) {
+fn write(receiver: mpsc::Receiver<Vec<Record>>, mut made: File, path: PathBuf, mut head: Head) {
     let mut body = String::new();
     let failed = |what: &str, err: io::Error| {
         crate::trace::record(
@@ -158,6 +158,10 @@ fn write(receiver: mpsc::Receiver<Vec<Record>>, mut made: File, path: PathBuf, h
             }
             // A line that fails to write is not traced: when one is written says when someone spoke.
             record => {
+                // The end's header says it: appended lines cannot change the one written.
+                if matches!(record, Record::MicOff { .. }) {
+                    head.mic = false;
+                }
                 let Some(line) = file::line(&record, &zone_offset) else { continue };
                 let _ = made.write_all(line.as_bytes()).and_then(|()| made.flush());
                 body += &line;

@@ -143,6 +143,31 @@ impl Ended {
     }
 }
 
+/// Why a transcript stopped hearing the mic: the app's lines go on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MicLost {
+    /// The user said no, or System Settings does.
+    Denied,
+    NoInput,
+    /// Another input (a headset plugged in).
+    Changed,
+    /// It or its recogniser failed.
+    Failed,
+}
+
+impl MicLost {
+    /// Why, in the file and on the toast.
+    pub fn said(self) -> &'static str {
+        match self {
+            MicLost::Denied => "ottospace may not use the microphone (System Settings, Privacy & Security, Microphone)",
+            MicLost::NoInput => "no microphone",
+            MicLost::Changed => "the microphone changed",
+            MicLost::Failed => "the microphone failed",
+        }
+    }
+}
+
 /// A line the shell heard, `start_ms` into this run of the streams. The shell hands them over in
 /// batches on a fixed tick, so when a client's reply moves says nothing of when someone spoke.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -166,6 +191,8 @@ pub enum Record {
     Paused { at: u64, ms: u64 },
     /// A meeting on the calendar began while it was on: a line at its start.
     Meeting(file::Meeting),
+    /// The mic stopped being heard at `at`: a line, and the header says `Microphone: off`.
+    MicOff { at: u64, why: MicLost },
     /// It ended at `at`: the header is written again with the end.
     End { at: u64 },
     /// It never began: the streams did not start. The file, with no line, goes.
@@ -283,8 +310,15 @@ impl Listen {
     /// The lines still being heard kept as they stand, at `at`: a pause or an end cuts them off,
     /// and the recogniser's best guess is worth more than nothing. Their records for the file.
     pub fn settle(&mut self, at: u64) -> Vec<Record> {
+        self.settle_of(at, |_| true)
+    }
+
+    /// `settle` of the speakers `whose` alone: the mic's at its loss.
+    pub fn settle_of(&mut self, at: u64, whose: impl Fn(Speaker) -> bool) -> Vec<Record> {
         let into = self.elapsed(at);
-        let records = std::mem::take(&mut self.volatile).into_iter().map(|(from, text)| {
+        let (settled, kept) = std::mem::take(&mut self.volatile).into_iter().partition(|(from, _)| whose(*from));
+        self.volatile = kept;
+        let records = settled.into_iter().map(|(from, text): (Speaker, String)| {
             self.rows.push_back(Row::Heard { from, at: into, text: text.clone() });
             Record::Line { from, at, text }
         });
@@ -311,6 +345,8 @@ pub struct Listening {
     pub lost: Option<PaneId>,
     /// The apps the picker last listed (`ListenPicker`): a pick names one by its pid. Not in the state.
     pub apps: Vec<SoundApp>,
+    /// A start hears the mic too (`transcribe_mic`, told on each settings read). Not in the state.
+    pub mic: bool,
 }
 
 /// `transcripts` in the state: today's finished ones (`file::today`), by file name, start and

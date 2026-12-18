@@ -441,7 +441,8 @@ Design note: `docs/ai/attention/plan.md`.
   `{"type":"result","result":"<the decision>"}` line; `OTTOSPACE_BRIEFER_MODEL` names the dispatcher's model. With none, a test run keeps no router.
 - `OTTOSPACE_LISTEN_FIXTURE=<file.jsonl>` (read only under `OTTOSPACE_E2E`) is a transcript's sound:
   timed lines (`{"after_ms":300,"from":"them","text":"made-up words","final":true}`) replayed as
-  what was heard, and a terminal pane may then be a source (a test run hosts no app). With none, a
+  what was heard, and a terminal pane may then be a source (a test run hosts no app);
+  `{"after_ms":100,"mic_lost":"denied"}` the mic lost as the shell would say it (`ListenMicLost`). With none, a
   test run's start fails with "no audio source in a test run": never SCK, the mic or real audio.
   `listen_end` (`"why"`: `app_quit`, `stream_failed`) ends the one on as the shell would; the state's
   `listen_lines` (the drawer's rows) and `listen_rects` (where its controls are drawn) are null

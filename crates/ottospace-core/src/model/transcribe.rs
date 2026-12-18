@@ -3,7 +3,7 @@
 
 use super::{Action, Effect, Field, Kind, MAX_FILTER, Model, PaneId, PickItem, Picker};
 use crate::layout::Axis;
-use crate::listen::{self, Record, Source, Status};
+use crate::listen::{self, Record, Source, Speaker, Status};
 
 impl Model {
     /// Why `pane` cannot be heard now, if it cannot. An app pane, where the recogniser is here
@@ -213,11 +213,22 @@ impl Model {
             // A batch, on the shell's fixed tick, empty or not: the file's write is one effect either way,
             // so neither the reply nor the trace says when someone spoke.
             Action::ListenHeard { id, lines } => {
-                if self.listen.on.as_ref().is_some_and(|on| on.id == id) {
-                    let mut records: Vec<Record> = lines
-                        .into_iter()
-                        .filter_map(|line| self.listen.heard(&id, line.from, line.start_ms, &line.text, line.is_final))
-                        .collect();
+                if let Some(on) = self.listen.on.as_ref().filter(|on| on.id == id) {
+                    // Between meetings the user's words (the room) are not heard: only the app's
+                    // final words after the cut begin a file, and the user's after them are its.
+                    let mut room = on.session.armed;
+                    let mut records = Vec::new();
+                    for line in lines {
+                        if room.is_some() && line.from == Speaker::Me {
+                            continue;
+                        }
+                        let heard = self.listen.heard(&id, line.from, line.start_ms, &line.text, line.is_final);
+                        let Some(record) = heard else { continue };
+                        if matches!((&record, room), (Record::Line { at, .. }, Some(cut)) if *at > cut) {
+                            room = None;
+                        }
+                        records.push(record);
+                    }
                     self.listen_next_file(&mut records);
                     effects.push(Effect::ListenWrite { id, records });
                 }
@@ -226,6 +237,18 @@ impl Model {
             // The shell that reports the end says why on the toast (`Ended::said`).
             Action::ListenFailed { id, .. } => {
                 self.listen_end(Some(&id), None, effects);
+            }
+            Action::ListenMicLost { id, why, at } => {
+                let Some(on) = self.listen.on.as_mut().filter(|on| on.id == id && on.mic) else { return };
+                on.mic = false;
+                // What the mic was hearing is kept, before the line. No file is open between
+                // meetings (and the mic heard nothing there): the next one's header says it.
+                if on.session.armed.is_none() {
+                    let mut records = on.settle_of(at.max(on.started), |from| from == Speaker::Me);
+                    records.push(Record::MicOff { at, why });
+                    effects.push(Effect::ListenWrite { id, records });
+                }
+                effects.push(Effect::Notice { text: format!("Transcript hears the app alone: {}", why.said()) });
             }
             Action::ListenEnded { id, why, at } => {
                 let pane = self.listen.pane().filter(|_| self.listen.on.as_ref().is_some_and(|on| on.id == id));
@@ -245,6 +268,7 @@ impl Model {
         if let Some(why) = refused {
             return effects.push(Effect::Notice { text: why.into() });
         }
+        let mic = mic || self.listen.mic;
         let (head, meetings) = self.listen_file_head(source, mic, at);
         // The source pane's window is its meeting's.
         let picked = match source.pane().and_then(|pane| self.pane(pane)).map(|pane| &pane.kind) {
@@ -411,6 +435,21 @@ mod tests {
 
     fn status(m: &Model) -> Option<Status> {
         m.listen.on.as_ref().map(|on| on.status)
+    }
+
+    /// `transcribe_mic` (default true) makes every start hear the mic: `me` lines, `Microphone: on`.
+    #[test]
+    fn the_settings_say_whether_a_start_hears_the_mic() {
+        // A wrong key elsewhere at start: the rest still applies.
+        let wrong = [(r#"{"nope": 1}"#, true), (r#"{"transcribe_mic": false, "nope": 1}"#, false)];
+        for (text, mic) in [("{}", true), (r#"{"transcribe_mic": false}"#, false)].into_iter().chain(wrong) {
+            let mut m = model();
+            m.update(Action::SettingsRead { text: text.into(), written: false }.sent_by(Origin::System));
+            let effects = m.update(start(2).sent_by(Origin::User));
+            assert!(effects.contains(&Effect::ListenOpen { id: "t2".into(), source: Source::Pane(2), mic }), "{text}");
+            let Some(Effect::ListenWrite { records, .. }) = effects.first() else { panic!("{effects:?}") };
+            assert!(matches!(&records[..], [Record::Begin(head)] if head.mic == mic), "{text}");
+        }
     }
 
     #[test]
@@ -1045,6 +1084,74 @@ mod tests {
         assert!(over.contains(&Effect::Notice { text: listen::ARMED_ENDED.into() }), "{over:?}");
         assert!(over.contains(&Effect::ListenClose { id: "t2".into() }), "{over:?}");
         assert_eq!(m.listen.on, None);
+    }
+
+    /// Between meetings the mic hears the room: its words begin no file and keep none waiting. The
+    /// app's words do, and the user's after them are the new file's.
+    #[test]
+    fn between_meetings_only_the_apps_words_begin_a_file() {
+        let mut m = model();
+        m.update(start(2));
+        m.update(Action::ListenBegan { id: "t2".into(), at: 1_000 }.sent_by(Origin::System));
+        let look = |windows: &[u32], at| Action::ListenWindows { id: "t2".into(), windows: windows.to_vec(), at };
+        m.update(look(&[50, 7], 2_000).sent_by(Origin::System));
+        m.update(look(&[50], 60_000).sent_by(Origin::System));
+        m.update(look(&[50], 70_000).sent_by(Origin::System));
+        let line = |from, start_ms, is_final| Heard { from, start_ms, text: "made-up".into(), is_final };
+        let heard =
+            |m: &mut Model, lines| m.update(Action::ListenHeard { id: "t2".into(), lines }.sent_by(Origin::System));
+        let room = vec![line(Speaker::Me, 80_000, true), line(Speaker::Me, 81_000, false)];
+        assert_eq!(heard(&mut m, room), [Effect::ListenWrite { id: "t2".into(), records: vec![] }]);
+        assert!(m.listen.on.as_ref().is_some_and(|on| on.session.armed.is_some() && on.volatile().count() == 0));
+        let none = || [Effect::ListenWrite { id: "t2".into(), records: vec![] }];
+        // The app's words still being heard, or a late final of before the cut, begin none.
+        let partial = vec![line(Speaker::Them, 82_000, false), line(Speaker::Me, 83_000, true)];
+        assert_eq!(heard(&mut m, partial), none());
+        let late =
+            vec![line(Speaker::Them, 68_000, true), line(Speaker::Me, 84_000, true), line(Speaker::Me, 85_000, false)];
+        assert_eq!(heard(&mut m, late), none());
+        assert!(m.listen.on.as_ref().is_some_and(|on| on.session.armed.is_some()));
+        assert!(m.listen.on.as_ref().is_some_and(|on| on.volatile().all(|(from, _)| *from == Speaker::Them)));
+        let call =
+            vec![line(Speaker::Me, 90_000, true), line(Speaker::Them, 91_000, true), line(Speaker::Me, 92_000, true)];
+        let begun = heard(&mut m, call);
+        let [Effect::ListenWrite { records, .. }] = begun.as_slice() else { panic!("{begun:?}") };
+        let froms: Vec<Speaker> =
+            records.iter().filter_map(|r| if let Record::Line { from, .. } = r { Some(*from) } else { None }).collect();
+        assert!(matches!(records.first(), Some(Record::Begin(_))), "{records:?}");
+        assert_eq!(froms, [Speaker::Them, Speaker::Me]);
+    }
+
+    /// The mic denied, gone or failed: a line in the file, the header off, a toast saying why; the
+    /// transcript goes on. Once: it is off after. Only the shell says so.
+    #[test]
+    fn a_mic_lost_is_said_once_and_the_transcript_goes_on() {
+        let mut m = model();
+        m.update(Action::ListenStart { source: Source::Pane(2), mic: true, id: "t2".into(), at: 1_000 });
+        m.update(Action::ListenBegan { id: "t2".into(), at: 1_000 }.sent_by(Origin::System));
+        let partial = |from| Heard { from, start_ms: 3_000, text: "made-up partial".into(), is_final: false };
+        let lines = vec![partial(Speaker::Them), partial(Speaker::Me)];
+        m.update(Action::ListenHeard { id: "t2".into(), lines }.sent_by(Origin::System));
+        let lost = Action::ListenMicLost { id: "t2".into(), why: listen::MicLost::Denied, at: 5_000 };
+        assert_eq!(m.update(lost.clone().sent_by(Origin::User)), []);
+        let effects = m.update(lost.clone().sent_by(Origin::System));
+        // What the mic was hearing is kept before the line; the app's goes on being heard.
+        let kept = Record::Line { from: Speaker::Me, at: 5_000, text: "made-up partial".into() };
+        let record = Record::MicOff { at: 5_000, why: listen::MicLost::Denied };
+        let notice = format!("Transcript hears the app alone: {}", listen::MicLost::Denied.said());
+        let write = Effect::ListenWrite { id: "t2".into(), records: vec![kept, record] };
+        assert_eq!(effects, [write, Effect::Notice { text: notice }]);
+        assert_eq!(m.listen.on.as_ref().map(|on| (on.mic, on.status)), Some((false, Status::On)));
+        assert_eq!(m.update(lost.sent_by(Origin::System)), [], "said once");
+        // A later stop writes the app's words still being heard, never the mic's again.
+        let stopped = m.update(Action::ListenStop { at: 600_000 });
+        let records = stopped.iter().flat_map(|e| match e {
+            Effect::ListenWrite { records, .. } => records.clone(),
+            _ => Vec::new(),
+        });
+        let froms: Vec<Speaker> =
+            records.filter_map(|r| if let Record::Line { from, .. } = r { Some(from) } else { None }).collect();
+        assert_eq!(froms, [Speaker::Them], "{stopped:?}");
     }
 
     #[test]

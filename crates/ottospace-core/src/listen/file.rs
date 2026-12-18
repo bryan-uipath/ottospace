@@ -190,6 +190,7 @@ pub fn line(record: &Record, offset: &dyn Fn(u64) -> i64) -> Option<String> {
         Record::Meeting(each) => {
             Some(format!("- {} *calendar*: {}\n", clock(each.start, offset(each.start)), meeting(each, offset)))
         }
+        Record::MicOff { at, why } => Some(format!("- {} *microphone off*: {}\n", clock(*at, offset(*at)), why.said())),
         Record::Begin(_) | Record::End { .. } | Record::Failed => None,
     }
 }

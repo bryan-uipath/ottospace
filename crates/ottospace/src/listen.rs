@@ -53,6 +53,9 @@ struct Said {
     level: Option<f32>,
     #[serde(default)]
     windows: Option<Vec<u32>>,
+    /// The mic stops being heard, as the real one's loss would say.
+    #[serde(default)]
+    mic_lost: Option<listen::MicLost>,
     #[serde(flatten)]
     heard: Option<Heard>,
 }
@@ -102,8 +105,10 @@ fn read_fixture(path: &str) -> Result<VecDeque<Said>, String> {
     let said = |line: &str| -> Result<Said, String> {
         let said: Said = serde_json::from_str(line).map_err(|why| format!("the fixture: {why}"))?;
         // A flattened `Option` takes words it cannot read as none: `"from":"Them"` is a mistake, not a pause.
-        match (&said.level, &said.heard, &said.windows) {
-            (None, None, None) => Err(format!("the fixture: neither a level, words nor windows: {line}")),
+        match (&said.level, &said.heard, &said.windows, &said.mic_lost) {
+            (None, None, None, None) => {
+                Err(format!("the fixture: neither a level, words, windows nor mic_lost: {line}"))
+            }
             _ => Ok(said),
         }
     };
@@ -343,18 +348,21 @@ impl Workspace {
     /// Before the user's Pause or Stop: what was heard since the last batch goes to the core now,
     /// so none of it is lost. At the user's act, not when someone spoke.
     pub(crate) fn listen_flush(&mut self, window: &Window, cx: &mut Context<Self>) {
-        if let Some(action) = self.listen_rest() {
+        for action in self.listen_rest() {
             self.dispatch(action, Origin::System, window, cx);
         }
     }
 
-    /// The batch of what was heard and not yet handed over, if one is on.
-    fn listen_rest(&mut self) -> Option<Action> {
-        let feed = self.listen_feed.as_mut()?;
+    /// The batch of what was heard and not yet handed over, if one is on, then the mic's loss.
+    fn listen_rest(&mut self) -> Vec<Action> {
+        let Some(feed) = self.listen_feed.as_mut() else { return Vec::new() };
         let mut lines = std::mem::take(&mut feed.pending);
-        // Its lines only: a failure waits for the next frame, which ends it.
-        lines.extend(feed.live.as_ref().map(Live::take_lines).unwrap_or_default());
-        Some(Action::ListenHeard { id: feed.id.clone(), lines })
+        // Its lines and the mic's loss only: a failure waits for the next frame, which ends it.
+        let (heard, mic_lost) = feed.live.as_ref().map(Live::take_lines).unwrap_or_default();
+        lines.extend(heard);
+        let id = feed.id.clone();
+        let lost = mic_lost.map(|why| Action::ListenMicLost { id: id.clone(), why, at: now_ms() });
+        [Action::ListenHeard { id, lines }].into_iter().chain(lost).collect()
     }
 
     /// ottospace is quitting: the one on ends now, as when its app quits, with what was heard and
@@ -363,7 +371,7 @@ impl Workspace {
         std::mem::take(&mut self.listen_ending).into_iter().for_each(listen_file::Writer::finish);
         let Some(id) = self.model.listen.on.as_ref().map(|on| on.id.clone()) else { return };
         let mut effects: Vec<Effect> =
-            self.listen_rest().map(|rest| self.model.update(rest.sent_by(Origin::System))).unwrap_or_default();
+            self.listen_rest().into_iter().flat_map(|rest| self.model.update(rest.sent_by(Origin::System))).collect();
         let ended = Action::ListenEnded { id, why: listen::Ended::AppQuit, at: now_ms() };
         effects.extend(self.model.update(ended.sent_by(Origin::System)));
         // Each write as usual (a session's next file is made here too); then every file that
@@ -424,9 +432,10 @@ impl Workspace {
                         Err(why) => Err(why),
                     };
                     let on = |this: &Workspace| this.model.listen.on.as_ref().is_some_and(|on| on.id == id);
+                    let mic = this.update(cx, |this, _| this.listen_mic()).unwrap_or(false);
                     let live = match ready {
                         Ok(()) if !this.update(cx, |this, _| on(this)).unwrap_or(false) => Err("stopped".into()),
-                        Ok(()) => cx.background_executor().spawn(async move { Live::start(pid, ear) }).await,
+                        Ok(()) => cx.background_executor().spawn(async move { Live::start(pid, ear, mic) }).await,
                         Err(why) => Err(why),
                     };
                     live.map(|live| (VecDeque::new(), Some(live), Some((pid, ear))))
@@ -447,6 +456,11 @@ impl Workspace {
             }
         })
         .detach();
+    }
+
+    /// The one on hears the mic too.
+    fn listen_mic(&self) -> bool {
+        self.model.listen.on.as_ref().is_some_and(|on| on.mic)
     }
 
     /// Where the sound of `id` comes from, or why there is none.
@@ -543,7 +557,8 @@ impl Workspace {
             if !this.update(cx, |this, _| wanted(this)).unwrap_or(false) {
                 return;
             }
-            let live = cx.background_executor().spawn(async move { Live::start(pid, ear) }).await;
+            let mic = this.update(cx, |this, _| this.listen_mic()).unwrap_or(false);
+            let live = cx.background_executor().spawn(async move { Live::start(pid, ear, mic) }).await;
             let _ = this.update_in(cx, |this, window, cx| match (wanted(this), live) {
                 (true, Ok(live)) => {
                     if let Some(feed) = this.listen_feed.as_mut() {
@@ -588,6 +603,7 @@ impl Workspace {
         if let Some(audio) = feed.live.as_mut().filter(|_| batch).and_then(|live| live.tick(now)) {
             cx.background_executor().spawn(async move { listen_live::refresh(&audio) }).detach();
         }
+        let mut mic_lost = None;
         if let Some(taken) = feed.live.as_ref().map(Live::take) {
             if let Some(meter) = self.listen_meter.as_mut() {
                 if let Some(level) = taken.level {
@@ -598,6 +614,11 @@ impl Workspace {
                 }
             }
             feed.pending.extend(taken.lines);
+            mic_lost = taken.mic_lost;
+            // A lost mic records no more: its engine stops off the main thread.
+            if let Some(mic) = mic_lost.and_then(|_| feed.live.as_mut()).and_then(Live::close_mic) {
+                cx.background_executor().spawn(async move { drop(mic) }).detach();
+            }
             if let Some(why) = taken.failed {
                 self.listen_stream_lost(id, why, window, cx);
                 return false;
@@ -633,6 +654,7 @@ impl Workspace {
                 meter.level(level, now);
             }
             looks.extend(said.windows);
+            mic_lost = said.mic_lost.or(mic_lost);
             if let Some(heard) = said.heard {
                 feed.pending.push(Heard { start_ms: feed.run_ms, ..heard });
                 if let Some(meter) = self.listen_meter.as_mut() {
@@ -640,9 +662,19 @@ impl Workspace {
                 }
             }
             feed.due = feed.lines.front().map(|next| due + Duration::from_millis(next.after_ms));
+            // The loss goes after what came before it and before what comes after: the next frame's.
+            if mic_lost.is_some() {
+                break;
+            }
         }
         for windows in looks {
             self.dispatch(Action::ListenWindows { id: id.into(), windows, at: now_ms() }, Origin::System, window, cx);
+        }
+        if let Some(why) = mic_lost {
+            // What was heard before it goes first: the file's line follows the words.
+            let lines = self.listen_feed.as_mut().map(|feed| std::mem::take(&mut feed.pending)).unwrap_or_default();
+            self.dispatch(Action::ListenHeard { id: id.into(), lines }, Origin::System, window, cx);
+            self.dispatch(Action::ListenMicLost { id: id.into(), why, at: now_ms() }, Origin::System, window, cx);
         }
         let Some(feed) = self.listen_feed.as_mut().filter(|feed| feed.id == id) else { return false };
         if batch {
