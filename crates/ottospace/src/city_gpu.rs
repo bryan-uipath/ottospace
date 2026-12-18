@@ -334,22 +334,23 @@ pub struct Boxes {
 
 impl Boxes {
     pub fn new(scene: &Scene, glass: bool) -> Self {
-        Self::for_city(scene, glass, &Default::default(), &[])
+        Self::for_city(scene, glass, &Default::default(), &Default::default(), &scene.blocks)
     }
 
     pub fn for_city(
         scene: &Scene,
         glass: bool,
         plan: &ottospace_core::atlas::Atlas,
-        files: &[ottospace_core::review::File],
+        changes: &crate::city::Changes,
+        uncut: &[Block],
     ) -> Self {
         let delays = scene.rise_delays();
         let review = !scene.changes.is_empty();
-        let by_path: HashMap<_, _> = files.iter().map(|f| (f.path.as_str(), f)).collect();
+        let changed = |i: usize| scene.changes.get(i).is_some_and(Option::is_some);
         let ground = 0x111115;
         let tint = |i: usize| {
             let original = scene.tints.get(i).copied().flatten();
-            if review && matches!(scene.blocks[i].kind, Kind::Building | Kind::Lit(_)) {
+            if review && (scene.blocks[i].kind == Kind::Building || changed(i)) {
                 original.map(|(top, edge)| {
                     let dim = |c: u32| ottospace_core::palette::dim(ottospace_core::palette::dim(c, ground), ground);
                     (dim(top), dim(edge))
@@ -358,8 +359,6 @@ impl Boxes {
                 original
             }
         };
-        let see_through =
-            |b: &Block| (glass || review) && b.kind == Kind::Building || review && matches!(b.kind, Kind::Lit(_));
         // Each building's strata, by block: they come in the blocks' order.
         let mut strata: HashMap<usize, &[Layer]> = HashMap::new();
         if !review {
@@ -379,17 +378,20 @@ impl Boxes {
         };
         // The ground is the grid's (`vs_grid`): no box.
         for (i, b) in scene.blocks.iter().enumerate().filter(|(_, b)| b.kind != Kind::Ground) {
-            let alpha = match see_through(b) {
+            let see_through = (glass || review) && b.kind == Kind::Building || changed(i);
+            let alpha = match see_through {
                 true if review => DIMMED_GLASS,
                 true => GLASS,
                 false => 1.,
             };
             // One solid inset inside the glass envelope. Picking keeps the full building.
-            if scene.changes.get(i).is_some_and(Option::is_some)
+            if changed(i)
                 && let Some(place) = b.place.and_then(|at| plan.places.get(at))
                 && !place.group
-                && let Some(file) = by_path.get(place.id.trim_end_matches('/'))
+                && let Some(file) = changes.file(&place.id)
             {
+                // The fitted camera can cut a tower down. Cache its full height and clip on draw.
+                let b = &uncut[i];
                 let (side, height) = file.inset(place.lines, place.strata.len());
                 let mut inset = Block { kind: Kind::Building, ..*b };
                 for axis in [0, 2] {
@@ -402,10 +404,15 @@ impl Boxes {
                 let tint = (colour, ottospace_core::palette::dim(colour, 0xffffff));
                 boxes.insets.push((i, instance(&inset, delays[i], Some(tint), 1., b.min[1], None)));
             }
-            if review && see_through(b) {
+            // Its cap's colour on each part; its height where it stands (`placed`).
+            let cap = scene.caps.get(i).copied().flatten().filter(|_| !changed(i)).map(|kind| {
+                let [r, g, b] = rgb(kind.colour());
+                [r, g, b, 1.]
+            });
+            if review && see_through {
                 let shell = Block { kind: Kind::Building, ..*b };
                 boxes.glass.push(boxes.base.len() as u32);
-                boxes.base.push(instance(&shell, delays[i], tint(i), alpha, b.min[1], None));
+                boxes.base.push(instance(&shell, delays[i], tint(i), alpha, b.min[1], cap));
                 boxes.owner.push(i as u32);
                 boxes.layer.push(None);
                 boxes.above.push(f32::INFINITY);
@@ -419,17 +426,12 @@ impl Boxes {
                 .map(|l| (Some(l.y), l.colour.map(|c| (c, ottospace_core::palette::dim(c, 0xffffff))).or(tint(i))));
             let whole = std::iter::once((None, tint(i)));
             let parts: Vec<_> = if layers.is_empty() { whole.collect() } else { slices.collect() };
-            // Its cap's colour on each part; its height where it stands (`placed`).
-            let cap = scene.caps.get(i).copied().flatten().filter(|_| !review).map(|kind| {
-                let [r, g, b] = rgb(kind.colour());
-                [r, g, b, 1.]
-            });
             let starts = layers.iter().skip(1).map(|l| l.y[0]).chain([f32::INFINITY]);
             let starts: Vec<f32> = if layers.is_empty() { vec![f32::INFINITY] } else { starts.collect() };
             for ((y, colours), above) in parts.into_iter().zip(starts) {
                 boxes.above.push(above);
                 let at = boxes.base.len() as u32;
-                if see_through(b) {
+                if see_through {
                     boxes.glass.push(at)
                 } else {
                     boxes.solid.push(at)
@@ -1195,12 +1197,18 @@ pub(crate) mod tests {
             binary: false,
         };
         scene.changes = ottospace_core::review::block_changes(&plan, &scene.blocks, std::slice::from_ref(&file));
-        let boxes = Boxes::for_city(&scene, false, &plan, &[file]);
+        let changes = crate::city::Changes::of(&[file], None);
+        let uncut = scene.blocks.clone();
+        for b in &mut scene.blocks {
+            b.max[1] = (b.min[1] + b.max[1]) / 2.;
+        }
+        let boxes = Boxes::for_city(&scene, false, &plan, &changes, &uncut);
         assert_eq!((boxes.glass.len(), boxes.insets.len()), (1, 1));
         let (i, inset) = boxes.insets[0];
         let b = &scene.blocks[i];
         assert!((inset[3] - inset[0] - (b.max[0] - b.min[0]) / 2.).abs() < 1e-5);
         assert_eq!(inset[1], b.min[1]);
+        assert_eq!(inset[4], uncut[i].max[1]);
     }
 
     /// Renders made-up repositories and writes each into the folder `CITY_PICTURE` names, as a

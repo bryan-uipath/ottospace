@@ -601,12 +601,22 @@ pub(crate) struct Changes {
 
 impl Changes {
     /// The core's `files`, the copy kept if it is of them.
-    fn of(files: &[ottospace_core::review::File], kept: Option<&Changes>) -> Changes {
+    pub(crate) fn of(files: &[ottospace_core::review::File], kept: Option<&Changes>) -> Changes {
         let at = files.as_ptr() as usize;
         match kept {
             Some(kept) if kept.at == at && kept.files.len() == files.len() => kept.clone(),
-            _ => Changes { at, files: files.into() },
+            _ => {
+                let mut files = files.to_vec();
+                files.sort_unstable_by(|a, b| a.path.cmp(&b.path));
+                Changes { at, files: files.into() }
+            }
         }
+    }
+
+    pub(crate) fn file(&self, id: &str) -> Option<&ottospace_core::review::File> {
+        let path = id.strip_suffix('/').unwrap_or(id);
+        let i = self.files.binary_search_by(|f| f.path.as_str().cmp(path)).ok()?;
+        self.files.get(i)
     }
 
     fn is_empty(&self) -> bool {
@@ -1407,7 +1417,7 @@ fn make(
     let boxes = boxes.unwrap_or_else(|| {
         scene.tints = tints.clone();
         scene.caps = if key.kinds { city_kinds::caps(plan, &scene.blocks) } else { Vec::new() };
-        Arc::new(Boxes::for_city(&scene, key.glass, plan, &key.changes.files))
+        Arc::new(Boxes::for_city(&scene, key.glass, plan, &key.changes, &layout.blocks))
     });
     let tree = tree.unwrap_or_else(|| {
         let tree = lod::Tree::new(plan, &layout.blocks);
@@ -1739,7 +1749,10 @@ fn changes(made: &Made, [x, y, w, h]: [f32; 4], cursor: Option<[f32; 4]>) -> ser
 /// How many buildings drawn each kind's cap (`city_kinds`), by its name: never a path.
 fn kinds(made: &Made) -> serde_json::Value {
     let caps = city_kinds::caps(&made.plan, &made.scene.blocks);
-    let shown = caps.iter().enumerate().filter(|(i, _)| made.scene.is_shown(*i));
+    let shown = caps
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| made.scene.is_shown(*i) && made.scene.changes.get(*i).is_none_or(Option::is_none));
     let mut counts = serde_json::Map::new();
     for kind in city_kinds::ALL {
         counts.insert(kind.name().into(), shown.clone().filter(|(_, c)| **c == Some(kind)).count().into());
@@ -4241,7 +4254,7 @@ fn beacon(
     let lead = tag.as_ref().map_or(px(0.), |tag| px(SWATCH + 4. + 8.) + tag.width);
     let most = (most - lead).max(px(40.));
     let mut text: String = place.id.chars().map(|c| if c.is_control() { '?' } else { c }).collect();
-    if !folder && let Some(file) = made.key.changes.files.iter().find(|f| f.path == place.id) {
+    if !folder && let Some(file) = made.key.changes.file(&place.id) {
         if file.commits > 0 {
             text.push_str(&format!(" · {} commit{}", file.commits, if file.commits == 1 { "" } else { "s" }));
         }
