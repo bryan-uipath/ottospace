@@ -366,6 +366,27 @@ mod tests {
         assert_eq!(Tokens::default().bars(4), (Vec::new(), Vec::new()));
     }
 
+    /// History's look at a session nothing holds: ended at its file's last change. One another
+    /// process holds, or the look closed: not ended.
+    #[test]
+    fn a_looked_at_session_ends_at_its_files_last_change_while_nothing_holds_it() {
+        use crate::activity::Ended;
+        use crate::model::{Action, Model};
+        use crate::talk::Subject;
+        let mut m = Model::default();
+        let held = Found { held: true, ..found("b", Some(9)) };
+        m.update(Action::SetHistory {
+            on: true,
+            listed: vec![Found { started: Some(1), ..found("a", Some(5)) }, held],
+        });
+        let (a, b) = ["a", "b"].map(|id| Subject::Session { runner: "claude".into(), id: id.into() }).into();
+        assert_eq!(m.watched_ended(&a), None, "not looked at");
+        m.update(Action::HistoryOpen { runner: "claude".into(), id: "a".into() });
+        assert_eq!(m.watched_ended(&a), Some(Ended { started: Some(1), at: 5 }));
+        m.update(Action::HistoryOpen { runner: "claude".into(), id: "b".into() });
+        assert_eq!((m.watched_ended(&a), m.watched_ended(&b)), (None, None), "another process holds it");
+    }
+
     /// A task's session, looked at from History: the look stays (a glance at a task's session
     /// otherwise gives way to the space's conversation).
     #[test]

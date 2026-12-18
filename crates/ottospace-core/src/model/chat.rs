@@ -1009,6 +1009,21 @@ impl Model {
         self.watch_target().is_some_and(|(watched, ..)| watched == *subject)
     }
 
+    /// The watched session's start and last change, while nothing holds it: it ended. None while
+    /// another process holds it, or one ottospace runs.
+    pub fn watched_ended(&self, subject: &Subject) -> Option<crate::activity::Ended> {
+        if !self.watching(subject) || self.agent_runs(subject) {
+            return None;
+        }
+        let (runner, id) = self.session_of(subject)?;
+        let found = match self.history_inspects(subject) {
+            true => self.history.find(&runner, &id),
+            false => self.facts(&runner, &id).flatten(),
+        }?;
+        let at = found.last_activity.filter(|_| !self.in_use(found))?;
+        Some(crate::activity::Ended { started: found.started, at })
+    }
+
     /// True if the session the drawer follows from its file (`watch_target`) is another
     /// program's now: read-only. Else it is a task's past, the user's to go on with.
     fn watched_elsewhere(&self, subject: &Subject) -> bool {

@@ -1682,12 +1682,19 @@ impl Workspace {
         let colour = subject.task().and_then(|id| self.model.tasks.get(id)).map(|task| task.colour);
         // Followed now, its file read at the last look; else it says so, never "Watching".
         let following = self.drawer.watch.as_ref().is_some_and(|watch| watch.subject == *subject && watch.following());
-        let (label, tip) = match self.model.watching(subject) && following {
-            true => (
-                "Watching · updates per message",
+        let ended = self.model.watched_ended(subject).filter(|_| following);
+        let (label, tip) = match (ended, self.model.watching(subject) && following) {
+            (Some(ended), _) => (
+                ended.line(crate::now_ms()),
+                "Nothing holds this session now: what shows is its file, read as it was left",
+            ),
+            (None, true) => (
+                "Watching · updates per message".into(),
                 "Another process holds this session: each reply shows here once that message is complete",
             ),
-            false => ("Not updating", "ottospace cannot read this session's file now: what shows is as last read"),
+            (None, false) => {
+                ("Not updating".into(), "ottospace cannot read this session's file now: what shows is as last read")
+            }
         };
         Some(
             div()

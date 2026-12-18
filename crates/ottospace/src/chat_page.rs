@@ -753,7 +753,7 @@ impl Workspace {
         let now = crate::now_ms() / 1000 * 1000;
         let collapsed = self.model.dial_collapsed(subject);
         Some(chat_page::Head {
-            readout: chat_page::readout(t, now),
+            readout: chat_page::readout(t, now, self.model.watched_ended(subject)),
             badge,
             title,
             prompt,

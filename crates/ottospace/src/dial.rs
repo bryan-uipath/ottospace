@@ -145,7 +145,7 @@ impl Workspace {
         if !self.is_native(subject) {
             return None;
         }
-        Some(self.model.chat(subject)?.transcript.dial(crate::now_ms()))
+        Some(self.model.chat(subject)?.transcript.dial_ended(crate::now_ms(), self.model.watched_ended(subject)))
     }
 
     fn glyph(&self, subject: &Subject, dial: &Dial, text: f32) -> Div {
@@ -507,7 +507,8 @@ impl Workspace {
 
     /// What the state reply says of a conversation's dial: its structure and counts.
     pub(crate) fn dial_snapshot(&self, subject: &Subject) -> serde_json::Value {
-        let Some(dial) = self.model.chat(subject).map(|chat| chat.transcript.dial(crate::now_ms())) else {
+        let ended = self.model.watched_ended(subject);
+        let Some(dial) = self.model.chat(subject).map(|chat| chat.transcript.dial_ended(crate::now_ms(), ended)) else {
             return serde_json::Value::Null;
         };
         let mut value = serde_json::to_value(&dial).unwrap_or_default();
