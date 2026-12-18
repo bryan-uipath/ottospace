@@ -25652,6 +25652,107 @@ fn a_live_citys_hovered_beam_turns_with_its_picture() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// The Metal drawables the app holds (`vmmap`): each live layer's, and the window's own.
+fn drawables(otto: &Otto) -> usize {
+    let out = Command::new("/usr/bin/vmmap").args(["-w", &otto.child.id().to_string()]).output().expect("vmmap");
+    let text = String::from_utf8_lossy(&out.stdout);
+    text.lines().filter(|l| l.starts_with("IOSurface") && l.contains("CAMetalLayer Display Drawable")).count()
+}
+
+/// The window's frames so far, as `ottospace freeze` saves them (#993): drawables handed to Metal,
+/// shown on the screen and dropped, and whether a display link runs.
+fn frames_so_far(home: &Path) -> Value {
+    let out = Command::new(env!("CARGO_BIN_EXE_ottospace")).arg("freeze").env("OTTOSPACE_HOME", home).output().unwrap();
+    let saved = String::from_utf8_lossy(&out.stdout).lines().next().map(PathBuf::from).expect("a saved freeze");
+    let body: Value = serde_json::from_slice(&std::fs::read(saved).unwrap()).unwrap();
+    body["samples"].as_array().and_then(|s| s.last().cloned()).expect("a sample")
+}
+
+/// A city pane closed lets go of its live layer and its drawables: the city's painter thread
+/// commits its Core Animation transaction, which otherwise held each layer (~16 MB) for good.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_closed_city_pane_lets_go_of_its_layer() {
+    let (otto, root, home) = city_shown("city-layers");
+    let city = |o: &Otto| o.call(json!({"cmd": "state"}))["city"].clone();
+    let open_and_close = |o: &Otto| {
+        let pane = *pane_ids(&o.call(json!({"cmd": "split", "kind": "empty"}))).last().unwrap();
+        o.wait_for("its city", |o| {
+            Some(city(o)).filter(|c| c["on"] == json!({"pane": pane}) && !c["picture"].is_null())
+        });
+        o.call(json!({"cmd": "close", "pane": pane}));
+        o.wait_for("the tab's city again", |o| Some(city(o)).filter(|c| c["on"] == json!("tab")));
+    };
+    open_and_close(&otto);
+    let first = drawables(&otto);
+    for _ in 0..8 {
+        open_and_close(&otto);
+    }
+    // Before the fix each pane left two or three behind: 16 or more here.
+    let last = drawables(&otto);
+    assert!(last <= first + 3, "drawables after one city pane {first}, after nine {last}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// A city spun while its pane resizes, a city pane comes and goes and a tab is switched to and
+/// back: the window's frames keep reaching the screen (the freeze: none drawn until a resize),
+/// the display link runs, few are dropped, and nothing is saved as frozen.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_spinning_city_among_changing_panes_keeps_its_frames_shown() {
+    let (otto, root, home) = city_shown("city-frames");
+    let city = |o: &Otto| o.call(json!({"cmd": "state"}))["city"].clone();
+    let pane = *pane_ids(&otto.call(json!({"cmd": "split", "kind": "empty"}))).last().unwrap();
+    otto.wait_for("its city", |o| {
+        Some(city(o)).filter(|c| c["on"] == json!({"pane": pane}) && !c["picture"].is_null())
+    });
+    let count = |s: &Value, k: &str| s[k].as_u64().unwrap_or_else(|| panic!("{k}: {s}"));
+    let mut before = frames_so_far(&home);
+    for round in 0..4 {
+        otto.call(json!({"cmd": "city_spin"}));
+        for dir in ["left", "right", "left", "right"] {
+            otto.call(json!({"cmd": "focus", "pane": pane}));
+            otto.call(json!({"cmd": "resize", "dir": dir}));
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        let spun = otto.wait_for("the spin", |o| {
+            let spin = city(o)["spin"].clone();
+            (spin["running"] == json!(false)).then(|| spin["result"].clone()).filter(|r| !r.is_null())
+        });
+        assert_eq!(spun["done"], json!(true), "round {round}: {spun}");
+        otto.call(json!({"cmd": "focus", "pane": pane}));
+        let other = *pane_ids(&otto.call(json!({"cmd": "split", "kind": "empty", "axis": "down"}))).last().unwrap();
+        otto.wait_for("the second city", |o| Some(city(o)).filter(|c| !c["picture"].is_null()));
+        otto.call(json!({"cmd": "close", "pane": other}));
+        otto.call(json!({"cmd": "new_tab"}));
+        otto.call(json!({"cmd": "select_tab", "index": 0}));
+        otto.call(json!({"cmd": "close_tab", "index": 1}));
+        let now = frames_so_far(&home);
+        let handed = count(&now, "handed") - count(&before, "handed");
+        let (shown, dropped) =
+            (count(&now, "shown") - count(&before, "shown"), count(&now, "dropped") - count(&before, "dropped"));
+        // A spin is 240 frames; all but a few of a round's frames shown.
+        assert!(
+            shown >= 150 && dropped * 10 <= handed,
+            "round {round}: handed {handed}, shown {shown}, dropped {dropped}"
+        );
+        assert_eq!(now["link"], json!(1), "round {round}: no display link: {now}");
+        before = now;
+    }
+    let log = std::fs::read_to_string(home.join("log")).unwrap_or_default();
+    let events: Vec<Value> = log.lines().filter_map(|l| serde_json::from_str(l).ok()).collect();
+    let bad: Vec<&Value> = events
+        .iter()
+        .filter(|e| e["ev"] == "main_stalled" || (e["ev"] == "freeze_saved" && e["frozen"] == 1))
+        .collect();
+    assert!(bad.is_empty(), "the main thread stalled or a freeze was saved: {bad:?}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 /// A double-click in the code city opens what is under it, as the user's own act: a building's
 /// file in a viewer, a district's folder in a terminal, in the tab the city is in. A client's
 /// double-click and the user's single click open nothing.
