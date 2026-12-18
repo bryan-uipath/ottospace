@@ -12,3 +12,16 @@
 {"wheel":{"rect":"city.bounds"},"at":[0.50,0.72],"dy":5}
 {"settle":700}
 {"shot":"street"}
+{"write":"repos/kinds/core/app.rs","text":"fn start() {}"}
+{"write":"repos/kinds/core/app_test.rs","text":"fn check() {}"}
+{"write":"repos/kinds/core/README.md","text":"# App"}
+{"write":"repos/kinds/core/settings.toml","text":"debug = true"}
+{"write":"repos/kinds/core/data.csv","text":"a,b"}
+{"commit":"repos/kinds"}
+{"cmd":"repo_add","path":"{ROOT}/repos/kinds"}
+{"until":"repos_bar.1"}
+{"cmd":"open_repo","path":"{ROOT}/repos/kinds"}
+{"cmd":"close"}
+{"until":"city.places","is":6}
+{"settle":1400}
+{"shot":"roofs"}

@@ -157,6 +157,12 @@ fn fs(in: Out) -> @location(0) vec4<f32> {
             colour = in.colour * vec3(0.27, 0.18, 0.55)
                 + tint * (strip * 0.9 + rim * 0.38 + 0.8 * spill) * lit
                 + vec3(lamp) * lit;
+        } else if roof && capped {
+            // Keep the file kind legible even when the rim spans most of a small roof.
+            let base = in.cap.rgb;
+            let grey = dot(base, vec3(0.2126, 0.7152, 0.0722));
+            let vivid = max(vec3(0.), mix(vec3(grey), base, 1.55));
+            colour = vivid * (1.12 + 0.22 * rim) + vec3(0.15 * line);
         } else {
             let accent = mix(in.edge, tint, 0.44);
             colour = select(in.colour * 0.78, in.cap.rgb, capped)
@@ -1412,6 +1418,9 @@ pub(crate) mod tests {
         assert_eq!(strongest([r, g, bl]), strongest([cr, cg, cb]), "{kind:?}: {:?}", [r, g, bl]);
         assert_ne!(pixel(&plain, roof), pixel(&capped, roof));
         assert_eq!(pixel(&plain, foot), pixel(&capped, foot), "the walls' foot keeps its folder's colour");
+        let neon = gpu.render_boxes(&scene, &Boxes::new(&scene, true), w, h, 1., true, &[]).unwrap();
+        let hue = pixel(&neon, roof).map(i32::from);
+        assert_eq!(strongest(hue), strongest([cr, cg, cb]), "synthwave roof: {hue:?}");
         // Boxes made while a line of sight cut it to its floor still cap it standing whole.
         let mut cut = scene.clone();
         cut.blocks[i].max[1] = b.min[1];
