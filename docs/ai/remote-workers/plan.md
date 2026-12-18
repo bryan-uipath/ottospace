@@ -144,8 +144,8 @@ can read its screen). The code is the pre-shared key of `XXpsk3`. A pairing wind
 two minutes.
 
 1. **Worker:** the user presses *Pair*. The worker makes `S` (100 bits) and shows it as 21
-   characters, a check character last (5 bits of a hash of the 20, in the same alphabet):
-   `K7QF29M-XTA4HJ8-CWD3RN7`. Crockford's alphabet: no `I`,
+   characters, a check character last (a sum of the 20 weighted by odd numbers, mod 32: every
+   single wrong character is caught): `K7QF29M-XTA4HJ8-CWD3RNY`. Crockford's alphabet: no `I`,
    `L`, `O`, `U`; `i`, `l` read as `1`, `o` as `0`; case, spaces and dashes ignored. A typo fails
    the check on the main before any handshake.
 2. **Main:** the user presses *Add worker* and types `S` into a masked field. **The secret is
@@ -160,18 +160,20 @@ two minutes.
    `S` is now spent, and a second peer with the right `S` is refused (*amended*: astra). Every
    handshake payload is empty and ignored.
 7. Worker → main: `Request{name, os, arch, policy}`. Main → worker: `Hello{name, commit}`, where
-   `commit = BLAKE2s(n_m)` for a random `n_m`. Worker → main: `Nonce{n_w}`. Main → worker:
+   `commit = BLAKE2s("ottospace-pair-commit" ‖ n_m)` for a random `n_m`. Worker → main: `Nonce{n_w}`. Main → worker:
    `Reveal{n_m}`; the worker checks it against `commit`. Any message from the main proves it
    holds `S`.
-8. Both screens show the peer's name and **6 digits** of `BLAKE2s(hash ‖ n_m ‖ n_w)`, `hash` the
-   handshake's. The commitment stops a middleman who knows `S` from grinding its ephemeral key
+8. Both screens show the peer's name and **6 digits** of
+   `BLAKE2s("ottospace-pair-digits" ‖ hash ‖ n_m ‖ n_w)`, `hash` the handshake's. The commitment stops a middleman who knows `S` from grinding its ephemeral key
    until one side's digits match the other's: each side's digits are fixed before it sees the
    other's nonce. The worker shows what it will allow (grants start at none; pairing asks for one
    folder).
 9. **Two-phase commit** (*amended*). The user presses *Allow* on the worker: `Confirm{hash}`. Only
    then is *Pair* on the main enabled: `Confirm{hash}`. A side that has sent and received one
-   writes its pin, *pending*, and sends `Paired`; on the peer's `Paired` the pin is *active* and
-   `S` is erased. Anything else, a wrong hash included, discards both.
+   writes its pin, *pending*, and sends `Paired`; on the peer's `Paired`, `S` is erased and the
+   main's pin is *active*. The worker's stays pending until its first reconnection, at once, says
+   paired: neither side keeps an active pin the other may let lapse. Anything else, a wrong hash
+   included, discards both. A static key that is a low-order point is refused on both sides.
 10. **A rejected candidate burns the code** (*amended*). *Reject* on either screen, or the window
     running out, ends the pairing: `S` is spent and a new one is needed.
 
