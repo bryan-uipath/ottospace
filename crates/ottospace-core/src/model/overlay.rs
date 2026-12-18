@@ -122,11 +122,13 @@ impl Model {
             return;
         }
         self.close_overlay_sidebar();
-        // Pinned, the transcript stays too, as a section does.
-        if self.tools_left() && !self.sidebar_pinned {
+        // Pinned, the transcript over the left rail stays too, as a section does: the drawer's fold leaves it.
+        let kept = self.transcript_left() && self.sidebar_pinned;
+        if self.tools_left() {
             self.listen.shown = false;
         }
         self.fold_drawer(effects);
+        self.listen.shown |= kept;
     }
 
     /// The drawer folds into its rail, whatever it shows (the inspector, the box's line put

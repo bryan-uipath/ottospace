@@ -131,8 +131,8 @@ impl Workspace {
         let transcript = self.model.transcript_left() && !pinned;
         let (left, right) = (section.is_some() || transcript, drawer.is_some());
         let none_kept = self.slides.section.is_none() && !self.slides.transcript;
-        // Pinned, neither slides nor floats; a transcript floated before still slides back.
-        let docked = pinned && !self.slides.transcript;
+        // Pinned, neither a section nor the transcript slides or floats.
+        let docked = pinned;
         let ((l, left_moves), (r, right_moves)) = (
             self.slides.left.step(left, calm || docked || (!left && none_kept), SLIDE_MS),
             self.slides.right.step(right, calm || (!right && last.is_none()), SLIDE_MS),

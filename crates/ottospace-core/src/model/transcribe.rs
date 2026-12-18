@@ -84,6 +84,10 @@ impl Model {
     /// box, the conversation with the keyboard and the editor take it back, so no key goes unseen.
     /// Over the left rail (`tools_left`) the conversation is in its pane, beside it: it hides none.
     pub(crate) fn listen_hidden(&self) -> bool {
+        // Pinned there, it is beside the panes as a section is: what the drawer holds hides none.
+        if self.tools_left() && self.sidebar_pinned {
+            return false;
+        }
         let talk = self.talk.as_ref().is_some_and(|talk| talk.keys) && !self.tools_left();
         self.compose.is_some() || talk || self.editing.is_some()
     }

@@ -543,6 +543,7 @@ fn with_tabs_in_panes_the_transcript_is_at_the_left_rails_foot() {
     std::fs::write(&fixture, LISTEN_FIXTURE).unwrap();
     let env = [("OTTOSPACE_FEATURES", "pane_tabs"), ("OTTOSPACE_LISTEN_FIXTURE", fixture.to_str().unwrap())];
     let otto = Otto::launch_with("tools-left", &env);
+    otto.call(json!({"cmd": "split"}));
     let r = otto.drawn();
     assert_eq!(r["drawer"]["rail"], json!([]), "no drawer rail");
     let (tasks, tool) = (otto.control("rail:tasks"), otto.control("rail:transcript"));
@@ -580,6 +581,14 @@ fn with_tabs_in_panes_the_transcript_is_at_the_left_rails_foot() {
     assert_eq!(otto.drawn()["drawer"]["transcript_left"], true, "pinned, it stays");
     otto.user_click(at(otto.control("bar:pin"), 0.5, 0.5));
     assert_eq!(otto.bounds(&[1])[0], floating);
+    // Unpinned, it floats in again: clicked at rest.
+    otto.wait_for("the transcript at rest again", |o| {
+        let r = o.drawn();
+        r["overlays"]["sidebar"]
+            .is_array()
+            .then(|| (rect(&r["overlays"]["sidebar"])[0] - 56.).abs() <= 1.)?
+            .then_some(())
+    });
     otto.user_click(at(otto.control("listen-collapse"), 0.5, 0.5));
     assert_eq!(otto.drawn()["drawer"]["transcript_left"], false);
 }
@@ -22033,7 +22042,9 @@ fn the_idle_transcript_lists_today_and_only_the_users_pick_starts_one_of_an_app(
     let viewer = viewer.unwrap_or_else(|| panic!("no viewer: {}", opened["state"]["panes"]));
     let shown = std::fs::canonicalize(viewer["kind"]["path"].as_str().unwrap()).unwrap();
     assert_eq!(shown, std::fs::canonicalize(home.join("transcripts").join(&name)).unwrap());
-    otto.user_key("cmd-shift-r");
+    if otto.drawn()["listen_rects"].get("listen-past-view").is_none() {
+        otto.user_key("cmd-shift-r");
+    }
     otto.listen_rect("listen-past-view");
     otto.user_click(at(otto.listen_rect("listen-back"), 0.5, 0.5));
     // Put away, the file gone meanwhile, opened again: Today is read anew, not what it last listed.
@@ -22050,9 +22061,11 @@ fn the_idle_transcript_lists_today_and_only_the_users_pick_starts_one_of_an_app(
     // The picker: a client's click opens none; the user's lists Zoom (playing) first, each window a
     // row, no title in the state.
     // The button the owner missed: the drawer's width, less its gutters.
-    let pick = otto.listen_rect("listen-pick");
-    let view = otto.listen_rect("listen-view");
-    assert!(pick[2] > view[2] - 40., "{pick:?} in {view:?}");
+    // Waited for: the viewer opened above may still be easing the drawer's width.
+    let pick = otto.wait_for("the pick across the drawer", |o| {
+        let (pick, view) = (o.listen_rect("listen-pick"), o.listen_rect("listen-view"));
+        (pick[2] > view[2] - 40.).then_some(pick)
+    });
     assert!(otto.click(at(pick, 0.5, 0.5), 1)["state"]["picker"].is_null());
     let picker = otto.user_click(at(pick, 0.5, 0.5))["state"]["picker"].clone();
     let rows: Vec<(String, bool)> = picker["items"]

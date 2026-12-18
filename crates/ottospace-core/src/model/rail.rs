@@ -251,6 +251,10 @@ mod tests {
         // Pinned, a click outside leaves the transcript open, as a section.
         m.update(Action::OverlayDismiss);
         assert!(m.transcript_left());
+        // Nor does a client's box close it: the panes would move.
+        m.update(Action::OpenCompose { text: "two".into() }.sent_by(Origin::Socket));
+        assert!(m.transcript_left());
+        m.update(Action::CloseCompose);
         m.update(Action::ToggleSection { section: Section::Tasks });
         assert_eq!((m.sidebar, m.listen.shown), (Some(Section::Tasks), false));
         m.update(Action::SidebarPin);
