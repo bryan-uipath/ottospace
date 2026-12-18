@@ -68,7 +68,7 @@ impl Layer {
         let totals = history.clipped.get(path);
         let (count, min, colour) = match self {
             Self::Hotspots(min) => (totals.map_or(levels.len(), |t| t.0), min, 0xfbbf24),
-            Self::Fixes(min) => (totals.map_or_else(|| fixes(levels), |t| t.1), min, 0xfb5265),
+            Self::Fixes(min) => (totals.map_or_else(|| fixes(levels), |t| t.1), min, Change::Fix.hue()),
         };
         if count >= min.get() { colour } else { 0x344357 }
     }
@@ -80,7 +80,7 @@ fn layers_count_before_clipping() {
     let h = history(&log);
     let levels = &h.files["a"];
     assert_eq!(levels.len(), 120);
-    assert_eq!(Layer::Fixes(30.try_into().unwrap()).tint(&h, "a", levels), 0xfb5265);
+    assert_eq!(Layer::Fixes(30.try_into().unwrap()).tint(&h, "a", levels), Change::Fix.hue());
     assert_eq!(Layer::Hotspots(150.try_into().unwrap()).tint(&h, "a", levels), 0xfbbf24);
     assert_eq!(Layer::Hotspots(151.try_into().unwrap()).tint(&h, "a", levels), 0x344357);
 }

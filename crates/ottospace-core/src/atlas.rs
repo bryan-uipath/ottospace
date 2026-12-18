@@ -59,6 +59,7 @@ pub struct Place {
     pub group: bool,
     pub height: Option<f32>,
     pub strata: Vec<u32>,
+    pub layer: Option<u32>,
     /// In a folder drawn small (`Node::quiet`).
     pub quiet: bool,
 }
@@ -173,7 +174,17 @@ impl Layout {
             let group = !first.children.is_empty();
             let (id, label) = (first.id.clone(), first.label.clone());
             let (height, strata, quiet) = (first.height, first.strata.clone(), first.quiet);
-            self.atlas.places.push(Place { id, label, depth, rect: area.rect(), group, height, strata, quiet });
+            self.atlas.places.push(Place {
+                id,
+                label,
+                depth,
+                rect: area.rect(),
+                group,
+                height,
+                strata,
+                quiet,
+                layer: None,
+            });
             return self.group(first, area, depth + 1);
         }
         let middle = from + (to - from) / 2;
@@ -272,10 +283,6 @@ pub fn repo(files: &[(String, u64)]) -> Node {
 /// its colour (`strata::colour`, its age through the history), as tall (`scene::height`): at most
 /// `scene::LEVELS`, and fewer for all if the city's would be more than `MOST_LEVELS`.
 pub fn repo_with(files: &[(String, u64)], history: &History) -> Node {
-    repo_layer(files, history, None)
-}
-
-pub fn repo_layer(files: &[(String, u64)], history: &History, layer: Option<strata::Layer>) -> Node {
     let mut root = Folder::default();
     for (path, lines) in files {
         let mut parts: Vec<&str> = path.split('/').filter(|part| !part.is_empty()).collect();
@@ -287,13 +294,33 @@ pub fn repo_layer(files: &[(String, u64)], history: &History, layer: Option<stra
     let most = most_levels(&files.iter().map(|(path, _)| levels(path).len()).collect::<Vec<_>>());
     let (oldest, span) = (history.span.0, history.span.1.saturating_sub(history.span.0).max(1));
     let age = |at: u64| at.saturating_sub(oldest) as f32 / span as f32;
-    root.node("", "", &|id| {
-        let levels = levels(id);
-        match layer {
-            Some(layer) => vec![layer.tint(history, id, levels); levels.len().min(most)],
-            None => levels.iter().take(most).map(|l| strata::colour(l.change, age(l.at))).collect(),
+    root.node("", "", &|id| levels(id).iter().take(most).map(|l| strata::colour(l.change, age(l.at))).collect())
+}
+
+impl Atlas {
+    /// Above the geometry budget the tower has no slabs. Keep the colour on its box.
+    pub fn highlight(&mut self, history: &History, layer: strata::Layer) {
+        for place in self.places.iter_mut().filter(|p| !p.group && !p.quiet) {
+            let path = place.id.trim_end_matches('/');
+            let Some(levels) = history.files.get(path) else { continue };
+            let colour = layer.tint(history, path, levels);
+            if place.strata.is_empty() {
+                place.layer = Some(colour);
+            } else {
+                place.strata.fill(colour);
+            }
         }
-    })
+    }
+}
+
+#[test]
+fn a_hotspot_survives_the_box_budget() {
+    assert_eq!(most_levels(&vec![1; 50_001]), 0);
+    let mut plan = atlas(&repo(&[("a".into(), 10)]));
+    let history = strata::history("\x011\tfix: old\0a\0");
+    plan.highlight(&history, strata::Layer::Fixes(1.try_into().unwrap()));
+    assert_eq!(plan.places[0].layer, Some(0xef4444));
+    assert!(plan.places[0].strata.is_empty());
 }
 
 /// The levels drawn in a city at most: boxes for the GPU, one each.
