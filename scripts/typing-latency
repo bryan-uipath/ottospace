@@ -111,8 +111,11 @@ def measure(inst, name, count, stress, record):
         inst.ok({"cmd": "record_start", "dir": str(folder)})
         inst.wait("first frame", lambda: chat["recorded"](folder), timeout=10)
     start = time.time_ns() / 1000
+    replies = []
     for n in range(count):
+        sent = time.monotonic_ns()
         key("w" if n % 2 == 0 else "backspace")
+        replies.append((time.monotonic_ns() - sent) / 1e6)
         time.sleep(.21 + .013 * (n % 4))
     # Check that the window still responds and paints after the last sample.
     stop = time.time_ns() / 1000
@@ -133,6 +136,8 @@ def measure(inst, name, count, stress, record):
         raise shot.Failed("missing dispatch markers, rebuild with scripts/web-bundle --release")
     frames = [e for e in events if e["ev"] == "render"]
     renders = {e["n"]: e["us"] for e in frames}
+    # A delayed reply includes socket work and settling. It can also expose a blocked main thread.
+    report("key round trip", replies)
     report("dispatch", [(end - at) / 1000 for at, end in zip(keys, ends)])
     report("render", [(e["us"] - renders[e["n"]]) / 1000 for e in events
                       if e["ev"] == "frame_paint" and e["n"] in renders])
@@ -147,6 +152,9 @@ def measure(inst, name, count, stress, record):
             print("mean drawable wait per present (ms)", round(delta("wait_us") / 1000 / delta("handed"), 3))
     if not record:
         return
+    # How far the recorder trailed the displayed frame, including writing its pixels to disk.
+    report("capture to disk", [max(0, f["ms"] - f["shown_us"] / 1000) for f in shot.read_frames(folder)
+                               if f.get("shown_us") and start <= f["shown_us"] < stop])
     rows = visible(folder, keys, stop)
     report("dispatch to shown", rows)
     print(f"under 10 ms {sum(t < 10 for t in rows)}/{len(rows)}, "
