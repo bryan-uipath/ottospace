@@ -8,9 +8,10 @@ use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::{ControlFlow, Range};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{LazyLock, Mutex, OnceLock};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use ottospace_core::theme;
 use ottospace_core::viewer::{GRAMMARS, Lang, lang_named};
 use tree_sitter::{Language, Node, ParseOptions, Parser, Query, QueryCursor, StreamingIterator, Tree};
 
@@ -536,8 +537,16 @@ pub fn fence(label: &str, code: &str, until: &mut Until) -> Vec<Mark> {
     marks
 }
 
+#[derive(Debug, PartialEq)]
+pub struct Scope {
+    pub label: &'static str,
+    pub colour: u32,
+    pub starts: bool,
+}
+
 /// A file's tree, the languages inside it as drawn, and its lines' colours as they are drawn.
 pub struct Colours {
+    scopes: RefCell<HashMap<usize, Arc<[Scope]>>>,
     lang: Lang,
     tree: Tree,
     text: String,
@@ -576,22 +585,55 @@ impl Colours {
         let (chunks, inner) = (RefCell::default(), RefCell::default());
         let (waiting, deferred, pending) = (Cell::new(false), Cell::new(false), Cell::new(false));
         let (outer, until, parsed) = (Cell::new(None), Cell::new(now()), Cell::new(0));
-        Colours { lang, tree, text, lines, chunks, inner, waiting, deferred, pending, outer, until, parsed }
+        Colours {
+            scopes: RefCell::default(),
+            lang,
+            tree,
+            text,
+            lines,
+            chunks,
+            inner,
+            waiting,
+            deferred,
+            pending,
+            outer,
+            until,
+            parsed,
+        }
     }
 
     /// The scopes enclosing the first token on this visible row, outside first.
-    pub fn scopes(&self, row: usize) -> Vec<(&'static str, bool)> {
+    pub fn scopes(&self, row: usize) -> Arc<[Scope]> {
+        let mut cache = self.scopes.borrow_mut();
+        if let Some(kept) = cache.get(&row) {
+            return kept.clone();
+        }
+        if cache.len() >= 512 {
+            cache.clear();
+        }
+        let scopes = Arc::<[Scope]>::from(self.scope_row(row));
+        cache.insert(row, scopes.clone());
+        scopes
+    }
+
+    fn scope_row(&self, row: usize) -> Vec<Scope> {
         let Some(line) = self.lines.get(row) else { return Vec::new() };
         let start = line.end - self.text[line.clone()].trim_start().len();
         if start == line.end {
             return Vec::new();
         }
-        let mut node = self.tree.root_node().named_descendant_for_byte_range(start, start + 1);
+        let mut cursor = self.tree.walk();
         let mut scopes = Vec::new();
+        // Descend once. Repeated parent lookups rewalk a deeply nested expression.
         for _ in 0..64 {
-            let Some(n) = node else { break };
-            node = n.parent();
-            let kind = match n.kind() {
+            if cursor.goto_first_child_for_byte(start).is_none() {
+                break;
+            }
+            let n = cursor.node();
+            if n.start_byte() > start {
+                break;
+            }
+            let (label, colour) = match n.kind() {
                 "struct_item"
                 | "enum_item"
                 | "type_item"
@@ -599,29 +641,34 @@ impl Colours {
                 | "class_definition"
                 | "interface_declaration"
                 | "type_alias_declaration"
-                | "trait_item" => "type",
-                "impl_item" => "impl",
+                | "trait_item" => ("type", theme::VISUAL),
+                "impl_item" => ("impl", theme::VISUAL),
                 "function_item"
                 | "function_declaration"
                 | "function_definition"
                 | "method_definition"
                 | "arrow_function"
-                | "closure_expression" => "fn",
+                | "closure_expression" => ("fn", theme::PRIMARY),
                 "if_expression" | "if_statement" | "match_expression" | "match_statement" | "switch_statement" => {
-                    "branch"
+                    ("branch", theme::SNEAK)
                 }
                 "for_expression" | "while_expression" | "loop_expression" | "for_statement" | "for_in_statement"
-                | "while_statement" => "loop",
-                "return_expression" | "return_statement" | "break_expression" | "throw_statement" => "exit",
-                "call_expression" | "call" => "call",
+                | "while_statement" => ("loop", theme::SNEAK),
+                "return_expression"
+                | "return_statement"
+                | "break_expression"
+                | "break_statement"
+                | "continue_expression"
+                | "continue_statement"
+                | "throw_statement" => ("exit", theme::ERROR),
+                "call_expression" | "call" => ("call", theme::PICK),
                 _ => continue,
             };
-            scopes.push((kind, n.start_position().row == row));
+            scopes.push(Scope { label, colour, starts: n.start_position().row == row });
             if scopes.len() == 6 {
                 break;
             }
         }
-        scopes.reverse();
         scopes
     }
 
@@ -1158,9 +1205,22 @@ mod tests {
         ] {
             let tree = parse(lang, text, deadline(Duration::from_secs(1))).unwrap();
             let file = Colours::new(lang, tree, text.into());
-            assert_eq!(file.scopes(3)[1..], [("fn", false), ("branch", false), ("exit", true)]);
-            assert_eq!(file.scopes(1).last(), Some(&("fn", true)));
+            assert_eq!(
+                file.scopes(3)[1..].iter().map(|s| (s.label, s.starts)).collect::<Vec<_>>(),
+                [("fn", false), ("branch", false), ("exit", true)]
+            );
+            assert_eq!(file.scopes(1).last().map(|s| (s.label, s.starts)), Some(("fn", true)));
         }
+    }
+
+    #[test]
+    fn scope_rows_bound_deep_expressions() {
+        let text = format!("function sum() {{\nreturn {}x;\n}}", "x +\n".repeat(2000));
+        let tree = parse(Lang::JavaScript, &text, deadline(Duration::from_secs(3))).unwrap();
+        let file = Colours::new(Lang::JavaScript, tree, text);
+        let scopes = file.scopes(2);
+        assert_eq!(scopes[0].label, "fn");
+        assert!(Arc::ptr_eq(&scopes, &file.scopes(2)));
     }
 
     fn parses(draw: impl FnOnce()) -> usize {

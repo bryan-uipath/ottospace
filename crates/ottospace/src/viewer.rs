@@ -796,7 +796,9 @@ impl Workspace {
             }
             Some(Body::Lines(lines, marks, colours)) => {
                 let (lines, marks, colours) = (lines.clone(), marks.clone(), colours.clone());
-                let structure = self.model.viewer(id).is_some_and(|v| v.structure) && colours.is_some();
+                let structure = view.is_some_and(|v| v.handle().bounds().size.width >= px(400.))
+                    && self.model.viewer(id).is_some_and(|v| v.structure)
+                    && colours.is_some();
                 let digits = lines.len().max(1).to_string().len();
                 // The marked lines, by place in `lines`; a test run notes where the first is drawn.
                 let marked = self.model.viewer(id).and_then(|view| view.marked);
@@ -861,14 +863,7 @@ impl Workspace {
                                         let mut gutter =
                                             div().flex().items_center().flex_none().w(px(76.)).h(px(LINE)).gap(px(2.));
                                         let mut label = None;
-                                        for (kind, starts) in scopes {
-                                            let colour = match kind {
-                                                "type" | "impl" => 0xc4a7ff,
-                                                "fn" => 0x48c9ee,
-                                                "loop" | "branch" => 0xf5bd68,
-                                                "exit" => 0xff879e,
-                                                _ => 0x77d7ae,
-                                            };
+                                        for &syntax::Scope { label: kind, starts, colour } in scopes.iter() {
                                             gutter = gutter.child(
                                                 div().w(px(3.)).h(px(if starts { 14. } else { 18. })).bg(rgb(colour)),
                                             );
