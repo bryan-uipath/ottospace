@@ -2323,6 +2323,18 @@ export interface StyledSpan {
 /** `[x, y, w, h]` in points. */
 export type Rect = [number, number, number, number];
 
+/** Where a ghost cursor is bound, and what it marks there. */
+export type ActTo = "robot" | "target" | "header";
+export type ActMark = "ring" | "caret" | "sweep" | "key_cap" | "address" | "words" | "cross";
+
+/** A ghost cursor drawn over a pane (`act_rects`). */
+export interface ActRect {
+  cursor: [number, number];
+  target: Rect | null;
+  to: ActTo;
+  mark: ActMark | null;
+}
+
 /** A display, by its place left to right. `frame` is global, top-left origin, in points. */
 export interface Display {
   id: number;
@@ -2983,6 +2995,9 @@ export interface Snapshot {
   dictate_rects: Record<string, Rect> | null;
   /** Test runs only: where an offer chip's words (`words:<pane>`) and their tooltip (`tip`, while it shows) were drawn. Else null. */
   offer_rects: Record<string, Rect> | null;
+  /** Test runs only: each pane's ghost cursor drawn (`ghost_cursor`), by pane: its tip, its act's
+   * target (null: the header), where it is bound and its mark (null while it moves). Else null. */
+  act_rects: Record<string, ActRect> | null;
   /** Test runs only: where each app pane's accessibility icon was drawn, by pane. */
   ax_mode_rects: Record<string, Rect> | null;
   /** Test runs only: where each Tasks heading's fold mark, name and count were drawn

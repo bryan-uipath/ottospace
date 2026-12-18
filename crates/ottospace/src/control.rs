@@ -475,7 +475,9 @@ pub enum Request {
     },
     /// At See and act, on a web pane, for any task's pass (as `app_read`): a click in the middle of the
     /// node `ref` of the page's tree (`app_read`'s `ref`), scrolled into view first. The reply is
-    /// `{"ok":true,"pane":1,"task":2,"done":"click"}`, not the state.
+    /// `{"ok":true,"pane":1,"task":2,"done":"click"}`, not the state. With `ghost_cursor` on, a
+    /// test run's state gives each pane's ghost cursor drawn (`act_rects`: `cursor`, `target`, `to`,
+    /// `mark`; null outside a test run) and `counts.ghost_frames`, the frames its glides asked for.
     WebClick {
         pane: PaneId,
         #[serde(rename = "ref")]

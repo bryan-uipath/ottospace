@@ -3,6 +3,9 @@
 // Keys the types do not name are dropped, so a test can compare the result with the raw reply.
 
 import type {
+  ActMark,
+  ActRect,
+  ActTo,
   ChatPage,
   PageStopped,
   ChatPageFoot,
@@ -306,6 +309,28 @@ function range(value: unknown, at: string): [[number, number], [number, number]]
 function rect(value: unknown, at: string): Rect {
   if (!Array.isArray(value) || value.length !== 4) throw wrong(at, "[x, y, w, h]", value);
   return [num(value[0], at), num(value[1], at), num(value[2], at), num(value[3], at)];
+}
+
+function actTo(value: unknown, at: string): ActTo {
+  if (value === "robot" || value === "target" || value === "header") return value;
+  throw wrong(at, "robot, target or header", value);
+}
+
+function actMark(value: unknown, at: string): ActMark {
+  const marks = ["ring", "caret", "sweep", "key_cap", "address", "words", "cross"] as const;
+  const mark = marks.find((m) => m === value);
+  if (mark === undefined) throw wrong(at, "a ghost cursor's mark", value);
+  return mark;
+}
+
+function actRect(value: unknown, at: string): ActRect {
+  const o = fields(value, at);
+  return {
+    cursor: pair(o.cursor, `${at}.cursor`),
+    target: orNull(rect)(o.target, `${at}.target`),
+    to: actTo(o.to, `${at}.to`),
+    mark: orNull(actMark)(o.mark, `${at}.mark`),
+  };
 }
 
 function display(value: unknown, at: string): Display {
@@ -3490,6 +3515,7 @@ export function snapshot(value: unknown): Snapshot {
     listen_rects: orNull(map(rect))(o.listen_rects, "listen_rects"),
     dictate_rects: orNull(map(rect))(o.dictate_rects, "dictate_rects"),
     offer_rects: orNull(map(rect))(o.offer_rects, "offer_rects"),
+    act_rects: orNull(map(actRect))(o.act_rects, "act_rects"),
     ax_mode_rects: orNull(map(rect))(o.ax_mode_rects, "ax_mode_rects"),
     heading_rects: orNull(map(rect))(o.heading_rects, "heading_rects"),
     clip_lights: orNull((value, at) => {

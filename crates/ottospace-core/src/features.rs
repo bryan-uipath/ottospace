@@ -52,10 +52,11 @@ pub enum Feature {
     CookieImport,
     Ask,
     Workers,
+    GhostCursor,
 }
 
 /// Every flag, in the order the docs and the palette list them.
-pub const ALL: [Feature; 23] = [
+pub const ALL: [Feature; 24] = [
     Feature::Routines,
     Feature::PlaceBox,
     Feature::AxMode,
@@ -79,6 +80,7 @@ pub const ALL: [Feature; 23] = [
     Feature::CookieImport,
     Feature::Ask,
     Feature::Workers,
+    Feature::GhostCursor,
 ];
 
 /// Flags whose feature is stable now or removed (`REMOVED`): a setting of one is ignored, with a warning.
@@ -141,6 +143,7 @@ impl Feature {
             Feature::CookieImport => "cookie_import",
             Feature::Ask => "ask",
             Feature::Workers => "workers",
+            Feature::GhostCursor => "ghost_cursor",
         }
     }
 
@@ -157,7 +160,8 @@ impl Feature {
             | Feature::Awake
             | Feature::CookieImport
             | Feature::Ask
-            | Feature::Workers => Stage::Experimental,
+            | Feature::Workers
+            | Feature::GhostCursor => Stage::Experimental,
             Feature::Routines
             | Feature::PlaceBox
             | Feature::AxMode
@@ -203,6 +207,7 @@ impl Feature {
             Feature::CookieImport => "Import sign-ins from Chrome",
             Feature::Ask => "Ask: quick asks from any app",
             Feature::Workers => "Remote workers",
+            Feature::GhostCursor => "Ghost cursor",
         }
     }
 
@@ -283,6 +288,9 @@ impl Feature {
             Feature::Workers => {
                 "Other machines paired with this Mac run its tasks; a %name tag picks one. Unfinished: no link, pairing or Workers tool yet (design: docs/ai/remote-workers/plan.md)"
             }
+            Feature::GhostCursor => {
+                "A cursor with the task's badge glides from the robot to what an agent clicked, typed into, keyed or scrolled on a web page, and marks it. A replay: never your pointer or keyboard (design: docs/ai/remote-workers/plan.md)"
+            }
         }
     }
 
@@ -316,6 +324,7 @@ impl Feature {
             Feature::CookieImport => "feature off: cookie_import",
             Feature::Ask => "feature off: ask",
             Feature::Workers => "feature off: workers",
+            Feature::GhostCursor => "feature off: ghost_cursor",
         }
     }
 }
@@ -443,6 +452,7 @@ mod tests {
             Feature::CookieImport,
             Feature::Ask,
             Feature::Workers,
+            Feature::GhostCursor,
         ];
         assert_eq!(Features::default(), Features::all().only(|f| !experimental.contains(&f)), "the previews today");
     }
@@ -497,7 +507,8 @@ mod tests {
                 Feature::Awake,
                 Feature::CookieImport,
                 Feature::Ask,
-                Feature::Workers
+                Feature::Workers,
+                Feature::GhostCursor
             ])
         );
         let three = Features::default().with(Feature::Routines, true);
@@ -524,10 +535,11 @@ mod tests {
                 .with(Feature::Awake, true)
                 .with(Feature::CookieImport, true)
                 .with(Feature::Ask, true)
-                .with(Feature::Workers, true),
+                .with(Feature::Workers, true)
+                .with(Feature::GhostCursor, true),
             Features::all()
         );
-        let list = " workers,ask,cookie_import,awake,desktop_tools,say_warm,later,agents,remote,parakeet,whisper,side_questions,diff_comments,changes,suggested_reply,skills,comment_anywhere,task_summaries,pane_tabs,task_names,ax_mode,place_box,routines ";
+        let list = " ghost_cursor,workers,ask,cookie_import,awake,desktop_tools,say_warm,later,agents,remote,parakeet,whisper,side_questions,diff_comments,changes,suggested_reply,skills,comment_anywhere,task_summaries,pane_tabs,task_names,ax_mode,place_box,routines ";
         assert_eq!(Features::parse_list(list).unwrap(), Features::all());
         assert_eq!(Features::parse_list("").unwrap(), Features(Vec::new()));
         assert_eq!(Features::parse_list("code_city,routines").unwrap(), Features(vec![Feature::Routines]));
@@ -587,7 +599,8 @@ mod tests {
                     ("awake", false),
                     ("cookie_import", false),
                     ("ask", false),
-                    ("workers", false)
+                    ("workers", false),
+                    ("ghost_cursor", false)
                 ]
             );
             assert_eq!(m.palette.as_ref().map(|p| p.matches()), Some(Vec::new()), "flags, not commands");
@@ -612,7 +625,7 @@ mod tests {
         assert_eq!(wrong("routines", &yes), None);
         assert_eq!(
             wrong("bookmarks", &yes).unwrap(),
-            "\"bookmarks\" is not a feature: the features are routines, place_box, ax_mode, comment_anywhere, task_names, pane_tabs, task_summaries, skills, suggested_reply, changes, diff_comments, side_questions, whisper, parakeet, remote, agents, later, say_warm, desktop_tools, awake, cookie_import, ask, workers"
+            "\"bookmarks\" is not a feature: the features are routines, place_box, ax_mode, comment_anywhere, task_names, pane_tabs, task_summaries, skills, suggested_reply, changes, diff_comments, side_questions, whisper, parakeet, remote, agents, later, say_warm, desktop_tools, awake, cookie_import, ask, workers, ghost_cursor"
         );
         assert_eq!(wrong("routines", &serde_json::json!("on")).unwrap(), "\"routines\" must be true or false");
         assert!(retired("tabs", &["tabs"]).unwrap().contains("stable now") && retired("marks", RETIRED).is_some());

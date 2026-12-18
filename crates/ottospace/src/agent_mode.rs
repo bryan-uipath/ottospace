@@ -9,6 +9,7 @@ use std::sync::mpsc::Sender;
 use gpui::{AnyElement, AnyView, Context, MouseDownEvent, Window, actions, div, prelude::*, px, rgb, svg};
 use ottospace_core::agent_mode::{self, AppUse, Level, menu_key};
 use ottospace_core::ax::{Frame, Tree};
+use ottospace_core::features::Feature;
 use ottospace_core::tasks::{Caller, TaskId};
 use ottospace_core::{Action, Origin, PaneId, theme};
 
@@ -406,8 +407,15 @@ impl Workspace {
             Err(why) => return drop(reply.send(control::error(&why))),
         };
         let done = act.done();
-        cx.spawn(async move |this, cx| {
-            let answer = match web_act(&this, cx, pane, (task, pass), act).await {
+        cx.spawn_in(window, async move |this, cx| {
+            let mut sent = None;
+            let acted = web_act(&this, cx, pane, (task, pass), act, &mut sent).await;
+            // Its ghost cursor's end (`ghost_cursor`): only an act that was sent has one.
+            if let Some(started) = sent {
+                let ended = Action::ActEnded { pane, started, ok: acted.is_ok(), at: now_ms() };
+                let _ = this.update_in(cx, |this, window, cx| this.dispatch(ended, Origin::System, window, cx));
+            }
+            let answer = match acted {
                 Ok(()) => serde_json::json!({ "ok": true, "pane": pane, "task": task, "done": done }).to_string(),
                 Err(why) => control::error(&why),
             };
@@ -657,16 +665,84 @@ async fn ask(
     serde_json::from_slice(&json).map_err(|_| format!("the page's answer to {method} could not be read"))
 }
 
-/// A task's act on its web page, step by step through DevTools.
-async fn web_act(
+/// What the ghost cursor aims an act at: a box of the page in CSS pixels (`[x, y, w, h]`), the
+/// whole page, or nothing (the header).
+enum Aim {
+    Css([f64; 4]),
+    Page,
+    Nothing,
+}
+
+/// The box around a content quad (`DOM.getContentQuads`: four corners, x then y).
+fn quad_box(quad: &[f64]) -> Option<[f64; 4]> {
+    let (xs, ys) = (quad.iter().step_by(2), quad.iter().skip(1).step_by(2));
+    let (left, right) = xs.fold((f64::MAX, f64::MIN), |(lo, hi), x| (lo.min(*x), hi.max(*x)));
+    let (top, bottom) = ys.fold((f64::MAX, f64::MIN), |(lo, hi), y| (lo.min(*y), hi.max(*y)));
+    (quad.len() == 8).then_some([left, top, right - left, bottom - top])
+}
+
+/// Whether the ghost cursor is on: only then is a box asked for it.
+fn ghost_on(this: &gpui::WeakEntity<Workspace>, cx: &mut gpui::AsyncApp) -> bool {
+    this.update(cx, |this, _| this.model.features.on(Feature::GhostCursor)).unwrap_or(false)
+}
+
+/// `node`'s box on the page, if it is drawn.
+async fn node_box(
     this: &gpui::WeakEntity<Workspace>,
     cx: &mut gpui::AsyncApp,
     pane: PaneId,
+    who: (TaskId, Option<&Pass>, Level),
+    node: u64,
+) -> Option<[f64; 4]> {
+    let quads =
+        ask(this, cx, pane, who, "DOM.getContentQuads", serde_json::json!({ "backendNodeId": node })).await.ok()?;
+    let quad: Vec<f64> = quads["quads"][0].as_array()?.iter().filter_map(|v| v.as_f64()).collect();
+    quad_box(&quad)
+}
+
+/// The ghost cursor's start (`ghost_cursor`): `task`'s act sent at `at`, aimed at `aim`. A web
+/// page draws CSS pixels one to a point from the pane's top left (no page zoom), so a box is the
+/// pane's as it is.
+fn act_sent(
+    this: &gpui::WeakEntity<Workspace>,
+    cx: &mut gpui::AsyncWindowContext,
+    (pane, task, what): (PaneId, TaskId, AppUse),
+    aim: Aim,
+    at: u64,
+) {
+    let _ = this.update_in(cx, |this, window, cx| {
+        if !this.model.features.on(Feature::GhostCursor) {
+            return;
+        }
+        let rect = |[x, y, w, h]: [f64; 4]| ottospace_core::Rect { x: x as f32, y: y as f32, w: w as f32, h: h as f32 };
+        let page = || {
+            this.cells
+                .get(&pane)
+                .map(|cell| cell.get().size)
+                .map(|size| [0., 0., f32::from(size.width).into(), f32::from(size.height).into()])
+        };
+        let target = match aim {
+            Aim::Css(css) => Some(rect(css)),
+            Aim::Page => page().map(rect),
+            Aim::Nothing => None,
+        };
+        this.dispatch(Action::ActStarted { pane, task, what, target, at }, Origin::System, window, cx);
+    });
+}
+
+/// A task's act on its web page, step by step through DevTools. `sent`: when it reached the page,
+/// once it did (its ghost cursor's start).
+async fn web_act(
+    this: &gpui::WeakEntity<Workspace>,
+    cx: &mut gpui::AsyncWindowContext,
+    pane: PaneId,
     (task, pass): (TaskId, Option<Pass>),
     act: WebAct,
+    sent: &mut Option<u64>,
 ) -> Result<(), String> {
     use serde_json::json;
     let who = (task, pass.as_ref(), Level::Act);
+    let shown = (pane, task, act.used());
     // The page could not do it for this node: it is gone. Any other refusal stands as it is.
     let gone = |node: u64| {
         move |why: String| match why.starts_with(PAGE_FAILED) {
@@ -705,6 +781,8 @@ async fn web_act(
             }
             let mouse =
                 |kind: &str, button: &str| json!({ "type": kind, "x": x, "y": y, "button": button, "clickCount": 1 });
+            let at = *sent.insert(now_ms());
+            act_sent(this, cx, shown, quad_box(&quad).map_or(Aim::Page, Aim::Css), at);
             ask(this, cx, pane, who, "Input.dispatchMouseEvent", mouse("mouseMoved", "none")).await?;
             ask(this, cx, pane, who, "Input.dispatchMouseEvent", mouse("mousePressed", "left")).await?;
             // Pressed, it is let go whatever happens: an Off meanwhile must not leave the button down.
@@ -733,7 +811,15 @@ async fn web_act(
             if id != Some(node) || !ottospace_core::ax_web::typable(&name, &attributes) {
                 return Err(format!("node {node} did not take the keys as itself: nothing typed"));
             }
-            ask(this, cx, pane, who, "Input.insertText", json!({ "text": text })).await?;
+            let at = *sent.insert(now_ms());
+            let typed = ask(this, cx, pane, who, "Input.insertText", json!({ "text": text })).await;
+            // Its box after the text (never before: the act waits for nothing); gone, the header.
+            let aim = match ghost_on(this, cx) {
+                true => node_box(this, cx, pane, who, node).await.map_or(Aim::Nothing, Aim::Css),
+                false => Aim::Nothing,
+            };
+            act_sent(this, cx, shown, aim, at);
+            typed?;
         }
         WebAct::Key(name) => {
             let key = ottospace_core::ax_web::key(&name).ok_or_else(|| format!("no key {name:?}"))?;
@@ -746,24 +832,45 @@ async fn web_act(
                 }
             }
             let down = if key.text.is_some() { "keyDown" } else { "rawKeyDown" };
+            let at = *sent.insert(now_ms());
+            let mut pressed = Ok(());
             for kind in [down, "keyUp"] {
                 let mut event =
                     json!({ "type": kind, "key": key.key, "code": key.code, "windowsVirtualKeyCode": key.windows });
                 if let (Some(text), true) = (key.text, kind == "keyDown") {
                     event["text"] = text.into();
                 }
-                ask(this, cx, pane, who, "Input.dispatchKeyEvent", event).await?;
+                pressed = ask(this, cx, pane, who, "Input.dispatchKeyEvent", event).await.map(drop);
+                if pressed.is_err() {
+                    break;
+                }
             }
+            // What has the keys once pressed (asked after, never before); none but the page itself: the page.
+            let aim = match ghost_on(this, cx) {
+                true => match focused(this, cx, pane, who).await {
+                    Ok((Some(node), name, _)) if !matches!(name.as_str(), "BODY" | "HTML") => {
+                        node_box(this, cx, pane, who, node).await.map_or(Aim::Page, Aim::Css)
+                    }
+                    _ => Aim::Page,
+                },
+                false => Aim::Page,
+            };
+            act_sent(this, cx, shown, aim, at);
+            pressed?;
         }
         WebAct::Scroll(dy) => {
             let metrics = ask(this, cx, pane, who, "Page.getLayoutMetrics", json!({})).await?;
             let view = &metrics["cssVisualViewport"];
             let (w, h) = (view["clientWidth"].as_f64().unwrap_or(800.), view["clientHeight"].as_f64().unwrap_or(600.));
             let event = json!({ "type": "mouseWheel", "x": w / 2., "y": h / 2., "deltaX": 0, "deltaY": dy });
+            let at = *sent.insert(now_ms());
+            act_sent(this, cx, shown, Aim::Css([0., 0., w, h]), at);
             ask(this, cx, pane, who, "Input.dispatchMouseEvent", event).await?;
         }
         WebAct::Go(url) => {
             let url = ottospace_core::ax_web::agent_address(&url)?;
+            let at = *sent.insert(now_ms());
+            act_sent(this, cx, shown, Aim::Nothing, at);
             ask(this, cx, pane, who, "Page.navigate", json!({ "url": url })).await?;
         }
     }

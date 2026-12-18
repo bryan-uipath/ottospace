@@ -34,6 +34,10 @@ below; a folder scripts/shots/<name>/ beside it is copied into the instance's ow
   {"keep":"compose_worktree.branch","as":"BRANCH"}   that text of the state as `{BRANCH}` in later steps
   {"keep_file":"agent-record/pass","as":"PASS"}   a file of the instance's folder, once written, trimmed, as `{PASS}`
                               (a task agent's pass, the stand-in's `FAKE_SAY_PASS`: a request as that agent's)
+  {"keep_reply":{"cmd":"app_read"},"at":"captured.tree.ref","as":"REF"}   that value of a request's reply (not the
+                              state) as `{REF}` (a number: "ref":"{REF}" is one), the request sent each second until there
+  {"serve":"page.html","as":"URL"}   a file of the instance's folder on 127.0.0.1, for every path, as `{URL}`
+                              (a page an agent acts on: never a local file), until the scenario ends
   {"write":"home/settings.json","text":"{}"}   a file in the instance's own folder (its folders made), as an editor saves it
                               "repeat":30000: its text that many times (a big file)
                               "executable":true: its mode 755 (a change of mode alone)
@@ -696,6 +700,27 @@ def encode(frames_dir, stop_ms, out_base):
     return f"{len(rows)} frames over {secs:.1f} s, up to {peak} fps while it moves; {mp4}, {gif} ({os.path.getsize(gif) // 1024} KB)"
 
 
+def serve(body):
+    """`body` (bytes) for every GET on 127.0.0.1, a port of its own, on a thread until shut down."""
+    import http.server
+    import threading
+
+    class Page(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Page)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
 def run_scenario(binary, scenario, out, record=False, flags=()):
     """Runs one scenario, `flags` on too; returns the pictures it took, in order."""
     inst = Instance(binary, scenario, {}, flags)
@@ -703,7 +728,7 @@ def run_scenario(binary, scenario, out, record=False, flags=()):
     folder = os.path.join(out, scenario)
     shutil.rmtree(folder, ignore_errors=True)
     os.makedirs(folder)
-    shots, recording, measured = [], None, None
+    shots, recording, measured, servers = [], None, None, []
     frames_dir = os.path.join(inst.root, "recording")
     marked = any(s.get("record") == "start" for s in inst.steps)
 
@@ -726,7 +751,11 @@ def run_scenario(binary, scenario, out, record=False, flags=()):
         for step in inst.steps:
             # {NAME}: a value a `keep` step read from the state before (a branch the app picked).
             for name, value in kept.items():
-                step = json.loads(json.dumps(step).replace("{" + name + "}", json.dumps(value)[1:-1]))
+                # A number kept (a `keep_reply`'s ref) is a number where a value is all of it: "ref":"{REF}".
+                text = json.dumps(step)
+                if not isinstance(value, str):
+                    text = text.replace('"{' + name + '}"', json.dumps(value))
+                step = json.loads(text.replace("{" + name + "}", json.dumps(str(value))[1:-1]))
             if "keep" in step:
                 value = path_get(inst.state(), step["keep"])
                 if not isinstance(value, str):
@@ -737,6 +766,18 @@ def run_scenario(binary, scenario, out, record=False, flags=()):
                 read = lambda: os.path.exists(file) and open(file).read().endswith("\n")
                 inst.wait(step["keep_file"], read, timeout=20)
                 kept[step["as"]] = open(file).read().strip()
+            elif "keep_reply" in step:
+                got = {}
+
+                def there(step=step):
+                    got["value"] = path_get(inst.call(step["keep_reply"]), step["at"])
+                    return got["value"] is not None or time.sleep(1)
+                inst.wait(f"{step['at']} in {json.dumps(step['keep_reply'])}", there, timeout=20)
+                kept[step["as"]] = got["value"]
+            elif "serve" in step:
+                with open(os.path.join(inst.root, step["serve"]), "rb") as f:
+                    servers.append(serve(f.read()))
+                kept[step["as"]] = f"http://127.0.0.1:{servers[-1].server_address[1]}/"
             elif "cmd" in step:
                 inst.ok(step)
             elif "shot" in step:
@@ -845,6 +886,9 @@ def run_scenario(binary, scenario, out, record=False, flags=()):
                 say("  measured: " + measure(frames_dir, measured, os.path.join(out, scenario)))
     finally:
         inst.close()
+        for server in servers:
+            server.shutdown()
+            server.server_close()
     return shots
 
 

@@ -1,0 +1,30 @@
+{"env":{"OTTOSPACE_E2E_WEB":"1","FAKE_SAY_PASS":"1","OTTOSPACE_FEATURES":"ghost_cursor"}}
+# The ghost cursor (`ghost_cursor`; the web bundle: --bin its binary): a task's acts on a page
+# served on 127.0.0.1, replayed over the pane from the robot, with the task's badge: a click rings
+# the button, typing marks the field with a caret, a scroll sweeps the page's middle. Its pass: the
+# stand-in's (`FAKE_SAY_PASS`).
+{"cmd":"task_new","line":"book the flight"}
+{"section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"keep_file":"agent-record/pass","as":"PASS"}
+{"section":"tasks"}
+{"serve":"page.html","as":"URL"}
+{"cmd":"split","kind":"empty"}
+{"click":{"rect":"bounds.2"},"at":[0.1,0.5]}
+{"cmd":"key","keys":"cmd-b","as":"user"}
+{"keys_typed":"{URL}"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"keep_reply":{"cmd":"app_read","pane":2,"pass":"{PASS}"},"at":"captured.tree.children.0.ref","as":"BUTTON"}
+{"keep_reply":{"cmd":"app_read","pane":2,"pass":"{PASS}"},"at":"captured.tree.children.1.ref","as":"FIELD"}
+{"cmd":"web_click","pane":2,"ref":"{BUTTON}","pass":"{PASS}"}
+{"until":"act_rects.2.mark","is":"ring"}
+{"shot":"click"}
+{"cmd":"web_type","pane":2,"ref":"{FIELD}","text":"Lisbon","pass":"{PASS}"}
+{"until":"act_rects.2.mark","is":"caret"}
+{"shot":"type"}
+{"cmd":"web_scroll","pane":2,"dy":200,"pass":"{PASS}"}
+{"until":"act_rects.2.mark","is":"sweep"}
+{"shot":"scroll"}
+{"until":"act_rects.2","is":null,"timeout_ms":5000}
+{"shot":"rest"}

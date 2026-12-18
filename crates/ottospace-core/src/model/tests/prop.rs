@@ -3013,6 +3013,25 @@ const MAKERS: &[Make] = &[
     |g| Action::AgentMenuMove { delta: g.delta() },
     |g| Action::AgentMenuChoose { index: g.rng.coin().then(|| g.rng.below(4)) },
     |_| Action::AgentMenuClose,
+    |g| {
+        // A target in the pane, none, or one no cursor can aim at.
+        let target = g.rng.pick(&[
+            None,
+            Some(Rect { x: 10., y: 20., w: 100., h: 30. }),
+            Some(Rect { x: -5., y: 1e9, w: 0., h: 0. }),
+            Some(Rect { x: f32::NAN, y: 0., w: 1., h: 1. }),
+            Some(Rect { x: 0., y: 0., w: -1., h: f32::INFINITY }),
+        ]);
+        let kind = g.rng.pick(&[AppUse::Click, AppUse::Type, AppUse::Key, AppUse::Scroll, AppUse::Go, AppUse::Read]);
+        Action::ActStarted { pane: g.app_pane(), task: g.task(), what: kind, target, at: g.time() }
+    },
+    |g| {
+        // Mostly the end of the pane's act, now and then an older one's.
+        let pane = g.app_pane();
+        let at = g.m.acts.get(&pane).map(|act| act.at);
+        let started = at.filter(|_| g.rng.below(4) > 0).unwrap_or_else(|| g.time());
+        Action::ActEnded { pane, started, ok: g.rng.coin(), at: g.time() }
+    },
     |g| Action::AppUsed {
         task: g.task(),
         pane: g.app_pane(),
@@ -3749,6 +3768,29 @@ fn check_reorder(m: &Model) -> Result<(), String> {
     Ok(())
 }
 
+/// An act shows only on a pane at See and act, with the flag on; its cursor, at any moment and
+/// either way of motion, is somewhere real, and marks only at rest.
+fn check_acts(m: &Model) -> Result<(), String> {
+    let spots = crate::act::Spots {
+        robot: crate::act::Point { x: 300., y: -12. },
+        header: crate::act::Point { x: 40., y: -12. },
+    };
+    for (pane, act) in &m.acts {
+        let at = m.agent.panes.get(pane).map(|grant| grant.level);
+        ensure!(m.features.on(Feature::GhostCursor), "an act on pane {pane} with ghost_cursor off");
+        ensure!(at == Some(Level::Act), "an act on pane {pane} at {at:?}");
+        ensure!(crate::act::replays(act.kind), "a {:?} replayed on pane {pane}", act.kind);
+        ensure!(crate::act::aimable(act.target) == act.target, "pane {pane}'s act aims at {:?}", act.target);
+        let times = [0, act.at, act.at.saturating_add(150), act.at.saturating_add(crate::act::GLIDE_MS), u64::MAX];
+        for (now, calm) in times.into_iter().flat_map(|now| [(now, false), (now, true)]) {
+            let Some(ghost) = crate::act::ghost(act, now, calm, spots) else { continue };
+            ensure!(ghost.at.x.is_finite() && ghost.at.y.is_finite(), "pane {pane}'s cursor at {:?}", ghost.at);
+            ensure!(!(ghost.moving && (calm || ghost.mark.is_some())), "pane {pane}'s cursor {ghost:?} (calm {calm})");
+        }
+    }
+    Ok(())
+}
+
 /// Each paired worker once, by id and by name: a `%name` tag names one.
 fn check_workers(m: &Model) -> Result<(), String> {
     for (at, w) in m.workers.iter().enumerate() {
@@ -3769,6 +3811,7 @@ fn check(m: &Model) -> Result<(), String> {
     check_filed(m)?;
     check_zoom(m)?;
     check_workers(m)?;
+    check_acts(m)?;
     // A row is marked for what opened behind: never the workspace on show's.
     ensure!(!m.opened_behind.iter().any(|(of, _)| of == m.space()), "the workspace on show is marked opened");
     // A snooze is no start: never missed.
@@ -8760,6 +8803,7 @@ fn code(sent: &Envelope) -> String {
         "Anchored",
         "Worker",
         "Vitals",
+        "Rect",
     ];
     const ENUM_OF: &[(&str, &str)] = &[
         ("when", "crate::later::When"),

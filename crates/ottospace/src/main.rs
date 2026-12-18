@@ -119,6 +119,7 @@ mod finish;
 mod float_panel;
 mod fly;
 mod freeze;
+mod ghost;
 mod give_back;
 mod goto;
 mod highlight;
@@ -1317,6 +1318,8 @@ struct Workspace {
     sweep: ui::Sweep,
     /// The seal, fold and land of the user's Done, while it plays.
     seals: seal::Seals,
+    /// The ghost cursors' frames and wake (`ghost_cursor`).
+    ghosts: ghost::Ghosts,
     /// The centred new-task box leaving: its ghost while it plays.
     fly: fly::Fly,
     /// The side overlays' slides in.
@@ -2242,6 +2245,7 @@ impl Workspace {
             rail_cells: Rc::default(),
             sweep: ui::Sweep::default(),
             seals: seal::Seals::default(),
+            ghosts: ghost::Ghosts::default(),
             fly: fly::Fly::default(),
             slides: overlays::Slides::default(),
             zooming: zoom::Zooming::default(),
@@ -5543,6 +5547,8 @@ impl Workspace {
                 // Frames the zoom out or back in asked for (`zoom_out`): none at rest, none under Reduce Motion.
                 "zoom_frames": self.zooming.frames,
                 "seal_spark_frames": self.seals.spark_frames,
+                // Frames the ghost cursors asked for as they glided: none at rest, none under Reduce Motion.
+                "ghost_frames": self.ghosts.frames.get(),
                 // Commits that pulsed a checkout's dot, and the frames the pulses asked for: none
                 // at rest, none under Reduce Motion.
                 "repo_pulses": self.model.head_pulses(),
@@ -5622,6 +5628,12 @@ impl Workspace {
                     _ => None,
                 };
                 marks.iter().filter_map(named).collect::<BTreeMap<_, _>>()
+            }),
+            // Test runs only: each pane's ghost cursor drawn this frame (`ghost_cursor`): its tip,
+            // its act's target, where it is bound and its mark. Null outside a test run.
+            "act_rects": std::env::var_os("OTTOSPACE_E2E").map(|_| {
+                let drawn = self.ghosts.drawn.borrow();
+                drawn.iter().map(|(pane, ghost)| (pane.to_string(), ghost.clone())).collect::<BTreeMap<_, _>>()
             }),
             // Test runs only: where each app pane's accessibility icon was drawn, by pane. Null
             // outside a test run.
@@ -11636,6 +11648,8 @@ impl Render for Workspace {
             self.cells.entry(pane.id).or_default();
             self.frames.entry(pane.id).or_default();
         }
+        // Where the robots, headers and pages were is last frame's: read before it is cleared.
+        let ghosts = self.render_ghosts(window, cx);
         self.controls.begin();
         self.chip_line.set(None);
         // Before anything is drawn this frame: where the drawer and the rail were is last frame's.
@@ -11868,6 +11882,8 @@ impl Render for Workspace {
                     .filter(|o| self.model.shown_panes().contains(&o.pane))
                     .map(ax_debug::Overlay::render),
             )
+            // An agent's act replayed over its pane (`ghost_cursor`): it takes no click.
+            .children(ghosts)
             .children(self.render_inspector_outline())
             // The toast, over the panes at the bottom right, clear of the overlays: it takes no room.
             // A live app's window is above it.

@@ -204,6 +204,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
     listen_rects: null,
     dictate_rects: null,
     offer_rects: null,
+    act_rects: null,
     ax_mode_rects: null,
     clip_lights: null,
     heading_rects: null,
