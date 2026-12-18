@@ -5,8 +5,13 @@ astra), each reviewed by the other two, revised and voted on: Fable's won (4 poi
 and takes the amendments the votes required (marked *amended*). Slice 1 is
 `crates/ottospace-link`.
 
-Scope: personal machines, as [remote-devices](../remote-devices/plan.md). Open decision 1: is the
-Windows laptop company-managed?
+Scope: work machines, managed, on both ends (the owner, 2026-12-18: "I'm using ottospace on my
+work machine, and this would connect to another work machine"). Unlike
+[remote-devices](../remote-devices/plan.md), the organisation's rules decide what may listen and
+which carrier is allowed. Precedent (the owner, 2026-12-18): IT allows Orca, herdr and T3 Code,
+which reach other machines over SSH, and T3 also by a listener on a LAN or tailnet address with
+pairing. So the carrier is direct TCP on a LAN or tailnet, else an SSH port forward, Noise inside
+either way; no third-party relay.
 
 The owner, 2026-12-17: "I have several machines I'd like to interact with ottospace. For example,
 I have a windows laptop - and it'd be ideal if i could kick off tasks here that run on that
@@ -44,7 +49,7 @@ Linux machine."
 
 | Option | Verdict |
 |---|---|
-| SSH to each worker (`remote-devices` plan's earlier line) | Rejected. A key is a whole shell where a closed set is wanted; it bypasses the worker's policy; a Windows SSH session has no desktop, so no overlay and no app control; no event push, no place for local consent. |
+| SSH to each worker (`remote-devices` plan's earlier line) | Rejected. A key is a whole shell where a closed set is wanted; it bypasses the worker's policy; a Windows SSH session has no desktop, so no overlay and no app control; no event push, no place for local consent. As a carrier only (a port forward with Noise inside), allowed: see Scope. |
 | The main drives tools on the worker (remote MCP) | Rejected. A round trip per call, and it bypasses the CLIs' own sandboxes. |
 | Reuse the dev transport (`ottospace-remote`) | Rejected. Plain HTTP and a token in the path; behind it sits `control`. |
 | Reuse the devices' listener (`remote-devices` §1) | Rejected. Unbuilt, Wi-Fi only, refuses VPNs: workers must reach the main over a tailnet. Its grants (`start`, `control`) are a device's, not a worker's. |
@@ -223,7 +228,7 @@ Attendance and bypass are separate switches: running with nobody there grants no
 | Capability | macOS | Linux | Windows |
 |---|---|---|---|
 | Folders | Seatbelt | Landlock or bubblewrap | Aliases only: the agent reaches what the account can. `write: false` is refused; the grant and the main's row say *account-wide* (*amended*) |
-| Shell `allowed` | Inside Seatbelt | Inside the sandbox | Attended: explicit *account-wide* mode, each command asked locally. Unattended: a dedicated VM only (*amended*) |
+| Shell `allowed` | Inside Seatbelt | Inside the sandbox | Attended: explicit *account-wide* mode, each command asked locally. Unattended: a dedicated Windows user only, its reach set by folder ACLs (the owner, 2026-12-18) |
 | `bypass` | Inside Seatbelt | Inside the sandbox | Refused |
 | Network off | Seatbelt | A network namespace (bubblewrap `--unshare-net`): Landlock before ABI v10 leaves UDP open | Refused (*amended*: not offered unenforced) |
 | App control | The allowed app, whole | Same | Same |
@@ -309,30 +314,36 @@ Attendance and bypass are separate switches: running with nobody there grants no
 
 ## Slices
 
-Isolation and stop come before remote execution; routines after local approvals.
+Isolation and stop come before remote execution; routines after local approvals. Windows is the
+first worker (the owner, 2026-12-18): no Mac Mini yet.
 
 1. **`ottospace-link`:** frames and limits, both handshakes, the held candidate, the code, the
    two-phase confirm, `msg`. No sockets, no app change.
 2. **Core:** `workers`, `Origin::Worker` and its property test, `Task::machine`, `route`, the `%`
    tag. Lands before anything uses the link (*amended*).
-3. **Adapter:** `Process::reaped`, `Box<dyn Process>`, provenance. Local behaviour unchanged.
-4. **Headless worker** (macOS, Linux): policy, sandbox, journal, leases, `stop` and `forget`.
-5. **Main:** listener, pairing, the Workers tool. A first task on the Mac Mini.
-6. **The worker's window:** tray, robot, strip, local approvals, kill switch, policy editor. Then
-   routines: `machine:`, arming, artifacts.
-7. **Windows:** Job Objects, paths, DPAPI, the overlay, CI. Then app control per OS.
+3. **Adapter:** `Process::reaped`, `Box<dyn Process>`, provenance; `driver.rs` and
+   `ottospace-sessions` built for Windows (today `cfg(unix)`/`libc`). Local behaviour unchanged.
+   A Windows CI job (`cargo test` of the pure crates and the worker) starts here.
+4. **Headless worker** (Windows, and macOS for tests): policy, the dedicated Windows user and
+   folder ACLs, Job Objects, Windows paths, DPAPI, journal, leases, `stop` and `forget`.
+5. **Main:** listener, pairing, the Workers tool. A first task on the Windows laptop.
+6. **The worker's window** (Windows first): tray, robot, strip, local approvals, kill switch,
+   policy editor; the GPUI spike on Windows decides its toolkit. Then routines: `machine:`,
+   arming, artifacts.
+7. **macOS and Linux workers:** Seatbelt, Landlock or bubblewrap, their overlays. Then app
+   control per OS.
 
 ## Open decisions
 
-1. **Is the Windows laptop company-managed?** Remote devices are scoped to personal machines.
-   Recommended: personal machines only; refuse to pair a worker enrolled in an MDM.
-2. **A dedicated Windows user or VM for unattended runs?** Recommended: a VM for unattended
-   shell at first; attended runs ask locally.
+1. ~~Is the Windows laptop company-managed?~~ Decided 2026-12-18: yes, work machines on both
+   ends; carrier by precedent (see Scope).
+2. ~~A dedicated Windows user or VM for unattended runs?~~ Decided 2026-12-18: a dedicated
+   Windows user; attended runs ask locally.
 3. **Schedules held by the worker,** so routines fire with the main asleep. Recommended: later,
    on the Mac Mini, by an explicit transfer.
-4. **The Mac Mini after a reboot.** FileVault turns automatic login off, so the worker waits for
-   someone to log in. Recommended: FileVault on, and accept that; auto-login without FileVault is
-   the other choice.
+4. ~~A dedicated worker after a reboot.~~ Decided 2026-12-18: auto-login (no Mac Mini yet). Where
+   the organisation enforces FileVault (or BitLocker pre-boot PIN), auto-login is unavailable and
+   the worker waits for someone to log in.
 5. **Diffs in the review pane.** Recommended: branches and pull requests only, at first.
 6. **One link crate for devices too?** `remote-devices` §3 plans the same Noise framing in
    `ottospace-remote`. Recommended: devices reuse `ottospace-link`'s frames when they are built.
