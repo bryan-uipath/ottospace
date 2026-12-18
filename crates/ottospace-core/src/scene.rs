@@ -381,7 +381,7 @@ impl Camera {
     }
 
     /// `project`, by the camera's matrix made once.
-    pub(crate) fn project_by(&self, m: &[[f32; 4]; 4], p: [f32; 3]) -> Option<(f32, f32)> {
+    pub fn project_by(&self, m: &[[f32; 4]; 4], p: [f32; 3]) -> Option<(f32, f32)> {
         let clip = |row: usize| m[0][row] * p[0] + m[1][row] * p[1] + m[2][row] * p[2] + m[3][row];
         let w = clip(3);
         (w > self.near * 0.5).then(|| ((clip(0) / w + 1.) / 2., (1. - clip(1) / w) / 2.))
@@ -686,6 +686,19 @@ impl Camera {
         std::array::from_fn(|i| f[i] + r[i] * dx + u[i] * dy)
     }
 
+    /// Scale the eye and target about the point on a vertical face under the cursor.
+    pub fn zoom_face(&self, view: View, factor: f32, x: f32, y: f32, axis: usize, plane: f32) -> Option<View> {
+        let ray = self.ray(x, y);
+        let t = (plane - self.eye.get(axis)?) / ray[axis];
+        if !t.is_finite() || t <= 0. {
+            return None;
+        }
+        let delta = |i: usize| self.eye[i] + t * ray[i] - self.target[i];
+        let mut to = view.zoomed(factor, [view.pan[0] + delta(0), view.pan[1] + delta(2)]);
+        to.elevation += (1. - to.zoom / view.zoom) * delta(1);
+        Some(to.clamped())
+    }
+
     /// The point on the target plane under a point of the picture, as plan x and z; none above
     /// the horizon.
     pub fn ground(&self, x: f32, y: f32) -> Option<[f32; 2]> {
@@ -695,14 +708,26 @@ impl Camera {
     }
 }
 
+impl Block {
+    /// The stack occupies the file footprint above its roof.
+    pub fn interior(mut self) -> Self {
+        self.min[1] = self.max[1];
+        self.max[1] += 1.22 * (self.max[0] - self.min[0]).max(self.max[2] - self.min[2]);
+        self
+    }
+}
+
 impl Scene {
+    pub fn interior_view(&self, area: Block, view: View) -> Option<View> {
+        let yaw = (view.yaw / 90.).round() * 90. + 22.;
+        self.frame_area(area, View { yaw, pitch: 19., ..view }, Some((area.min[1] + area.max[1]) * 0.5))
+    }
+
     /// Fit a folder in the existing plan, including folders with no plinth.
     pub fn folder_view(&self, plan: &Atlas, folder: &str, view: View) -> Option<View> {
         if folder.is_empty() {
             return Some(View::default());
         }
-        let fit = self.fit?;
-        let aspect = self.camera?.aspect;
         let prefix = format!("{folder}/");
         let mut matching = self.blocks.iter().filter(|b| {
             b.place.and_then(|i| plan.places.get(i)).is_some_and(|p| p.id.starts_with(&prefix) || p.id == folder)
@@ -714,7 +739,7 @@ impl Scene {
                 area.max[i] = area.max[i].max(b.max[i]);
             }
         }
-        let [x, height, z] = area.top();
+        let height = area.max[1];
         // Face a file squarely from above, turning at most 45 degrees. Keep a district's bearing.
         let file = area.place.and_then(|i| plan.places.get(i)).is_some_and(|p| !p.group && p.id == folder);
         let view =
@@ -722,10 +747,17 @@ impl Scene {
         if file {
             area.min[1] = height;
         }
+        self.frame_area(area, view, file.then_some(height))
+    }
+
+    fn frame_area(&self, area: Block, view: View, elevation: Option<f32>) -> Option<View> {
+        let fit = self.fit?;
+        let aspect = self.camera?.aspect;
+        let [x, _, z] = area.top();
         let mut to = View {
-            elevation: if file { height } else { 0. },
+            elevation: elevation.unwrap_or_default(),
             pan: [x - fit.target[0], z - fit.target[2]],
-            lift: if file { fit.lower } else { 0. },
+            lift: if elevation.is_some() { fit.lower } else { 0. },
             ..view
         }
         .clamped();
@@ -1342,6 +1374,23 @@ mod tests {
         let (_, middle_y) = camera.project(camera.target).unwrap();
         assert!((x - 0.5).abs() < 0.01 && (MARGIN..middle_y).contains(&y), "{x} {y} {middle_y}");
         assert_eq!((hover[0], hover[2]), (camera.target[0], camera.target[2]));
+    }
+
+    #[test]
+    fn inspection_frames_the_stack_and_zoom_keeps_the_line_under_the_pointer() {
+        let atlas = crate::atlas::atlas(&crate::atlas::repo(&[("x.rs".into(), 1), ("y.rs".into(), 500)]));
+        let s = scene(&atlas, &[], 1.6, &View::default());
+        let block = s.blocks.last().unwrap().interior();
+        let view = s.interior_view(block, View::default()).unwrap();
+        let fit = s.fit.unwrap();
+        let camera = fit.camera(&view, 1.6);
+        let [x, y, w, h] = camera.bounds(&block).unwrap();
+        assert!(x > 0. && y > 0. && x + w < 1. && y + h < 1.);
+        let point = block.min;
+        let (u, v) = camera.project(point).unwrap();
+        let to = camera.zoom_face(view, 0.45, u, v, 2, point[2]).unwrap();
+        let (a, b) = fit.camera(&to, 1.6).project(point).unwrap();
+        assert!((a - u).abs() < 1e-4 && (b - v).abs() < 1e-4);
     }
 
     #[test]

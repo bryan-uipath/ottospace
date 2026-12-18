@@ -1652,6 +1652,12 @@ impl Drawn {
             return None;
         }
         let made = self.picture(place)?;
+        if let Some(roof) = &place.roof
+            && roof.plan.as_ptr() == Arc::as_ptr(&made.plan)
+            && place.tiles.iter().any(|t| t.contains(at))
+        {
+            return Some(roof.block);
+        }
         let share = |v: Pixels, from: Pixels, size: Pixels| f32::from(v - from) / f32::from(size);
         made.scene.hit(share(at.x, bounds.left(), bounds.size.width), share(at.y, bounds.top(), bounds.size.height))
     }
@@ -2809,6 +2815,14 @@ impl Workspace {
     ) {
         let when = Instant::now();
         let closer = matches!(step,CameraStep::Zoom {factor,..} if factor<1.);
+        let step = if let CameraStep::Zoom { factor, .. } = step
+            && let Some(view) = self.zoom_tile(at, position, factor)
+        {
+            self.city_ease.set(None);
+            CameraStep::Frame(view)
+        } else {
+            step
+        };
         self.city_wheeled.set(Some((at, when)));
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(WHEELING + Duration::from_millis(20)).await;
@@ -3533,9 +3547,15 @@ fn paint(
     let moved = made.live && asked_view.is_some_and(|view| view != made.key.view);
     // Behind panes, no names: text under text is noise.
     let moved = moved || behind;
-    let tiles = if behind { Vec::new() } else { roof::paint(&drawn.places[&floor], made, window, cx, &shape) };
+    let tiles = if behind {
+        Vec::new()
+    } else {
+        window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
+            roof::paint(&drawn.places[&floor], made, window, cx, &shape)
+        })
+    };
     let mut marks: Vec<(&Mark, [f32; 4])> = (made.marks.iter())
-        .filter(|_| !moved)
+        .filter(|_| !moved && tiles.is_empty())
         .filter(|m| !m.text.contains(char::is_control))
         .map(|m| (m, [m.bounds[0] * w, m.bounds[1] * h, m.bounds[2] * w, m.bounds[3] * h]))
         .filter(|(_, b)| city_labels::sized(*b, [w, h]))
