@@ -666,7 +666,7 @@ impl Workspace {
             }
         };
         if let Err(err) = native.driver.send(input) {
-            self.broke(format!("claude: {err}"));
+            self.broke(err.to_string());
             return !sends;
         }
         true
@@ -2794,7 +2794,14 @@ impl Workspace {
                 .child(body)
                 .children(cut)
                 .children(claim)
-                .child(div().flex().gap_1().child(allow).child(deny).child(note)),
+                .child(
+                    div()
+                        .flex()
+                        .gap_1()
+                        .child(allow)
+                        .child(deny)
+                        .children(self.model.can_deny_note(subject).then_some(note)),
+                ),
         )
     }
 

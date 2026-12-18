@@ -133,7 +133,7 @@ pub enum Finding {
     NewInFolder,
 }
 
-/// Its structured mode, driven by `ottospace-agents` (stage 2, not wired into the app yet).
+/// Its structured mode, driven by `ottospace-agents`.
 #[derive(Debug, PartialEq)]
 pub struct Structured {
     pub status: Status,
@@ -141,6 +141,7 @@ pub struct Structured {
     pub answers: &'static [Reply],
     /// A running turn can be stopped with the session kept.
     pub interrupt: bool,
+    pub deny_note: bool,
     /// The tool by which the agent asks the user questions with choices: its request is a
     /// question card, answered with the user's picks (`ask`). `None`: none known.
     pub asks: Option<&'static str>,
@@ -247,6 +248,7 @@ const CLAUDE: RunnerSpec = RunnerSpec {
         status: Status::Verified,
         answers: &[Reply::AllowOnce, Reply::Deny],
         interrupt: true,
+        deny_note: true,
         // Probe 2026-11-18 (2.1.327): allowed with `updatedInput.answers`, question → label.
         asks: Some("AskUserQuestion"),
         // Probe 2026-11-18 (2.1.327): `control_request` `side_question`, mid-turn and while a
@@ -308,9 +310,10 @@ const CODEX: RunnerSpec = RunnerSpec {
     },
     // Its `item/tool/requestUserInput` is not read yet.
     structured: Structured {
-        status: Status::Experimental,
+        status: Status::Verified,
         answers: &[Reply::AllowOnce, Reply::Deny],
         interrupt: true,
+        deny_note: false,
         asks: None,
         // None yet: `thread/fork`, read-only and ephemeral, is the possible route.
         side_question: false,

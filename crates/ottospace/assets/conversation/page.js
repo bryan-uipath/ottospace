@@ -341,7 +341,7 @@
     acts.appendChild(allow);
     acts.appendChild(cardBtn("deny", "Deny", "d", "chat-deny", "deny"));
     if (!c.note) {
-      acts.appendChild(cardBtn("", "Deny with a message", "m", "chat-deny-note", "note"));
+      if (c.can_note) acts.appendChild(cardBtn("", "Deny with a message", "m", "chat-deny-note", "note"));
       acts.appendChild(el("span", "hint", "↵ does nothing here"));
     }
     d.appendChild(acts);

@@ -423,10 +423,13 @@ impl Model {
         on.is_some_and(|on| on.strip_suffix("[1m]").unwrap_or(on) == model)
     }
 
-    /// True if the conversation can be drawn natively: its runner's structured mode is verified
-    /// (Claude Code's; Codex's app server is experimental and stays in a terminal).
+    /// True if the conversation can be drawn natively: its runner's structured mode is verified.
     pub fn drawable(&self, subject: &Subject) -> bool {
         self.runner_of(subject).is_some_and(|runner| runner.spec().structured.status == Status::Verified)
+    }
+
+    pub fn can_deny_note(&self, subject: &Subject) -> bool {
+        self.runner_of(subject).is_some_and(|runner| runner.spec().structured.deny_note)
     }
 
     /// How the drawer shows a conversation: the user's pick for it, else `conversation_view`
@@ -1410,7 +1413,8 @@ impl Model {
                 }
             }
             // Not while the editor has the draft: the message would have nowhere to be typed.
-            Action::TalkDenyNote if shown.as_ref().is_some_and(|subject| self.edits(subject)) => {}
+            Action::TalkDenyNote
+                if shown.as_ref().is_some_and(|subject| self.edits(subject) || !self.can_deny_note(subject)) => {}
             Action::TalkDenyNote => {
                 if let Some(chat) = self.shown_chat_mut().filter(|chat| !chat.transcript.cards.is_empty()) {
                     (chat.deny, chat.note) = (true, Field::lines(MAX_DRAFT));
@@ -2140,7 +2144,7 @@ pub(in crate::model) mod tests {
     }
 
     #[test]
-    fn with_no_setting_a_verified_runner_shows_natively_and_codex_in_a_terminal() {
+    fn both_runners_default_to_native_and_respect_terminal() {
         let read = |m: &mut Model, text: &str| {
             m.update(Action::SettingsRead { text: text.into(), written: false }.sent_by(Origin::System));
         };
@@ -2151,8 +2155,9 @@ pub(in crate::model) mod tests {
         read(&mut m, "{}");
         assert_eq!(m.talk_view(&one), View::Native, "no key: Claude Code natively");
         read(&mut m, r#"{"default_agent": "codex"}"#);
-        assert_eq!(m.talk_view(&one), View::Terminal, "Codex's structured mode is not verified");
-        read(&mut m, r#"{"conversation_view": "terminal"}"#);
+        assert_eq!(m.talk_view(&one), View::Native, "no key: Codex natively");
+        assert!(!m.can_deny_note(&one));
+        read(&mut m, r#"{"default_agent": "codex", "conversation_view": "terminal"}"#);
         assert_eq!(m.talk_view(&one), View::Terminal, "named: respected");
         read(&mut m, "{}");
         assert_eq!(m.talk_view(&one), View::Native, "the key removed: native again");
@@ -2172,7 +2177,7 @@ pub(in crate::model) mod tests {
         });
         add(&mut m, "codex one");
         let codex = Subject::Task(m.tasks.list.last().map(|task| task.id).unwrap_or_default());
-        assert_eq!(m.talk_view(&codex), View::Terminal, "Codex has no native view yet");
+        assert_eq!(m.talk_view(&codex), View::Native);
         m.update(Action::SetAgents { claude: vec![], codex: vec![], default: None, shows: View::Terminal });
         assert_eq!(m.talk_view(&second(&m)), View::Terminal);
     }

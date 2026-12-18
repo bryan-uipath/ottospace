@@ -24768,7 +24768,7 @@ mod tests {
         assert_eq!(m.update(Action::TaskStop { id: Subject::Task(1) }.sent_by(Origin::Socket)), []);
         assert_eq!(m.update(Action::TaskStop { id: Subject::Task(1) }), [Effect::StopAgent { task: Subject::Task(1) }]);
         system(&mut m, Action::AgentExited { task: Subject::Task(1) });
-        assert_eq!((m.agents.len(), m.tasks.get(1).unwrap().state, m.mode()), (0, State::NeedsYou, Mode::Normal));
+        assert_eq!((m.agents.len(), m.tasks.get(1).unwrap().state, m.mode()), (0, State::NeedsYou, Mode::Talk));
         assert_eq!(m.update(Action::TaskStop { id: Subject::Task(1) }), []);
 
         // No `@agent`: the default agent, in the home folder. Claude takes the session's id:

@@ -135,8 +135,8 @@ pub struct Settings {
     /// The agent a task with no `@agent` starts with: a name `@` takes. Default: `claude`.
     #[serde(default)]
     pub default_agent: Option<String>,
-    /// How the drawer shows a Claude Code conversation: `native` (default: drawn by ottospace) or
-    /// `terminal` (the CLI's own TUI). Codex always shows in a terminal for now.
+    /// How the drawer shows a Claude Code or Codex conversation: `native` (default: drawn by ottospace) or
+    /// `terminal` (the CLI's own TUI).
     #[serde(default)]
     pub conversation_view: Option<crate::transcript::View>,
     /// Dictation's command card: `{"translate": true, "translate_model": "haiku"}`.
