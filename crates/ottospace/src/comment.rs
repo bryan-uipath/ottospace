@@ -500,25 +500,26 @@ impl Workspace {
         .detach();
     }
 
-    /// The comment button in the status bar, while the flag is on: comment mode, as the user's click.
+    /// The comment button in the top bar, left of the splits, while the flag is on: comment mode, as the user's click.
     pub(crate) fn comment_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !self.on(ottospace_core::features::Feature::CommentAnywhere) {
             return None;
         }
         let on = self.model.comment.is_some();
         let colour = if on { theme::PRIMARY } else { theme::MUTED };
+        // Sized as the top bar's other buttons.
         let button = div()
-            .id("status-comment")
-            .relative()
-            .flex_none()
+            .id("top-comment")
+            .w(px(28.))
+            .h(px(22.))
+            .rounded_md()
             .flex()
             .items_center()
+            .justify_center()
             .cursor_pointer()
-            .px_1()
-            .rounded(px(theme::RADIUS_SM))
             .hover(|button| button.bg(rgb(theme::SELECTED)))
-            .child(svg().path("icons/comment.svg").size(px(13.)).text_color(rgb(colour)))
-            .child(self.controls.mark("status:comment"))
+            .child(svg().path("icons/comment.svg").size(px(16.)).text_color(rgb(colour)))
+            .child(self.controls.mark("top:comment"))
             .tooltip(|_, cx| {
                 AnyView::from(cx.new(|_| Tooltip("Comment on any window: pick a block, file a task".into())))
             })

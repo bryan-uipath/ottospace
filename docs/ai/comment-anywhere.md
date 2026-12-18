@@ -7,7 +7,7 @@ use the a11y tree to select a block to delegate a task". Decided with him:
 |---|---|
 | Where | Any window on screen, hosted or not |
 | How a block is picked | Hover outlines the accessibility block under the pointer; ↑ widens, ↓ narrows; click takes it. Drag still draws a box |
-| The button | 💬 in the status bar and a menu-bar item, plus a key |
+| The button | 💬 in the top bar (left of the splits) and a menu-bar item, plus a key |
 | Then | The new-task box opens with the block as a pill (as ✎ does); type the ask, ↵ files the task |
 
 It builds [pick-and-app-profiles.md](pick-and-app-profiles.md) §1–2 (Pick on screen, the box
@@ -18,7 +18,7 @@ captured … never the screen, never a window it does not host". Capture itself 
 
 ## The flow
 
-1. 💬 (status bar or menu bar) or the key. Only the user's own click or key starts it
+1. 💬 (top bar or menu bar) or the key. Only the user's own click or key starts it
    (`Origin::User`; the core refuses `Socket` and `System`, as `CaptureStart`).
 2. A clear overlay covers every display. A pill: "Comment · click a block · ↑↓ size · Esc".
 3. **Hover**: the frontmost window under the pointer (never the overlay) is found, its tree read
@@ -86,7 +86,7 @@ Not built yet: a big text area's paragraph (§2 rule 5 of the pick design: needs
    `block::front_at` (the frontmost ordinary window under a point: ottospace's main one, never
    another of its own),
    `hotkey::comment_keys` (Esc, ↑, ↓ from any app while the mode is on), `rules::ignores`.
-4. **Shell** (built): `comment.rs`. 💬 in the status bar and Tasks › Comment on Any Window (both
+4. **Shell** (built): `comment.rs`. 💬 in the top bar and Tasks › Comment on Any Window (both
    behind the flag); a clear non-activating panel over each display, the outline drawn on it; the
    pointer polled each tick; the tree read off the main thread, once per window and frame; a
    click takes it, a right click or Esc ends, the wheel sizes. The picture: ScreenCaptureKit, that

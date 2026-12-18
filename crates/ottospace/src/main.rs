@@ -10087,9 +10087,10 @@ Open the conversation (⌘⇧R)"
         (parts, pr)
     }
 
-    /// New tab and split buttons: a new empty tab, or the picker for that split. Then Fill the
+    /// Comment, then new tab and split buttons: a new empty tab, or the picker for that split. Then Fill the
     /// Whole Display, its arrows out while off and in while on.
     fn render_top_buttons(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let comment = self.comment_button(cx);
         // Each the same: an icon, its sneak label, its tip.
         let keymap = cx.key_bindings();
         let keymap = keymap.borrow();
@@ -10132,7 +10133,17 @@ Open the conversation (⌘⇧R)"
                 },
             ))
         });
-        div().flex_none().ml_auto().mr_2().flex().items_center().gap_1().children(splits).child(fill).children(report)
+        div()
+            .flex_none()
+            .ml_auto()
+            .mr_2()
+            .flex()
+            .items_center()
+            .gap_1()
+            .children(comment)
+            .children(splits)
+            .child(fill)
+            .children(report)
     }
 
     /// The second row: the selected space's tabs, only while it has more than one. The one on
@@ -10353,11 +10364,7 @@ Open the conversation (⌘⇧R)"
         // The mode's slot, at the far left: as wide as the longest word, so nothing moves when a mode comes or goes.
         let widest = MODE_WORDS.iter().chain([&mode, &RESTING_MODE]).map(|word| status_bar::width(window, word));
         let slot = widest.fold(0., f32::max) + 2. * theme::SPACE_2;
-        let comment = self.comment_button(cx);
-        // The comment button's room (its 13-point icon and padding), and the gap before it.
-        let room = if comment.is_some() { 21. + 12. } else { 0. };
-        let middle =
-            kept.iter().flatten().map(|text| status_bar::width(window, text) + 12.).sum::<f32>() + slot + 12. + room;
+        let middle = kept.iter().flatten().map(|text| status_bar::width(window, text) + 12.).sum::<f32>() + slot + 12.;
         let segments = self.status_segments(middle, window, cx);
         self.status_fit.set(segments.fit);
         div()
@@ -10422,7 +10429,6 @@ Open the conversation (⌘⇧R)"
             .children(segments.meeting)
             .child(div().flex_none().w(px(1.)).h(px(14.)).bg(rgb(theme::BORDER)))
             .child(segments.agents)
-            .children(comment)
     }
 }
 
