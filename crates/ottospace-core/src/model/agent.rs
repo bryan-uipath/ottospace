@@ -235,7 +235,7 @@ impl Model {
         let label = match &pane.kind {
             Kind::App { name, title, .. } if granted => format!("{name} · {title}"),
             Kind::Web { url, .. } if granted && !self.shows_no_web_page(id) => {
-                let host = url.split_once("://")?.1.split(['/', '?', '#']).next()?.rsplit('@').next()?;
+                let host = url.split_once("://")?.1.split(['/', '?', '#']).next()?;
                 format!("Web · {host}")
             }
             Kind::Terminal if own => format!("Terminal · {}", pane.cwd.as_deref().unwrap_or("Shell")),
