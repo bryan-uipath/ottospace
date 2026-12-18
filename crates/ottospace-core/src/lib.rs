@@ -120,6 +120,7 @@ pub mod typing;
 pub mod viewer;
 pub mod vim;
 pub mod workbook;
+pub mod workers;
 pub mod working;
 
 pub use layout::{Axis, Dir, Node, Rect, Zone};
