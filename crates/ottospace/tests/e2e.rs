@@ -25753,6 +25753,41 @@ fn a_spinning_city_among_changing_panes_keeps_its_frames_shown() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// Hidden (⌘H), the window is occluded: no display link, nothing drawn, while its city is asked
+/// to spin. Shown again (a test's `unhide`, nothing activated), its frames come back and the spin
+/// draws: wgpu's check that skips an occluded window's drawables lets go once it shows.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_hidden_window_draws_its_city_again_once_shown() {
+    let (otto, root, home) = city_shown("city-hidden");
+    let city = |o: &Otto| o.call(json!({"cmd": "state"}))["city"].clone();
+    let shown = frames_so_far(&home);
+    assert_eq!((&shown["visible"], &shown["link"]), (&json!(1), &json!(1)), "{shown}");
+    otto.user_key("cmd-h");
+    let hidden = otto.wait_for("the window occluded", |_| {
+        Some(frames_so_far(&home)).filter(|s| s["visible"] == json!(0) && s["link"] == json!(0))
+    });
+    otto.call(json!({"cmd": "city_spin"}));
+    std::thread::sleep(Duration::from_secs(1));
+    otto.call(json!({"cmd": "unhide"}));
+    otto.wait_for("the window shown again", |_| {
+        Some(frames_so_far(&home)).filter(|s| s["visible"] == json!(1) && s["link"] == json!(1))
+    });
+    let spun = otto.wait_for("the spin", |o| {
+        let spin = city(o)["spin"].clone();
+        (spin["running"] == json!(false)).then(|| spin["result"].clone()).filter(|r| !r.is_null())
+    });
+    assert_eq!(spun["done"], json!(true), "{spun}");
+    every_frame_new_or_repeated(&spun);
+    let after = frames_so_far(&home);
+    let count = |s: &Value, k: &str| s[k].as_u64().unwrap_or_else(|| panic!("{k}: {s}"));
+    let shown_since = count(&after, "shown") - count(&hidden, "shown");
+    assert!(shown_since >= 150, "frames shown after the window came back: {shown_since}: {after}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 /// A double-click in the code city opens what is under it, as the user's own act: a building's
 /// file in a viewer, a district's folder in a terminal, in the tab the city is in. A client's
 /// double-click and the user's single click open nothing.
