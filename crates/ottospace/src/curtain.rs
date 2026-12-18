@@ -37,7 +37,7 @@ pub struct Answers {
     pub covers: Vec<float_panel::Panel>,
     /// The level last set (`rules::cover_level`), over how many open windows.
     level: (i64, usize),
-    /// While macOS asks: since when, and its sheet's level once found (`auth::sheet_level`).
+    /// While macOS asks: since when, and its sheet's level as last read (`auth::sheet_level`).
     asked: Option<(Instant, Option<i64>)>,
     /// Whether the guard's presentation options are set (`Model::curtain_guarded`).
     guarded: bool,
@@ -105,8 +105,9 @@ impl Workspace {
         true
     }
 
-    /// The covers' level now (`rules::cover_level`): while macOS asks, its sheet looked for until
-    /// found or `SHEET_WAIT_MS` is over, and its level logged once. A test run looks for none.
+    /// The covers' level now (`rules::cover_level`): while macOS asks, its sheet read again each
+    /// run (a sheet replaced by another is followed), its level logged when it changes. A test run
+    /// reads none.
     pub(crate) fn curtain_level(&mut self) -> i64 {
         let asking = self.model.curtain.is_some_and(|c| c.asking);
         if !asking {
@@ -115,11 +116,12 @@ impl Workspace {
         }
         let (since, sheet) = self.curtain.asked.get_or_insert((Instant::now(), None));
         let waited = since.elapsed().as_millis() as u64;
-        if sheet.is_none() && waited < rules::SHEET_WAIT_MS && std::env::var_os("OTTOSPACE_E2E").is_none() {
-            *sheet = ottospace_mac::auth::sheet_level();
-            if let Some(level) = *sheet {
+        if std::env::var_os("OTTOSPACE_E2E").is_none() {
+            let read = ottospace_mac::auth::sheet_level();
+            if let Some(level) = read.filter(|_| read != *sheet) {
                 crate::event_log::event("curtain_sheet", serde_json::json!({ "level": level, "after_ms": waited }));
             }
+            *sheet = read;
         }
         rules::cover_level(asking, *sheet, waited)
     }
@@ -158,8 +160,14 @@ impl Workspace {
         }
         // SAFETY: GPUI's own view, on the main thread.
         let shown = crate::ns_view(window).is_none_or(|view| unsafe { ottospace_mac::window::on_active_space(view) });
+        if window.is_window_active() && shown {
+            // In front again: the next loss is told at once.
+            self.curtain.told_lost = None;
+            return;
+        }
         let recent = self.curtain.told_lost.is_some_and(|at| at.elapsed() < Duration::from_millis(500));
-        if (window.is_window_active() && shown) || recent {
+        // Never over the screen saver or a locked screen: they are the system's, not an app hiding.
+        if recent || ottospace_mac::auth::system_in_front() {
             return;
         }
         self.curtain.told_lost = Some(Instant::now());

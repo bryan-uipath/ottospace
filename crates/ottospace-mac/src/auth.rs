@@ -39,11 +39,21 @@ pub fn ask(reason: &str, done: impl FnOnce(bool) + Send + 'static) {
         unsafe { msg_send![&*context, evaluatePolicy: DEVICE_OWNER, localizedReason: &*reason, reply: &*reply] };
 }
 
+/// Whether the app in front is the system's own screen: the screen saver or the login window (a
+/// locked screen). Under the Curtain ottospace is not brought in front of it.
+pub fn system_in_front() -> bool {
+    const SYSTEM: [&str; 2] = ["com.apple.ScreenSaver.Engine", "com.apple.loginwindow"];
+    let front = objc2_app_kit::NSWorkspace::sharedWorkspace().frontmostApplication();
+    let id = front.and_then(|app| app.bundleIdentifier()).map(|id| id.to_string());
+    id.is_some_and(|id| SYSTEM.contains(&id.as_str()))
+}
+
 /// The app that draws LocalAuthentication's sheet (`coreautha`): it comes to the front while it asks.
 const SHEET_APP: &str = "com.apple.LocalAuthentication.UIAgent";
 
-/// The level of macOS's Touch ID or password sheet while it is on screen: its app's highest window
-/// layer. None while it shows none. Asks the window server, never the app.
+/// The level of macOS's Touch ID or password sheet while it is on screen: its app's lowest window
+/// layer, so covers under it are under all of that app's windows (a helper window higher up never
+/// hides the sheet). None while it shows none. Asks the window server, never the app.
 pub fn sheet_level() -> Option<i64> {
     let id = NSString::from_str(SHEET_APP);
     let apps = objc2_app_kit::NSRunningApplication::runningApplicationsWithBundleIdentifier(&id);
@@ -51,5 +61,5 @@ pub fn sheet_level() -> Option<i64> {
     if pids.is_empty() {
         return None;
     }
-    crate::on_screen::windows().into_iter().filter(|w| pids.contains(&w.pid)).map(|w| w.layer).max()
+    crate::on_screen::windows().into_iter().filter(|w| pids.contains(&w.pid)).map(|w| w.layer).min()
 }

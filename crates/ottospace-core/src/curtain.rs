@@ -129,13 +129,13 @@ impl Model {
 }
 
 /// The covers' window level. While macOS asks (`asking`), its sheet's app is in front, so the Dock
-/// and menu bar are covered only by the covers: they go just under the sheet (`sheet`, its level,
-/// once found), never above screen-saver level; not found within `SHEET_WAIT_MS` (`waited`), under
-/// modals, so the sheet shows whatever its level.
+/// and menu bar are covered only by the covers: they go just under the sheet (`sheet`, its app's
+/// lowest window now), never above screen-saver level nor below modals; not found within
+/// `SHEET_WAIT_MS` (`waited`), under modals, so the sheet shows whatever its level.
 pub fn cover_level(asking: bool, sheet: Option<i64>, waited: u64) -> i64 {
     match (asking, sheet) {
         (false, _) => COVER_LEVEL,
-        (true, Some(level)) => (level - 1).min(COVER_LEVEL),
+        (true, Some(level)) => (level - 1).clamp(UNDER_MODALS, COVER_LEVEL),
         (true, None) if waited < SHEET_WAIT_MS => COVER_LEVEL,
         (true, None) => UNDER_MODALS,
     }
@@ -337,6 +337,7 @@ mod tests {
         assert!(cover_level(true, Some(102), 50) > 25);
         // A low sheet shows all the same: the Dock and menu bar show with it.
         assert_eq!(cover_level(true, Some(8), 50), 7);
+        assert_eq!(cover_level(true, Some(0), 50), UNDER_MODALS, "never under apps' windows");
         assert_eq!(cover_level(true, None, SHEET_WAIT_MS), UNDER_MODALS, "never found: under modals");
     }
 
