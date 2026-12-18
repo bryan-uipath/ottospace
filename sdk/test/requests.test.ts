@@ -112,6 +112,7 @@ const CALLS: Array<(client: Client) => Promise<unknown>> = [
   (c) => c.bugStart(),
   (c) => c.citySpin(),
   (c) => c.authAnswer({ ok: true }),
+  (c) => c.appActivated(),
   (c) => c.typingTime({ full: true, busy: true }),
   (c) => c.cityUnder({ pane: 1, opacity: 0.85 }),
   (c) =>

@@ -1442,6 +1442,9 @@ pub enum Action {
         since: u64,
         ok: bool,
     },
+    /// Another app came to the front, or another Space shows, while the Curtain is up: the
+    /// shell's alone.
+    CurtainFrontLost,
     /// The power source, at launch and on each change. The shell's alone.
     SetPower {
         power: crate::awake::Power,
@@ -3883,6 +3886,7 @@ impl Action {
             | Action::AwakeUnlocked { .. }
             | Action::CurtainStir { .. }
             | Action::CurtainAnswer { .. }
+            | Action::CurtainFrontLost
             | Action::SetPower { .. } => false,
             | Action::SetAgents { .. }
             | Action::ComposeEnter
@@ -4158,9 +4162,10 @@ impl Action {
             | Action::AppOpen { .. }
             | Action::LayoutUndo => Some(Feature::DesktopTools),
             Action::AskBarOpen | Action::AskBarClose | Action::AskBarSubmit { .. } => Some(Feature::Ask),
-            Action::CurtainDraw { .. } | Action::CurtainStir { .. } | Action::CurtainAnswer { .. } => {
-                Some(Feature::Curtain)
-            }
+            Action::CurtainDraw { .. }
+            | Action::CurtainStir { .. }
+            | Action::CurtainAnswer { .. }
+            | Action::CurtainFrontLost => Some(Feature::Curtain),
             Action::RemoteAnswer { .. }
             | Action::RemoteInput { .. }
             | Action::RemoteMessage { .. }
@@ -4875,6 +4880,8 @@ pub enum Effect {
     CurtainAsk {
         since: u64,
     },
+    /// Bring ottospace back to the front: keys under the Curtain reach no hidden app.
+    CurtainFront,
     /// The user's ☕ pick: write `awake` and `awake_unlocked` in the settings file.
     SaveAwake {
         mode: crate::awake::Saved,
@@ -6907,6 +6914,7 @@ impl Model {
             Action::SetPower { .. } if origin != Origin::System => Some(crate::awake::POWER_SHELLS),
             Action::CurtainDraw { .. } | Action::CurtainStir { .. } => Some(crate::curtain::USERS_ALONE),
             Action::CurtainAnswer { .. } if origin != Origin::System => Some(crate::curtain::SYSTEMS_ALONE),
+            Action::CurtainFrontLost if origin != Origin::System => Some(crate::curtain::FRONT_SHELLS),
             Action::SetZone { .. } if origin != Origin::System => Some(crate::later::ZONE_SHELLS),
             Action::ListChoose { .. } if self.sidebar() == Some(Section::Routines) && self.rail_focus.is_none() => {
                 Some(crate::routines::USERS_ALONE)
@@ -10567,8 +10575,10 @@ impl Model {
             Action::CurtainDraw { now } => self.curtain_draw(now),
             Action::CurtainStir { now } => self.curtain_stir(now, effects),
             // The user's own made-up answer lifts nothing: only the system's.
-            Action::CurtainAnswer { since, ok } if !self.by_user => self.curtain_answer(since, ok),
+            Action::CurtainAnswer { since, ok } if !self.by_user => self.curtain_answer(since, ok, effects),
             Action::CurtainAnswer { .. } => {}
+            Action::CurtainFrontLost if !self.by_user => self.curtain_front_lost(effects),
+            Action::CurtainFrontLost => {}
             Action::SetPower { power } if !self.by_user => self.awake.power = power,
             Action::SetPower { .. } => {}
             // Only the instance that runs routines (it holds their folder) pauses them.
@@ -15907,6 +15917,7 @@ mod tests {
         Action::CurtainDraw { .. },
         Action::CurtainStir { .. },
         Action::CurtainAnswer { .. },
+        Action::CurtainFrontLost,
         Action::SetPower { .. },
         Action::RoutineArmsChanged,
         Action::RoutineVerdict { .. },
@@ -16480,6 +16491,7 @@ mod tests {
             Action::CurtainDraw { now: 0 },
             Action::CurtainStir { now: 0 },
             Action::CurtainAnswer { since: 0, ok: true },
+            Action::CurtainFrontLost,
             Action::SetPower { power: crate::awake::Power::Battery },
             Action::RoutineArmsChanged,
             Action::RoutineVerdict { task: 1, text: None, report: None },
@@ -17330,6 +17342,7 @@ mod tests {
                     Action::SetPower { .. } if origin == Origin::Socket => Some(crate::awake::POWER_SHELLS),
                     Action::CurtainDraw { .. } | Action::CurtainStir { .. } => Some(crate::curtain::USERS_ALONE),
                     Action::CurtainAnswer { .. } if origin == Origin::Socket => Some(crate::curtain::SYSTEMS_ALONE),
+                    Action::CurtainFrontLost if origin == Origin::Socket => Some(crate::curtain::FRONT_SHELLS),
                     Action::EditorOpen | Action::EditorKeys { .. } => Some(editor::USERS_ALONE),
                     Action::EditorDone { .. } if origin == Origin::Socket => Some(editor::SHELLS_ALONE),
                     Action::ViewerRead { .. } | Action::ViewerScrolled { .. } if origin == Origin::Socket => {
@@ -27034,6 +27047,7 @@ mod tests {
                     Action::SetPower { .. } if origin == Origin::Socket => Some(crate::awake::POWER_SHELLS),
                     Action::CurtainDraw { .. } | Action::CurtainStir { .. } => Some(crate::curtain::USERS_ALONE),
                     Action::CurtainAnswer { .. } if origin == Origin::Socket => Some(crate::curtain::SYSTEMS_ALONE),
+                    Action::CurtainFrontLost if origin == Origin::Socket => Some(crate::curtain::FRONT_SHELLS),
                     Action::EditorOpen | Action::EditorKeys { .. } => Some(editor::USERS_ALONE),
                     Action::EditorDone { .. } if origin == Origin::Socket => Some(editor::SHELLS_ALONE),
                     Action::ViewerRead { .. } | Action::ViewerScrolled { .. } if origin == Origin::Socket => {

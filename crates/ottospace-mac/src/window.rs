@@ -9,7 +9,7 @@ use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
 use objc2::{AnyThread, MainThreadMarker, msg_send, sel};
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationPolicy, NSApplicationPresentationOptions, NSEvent, NSEventModifierFlags,
-    NSEventType, NSFloatingWindowLevel, NSImage, NSModalPanelWindowLevel, NSScreen, NSScreenSaverWindowLevel, NSView,
+    NSEventType, NSFloatingWindowLevel, NSImage, NSScreen, NSScreenSaverWindowLevel, NSView,
     NSWindow, NSWindowCollectionBehavior, NSWindowOcclusionState,
 };
 use objc2_core_foundation::CGPoint;
@@ -495,15 +495,43 @@ pub unsafe fn curtain_panel(ns_view: *mut c_void) {
     );
 }
 
-/// While macOS asks for Touch ID or the password, the Curtain's windows go below its sheet (and
-/// the menu bar's), still over every app's window; at screen-saver level again after.
+/// The main window's Spaces before the Curtain, while it is up: set again when it lifts.
+static SPACES_KEPT: std::sync::Mutex<Option<usize>> = std::sync::Mutex::new(None);
+
+/// While the Curtain is up, the main window is on every Space, so a Space switched to still has it
+/// (and the keys); off, its Spaces as they were. Ends with the window.
 ///
 /// # Safety
 /// As `curtain_panel`.
-pub unsafe fn curtain_asking(ns_view: *mut c_void, asking: bool) {
+pub unsafe fn curtain_spaces(ns_view: *mut c_void, on: bool) {
+    let view = unsafe { &*(ns_view as *const NSView) };
+    let Some(window) = view.window() else { return };
+    let mut kept = SPACES_KEPT.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    match (on, *kept) {
+        (true, None) => {
+            let was = window.collectionBehavior();
+            *kept = Some(was.0);
+            // AppKit refuses both: joining every Space replaces moving to the active one.
+            let all = (was & !NSWindowCollectionBehavior::MoveToActiveSpace) | NSWindowCollectionBehavior::CanJoinAllSpaces;
+            window.setCollectionBehavior(all);
+        }
+        (false, Some(was)) => {
+            *kept = None;
+            window.setCollectionBehavior(NSWindowCollectionBehavior(was));
+        }
+        _ => {}
+    }
+}
+
+/// A Curtain window's level (`ottospace_core::curtain::cover_level`): under macOS's sheet while it
+/// asks, else screen-saver level.
+///
+/// # Safety
+/// As `curtain_panel`.
+pub unsafe fn curtain_level(ns_view: *mut c_void, level: i64) {
     let view = unsafe { &*(ns_view as *const NSView) };
     if let Some(window) = view.window() {
-        window.setLevel(if asking { NSModalPanelWindowLevel - 1 } else { NSScreenSaverWindowLevel });
+        window.setLevel(level as isize);
     }
 }
 
@@ -652,12 +680,44 @@ pub unsafe fn set_frame(ns_view: *mut c_void, frame: Frame) {
 }
 
 /// While this app is the one in front, the menu bar and the Dock stay away until the pointer
-/// reaches their edge. `false`: as the system has them. Ends with the process.
+/// reaches their edge. `false`: as the system has them. Ends with the process. Under the
+/// Curtain's guard, kept for when it ends.
 pub fn hide_bars(on: bool) {
     let Some(mtm) = MainThreadMarker::new() else { return };
     let hidden = NSApplicationPresentationOptions::AutoHideMenuBar | NSApplicationPresentationOptions::AutoHideDock;
     let options = if on { hidden } else { NSApplicationPresentationOptions::Default };
-    NSApplication::sharedApplication(mtm).setPresentationOptions(options);
+    let mut guarded = GUARDED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    match guarded.as_mut() {
+        Some(kept) => *kept = options.0,
+        None => NSApplication::sharedApplication(mtm).setPresentationOptions(options),
+    }
+}
+
+/// The Curtain's guard while this app is in front: ⌘Tab off, the Dock and the menu bar gone, Hide
+/// off, screen corners off (macOS 27; an older macOS drops the bit). AppKit refuses process
+/// switching, and a hidden menu bar, without `HideDock`. Force Quit stays.
+pub const CURTAIN_GUARD: usize = (1 << 1) | (1 << 3) | (1 << 5) | (1 << 8) | (1 << 15);
+
+/// The options before the Curtain's guard, while it holds: set again when it ends.
+static GUARDED: std::sync::Mutex<Option<usize>> = std::sync::Mutex::new(None);
+
+/// The Curtain's guard on (`CURTAIN_GUARD`, what was set kept) or off (what was kept, set again).
+/// Ends with the process, as all presentation options.
+pub fn curtain_guard(on: bool) {
+    let Some(mtm) = MainThreadMarker::new() else { return };
+    let app = NSApplication::sharedApplication(mtm);
+    let mut guarded = GUARDED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    match (on, *guarded) {
+        (true, None) => {
+            *guarded = Some(app.presentationOptions().0);
+            app.setPresentationOptions(NSApplicationPresentationOptions(CURTAIN_GUARD));
+        }
+        (false, Some(kept)) => {
+            *guarded = None;
+            app.setPresentationOptions(NSApplicationPresentationOptions(kept));
+        }
+        _ => {}
+    }
 }
 
 /// True while the app in front keeps the menu bar or the Dock away: the system's state, the

@@ -1770,8 +1770,14 @@ then does nothing (a toast says so). A preference is a normal setting.
   go on under it. A window of its own over each display, over every app, a hosted app's window, a
   web pane and the menu bar, laid out again as displays come and go; what is behind shows blurred
   under 75% black (opaque under Reduce Transparency), the counts and prompt on the display of
-  ottospace's window. While macOS asks, it goes under the system's sheet (the menu bar and Dock
-  show then). A click on it brings ottospace forward, so keys go to it. Not a lock (design: [proposals.md](ai/curtain/proposals.md)).
+  ottospace's window. While it is up ⌘Tab, the Dock, the menu bar, Hide and (macOS 27) screen
+  corners are off while ottospace is in front, set back as they were when it lifts; Force Quit
+  (⌥⌘Esc) stays. Its window joins every Space while it is up (as it was again when it lifts); another app coming
+  forward brings ottospace back. While macOS
+  asks, its sheet's app is in front: the covers go just under its sheet, still over the Dock and
+  menu bar when the sheet is above them (its level is logged, `curtain_sheet`); a sheet not found
+  within a second, under it whatever its level. A click on it brings ottospace forward, so keys go
+  to it. Not a lock (design: [proposals.md](ai/curtain/proposals.md)).
 
 ### Decisions
 

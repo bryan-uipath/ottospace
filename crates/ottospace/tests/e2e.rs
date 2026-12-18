@@ -13977,6 +13977,17 @@ fn the_curtain_takes_every_key_and_only_the_systems_yes_lifts_it() {
     let up = otto.user_key("cmd-shift-p d r a w space t h e space c u r t a i n enter");
     assert!(up["state"]["curtain"].is_object(), "{}", up["state"]["curtain"]);
     assert_eq!(up["state"]["curtain"]["prompt_until"], Value::Null, "drawn closed");
+    // ⌘Tab, the Dock, the menu bar, Hide and screen corners kept away (a test run sets none), its
+    // covers at screen-saver level.
+    let guard = |o: &Otto| o.call(json!({"cmd": "state"}))["curtain_guard"].clone();
+    let fronts = |o: &Otto| o.call(json!({"cmd": "state"}))["counts"]["curtain_fronts"].clone();
+    let hidden = 2 | 8 | 32 | 256 | 32768;
+    otto.wait_for("the guard set", |o| {
+        (guard(o) == json!({"options": hidden, "level": 1000, "all_spaces": true})).then_some(())
+    });
+    // Another app in front: ottospace brought back (a test run brings nothing forward).
+    otto.call(json!({"cmd": "app_activated"}));
+    assert_eq!(fronts(&otto), 1);
     // A window over each display, laid out again as they change: a test run opens none, the
     // state says what it would. The prompt shows on the main window's display.
     let built_in = json!({"uid": "built-in", "frame": [0, 0, 1728, 1117], "scale": 2});
@@ -13996,9 +14007,17 @@ fn the_curtain_takes_every_key_and_only_the_systems_yes_lifts_it() {
     assert_eq!(asks(&otto), 1);
     std::thread::sleep(Duration::from_millis(300));
     assert!(!typed(&otto).contains("zqz"), "a key reached the terminal: {}", typed(&otto));
-    // macOS's no keeps it up; a client's key asks nothing, the user's click asks again.
+    // While macOS asks its sheet's app is in front: left there. Its sheet never found (a test
+    // run shows none), the covers drop under modals after a second, so it shows.
+    otto.call(json!({"cmd": "app_activated"}));
+    assert_eq!(fronts(&otto), 1, "asking: nothing brought forward");
+    otto.wait_for("the covers under modals", |o| (guard(o)["level"] == 7).then_some(()));
+    // macOS's no keeps it up and brings ottospace back; covers over it all again. A client's key
+    // asks nothing, the user's click asks again.
     otto.call(json!({"cmd": "auth_answer", "ok": false}));
     assert_eq!(state(&otto)["curtain"]["asking"], false);
+    assert_eq!(fronts(&otto), 2, "a no: back in front");
+    otto.wait_for("the covers back up", |o| (guard(o)["level"] == 1000).then_some(()));
     otto.call(json!({"cmd": "key", "keys": "y"}));
     assert_eq!(asks(&otto), 1, "a client's key asks nothing");
     // A right click asks too: any button.
@@ -14010,6 +14029,7 @@ fn the_curtain_takes_every_key_and_only_the_systems_yes_lifts_it() {
     // Its yes lifts it; the user's keys reach the terminal again.
     let lifted = otto.call(json!({"cmd": "auth_answer", "ok": true}));
     assert_eq!((&lifted["state"]["curtain"], &lifted["curtain_covers"]), (&Value::Null, &json!([])));
+    otto.wait_for("the guard off", |o| guard(o).is_null().then_some(()));
     otto.user_key("e c h o space l i f t e d enter");
     otto.wait_for("the terminal typed into", |o| typed(o).contains("lifted").then_some(()));
 }

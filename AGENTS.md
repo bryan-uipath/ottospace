@@ -231,7 +231,14 @@ Design note: `docs/ai/attention/plan.md`.
     the screens: the state's `curtain_covers` (null outside a test run) lists the ones it would,
     one per display in screen order (`frame`, `prompt`, `blur`; `displays_set` changes them).
     `OTTOSPACE_REDUCE_TRANSPARENCY` (read only under `OTTOSPACE_E2E`) stands for the system's
-    Reduce Transparency: no blur, opaque.
+    Reduce Transparency: no blur, opaque. A test run sets no presentation options: the state's
+    `curtain_guard` (null outside a test run and while it is down) says what it would, `options`
+    (`NSApplicationPresentationOptions` bits), the covers' `level` and `all_spaces` (the main window
+    joins every Space) (under modals once macOS's
+    sheet, never found in a test run, is a second late).
+  - `app_activated`: another app came to the front, as the shell would see it: under the Curtain
+    ottospace is brought back, but not while macOS asks; a test run brings nothing forward, the
+    state's `counts.curtain_fronts` counts it. Outside a test run only macOS says which app is in front.
   - `typing_time` (`"full"`, `"busy"`, both optional): the Developer command "Time Typing in This
     Terminal", as the user's: made-up keys into a throwaway `cat` in a new pane (`full`: the made-up
     full-screen `ottospace typing-echo`; `busy`: a pane printing without end beside it), each timed

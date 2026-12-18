@@ -512,6 +512,13 @@ export class Client {
     return this.snapshot({ cmd: "auth_answer", ...args });
   }
   /**
+   * For tests (`OTTOSPACE_E2E`): another app came to the front, as the shell would see it: under
+   * the Curtain ottospace is brought back (`counts.curtain_fronts`). Rejects outside a test run.
+   */
+  appActivated(): Promise<Snapshot> {
+    return this.snapshot({ cmd: "app_activated" });
+  }
+  /**
    * For tests (`OTTOSPACE_E2E`): the Developer command's timed typing, as the user: made-up keys
    * into a throwaway `cat` in a new pane (`full`: a full-screen program; `busy`: a pane printing
    * beside it); its numbers then in `typing`. Rejects outside a test run.

@@ -3532,6 +3532,14 @@ export function snapshot(value: unknown): Snapshot {
         return { frame: rect(c.frame, `${at}.frame`), prompt: bool(c.prompt, `${at}.prompt`), blur: bool(c.blur, `${at}.blur`) };
       }),
     )(o.curtain_covers, "curtain_covers"),
+    curtain_guard: orNull((value, at) => {
+      const g = fields(value, at);
+      return {
+        options: num(g.options, `${at}.options`),
+        level: num(g.level, `${at}.level`),
+        all_spaces: bool(g.all_spaces, `${at}.all_spaces`),
+      };
+    })(o.curtain_guard, "curtain_guard"),
     clip_lights: orNull((value, at) => {
       const lit = fields(value, at);
       return { cells: list(triple)(lit.cells, `${at}.cells`), ring: bool(lit.ring, `${at}.ring`) };
