@@ -1604,6 +1604,12 @@ pub enum Action {
     ListMove {
         delta: i32,
     },
+    /// A vim motion in list mode, named as `vim::Keys::press` takes it (`g`, `G`, `5`, `ctrl-d`):
+    /// it never wraps. `page`: the rows on show, 0 where pages are no rows (the Calendar).
+    ListVim {
+        key: String,
+        page: u32,
+    },
     /// Show the next (positive) or previous section, with its first row selected.
     ListSection {
         delta: i32,
@@ -3737,6 +3743,7 @@ impl Action {
             | Action::FocusList
             | Action::LeaveList
             | Action::ListMove { .. }
+            | Action::ListVim { .. }
             | Action::ListSection { .. }
             | Action::ListChoose { .. }
             | Action::ListSnooze { .. }
@@ -4467,6 +4474,7 @@ impl Action {
             | Action::FocusList
             | Action::LeaveList
             | Action::ListMove { .. }
+            | Action::ListVim { .. }
             | Action::ListSection { .. }
             | Action::ListChoose { .. }
             | Action::ListSnooze { .. }
@@ -5599,6 +5607,9 @@ pub struct Model {
     pub compose: Option<Field>,
     /// The selected row, while the secondary bar has the keyboard.
     pub list: Option<usize>,
+    /// List mode's vim keys typed so far: a count, `gg`'s first `g`.
+    #[serde(skip)]
+    list_keys: crate::vim::Keys,
     /// A rail that has the keyboard (`zones`). In list mode, as the section list.
     pub rail_focus: Option<zones::RailFocus>,
     /// The left rail's room in cells (`Action::RailRoom`); none until drawn.
@@ -6219,6 +6230,7 @@ impl Default for Model {
             overlay_back: false,
             compose: None,
             list: None,
+            list_keys: crate::vim::Keys::default(),
             rail_focus: None,
             rail_room: None,
             list_kept: zones::KeptRow::default(),
@@ -7921,6 +7933,7 @@ impl Model {
         let own_move = matches!(
             action,
             Action::ListMove { .. }
+                | Action::ListVim { .. }
                 | Action::ListSection { .. }
                 | Action::ListSnooze { .. }
                 | Action::ListHold
@@ -9162,6 +9175,7 @@ impl Model {
                 self.sidebar = self.sidebar.or(Some(self.sections()[0]));
                 self.list = Some(0);
                 self.list = Some(self.first_row());
+                self.list_keys = crate::vim::Keys::default();
             }
             Action::LeaveList => {}
             Action::ListMove { delta } => {
@@ -9169,6 +9183,18 @@ impl Model {
                 let rows = self.list_rows().len() as i64;
                 if let Some(at) = self.list.filter(|_| rows > 0) {
                     self.list = Some((at as i64 + i64::from(delta)).rem_euclid(rows) as usize);
+                }
+            }
+            // Not on a rail: its cells are no list.
+            Action::ListVim { key, page } => {
+                let rows = self.list_rows().len() as u32;
+                let press = self.list_keys.press(&key);
+                let at = self.list.filter(|_| rows > 0 && self.rail_focus.is_none());
+                if let (Some(at), crate::vim::Press::Move { motion, count }) = (at, press) {
+                    use crate::vim::Motion::{HalfDown, HalfUp, PageDown, PageUp};
+                    if page > 0 || !matches!(motion, HalfDown | HalfUp | PageDown | PageUp) {
+                        self.list = Some(crate::vim::moved(motion, count, at as u32, rows - 1, page) as usize);
+                    }
                 }
             }
             Action::ListSection { delta } => {
@@ -12671,6 +12697,16 @@ impl Model {
     }
 
     /// The row list mode starts on: the first that is not a heading.
+    /// Whether list mode's `key` goes to `ListVim`, and if so whether it is vim's alone (`Some(true)`)
+    /// or, dropping what was typed, then list mode's own (`Some(false)`). `j` `k` Esc and space are
+    /// list mode's (`j` wraps) unless a count or `g` waits: `5j`.
+    pub fn list_vim(&self, key: &str) -> Option<bool> {
+        let waits = self.list_keys.pending().is_some();
+        let own = matches!(key, "j" | "k" | "up" | "down" | "escape" | " " | "space");
+        let takes = self.list_keys.takes(key) && (waits || !own);
+        (waits || takes).then_some(takes)
+    }
+
     fn first_row(&self) -> usize {
         // The Calendar: the meeting that runs or comes next (`Calendar::first_row`); the shell
         // passes the time in a `Tick` before entering list mode.
@@ -15491,6 +15527,7 @@ mod tests {
         Action::FocusList,
         Action::LeaveList,
         Action::ListMove { .. },
+        Action::ListVim { .. },
         Action::ListSection { .. },
         Action::ListChoose { .. },
         Action::ListSnooze { .. },
@@ -16035,6 +16072,7 @@ mod tests {
             Action::FocusList,
             Action::LeaveList,
             Action::ListMove { delta: 1 },
+            Action::ListVim { key: "G".into(), page: 10 },
             Action::ListSection { delta: 1 },
             Action::ListChoose { axis: Right },
             Action::ListSnooze { until: 0 },
@@ -20416,6 +20454,26 @@ mod tests {
         assert_eq!(m.list_rows(), rows);
         m.update(Action::ListMove { delta: -2 }); // wraps to the last row
         assert_eq!(m.list, Some(2));
+        // Vim's motions never wrap: `gg` the first row, `G` the last, a count names a row.
+        let vim = |m: &mut Model, keys: &[&str], page| {
+            for key in keys {
+                m.update(Action::ListVim { key: key.to_string(), page });
+            }
+            m.list
+        };
+        assert_eq!(vim(&mut m, &["g", "g"], 10), Some(0));
+        assert_eq!(vim(&mut m, &["k", "G"], 10), Some(2));
+        assert_eq!(vim(&mut m, &["2", "g", "g"], 10), Some(1));
+        assert_eq!(vim(&mut m, &["ctrl-u", "ctrl-d"], 10), Some(2));
+        // No page (the Calendar): ⌃d moves nothing.
+        assert_eq!(vim(&mut m, &["g", "g", "ctrl-d"], 0), Some(0));
+        // A `g` left waiting when list mode ends is dropped: back in it, `j` moves.
+        vim(&mut m, &["g"], 10);
+        m.update(Action::FocusList);
+        m.update(Action::FocusList);
+        let first = m.list.unwrap_or_default();
+        assert_eq!(vim(&mut m, &["j"], 10), Some(first + 1));
+        vim(&mut m, &["G"], 10);
         // Opening the row: the worktree's empty workspace, no terminal.
         assert_eq!(m.update(Action::ListChoose { axis: Down }), []);
         assert_eq!((m.space_worktree(m.space()), m.panes.len(), m.mode()), (Some("/code/app-2"), 0, Mode::Normal));

@@ -7024,6 +7024,24 @@ impl Workspace {
             return; // ⌘ shortcuts still reach their bindings; ⌘⌃E leaves
         }
         cx.stop_propagation();
+        // Vim's motions: counts, `gg`, `G`, ⌃d ⌃u ⌃f ⌃b. Not on a rail; held, only ⌃d and the like.
+        let vim = viewer::key_name(event).filter(|name| !event.is_held || name.starts_with("ctrl-"));
+        if let Some(key) = vim
+            && let Some(takes) = self.model.list_vim(&key)
+        {
+            // Pages are rows on show, none in the Calendar (its blocks are no rows).
+            let rows = f32::from(self.list_scroll.bounds().size.height) / ROW;
+            let page = if self.model.sidebar == Some(Section::Calendar) { 0 } else { rows as u32 };
+            self.dispatch(Action::ListVim { key, page }, self.input, window, cx);
+            if takes {
+                if self.model.sidebar == Some(Section::Calendar) {
+                    self.reveal_meeting();
+                } else {
+                    self.reveal_pending.set(true);
+                }
+                return cx.notify();
+            }
+        }
         // ⌃X is not `x`. A held key only moves: one press dismisses or opens one row.
         let pressed = list_key(&key.key, key.modifiers.shift).filter(|_| !key.modifiers.control && !key.modifiers.alt);
         let repeats = |key: &ListKey| matches!(key, ListKey::Move(_) | ListKey::Reorder(_));

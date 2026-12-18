@@ -1795,6 +1795,7 @@ const MAKERS: &[Make] = &[
     |_| Action::FocusList,
     |_| Action::LeaveList,
     |g| Action::ListMove { delta: g.delta() },
+    |g| Action::ListVim { key: g.name(VIEWER_KEYS), page: g.rng.pick(&[0, 1, 10, u32::MAX]) },
     |g| Action::ListSection { delta: g.delta() },
     |g| Action::ListChoose { axis: g.axis() },
     |g| Action::ListSnooze { until: g.time() },

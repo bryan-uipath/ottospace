@@ -27990,6 +27990,32 @@ fn list_mode_keeps_its_selected_row_in_view_past_headings() {
         (row[1] >= track[1] - 1.5 && row[1] + row[3] <= track[1] + track[3] + 1.5).then_some(())
     };
     otto.wait_for("the first skill", |o| shown(o, 1));
+    // Vim's motions, each row scrolled into view: `G` the last, `gg` the first (Global's heading),
+    // `⌃d` half a page down, `⌃u` back up; none wraps.
+    otto.call(json!({"cmd": "key", "keys": "shift-g"}));
+    otto.wait_for("G: the last skill", |o| shown(o, 40));
+    otto.call(json!({"cmd": "key", "keys": "g g"}));
+    // The heading on show: the list at its top, no fade there.
+    let top = |o: &Otto| {
+        let reply = o.drawn();
+        (reply["state"]["list"] == 0 && reply["overflow"]["skills"]["top"] == false).then_some(())
+    };
+    otto.wait_for("gg: the heading", top);
+    otto.call(json!({"cmd": "key", "keys": "ctrl-d"}));
+    let half = otto.wait_for("⌃d: half a page", |o| o.drawn()["state"]["list"].as_u64().filter(|at| *at > 1));
+    otto.wait_for("⌃d's row shown", |o| shown(o, half));
+    otto.call(json!({"cmd": "key", "keys": "ctrl-u ctrl-u"}));
+    otto.wait_for("⌃u: back to the top", |o| (o.drawn()["state"]["list"] == 0).then_some(()));
+    otto.call(json!({"cmd": "key", "keys": "j"}));
+    otto.wait_for("the first skill", |o| shown(o, 1));
+    // A count: `5j` five rows down. A `g` left waiting as list mode ends is dropped: `j` moves.
+    otto.call(json!({"cmd": "key", "keys": "5 j"}));
+    otto.wait_for("5j", |o| shown(o, 6));
+    otto.call(json!({"cmd": "key", "keys": "g cmd-ctrl-e cmd-ctrl-e j"}));
+    otto.wait_for("j after a dropped g", |o| shown(o, 2));
+    otto.call(json!({"cmd": "key", "keys": "k"}));
+    otto.wait_for("the first skill", |o| shown(o, 1));
+
     // Down past the bottom, then back up past the top: each step's row scrolled into view.
     for want in 2..=40 {
         otto.call(json!({"cmd": "key", "keys": "j"}));
