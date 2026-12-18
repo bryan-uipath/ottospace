@@ -466,6 +466,7 @@ function card(value: unknown, at: string): Card {
   return {
     id: num(o.id, `${at}.id`),
     title: str(o.title, `${at}.title`),
+    ...(o.name === undefined ? {} : { name: str(o.name, `${at}.name`) }),
     priority: num(o.priority, `${at}.priority`),
     filed: orNull(str)(o.filed, `${at}.filed`),
     state: str(o.state, `${at}.state`),
@@ -845,6 +846,7 @@ function task(value: unknown, at: string): Task {
     refs: list(ref)(o.refs, `${at}.refs`),
     title_generated: bool(o.title_generated, `${at}.title_generated`),
     ...(o.name === undefined ? {} : { name: str(o.name, `${at}.name`) }),
+    ...(o.renamed === undefined ? {} : { renamed: bool(o.renamed, `${at}.renamed`) }),
     materials: list(str)(o.materials, `${at}.materials`),
     // Written only when known.
     ...(o.started_at === undefined ? {} : { started_at: num(o.started_at, `${at}.started_at`) }),
@@ -2236,7 +2238,7 @@ function pickItem(value: unknown, at: string): PickItem {
 
 function field(value: unknown, at: string): Field {
   const o = fields(value, at);
-  const owners = ["compose", "picker", "palette", "clone", "inspector", "mark", "workbook", "tab", "worktree", "note", "talk", "btw", "bug", "slot", "comment"];
+  const owners = ["compose", "picker", "palette", "clone", "inspector", "mark", "workbook", "tab", "task", "worktree", "note", "talk", "btw", "bug", "slot", "comment"];
   if (typeof o.of !== "string" || !owners.includes(o.of)) {
     throw wrong(`${at}.of`, "compose, picker, mark, workbook, note or talk", o.of);
   }
@@ -2494,6 +2496,7 @@ function markInput(value: unknown, at: string): MarkInput {
   if (o.type === "set_key") return { type: "set_key", mark: num(o.mark, `${at}.mark`) };
   if (o.type === "workbook") return { type: "workbook", workbook: num(o.workbook, `${at}.workbook`), text: str(o.text, `${at}.text`) };
   if (o.type === "tab") return { type: "tab", tab: num(o.tab, `${at}.tab`), text: str(o.text, `${at}.text`) };
+  if (o.type === "task") return { type: "task", task: num(o.task, `${at}.task`), text: str(o.text, `${at}.text`) };
   if (o.type === "worktree") return { type: "worktree", repo: str(o.repo, `${at}.repo`), text: str(o.text, `${at}.text`) };
   if (o.type === "comment") return { type: "comment", pane: num(o.pane, `${at}.pane`), comment: orNull(num)(o.comment, `${at}.comment`) };
   throw wrong(`${at}.type`, "what a mark waits for", o.type);

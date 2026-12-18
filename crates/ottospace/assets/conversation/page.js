@@ -967,6 +967,8 @@
     r1.appendChild(av);
     const ttl = r1.appendChild(el("span", "ttl"));
     const b = ttl.appendChild(el("b", null, h.title)); b.title = h.tip;
+    // A named task's prompt, under its name.
+    if (h.prompt) ttl.appendChild(el("span", "prompt", h.prompt)).title = h.prompt;
     ttl.appendChild(placeLine(h));
     if (h.drawer) {
       const win = r1.appendChild(el("span", "win"));
@@ -1032,7 +1034,7 @@
   // across pushes so the line can turn and the dots flare; a change of shape draws it anew.
   function drawHead(h) {
     const first = !head || headOf !== key || !headBox.firstChild;
-    const shape = h && [h.collapsed, h.badge, h.title, h.tip, JSON.stringify(h.place), JSON.stringify(h.controls), h.view, h.drawer, h.pulled, h.strip].join("\u0001");
+    const shape = h && [h.collapsed, h.badge, h.title, h.prompt, h.tip, JSON.stringify(h.place), JSON.stringify(h.controls), h.view, h.drawer, h.pulled, h.strip].join("\u0001");
     const wasShape = head && head.shape;
     head = h ? { ...h, shape } : null;
     headOf = key;

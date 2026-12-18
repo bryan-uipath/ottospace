@@ -481,6 +481,10 @@ pub struct Task {
     /// them (`name_from`): drawn in place of the title on its row; its card keeps the title.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// The user chose its name (Rename on its row's menu; `name` none: its title): drawn with the
+    /// flag off too, never named over.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub renamed: bool,
     /// What was captured for it: each capture's file, as a path inside the materials folder,
     /// e.g. `7-k3f9a2c41b7d/1.json`. Its brief is `brief.md` beside them. The folder is named by
     /// the task's number and a word made up for it: numbers start again in another tasks folder,
@@ -539,6 +543,9 @@ pub struct Task {
     pub extra: crate::marks::Extra,
 }
 
+/// Why a client's rename of a task is refused.
+pub(crate) const RENAMES_USERS: &str = "only the user renames a task";
+
 /// Why a client's `TaskNamed` is refused.
 pub(crate) const NAMES_SHELLS: &str = "only ottospace names a task";
 
@@ -590,9 +597,14 @@ impl Task {
         self.name.as_deref().unwrap_or(&self.title)
     }
 
+    /// Its name as drawn: the user's always, the summarizer's while `named` (`task_names` on).
+    pub fn shown_name(&self, named: bool) -> &str {
+        if named || self.renamed { self.row_title() } else { &self.title }
+    }
+
     /// Its title is too long for its row, and it has no name yet.
     pub fn needs_name(&self) -> bool {
-        self.name.is_none() && self.title.chars().count() > NAME_FITS
+        self.name.is_none() && !self.renamed && self.title.chars().count() > NAME_FITS
     }
 
     /// The task's file: `for_file`, with its queued messages' words, which nothing else serialises.
@@ -977,6 +989,7 @@ impl Tasks {
             note: None,
             title_generated: false,
             name: None,
+            renamed: false,
             started_at: None,
             finished_at: None,
             ended_at: None,
@@ -1565,6 +1578,7 @@ mod tests {
             note: None,
             title_generated: false,
             name: None,
+            renamed: false,
             started_at: None,
             finished_at: None,
             ended_at: None,

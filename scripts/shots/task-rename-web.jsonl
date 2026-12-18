@@ -1,0 +1,32 @@
+# task-rename on the web bundle (`--bin target/web/ottospace.app/Contents/MacOS/ottospace`): the
+# page's header shows the name over the prompt, open and collapsed (⌘⇧A); then the row's hover card.
+{"env":{"OTTOSPACE_E2E_WEB":"1"}}
+{"cmd":"task_new","line":"hi, can you look into why the made-up snooze button loses focus"}
+{"cmd":"section","section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"settle":1500}
+{"shot":"before"}
+{"cmd":"section","section":"tasks"}
+{"settle":300}
+{"click":"task:1","at":[0.5,0.3],"button":"right"}
+{"settle":300}
+{"shot":"menu"}
+{"click":"row-menu:0"}
+{"keys_typed":"Snooze focus"}
+{"settle":300}
+{"shot":"typing"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"settle":300}
+{"cmd":"section","section":"tasks","as":"user"}
+{"settle":1200}
+{"shot":"header"}
+{"cmd":"key","keys":"cmd-shift-a","as":"user"}
+{"settle":1200}
+{"shot":"collapsed"}
+{"cmd":"key","keys":"cmd-shift-a","as":"user"}
+{"settle":800}
+{"cmd":"section","section":"tasks","as":"user"}
+{"settle":300}
+{"hover":"task:1","at":[0.3,0.3]}
+{"settle":900}
+{"shot":"hover"}

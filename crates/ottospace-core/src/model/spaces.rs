@@ -365,7 +365,7 @@ impl Model {
         }
     }
 
-    /// A space's name: its task's title (`space_task`), its session's, its workbook's.
+    /// A space's name: its task's name as its row says it (`space_task`), its session's, its workbook's.
     pub fn space_title(&self, of: &Owner) -> String {
         match of {
             Owner::Home => HOME.into(),
@@ -374,7 +374,8 @@ impl Model {
                 let task = self.space_task(of);
                 let book = self.workbooks.bound_to(*id).filter(|_| self.members(of).len() > 1 || task.is_none());
                 let name = book.and_then(|book| self.workbooks.get(book)).map(|book| book.name.clone());
-                let title = task.and_then(|id| self.tasks.get(id)).map(|task| task.title.clone());
+                let named = self.features.on(crate::features::Feature::TaskNames);
+                let title = task.and_then(|id| self.tasks.get(id)).map(|task| task.shown_name(named).to_string());
                 name.or(title).unwrap_or_else(|| NO_TASK.into())
             }
             Owner::Session { runner, id } => self.session_title(runner, id),

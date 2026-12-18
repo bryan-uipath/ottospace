@@ -8161,7 +8161,7 @@ impl Workspace {
             }),
             Kind::WebTools { .. } => "DevTools".into(),
             Kind::Page { page } => self.model.page_title(page),
-            Kind::Conversation { subject } => self.model.named(subject),
+            Kind::Conversation { subject } => self.model.row_named(subject),
             Kind::Inspector { .. } => "Inspector".into(),
             // `City · app`: its tab's checkout.
             Kind::City => {
@@ -8543,6 +8543,7 @@ impl Workspace {
         // The task on show: a bar at the row's edge, and its title in bold.
         let bar = div().absolute().left(px(-1.)).top(px(5.)).bottom(px(5.)).w(px(3.)).rounded_full();
         let muted = || div().text_xs().text_color(rgb(theme::MUTED));
+        let renaming = matches!(&self.model.mark_input, Some(MarkInput::Task { task, .. }) if *task == id);
         sidebar_row(("task", id as usize), selected)
             .group("task-row")
             // A second line while its agent works: the first stays where a one-line row has it.
@@ -8563,7 +8564,12 @@ impl Workspace {
                             .items_center()
                             .gap_2()
                             .when(row.current, |d| d.font_weight(FontWeight::SEMIBOLD))
-                            .children(task_title_cells(task, self.on(Feature::TaskNames)))
+                            // Its name being typed (Rename on its menu): the field in its title's place.
+                            .when(renaming, |d| {
+                                let field = div().flex().flex_1().min_w_0().text_color(rgb(theme::MARK));
+                                d.child(field.child(self.render_field("name", cx)))
+                            })
+                            .when(!renaming, |d| d.children(task_title_cells(task, self.on(Feature::TaskNames))))
                             .children(row.worktree.clone().map(|name| muted().flex_none().child(name)))
                             .children(row.fact.clone().map(|fact| muted().flex_none().child(fact)))
                             .children(pr.map(|(marker, _)| marker.flex_none())),
@@ -8589,7 +8595,16 @@ impl Workspace {
             .child(actions)
             .child(self.controls.mark(format!("task:{id}")))
             .when_some(progress::card_tip(self, id), |row, tip| row.tooltip(tip))
-            .on_click(open_task(id, cx))
+            // A right click: its menu at the pointer (Rename).
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    this.open_row_menu_at(MenuOf::Row(ottospace_core::list::ListRow::Task(id)), e.position, window, cx);
+                }),
+            )
+            // A click in the field being typed places its caret, never opens the task.
+            .when(!renaming, |row| row.on_click(open_task(id, cx)))
             .into_any_element()
     }
 
@@ -10464,7 +10479,12 @@ Open the conversation (⌘⇧R)"
             }
             Mode::Sneak => ("", "esc"),
             Mode::Mark => match self.model.mark_input {
-                Some(MarkInput::Rename { .. } | MarkInput::Workbook { .. } | MarkInput::Tab { .. }) => ("", ""),
+                Some(
+                    MarkInput::Rename { .. }
+                    | MarkInput::Workbook { .. }
+                    | MarkInput::Tab { .. }
+                    | MarkInput::Task { .. },
+                ) => ("", ""),
                 Some(MarkInput::SetKey { .. }) => ("LETTER", "a letter for the mark · ⌫ for none · esc cancels"),
                 Some(MarkInput::Worktree { .. }) => ("", "↵ add · esc cancels"),
                 Some(MarkInput::Address { .. }) => ("", "↵ go · esc cancels"),
@@ -10574,11 +10594,11 @@ fn terminal_title(cwd: Option<&str>, program: Option<&str>, home: Option<&str>) 
     dir.into_iter().chain(program.map(str::to_string)).collect::<Vec<_>>().join(" · ")
 }
 
-/// A task's priority and title (its name, if it has one and `named`: `task_names` on), as cells of a row.
+/// A task's priority and title (its name: the user's, or with `named`, `task_names` on, the summarizer's), as cells of a row.
 fn task_title_cells(task: &Task, named: bool) -> impl Iterator<Item = Div> {
     // Only P1 is said: the other priorities are on the card.
     let priority = (task.priority == 1).then(|| div().flex_none().text_xs().text_color(rgb(theme::ERROR)).child("P1"));
-    let title = if named { task.row_title() } else { &task.title };
+    let title = task.shown_name(named);
     priority.into_iter().chain([cut_text(title.to_string()).flex_1()])
 }
 
