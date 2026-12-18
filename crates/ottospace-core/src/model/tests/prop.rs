@@ -5895,18 +5895,15 @@ impl Run {
             let opened = collapsed_was && !m.drawer_collapsed() && !m.unpaned(paned_was.as_ref()) && !undrawn;
             ensure!(!opened, "{action:?} from {origin:?} opened the drawer overlay");
         }
-        // Pinned, no client or timer moves the panes by opening or closing the sidebar; a restore may,
-        // and a section gone (its flag off, no feed) closes it.
+        // Pinned, no client or timer moves the panes by opening or closing the sidebar, a section or
+        // the transcript (swapping one for another moves none); a restore may, and a section gone
+        // (its flag off, no feed) closes it, as tabs in panes turned off takes the transcript to the drawer.
         let gone = section_was.is_some_and(|section| !m.sections().contains(&section));
+        let open_was = sidebar_was || transcript_was;
         if origin != Origin::User && !m.restores_pinned(&action) && pinned_was && m.sidebar_pinned && !gone {
             ensure!(
-                sidebar_was == m.sidebar().is_some(),
+                open_was == m.on_left.is_some() || (transcript_was && tabs_were != m.tools_left()),
                 "{action:?} from {origin:?} opened or closed the pinned sidebar"
-            );
-            // Pinned, the transcript over the left rail docks too: it moves the panes the same.
-            ensure!(
-                transcript_was == m.transcript_left() || tabs_were != m.tools_left(),
-                "{action:?} from {origin:?} showed or hid the pinned transcript"
             );
         }
         // The overview is a view: its steps add, close and move no tab or pane. Only the user opens
@@ -6353,6 +6350,9 @@ impl Run {
             && !m.features.on(crate::features::Feature::PaneTabs)
             && folded_was != transcript
             && m.folded == transcript;
+        // Nor the transcript over the left rail moved into the drawer as tabs in panes go off: shown
+        // there, it is the drawer's selection (it was no rail item's before).
+        let moved_in = transcript_was && !m.features.on(crate::features::Feature::PaneTabs) && m.listen.shown;
         if let (of, Some(item)) = &rail_before
             && origin != Origin::User
             && m.space() == of
@@ -6361,6 +6361,7 @@ impl Run {
             && m.editing.is_none()
             && !keyed_unpaned
             && !unleft
+            && !moved_in
         {
             ensure!(m.rail_selected() == Some(*item), "{origin:?}'s {action:?} moved the rail from {item:?}");
         }
@@ -9552,7 +9553,8 @@ fn pane_tabs_off_keeps_the_transcript_shown_in_the_drawer() {
     ] {
         m.update(action);
     }
-    assert_eq!((m.transcript_left(), m.rail_selected()), (true, Some(RailItem::Transcript)));
+    // Over the left rail it is no drawer's selection; in the drawer again, it is.
+    assert_eq!((m.transcript_left(), m.rail_selected()), (true, None));
     m.update(set_features(&[]).sent_by(Origin::System));
     assert_eq!((m.listen_shown(), m.drawer_collapsed(), m.rail_selected()), (true, false, Some(RailItem::Transcript)));
 }

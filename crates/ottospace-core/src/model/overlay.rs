@@ -14,7 +14,7 @@
 //!   draft); the shell logs each it opens. Its other steps open neither by the way.
 
 use super::zones::Target;
-use super::{Action, Effect, Envelope, Mode, Model, Origin, Owner, PaneId, rail};
+use super::{Action, Effect, Envelope, Left, Mode, Model, Origin, Owner, PaneId, rail};
 use crate::talk::Subject;
 
 /// Why a client's pull of the drawer out over the panes, or back, is refused.
@@ -50,6 +50,8 @@ pub(super) struct Before {
     origin: Origin,
     action: Action,
     sidebar: bool,
+    /// What is open from the left rail, a section or the transcript.
+    on_left: Option<Left>,
     collapsed: bool,
     paned: Option<Subject>,
     target: Target,
@@ -87,6 +89,7 @@ impl Model {
             origin: sent.origin,
             action: sent.action.clone(),
             sidebar: self.sidebar().is_some(),
+            on_left: self.on_left,
             collapsed: self.drawer_collapsed(),
             paned: self.paned_talk(),
             target: self.focus_target(),
@@ -122,15 +125,7 @@ impl Model {
             return;
         }
         self.close_overlay_sidebar();
-        // Pinned, the transcript over the left rail stays too, as a section does: the drawer's fold leaves it.
-        let kept = self.transcript_left() && self.sidebar_pinned;
-        if self.tools_left() {
-            self.show_listen(false);
-        }
         self.fold_drawer(effects);
-        if kept {
-            self.show_listen(true);
-        }
     }
 
     /// The drawer folds into its rail, whatever it shows (the inspector, the box's line put
@@ -144,11 +139,12 @@ impl Model {
         // Folded: no Esc in the sidebar hands the keyboard back to it.
         self.overlay_back = false;
         self.folded = Some(match () {
-            _ if self.listen_shown() => rail::Folded::Transcript,
+            // The drawer's own transcript: one over the left rail is a section's peer, not the drawer's.
+            _ if self.listen.shown => rail::Folded::Transcript,
             _ if self.welcome() || self.compose_host() == Some(super::Host::Drawer) => rail::Folded::Box,
             _ => rail::Folded::Rest,
         });
-        self.show_listen(false);
+        self.listen.shown = false;
         self.talk_keys(false, effects);
         if let Some(talk) = &mut self.talk {
             talk.open = false;
@@ -159,25 +155,27 @@ impl Model {
         }
     }
 
-    /// Pinned, it stays open: only the keyboard leaves it.
+    /// What is open from the left rail closes, a section or the transcript. Pinned, it stays open:
+    /// only the keyboard leaves it.
     fn close_overlay_sidebar(&mut self) {
         let left = matches!(self.focus_target(), Target::List(_) | Target::Rail(_) | Target::RailMore);
         if !self.sidebar_pinned {
-            self.set_sidebar(None);
+            self.on_left = None;
         }
         if left {
             (self.list, self.rail_focus) = (None, None);
         }
     }
 
-    /// Pinned, whether the action opens or closes the sidebar beside the panes, moving them.
+    /// Pinned, whether the action opens or closes the sidebar beside the panes, moving them. Pinned
+    /// keeps it open, not what it shows: a section in another's place, or the transcript's, moves none.
     pub fn moves_docked(&self, action: &Action) -> bool {
-        let open = self.sidebar().is_some();
+        let open = self.on_left.is_some();
         self.sidebar_pinned
             && match action {
                 Action::ToggleSection { section } => !open || self.sidebar() == Some(*section),
                 Action::FocusList | Action::ListSection { .. } => !open,
-                Action::CloseSidebar => open,
+                Action::CloseSidebar => self.sidebar().is_some(),
                 _ => false,
             }
     }
@@ -222,7 +220,12 @@ impl Model {
             if self.list.is_none() {
                 (self.list, self.rail_focus) = (Some(self.first_row()), None);
             }
-        } else if before.sidebar && self.sidebar().is_some() && !own {
+        } else if before.on_left.is_some()
+            && self.on_left.map(Left::section).map(|s| s.is_some()) == before.on_left.map(|l| l.section().is_some())
+            && !own
+        {
+            // Open and still open, a section or the transcript (not one in the other's place): a move
+            // away closes either.
             let view = (self.tabs[self.active].id, self.space().clone(), self.focused);
             let esc = matches!(before.action, Action::LeaveList) && left(before.target);
             // The drawer's own keys take the keyboard beside it: both may be open.
