@@ -91,11 +91,24 @@ const WIDER: &str = "Allow would grant more than this one action: answer it in t
 
 /// True if `path` is `cwd` or below it, part by part. A relative path is read from `cwd`; a `..`
 /// anywhere counts as outside.
+#[cfg(unix)]
 fn inside(cwd: &str, path: &str) -> bool {
     let parts = |path: &str| -> Vec<String> {
         path.split('/').filter(|part| !part.is_empty() && *part != ".").map(str::to_string).collect()
     };
     let path = if path.starts_with('/') { parts(path) } else { parts(&format!("{cwd}/{path}")) };
+    !path.iter().any(|part| part == "..") && path.starts_with(&parts(cwd))
+}
+
+/// As on unix, with either slash, and parts compared without case (`C:\Work` is `c:/work`). A
+/// path with a drive or a leading slash is not read from `cwd`: `C:x` and `\x` are outside it.
+#[cfg(windows)]
+fn inside(cwd: &str, path: &str) -> bool {
+    let parts = |path: &str| -> Vec<String> {
+        path.split(['/', '\\']).filter(|part| !part.is_empty() && *part != ".").map(str::to_lowercase).collect()
+    };
+    let rooted = path.starts_with(['/', '\\']) || path.contains(':');
+    let path = if rooted { parts(path) } else { parts(&format!("{cwd}/{path}")) };
     !path.iter().any(|part| part == "..") && path.starts_with(&parts(cwd))
 }
 
@@ -145,7 +158,10 @@ pub struct Codex {
 impl Codex {
     /// `None`: `cwd` is not a plain absolute path, the model not a name, or a resumed id not a UUID.
     pub fn new(cwd: &Path, model: Option<&str>, start: &Start) -> Option<Self> {
-        let cwd = cwd.to_str().filter(|cwd| cwd.starts_with('/') && !cwd.chars().any(char::is_control))?;
+        // Windows: `C:\work`, `\\server\share`, or from the drive's root (`\work`); never `C:work`.
+        let windows = |cwd: &str| Path::new(cwd).is_absolute() || cwd.starts_with(['/', '\\']);
+        let absolute = |cwd: &str| if cfg!(windows) { windows(cwd) } else { cwd.starts_with('/') };
+        let cwd = cwd.to_str().filter(|cwd| absolute(cwd) && !cwd.chars().any(char::is_control))?;
         if model.is_some_and(|id| !ottospace_core::agents::is_name(id)) {
             return None;
         }

@@ -3,6 +3,7 @@
 //! other), one keeps the end of stderr, one waits for the exit.
 
 use std::io::{self, Read, Write};
+#[cfg(unix)]
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -38,7 +39,15 @@ fn write(mut stdin: ChildStdin, queue: Receiver<Option<Vec<String>>>) {
     }
 }
 
+/// What ends the CLI with everything it started: its process group (its id) on unix, a Job
+/// Object on Windows.
+#[cfg(unix)]
+type Group = i32;
+#[cfg(windows)]
+type Group = Arc<windows::Job>;
+
 /// Kills the CLI's process group, unless the CLI was reaped: its id may then name another group.
+#[cfg(unix)]
 fn kill_group(group: i32, reaped: &Mutex<bool>) -> io::Result<()> {
     // Held while killing, so the CLI is not reaped (and its id freed) in between.
     let reaped = lock(reaped);
@@ -49,7 +58,7 @@ fn kill_group(group: i32, reaped: &Mutex<bool>) -> io::Result<()> {
 /// One running agent CLI.
 pub struct Driver {
     /// The CLI's process group: its own id. Killing it ends the tools and servers it started too.
-    group: i32,
+    group: Group,
     /// True once the CLI is reaped: its id may then name another group, so nothing is killed.
     reaped: Arc<Mutex<bool>>,
     /// `None` once stopped.
@@ -66,11 +75,17 @@ impl Driver {
         // A session of its own, so its group too, and no controlling terminal: an interactive
         // login shell (`zsh -i`) cannot take the terminal ottospace was started from.
         // SAFETY: `setsid` is async-signal-safe and touches no memory of ours.
+        #[cfg(unix)]
         unsafe {
             command.pre_exec(|| if libc::setsid() == -1 { Err(io::Error::last_os_error()) } else { Ok(()) });
         }
+        #[cfg(windows)]
+        windows::prepare(&mut command);
         let mut child = command.spawn()?;
+        #[cfg(unix)]
         let group = i32::try_from(child.id()).map_err(|_| io::Error::other("pid out of range"))?;
+        #[cfg(windows)]
+        let group = Arc::new(windows::Job::adopt(&mut child)?);
         let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
         let (writes, queue) = mpsc::channel();
         if let Some(stdin) = child.stdin.take() {
@@ -79,9 +94,9 @@ impl Driver {
         let protocol: Arc<Mutex<dyn Wire>> = Arc::new(Mutex::new(protocol));
         let reaped = Arc::new(Mutex::new(false));
         let (exit_tx, exit) = mpsc::channel();
-        let waiting = reaped.clone();
+        let (waiting, ending) = (reaped.clone(), group.clone());
         thread::spawn(move || {
-            let _ = exit_tx.send(wait(child, group, &waiting));
+            let _ = exit_tx.send(wait(child, ending, &waiting));
         });
         let opening = lock(&protocol).opening();
         let (tx, events) = mpsc::channel();
@@ -90,8 +105,8 @@ impl Driver {
         let keeping = tail.clone();
         let tailing = stderr.map(|stderr| thread::spawn(move || keep_tail(stderr, &keeping)));
         let _ = writes.send(Some(opening));
-        let (reading, replies, killing) = (protocol.clone(), writes.clone(), reaped.clone());
-        let kill = move || drop(kill_group(group, &killing));
+        let (reading, replies, killing, killed) = (protocol.clone(), writes.clone(), reaped.clone(), group.clone());
+        let kill = move || drop(kill_group(killed.clone(), &killing));
         thread::spawn(move || read(stdout, &reading, &replies, &tx, (&tail, tailing), &exit, kill));
         Ok(Self { group, reaped, writes: Some(writes), protocol, events })
     }
@@ -99,6 +114,7 @@ impl Driver {
 
 /// Waits for the CLI to exit, kills what it left in its group, then reaps it and gives its code.
 /// Until it is reaped its id cannot be reused, so the group named by it is still the CLI's.
+#[cfg(unix)]
 fn wait(mut child: Child, group: i32, reaped: &Mutex<bool>) -> (Option<i32>, Option<i32>) {
     let pid = libc::id_t::try_from(group).unwrap_or_default();
     loop {
@@ -215,7 +231,7 @@ impl Process for Driver {
 
     /// Kills the CLI's whole process group: its shell commands and MCP servers with it.
     fn kill(&mut self) -> io::Result<()> {
-        kill_group(self.group, &self.reaped)
+        kill_group(self.group.clone(), &self.reaped)
     }
 
     /// True once the CLI has exited and been reaped: maybe before `Exited`, which waits for the end
@@ -234,5 +250,151 @@ impl Drop for Driver {
     fn drop(&mut self) {
         let _ = self.kill();
         self.stop();
+    }
+}
+
+/// Kills the CLI's job (what it started too), unless it was reaped: what it left then ended with it.
+#[cfg(windows)]
+fn kill_group(job: Group, reaped: &Mutex<bool>) -> io::Result<()> {
+    let reaped = lock(reaped);
+    if *reaped { Ok(()) } else { job.kill() }
+}
+
+/// Waits for the CLI to exit, ends what it left in its job, and gives its code: none if killed,
+/// as a signal leaves none on unix. Windows has no signals.
+#[cfg(windows)]
+fn wait(mut child: Child, job: Group, reaped: &Mutex<bool>) -> (Option<i32>, Option<i32>) {
+    let status = child.wait().ok();
+    let mut reaped = lock(reaped);
+    job.end();
+    *reaped = true;
+    let killed = job.killed.load(std::sync::atomic::Ordering::SeqCst);
+    (status.and_then(|status| status.code()).filter(|_| !killed), None)
+}
+
+/// The Job Object a CLI runs in: the Windows tree `killpg` reaches on unix, and more, as no
+/// descendant leaves it. Closed, it kills what is left (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`).
+#[cfg(windows)]
+mod windows {
+    use std::io;
+    use std::os::windows::io::AsRawHandle;
+    use std::os::windows::process::CommandExt;
+    use std::process::{Child, Command};
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
+    };
+    use windows_sys::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation, SetInformationJobObject,
+        TerminateJobObject,
+    };
+    use windows_sys::Win32::System::Threading::{
+        CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, CREATE_SUSPENDED, OpenThread, ResumeThread, THREAD_SUSPEND_RESUME,
+    };
+
+    /// Started suspended, so it runs nothing before it is in its job; in a process group of its
+    /// own (no Ctrl+C of ottospace's console) and with no console window of its own.
+    pub(super) fn prepare(command: &mut Command) {
+        command.creation_flags(CREATE_SUSPENDED | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW);
+    }
+
+    pub(crate) struct Job {
+        handle: HANDLE,
+        /// True once `kill` ended it: its exit code is then ours, not the CLI's.
+        pub(super) killed: AtomicBool,
+    }
+
+    // SAFETY: a job handle may be used and closed from any thread.
+    unsafe impl Send for Job {}
+    unsafe impl Sync for Job {}
+
+    impl Job {
+        /// Puts the suspended `child` in a new job, then lets it run. Killed if that fails.
+        pub(super) fn adopt(child: &mut Child) -> io::Result<Self> {
+            let job = Self::new().and_then(|job| job.assign(child).map(|()| job));
+            if job.is_err() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+            job
+        }
+
+        fn new() -> io::Result<Self> {
+            // SAFETY: no attributes, no name; the handle is closed on drop.
+            let handle = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+            if handle.is_null() {
+                return Err(io::Error::last_os_error());
+            }
+            let job = Self { handle, killed: AtomicBool::new(false) };
+            // SAFETY: a zeroed plain struct, its size passed with it.
+            let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
+            limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            let size = u32::try_from(std::mem::size_of_val(&limits)).unwrap_or(u32::MAX);
+            let info = (&raw const limits).cast();
+            // SAFETY: `info` points at `limits`, of `size` bytes, for the call's length.
+            if unsafe { SetInformationJobObject(job.handle, JobObjectExtendedLimitInformation, info, size) } == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(job)
+        }
+
+        fn assign(&self, child: &Child) -> io::Result<()> {
+            // SAFETY: both handles are open: the job's ours, the process's `child`'s.
+            if unsafe { AssignProcessToJobObject(self.handle, child.as_raw_handle()) } == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            resume(child.id())
+        }
+
+        /// Ends every process in it.
+        pub(super) fn kill(&self) -> io::Result<()> {
+            self.killed.store(true, Ordering::SeqCst);
+            // SAFETY: the job's handle is open until drop.
+            if unsafe { TerminateJobObject(self.handle, 1) } == 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
+        }
+
+        /// Ends what the CLI left behind once it exited: its code is already set.
+        pub(super) fn end(&self) {
+            // SAFETY: as `kill`.
+            unsafe { TerminateJobObject(self.handle, 1) };
+        }
+    }
+
+    impl Drop for Job {
+        fn drop(&mut self) {
+            // SAFETY: ours, closed once. What still runs in it is killed.
+            unsafe { CloseHandle(self.handle) };
+        }
+    }
+
+    /// Resumes the threads of the process `pid` (a process started suspended has one): std keeps
+    /// no handle to its thread.
+    fn resume(pid: u32) -> io::Result<()> {
+        // SAFETY: a snapshot of every thread, closed below.
+        let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) };
+        if snapshot == INVALID_HANDLE_VALUE {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: a zeroed plain struct with its size set, as `Thread32First` asks.
+        let mut entry: THREADENTRY32 = unsafe { std::mem::zeroed() };
+        entry.dwSize = u32::try_from(std::mem::size_of::<THREADENTRY32>()).unwrap_or(u32::MAX);
+        let mut resumed = false;
+        // SAFETY: the snapshot is open and `entry` sized; each thread handle is closed after use.
+        let mut more = unsafe { Thread32First(snapshot, &mut entry) } != 0;
+        while more {
+            if entry.th32OwnerProcessID == pid {
+                let thread = unsafe { OpenThread(THREAD_SUSPEND_RESUME, 0, entry.th32ThreadID) };
+                if !thread.is_null() {
+                    resumed |= unsafe { ResumeThread(thread) } != u32::MAX;
+                    unsafe { CloseHandle(thread) };
+                }
+            }
+            more = unsafe { Thread32Next(snapshot, &mut entry) } != 0;
+        }
+        unsafe { CloseHandle(snapshot) };
+        if resumed { Ok(()) } else { Err(io::Error::other("could not resume the process")) }
     }
 }

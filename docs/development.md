@@ -262,9 +262,8 @@ whether the regression is real and accepted.
 
 - `.github/workflows/ci.yml`'s `check`, on pull requests, the merge queue and pushes to `main`, on
   Linux: `cargo fmt --check` on the formatted crates; on the four pure crates `cargo clippy -- -D
-  unused -D unreachable_pub`, for Linux and for `aarch64-apple-darwin` (checked, not linked), and core, remote and link for
-  `x86_64-pc-windows-msvc`,
-  and `cargo test`; `cargo machete`; the SDK's type check and the tests that need no app. A pull
+  unused -D unreachable_pub`, for Linux, `aarch64-apple-darwin` and `x86_64-pc-windows-msvc`
+  (checked, not linked), and `cargo test`; `cargo machete`; the SDK's type check and the tests that need no app. A pull
   request takes no macOS runner unless labelled (an installer change still runs `scripts.yml` on one). `check` does not compile `ottospace-mac` or the
   app: their build scripts need Apple's SDK (Swift bridges, `cc`, `bindgen`), which is not put on
   a Linux runner.
@@ -285,6 +284,8 @@ whether the regression is real and accepted.
   `scripts/web-bundle`, then `OTTOSPACE_E2E_WEB_BIN=$PWD/target/web/ottospace.app/Contents/MacOS/ottospace
   scripts/e2e-for --run --wait` on a change that reaches the page (`e2e-for` selects from the diff;
   on a clean checkout it selects none: add the label instead).
+- `.github/workflows/windows.yml`, on pushes to `main` and by hand (`gh workflow run windows.yml
+  --ref <branch>`): `cargo test` of the pure crates on `windows-latest`. Pull requests take none.
 - `.github/workflows/app-windows.yml`, by hand: `cargo e2e-apps`, or one test repeated.
 - `.github/workflows/reliability.yml`, nightly and by hand (`repeat`, `test`): `cargo e2e` and
   `cargo e2e-apps` five times each, tallied. The nightly run keeps the issue "Flaky tests", one it
