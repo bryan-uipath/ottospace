@@ -923,11 +923,10 @@ impl Workspace {
         task.or_else(|| self.model.checkout_at(&self.agent_dir(subject)?).map(String::from))
     }
 
-    /// `pane_tabs`: the top row's header shows `subject`'s checkout (`header_where`), its task's
-    /// workspace selected.
+    /// `pane_tabs`: the top row's header shows `subject`'s checkout (`header_where`): it is the
+    /// header's task (`header_task`).
     pub(crate) fn header_says_where(&self, subject: &Subject) -> bool {
-        let task = subject.task().filter(|id| *self.model.space() == ottospace_core::model::Owner::Task { id: *id });
-        task.is_some() && self.header_checkout().is_some()
+        subject.task().is_some_and(|id| self.header_task() == Some(id)) && self.header_checkout().is_some()
     }
 
     /// Under the title: where the agent runs, repository › worktree › folder (`Model::where_at`),

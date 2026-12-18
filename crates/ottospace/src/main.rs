@@ -10391,13 +10391,22 @@ Open the conversation (⌘⇧R)"
         row
     }
 
-    /// The checkout the header (`pane_tabs`) shows: a task's, its conversation's (`chat_checkout`);
-    /// a workspace's, its worktree. None with the flag off or outside a listed checkout.
+    /// The task whose checkout the header shows: the selected space's front one (a joined task's
+    /// own worktree), else a task's space's own. Decisions' card changes: none, as before.
+    fn header_task(&self) -> Option<TaskId> {
+        let space = self.model.space();
+        self.model.tab_task().filter(|_| *space != Owner::Decisions).or(space.task())
+    }
+
+    /// The checkout the header (`pane_tabs`) shows: `header_task`'s conversation's (`chat_checkout`);
+    /// else the workspace's worktree. None with the flag off or outside a listed checkout.
     fn header_checkout(&self) -> Option<String> {
-        match self.model.space() {
-            _ if !self.on(Feature::PaneTabs) => None,
-            Owner::Task { id } => self.chat_checkout(&ottospace_core::talk::Subject::Task(*id)),
-            other => self.model.space_worktree(other).map(String::from),
+        if !self.on(Feature::PaneTabs) {
+            return None;
+        }
+        match self.header_task() {
+            Some(id) => self.chat_checkout(&ottospace_core::talk::Subject::Task(id)),
+            None => self.model.space_worktree(self.model.space()).map(String::from),
         }
     }
 
