@@ -90,7 +90,8 @@ fn main() {
                     titlebar: None,
                     window_background: WindowBackgroundAppearance::Transparent,
                     focus: false,
-                    show: true,
+                    // Shown natively once its styles are set: GPUI's own show activates it.
+                    show: cfg!(not(windows)),
                     kind: WindowKind::PopUp,
                     is_movable: false,
                     ..Default::default()
@@ -125,8 +126,9 @@ mod native {
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         GA_ROOT, GWL_EXSTYLE, GetAncestor, GetForegroundWindow, GetWindowLongPtrW, GetWindowRect, HWND_TOPMOST,
-        LWA_ALPHA, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetCursorPos, SetLayeredWindowAttributes, SetWindowLongPtrW,
-        SetWindowPos, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WindowFromPoint,
+        LWA_ALPHA, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetCursorPos, SetLayeredWindowAttributes,
+        SetWindowLongPtrW, SetWindowPos, ShowWindow, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+        WindowFromPoint,
     };
 
     fn h(raw: isize) -> HWND {
@@ -142,6 +144,7 @@ mod native {
             // A layered window shows nothing until given its attributes: fully opaque, per-pixel alpha kept.
             let layered = SetLayeredWindowAttributes(h(raw), 0, 255, LWA_ALPHA);
             let topmost = SetWindowPos(h(raw), HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            ShowWindow(h(raw), SW_SHOWNOACTIVATE);
             println!(
                 "probe: ex style {ex:#x} -> {:#x}; layered attrs ok {}; topmost ok {}",
                 ex | add,
