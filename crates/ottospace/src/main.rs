@@ -1380,6 +1380,9 @@ struct Workspace {
     caps_drawn: Cell<Modifiers>,
     /// Scroll position of the bar's list, so list mode can bring the selected row into view.
     list_scroll: ScrollHandle,
+    /// Where list mode's selected row was drawn, and whether a key asked to bring it into view.
+    list_focus: ui::Focused,
+    reveal_pending: Rc<Cell<bool>>,
     /// The Calendar section's own: at the top when it opens and when its day changes. The frame
     /// it was last drawn in and the day it showed (`calendar::render_calendar`).
     calendar_scroll: ScrollHandle,
@@ -2246,6 +2249,8 @@ impl Workspace {
             icons: HashMap::new(),
             slot_icons: Default::default(),
             list_scroll: ScrollHandle::new(),
+            list_focus: Rc::default(),
+            reveal_pending: Rc::default(),
             calendar_scroll: ScrollHandle::new(),
             calendar_shown: std::cell::Cell::new((0, 0)),
             calendar_opening: std::cell::Cell::new(false),
@@ -7071,40 +7076,10 @@ impl Workspace {
         self.dispatch(action, self.input, window, cx);
         if self.model.sidebar == Some(Section::Calendar) {
             self.reveal_meeting();
-        } else if let Some(child) = self.selected_child() {
-            self.list_scroll.scroll_to_item(child);
+        } else {
+            self.reveal_pending.set(true);
         }
         cx.notify();
-    }
-
-    /// Where the selected row is among the children of its list, to scroll it into view. Tasks
-    /// and Repos have headings between their rows.
-    fn selected_child(&self) -> Option<usize> {
-        let at = self.model.list?;
-        match self.model.sidebar {
-            Some(Section::Tasks) => {}
-            // Each repository's name is a row; the new worktree's field, under one, is not.
-            Some(Section::Repos) => {
-                let typed = match &self.model.mark_input {
-                    Some(MarkInput::Worktree { repo, .. }) => {
-                        Some(ottospace_core::list::ListRow::RepoHead(repo.clone()))
-                    }
-                    _ => None,
-                };
-                let field = typed.and_then(|head| self.model.list_rows().iter().position(|row| *row == head));
-                return Some(at + usize::from(field.is_some_and(|field| at > field)));
-            }
-            // The offer to put a mark back, if it shows, is above the rows.
-            Some(Section::Marks) => return Some(at + usize::from(self.mark_offered().is_some())),
-            // A runner's name over its skills, drawn among the rows.
-            Some(Section::Skills) => return Some(self.skills_child(at)),
-            Some(Section::Changes) => return Some(self.changes_child(at)),
-            _ => return Some(at),
-        }
-        // The offer to undo, if it shows; how to add a task, if none is listed; then the headings
-        // and rows, which list mode walks as they are drawn.
-        let empty = self.model.task_sections(0).is_empty();
-        Some(usize::from(self.task_offer().is_some()) + usize::from(empty) + at)
     }
 
     /// The offer to take a task's move back, while it shows. A removed mark's is the Marks section's.
@@ -8064,7 +8039,7 @@ impl Workspace {
     /// Secondary bar: the open section's list. Closable.
     fn render_bar(&self, section: Section, cx: &mut Context<Self>) -> impl IntoElement {
         let header = self.bar_header(section, cx);
-        let body = match section {
+        let body = ui::reveal_scope(&self.list_focus, || match section {
             Section::Repos => self.render_repos(cx).into_any_element(),
             Section::Tasks => self.render_tasks(cx).into_any_element(),
             Section::Marks => self.render_marks(cx).into_any_element(),
@@ -8074,7 +8049,8 @@ impl Workspace {
             Section::Skills => self.render_skills_section(cx).into_any_element(),
             Section::Agents => self.render_agents_section(cx).into_any_element(),
             Section::Changes => self.render_changes_section(cx).into_any_element(),
-        };
+        });
+        let reveal = self.list_reveal();
         let width = self.slides.sidebar;
         div()
             .id("bar")
@@ -8098,6 +8074,30 @@ impl Workspace {
             )
             .child(header)
             .child(body)
+            .children(reveal)
+    }
+
+    /// After a key moved list mode's selection: once its row is laid out, the list scrolled just
+    /// enough to show it (`ottospace_core::list::reveal`). After the list, so its rows have noted where they are.
+    fn list_reveal(&self) -> Option<impl IntoElement> {
+        let (pending, focus, handle) = (self.reveal_pending.clone(), self.list_focus.clone(), self.list_scroll.clone());
+        let ask = move |_, window: &mut Window, _: &mut App| {
+            pending.set(false);
+            let Some(row) = focus.get() else { return };
+            let (view, offset) = (handle.bounds(), handle.offset());
+            let scroll = -f32::from(offset.y);
+            let top = f32::from(row.top() - view.top()) + scroll;
+            let to = ottospace_core::list::reveal(
+                scroll,
+                f32::from(view.size.height),
+                (top, top + f32::from(row.size.height)),
+            );
+            if to != scroll {
+                handle.set_offset(point(offset.x, px(-to)));
+                window.request_animation_frame();
+            }
+        };
+        self.reveal_pending.get().then(|| canvas(ask, |_, _, _, _| {}).absolute().size_0())
     }
 
     /// What names `pane` where a word must (a drag's chip, a pane tab): its title, else its kind's.
@@ -10974,6 +10974,7 @@ fn list_button(id: impl Into<ElementId>, selected: bool) -> Stateful<Div> {
         .cursor_pointer()
         .hover(|s| s.bg(rgb(theme::SELECTED)).border_color(rgb(theme::BORDER_STRONG)).shadow(vec![lifted]))
         .when(selected, |row| row.bg(rgb(theme::SELECTED)).border_color(rgb(theme::LIST)))
+        .children(ui::focus_probe(selected))
 }
 
 /// How long a hosted window may be gone while its app runs before its pane hears so: an app that

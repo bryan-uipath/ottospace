@@ -305,31 +305,6 @@ impl Workspace {
         self.bars.tracked("changes", list, &self.list_scroll, theme::RAISED).min_h(px(0.))
     }
 
-    /// Each area's lines, in order: its folders and files (`changes::trees`, `at` a row of
-    /// `changes_files`).
-    fn changes_lines(&self) -> Vec<(Area, Vec<Tree>)> {
-        let rows: Vec<Row> = self.model.changes_files().into_iter().map(|(row, _)| row).collect();
-        trees(&rows)
-    }
-
-    /// Where list mode's row `at` is among the section's children: the checkout's line, each
-    /// area's heading, and the folders over it come before it.
-    pub(crate) fn changes_child(&self, at: usize) -> usize {
-        // The branch heading's note comes before its rows too.
-        let under = usize::from(self.model.changes_bar.gone.is_some());
-        let mut child = 1;
-        for (area, lines) in self.changes_lines() {
-            child += 1 + if area == Area::Branch { under } else { 0 };
-            for line in lines {
-                if matches!(line, Tree::File { at: here, .. } if here == at) {
-                    return child;
-                }
-                child += 1;
-            }
-        }
-        child
-    }
-
     /// The section as the state gives it: `on`, whether the workspace has a checkout, its pull
     /// request's, the branch's read (`reading`, `read`, `no_base`, `unread`), and each row's area,
     /// status, tick and rect. Never a path or a name.

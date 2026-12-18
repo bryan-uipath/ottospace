@@ -107,9 +107,31 @@ pub fn list_key(key: &str, shift: bool) -> Option<ListKey> {
     })
 }
 
+/// The scroll that shows `top..bottom` in `viewport`, moved as little as it can from `scroll`: list
+/// mode's selected row, the Calendar's selected block.
+pub fn reveal(scroll: f32, viewport: f32, (top, bottom): (f32, f32)) -> f32 {
+    if top < scroll {
+        top
+    } else if bottom > scroll + viewport {
+        (bottom - viewport).min(top)
+    } else {
+        scroll
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_row_out_of_view_scrolls_just_into_it() {
+        // Above the view: up to it; below: just into it; shown: not at all.
+        assert_eq!(reveal(100., 300., (40., 70.)), 40.);
+        assert_eq!(reveal(100., 300., (420., 450.)), 150.);
+        assert_eq!(reveal(100., 300., (200., 230.)), 100.);
+        // Taller than the view: its top.
+        assert_eq!(reveal(0., 100., (300., 500.)), 300.);
+    }
 
     #[test]
     fn keys_move_open_and_act() {

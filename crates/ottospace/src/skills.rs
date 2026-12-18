@@ -188,30 +188,6 @@ impl Workspace {
         .into_any_element()
     }
 
-    /// List mode's row `at` as a child of the list: the runners' names among the rows are not rows.
-    pub(crate) fn skills_child(&self, at: usize) -> usize {
-        let skills = &self.model.skills;
-        let (mut row, mut names) = (0, 0);
-        for (n, skill) in skills.listed.iter().enumerate() {
-            let before = skills.listed.get(n.wrapping_sub(1));
-            if before.is_none_or(|b| b.scope != skill.scope) {
-                if row > at {
-                    break;
-                }
-                row += 1; // its scope's heading
-            }
-            if skills.is_folded(skill.scope) {
-                continue;
-            }
-            if row > at {
-                break;
-            }
-            names += usize::from(before.is_none_or(|b| (b.scope, b.runner) != (skill.scope, skill.runner)));
-            row += 1;
-        }
-        at + names
-    }
-
     /// The section as the state gives it: no name, description or path, only each row's runner,
     /// scope, whether it is linked or broken, and where it was drawn (`row`).
     pub(crate) fn skills_bar(&self) -> serde_json::Value {

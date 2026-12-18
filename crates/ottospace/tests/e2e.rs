@@ -27844,6 +27844,42 @@ fn the_routines_section_lists_made_up_routines_broken_first_then_soonest() {
 
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
+fn list_mode_keeps_its_selected_row_in_view_past_headings() {
+    // 40 made-up skills under Global and two runners' names: more than the list shows.
+    let home = support::temp("ottospace-e2e-reveal");
+    for (folder, n) in [(".agents/skills", 0..20), (".claude/skills", 20..40)] {
+        for i in n {
+            let dir = home.join(folder).join(format!("made-up-{i:02}"));
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("SKILL.md"), format!("---\nname: made-up-{i:02}\n---\n")).unwrap();
+        }
+    }
+    let otto = Otto::launch_with("reveal", &[("OTTOSPACE_SKILLS_HOME", home.to_str().unwrap()), SKILLS]);
+    otto.call(json!({"cmd": "section", "section": "skills"}));
+    otto.wait_for("40 skills", |o| (o.drawn()["skills_bar"]["rows"].as_array()?.len() == 40).then_some(()));
+    let (track, _, _) = otto.wait_for("the list overflows", |o| scrollbar(&o.drawn(), "skills"));
+    otto.call(json!({"cmd": "key", "keys": "cmd-ctrl-e"}));
+    // The selected skill (list row 0 is Global's heading) wholly inside the list's track.
+    let shown = |o: &Otto, want: u64| {
+        let reply = o.drawn();
+        let at = reply["state"]["list"].as_u64().filter(|at| *at == want)?;
+        let row = rect(&reply["skills_bar"]["rows"][at as usize - 1]["row"]);
+        (row[1] >= track[1] - 0.5 && row[1] + row[3] <= track[1] + track[3] + 0.5).then_some(())
+    };
+    otto.wait_for("the first skill", |o| shown(o, 1));
+    // Down past the bottom, then back up past the top: each step's row scrolled into view.
+    for want in 2..=40 {
+        otto.call(json!({"cmd": "key", "keys": "j"}));
+        otto.wait_for(&format!("skill {want} shown"), |o| shown(o, want));
+    }
+    for want in (1..40).rev() {
+        otto.call(json!({"cmd": "key", "keys": "k"}));
+        otto.wait_for(&format!("skill {want} shown"), |o| shown(o, want));
+    }
+}
+
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
 fn the_skills_section_lists_made_up_skills_by_runner_links_dimmed_and_a_click_opens_one() {
     // A made-up home: a skill of any agent's, Claude's own and a link to the shared one, Codex's,
     // a plugin's; and a listed repository with a skill of its own.

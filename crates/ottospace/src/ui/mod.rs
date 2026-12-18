@@ -277,6 +277,29 @@ pub(crate) enum Row {
 
 /// A list row: no outline at rest, so a long list stays quiet; hover fills it, and list mode's
 /// selection (`Focus`) fills and outlines it.
+/// Where list mode's selected row was drawn this frame (`reveal_scope`).
+pub(crate) type Focused = Rc<Cell<Option<gpui::Bounds<gpui::Pixels>>>>;
+
+thread_local! {
+    static FOCUS: std::cell::RefCell<Option<Focused>> = const { std::cell::RefCell::new(None) };
+}
+
+/// `build`, each selected row it makes noting in `slot` where it is drawn: one way for every
+/// section to bring its selection into view, whatever headings and offers lie between rows.
+pub(crate) fn reveal_scope<T>(slot: &Focused, build: impl FnOnce() -> T) -> T {
+    slot.set(None);
+    FOCUS.with(|focus| *focus.borrow_mut() = Some(slot.clone()));
+    let built = build();
+    FOCUS.with(|focus| *focus.borrow_mut() = None);
+    built
+}
+
+/// A selected row's note of where it is drawn, inside `reveal_scope`; elsewhere none.
+pub(crate) fn focus_probe(selected: bool) -> Option<impl IntoElement> {
+    let slot = FOCUS.with(|focus| focus.borrow().clone()).filter(|_| selected)?;
+    Some(canvas(move |bounds, _, _| slot.set(Some(bounds)), |_, _, _, _| {}).absolute().top_0().left_0().size_full())
+}
+
 pub(crate) fn list_row(id: impl Into<ElementId>, row: Row, state: State) -> Stateful<Div> {
     let d = div()
         .id(id)
@@ -289,6 +312,7 @@ pub(crate) fn list_row(id: impl Into<ElementId>, row: Row, state: State) -> Stat
         .text_size(px(theme::TEXT_ROW))
         .cursor_pointer();
     let focused = state == State::Focus;
+    let d = d.children(focus_probe(focused));
     match row {
         Row::Normal => {
             let d = d.min_h(px(ROW)).px(px(theme::SPACE_2)).flex().items_center().gap(px(theme::SPACE_2));
