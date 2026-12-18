@@ -10024,8 +10024,7 @@ Open the conversation (⌘⇧R)"
                         .iter()
                         // Small, as many as its share holds: each 11 points past the first's 18.
                         .take(if small { ((share - 18.) / 11.) as usize + 1 } else { 5 }.min(5))
-                        .enumerate()
-                        .filter_map(|(at, id)| {
+                        .filter_map(|id| {
                             let least = if Some(*id) == urgent { space } else { repo_dots::Activity::Idle };
                             self.activity_badge(*id, 18., least, breath, &breathing)
                         })
