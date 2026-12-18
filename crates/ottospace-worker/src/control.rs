@@ -115,7 +115,7 @@ pub(crate) fn status(home: &Home) -> Result<(), String> {
     }
     println!("not running");
     for m in home.mains() {
-        println!("main {} ({}): pin {:?}", m.name, m.addr, m.pin.state);
+        println!("main {} [{}] ({}): pin {:?}", m.name, home::fingerprint(&m.pin.peer), m.addr, m.pin.state);
     }
     Ok(())
 }
@@ -130,9 +130,9 @@ pub(crate) fn forget(home: &Home, main: &str) -> Result<(), String> {
         return print(reply);
     }
     // Not running: end what the journal says runs, then forget, then drop the pin.
+    let _held = home.lock()?;
     let mains = home.mains();
-    let found = mains.iter().find(|m| m.name == main).ok_or("no such main")?;
-    let key = found.pin.peer;
+    let key = home::find_main(&mains, main)?;
     let (mut journal, jobs) = journal::Journal::open(home).map_err(|e| e.to_string())?;
     let mut survivors = Vec::new();
     for j in jobs.running().filter(|j| j.main == key) {
@@ -164,6 +164,7 @@ pub(crate) fn policy(home: &Home, file: Option<&str>) -> Result<(), String> {
     if let Some(reply) = ask(home, &Req::Policy { policy: Some(Box::new(new.clone())) }) {
         return print(reply);
     }
+    let _held = home.lock()?;
     let mut policy = home.policy();
     let host = Host { sandbox: false, locked: false, local_ui: false };
     let rev = policy.change(new, Origin::Local, host).map_err(|why| why.text().to_string())?;

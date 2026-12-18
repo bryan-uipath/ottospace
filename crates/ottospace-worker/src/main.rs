@@ -7,7 +7,7 @@
 //! ottospace-worker run                dial every paired main and run their jobs
 //! ottospace-worker status             mains and jobs
 //! ottospace-worker stop <job> | --all end a job's every process
-//! ottospace-worker forget <main>      remove a main: its pin, its jobs, its approvals
+//! ottospace-worker forget <main>      remove a main (its name, or fingerprint from `status`): its pin, jobs, approvals
 //! ottospace-worker policy [<file>]    show the policy, or replace it from a JSON file
 //! ```
 
@@ -46,7 +46,7 @@ fn main() {
         ["forget", main] => home::Home::find().and_then(|home| control::forget(&home, main)),
         ["policy"] => home::Home::find().and_then(|home| control::policy(&home, None)),
         ["policy", file] => home::Home::find().and_then(|home| control::policy(&home, Some(file))),
-        _ => Err("usage: ottospace-worker pair <host:port> | run | status | stop <job>|--all | forget <main> | policy [<file>]".into()),
+        _ => Err("usage: ottospace-worker pair <host:port> | run | status | stop <job>|--all | forget <name or fingerprint> | policy [<file>]".into()),
     };
     if let Err(why) = result {
         eprintln!("ottospace-worker: {why}");

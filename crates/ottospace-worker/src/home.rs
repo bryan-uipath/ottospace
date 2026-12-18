@@ -45,8 +45,29 @@ impl Home {
         std::env::var_os("OTTOSPACE_E2E").is_some() && std::env::var_os("OTTOSPACE_HOME").is_some()
     }
 
+    /// The home's lock, held while one process changes its journal, pins or policy: the running
+    /// worker, or an offline `forget` or `policy`. Released when dropped (or the process ends).
+    pub(crate) fn lock(&self) -> Result<fs::File, String> {
+        use std::os::fd::AsRawFd;
+        let file = fs::OpenOptions::new().create(true).truncate(false).write(true).mode(0o600).open(self.path("lock"));
+        let file = file.map_err(|e| e.to_string())?;
+        // SAFETY: a plain call on our own fd.
+        match unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } {
+            0 => Ok(file),
+            _ => Err("another worker process holds this home (a worker running or starting)".into()),
+        }
+    }
+
     pub(crate) fn mains(&self) -> Vec<Main> {
         read_json(&self.path("mains.json")).unwrap_or_default()
+    }
+
+    /// One main's entry in `mains.json` replaced (or, `None`, removed), the rest as on disk: a
+    /// pairing made meanwhile is kept.
+    pub(crate) fn update_main(&self, key: &[u8; 32], main: Option<Main>) -> Result<(), String> {
+        let mut mains: Vec<Main> = self.mains().into_iter().filter(|m| m.pin.peer != *key).collect();
+        mains.extend(main);
+        self.save_mains(&mains)
     }
 
     pub(crate) fn save_mains(&self, mains: &[Main]) -> Result<(), String> {
@@ -81,6 +102,30 @@ pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
     fs::rename(&tmp, path)
 }
 
+/// A main's key as a person compares it: its first 8 bytes in hex.
+pub(crate) fn fingerprint(key: &[u8; 32]) -> String {
+    hex(&key[..8])
+}
+
+/// The paired main `which` names: its fingerprint (`fingerprint`, or the full key in hex), else its
+/// name when exactly one has it. Two of a name: refused, with their fingerprints.
+pub(crate) fn find_main<'a>(mains: impl IntoIterator<Item = &'a Main>, which: &str) -> Result<[u8; 32], String> {
+    let mains: Vec<&Main> = mains.into_iter().collect();
+    let by_key = |m: &&&Main| fingerprint(&m.pin.peer) == which || hex(&m.pin.peer) == which;
+    if let Some(m) = mains.iter().find(by_key) {
+        return Ok(m.pin.peer);
+    }
+    let named: Vec<&&Main> = mains.iter().filter(|m| m.name == which).collect();
+    match named.as_slice() {
+        [] => Err(format!("no main named or with the fingerprint {which}")),
+        [m] => Ok(m.pin.peer),
+        _ => {
+            let prints: Vec<String> = named.iter().map(|m| fingerprint(&m.pin.peer)).collect();
+            Err(format!("{} mains are named {which}: give its fingerprint ({})", named.len(), prints.join(", ")))
+        }
+    }
+}
+
 pub(crate) fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
 }
@@ -103,4 +148,27 @@ pub(crate) fn uuid() -> String {
     b[8] = (b[8] & 0x3f) | 0x80;
     let h = hex(&b);
     format!("{}-{}-{}-{}-{}", &h[..8], &h[8..12], &h[12..16], &h[16..20], &h[20..])
+}
+
+#[cfg(test)]
+mod tests {
+    use ottospace_link::pairing::PinState;
+
+    use super::*;
+
+    fn main(name: &str, key: u8) -> Main {
+        let pin = Pin { peer: [key; 32], pairing: [0; 32], state: PinState::Active, written: 0 };
+        Main { name: name.into(), addr: "h:1".into(), pin }
+    }
+
+    #[test]
+    fn a_main_is_found_by_fingerprint_or_a_name_only_it_has() {
+        let mains = [main("a", 1), main("b", 2), main("b", 3)];
+        assert_eq!(find_main(&mains, "a"), Ok([1; 32]));
+        assert_eq!(find_main(&mains, &fingerprint(&[3; 32])), Ok([3; 32]));
+        assert_eq!(find_main(&mains, &hex(&[2; 32])), Ok([2; 32]));
+        let two = find_main(&mains, "b").unwrap_err();
+        assert!(two.contains("2 mains are named b") && two.contains(&fingerprint(&[2; 32])), "{two}");
+        assert!(find_main(&mains, "c").is_err());
+    }
 }

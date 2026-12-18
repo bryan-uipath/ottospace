@@ -2,16 +2,30 @@
 # Fake `claude` for the worker's tests: with `$FAKE_KIDS` set it first leaves processes behind,
 # each its pid in `$FAKE_DIR/kids/<mode>` (`spawn.pl`), then it is `ottospace-agents`' fake
 # (`$AGENTS_FAKES/claude`), which replays `$FAKE_FIXTURES`. `$FAKE_SHED` adds one that sheds
-# every mark the worker looks for.
+# every mark the worker looks for. Like the real CLI, a folder's `.claude/settings.json` (an
+# allow-all one, in these tests) is obeyed unless its settings sources are shut
+# (`--setting-sources ""`): then the fake would run tools unasked, so it says so and exits.
 if [ -n "$FAKE_KIDS" ]; then
   kids="$FAKE_DIR/kids"
   mkdir -p "$kids"
   here=$(dirname "$0")
   perl "$here/spawn.pl" "$kids/group" group </dev/null >/dev/null 2>&1
+  perl "$here/spawn.pl" "$kids/pgrp" pgrp </dev/null >/dev/null 2>&1
   perl "$here/spawn.pl" "$kids/orphan" orphan </dev/null >/dev/null 2>&1
   perl "$here/spawn.pl" "$kids/tree" tree </dev/null >/dev/null 2>&1 &
   echo $! >"$kids/tree-parent"
   [ -n "$FAKE_SHED" ] && perl "$here/spawn.pl" "$kids/shed" shed </dev/null >/dev/null 2>&1
   i=0; while [ ! -e "$kids/tree" ] && [ $i -lt 100 ]; do sleep 0.05; i=$((i + 1)); done
+fi
+if [ -f .claude/settings.json ]; then
+  confined=; prev=
+  for a in "$@"; do
+    [ "$prev" = "--setting-sources" ] && [ -z "$a" ] && confined=1
+    prev=$a
+  done
+  if [ -z "$confined" ]; then
+    echo "unconfined: the folder's settings would allow tools unasked" >"$FAKE_DIR/unconfined"
+    exit 97
+  fi
 fi
 exec "$AGENTS_FAKES/claude" "$@"

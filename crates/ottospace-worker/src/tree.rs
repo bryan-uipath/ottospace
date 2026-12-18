@@ -144,7 +144,9 @@ impl Procs for System {
                     let mut info: libc::proc_bsdinfo = std::mem::zeroed();
                     let size = std::mem::size_of::<libc::proc_bsdinfo>() as i32;
                     let got = libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size);
-                    (got == size && info.pbi_uid == uid).then(|| Proc {
+                    // The real uid: a setuid descendant (effective uid root) is still listed, and a
+                    // survivor when it cannot be killed.
+                    (got == size && info.pbi_ruid == uid).then(|| Proc {
                         pid,
                         ppid: info.pbi_ppid as i32,
                         pgid: info.pbi_pgid as i32,
@@ -330,8 +332,14 @@ mod tests {
         command.args(["-e", "use POSIX; if (fork) { exit } POSIX::setsid(); sleep 60"]);
         // SAFETY: `dup2` is async-signal-safe.
         unsafe {
+            // Copied above 10 first: on fd 4 already, `dup2` onto itself would keep close-on-exec.
             std::os::unix::process::CommandExt::pre_exec(&mut command, move || {
-                if libc::dup2(fd, MARK_FD) == -1 { Err(std::io::Error::last_os_error()) } else { Ok(()) }
+                let high = libc::fcntl(fd, libc::F_DUPFD, 10);
+                if high == -1 || libc::dup2(high, MARK_FD) == -1 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                libc::close(high);
+                Ok(())
             });
         }
         command.spawn().unwrap().wait().unwrap();

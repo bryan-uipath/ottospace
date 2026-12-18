@@ -81,6 +81,14 @@ fn talk(
                 match notice {
                     None => {}
                     Some(Notice::Main { digits, name }) => {
+                        // Names are how a person picks a main: one each.
+                        if let Some(m) = home.mains().into_iter().find(|m| m.name == name) {
+                            let _ = stream.write_all(&pairing.reject());
+                            let print = home::fingerprint(&m.pin.peer);
+                            return Err(format!(
+                                "a main named {name} is paired already ({print}): forget it first, or rename this one; the code is spent"
+                            ));
+                        }
                         println!("Main: {name}");
                         println!("Digits: {digits}  (the main shows the same six?)");
                         print!("Allow? [y/N] ");
