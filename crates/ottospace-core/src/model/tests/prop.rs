@@ -37,7 +37,7 @@ use crate::skills::{Group, Scope, Skill};
 use crate::sneak_apps;
 use crate::transcript::{Event as Said, Outcome, Text, View};
 use crate::workbook::{self, History, Workbook, WorkbookId};
-use crate::workers::{Alias, Link as WorkerLink, Os, Said as WorkerSays, Vitals, Worker, WorkerId};
+use crate::workers::{Link as WorkerLink, Os, Said as WorkerSays, Vitals, Worker, WorkerId};
 
 const WORDS: &[&str] = &["fix", "zoom", "flicker", "deploy", "x"];
 const REPOS: &[&str] = &["app", "canvas", "My Project", "2048", "Ottospace"];
@@ -405,14 +405,13 @@ impl Gen<'_> {
     fn said(&mut self) -> WorkerSays {
         if self.rng.coin() {
             let runners = RunnerId::ALL.into_iter().filter(|_| self.rng.coin()).collect();
-            let aliases: Vec<Alias> =
-                (0..self.rng.below(3)).map(|_| Alias { name: self.name(REPOS), write: self.rng.coin() }).collect();
+            let aliases: Vec<String> = (0..self.rng.below(3)).map(|_| self.name(REPOS)).collect();
             let (os, arch, policy_rev) = (self.os(), self.name(&["x86_64", "aarch64"]), self.rng.below(3) as u64);
             WorkerSays::Hello { os, arch, runners, aliases, policy_rev }
         } else {
             let (cpu, memory, at) = (self.rng.pick(&[0, 50, 100, 255]), self.rng.pick(&[0, 90]), self.time());
-            let battery = self.rng.coin().then_some(40);
-            WorkerSays::Vitals(Vitals { cpu, memory, battery, jobs: self.rng.pick(&[0, 1, u32::MAX]), at })
+            let on_battery = self.rng.coin();
+            WorkerSays::Vitals(Vitals { cpu, memory, on_battery, jobs: self.rng.pick(&[0, 1, u32::MAX]), at })
         }
     }
 
@@ -3755,6 +3754,7 @@ fn check_workers(m: &Model) -> Result<(), String> {
     for (at, w) in m.workers.iter().enumerate() {
         let twin = m.workers[..at].iter().any(|seen| seen.id == w.id || seen.name.eq_ignore_ascii_case(&w.name));
         ensure!(!twin, "worker {:?} ({}) is paired twice", w.id, w.name);
+        ensure!(crate::compose::taggable('%', &w.name), "worker {:?}'s name {:?} is no `%` tag", w.id, w.name);
     }
     Ok(())
 }
@@ -8759,7 +8759,6 @@ fn code(sent: &Envelope) -> String {
         "PageStop",
         "Anchored",
         "Worker",
-        "Alias",
         "Vitals",
     ];
     const ENUM_OF: &[(&str, &str)] = &[
