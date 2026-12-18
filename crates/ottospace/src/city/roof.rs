@@ -1,5 +1,6 @@
 //! A close building's roof is a flame chart. Across is source order, back to front is nesting.
 use super::*;
+use ottospace_core::model::city::Hunk;
 use ottospace_core::{
     diff::Sign,
     review::{self, Row},
@@ -11,6 +12,8 @@ pub(super) struct Roof {
     plan: std::sync::Weak<Atlas>,
     visible: std::cell::Cell<Option<(Camera, bool)>>,
     block: usize,
+    turn: i32,
+    revisions: Option<(String, String)>,
     requested: Instant,
     base: Option<review::Base>,
     parts: Vec<Part>,
@@ -154,14 +157,35 @@ fn edits(patch: review::Patch, lines: usize) -> Vec<Part> {
     parts
 }
 
-fn read(dir: String, id: String, base: Option<review::Base>, roots: Vec<String>) -> Option<(Vec<Part>, usize)> {
+fn read(
+    dir: String,
+    id: String,
+    base: Option<review::Base>,
+    roots: Vec<String>,
+) -> Option<(Vec<Part>, usize, Option<(String, String)>)> {
     let top = crate::explorer_pane::listed_top(&dir, &roots)?;
     let rel = id.trim_end_matches('/');
     if !rel.split('/').all(ottospace_core::explorer::listable) {
         return None;
     }
-    let path = format!("{}/{rel}", dir.trim_end_matches('/'));
-    let text = if let Some(base) = &base {
+    let mut base = base;
+    let mut revisions = None;
+    let text = if let Some(base) = &mut base {
+        let head = head(&top, Instant::now() + TIMEOUT, &|| false).filter(|s| review::commit_id(s))?;
+        let name = review::moved_base(&base.base, &head);
+        if !review::ref_name(&name) && base.base != review::LAST_COMMIT {
+            return None;
+        }
+        let mut git = crate::child::git_read(&top);
+        git.env("GIT_NO_LAZY_FETCH", "1").args(["merge-base", &name, &head]);
+        let said = crate::child::run(git, TIMEOUT, 256).ok()?;
+        let ancestor = said.out.trim();
+        if !said.ok || !review::commit_id(ancestor) {
+            return None;
+        }
+        revisions = Some((ancestor.to_string(), head.clone()));
+        base.base = ancestor.to_string();
+        base.head = Some(head);
         crate::viewer::revision_text(top.to_str()?, base, rel)?
     } else {
         let f = std::fs::OpenOptions::new()
@@ -181,12 +205,19 @@ fn read(dir: String, id: String, base: Option<review::Base>, roots: Vec<String>)
     }
     let lines = text.lines().count().max(1);
     let mut parts = scopes(rel, &text).unwrap_or_default();
-    if let Some(base) = base
-        && let Ok(Some(patch)) = crate::viewer::base_patch(&path, &base, &roots)
-    {
-        parts.extend(edits(patch, lines));
+    if let (Some(base), Some((ancestor, head))) = (base, &revisions) {
+        let rels: Vec<_> = base
+            .from
+            .as_deref()
+            .filter(|s| s.split('/').all(ottospace_core::explorer::listable))
+            .into_iter()
+            .chain([rel])
+            .collect();
+        if let Ok(patch) = crate::viewer::git_patch(top.to_str()?, &["-M", ancestor, head], &rels) {
+            parts.extend(edits(patch, lines));
+        }
     }
-    Some((parts, lines))
+    Some((parts, lines, revisions))
 }
 
 impl Workspace {
@@ -202,7 +233,7 @@ impl Workspace {
         })
     }
 
-    pub(super) fn city_tile(&self, floor: Floor, p: Point<Pixels>) -> Option<(Lines, Option<u32>)> {
+    pub(super) fn city_tile(&self, floor: Floor, p: Point<Pixels>) -> Option<(Lines, Option<Hunk>)> {
         let drawn = self.city_drawn.borrow();
         let place = drawn.places.get(&floor)?;
         let roof = place.roof.as_ref()?;
@@ -210,7 +241,13 @@ impl Workspace {
             return None;
         }
         let tile = place.tiles.iter().rev().find(|t| t.contains(p))?;
-        Some((tile.lines, tile.hunk))
+        Some((
+            tile.lines,
+            tile.hunk.and_then(|row| {
+                let (base, head) = roof.revisions.clone()?;
+                Some(Hunk { row, base, head })
+            }),
+        ))
     }
 
     pub(super) fn inspect_roof(
@@ -221,7 +258,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let at = self.at_of(floor);
-        let from = self.model.city_view(at);
+        let from = self.eased_view(at, self.model.city_view(at));
         let mut drawn = self.city_drawn.borrow_mut();
         let Some(block) = drawn.under(floor, position, self.home.borrow().hints_at(floor)) else { return };
         let Some(place) = drawn.places.get(&floor) else { return };
@@ -250,6 +287,8 @@ impl Workspace {
                     plan,
                     visible: Default::default(),
                     block,
+                    turn: (from.yaw / 90.).round() as i32,
+                    revisions: None,
                     requested,
                     base: base.clone(),
                     parts: Vec::new(),
@@ -259,7 +298,7 @@ impl Workspace {
             cx.spawn(async move |this, cx| {
                 let result = cx.background_executor().spawn(async move { read(dir, id, base, roots) }).await;
                 let _ = this.update(cx, |this, cx| {
-                    if let Some((parts, lines)) = result
+                    if let Some((parts, lines, revisions)) = result
                         && let Some(roof) = this
                             .city_drawn
                             .borrow_mut()
@@ -270,6 +309,7 @@ impl Workspace {
                     {
                         roof.parts = parts;
                         roof.lines = lines;
+                        roof.revisions = revisions;
                         cx.notify();
                     }
                 });
@@ -313,31 +353,36 @@ impl Tile {
     }
 }
 
-pub(super) fn paint(place: &Place, made: &Made, window: &mut Window, cx: &mut gpui::App) -> Vec<Tile> {
+pub(super) fn paint(
+    place: &Place,
+    made: &Made,
+    window: &mut Window,
+    cx: &mut gpui::App,
+    shape: &impl Fn(&str, Hsla, f32, &mut Window) -> gpui::ShapedLine,
+) -> Vec<Tile> {
     let Some(roof) = &place.roof else { return vec![] };
     let i = roof.block;
     let s = &made.scene;
     let b = place.bounds;
-    if roof.plan.as_ptr() != Arc::as_ptr(&made.plan)
-        || roof.parts.is_empty()
-        || made.key.moving
-        || !s.is_shown(i)
-        || !large(made, i, b)
-    {
+    if roof.plan.as_ptr() != Arc::as_ptr(&made.plan) || roof.parts.is_empty() || !s.is_shown(i) || !large(made, i, b) {
         return vec![];
     }
     let Some(camera) = s.camera else { return vec![] };
     let block = s.blocks[i];
     let Some((x, y)) = camera.project(block.top()) else { return vec![] };
-    let visible = roof.visible.get().filter(|(c, _)| *c == camera).map(|(_, v)| v).unwrap_or_else(|| {
-        let v = s.hit(x, y) == Some(i);
-        roof.visible.set(Some((camera, v)));
-        v
-    });
+    let visible = if made.key.moving {
+        roof.visible.get().is_some_and(|(_, v)| v)
+    } else {
+        roof.visible.get().filter(|(c, _)| *c == camera).map(|(_, v)| v).unwrap_or_else(|| {
+            let v = s.hit(x, y) == Some(i);
+            roof.visible.set(Some((camera, v)));
+            v
+        })
+    };
     if !visible {
         return vec![];
     }
-    let turn = (made.key.view().yaw / 90.).round() as i32;
+    let turn = roof.turn;
     let project = |u: f32, v: f32| {
         let (a, c) = match turn.rem_euclid(4) {
             0 => (1. - u, 1. - v),
@@ -351,26 +396,42 @@ pub(super) fn paint(place: &Place, made: &Made, window: &mut Window, cx: &mut gp
     };
     let rows = roof.parts.iter().filter(|p| p.hunk.is_none()).map(|p| p.depth + 1).max().unwrap_or(0);
     let lanes = rows + if roof.base.is_some() { 2 } else { 0 };
+    let mut remaining = [0usize; 2];
+    for p in &roof.parts {
+        if p.hunk.is_some() {
+            remaining[usize::from(p.color == theme::PICK)] += 1;
+        }
+    }
+    let mut prev = [0.025; 2];
+    let span = project(0., 0.).zip(project(1., 0.)).map_or(1., |(a, c)| ((c - a).magnitude() as f32).max(1.));
+    let minimum = remaining.map(|n| (5. / span).min(0.95 / n.max(1) as f32));
     let mut tiles = Vec::new();
     let mut hovered = None;
     for part in &roof.parts {
         let lane = if part.hunk.is_some() { usize::from(part.color == theme::PICK) } else { part.depth + lanes - rows };
         let x = |n: usize| 0.025 + 0.95 * n as f32 / roof.lines as f32;
         let y = |n: usize| 0.04 + 0.92 * n as f32 / lanes as f32;
-        let (l, r, t, d) = (x(part.start), x(part.end), y(lane), y(lane + 1));
+        let (mut l, mut r, t, d) = (x(part.start), x(part.end), y(lane), y(lane + 1));
+        if part.hunk.is_some() {
+            // Reserve a separate hit area for every edit, even on adjacent lines.
+            let min = minimum[lane];
+            remaining[lane] -= 1;
+            let limit = 0.975 - remaining[lane] as f32 * min;
+            l = ((l + r - min) * 0.5).min(l).max(prev[lane]).min(limit - min);
+            r = r.max(l + min).min(limit);
+            prev[lane] = r;
+        }
         let (Some(a), Some(c), Some(e), Some(f)) = (project(l, t), project(r, t), project(r, d), project(l, d)) else {
             continue;
         };
         let center = a + (e - a) * 0.5;
         let width = f32::from(c.x - a.x).abs();
         let height = f32::from(f.y - a.y).abs();
-        if (width < 0.1 && part.hunk.is_none()) || height < 2. {
+        if ((c - a).magnitude() as f32) < 0.1 || ((f - a).magnitude() as f32) < 2. {
             continue;
         }
-        let scale = if part.hunk.is_some() { (4. / width.max(0.001)).max(1.) } else { 1. };
-        let offset = (c - a) * ((scale - 1.) * 0.5);
         let tile = Tile {
-            face: [a - offset, c + offset, e + offset, f - offset].map(|p| p + (center - p) * 0.04),
+            face: [a, c, e, f].map(|p| p + (center - p) * 0.04),
             lines: Lines { first: part.start as u32 + 1, last: part.end as u32 },
             hunk: part.hunk,
         };
@@ -399,15 +460,7 @@ pub(super) fn paint(place: &Place, made: &Made, window: &mut Window, cx: &mut gp
             } else {
                 &part.label
             };
-            let run = TextRun {
-                len: text.len(),
-                font: window.text_style().font(),
-                color: gpui::white(),
-                background_color: None,
-                underline: None,
-                strikethrough: None,
-            };
-            let line = window.text_system().shape_line(text.to_string().into(), px(12.), &[run], None);
+            let line = shape(&text, gpui::white(), 12., window);
             if f32::from(line.width) < width - 4. {
                 let _ = line.paint(center - point(line.width * 0.5, px(8.)), px(16.), window, cx);
             }
@@ -424,15 +477,7 @@ pub(super) fn paint(place: &Place, made: &Made, window: &mut Window, cx: &mut gp
             None => format!("{file}    ·    Double-click a scope for source"),
         };
         if !info.contains(char::is_control) {
-            let run = TextRun {
-                len: info.len(),
-                font: window.text_style().font(),
-                color: gpui::white(),
-                background_color: None,
-                underline: None,
-                strikethrough: None,
-            };
-            let line = window.text_system().shape_line(info.into(), px(13.), &[run], None);
+            let line = shape(&info, gpui::white(), 13., window);
             if line.width + px(32.) < b.size.width {
                 let origin = point(b.center().x - line.width * 0.5, b.top() + px(16.));
                 window.paint_quad(

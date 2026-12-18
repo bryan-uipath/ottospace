@@ -1871,7 +1871,7 @@ pub enum Action {
     /// The user's click on a building of the code city of an empty place (`review`): the file
     /// `id`'s diff from its checkout's base, if it is in the change (`model::city`).
     CityDiff {
-        hunk: Option<u32>,
+        hunk: Option<city::Hunk>,
         at: city::At,
         id: String,
     },

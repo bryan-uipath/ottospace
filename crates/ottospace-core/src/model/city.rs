@@ -175,6 +175,13 @@ fn glimpse(who: &str, colour: Option<u8>, glance: &Glance, dir: &str, from: &str
     Some(Glimpse { id, search, scope, found: found.collect(), colour })
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Hunk {
+    pub row: u32,
+    pub base: String,
+    pub head: String,
+}
+
 /// A step of the city's camera, the user's pointer's (the shell translates it).
 #[derive(Clone, Debug, PartialEq)]
 pub enum CameraStep {
@@ -1034,7 +1041,7 @@ impl Model {
     /// The user's click on building `id` of `at`'s city (`review`): its diff from the checkout's
     /// base, if it is in the change. Through a review list of the checkout on its tab (ticked, its
     /// viewer reused), else in the empty place the city is in.
-    pub(crate) fn city_diff(&mut self, at: At, id: &str, hunk: Option<u32>, effects: &mut Vec<Effect>) {
+    pub(crate) fn city_diff(&mut self, at: At, id: &str, hunk: Option<Hunk>, effects: &mut Vec<Effect>) {
         let id = id.strip_suffix('/').unwrap_or(id);
         let Some(dir) = self.empty_folder(at).filter(|_| self.empty_places().contains(&at)).map(String::from) else {
             return;
@@ -1058,7 +1065,16 @@ impl Model {
             self.pane(*p).is_some_and(|p| matches!(&p.kind, crate::Kind::File { path: file } if file == &path))
         }) && let Some(view) = self.viewers.get_mut(&pane).filter(|v| v.diff)
         {
-            view.start_hunk = hunk;
+            if let Some(hunk) = hunk
+                && let Some(base) = &mut view.base
+                && crate::review::commit_id(&hunk.head)
+                && crate::review::commit_id(&hunk.base)
+            {
+                // The displayed strip belongs to a particular pair of commits.
+                base.base = hunk.base;
+                base.head = Some(hunk.head);
+                view.start_hunk = Some(hunk.row);
+            }
         }
     }
 
@@ -1074,8 +1090,7 @@ impl Model {
     /// file of the change there. Then a double-click opens nothing more.
     pub fn city_changed(&self, at: At, id: &str) -> bool {
         let id = id.strip_suffix('/').unwrap_or(id);
-        let change = self.empty_folder(at).and_then(|dir| self.changes.get(dir));
-        change.is_some_and(|c| c.files().iter().any(|f| f.path == id && f.status != crate::review::Status::Removed))
+        self.city_base(at, id).is_some()
     }
 
     /// The tab place `at` is on.
@@ -2655,11 +2670,18 @@ src/main.rs:9:loop
     #[test]
     fn a_click_on_a_changed_building_opens_its_diff() {
         let diff = |m: &mut Model, at: At, id: &str, by: Origin| {
-            m.update(Action::CityDiff { at, id: id.into(), hunk: Some(12) }.sent_by(by));
+            m.update(
+                Action::CityDiff {
+                    at,
+                    id: id.into(),
+                    hunk: Some(super::Hunk { row: 12, head: "b".repeat(40), base: "a".repeat(40) }),
+                }
+                .sent_by(by),
+            );
             let viewer = m.viewers.iter().find(|(_, v)| v.diff).map(|(id, v)| (*id, v.base.clone()));
             viewer.and_then(|(id, base)| Some((m.pane(id)?.kind.clone(), base?.base)))
         };
-        let file = |path: &str| Some((Kind::File { path: path.into() }, "main".to_string()));
+        let file = |path: &str| Some((Kind::File { path: path.into() }, "a".repeat(40)));
         let mut m = with_change();
         let at = m.empty_places()[0];
         for none in ["src/b.rs", "old.rs", "../x", ""] {

@@ -350,27 +350,35 @@ pub(crate) fn base_patch(path: &str, base: &review::Base, roots: &[String]) -> R
     }
 }
 
-/// `git diff` of `rels` in checkout `top` between `revs`, hardened (`child::git_read`), local
-/// objects only, parsed, its lines coloured as `path`'s kind.
-fn git_diff(top: &str, revs: &[&str], rels: &[&str], path: &str) -> (Read, Option<Loaded>) {
+pub(super) fn git_patch(top: &str, revs: &[&str], rels: &[&str]) -> Result<review::Patch, Read> {
     // A fixed argv; the paths literal pathspecs, never patterns.
     let mut diff = crate::child::git_read(Path::new(top));
     diff.env("GIT_LITERAL_PATHSPECS", "1").env("GIT_NO_LAZY_FETCH", "1");
     diff.args(["diff", "--no-color", "--no-ext-diff", "--no-textconv", "-U3"]).args(revs).arg("--").args(rels);
     // Past the cap git is stopped: too large, never "no change". A git that failed: unread.
     let said = match crate::child::run(diff, DIFF_TIME, DIFF_BYTES) {
-        Ok(said) if said.out.len() as u64 >= DIFF_BYTES => return (Read::TooLarge { bytes: DIFF_BYTES }, None),
+        Ok(said) if said.out.len() as u64 >= DIFF_BYTES => return Err(Read::TooLarge { bytes: DIFF_BYTES }),
         Ok(said) if said.ok => said,
-        _ => return (Read::Unreadable, None),
+        _ => return Err(Read::Unreadable),
     };
     let patch = review::parse(&said.out);
     if patch.binary {
-        return (Read::Binary, None);
+        return Err(Read::Binary);
     }
     // No line changed: none at all, or only its mode, or a new empty file.
     if patch.rows.is_empty() {
-        return (Read::NoChange, None);
+        return Err(Read::NoChange);
     }
+    Ok(patch)
+}
+
+/// `git diff` of `rels` in checkout `top` between `revs`, hardened (`child::git_read`), local
+/// objects only, parsed, its lines coloured as `path`'s kind.
+fn git_diff(top: &str, revs: &[&str], rels: &[&str], path: &str) -> (Read, Option<Loaded>) {
+    let patch = match git_patch(top, revs, rels) {
+        Ok(patch) => patch,
+        Err(read) => return (read, None),
+    };
     // One line a row (a hunk's start an empty one), coloured as the file's kind.
     let text: Vec<&str> = (patch.rows.iter())
         .map(|row| match row {
@@ -573,7 +581,8 @@ impl Workspace {
         let drawn = self.model.shown_panes();
         for id in drawn {
             let (Some(view), Some(core)) = (self.viewers.get_mut(&id), self.model.viewer(id)) else { continue };
-            if view.reading.is_some() || matches!(view.body, Body::None) {
+            // The pending read sets the requested hunk. Place it once its rows have layout.
+            if core.start_hunk.is_some() || view.reading.is_some() || matches!(view.body, Body::None) {
                 continue;
             }
             let handle = view.handle();

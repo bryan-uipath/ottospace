@@ -169,8 +169,8 @@ impl Rules {
 /// the last of each `key` (a newer ask for the same thing replaces the older), the others answered
 /// `None`. Each job comes back with its answer, and `answered` is called after each.
 /// A view as a picture's key holds it.
-fn bits(view: &View) -> [u32; 6] {
-    [view.yaw, view.pitch, view.zoom, view.pan[0], view.pan[1], view.lift].map(f32::to_bits)
+fn bits(view: &View) -> [u32; 7] {
+    [view.yaw, view.pitch, view.zoom, view.pan[0], view.pan[1], view.lift, view.elevation].map(f32::to_bits)
 }
 
 fn latest_each<J, K, R>(
@@ -573,8 +573,8 @@ struct Key {
     glass: bool,
     /// How far through its rise, in thousandths: 1000 standing.
     rise: u16,
-    /// The camera's view, as bits: yaw, pitch, zoom, pan, lift.
-    view: [u32; 6],
+    /// The camera's view, as bits: yaw, pitch, zoom, pan, lift, elevation.
+    view: [u32; 7],
     /// How far below the picture's middle the fitted city's is, as bits (`scene::LOWER`).
     lower: u32,
     /// The shares of its height kept clear over its top (under a tall tab's hints) and bottom
@@ -659,8 +659,8 @@ impl Key {
     }
 
     fn view(&self) -> View {
-        let [yaw, pitch, zoom, x, z, lift] = self.view.map(f32::from_bits);
-        View { yaw, pitch, zoom, pan: [x, z], lift }
+        let [yaw, pitch, zoom, x, z, lift, elevation] = self.view.map(f32::from_bits);
+        View { yaw, pitch, zoom, pan: [x, z], lift, elevation }
     }
 }
 
@@ -675,7 +675,7 @@ impl Key {
     fn laid(&self) -> Key {
         Key {
             rise: 1000,
-            view: [0; 6],
+            view: [0; 7],
             moving: false,
             detail_at: 0,
             calm: false,
@@ -751,7 +751,7 @@ enum Hold {
     /// Its own folder's: a picture made for its fit alone, none shown.
     Fit,
     /// Only pictures at the glide's start, asked and shown.
-    At([u32; 6]),
+    At([u32; 7]),
 }
 
 /// One empty place's city, as the last frame drew it.
@@ -2125,7 +2125,7 @@ impl Workspace {
         let shows = {
             let drawn = drawn.borrow();
             let place = drawn.places.get(&floor);
-            let bits = [view.yaw, view.pitch, view.zoom, view.pan[0], view.pan[1], view.lift].map(f32::to_bits);
+            let bits = bits(&view);
             let kept = |asked: &Key| {
                 let (dir, plan, lit) = (dir.clone(), Arc::as_ptr(&plan) as usize, lit.clone());
                 let want = Key { dir, plan, lit, view: bits, rise: 1000, moving, detail_at: 0, ..asked.clone() };
@@ -2406,8 +2406,8 @@ impl Workspace {
                     MouseButton::Left,
                     cx.listener(move |this, _: &MouseDownEvent, window, cx| {
                         cx.stop_propagation();
-                        let now = std::time::Instant::now();
-                        this.city_ease.set(Some((at, this.model.city_view(at), now, EASE)));
+                        let from = this.eased_view(at, this.model.city_view(at));
+                        this.city_ease.set(Some((at, from, Instant::now(), EASE)));
                         this.city_step(at, CameraStep::Reset, window, cx);
                     }),
                 ),
@@ -2505,18 +2505,7 @@ impl Workspace {
             return to;
         }
         self.city_frames.set(self.city_frames.get() + 1);
-        // Ease out, the short way round.
-        let k = 1. - (1. - t).powi(3);
-        let turn = (to.yaw - from.yaw + 540.).rem_euclid(360.) - 180.;
-        let lerp = |a: f32, b: f32| a + (b - a) * k;
-        View {
-            yaw: from.yaw + turn * k,
-            pitch: lerp(from.pitch, to.pitch),
-            zoom: lerp(from.zoom, to.zoom),
-            pan: [lerp(from.pan[0], to.pan[0]), lerp(from.pan[1], to.pan[1])],
-            lift: lerp(from.lift, to.lift),
-        }
-        .clamped()
+        from.towards(to, t)
     }
 
     /// The camera a place's picture shows, and where it is: for the ground under the pointer.
@@ -2526,7 +2515,7 @@ impl Workspace {
         let fit = drawn.fitted(place)?.scene.fit?;
         let b = place.bounds;
         let aspect = f32::from(b.size.width) / f32::from(b.size.height);
-        Some((fit.camera(&self.model.city_view(at), aspect), b, fit.target))
+        Some((fit.camera(&self.eased_view(at, self.model.city_view(at)), aspect), b, fit.target))
     }
 
     /// The point of the plan under `p` (window points), as the camera now sees it.
@@ -2625,6 +2614,15 @@ impl Workspace {
     }
 
     fn city_step(&mut self, at: At, step: CameraStep, window: &Window, cx: &mut Context<Self>) {
+        if matches!(
+            step,
+            CameraStep::Grab | CameraStep::Pan { .. } | CameraStep::Zoom { .. } | CameraStep::Orbit { .. }
+        ) && self.city_ease.get().is_some_and(|(of, ..)| of == at)
+        {
+            let view = self.eased_view(at, self.model.city_view(at));
+            self.city_ease.set(None);
+            self.dispatch(Action::CityCamera { at, step: CameraStep::Frame(view) }, self.input, window, cx);
+        }
         if matches!(step, CameraStep::Reset | CameraStep::Follow | CameraStep::Tour)
             && let Some(place) = self.city_drawn.borrow_mut().places.get_mut(&self.floor_of(at))
         {
@@ -2661,10 +2659,13 @@ impl Workspace {
         // ground, a press as any other.
         let target = (e.button == MouseButton::Left && e.click_count == 2).then(|| self.city_target(floor, e.position));
         // A changed building's first click opened its diff (`city_release`): the second, nothing more.
-        let target = target.flatten().filter(|(id, folder)| *folder || !self.model.city_changed(at, id));
+        let scope =
+            target.as_ref().and_then(|_| self.city_tile(floor, e.position)).filter(|t| t.1.is_none()).map(|t| t.0);
+        let target =
+            target.flatten().filter(|(id, folder)| *folder || scope.is_some() || !self.model.city_changed(at, id));
         if let Some((id, folder)) = target {
             cx.stop_propagation();
-            let lines = self.city_tile(floor, e.position).map(|t| t.0);
+            let lines = scope;
             self.dispatch(Action::CityOpen { at, id, folder, lines }, self.input, window, cx);
             return;
         }
@@ -2723,7 +2724,11 @@ impl Workspace {
             Some(drag) if drag.moving => self.city_step(drag.at, CameraStep::Let, window, cx),
             Some(drag) if drag.button == MouseButton::Left => {
                 if let Some((id, false)) = self.city_target(drag.floor, drag.from) {
-                    let hunk = self.city_tile(drag.floor, drag.from).and_then(|t| t.1);
+                    let hunk = match self.city_tile(drag.floor, drag.from) {
+                        Some((_, None)) => return,
+                        Some((_, hunk)) => hunk,
+                        None => None,
+                    };
                     self.dispatch(Action::CityDiff { at: drag.at, id, hunk }, self.input, window, cx);
                 }
             }
@@ -3525,7 +3530,7 @@ fn paint(
     let moved = made.live && asked_view.is_some_and(|view| view != made.key.view);
     // Behind panes, no names: text under text is noise.
     let moved = moved || behind;
-    let tiles = if moved { Vec::new() } else { roof::paint(&drawn.places[&floor], made, window, cx) };
+    let tiles = if behind { Vec::new() } else { roof::paint(&drawn.places[&floor], made, window, cx, &shape) };
     let mut marks: Vec<(&Mark, [f32; 4])> = (made.marks.iter())
         .filter(|_| !moved)
         .filter(|m| !m.text.contains(char::is_control))
@@ -4645,7 +4650,7 @@ mod tests {
             size: (10, 10),
             glass: true,
             rise: 1000,
-            view: [yaw, 0, 0, 0, 0, 0],
+            view: [yaw, 0, 0, 0, 0, 0, 0],
             lower: 0,
             room: [0; 2],
             folders: Vec::new(),
@@ -4754,7 +4759,7 @@ mod tests {
             size: (w, h),
             glass: true,
             rise: 1000,
-            view: [0; 6],
+            view: [0; 7],
             lower: scene::LOWER.to_bits(),
             room: [0; 2],
             folders: Vec::new(),
@@ -4787,8 +4792,7 @@ mod tests {
         drop(Boxes::new(&fitted, true));
         let boxes_ms = ms(t);
         drop(layout);
-        let set =
-            |key: &mut Key, v: View| key.view = [v.yaw, v.pitch, v.zoom, v.pan[0], v.pan[1], v.lift].map(f32::to_bits);
+        let set = |key: &mut Key, v: View| key.view = bits(&v);
         let mut last = Layouts::new();
         let mut view = View::default();
         set(&mut key, view);
@@ -4945,7 +4949,7 @@ mod tests {
             rise: 1000,
             view: {
                 let v = View::default();
-                [v.yaw, v.pitch, v.zoom, v.pan[0], v.pan[1], v.lift].map(f32::to_bits)
+                bits(&v)
             },
             lower: scene::LOWER.to_bits(),
             room: [0; 2],
@@ -4986,7 +4990,7 @@ mod tests {
             size: (1600, 1000),
             glass: true,
             rise: 1000,
-            view: [0; 6],
+            view: [0; 7],
             lower: scene::LOWER.to_bits(),
             room: [0; 2],
             folders: Vec::new(),
@@ -5006,7 +5010,7 @@ mod tests {
         let (mut most, mut moved, mut drawn) = (0usize, 0f32, Vec::new());
         for frame in 0..200 {
             view.zoom = 0.985f32.powi(frame);
-            key.view = [view.yaw, view.pitch, view.zoom, view.pan[0], view.pan[1], view.lift].map(f32::to_bits);
+            key.view = bits(&view);
             let (made, next) =
                 make(&gpu, &key, &plan, &mut last, detail.take(), None, Instant::now(), None, &mut Vec::new()).unwrap();
             detail = Some(next);
