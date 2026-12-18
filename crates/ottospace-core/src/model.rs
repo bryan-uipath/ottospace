@@ -15016,9 +15016,7 @@ impl Model {
             && axis == Axis::Right
             && let Some(task) = self.focused
             && matches!(self.pane(task).map(|p| &p.kind), Some(Kind::Conversation { subject: Subject::Task(_) }))
-            && let Some(tree) = &self.layout
-            && let Some(city) = tree.neighbor(task, Dir::Right)
-            && tree.is_split(task, city, Axis::Right, false)
+            && let Some(city) = self.layout.as_mut().and_then(|tree| tree.right_leaf(task))
             && self.pane(city).is_some_and(|p| p.kind == Kind::City)
         {
             let id = self.add(kind, Some(city), Axis::Down);

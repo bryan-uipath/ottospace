@@ -2319,6 +2319,12 @@ src/main.rs:9:loop
             assert_eq!(m.layout.as_ref().unwrap().is_split(city, terminal, Axis::Down, true), above);
             assert_eq!(m.layout.unwrap().remove(terminal), before);
         }
+        let mut m = start("{}");
+        let (task, city) = (m.focused.unwrap(), m.leaves_of(m.active)[1]);
+        m.update(Action::Split { axis: Axis::Down, kind: Kind::Terminal }.sent_by(Origin::User));
+        m.update(Action::Focus { pane: task }.sent_by(Origin::User));
+        m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal }.sent_by(Origin::User));
+        assert!(m.layout.unwrap().is_split(city, m.focused.unwrap(), Axis::Down, true));
         let m = start(r#"{"city_beside_task": false}"#);
         assert_eq!(kinds(&m), ["conversation"]);
     }
