@@ -16,8 +16,9 @@ started from the same brief. None of this is built.
   and are laid out again when the displays change.
 - **Never `DisableForceQuit`.** Force Quit is the way out if ottospace hangs.
 - **Keep the display awake.** Use `PreventUserIdleDisplaySleep`, which also stops idle system
-  sleep. Turn later.md's planned `KeepAwake(bool)` into a level, `None | System | Display`, and
-  let the strongest request win.
+  sleep. Main has since shipped Stay awake (`ottospace-core/src/awake.rs`): its `Hold` is
+  already a level, `None | System | Unlocked`. The curtain asks for `Unlocked` while up, and the
+  strongest request wins.
 - **Draw the face in pure core math.** The core computes it like `seal::frame`, the shell draws
   it with GPUI paths, and it asks for no frames at rest. Motion is capped at 30 fps. Under Reduce
   Motion the face is still.
@@ -64,8 +65,7 @@ started from the same brief. None of this is built.
 
 1. **Core and an in-window curtain.** The `curtain` flag, the Actions and Effects, the eyes math
    (darts and blinks), the curtain drawn over ottospace's window only, Touch ID or the password to
-   lift, the
-   `Effect::Awake` display assertion, a shot scenario, and the tests.
+   lift, `awake::Hold::Unlocked` while it is up, a shot scenario, and the tests.
 2. **Real cover.** Per-display windows at screen-saver level, presentation options, display
    changes, burn-in drift and doze, and the first-use sheet that says it is not a lock.
 3. **The face fully alive.** Pointer follow, squint, wrong-try reactions, agent counts, the
@@ -88,4 +88,6 @@ started from the same brief. None of this is built.
    once.
 8. **The code city behind the face is ottospace's own** (`city.rs`), faint, its agents live: the
    mockup's city stands in for it. Its radar ring (an agent that needs you), beam and rooftop glow
-   are ported to the real city first, as their own change.
+   were ported to the real city first, as their own change (#1104, merged): the beam and glow in
+   the 3D picture, the ring a flat projected overlay (a ring in 3D would redraw the whole city
+   every frame).
