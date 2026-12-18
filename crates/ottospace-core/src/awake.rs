@@ -56,8 +56,8 @@ pub enum Saved {
     Auto,
 }
 
-/// The power assertion the shell holds.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+/// The power assertion the shell holds, weakest first: the stronger of two asked is held.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Hold {
     #[default]
@@ -211,7 +211,8 @@ impl Awake {
 }
 
 impl Model {
-    /// The hold after each step; the shell told only of a change. None while the flag is off.
+    /// The hold after each step; the shell told only of a change. None while the flag is off,
+    /// but the Curtain's (`curtain_hold`), whatever Stay awake says.
     pub(crate) fn judge_awake(&mut self, effects: &mut Vec<Effect>) {
         let hold = if self.features.on(Feature::Awake) {
             // Counted only where it decides: Auto, on the adapter. On's end first, so a step
@@ -228,6 +229,7 @@ impl Model {
         } else {
             Hold::None
         };
+        let hold = hold.max(self.curtain_hold());
         if hold != self.awake.held {
             self.awake.held = hold;
             effects.push(Effect::KeepAwake { hold });

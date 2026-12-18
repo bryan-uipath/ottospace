@@ -1724,6 +1724,9 @@ const MAKERS: &[Make] = &[
         Action::Awake { mode: g.rng.pick(&modes) }
     },
     |g| Action::AwakeUnlocked { on: g.rng.coin() },
+    |g| Action::CurtainDraw { now: g.time() },
+    |g| Action::CurtainStir { now: g.time() },
+    |g| Action::CurtainAnswer { ok: g.rng.coin() },
     |g| Action::SetPower { power: g.rng.pick(&[crate::awake::Power::Adapter, crate::awake::Power::Battery]) },
     |g| {
         let named: Vec<Option<String>> = g.m.tasks.list.iter().map(|t| t.project.clone()).collect();
@@ -3693,6 +3696,14 @@ fn check_reorder(m: &Model) -> Result<(), String> {
 }
 
 fn check(m: &Model) -> Result<(), String> {
+    // The Curtain up keeps the display on and unlocked, whatever Stay awake says.
+    ensure!(
+        m.curtain.is_none()
+            || !m.features.on(crate::features::Feature::Curtain)
+            || m.awake.held == crate::awake::Hold::Unlocked,
+        "the Curtain is up but {:?} is held",
+        m.awake.held
+    );
     check_run_folds(m)?;
     check_ax_mode(m)?;
     check_comment(m)?;
@@ -4945,7 +4956,8 @@ fn check_viewers(m: &Model) -> Result<(), String> {
 /// start shows its conversation in a pane (an empty one it fills, or a tab over the focused one).
 type PanesHeld = (Vec<Pane>, Vec<(u32, Vec<PaneId>)>);
 fn but_talks(m: &Model, (panes, tabs): &PanesHeld) -> PanesHeld {
-    let talk = |id: &PaneId| m.pane(*id).is_some_and(|p| matches!(p.kind, Kind::Conversation { .. }));
+    // The city opened beside a new task's conversation (`city_beside_task`) goes with it.
+    let talk = |id: &PaneId| m.pane(*id).is_some_and(|p| matches!(p.kind, Kind::Conversation { .. } | Kind::City));
     let panes = panes.iter().filter(|p| !talk(&p.id)).cloned().collect();
     // In any order: a pane a conversation is stacked onto goes behind it.
     let kept = |ids: &Vec<PaneId>| {
@@ -7955,6 +7967,11 @@ impl Run {
                     let picked = pick(Some(&action)) || pick(menu_chose.as_ref());
                     ensure!(user && picked && held, "{origin:?}'s {action:?} wrote awake {mode:?}")
                 }
+                // The system is asked by the user's key, once a prompt: never by a client's.
+                Effect::CurtainAsk => ensure!(
+                    user && matches!(action, Action::CurtainStir { .. }) && m.curtain.is_some_and(|c| c.asking),
+                    "{origin:?}'s {action:?} asked to lift the Curtain"
+                ),
                 // A hold is the model's judgement, said once at its change.
                 Effect::KeepAwake { hold } => ensure!(m.awake.held == *hold, "{origin:?}'s {action:?} held {hold:?}"),
                 // The box's ✎ asks the shell for a capture: the user's alone, as the capture key is.
@@ -9405,7 +9422,6 @@ fn the_cards_own_conversation_stays_when_decisions_comes_on_show() {
         Action::AgentStarted { task: Subject::Task(2), session: None, at: 1 }.sent_by(Origin::System),
         asks(2).sent_by(Origin::System),
         Action::DecisionsOpen.into(),
-        set_features(&["pane_tabs"]).sent_by(Origin::System),
         Action::SpaceSelect { index: 0 }.into(),
         Action::CloseTabAsked { index: Some(0), running: vec![running(2), running(3)] }.into(),
         Action::ZoomOut.into(),
@@ -9590,7 +9606,6 @@ fn seed_296_a_conversations_pane_over_the_annotated_picture_ends_the_markup() {
         Action::TaskFromLine { line: "a".into(), known: Known::default(), open: true, body: None, by: None }.sent_by(Origin::User),
         Action::CaptureStart { pane: None, draft: "d".into(), word: "k3f9a2c41b7d".into(), facts: vec![], images: true }
             .sent_by(Origin::User),
-        set_features(&["pane_tabs"]).sent_by(Origin::System),
     ])
     .unwrap();
 }
@@ -9682,7 +9697,6 @@ fn a_conversations_pane_stacked_over_a_terminal_in_visual_mode_ends_it() {
         Action::TaskTalk { id: 1 }.sent_by(Origin::User),
         Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
         Action::ToggleVisual.sent_by(Origin::User),
-        set_features(&["pane_tabs"]).sent_by(Origin::System),
     ])
     .unwrap();
 }
@@ -9829,7 +9843,6 @@ fn seed_50_back_to_app_keeps_the_app_live() {
 #[test]
 fn seed_237_a_client_leaves_the_chats_pane_open() {
     replay(&[
-        set_features(&["pane_tabs"]).sent_by(Origin::System),
         Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
         Action::TaskFromLine { line: "deploy".into(), known: Known::default(), open: true, body: None, by: None }
             .sent_by(Origin::User),
@@ -9856,7 +9869,6 @@ fn seed_242_pane_tabs_on_keeps_the_chats_keys() {
         Action::TalkStart.sent_by(Origin::User),
         Action::NewTab.sent_by(Origin::User),
         Action::TaskCard { id: 2, ticket: Some(2) }.sent_by(Origin::User),
-        set_features(&["pane_tabs"]).sent_by(Origin::System),
     ])
     .unwrap();
 }
@@ -13199,7 +13211,6 @@ fn seed_27_a_cards_end_closes_its_inspectors_pane() {
         .sent_by(Origin::System),
         Action::DecisionsOpen.sent_by(Origin::User),
         Action::InspectorOpen { pane: 1, app: "".into() }.sent_by(Origin::User),
-        set_features(&["pane_tabs"]).sent_by(Origin::System),
         restore_tasks("[]", 4294967295).sent_by(Origin::Socket),
     ])
     .unwrap();
@@ -13613,6 +13624,23 @@ fn a_new_tasks_city_beside_its_conversation_is_no_pane_moved() {
         set_features(&["pane_tabs"]).into(),
         Action::RepoClick { path: "/code/app".into(), axis: Axis::Right }.into(),
         Action::TaskFromLine { line: "x".into(), known: Known::default(), open: true, body: None, by: None }.into(),
+    ])
+    .unwrap();
+}
+
+/// A task from the line in a listed repository, beside a file pane, opens its city beside its
+/// conversation (`city_beside_task`): the check took the city for a pane moved (seed 1745).
+#[test]
+fn a_task_beside_a_file_opens_its_city_and_moves_nothing() {
+    replay(&[
+        Action::OpenDiff { path: "/w/app/README.md".into(), beside: None }.into(),
+        Action::SetRepos {
+            repos: vec![Repo { name: "canvas".into(), path: "/code/canvas".into(), branch: None, worktrees: vec![] }],
+        }
+        .sent_by(Origin::System),
+        set_features(&["pane_tabs"]).sent_by(Origin::System),
+        Action::TaskFromLine { line: ">canvas x".into(), known: Known::default(), open: true, body: None, by: None }
+            .into(),
     ])
     .unwrap();
 }

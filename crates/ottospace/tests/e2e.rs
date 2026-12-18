@@ -24,6 +24,7 @@ const SIDE_QUESTIONS: (&str, &str) = ("OTTOSPACE_FEATURES", "side_questions");
 const LATER: (&str, &str) = ("OTTOSPACE_FEATURES", "later");
 const AWAKE: (&str, &str) = ("OTTOSPACE_FEATURES", "awake");
 const HISTORY: (&str, &str) = ("OTTOSPACE_FEATURES", "history");
+const CURTAIN: (&str, &str) = ("OTTOSPACE_FEATURES", "curtain");
 
 /// A running ottospace on a private socket. Killed on drop, so a failed assert leaves no window.
 struct Otto {
@@ -13938,6 +13939,42 @@ fn the_meeting_timeline_alerts_and_only_the_user_joins_or_dismisses() {
     assert!(!trace.contains("Design review") && !trace.contains("Standup"), "the trace holds no title");
     drop(otto);
     let _ = std::fs::remove_dir_all(&home);
+}
+
+/// The Curtain: the user's command draws it; their keys and clicks reach no pane, open its prompt
+/// and ask macOS once; macOS's no keeps it up, its yes lifts it. No client draws it or asks.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_curtain_takes_every_key_and_only_the_systems_yes_lifts_it() {
+    let otto = Otto::launch_with("curtain", &[CURTAIN]);
+    assert_eq!(otto.call(json!({"cmd": "split"}))["state"]["panes"][0]["kind"]["type"], "terminal");
+    let state = |o: &Otto| o.call(json!({"cmd": "state"}))["state"].clone();
+    let asks = |o: &Otto| o.call(json!({"cmd": "state"}))["counts"]["auth_asks"].clone();
+    let typed = |o: &Otto| o.call(json!({"cmd": "capture", "pane": 1}))["text"].as_str().unwrap_or("").to_string();
+    // A client's palette is refused: no client draws it.
+    assert!(otto.raw(r#"{"cmd":"key","keys":"cmd-shift-p"}"#)["state"]["palette"].is_null());
+    let up = otto.user_key("cmd-shift-p d r a w space t h e space c u r t a i n enter");
+    assert!(up["state"]["curtain"].is_object(), "{}", up["state"]["curtain"]);
+    assert_eq!(up["state"]["curtain"]["prompt_until"], Value::Null, "drawn closed");
+    // The user's keys reach no terminal: the first opens the prompt and asks macOS, once.
+    let keyed = otto.user_key("z q z");
+    assert_eq!(keyed["state"]["curtain"]["asking"], true, "{}", keyed["state"]["curtain"]);
+    assert!(keyed["state"]["curtain"]["prompt_until"].is_u64());
+    assert_eq!(asks(&otto), 1);
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!typed(&otto).contains("zqz"), "a key reached the terminal: {}", typed(&otto));
+    // macOS's no keeps it up; a client's key asks nothing, the user's click asks again.
+    otto.call(json!({"cmd": "auth_answer", "ok": false}));
+    assert_eq!(state(&otto)["curtain"]["asking"], false);
+    otto.call(json!({"cmd": "key", "keys": "y"}));
+    assert_eq!(asks(&otto), 1, "a client's key asks nothing");
+    otto.user_click([200., 200.]);
+    assert_eq!(asks(&otto), 2, "the user's click asks again");
+    // Its yes lifts it; the user's keys reach the terminal again.
+    otto.call(json!({"cmd": "auth_answer", "ok": true}));
+    assert_eq!(state(&otto)["curtain"], Value::Null);
+    otto.user_key("e c h o space l i f t e d enter");
+    otto.wait_for("the terminal typed into", |o| typed(o).contains("lifted").then_some(()));
 }
 
 /// Stay awake: an agent at work holds the Mac awake on the adapter, at the step it starts; not

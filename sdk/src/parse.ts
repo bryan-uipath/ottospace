@@ -100,6 +100,7 @@ import type {
   Amount,
   Clip,
   Confirm,
+  Curtain,
   Discard,
   Unsent,
   ComposeMenu,
@@ -792,6 +793,15 @@ function owner(value: unknown, at: string): Owner {
     default:
       throw new Error(`${at}.kind: not a space: ${JSON.stringify(o.kind)}`);
   }
+}
+
+function curtain(value: unknown, at: string): Curtain {
+  const o = fields(value, at);
+  return {
+    since: num(o.since, `${at}.since`),
+    prompt_until: orNull(num)(o.prompt_until, `${at}.prompt_until`),
+    asking: bool(o.asking, `${at}.asking`),
+  };
 }
 
 function reorder(value: unknown, at: string): { item: ReorderItem; to: number } {
@@ -2701,6 +2711,7 @@ function model(value: unknown, at: string): Model {
     palette: orNull(palette)(o.palette, `${at}.palette`),
     inspector: orNull(inspectorState)(o.inspector, `${at}.inspector`),
     confirm: orNull(confirm)(o.confirm, `${at}.confirm`),
+    curtain: orNull(curtain)(o.curtain, `${at}.curtain`),
     reorder: orNull(reorder)(o.reorder, `${at}.reorder`),
     clip: orNull(clip)(o.clip, `${at}.clip`),
     keys: bool(o.keys, `${at}.keys`),

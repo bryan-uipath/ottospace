@@ -2,6 +2,7 @@
 
 pub mod app_audio;
 pub mod app_input;
+pub mod auth;
 pub mod ax;
 pub mod ax_mode;
 pub mod ax_press;

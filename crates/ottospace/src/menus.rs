@@ -27,6 +27,7 @@ pub fn app_menus(features: &ottospace_core::features::Features) -> Vec<Menu> {
     let routines = features.on(ottospace_core::features::Feature::Routines);
     let changes = features.on(ottospace_core::features::Feature::Changes);
     let pane_tabs = features.on(ottospace_core::features::Feature::PaneTabs);
+    let curtain = features.on(ottospace_core::features::Feature::Curtain);
     vec![
         Menu {
             name: "ottospace".into(),
@@ -39,10 +40,11 @@ pub fn app_menus(features: &ottospace_core::features::Features) -> Vec<Menu> {
                 MenuItem::separator(),
                 item("Features…", features::ShowFeatures),
                 MenuItem::separator(),
-                item("Hide ottospace", Hide),
-                MenuItem::separator(),
-                item("Quit ottospace", Quit),
-            ],
+            ]
+            .into_iter()
+            .chain(curtain.then(|| item("Draw the Curtain", commands::DrawCurtain)))
+            .chain([item("Hide ottospace", Hide), MenuItem::separator(), item("Quit ottospace", Quit)])
+            .collect(),
         },
         Menu {
             name: "File".into(),

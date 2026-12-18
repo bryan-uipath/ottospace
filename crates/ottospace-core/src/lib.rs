@@ -35,6 +35,7 @@ pub mod complete;
 pub mod compose;
 pub mod cookie_import;
 pub mod copy_ask;
+pub mod curtain;
 pub mod dictation;
 pub mod diff;
 pub mod double_cmd;
