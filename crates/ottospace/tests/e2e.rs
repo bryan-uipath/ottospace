@@ -28215,7 +28215,8 @@ fn the_history_section_lists_a_repositorys_past_sessions_newest_first() {
 
     // On, nothing read before the section opens.
     assert_eq!(otto.call(json!({"cmd": "state"}))["history_bar"], json!({"on": true, "rows": []}));
-    otto.call(json!({"cmd": "section", "section": "history"}));
+    // The user's own opening: its rows then stay under the user's click.
+    otto.call(json!({"cmd": "section", "section": "history", "as": "user"}));
     let rows = otto.wait_for("two sessions drawn", |o| {
         let rows = o.call(json!({"cmd": "state"}))["history_bar"]["rows"].as_array()?.clone();
         (rows.len() == 2 && rows.iter().all(|row| !row["row"].is_null())).then_some(rows)
