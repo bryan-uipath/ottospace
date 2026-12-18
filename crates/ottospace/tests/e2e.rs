@@ -81,6 +81,7 @@ impl Otto {
             .env_remove("OTTOSPACE_SKILLS_HOME")
             // The Curtain's blur as the test says, never the caller's shell.
             .env_remove("OTTOSPACE_REDUCE_TRANSPARENCY")
+            .env_remove("OTTOSPACE_POWER")
             .envs(env.iter().copied())
             .spawn()
             .expect("launch ottospace");
@@ -13986,6 +13987,9 @@ fn the_curtain_takes_every_key_and_only_the_systems_yes_lifts_it() {
     otto.wait_for("the guard set", |o| {
         (guard(o) == json!({"options": hidden, "level": 1000, "all_spaces": true})).then_some(())
     });
+    // The first one says once that it is not a lock; its words in the middle at first.
+    let drawn = |o: &Otto| o.call(json!({"cmd": "state"}))["curtain_drawn"].clone();
+    assert_eq!(drawn(&otto), json!({"note": true, "low_battery": false, "drift": [0.0, 0.0]}));
     // Another app in front: ottospace brought back (a test run brings nothing forward).
     otto.call(json!({"cmd": "app_activated"}));
     assert_eq!(fronts(&otto), 1);
@@ -14033,6 +14037,22 @@ fn the_curtain_takes_every_key_and_only_the_systems_yes_lifts_it() {
     otto.wait_for("the guard off", |o| guard(o).is_null().then_some(()));
     otto.user_key("e c h o space l i f t e d enter");
     otto.wait_for("the terminal typed into", |o| typed(o).contains("lifted").then_some(()));
+    // Drawn again: no note.
+    otto.user_key("cmd-shift-p d r a w space t h e space c u r t a i n enter");
+    assert_eq!(drawn(&otto)["note"], false, "{}", drawn(&otto));
+}
+
+/// On battery below 20% the Curtain holds the Mac awake no more and says how to lock it. A test
+/// run reads no battery: `OTTOSPACE_POWER` says it.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn on_a_low_battery_the_curtain_lets_the_mac_sleep_and_says_how_to_lock() {
+    let low = ("OTTOSPACE_POWER", r#"{"source":"battery","level":15}"#);
+    let otto = Otto::launch_with("curtain-battery", &[CURTAIN, low]);
+    let up = otto.user_key("cmd-shift-p d r a w space t h e space c u r t a i n enter");
+    assert!(up["state"]["curtain"].is_object(), "{}", up["state"]["curtain"]);
+    assert_eq!(up["curtain_drawn"]["low_battery"], true, "{}", up["curtain_drawn"]);
+    assert_eq!(up["counts"]["awake_holds"], 0, "nothing held");
 }
 
 /// Stay awake: an agent at work holds the Mac awake on the adapter, at the step it starts; not

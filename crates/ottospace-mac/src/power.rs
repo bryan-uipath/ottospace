@@ -15,11 +15,17 @@ unsafe extern "C" {
     fn IOPMAssertionRelease(id: u32) -> i32;
     fn IOPSCopyPowerSourcesInfo() -> *const c_void;
     fn IOPSGetProvidingPowerSourceType(blob: *const c_void) -> *const CFString;
+    fn IOPSCopyPowerSourcesList(blob: *const c_void) -> *const c_void;
+    fn IOPSGetPowerSourceDescription(blob: *const c_void, source: *const c_void) -> *const c_void;
 }
 
 #[link(name = "CoreFoundation", kind = "framework")]
 unsafe extern "C" {
     fn CFRelease(cf: *const c_void);
+    fn CFArrayGetCount(array: *const c_void) -> isize;
+    fn CFArrayGetValueAtIndex(array: *const c_void, at: isize) -> *const c_void;
+    fn CFDictionaryGetValue(dict: *const c_void, key: *const c_void) -> *const c_void;
+    fn CFNumberGetValue(number: *const c_void, kind: i32, out: *mut c_void) -> bool;
 }
 
 const LEVEL_ON: u32 = 255;
@@ -114,3 +120,50 @@ pub fn source() -> Power {
         if adapter { Power::Adapter } else { Power::Battery }
     }
 }
+
+/// The internal battery's charge in percent (a UPS's is not); None with no battery (a desktop Mac)
+/// or no answer.
+pub fn battery() -> Option<u8> {
+    // `kCFNumberSInt64Type`; the keys are `kIOPSCurrentCapacityKey`, `kIOPSMaxCapacityKey`.
+    const SINT64: i32 = 4;
+    let (current, max) = (CFString::from_static_str("Current Capacity"), CFString::from_static_str("Max Capacity"));
+    // `kIOPSTypeKey`, `kIOPSInternalBatteryType`.
+    let (kind, internal) = (CFString::from_static_str("Type"), CFString::from_static_str("InternalBattery"));
+    // SAFETY: the blob and list are ours to release; descriptions and numbers are borrowed from them.
+    unsafe {
+        let blob = IOPSCopyPowerSourcesInfo();
+        if blob.is_null() {
+            return None;
+        }
+        let list = IOPSCopyPowerSourcesList(blob);
+        let number = |dict: *const c_void, key: &CFString| {
+            let value = CFDictionaryGetValue(dict, (key as *const CFString).cast());
+            let mut out = 0i64;
+            (!value.is_null() && CFNumberGetValue(value, SINT64, (&raw mut out).cast())).then_some(out)
+        };
+        let mut charge = None;
+        let count = if list.is_null() { 0 } else { CFArrayGetCount(list) };
+        for at in 0..count {
+            let dict = IOPSGetPowerSourceDescription(blob, CFArrayGetValueAtIndex(list, at));
+            let typed = !dict.is_null() && {
+                let value = CFDictionaryGetValue(dict, (&*kind as *const CFString).cast()) as *const CFString;
+                value.as_ref().is_some_and(|value| *value == *internal)
+            };
+            if !typed {
+                continue;
+            }
+            if let (Some(now), Some(full)) = (number(dict, &current), number(dict, &max))
+                && full > 0
+            {
+                charge = Some((now * 100 / full).clamp(0, 100) as u8);
+                break;
+            }
+        }
+        if !list.is_null() {
+            CFRelease(list);
+        }
+        CFRelease(blob);
+        charge
+    }
+}
+

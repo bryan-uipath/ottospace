@@ -9,14 +9,18 @@ use ottospace_core::{Action, Origin};
 
 use crate::{Workspace, config};
 
-/// What a test run says powers the Mac: `OTTOSPACE_POWER` (`{"source":"battery"}`), else the adapter.
-fn test_power() -> Power {
+/// What a test run says powers the Mac: `OTTOSPACE_POWER` (`{"source":"battery","level":15}`), else
+/// the adapter and no battery.
+fn test_power() -> (Power, Option<u8>) {
     #[derive(serde::Deserialize)]
     struct Fixture {
         source: Power,
+        #[serde(default)]
+        level: Option<u8>,
     }
     let read = std::env::var("OTTOSPACE_POWER").ok();
-    read.and_then(|text| serde_json::from_str::<Fixture>(&text).ok()).map_or(Power::Adapter, |f| f.source)
+    read.and_then(|text| serde_json::from_str::<Fixture>(&text).ok())
+        .map_or((Power::Adapter, None), |f| (f.source, f.level))
 }
 
 /// The settings' pick, for the core: what differs from what it holds. A timed On is kept while
@@ -33,9 +37,12 @@ pub fn from_settings(settings: &Settings, awake: &ottospace_core::awake::Awake) 
     actions
 }
 
-/// What powers the Mac now; in a test run, what `OTTOSPACE_POWER` says.
-pub fn power_now() -> Power {
-    if std::env::var_os("OTTOSPACE_E2E").is_some() { test_power() } else { ottospace_mac::power::source() }
+/// What powers the Mac now, and the battery's charge; in a test run, what `OTTOSPACE_POWER` says.
+pub fn power_now() -> (Power, Option<u8>) {
+    match std::env::var_os("OTTOSPACE_E2E") {
+        Some(_) => test_power(),
+        None => (ottospace_mac::power::source(), ottospace_mac::power::battery()),
+    }
 }
 
 impl Workspace {
@@ -65,11 +72,11 @@ impl Workspace {
         }
     }
 
-    /// The power source, told to the core when it changed. About every 2 s.
+    /// The power source and the battery's charge, told to the core when either changed. About every 2 s.
     pub fn read_power(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let power = power_now();
-        if power != self.model.awake.power {
-            drop(self.dispatch(Action::SetPower { power }, Origin::System, window, cx));
+        let (power, battery) = power_now();
+        if (power, battery) != (self.model.awake.power, self.model.awake.battery) {
+            drop(self.dispatch(Action::SetPower { power, battery }, Origin::System, window, cx));
         }
     }
 }

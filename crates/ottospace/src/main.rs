@@ -2123,7 +2123,8 @@ impl Workspace {
         let view = config::get().settings.tasks_view.unwrap_or_default();
         model.update(Action::TasksView { view }.sent_by(Origin::System));
         // Stay awake as the user last picked, and the power source as it is.
-        model.update(Action::SetPower { power: awake::power_now() }.sent_by(Origin::System));
+        let (power, battery) = awake::power_now();
+        model.update(Action::SetPower { power, battery }.sent_by(Origin::System));
         for action in awake::from_settings(&config::get().settings, &model.awake) {
             model.update(action.sent_by(Origin::System));
         }
@@ -2870,6 +2871,11 @@ impl Workspace {
                 Effect::CurtainAsk { since } => self.curtain_ask(*since),
                 Effect::CurtainFront => self.curtain_front(window, cx),
                 Effect::SaveAwake { mode, unlocked } => self.save_awake(*mode, *unlocked),
+                Effect::SaveCurtainNoted => {
+                    if let Err(why) = config::save_value("curtain_noted", &serde_json::json!(true)) {
+                        self.broke(format!("{}{why}", Self::NOT_WRITTEN));
+                    }
+                }
                 Effect::SaveTasksView { view } => {
                     if let Err(why) = config::save_value("tasks_view", &serde_json::json!(view)) {
                         self.broke(format!("{}{why}", Self::NOT_WRITTEN));
@@ -5708,6 +5714,9 @@ impl Workspace {
             // Test runs only: the presentation options the Curtain's guard would set (bits of
             // `NSApplicationPresentationOptions`) and its covers' window level. Null while it is down.
             "curtain_guard": std::env::var_os("OTTOSPACE_E2E").map(|_| self.curtain_guard_state()),
+            // Test runs only: what the Curtain draws besides the counts and prompt: its first-use
+            // `note`, the `low_battery` line, its words' `drift` from the middle. Null while it is down.
+            "curtain_drawn": std::env::var_os("OTTOSPACE_E2E").map(|_| self.curtain_drawn_state()),
             "curtain_covers": std::env::var_os("OTTOSPACE_E2E").map(|_| {
                 let blur = curtain::blurred();
                 let covers = self.model.curtain_covers().into_iter();

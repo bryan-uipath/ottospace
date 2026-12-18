@@ -1450,9 +1450,11 @@ pub enum Action {
     /// Another app came to the front, or another Space shows, while the Curtain is up: the
     /// shell's alone.
     CurtainFrontLost,
-    /// The power source, at launch and on each change. The shell's alone.
+    /// The power source and the battery's charge (percent; None with no battery), at launch and
+    /// on each change. The shell's alone.
     SetPower {
         power: crate::awake::Power,
+        battery: Option<u8>,
     },
     /// Open the new-task box, with `text` already in it (an agent's draft for the user to edit).
     OpenCompose {
@@ -4898,6 +4900,8 @@ pub enum Effect {
     },
     /// Bring ottospace back to the front: keys under the Curtain reach no hidden app.
     CurtainFront,
+    /// The Curtain's first-use note was shown: write `curtain_noted` in the settings file.
+    SaveCurtainNoted,
     /// The user's ☕ pick: write `awake` and `awake_unlocked` in the settings file.
     SaveAwake {
         mode: crate::awake::Saved,
@@ -6175,6 +6179,9 @@ pub struct Model {
     pub awake: crate::awake::Awake,
     /// The Curtain over ottospace while it is up (`curtain`). In the state: when, its prompt, its ask.
     pub curtain: Option<crate::curtain::Curtain>,
+    /// The Curtain's first-use note was shown once (`curtain_noted` in the settings).
+    #[serde(skip)]
+    pub curtain_noted: bool,
     /// The Skills section's list. Not in the state: names and paths are the user's (`skills_bar`).
     #[serde(skip)]
     pub skills: crate::skills::Skills,
@@ -6511,6 +6518,7 @@ impl Default for Model {
             zone: crate::later::Zone::default(),
             awake: crate::awake::Awake::default(),
             curtain: None,
+            curtain_noted: false,
             skills: crate::skills::Skills::default(),
             history: crate::history::History::default(),
             changes_bar: crate::changes::Changes::default(),
@@ -10598,14 +10606,17 @@ impl Model {
                 self.awake.unlocked = on;
                 self.save_awake(effects);
             }
-            Action::CurtainDraw { now } => self.curtain_draw(now),
+            Action::CurtainDraw { now } => self.curtain_draw(now, effects),
             Action::CurtainStir { now } => self.curtain_stir(now, effects),
             // The user's own made-up answer lifts nothing: only the system's.
             Action::CurtainAnswer { since, ok } if !self.by_user => self.curtain_answer(since, ok, effects),
             Action::CurtainAnswer { .. } => {}
             Action::CurtainFrontLost if !self.by_user => self.curtain_front_lost(effects),
             Action::CurtainFrontLost => {}
-            Action::SetPower { power } if !self.by_user => self.awake.power = power,
+            Action::SetPower { power, battery } if !self.by_user => {
+                self.awake.power = power;
+                self.awake.battery = battery;
+            }
             Action::SetPower { .. } => {}
             // Only the instance that runs routines (it holds their folder) pauses them.
             Action::RoutinesPause { on, now } => {
@@ -14594,6 +14605,7 @@ impl Model {
             self.legacy_models = legacy_models(started);
             self.dispatcher_mode = dispatcher_mode(started);
             self.desktop.arrange = started.desktop_arrange.unwrap_or(true);
+            self.curtain_noted = started.curtain_noted.unwrap_or(false);
         }
         // A dismissed line that is fixed, or says something else now, is dismissed no more.
         let line = self.settings_file.line();
@@ -14610,6 +14622,7 @@ impl Model {
         self.act(Action::SessionQuiet { ms: settings.quiet_ms() }, effects);
         self.opacity = settings.opacity();
         self.city_beside_task = settings.city_beside_task.unwrap_or(true);
+        self.curtain_noted = settings.curtain_noted.unwrap_or(false);
         // For app panes from now: a level set is kept.
         self.agent.default = settings.agent_mode.unwrap_or(crate::agent_mode::Level::Act);
         self.desktop.arrange = settings.desktop_arrange.unwrap_or(true);
@@ -16527,7 +16540,7 @@ mod tests {
             Action::CurtainStir { now: 0 },
             Action::CurtainAnswer { since: 0, ok: true },
             Action::CurtainFrontLost,
-            Action::SetPower { power: crate::awake::Power::Battery },
+            Action::SetPower { power: crate::awake::Power::Battery, battery: Some(15) },
             Action::RoutineArmsChanged,
             Action::RoutineVerdict { task: 1, text: None, report: None },
             Action::RestoreProjects { placed: Vec::new(), used: Vec::new() },

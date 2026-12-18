@@ -1734,7 +1734,10 @@ const MAKERS: &[Make] = &[
     |g| Action::CurtainStir { now: g.time() },
     |g| Action::CurtainAnswer { since: g.m.curtain.map_or(0, |c| c.since), ok: g.rng.coin() },
     |_| Action::CurtainFrontLost,
-    |g| Action::SetPower { power: g.rng.pick(&[crate::awake::Power::Adapter, crate::awake::Power::Battery]) },
+    |g| Action::SetPower {
+        power: g.rng.pick(&[crate::awake::Power::Adapter, crate::awake::Power::Battery]),
+        battery: g.rng.pick(&[None, Some(5), Some(19), Some(20), Some(80)]),
+    },
     |g| {
         let named: Vec<Option<String>> = g.m.tasks.list.iter().map(|t| t.project.clone()).collect();
         let project =
@@ -3734,10 +3737,11 @@ fn check_reorder(m: &Model) -> Result<(), String> {
 }
 
 fn check(m: &Model) -> Result<(), String> {
-    // The Curtain up keeps the display on and unlocked, whatever Stay awake says.
+    // The Curtain up keeps the display on and unlocked, whatever Stay awake says, but on a low battery.
     ensure!(
         m.curtain.is_none()
             || !m.features.on(crate::features::Feature::Curtain)
+            || m.curtain_below_floor()
             || m.awake.held == crate::awake::Hold::Unlocked,
         "the Curtain is up but {:?} is held",
         m.awake.held
@@ -8030,6 +8034,11 @@ impl Run {
                 Effect::CurtainAsk { .. } => ensure!(
                     user && matches!(action, Action::CurtainStir { .. }) && m.curtain.is_some_and(|c| c.asking),
                     "{origin:?}'s {action:?} asked to lift the Curtain"
+                ),
+                // Said once, as the Curtain is drawn with its note.
+                Effect::SaveCurtainNoted => ensure!(
+                    user && matches!(action, Action::CurtainDraw { .. }) && m.curtain.is_some_and(|c| c.note),
+                    "{origin:?}'s {action:?} wrote curtain_noted"
                 ),
                 // Brought back in front only by the system: another app came forward, or macOS's no.
                 Effect::CurtainFront => ensure!(
