@@ -228,6 +228,8 @@ pub enum Read {
 /// A viewer pane's state, by pane. Its path is the pane's `Kind::File`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Viewer {
+    #[serde(skip)]
+    pub structure: bool,
     pub shows: Shows,
     pub read: Read,
     /// The first line on show, from 0: a line of the file for code and text, a row of text's

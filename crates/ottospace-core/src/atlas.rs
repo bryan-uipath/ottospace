@@ -61,6 +61,7 @@ pub struct Place {
     pub height: Option<f32>,
     pub strata: Vec<u32>,
     pub lines: u32,
+    pub layer: Option<u32>,
     /// In a folder drawn small (`Node::quiet`).
     pub quiet: bool,
 }
@@ -185,6 +186,7 @@ impl Layout {
                 strata,
                 quiet,
                 lines: first.lines,
+                layer: None,
             });
             return self.group(first, area, depth + 1);
         }
@@ -306,6 +308,32 @@ pub fn repo_with(files: &[(String, u64)], history: &History) -> Node {
     root.node("", "", &|id| levels(id).iter().take(most).map(|l| strata::colour(l.change, age(l.at))).collect())
 }
 
+impl Atlas {
+    /// Above the geometry budget the tower has no slabs. Keep the colour on its box.
+    pub fn highlight(&mut self, history: &History, layer: strata::Layer) {
+        for place in self.places.iter_mut().filter(|p| !p.group && !p.quiet) {
+            let path = place.id.trim_end_matches('/');
+            let Some(levels) = history.files.get(path) else { continue };
+            let colour = layer.tint(history, path, levels);
+            if place.strata.is_empty() {
+                place.layer = Some(colour);
+            } else {
+                place.strata.fill(colour);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_hotspot_survives_the_box_budget() {
+    assert_eq!(most_levels(&vec![1; 50_001]), 0);
+    let mut plan = atlas(&repo(&[("a".into(), 10)]));
+    let history = strata::history("\x011\tfix: old\0a\0");
+    plan.highlight(&history, strata::Layer::Fixes(1.try_into().unwrap()));
+    assert_eq!(plan.places[0].layer, Some(0xef4444));
+    assert!(plan.places[0].strata.is_empty());
+}
+
 /// The levels drawn in a city at most: boxes for the GPU, one each.
 const MOST_LEVELS: usize = 100_000;
 
@@ -403,6 +431,7 @@ mod tests {
         let history = crate::strata::History {
             files: [("archives/a.md".to_string(), vec![crate::strata::Level { change: None, at: 0 }])].into(),
             span: (0, 1),
+            ..History::default()
         };
         let plain = atlas(&repo_with(&of, &history));
         let small = atlas(&quieted(repo_with(&of, &history), &|id| id == "archives"));

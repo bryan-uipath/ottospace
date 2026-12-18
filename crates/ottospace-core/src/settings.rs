@@ -240,6 +240,8 @@ pub struct Settings {
     /// (`city_colours`).
     #[serde(default)]
     pub city_folder_colors: Option<std::collections::BTreeMap<String, String>>,
+    #[serde(default)]
+    pub city_layer: Option<crate::strata::Layer>,
     /// Folders the code city leaves out, by checkout: `{"*": ["archive"], "~/notes": ["old"]}`
     /// (`city_filter`).
     #[serde(default)]
@@ -947,6 +949,7 @@ fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
         calendar_colors: _,
         // The code city reads it for each picture.
         city_folder_colors: _,
+        city_layer: _,
         // The code city reads it for each read of a checkout.
         city_exclude: _,
         city_draw: _,

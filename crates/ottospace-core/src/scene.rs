@@ -947,7 +947,7 @@ mod tests {
         let level = crate::strata::Level { at: 0, change: None };
         let levels = |n: &u64| vec![level; (n / 1000).min(200) as usize];
         let files_of = files.iter().map(|(path, n)| (path.clone(), levels(n))).collect();
-        atlas(&repo_with(files, &crate::strata::History { files: files_of, span: (0, 0) }))
+        atlas(&repo_with(files, &crate::strata::History { files: files_of, ..Default::default() }))
     }
 
     /// A repository with a tall file in front of a small one, as the camera sees them.
