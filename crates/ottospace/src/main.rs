@@ -3665,7 +3665,15 @@ impl Workspace {
                         PaneKind::Terminal => Kind::Terminal,
                         PaneKind::Empty => Kind::Empty,
                     };
-                    Some(Action::Split { axis, kind })
+                    // A task's agent's opens in its workspace, never beside the user's pane in another.
+                    match self.model.file_owner(self.caller(pass.as_ref()), None) {
+                        Err(why) => {
+                            failure = Some(why);
+                            None
+                        }
+                        Ok(Some(owner)) => Some(Action::OpenOwned { kind, axis, beside: None, cwd: None, owner }),
+                        Ok(None) => Some(Action::Split { axis, kind }),
+                    }
                 }
                 Request::Type { pane, text } => {
                     match pane.or(self.model.focused).and_then(|id| self.terminals.get(&id)) {
@@ -3944,7 +3952,17 @@ impl Workspace {
                     failure = Some(format!("{path} is not a directory any more"));
                     None
                 }
-                Request::OpenRepo { path, axis } => Some(Action::OpenRepo { path, axis }),
+                // A task's agent's terminal opens in its workspace, as `split`'s.
+                Request::OpenRepo { path, axis } => match self.model.file_owner(self.caller(pass.as_ref()), None) {
+                    Err(why) => {
+                        failure = Some(why);
+                        None
+                    }
+                    Ok(Some(owner)) => {
+                        Some(Action::OpenOwned { kind: Kind::Terminal, axis, beside: None, cwd: Some(path), owner })
+                    }
+                    Ok(None) => Some(Action::OpenRepo { path, axis }),
+                },
                 // Judged before the core: one line, absolute, and on disk a regular file (the
                 // viewer reads it again itself, and shows what it finds).
                 Request::OpenFile { beside: Some(pane), .. } if self.model.pane(pane).is_none() => {
@@ -8490,7 +8508,7 @@ impl Workspace {
                             .text_xs()
                             .text_color(rgb(theme::PRIMARY))
                             .h(px(18.))
-                            .child("Opened a file in its workspace")
+                            .child("Opened a pane in its workspace")
                     }))
                     // What its agent's last reply needs, summarized: the agent's words, drawn only.
                     .children(

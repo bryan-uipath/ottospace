@@ -141,6 +141,27 @@ impl Model {
         self.slot_pick.take_if(|(_, pick)| *pick == super::slots::Pick::NewWindow);
     }
 
+    /// `OpenOwned`: a pane of `kind` in task `owner`'s workspace (`owner_place`). On show, as `Open`
+    /// beside its pane there; off screen, in its tab behind. None: nothing opens (the task is gone).
+    pub(super) fn open_owned(
+        &mut self,
+        kind: Kind,
+        axis: Axis,
+        beside: Option<PaneId>,
+        cwd: Option<String>,
+        owner: crate::tasks::TaskId,
+        effects: &mut Vec<Effect>,
+    ) {
+        let id = match self.owner_place(owner, beside) {
+            None => return,
+            Some(super::spaces::Place::Shown(from)) => self.open(kind, axis, from, effects),
+            Some(super::spaces::Place::Behind(tab, from)) => self.open_in_background(tab, kind, axis, from, effects),
+        };
+        if let Some(pane) = self.panes.iter_mut().find(|p| p.id == id) {
+            pane.cwd = cwd.or(pane.cwd.take());
+        }
+    }
+
     /// A pane of `kind` in background tab `at`, beside `beside` if that tab holds it, else its
     /// focused pane; it fills that pane if empty. The tab on show does not change.
     pub(super) fn open_in_background(

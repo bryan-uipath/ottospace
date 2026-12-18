@@ -1218,6 +1218,13 @@ type Make = fn(&mut Gen) -> Action;
 const MAKERS: &[Make] = &[
     |g| Action::Split { axis: g.axis(), kind: g.kind() },
     |g| Action::Open { kind: g.kind(), axis: g.axis(), beside: g.rng.coin().then(|| g.pane()) },
+    |g| Action::OpenOwned {
+        kind: g.kind(),
+        axis: g.axis(),
+        beside: g.rng.coin().then(|| g.pane()),
+        cwd: g.rng.coin().then(|| g.name(DIRS)),
+        owner: g.task(),
+    },
     |g| Action::Adopt { kind: g.kind(), beside: g.rng.coin().then(|| g.pane()), seen: None },
     |g| Action::Close { pane: g.rng.coin().then(|| g.pane()) },
     |g| Action::Focus { pane: g.pane() },
@@ -6311,7 +6318,12 @@ impl Run {
             "{origin:?}'s {action:?} changed the tab on show from {tab_before} to {tab_now}"
         );
         // A task's agent's file or page opens in its workspace: never another on show.
-        let owned = matches!(action, Action::OpenFile { owner: Some(_), .. } | Action::OpenPage { owner: Some(_), .. });
+        let owned = matches!(
+            action,
+            Action::OpenFile { owner: Some(_), .. }
+                | Action::OpenPage { owner: Some(_), .. }
+                | Action::OpenOwned { .. }
+        );
         ensure!(!owned || *m.space() == space_before, "{origin:?}'s {action:?} changed the workspace on show");
         // Starting, going on with, adopting or clicking a conversation closes no tab, and makes at
         // most one: the first of its space, new.

@@ -26,6 +26,7 @@ use crate::pass::Pass;
 #[serde(tag = "cmd", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Request {
     State,
+    /// With a task's pass: in its workspace, never switched to (`Model::owner_place`).
     Split {
         #[serde(default)]
         axis: Axis,
@@ -256,6 +257,7 @@ pub enum Request {
         last: Option<u32>,
     },
     /// Opens a terminal in a listed repository or worktree, by its `path` from `state.repos`.
+    /// With a task's pass: in its workspace, as `split`'s.
     OpenRepo {
         path: String,
         #[serde(default)]
