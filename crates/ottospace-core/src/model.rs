@@ -7410,7 +7410,7 @@ impl Model {
     /// click says (a tab, a pane, a row's field), so the line is put aside for the box's next
     /// opening, as a conversation opened puts it (`follow_space`). `None`: the rest waits, as
     /// keys for panes do; and all of it under the key reference.
-    fn beside_box(&self, action: &Action) -> Option<bool> {
+    pub(crate) fn beside_box(&self, action: &Action) -> Option<bool> {
         if !(self.compose_modal() && self.mode() == Mode::Compose && !self.keys) {
             return None;
         }
@@ -11284,7 +11284,7 @@ impl Model {
     }
 
     /// Closes the new-task box, its line kept for the box's next opening (`OpenCompose` empty).
-    fn put_compose_aside(&mut self) {
+    pub(crate) fn put_compose_aside(&mut self) {
         // Nor the box with its ✎ captures: they would be lost with it (`fold_drawer` neither).
         if self.capture.is_some() {
             return;

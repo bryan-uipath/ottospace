@@ -619,6 +619,13 @@ impl Model {
             };
             effects.push(crate::model::Effect::CopyText { text });
         }
+        // A name typed from the menu takes the keyboard from the new task: its line goes aside,
+        // as for the same act by a click (`beside_box`). Renames only: other items stay as they were.
+        let renames =
+            matches!(action, Action::TaskRename { .. } | Action::TabEdit { .. } | Action::WorkbookEdit { .. });
+        if renames && self.beside_box(&action) == Some(true) {
+            self.put_compose_aside();
+        }
         match action {
             Action::LinkOpen { url, pane, browser } => self.link_open(url, pane, browser, effects),
             Action::ExplorerOpen { root, axis } => self.explorer_open(root, axis, effects),
@@ -908,6 +915,32 @@ mod tests {
         assert_eq!(m.row_menu().map(|(_, items)| items.to_vec()), Some(vec![Item::Rename]));
         m.update(Action::RowMenuChoose { index: None });
         assert!(matches!(m.mark_input, Some(MarkInput::Task { task: 1, .. })));
+    }
+
+    /// Review: with the new task open in the drawer, Rename from a menu did nothing (the box held
+    /// the keyboard). Its line goes aside, kept, and the name is typed: a tab's, a task's.
+    #[test]
+    fn rename_from_a_menu_puts_the_new_task_aside() {
+        let mut m = Model::default();
+        m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
+        m.update(Action::NewTab);
+        let tab = m.tabs[m.active].id;
+        let assign = crate::tasks::Assign::default();
+        let state = crate::tasks::State::NeedsYou;
+        m.update(Action::TaskAdd { title: "Fix login".into(), priority: 3, state, tab: None, assign });
+        m.update(Action::ToggleSection { section: Section::Tasks });
+        for row in [MenuOf::Tab(tab), ListRow::Task(1).into()] {
+            m.update(Action::OpenCompose { text: "half".into() });
+            assert_eq!(m.mode(), crate::model::Mode::Compose);
+            m.update(open(row.clone(), false));
+            assert!(m.row_menu().is_some(), "{row:?}: no menu");
+            m.update(Action::RowMenuChoose { index: Some(0) });
+            assert!(m.mark_input.as_ref().and_then(MarkInput::text).is_some(), "{row:?}: no name typed");
+            m.update(Action::MarkCancel);
+            m.update(Action::OpenCompose { text: String::new() });
+            assert_eq!(m.compose_line().map(String::as_str), Some("half"), "{row:?}: line kept");
+            m.update(Action::CloseCompose);
+        }
     }
 
     /// A right click on a tab: Rename, Close as its × does.
