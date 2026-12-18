@@ -1,0 +1,1042 @@
+//! `ottospace-worker run`: dials every paired main with `IK` (plan §4) and runs their jobs. One
+//! loop owns the state; threads only carry bytes in (a dialer and reader per main, the control
+//! socket). Every decision is `ottospace-worker-core`'s: the policy, the journal's table, leases,
+//! approvals. Jobs outlive a connection until their lease runs out.
+
+use std::collections::{BTreeMap, VecDeque};
+use std::io::{Read, Write};
+use std::net::{Shutdown, TcpStream};
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::process::CommandExt;
+use std::path::Path;
+use std::process::Command;
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use ottospace_agents::driver::Driver;
+use ottospace_agents::{self as agents, Input, Process};
+use ottospace_core::activity::Station;
+use ottospace_core::runner::RunnerId;
+use ottospace_link::frame::Decoder;
+use ottospace_link::msg::{self, Hello, JobId, Rejection, Ticket, ToMain, ToWorker};
+use ottospace_link::pairing::PinState;
+use ottospace_link::reconnect::{Dial, Welcomed};
+use ottospace_link::{Key, Keypair, Session};
+use ottospace_worker_core::Origin;
+use ottospace_worker_core::approvals::{self, Approvals, Pending, Who};
+use ottospace_worker_core::jobs::{Bind, Jobs, Spec, Start, State};
+use ottospace_worker_core::lease::{Due, Lease};
+use ottospace_worker_core::policy::{Decision, Host, Policy, Request, Tool, Why};
+
+use crate::control::{self, Reply, Req};
+use crate::convert::{self, Carried};
+use crate::guard::LIFELINE;
+use crate::home::{self, Home};
+use crate::journal::Journal;
+use crate::keys::Store;
+use crate::{paths, tree};
+
+/// Events a job keeps for a main that has not acked them.
+const RING: usize = 4096;
+const TICK: Duration = Duration::from_millis(25);
+const VITALS_MS: u64 = 5_000;
+const VERSION: u32 = 1;
+
+/// What the threads hand the loop.
+pub(crate) enum In {
+    Up {
+        main: Key,
+        link: u64,
+        session: Session,
+        stream: TcpStream,
+        frames: Vec<Vec<u8>>,
+    },
+    Frame {
+        main: Key,
+        link: u64,
+        frame: Vec<u8>,
+    },
+    Down {
+        main: Key,
+        link: u64,
+    },
+    /// The main has another pairing: discard the pin.
+    RePair {
+        main: Key,
+    },
+    Control(Req, Sender<Reply>),
+}
+
+/// What dialers read: the key, each main's pin and address, the hello to send.
+struct Shared {
+    keys: Keypair,
+    mains: BTreeMap<Key, home::Main>,
+    hello: Hello,
+}
+
+struct Conn {
+    link: u64,
+    session: Session,
+    stream: TcpStream,
+}
+
+/// A job the worker knows this run: running (`driver`), or ended and not yet acked.
+struct Live {
+    driver: Option<Driver>,
+    lease: Lease,
+    ring: VecDeque<(u64, msg::Event)>,
+    seq: u64,
+    acked: u64,
+    /// The link's tickets: the runner's own, and what the main was sent.
+    tickets: BTreeMap<Ticket, (agents::Ticket, msg::Pending)>,
+    last_text: String,
+    exit: Option<(Option<i32>, Option<i32>)>,
+}
+
+impl Live {
+    fn new(driver: Option<Driver>, now: u64) -> Self {
+        Self {
+            driver,
+            lease: Lease::new(now),
+            ring: VecDeque::new(),
+            seq: 0,
+            acked: 0,
+            tickets: BTreeMap::new(),
+            last_text: String::new(),
+            exit: None,
+        }
+    }
+}
+
+struct Worker<'h> {
+    home: &'h Home,
+    shared: Arc<Mutex<Shared>>,
+    policy: Policy,
+    host: Host,
+    jobs: Jobs,
+    journal: Journal,
+    approvals: Approvals,
+    live: BTreeMap<(Key, JobId), Live>,
+    conns: BTreeMap<Key, Conn>,
+    /// The lifeline's read end, put on each guard's fd 3. Its write end is held, never written.
+    lifeline: i32,
+}
+
+pub(crate) fn run(home: &Home) -> Result<(), String> {
+    let keys = Store::of(home).load(false).map_err(|why| format!("offline: {why}"))?;
+    let now = home::now();
+    let mut mains = BTreeMap::new();
+    for m in home.mains() {
+        if m.pin.lapsed(now) {
+            eprintln!("the pairing with {} lapsed before it completed: pair again", m.name);
+        } else {
+            mains.insert(m.pin.peer, m);
+        }
+    }
+    home.save_mains(&mains.values().cloned().collect::<Vec<_>>())?;
+    let policy = home.policy();
+    let (journal, jobs) = Journal::open(home).map_err(|e| format!("journal: {e}"))?;
+    let (tx, rx) = mpsc::channel();
+    let mut fds = [0i32; 2];
+    // SAFETY: two ints for the pipe; both ends close on exec (the guard's copy is dup2'd).
+    unsafe {
+        if libc::pipe(fds.as_mut_ptr()) != 0 {
+            return Err("pipe".into());
+        }
+        libc::fcntl(fds[0], libc::F_SETFD, libc::FD_CLOEXEC);
+        libc::fcntl(fds[1], libc::F_SETFD, libc::FD_CLOEXEC);
+    }
+    let hello = Hello {
+        pairing: [0; 32],
+        pin: PinState::Pending,
+        version: VERSION,
+        os: "macos".into(),
+        arch: std::env::consts::ARCH.into(),
+        runners: runners(),
+        aliases: Vec::new(),
+        apps: Vec::new(),
+        policy_rev: 0,
+    };
+    let shared = Arc::new(Mutex::new(Shared { keys, mains, hello }));
+    let mut w = Worker {
+        home,
+        shared: shared.clone(),
+        policy,
+        host: Host { sandbox: false, locked: false, local_ui: false },
+        jobs,
+        journal,
+        approvals: Approvals::default(),
+        live: BTreeMap::new(),
+        conns: BTreeMap::new(),
+        lifeline: fds[0],
+    };
+    w.hello_changed();
+    w.recover();
+    control::serve(home, tx.clone())?;
+    let peers: Vec<Key> = lock(&shared).mains.keys().copied().collect();
+    for main in peers {
+        let (shared, tx) = (shared.clone(), tx.clone());
+        std::thread::spawn(move || dial(main, &shared, &tx));
+    }
+    eprintln!("worker running: {} main(s) paired", lock(&shared).mains.len());
+    w.serve(&rx);
+    Ok(())
+}
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// The runner CLIs on this machine's `PATH`, by program name.
+fn runners() -> Vec<String> {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    RunnerId::ALL
+        .iter()
+        .map(|r| r.spec().terminal.program)
+        .filter(|p| std::env::split_paths(&path).any(|dir| dir.join(p).is_file()))
+        .map(str::to_string)
+        .collect()
+}
+
+/// Dials one main until it is forgotten: `IK`, then frames to the loop. Backs off to 30 s.
+fn dial(main: Key, shared: &Mutex<Shared>, tx: &Sender<In>) {
+    let mut wait = 500;
+    let mut link = 0u64;
+    loop {
+        let Some((keys, entry, hello)) = ({
+            let s = lock(shared);
+            s.mains.get(&main).map(|m| (s.keys.clone(), m.clone(), s.hello.clone()))
+        }) else {
+            return;
+        };
+        let hello = Hello { pairing: entry.pin.pairing, pin: entry.pin.state, ..hello };
+        link += 1;
+        match connect(&keys, &entry, &hello) {
+            Ok(Some((session, stream, frames, decoder))) => {
+                wait = 500;
+                let Ok(reading) = stream.try_clone() else { continue };
+                let _ = tx.send(In::Up { main, link, session, stream, frames });
+                read_frames(main, link, reading, decoder, tx);
+                let _ = tx.send(In::Down { main, link });
+            }
+            Ok(None) => {
+                let _ = tx.send(In::RePair { main });
+                return;
+            }
+            Err(_) => {}
+        }
+        std::thread::sleep(Duration::from_millis(wait));
+        wait = (wait * 2).min(30_000);
+    }
+}
+
+type Connected = (Session, TcpStream, Vec<Vec<u8>>, Decoder);
+
+/// `Ok(None)`: the main has another pairing.
+fn connect(keys: &Keypair, main: &home::Main, hello: &Hello) -> Result<Option<Connected>, String> {
+    let mut stream = TcpStream::connect(&main.addr).map_err(|e| e.to_string())?;
+    let _ = stream.set_nodelay(true);
+    stream.set_read_timeout(Some(Duration::from_secs(10))).map_err(|e| e.to_string())?;
+    let (dial, msg1) = Dial::start(keys, &main.pin, home::random(), home::now()).map_err(|e| format!("{e:?}"))?;
+    stream.write_all(&msg1).map_err(|e| e.to_string())?;
+    let mut decoder = Decoder::default();
+    let mut frames = VecDeque::new();
+    let mut next = |stream: &mut TcpStream, frames: &mut VecDeque<Vec<u8>>| -> Result<Vec<u8>, String> {
+        let mut buf = [0u8; 65_536];
+        loop {
+            if let Some(f) = frames.pop_front() {
+                return Ok(f);
+            }
+            let n = stream.read(&mut buf).map_err(|e| e.to_string())?;
+            if n == 0 {
+                return Err("closed".into());
+            }
+            frames.extend(decoder.push(&buf[..n]).map_err(|e| format!("{e:?}"))?);
+        }
+    };
+    let msg2 = next(&mut stream, &mut frames)?;
+    let (mut dialed, send) = dial.finish(&msg2, hello).map_err(|e| format!("{e:?}"))?;
+    stream.write_all(&send).map_err(|e| e.to_string())?;
+    loop {
+        let frame = next(&mut stream, &mut frames)?;
+        match dialed.read(&frame, &main.pin, home::now()).map_err(|e| format!("{e:?}"))? {
+            Welcomed::More(d) => dialed = d,
+            Welcomed::RePair => return Ok(None),
+            Welcomed::Paired(session) => {
+                stream.set_read_timeout(None).map_err(|e| e.to_string())?;
+                return Ok(Some((session, stream, frames.into(), decoder)));
+            }
+        }
+    }
+}
+
+fn read_frames(main: Key, link: u64, mut stream: TcpStream, mut decoder: Decoder, tx: &Sender<In>) {
+    let mut buf = vec![0u8; 65_536];
+    loop {
+        let n = match stream.read(&mut buf) {
+            Ok(0) | Err(_) => return,
+            Ok(n) => n,
+        };
+        let Ok(frames) = decoder.push(&buf[..n]) else { return };
+        for frame in frames {
+            if tx.send(In::Frame { main, link, frame }).is_err() {
+                return;
+            }
+        }
+    }
+}
+
+impl Worker<'_> {
+    fn serve(&mut self, rx: &Receiver<In>) {
+        let (mut last_lease, mut last_vitals) = (0, 0);
+        loop {
+            match rx.recv_timeout(TICK) {
+                Ok(msg) => self.take(msg),
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => return,
+            }
+            self.poll_jobs();
+            let now = home::now();
+            if now >= last_lease + 250 {
+                last_lease = now;
+                self.leases(now);
+            }
+            if now >= last_vitals + VITALS_MS {
+                last_vitals = now;
+                for main in self.conns.keys().copied().collect::<Vec<_>>() {
+                    self.vitals(main);
+                }
+            }
+        }
+    }
+
+    fn take(&mut self, msg: In) {
+        match msg {
+            In::Up { main, link, session, stream, frames } => {
+                if let Some(old) = self.conns.insert(main, Conn { link, session, stream }) {
+                    let _ = old.stream.shutdown(Shutdown::Both);
+                }
+                self.connected(main);
+                for frame in frames {
+                    self.frame(main, link, &frame);
+                }
+            }
+            In::Frame { main, link, frame } => self.frame(main, link, &frame),
+            In::Down { main, link } => {
+                if self.conns.get(&main).is_some_and(|c| c.link == link) {
+                    self.conns.remove(&main);
+                    eprintln!("main {} disconnected", self.name(&main));
+                }
+            }
+            In::RePair { main } => {
+                eprintln!("main {} has another pairing: pair again", self.name(&main));
+                self.forget(main);
+            }
+            In::Control(req, reply) => {
+                let _ = reply.send(self.control(req));
+            }
+        }
+    }
+
+    fn name(&self, main: &Key) -> String {
+        lock(&self.shared).mains.get(main).map_or_else(|| "?".into(), |m| m.name.clone())
+    }
+
+    /// The main said paired: a pending pin is now active. Then what it missed.
+    fn connected(&mut self, main: Key) {
+        eprintln!("main {} connected", self.name(&main));
+        let changed = {
+            let mut s = lock(&self.shared);
+            let pending = s.mains.get_mut(&main).filter(|m| m.pin.state == PinState::Pending);
+            pending.map(|m| m.pin.state = PinState::Active).is_some()
+        };
+        if changed {
+            let mains: Vec<_> = lock(&self.shared).mains.values().cloned().collect();
+            let _ = self.home.save_mains(&mains);
+        }
+        self.vitals(main);
+        let ids: Vec<JobId> = self.live.keys().filter(|(m, _)| *m == main).map(|(_, j)| j.clone()).collect();
+        for job in ids {
+            self.replay(main, &job);
+        }
+    }
+
+    /// A job's events the main has not acked (a `Gap` and `Snapshot` first if some are gone),
+    /// its pending approvals, and its exit.
+    fn replay(&mut self, main: Key, job: &JobId) {
+        let Some(live) = self.live.get(&(main, job.clone())) else { return };
+        let mut out = Vec::new();
+        let from = live.acked + 1;
+        if let Some((front, _)) = live.ring.front()
+            && *front > from
+        {
+            out.push(ToMain::Gap { job: job.clone(), from, to: front - 1 });
+            out.push(ToMain::Snapshot {
+                job: job.clone(),
+                seq: live.seq,
+                running: live.driver.is_some(),
+                last_turn: live.last_text.clone(),
+            });
+        }
+        out.extend(live.ring.iter().filter(|(s, _)| *s >= from).map(|(seq, event)| ToMain::Ev {
+            job: job.clone(),
+            seq: *seq,
+            event: event.clone(),
+        }));
+        if !live.tickets.is_empty() {
+            out.push(ToMain::Pending {
+                job: job.clone(),
+                pending: live.tickets.values().map(|(_, p)| p.clone()).collect(),
+            });
+        }
+        if let Some((code, signal)) = live.exit {
+            out.push(ToMain::Exited { job: job.clone(), code, signal });
+        }
+        out.iter().for_each(|m| self.send(main, m));
+    }
+
+    fn send(&mut self, main: Key, msg: &ToMain) {
+        let Some(conn) = self.conns.get_mut(&main) else { return };
+        let sent = conn.session.seal(msg).ok().and_then(|bytes| conn.stream.write_all(&bytes).ok());
+        if sent.is_none() {
+            let _ = conn.stream.shutdown(Shutdown::Both);
+            self.conns.remove(&main);
+        }
+    }
+
+    fn frame(&mut self, main: Key, link: u64, frame: &[u8]) {
+        let Some(conn) = self.conns.get_mut(&main).filter(|c| c.link == link) else { return };
+        match conn.session.open::<ToWorker>(frame) {
+            Ok(None) => {}
+            Ok(Some(msg)) => self.message(main, msg),
+            Err(_) => {
+                let _ = conn.stream.shutdown(Shutdown::Both);
+                self.conns.remove(&main);
+            }
+        }
+    }
+
+    fn message(&mut self, main: Key, msg: ToWorker) {
+        let now = home::now();
+        match msg {
+            ToWorker::Welcome { .. } => {}
+            ToWorker::Start { job, runner, model, alias, mode, prompt, policy_rev } => {
+                let spec = Spec { runner, model, alias, mode, prompt, policy_rev };
+                self.start(main, job, spec);
+            }
+            ToWorker::Resume { job } => self.resume(main, job),
+            ToWorker::Send { job, op, text } => {
+                if let Some(record) = self.jobs.op(main, job.clone(), op)
+                    && self.journal.append(&record).is_ok()
+                {
+                    self.jobs.apply(&record);
+                    self.input(main, &job, Input::Send { text, images: Vec::new() });
+                }
+            }
+            ToWorker::Answer(answer) => self.answer(main, answer, now),
+            ToWorker::Interrupt { job } => self.input(main, &job, Input::Interrupt),
+            ToWorker::Stop { job } => {
+                self.stop(main, &job);
+            }
+            ToWorker::Ack { job, seq } => {
+                let done = match self.live.get_mut(&(main, job.clone())) {
+                    Some(live) => {
+                        live.acked = live.acked.max(seq.min(live.seq));
+                        while live.ring.front().is_some_and(|(s, _)| *s <= live.acked) {
+                            live.ring.pop_front();
+                        }
+                        live.exit.is_some() && live.acked == live.seq
+                    }
+                    None => false,
+                };
+                if done {
+                    self.live.remove(&(main, job));
+                }
+            }
+            ToWorker::Renew { jobs } => {
+                for job in jobs {
+                    if let Some(live) = self.live.get_mut(&(main, job)) {
+                        live.lease.renew(now);
+                    }
+                }
+            }
+            ToWorker::Revoke => {
+                eprintln!("main {} revoked this worker", self.name(&main));
+                self.forget(main);
+            }
+        }
+    }
+
+    fn reject(&mut self, main: Key, job: JobId, reason: Rejection) {
+        self.send(main, &ToMain::Rejected { job, reason });
+    }
+
+    fn start(&mut self, main: Key, job: JobId, spec: Spec) {
+        let request = Request::Start { alias: &spec.alias, mode: spec.mode.as_deref(), policy_rev: spec.policy_rev };
+        match self.policy.decide(&request, Origin::Main(main), self.host) {
+            Decision::Allow => {}
+            Decision::Deny(Why::Alias) => return self.reject(main, job, Rejection::Alias),
+            Decision::Deny(Why::Stale) => return self.reject(main, job, Rejection::Stale),
+            _ => return self.reject(main, job, Rejection::Policy),
+        }
+        if runner(&spec.runner).is_none() {
+            return self.reject(main, job, Rejection::Runner);
+        }
+        let Some(path) = self.policy.folder(&spec.alias).map(|f| f.path.clone()) else {
+            return self.reject(main, job, Rejection::Alias);
+        };
+        let bind = Bind { path, session: home::uuid(), token: home::hex(&home::random::<16>()) };
+        match self.jobs.start(main, job.clone(), spec, bind, home::now()) {
+            Start::Conflict => self.reject(main, job, Rejection::Conflict),
+            Start::Again(state) => {
+                self.send(main, &ToMain::Accepted { job: job.clone() });
+                if let State::Exited { code, signal } = state {
+                    self.send(main, &ToMain::Exited { job, code, signal });
+                }
+            }
+            Start::New(record) => {
+                // Journalled before it runs: a crash after this finds it and ends what it left.
+                if self.journal.append(&record).is_err() {
+                    return self.reject(main, job, Rejection::Policy);
+                }
+                self.jobs.apply(&record);
+                self.launch(main, job, false);
+            }
+        }
+    }
+
+    fn resume(&mut self, main: Key, job: JobId) {
+        if self.live.get(&(main, job.clone())).is_some_and(|l| l.driver.is_some()) {
+            return self.replay(main, &job);
+        }
+        let Some(j) = self.jobs.get(&main, &job) else { return self.reject(main, job, Rejection::Conflict) };
+        let request =
+            Request::Start { alias: &j.spec.alias, mode: j.spec.mode.as_deref(), policy_rev: self.policy.rev };
+        let bound = self.policy.folder(&j.spec.alias).is_some_and(|f| f.path == j.path);
+        if !bound || self.policy.decide(&request, Origin::Main(main), self.host) != Decision::Allow {
+            return self.reject(main, job, Rejection::Policy);
+        }
+        if let Some(record) = self.jobs.resume(main, job.clone(), home::now())
+            && self.journal.append(&record).is_ok()
+        {
+            self.jobs.apply(&record);
+            self.launch(main, job, true);
+        }
+    }
+
+    /// Runs an accepted job's CLI under its guard, then sends the prompt (not on a resume).
+    fn launch(&mut self, main: Key, job: JobId, resume: bool) {
+        let Some(j) = self.jobs.get(&main, &job).cloned() else { return };
+        let now = home::now();
+        let start = if resume {
+            agents::Start::Resume { id: j.session.clone() }
+        } else {
+            agents::Start::New { id: j.session.clone() }
+        };
+        let spawned = runner(&j.spec.runner)
+            .and_then(|r| agents::structured(r, Path::new(&j.path), j.spec.model.as_deref(), &start, Vec::new()))
+            .ok_or_else(|| std::io::Error::other("no structured mode"))
+            .and_then(|(argv, wire)| {
+                let exe = std::env::current_exe()?;
+                let mut command = Command::new(exe);
+                command.arg("guard").arg("--").arg(argv.program).args(&argv.args);
+                command.current_dir(&j.path);
+                // The job's mark: every process it starts inherits it on fd 4 (`tree`). The
+                // worker holds it only until the spawn, so no sweep of the job finds the worker.
+                let path = tree::mark_path(self.home, &j.token);
+                std::fs::create_dir_all(path.parent().unwrap_or(Path::new(".")))?;
+                let mark =
+                    std::fs::OpenOptions::new().write(true).create(true).truncate(false).mode(0o600).open(&path)?;
+                let (lifeline, fd) = (self.lifeline, mark.as_raw_fd());
+                // SAFETY: `fcntl`, `dup2` and `close` are async-signal-safe. Both are copied above
+                // 10 first: either may already sit on fd 3 or 4 (a `dup2` would clobber the other,
+                // or, onto itself, keep close-on-exec); `dup2` clears close-on-exec on the copy.
+                unsafe {
+                    command.pre_exec(move || {
+                        let high = [libc::fcntl(lifeline, libc::F_DUPFD, 10), libc::fcntl(fd, libc::F_DUPFD, 10)];
+                        for (from, to) in high.into_iter().zip([LIFELINE, tree::MARK_FD]) {
+                            if from == -1 || libc::dup2(from, to) == -1 {
+                                return Err(std::io::Error::last_os_error());
+                            }
+                            libc::close(from);
+                        }
+                        Ok(())
+                    });
+                }
+                let driver = Driver::spawn(command, wire);
+                drop(mark);
+                driver
+            });
+        match spawned {
+            Ok(driver) => {
+                eprintln!("job {} started in {}", job.0, j.spec.alias);
+                self.send(main, &ToMain::Accepted { job: job.clone() });
+                if !resume {
+                    let _ = driver.send(Input::Send { text: j.spec.prompt.clone(), images: Vec::new() });
+                }
+                // A resumed job's events go on from its old numbers.
+                let mut live = Live::new(Some(driver), now);
+                if let Some(old) = self.live.remove(&(main, job.clone())) {
+                    (live.seq, live.acked, live.ring) = (old.seq, old.acked, old.ring);
+                }
+                self.live.insert((main, job), live);
+            }
+            Err(e) => {
+                eprintln!("job {} failed to start: {e}", job.0);
+                self.send(main, &ToMain::Accepted { job: job.clone() });
+                self.exited(main, job, None, None);
+            }
+        }
+    }
+
+    fn input(&mut self, main: Key, job: &JobId, input: Input) {
+        if let Some(driver) = self.live.get(&(main, job.clone())).and_then(|l| l.driver.as_ref()) {
+            let _ = driver.send(input);
+        }
+    }
+
+    fn poll_jobs(&mut self) {
+        let mut events = Vec::new();
+        for ((main, job), live) in &self.live {
+            if let Some(driver) = &live.driver {
+                while let Ok(e) = driver.events().try_recv() {
+                    events.push((*main, job.clone(), e));
+                }
+            }
+        }
+        for (main, job, event) in events {
+            self.event(main, job, event);
+        }
+    }
+
+    fn event(&mut self, main: Key, job: JobId, event: agents::Event) {
+        match convert::carry(event) {
+            Carried::Ev(ev) => self.emit(main, &job, ev),
+            Carried::Dropped => {}
+            Carried::Ask { ticket, tool, station, label, detail, questions } => {
+                self.ask(main, job, ticket, (tool, station, label, detail, questions));
+            }
+            Carried::Closed(ticket) => {
+                let Some(live) = self.live.get_mut(&(main, job.clone())) else { return };
+                let closed: Vec<Ticket> =
+                    live.tickets.iter().filter(|(_, (t, _))| *t == ticket).map(|(k, _)| *k).collect();
+                closed.iter().for_each(|t| drop(live.tickets.remove(t)));
+                for t in closed {
+                    self.approvals.close(t);
+                    self.emit(main, &job, msg::Event::PermissionClosed { ticket: t });
+                }
+            }
+            Carried::Exited { code, signal } => self.exited(main, job, code, signal),
+        }
+    }
+
+    fn emit(&mut self, main: Key, job: &JobId, event: msg::Event) {
+        let Some(live) = self.live.get_mut(&(main, job.clone())) else { return };
+        live.seq += 1;
+        if let msg::Event::Text { text } = &event {
+            live.last_text = text.clone();
+        }
+        live.ring.push_back((live.seq, event.clone()));
+        if live.ring.len() > RING {
+            live.ring.pop_front();
+        }
+        let seq = live.seq;
+        self.send(main, &ToMain::Ev { job: job.clone(), seq, event });
+    }
+
+    /// A permission request: the policy says who answers. The main is asked only what the
+    /// policy lets it allow; the rest is denied here, and the runner told why.
+    fn ask(
+        &mut self,
+        main: Key,
+        job: JobId,
+        ticket: agents::Ticket,
+        what: (String, Station, String, String, Vec<msg::Question>),
+    ) {
+        let (tool, station, label, detail, questions) = what;
+        let Some(j) = self.jobs.get(&main, &job).cloned() else { return };
+        let full = ticket.full().text().to_string();
+        let files = (station == Station::Files).then(|| paths::files(&tool, &full));
+        let decision = match files {
+            Some(None) => Decision::Deny(Why::OutsideFolder),
+            Some(Some((list, write))) => {
+                let mut worst = Decision::Allow;
+                for path in list {
+                    let resolved = paths::canonical(&j.path, &path);
+                    let d = match resolved {
+                        None => Decision::Deny(Why::OutsideFolder),
+                        Some(p) => {
+                            let tool = Tool::Files { path: &p, write };
+                            self.policy.decide(
+                                &Request::Tool { alias: &j.spec.alias, bound: &j.path, tool },
+                                Origin::Main(main),
+                                self.host,
+                            )
+                        }
+                    };
+                    worst = match (worst, d) {
+                        (Decision::Deny(w), _) => Decision::Deny(w),
+                        (_, Decision::Deny(w)) => Decision::Deny(w),
+                        (_, Decision::AskMain) | (Decision::AskMain, _) => Decision::AskMain,
+                        (w, _) => w,
+                    };
+                }
+                worst
+            }
+            None => {
+                let tool = match station {
+                    Station::Shell => Tool::Shell,
+                    Station::Network => Tool::Network,
+                    Station::Apps => Tool::App(&label),
+                    _ => Tool::Other,
+                };
+                self.policy.decide(
+                    &Request::Tool { alias: &j.spec.alias, bound: &j.path, tool },
+                    Origin::Main(main),
+                    self.host,
+                )
+            }
+        };
+        match decision {
+            Decision::Allow => self.input(main, &job, Input::Answer { ticket, answer: agents::Answer::Allow }),
+            Decision::AskMain => {
+                let digest = ottospace_link::digest(full.as_bytes());
+                let pending = Pending { main, job: job.clone(), digest, policy_rev: self.policy.rev, who: Who::Main };
+                let t = self.approvals.raise(pending);
+                let shown = msg::Pending { ticket: t, digest, tool, label, detail, questions };
+                let Some(live) = self.live.get_mut(&(main, job.clone())) else { return };
+                live.tickets.insert(t, (ticket, shown));
+                let pending = live.tickets.values().map(|(_, p)| p.clone()).collect();
+                self.emit(main, &job, msg::Event::Permission { ticket: t });
+                self.send(main, &ToMain::Pending { job, pending });
+            }
+            // Headless: a local question has nobody to answer it (`NobodyHere`).
+            Decision::AskLocal | Decision::Deny(_) => {
+                let why = match decision {
+                    Decision::Deny(why) => why,
+                    _ => Why::NobodyHere,
+                };
+                let message = Some(format!("The worker's policy denied this: {}.", why.text()));
+                self.input(main, &job, Input::Answer { ticket, answer: agents::Answer::Deny { message } });
+                let reason = why.text().into();
+                self.emit(main, &job, msg::Event::AutoDenied { tool, label, reason, detail });
+            }
+        }
+    }
+
+    fn answer(&mut self, main: Key, a: msg::Answer, now: u64) {
+        let bound = approvals::Answer {
+            ticket: a.ticket,
+            job: &a.job,
+            digest: &a.digest,
+            policy_rev: a.policy_rev,
+            expires: a.expires,
+        };
+        if self.approvals.answer(Origin::Main(main), &bound, self.policy.rev, now).is_err() {
+            return self.reject(main, a.job, Rejection::Stale);
+        }
+        let Some((ticket, _)) = self.live.get_mut(&(main, a.job.clone())).and_then(|l| l.tickets.remove(&a.ticket))
+        else {
+            return;
+        };
+        let answer = match a.answer {
+            msg::Reply::Allow => agents::Answer::Allow,
+            msg::Reply::Deny { message } => agents::Answer::Deny { message },
+            msg::Reply::Questions { answers } => agents::Answer::Questions(
+                answers
+                    .into_iter()
+                    .map(|c| ottospace_core::ask::Chosen { options: c.options, other: c.other })
+                    .collect(),
+            ),
+        };
+        self.input(main, &a.job, Input::Answer { ticket, answer });
+    }
+
+    /// The job's process ended: journalled, its approvals void, the main told.
+    fn exited(&mut self, main: Key, job: JobId, code: Option<i32>, signal: Option<i32>) {
+        if let Some(record) = self.jobs.exited(main, job.clone(), code, signal, home::now()) {
+            let _ = self.journal.append(&record);
+            self.jobs.apply(&record);
+        }
+        self.approvals.end_job(&main, &job);
+        let token = self.jobs.get(&main, &job).map(|j| j.token.clone());
+        let live = self.live.entry((main, job.clone())).or_insert_with(|| Live::new(None, 0));
+        live.driver = None;
+        live.tickets.clear();
+        live.exit = Some((code, signal));
+        // What the guard left, if the guard itself was killed.
+        if let Some(token) = token {
+            let survivors = sweep(self.home, &token, || ());
+            if !survivors.is_empty() {
+                self.send(
+                    main,
+                    &ToMain::Survivors { job: job.clone(), pids: survivors.iter().map(|p| *p as u32).collect() },
+                );
+            }
+        }
+        eprintln!("job {} exited ({code:?}, {signal:?})", job.0);
+        self.send(main, &ToMain::Exited { job, code, signal });
+    }
+
+    /// Ends a job's every process the worker can find. Returns the survivors: never "stopped"
+    /// while one is listed.
+    fn stop(&mut self, main: Key, job: &JobId) -> Vec<i32> {
+        let Some(token) = self.jobs.get(&main, job).filter(|j| j.state == State::Accepted).map(|j| j.token.clone())
+        else {
+            return Vec::new();
+        };
+        let mut driver = self.live.get_mut(&(main, job.clone())).and_then(|l| l.driver.take());
+        let survivors = sweep(self.home, &token, || {
+            if let Some(d) = driver.as_mut() {
+                let _ = d.kill();
+            }
+        });
+        // Its last events, then its exit, as the driver reports them.
+        if let Some(d) = driver {
+            let mut events = Vec::new();
+            while let Ok(e) = d.events().recv_timeout(Duration::from_secs(5)) {
+                let last = matches!(e, agents::Event::Exited { .. });
+                events.push(e);
+                if last {
+                    break;
+                }
+            }
+            if let Some(live) = self.live.get_mut(&(main, job.clone())) {
+                live.driver = Some(d);
+            }
+            for e in events {
+                self.event(main, job.clone(), e);
+            }
+        }
+        if self.jobs.get(&main, job).is_some_and(|j| j.state == State::Accepted) {
+            self.exited(main, job.clone(), None, Some(libc::SIGKILL));
+        }
+        if !survivors.is_empty() {
+            eprintln!("job {}: {} processes survive: {survivors:?}", job.0, survivors.len());
+            self.send(
+                main,
+                &ToMain::Survivors { job: job.clone(), pids: survivors.iter().map(|p| *p as u32).collect() },
+            );
+        }
+        survivors
+    }
+
+    fn leases(&mut self, now: u64) {
+        let limit = self.policy.offline_limit;
+        let mut due = Vec::new();
+        for (key, live) in &mut self.live {
+            if live.driver.is_some()
+                && let Some(d) = live.lease.due(now, limit)
+            {
+                due.push((key.clone(), d));
+            }
+        }
+        for ((main, job), d) in due {
+            match d {
+                Due::Interrupt => {
+                    eprintln!("job {}: no renewal for the offline limit: interrupted", job.0);
+                    self.input(main, &job, Input::Interrupt);
+                }
+                Due::Kill => {
+                    eprintln!("job {}: lease expired: ended", job.0);
+                    self.stop(main, &job);
+                }
+            }
+        }
+    }
+
+    fn vitals(&mut self, main: Key) {
+        let jobs = self
+            .live
+            .iter()
+            .filter(|((m, _), l)| *m == main && l.driver.is_some())
+            .map(|((_, j), _)| j.clone())
+            .collect();
+        let v = msg::Vitals {
+            cpu: cpu(),
+            memory: memory(),
+            disk: disk(self.home),
+            on_battery: false,
+            locked: self.host.locked,
+            jobs,
+        };
+        self.send(main, &ToMain::Vitals(v));
+    }
+
+    /// Ends the main's jobs, voids its approvals, then journals it and drops its pin.
+    fn forget(&mut self, main: Key) -> Vec<i32> {
+        let (running, record) = self.jobs.forget(main, home::now());
+        let mut survivors = Vec::new();
+        for job in running {
+            survivors.extend(self.stop(main, &job));
+        }
+        self.approvals.forget(&main);
+        self.live.retain(|(m, _), _| *m != main);
+        let _ = self.journal.append(&record);
+        self.jobs.apply(&record);
+        if let Some(conn) = self.conns.remove(&main) {
+            let _ = conn.stream.shutdown(Shutdown::Both);
+        }
+        let mains: Vec<_> = {
+            let mut s = lock(&self.shared);
+            s.mains.remove(&main);
+            s.mains.values().cloned().collect()
+        };
+        let _ = self.home.save_mains(&mains);
+        survivors
+    }
+
+    /// Jobs the journal says run: their processes outlived a worker that died. Ended now.
+    fn recover(&mut self) {
+        let running: Vec<(Key, JobId, String)> =
+            self.jobs.running().map(|j| (j.main, j.id.clone(), j.token.clone())).collect();
+        for (main, job, token) in running {
+            let survivors = sweep(self.home, &token, || ());
+            if !survivors.is_empty() {
+                eprintln!("job {}: {} processes from before survive: {survivors:?}", job.0, survivors.len());
+            }
+            self.exited(main, job, None, None);
+        }
+    }
+
+    fn hello_changed(&mut self) {
+        let mut s = lock(&self.shared);
+        s.hello.aliases = self.policy.folders.iter().map(|f| f.alias.clone()).collect();
+        s.hello.apps = self.policy.apps.clone();
+        s.hello.policy_rev = self.policy.rev;
+    }
+
+    fn control(&mut self, req: Req) -> Reply {
+        match req {
+            Req::Status => {
+                let s = lock(&self.shared);
+                let mut lines: Vec<String> = s
+                    .mains
+                    .iter()
+                    .map(|(k, m)| {
+                        let up = if self.conns.contains_key(k) { "connected" } else { "offline" };
+                        format!("main {} ({}): {up}, pin {:?}", m.name, m.addr, m.pin.state)
+                    })
+                    .collect();
+                let now = home::now();
+                for ((_, job), live) in &self.live {
+                    let state = if live.driver.is_some() {
+                        format!("running, lease {} s left", live.lease.left(now, self.policy.offline_limit) / 1000)
+                    } else {
+                        "exited".into()
+                    };
+                    lines.push(format!("job {}: {state}", job.0));
+                }
+                Reply::ok(lines.join("\n"))
+            }
+            Req::Stop { job } => {
+                let targets: Vec<(Key, JobId)> = self
+                    .live
+                    .iter()
+                    .filter(|((_, j), l)| l.driver.is_some() && job.as_ref().is_none_or(|want| j.0 == *want))
+                    .map(|(k, _)| k.clone())
+                    .collect();
+                if targets.is_empty() {
+                    return Reply::err("no such running job");
+                }
+                let mut survivors = Vec::new();
+                for (main, j) in targets {
+                    survivors.extend(self.stop(main, &j));
+                }
+                Reply::ended(&survivors)
+            }
+            Req::Forget { main } => {
+                let found = lock(&self.shared).mains.iter().find(|(_, m)| m.name == main).map(|(k, _)| *k);
+                match found {
+                    Some(key) => Reply::ended(&self.forget(key)),
+                    None => Reply::err("no such main"),
+                }
+            }
+            Req::Policy { policy } => {
+                let Some(policy) = policy else {
+                    return Reply::ok(serde_json::to_string_pretty(&self.policy).unwrap_or_default());
+                };
+                match self.policy.change(*policy, Origin::Local, self.host) {
+                    Ok(rev) => {
+                        let _ = self.home.save_policy(&self.policy);
+                        self.hello_changed();
+                        self.policy_changed();
+                        Reply::ok(format!("policy revision {rev}"))
+                    }
+                    Err(why) => Reply::err(why.text()),
+                }
+            }
+        }
+    }
+
+    /// Answers raised under the old policy are stale: each is denied, and the runner told.
+    fn policy_changed(&mut self) {
+        for t in self.approvals.stale(self.policy.rev) {
+            let Some(p) = self.approvals.close(t) else { continue };
+            let Some((ticket, _)) = self.live.get_mut(&(p.main, p.job.clone())).and_then(|l| l.tickets.remove(&t))
+            else {
+                continue;
+            };
+            let message = Some("The worker's policy changed: ask again.".to_string());
+            self.input(p.main, &p.job, Input::Answer { ticket, answer: agents::Answer::Deny { message } });
+            self.emit(p.main, &p.job, msg::Event::PermissionClosed { ticket: t });
+        }
+    }
+}
+
+fn runner(name: &str) -> Option<RunnerId> {
+    RunnerId::ALL.into_iter().find(|r| r.spec().terminal.program == name)
+}
+
+/// Percent, from the 1-minute load over the cores.
+fn cpu() -> u8 {
+    let mut load = [0f64; 3];
+    // SAFETY: three doubles, as asked.
+    let got = unsafe { libc::getloadavg(load.as_mut_ptr(), 3) };
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get()) as f64;
+    if got < 1 { 0 } else { (load[0] / cores * 100.0).clamp(0.0, 100.0) as u8 }
+}
+
+/// Percent used: `kern.memorystatus_level` is the share free.
+fn memory() -> u8 {
+    let mut level: i32 = 0;
+    let mut size = std::mem::size_of::<i32>();
+    // SAFETY: an int and its size.
+    let got = unsafe {
+        libc::sysctlbyname(
+            c"kern.memorystatus_level".as_ptr(),
+            (&raw mut level).cast(),
+            &mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    if got == 0 { (100 - level.clamp(0, 100)) as u8 } else { 0 }
+}
+
+/// Free and total bytes of the worker's own disk.
+fn disk(home: &Home) -> (u64, u64) {
+    let Ok(path) = std::ffi::CString::new(home.path("").as_os_str().as_encoded_bytes()) else { return (0, 0) };
+    // SAFETY: a zeroed struct `statvfs` fills.
+    unsafe {
+        let mut s: libc::statvfs = std::mem::zeroed();
+        if libc::statvfs(path.as_ptr(), &mut s) != 0 {
+            return (0, 0);
+        }
+        let block = s.f_frsize as u64;
+        (s.f_bavail as u64 * block, s.f_blocks as u64 * block)
+    }
+}
+
+/// Ends every process holding the job's mark, and their trees; the mark file goes once none is
+/// left (kept while one survives, for the next sweep). Returns the survivors.
+pub(crate) fn sweep(home: &Home, token: &str, between: impl FnOnce()) -> Vec<i32> {
+    let path = tree::mark_path(home, token);
+    let survivors = tree::sweep(&tree::System, tree::Mark::of(&path), None, std::process::id() as i32, between);
+    if survivors.is_empty() {
+        let _ = std::fs::remove_file(&path);
+    }
+    survivors
+}

@@ -1,0 +1,24 @@
+[package]
+name = "ottospace-worker"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+# A remote worker (`docs/ai/remote-workers/plan.md`): dials a paired main, runs its jobs under the
+# worker's policy. macOS first: elsewhere it says so and exits, so everything is macOS-only.
+[target.'cfg(target_os = "macos")'.dependencies]
+ottospace-agents = { path = "../ottospace-agents" }
+ottospace-core = { path = "../ottospace-core" }
+ottospace-link = { path = "../ottospace-link" }
+ottospace-worker-core = { path = "../ottospace-worker-core" }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1"
+# Process lists, signals, the lifeline pipe. Already in the lock file.
+libc = "0.2"
+# The worker's key in the Keychain (`WhenUnlockedThisDeviceOnly`, the data protection keychain).
+security-framework = { version = "3", features = ["OSX_10_15"] }
