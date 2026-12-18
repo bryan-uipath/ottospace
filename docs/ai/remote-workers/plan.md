@@ -399,13 +399,12 @@ Built first on the Mac, on a web pane's acts, before any worker exists (slice 2b
 Isolation and stop come before remote execution; routines after local approvals. Windows is the
 first worker (the owner, 2026-12-18): no Mac Mini yet.
 
-From slice 1, Linux `check` also runs clippy with `--target x86_64-pc-windows-msvc` on the pure
-crates (no link), as it does for darwin. Pull requests take no Windows runner; main's run does,
-from slice 3.
+From slice 1, Linux `check` also runs clippy with `--target x86_64-pc-windows-msvc` (no link), as
+it does for darwin: core, remote and link; sessions, agents and routines join when slice 3 ports
+them. Pull requests take no Windows runner; main's run does, from slice 3.
 
 1. **`ottospace-link`:** frames and limits, both handshakes, the held candidate, the code, the
-   two-phase confirm, `msg`. No sockets, no app change. (#1117; the Windows clippy target is a
-   follow-up.)
+   two-phase confirm, `msg`, the Windows clippy step. No sockets, no app change. (#1117)
 2. **Core:** `workers`, `Origin::Worker` and its property test, `Task::machine`, `route`, the `%`
    tag. Lands before anything uses the link (*amended*).
 2b. **The ghost cursor on the Mac** (after 2, for the act's machine): `ottospace-core::act`, the
