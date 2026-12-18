@@ -4155,6 +4155,15 @@ impl Workspace {
                         None
                     }
                 },
+                Request::CityFocus { pane, path, trail } => {
+                    let caller = self.caller(pass.as_ref());
+                    let result = self.city_visit(pane, caller, &path, &trail, window, cx);
+                    let _ = reply.send(match result {
+                        Ok(()) => r#"{"ok":true}"#.into(),
+                        Err(why) => control::error(why),
+                    });
+                    continue;
+                }
                 Request::Workspace { pane } => {
                     let caller = self.caller(pass.as_ref());
                     let message = match self.model.workspace_view(caller, pane).map(serde_json::to_value) {

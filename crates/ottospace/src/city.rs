@@ -1975,13 +1975,17 @@ impl Workspace {
         // The checkout's own name: a file in its root is labelled with it.
         let folder =
             Path::new(city.dir).file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-        let lit: Vec<(String, u32)> = (city.lit.iter())
+        let mut lit: Vec<(String, u32)> = (city.lit.iter())
             .flat_map(|lit| {
                 let colour = theme::identity(lit.colour);
                 let places = plan.labelled(lit.label, &folder);
                 places.map(move |place| (place.id.clone(), colour)).collect::<Vec<_>>()
             })
             .collect();
+        let trail = self.model.tour(at);
+        if let Some(paths) = trail {
+            lit.extend(paths.iter().enumerate().map(|(n, path)| (path.clone(), theme::identity(Some(n as u8)))));
+        }
         let changes = {
             let mut kept = self.city_changes.borrow_mut();
             let changes = Changes::of(city.changes, kept.get(city.dir));
@@ -2353,6 +2357,37 @@ impl Workspace {
                         ),
                     )
                 });
+        let tour = follow.as_ref().map(|_| {
+            let label = if trail.is_some() { "End tour" } else { "Allow local tour" };
+            let button = crate::ui::button(
+                SharedString::from(format!("city-tour-{floor:?}")),
+                crate::ui::Button::Ghost(crate::ui::Face::Label(label.into())),
+                crate::ui::State::Rest,
+            );
+            div()
+                .absolute()
+                .top(px(8.))
+                .left(px(8.))
+                .flex()
+                .flex_col()
+                .items_start()
+                .child(button.child(self.controls.mark(format!("city:tour:{id}"))).on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _: &MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        this.city_step(at, CameraStep::Tour, window, cx);
+                    }),
+                ))
+                .children(trail.unwrap_or_default().iter().enumerate().map(|(n, path)| {
+                    let name = path.rsplit('/').next().unwrap_or_default();
+                    div()
+                        .bg(rgb(0x111115))
+                        .px_1()
+                        .text_xs()
+                        .text_color(rgb(theme::identity(Some(n as u8))))
+                        .child(format!("{}  {}", n + 1, name))
+                }))
+        });
         let reset = moved.then(|| {
             let button = crate::ui::button(
                 SharedString::from(format!("city-reset-{floor:?}")),
@@ -2386,6 +2421,7 @@ impl Workspace {
                 cx.listener(move |this, e: &ScrollWheelEvent, window, cx| this.city_wheel(floor, at, e, window, cx)),
             )
             .child(backdrop)
+            .children(tour)
             .children(follow)
             .children(reset)
             .into_any_element()
@@ -2491,6 +2527,56 @@ impl Workspace {
         let (camera, b, _) = self.city_camera(floor, at)?;
         let share = |v: Pixels, from: Pixels, size: Pixels| f32::from(v - from) / f32::from(size);
         camera.ground(share(p.x, b.left(), b.size.width), share(p.y, b.top(), b.size.height))
+    }
+
+    pub(crate) fn city_visit(
+        &mut self,
+        pane: ottospace_core::PaneId,
+        caller: ottospace_core::tasks::Caller,
+        path: &str,
+        trail: &str,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), &'static str> {
+        let at = At::Pane(pane);
+        if !self.model.can_visit(at, caller) {
+            return Err("a visible city with Allow local tour is required");
+        }
+        let drawn = self.city_drawn.borrow();
+        let made = drawn
+            .places
+            .get(&Floor::Pane(pane))
+            .and_then(|p| drawn.city_picture(p))
+            .filter(|m| Some(m.key.dir.as_str()) == self.model.empty_folder(at))
+            .ok_or("city is loading")?;
+        if path.len() > 1024 || trail.len() > 4096 || trail.lines().count() > 8 {
+            return Err("use a path up to 1024 bytes and at most 8 frames within 4096 bytes");
+        }
+        let was = self.model.city_view(at);
+        let view = made.scene.folder_view(&made.plan, path, was).ok_or("unknown city path")?;
+        let mut frames: Vec<String> = trail.lines().map(str::to_owned).collect();
+        if frames.is_empty() && made.plan.places.iter().any(|p| !p.group && p.id == path) {
+            frames.push(path.to_owned());
+        }
+        if frames
+            .iter()
+            .any(|f| f.chars().any(char::is_control) || !made.plan.places.iter().any(|p| !p.group && p.id == *f))
+        {
+            return Err("unknown trail file");
+        }
+        drop(drawn);
+        let from = self.eased_view(at, was);
+        self.dispatch(
+            Action::CityCamera { at, step: CameraStep::Visit { caller, view, trail: frames } },
+            Origin::Socket,
+            window,
+            cx,
+        );
+        if view != was {
+            self.city_ease.set(Some((at, from, Instant::now(), EASE)));
+            cx.notify();
+        }
+        Ok(())
     }
 
     pub(crate) fn follow_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {

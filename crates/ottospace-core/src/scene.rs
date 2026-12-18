@@ -673,9 +673,7 @@ impl Scene {
         let aspect = self.camera?.aspect;
         let prefix = format!("{folder}/");
         let mut matching = self.blocks.iter().filter(|b| {
-            b.place
-                .and_then(|i| plan.places.get(i))
-                .is_some_and(|p| p.id.starts_with(&prefix) || (p.group && p.id == folder))
+            b.place.and_then(|i| plan.places.get(i)).is_some_and(|p| p.id.starts_with(&prefix) || p.id == folder)
         });
         let mut area = *matching.next()?;
         for b in matching {

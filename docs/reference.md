@@ -1998,6 +1998,14 @@ rect, the base's `picked`, `gone`, `choices` and `button` rect, the stack's `pla
 
 ### Code city
 
+Choose **Allow local tour** on a dedicated city to let a local client frame a file or folder.
+A task agent can only guide a city in its workspace. **End tour** restores the prior view.
+Manual navigation ends access. Only one pane can be enabled at a time.
+
+The MCP tool and control command `city_focus` take a pane ID, a checkout-relative path
+(empty for an overview) and an optional `trail` of up to 8 newline-separated file paths.
+The numbered list preserves repeated frames. Each request replaces the trail. No source is read.
+
 An empty place (see [Empty places](#empty-places)) draws the city of its
 folder, rendered on the GPU, where the lattice was. Its folder is the nearest of: the tab's own (a
 repository's tab, opened from Repos or `open_repo`, keeps its checkout after its last pane

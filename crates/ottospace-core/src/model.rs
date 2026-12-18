@@ -7234,6 +7234,11 @@ impl Model {
             Action::DialToggle => Some(chat::DIAL_USERS),
             Action::TalkDrill { .. } | Action::TalkBack | Action::TalkFaces { .. } => Some(chat::DRILL_USERS),
             Action::FillDisplay => Some(crate::fill::USERS_ALONE),
+            Action::CityCamera { at, step: city::CameraStep::Visit { caller, .. } }
+                if origin == Origin::Socket && self.can_visit(*at, *caller) =>
+            {
+                None
+            }
             Action::CityCamera { step: city::CameraStep::Tracked { .. }, .. } if origin == Origin::System => None,
             Action::CityCamera { .. } => Some(city::USERS_ALONE),
             Action::CityOpen { .. } | Action::CityDiff { .. } => Some(city::OPEN_USERS),
