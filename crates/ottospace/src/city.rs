@@ -191,7 +191,7 @@ where
             let keys: Vec<K> = waiting.iter().map(key).collect();
             for (i, job) in waiting.into_iter().enumerate() {
                 let newer = keys[i + 1..].contains(&keys[i]);
-                let answer = (!newer).then(|| ottospace_mac::live_layer::committed(|| work(&job)));
+                let answer = (!newer).then(|| work(&job));
                 if done.send((job, answer)).is_err() {
                     return;
                 }
@@ -1266,66 +1266,66 @@ impl Painter {
         let (targets, counted) = (live.clone(), stats.clone());
         // Each place's surface over its live layer, made on this thread: its layer and size.
         let mut surfaces: HashMap<Floor, (usize, (u32, u32), wgpu::Surface<'static>)> = HashMap::new();
+        let mut paint = move |(floor, key, plan, asked): &PaintJob| {
+            let mut gpu = lock(&held);
+            let (fresh, opened) = reopen(&mut gpu, &backoff_held, &lost_held);
+            // A new GPU makes its own surfaces.
+            if fresh {
+                surfaces.clear();
+            }
+            // A panic in the GPU's code fails this picture, and the GPU is opened again next time.
+            let picture = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                opened.as_ref().map_err(Clone::clone).and_then(|gpu| {
+                    let detail = details.remove(&(*floor, key.plan));
+                    let target = (targets.lock().ok())
+                        .and_then(|t| {
+                            // A surface whose layer is gone or replaced goes: each holds its layer.
+                            surfaces.retain(|of, (at, ..)| t.get(of).is_some_and(|(l, _)| l.as_ptr() as usize == *at));
+                            t.get(floor).cloned()
+                        })
+                        .filter(|_| key.live);
+                    let surface = match &target {
+                        Some((layer, size)) => {
+                            if !surfaces.contains_key(floor) {
+                                // SAFETY: `target` holds the layer until the surface holds it.
+                                let made = unsafe { gpu.live_surface(layer.as_ptr()) }?;
+                                surfaces.insert(*floor, (layer.as_ptr() as usize, (0, 0), made));
+                            }
+                            let entry = surfaces.get_mut(floor).ok_or("no surface")?;
+                            let size = *size;
+                            if entry.1 != size {
+                                gpu.configure(&entry.2, size.0, size.1);
+                                entry.1 = size;
+                            }
+                            Some(&entry.2)
+                        }
+                        None => None,
+                    };
+                    let spun = counted.spinning.lock().is_ok_and(|of| *of == Some(*floor));
+                    let picked = picks.entry((*floor, key.plan)).or_default();
+                    let counted = spun.then_some(&*counted);
+                    let made = make(gpu, key, plan, &mut last, detail, surface, *asked, counted, picked);
+                    // A layer that gave no drawable (resized, lost) gets a new surface next time.
+                    if made.is_err() && target.is_some() {
+                        surfaces.remove(floor);
+                    }
+                    made.map(|(mut made, detail)| {
+                        made.layer = target.as_ref().map_or(0, |(layer, _)| layer.as_ptr() as usize);
+                        details.retain(|(of, _), _| of != floor);
+                        details.insert((*floor, key.plan), detail);
+                        made
+                    })
+                })
+            }));
+            picture.unwrap_or_else(|_| {
+                // The next GPU makes its own surfaces.
+                (*gpu, surfaces) = (None, HashMap::new());
+                Err("the render panicked".into())
+            })
+        };
         let (jobs, made) = latest_each(
             |job: &PaintJob| job.0,
-            move |(floor, key, plan, asked): &PaintJob| {
-                let mut gpu = lock(&held);
-                let (fresh, opened) = reopen(&mut gpu, &backoff_held, &lost_held);
-                // A new GPU makes its own surfaces.
-                if fresh {
-                    surfaces.clear();
-                }
-                // A panic in the GPU's code fails this picture, and the GPU is opened again next time.
-                let picture = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    opened.as_ref().map_err(Clone::clone).and_then(|gpu| {
-                        let detail = details.remove(&(*floor, key.plan));
-                        let target = (targets.lock().ok())
-                            .and_then(|t| {
-                                // A surface whose layer is gone or replaced goes: each holds its layer.
-                                surfaces
-                                    .retain(|of, (at, ..)| t.get(of).is_some_and(|(l, _)| l.as_ptr() as usize == *at));
-                                t.get(floor).cloned()
-                            })
-                            .filter(|_| key.live);
-                        let surface = match &target {
-                            Some((layer, size)) => {
-                                if !surfaces.contains_key(floor) {
-                                    // SAFETY: `target` holds the layer until the surface holds it.
-                                    let made = unsafe { gpu.live_surface(layer.as_ptr()) }?;
-                                    surfaces.insert(*floor, (layer.as_ptr() as usize, (0, 0), made));
-                                }
-                                let entry = surfaces.get_mut(floor).ok_or("no surface")?;
-                                let size = *size;
-                                if entry.1 != size {
-                                    gpu.configure(&entry.2, size.0, size.1);
-                                    entry.1 = size;
-                                }
-                                Some(&entry.2)
-                            }
-                            None => None,
-                        };
-                        let spun = counted.spinning.lock().is_ok_and(|of| *of == Some(*floor));
-                        let picked = picks.entry((*floor, key.plan)).or_default();
-                        let counted = spun.then_some(&*counted);
-                        let made = make(gpu, key, plan, &mut last, detail, surface, *asked, counted, picked);
-                        // A layer that gave no drawable (resized, lost) gets a new surface next time.
-                        if made.is_err() && target.is_some() {
-                            surfaces.remove(floor);
-                        }
-                        made.map(|(mut made, detail)| {
-                            made.layer = target.as_ref().map_or(0, |(layer, _)| layer.as_ptr() as usize);
-                            details.retain(|(of, _), _| of != floor);
-                            details.insert((*floor, key.plan), detail);
-                            made
-                        })
-                    })
-                }));
-                picture.unwrap_or_else(|_| {
-                    // The next GPU makes its own surfaces.
-                    (*gpu, surfaces) = (None, HashMap::new());
-                    Err("the render panicked".into())
-                })
-            },
+            move |job: &PaintJob| ottospace_mac::live_layer::committed(|| paint(job)),
             move || {
                 ottospace_mac::wake::post();
                 ring.ring();
