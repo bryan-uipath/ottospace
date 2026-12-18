@@ -22,6 +22,8 @@ export OSI_MAIN_URL="file://$work/main-tip"
 # GitHub's compare of two commits: compare/<old>...<new>; no file: the lookup fails.
 export OSI_COMPARE_URL="file://$work/compare"
 export FAKE_GH_DIR="$work/gh"
+# Stands for sw_vers -productVersion: a test never reads the real macOS version.
+export OSI_MACOS_VERSION=15.0
 mkdir -p "$HOME" "$FAKE_GH_DIR"
 
 bin="$HOME/.local/bin"
@@ -867,6 +869,24 @@ printf '%s\n%s\n' "$alive" "$ours" >"$HOME/.ottospace/running"
 run env OSI_PS="$work/ps-ours" "$osi" install --lite main --force
 check "a stale file (pid gone): not said" not_says "is running"
 rm "$HOME/.ottospace/running"
+
+echo "# macOS version"
+make_build "$main_dir" M "$(commit f)"
+run env OSI_MACOS_VERSION=14.6.1 "$osi" install --lite main --force
+check "macOS 14: install refused" [ "$status" != 0 ]
+check "and says found and required" says "ottospace needs macOS 15 or later; this Mac has 14.6.1."
+check "and keeps the installed build" installed_is P
+run env OSI_MACOS_VERSION=14.6.1 "$osi" update
+check "macOS 14: update refused" [ "$status" != 0 ]
+check "and says why" says "ottospace needs macOS 15 or later; this Mac has 14.6.1."
+check "and keeps the installed build" installed_is P
+run env OSI_MACOS_VERSION=14.6.1 "$osi" update --check
+check "macOS 14: update --check still reports" says "Run: osi update"
+run env OSI_MACOS_VERSION=15.1 "$osi" install --lite main --force
+check "macOS 15.1: installs" installed_is M
+make_build "$main_dir" N "$(commit 1)"
+run env OSI_MACOS_VERSION=26.0 "$osi" update
+check "macOS 26: updates" installed_is N
 
 echo "# overrides"
 run env OSI_BIN_DIR="$work/elsewhere/bin" OTTOSPACE_HOME="$work/elsewhere/home" "$osi" install --lite main

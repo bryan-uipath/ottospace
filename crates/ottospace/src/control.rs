@@ -287,6 +287,20 @@ pub enum Request {
         #[serde(default)]
         skills: Vec<String>,
     },
+    /// Let the user choose a pane to focus from a task's native chat.
+    PaneFocus {
+        panes: Vec<PaneId>,
+    },
+    /// One question for the live native task named by the caller's pass. Waits for a user answer.
+    TaskDecision {
+        question: String,
+        why: String,
+        recommend: String,
+        #[serde(default)]
+        options: Vec<String>,
+        #[serde(default)]
+        critical: bool,
+    },
     /// An agent reports where its task is: `running`, `needs_you`, `done`, ...
     TaskSetState {
         id: TaskId,
@@ -405,6 +419,15 @@ pub enum Request {
     /// as the user: the city on show turns once round, a step a frame; its numbers then in the
     /// state's `city.spin`. Refused outside a test run: only the user moves the city's camera.
     CitySpin,
+    /// For tests (`OTTOSPACE_E2E`): macOS's answer to the Curtain's ask for Touch ID or the
+    /// password (`counts.auth_asks`), as the system's. Refused outside a test run: only macOS answers.
+    AuthAnswer {
+        ok: bool,
+    },
+    /// For tests (`OTTOSPACE_E2E`): another app came to the front, as the shell would see it: under
+    /// the Curtain ottospace is brought back (`counts.curtain_fronts`). Refused outside a test run:
+    /// only macOS says which app is in front.
+    AppActivated,
     /// For tests (`OTTOSPACE_E2E`): the Developer command "Time Typing in This Terminal", run as
     /// the user: made-up keys into a throwaway `cat` in a new pane (`full`: a full-screen program;
     /// `busy`: a pane printing without end beside it), each timed to the frame that paints its
@@ -433,6 +456,13 @@ pub enum Request {
         pane: Option<PaneId>,
         app: String,
         tree: ottospace_core::ax::Tree,
+    },
+    /// A stop on a user-enabled tour of a visible city.
+    CityFocus {
+        pane: PaneId,
+        path: String,
+        #[serde(default)]
+        trail: String,
     },
     /// The workspace of the task whose agent asks (its pass), else of `pane`: its tabs, what each
     /// pane holds and each app pane's agent mode grant. The reply is `{"ok":true,"task":7,
@@ -707,7 +737,7 @@ pub enum Request {
         days: Option<u32>,
     },
     /// The user's `settings.json` as it is now: `{"ok":true,"values":{..},"withheld":["calendar_ics"],
-    /// "wrong":[..],"proposable":[..]}`, not the state. Read-only; the keys of `settings::WITHHELD`
+    /// "wrong":[..],"descriptions":{..},"proposable":[..]}`, not the state. Read-only; the keys of `settings::WITHHELD`
     /// are left out, only named. No file, or a test run that names no folder: `values` empty. A file
     /// that cannot be read: an error. Only the user changes them.
     Settings,
@@ -912,7 +942,7 @@ fn two() -> f32 {
 /// own, and end sneak mode or answer the quit question in their place. `capture_start`: a
 /// capture hands over a hosted app's picture and text, and outside a test only the user starts one.
 /// `bug_start`: a bug report pictures the window, and outside a test only the user starts one.
-/// `city_spin`: it would turn the user's city, which only their pointer moves. `typing_time`: it
+/// `city_spin`: it would turn the user's city, which only their pointer moves. `auth_answer`: it would lift the Curtain without Touch ID. `app_activated`: only macOS says which app is in front. `typing_time`: it
 /// opens panes and types keys into the window, as only the user's own command does. `city_under`:
 /// a test's city under a terminal, not a feature.
 /// `repo_add`: it writes the user's settings, as only the user's own choice in the folder picker does.
@@ -949,6 +979,12 @@ pub fn test_refusal(request: &Request, e2e: bool) -> Option<&'static str> {
         }
         Request::CitySpin => {
             Some("city_spin is for tests (OTTOSPACE_E2E): only the user turns the city, with the Developer command")
+        }
+        Request::AuthAnswer { .. } => {
+            Some("auth_answer is for tests (OTTOSPACE_E2E): only macOS answers the Curtain's ask")
+        }
+        Request::AppActivated => {
+            Some("app_activated is for tests (OTTOSPACE_E2E): only macOS says which app is in front")
         }
         Request::TypingTime { .. } => {
             Some("typing_time is for tests (OTTOSPACE_E2E): only the user times typing, with the Developer command")
@@ -1041,6 +1077,7 @@ pub struct Call {
     pub request: Request,
     pub reply: Sender<String>,
     pub pass: Option<Pass>,
+    pub client: Option<UnixStream>,
 }
 
 /// A request line: its request, and its top-level `pass` if it has one (any request may: `ctl`
@@ -1138,7 +1175,13 @@ fn handle(stream: UnixStream, calls: Sender<Call>) {
                 let (reply, answer) = channel();
                 let (cmd, received) = (crate::trace::name(&request), std::time::Instant::now());
                 crate::trace::record("request", serde_json::json!({ "cmd": cmd }));
-                if calls.send(Call { request, reply, pass }).is_err() {
+                let client = if matches!(request, Request::TaskDecision { .. } | Request::PaneFocus { .. }) {
+                    let Ok(client) = out.try_clone() else { return };
+                    Some(client)
+                } else {
+                    None
+                };
+                if calls.send(Call { request, reply, pass, client }).is_err() {
                     return;
                 }
                 ottospace_mac::wake::post();

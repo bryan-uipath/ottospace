@@ -1,0 +1,56 @@
+# Vim's motions in list mode (`skills` flag), over list-reveal's 40 made-up skills: `G` the last
+# row, `gg` the first, `⌃d` half a page down; each selected row scrolled into view.
+{"env": {"OTTOSPACE_FEATURES": "skills", "OTTOSPACE_SKILLS_HOME": "{ROOT}/user"}}
+{"write": "user/.agents/skills/made-up-00/SKILL.md", "text": "---\nname: made-up-00\ndescription: Made up.\n---\n"}
+{"write": "user/.agents/skills/made-up-01/SKILL.md", "text": "---\nname: made-up-01\ndescription: Made up.\n---\n"}
+{"write": "user/.agents/skills/made-up-02/SKILL.md", "text": "---\nname: made-up-02\ndescription: Made up.\n---\n"}
+{"write": "user/.agents/skills/made-up-03/SKILL.md", "text": "---\nname: made-up-03\ndescription: Made up.\n---\n"}
+{"write": "user/.agents/skills/made-up-04/SKILL.md", "text": "---\nname: made-up-04\ndescription: Made up.\n---\n"}
+{"write": "user/.agents/skills/made-up-05/SKILL.md", "text": "---\nname: made-up-05\ndescription: Made up.\n---\n"}
+{"write": "user/.agents/skills/made-up-06/SKILL.md", "text": "---\nname: made-up-06\ndescription: Made up.\n---\n"}
+{"write": "user/.agents/skills/made-up-07/SKILL.md", "text": "---\nname: made-up-07\ndescription: Made up.\n---\n"}
+{"write": "user/.agents/skills/made-up-08/SKILL.md", "text": "---\nname: made-up-08\ndescription: Made up.\n---\n"}
+{"write": "user/.agents/skills/made-up-09/SKILL.md", "text": "---\nname: made-up-09\ndescription: Made up.\n---\n"}
+{"write": "user/.agents/skills/made-up-10/SKILL.md", "text": "---\nname: made-up-10\ndescription: Made up.\n---\n"}
+{"write": "user/.agents/skills/made-up-11/SKILL.md", "text": "---\nname: made-up-11\ndescription: Made up.\n---\n"}
+{"write": "user/.agents/skills/made-up-12/SKILL.md", "text": "---\nname: made-up-12\ndescription: Made up.\n---\n"}
+{"write": "user/.agents/skills/made-up-13/SKILL.md", "text": "---\nname: made-up-13\ndescription: Made up.\n---\n"}
+{"write": "user/.agents/skills/made-up-14/SKILL.md", "text": "---\nname: made-up-14\ndescription: Made up.\n---\n"}
+{"write": "user/.agents/skills/made-up-15/SKILL.md", "text": "---\nname: made-up-15\ndescription: Made up.\n---\n"}
+{"write": "user/.agents/skills/made-up-16/SKILL.md", "text": "---\nname: made-up-16\ndescription: Made up.\n---\n"}
+{"write": "user/.agents/skills/made-up-17/SKILL.md", "text": "---\nname: made-up-17\ndescription: Made up.\n---\n"}
+{"write": "user/.agents/skills/made-up-18/SKILL.md", "text": "---\nname: made-up-18\ndescription: Made up.\n---\n"}
+{"write": "user/.agents/skills/made-up-19/SKILL.md", "text": "---\nname: made-up-19\ndescription: Made up.\n---\n"}
+{"write": "user/.claude/skills/made-up-20/SKILL.md", "text": "---\nname: made-up-20\ndescription: Made up.\n---\n"}
+{"write": "user/.claude/skills/made-up-21/SKILL.md", "text": "---\nname: made-up-21\ndescription: Made up.\n---\n"}
+{"write": "user/.claude/skills/made-up-22/SKILL.md", "text": "---\nname: made-up-22\ndescription: Made up.\n---\n"}
+{"write": "user/.claude/skills/made-up-23/SKILL.md", "text": "---\nname: made-up-23\ndescription: Made up.\n---\n"}
+{"write": "user/.claude/skills/made-up-24/SKILL.md", "text": "---\nname: made-up-24\ndescription: Made up.\n---\n"}
+{"write": "user/.claude/skills/made-up-25/SKILL.md", "text": "---\nname: made-up-25\ndescription: Made up.\n---\n"}
+{"write": "user/.claude/skills/made-up-26/SKILL.md", "text": "---\nname: made-up-26\ndescription: Made up.\n---\n"}
+{"write": "user/.claude/skills/made-up-27/SKILL.md", "text": "---\nname: made-up-27\ndescription: Made up.\n---\n"}
+{"write": "user/.claude/skills/made-up-28/SKILL.md", "text": "---\nname: made-up-28\ndescription: Made up.\n---\n"}
+{"write": "user/.claude/skills/made-up-29/SKILL.md", "text": "---\nname: made-up-29\ndescription: Made up.\n---\n"}
+{"write": "user/.claude/skills/made-up-30/SKILL.md", "text": "---\nname: made-up-30\ndescription: Made up.\n---\n"}
+{"write": "user/.claude/skills/made-up-31/SKILL.md", "text": "---\nname: made-up-31\ndescription: Made up.\n---\n"}
+{"write": "user/.claude/skills/made-up-32/SKILL.md", "text": "---\nname: made-up-32\ndescription: Made up.\n---\n"}
+{"write": "user/.claude/skills/made-up-33/SKILL.md", "text": "---\nname: made-up-33\ndescription: Made up.\n---\n"}
+{"write": "user/.claude/skills/made-up-34/SKILL.md", "text": "---\nname: made-up-34\ndescription: Made up.\n---\n"}
+{"write": "user/.claude/skills/made-up-35/SKILL.md", "text": "---\nname: made-up-35\ndescription: Made up.\n---\n"}
+{"write": "user/.claude/skills/made-up-36/SKILL.md", "text": "---\nname: made-up-36\ndescription: Made up.\n---\n"}
+{"write": "user/.claude/skills/made-up-37/SKILL.md", "text": "---\nname: made-up-37\ndescription: Made up.\n---\n"}
+{"write": "user/.claude/skills/made-up-38/SKILL.md", "text": "---\nname: made-up-38\ndescription: Made up.\n---\n"}
+{"write": "user/.claude/skills/made-up-39/SKILL.md", "text": "---\nname: made-up-39\ndescription: Made up.\n---\n"}
+{"cmd": "split", "kind": "empty"}
+{"cmd": "section", "section": "skills"}
+{"until": "skills_bar.rows", "len": 40}
+{"cmd": "key", "keys": "cmd-ctrl-e"}
+{"cmd": "key", "keys": "shift-g"}
+{"settle": 500}
+{"shot": "last"}
+{"cmd": "key", "keys": "g g"}
+{"settle": 500}
+{"shot": "first"}
+{"cmd": "key", "keys": "ctrl-d ctrl-d"}
+{"settle": 500}
+{"shot": "half"}

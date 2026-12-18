@@ -35,7 +35,7 @@ cat > "$app/Contents/Info.plist" <<EOF
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
   <key>CFBundleShortVersionString</key><string>$version</string>
   <key>CFBundleVersion</key><string>$version</string>
-  <key>LSMinimumSystemVersion</key><string>14.0</string>
+  <key>LSMinimumSystemVersion</key><string>15.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSAppleEventsUsageDescription</key><string>A program in an ottospace terminal wants to control another app.</string>
   <key>NSDesktopFolderUsageDescription</key><string>A program in an ottospace terminal wants to use the Desktop folder.</string>

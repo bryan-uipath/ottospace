@@ -22,7 +22,7 @@ use crate::ear::Ear;
 use crate::listen_live::{self, Live};
 use crate::listen_meter::{Hearing, Meter};
 use crate::overlays::Kept;
-use crate::{Workspace, config, listen_file, now_ms, rect};
+use crate::{Workspace, config, listen_file, now_ms, rect, ui};
 
 // ⌘⌃T: a transcript of the focused pane, or the one on stopped. The palette's Pause or Resume.
 actions!(ottospace, [Transcribe, PauseTranscribing]);
@@ -394,7 +394,10 @@ impl Workspace {
                 Ok(Plan::App(pid)) => {
                     let ear = this.update(cx, |this, _| Ear::chosen(&this.model.features));
                     let ear = match ear {
-                        Ok(Ok(ear)) => ear,
+                        Ok(Ok(ear)) => {
+                            let _ = this.update(cx, |this, _| this.listen_starting = Some((id.clone(), ear)));
+                            ear
+                        }
                         Ok(Err(why)) => {
                             let _ = this.update_in(cx, |this, window, cx| this.listen_begin(&id, Err(why), window, cx));
                             return;
@@ -423,7 +426,11 @@ impl Workspace {
                         }
                         Err(why) => Err(why),
                     };
-                    // Stopped while the model came: nothing is captured.
+                    // Loaded before the capture (seconds cold), then stopped while it came: nothing is captured.
+                    let ready = match ready {
+                        Ok(()) => cx.background_executor().spawn(async move { ear.warm() }).await,
+                        Err(why) => Err(why),
+                    };
                     let on = |this: &Workspace| this.model.listen.on.as_ref().is_some_and(|on| on.id == id);
                     let mic = this.update(cx, |this, _| this.listen_mic()).unwrap_or(false);
                     let live = match ready {
@@ -494,6 +501,9 @@ impl Workspace {
     ) -> bool {
         if self.listen_downloading.as_deref() == Some(id) {
             self.listen_downloading = None;
+        }
+        if self.listen_starting.as_ref().is_some_and(|(starting, _)| starting == id) {
+            self.listen_starting = None;
         }
         if self.model.listen.on.as_ref().is_none_or(|on| on.id != id) {
             stop_off_main(began.ok().and_then(|(_, live, _)| live), cx);
@@ -829,7 +839,7 @@ impl Workspace {
     /// each line one line (`capture::plain` in the core): no markdown, no links. None on: idle.
     pub(crate) fn render_listen_view(&self, width: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
         // Folded, still drawn while it slides back (`overlays::Kept`).
-        if !self.model.listen.shown && self.slides.ghost != Some(Kept::Transcript) {
+        if !self.model.listen_shown() && self.slides.ghost != Some(Kept::Transcript) {
             return None;
         }
         self.slides.kept.set(Some(Kept::Transcript));
@@ -941,31 +951,32 @@ impl Workspace {
             };
             div().text_xs().text_color(rgb(theme::MUTED)).child(waiting)
         });
-        // The file it is written to, a click from read-only in a viewer: the path says it all.
-        // A long folder is cut in its middle (`short_dir`), then clipped in a narrow drawer: the name stays whole.
-        let file = self.listen_path().map(|path| {
-            let home = config::user_home();
-            let folder =
-                path.parent().map(|dir| ottospace_core::talk::short_dir(&dir.to_string_lossy(), Some(&home), None));
-            let name = path.file_name().map(|name| name.to_string_lossy()).unwrap_or_default();
+        // The file it is written to.
+        let file = self.listen_path().map(|path| self.listen_file_row(path, cx));
+        // The recogniser hearing it, at the file row's end: the header has no room to spare.
+        let ear = self.listen_ear(&on.id).map(|ear| {
+            let (label, id) = match ear {
+                Ear::Apple => ("Apple".to_string(), "apple".to_string()),
+                Ear::Whisper(model) => (format!("Whisper {}", model.name), format!("whisper:{}", model.name)),
+                Ear::Parakeet => ("Parakeet v3".to_string(), "parakeet".to_string()),
+            };
+            // Marked only in a test run: a mark is a sneak target, and the chip does nothing.
+            let test_run = std::env::var_os("OTTOSPACE_E2E").is_some();
+            ui::chip(label, Some(theme::MUTED))
+                .pr(px(theme::SPACE_2))
+                .when(test_run, |d| d.child(self.controls.mark(format!("listen-ear:{id}"))))
+        });
+        let file = (file.is_some() || ear.is_some()).then(|| {
             div()
-                .id("listen-file")
                 .flex_none()
                 .flex()
-                .overflow_hidden()
-                .whitespace_nowrap()
+                .items_center()
+                .gap_2()
                 .px_3()
-                .py_1()
                 .border_b_1()
                 .border_color(rgb(theme::BORDER))
-                .text_xs()
-                .text_color(rgb(theme::MUTED))
-                .cursor_pointer()
-                .hover(|s| s.text_color(rgb(theme::TEXT)))
-                .child(div().min_w_0().overflow_hidden().child(format!("{}/", folder.unwrap_or_default())))
-                .child(div().flex_none().child(name.into_owned()))
-                .child(self.controls.mark("listen-file"))
-                .on_click(cx.listener(|this, _, window, cx| this.listen_open_file(window, cx)))
+                .children(file)
+                .children(ear)
         });
         // The last line at the foot: what does not fit goes off the top.
         let body = div()
@@ -992,6 +1003,39 @@ impl Workspace {
         file.writer.as_ref().ok().map(|writer| writer.path.as_path())
     }
 
+    /// The transcript's file, a click from read-only in a viewer: the path says it all. A long
+    /// folder is cut in its middle (`short_dir`), then clipped in a narrow drawer: the name stays whole.
+    fn listen_file_row(&self, path: &std::path::Path, cx: &mut Context<Self>) -> Stateful<Div> {
+        let home = config::user_home();
+        let folder =
+            path.parent().map(|dir| ottospace_core::talk::short_dir(&dir.to_string_lossy(), Some(&home), None));
+        let name = path.file_name().map(|name| name.to_string_lossy()).unwrap_or_default();
+        div()
+            .id("listen-file")
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .py_1()
+            .text_xs()
+            .text_color(rgb(theme::MUTED))
+            .cursor_pointer()
+            .hover(|s| s.text_color(rgb(theme::TEXT)))
+            .child(div().min_w_0().overflow_hidden().child(format!("{}/", folder.unwrap_or_default())))
+            .child(div().flex_none().child(name.into_owned()))
+            .child(self.controls.mark("listen-file"))
+            .on_click(cx.listener(|this, _, window, cx| this.listen_open_file(window, cx)))
+    }
+
+    /// The file of the transcript shown: the one on's, else the finished one open read-only.
+    fn listen_shown_file(&self) -> Option<std::path::PathBuf> {
+        if self.model.listen.on.is_some() {
+            return self.listen_path().map(std::path::Path::to_path_buf);
+        }
+        Some(config::transcripts_dir()?.join(self.model.transcripts.open.as_ref()?))
+    }
+
     /// The user's click on the file's path: it opens read-only in a viewer. Only the user's: the
     /// viewer's pane would put the path on the socket, which never has it (`docs/ai/transcripts.md`).
     fn listen_open_file(&mut self, window: &Window, cx: &mut Context<Self>) {
@@ -1000,7 +1044,7 @@ impl Workspace {
             return cx.notify();
         }
         // Absolute: a relative OTTOSPACE_HOME writes to a relative path, and a viewer takes none.
-        let path = self.listen_path().and_then(|path| std::path::absolute(path).ok());
+        let path = self.listen_shown_file().and_then(|path| std::path::absolute(path).ok());
         let Some(path) = path.map(|path| path.to_string_lossy().into_owned()) else { return };
         if let Some(why) = crate::viewer::open_refusal(&path) {
             self.error = Some(why.into());
@@ -1027,7 +1071,9 @@ impl Workspace {
                 .on_click(cx.listener(|this, _, window, cx| this.rail_transcript(window, cx))),
             false => self.drawer_collapse("listen-collapse", cx),
         };
-        let header = header.child(collapse.ml_auto());
+        // Over the left rail: the sidebar's pin, beside the panes or over them, as a section.
+        let pin = self.model.tools_left().then(|| self.sidebar_pin_button(cx));
+        let header = header.child(div().ml_auto().flex().items_center().children(pin).child(collapse));
         let header = header.id("drawer-head");
         div()
             .id("listen")
@@ -1154,6 +1200,15 @@ impl Workspace {
             .child(div().flex_1().min_w_0().truncate().child(format!("{} · {when}", past.app)))
             .child(div().flex_none().text_xs().text_color(rgb(theme::MUTED)).child("read-only"))
             .child(self.controls.mark("listen-past-view"));
+        let file = self.listen_shown_file().map(|path| {
+            div()
+                .flex_none()
+                .flex()
+                .px_3()
+                .border_b_1()
+                .border_color(rgb(theme::BORDER))
+                .child(self.listen_file_row(&path, cx))
+        });
         let lines = self.listen_past.lines(name);
         let rows = lines.iter().map(|line| match line {
             PastLine::Heard { time, from, text } => {
@@ -1184,7 +1239,12 @@ impl Workspace {
             .flex_col()
             .gap_1()
             .children(rows);
-        Some(self.listen_panel(width, header, self.bars.area("listen-past", body, theme::RAISED), cx))
+        let body = div().flex_1().min_h_0().flex().flex_col().children(file).child(self.bars.area(
+            "listen-past",
+            body,
+            theme::RAISED,
+        ));
+        Some(self.listen_panel(width, header, body, cx))
     }
 
     /// "Transcribe a window…": the apps that can play sound, read off the main thread (in a test
@@ -1215,7 +1275,7 @@ impl Workspace {
     /// About once a second while the idle view shows: today's files of `transcripts_dir`, to
     /// the core when they changed. The open one's lines are read again with them.
     pub(crate) fn listen_read_past(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let idle = self.model.listen.shown && self.model.listen.on.is_none();
+        let idle = self.model.listen_shown() && self.model.listen.on.is_none();
         let Some(dir) = config::transcripts_dir().filter(|_| idle) else {
             // Shown again, it is all read and sent anew.
             self.listen_past = Past::default();
@@ -1289,6 +1349,14 @@ impl Workspace {
     /// `listen-menu`, `listen-file`, `listen-view`,
     /// `listen-idle`, the tab and space dots `listen-dot:space:<place>` or `listen-dot:tab:<id>`).
     /// Null outside a test run.
+    /// The recogniser hearing transcript `id`: the one its start chose, else (a test run's fixture)
+    /// the one the settings choose now. Shown as the file row's chip.
+    fn listen_ear(&self, id: &str) -> Option<Ear> {
+        let started = self.listen_feed.as_ref().filter(|feed| feed.id == id).and_then(|feed| feed.ear);
+        let starting = self.listen_starting.as_ref().filter(|(starting, _)| starting == id).map(|(_, ear)| *ear);
+        started.or(starting).or_else(|| Ear::chosen(&self.model.features).ok())
+    }
+
     pub(crate) fn listen_rects(&self) -> Option<BTreeMap<String, [f32; 4]>> {
         std::env::var_os("OTTOSPACE_E2E")?;
         Some(self.controls.drawn_with("listen").into_iter().map(|(id, bounds)| (id, rect(bounds))).collect())

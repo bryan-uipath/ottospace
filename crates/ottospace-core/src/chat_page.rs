@@ -446,6 +446,7 @@ pub struct CardView {
     /// How many more cards wait behind it.
     pub more: usize,
     pub allowable: bool,
+    pub can_note: bool,
     /// The Deny's words while the user writes them (`m`), drawn in the card.
     pub note: Option<Draft>,
 }
@@ -456,6 +457,7 @@ pub fn card(
     chat: &crate::model::chat::Chat,
     full: Option<&str>,
     note: Option<Draft>,
+    can_note: bool,
     repo: Option<&str>,
 ) -> Option<CardView> {
     let t = &chat.transcript;
@@ -488,6 +490,7 @@ pub fn card(
         why: why_asks(t, card),
         more: t.cards.len() - 1,
         allowable: card.allowable(),
+        can_note,
         note: note.filter(|_| chat.deny),
     })
 }
@@ -1039,7 +1042,10 @@ pub struct Head {
     pub readout: Readout,
     /// The task's letters (`Model::badges`), else the runner's.
     pub badge: String,
+    /// A task's name as its row says it, else its title.
     pub title: String,
+    /// Its prompt, under a name that is not it.
+    pub prompt: Option<String>,
     /// The title's hover: the title whole, then the agent's facts.
     pub tip: String,
     pub place: Option<Place>,
@@ -1708,7 +1714,7 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                 Some("allow") if card.allowable => CardAct::Allow,
                 Some("deny") => CardAct::Deny,
                 Some("all") if card.cut.is_some() => CardAct::All,
-                Some("note") if card.note.is_none() => CardAct::Note,
+                Some("note") if card.can_note && card.note.is_none() => CardAct::Note,
                 Some("send") if card.note.is_some() => CardAct::Send,
                 _ => return Err("not a button on show".into()),
             };
@@ -1909,7 +1915,7 @@ fn card_control(card: &CardView, name: &str) -> bool {
     match name {
         "chat-card" | "chat-card-payload" | "chat-allow" | "chat-deny" => true,
         "chat-show-all" => card.cut.is_some(),
-        "chat-deny-note" => card.note.is_none(),
+        "chat-deny-note" => card.can_note && card.note.is_none(),
         "deny-note" | "chat-deny-send" => card.note.is_some(),
         _ => false,
     }
@@ -2669,6 +2675,7 @@ mod tests {
             readout,
             badge: "FL".into(),
             title: "fix login".into(),
+            prompt: None,
             tip: String::new(),
             place: None,
             controls: vec![done],
@@ -2751,6 +2758,7 @@ mod tests {
             readout: readout(&t, 0),
             badge: "FL".into(),
             title: "fix login".into(),
+            prompt: None,
             tip: String::new(),
             place: None,
             controls: Vec::new(),
@@ -2812,6 +2820,7 @@ mod tests {
             why: None,
             more: 0,
             allowable: !cut,
+            can_note: true,
             note: note.then(|| Draft { text: String::new(), caret: 0, sel: [0, 0], marked: None, keys: true }),
         }
     }
@@ -2902,7 +2911,7 @@ mod tests {
     }
 
     fn drawn(chat: &crate::model::chat::Chat) -> CardView {
-        card(chat, None, None, Some("/r")).expect("a card")
+        card(chat, None, None, true, Some("/r")).expect("a card")
     }
 
     fn added(view: &CardView) -> Vec<String> {

@@ -159,7 +159,7 @@ impl Model {
         let now = self.now;
         let free = |id: TaskId| {
             let task = self.tasks.live(id).filter(|task| task.state != State::Done);
-            let snoozed = task.and_then(|task| task.snoozed_until).is_some_and(|until| until > now);
+            let snoozed = task.and_then(|task| self.back_at(task)).is_some_and(|until| until > now);
             task.is_some() && !snoozed && !self.put_away(id)
         };
         let card = |chat: &chat::Chat| {
@@ -604,7 +604,7 @@ impl Model {
     /// Decisions ends: its card closes, and a pane the person added goes with its tab to the card
     /// task's workspace (or, the task gone, to a workspace as a stray tab does), still on show. Else, on show, the tab it was opened
     /// from shows again (else its neighbour's); in the background nothing on show changes.
-    fn end_decisions(&mut self, effects: &mut Vec<Effect>) {
+    pub(super) fn end_decisions(&mut self, effects: &mut Vec<Effect>) {
         let run = self.decisions.take();
         let (from, task) = (run.as_ref().and_then(|run| run.from), run.and_then(|run| run.task));
         // A pane the person added stays on show, its tab a workspace's now: nothing moves under them.
@@ -1044,7 +1044,7 @@ mod tests {
         assert_eq!(m.decision_card(), Some((a, 1)));
         m.update(later);
         assert!(m.decisions.is_none(), "the last card dealt with");
-        assert_eq!(m.tasks.get(a).and_then(|t| t.snoozed_until), Some(10_000 + LATER_MS));
+        assert_eq!(m.tasks.get(a).and_then(|t| t.snoozed_until()), Some(10_000 + LATER_MS));
         // Next time: the skipped one, not the one put off.
         m.update(Action::DecisionsOpen);
         assert_eq!(queue(&m), [b]);

@@ -217,7 +217,7 @@ mod tests {
         assert_eq!((m.clone.is_none(), m.cloning.is_none()), (true, true));
         // Listed; the sidebar, closed as the dialog took the keyboard, is not opened by its end.
         assert!(m.repos.iter().any(|repo| repo.path == "/Users/me/code/hello"));
-        assert_eq!((m.sidebar, m.list), (None, None));
+        assert_eq!((m.sidebar(), m.list), (None, None));
     }
 
     /// A line that is no repository, or no folder to clone into: nothing runs, the dialog says why.
@@ -270,10 +270,10 @@ mod tests {
             m.update(Action::CloneChoose { index: None });
             m.update(Action::CloneClose { cancel });
             m.update(Action::ToggleSection { section: Section::Repos });
-            let before = (m.sidebar, m.list);
+            let before = (m.sidebar(), m.list);
             let effects = m.update(Action::CloneDone { id: 1, result: Ok(made()) }.sent_by(Origin::System));
             assert!(effects.contains(&Effect::Told { text: clone::CLONED.into() }), "{effects:?}");
-            assert_eq!((m.repos.len(), m.sidebar, m.list), (1, before.0, before.1), "{cancel}");
+            assert_eq!((m.repos.len(), m.sidebar(), m.list), (1, before.0, before.1), "{cancel}");
         }
         // Hidden: it goes on, and its end is a toast.
         let mut m = dialog("octo/hello");

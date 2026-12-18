@@ -7,7 +7,7 @@
 {"cmd":"open_file","path":"{ROOT}/notes.md"}
 {"until":"viewers.2.body","is":"markdown"}
 {"settle":300}
-{"click":"status:comment"}
+{"click":"top:comment"}
 {"cmd":"comment_input","input":{"at":[800,140]}}
 {"settle":500}
 {"cmd":"comment_input","input":{"click":"left"}}

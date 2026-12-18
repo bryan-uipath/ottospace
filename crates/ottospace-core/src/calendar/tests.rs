@@ -1061,14 +1061,14 @@ fn the_calendar_section_is_there_only_with_a_feed() {
     let mut m = Model::default();
     assert!(!m.sections().contains(&Section::Calendar));
     m.update(Action::ToggleSection { section: Section::Calendar });
-    assert_eq!(m.sidebar, None, "no feed: no section to open");
+    assert_eq!(m.sidebar(), None, "no feed: no section to open");
     m.update(
         Action::SetCalendar { on: true, notify: true, links_only: false, hide_free: false, colors: Vec::new() }
             .sent_by(Origin::System),
     );
     assert_eq!(m.sections()[..4], [Section::Repos, Section::Tasks, Section::Agents, Section::Calendar]);
     m.update(Action::ToggleSection { section: Section::Calendar });
-    assert_eq!(m.sidebar, Some(Section::Calendar));
+    assert_eq!(m.sidebar(), Some(Section::Calendar));
     // Not written to the layout: a build without the section could not read the file.
     assert_eq!(m.layout_file(&[], &[], 0).section, None);
     // The feed goes (a later start without it): the section closes.
@@ -1076,7 +1076,7 @@ fn the_calendar_section_is_there_only_with_a_feed() {
         Action::SetCalendar { on: false, notify: true, links_only: false, hide_free: false, colors: Vec::new() }
             .sent_by(Origin::System),
     );
-    assert_eq!(m.sidebar, None);
+    assert_eq!(m.sidebar(), None);
 }
 
 #[test]
@@ -1105,7 +1105,7 @@ fn the_sections_day_moves_by_key_or_click_from_anyone_and_opens_the_section() {
     let step = |step| Action::CalendarDay { step };
     // No feed: nothing moves, nothing opens.
     m.update(step(DayStep::Back));
-    assert_eq!((m.calendar.day, m.sidebar), (0, None));
+    assert_eq!((m.calendar.day, m.sidebar()), (0, None));
     m.update(
         Action::SetCalendar { on: true, notify: true, links_only: false, hide_free: false, colors: Vec::new() }
             .sent_by(Origin::System),
@@ -1115,7 +1115,7 @@ fn the_sections_day_moves_by_key_or_click_from_anyone_and_opens_the_section() {
     m.update(read.sent_by(Origin::System));
     // From the palette, with the section closed: it opens on the day before.
     m.update(step(DayStep::Back));
-    assert_eq!((m.calendar.day, m.sidebar), (-1, Some(Section::Calendar)));
+    assert_eq!((m.calendar.day, m.sidebar()), (-1, Some(Section::Calendar)));
     // In list mode (the user's opening's) the first row of the day shown is selected; a client's
     // key moves as the user's.
     m.update(step(DayStep::Today).sent_by(Origin::Socket));

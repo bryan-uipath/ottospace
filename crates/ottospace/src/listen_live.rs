@@ -1,7 +1,7 @@
 //! A transcript's real sound: the source pane's app's audio by ScreenCaptureKit
 //! (`ottospace_mac::app_audio`), and with `transcribe_mic` the user's microphone
-//! (`ottospace_mac::mic`, its lines `me`), each fed to its own recogniser the settings choose (`ear.rs`): Apple's
-//! on-device one (`ottospace_mac::speech`), or Whisper (`whisper.rs`).
+//! (`ottospace_mac::mic`, its lines `me`), each fed to its own recogniser the settings choose (`ear.rs`):
+//! Apple's on-device one (`ottospace_mac::speech`), Whisper (`whisper.rs`) or Parakeet (`parakeet.rs`).
 //! What the recogniser says and the sound's level wait here, on SCK's and the recogniser's
 //! threads, until the shell's next frame takes them (`listen.rs`): lines in its fixed-tick batch,
 //! the level for the meter alone.
@@ -20,7 +20,7 @@ use ottospace_mac::speech::{self, Status};
 
 use crate::dictate_live::Fed;
 use crate::ear::{Ear, Recogniser};
-use crate::{event_log, listen_meter, whisper};
+use crate::{event_log, listen_meter, speech_helper};
 
 /// How often the log counts what the stream gave; no sound in the first, from an app that was
 /// playing, is a `listen_quiet`.
@@ -104,14 +104,15 @@ pub(crate) fn available() -> Option<bool> {
 
 /// The model is ready, or why not: `Ok(false)` when it must be downloaded first. Off the main thread.
 pub(crate) fn ready(ear: Ear) -> Result<bool, String> {
-    if let Ear::Whisper(model) = ear {
-        let present = whisper::present(model);
+    if let Some(files) = ear.files() {
+        let present = files.present();
         if std::env::var_os("OTTOSPACE_E2E").is_some() && !present {
-            return Err("the whisper model is not here (a test run downloads none)".into());
+            return Err(files.not_here());
         }
         return Ok(present);
     }
-    let status = speech::status(None);
+    // A new process's answer: this one's can go stale (`speech_helper`).
+    let status = speech_helper::status()?;
     event_log::event("speech_ready", process_fields(serde_json::json!({ "status": format!("{status:?}") })));
     match status {
         Status::Installed => Ok(true),
@@ -128,16 +129,12 @@ pub(crate) fn ready(ear: Ear) -> Result<bool, String> {
     }
 }
 
-/// Asks the system to download the model (Whisper's: downloads it), and waits for it. Off the main thread.
+/// Asks the system to download the model (Whisper's or Parakeet's: downloads it), and waits for it. Off the main thread.
 pub(crate) fn install(ear: Ear) -> Result<(), String> {
-    if let Ear::Whisper(model) = ear {
-        return whisper::download(model);
+    if let Some(files) = ear.files() {
+        return crate::model_files::download(&files);
     }
-    let (send, receive) = std::sync::mpsc::channel();
-    speech::install(None, move |done| {
-        let _ = send.send(done);
-    });
-    receive.recv().map_err(|_| "the download did not answer".to_string())?
+    speech_helper::install()
 }
 
 impl Live {
@@ -147,8 +144,8 @@ impl Live {
         let taken = Arc::new(Mutex::new(Taken::default()));
         let counts = Arc::new(Counts::default());
         let rate = f64::from(app_audio::RATE);
-        let log = |why: speech::NotStarted| {
-            event_log::event("listen_failed", process_fields(serde_json::json!({ "why": why.code() })));
+        let log = |why: String| {
+            event_log::event("listen_failed", process_fields(serde_json::json!({ "why": why })));
         };
         // The mic first: its permission's question waits, and would shift the app's clock.
         let (mic_began, shift) = (Instant::now(), Arc::new(AtomicU64::new(0)));
@@ -158,7 +155,7 @@ impl Live {
             mic.inspect_err(lost).ok()
         });
         let heard = said(Speaker::Them, taken.clone(), counts.clone(), Arc::default());
-        let recogniser = Recogniser::new(ear, rate, heard, log)?;
+        let recogniser = Recogniser::apart(ear, rate, heard, log)?;
         let recogniser = Arc::new(recogniser);
         let (into, fed) = (taken.clone(), recogniser.clone());
         let counted = counts.clone();

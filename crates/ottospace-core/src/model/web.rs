@@ -217,6 +217,17 @@ pub fn address(typed: &str) -> Option<String> {
     web_url(&format!("{scheme}://{typed}"))
 }
 
+/// A typed `~/path` as the path in the user's folder `home`: `~/r/a.html` → `/Users/me/r/a.html`.
+/// None: a `~` path with no absolute home known (never sent to the web as `https://~/…`).
+fn in_home(typed: &str, home: Option<&str>) -> Option<String> {
+    let typed = typed.trim();
+    let tilde = typed.strip_prefix('~').is_some_and(|rest| rest.is_empty() || rest.starts_with('/'));
+    match home.filter(|home| home.starts_with('/')) {
+        Some(home) => Some(crate::settings::expand_home(typed, home)),
+        None => (!tilde).then(|| typed.to_string()),
+    }
+}
+
 impl Model {
     /// The user's ⌘B or ⌘⇧B (`axis` its way): a web pane beside the focused one, its address to
     /// type. ⌘B on a web pane: that pane's address.
@@ -287,7 +298,7 @@ impl Model {
     /// ↵ in the address: an address goes (`Effect::WebLoad`) and is the pane's; anything else
     /// leaves the field open, as typed, and the toast says why.
     pub(crate) fn web_address_submit(&mut self, pane: PaneId, typed: &str, effects: &mut Vec<Effect>) {
-        let Some(url) = address(typed) else {
+        let Some(url) = in_home(typed, self.home.as_deref()).and_then(|typed| address(&typed)) else {
             return effects.push(Effect::Notice { text: NOT_AN_ADDRESS.into() });
         };
         self.mark_input = None;
@@ -530,6 +541,28 @@ mod tests {
         // The page says it is there: kept.
         m.update(Action::WebAt { pane, url: file.clone() });
         assert_eq!(url(&m, pane), Some(file));
+        // A path in the user's folder as a chat writes it: `~/…`.
+        m.update(Action::SetTerminals { terminals: Vec::new(), home: Some("/Users/me".into()) });
+        m.update(Action::WebAddressEdit { pane });
+        m.update(Action::FieldEdit { edit: Edit::Insert(" ~/r/index.html".into()) });
+        let effects = m.update(Action::MarkSubmit);
+        assert!(
+            effects.contains(&Effect::WebLoad { pane, url: "file:///Users/me/r/index.html".into() }),
+            "{effects:?}"
+        );
+    }
+
+    #[test]
+    fn a_tilde_is_the_users_folder_only_as_a_paths_start() {
+        let home = Some("/Users/me");
+        assert_eq!(in_home("~/a b.html", home).as_deref(), Some("/Users/me/a b.html"));
+        assert_eq!(in_home("~", home).as_deref(), Some("/Users/me"));
+        assert_eq!(in_home("~bob/a.html", home).as_deref(), Some("~bob/a.html"));
+        assert_eq!(in_home("example.com/~/a", home).as_deref(), Some("example.com/~/a"));
+        // No absolute home: refused, never `https://~/a.html` or `https://example.org/a.html`.
+        assert_eq!(in_home("~/a.html", None), None);
+        assert_eq!(in_home("~/a.html", Some("example.org")), None);
+        assert_eq!(in_home("example.com", None).as_deref(), Some("example.com"));
     }
 
     #[test]

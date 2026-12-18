@@ -5,7 +5,8 @@
 {"commit":"repos/app"}
 {"cmd":"repo_add","path":"{ROOT}/repos/app"}
 {"until":"repos_bar.0"}
-{"click":"top:new_workspace"}
+{"cmd":"open_space","space":{"kind":"home"}}
+{"cmd":"key","keys":"cmd-t","as":"user"}
 {"cmd":"key","keys":"cmd-n","as":"user"}
 {"settle":1500}
 {"cmd":"key","keys":"t i d y space t h e space e 2 e space h e l p e r s space > a p p space","as":"user"}

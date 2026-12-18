@@ -543,6 +543,11 @@ impl Terminal {
         foreground.and_then(process::cwd).or_else(|| process::cwd(self.child as i32))
     }
 
+    /// The process started in the PTY: the root of everything run in it.
+    pub fn pid(&self) -> i32 {
+        self.child as i32
+    }
+
     /// The process in front of the shell, `None` at a prompt: a suspended job behind it is not.
     pub fn front_pid(&self) -> Option<i32> {
         let foreground = self.pty.as_ref().and_then(|pty| process::foreground(pty.as_fd()))?;
@@ -551,7 +556,15 @@ impl Terminal {
 
     /// The shell's own directory, whatever program is in front of it.
     pub fn shell_cwd(&self) -> Option<String> {
-        process::cwd(self.child as i32)
+        let child = self.child as i32;
+        // macOS login may wait for its shell. A foreground build can have its own cwd.
+        if process::name(child).as_deref() == Some("login") {
+            let children = process::children(child);
+            let [shell] = children.as_slice() else { return None };
+            process::cwd(*shell)
+        } else {
+            process::cwd(child)
+        }
     }
 
     /// Sends bytes to the shell, as if typed. Typing while scrolled back returns to the bottom.
@@ -1757,6 +1770,22 @@ fn paint_art(pieces: &[cell_art::Piece], origin: gpui::Point<Pixels>, color: Hsl
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    #[ignore = "macOS login shell with an isolated profile"]
+    fn follow_reads_the_login_shell_directory() {
+        let vars = [("ZDOTDIR", "/var/empty".into()), ("HISTFILE", "/dev/null".into())];
+        let terminal = Terminal::start(None, &vars, Some("/"), None).unwrap();
+        terminal.write(b"cd /private/tmp && (cd / && sleep 2)\r".to_vec());
+        let until = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < until {
+            if terminal.shell_cwd().as_deref() == Some("/private/tmp") && terminal.cwd().as_deref() == Some("/") {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        panic!("shell {:?}, foreground {:?}", terminal.shell_cwd(), terminal.cwd());
+    }
+
     /// The profile's own output before the mark is dropped, as are the shell's own variables;
     /// nothing until the end mark.
     #[test]
