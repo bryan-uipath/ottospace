@@ -226,10 +226,10 @@ mod tests {
         filed(&mut m, "tidy the e2e helpers", 6_000, true);
         tick(&mut m, 3_000);
         assert_eq!(m.awake.held, Hold::System, "awake, the screen free to lock");
-        m.update(Action::SetPower { power: Power::Battery }.sent_by(Origin::System));
+        m.update(Action::SetPower { power: Power::Battery, battery: None }.sent_by(Origin::System));
         assert_eq!(m.awake.held, Hold::None, "never on battery");
         // Its time passed with Later off: missed at the next step, never a hold of its own.
-        m.update(Action::SetPower { power: Power::Adapter }.sent_by(Origin::System));
+        m.update(Action::SetPower { power: Power::Adapter, battery: None }.sent_by(Origin::System));
         let flags = |on: &str| Action::SetFeatures { features: crate::features::Features::parse_list(on).unwrap() };
         m.update(flags("awake").sent_by(Origin::System));
         tick(&mut m, 6_000 + crate::awake::GRACE_MS + 1);

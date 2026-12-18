@@ -1450,9 +1450,11 @@ pub enum Action {
     /// Another app came to the front, or another Space shows, while the Curtain is up: the
     /// shell's alone.
     CurtainFrontLost,
-    /// The power source, at launch and on each change. The shell's alone.
+    /// The power source and the battery's charge (percent; None with no battery), at launch and
+    /// on each change. The shell's alone.
     SetPower {
         power: crate::awake::Power,
+        battery: Option<u8>,
     },
     /// Open the new-task box, with `text` already in it (an agent's draft for the user to edit).
     OpenCompose {
@@ -2839,6 +2841,12 @@ pub enum Action {
         runner: String,
         id: String,
     },
+    /// A session's tokens as tallied from its files: kept while History shows it. The shell's alone.
+    HistoryUsage {
+        runner: String,
+        id: String,
+        usage: crate::history::Tokens,
+    },
     /// The saved agents as last read (`~/.ottospace/agents`): who an `@name` of one starts. The shell's alone.
     SetSavedAgents {
         saved: Vec<agents::Saved>,
@@ -3944,6 +3952,7 @@ impl Action {
             | Action::SetSkills { .. }
             | Action::SetHistory { .. }
             | Action::HistoryOpen { .. }
+            | Action::HistoryUsage { .. }
             | Action::SetSavedAgents { .. }
             | Action::SetRoutineArms { .. }
             | Action::SetLaterArms { .. }
@@ -4224,7 +4233,9 @@ impl Action {
                 Some(Feature::Agents)
             }
             Action::ToggleSection { section: Section::Changes } => Some(Feature::Changes),
-            Action::ToggleSection { section: Section::History } | Action::HistoryOpen { .. } => {
+            Action::ToggleSection { section: Section::History }
+            | Action::HistoryOpen { .. }
+            | Action::HistoryUsage { .. } => {
                 Some(Feature::History)
             }
             Action::ChangesBase { .. } | Action::ChangesPr { .. } => Some(Feature::Changes),
@@ -4897,6 +4908,8 @@ pub enum Effect {
     },
     /// Bring ottospace back to the front: keys under the Curtain reach no hidden app.
     CurtainFront,
+    /// The Curtain's first-use note was shown: write `curtain_noted` in the settings file.
+    SaveCurtainNoted,
     /// The user's ☕ pick: write `awake` and `awake_unlocked` in the settings file.
     SaveAwake {
         mode: crate::awake::Saved,
@@ -6174,6 +6187,9 @@ pub struct Model {
     pub awake: crate::awake::Awake,
     /// The Curtain over ottospace while it is up (`curtain`). In the state: when, its prompt, its ask.
     pub curtain: Option<crate::curtain::Curtain>,
+    /// The Curtain's first-use note was shown once (`curtain_noted` in the settings).
+    #[serde(skip)]
+    pub curtain_noted: bool,
     /// The Skills section's list. Not in the state: names and paths are the user's (`skills_bar`).
     #[serde(skip)]
     pub skills: crate::skills::Skills,
@@ -6510,6 +6526,7 @@ impl Default for Model {
             zone: crate::later::Zone::default(),
             awake: crate::awake::Awake::default(),
             curtain: None,
+            curtain_noted: false,
             skills: crate::skills::Skills::default(),
             history: crate::history::History::default(),
             changes_bar: crate::changes::Changes::default(),
@@ -6782,7 +6799,7 @@ impl Model {
             Action::TalkToggle => Some(rail::DRAWER_USERS),
             Action::TalkWide => Some(overlay::WIDE_USERS),
             Action::SidebarPin => Some(crate::sidebar::PIN_USERS),
-            Action::TalkKeys { on: true } if self.listen_shown() => Some(rail::RAIL_USERS),
+            Action::TalkKeys { on: true } if self.listen.shown => Some(rail::RAIL_USERS),
             Action::TalkKeys { on: true } if self.talk.as_ref().is_some_and(|talk| !talk.open) => {
                 Some(rail::DRAWER_USERS)
             }
@@ -9231,6 +9248,13 @@ impl Model {
                     self.history.open = Some((runner, id));
                 }
             }
+            // Kept only for the session History shows: a late tally of another is dropped.
+            Action::HistoryUsage { runner, id, usage } => {
+                let key = (runner, id);
+                if self.history.open.as_ref() == Some(&key) {
+                    self.history.usage = Some((key, usage));
+                }
+            }
             Action::SessionsRange { range } => self.sessions_range = range,
             // List mode's selection stays on its row, or goes to the routine whose runs folded away.
             Action::RoutineRuns { name } => {
@@ -10591,14 +10615,17 @@ impl Model {
                 self.awake.unlocked = on;
                 self.save_awake(effects);
             }
-            Action::CurtainDraw { now } => self.curtain_draw(now),
+            Action::CurtainDraw { now } => self.curtain_draw(now, effects),
             Action::CurtainStir { now } => self.curtain_stir(now, effects),
             // The user's own made-up answer lifts nothing: only the system's.
             Action::CurtainAnswer { since, ok } if !self.by_user => self.curtain_answer(since, ok, effects),
             Action::CurtainAnswer { .. } => {}
             Action::CurtainFrontLost if !self.by_user => self.curtain_front_lost(effects),
             Action::CurtainFrontLost => {}
-            Action::SetPower { power } if !self.by_user => self.awake.power = power,
+            Action::SetPower { power, battery } if !self.by_user => {
+                self.awake.power = power;
+                self.awake.battery = battery;
+            }
             Action::SetPower { .. } => {}
             // Only the instance that runs routines (it holds their folder) pauses them.
             Action::RoutinesPause { on, now } => {
@@ -11471,7 +11498,7 @@ impl Model {
     /// Only the same conversation, and not under a transcript shown since (it holds the drawer).
     fn keys_closed(&mut self, effects: &mut Vec<Effect>) {
         let over = self.keys_over_talk.take();
-        if over.is_some() && over.as_ref() == self.talk.as_ref().map(|talk| &talk.task) && !self.listen_shown() {
+        if over.is_some() && over.as_ref() == self.talk.as_ref().map(|talk| &talk.task) && !self.listen.shown {
             self.talk_keys(true, effects);
         }
     }
@@ -13720,6 +13747,13 @@ impl Model {
         shown && self.history.open.as_ref().is_some_and(|(r, i)| (r, i) == (runner, id))
     }
 
+    /// The session History's look shows, open: the shell tallies its tokens while it does.
+    pub fn history_looked(&self) -> Option<&crate::sessions::Found> {
+        let talk = self.talk.as_ref().filter(|talk| talk.open && self.history_inspects(&talk.task))?;
+        let (runner, id) = self.session_of(&talk.task)?;
+        self.history.find(&runner, &id)
+    }
+
     pub fn history_shown(&self) -> Vec<&crate::sessions::Found> {
         let shown = self.history.listed.iter().filter(|s| !self.is_hidden(&s.runner, &s.id));
         shown.take(crate::history::MAX_HISTORY).collect()
@@ -14582,6 +14616,7 @@ impl Model {
             self.dispatcher_mode = dispatcher_mode(started);
             self.listen.mic = started.transcribe_mic.unwrap_or(true);
             self.desktop.arrange = started.desktop_arrange.unwrap_or(true);
+            self.curtain_noted = started.curtain_noted.unwrap_or(false);
         }
         // A dismissed line that is fixed, or says something else now, is dismissed no more.
         let line = self.settings_file.line();
@@ -14599,6 +14634,7 @@ impl Model {
         self.opacity = settings.opacity();
         self.listen.mic = settings.transcribe_mic.unwrap_or(true);
         self.city_beside_task = settings.city_beside_task.unwrap_or(true);
+        self.curtain_noted = settings.curtain_noted.unwrap_or(false);
         // For app panes from now: a level set is kept.
         self.agent.default = settings.agent_mode.unwrap_or(crate::agent_mode::Level::Act);
         self.desktop.arrange = settings.desktop_arrange.unwrap_or(true);
@@ -15907,6 +15943,7 @@ mod tests {
         Action::SetSkills { .. },
         Action::SetHistory { .. },
         Action::HistoryOpen { .. },
+        Action::HistoryUsage { .. },
         Action::SetSavedAgents { .. },
         Action::RestoreProjects { .. },
         Action::ProjectOpen { .. },
@@ -16489,6 +16526,7 @@ mod tests {
             Action::SetSkills { on: true, dir: None, listed: Vec::new() },
             Action::SetHistory { on: true, listed: Vec::new() },
             Action::HistoryOpen { runner: "claude".into(), id: "h".into() },
+            Action::HistoryUsage { runner: "claude".into(), id: "h".into(), usage: Default::default() },
             Action::SetSavedAgents { saved: Vec::new(), dir: None },
             Action::RoutineRun { name: "ci".into() },
             Action::RoutineRunOpen { task: 1 },
@@ -16515,7 +16553,7 @@ mod tests {
             Action::CurtainStir { now: 0 },
             Action::CurtainAnswer { since: 0, ok: true },
             Action::CurtainFrontLost,
-            Action::SetPower { power: crate::awake::Power::Battery },
+            Action::SetPower { power: crate::awake::Power::Battery, battery: Some(15) },
             Action::RoutineArmsChanged,
             Action::RoutineVerdict { task: 1, text: None, report: None },
             Action::RestoreProjects { placed: Vec::new(), used: Vec::new() },

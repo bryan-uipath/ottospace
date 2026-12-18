@@ -174,6 +174,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
     routines_bar: { on: false, paused: false, rows: [] },
     skills_bar: { on: false, workspace: false, rows: [] },
     history_bar: { on: false, rows: [] },
+    history_usage: null,
     agents_bar: { on: false, rows: [] },
     changes_bar: {
       on: false,
@@ -218,6 +219,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
     ax_mode_rects: null,
     curtain_covers: null,
     curtain_guard: null,
+    curtain_drawn: null,
     clip_lights: null,
     heading_rects: null,
     marks: [],

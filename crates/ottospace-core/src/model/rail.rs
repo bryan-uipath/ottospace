@@ -81,11 +81,11 @@ impl Model {
         tasks.map(|id| RailItem::Task { id }).chain(transcript).collect()
     }
 
-    /// The item the drawer shows, while there is a rail: the transcript while it is shown, else
-    /// the task in front.
+    /// The item the drawer shows, while there is a rail: the transcript while it is shown there, else
+    /// the task in front. One over the left rail is not the drawer's.
     pub fn rail_selected(&self) -> Option<RailItem> {
         let rail = self.rail_items_of(self.space());
-        let shown = match self.listen_shown() {
+        let shown = match self.listen.shown {
             true => Some(RailItem::Transcript),
             false => self.front(self.space()).map(|id| RailItem::Task { id }),
         };
@@ -159,8 +159,8 @@ impl Model {
         let boxed = self.compose.is_some() || self.welcome_shown();
         let talk = self.talk.as_ref().is_some_and(|talk| talk.open);
         self.rail_selected().filter(|item| match item {
-            RailItem::Transcript => self.listen_shown() && !taken,
-            RailItem::Task { .. } => !self.listen_shown() && !taken && !boxed && talk,
+            RailItem::Transcript => self.listen.shown && !taken,
+            RailItem::Task { .. } => !self.listen.shown && !taken && !boxed && talk,
         })
     }
 
@@ -198,7 +198,8 @@ impl Model {
                 self.show_listen(true);
             }
             RailItem::Task { id } => {
-                self.show_listen(false);
+                // The drawer's transcript gives way; one over the left rail stays, as a section does.
+                self.listen.shown = false;
                 self.set_front(id);
                 if let Some(talk) = &mut self.talk {
                     talk.open = true;
@@ -289,9 +290,19 @@ mod tests {
         // Pinned, a click outside leaves the transcript open, as a section.
         m.update(Action::OverlayDismiss);
         assert!(m.transcript_left());
-        // A client's section would take the pinned transcript's place: refused.
-        let toggle = Action::ToggleSection { section: Section::Tasks };
-        assert_eq!(m.refusal(&toggle, Origin::Socket), Some(crate::sidebar::DOCKED_USERS));
+        // A client's section takes the pinned transcript's place, as another section's: it stays open.
+        m.update(Action::ToggleSection { section: Section::Tasks }.sent_by(Origin::Socket));
+        assert_eq!((m.sidebar(), m.transcript_left()), (Some(Section::Tasks), false));
+        m.update(Action::ListenShow { on: true });
+        // As a section: the new-task box leaves it, and the drawer's toggle folds the box alone; again,
+        // the box is back.
+        m.update(Action::OpenCompose { text: "draft".into() });
+        assert!(m.transcript_left() && !m.drawer_collapsed());
+        m.update(Action::TalkToggle);
+        assert_eq!((m.transcript_left(), m.folded), (true, Some(Folded::Box)));
+        m.update(Action::TalkToggle);
+        assert!(m.transcript_left() && m.compose.is_some());
+        m.update(Action::CloseCompose);
         // Nor does a client's box close it: the panes would move.
         m.update(Action::OpenCompose { text: "two".into() }.sent_by(Origin::Socket));
         assert!(m.transcript_left());
@@ -305,7 +316,28 @@ mod tests {
         m.update(Action::TalkToggle);
         assert!(m.transcript_left());
         m.update(Action::TalkCycle { delta: 1 });
-        assert_eq!((m.listen_shown(), m.rail_selected()), (false, Some(task(1))));
+        // The next task is the drawer's: the transcript stays, as a section would.
+        assert_eq!((m.listen_shown(), m.rail_selected()), (true, Some(task(1))));
+    }
+
+    /// Over the left rail the transcript is a section's peer: the user's new-task box leaves it
+    /// floating, as it leaves a section; a click outside closes either.
+    #[test]
+    fn with_tabs_in_panes_the_new_task_box_leaves_the_transcript_as_a_section() {
+        let mut m = Model::default();
+        m.update(Action::SetFeatures { features: Features::all().with(Feature::PlaceBox, false) });
+        m.update(Action::ListenFixture.sent_by(Origin::System));
+        for left in [None, Some(Section::Tasks)] {
+            match left {
+                None => m.update(Action::ListenShow { on: true }),
+                Some(section) => m.update(Action::ToggleSection { section }),
+            };
+            m.update(Action::OpenCompose { text: "draft".into() });
+            assert_eq!((m.sidebar(), m.transcript_left()), (left, left.is_none()));
+            m.update(Action::CloseCompose);
+            m.update(Action::OverlayDismiss);
+            assert!(m.on_left.is_none());
+        }
     }
 
     #[test]

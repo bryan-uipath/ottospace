@@ -220,6 +220,9 @@ pub struct Settings {
     /// Stay awake's Keep screen unlocked (default on).
     #[serde(default)]
     pub awake_unlocked: Option<bool>,
+    /// The Curtain's first-use note (it is not a lock) was shown. Written when it is.
+    #[serde(default)]
+    pub curtain_noted: Option<bool>,
     /// Which sessions Elsewhere lists: `today`, `week` (default), `month` or `all`. Set by hand:
     /// nothing on screen picks it.
     #[serde(default)]
@@ -961,6 +964,8 @@ fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
         // Told to the core again on each good read.
         awake: _,
         awake_unlocked: _,
+        // Told to the core again on each good read.
+        curtain_noted: _,
         sessions_range: _,
         calendar_ics,
         calendar_workday,

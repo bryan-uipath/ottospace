@@ -82,13 +82,13 @@ impl Model {
 
     /// The drawer shows the transcript only while nothing that takes keys is in it: the new-task
     /// box, the conversation with the keyboard and the editor take it back, so no key goes unseen.
-    /// Over the left rail (`tools_left`) the conversation is in its pane, beside it: it hides none.
+    /// Over the left rail (`tools_left`) nothing hides it, as nothing hides a section.
     pub(crate) fn listen_hidden(&self) -> bool {
-        // Pinned there, it is beside the panes as a section is: what the drawer holds hides none.
-        if self.tools_left() && self.sidebar_pinned {
+        // Over the left rail it is a section's peer, not the drawer's: what the drawer holds hides none.
+        if self.tools_left() {
             return false;
         }
-        let talk = self.talk.as_ref().is_some_and(|talk| talk.keys) && !self.tools_left();
+        let talk = self.talk.as_ref().is_some_and(|talk| talk.keys);
         self.compose.is_some() || talk || self.editing.is_some()
     }
 

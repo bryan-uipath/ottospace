@@ -28,13 +28,92 @@ pub struct Reader {
     shown: Arc<AtomicBool>,
     last: Option<u64>,
     open: bool,
+    /// The tokens of the session History's look shows, tallied on a thread of its own.
+    tally: Option<Tally>,
+}
+
+/// A session's files tallied (`ottospace_sessions::tally`), again as they grow, until dropped.
+struct Tally {
+    key: (String, String),
+    read: Receiver<ottospace_core::history::Tokens>,
+    stop: Arc<AtomicBool>,
+}
+
+/// How often a shown session's files are tallied again, and how much of each at once.
+const TALLY_MS: u64 = 2000;
+const TALLY_BUDGET: u64 = 8 << 20;
+
+impl Drop for Tally {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
+impl Tally {
+    fn start(found: &Found, dirs: ConfigDirs) -> Option<Self> {
+        let runner = ottospace_core::runner::RunnerId::named(&found.runner)?;
+        let (key, cwd) = ((found.runner.clone(), found.id.clone()), std::path::PathBuf::from(&found.cwd));
+        let (send, read) = channel();
+        let stop = Arc::new(AtomicBool::new(false));
+        let (stopped, id) = (stop.clone(), found.id.clone());
+        std::thread::spawn(move || {
+            let Some(reader) = ottospace_sessions::reader(runner, &dirs) else { return };
+            let (mut session, mut tally) = (None, ottospace_sessions::tally::Reader::default());
+            let mut sent = None;
+            while !stopped.load(Ordering::Relaxed) {
+                let find = || reader.sessions(std::slice::from_ref(&cwd)).ok()?.into_iter().find(|s| s.id == id);
+                session = session.or_else(find);
+                let mut more = false;
+                if let Some(at) = &session {
+                    match tally.advance(reader.as_ref(), at, TALLY_BUDGET) {
+                        Ok(read) => {
+                            more = !read.caught_up;
+                            // Sent once whole, then on each change (over batches, compactions too).
+                            let now = (!more).then(|| usage(&tally.tally)).filter(|now| sent.as_ref() != Some(now));
+                            if let Some(now) = now {
+                                if send.send(now.clone()).is_err() {
+                                    return;
+                                }
+                                sent = Some(now);
+                                ottospace_mac::wake::post();
+                            }
+                        }
+                        // Its file moved: found again at the next look.
+                        Err(_) => session = None,
+                    }
+                }
+                if !more {
+                    std::thread::sleep(std::time::Duration::from_millis(TALLY_MS));
+                }
+            }
+        });
+        Some(Self { key, read, stop })
+    }
+}
+
+/// A tally as the core keeps it.
+fn usage(tally: &ottospace_sessions::tally::Tally) -> ottospace_core::history::Tokens {
+    use ottospace_core::history::{ModelTokens, Tokens};
+    let models = tally.models.iter().map(|((model, sub), u)| ModelTokens {
+        model: model.clone(),
+        sub: *sub,
+        input: u.input,
+        cached: u.cached,
+        cache_write: u.cache_write,
+        output: u.output,
+    });
+    let mut skills: Vec<(String, u32)> = tally.skills.iter().map(|(name, n)| (name.clone(), *n)).collect();
+    skills.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    let compactions = tally.compactions.clone();
+    let (steps, context, window) = (tally.steps.clone(), tally.context, tally.window);
+    Tokens { models: models.collect(), steps, compactions, skills, context, window }
 }
 
 impl Reader {
     pub fn new() -> Self {
         let shown = Arc::new(AtomicBool::new(false));
         let dirs = config::session_dirs();
-        Self { on: dirs.is_some(), dirs, asks: None, reads: None, shown, last: None, open: false }
+        Self { on: dirs.is_some(), dirs, asks: None, reads: None, shown, last: None, open: false, tally: None }
     }
 
     /// Asks for a read, starting the thread the first time.
@@ -109,6 +188,23 @@ impl Workspace {
             self.dispatch(Action::SetHistory { on, listed }, Origin::System, window, cx);
             cx.notify();
         }
+        self.tick_history_tally(window, cx);
+    }
+
+    /// Tallies the session History's look shows, while it does; gives the core each tally.
+    fn tick_history_tally(&mut self, window: &gpui::Window, cx: &mut Context<Self>) {
+        let looked = self.model.history_looked().filter(|_| self.history.on).cloned();
+        let key = looked.as_ref().map(|found| (found.runner.clone(), found.id.clone()));
+        if self.history.tally.as_ref().map(|tally| &tally.key) != key.as_ref() {
+            // Its config folders, read for each new tally (`ConfigDirs` is no `Clone`).
+            self.history.tally = looked.and_then(|found| Tally::start(&found, config::session_dirs()?));
+        }
+        let Some(tally) = &self.history.tally else { return };
+        if let Some(usage) = tally.read.try_iter().last() {
+            let (runner, id) = tally.key.clone();
+            self.dispatch(Action::HistoryUsage { runner, id, usage }, Origin::System, window, cx);
+            cx.notify();
+        }
     }
 
     /// The History section: one row a session, newest first: a dot (lit while it works), its title
@@ -144,6 +240,49 @@ impl Workspace {
         let list = div().id("history").flex_1().flex().flex_col().p_2().overflow_y_scroll();
         let list = list.track_scroll(&self.list_scroll).children(empty).children(drawn);
         self.bars.tracked("history", list, &self.list_scroll, theme::RAISED).min_h(gpui::px(0.))
+    }
+
+    /// Over History's look: each model's tokens, the context of each request as bars (a
+    /// compaction a mark before the bar it came before), the context used, the skills called.
+    pub(crate) fn history_usage_strip(&self, subject: &ottospace_core::talk::Subject) -> Option<gpui::Div> {
+        let usage = self.model.history.open_usage()?;
+        // The most bars: more requests fold into them, a bucket's most (`Usage::bars`).
+        const BARS: usize = 120;
+        const HIGH: f32 = 24.;
+        let (bars, marks) = usage.bars(BARS);
+        let mut row = div().w_full().flex().items_end().gap(gpui::px(1.)).h(gpui::px(HIGH));
+        let cut = || div().w(gpui::px(2.)).h_full().bg(rgb(theme::SNEAK));
+        let len = bars.len();
+        for (at, bar) in bars.into_iter().enumerate() {
+            row = row.children(marks.contains(&at).then(cut));
+            let high = (bar * HIGH).max(1.);
+            row = row.child(div().flex_1().max_w(gpui::px(10.)).h(gpui::px(high)).bg(rgb(theme::PRIMARY)).opacity(0.7));
+        }
+        row = row.children(marks.contains(&len).then(cut));
+        let estimated = self.model.runner_of(subject).is_some_and(|runner| !runner.spec().disk.window);
+        let text = |line: String| div().w_full().child(line);
+        Some(
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .children(usage.lines().into_iter().map(text))
+                .child(row)
+                .children(usage.context_line(estimated).map(text))
+                .children(usage.skills_line().map(text))
+                .child(mark(&self.marks, Mark::HistoryUsage)),
+        )
+    }
+
+    /// History's look's tokens as the state gives them: numbers only, and where the strip was drawn.
+    pub(crate) fn history_usage(&self) -> serde_json::Value {
+        // Null once the look closes (the drawer folded): its tally stops.
+        let looked = self.model.history_looked().is_some();
+        let Some(usage) = self.model.history.open_usage().filter(|_| looked) else { return serde_json::Value::Null };
+        let mut state = serde_json::json!(usage.state());
+        state["rect"] = serde_json::json!(self.marks.borrow().get(&Mark::HistoryUsage).copied().map(rect));
+        state
     }
 
     /// The section as the state gives it: no title, model or path, only each row's runner, when it

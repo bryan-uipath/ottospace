@@ -16,6 +16,7 @@ use crate::compose::{Known, Names, PathFound, SkillName};
 use crate::dictation::{Ended, Press};
 use crate::features::{self, Feature, Features};
 use crate::fuzz::{self, Rng};
+use crate::history::{ModelTokens, Tokens};
 use crate::ics::Show;
 use crate::layout_file;
 use crate::listen::Heard;
@@ -1733,7 +1734,10 @@ const MAKERS: &[Make] = &[
     |g| Action::CurtainStir { now: g.time() },
     |g| Action::CurtainAnswer { since: g.m.curtain.map_or(0, |c| c.since), ok: g.rng.coin() },
     |_| Action::CurtainFrontLost,
-    |g| Action::SetPower { power: g.rng.pick(&[crate::awake::Power::Adapter, crate::awake::Power::Battery]) },
+    |g| Action::SetPower {
+        power: g.rng.pick(&[crate::awake::Power::Adapter, crate::awake::Power::Battery]),
+        battery: g.rng.pick(&[None, Some(5), Some(19), Some(20), Some(80)]),
+    },
     |g| {
         let named: Vec<Option<String>> = g.m.tasks.list.iter().map(|t| t.project.clone()).collect();
         let project =
@@ -2716,6 +2720,27 @@ const MAKERS: &[Make] = &[
         let real: Vec<(String, String)> = g.m.history.listed.iter().map(|s| (s.runner.clone(), s.id.clone())).collect();
         let (runner, id) = g.one_of(&real, |g| (g.runner(), g.name(SESSIONS)));
         Action::HistoryOpen { runner, id }
+    },
+    |g| {
+        let real: Vec<(String, String)> = g.m.history.listed.iter().map(|s| (s.runner.clone(), s.id.clone())).collect();
+        let (runner, id) = g.one_of(&real, |g| (g.runner(), g.name(SESSIONS)));
+        let model = |g: &mut Gen<'_>| ModelTokens {
+            model: g.name(&["claude-opus-5-5", "gpt-6"]),
+            sub: g.rng.coin(),
+            input: g.time(),
+            cached: g.time(),
+            cache_write: g.rng.coin().then(|| g.time()),
+            output: g.time(),
+        };
+        let usage = Tokens {
+            models: (0..g.rng.below(3)).map(|_| model(g)).collect(),
+            steps: (0..g.rng.below(4)).map(|_| g.time()).collect(),
+            compactions: (0..g.rng.below(2)).map(|_| g.rng.below(5)).collect(),
+            skills: (0..g.rng.below(2)).map(|_| (g.name(&["review"]), g.rng.below(3) as u32)).collect(),
+            context: g.rng.coin().then(|| g.time()),
+            window: g.rng.coin().then(|| g.time()),
+        };
+        Action::HistoryUsage { runner, id, usage }
     },
     |g| {
         // Saved agents of the pool's names: a runner and model, ottobot's form, none, or one that is no name.
@@ -3717,10 +3742,11 @@ fn check_reorder(m: &Model) -> Result<(), String> {
 }
 
 fn check(m: &Model) -> Result<(), String> {
-    // The Curtain up keeps the display on and unlocked, whatever Stay awake says.
+    // The Curtain up keeps the display on and unlocked, whatever Stay awake says, but on a low battery.
     ensure!(
         m.curtain.is_none()
             || !m.features.on(crate::features::Feature::Curtain)
+            || m.curtain_below_floor()
             || m.awake.held == crate::awake::Hold::Unlocked,
         "the Curtain is up but {:?} is held",
         m.awake.held
@@ -5874,18 +5900,15 @@ impl Run {
             let opened = collapsed_was && !m.drawer_collapsed() && !m.unpaned(paned_was.as_ref()) && !undrawn;
             ensure!(!opened, "{action:?} from {origin:?} opened the drawer overlay");
         }
-        // Pinned, no client or timer moves the panes by opening or closing the sidebar; a restore may,
-        // and a section gone (its flag off, no feed) closes it.
+        // Pinned, no client or timer moves the panes by opening or closing the sidebar, a section or
+        // the transcript (swapping one for another moves none); a restore may, and a section gone
+        // (its flag off, no feed) closes it, as tabs in panes turned off takes the transcript to the drawer.
         let gone = section_was.is_some_and(|section| !m.sections().contains(&section));
+        let open_was = sidebar_was || transcript_was;
         if origin != Origin::User && !m.restores_pinned(&action) && pinned_was && m.sidebar_pinned && !gone {
             ensure!(
-                sidebar_was == m.sidebar().is_some(),
+                open_was == m.on_left.is_some() || (transcript_was && tabs_were != m.tools_left()),
                 "{action:?} from {origin:?} opened or closed the pinned sidebar"
-            );
-            // Pinned, the transcript over the left rail docks too: it moves the panes the same.
-            ensure!(
-                transcript_was == m.transcript_left() || tabs_were != m.tools_left(),
-                "{action:?} from {origin:?} showed or hid the pinned transcript"
             );
         }
         // The overview is a view: its steps add, close and move no tab or pane. Only the user opens
@@ -6332,6 +6355,9 @@ impl Run {
             && !m.features.on(crate::features::Feature::PaneTabs)
             && folded_was != transcript
             && m.folded == transcript;
+        // Nor the transcript over the left rail moved into the drawer as tabs in panes go off: shown
+        // there, it is the drawer's selection (it was no rail item's before).
+        let moved_in = transcript_was && !m.features.on(crate::features::Feature::PaneTabs) && m.listen.shown;
         if let (of, Some(item)) = &rail_before
             && origin != Origin::User
             && m.space() == of
@@ -6340,6 +6366,7 @@ impl Run {
             && m.editing.is_none()
             && !keyed_unpaned
             && !unleft
+            && !moved_in
         {
             ensure!(m.rail_selected() == Some(*item), "{origin:?}'s {action:?} moved the rail from {item:?}");
         }
@@ -8019,6 +8046,11 @@ impl Run {
                     user && matches!(action, Action::CurtainStir { .. }) && m.curtain.is_some_and(|c| c.asking),
                     "{origin:?}'s {action:?} asked to lift the Curtain"
                 ),
+                // Said once, as the Curtain is drawn with its note.
+                Effect::SaveCurtainNoted => ensure!(
+                    user && matches!(action, Action::CurtainDraw { .. }) && m.curtain.is_some_and(|c| c.note),
+                    "{origin:?}'s {action:?} wrote curtain_noted"
+                ),
                 // Brought back in front only by the system: another app came forward, or macOS's no.
                 Effect::CurtainFront => ensure!(
                     origin == Origin::System
@@ -8764,6 +8796,8 @@ fn code(sent: &Envelope) -> String {
         "Ref",
         "PageStop",
         "Anchored",
+        "Tokens",
+        "ModelTokens",
     ];
     const ENUM_OF: &[(&str, &str)] = &[
         ("when", "crate::later::When"),
@@ -9529,7 +9563,8 @@ fn pane_tabs_off_keeps_the_transcript_shown_in_the_drawer() {
     ] {
         m.update(action);
     }
-    assert_eq!((m.transcript_left(), m.rail_selected()), (true, Some(RailItem::Transcript)));
+    // Over the left rail it is no drawer's selection; in the drawer again, it is.
+    assert_eq!((m.transcript_left(), m.rail_selected()), (true, None));
     m.update(set_features(&[]).sent_by(Origin::System));
     assert_eq!((m.listen_shown(), m.drawer_collapsed(), m.rail_selected()), (true, false, Some(RailItem::Transcript)));
 }

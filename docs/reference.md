@@ -1522,8 +1522,10 @@ with both collapsed, so opening either moves nothing. Each is for a quick look o
   restart opens). Only the user pins it. `layout.json` keeps the pin;
   the state's `sidebar_pinned` says it, and `overlays.sidebar` is its rect beside the panes. A
   client's opening or closing of it is refused: the panes would move.
-- With tabs in panes the transcript, over the left rail, has the same pin: pinned, it docks beside
-  the panes and a click outside leaves it open.
+- With tabs in panes the transcript, over the left rail, is a section's peer: one at a time with the
+  sections, the same pin (pinned, it docks beside the panes and a click outside leaves it open; a
+  client may put a section in its place, as in another section's), and the new-task box, the editor
+  and ⌘⇧R leave it as they leave a section. Hidden, it goes on transcribing.
 - ⌘N's box (and +'s) floats centred over the dimmed panes, not in the drawer (the canvas
   "NewTaskFly"). ↵ starts the task and the box grows into the drawer as its conversation, which
   takes keys at once; ⇧↵, ⌘↵ and Esc fade it; a click outside folds it into the drawer's rail,
@@ -1616,7 +1618,7 @@ first. Again while that tab is open brings it forward; quitting the editor close
 you open it: a socket client's ⌘, does nothing. Open at quit, it comes back at the next start,
 the editor running again ([Restoring the layout](#restoring-the-layout)).
 
-A change is read when the file is saved: what is wrong in it is said in a toast (`settings.json:3:1 trailing comma`, or the first of several and how many more) and the last good settings stay, until it is right again. Then `worktrees_dir`, `clone_dir`, `transcripts_dir`, `transcribe_mic`, `projects_dir`, `repos_prs`, `windows`, `capture`, `wheel_to_apps`, `workbook_scrollback_lines`, `default_agent`, `agent_commands`, `account_switch`, `conversation_view`, `session_quiet_minutes`, `tasks_view`, `awake`, `awake_unlocked`, `sessions_range`, `calendar_notify`, `calendar_notify_for`, `calendar_hide_free`, `calendar_colors`, `city_folder_colors`, `city_exclude`, `city_draw`, `opacity`, `city_beside_task` and `features` apply at once; any other key changed says "restart to apply" with its name, in muted text: information, not an error (`repos` only when changed by hand: the app's own writes are already applied). Removing the file goes back to the defaults.
+A change is read when the file is saved: what is wrong in it is said in a toast (`settings.json:3:1 trailing comma`, or the first of several and how many more) and the last good settings stay, until it is right again. Then `worktrees_dir`, `clone_dir`, `transcripts_dir`, `transcribe_mic`, `projects_dir`, `repos_prs`, `windows`, `capture`, `wheel_to_apps`, `workbook_scrollback_lines`, `default_agent`, `agent_commands`, `account_switch`, `conversation_view`, `session_quiet_minutes`, `tasks_view`, `awake`, `awake_unlocked`, `curtain_noted`, `sessions_range`, `calendar_notify`, `calendar_notify_for`, `calendar_hide_free`, `calendar_colors`, `city_folder_colors`, `city_exclude`, `city_draw`, `opacity`, `city_beside_task` and `features` apply at once; any other key changed says "restart to apply" with its name, in muted text: information, not an error (`repos` only when changed by hand: the app's own writes are already applied). Removing the file goes back to the defaults.
 
 
 ```json
@@ -1679,6 +1681,7 @@ A change is read when the file is saved: what is wrong in it is said in a toast 
 | `tasks_view` | How the Tasks section groups: `state` or `project`. Written when you pick one in the section's header | `state` |
 | `awake` | Stay awake (`awake` flag): `auto` (while an agent works or a run is due within 12 hours, on the adapter) or `off`. A timed On is not kept | `auto` |
 | `awake_unlocked` | Stay awake keeps the display on and the screen from locking while it holds; `false`: only sleep is stopped | `true` |
+| `curtain_noted` | The Curtain's one-time note (it is not a lock: Force Quit gets past it, ⌃⌘Q locks your Mac) was shown. Written when the first Curtain is drawn; `false` shows it again | `false` |
 | `sessions_range` | Which sessions Elsewhere lists: `today`, `week` (7 days), `month` (30 days) or `all`. Set by hand: nothing on screen picks it | `week` |
 | `capture_key` | The key that captures the pane in use, from any app: modifiers (`ctrl`, `alt`, `cmd`, `shift`) and a key, with `-` between them. `"off"`: no key. `OTTOSPACE_CAPTURE_KEY` wins over it. Not `ctrl-alt-space`: macOS uses it to change the input source | `ctrl-alt-cmd-space` |
 | `return_double_cmd` | ⌘ tapped twice, alone, takes the keyboard back from any app, as the return key does ([the return key](#the-return-key)). `false`: only F18. Read at start | `true` |
@@ -1779,7 +1782,10 @@ then does nothing (a toast says so). A preference is a normal setting.
   asks, its sheet's app is in front: the covers go just under its sheet, still over the Dock and
   menu bar when the sheet is above them (its level is logged, `curtain_sheet`); a sheet not found
   within a second, under it whatever its level. A click on it brings ottospace forward, so keys go
-  to it. Not a lock (design: [proposals.md](ai/curtain/proposals.md)).
+  to it. On battery below 20% it holds the Mac awake no more (it may sleep and lock) and says
+  `⌃⌘Q locks it`. Its words move a little each minute so nothing burns in (still under Reduce
+  Motion). The first one ever says once that it is not a lock: Force Quit gets past it, ⌃⌘Q locks
+  your Mac (`curtain_noted`). Not a lock (design: [proposals.md](ai/curtain/proposals.md)).
 
 ### Decisions
 
@@ -1969,9 +1975,15 @@ works), its title (else its repository) and how long ago; its hover gives the re
 model and when it was last active. Sessions you hid stay hidden. Read only while the section is open
 (on opening, then every 10 s), from what `sessions` reads; with `"sessions": false` there is no
 cell. A click or ↵ on a row shows its transcript read-only, as Elsewhere's open places one (the
-drawer, or a pane with `pane_tabs`): nothing resumes, no Take over, its images not copied. Its
-tokens are planned ([history.md](ai/history.md)). The state's `history_bar` gives `on` and each row's `runner`,
-`last_activity`, `titled` and rect, never a title, model or path.
+drawer, or a pane with `pane_tabs`): nothing resumes, no Take over, its images not copied. Over it,
+its tokens, tallied from its files (sub-agents' too) every 2 s while it shows: each model's prompt
+tokens (fresh, read from the cache, written to it: Claude Code only) and replies; the context of each
+request as bars, a compaction an amber mark; the context used (Claude Code's window is estimated);
+and the skills it called. Tokens only, no cost ([history.md](ai/history.md)). The state's
+`history_bar` gives `on` and each row's `runner`, `last_activity`, `titled` and rect, never a title,
+model or path; `history_usage` the look's numbers (`models`, `sub_models`, `fresh`, `cached`,
+`cache_write`, `output`, `steps`, `compactions`, `skill_calls`, `context`, `window`, `rect`), never a
+model's or skill's name.
 
 ### Changes
 

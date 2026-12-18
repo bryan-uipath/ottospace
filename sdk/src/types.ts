@@ -1318,6 +1318,28 @@ export interface HistoryBar {
   rows: HistoryRow[];
 }
 
+/** The tokens of the session History's look shows. Numbers only: never a model's or skill's name. */
+export interface HistoryUsage {
+  /** The main loop's models, and the sub-agents'. */
+  models: number;
+  sub_models: number;
+  /** Prompt tokens neither read from nor written to the cache. */
+  fresh: number;
+  cached: number;
+  /** Null: not recorded (Codex). */
+  cache_write: number | null;
+  output: number;
+  /** The main loop's requests, and its compactions. */
+  steps: number;
+  compactions: number;
+  skill_calls: number;
+  /** The context after the last request, and the window when known. */
+  context: number | null;
+  window: number | null;
+  /** Where its strip was drawn. */
+  rect: Rect | null;
+}
+
 export interface HistoryRow {
   /** Its runner: `claude`, `codex`. */
   runner: string;
@@ -2980,6 +3002,8 @@ export interface Snapshot {
   routines_bar: RoutinesBar;
   skills_bar: SkillsBar;
   history_bar: HistoryBar;
+  /** Null while History's look shows no tallied session. */
+  history_usage: HistoryUsage | null;
   agents_bar: AgentsBar;
   changes_bar: ChangesBar;
   /** Decisions filed from any source. Null only from an older build with `decision_sources` off. */
@@ -3028,6 +3052,9 @@ export interface Snapshot {
   /** Test runs only, while the Curtain is up: the presentation options its guard would set (bits of
    * `NSApplicationPresentationOptions`) and its covers' window level. Else null. */
   curtain_guard: { options: number; level: number; all_spaces: boolean } | null;
+  /** Test runs only, while the Curtain is up: its first-use `note`, the `low_battery` line, and its
+   * words' `drift` from the middle (points). Else null. */
+  curtain_drawn: { note: boolean; low_battery: boolean; drift: [number, number] } | null;
   /** Test runs only: what a copy or paste lights while its notice shows (the pulse is its first
    * 600 ms): cells (row, first column, last column) or the pane's border (`ring`). Else null. */
   clip_lights: { cells: Array<[number, number, number]>; ring: boolean } | null;
