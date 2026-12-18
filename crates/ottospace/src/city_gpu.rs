@@ -1111,8 +1111,9 @@ fn cap(block: &Block) -> f32 {
     (side * 0.25).min((block.max[1] - block.min[1]) / 3.)
 }
 
-fn bytes(values: &[f32]) -> Vec<u8> {
-    values.iter().flat_map(|v| v.to_ne_bytes()).collect()
+/// `values` as the GPU reads them, in place: no copy (a byte at a time cost half a dev build's picture).
+fn bytes(values: &[f32]) -> &[u8] {
+    bytemuck::cast_slice(values)
 }
 
 fn buffer(device: &wgpu::Device, values: &[f32], usage: wgpu::BufferUsages) -> wgpu::Buffer {
