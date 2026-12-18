@@ -189,6 +189,8 @@ import type {
   ProjectRow,
   RoutinesBar,
   SkillsBar,
+  HistoryBar,
+  HistoryRow,
   AgentsBar,
   AgentRow,
   SkillRow,
@@ -2094,6 +2096,21 @@ function skillsBar(value: unknown, at: string): SkillsBar {
   };
 }
 
+function historyBar(value: unknown, at: string): HistoryBar {
+  const o = fields(value, at);
+  return { on: bool(o.on, `${at}.on`), rows: list(historyRow)(o.rows, `${at}.rows`) };
+}
+
+function historyRow(value: unknown, at: string): HistoryRow {
+  const o = fields(value, at);
+  return {
+    runner: str(o.runner, `${at}.runner`),
+    last_activity: orNull(num)(o.last_activity, `${at}.last_activity`),
+    titled: bool(o.titled, `${at}.titled`),
+    row: orNull(rect)(o.row, `${at}.row`),
+  };
+}
+
 function agentsBar(value: unknown, at: string): AgentsBar {
   const o = fields(value, at);
   return { on: bool(o.on, `${at}.on`), rows: list(agentRow)(o.rows, `${at}.rows`) };
@@ -3468,6 +3485,7 @@ export function snapshot(value: unknown): Snapshot {
     projects_bar: projectsBar(o.projects_bar, "projects_bar"),
     routines_bar: routinesBar(o.routines_bar, "routines_bar"),
     skills_bar: skillsBar(o.skills_bar, "skills_bar"),
+    history_bar: historyBar(o.history_bar, "history_bar"),
     agents_bar: agentsBar(o.agents_bar, "agents_bar"),
     changes_bar: changesBar(o.changes_bar, "changes_bar"),
     // Null from an older build with `decision_sources` off.

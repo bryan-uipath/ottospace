@@ -2697,6 +2697,8 @@ const MAKERS: &[Make] = &[
         let listed = (0..g.rng.below(5)).map(|_| skill(g)).collect();
         Action::SetSkills { on: g.rng.coin(), dir: g.rng.coin().then(|| "/r".to_string()), listed }
     },
+    // A few found sessions, some listed already, or sessions not read at all.
+    |g| Action::SetHistory { on: g.rng.coin(), listed: (0..g.rng.below(5)).map(|_| g.found()).collect() },
     |g| {
         // Saved agents of the pool's names: a runner and model, ottobot's form, none, or one that is no name.
         let models = [None, Some("gpt-6-astra"), Some("claude/opus@high"), Some("--yolo")];
@@ -3905,6 +3907,13 @@ fn check(m: &Model) -> Result<(), String> {
     let order: Vec<_> = m.skills.listed.iter().map(|s| (s.scope, s.runner)).collect();
     ensure!(order.is_sorted(), "skills out of order: {order:?}");
 
+    // History is open, or has the rail's keyboard, only while sessions are read; newest first.
+    let history_shown =
+        m.sidebar == Some(Section::History) || m.rail_focus == Some(zones::RailFocus::Left(Section::History));
+    ensure!(!history_shown || m.history.on, "the History section with no sessions read");
+    let newest: Vec<_> = m.history.listed.iter().map(|s| std::cmp::Reverse(s.last_activity)).collect();
+    ensure!(newest.is_sorted() && newest.len() <= crate::history::MAX_HISTORY, "history out of order");
+
     // The Calendar is open, or has the rail's keyboard, only while a feed is set.
     let calendar_shown =
         m.sidebar == Some(Section::Calendar) || m.rail_focus == Some(zones::RailFocus::Left(Section::Calendar));
@@ -4945,6 +4954,18 @@ fn but_talks(m: &Model, (panes, tabs): &PanesHeld) -> PanesHeld {
     };
     let tabs = tabs.iter().map(|(tab, ids)| (*tab, kept(ids)));
     (panes, tabs.filter(|(_, ids)| !ids.is_empty()).collect())
+}
+
+/// The panes held now, less the city a new task opened beside its conversation
+/// (`city_beside_task`): a start moves no pane but adds that one.
+fn started_panes(m: &Model, (before, _): &PanesHeld) -> PanesHeld {
+    let new_city = |id: &PaneId| {
+        m.city_beside_task && m.pane(*id).is_some_and(|p| p.kind == Kind::City) && !before.iter().any(|p| p.id == *id)
+    };
+    let panes = m.panes.iter().filter(|p| !new_city(&p.id)).cloned().collect();
+    let tabs =
+        tab_panes_by_id(m).into_iter().map(|(tab, ids)| (tab, ids.into_iter().filter(|id| !new_city(id)).collect()));
+    (panes, tabs.collect())
 }
 
 fn tab_panes_by_id(m: &Model) -> Vec<(u32, Vec<PaneId>)> {
@@ -6303,7 +6324,7 @@ impl Run {
                 "{origin:?}'s {action:?} joined a task to a workspace"
             );
             if starts {
-                let now = (m.panes.clone(), tab_panes_by_id(m));
+                let now = started_panes(m, &panes_before);
                 ensure!(
                     but_talks(m, &now) == but_talks(m, &panes_before),
                     "{action:?} joined a task to a workspace and moved or closed a pane"
@@ -6339,7 +6360,7 @@ impl Run {
                 "{origin:?}'s {action:?} bound a workspace"
             );
             if starts {
-                let now = (m.panes.clone(), tab_panes_by_id(m));
+                let now = started_panes(m, &panes_before);
                 ensure!(
                     but_talks(m, &now) == but_talks(m, &panes_before),
                     "{action:?} bound a workspace and moved or closed a pane"
@@ -13568,6 +13589,27 @@ fn a_run_ended_with_a_skipped_card_left_closes_its_tab() {
             control: true,
         })),
         Action::TaskTalk { id: 4 }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// With tabs in panes, the user's new task in an empty workspace opened its city beside its
+/// conversation (`city_beside_task`, #1090): taken for a pane moved by binding (seed 568).
+#[test]
+fn a_new_tasks_city_beside_its_conversation_is_no_pane_moved() {
+    let repos = vec![Repo { name: "app".into(), path: "/code/app".into(), branch: None, worktrees: vec![] }];
+    let added = Action::WorktreeAdded {
+        repo: "/code/app".into(),
+        path: "/code/app-2".into(),
+        asked: "/code/app".into(),
+        fresh: true,
+        repos,
+    };
+    replay(&[
+        added.into(),
+        set_features(&["pane_tabs"]).into(),
+        Action::RepoClick { path: "/code/app".into(), axis: Axis::Right }.into(),
+        Action::TaskFromLine { line: "x".into(), known: Known::default(), open: true, body: None, by: None }.into(),
     ])
     .unwrap();
 }

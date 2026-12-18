@@ -23,6 +23,7 @@ const DIFF_COMMENTS: (&str, &str) = ("OTTOSPACE_FEATURES", "diff_comments");
 const SIDE_QUESTIONS: (&str, &str) = ("OTTOSPACE_FEATURES", "side_questions");
 const LATER: (&str, &str) = ("OTTOSPACE_FEATURES", "later");
 const AWAKE: (&str, &str) = ("OTTOSPACE_FEATURES", "awake");
+const HISTORY: (&str, &str) = ("OTTOSPACE_FEATURES", "history");
 
 /// A running ottospace on a private socket. Killed on drop, so a failed assert leaves no window.
 struct Otto {
@@ -28190,6 +28191,54 @@ fn the_skills_section_lists_made_up_skills_by_runner_links_dimmed_and_a_click_op
     assert_eq!(otto.call(json!({"cmd": "state"}))["skills_bar"]["on"], false);
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The History section (`history`): the listed repository's past sessions, Claude Code's and
+/// Codex's, newest first, read only while it is open. Never a title, model or path in the state.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_history_section_lists_a_repositorys_past_sessions_newest_first() {
+    let home = user_folder("history", "{}").canonicalize().unwrap();
+    let (app, claude, codex) = (home.join("app"), home.join("claude"), home.join("codex"));
+    fake_repo(&app);
+    // Claude Code's, written a minute ago; Codex's, an hour ago.
+    let id = "11111111-1111-4111-8111-111111111111";
+    let transcript = claude.join("projects").join(ottospace_sessions::claude::slug(&app)).join(format!("{id}.jsonl"));
+    session_fixture(&format!("claude/projects/-work-app/{id}.jsonl"), &transcript, &app, Duration::from_secs(60));
+    let rollout = "sessions/2026/11/12/rollout-2026-11-12T09-30-00-c0de0001-0000-4000-8000-000000000001.jsonl";
+    session_fixture(&format!("codex/{rollout}"), &codex.join(rollout), &app, Duration::from_secs(3600));
+    let dirs = json!({"claude": [claude], "codex": codex});
+    let settings = json!({"repos": [app], "sessions": true, "session_dirs": dirs, "restore_layout": false});
+    std::fs::write(home.join("settings.json"), settings.to_string()).unwrap();
+    let otto = Otto::launch_with("history-1", &[("OTTOSPACE_HOME", home.to_str().unwrap()), HISTORY]);
+
+    // On, nothing read before the section opens.
+    assert_eq!(otto.call(json!({"cmd": "state"}))["history_bar"], json!({"on": true, "rows": []}));
+    otto.call(json!({"cmd": "section", "section": "history"}));
+    let rows = otto.wait_for("two sessions drawn", |o| {
+        let rows = o.call(json!({"cmd": "state"}))["history_bar"]["rows"].as_array()?.clone();
+        (rows.len() == 2 && rows.iter().all(|row| !row["row"].is_null())).then_some(rows)
+    });
+    let runners: Vec<&str> = rows.iter().map(|r| r["runner"].as_str().unwrap()).collect();
+    assert_eq!(runners, ["claude", "codex"], "newest first");
+    assert!(rows[0]["last_activity"].as_u64() > rows[1]["last_activity"].as_u64());
+    assert_eq!(rows[0]["titled"], true);
+    assert!(rect(&rows[0]["row"])[1] < rect(&rows[1]["row"])[1], "drawn in order");
+    let state = otto.call(json!({"cmd": "state"})).to_string();
+    assert!(!state.contains("Greet the user") && !state.contains("Say hello"), "no title in the state");
+    drop(otto);
+
+    // The flag off: no cell, and the section answers so.
+    let otto = Otto::launch_with("history-2", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
+    let reply = otto.raw(&json!({"cmd": "section", "section": "history"}).to_string());
+    assert!(reply.to_string().contains("feature off: history"), "{reply}");
+    drop(otto);
+    // Sessions off: none read, no cell.
+    std::fs::write(home.join("settings.json"), json!({"repos": [app], "sessions": false}).to_string()).unwrap();
+    let otto = Otto::launch_with("history-3", &[("OTTOSPACE_HOME", home.to_str().unwrap()), HISTORY]);
+    assert_eq!(otto.call(json!({"cmd": "state"}))["history_bar"], json!({"on": false, "rows": []}));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
 }
 
 /// The Changes section (`changes`, ⌘⇧G): the workspace checkout's staged, unstaged and untracked

@@ -712,6 +712,8 @@ pub enum Section {
     Skills,
     /// The workspace checkout's changes: local, then its branch's from its base (`changes`).
     Changes,
+    /// The listed repositories' past agent sessions, newest first. Only while sessions are read.
+    History,
 }
 
 impl Section {
@@ -722,6 +724,7 @@ impl Section {
             Section::Routines => Some(Feature::Routines),
             Section::Skills => Some(Feature::Skills),
             Section::Changes => Some(Feature::Changes),
+            Section::History => Some(Feature::History),
             Section::Projects | Section::Marks | Section::Tasks | Section::Repos | Section::Calendar => None,
         }
     }
@@ -738,6 +741,7 @@ impl Section {
             Section::Calendar => "calendar",
             Section::Marks => "marks",
             Section::Changes => "changes",
+            Section::History => "history",
         }
     }
 
@@ -753,12 +757,13 @@ impl Section {
             Section::Calendar => "Calendar",
             Section::Marks => "Marks",
             Section::Changes => "Changes",
+            Section::History => "History",
         }
     }
 
     /// Drawn in the left rail's foot, the tools, under its divider: not a place of work.
     pub fn tool(self) -> bool {
-        matches!(self, Section::Skills | Section::Calendar | Section::Marks | Section::Changes)
+        matches!(self, Section::Skills | Section::Calendar | Section::Marks | Section::Changes | Section::History)
     }
 }
 
@@ -2775,6 +2780,12 @@ pub enum Action {
         dir: Option<String>,
         listed: Vec<crate::skills::Skill>,
     },
+    /// Sessions can be read (`on`), and the listed repositories' sessions as last read (none until
+    /// a read): the History section's list. The shell's alone.
+    SetHistory {
+        on: bool,
+        listed: Vec<crate::sessions::Found>,
+    },
     /// The saved agents as last read (`~/.ottospace/agents`): who an `@name` of one starts. The shell's alone.
     SetSavedAgents {
         saved: Vec<agents::Saved>,
@@ -3866,6 +3877,7 @@ impl Action {
             | Action::SetRoutines { .. }
             | Action::SetRoutineNotes { .. }
             | Action::SetSkills { .. }
+            | Action::SetHistory { .. }
             | Action::SetSavedAgents { .. }
             | Action::SetRoutineArms { .. }
             | Action::SetLaterArms { .. }
@@ -4141,6 +4153,7 @@ impl Action {
                 Some(Feature::Agents)
             }
             Action::ToggleSection { section: Section::Changes } => Some(Feature::Changes),
+            Action::ToggleSection { section: Section::History } => Some(Feature::History),
             Action::ChangesBase { .. } | Action::ChangesPr { .. } => Some(Feature::Changes),
             Action::DiffCommentQuote { .. }
             | Action::DiffCommentsAnchored { .. }
@@ -4578,6 +4591,7 @@ impl Action {
             | Action::SetProjects { .. }
             | Action::SetRoutines { .. }
             | Action::SetSkills { .. }
+            | Action::SetHistory { .. }
             | Action::SetSavedAgents { .. }
             | Action::SetRoutineArms { .. }
             | Action::RoutineArmsChanged
@@ -6076,6 +6090,9 @@ pub struct Model {
     /// The Skills section's list. Not in the state: names and paths are the user's (`skills_bar`).
     #[serde(skip)]
     pub skills: crate::skills::Skills,
+    /// The History section's list. Not in the state: titles and paths are the user's (`history_bar`).
+    #[serde(skip)]
+    pub history: crate::history::History,
     /// The Changes section's local files and ticks. Not in the state: paths are the user's (`changes_bar`).
     #[serde(skip)]
     pub changes_bar: crate::changes::Changes,
@@ -6406,6 +6423,7 @@ impl Default for Model {
             zone: crate::later::Zone::default(),
             awake: crate::awake::Awake::default(),
             skills: crate::skills::Skills::default(),
+            history: crate::history::History::default(),
             changes_bar: crate::changes::Changes::default(),
             filed: crate::filed::Filed::default(),
             focus: crate::focus::Focus::default(),
@@ -8680,6 +8698,8 @@ impl Model {
             Action::ToggleSection { section: Section::Routines } if !self.routines.on() => {}
             // Nor Skills without a home.
             Action::ToggleSection { section: Section::Skills } if !self.skills.on => {}
+            // Nor History while no session is read.
+            Action::ToggleSection { section: Section::History } if !self.history.on => {}
             // The bar is ottospace's own UI, so using it takes the keyboard back.
             Action::ToggleSection { section } => {
                 self.leave(effects);
@@ -9255,7 +9275,8 @@ impl Model {
                     }
                 }
                 Some(ListRow::Agent(key)) => self.agent_fold(&key, None),
-                Some(ListRow::RoutineFile(_)) | None => {}
+                // ↵ on a past session: nothing yet; it opens read-only later (`docs/ai/history.md`).
+                Some(ListRow::RoutineFile(_) | ListRow::Past(..)) | None => {}
             },
             Action::ListSnooze { until } => {
                 if let Some(id) = self.selected_task() {
@@ -9828,7 +9849,7 @@ impl Model {
             Action::ListUndo
                 if matches!(
                     self.sidebar,
-                    Some(Section::Projects | Section::Routines | Section::Skills | Section::Changes)
+                    Some(Section::Projects | Section::Routines | Section::Skills | Section::Changes | Section::History)
                 ) => {}
             Action::ListUndo => self.later_undo(),
             Action::MarkRemove { mark } => {
@@ -10403,6 +10424,12 @@ impl Model {
                 self.skills.set(dir, listed);
                 if !on {
                     self.section_gone(Section::Skills);
+                }
+            }
+            Action::SetHistory { on, listed } => {
+                self.history.set(on, listed);
+                if !on {
+                    self.section_gone(Section::History);
                 }
             }
             Action::SetSavedAgents { saved, dir } => (self.saved_agents, self.agents_dir) = (saved, dir),
@@ -12192,6 +12219,7 @@ impl Model {
             Section::Projects => self.projects.on,
             Section::Routines => self.routines.on(),
             Section::Skills => self.skills.on,
+            Section::History => self.history.on,
             _ => true,
         };
         zones::SECTIONS.into_iter().filter(|s| set(s) && flagged(s)).collect()
@@ -13546,6 +13574,11 @@ impl Model {
         Some((at, at.needs(self.now, self.session_quiet_ms)?)).filter(|(at, _)| self.in_pane_live(at))
     }
 
+    /// The History section's sessions as drawn: those the user hid left out.
+    pub fn history_shown(&self) -> Vec<&crate::sessions::Found> {
+        self.history.listed.iter().filter(|s| !self.is_hidden(&s.runner, &s.id)).collect()
+    }
+
     /// True if the user hid the session and it stays hidden: until it asks again in a new turn,
     /// never within `MIN_HIDE_MS` (`Hidden::holds`).
     fn is_hidden(&self, runner: &str, id: &str) -> bool {
@@ -13865,7 +13898,13 @@ impl Model {
         let (shown, out): (Vec<&Found>, Vec<&Found>) = listed.partition(|s| s.in_range(range, now, day));
         let collapsed = self.collapsed.contains(&Heading::Sessions);
         let drawn = shown.iter().filter(|_| !collapsed);
-        let row = |s: &&Found| sessions::Row {
+        let rows = drawn.map(|s| self.found_row(s)).collect();
+        sessions::Bar { count: shown.len(), total: shown.len() + out.len(), range, collapsed, rows }
+    }
+
+    /// A found session's row, as Elsewhere and History draw it.
+    fn found_row(&self, s: &Found) -> sessions::Row {
+        sessions::Row {
             runner: s.runner.clone(),
             id: s.id.clone(),
             name: self.session_name(s),
@@ -13876,9 +13915,12 @@ impl Model {
             quoted_title: s.title.clone(),
             model: s.model.clone(),
             waits_for: self.waiting(&s.runner, &s.id).map(|(_, w)| w),
-        };
-        let rows = drawn.map(row).collect();
-        sessions::Bar { count: shown.len(), total: shown.len() + out.len(), range, collapsed, rows }
+        }
+    }
+
+    /// The History section's rows, as drawn.
+    pub fn history_rows(&self) -> Vec<sessions::Row> {
+        self.history_shown().into_iter().map(|s| self.found_row(s)).collect()
     }
 
     /// The listed repositories' names, as the Repos section orders them: the Project view's order.
@@ -14045,6 +14087,9 @@ impl Model {
                 rows
             }
             Some(Section::Skills) => self.skills.list_rows(),
+            Some(Section::History) => {
+                self.history_shown().into_iter().map(|s| ListRow::Past(s.runner.clone(), s.id.clone())).collect()
+            }
             Some(Section::Agents) => self.personas().into_iter().flat_map(|p| p.rows()).collect(),
             Some(Section::Changes) => {
                 self.changes_files().into_iter().map(|((area, path), _)| ListRow::Change(area, path)).collect()
@@ -15693,6 +15738,7 @@ mod tests {
         Action::SetProjects { .. },
         Action::SetRoutines { .. },
         Action::SetSkills { .. },
+        Action::SetHistory { .. },
         Action::SetSavedAgents { .. },
         Action::RestoreProjects { .. },
         Action::ProjectOpen { .. },
@@ -16263,6 +16309,7 @@ mod tests {
             Action::SetProjects { on: true, listed: Vec::new() },
             Action::SetRoutines { dir: Some("/r".into()), listed: Vec::new(), broken: Vec::new() },
             Action::SetSkills { on: true, dir: None, listed: Vec::new() },
+            Action::SetHistory { on: true, listed: Vec::new() },
             Action::SetSavedAgents { saved: Vec::new(), dir: None },
             Action::RoutineRun { name: "ci".into() },
             Action::RoutineRunOpen { task: 1 },

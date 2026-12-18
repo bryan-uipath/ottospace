@@ -122,6 +122,7 @@ mod freeze;
 mod give_back;
 mod goto;
 mod highlight;
+mod history;
 mod home;
 mod inspector;
 mod key_use;
@@ -635,6 +636,7 @@ impl AssetSource for Assets {
             "icons/projects.svg" => Some(include_bytes!("../assets/icons/projects.svg")),
             "icons/routines.svg" => Some(include_bytes!("../assets/icons/routines.svg")),
             "icons/skills.svg" => Some(include_bytes!("../assets/icons/skills.svg")),
+            "icons/history.svg" => Some(include_bytes!("../assets/icons/history.svg")),
             "icons/agents.svg" => Some(include_bytes!("../assets/icons/agents.svg")),
             "icons/changes.svg" => Some(include_bytes!("../assets/icons/changes.svg")),
             "icons/calendar.svg" => Some(include_bytes!("../assets/icons/calendar.svg")),
@@ -794,7 +796,7 @@ pub(crate) fn rail_id(label: &str) -> String {
 }
 
 /// Rail sections in order, with their icon and label.
-const SECTIONS: [(Section, &str, &str); 9] = [
+const SECTIONS: [(Section, &str, &str); 10] = [
     (Section::Repos, "icons/repos.svg", "Repos"),
     (Section::Projects, "icons/projects.svg", "Projects"),
     (Section::Tasks, "icons/tasks.svg", "Tasks"),
@@ -804,6 +806,7 @@ const SECTIONS: [(Section, &str, &str); 9] = [
     (Section::Calendar, "icons/calendar.svg", "Calendar"),
     (Section::Marks, "icons/marks.svg", "Marks"),
     (Section::Changes, "icons/changes.svg", "Changes"),
+    (Section::History, "icons/history.svg", "History"),
 ];
 
 /// A small label shown when the pointer rests on a rail icon.
@@ -854,6 +857,8 @@ enum Mark {
     Routine(usize),
     /// A row of the Skills section, by its place in the list.
     Skill(usize),
+    /// A row of the History section, by its place in the list.
+    Past(usize),
     /// A row of the Agents section, a persona's or a task's, by its place in the list.
     AgentRow(usize),
     /// A row of the Changes section, by its place in the list.
@@ -1433,6 +1438,8 @@ struct Workspace {
     routines: routines::Reader,
     /// Reads the skills folders while the Skills section is open.
     skills: skills::Reader,
+    /// Lists the listed repositories' sessions while the History section is open.
+    history: history::Reader,
     /// Reads the workspace checkout's `git status` for the Changes section.
     changes: changes::Reader,
     pr_note: Option<&'static str>,
@@ -2033,6 +2040,7 @@ impl Workspace {
                         this.tick_projects(window, cx);
                         this.tick_routines(window, cx);
                         this.tick_skills(window, cx);
+                        this.tick_history(window, cx);
                         this.tick_changes(window, cx);
                         if ticks.every(60, 30) {
                             this.read_heads(cx);
@@ -2287,6 +2295,7 @@ impl Workspace {
             projects: projects::Reader::new(),
             routines: routines::Reader::new(),
             skills: skills::Reader::new(),
+            history: history::Reader::new(),
             changes: changes::Reader::new(),
             pr_note: None,
             repo_pulse_frames: Cell::default(),
@@ -5443,6 +5452,9 @@ impl Workspace {
             // The Skills section (`skills`): `on` while there is a home, `workspace` while the
             // workspace has a folder, and each row's runner, scope, `linked`, `broken` and rect.
             "skills_bar": self.skills_bar(),
+            // The History section (`history`): `on` while sessions are read, and each row's runner,
+            // `last_activity`, `titled` and rect. Never a title, model or path.
+            "history_bar": self.history_bar(),
             "agents_bar": self.agents_bar(),
             // The Changes section (`changes`): `on`, `checkout` while the workspace has one Repos
             // lists, `pr`, the branch's read, and each row's area, status, `read` and rect. Never a path.
@@ -8079,6 +8091,7 @@ impl Workspace {
             Section::Projects => self.render_projects_section(cx).into_any_element(),
             Section::Routines => self.render_routines_section(cx).into_any_element(),
             Section::Skills => self.render_skills_section(cx).into_any_element(),
+            Section::History => self.render_history_section(cx).into_any_element(),
             Section::Agents => self.render_agents_section(cx).into_any_element(),
             Section::Changes => self.render_changes_section(cx).into_any_element(),
         });
@@ -11652,6 +11665,7 @@ impl Render for Workspace {
                     | Mark::Checkout(_)
                     | Mark::Routine(_)
                     | Mark::Skill(_)
+                    | Mark::Past(_)
                     | Mark::BarHeader
                     | Mark::TasksDot
                     | Mark::Tab(_)

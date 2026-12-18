@@ -1304,6 +1304,24 @@ export interface SkillRow {
   row: Rect | null;
 }
 
+export interface HistoryBar {
+  /** Sessions are read and the `history` flag is on. */
+  on: boolean;
+  /** The listed repositories' past sessions, newest first. Never a title, model or path. */
+  rows: HistoryRow[];
+}
+
+export interface HistoryRow {
+  /** Its runner: `claude`, `codex`. */
+  runner: string;
+  /** When its file last changed (ms since 1970). */
+  last_activity: number | null;
+  /** It has a title; else the row says its repository. */
+  titled: boolean;
+  /** Where it was drawn, while the section shows it. */
+  row: Rect | null;
+}
+
 export interface AgentsBar {
   /** The `agents` flag is on. */
   on: boolean;
@@ -2946,6 +2964,7 @@ export interface Snapshot {
   projects_bar: ProjectsBar;
   routines_bar: RoutinesBar;
   skills_bar: SkillsBar;
+  history_bar: HistoryBar;
   agents_bar: AgentsBar;
   changes_bar: ChangesBar;
   /** Decisions filed from any source. Null only from an older build with `decision_sources` off. */
