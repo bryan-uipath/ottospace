@@ -969,7 +969,7 @@ impl Workspace {
         cx.stop_propagation();
     }
 
-    /// A click on a link: a web page in a pane (⌘: the default browser), a file of
+    /// A click on a link: a web page in a pane (⌘: the default browser), an HTML file in a pane, a file of
     /// the repository (or of the viewed file's folder) revealed in Finder; with ⌘ (`cmd`), a text
     /// or markdown file opens in the viewer instead (`viewer::opens_on_click`). Only the user's
     /// click, and only what `links::target` gave; a file is checked again with its links
@@ -989,18 +989,18 @@ impl Workspace {
         let test = std::env::var_os("OTTOSPACE_E2E").is_some();
         match target {
             // The core decides, as for a terminal's link: a pane beside, or with ⌘ the browser.
-            Target::Web(url) => {
+            // A local HTML file too, as if typed in a web pane's address: never the browser.
+            Target::Web(_) | Target::Page(_) => {
                 self.drawer.opened.push("web");
                 let pane = match of {
                     Links::File { pane, .. } => Some(*pane),
                     Links::Chat(_) => None,
                 };
-                drop(self.dispatch(
-                    Action::LinkOpen { url: url.clone(), pane, browser: cmd },
-                    Origin::User,
-                    window,
-                    cx,
-                ));
+                let (url, browser) = match target {
+                    Target::Web(url) => (url.clone(), cmd),
+                    Target::Page(path) | Target::File(path) => (path.clone(), false),
+                };
+                drop(self.dispatch(Action::LinkOpen { url, pane, browser }, Origin::User, window, cx));
             }
             Target::File(path) => {
                 let real = std::fs::canonicalize(path).ok();

@@ -7,12 +7,12 @@ macOS agent multiplexer: terminals and real app windows tiled in one workspace. 
 | Crate | Role | May use |
 |---|---|---|
 | `ottospace-core` | State and rules. `Model::update(Envelope { action, origin }) -> Vec<Effect>` | std, serde, unicode-segmentation. No I/O, UI, clock, threads |
-| `ottospace-mac` | macOS calls: AX, ScreenCaptureKit, displays, input | system APIs |
+| `ottospace-mac` | macOS calls: AX, ScreenCaptureKit, displays, input; Parakeet's recogniser | system APIs; FluidAudio (Swift, pinned by `Package.resolved`), its local loader only: never its downloader |
 | `ottospace-sessions` | Reads Claude Code and Codex session files: sessions of a directory, events, snapshot. A `SessionReader` per `RunnerId` | std, serde, read-only files, `ottospace-core` (pure: for `runner::RunnerId`, `activity::Station`, `sessions::WaitsFor`). No network, clock, writes |
 | `ottospace-agents` | Speaks to agent CLIs in their structured modes: starts, sends, reads events. A `Wire` per `RunnerId` | std, serde_json, the two crates above; spawns child processes. No network of its own, clock decisions, or reading other apps |
 | `ottospace-routines` | Reads routine files (ottobot's skill format) and their cron triggers: the fires either side of a time it is given, and each file's hash. Reads skills (`skills`): each runner's `SKILL.md` folders and installed plugins'. Reads saved agents (`agents`): each `~/.ottospace/agents/<name>.md`'s runner, model and instructions | std, serde, serde_norway, croner, jiff, libc (to open a file plain), sha2 (the hash arming records), read-only files, `ottospace-core` (pure: for `routines::Routine`). No network, writes, child processes; the clock only as the caller passes it, the time zone the system's |
-| `ottospace-remote` | Remote devices' dev transport (`remote` flag): plain HTTP/1.1 and WebSocket on the addresses the shell gives, its routes (the token in the path), the change feed, and a CLI client. Every request is a `Call` the shell answers from the model | std (TCP, threads), serde_json. No TLS, async runtime, model or files |
-| `ottospace` | Shell: GPUI views, control socket. Turns input into `Action`s, carries out `Effect`s | everything; the network only to read the calendar feed (`calendar_ics`), through `/usr/bin/curl`, `https:` only, and the open and closed pull requests of listed GitHub repositories, through the user's `gh` (`repos_prs`; `prs.rs`), read-only, a fixed argv; and, started only by the user, listing the user's repositories and cloning one the user chose, through the user's `gh` (`clone.rs`), each a fixed argv; and, started only by the user (a transcript's or dictation's start), downloading a Whisper model of a fixed list from Hugging Face, through `/usr/bin/curl`, `https:` only, its SHA-256 checked (`whisper.rs`, `whisper` flag); and a listener on 127.0.0.1 only, for a web pane's DevTools the user opened, one secret path each (`devtools_bridge.rs`, `--features web`); and, with the `remote` flag on, `ottospace-remote`'s listener on 127.0.0.1 and the interfaces the user named, the token in each path (`remote.rs`) |
+| `ottospace-remote` | Remote devices' dev transport (`remote` flag): plain HTTP/1.1 and WebSocket on the addresses the shell gives, its routes (the token in the path), the change feed, a phone's page (static, built in), and a CLI client. Every request is a `Call` the shell answers from the model | std (TCP, threads), serde_json. No TLS, async runtime, model or files |
+| `ottospace` | Shell: GPUI views, control socket. Turns input into `Action`s, carries out `Effect`s | everything; the network only to read the calendar feed (`calendar_ics`), through `/usr/bin/curl`, `https:` only, and the open and closed pull requests of listed GitHub repositories, through the user's `gh` (`repos_prs`; `prs.rs`), read-only, a fixed argv; and, started only by the user, listing the user's repositories and cloning one the user chose, through the user's `gh` (`clone.rs`), each a fixed argv; and, started only by the user (a transcript's or dictation's start), downloading a Whisper model of a fixed list, or Parakeet's pinned files, from Hugging Face, through `/usr/bin/curl`, `https:` only, each SHA-256 checked (`model_files.rs`; `whisper` and `parakeet` flags); and a listener on 127.0.0.1 only, for a web pane's DevTools the user opened, one secret path each (`devtools_bridge.rs`, `--features web`); and, with the `remote` flag on, `ottospace-remote`'s listener on 127.0.0.1 and the interfaces the user named, the token in each path (`remote.rs`) |
 
 Rules:
 
@@ -166,8 +166,15 @@ Design note: `docs/ai/attention/plan.md`.
   bytes) is the Mac's load the status bar says, read only under `OTTOSPACE_E2E`; a
   test run that names none says none, and never samples the real Mac. The state's `status_bar.usage`
   (its `text` and `rect`) is null while none shows.
+- `OTTOSPACE_POWER` (`{"source":"battery"}`, else the adapter) is what powers the Mac for Stay awake,
+  read only under `OTTOSPACE_E2E`; a test run never reads the real power source and holds no power
+  assertion: `counts.awake_holds` counts the holds asked for.
 - `OTTOSPACE_SKILLS_HOME` (a made-up home) stands for the user's home whose skills folders the Skills
   section and `$skill` read, read only under `OTTOSPACE_E2E`; a test run that names none reads none, never the user's.
+- `OTTOSPACE_CHROME_HOME` (a made-up Chrome folder: `Local State` and a profile's cookie file) and
+  `OTTOSPACE_CHROME_KEY` (its made-up Safe Storage password) stand for the user's Chrome and its
+  Keychain item in a cookie import (`cookie_import` flag), read only under `OTTOSPACE_E2E`; a test
+  run that names none lists no profile and gets no key, never the user's Chrome or Keychain.
 - `OTTOSPACE_CLIPBOARD_IMAGE` (a made-up image file) is what the test run's stand-in clipboard
   holds as an image (⌘V attaches it), read only under `OTTOSPACE_E2E`; a test run never reads the
   user's clipboard. Pasted images are kept in `<home>/images` (a test names `OTTOSPACE_HOME`).
@@ -178,6 +185,8 @@ Design note: `docs/ai/attention/plan.md`.
   the pull requests the user's click opened; a test run opens none. `counts.link_opens` (test runs only) counts the
   terminal links the user's ⌘-click opened (`Effect::OpenWeb`); a test run opens none, and no URL is in the state.
   `counts.report_opens` (test runs only) counts the HTML reports the user's ▤ opened (`Effect::OpenReport`); a test run opens none.
+  `counts.browser_opens` (test runs only) counts the pages the user's title menu opened in the browser
+  (`Effect::OpenFileInBrowser`); a test run opens none.
 - Feature flags (`ottospace-core/src/features.rs`) are off in an E2E run, a preview one too, unless its
   `settings.json` turns one on. A test
   of a feature behind one names it: `OTTOSPACE_FEATURES=routines,ax_mode` (read only under
@@ -215,6 +224,14 @@ Design note: `docs/ai/attention/plan.md`.
     on show turns once round (`CameraStep::Spin`, a step a frame), its camera then back; the numbers
     in the state's `city.spin` (`scripts/bench`'s spin). Outside a test run only the user moves the
     city's camera; the core refuses a `CityCamera` of any other origin.
+  - `auth_answer` (`"ok"`): macOS's answer to the Curtain's ask for Touch ID or the password
+    (`curtain` flag), as the system's: yes lifts it. A test run never asks macOS: the state's
+    `counts.auth_asks` counts the asks. Outside a test run only macOS answers. The user draws it
+    with the palette's Draw the Curtain (`"as":"user"` keys). It opens no window of its own over
+    the screens: the state's `curtain_covers` (null outside a test run) lists the ones it would,
+    one per display in screen order (`frame`, `prompt`, `blur`; `displays_set` changes them).
+    `OTTOSPACE_REDUCE_TRANSPARENCY` (read only under `OTTOSPACE_E2E`) stands for the system's
+    Reduce Transparency: no blur, opaque.
   - `typing_time` (`"full"`, `"busy"`, both optional): the Developer command "Time Typing in This
     Terminal", as the user's: made-up keys into a throwaway `cat` in a new pane (`full`: the made-up
     full-screen `ottospace typing-echo`; `busy`: a pane printing without end beside it), each timed
@@ -259,6 +276,11 @@ Design note: `docs/ai/attention/plan.md`.
     dialog's line is a hidden field, `field_hidden`; a clone's toasts name no repository). Tests
     drive the dialog with the user's keys and clicks, `clone_dir` from their own `OTTOSPACE_HOME`,
     `OTTOSPACE_GH` a stand-in that makes a local repository; no request clones.
+  - State field `cookie_import`: Import Sign-in from Chrome's dialog (a web pane's ⋯, `cookie_import`
+    flag) while open, in counts: `stage` (`listing`, `picking`, `reading`, `writing`), `sources`,
+    `source`, `sites`, `ticked`, `said`. Null outside a test run: a site or a Chrome profile's name is
+    the user's data, never in a reply. Its controls (`cookie:source:<n>`, `cookie:site:<n>`,
+    `cookie:import`, `cookie:cancel`) are by place, never by name.
   - State fields `drawer.native.chats[k].transcript.entries[n].images` and `images_read`: how many
     images a user's message carries, and of them how many are read (drawn as thumbnails,
     `chat-image:<key>:<id>:<n>`); never their names or bytes. Absent outside a test run.
@@ -295,7 +317,7 @@ Design note: `docs/ai/attention/plan.md`.
     `removed`; `glows`, closed boxes glowing for a change; `spots`, a kind and a point over each lit
     building's top; `cursor`, the review list's cursor's beam; never a path), `first_ms` (the place laid out to its first picture painted),
     `read_us` (the last file list's read), `agents` (each agent's icon drawn: `task` (null: a session no
-    task has), `rect`, `cone` (it shines on a building), `fan` `[k, n]`, `hovered`, `pulsing` (a call of it runs), `subagents` (the sub-agents it runs), `station` (its call's station, `shell`; its glyph drawn at its corner where it fits), `caption` (where its call's line, the sidebar's, was drawn; never the words), `followed` (a terminal session's, followed by its file while its city shows, caught up), `effect` (what its running call draws round it: `beam`, a shell line's, falling to its building or the ground; `antenna`, a network or MCP call's, rising over it), `context` (the share of its context window used, two places, its arc drawn round it) and `context_level` (`calm`, `amber`, `red`, as the dial colours it), `mood` (what it does between calls: `thinking`, dots over it; `talking`, its reply streaming, a bubble beside it; `sent`, a message just sent to it, a ring drawing in once), `subs` (each sub-agent's icon drawn, tied to it: `rect`, `cone` (over its call's building; else in a row under its agent), `station`)), `glimmer` (the reads' flashes, searches' sweeps and
+    task has), `rect`, `cone` (it is over a building: its beam and glowing roof in the picture), `fan` `[k, n]`, `hovered`, `pulsing` (a call of it runs), `subagents` (the sub-agents it runs), `station` (its call's station, `shell`; its glyph drawn at its corner where it fits), `caption` (where its call's line, the sidebar's, was drawn; never the words), `followed` (a terminal session's, followed by its file while its city shows, caught up), `effect` (what its running call draws round it: `beam`, a shell line's, falling to its building or the ground; `antenna`, a network or MCP call's, rising over it), `context` (the share of its context window used, two places, its arc drawn round it) and `context_level` (`calm`, `amber`, `red`, as the dial colours it), `mood` (what it does between calls: `thinking`, dots over it; `talking`, its reply streaming, a bubble beside it; `sent`, a message just sent to it, a ring drawing in once), `subs` (each sub-agent's icon drawn, tied to it: `rect`, `cone` (over its call's building; else in a row under its agent), `station`), `needs` (it needs you: its task under Needs you, or a session's card; over the file it was last at, its radar pinging)), `glimmer` (the reads' flashes, searches' sweeps and
     found files' lights playing now: `flash`, `sweep`, `found`, counts), `behind` (drawn behind its
     tab's panes: each pane that lets it show, `pane` and `opacity`; null in front), `goto` (⌘P's
     matches lit: how many boxes, `lit` (a closed folder stands for its files), each lit building's
@@ -310,11 +332,14 @@ Design note: `docs/ai/attention/plan.md`.
     `counts.city_beam_frames`: the frames the hovered beam's fade asked for (none under Reduce Motion);
     `counts.city_fade_frames`: the frames a place's first picture's fade-in (its grid's, else its city's) asked for, and
     `counts.city_rise_frames` those its rise painted (none at rest, none under Reduce Motion);
+    `counts.city_glides`: the glides of a new task's city pane in from where its city stood across
+    the workspace (`Effect::CityGlide`; none under Reduce Motion), their frames in `city_frames`;
     `counts.city_agent_frames`: the frames an icon gliding to another file asked for (none at rest
     or under Reduce Motion); `counts.city_pulse_frames` those a busy agent's pulse asked for (none
-    once its calls end, none under Reduce Motion); `counts.city_station_frames` those a running call's beam or antenna, or an agent's mood, asked for (none once they end, none under Reduce Motion); `counts.city_glimmer_frames` those the reads' and
+    once its calls end, none under Reduce Motion); `counts.city_radar_frames` those a needs-you
+    agent's radar asked for (a ping, then a rest with none; none under Reduce Motion); `counts.city_station_frames` those a running call's beam or antenna, or an agent's mood, asked for (none once they end, none under Reduce Motion); `counts.city_glimmer_frames` those the reads' and
     searches' effects asked for (none once they end, none under Reduce Motion). `view` (its camera: `yaw`, `pitch`, `zoom`, `pan`), `grabbed` (a drag of a
-    city's camera is in flight); `counts.city_frames`: frames a camera's reset asked for while easing
+    city's camera is in flight); `counts.city_frames`: frames a camera's reset or glide asked for while easing
     back (none at rest, none under Reduce Motion). Never a path or a name; a task's title is drawn, never in the state.
     Null outside a test run and while none is on show. `OTTOSPACE_CITY_NO_GPU` (read only under
     `OTTOSPACE_E2E`) stands for a machine with no GPU: every picture fails, the lattice stays. A
@@ -399,7 +424,9 @@ Design note: `docs/ai/attention/plan.md`.
 - `OTTOSPACE_SAY=<program>` (read only under `OTTOSPACE_E2E`) stands for the router of a remote
   device's `POST say`: given the fenced words, context and candidates on its stdin
   (`Model::remote_say_input`), it prints one decision's line of JSON. A test run that names none
-  routes nothing: never the user's `claude`.
+  routes nothing: never the user's `claude`. `OTTOSPACE_SAY_WARM=<program>` stands for the router
+  kept between says (`say_warm` flag): each line it reads (a say, as JSON) it answers with a
+  `{"type":"result","result":"<the decision>"}` line; `OTTOSPACE_BRIEFER_MODEL` names the dispatcher's model. With none, a test run keeps no router.
 - `OTTOSPACE_LISTEN_FIXTURE=<file.jsonl>` (read only under `OTTOSPACE_E2E`) is a transcript's sound:
   timed lines (`{"after_ms":300,"from":"them","text":"made-up words","final":true}`) replayed as
   what was heard, and a terminal pane may then be a source (a test run hosts no app). With none, a
@@ -550,8 +577,10 @@ Design note: `docs/ai/attention/plan.md`.
   `aarch64-apple-darwin` graph). An advisory with no fix is ignored in `deny.toml` with a dated
   reason; a licence outside the allow-list goes in `exceptions`, by crate, never in `allow`.
 - Dependency cooldown: `.cargo/config.toml` resolves only versions published 7 days ago or more
-  (`global-min-publish-age`, Cargo 1.100; older Cargo warns and ignores it). Every cargo build, test,
-  clippy and run in a workflow passes `--locked` (`cargo --locked e2e-apps` for an alias), so CI
+  (`global-min-publish-age`, Cargo 1.100; older Cargo ignores it.
+  `rust-version = "1.100"` checks rustc, at build only; `[resolver] incompatible-rust-versions =
+  "allow"`, so it caps no update: run `cargo update` on the latest stable).
+  Every cargo build, test, clippy and run in a workflow passes `--locked` (`cargo --locked e2e-apps` for an alias), so CI
   fails on a stale `Cargo.lock` instead of resolving. `.github/dependabot.yml`: cargo,
   github-actions and `sdk/` npm, weekly, 7-day cooldown, minor and patch grouped, at most 2 open
   pull requests each (each takes macOS runners).
@@ -620,12 +649,16 @@ Design note: `docs/ai/attention/plan.md`.
   label and says why in a comment, never fixing code. A pull request no lander has taken, or one a
   lander sent back, is its author's to validate and merge, as above: the author removes the label
   first.
-- **Dependabot's pull requests** are the lander's too, with no xreview, evidence or smoke run: it
-  merges one once its checks are green and what Linux CI does not build is built. A GitHub Action:
-  its checks alone. A crate the shell or `ottospace-mac` uses: `cargo build -p ottospace --locked`
-  and `cargo test -p ottospace --bins` on it merged with `main`, said in a comment. `cef`: only with
-  `scripts/web-bundle`'s archive name and SHA-1 moved to that CEF version; Dependabot's alone waits
-  for a person. It never pushes to Dependabot's branch.
+- **Dependabot's pull requests** are the lander's too, with no evidence or smoke run, each on one
+  head: once its checks are green and what Linux CI does not build is built (a GitHub Action:
+  nothing more; a crate the shell or `ottospace-mac` uses: `cargo build -p ottospace --locked` and
+  `cargo test -p ottospace --bins` on it merged with `main`; `cef`: only with `scripts/web-bundle`'s
+  archive name and SHA-1 moved to that CEF version, Dependabot's alone waits for a person), it runs
+  xreview on it (review only). Only an xreview that completes with no confirmed finding and no
+  judgment call lets it comment the result (naming the head), add `ready-to-land` (on Dependabot's,
+  standing for that comment, not evidence) and merge that head; anything else it comments and
+  leaves for a person, and does not review that head again. A new head starts over. It never pushes
+  to Dependabot's branch.
 - The lander also removes merged worktrees: a branch whose pull request merged at the worktree's
   head, clean, not locked, not in use by a process or a live session; `git worktree remove` and
   `git branch -d`, never forced.

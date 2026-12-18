@@ -111,6 +111,7 @@ const CALLS: Array<(client: Client) => Promise<unknown>> = [
   (c) => c.captureStart({ pane: 1 }),
   (c) => c.bugStart(),
   (c) => c.citySpin(),
+  (c) => c.authAnswer({ ok: true }),
   (c) => c.typingTime({ full: true, busy: true }),
   (c) => c.cityUnder({ pane: 1, opacity: 0.85 }),
   (c) =>
@@ -206,6 +207,7 @@ const CALLS: Array<(client: Client) => Promise<unknown>> = [
       areas: [{ name: "Login rewrite", projects: ["atlas"] }, { name: "Hiring" }],
       provenance: { path: "~/notes/weekly/2026-w48.md", lines: [5, 9], quote: "- Login rewrite" },
     }),
+  (c) => c.cityFocus({ pane: 3, path: "src", trail: "src/app.rs\nsrc/map.rs" }),
   (c) => c.workspace({ pane: 3 }),
   (c) => c.marks(),
   (c) => c.markAdd({ pane: 1, name: "notes", key: "n" }),

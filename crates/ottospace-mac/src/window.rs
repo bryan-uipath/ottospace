@@ -9,8 +9,8 @@ use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
 use objc2::{AnyThread, MainThreadMarker, msg_send, sel};
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationPolicy, NSApplicationPresentationOptions, NSEvent, NSEventModifierFlags,
-    NSEventType, NSFloatingWindowLevel, NSImage, NSScreen, NSView, NSWindow, NSWindowCollectionBehavior,
-    NSWindowOcclusionState,
+    NSEventType, NSFloatingWindowLevel, NSImage, NSModalPanelWindowLevel, NSScreen, NSScreenSaverWindowLevel, NSView,
+    NSWindow, NSWindowCollectionBehavior, NSWindowOcclusionState,
 };
 use objc2_core_foundation::CGPoint;
 use objc2_core_graphics::{CGEvent, CGEventField, CGEventFlags, CGEventType, CGMouseButton, CGScrollEventUnit};
@@ -47,7 +47,11 @@ pub enum MouseKind {
     MiddleUp,
     /// The scroll wheel, by `dx`, `dy`: points if `precise` (a trackpad), else lines (a mouse
     /// wheel); both in whole numbers, rounded. Positive `dy` scrolls back, as AppKit counts.
-    Wheel { dx: f64, dy: f64, precise: bool },
+    Wheel {
+        dx: f64,
+        dy: f64,
+        precise: bool,
+    },
     /// The pointer leaves the window, or comes back into it.
     Exit,
     Enter,
@@ -96,8 +100,8 @@ pub unsafe fn redraw(ns_view: *mut c_void) -> bool {
     let view = unsafe { &*(ns_view as *const NSView) };
     let Some(window) = view.window() else { return false };
     let delegate: *mut AnyObject = unsafe { msg_send![&*window, delegate] };
-    let relinks = !delegate.is_null()
-        && unsafe { msg_send![delegate, respondsToSelector: sel!(windowDidChangeScreen:)] };
+    let relinks =
+        !delegate.is_null() && unsafe { msg_send![delegate, respondsToSelector: sel!(windowDidChangeScreen:)] };
     if relinks {
         let _: () = unsafe { msg_send![delegate, windowDidChangeScreen: std::ptr::null_mut::<AnyObject>()] };
     }
@@ -335,7 +339,9 @@ pub unsafe fn zoom_instead_of_fullscreen(ns_view: *mut c_void) {
         let behavior = window.collectionBehavior() & !NSWindowCollectionBehavior::FullScreenPrimary;
         // DisallowsTiling: Split View would also put the window in a fullscreen Space.
         window.setCollectionBehavior(
-            behavior | NSWindowCollectionBehavior::FullScreenNone | NSWindowCollectionBehavior::FullScreenDisallowsTiling,
+            behavior
+                | NSWindowCollectionBehavior::FullScreenNone
+                | NSWindowCollectionBehavior::FullScreenDisallowsTiling,
         );
     }
 }
@@ -469,6 +475,43 @@ pub unsafe fn float_panel(ns_view: *mut c_void) {
     }
 }
 
+/// A window of the Curtain's (`curtain`): over every app, the menu bar, full-screen apps and
+/// every Space; out of the window cycle; a click never makes it key, so the keys stay with
+/// ottospace's window. Its blur is GPUI's (`WindowBackgroundAppearance::Blurred`).
+///
+/// # Safety
+/// `ns_view` must point to a live `NSView`, and this must run on the main thread.
+pub unsafe fn curtain_panel(ns_view: *mut c_void) {
+    let view = unsafe { &*(ns_view as *const NSView) };
+    let Some(window) = view.window() else { return };
+    window.setLevel(NSScreenSaverWindowLevel);
+    window.setHidesOnDeactivate(false);
+    let _: () = unsafe { msg_send![&*window, setBecomesKeyOnlyIfNeeded: true] };
+    window.setCollectionBehavior(
+        NSWindowCollectionBehavior::CanJoinAllSpaces
+            | NSWindowCollectionBehavior::Stationary
+            | NSWindowCollectionBehavior::FullScreenAuxiliary
+            | NSWindowCollectionBehavior::IgnoresCycle,
+    );
+}
+
+/// While macOS asks for Touch ID or the password, the Curtain's windows go below its sheet (and
+/// the menu bar's), still over every app's window; at screen-saver level again after.
+///
+/// # Safety
+/// As `curtain_panel`.
+pub unsafe fn curtain_asking(ns_view: *mut c_void, asking: bool) {
+    let view = unsafe { &*(ns_view as *const NSView) };
+    if let Some(window) = view.window() {
+        window.setLevel(if asking { NSModalPanelWindowLevel - 1 } else { NSScreenSaverWindowLevel });
+    }
+}
+
+/// The system's Reduce Transparency.
+pub fn reduce_transparency() -> bool {
+    objc2_app_kit::NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceTransparency()
+}
+
 /// Whether the view's window is on the Space shown.
 ///
 /// # Safety
@@ -507,7 +550,12 @@ pub unsafe fn add_button(ns_view: *mut c_void, title: &str, at: [f64; 4]) {
     let Some(mtm) = MainThreadMarker::new() else { return };
     let view = unsafe { &*(ns_view as *const NSView) };
     let button = unsafe {
-        objc2_app_kit::NSButton::buttonWithTitle_target_action(&objc2_foundation::NSString::from_str(title), None, None, mtm)
+        objc2_app_kit::NSButton::buttonWithTitle_target_action(
+            &objc2_foundation::NSString::from_str(title),
+            None,
+            None,
+            mtm,
+        )
     };
     button.setFrame(frame_in(view, at));
     view.addSubview(&button);
@@ -596,7 +644,10 @@ pub unsafe fn set_frame(ns_view: *mut c_void, frame: Frame) {
         // AppKit measures from the main screen's bottom left.
         let height = NSScreen::screens(mtm).firstObject().map_or(0.0, |s| s.frame().size.height);
         let origin = NSPoint::new(frame.x, height - frame.y - frame.h);
-        window.setFrame_display(objc2_foundation::NSRect::new(origin, objc2_foundation::NSSize::new(frame.w, frame.h)), true);
+        window.setFrame_display(
+            objc2_foundation::NSRect::new(origin, objc2_foundation::NSSize::new(frame.w, frame.h)),
+            true,
+        );
     }
 }
 
@@ -613,7 +664,8 @@ pub fn hide_bars(on: bool) {
 /// same from any process. For the canary.
 pub fn bars_hidden() -> bool {
     let Some(mtm) = MainThreadMarker::new() else { return false };
-    NSApplication::sharedApplication(mtm).currentSystemPresentationOptions() != NSApplicationPresentationOptions::Default
+    NSApplication::sharedApplication(mtm).currentSystemPresentationOptions()
+        != NSApplicationPresentationOptions::Default
 }
 
 /// A native checkbox of the canary's: a press (a click or `AXPress`) turns it on or off.
@@ -716,7 +768,8 @@ extern "C-unwind" fn manual_set(this: &AnyObject, sel: Sel, value: *mut AnyObjec
     let imp = APP_SET.load(Ordering::SeqCst);
     if !imp.is_null() {
         // SAFETY: NSApplication's own `accessibilitySetValue:forAttribute:`.
-        let f: extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject, *mut AnyObject) = unsafe { std::mem::transmute(imp) };
+        let f: extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject, *mut AnyObject) =
+            unsafe { std::mem::transmute(imp) };
         f(this, sel, value, attribute);
     }
 }
@@ -730,7 +783,8 @@ extern "C-unwind" fn manual_settable(this: &AnyObject, sel: Sel, attribute: *mut
         return objc2::runtime::Bool::NO;
     }
     // SAFETY: NSApplication's own `accessibilityIsAttributeSettable:`.
-    let f: extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject) -> objc2::runtime::Bool = unsafe { std::mem::transmute(imp) };
+    let f: extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject) -> objc2::runtime::Bool =
+        unsafe { std::mem::transmute(imp) };
     f(this, sel, attribute)
 }
 
@@ -744,7 +798,8 @@ extern "C-unwind" fn manual_value(this: &AnyObject, sel: Sel, attribute: *mut An
         return std::ptr::null_mut();
     }
     // SAFETY: NSApplication's own `accessibilityAttributeValue:`.
-    let f: extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject) -> *mut AnyObject = unsafe { std::mem::transmute(imp) };
+    let f: extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject) -> *mut AnyObject =
+        unsafe { std::mem::transmute(imp) };
     f(this, sel, attribute)
 }
 

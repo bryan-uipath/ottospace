@@ -1,0 +1,17 @@
+# Click the same position on both builds, then enter a subfolder and return to the root.
+{"tree":"repos/app","files":900}
+{"cmd":"repo_add","path":"{ROOT}/repos/app"}
+{"until":"repos_bar.0"}
+{"cmd":"open_repo","path":"{ROOT}/repos/app"}
+{"cmd":"key","keys":"cmd-shift-p c o d e space c i t y enter","as":"user"}
+{"until":"city.on.pane","is":2}
+{"until":"city.picture"}
+{"settle":1500}
+{"click":{"rect":"city.bounds"},"at":[0.08,0.977]}
+{"cmd":"focus","pane":1}
+{"cmd":"type","pane":1,"text":"cd m2/core && pwd\r"}
+{"settle":2000}
+{"shot":"folder"}
+{"cmd":"type","pane":1,"text":"cd ../..\r"}
+{"settle":1800}
+{"shot":"root"}

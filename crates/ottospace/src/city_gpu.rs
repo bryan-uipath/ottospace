@@ -329,30 +329,42 @@ pub struct Boxes {
     /// Indices into the instances: the solid ones, then the glass.
     solid: Vec<u32>,
     glass: Vec<u32>,
+    insets: Vec<(usize, [f32; 21])>,
 }
 
 impl Boxes {
     pub fn new(scene: &Scene, glass: bool) -> Self {
+        Self::for_city(scene, glass, &Default::default(), &Default::default(), &scene.blocks)
+    }
+
+    pub fn for_city(
+        scene: &Scene,
+        glass: bool,
+        plan: &ottospace_core::atlas::Atlas,
+        changes: &crate::city::Changes,
+        uncut: &[Block],
+    ) -> Self {
         let delays = scene.rise_delays();
-        // The changes layer: a changed building in its kind's colour, solid; the rest dimmed glass.
         let review = !scene.changes.is_empty();
-        let change = |i: usize| scene.changes.get(i).copied().flatten();
+        let changed = |i: usize| scene.changes.get(i).is_some_and(Option::is_some);
         let ground = 0x111115;
-        let tint = |i: usize| match change(i) {
-            Some(status) => Some((status.colour(), ottospace_core::palette::dim(status.colour(), 0xffffff))),
-            None if review && scene.blocks[i].kind == Kind::Building => {
-                scene.tints.get(i).copied().flatten().map(|(top, edge)| {
+        let tint = |i: usize| {
+            let original = scene.tints.get(i).copied().flatten();
+            if review && (scene.blocks[i].kind == Kind::Building || changed(i)) {
+                original.map(|(top, edge)| {
                     let dim = |c: u32| ottospace_core::palette::dim(ottospace_core::palette::dim(c, ground), ground);
                     (dim(top), dim(edge))
                 })
+            } else {
+                original
             }
-            None => scene.tints.get(i).copied().flatten(),
         };
-        let see_through = |i: usize, b: &Block| (glass || review) && b.kind == Kind::Building && change(i).is_none();
         // Each building's strata, by block: they come in the blocks' order.
         let mut strata: HashMap<usize, &[Layer]> = HashMap::new();
-        for run in scene.layers.chunk_by(|a, b| a.block == b.block) {
-            strata.insert(run[0].block, run);
+        if !review {
+            for run in scene.layers.chunk_by(|a, b| a.block == b.block) {
+                strata.insert(run[0].block, run);
+            }
         }
         let mut boxes = Self {
             base: Vec::new(),
@@ -362,16 +374,51 @@ impl Boxes {
             blocks: scene.blocks.len(),
             solid: Vec::new(),
             glass: Vec::new(),
+            insets: Vec::new(),
         };
         // The ground is the grid's (`vs_grid`): no box.
         for (i, b) in scene.blocks.iter().enumerate().filter(|(_, b)| b.kind != Kind::Ground) {
-            let alpha = match see_through(i, b) {
+            let see_through = (glass || review) && b.kind == Kind::Building || changed(i);
+            let alpha = match see_through {
                 true if review => DIMMED_GLASS,
                 true => GLASS,
                 false => 1.,
             };
-            // Under the changes layer a building is whole: its kind, not its commits.
-            let layers = strata.get(&i).copied().filter(|_| b.kind == Kind::Building && !review).unwrap_or_default();
+            // One solid inset inside the glass envelope. Picking keeps the full building.
+            if changed(i)
+                && let Some(place) = b.place.and_then(|at| plan.places.get(at))
+                && !place.group
+                && let Some(file) = changes.file(&place.id)
+            {
+                // The fitted camera can cut a tower down. Cache its full height and clip on draw.
+                let b = &uncut[i];
+                let (side, height) = file.inset(place.lines, place.strata.len());
+                let mut inset = Block { kind: Kind::Building, ..*b };
+                for axis in [0, 2] {
+                    let gap = (b.max[axis] - b.min[axis]) * (1. - side) / 2.;
+                    inset.min[axis] += gap;
+                    inset.max[axis] -= gap;
+                }
+                inset.max[1] = b.min[1] + (b.max[1] - b.min[1]) * height;
+                let colour = file.status.colour();
+                let tint = (colour, ottospace_core::palette::dim(colour, 0xffffff));
+                boxes.insets.push((i, instance(&inset, delays[i], Some(tint), 1., b.min[1], None)));
+            }
+            // Its cap's colour on each part; its height where it stands (`placed`).
+            let cap = scene.caps.get(i).copied().flatten().filter(|_| !changed(i)).map(|kind| {
+                let [r, g, b] = rgb(kind.colour());
+                [r, g, b, 1.]
+            });
+            if review && see_through {
+                let shell = Block { kind: Kind::Building, ..*b };
+                boxes.glass.push(boxes.base.len() as u32);
+                boxes.base.push(instance(&shell, delays[i], tint(i), alpha, b.min[1], cap));
+                boxes.owner.push(i as u32);
+                boxes.layer.push(None);
+                boxes.above.push(f32::INFINITY);
+                continue;
+            }
+            let layers = strata.get(&i).copied().unwrap_or_default();
             // A building's strata in place of its box, each in its commit's colour edged a third of
             // the way to white (its stub in the block's own), rising from the building's floor.
             let slices = layers
@@ -379,17 +426,12 @@ impl Boxes {
                 .map(|l| (Some(l.y), l.colour.map(|c| (c, ottospace_core::palette::dim(c, 0xffffff))).or(tint(i))));
             let whole = std::iter::once((None, tint(i)));
             let parts: Vec<_> = if layers.is_empty() { whole.collect() } else { slices.collect() };
-            // Its cap's colour on each part; its height where it stands (`placed`).
-            let cap = scene.caps.get(i).copied().flatten().map(|kind| {
-                let [r, g, b] = rgb(kind.colour());
-                [r, g, b, 1.]
-            });
             let starts = layers.iter().skip(1).map(|l| l.y[0]).chain([f32::INFINITY]);
             let starts: Vec<f32> = if layers.is_empty() { vec![f32::INFINITY] } else { starts.collect() };
             for ((y, colours), above) in parts.into_iter().zip(starts) {
                 boxes.above.push(above);
                 let at = boxes.base.len() as u32;
-                if see_through(i, b) {
+                if see_through {
                     boxes.glass.push(at)
                 } else {
                     boxes.solid.push(at)
@@ -634,6 +676,8 @@ impl Gpu {
             format: wgpu::TextureFormat::R8Unorm,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
+            // Bound as `D2` (`atlas_layout`).
+            texture_binding_view_dimension: Some(wgpu::TextureViewDimension::D2),
         });
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             mag_filter: wgpu::FilterMode::Linear,
@@ -683,7 +727,7 @@ impl Gpu {
                 Some(buffer(&self.device, &data, wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST));
         }
         if let Some(instances) = &text.instances {
-            self.queue.write_buffer(instances, 0, &bytes_of);
+            self.queue.write_buffer(instances, 0, bytes_of);
         }
         text.glyphs.forget();
         (under, (data.len() / city_text::QUAD) as u32 - under)
@@ -842,7 +886,7 @@ impl Gpu {
         frame.extend(reach);
         frame.extend([bg[0], bg[1], bg[2], 1.]);
         frame.extend([-0.45, 1., -0.3, rise.clamp(0., 1.)]);
-        self.queue.write_buffer(&self.uniform, 0, &bytes(&frame));
+        self.queue.write_buffer(&self.uniform, 0, bytes(&frame));
         // The solid boxes first; then the glass ones, the farthest first, each over what is behind
         // it. Each as made once (`Boxes`), standing where the scene has it (a lit one's line of
         // sight may cut others down).
@@ -883,7 +927,19 @@ impl Gpu {
             }
             one
         };
-        let data: Vec<f32> = solid.iter().chain(&clear).map(placed).flatten().collect();
+        // The agents' places, solid, after the solid boxes: a beam and a glowing roof each.
+        let mut perches = perches(scene);
+        perches.extend(boxes.insets.iter().filter_map(|&(i, mut inset)| {
+            let block = &scene.blocks[i];
+            if !scene.is_shown(i) {
+                return None;
+            }
+            inset[4] = inset[4].min(block.max[1]);
+            (inset[4] > inset[1]).then_some(inset)
+        }));
+        let solid_count = solid_count + perches.len() as u32;
+        let data: Vec<f32> =
+            (solid.iter().map(placed)).chain(perches).chain(clear.iter().map(placed)).flatten().collect();
         let bytes_of = bytes(&data);
         let boxes_us = boxing.elapsed().as_micros() as u64;
         let allocating = std::time::Instant::now();
@@ -893,7 +949,7 @@ impl Gpu {
         alloc_us += allocating.elapsed().as_micros() as u64;
         let (Some(t), Some(instances)) = (&kept.targets, &kept.instances) else { return Err("no targets".into()) };
         let resolve = into.or(t.back.as_ref().map(|b| &b.into)).ok_or("no target to resolve into")?;
-        self.queue.write_buffer(instances, 0, &bytes_of);
+        self.queue.write_buffer(instances, 0, bytes_of);
         let (under, over) = self.text_instances(labels);
         let text = self.text.borrow();
         let text = text.as_ref().and_then(Option::as_ref).filter(|_| under + over > 0);
@@ -1037,6 +1093,8 @@ fn texture(
         format,
         usage,
         view_formats: &[],
+        // Never bound for sampling: render targets and a copy source.
+        texture_binding_view_dimension: None,
     })
 }
 
@@ -1059,6 +1117,47 @@ fn instance(
     ]
 }
 
+/// The agents' places (`Scene::perched`), each shown once, its first agent's: its roof glowing in
+/// its colour (a slab over its top, more than half way to white, edged whiter), and its beam, a
+/// shaft from the slab up to the icon's point (`Scene::beam`) in its colour a third of the way to
+/// white. Both lit (unfogged), standing (no rise), depth tested as any box.
+fn perches(scene: &Scene) -> Vec<[f32; 21]> {
+    let mut seen = Vec::new();
+    let mut out = Vec::new();
+    for &(i, colour) in &scene.perched {
+        let Some(b) = scene.blocks.get(i).filter(|_| !seen.contains(&i) && scene.is_shown(i)) else { continue };
+        seen.push(i);
+        let side = (b.max[0] - b.min[0]).min(b.max[2] - b.min[2]);
+        let top = roof_top(b);
+        let roof = Block { min: [b.min[0], b.max[1], b.min[2]], max: [b.max[0], top, b.max[2]], ..*b };
+        let bright = ottospace_core::palette::dim(ottospace_core::palette::dim(colour, 0xffffff), 0xffffff);
+        let edge = ottospace_core::palette::dim(bright, 0xffffff);
+        out.push(instance(
+            &Block { kind: Kind::Lit(colour), ..roof },
+            -1.,
+            Some((bright, edge)),
+            1.,
+            roof.min[1],
+            None,
+        ));
+        let Some(end) = scene.agent_tip(i).filter(|end| end[1] > top) else { continue };
+        let (x, z, w) = ((b.min[0] + b.max[0]) / 2., (b.min[2] + b.max[2]) / 2., side * SHAFT / 2.);
+        let shaft = Block { min: [x - w, top, z - w], max: [x + w, end[1], z + w], ..*b };
+        let hue = ottospace_core::palette::dim(colour, 0xffffff);
+        out.push(instance(&Block { kind: Kind::Lit(colour), ..shaft }, -1., Some((hue, hue)), 1., shaft.min[1], None));
+    }
+    out
+}
+
+/// The top of a perched building's glowing slab: where its radar lies (`city::radar`).
+pub(crate) fn roof_top(b: &Block) -> f32 {
+    b.max[1] + (b.max[0] - b.min[0]).min(b.max[2] - b.min[2]) * ROOF
+}
+
+/// A glowing roof's slab, and a beam's shaft, as shares of the building's shorter side.
+const ROOF: f32 = 0.12;
+const SHAFT: f32 = 0.16;
+
 /// A building's roof cap's height: a thin slab, a quarter of its shorter side thick (it scales
 /// with the city's lots), at most a third of its height.
 fn cap(block: &Block) -> f32 {
@@ -1066,8 +1165,9 @@ fn cap(block: &Block) -> f32 {
     (side * 0.25).min((block.max[1] - block.min[1]) / 3.)
 }
 
-fn bytes(values: &[f32]) -> Vec<u8> {
-    values.iter().flat_map(|v| v.to_ne_bytes()).collect()
+/// `values` as the GPU reads them, in place: no copy (a byte at a time cost half a dev build's picture).
+fn bytes(values: &[f32]) -> &[u8] {
+    bytemuck::cast_slice(values)
 }
 
 fn buffer(device: &wgpu::Device, values: &[f32], usage: wgpu::BufferUsages) -> wgpu::Buffer {
@@ -1081,6 +1181,35 @@ pub(crate) mod tests {
     use ottospace_core::atlas;
     use ottospace_core::scene::View;
     use ottospace_core::strata::{Change, History, Level};
+
+    #[test]
+    fn a_review_keeps_the_lit_files_glass_around_its_inset() {
+        use ottospace_core::review::{File, Status};
+        let plan = atlas::atlas(&atlas::repo(&[("a.rs".into(), 100)]));
+        let mut scene = ottospace_core::scene::scene(&plan, &[("a.rs", 0xffffff)], 1.6, &View::default());
+        let file = File {
+            path: "a.rs".into(),
+            from: None,
+            status: Status::Modified,
+            added: 25,
+            removed: 0,
+            commits: 1,
+            binary: false,
+        };
+        scene.changes = ottospace_core::review::block_changes(&plan, &scene.blocks, std::slice::from_ref(&file));
+        let changes = crate::city::Changes::of(&[file], None);
+        let uncut = scene.blocks.clone();
+        for b in &mut scene.blocks {
+            b.max[1] = (b.min[1] + b.max[1]) / 2.;
+        }
+        let boxes = Boxes::for_city(&scene, false, &plan, &changes, &uncut);
+        assert_eq!((boxes.glass.len(), boxes.insets.len()), (1, 1));
+        let (i, inset) = boxes.insets[0];
+        let b = &scene.blocks[i];
+        assert!((inset[3] - inset[0] - (b.max[0] - b.min[0]) / 2.).abs() < 1e-5);
+        assert_eq!(inset[1], b.min[1]);
+        assert_eq!(inset[4], uncut[i].max[1]);
+    }
 
     /// Renders made-up repositories and writes each into the folder `CITY_PICTURE` names, as a
     /// BMP, with the time each step took: `CITY_PICTURE=/tmp cargo test -p ottospace --release
@@ -1109,7 +1238,7 @@ pub(crate) mod tests {
                     .map(move |c| Level { at: c, change: kinds[c as usize % 5] })
             };
             let paths = files.iter().enumerate().map(|(i, (path, _))| (path.clone(), levels(i as u64).collect()));
-            let history = History { files: paths.collect(), span: (1, 25) };
+            let history = History { files: paths.collect(), span: (1, 25), ..History::default() };
             let started = std::time::Instant::now();
             let plan = atlas::atlas(&atlas::repo_with(&files, &history));
             let laid = started.elapsed();

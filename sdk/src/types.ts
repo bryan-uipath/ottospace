@@ -192,7 +192,7 @@ export interface AgentLine {
 
 export type Axis = "right" | "down";
 export type Dir = "left" | "right" | "up" | "down";
-export type Section = "tasks" | "repos" | "marks" | "calendar" | "projects" | "agents" | "routines" | "skills" | "changes";
+export type Section = "tasks" | "repos" | "marks" | "calendar" | "projects" | "agents" | "routines" | "skills" | "changes" | "history";
 /** A feature flag (`features` in `settings.json`). Off, its requests answer "feature off: <name>". */
 export type Feature =
   | "ax_mode"
@@ -208,14 +208,28 @@ export type Feature =
   | "diff_comments"
   | "side_questions"
   | "whisper"
+  | "parakeet"
   | "agents"
-  | "later";
+  | "later"
+  | "say_warm"
+  | "cookie_import"
+  | "history"
+  | "curtain";
 /** Pane kinds `split` may create. App panes come from `open_app`. */
 export type SplitKind = "terminal" | "empty";
 /** The clone dialog and the clone on its way, in a test run. */
 export interface CloneDrawn {
   dialog: { rows: string[]; selected: number; destination: string | null; said: string | null } | null;
   job: { repo: string; dest: string; line: string; cancelled: boolean } | null;
+}
+/** The cookie import's dialog in counts, in a test run: never a site or a profile's name. */
+export interface CookieImportDrawn {
+  stage: "listing" | "picking" | "reading" | "writing";
+  sources: number;
+  source: number;
+  sites: number;
+  ticked: number;
+  said: string | null;
 }
 /** Who has the keyboard. */
 export type Mode =
@@ -268,7 +282,15 @@ export type RailItem = { kind: "transcript" } | { kind: "task"; id: TaskId };
 export type RailSection = "workspace" | "everywhere";
 
 /** A heading of the Tasks section, in the order drawn. `open`: tasks with tabs open that do not need the user. */
-export type Heading = "needs_you" | "running" | "snoozed" | "later" | "done_today" | "done" | "sessions";
+export type Heading =
+  | "needs_you"
+  | "running"
+  | "snoozed"
+  | "later"
+  | "done_today"
+  | "done"
+  | "dispatcher"
+  | "sessions";
 
 /** How the Tasks section groups its tasks. */
 export type TasksView = "state" | "project";
@@ -322,6 +344,8 @@ export type PaneKind =
   | { type: "web_tools"; of: number }
   /** The accessibility inspector on pane `of` (tabs in panes): its rows are `state.inspector`'s. */
   | { type: "inspector"; of: number }
+  /** The code city of its tab's checkout (the palette's Code City). */
+  | { type: "city" }
   /** A conversation in its pane (tabs in panes): a task's, or a session's no task owns. */
   | { type: "conversation"; subject: Subject }
   /** A page of ottospace's own: a routine run's HTML report, by its task, or an HTML file opened (`open_file`). */
@@ -555,10 +579,10 @@ export type Glyph = { kind: "tasks" } | { kind: "app"; name: string } | { kind: 
 /** The active tab's split tree. `ratio`: the share of the split that `a` (left or top) takes. */
 export type Layout = { leaf: PaneId } | { split: { axis: Axis; ratio: number; a: Layout; b: Layout } };
 
-/** A task's time to start (`later` flag): `when.at` in milliseconds since 1970; a new worktree of `worktree.repo` (absent: its folder); `missed`: its time passed and it did not start. */
+/** A task off the person's plate until `when.at` (milliseconds since 1970). `then`: `back`, a snooze (back in view then); `start`, it starts by itself then (`later` flag), in a new worktree of `worktree.repo` (absent: its folder); `missed`: its time passed and it did not start. */
 export interface Later {
   when: { at: number };
-  then: "start";
+  then: "start" | "back";
   worktree?: { repo: string; seed: number };
   missed?: boolean;
 }
@@ -569,9 +593,7 @@ export interface Task {
   state: TaskState;
   /** 1 is most urgent. */
   priority: number;
-  /** Milliseconds since 1970, or null. */
-  snoozed_until: number | null;
-  /** It starts by itself at a time (`later` flag). Absent: none. */
+  /** Snoozed (`then: "back"`), or it starts by itself at a time (`later` flag). Absent: none. */
   later?: Later;
   dismissed: boolean;
   project: string | null;
@@ -609,8 +631,10 @@ export interface Task {
   session: { runner: string; id: string } | null;
   /** Nobody typed its title: it was filed from captures alone, in fixed words. */
   title_generated: boolean;
-  /** A few words for a title too long for its row (`task_names`), the summarizer's: the row draws it. Absent: none. */
+  /** A few words for a title too long for its row (`task_names`), the summarizer's, or the user's own (`renamed`): the row draws it. Absent: none. */
   name?: string;
+  /** The user chose its name (Rename on its row's menu; `name` absent: its title): drawn with `task_names` off too, never named over. Absent: not. */
+  renamed?: boolean;
   /** What was captured for it: each capture's file inside the materials folder, e.g. `7-k3f9a2c41b7d/1.json`. */
   materials: string[];
   /** What was open that the task points at (`^name`), as it was when the task was added. Nothing acts on it yet. */
@@ -630,6 +654,8 @@ export interface Task {
   routine_draft?: boolean;
   /** Filed from an agent's line (the Agents section's + or a row's ✎): its agent writes that agent's file, `""` a new one's. Absent: none. */
   agent_draft?: string;
+  /** A bug report saved for later: its start makes its worktree first. */
+  bug_saved?: boolean;
   /** Its run's verdict, read when its turn last ended. Absent: none yet. The agent's words, data. */
   verdict?: Verdict;
   /** The report its run wrote, as found when its turn last ended. Absent: none. */
@@ -1280,6 +1306,24 @@ export interface SkillRow {
   row: Rect | null;
 }
 
+export interface HistoryBar {
+  /** Sessions are read and the `history` flag is on. */
+  on: boolean;
+  /** The listed repositories' past sessions, newest first. Never a title, model or path. */
+  rows: HistoryRow[];
+}
+
+export interface HistoryRow {
+  /** Its runner: `claude`, `codex`. */
+  runner: string;
+  /** When its file last changed (ms since 1970). */
+  last_activity: number | null;
+  /** It has a title; else the row says its repository. */
+  titled: boolean;
+  /** Where it was drawn, while the section shows it. */
+  row: Rect | null;
+}
+
 export interface AgentsBar {
   /** The `agents` flag is on. */
   on: boolean;
@@ -1294,7 +1338,7 @@ export interface AgentRow {
   detail: string;
   /** It runs nothing: `detail` says why. */
   broken: boolean;
-  /** Its tasks not done. */
+  /** Its tasks not done; the dispatcher's, its latest jobs that ran a tool. */
   tasks: number[];
   /** Its tasks are folded under its heading: no row drawn for them. */
   folded: boolean;
@@ -1506,6 +1550,8 @@ export interface ProjectGroup {
 export interface Card {
   id: TaskId;
   title: string;
+  /** Its name as its row says it, when not its title: drawn over the title. Absent: none. */
+  name?: string;
   /** 1 is most urgent. */
   priority: number;
   /** How long ago it was filed: `3h`. */
@@ -1594,6 +1640,8 @@ export type PickItem =
   | { type: "web" }
   /** "File…": the open panel, then the file in a viewer. */
   | { type: "file" }
+  /** "Code city": a city pane of the checkout on show; listed only where there is one. */
+  | { type: "city" }
   /** A running app. Choosing it lists its windows: the picker's second step (`Picker.app`). */
   | { type: "app"; name: string }
   /** The second step's first row: a new window of `app`, opened by its recipe, owned. */
@@ -1610,7 +1658,7 @@ export type PickItem =
 /** The text field that has the keyboard. Offsets are UTF-16 units: JavaScript string indexes. */
 export interface Field {
   /** Whose it is: the new-task line, the picker's filter, a mark's name, a note on a capture, or a native conversation's composer (`talk`). */
-  of: "compose" | "picker" | "palette" | "clone" | "inspector" | "mark" | "workbook" | "tab" | "worktree" | "note" | "talk" | "btw" | "bug" | "slot" | "comment";
+  of: "compose" | "picker" | "palette" | "clone" | "inspector" | "mark" | "workbook" | "tab" | "task" | "worktree" | "note" | "talk" | "btw" | "bug" | "slot" | "comment";
   text: string;
   cursor: number;
   /** Start and end, in text order. Equal: only a cursor. */
@@ -1772,6 +1820,12 @@ export interface Amount {
 }
 
 /** What the title strip of `pane` and the status bar say for 2 seconds after a copy or paste. */
+export interface Curtain {
+  since: number;
+  prompt_until: number | null;
+  asking: boolean;
+}
+
 export interface Clip {
   /** Null: a copy from no pane (a text field, a chat's Copy). */
   pane: PaneId | null;
@@ -1850,6 +1904,8 @@ export type MarkInput =
   | { type: "workbook"; workbook: number; text: string }
   /** An open tab's name is being typed in the tab (`tab`: its id; the user's alone). */
   | { type: "tab"; tab: number; text: string }
+  /** A task's name is being typed in its row (`task`: its id; the user's alone). */
+  | { type: "task"; task: number; text: string }
   /** A new worktree's branch is being typed in the rows of the repository at `repo` (the user's alone). */
   | { type: "worktree"; repo: string; text: string }
   /** A comment on viewer `pane`'s selection is being typed (`diff_comments`), `comment`'s if it writes one again. Never its words. */
@@ -1871,16 +1927,20 @@ export interface RowMenu {
   open_tab: number | null;
   /** A row of an explorer pane, by the pane's id (a right click opened it): never the row's name. */
   explorer: PaneId | null;
+  /** A file pane's title (a viewer's, or a page an agent opened), by pane: Copy path, Reveal in Finder, Open in browser. */
+  title: PaneId | null;
   /** The left rail's … (its tools folded in a short window): Skills, Calendar, Marks, the transcript (tabs in panes). */
   rail_tools: boolean;
   /** The item the keys are on; null: none (a click opened it). */
   selected: number | null;
   /** `why`: the item does nothing now, and why (drawn dimmed, why in its tooltip). */
   items: {
-    item: "rename" | "pause" | "resume" | "routine_file" | "delete_routine" | "delete_worktree" | "lock_worktree" | "unlock_worktree" | "local_folder" | "from_github"
+    item: "rename" | "pause" | "resume" | "routine_file" | "delete_routine" | "cookie_import" | "delete_worktree" | "lock_worktree" | "unlock_worktree" | "local_folder" | "from_github"
       | "slot_keep" | "slot_edit" | "slot_look_again" | "slot_give_back" | "slot_swap" | "slot_resort" | "slot_clear"
       | "close" | "explorer_here" | "review" | "open" | "open_diff" | "open_below" | "reveal" | "copy_path"
-      | "terminal_here" | "open_link" | "copy_link" | "model" | "base" | "pr" | "skills" | "calendar" | "marks" | "transcript";
+      | "terminal_here" | "open_link" | "copy_link" | "model" | "base" | "pr" | "skills" | "calendar" | "marks" | "transcript" | "history"
+      | "open_in_browser"
+      | "snooze_needs_you" | "snooze_hour" | "snooze_3_hours" | "snooze_tomorrow" | "awake";
     label: string;
     why: string | null;
     rect: Rect | null;
@@ -1976,6 +2036,8 @@ export interface Model {
   inspector: InspectorState | null;
   /** The quit question while it is up. */
   confirm: Confirm | null;
+  /** The Curtain over the window while it is up (`curtain` flag): drawn at `since` (ms), its prompt open until `prompt_until`, macOS asked (`asking`). */
+  curtain: Curtain | null;
   /** The user's drag of a Workspaces row or a top-row space, while it lasts: the place it takes if dropped now, among the rows listed or the spaces shown. Only the user drags one. */
   reorder: { item: ReorderItem; to: number } | null;
   /** "Copied 3 lines", while it shows. */
@@ -2187,6 +2249,8 @@ export interface Comment {
   reading: boolean;
   /** The window under the pointer is of an app building its full accessibility tree. */
   building: boolean;
+  /** Whether that app's tree is whole is not known yet: no outline until it is. */
+  refining: boolean;
 }
 
 /** The extended accessibility mode of each app ottospace has a reason for. */
@@ -2607,6 +2671,8 @@ export interface CityAgent {
   mood: "thinking" | "talking" | "sent" | null;
   /** Each sub-agent's icon drawn, tied to it: over its call's building (`cone`) or in a row under it. */
   subs: CitySub[];
+  /** It needs you (its task under Needs you, or a session's card): its radar pings, over the file it was last at. */
+  needs: boolean;
 }
 
 export interface CitySub {
@@ -2845,6 +2911,8 @@ export interface Snapshot {
    * are on, the full destination, what it says) and the clone on its way. Repository names are never in an
    * ordinary reply. */
   clone: CloneDrawn | null;
+  /** Test runs only (else null): Import Sign-in from Chrome's dialog while open, in counts. */
+  cookie_import: CookieImportDrawn | null;
   /** The accessibility inspector, or null: counts and roles only, never the app's text. */
   inspector: Inspector | null;
   /** The open text field, or null. `state.compose` and `state.picker.query` stay its text. */
@@ -2906,6 +2974,7 @@ export interface Snapshot {
   projects_bar: ProjectsBar;
   routines_bar: RoutinesBar;
   skills_bar: SkillsBar;
+  history_bar: HistoryBar;
   agents_bar: AgentsBar;
   changes_bar: ChangesBar;
   /** Decisions filed from any source. Null only from an older build with `decision_sources` off. */
@@ -2948,6 +3017,9 @@ export interface Snapshot {
   /** Test runs only: where each Tasks heading's fold mark, name and count were drawn
    * (`done:fold`, `done:label`, `done:count`). Else null. */
   heading_rects: Record<string, Rect> | null;
+  /** Test runs only: the Curtain's windows a run would open (it opens none), one per display in
+   * screen order: its frame, whether it shows the prompt, blurred behind or not. Else null. */
+  curtain_covers: Array<{ frame: [number, number, number, number]; prompt: boolean; blur: boolean }> | null;
   /** Test runs only: what a copy or paste lights while its notice shows (the pulse is its first
    * 600 ms): cells (row, first column, last column) or the pane's border (`ring`). Else null. */
   clip_lights: { cells: Array<[number, number, number]>; ring: boolean } | null;
@@ -3056,8 +3128,9 @@ export interface Snapshot {
    * The status bar's segments: the focused pane's folder and branch, or its app (`place`, null on
    * Home or an empty pane); whether a meeting shows (where it and its Join are drawn, never its
    * title); the agents of every workspace; the Mac's load (`usage`: its text,
-   * `CPU 23% · GPU 8% · Mem 61% · 412 GB free`, and where it is drawn, null when left out); how many
-   * steps a narrow window shortened them (0 to 4).
+   * `CPU 23% · GPU 8% · Mem 61% · 412 GB free`, and where it is drawn, null when left out); Stay
+   * awake's ☕ (`awake`, null while its flag is off); how many steps a narrow window shortened them
+   * (0 to 5).
    */
   status_bar: {
     /** The mode's block at the bar's left, while it names a mode (APP, LIST, SELECT, GO TO, LETTER). */
@@ -3079,6 +3152,13 @@ export interface Snapshot {
       terminal: Rect | null;
     };
     usage: { text: string; rect: Rect | null } | null;
+    /** Its mode, what it holds, and a timed On's time left as drawn (`3h 12m`; null when left out). */
+    awake: {
+      rect: Rect | null;
+      mode: "off" | "auto" | "on";
+      held: "none" | "system" | "unlocked";
+      left: string | null;
+    } | null;
     shrink: number;
   };
   /**

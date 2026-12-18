@@ -123,6 +123,11 @@ impl Model {
         crate::talk::where_of(dir, home, repo, worktree)
     }
 
+    /// Whether task `id`'s new worktree is still being made: its city is its checkout's till then.
+    pub fn worktree_making(&self, id: TaskId) -> bool {
+        self.making.iter().any(|making| making.task == id)
+    }
+
     /// The worktree a task's agent works in: the one it moved into, while listed (`task_moved`),
     /// else the listed checkout of its folder. `None`: none (the home folder, or a folder outside
     /// the list).
@@ -306,7 +311,14 @@ impl Model {
         let branch = self.free_pair(&making.repo, &making.root, making.seed, &making.refused);
         let path = crate::repos::worktree_dir(&making.root, &making.repo, &self.repos, &branch);
         let (repo, root) = (making.repo.clone(), making.root.clone());
-        effects.push(Effect::AddWorktree { repo, branch: branch.clone(), path: path.clone(), root, fresh: true });
+        effects.push(Effect::AddWorktree {
+            repo,
+            branch: branch.clone(),
+            path: path.clone(),
+            root,
+            fresh: true,
+            restore: false,
+        });
         (making.asked, making.branch) = (path, branch);
         self.making.push(making);
         true
@@ -378,7 +390,7 @@ impl Model {
             refused,
         };
         self.making.push(making);
-        effects.push(Effect::AddWorktree { repo, branch, path, root, fresh: true });
+        effects.push(Effect::AddWorktree { repo, branch, path, root, fresh: true, restore: false });
     }
 
     /// A new task's worktree is made at `path`: the task works there (and its workspace's
@@ -390,7 +402,7 @@ impl Model {
             self.default_follows(id, &was, &path);
         }
         if let Some(task) = self.tasks.list.iter_mut().find(|task| task.id == id) {
-            (task.repo, task.folder) = (Some(path), None);
+            (task.repo, task.folder, task.bug_saved) = (Some(path), None, false);
         }
         let subject = super::Subject::Task(id);
         // Nor one the user marked done or put away while git made it.

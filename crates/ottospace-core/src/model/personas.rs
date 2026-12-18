@@ -5,10 +5,13 @@
 
 use serde::Serialize;
 
-use super::Model;
+use super::{Action, Effect, Model};
 use crate::agents::{self, BRIEFER, DISPATCHER};
 use crate::list::ListRow;
 use crate::tasks::TaskId;
+
+/// The most of the dispatcher's jobs its row lists.
+pub const DISPATCHER_JOBS: usize = 10;
 
 /// The persona a task with no `@agent` of a saved agent's works under.
 pub const WORKER: &str = "worker";
@@ -109,7 +112,7 @@ impl Model {
             Persona { name: saved.name.clone(), kind: Kind::Saved, detail, broken, tasks: Vec::new(), folded: false }
         });
         let mut personas: Vec<Persona> = [worker, dispatcher, briefer].into_iter().chain(saved).collect();
-        for task in self.tasks.list.iter().filter(|task| task.undone()) {
+        for task in self.tasks.list.iter().filter(|task| task.undone() && !task.dispatched) {
             // A saved agent's tag (`@briefer` too) is that file's row; any other task the worker's.
             let owner = task.who().filter(|name| self.is_saved(name));
             let mine = |p: &&mut Persona| match owner {
@@ -119,6 +122,11 @@ impl Model {
             if let Some(persona) = personas.iter_mut().find(mine) {
                 persona.tasks.push(task.id);
             }
+        }
+        // The dispatcher's: after its tagged tasks, its jobs still listed, the latest first.
+        if let Some(dispatcher) = personas.iter_mut().find(|p| p.kind == Kind::Dispatcher) {
+            let jobs = self.tasks.list.iter().rev().filter(|task| task.dispatched && task.group().is_some());
+            dispatcher.tasks.extend(jobs.map(|task| task.id).take(DISPATCHER_JOBS));
         }
         for persona in &mut personas {
             persona.folded = self.agents_folded.contains(&persona.key());
@@ -145,6 +153,101 @@ impl Model {
             let head = ListRow::Agent(key);
             self.list = rows.iter().position(|r| *r == row).or_else(|| rows.iter().position(|r| *r == head));
         }
+    }
+
+    /// The file of the agent whose row is `key` (`Persona::key`): a saved agent's own (`@bob`), the
+    /// worker's a saved default's, a built-in's its saved file; else a built-in's to be written, with
+    /// its text. `None`: it has none (the worker with no saved default).
+    fn agent_file(&self, key: &str) -> Option<(String, Option<String>)> {
+        let find = |name: &str| self.saved_agents.iter().find(|saved| saved.name.eq_ignore_ascii_case(name));
+        let saved = match key.strip_prefix('@') {
+            Some(name) => find(name),
+            None if key == WORKER => Some(self.default_agent()).filter(|d| self.is_saved(d)).and_then(find),
+            None if [BRIEFER, DISPATCHER].contains(&key) => find(key),
+            None => return None,
+        };
+        match saved {
+            Some(saved) => Some((saved.file.clone(), None)),
+            None => self.builtin_file(key).map(|text| (format!("{key}.md"), Some(text))),
+        }
+    }
+
+    /// The user's ✎ on an agent with no file (the worker with no saved default) is its draft's box
+    /// (`AgentDraft`), as if sent so: every rule about the box applies.
+    pub(super) fn agent_open_route(&self, sent: super::Envelope) -> super::Envelope {
+        match &sent.action {
+            Action::AgentOpen { name } if self.agents_dir.is_some() && self.agent_file(name).is_none() => {
+                Action::AgentDraft { name: Some(name.clone()) }.sent_by(sent.origin)
+            }
+            _ => sent,
+        }
+    }
+
+    /// `AgentOpen`: the file of the agent whose row is `key` in a viewer, as its source (one of it
+    /// in the tab already, focused); a built-in with no file has one written first.
+    pub(super) fn agent_open(&mut self, key: &str, effects: &mut Vec<Effect>) {
+        let Some(dir) = self.agents_dir.clone() else { return };
+        let Some((file, seed)) = self.agent_file(key) else { return };
+        let path = format!("{dir}/{file}");
+        if let Some(text) = seed {
+            effects.push(Effect::AgentSeed { path: path.clone(), text });
+        }
+        let kind = crate::Kind::File { path: path.clone() };
+        let tab = self.tabs[self.active].id;
+        let shown = self.panes.iter().find(|pane| pane.kind == kind && self.tab_of(pane.id) == Some(tab));
+        let id = match shown.map(|pane| pane.id) {
+            Some(id) => {
+                self.focus(id, effects);
+                id
+            }
+            None => {
+                let axis = crate::layout::Axis::Right;
+                self.act(Action::OpenFile { path, axis, beside: None, reuse: false, at: None, owner: None }, effects);
+                let Some(id) = self.focused.filter(|id| self.pane(*id).is_some_and(|pane| pane.kind == kind)) else {
+                    return;
+                };
+                id
+            }
+        };
+        // Its source, never markdown drawn: the frontmatter is what it runs, and lines take comments.
+        if let Some(view) = self.viewers.get_mut(&id)
+            && view.shows != crate::viewer::Shows::Code
+        {
+            view.shows = crate::viewer::Shows::Code;
+            effects.push(Effect::ViewFile { pane: id });
+        }
+    }
+
+    /// A built-in's file as it runs now, for `AgentOpen` to write. A model from a setting is left
+    /// out, so the job follows the setting still; the dispatcher's from a `briefer.md`, its own.
+    fn builtin_file(&self, name: &str) -> Option<String> {
+        let one = match name {
+            BRIEFER => self.briefer().ok()?,
+            DISPATCHER => self.dispatcher(false).ok().zip(self.dispatcher(true).ok())?.0,
+            _ => return None,
+        };
+        let briefer_model = (name == DISPATCHER)
+            .then(|| self.saved_agents.iter().find(|saved| saved.name.eq_ignore_ascii_case(BRIEFER)))
+            .flatten()
+            .and_then(|saved| saved.model.clone());
+        let model = briefer_model.map(|model| format!("model: {model}\n")).unwrap_or_default();
+        Some(format!("---\nrunner: {}\n{model}---\n", one.runner.name()))
+    }
+
+    /// `DispatcherJob`: a done task in the Dispatcher group, Claude's session `session` in `folder`
+    /// its conversation, filed for the dispatcher. A session or folder that is no id or path: none.
+    pub(super) fn dispatcher_job(&mut self, title: String, session: String, folder: String) {
+        if !crate::agents::is_uuid(&session) || !crate::viewer::sound(&folder) {
+            return;
+        }
+        let title: String = crate::spoken::one_line(&title).chars().take(200).collect();
+        let title = if title.is_empty() { "Dispatcher job".to_string() } else { title };
+        let task = self.file(title, 3, crate::tasks::State::Done);
+        self.tasks.set_folder(task, Some(folder));
+        // Gone on with, Claude's own default: the job's model was for a quick answer.
+        self.tasks.assign(task, crate::tasks::Assign { agent: Some("claude".into()), ..Default::default() });
+        self.tasks.link(task, crate::sessions::Link { runner: "claude".into(), id: session, state: None });
+        self.tasks.set_dispatched(task, self.now);
     }
 
     /// The agent of list mode's selected row in Agents (its `key`): its heading's, or the one whose task it is.
@@ -425,5 +528,110 @@ mod tests {
             [agent("worker"), ListRow::Task(1), agent("dispatcher"), agent("briefer"), agent("@worker")]
         );
         assert_eq!(m.agents_folded, ["@worker"]);
+    }
+
+    #[test]
+    fn the_pen_opens_an_agents_file_as_its_source_and_comments_on_it_open_its_draft() {
+        use crate::edit::Edit;
+        use crate::viewer::{Read, Shows};
+        let mut m = Model::default();
+        let saved = vec![Saved::new("bob".into(), Some("codex"), None, "")];
+        m.update(Action::SetSavedAgents { saved, dir: Some("/h/agents".into()) }.sent_by(Origin::System));
+        // A client's ✎ opens nothing: it may write a file.
+        m.update(Action::AgentOpen { name: "@bob".into() }.sent_by(Origin::Socket));
+        assert!(m.viewers.is_empty());
+        // Bob's file, its source: the frontmatter shows, and lines take comments.
+        m.update(Action::AgentOpen { name: "@bob".into() });
+        let pane = m.focused.unwrap_or_default();
+        assert_eq!(m.pane(pane).map(|p| p.kind.clone()), Some(crate::Kind::File { path: "/h/agents/bob.md".into() }));
+        assert_eq!(m.viewers[&pane].shows, Shows::Code);
+        // Its lines commented on, ⌘↵: the box for Bob's draft, the comments its line.
+        let read = Read::Shown { lines: 5 };
+        m.update(Action::ViewerRead { pane, path: "/h/agents/bob.md".into(), read }.sent_by(Origin::System));
+        m.update(Action::ViewerScrolled { pane, top: 0, most: 0, page: 10 }.sent_by(Origin::System));
+        for key in ["V", "c"] {
+            m.update(Action::ViewerKey { key: key.into() });
+        }
+        m.update(Action::FieldEdit { edit: Edit::Insert("terser".into()) });
+        m.update(Action::MarkSubmit);
+        m.update(Action::DiffCommentsSend);
+        assert_eq!(m.compose_agent.as_deref(), Some("bob"));
+        assert!(m.compose.as_ref().is_some_and(|line| line.text().contains("terser")));
+        m.update(Action::CloseCompose);
+
+        // The briefer has no file: one is written as it runs now, then opened.
+        let effects = m.update(Action::AgentOpen { name: "briefer".into() });
+        let seed = Effect::AgentSeed {
+            path: "/h/agents/briefer.md".into(),
+            // Its model the setting's: left out, so the setting still says it.
+            text: "---\nrunner: claude\n---\n".into(),
+        };
+        assert!(effects.contains(&seed), "{effects:?}");
+        // The worker with no saved default has no file: the box for its draft.
+        m.update(Action::AgentOpen { name: "worker".into() });
+        assert_eq!(m.compose_agent.as_deref(), Some("worker"));
+    }
+
+    #[test]
+    fn the_pen_opens_its_rows_own_file_as_found_and_once_a_tab() {
+        let mut m = Model::default();
+        let mut cy = Saved::new("Cy".into(), Some("claude"), None, "");
+        cy.file = "Cy.MD".into();
+        let saved = vec![Saved::new("worker".into(), Some("codex"), None, ""), cy];
+        m.update(Action::SetSavedAgents { saved, dir: Some("/h/agents".into()) }.sent_by(Origin::System));
+        let shown = |m: &Model| m.focused.and_then(|id| m.pane(id)).map(|pane| pane.kind.clone());
+        let file = |path: &str| Some(crate::Kind::File { path: path.into() });
+        // `worker.md`'s row is its own file; the built-in worker's (no saved default), the box.
+        m.update(Action::AgentOpen { name: "@worker".into() });
+        assert_eq!(shown(&m), file("/h/agents/worker.md"));
+        m.update(Action::AgentOpen { name: "worker".into() });
+        assert_eq!(m.compose_agent.as_deref(), Some("worker"));
+        m.update(Action::CloseCompose);
+        // A file's name as found; a second ✎ focuses its viewer, no second one.
+        m.update(Action::AgentOpen { name: "@cy".into() });
+        assert_eq!(shown(&m), file("/h/agents/Cy.MD"));
+        let panes = m.panes.len();
+        m.update(Action::AgentOpen { name: "@worker".into() });
+        m.update(Action::AgentOpen { name: "@cy".into() });
+        assert_eq!((shown(&m), m.panes.len()), (file("/h/agents/Cy.MD"), panes));
+    }
+
+    #[test]
+    fn a_dispatcher_job_is_a_done_task_of_its_own_group_and_the_dispatchers_row() {
+        let mut m = Model::default();
+        let job = |title: &str| Action::DispatcherJob {
+            title: title.into(),
+            session: "0f1e2d3c-aaaa-bbbb-cccc-1234567890ab".into(),
+            folder: "/h/dispatcher/job".into(),
+        };
+        // Only the shell files one.
+        m.update(job("made-up").sent_by(Origin::Socket));
+        assert!(m.tasks.list.is_empty());
+        m.now = 40_005;
+        m.update(job("  find   the\nfailing test ").sent_by(Origin::System));
+        let task = &m.tasks.list[0];
+        assert_eq!(task.finished_at, Some(40_005), "cleared with the rest of Done in time");
+        assert_eq!((task.title.as_str(), task.state, task.dispatched), ("find the failing test", State::Done, true));
+        assert_eq!((task.folder.as_deref(), task.agent.as_deref()), (Some("/h/dispatcher/job"), Some("claude")));
+        assert_eq!(
+            task.session.as_ref().map(|s| (s.runner.as_str(), s.id.as_str())),
+            Some(("claude", "0f1e2d3c-aaaa-bbbb-cccc-1234567890ab"))
+        );
+        m.update(Action::ToggleSection { section: Section::Tasks });
+        assert!(m.list_rows().contains(&ListRow::Heading(crate::tasks::Heading::Dispatcher)));
+        assert_eq!(m.personas()[1].tasks, [1]);
+        // A job cleared in Tasks leaves the dispatcher's row too.
+        m.tasks.dismiss(1);
+        assert_eq!(m.personas()[1].tasks, [] as [TaskId; 0]);
+        // No session id, or no path: nothing filed.
+        m.update(
+            Action::DispatcherJob { title: "x".into(), session: "../x".into(), folder: "/h/d".into() }
+                .sent_by(Origin::System),
+        );
+        m.update(
+            Action::DispatcherJob { title: "x".into(), session: "abc".into(), folder: "/h/d".into() }
+                .sent_by(Origin::System),
+        );
+        assert_eq!(m.tasks.list.len(), 1);
     }
 }

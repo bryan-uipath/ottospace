@@ -2,14 +2,16 @@
 
 Status: proposed. Nothing of the design below is built. A smaller dev transport is, behind the
 `remote` flag: [Dev transport (2026-12-10)](#dev-transport-2026-12-10), which overrides the
-sections it names until the design below replaces it.
+sections it names until the design below replaces it, and its
+[phone's page (2026-12-16)](#the-phones-page-2026-12-16).
 Guidelines for the app that uses it: [vr-app.md](vr-app.md). How each device asks agents to
 present: [presentation.md](presentation.md). The checks: [slice-0.md](slice-0.md).
 
 Scope (the owner, 2026-12-07): a personal Mac and personal devices. Remote connectivity is not
 intended for a managed (MDM) device, on either end: an organisation's own rules decide what may
 listen on its machines and which devices may read their content. API only for now: installed
-apps, the Quest's first; the phone's browser page is dropped (Later).
+apps, the Quest's first; the phone's browser page is dropped (Later). Reversed for the dev
+transport on 2026-12-16: [the phone's page](#the-phones-page-2026-12-16).
 
 The owner, 2026-12-06 and 12-07: "mobile access", "being able to work with ottospace from a VR
 headset", "a web UI for mobile, and a REST API for a quest 3 app", exposed "just in the local
@@ -50,7 +52,7 @@ device turned into text.
 | LAN, TLS with a pinned certificate | Would do for installed apps. Not chosen: the device proving itself needs client certificates on top, where Noise does both sides in one handshake; and the owner chose no TLS. |
 | LAN, plain HTTP, signed requests | Stops replay and forgery; anything on the Wi-Fi reads every reply. |
 | **LAN, plain HTTP, a Noise channel inside it** | Proposed. No certificate to trust, other devices see ciphertext, forward secrecy. |
-| A browser page for the phone, served by the listener | Dropped for now (the owner, 2026-12-07). Its code would arrive unencrypted before the channel exists, so a tamperer on the Wi-Fi could swap it and take the phone's key. |
+| A browser page for the phone, served by the listener | Dropped for now (the owner, 2026-12-07). Its code would arrive unencrypted before the channel exists, so a tamperer on the Wi-Fi could swap it and take the phone's key. Built on the dev transport (2026-12-16), whose plaintext risk it shares: [the phone's page](#the-phones-page-2026-12-16). |
 | Check the device's MAC address | Left out. The key proves more, a MAC is copied by anyone on the Wi-Fi, and a device's private Wi-Fi address changes, so it would raise false alarms. |
 
 ## 1. The listener
@@ -197,7 +199,7 @@ kind, a state) as opaque: the lists grow.
 | **Session** | `id`, `runner`, `model`, `task`, `pane`, `state` (`working`, `waiting`, `ended`), `waits_for` (`permission`, `question`, `input`, `turn`), `turn`, `station`, `context` | `sessions`, `activity::Station`. A run of an agent: one conversation |
 | **Card** | `id`, `task`, `ticket`, `kind` (`question`, `permission`), `priority`, `since`; on a single read its form: each question and its options, or the tool and what it would run | `rank::Card::Ask`: an agent stopped on the person. What ⌘J's queue holds |
 | **Filed decision** | `id`, `source`, `status`, `triage`, `revision`, `filed`, `expires`, counts; its words only on a single read. Read-only for a device | `filed::Decision` |
-| **Task** | `id`, `title`, `state`, `priority`, `project`, `repo`, `worktree`, `agent`, `snoozed_until`, `session` | `tasks::Task` |
+| **Task** | `id`, `title`, `state`, `priority`, `project`, `repo`, `worktree`, `agent`, `later`, `session` | `tasks::Task` |
 | **Routine** | `name`, `trigger`, `next_fire`, `model`, `permission`; `body` only on a single read | `routines::Routine` |
 | **Workspace** | `id`, `of` (`home`, `task`, `session`, `workbook`, `decisions`), `hidden`, `tabs`, each its `panes` | `spaces::Space`, `Tab` |
 | **Pane** | `id`, `kind` (`terminal`, `app`, `file`, `explorer`, `review`, `decision`, `web`, `slot`), `cwd`, `name` | `model::Pane`. Never a web pane's URL, as in the state |
@@ -578,12 +580,19 @@ custom headers.
 - **Say** (2026-12-11): a device sends what the user said (JSON words, or a clip heard as
   `voice` hears one) with what they looked at, and a router on the Mac decides: a message to a
   task, a new task, or nothing. The router is the summarizer's path: `claude -p` with no tools
-  (since agents step 3b, the user's Claude permission rules: `translate::as_a_task`) and no MCP servers, the `summarize.model`, from an empty folder (`ottospace_agents::say`). It is
+  (since agents step 3b, the user's Claude permission rules: `translate::as_a_task`) and no MCP servers, the `summarize.model`, from an empty folder (`ottospace_agents::say`). With the `say_warm` flag
+  (2026-12-12) a say with no tools (a device without control, or a preview) goes to one process
+  kept between says, the dispatcher's model with no tools, a line of JSON in and out (measured,
+  haiku: a router started for a say 4.4 to 4.8 s through the login shell, the kept one 0.5 s after
+  its first); a say with tools still starts its own, so its job stays its own session. The kept one
+  remembers earlier says, and is started again after 20 says, 10 idle minutes, a failure, or
+  another dispatcher, grants or token (a device that lost `read` must not hear earlier titles
+  back). It is
   told the words and the note fenced as untrusted content, the context as facts, and the
   candidates: the open tasks (id, state, and for a device with `read` the title; fenced), the repository names, the saved
   agents' names (`Model::remote_say_input`). It answers one line of JSON, one of
-  `{"do":"message","task","text"}`, `{"do":"new_task","title","text","repo","agent","priority"}`,
-  `{"do":"reply","task","text"}`, `{"do":"none","why"}`. **The decision is data**: the core checks it (`model::remote_say`): a
+  `{"do":"message","task","text"}`, `{"do":"new_task","title","text","repo","agent","priority","project"}`,
+  `{"do":"snooze","task","minutes"}`, `{"do":"ask","text","tasks"}`, `{"do":"reply","task","text"}`, `{"do":"none","why"}`. **The decision is data**: the core checks it (`model::remote_say`): a
   message only to a task `remote_message_check` takes; a repository listed, a saved agent, a
   priority 1 to 9, title and text non-empty, text 4,000 characters at most; anything else,
   malformed JSON or another `do` is `none`, saying why. Applied by default, through the routes'
@@ -640,6 +649,10 @@ off; WireGuard carries everything, and only the owner's tailnet devices reach th
   counts, are in `GET tasks/<id>/conversation`: one read of one task, its words as its entries are.
 - Pull request titles, which the state never holds, leave the Mac on `GET prs`, cleaned to one
   line; a link only as a plain `https://github.com/<owner>/<repo>/pull/<n>`.
+- Routine names, cron patterns and next fires leave the Mac on `GET routines` (2026-12-16): each
+  routine's label, its repository's name, whether it is armed, its latest run's task, state and
+  level and report kind (`html`, `markdown`). Never its file, model, agent or body (the prompt). A device's read also has the Mac read
+  the routines folder while it follows (ten minutes from its last read), the section open or not.
 - A task's summarized name, needs line and brief, which the state gives only as whether they
   show, are in `GET tasks/<id>/brief`: one read of one task, what the app holds. It never asks the
   summarizer.
@@ -669,6 +682,7 @@ says its `text` beside the error, so the device keeps the words.
 | `GET status` | The status bar's agent counts, the cards waiting and the Mac's load: counts only |
 | `GET prs` | Each listed repository's pull requests as the app last read them (Repos' read): never read for the device |
 | `GET agents` | Each live agent session, a task's or none's: what it does now, as the code city's icon |
+| `GET routines` | Each routine in Routines' order: its schedule, next fire, armed or not, its latest run. Never its file or body |
 | `GET tasks/<id>/conversation` | The task's conversation as the drawer folds it |
 | `GET tasks/<id>/workspace` | Its panes, each a stack of tabs; a terminal tab with its screen |
 | `GET terminals/<pane>` | A task's terminal's screen |
@@ -721,9 +735,17 @@ GET agents
   "station":null,"file":null,"mood":null,"subagents":{"count":0,"stations":[]},
   "context":null,"context_level":null}],"seq":4,"epoch":"..."}
 
+GET routines   (`on: false`: the flag off or no routines folder; `routines` is then empty)
+{"on":true,"paused":false,"broken":0,"routines":[
+  {"name":"digest","repo":null,"group":0,"schedule":null,"kind":"event","next_fire":null,
+   "bypass":false,"armed":"off","missed":false,"run":null},
+  {"name":"ci","repo":"app","group":1,"schedule":"0 2 * * *","kind":"cron","next_fire":1765936800000,
+   "bypass":false,"armed":"on","missed":false,"run":{"task":4,"state":"done","level":"normal","report":"html"}}],
+ "seq":4,"epoch":"..."}
+
 GET tasks/1/conversation
 {"task":1,"native":true,"live":true,"doing":"Bash","entries":[
-  {"kind":"user","text":"fix the login"},
+  {"kind":"user","text":"fix the login","tags":[">app"]},
   {"kind":"assistant","text":"Looking at the form.","streaming":false},
   {"kind":"tools","group":41,"title":"Read 3 files","calls":3,"running":0,"failed":0},
   {"kind":"tool","tool":"Bash","label":"cargo test","state":"running"},
@@ -815,7 +837,7 @@ GET changes?since=3&wait=20000
   live pass reads `PASS=[hidden]`, plain, as on the Mac.
 - `repos` are read again for each new task, as the socket's `task_new` does; a change moves
   `tasks`.
-- Topics: `tasks`, `cards`, `status`, `prs`, `agents`, `conversation/<task>`, `workspace/<task>`, `brief/<task>`,
+- Topics: `tasks`, `cards`, `status`, `prs`, `agents`, `routines`, `conversation/<task>`, `workspace/<task>`, `brief/<task>`,
   `terminal/<pane>`, `changes/<task>`, `city/<task>`, for
   the tasks in the inbox and the terminals of their workspaces. `resync: true` (another epoch, or
   a `since` ahead of the Mac): read everything again.
@@ -844,6 +866,9 @@ GET changes?since=3&wait=20000
   `held`: the queue waits for the user's ↵ (they stopped the turn, or it was read back at a
   restart). A sent or queued message, a new task and a clip's message move `tasks` and
   `conversation/<task>` on the feed and the socket, as the Mac's own do.
+
+**The phone's page** (2026-12-16): `GET /v1/<token>/` and `GET app.js`, HTML and its script
+built into the binary; see [below](#the-phones-page-2026-12-16).
 
 **WebSocket** (`GET events`, plain `ws://`). From the Mac, one JSON text message each:
 
@@ -884,3 +909,58 @@ clip's words from `OTTOSPACE_VOICE_FIXTURE`). The real recogniser by hand:
 `OTTOSPACE_VOICE_CLIP=/tmp/s.wav cargo test -p ottospace --bin ottospace voice::tests::a_real -- --ignored --nocapture`.
 `ottospace-remote-client <url>` reads every route and listens on the socket
 (`cargo run -p ottospace-remote --bin ottospace-remote-client -- <url> [get|answer|input|message|task|voice|events]`).
+
+## The phone's page (2026-12-16)
+
+The owner, 2026-12-16: "a corresponding HTML mobile web page", "only on the same intranet and
+that's reasonable". This reverses the 2026-12-07 drop (Options) for the dev transport alone.
+
+**Why now.** The drop's reason was that a page's code arrives unencrypted before a Noise channel
+exists, so a tamperer on the Wi-Fi could swap it and take the phone's key. The dev transport has
+no channel and no key: its token and every reply already cross the Wi-Fi in the clear (Accepted
+risk). A swapped page there gives a tamperer nothing the token they can already read does not.
+Once Noise lands (§3), this page goes or moves behind a TLS carrier; it never ships beside a
+paired channel it would weaken.
+
+**Decided.**
+
+- **Served by the listener, same origin.** `GET /v1/<token>/` is the page, `GET /v1/<token>/app.js`
+  its script: both built in (`include_str!`), static, asking the shell nothing. Every request the
+  page makes is relative to its URL, so it needs no CORS, and the token is never typed: the URL
+  `ottospace remote` prints is the page. A wrong token is `404`, as any path; `/v1/<token>` (no
+  slash) is `404` too, since relative requests would miss the token.
+- **Headers.** `Referrer-Policy: no-referrer` (the page's URL holds the token: a pull request's
+  link must not send it to GitHub), a CSP of its own script and same-origin fetches and socket
+  only (`script-src 'self'; connect-src 'self'`, styles inline, no frames, forms or `<base>`),
+  `nosniff`, `no-store`. Links open `rel=noreferrer`, `https:` only.
+- A task's first message comes as the Mac draws it: its words, and the tags its task took from
+  the line (`>app`, `@opus`) apart, in `tags` (absent when none), shown as chips.
+- **Text from the Mac is data.** Every word from a reply goes in by `textContent`: an agent's
+  reply, a file's line or a terminal's screen never becomes markup.
+- **What it does**, all with routes that exist. A drawer (☰) switches sections: Tasks, Repos
+  (`prs`: each listed repository's pull requests, a task's opening its chat), Agents (`agents`:
+  each live session, what it does) and Routines (`routines`: by repository, each one's schedule, next fire, armed or not, its
+  latest run opening its task). Tasks: Decisions
+  (`cards`, answered with a tap and Answer) over the inbox by group (`tasks`), the status counts
+  (`status`); a task's Chat
+  (`conversation`, a tools row's calls on a tap, its brief, a message, Stop, Send now, Snooze), its
+  Changes (`changes`, a file's diff) and its Terminal (`workspace`, pushed screens; typing only with
+  `control`); a new task with a repository (`POST tasks`). Controls a grant does not cover are not
+  drawn.
+- **Live.** The WebSocket (`events`) from the snapshot's `seq` and `epoch`; a view reads again the
+  topics it shows (a terminal's `terminal/<pane>` too, for long polls). A socket that never
+  upgrades (no hello in 5 s) falls back to long polls of `changes`; one that dropped after its
+  hello is tried again with backoff. Back from sleep (`visibilitychange`), it reads its view again
+  and reconnects. A response older than the newest applied for its topic is dropped; a new epoch
+  forgets card picks, pushed screens and open tool groups.
+- **Look.** The conversation page's (`assets/conversation/mockup.css`): zinc surfaces, cyan
+  brand, mono caps labels; the composer and the view's inputs stay mounted across repaints.
+
+**Not possible on plain `http://` from another device** (not a secure context): the microphone
+(`getUserMedia`, so no clip for `voice` or `say`: the phone keyboard's own dictation types into
+the box instead), a service worker (no offline page) and Web Push (no notification while the page
+is closed). A tailnet's HTTPS (`tailscale serve`) would make it a secure context; later.
+
+**Tests.** `route.rs` (the page's paths, its token, its methods); the loopback test
+`the_phones_page_and_its_script_are_served_with_its_token_alone` (its headers, nothing asked of the
+shell).

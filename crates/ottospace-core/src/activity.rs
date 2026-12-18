@@ -160,6 +160,8 @@ pub struct Activity {
     ended: Vec<(String, u64)>,
     /// When a message was last sent to it as it happened (`messaged_at`).
     sent: Option<u64>,
+    /// Its newest file call's label, started or ended, kept past its turn: where it waits.
+    last_file: Option<String>,
 }
 
 impl Activity {
@@ -172,6 +174,9 @@ impl Activity {
         // The idle line says the last call or message: a model step is no news after it.
         if station != Station::Model {
             self.last = Some(Last { station, label: label.to_string(), at });
+        }
+        if station == Station::Files && !label.is_empty() {
+            self.last_file = Some(label.to_string());
         }
     }
 
@@ -266,6 +271,7 @@ impl Activity {
                 self.ended.remove(0);
             }
             self.ended.push((call.label.clone(), at));
+            self.last_file = Some(call.label.clone()).filter(|label| !label.is_empty());
         }
         if failed {
             let used = &mut self.uses[call.station.at()];
@@ -358,6 +364,15 @@ impl Activity {
 
     fn held(&self, now: u64) -> impl Iterator<Item = &str> {
         self.ended.iter().filter(move |(_, at)| now < at + HOLD_MS).map(|(label, _)| label.as_str())
+    }
+
+    /// The file its agent was last at, for one that waits on the person: `at`, else its newest
+    /// file call's to start or end, a shell line or the turn's end since. None never at a file.
+    pub fn file_last(&self, is: &Is) -> Option<&str> {
+        if !is.live && !is.watched {
+            return None;
+        }
+        self.at(is).or(self.last_file.as_deref())
     }
 
     /// The one file its agent is at now, of `files`: its newest call's if a file's, else its

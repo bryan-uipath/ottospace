@@ -14,7 +14,7 @@ use crate::model::{Action, Effect, Model, Origin};
 use crate::runner::{RunnerId, Support};
 use crate::scene::View;
 use crate::talk::{self, Subject};
-use crate::tasks::TaskId;
+use crate::tasks::{Caller, TaskId};
 use crate::transcript::{Event, Transcript};
 
 /// A file an agent is at, as its call names it (the last two parts of its path), and the
@@ -58,6 +58,31 @@ pub struct Agent<'a> {
     /// The sub-agents it runs, each a small icon tied to it: a chat's with its newest call; a
     /// session read from its file, one at each file its sub-agents are at (`Found::sub_files`).
     pub subs: Vec<crate::transcript::SubAgent<'a>>,
+    /// It needs the person, as `needs_you` counts it (its task under Needs you, not snoozed; a
+    /// session no task has, its card's): drawn with its radar, over the file it was last at.
+    pub needs: bool,
+}
+
+impl<'a> Agent<'a> {
+    /// One that waits on the person: no call, mood or sub-agent, over the file it was last at.
+    fn waiting(who: Who<'a>, colour: Option<u8>, at: Option<&'a str>) -> Self {
+        Agent {
+            who,
+            colour,
+            at,
+            near: Vec::new(),
+            busy: false,
+            subagents: 0,
+            station: None,
+            line: None,
+            followed: false,
+            context: None,
+            mood: None,
+            sent_at: None,
+            subs: Vec::new(),
+            needs: true,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -151,8 +176,19 @@ fn glimpse(who: &str, colour: Option<u8>, glance: &Glance, dir: &str, from: &str
 }
 
 /// A step of the city's camera, the user's pointer's (the shell translates it).
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum CameraStep {
+    Tour,
+    Visit {
+        caller: Caller,
+        view: View,
+        trail: Vec<(String, usize)>,
+    },
+    Follow,
+    Tracked {
+        stamp: u64,
+        view: Option<View>,
+    },
     /// Turned round the point looked at, in degrees.
     Orbit {
         yaw: f32,
@@ -203,6 +239,17 @@ pub(crate) struct Cameras {
     places: BTreeMap<(At, String), View>,
     /// A drag in flight: its place and checkout, and both cameras before it (Esc puts both back).
     grab: Option<Grab>,
+    follow: Option<(At, Option<u64>)>,
+    tour: Option<Tour>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Tour {
+    at: At,
+    tab: u32,
+    dir: String,
+    from: View,
+    trail: Vec<(String, usize)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -248,7 +295,7 @@ fn file_of(s: &crate::sessions::Found) -> Option<&str> {
 }
 
 impl Model {
-    /// The empty places on show: the tab if it has no pane, else its empty panes.
+    /// The empty places on show: the tab if it has no pane, else its empty panes and city panes.
     pub fn empty_places(&self) -> Vec<At> {
         let Some(tab) = self.tabs.get(self.active) else { return Vec::new() };
         match &self.layout {
@@ -257,8 +304,24 @@ impl Model {
         }
     }
 
+    /// An empty pane, or a city pane: either draws its tab's folder's city.
     fn is_empty_pane(&self, id: PaneId) -> bool {
-        self.pane(id).is_some_and(|pane| pane.kind == crate::Kind::Empty)
+        self.pane(id).is_some_and(|pane| matches!(pane.kind, crate::Kind::Empty | crate::Kind::City))
+    }
+
+    /// The tab on show shows a city pane (one kept behind in a stack does not count).
+    pub(crate) fn city_pane_shown(&self) -> bool {
+        self.shown_panes().into_iter().any(|id| self.pane(id).is_some_and(|pane| pane.kind == crate::Kind::City))
+    }
+
+    /// The palette's Code City: a city pane of the checkout on show, beside the focused pane.
+    pub(super) fn city_pane(&mut self, axis: Axis, effects: &mut Vec<Effect>) {
+        if self
+            .checkout_to_open(None, "No checkout on show: open one from Repos or ⌘P, then Code City", effects)
+            .is_some()
+        {
+            self.open(crate::Kind::City, axis, None, effects);
+        }
     }
 
     /// The folder an empty place is the map of, the nearest that has one: its pane's (an empty
@@ -305,6 +368,10 @@ impl Model {
         let tree = self.layout.as_ref()?;
         let tab = self.tabs.get(self.active)?.id;
         self.empty_folder(At::Tab(tab))?;
+        // A city pane on show is the tab's city: none a second time behind.
+        if self.city_pane_shown() {
+            return None;
+        }
         tree.leaves().into_iter().any(|id| self.see_through(id) < 1.).then_some(tab)
     }
 
@@ -408,6 +475,7 @@ impl Model {
                         mood,
                         sent_at: transcript.sent_at(),
                         subs,
+                        needs: false,
                     },
                 )
             })
@@ -432,22 +500,46 @@ impl Model {
             })
             .collect();
         tasks.extend(in_terminal);
+        // Those that need the person, as `needs_you` counts them: a task of this checkout under
+        // Needs you, not snoozed, drawn at work or not, over the file it was last at.
+        let needing = |task: TaskId| works(task) && self.task_waits(task);
+        for (task, agent) in &mut tasks {
+            agent.needs = needing(*task);
+        }
+        let waiting: Vec<(TaskId, Agent)> = (self.tasks.list.iter())
+            .filter(|t| needing(t.id) && !tasks.iter().any(|(id, _)| *id == t.id))
+            .map(|t| (t.id, Agent::waiting(Who::Task(t.id), t.colour, self.task_file_last(t.id))))
+            .collect();
+        tasks.extend(waiting);
         tasks.sort_by_key(|(task, _)| *task);
-        // A session no task has, at work in this checkout (as its Repos dot says), a task's space too.
+        // A session no task has, at work in this checkout (as its Repos dot says), a task's space
+        // too; or one whose card needs the person, at work or not.
+        let cards = self.sessions_waiting();
+        let needs = |s: &crate::sessions::Found| cards.iter().any(|(runner, id)| (runner, id) == (&s.runner, &s.id));
         let free: Vec<&crate::sessions::Found> =
             (self.at_work.iter()).filter(|s| s.repo == dir && !self.tasks.adopted(&s.runner, &s.id)).collect();
+        let waits: Vec<&crate::sessions::Found> = (self.found.iter())
+            .filter(|s| s.repo == dir && needs(s) && !self.tasks.adopted(&s.runner, &s.id))
+            .filter(|s| !free.iter().any(|f| (&f.runner, &f.id) == (&s.runner, &s.id)))
+            .collect();
         drawn.extend(free.iter().copied());
-        let sessions = free.into_iter().map(|s| {
+        let at_work = free.into_iter().map(|s| {
             let who = Who::Session { runner: &s.runner, id: &s.id, title: s.title.as_deref() };
-            self.session_agent(s, who, None, dir)
+            Agent { needs: needs(s), ..self.session_agent(s, who, None, dir) }
         });
+        let waiting = waits.iter().map(|s| {
+            let who = Who::Session { runner: &s.runner, id: &s.id, title: s.title.as_deref() };
+            Agent::waiting(who, None, self.session_file_last(s))
+        });
+        let sessions = at_work.chain(waiting);
         // An agent CLI in one of our panes, working in this checkout, no session of it on show
         // here: by its process alone (no setting needed), hovering. A task's space: its own panes.
         // Drawn: the session its pane runs (`in_panes`); its session not known, one of its runner
         // in its folder. Another session in the same folder hides no known pane's.
         let shown = |p: &crate::sessions::PaneAgent| match self.in_panes.iter().find(|at| at.pane == p.pane) {
-            Some(at) => drawn.iter().any(|s| s.id == at.id),
-            None => drawn.iter().any(|s| s.runner == p.runner && s.cwd == p.cwd),
+            // A session that waits is drawn by its task or itself.
+            Some(at) => drawn.iter().chain(&waits).any(|s| s.id == at.id) || cards.iter().any(|(_, id)| *id == at.id),
+            None => drawn.iter().chain(&waits).any(|s| s.runner == p.runner && s.cwd == p.cwd),
         };
         // In this checkout, not one listed below it (a worktree inside it).
         let inside = |cwd: &str| self.checkout_at(cwd) == Some(dir);
@@ -474,6 +566,7 @@ impl Model {
                 mood: None,
                 sent_at: None,
                 subs: Vec::new(),
+                needs: false,
             });
         let agents: Vec<Agent> = tasks.into_iter().map(|(_, agent)| agent).chain(sessions).chain(in_panes).collect();
         // A session's files are lit too, in its task's colour if a task has it, else in none: as a
@@ -570,6 +663,7 @@ impl Model {
                 mood,
                 sent_at: None,
                 subs: sub_files(s),
+                needs: false,
             };
         };
         let at = t.file_at();
@@ -587,7 +681,52 @@ impl Model {
         // A session's file says nothing of its sub-agents' calls (theirs are files of their own):
         // one at each file they are at, as last read.
         let subs = sub_files(s);
-        Agent { who, colour, at, near, busy, subagents, station, line, followed: true, context, mood, sent_at, subs }
+        let needs = false;
+        Agent {
+            who,
+            colour,
+            at,
+            near,
+            busy,
+            subagents,
+            station,
+            line,
+            followed: true,
+            context,
+            mood,
+            sent_at,
+            subs,
+            needs,
+        }
+    }
+
+    /// The file task `id`'s agent was last at: its chat's, else its session's.
+    fn task_file_last(&self, id: TaskId) -> Option<&str> {
+        let chat = self.chat(&Subject::Task(id)).and_then(|chat| chat.transcript.file_last());
+        chat.or_else(|| {
+            let s = (self.found.iter()).find(|s| self.tasks.adopter(&s.runner, &s.id).is_some_and(|t| t.id == id))?;
+            self.session_file_last(s)
+        })
+    }
+
+    /// The file a session's agent was last at: followed, its transcript's; else as last read.
+    fn session_file_last<'a>(&'a self, s: &'a crate::sessions::Found) -> Option<&'a str> {
+        self.followed(s).map_or_else(|| file_of(s), Transcript::file_last)
+    }
+
+    /// Whether task `id` waits on the person, as `needs_you` counts it: under Needs you, not snoozed.
+    fn task_waits(&self, id: TaskId) -> bool {
+        !self.snoozed(id) && self.tasks.live(id).is_some_and(|t| t.group() == Some(crate::tasks::Group::NeedsYou))
+    }
+
+    /// The sessions that wait on the person: a card that needs you, or one its task under Needs
+    /// you has. Each runner and id.
+    fn sessions_waiting(&self) -> Vec<(String, String)> {
+        let cards = self.session_cards().into_iter().filter(|card| card.state == crate::sessions::CardState::NeedsYou);
+        let tasks = (self.found.iter())
+            .filter(|s| self.tasks.adopter(&s.runner, &s.id).is_some_and(|t| self.task_waits(t.id)))
+            .map(|s| (s.runner.clone(), s.id.clone()));
+        cards.map(|card| (card.row.runner, card.row.id)).chain(tasks).collect()
     }
 
     /// The transcript of a session's file a city follows, once read to its end (`CaughtUp`):
@@ -597,7 +736,7 @@ impl Model {
     }
 
     /// The sessions the code cities on show follow by their files, so they show as chats do:
-    /// each at work in a checkout a city on show maps, no task's or a task's whose agent runs in
+    /// each at work (or waiting on the person) in a checkout a city on show maps, no task's or a task's whose agent runs in
     /// a terminal (a live chat is its own), its runner one whose files are watched. Its runner,
     /// id and folder, for the shell's readers (`Action::SessionEvents`).
     pub fn city_follows(&self) -> Vec<(RunnerId, String, String)> {
@@ -607,7 +746,13 @@ impl Model {
             let task = self.tasks.adopter(&s.runner, &s.id);
             task.is_some_and(|task| self.chat(&Subject::Task(task.id)).is_some_and(|chat| chat.transcript.live))
         };
-        (self.at_work.iter())
+        // One that waits on the person too: its file says where it was last.
+        let waiting = self.sessions_waiting();
+        let waits = (self.found.iter()).filter(|s| {
+            waiting.iter().any(|(runner, id)| (runner, id) == (&s.runner, &s.id))
+                && !self.at_work.iter().any(|w| (&w.runner, &w.id) == (&s.runner, &s.id))
+        });
+        (self.at_work.iter().chain(waits))
             .filter(|s| dirs.contains(&s.repo.as_str()) && !live(s))
             .filter_map(|s| {
                 let runner = RunnerId::named(&s.runner).filter(|r| r.spec().attach.watch == Support::Yes)?;
@@ -677,6 +822,32 @@ impl Model {
         }
     }
 
+    pub fn dedicated_city(&self, at: At) -> bool {
+        matches!(at, At::Pane(id) if self.pane(id).is_some_and(|p| p.kind == crate::Kind::City))
+    }
+
+    pub fn tour(&self, at: At) -> Option<&[(String, usize)]> {
+        let tour = self.cameras.tour.as_ref()?;
+        (tour.at == at && self.tab_at(at)? == tour.tab && self.empty_folder(at)? == tour.dir).then_some(&tour.trail)
+    }
+
+    pub fn can_visit(&self, at: At, caller: Caller) -> bool {
+        matches!(at, At::Pane(pane) if self.zoom.is_none() && self.tour(at).is_some() && self.empty_places().contains(&at)
+            && self.pane_access(pane, caller).is_ok() && self.dedicated_city(at))
+    }
+
+    pub fn following_city(&self) -> Option<At> {
+        self.cameras.follow.map(|(at, _)| at)
+    }
+
+    /// Observe only the focused terminal beside a visible, opted-in city.
+    pub fn city_terminal(&self) -> Option<(At, crate::PaneId, Option<u64>)> {
+        let (at, last) = self.cameras.follow?;
+        let terminal = self.focused?;
+        (self.pane(terminal)?.kind == crate::Kind::Terminal && self.empty_places().contains(&at))
+            .then_some((at, terminal, last))
+    }
+
     /// The checkout whose last camera a place starts from: its folder's.
     fn camera_of(&self, at: At) -> Option<String> {
         Some(self.empty_folder(at)?.to_string())
@@ -723,6 +894,49 @@ impl Model {
             _ => {}
         }
         let Some(key) = self.camera_of(at).filter(|_| self.city_at(at).is_some()) else { return };
+        if let CameraStep::Visit { caller, view, trail } = step {
+            if self.can_visit(at, caller) && view.sound() && trail.len() <= 8 {
+                if let Some(tour) = &mut self.cameras.tour {
+                    tour.trail = trail;
+                }
+                self.cameras.places.insert((at, key), view);
+            }
+            return;
+        }
+        if step == CameraStep::Tour {
+            if self.tour(at).is_some() {
+                if let Some(Tour { from, .. }) = self.cameras.tour.take() {
+                    self.cameras.places.insert((at, key), from);
+                }
+            } else if self.dedicated_city(at) {
+                self.cameras.follow = None;
+                self.cameras.tour =
+                    self.tab_at(at).map(|tab| Tour { at, tab, dir: key, from: self.city_view(at), trail: Vec::new() });
+            }
+            return;
+        }
+        if !matches!(step, CameraStep::Tracked { .. }) && self.tour(at).is_some() {
+            self.cameras.tour = None;
+        }
+        match step {
+            CameraStep::Follow => {
+                if self.dedicated_city(at) {
+                    self.cameras.follow = (self.following_city() != Some(at)).then_some((at, None));
+                }
+                return;
+            }
+            CameraStep::Tracked { stamp, view } => {
+                if self.city_terminal().is_some_and(|(place, ..)| place == at) {
+                    self.cameras.follow = Some((at, Some(stamp)));
+                    if let Some(view) = view.filter(|v| v.sound()) {
+                        self.cameras.places.insert((at, key), view);
+                    }
+                }
+                return;
+            }
+            _ if self.following_city() == Some(at) => self.cameras.follow = None,
+            _ => {}
+        }
         let now = self.city_view(at);
         let view = match step {
             CameraStep::Orbit { yaw, pitch } => now.orbited(yaw, pitch),
@@ -735,7 +949,12 @@ impl Model {
                 return;
             }
             // Taken above.
-            CameraStep::Let | CameraStep::Cancel => return,
+            CameraStep::Tour
+            | CameraStep::Visit { .. }
+            | CameraStep::Let
+            | CameraStep::Cancel
+            | CameraStep::Follow
+            | CameraStep::Tracked { .. } => return,
             CameraStep::Reset => View::default(),
         };
         // A step of no number moves nothing.
@@ -788,6 +1007,9 @@ impl Model {
             self.open_terminal_at(Axis::Right, Some(path), effects);
         } else {
             self.open_file(path, Axis::Right, pane, false, None, effects);
+            if let Some(viewer) = self.focused.and_then(|id| self.viewers.get_mut(&id)) {
+                viewer.structure = true;
+            }
         }
     }
 
@@ -870,7 +1092,7 @@ mod tests {
     use crate::activity::Station;
     use crate::features::Features;
     use crate::layout::Axis;
-    use crate::model::{Action, Kind, Origin};
+    use crate::model::{Action, Effect, Kind, Origin};
     use crate::repos::{Repo, Worktree};
     use crate::scene::View;
     use crate::transcript::{Event, Outcome, Text};
@@ -948,6 +1170,52 @@ mod tests {
         );
         let agents = city(&m).map(|c| c.agents.iter().map(|a| a.who).collect::<Vec<_>>()).unwrap_or_default();
         assert!(!agents.contains(&Who::Task(3)), "{agents:?}");
+    }
+
+    /// An agent that needs the person is drawn too, marked: over the file it was last at, while
+    /// it waits; answered, it works on unmarked; snoozed, its city leaves it out.
+    #[test]
+    fn an_agent_that_needs_you_floats_over_its_last_file() {
+        let mut m = task_in_app();
+        let read = call("r", Station::Files, "src/lib.rs");
+        events(&mut m, vec![Event::TurnStarted, read, end("r")]);
+        fn needs(m: &Model) -> Option<Vec<(Who<'_>, Option<&str>, bool)>> {
+            city(m).map(|c| c.agents.iter().map(|a| (a.who, a.at, a.needs)).collect())
+        }
+        assert_eq!(needs(&m), Some(vec![(Who::Task(1), Some("src/lib.rs"), false)]), "at work: not marked");
+        let ask = Event::Permission {
+            ticket: 7,
+            tool: "Bash".into(),
+            label: "git".into(),
+            detail: Text::default(),
+            len: 3,
+            cut: false,
+            claim: Text::default(),
+            questions: Vec::new(),
+        };
+        events(&mut m, vec![ask]);
+        // Long after its file's hold: still over it, as long as it waits.
+        m.update(Action::Tick { now: 10_000_000 }.sent_by(Origin::System));
+        assert_eq!(needs(&m), Some(vec![(Who::Task(1), Some("src/lib.rs"), true)]), "it waits on the person");
+        events(&mut m, vec![Event::PermissionClosed { ticket: 7 }]);
+        let marked = city(&m).map(|c| c.agents.iter().any(|a| a.needs));
+        assert_eq!(marked, Some(false), "answered: no longer marked");
+        events(
+            &mut m,
+            vec![Event::Permission {
+                ticket: 8,
+                tool: "Bash".into(),
+                label: "git".into(),
+                detail: Text::default(),
+                len: 3,
+                cut: false,
+                claim: Text::default(),
+                questions: Vec::new(),
+            }],
+        );
+        assert_eq!(city(&m).map(|c| c.agents.iter().any(|a| a.needs)), Some(true));
+        m.update(Action::TaskSnooze { id: 1, until: 20_000_000 }.sent_by(Origin::User));
+        assert_eq!(city(&m).map(|c| c.agents.iter().any(|a| a.needs)), Some(false), "snoozed: not marked");
     }
 
     #[test]
@@ -1145,6 +1413,7 @@ mod tests {
                 mood: None,
                 sent_at: None,
                 subs: Vec::new(),
+                needs: false,
             }]
         );
         assert_eq!(city.lit, vec![Lit { label: "src/main.rs", colour: None, running: true }]);
@@ -1152,6 +1421,11 @@ mod tests {
         assert_eq!(agents(&m), Some(vec![(0, None)]), "a shell line: at no file");
         m.update(Action::SetSessions { found: vec![found(false, "files", "src/main.rs")], day: 0 });
         assert_eq!(agents(&m), Some(vec![]));
+        // Quiet long enough, its card needs the person: back, marked, over its last file.
+        m.update(Action::SessionQuiet { ms: 1_000 });
+        m.update(Action::Tick { now: 60_000 }.sent_by(Origin::System));
+        assert_eq!(agents(&m), Some(vec![(0, Some("src/main.rs"))]));
+        assert!(m.empty_places().first().and_then(|at| m.city_at(*at)).is_some_and(|c| c.agents[0].needs));
         // A task's space of the checkout: there too.
         let mut m = task_in_app();
         m.update(Action::SetSessions { found: vec![found(true, "files", "src/main.rs")], day: 0 });
@@ -1229,6 +1503,17 @@ mod tests {
         session(&mut m, vec![end("r")], 2_010);
         assert_eq!(city(&m).map(|c| c.agents[0].at), Some(Some("src/main.rs")));
         assert_eq!(m.next_due(), Some(2_010 + crate::activity::HOLD_MS));
+        // Quiet, its card needs the person: followed, and it waits over the file it read, though
+        // the listing names none.
+        let quiet = crate::sessions::Found { active: false, station: None, label: None, ..found.clone() };
+        m.update(Action::SetSessions { found: vec![quiet], day: 0 }.sent_by(Origin::System));
+        m.update(Action::SessionQuiet { ms: 1_000 });
+        m.update(Action::Tick { now: 60_000 }.sent_by(Origin::System));
+        assert_eq!(m.city_follows().len(), 1);
+        // Followed again from the start (its reader went with its work): its history says where.
+        session(&mut m, vec![Event::WatchFromStart, read("r", "src/main.rs"), end("r"), Event::CaughtUp], 60_000);
+        let waits = city(&m).map(|c| c.agents.iter().map(|a| (a.at, a.needs)).collect::<Vec<_>>());
+        assert_eq!(waits, Some(vec![(Some("src/main.rs"), true)]));
         // No longer at work: nothing followed.
         m.update(Action::SetSessions { found: vec![], day: 0 }.sent_by(Origin::System));
         assert!(m.city_follows().is_empty());
@@ -1291,7 +1576,7 @@ mod tests {
     }
 
     /// An agent floats over the file it is at now: its newest call's; with a shell line its
-    /// newest, at none, still working; its turn over, it is gone.
+    /// newest, at none, still working; its turn over, it waits on the person.
     #[test]
     fn an_agent_is_at_its_newest_file_while_it_works() {
         let mut m = task_in_app();
@@ -1309,7 +1594,9 @@ mod tests {
         m.update(Action::Tick { now: 5 + crate::activity::HOLD_MS }.sent_by(Origin::System));
         assert_eq!(agents(&m), Some(vec![(1, None)]), "a shell line, the hold over: at no file");
         events(&mut m, vec![end("c"), Event::TurnFinished { outcome: Outcome::Completed }]);
-        assert_eq!(agents(&m), Some(vec![]));
+        // Its turn over, the task needs the person: it waits, marked, over its last file.
+        assert_eq!(agents(&m), Some(vec![(1, Some("src/main.rs"))]));
+        assert!(city(&m).is_some_and(|c| c.agents[0].needs));
     }
 
     /// The owner's case: a chat whose turn is a Skill call, then shell lines, no file read or
@@ -1439,6 +1726,52 @@ mod tests {
         m.update(Action::PaneAgents { found: vec![found("/code/app")] }.sent_by(Origin::System));
         m.update(Action::Close { pane: Some(pane) });
         assert_eq!(who(&m).map(|w| w.len()), Some(0), "its pane closed");
+    }
+
+    /// A task under Needs you whose session runs in one of our panes: drawn by its task, once,
+    /// not by its pane's process too.
+    #[test]
+    fn a_waiting_tasks_agent_in_a_pane_shows_once() {
+        let mut m = task_in_app();
+        m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
+        let pane = m.focus_terminal(true).unwrap();
+        m.update(Action::NewTab);
+        let link = crate::sessions::Link { runner: "claude".into(), id: "s1".into(), state: None };
+        m.tasks.list[0].session = Some(link);
+        events(&mut m, vec![Event::TurnStarted, Event::TurnFinished { outcome: Outcome::Completed }]);
+        let agent = crate::sessions::PaneAgent { pane, runner: "claude".into(), cwd: "/code/app".into() };
+        m.update(Action::PaneAgents { found: vec![agent] }.sent_by(Origin::System));
+        let session = crate::sessions::Found {
+            runner: "claude".into(),
+            id: "s1".into(),
+            cwd: "/code/app".into(),
+            repo: "/code/app".into(),
+            started: Some(1),
+            len: None,
+            last_activity: Some(2),
+            active: false,
+            station: None,
+            label: None,
+            title: None,
+            model: None,
+            held: true,
+            subagents: 0,
+            sub_files: Vec::new(),
+        };
+        m.update(Action::SetSessions { found: vec![session], day: 0 }.sent_by(Origin::System));
+        let mine = crate::sessions::InPane {
+            pane,
+            runner: "claude".into(),
+            id: "s1".into(),
+            len: None,
+            last_activity: Some(1),
+            waits_for: None,
+            cwd: Some("/code/app".into()),
+            busy: false,
+        };
+        m.update(Action::SessionsInPanes { found: vec![mine] }.sent_by(Origin::System));
+        let who = city(&m).map(|c| c.agents.iter().map(|a| (a.who, a.needs)).collect::<Vec<_>>());
+        assert_eq!(who, Some(vec![(Who::Task(1), true)]));
     }
 
     /// A file read for an instant stays lit, and its agent over it, `HOLD_MS` after its call
@@ -1799,6 +2132,7 @@ src/main.rs:9:loop
             assert_eq!(open(&mut m, at, bad, false, Origin::User), None, "{bad}");
         }
         assert_eq!(open(&mut m, at, "src/a.rs", false, Origin::User), file("/code/app/src/a.rs"));
+        assert!(m.viewer(m.focused.unwrap()).unwrap().structure);
         // The viewer covers the floor: no city there now, so no second open.
         assert_eq!(open(&mut m, at, "src/b.rs", false, Origin::User), None);
         // A district: a terminal in its folder. A file that shares a folder's name (`a/`) is the file.
@@ -1971,6 +2305,9 @@ src/main.rs:9:loop
         m.update(Action::SetFeatures { features: Features::all() }.sent_by(Origin::System));
         let talk = m.panes.iter().find(|pane| matches!(pane.kind, Kind::Conversation { .. })).map(|pane| pane.id);
         let talk = talk.expect("the task's conversation in a pane");
+        // Its city pane beside it (`city_beside_task`) closed: the conversation alone.
+        let city = m.panes.iter().find(|pane| pane.kind == Kind::City).map(|pane| pane.id);
+        m.update(Action::Close { pane: Some(city.expect("its city pane")) });
         let settings = |m: &mut Model, text: &str| {
             m.update(Action::SettingsRead { text: text.into(), written: true }.sent_by(Origin::System))
         };
@@ -1979,6 +2316,198 @@ src/main.rs:9:loop
         assert!(m.city_behind().is_some());
         assert_eq!(m.pane_opacity(talk), 0.7);
         assert_eq!(m.see_through_panes(), [(talk, 0.7)]);
+    }
+
+    /// The palette's Code City: a pane of the checkout's city beside the focused one, drawn as an
+    /// empty place's; its tab then draws none behind. No checkout on show: none, and said.
+    #[test]
+    fn tours_require_a_user_grant_and_end_on_manual_navigation() {
+        let mut m = task_in_app();
+        m.update(Action::CityPane { axis: Axis::Right });
+        let pane = m.focused.unwrap();
+        let at = At::Pane(pane);
+        let step = |step| Action::CityCamera { at, step };
+        let allow = || step(CameraStep::Tour);
+        let view = View { zoom: 0.25, ..View::default() };
+        let stop =
+            |caller| step(CameraStep::Visit { caller, view, trail: vec![("a.rs".into(), 0)] }).sent_by(Origin::Socket);
+        m.update(allow().sent_by(Origin::Socket));
+        m.update(stop(Caller::Anyone));
+        assert!(m.tour(at).is_none());
+        m.update(allow().sent_by(Origin::User));
+        m.update(Action::ZoomOut.sent_by(Origin::User));
+        assert!(!m.can_visit(at, Caller::Anyone));
+        m.update(Action::ZoomOut.sent_by(Origin::User));
+        m.update(stop(Caller::Unknown));
+        assert_eq!(m.city_view(at), View::default());
+        m.update(stop(Caller::Anyone));
+        assert_eq!(m.city_view(at), view);
+        assert_eq!(m.focused, Some(pane));
+        m.update(step(CameraStep::Reset).sent_by(Origin::User));
+        m.update(stop(Caller::Anyone));
+        assert!(m.tour(at).is_none());
+        assert_eq!(m.city_view(at), View::default());
+    }
+
+    #[test]
+    fn following_the_shell_is_local_and_manual_navigation_stops_it() {
+        let mut m = task_in_app();
+        m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
+        let terminal = m.focused.unwrap();
+        m.update(Action::CityPane { axis: Axis::Right });
+        let at = At::Pane(m.focused.unwrap());
+        let step = |step| Action::CityCamera { at, step };
+        m.update(step(CameraStep::Follow).sent_by(Origin::Socket));
+        assert_eq!(m.following_city(), None);
+        m.update(step(CameraStep::Follow).sent_by(Origin::User));
+        m.update(Action::Focus { pane: terminal }.sent_by(Origin::User));
+        let view = View { zoom: 0.4, ..View::default() };
+        let tracked = CameraStep::Tracked { stamp: 1, view: Some(view) };
+        m.update(step(tracked.clone()).sent_by(Origin::Socket));
+        assert_eq!(m.city_view(at), View::default());
+        m.update(step(tracked.clone()).sent_by(Origin::System));
+        assert_eq!(m.city_view(at), view);
+        assert!(m.cameras.views.is_empty());
+        m.update(step(CameraStep::Reset).sent_by(Origin::User));
+        m.update(step(tracked).sent_by(Origin::System));
+        assert_eq!(m.city_view(at), View::default());
+        assert_eq!(m.following_city(), None);
+    }
+
+    #[test]
+    fn a_city_pane_draws_its_checkouts_city_and_none_behind() {
+        let mut m = task_in_app();
+        m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
+        let terminal = m.focused.unwrap();
+        m.update(Action::SettingsRead { text: r#"{"opacity": 0.8}"#.into(), written: true }.sent_by(Origin::System));
+        assert!(m.city_behind().is_some());
+        let opened = m.update(Action::CityPane { axis: Axis::Right });
+        let city = m.focused.unwrap();
+        assert_eq!(m.pane(city).map(|p| &p.kind), Some(&Kind::City));
+        // The user's own city pane opens where asked: no glide, which is a new task's.
+        assert!(!opened.iter().any(|e| matches!(e, Effect::CityGlide(_))));
+        assert_eq!(m.city_at(At::Pane(city)).map(|c| c.dir), Some("/code/app"));
+        assert!(m.empty_places().contains(&At::Pane(city)));
+        // One city: the pane's. The terminal is opaque again.
+        assert!(m.behind_tab().is_none());
+        assert_eq!(m.pane_opacity(terminal), 1.);
+        // Closed, the city behind comes back.
+        m.update(Action::Close { pane: Some(city) });
+        assert!(m.city_behind().is_some());
+        // Home has no checkout: nothing opens, and the user is told.
+        let mut home = Model::default();
+        let said = home.update(Action::CityPane { axis: Axis::Right }.sent_by(Origin::User));
+        assert!(home.panes.iter().all(|p| p.kind != Kind::City));
+        assert!(said.iter().any(|e| matches!(e, Effect::Notice { .. })));
+    }
+
+    /// ⌘E lists Code city where a checkout is on show; choosing it opens a city pane there.
+    /// Home has none: the row is left out.
+    #[test]
+    fn the_picker_offers_a_city_only_with_a_checkout_on_show() {
+        use crate::model::PickItem;
+        let items = || vec![PickItem::Terminal, PickItem::City];
+        let open = |m: &mut Model| m.update(Action::OpenPicker { axis: Axis::Right, new_tab: false, items: items() });
+        let mut home = Model::default();
+        open(&mut home);
+        assert_eq!(home.picker.as_ref().map(|p| p.items.clone()), Some(vec![PickItem::Terminal]));
+        let mut m = task_in_app();
+        open(&mut m);
+        assert_eq!(m.picker.as_ref().map(|p| p.items.clone()), Some(items()));
+        // A client's choice opens none: a city is the user's to open.
+        m.update(Action::PickerChoose { index: Some(1) }.sent_by(Origin::Socket));
+        assert!(m.panes.iter().all(|p| p.kind != Kind::City));
+        open(&mut m);
+        m.update(Action::PickerChoose { index: Some(1) }.sent_by(Origin::User));
+        assert_eq!(m.focused.and_then(|id| m.pane(id)).map(|p| &p.kind), Some(&Kind::City));
+        // A new tab keeps no checkout: no row.
+        m.update(Action::OpenPicker { axis: Axis::Right, new_tab: true, items: items() });
+        assert_eq!(m.picker.as_ref().map(|p| p.items.clone()), Some(vec![PickItem::Terminal]));
+    }
+
+    /// `city_beside_task`: a new task's conversation pane opens with its checkout's city on the
+    /// right, the conversation focused: by default. Off: none.
+    #[test]
+    fn a_new_task_opens_its_city_beside_its_conversation_unless_off() {
+        let start = |setting: &str| {
+            let mut m = Model::default();
+            m.update(Action::SetFeatures { features: Features::all() }.sent_by(Origin::System));
+            m.update(Action::SettingsRead { text: setting.into(), written: true }.sent_by(Origin::System));
+            let repo = Repo { name: "app".into(), path: "/code/app".into(), branch: None, worktrees: vec![] };
+            m.update(Action::SetRepos { repos: vec![repo] }.sent_by(Origin::System));
+            let mut opened = Vec::new();
+            for act in [
+                Action::RepoClick { path: "/code/app".into(), axis: Axis::Right },
+                Action::OpenCompose { text: "fix it".into() },
+                Action::ComposeEnter,
+            ] {
+                opened = m.update(act.sent_by(Origin::User));
+            }
+            // The shell is told of every pane opened: the city's too, and that it glides in.
+            let city = m.panes.iter().find(|p| p.kind == Kind::City).map(|p| p.id);
+            let told = |city| [Effect::Opened(city), Effect::CityGlide(city)].iter().all(|e| opened.contains(e));
+            assert!(city.is_none_or(told));
+            m
+        };
+        let kinds =
+            |m: &Model| m.leaves_of(m.active).into_iter().map(|id| m.pane(id).unwrap().kind.name()).collect::<Vec<_>>();
+        let m = start("{}");
+        assert_eq!(kinds(&m), ["conversation", "city"]);
+        assert_eq!(m.focused.and_then(|id| m.pane(id)).map(|p| p.kind.name()), Some("conversation"));
+        assert!(m.behind_tab().is_none());
+        for (action, origin, above) in [
+            (Action::Split { axis: Axis::Right, kind: Kind::Terminal }, Origin::User, true),
+            (Action::Open { axis: Axis::Right, kind: Kind::Terminal, beside: None }, Origin::User, true),
+            (Action::Split { axis: Axis::Right, kind: Kind::Terminal }, Origin::Socket, false),
+            (Action::Split { axis: Axis::Down, kind: Kind::Terminal }, Origin::User, false),
+        ] {
+            let mut m = start("{}");
+            let city = m.leaves_of(m.active)[1];
+            let before = m.layout.clone();
+            m.update(action.sent_by(origin));
+            let terminal =
+                m.leaves_of(m.active).into_iter().find(|id| m.pane(*id).unwrap().kind == Kind::Terminal).unwrap();
+            if origin == Origin::User {
+                assert_eq!(m.focused, Some(terminal));
+            }
+            assert_eq!(m.layout.as_ref().unwrap().is_split(city, terminal, Axis::Down, true), above);
+            assert_eq!(m.layout.unwrap().remove(terminal), before);
+        }
+        let mut m = start("{}");
+        let (task, city) = (m.focused.unwrap(), m.leaves_of(m.active)[1]);
+        m.update(Action::Split { axis: Axis::Down, kind: Kind::Terminal }.sent_by(Origin::User));
+        m.update(Action::Focus { pane: task }.sent_by(Origin::User));
+        m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal }.sent_by(Origin::User));
+        assert!(m.layout.unwrap().is_split(city, m.focused.unwrap(), Axis::Down, true));
+        let m = start(r#"{"city_beside_task": false}"#);
+        assert_eq!(kinds(&m), ["conversation"]);
+    }
+
+    /// While a new task's worktree is made, its conversation collapsed and opened again brings no
+    /// city back the user closed: the city opens once, as the task starts.
+    #[test]
+    fn a_closed_city_stays_closed_while_the_tasks_worktree_is_made() {
+        let mut m = Model::default();
+        m.update(Action::SetFeatures { features: Features::all() }.sent_by(Origin::System));
+        let setting = r#"{"city_beside_task": true}"#.into();
+        m.update(Action::SettingsRead { text: setting, written: true }.sent_by(Origin::System));
+        let repo = Repo { name: "app".into(), path: "/code/app".into(), branch: None, worktrees: vec![] };
+        m.update(Action::SetRepos { repos: vec![repo] }.sent_by(Origin::System));
+        let dirs =
+            crate::repos::RepoDirs { worktrees: Some("/home/.ottospace/worktrees".into()), ..Default::default() };
+        m.update(Action::SetRepoDirs { dirs }.sent_by(Origin::System));
+        m.update(Action::RepoClick { path: "/code/app".into(), axis: Axis::Right });
+        m.update(Action::OpenCompose { text: "fix it".into() });
+        m.update(Action::ComposeWorktree { new: Some(true) });
+        let effects = m.update(Action::ComposeEnter);
+        assert!(effects.iter().any(|e| matches!(e, Effect::AddWorktree { .. })), "{effects:?}");
+        let city = || m.panes.iter().find(|p| p.kind == Kind::City).map(|p| p.id);
+        let Some(id) = city() else { panic!("no city beside the new task") };
+        m.update(Action::Close { pane: Some(id) });
+        m.update(Action::TalkToggle);
+        m.update(Action::TalkToggle);
+        assert!(m.talk.as_ref().is_some_and(|talk| talk.open));
+        assert_eq!(m.panes.iter().find(|p| p.kind == Kind::City).map(|p| p.id), None);
     }
 
     /// A routine's report pane lets its tab's city show as a conversation does; another page does not.
@@ -2048,8 +2577,15 @@ src/main.rs:9:loop
         let mut m = task_in_app();
         let asked = m.changes_asked().first().map(|(_, bases, _)| bases.to_vec()).unwrap_or_default();
         assert!(!asked.is_empty(), "a city on show asks its checkout's change");
-        let file =
-            |path: &str, status| File { path: path.into(), from: None, status, added: 3, removed: 1, binary: false };
+        let file = |path: &str, status| File {
+            path: path.into(),
+            from: None,
+            status,
+            added: 3,
+            removed: 1,
+            commits: 0,
+            binary: false,
+        };
         let files = vec![
             file("src/a.rs", Status::Modified),
             file("src/new.rs", Status::Added),

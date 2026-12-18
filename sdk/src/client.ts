@@ -505,6 +505,13 @@ export class Client {
     return this.snapshot({ cmd: "city_spin" });
   }
   /**
+   * For tests (`OTTOSPACE_E2E`): macOS's answer to the Curtain's ask for Touch ID or the password,
+   * as the system's: yes lifts it. Rejects outside a test run: only macOS answers.
+   */
+  authAnswer(args: { ok: boolean }): Promise<Snapshot> {
+    return this.snapshot({ cmd: "auth_answer", ...args });
+  }
+  /**
    * For tests (`OTTOSPACE_E2E`): the Developer command's timed typing, as the user: made-up keys
    * into a throwaway `cat` in a new pane (`full`: a full-screen program; `busy`: a pane printing
    * beside it); its numbers then in `typing`. Rejects outside a test run.
@@ -771,6 +778,10 @@ export class Client {
    */
   async calendar(args: CalendarArgs = {}): Promise<CalendarReply> {
     return calendarReply(await this.send({ cmd: "calendar", ...args }));
+  }
+  /** Frame a path on a city with Allow local tour enabled. Trail files are newline-separated. */
+  async cityFocus(args: { pane: number; path: string; trail?: string }): Promise<void> {
+    await this.send({ cmd: "city_focus", ...args });
   }
   /** The workspace of the task whose agent asks (its pass), else of `pane`: tabs, panes, grants. */
   async workspace(args: { pane?: number } = {}): Promise<WorkspaceReply> {
