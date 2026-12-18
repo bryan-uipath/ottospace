@@ -480,15 +480,8 @@ pub trait Process {
     fn kill(&mut self) -> io::Result<()>;
     /// True once the CLI has exited: maybe before `Exited`, which waits for the end of its output.
     fn reaped(&self) -> bool;
-    /// Where it runs.
-    fn provenance(&self) -> Provenance;
-}
-
-/// Where a process runs: this Mac, or a paired worker.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Provenance {
-    Local,
-    Worker(WorkerId),
+    /// Where it runs, as `Task::machine` says it: `None`, this Mac; else a paired worker.
+    fn machine(&self) -> Option<WorkerId>;
 }
 
 /// How a session starts.
@@ -691,15 +684,15 @@ mod tests {
         fn reaped(&self) -> bool {
             false
         }
-        fn provenance(&self) -> Provenance {
-            Provenance::Worker(WorkerId(7))
+        fn machine(&self) -> Option<WorkerId> {
+            Some(WorkerId(7))
         }
     }
 
     #[test]
     fn a_boxed_process_says_where_it_runs() {
         let process: Box<dyn Process> = Box::new(Remote(std::sync::mpsc::channel().1));
-        assert_eq!((process.provenance(), process.reaped()), (Provenance::Worker(WorkerId(7)), false));
+        assert_eq!((process.machine(), process.reaped()), (Some(WorkerId(7)), false));
     }
 
     #[test]
