@@ -6643,7 +6643,11 @@ impl Workspace {
             cx.stop_propagation();
             return;
         }
-        if self.input == Origin::User && !m.platform && !m.control && key.key_char.is_some() {
+        if self.input == Origin::User
+            && !m.platform
+            && !m.control
+            && key.key_char.as_ref().is_some_and(|text| text.chars().any(|c| !c.is_control()))
+        {
             self.typing_log.borrow_mut().terminal.input(Instant::now());
         }
         terminal::send_key(terminal, event, cx);

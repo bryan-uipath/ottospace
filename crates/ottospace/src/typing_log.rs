@@ -47,7 +47,10 @@ impl Samples {
 
     fn observe(&mut self, now: Instant, shown: Option<Instant>) {
         let Some(at) = self.pending else { return };
-        let elapsed = shown.filter(|&t| self.painted.is_some_and(|paint| t >= paint)).map(|t| t.duration_since(at));
+        // GPUI truncates the callback time to milliseconds. An overlapping bucket can include paint.
+        let elapsed = self.painted.zip(shown).and_then(|(paint, t)| {
+            (paint.saturating_duration_since(t) < Duration::from_millis(1)).then(|| t.max(paint).duration_since(at))
+        });
         if let Some(delay) = elapsed.filter(|&d| d < TIMEOUT) {
             self.shown.push(delay.as_micros() as u64);
         } else if now.duration_since(at) < TIMEOUT {
@@ -88,6 +91,16 @@ impl Log {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_show_in_the_paint_millisecond_cannot_be_timed_before_paint() {
+        let t = Instant::now();
+        let mut s = Samples::default();
+        s.input(t);
+        s.paint(t + Duration::from_micros(6200), 1200);
+        s.observe(t + Duration::from_millis(16), Some(t + Duration::from_millis(6)));
+        assert_eq!(s.shown, [6200]);
+    }
 
     #[test]
     fn first_paint_and_subsequent_gpu_time_only() {
