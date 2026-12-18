@@ -8806,23 +8806,66 @@ impl Workspace {
             .into_any_element()
     }
 
+    /// Keep every row's bounds for scrolling and keyboard reveal. Build controls and shape text
+    /// only inside the current clip, including on the first frame after a scroll.
+    fn git_row(
+        &self,
+        mark: Mark,
+        at: usize,
+        cx: &Context<Self>,
+        build: impl FnOnce(&Self, &mut Context<Self>) -> AnyElement + 'static,
+    ) -> AnyElement {
+        let view = cx.entity().downgrade();
+        let marks = self.marks.clone();
+        let focus = (self.model.list == Some(at)).then(|| self.list_focus.clone());
+        canvas(
+            move |bounds, window, cx| {
+                // Match mark() and the focus probe inside list_row's one-point border.
+                let inner = bounds.dilate(px(-1.));
+                marks.borrow_mut().insert(mark, inner);
+                if let Some(focus) = focus {
+                    focus.set(Some(inner));
+                }
+                if !bounds.intersects(&window.content_mask().bounds) {
+                    return None;
+                }
+                let mut row = view.update(cx, |this, cx| build(this, cx)).ok()?;
+                row.prepaint_as_root(bounds.origin, bounds.size.map(gpui::AvailableSpace::Definite), window, cx);
+                Some(row)
+            },
+            |_, row, window, cx| {
+                if let Some(mut row) = row {
+                    row.paint(window, cx);
+                }
+            },
+        )
+        .flex_none()
+        .h(px(ROW))
+        .into_any_element()
+    }
+
     /// Repositories, each with its worktrees under it. A click opens a terminal there: it fills
     /// the focused pane if that is empty, else splits it (right, or down with shift).
     fn render_repos(&self, cx: &mut Context<Self>) -> impl IntoElement {
         // One checkout, on one line: its dot (what happens there), its branch, cut short before
         // the marks at its end; the path is in the tooltip.
-        let (now, pulsing) = (now_ms(), Cell::new(false));
-        let row = |index: usize, at: usize, checkout: Checkout, cx: &mut Context<Self>| {
-            let selected = self.model.list == Some(at);
+        let (now, pulsing) = (now_ms(), Rc::new(Cell::new(false)));
+        let row = move |this: &Self,
+                        index: usize,
+                        at: usize,
+                        checkout: Checkout,
+                        pulsing: &Cell<bool>,
+                        cx: &mut Context<Self>| {
+            let selected = this.model.list == Some(at);
             // The task working there: its badge; a click selects it, and a word opens a terminal anyway.
-            let task = self.model.repo_task(&checkout.path);
+            let task = this.model.repo_task(&checkout.path);
             let terminal = task.map(|_| {
                 let path = checkout.path.clone();
                 let click = move |this: &mut Self, window: &Window, cx: &mut Context<Self>| {
                     this.dispatch(Action::OpenRepo { path: path.clone(), axis: Axis::Right }, this.input, window, cx);
                 };
                 let tip = ("Terminal", "A terminal here, in Workspace");
-                words::words("repo-row", selected).child(self.word(
+                words::words("repo-row", selected).child(this.word(
                     format!("repo-terminal:{}", checkout.path),
                     tip,
                     click,
@@ -8830,18 +8873,21 @@ impl Workspace {
                 ))
             });
             // Its state is the dot's to say: the badge has none, and is the dot's task if it has one.
-            let dot = self.model.checkout_dot(&checkout.path, now);
-            let badge = dot.task.or(task).and_then(|id| self.task_badge_plain(id, 16.));
+            let dot = this.model.checkout_dot(&checkout.path, now);
+            let badge = dot.task.or(task).and_then(|id| this.task_badge_plain(id, 16.));
             // Ready to delete: × in the dot's place, so no pulse.
-            let done = self.model.worktree_done(&checkout.path);
-            pulsing.set(pulsing.get() || (dot.pulse.is_some() && !done));
+            let done = this.model.worktree_done(&checkout.path);
+            let pulse = dot.pulse.is_some() && !done && !pulsing.replace(true);
+            if pulse {
+                this.repo_pulse_frames.set(this.repo_pulse_frames.get() + 1);
+            }
             // At its end, in this order: the pull request's mark, the task's badge. The words sit
             // left of them, so the pull request stays there to click.
             let badge_room = if badge.is_some() { 24. } else { 0. };
             // The badge's PR icon is the mark's: the mark keeps only its number and sign.
-            let pr = self
+            let pr = this
                 .pr_marker("repo-pr", &checkout.path, badge.is_none(), cx)
-                .or_else(|| self.merged_marker("repo-pr", &checkout.path, cx));
+                .or_else(|| this.merged_marker("repo-pr", &checkout.path, cx));
             let pr_room = pr.as_ref().map_or(0., |(_, width)| width + 8.);
             let room = 8. + badge_room + pr_room;
             // The repository's own folder says so, where a pull request would be; a worktree
@@ -8855,8 +8901,8 @@ impl Workspace {
             };
             // Done with: × in the dot's place asks to delete it (the question, as the menu's).
             let lead = match done {
-                true => self.repo_delete(&checkout.path, cx).into_any_element(),
-                false => self.activity_dot(dot).into_any_element(),
+                true => this.repo_delete(&checkout.path, cx).into_any_element(),
+                false => this.activity_dot(dot).into_any_element(),
             };
             sidebar_row(("repo", index), selected)
                 .group("repo-row")
@@ -8867,8 +8913,11 @@ impl Workspace {
                 .children(pr.map(|(marker, _)| marker.flex_none()))
                 .children(badge.map(|badge| badge.flex_none()))
                 .children(terminal.map(|words| words.top(px(3.5)).right(px(room - 2.))))
-                .child(mark(&self.marks, Mark::Checkout(index)))
-                .child(self.controls.mark(format!("repo:{}", checkout.path)))
+                .w_full()
+                .when(pulse, |d| {
+                    d.child(canvas(|_, _, _| {}, |_, _, w, _| w.request_animation_frame()).absolute().size_0())
+                })
+                .child(this.controls.mark(format!("repo:{}", checkout.path)))
                 .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone().into()))))
                 // A right click: the row's menu at the pointer (a linked worktree's: Delete worktree…).
                 .on_mouse_down(MouseButton::Right, {
@@ -8933,7 +8982,10 @@ impl Workspace {
             let mut group = Vec::new();
             for checkout in checkouts {
                 if !folded {
-                    group.push(row(index, at, checkout, cx).into_any_element());
+                    let pulsing = pulsing.clone();
+                    group.push(self.git_row(Mark::Checkout(index), at, cx, move |this, cx| {
+                        row(this, index, at, checkout, &pulsing, cx).into_any_element()
+                    }));
                     at += 1;
                 }
                 index += 1;
@@ -8946,12 +8998,6 @@ impl Workspace {
             items.push(
                 end.children(before.is_none().then(|| reorder::bar(&self.controls, false, false))).into_any_element(),
             );
-        }
-        // A pulse plays: the next frame, and none once it is over.
-        if pulsing.get() {
-            self.repo_pulse_frames.set(self.repo_pulse_frames.get() + 1);
-            let next = canvas(|_, _, _| {}, |_, _, window, _| window.request_animation_frame());
-            items.push(next.absolute().size_0().into_any_element());
         }
         // Opt-in: none until the user adds one, by the + here or in the header, or by a drop.
         let empty = self.model.repos.is_empty().then(|| match self.model.repo_dirs.fixed {

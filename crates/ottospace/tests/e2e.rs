@@ -1744,9 +1744,18 @@ fn a_long_repos_list_keeps_each_name_over_its_checkouts() {
         }
     }
 
-    // List mode (the user's opening gave it the keyboard) starts on the first checkout and walks
-    // the names too: the worktree is the seventh row, and ↵ opens it.
-    let reply = otto.call(json!({"cmd": "key", "keys": "j j j j j"}));
+    // A row outside the clip still has bounds for keyboard reveal. Jump there and back.
+    assert_eq!(reply["state"]["list"], 1);
+    otto.user_key("shift-g");
+    otto.wait_for("last checkout in view", |o| {
+        let state = o.drawn();
+        let (track, _, _) = scrollbar(&state, "repos")?;
+        let row = rect(&state["repos_bar"][39]["rows"][0]["row"]);
+        (row[1] >= track[1] - 1.5 && row[1] + row[3] <= track[1] + track[3] + 1.5).then_some(())
+    });
+    otto.user_key("g g");
+    // The first heading is row zero, the worktree row six.
+    let reply = otto.call(json!({"cmd": "key", "keys": "j j j j j j"}));
     assert_eq!((reply["mode"].as_str(), reply["state"]["list"].as_u64()), (Some("list"), Some(6)));
     let reply = otto.call(json!({"cmd": "key", "keys": "enter"}));
     assert_eq!(reply["state"]["panes"][0]["cwd"], at("zoom"));
