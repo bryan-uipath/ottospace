@@ -15,7 +15,7 @@ pub(crate) struct History {
 
 impl Model {
     /// Where `steps` goes: back (negative) or forward that many places. None past either end.
-    pub(crate) fn history_target(&self, steps: i32) -> Option<&Owner> {
+    pub fn history_target(&self, steps: i32) -> Option<&Owner> {
         let list = if steps < 0 { &self.history.back } else { &self.history.forward };
         let n = steps.unsigned_abs() as usize;
         (n > 0 && n <= list.len()).then(|| &list[list.len() - n])
@@ -24,9 +24,10 @@ impl Model {
     /// `SpaceHistory`: the places passed, and the one on show, move to the other list.
     pub(crate) fn travel(&mut self, steps: i32, effects: &mut Vec<Effect>) {
         let Some(to) = self.history_target(steps).cloned() else { return };
+        let here = self.space().clone();
         let History { back, forward } = &mut self.history;
         let (from, onto) = if steps < 0 { (back, forward) } else { (forward, back) };
-        onto.push(self.tabs[self.active].space.clone());
+        onto.push(here);
         while let Some(passed) = from.pop().filter(|of| *of != to) {
             onto.push(passed);
         }
@@ -44,8 +45,9 @@ impl Model {
             self.history.back.push(was);
             self.history.forward.clear();
         }
-        let shown: Vec<Owner> = self.shown_spaces().iter().map(|space| space.of.clone()).collect();
-        let keep = |of: &Owner| *of != now && (*of == Owner::Home || shown.contains(of));
+        let spaces = &self.spaces;
+        let shown = |of: &Owner| *of == Owner::Home || spaces.iter().any(|space| space.of == *of && !space.hidden);
+        let keep = |of: &Owner| *of != now && shown(of);
         let History { back, forward } = &mut self.history;
         back.retain(keep);
         forward.retain(|of| keep(of) && !back.contains(of));

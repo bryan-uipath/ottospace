@@ -483,6 +483,7 @@ impl Model {
                 off_show && shown.get(*index).is_some_and(|space| space.of == Owner::Decisions)
             }
             Action::SpaceOpen { space } => off_show && *space == Owner::Decisions,
+            Action::SpaceHistory { steps } => off_show && self.history_target(*steps) == Some(&Owner::Decisions),
             Action::Close { pane } => pane.or(self.focused) == Some(run.pane),
             Action::CloseTab { index } => tab_at(index) == Some(&Owner::Decisions),
             Action::SpaceHide { index } | Action::SpaceHideAsked { index, .. } => {

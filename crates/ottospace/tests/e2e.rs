@@ -357,7 +357,7 @@ fn ctrl_minus_goes_back_to_the_workspace_visited_before() {
     assert!(second.is_some());
     let back = selected(&otto.user_key("ctrl--"));
     assert!(back.is_some() && back != second, "back to the first: {back:?}");
-    assert_eq!(selected(&otto.user_key("ctrl-shift--")), second, "forward again");
+    assert_eq!(selected(&otto.user_key("ctrl-_")), second, "forward again");
 }
 
 /// Pane tabs (`pane_tabs`): a tab kept behind a pane's shown one is there after a restart, still
