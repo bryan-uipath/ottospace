@@ -85,6 +85,15 @@ pub struct Confined {
     /// The environment variable naming its config folder: set to one the caller owns, so the
     /// user's (their settings, plugins, skills, login) is not read. Logged in there on its own.
     pub config_env: &'static str,
+    /// The flag that names the only built-in tools it has (`--tools Read,Edit`): any other (a
+    /// sub-agent, a scheduler, one added by a later version) is not there to ask about.
+    pub tools_flag: &'static str,
+    /// Its tools by what the caller checks them as: files (by their paths), questions to the
+    /// user, the network, the shell.
+    pub files: &'static [&'static str],
+    pub asks: &'static [&'static str],
+    pub web: &'static [&'static str],
+    pub shell: &'static [&'static str],
 }
 
 /// How a runner takes an MCP server for one run, and lets its read-only tools run unasked.
@@ -308,6 +317,13 @@ const CLAUDE: RunnerSpec = RunnerSpec {
             "--disable-slash-commands",
         ],
         config_env: "CLAUDE_CONFIG_DIR",
+        // `--tools <tools...>` "built-in tools to make available" (2.1.353); probed: its `init`
+        // then lists those alone.
+        tools_flag: "--tools",
+        files: &["Read", "Write", "Edit", "NotebookEdit"],
+        asks: &["AskUserQuestion"],
+        web: &["WebFetch", "WebSearch"],
+        shell: &["Bash"],
     }),
 };
 

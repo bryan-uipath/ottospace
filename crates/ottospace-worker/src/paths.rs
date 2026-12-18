@@ -96,15 +96,13 @@ pub(crate) fn files(tool: &str, payload: &str, in_files: bool) -> Files {
                 _ => return Files::Unchecked,
             }
         }
-        // Glob's `pattern` and Grep's `glob` name files too (Grep's `pattern` is a regex).
+        // Glob's `pattern` and Grep's `glob` name files too, under the search root (Grep's
+        // `pattern` is a regex).
         let pattern = if tool == "Glob" { &input["pattern"] } else { &input["glob"] };
         match pattern {
             serde_json::Value::Null => {}
-            serde_json::Value::String(p) => match fixed(p) {
-                Some(Some(prefix)) => found.push(prefix),
-                Some(None) => {}
-                None => return Files::Unchecked,
-            },
+            serde_json::Value::String(p) if pattern_ok(p) => {}
+            serde_json::Value::String(_) => return Files::Unchecked,
             _ => return Files::Unchecked,
         }
         // Searches default to the folder.
@@ -119,32 +117,19 @@ pub(crate) fn files(tool: &str, payload: &str, in_files: bool) -> Files {
     }
 }
 
-/// A glob pattern's fixed part, to check as a path: `None`, it climbs (`..`); `Some(None)`, it is
-/// relative (under the search's checked path); else an absolute pattern's part before its first
-/// wildcard: `/w/src/**/*.rs` → `/w/src`.
-fn fixed(pattern: &str) -> Option<Option<String>> {
-    // Braces expand to anything (`{/etc,x}`, `{..,a}`); a part of wildcards and dots alone may
-    // match `..` (`.*`, `[.][.]`): none can be checked.
-    let dots = |c: &str| {
-        let bare: String = c.chars().filter(|ch| !matches!(ch, '*' | '?' | '[' | ']')).collect();
-        bare != c && !bare.is_empty() && bare.chars().all(|ch| ch == '.')
-    };
-    if pattern.contains(['{', '}']) || pattern.split('/').any(dots) {
-        return None;
+/// Whether a glob pattern can be checked: relative (under the search root, itself checked), and
+/// each part a literal name (not `.` or `..`), `*`, `**`, or literal text with `*` and `?` whose
+/// letters are not dots alone (`*.rs`, `foo?.txt`). An allowlist: anything else (`[`, `{`, `\`, a
+/// root, `~`, a drive, `.*`) cannot be checked, so is denied.
+fn pattern_ok(pattern: &str) -> bool {
+    if pattern.is_empty() || pattern.starts_with(['/', '~']) || pattern.contains(['[', ']', '{', '}', '\\', ':']) {
+        return false;
     }
-    if Path::new(pattern).components().any(|c| c == Component::ParentDir) {
-        return None;
-    }
-    if !pattern.starts_with('/') && !pattern.starts_with('~') {
-        return Some(None);
-    }
-    if pattern.starts_with('~') {
-        return None;
-    }
-    let wild = |c: &str| c.contains(['*', '?', '[', ']', '{', '}']);
-    let prefix: PathBuf =
-        Path::new(pattern).components().take_while(|c| !wild(&c.as_os_str().to_string_lossy())).collect();
-    Some(Some(prefix.to_string_lossy().into_owned()))
+    pattern.split('/').all(|part| {
+        let literal: String = part.chars().filter(|c| !matches!(c, '*' | '?')).collect();
+        let named = !literal.is_empty() && !literal.chars().all(|c| c == '.');
+        matches!(part, "*" | "**") || named
+    })
 }
 
 /// Runner settings and instructions a job could rewrite to widen what its next run may do:
@@ -208,23 +193,22 @@ mod tests {
     }
 
     #[test]
-    fn patterns_are_checked_by_their_fixed_part() {
+    fn only_patterns_of_the_allowlist_pass() {
         let glob = |p: &str| files("Glob", &format!("input: {{\"pattern\":{}}}", serde_json::json!(p)), true);
-        assert_eq!(glob("/etc/**/*.conf"), Files::Paths(vec!["/etc".into()], false));
-        assert_eq!(glob("src/**/*.rs"), Files::Paths(vec![".".into()], false), "relative: under the folder");
-        assert_eq!(glob("../**/*"), Files::Unchecked, "climbs out");
-        assert_eq!(glob("src/../../x"), Files::Unchecked);
-        assert_eq!(glob("~/.ssh/*"), Files::Unchecked);
-        for braced in ["{/etc,x}/*", "{..,a}/*", "src/{a,b}.rs", "src/}"] {
-            assert_eq!(glob(braced), Files::Unchecked, "{braced}");
+        for ok in ["src/**/*.rs", "*.md", "**/foo?.txt", "*", "**", ".github/*.yml", "a/*name*/b"] {
+            assert_eq!(glob(ok), Files::Paths(vec![".".into()], false), "{ok}");
         }
-        for dotted in [".*/x", "[.][.]/x", "src/?./y", ".?"] {
-            assert_eq!(glob(dotted), Files::Unchecked, "{dotted}");
+        for bad in [
+            "[.][.]/x", "{a,..}", ".*/x", "..", "/etc/*", "~/x", "a/[!x]", "**/..", "a//b", "?", "a/./b", "x\\y",
+            "C:/x", "", "src/}", "?./y",
+        ] {
+            assert_eq!(glob(bad), Files::Unchecked, "{bad}");
         }
-        assert_eq!(glob("src/*.rs"), Files::Paths(vec![".".into()], false));
-        assert_eq!(glob(".github/*.yml"), Files::Paths(vec![".".into()], false), "a dotted name, not dots alone");
+        // The search root is the path checked: here outside the folder, whatever the pattern.
+        let rooted = files("Glob", r#"input: {"pattern":"*.conf","path":"/etc"}"#, true);
+        assert_eq!(rooted, Files::Paths(vec!["/etc".into()], false));
         let grep = r#"input: {"pattern":"secret","glob":"/Users/me/**"}"#;
-        assert_eq!(files("Grep", grep, true), Files::Paths(vec!["/Users/me".into()], false));
+        assert_eq!(files("Grep", grep, true), Files::Unchecked, "a rooted glob");
         assert_eq!(
             files("Grep", r#"input: {"pattern":"/etc/passwd"}"#, true),
             Files::Paths(vec![".".into()], false),
