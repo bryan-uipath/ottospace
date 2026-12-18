@@ -542,11 +542,16 @@ impl Workspace {
     /// A panel over display `at`: a faint wash, the outline of the block a click takes, and
     /// on the main display what the keys do. A click takes it, a right click or Esc ends, the
     /// wheel sizes it.
-    fn draw_comment_panel(&mut self, at: usize, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn draw_comment_panel(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(cover) = self.comments.covers.get(at).copied() else { return div().into_any_element() };
+        // Drawn from where the panel is, not where it was asked to be: macOS may keep a window
+        // below the menu bar, and an outline from the display's top would sit that much low.
+        // SAFETY: GPUI's own view of this panel, on the main thread.
+        let placed = ns_view(window).and_then(|view| unsafe { ottospace_mac::window::placement(view) });
+        let origin = placed.map_or(cover, |placed| placed.window);
         let outline = self.model.comment.as_ref().and_then(|c| c.outline.as_ref()).map(|o| o.frame);
         let outline = outline.filter(|f| f.intersects(&cover)).map(|f| {
-            let (x, y) = ((f.x - cover.x) as f32, (f.y - cover.y) as f32);
+            let (x, y) = ((f.x - origin.x) as f32, (f.y - origin.y) as f32);
             div()
                 .absolute()
                 .left(px(x - 2.))
@@ -575,8 +580,8 @@ impl Workspace {
         let frame = window.filter(|f| f.intersects(&cover)).map(|f| {
             div()
                 .absolute()
-                .left(px((f.x - cover.x) as f32))
-                .top(px((f.y - cover.y) as f32))
+                .left(px((f.x - origin.x) as f32))
+                .top(px((f.y - origin.y) as f32))
                 .w(px(f.w as f32))
                 .h(px(f.h as f32))
                 .rounded(px(theme::RADIUS_SM))
@@ -588,9 +593,8 @@ impl Workspace {
         let monocle = self.comments.last.filter(|at| refining && inside(*at)).map(|[x, y]| {
             // Below right of the pointer; flipped to its other side near the display's edge.
             const ROOM: f64 = 40.;
-            let (x, y) = (x - cover.x, y - cover.y);
-            let x = if x + 14. + ROOM > cover.w { x - 14. - ROOM } else { x + 14. };
-            let y = if y + 10. + ROOM > cover.h { y - 10. - ROOM } else { y + 10. };
+            let x = (if x + 14. + ROOM > cover.x + cover.w { x - 14. - ROOM } else { x + 14. }) - origin.x;
+            let y = (if y + 10. + ROOM > cover.y + cover.h { y - 10. - ROOM } else { y + 10. }) - origin.y;
             div().absolute().left(px(x as f32)).top(px(y as f32)).text_xl().child("🧐")
         });
         let pill = (at == 0).then(|| {
