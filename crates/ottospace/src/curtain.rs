@@ -32,10 +32,10 @@ const OVER_BLUR: u32 = 0x0b0c0e_bf;
 /// The eyes' warm ivory (the mockup's).
 const IVORY: u32 = 0xecebe8;
 
-/// Lifted (`Effect::CurtainLift`): since when (ms), what it last drew (its words' place), and
+/// Lifted (`Effect::CurtainLift`): since when (monotonic: a clock set back never holds it), what it last drew (its words' place), and
 /// the windows it had, kept open and letting clicks through while it fades.
 struct Lifting {
-    at: u64,
+    at: Instant,
     shows: Shows,
     covers: Vec<Cover>,
 }
@@ -259,6 +259,8 @@ impl Workspace {
         if std::env::var_os("OTTOSPACE_E2E").is_some() {
             self.curtain.level.0 = level;
         }
+        // First: a lift just over closes its windows there, before the windows wanted are read.
+        self.curtain_face_wake(cx);
         let want = match (std::env::var_os("OTTOSPACE_E2E"), &self.curtain.lifting) {
             (Some(_), _) => Vec::new(),
             (None, Some(lifting)) if self.model.curtain.is_none() => lifting.covers.clone(),
@@ -267,7 +269,6 @@ impl Workspace {
         if self.model.curtain.is_some() {
             self.curtain.wanted = want.clone();
         }
-        self.curtain_face_wake(cx);
         // Nothing to draw or close: no system call each tick.
         if want.is_empty() && !self.covered() {
             return;
@@ -356,14 +357,19 @@ impl Workspace {
         let covers = std::mem::take(&mut self.curtain.wanted);
         let drift = rules::drift(since, now_ms(), false);
         let shows = self.curtain.shown.unwrap_or(Shows { note: false, low: false, drift });
-        self.curtain.lifting = Some(Lifting { at: now_ms(), shows, covers });
+        self.curtain.lifting = Some(Lifting { at: Instant::now(), shows, covers });
+        // Clicks pass through its windows at once, not from their next paint.
+        for handle in self.curtain.covers.iter().filter_map(float_panel::Panel::handle) {
+            cx.defer(move |cx| drop(handle.update(cx, |_, window, _| cover_alpha(window, 1., true))));
+        }
         self.curtain_face_wake(cx);
     }
 
     /// The lift playing now: how much of the curtain shows, its face, and what it last drew.
     fn lift_now(&self) -> Option<(f32, Face, Shows)> {
         let lifting = self.curtain.lifting.as_ref().filter(|_| self.model.curtain.is_none())?;
-        face::lift(now_ms().saturating_sub(lifting.at), crate::dial::calm()).map(|(veil, f)| (veil, f, lifting.shows))
+        let t = lifting.at.elapsed().as_millis() as u64;
+        face::lift(t, crate::dial::calm()).map(|(veil, f)| (veil, f, lifting.shows))
     }
 
     /// The face's next frame (`face::wake`), or the lift's, set on a timer: each redraws the
@@ -384,11 +390,9 @@ impl Workspace {
             }
             _ => None,
         };
-        // While it moves (a frame from now), a timer already set that soon stays: set again at each
-        // call (the loop's, each 16 ms) it would never fire.
-        let moving = due == Some(now + face::FRAME_MS);
-        if due == self.curtain.face_due || moving && self.curtain.face_due.is_some_and(|t| due.is_some_and(|d| t <= d))
-        {
+        // A timer already set no later stays: it draws (a fade's last frame too), then sets the
+        // next. Set again at each call (the loop's, each 16 ms), a frame's would never fire.
+        if self.curtain.face_due.is_some_and(|t| due.is_some_and(|d| t <= d)) {
             return;
         }
         self.curtain.face_due = due;

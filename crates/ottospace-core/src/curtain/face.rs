@@ -28,8 +28,8 @@ const BLINK_MS: f32 = 150.;
 pub const OUT_MS: u64 = 500;
 /// Lifted: the wink (to 300 ms), the eyes out (300 to 550), the curtain out (200 to 600).
 pub const LIFT_MS: u64 = 600;
-/// While it moves, a frame each this often: 30 a second at most.
-pub const FRAME_MS: u64 = 33;
+/// While it moves, a frame each this often: under 30 a second (33 ms would allow 31).
+pub const FRAME_MS: u64 = 34;
 /// An eye's radius, and its middle from the face's, in points: the face about 220 wide.
 pub const EYE_R: f32 = 44.;
 pub const EYE_GAP: f32 = 66.;
@@ -86,7 +86,7 @@ fn closed(c: &Curtain) -> Option<u64> {
 
 /// Peek `k`'s start: the first at `peeks_from`, then one each slot, jittered by the seed.
 fn start(c: &Curtain, k: u64) -> u64 {
-    let jitter = if k == 0 { 0 } else { mix(c.seed ^ k) % JITTER_MS };
+    let jitter = if k == 0 { 0 } else { crate::repos::splitmix(c.seed ^ k) % JITTER_MS };
     c.peeks_from.saturating_add(k.saturating_mul(SLOT_MS)).saturating_add(jitter)
 }
 
@@ -96,10 +96,8 @@ fn peeks(c: &Curtain, now: u64) -> (Option<u64>, u64) {
         return (None, c.peeks_from);
     }
     let k = (now - c.peeks_from) / SLOT_MS;
-    let playing = [k.saturating_sub(1), k]
-        .into_iter()
-        .map(|k| start(c, k))
-        .find(|s| (*s..s.saturating_add(PEEK_MS)).contains(&now));
+    // A peek ends within its own slot (it starts in the slot's first `JITTER_MS`).
+    let playing = Some(start(c, k)).filter(|s| (*s..s.saturating_add(PEEK_MS)).contains(&now));
     let next = [k, k.saturating_add(1)].into_iter().map(|k| start(c, k)).find(|s| *s > now).unwrap_or(u64::MAX);
     (playing, next)
 }
@@ -214,14 +212,6 @@ fn smooth(x: f32) -> f32 {
     x * x * (3. - 2. * x)
 }
 
-/// A seed's number for `x` (splitmix64): the same each time, spread over every bit.
-fn mix(x: u64) -> u64 {
-    let mut z = x.wrapping_add(0x9e37_79b9_7f4a_7c15);
-    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-    z ^ (z >> 31)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -300,7 +290,7 @@ mod tests {
         let after = 1_000 + FIRST_PEEK_MS + PEEK_MS;
         let next = wake(&c, after, false).expect("the next peek");
         assert!(next >= after + 40_000, "nothing between peeks: {next}");
-        assert!(FRAME_MS >= 1_000 / 30);
+        assert!(FRAME_MS * 30 > 1_000, "under 30 a second");
         for now in [1_000, 2_000, 3_000, 500_000] {
             assert_eq!(wake(&c, now, true), None, "Reduce Motion: no frame");
         }
