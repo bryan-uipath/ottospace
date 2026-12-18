@@ -17865,7 +17865,9 @@ fn echo_times(bin: &Path, web: bool, turn: String) -> Value {
 /// in a dev build, native's 1-14. Past 25 ms more than native at the 95th percentile (half a
 /// refresh over the dev gap), or 50 ms at all, its frames are late again (before: p95 31 ms).
 /// On a runner that says it cannot draw the page at 60 Hz (`slow_page`), the median is held to 25 ms
-/// of 60 Hz scaled to its page's rate: its p95 is a few of its stalls.
+/// of 60 Hz scaled to its page's rate (1.5 of its scroll frames), but never under 75 ms over native's:
+/// CI's echo has a floor that does not follow the frame's pace (55-65 ms at a 31-50 ms frame), so the
+/// scaled limit alone failed a faster runner. Its p95 is a few of its stalls.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_page_composer_echoes_a_key_about_as_fast_as_the_native_field() {
@@ -17881,11 +17883,8 @@ fn the_page_composer_echoes_a_key_about_as_fast_as_the_native_field() {
             assert!(at(&page, "p95") < 50., "page {page}");
         }
         Some(short) => {
-            let times = at(&short, "p50") / (1000. / 60.);
-            assert!(
-                at(&page, "p50") <= at(&native, "p50") + 25. * times,
-                "page {page} vs native {native}, {times:.1}x"
-            );
+            let limit = at(&native, "p50") + (1.5 * at(&short, "p50")).max(75.);
+            assert!(at(&page, "p50") <= limit, "page {page} vs native {native}, limit {limit:.1}");
         }
     }
 }
@@ -17893,7 +17892,9 @@ fn the_page_composer_echoes_a_key_about_as_fast_as_the_native_field() {
 /// A key's echo in the page is about as fast in a long transcript (the 400 entries kept: replies and
 /// groups of calls) as in a short one: a key pushes the composer alone, and the page measures only
 /// the controls in view. Before: p50 4 ms more (each key made every row again, 5 ms in a dev build);
-/// after, 1-2 ms. On a runner that cannot draw the page at 60 Hz (`slow_page`), 3 ms scaled to its rate.
+/// after, 1-2 ms. On a runner that cannot draw the page at 60 Hz (`slow_page`), at most twice a short
+/// one's: there Chromium's frame after the key costs more for a long page than the slowdown scales
+/// (CI and `taskpolicy -b`: 1.3-1.5x, the page's own work the same), as `a_long_transcript_scrolls_smoothly_in_the_page`'s.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_keys_echo_in_the_page_is_about_as_fast_in_a_long_transcript() {
@@ -17903,8 +17904,8 @@ fn a_keys_echo_in_the_page_is_about_as_fast_in_a_long_transcript() {
     let long = echo_times(&bin, true, calls_turn(200));
     eprintln!("echo ms: short {short}, long {long}");
     let at = |v: &Value, p: &str| v[p].as_f64().unwrap_or(f64::MAX);
-    let times = slow.map_or(1., |short| at(&short, "p50") / (1000. / 60.));
-    assert!(at(&long, "p50") <= at(&short, "p50") + 3. * times, "long {long} vs short {short}, {times:.1}x");
+    let limit = if slow.is_some() { at(&short, "p50") * 2. } else { at(&short, "p50") + 3. };
+    assert!(at(&long, "p50") <= limit, "long {long} vs short {short}, limit {limit:.1}");
 }
 
 /// The median frame of a page drawn at 60 Hz, a little slack.
