@@ -14,3 +14,7 @@
 {"cmd":"key","keys":"enter","as":"user"}
 {"settle":500}
 {"shot":"box"}
+# Esc asks before the capture goes: Esc again discards it, ↵ keeps it.
+{"cmd":"key","keys":"escape","as":"user"}
+{"settle":500}
+{"shot":"asked"}

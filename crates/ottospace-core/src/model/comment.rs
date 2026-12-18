@@ -463,6 +463,22 @@ mod tests {
     }
 
     #[test]
+    fn a_second_take_is_no_answer_to_discard() {
+        let mut m = start();
+        point(&mut m, [150., 120.], Some(window(7, false)));
+        tree_of(&mut m, 7);
+        m.update(Action::CommentTake);
+        m.update(Action::ComposeEscape);
+        assert!(m.capture.as_ref().is_some_and(|bar| bar.asked));
+        m.update(Action::CommentStart { draft: "d2".into(), word: "k3f9a2c41b7d".into(), images: true });
+        point(&mut m, [150., 160.], Some(window(7, false)));
+        tree_of(&mut m, 7);
+        m.update(Action::CommentTake);
+        let bar = m.capture.as_ref().expect("the draft");
+        assert_eq!((bar.materials.len(), bar.asked), (2, false));
+    }
+
+    #[test]
     fn the_flag_off_ends_the_mode() {
         let mut m = start();
         let off = crate::features::Features::default().with(Feature::CommentAnywhere, false);

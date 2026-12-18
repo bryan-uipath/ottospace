@@ -8770,12 +8770,9 @@ impl Model {
                     self.compose_picker = None;
                 } else if self.dropdown().is_some() {
                     self.menu = Menu { key: self.menu_key(), dismissed: true, moved: None };
-                } else if let Some(draft) = &mut self.capture {
-                    // The draft's title: Esc is the bar's ×, and "no" to its question.
-                    match draft.asked {
-                        true => draft.asked = false,
-                        false => self.capture_cancel(effects),
-                    }
+                } else if self.capture.is_some() {
+                    // The draft's title: Esc is the bar's ×; again, "yes" to its question.
+                    self.capture_cancel(effects);
                 } else if self.compose_placed() {
                     // At an empty place's foot: Esc blurs it, its line kept for the next look.
                     self.put_compose_aside();
@@ -11758,9 +11755,9 @@ impl Model {
     /// `↵ file for later · ⌘↵ start now · Esc`.
     pub fn compose_status(&self) -> Option<String> {
         let plan = self.compose_plan()?;
-        // A draft's "Discard?": ↵ discards it (`capture_model`), Esc keeps it; a list's row first.
+        // A draft's "Discard?": Esc again discards it (`capture_model`), ↵ keeps it; a list's row first.
         if self.capture.as_ref().is_some_and(|draft| draft.asked) && self.enter() == Enter::Add {
-            return Some("↵ discards the capture · Esc keeps it".into());
+            return Some("Esc again discards the capture · ↵ keeps it".into());
         }
         // A picker's list: ↵ takes its row; in the agent's, ⌥↵ makes it the default.
         if let Some(menu) = self.picker_menu() {

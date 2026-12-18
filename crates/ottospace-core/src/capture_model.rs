@@ -312,7 +312,8 @@ impl Model {
         let material =
             Material { n, pane: None, source, marks, content: Some(content), picture: None, stale: false, at };
         bar.materials.push(material);
-        bar.typing = true;
+        // A new capture is no answer to "Discard?": the next Esc asks again.
+        (bar.typing, bar.asked) = (true, false);
         effects.push(Effect::CommentShot { draft: bar.draft.clone(), material: n, window, size: [w.w, w.h] });
     }
 
@@ -384,8 +385,8 @@ impl Model {
     }
 
     /// What an action means while a draft is in the bar. ⌘N goes to its title, and the text it
-    /// may come with is dropped: one draft at a time. While the bar asks before discarding, ↵
-    /// says yes, and Esc or × says no; ⇧↵ over a list's row takes it, as ↵ does.
+    /// may come with is dropped: one draft at a time. While the bar asks before discarding, Esc or
+    /// × again says yes, and ↵ says no; ⇧↵ over a list's row takes it, as ↵ does.
     pub(crate) fn capture_route(&mut self, action: Action) -> Action {
         let adds = self.enter() == Enter::Add;
         let Some(bar) = &mut self.capture else { return action };
@@ -396,8 +397,9 @@ impl Model {
                 Action::AnnotateLeave { title: true }
             }
             Action::OpenCompose { .. } => Action::CaptureTitle,
-            Action::ComposeSubmit { open } if asked && (open || adds) => Action::CaptureDiscard { yes: true },
-            Action::CloseCompose | Action::CaptureCancel if asked => Action::CaptureDiscard { yes: false },
+            Action::ComposeSubmit { open } if asked && (open || adds) => Action::CaptureDiscard { yes: false },
+            // On the picture: Esc again discards; ↵ (to the title) keeps it, below.
+            Action::AnnotateLeave { title: false } if asked => Action::CaptureDiscard { yes: true },
             action => action,
         };
         // Anything else done to the draft is not an answer: the question goes.
@@ -410,6 +412,7 @@ impl Model {
                 | Action::CaptureRemove { .. }
                 | Action::CaptureTitle
                 | Action::AnnotatePress { .. }
+                | Action::AnnotateLeave { .. }
         );
         if about_draft {
             bar.asked = false;
@@ -755,6 +758,22 @@ mod tests {
         assert_eq!((m.picker.is_none(), m.mode()), (true, Mode::Annotate));
     }
 
+    /// × while the picture has the keys: ↵ keeps the draft (to its title), Esc again discards it.
+    #[test]
+    fn on_the_picture_enter_keeps_and_escape_discards_an_asked_draft() {
+        let mut m = terminal_and_app();
+        start(&mut m, None);
+        m.update(Action::CaptureCancel);
+        assert!(bar(&m).asked);
+        assert_eq!(m.update(Action::AnnotateLeave { title: true }), []);
+        assert!(m.capture.as_ref().is_some_and(|bar| !bar.asked && bar.annotating.is_none()));
+        let mut m = terminal_and_app();
+        start(&mut m, None);
+        m.update(Action::CaptureCancel);
+        assert_eq!(m.update(Action::AnnotateLeave { title: false }), [dropped(None)]);
+        assert!(m.capture.is_none());
+    }
+
     #[test]
     fn cancelling_a_draft_drops_what_it_collected_after_a_question() {
         // Nothing collected: Esc closes the bar at once.
@@ -762,13 +781,18 @@ mod tests {
         start(&mut m, None);
         assert_eq!(m.update(Action::CloseCompose), [dropped(None)]);
         assert_eq!((m.capture.is_none(), m.compose.is_none(), m.mode()), (true, true, Mode::Normal));
-        // With a capture it asks first; ↵ says yes.
+        // With a capture it asks first; Esc again says yes, ↵ says no.
         let mut m = terminal_and_app();
         start(&mut m, None);
         assert_eq!((m.update(Action::CaptureCancel), bar(&m).asked), (vec![], true));
-        // The box's one line says what ↵ does now.
-        assert_eq!(m.compose_status().as_deref(), Some("↵ discards the capture · Esc keeps it"));
-        assert_eq!(m.update(Action::ComposeSubmit { open: false }), [dropped(None)]);
+        // The box's one line says what the keys do now.
+        assert_eq!(m.compose_status().as_deref(), Some("Esc again discards the capture · ↵ keeps it"));
+        assert_eq!((m.update(Action::ComposeSubmit { open: false }), bar(&m).asked), (vec![], false));
+        assert!(m.tasks.list.is_empty(), "↵ answers the question: nothing filed");
+        m.update(Action::AnnotateLeave { title: true });
+        // Esc in the title, as the key sends it: asks, then discards.
+        assert_eq!((m.update(Action::ComposeEscape), bar(&m).asked), (vec![], true));
+        assert_eq!(m.update(Action::ComposeEscape), [dropped(None)]);
         assert!(m.capture.is_none() && m.compose.is_none() && m.tasks.list.is_empty());
         // Unless a list's row is up: ↵ takes that, and the line says so.
         let mut listed = terminal_and_app();
@@ -789,15 +813,15 @@ mod tests {
         titled.update(Action::AnnotateLeave { title: true });
         typed(&mut titled, "fix zoom");
         assert_eq!(titled.compose_status().as_deref(), Some("↵ start in this workspace · ⌘⇧↵ later · Esc"));
-        // Esc says no, and so does ×. Typing is no answer: the question goes.
+        // × twice discards, as Esc twice does. Typing is no answer: the question goes.
+        let mut m = terminal_and_app();
         start(&mut m, None);
         m.update(Action::AnnotateLeave { title: true });
         m.update(Action::CloseCompose);
         assert!(bar(&m).asked);
-        assert_eq!((m.update(Action::CloseCompose), bar(&m).asked), (vec![], false));
-        // Esc in the title, as the key sends it: asks, then is "no". The dropdown closes first.
-        assert_eq!((m.update(Action::ComposeEscape), bar(&m).asked), (vec![], true));
-        assert_eq!((m.update(Action::ComposeEscape), bar(&m).asked), (vec![], false));
+        assert_eq!(m.update(Action::CaptureCancel), [dropped(None)]);
+        start(&mut m, None);
+        m.update(Action::AnnotateLeave { title: true });
         m.update(Action::CaptureCancel);
         typed(&mut m, "x");
         assert_eq!((bar(&m).asked, title(&m)), (false, Some("x")));
