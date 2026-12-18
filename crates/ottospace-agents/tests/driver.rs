@@ -279,6 +279,8 @@ fn what_the_cli_started_ends_with_it() {
         assert!(!process.is_null(), "{name}: the child {pid} is not running");
         if killed {
             driver.kill().unwrap();
+        } else {
+            std::fs::write(dir.join("go"), "").unwrap();
         }
         let events = until(&driver, |event| matches!(event, Event::Exited { .. }));
         let Some(Event::Exited { code, signal, .. }) = events.last() else { unreachable!() };
