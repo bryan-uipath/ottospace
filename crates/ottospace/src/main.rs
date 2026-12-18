@@ -1457,8 +1457,8 @@ struct Workspace {
     status_git: status_bar::Reader,
     /// The Mac's load as last sampled (`system_usage`), and its sampler (none in a test run).
     status_usage: ottospace_core::status_bar::Usage,
-    /// Each terminal's and agent's processes, as last weighed: the Mem hover's heaviest tasks.
-    status_trees: Vec<ottospace_core::status_bar::Tree>,
+    /// The spaces whose processes weigh the most, as last sampled: the Mem hover's.
+    status_heavy: Vec<ottospace_core::status_bar::Heavy>,
     usage_reader: Option<status_bar::UsageReader>,
     /// The code city behind a task's empty tab: its files, read off the main thread, and what
     /// the last frame drew of it.
@@ -1888,6 +1888,7 @@ impl Workspace {
                         this.poll_sessions(window, cx);
                         this.read_titles(cx);
                         this.read_status_checkout(cx);
+                        this.weigh_status_roots();
                     }
                     // Each step: a read or picture made wakes the loop, and shows at once.
                     this.read_city(cx);
@@ -2321,7 +2322,7 @@ impl Workspace {
             breath_due: Cell::default(),
             status_git: status_bar::Reader::new(),
             status_usage: Default::default(),
-            status_trees: Vec::new(),
+            status_heavy: Vec::new(),
             usage_reader: None,
             city: city::Reader::new(),
             goto_files: goto::Reader::new(),

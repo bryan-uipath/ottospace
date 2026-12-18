@@ -9,8 +9,9 @@ use std::time::Duration;
 use gpui::{AnyView, Context, Div, FontWeight, Rems, Stateful, TextRun, Window, div, prelude::*, px, rems, rgb, svg};
 use ottospace_core::awake::{Hold, Mode};
 use ottospace_core::features::Feature;
+use ottospace_core::model::Owner;
 use ottospace_core::row_menu::MenuOf;
-use ottospace_core::status_bar::{self, Agents, Fit, Holder, Meeting, Part, Place, Tree, Usage, Widths};
+use ottospace_core::status_bar::{self, Agents, Fit, Heavy, Holder, Meeting, Part, Place, Usage, Widths};
 use ottospace_core::tasks::Group;
 use ottospace_core::{Action, Kind, theme};
 
@@ -97,16 +98,16 @@ fn read(dir: &Path, roots: &[String]) -> Option<Checkout> {
 /// How often the Mac's load is sampled.
 const USAGE_EVERY: Duration = Duration::from_secs(2);
 
-/// The memory a process tree's total moves by before the Mem hover is sent again.
-const TREE_STEP: u64 = 100_000_000;
+/// The memory a space's total moves by before the Mem hover is sent again: what it says (`0.4 GB`).
+const HEAVY_STEP: u64 = 100_000_000;
 
 /// Samples the Mac's load (not in a test run: `system`) and weighs each agent's and terminal's
 /// processes (`roots`) on a thread of its own, and wakes the loop only when what the bar shows
 /// changed. Dropped, the thread ends at its next sample.
 pub struct UsageReader {
-    reads: Receiver<(Usage, Vec<Tree>)>,
-    /// The processes to weigh, by who holds them: set from the main thread.
-    roots: std::sync::Arc<std::sync::Mutex<Vec<(Holder, i32)>>>,
+    reads: Receiver<(Usage, Vec<Heavy>)>,
+    /// The processes to weigh, by the space they count toward: set from the main thread.
+    roots: std::sync::Arc<std::sync::Mutex<Vec<(Owner, i32)>>>,
     _alive: Sender<()>,
 }
 
@@ -114,7 +115,7 @@ impl UsageReader {
     pub fn new(system: bool) -> Self {
         let (alive, stop) = std::sync::mpsc::channel::<()>();
         let (done, reads) = std::sync::mpsc::channel();
-        let roots = std::sync::Arc::new(std::sync::Mutex::new(Vec::<(Holder, i32)>::new()));
+        let roots = std::sync::Arc::new(std::sync::Mutex::new(Vec::<(Owner, i32)>::new()));
         let weighing = roots.clone();
         std::thread::spawn(move || {
             let mut sampler = ottospace_mac::usage::Sampler::default();
@@ -126,19 +127,16 @@ impl UsageReader {
             while let Err(std::sync::mpsc::RecvTimeoutError::Timeout) = stop.recv_timeout(USAGE_EVERY) {
                 let usage = if system { sampler.sample() } else { Usage::default() };
                 let roots = weighing.lock().map(|roots| roots.clone()).unwrap_or_default();
-                let trees: Vec<Tree> = roots
-                    .into_iter()
-                    .map(|(holder, pid)| Tree { holder, procs: ottospace_mac::process::tree(pid) })
-                    .collect();
-                // Only what is shown changing is sent: the bar's text, each tree's total by 100 MB.
-                let weights: Vec<(Holder, u64)> = trees
-                    .iter()
-                    .map(|tree| (tree.holder.clone(), tree.procs.iter().map(|(_, b)| b).sum::<u64>() / TREE_STEP))
-                    .collect();
-                let shown = Some((usage.parts(), weights));
+                let trees: Vec<_> =
+                    roots.into_iter().map(|(space, pid)| (space, ottospace_mac::process::tree(pid))).collect();
+                let heavy = status_bar::heaviest(&trees);
+                // Only what is shown changing is sent: the bar's text, the hover's spaces, sizes and programs.
+                let lines: Vec<_> =
+                    heavy.iter().map(|h| (h.space.clone(), h.bytes / HEAVY_STEP, h.top.clone(), h.count)).collect();
+                let shown = Some((usage.parts(), lines));
                 if sent != shown {
                     sent = shown;
-                    if done.send((usage, trees)).is_err() {
+                    if done.send((usage, heavy)).is_err() {
                         return;
                     }
                     // A routine result: the loop runs once, nothing said to have happened.
@@ -217,20 +215,10 @@ impl Workspace {
     pub(crate) fn read_status_usage(&mut self, cx: &mut Context<Self>) {
         let test = std::env::var_os("OTTOSPACE_E2E").is_some();
         let reader = self.usage_reader.get_or_insert_with(|| UsageReader::new(!test));
-        // Each terminal's and agent's process, the root of what it runs.
-        let panes = self.terminals.iter().map(|(pane, terminal)| (Holder::Pane(*pane), terminal.pid()));
-        let agents = self.drawer.agents.iter().map(|(of, agent)| (Holder::Agent(of.clone()), agent.terminal.pid()));
-        let natives = self.drawer.native.iter().map(|(of, native)| (Holder::Agent(of.clone()), native.pid()));
-        let roots: Vec<(Holder, i32)> = panes.chain(agents).chain(natives).collect();
-        if let Ok(mut held) = reader.roots.lock()
-            && *held != roots
-        {
-            *held = roots;
-        }
         let read = reader.reads.try_iter().last();
         let (before, weighed) = (self.status_usage, read.is_some());
-        if let Some((usage, trees)) = read {
-            (self.status_usage, self.status_trees) = (usage, trees);
+        if let Some((usage, heavy)) = read {
+            (self.status_usage, self.status_heavy) = (usage, heavy);
         }
         // A test run never samples the real Mac's load: its stand-in.
         if test {
@@ -238,6 +226,22 @@ impl Workspace {
         }
         if weighed || self.status_usage != before {
             cx.notify();
+        }
+    }
+
+    /// Hands the sampler each live terminal's and agent's process, by the space it counts toward.
+    /// An exited one is left out: its pid may be another process's by now.
+    pub(crate) fn weigh_status_roots(&self) {
+        let Some(reader) = &self.usage_reader else { return };
+        let live = self.terminals.iter().filter(|(_, terminal)| !terminal.exited());
+        let panes = live.map(|(pane, terminal)| (Holder::Pane(*pane), terminal.pid()));
+        let agents = self.drawer.agents.iter().filter(|(_, agent)| !agent.terminal.exited());
+        let agents = agents.map(|(of, agent)| (Holder::Agent(of.clone()), agent.terminal.pid()));
+        let natives = self.drawer.native.iter().filter(|(_, native)| !native.reaped());
+        let natives = natives.map(|(of, native)| (Holder::Agent(of.clone()), native.pid()));
+        let roots = self.model.holder_spaces(panes.chain(agents).chain(natives).collect());
+        if let Ok(mut held) = reader.roots.lock() {
+            *held = roots;
         }
     }
 
@@ -365,7 +369,7 @@ impl Workspace {
             let dot = (n > 0).then(|| div().text_color(rgb(theme::BORDER_STRONG)).child("·"));
             dot.into_iter().chain([div().text_color(rgb(color)).child(text)])
         });
-        let tip = usage_tip(&self.status_usage, &self.model.memory_by_task(&self.status_trees));
+        let tip = usage_tip(&self.status_usage, &self.model.heavy_lines(&self.status_heavy));
         div()
             .id("status-usage")
             .relative()
@@ -574,7 +578,7 @@ impl Workspace {
             "usage": drawn(Mark::StatusUsage).map(|rect| serde_json::json!({
                 "text": self.status_usage.text(),
                 "rect": rect,
-                "heaviest": self.model.memory_by_task(&self.status_trees),
+                "heaviest": self.model.heavy_lines(&self.status_heavy),
             })),
             // Stay awake's ☕ while its flag is on: what holds, and a timed On's time left as drawn.
             "awake": self.model.features.on(Feature::Awake).then(|| serde_json::json!({

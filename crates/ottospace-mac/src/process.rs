@@ -157,10 +157,21 @@ pub fn parse_args(buffer: &[u8]) -> Option<Vec<String>> {
 
 /// The children of process `pid`: a shell's jobs. Empty: none, or they could not be read.
 pub fn children(pid: i32) -> Vec<i32> {
-    let mut pids = [0 as c_int; 256];
-    let count = unsafe { proc_listchildpids(pid, pids.as_mut_ptr().cast(), size_of_val(&pids) as c_int) };
-    let count = usize::try_from(count).unwrap_or(0).min(pids.len());
-    pids[..count].iter().copied().filter(|pid| *pid > 0).collect()
+    // A full buffer may have left some out: read again into one twice as large, up to 8192.
+    let mut room = 256;
+    loop {
+        let mut pids = vec![0 as c_int; room];
+        let size = (room * size_of::<c_int>()) as c_int;
+        // SAFETY: the buffer is `size` bytes; the kernel writes no more.
+        let count = unsafe { proc_listchildpids(pid, pids.as_mut_ptr().cast(), size) };
+        let count = usize::try_from(count).unwrap_or(0).min(room);
+        if count < room || room >= 8192 {
+            pids.truncate(count);
+            pids.retain(|pid| *pid > 0);
+            return pids;
+        }
+        room *= 2;
+    }
 }
 
 /// `RUSAGE_INFO_V0` and its `struct rusage_info_v0` (`<sys/resource.h>`). `phys_footprint` is what

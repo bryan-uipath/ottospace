@@ -259,66 +259,80 @@ impl Usage {
 
 /// Who holds a tree of processes the Mem hover weighs: a pane's terminal, or a conversation's agent
 /// (the drawer's terminal or a native one).
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Holder {
     Pane(PaneId),
     Agent(Subject),
 }
 
-/// One holder's processes as sampled: each one's name and footprint in bytes.
+/// A space whose processes weigh the most: their total footprint, its largest program and how
+/// many of it run.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Tree {
-    pub holder: Holder,
-    pub procs: Vec<(String, u64)>,
+pub struct Heavy {
+    pub space: Owner,
+    pub bytes: u64,
+    pub top: String,
+    pub count: usize,
 }
 
-/// The most tasks the Mem hover names, and the least memory one needs to be named: an idle shell is not.
+/// The most spaces the Mem hover names, and the least memory one needs to be named: an idle shell is not.
 pub const HEAVIEST: usize = 3;
 pub const HEAVY: u64 = 100_000_000;
 
-impl Model {
-    /// The heaviest spaces by their processes' memory, for the Mem hover, each with its largest
-    /// program: `Fix the form 28 GB · tsc ×5`. A space's panes and agents add up.
-    pub fn memory_by_task(&self, trees: &[Tree]) -> Vec<String> {
-        let mut spaces: Vec<(Owner, Vec<&(String, u64)>)> = Vec::new();
-        for tree in trees {
-            let owner = match &tree.holder {
-                Holder::Pane(pane) => {
-                    let tab = self.tab_of(*pane).and_then(|tab| self.tabs.iter().find(|t| t.id == tab));
-                    tab.map(|tab| tab.space.clone())
-                }
-                Holder::Agent(Subject::Task(id)) => Some(Owner::Task { id: *id }),
-                Holder::Agent(Subject::Session { runner, id }) => {
-                    Some(Owner::Session { runner: runner.clone(), id: id.clone() })
-                }
-            };
-            let Some(owner) = owner else { continue };
-            match spaces.iter_mut().find(|(of, _)| *of == owner) {
-                Some((_, procs)) => procs.extend(&tree.procs),
-                None => spaces.push((owner, tree.procs.iter().collect())),
+/// The heaviest spaces, heaviest first, from each root's processes (name, footprint in bytes) by
+/// its space: a space's panes and agents add up.
+pub fn heaviest(trees: &[(Owner, Vec<(String, u64)>)]) -> Vec<Heavy> {
+    let mut spaces: Vec<(&Owner, Vec<(&str, u64, usize)>)> = Vec::new();
+    for (space, procs) in trees {
+        let at = match spaces.iter().position(|(of, _)| *of == space) {
+            Some(at) => at,
+            None => {
+                spaces.push((space, Vec::new()));
+                spaces.len() - 1
+            }
+        };
+        // By program: its bytes added up, and how many of it run.
+        let programs = &mut spaces[at].1;
+        for (name, bytes) in procs {
+            match programs.iter_mut().find(|(n, _, _)| n == name) {
+                Some((_, sum, count)) => (*sum, *count) = (*sum + bytes, *count + 1),
+                None => programs.push((name, *bytes, 1)),
             }
         }
-        let mut weighed: Vec<(u64, String)> = spaces
-            .into_iter()
-            .map(|(owner, procs)| {
-                // By program: the one using the most, and how many of it run.
-                let mut programs: Vec<(&str, u64, usize)> = Vec::new();
-                for (name, bytes) in &procs {
-                    match programs.iter_mut().find(|(n, _, _)| n == name) {
-                        Some((_, sum, count)) => (*sum, *count) = (*sum + bytes, *count + 1),
-                        None => programs.push((name, *bytes, 1)),
-                    }
-                }
-                let total = programs.iter().map(|(_, bytes, _)| bytes).sum::<u64>();
-                let top = programs.iter().max_by_key(|(_, bytes, _)| *bytes);
-                let top = top.map(|(name, _, n)| if *n > 1 { format!("{name} ×{n}") } else { name.to_string() });
-                let title = self.space_title(&owner);
-                (total, format!("{title} {} · {}", bytes_text(total), top.unwrap_or_default()))
-            })
-            .filter(|(total, _)| *total >= HEAVY)
-            .collect();
-        weighed.sort_by(|a, b| b.0.cmp(&a.0));
-        weighed.into_iter().take(HEAVIEST).map(|(_, line)| line).collect()
+    }
+    let mut heavy: Vec<Heavy> = spaces
+        .into_iter()
+        .filter_map(|(space, programs)| {
+            let bytes = programs.iter().map(|(_, bytes, _)| bytes).sum::<u64>();
+            let (top, _, count) = programs.iter().max_by_key(|(_, bytes, _)| *bytes)?;
+            Some(Heavy { space: space.clone(), bytes, top: top.to_string(), count: *count })
+        })
+        .filter(|heavy| heavy.bytes >= HEAVY)
+        .collect();
+    heavy.sort_by(|a, b| b.bytes.cmp(&a.bytes));
+    heavy.truncate(HEAVIEST);
+    heavy
+}
+
+impl Model {
+    /// The space each holder's processes count toward: a pane's tab's; a conversation's, a joined
+    /// task's workspace. A pane in no tab is left out.
+    pub fn holder_spaces(&self, holders: Vec<(Holder, i32)>) -> Vec<(Owner, i32)> {
+        let tabs: Vec<(&Owner, Vec<PaneId>)> = self.tabs.iter().map(|tab| &tab.space).zip(self.tab_panes()).collect();
+        let space = |holder: &Holder| match holder {
+            Holder::Pane(pane) => tabs.iter().find(|(_, panes)| panes.contains(pane)).map(|(of, _)| (*of).clone()),
+            Holder::Agent(subject) => Some(self.subject_space(subject)),
+        };
+        holders.into_iter().filter_map(|(holder, pid)| Some((space(&holder)?, pid))).collect()
+    }
+
+    /// The Mem hover's lines: `Fix the form 28 GB · tsc ×5`.
+    pub fn heavy_lines(&self, heavy: &[Heavy]) -> Vec<String> {
+        let line = |h: &Heavy| {
+            let top = if h.count > 1 { format!("{} ×{}", h.top, h.count) } else { h.top.clone() };
+            format!("{} {} · {top}", self.space_title(&h.space), bytes_text(h.bytes))
+        };
+        heavy.iter().map(line).collect()
     }
 }
 
@@ -633,38 +647,44 @@ mod tests {
         }
         let ids: Vec<_> = m.tasks.list.iter().map(|task| task.id).collect();
         let gb = |n: f64| (n * 1e9) as u64;
-        let tree = |holder: Holder, procs: &[(&str, u64)]| Tree {
-            holder,
-            procs: procs.iter().map(|(name, bytes)| (name.to_string(), *bytes)).collect(),
-        };
-        let task = |n: usize| Holder::Agent(Subject::Task(ids[n]));
+        let procs = |list: &[(&str, f64)]| list.iter().map(|(name, n)| (name.to_string(), gb(*n))).collect::<Vec<_>>();
+        let task = |n: usize| Owner::Task { id: ids[n] };
+        let trees = [
+            (task(0), procs(&[("claude", 0.4), ("tsc", 6.), ("tsc", 7.)])),
+            // A space's terminal and agent add up, past the least as well: 2 × 60 MB.
+            (task(1), procs(&[("claude", 0.06)])),
+            (task(1), procs(&[("rustc", 0.06), ("zsh", 0.01)])),
+            (task(2), procs(&[("node", 0.11)])),
+            (task(3), procs(&[("zsh", 0.01)])),
+        ];
+        let heavy = heaviest(&trees);
+        assert_eq!(
+            m.heavy_lines(&heavy),
+            ["Fix the form 13 GB · tsc ×2", "Migrate 0.1 GB · rustc", "Docs 0.1 GB · node"],
+            "the three heaviest; Idle under {HEAVY} bytes"
+        );
+        assert_eq!(heaviest(&trees[3..]).len(), 1, "an idle shell is not named");
+        assert_eq!(heaviest(&[]), vec![]);
+    }
+
+    #[test]
+    fn a_joined_tasks_agent_counts_toward_its_workspace_and_a_pane_toward_its_tab() {
+        let mut m = Model::default();
         m.update(Action::Split { axis: crate::Axis::Right, kind: Kind::Terminal });
         let pane = m.focused.expect("a pane");
-        let pane_space =
-            m.tab_of(pane).and_then(|tab| m.tabs.iter().find(|t| t.id == tab)).map(|t| m.space_title(&t.space));
-        let pane_space = pane_space.expect("its space");
-        let trees = [
-            tree(task(0), &[("claude", gb(0.4)), ("tsc", gb(6.)), ("tsc", gb(7.))]),
-            // A space's terminal and agent add up.
-            tree(task(1), &[("claude", gb(0.3))]),
-            tree(task(1), &[("rustc", gb(2.)), ("zsh", gb(0.01))]),
-            tree(task(2), &[("claude", gb(0.2))]),
-            tree(task(3), &[("zsh", gb(0.01))]),
-            tree(Holder::Pane(pane), &[("zsh", gb(0.01)), ("node", gb(1.))]),
-            // A pane gone since the sample: no space, not named.
-            tree(Holder::Pane(9_999), &[("node", gb(50.))]),
-        ];
+        let tab = m.tabs.iter().find(|t| Some(t.id) == m.tab_of(pane)).map(|t| t.space.clone());
+        let session = Subject::Session { runner: "claude".into(), id: "s".into() };
+        let holders = vec![(Holder::Pane(pane), 10), (Holder::Pane(9_999), 11), (Holder::Agent(session.clone()), 12)];
         assert_eq!(
-            m.memory_by_task(&trees),
-            [
-                "Fix the form 13 GB · tsc ×2".to_string(),
-                "Migrate 2.3 GB · rustc".to_string(),
-                format!("{pane_space} 1.0 GB · node"),
-            ],
-            "the three heaviest; Docs is fourth, Idle under {HEAVY} bytes"
+            m.holder_spaces(holders),
+            vec![(tab.clone().expect("its tab"), 10), (Owner::of(&session), 12)],
+            "a pane gone since is left out"
         );
-        assert_eq!(m.memory_by_task(&trees[3..5]), ["Docs 0.2 GB · claude"], "an idle shell is not named");
-        assert_eq!(m.memory_by_task(&[]), Vec::<String>::new());
+        // A task joined to the pane's workspace: its agent counts there too.
+        let tab = tab.expect("its tab");
+        let space = m.spaces.iter_mut().find(|space| space.of == tab).expect("the tab's space");
+        space.joined.push(7);
+        assert_eq!(m.holder_spaces(vec![(Holder::Agent(Subject::Task(7)), 13)]), vec![(tab, 13)]);
     }
 
     #[test]

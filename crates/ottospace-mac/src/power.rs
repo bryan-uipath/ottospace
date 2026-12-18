@@ -36,12 +36,7 @@ impl Assertion {
         let mut id = 0;
         // SAFETY: valid CFStrings; `id` is written on success.
         let ok = unsafe {
-            IOPMAssertionCreateWithName(
-                &CFString::from_static_str(kind),
-                LEVEL_ON,
-                &CFString::from_static_str(NAME),
-                &mut id,
-            )
+            IOPMAssertionCreateWithName(&CFString::from_static_str(kind), LEVEL_ON, &CFString::from_static_str(NAME), &mut id)
         } == 0;
         ok.then(|| Assertion(id))
     }
