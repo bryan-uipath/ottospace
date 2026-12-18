@@ -15986,8 +15986,10 @@ fn a_waiting_tasks_cards_are_lines_under_its_row() {
     // A line each, and `+2 more`. Start agent's row closed the section: the user opens it again,
     // and Esc in its list gives the keyboard back to the conversation.
     otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    let task = otto.control("task:1");
     for at in 0..3 {
-        assert!(otto.control_opt(&format!("task-pending:1:{at}")).is_some(), "line {at}");
+        let line = otto.control(&format!("task-pending:1:{at}"));
+        assert!(line[1] >= task[1] && line[1] + line[3] <= task[1] + task[3], "line {at} outside task");
     }
     otto.user_key("escape");
     // ⇥ on the card: the line follows the question on show.
@@ -28237,6 +28239,14 @@ fn list_mode_brings_a_task_heading_back_into_view() {
         otto.wait_for(&format!("row {want}"), |o| (o.drawn()["state"]["list"] == want).then_some(()));
     }
     otto.wait_for("the heading shown", |o| top(o).filter(|y| *y >= track[1] - 1.5).map(|_| ()));
+    // Jump directly to a row outside the clip. Its controls must be built on reveal.
+    otto.user_key("shift-g");
+    let last = otto.wait_for("last task selected", |o| {
+        let state = o.drawn();
+        (state["state"]["list"] == 40).then_some(state["tasks_bar"]["sections"][0]["rows"][39]["id"].as_u64()?)
+    });
+    let row = otto.control(&format!("task:{last}"));
+    assert!(row[3] >= 25. && row[1] + row[3] <= track[1] + track[3] + 1.5, "{row:?}");
 }
 
 #[test]

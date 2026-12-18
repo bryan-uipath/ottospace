@@ -141,7 +141,7 @@ impl Workspace {
                 };
                 let change = files[at].clone();
                 let count = counts.get(change.0.1.as_str()).copied();
-                children.push(self.git_row(Mark::Change(at), at, cx, move |this, cx| {
+                children.push(self.virtual_row(at, Some(Mark::Change(at)), crate::ROW, cx, move |this, cx| {
                     let ((area, path), status) = &change;
                     let read = this.model.changes_bar.read.contains(&(*area, path.clone()));
                     let file = path.rsplit_once('/').map_or(path.as_str(), |(_, file)| file);
@@ -157,7 +157,7 @@ impl Workspace {
                         .then(|| this.model.changes_from(&change.0))
                         .flatten()
                         .map(str::to_string);
-                    let row = sidebar_row(("change", at), this.model.list == Some(at))
+                    sidebar_row(("change", at), this.model.list == Some(at))
                         .gap_1()
                         .pl(px(indent(depth)))
                         .when(read, |row| row.opacity(0.55))
@@ -170,7 +170,6 @@ impl Workspace {
                         )
                         .children(lines)
                         .children(tick)
-                        .w_full()
                         .when_some(from, |row, from| {
                             row.tooltip(move |window, cx| {
                                 let tip = format!("Renamed from {}", fit_path(&from, window));
@@ -179,8 +178,7 @@ impl Workspace {
                         })
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.dispatch(Action::ChangesOpen { row: at }, this.input, window, cx);
-                        }));
-                    row.into_any_element()
+                        }))
                 }));
             }
         }

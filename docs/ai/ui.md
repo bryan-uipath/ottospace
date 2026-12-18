@@ -38,6 +38,30 @@ sneak label and its rect in the state), the tooltip and the click.
 | `divider` | the grab of the line between two panes | by `Axis`: `Right` a vertical line, `Down` a horizontal one. `DIVIDER_GRAB` across (a pane's border and padding each side), the resize pointer; hover lights a line down its middle, `Pressed` (dragging) brighter |
 | `shimmer` | an agent's working words (the drawer's working line, a running task's row) | by `phase`: a brighter band sweeping across, or none (still: Reduce Motion, waiting on the user). Colours only, `MUTED` to `TEXT`, never amber; `Sweep` asks for its frames while one is drawn |
 
+## Long sidebar lists
+
+Use `Workspace::virtual_row` for rows whose height you know before shaping text.
+Pass the keyboard list index (including headings), an optional geometry mark, and the
+height in points. Leave scroll tracking, grouping and headings in the parent.
+
+```rust
+rows.push(self.virtual_row(at, None, crate::ROW, cx, move |this, cx| {
+    sidebar_row(("task", id as usize), this.model.list == Some(at))
+        .child(cut_text(title))
+        .on_click(open_task(id, cx))
+}));
+```
+
+Each row reserves its height and records its bounds for keyboard reveal. The closure runs
+during prepaint for rows intersecting the clip. Capture an ID or index and build expensive
+content inside the closure. Put click targets and hover controls there too. See
+`agents_section.rs` for a fixed row and `Workspace::task_row` for extra detail lines.
+Rows that wrap unpredictably still need normal layout.
+
+Compare `scripts/typing-latency --tasks 12 --no-record` with `--tasks 200`. Check layout,
+prepaint and total render time together. Test a jump to the last row and back, then click
+a newly visible control.
+
 ## Dialogs
 
 `ui::dialog`: every centred dialog is one `frame` (`QUESTION` 360 or `FORM` 520 wide): a title (a

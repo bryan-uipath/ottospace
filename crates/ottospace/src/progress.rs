@@ -342,9 +342,7 @@ impl Workspace {
                             .into_any_element(),
                     );
                 }
-                if let Some(task) = self.model.tasks.get(row.id) {
-                    group_rows.push(self.task_row(task, row, self.model.list == Some(*listed), cx));
-                }
+                group_rows.push(self.task_row(row, *listed, cx));
                 *listed += 1;
                 if let Some(fold) = &row.fold {
                     group_rows.push(self.run_fold_row(fold, self.model.list == Some(*listed), cx));
@@ -381,9 +379,7 @@ impl Workspace {
                 );
                 *listed += 1;
                 for row in &group.done_rows {
-                    if let Some(task) = self.model.tasks.get(row.id) {
-                        group_rows.push(self.task_row(task, row, self.model.list == Some(*listed), cx));
-                    }
+                    group_rows.push(self.task_row(row, *listed, cx));
                     *listed += 1;
                 }
             }

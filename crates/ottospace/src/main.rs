@@ -8145,6 +8145,47 @@ impl Workspace {
         self.model.update(Action::SetRepos { repos: repos::scan() }.sent_by(Origin::System));
     }
 
+    /// Reserve the row's height and keyboard position. Build its sidebar_row only inside the clip.
+    /// Capture an ID or index and defer text, controls and lookups to build.
+    fn virtual_row(
+        &self,
+        at: usize,
+        mark: Option<Mark>,
+        height: f32,
+        cx: &Context<Self>,
+        build: impl FnOnce(&Self, &mut Context<Self>) -> Stateful<Div> + 'static,
+    ) -> AnyElement {
+        let view = cx.entity().downgrade();
+        let marks = self.marks.clone();
+        let focus = (self.model.list == Some(at)).then(|| self.list_focus.clone());
+        canvas(
+            move |bounds, window, cx| {
+                // Match mark() and the focus probe inside list_row's one-point border.
+                let inner = bounds.dilate(px(-1.));
+                if let Some(mark) = mark {
+                    marks.borrow_mut().insert(mark, inner);
+                }
+                if let Some(focus) = focus {
+                    focus.set(Some(inner));
+                }
+                if !bounds.intersects(&window.content_mask().bounds) {
+                    return None;
+                }
+                let mut row = view.update(cx, |this, cx| build(this, cx)).ok()?.w_full().into_any_element();
+                row.prepaint_as_root(bounds.origin, bounds.size.map(gpui::AvailableSpace::Definite), window, cx);
+                Some(row)
+            },
+            |_, row, window, cx| {
+                if let Some(mut row) = row {
+                    row.paint(window, cx);
+                }
+            },
+        )
+        .flex_none()
+        .h(px(height))
+        .into_any_element()
+    }
+
     /// Secondary bar: the open section's list. Closable.
     fn render_bar(&self, section: Section, cx: &mut Context<Self>) -> impl IntoElement {
         let start = Instant::now();
@@ -8580,9 +8621,7 @@ impl Workspace {
             listed += 1;
             let mut group = Vec::new();
             for row in &section.rows {
-                if let Some(task) = self.model.tasks.get(row.id) {
-                    group.push(self.task_row(task, row, self.model.list == Some(listed), cx));
-                }
+                group.push(self.task_row(row, listed, cx));
                 listed += 1;
                 if let Some(fold) = &row.fold {
                     group.push(self.run_fold_row(fold, self.model.list == Some(listed), cx));
@@ -8628,7 +8667,21 @@ impl Workspace {
     /// A task's row: its badge (where it works, `task_glyph`) with the state dot, title (`P1` before it when urgent) and one fact
     /// at the right (its pull request's mark, else an age); while its agent works, a muted line of what it does. The rest is in its hover
     /// card. Hover (or list mode's selection) shows Snooze and Done; on a done task, Clear.
-    fn task_row(&self, task: &Task, row: &TaskRow, selected: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn task_row(&self, row: &TaskRow, at: usize, cx: &Context<Self>) -> AnyElement {
+        // Reserve the title and each detail line, including offscreen pending cards.
+        let lines = usize::from(row.thinking.is_some() || row.live.is_some())
+            + row.pending.len()
+            + usize::from(row.more > 0)
+            + usize::from(row.opened)
+            + usize::from(row.needs);
+        let row = row.clone();
+        self.virtual_row(at, None, ROW + TASK_LINE * lines as f32, cx, move |this, cx| {
+            let task = this.model.tasks.get(row.id).expect("task listed this frame");
+            this.task_row_body(task, &row, this.model.list == Some(at), cx)
+        })
+    }
+
+    fn task_row_body(&self, task: &Task, row: &TaskRow, selected: bool, cx: &mut Context<Self>) -> Stateful<Div> {
         let id = task.id;
         // Its pull request's mark, at its right: the words sit left of it, so it stays there to click.
         let at = row.pr.and_then(|_| self.model.task_worktree(id)).map(String::from);
@@ -8685,8 +8738,9 @@ impl Workspace {
                             .children(pr.map(|(marker, _)| marker.flex_none())),
                     )
                     .children(
-                        self.task_live(row)
-                            .map(|(live, next)| muted().relative().h(px(18.)).truncate().child(live).children(next)),
+                        self.task_live(row).map(|(live, next)| {
+                            muted().relative().h(px(TASK_LINE)).truncate().child(live).children(next)
+                        }),
                     )
                     .children(self.task_pending(id, row, cx))
                     // Its agent opened a file or page in its workspace while another was on show.
@@ -8694,12 +8748,14 @@ impl Workspace {
                         div()
                             .text_xs()
                             .text_color(rgb(theme::PRIMARY))
-                            .h(px(18.))
+                            .h(px(TASK_LINE))
                             .child("Opened a file in its workspace")
                     }))
                     // What its agent's last reply needs, summarized: the agent's words, drawn only.
                     .children(
-                        self.model.needs_line(id).map(|line| muted().h(px(18.)).truncate().child(line.to_string())),
+                        self.model
+                            .needs_line(id)
+                            .map(|line| muted().h(px(TASK_LINE)).truncate().child(line.to_string())),
                     ),
             )
             .child(actions)
@@ -8715,7 +8771,6 @@ impl Workspace {
             )
             // A click in the field being typed places its caret, never opens the task.
             .when(!renaming, |row| row.on_click(open_task(id, cx)))
-            .into_any_element()
     }
 
     /// A task's working line under its row: what its session does, else the verb of its turn;
@@ -8786,7 +8841,7 @@ impl Workspace {
         div()
             .id(ElementId::Name(format!("task-pending:{id}:{at}").into()))
             .relative()
-            .h(px(18.))
+            .h(px(TASK_LINE))
             .flex()
             .items_center()
             .gap_1()
@@ -8806,44 +8861,6 @@ impl Workspace {
                 cx.notify();
             }))
             .into_any_element()
-    }
-
-    /// Keep every row's bounds for scrolling and keyboard reveal. Build controls and shape text
-    /// only inside the current clip, including on the first frame after a scroll.
-    fn git_row(
-        &self,
-        mark: Mark,
-        at: usize,
-        cx: &Context<Self>,
-        build: impl FnOnce(&Self, &mut Context<Self>) -> AnyElement + 'static,
-    ) -> AnyElement {
-        let view = cx.entity().downgrade();
-        let marks = self.marks.clone();
-        let focus = (self.model.list == Some(at)).then(|| self.list_focus.clone());
-        canvas(
-            move |bounds, window, cx| {
-                // Match mark() and the focus probe inside list_row's one-point border.
-                let inner = bounds.dilate(px(-1.));
-                marks.borrow_mut().insert(mark, inner);
-                if let Some(focus) = focus {
-                    focus.set(Some(inner));
-                }
-                if !bounds.intersects(&window.content_mask().bounds) {
-                    return None;
-                }
-                let mut row = view.update(cx, |this, cx| build(this, cx)).ok()?;
-                row.prepaint_as_root(bounds.origin, bounds.size.map(gpui::AvailableSpace::Definite), window, cx);
-                Some(row)
-            },
-            |_, row, window, cx| {
-                if let Some(mut row) = row {
-                    row.paint(window, cx);
-                }
-            },
-        )
-        .flex_none()
-        .h(px(ROW))
-        .into_any_element()
     }
 
     /// Repositories, each with its worktrees under it. A click opens a terminal there: it fills
@@ -8915,7 +8932,6 @@ impl Workspace {
                 .children(pr.map(|(marker, _)| marker.flex_none()))
                 .children(badge.map(|badge| badge.flex_none()))
                 .children(terminal.map(|words| words.top(px(3.5)).right(px(room - 2.))))
-                .w_full()
                 .when(pulse, |d| {
                     d.child(canvas(|_, _, _| {}, |_, _, w, _| w.request_animation_frame()).absolute().size_0())
                 })
@@ -8985,8 +9001,8 @@ impl Workspace {
             for checkout in checkouts {
                 if !folded {
                     let pulsing = pulsing.clone();
-                    group.push(self.git_row(Mark::Checkout(index), at, cx, move |this, cx| {
-                        row(this, index, at, checkout, &pulsing, cx).into_any_element()
+                    group.push(self.virtual_row(at, Some(Mark::Checkout(index)), ROW, cx, move |this, cx| {
+                        row(this, index, at, checkout, &pulsing, cx)
                     }));
                     at += 1;
                 }
@@ -10871,6 +10887,7 @@ pub(crate) fn well(rows: Vec<AnyElement>, gap: f32) -> impl Iterator<Item = AnyE
 
 /// A row's height in a sidebar section (`sidebar_row`).
 pub(crate) const ROW: f32 = 28.;
+const TASK_LINE: f32 = 18.;
 
 /// A row of a sidebar section, one grammar in each: `ROW` points, a leading mark that carries the
 /// state's colour, the title cut with "…", one muted detail at the right, its actions on hover.
