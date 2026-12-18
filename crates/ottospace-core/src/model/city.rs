@@ -488,7 +488,7 @@ impl Model {
                 )
             })
             .collect();
-        // A task whose agent runs in a terminal (Codex, or `conversation_view: terminal`) has no
+        // A task whose agent runs in a terminal has no
         // live chat: its session at work (its file read, as a terminal's is) stands for it. A live
         // chat decides for its own task (idle or asking: no badge, though its file was just written).
         // The sessions drawn here (by a task, or as one no task has): a pane's agent that is one of
@@ -2059,7 +2059,7 @@ src/main.rs:9:loop
         assert_eq!(glimpses(&m), Some(vec![]));
     }
 
-    /// A task whose agent runs in a terminal (no chat: Codex, or the terminal view) floats in its
+    /// A task whose agent runs in a terminal floats in its
     /// city by its session at work, at its file, lit in its colour; once the session is idle, it is
     /// gone. A task with a live chat floats by its chat alone, never twice.
     #[test]

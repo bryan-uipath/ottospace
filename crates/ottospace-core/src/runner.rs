@@ -133,7 +133,7 @@ pub enum Finding {
     NewInFolder,
 }
 
-/// Its structured mode, driven by `ottospace-agents` (stage 2, not wired into the app yet).
+/// Its structured mode, driven by `ottospace-agents`.
 #[derive(Debug, PartialEq)]
 pub struct Structured {
     pub status: Status,
@@ -308,7 +308,7 @@ const CODEX: RunnerSpec = RunnerSpec {
     },
     // Its `item/tool/requestUserInput` is not read yet.
     structured: Structured {
-        status: Status::Experimental,
+        status: Status::Verified,
         answers: &[Reply::AllowOnce, Reply::Deny],
         interrupt: true,
         asks: None,

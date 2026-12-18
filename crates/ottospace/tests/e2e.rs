@@ -15637,31 +15637,36 @@ fn a_side_question_mid_turn_is_answered_beside_it_and_fills_the_cards_other() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_codex_conversation_offers_no_btw() {
-    let root = support::temp(&format!("ottospace-e2e-btw-codex-{}", std::process::id()));
-    let (bin, repos, sessions) = (root.join("bin"), root.join("repos"), root.join("sessions"));
-    fake_agents(&bin, &sessions);
-    fake_repo(&repos.join("app"));
-    let settings = json!({ "repos": repos_in(&repos), "conversation_view": "native",
-        "session_dirs": {"claude": [sessions.join("claude")], "codex": sessions.join("codex")} });
-    let home = root.join("home");
-    std::fs::create_dir_all(&home).unwrap();
-    std::fs::write(home.join("settings.json"), settings.to_string()).unwrap();
-    let env =
-        [("OTTOSPACE_AGENTS_DIR", bin.to_str().unwrap()), ("OTTOSPACE_HOME", home.to_str().unwrap()), SIDE_QUESTIONS];
-    let otto = Otto::launch_with("btw-codex", &env);
+    let (root, record, env) = native_setup("btw-codex", &[], &[SIDE_QUESTIONS]);
+    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ottospace-agents/tests");
+    std::fs::copy(tests.join("fakes/codex"), root.join("bin/codex")).unwrap();
+    for file in ["thread.jsonl", "turn1.jsonl", "turn1-accepted.jsonl"] {
+        std::fs::copy(tests.join("fixtures/codex").join(file), root.join("fixtures").join(file)).unwrap();
+    }
+    let otto = launch_env("btw-codex", &env);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
     otto.call(json!({"cmd": "task_new", "line": "try codex @codex-gpt-6-astra >app"}));
     otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     otto.start_task(1);
-    otto.wait_for("codex in the drawer", |o| {
-        let state = o.call(json!({"cmd": "state"}));
-        let lines = state["drawer"]["agents"]["1"]["lines"].clone();
-        lines.as_array()?.iter().any(|l| l == "fake codex ready").then_some(())
+    let chat = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"].clone();
+    let first = otto.wait_for("Codex command approval", |o| {
+        let chat = chat(o);
+        (chat["transcript"]["cards"][0]["tool"] == "exec").then_some(chat)
+    });
+    assert_eq!(first["view"], "native");
+    let argv = std::fs::read_to_string(record.join("argv")).unwrap();
+    assert_eq!(argv.lines().next(), Some("app-server"));
+    assert!(argv.lines().any(|a| a.starts_with("mcp_servers.ottospace_task.command=")));
+    let stdin = std::fs::read_to_string(record.join("stdin")).unwrap();
+    assert!(stdin.contains("Task: try codex") && stdin.contains("gpt-6-astra"));
+    otto.user_key("a");
+    otto.wait_for("Codex to finish", |o| {
+        let chat = chat(o);
+        (chat["transcript"]["cards"] == json!([]) && chat["transcript"]["turn"].is_null()).then_some(())
     });
     otto.user_key("cmd-shift-k");
     assert!(otto.control_opt("talk:chat-btw").is_none() && otto.control_opt("talk:btw-close").is_none());
-    let chat = &otto.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"];
-    assert!(chat.is_null() || chat["btw"]["offered"] == false, "{chat}");
+    assert_eq!(chat(&otto)["btw"]["offered"], false);
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }

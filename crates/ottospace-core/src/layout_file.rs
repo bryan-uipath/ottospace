@@ -1688,8 +1688,7 @@ mod tests {
         if let Some(link) = r.tasks.list[0].session.as_mut() {
             link.runner = "codex".into();
         }
-        // A Codex task is drawn in its terminal: no past read for a chat it has not.
-        let read = Effect::ReadSession { runner: "codex".into(), id: ID.into(), past: false };
+        let read = Effect::ReadSession { runner: "codex".into(), id: ID.into(), past: true };
         assert_eq!(r.update(Action::Tick { now: 5_000 }.sent_by(Origin::System)), [read]);
         let mut idle = found(false);
         idle.runner = "codex".into();
