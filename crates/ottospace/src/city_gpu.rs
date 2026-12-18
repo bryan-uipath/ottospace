@@ -1569,10 +1569,12 @@ pub(crate) mod tests {
         let size = wgpu::Extent3d { width: 320, height: 200, depth_or_array_layers: 1 };
         let drawable = texture(&gpu.device, size, FORMAT, 1, wgpu::TextureUsages::RENDER_ATTACHMENT);
         let view = drawable.create_view(&Default::default());
-        gpu.checked(|| gpu.draw(&scene, &boxes, 320, 200, 1., &[], Some(&view))).unwrap();
+        gpu.checked(|| gpu.draw(&scene, &boxes, 320, 200, 1., false, &[], Some(&view))).unwrap();
         assert!(gpu.kept.borrow().targets.as_ref().is_some_and(|t| t.back.is_none()), "a read back was made");
         let read = gpu.render_boxes(&scene, &boxes, 320, 200, 1., false, &[]).unwrap();
         assert!(gpu.kept.borrow().targets.as_ref().is_some_and(|t| t.back.is_some()));
+        let neon = gpu.render_boxes(&scene, &boxes, 320, 200, 1., true, &[]).unwrap();
+        assert!(neon.bgra != read.bgra, "the same geometry takes the new palette");
         assert!(read.bgra == gpu.render(&scene, 320, 200, 1., true, &[]).unwrap().bgra, "the picture differs");
     }
 
