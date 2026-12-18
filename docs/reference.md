@@ -1773,7 +1773,8 @@ then does nothing (a toast says so). A preference is a normal setting.
   under 75% black (opaque under Reduce Transparency), the counts and prompt on the display of
   ottospace's window. While it is up ⌘Tab, the Dock, the menu bar, Hide and (macOS 27) screen
   corners are off while ottospace is in front, set back as they were when it lifts; Force Quit
-  (⌥⌘Esc) stays. Another app coming forward, or another Space, brings ottospace back. While macOS
+  (⌥⌘Esc) stays. Its window joins every Space while it is up (as it was again when it lifts); another app coming
+  forward brings ottospace back. While macOS
   asks, its sheet's app is in front: the covers go just under its sheet, still over the Dock and
   menu bar when the sheet is above them (its level is logged, `curtain_sheet`); a sheet not found
   within a second, under it whatever its level. A click on it brings ottospace forward, so keys go

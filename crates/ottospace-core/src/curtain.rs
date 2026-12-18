@@ -95,7 +95,7 @@ impl Model {
     }
 
     /// Whether the shell keeps ⌘Tab, the Dock and the menu bar away while ottospace is in front
-    /// (its presentation options): while the Curtain is up.
+    /// (its presentation options), and its main window on every Space: while the Curtain is up.
     pub fn curtain_guarded(&self) -> bool {
         self.curtain.is_some() && self.features.on(Feature::Curtain)
     }

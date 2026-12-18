@@ -13982,7 +13982,9 @@ fn the_curtain_takes_every_key_and_only_the_systems_yes_lifts_it() {
     let guard = |o: &Otto| o.call(json!({"cmd": "state"}))["curtain_guard"].clone();
     let fronts = |o: &Otto| o.call(json!({"cmd": "state"}))["counts"]["curtain_fronts"].clone();
     let hidden = 2 | 8 | 32 | 256 | 32768;
-    otto.wait_for("the guard set", |o| (guard(o) == json!({"options": hidden, "level": 1000})).then_some(()));
+    otto.wait_for("the guard set", |o| {
+        (guard(o) == json!({"options": hidden, "level": 1000, "all_spaces": true})).then_some(())
+    });
     // Another app in front: ottospace brought back (a test run brings nothing forward).
     otto.call(json!({"cmd": "app_activated"}));
     assert_eq!(fronts(&otto), 1);

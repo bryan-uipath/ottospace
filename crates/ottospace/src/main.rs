@@ -2058,7 +2058,7 @@ impl Workspace {
                         this.take_clones(window, cx);
                         this.take_curtain_answers(window, cx);
                         this.sync_curtain_covers(cx);
-                        this.sync_curtain_guard();
+                        this.sync_curtain_guard(window);
                         this.watch_curtain_front(window, cx);
                         this.take_cookie_news(window, cx);
                         this.tell_day(window, cx);

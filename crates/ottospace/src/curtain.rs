@@ -133,34 +133,39 @@ impl Workspace {
         })
     }
 
-    /// The guard's presentation options follow the model (`Model::curtain_guarded`): set when it
-    /// is drawn, what was there set again when it lifts. A test run sets none (`curtain_guard`).
-    pub(crate) fn sync_curtain_guard(&mut self) {
+    /// The guard follows the model (`Model::curtain_guarded`): its presentation options, and the
+    /// main window on every Space; set when it is drawn, what was there set again when it lifts.
+    /// A test run sets none (`curtain_guard`).
+    pub(crate) fn sync_curtain_guard(&mut self, window: &Window) {
         let want = self.model.curtain_guarded();
         if want != self.curtain.guarded {
             self.curtain.guarded = want;
             if std::env::var_os("OTTOSPACE_E2E").is_none() {
                 ottospace_mac::window::curtain_guard(want);
+                if let Some(view) = crate::ns_view(window) {
+                    // SAFETY: GPUI's own view, on the main thread.
+                    unsafe { ottospace_mac::window::curtain_spaces(view, want) };
+                }
             }
         }
     }
 
-    /// On quit: the presentation options as they were (they end with the process anyway).
+    /// On quit: the presentation options as they were (they end with the process anyway; the
+    /// main window's Spaces end with it).
     pub(crate) fn curtain_quit(&mut self) {
         if self.curtain.guarded && std::env::var_os("OTTOSPACE_E2E").is_none() {
             ottospace_mac::window::curtain_guard(false);
         }
     }
 
-    /// While it is up, another app in front, or ottospace's window not on the Space shown: told
-    /// to the core, at most twice a second. A test run's window is never in front: `app_activated`.
+    /// While it is up, another app in front (its window is on every Space, so a Space switch is
+    /// one too): told to the core, at most twice a second. A test run's window is never in front:
+    /// `app_activated`.
     pub(crate) fn watch_curtain_front(&mut self, window: &Window, cx: &mut Context<Self>) {
         if !self.curtain.guarded || std::env::var_os("OTTOSPACE_E2E").is_some() {
             return;
         }
-        // SAFETY: GPUI's own view, on the main thread.
-        let shown = crate::ns_view(window).is_none_or(|view| unsafe { ottospace_mac::window::on_active_space(view) });
-        if window.is_window_active() && shown {
+        if window.is_window_active() {
             // In front again: the next loss is told at once.
             self.curtain.told_lost = None;
             return;
@@ -190,14 +195,15 @@ impl Workspace {
         window.activate_window();
     }
 
-    /// What a test run would have set: the guard's presentation options and the covers' level.
+    /// What a test run would have set: the guard's presentation options, the covers' level, and
+    /// the main window on every Space.
     /// Null while it is down.
     pub(crate) fn curtain_guard_state(&self) -> serde_json::Value {
         if !self.curtain.guarded {
             return serde_json::Value::Null;
         }
         let level = self.curtain.level.0;
-        serde_json::json!({ "options": ottospace_mac::window::CURTAIN_GUARD, "level": level })
+        serde_json::json!({ "options": ottospace_mac::window::CURTAIN_GUARD, "level": level, "all_spaces": true })
     }
 
     /// Its windows follow the model each tick: one over each display, opened, moved or closed; a

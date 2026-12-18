@@ -495,6 +495,34 @@ pub unsafe fn curtain_panel(ns_view: *mut c_void) {
     );
 }
 
+/// The main window's Spaces before the Curtain, while it is up: set again when it lifts.
+static SPACES_KEPT: std::sync::Mutex<Option<usize>> = std::sync::Mutex::new(None);
+
+/// While the Curtain is up, the main window is on every Space, so a Space switched to still has it
+/// (and the keys); off, its Spaces as they were. Ends with the window.
+///
+/// # Safety
+/// As `curtain_panel`.
+pub unsafe fn curtain_spaces(ns_view: *mut c_void, on: bool) {
+    let view = unsafe { &*(ns_view as *const NSView) };
+    let Some(window) = view.window() else { return };
+    let mut kept = SPACES_KEPT.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    match (on, *kept) {
+        (true, None) => {
+            let was = window.collectionBehavior();
+            *kept = Some(was.0);
+            // AppKit refuses both: joining every Space replaces moving to the active one.
+            let all = (was & !NSWindowCollectionBehavior::MoveToActiveSpace) | NSWindowCollectionBehavior::CanJoinAllSpaces;
+            window.setCollectionBehavior(all);
+        }
+        (false, Some(was)) => {
+            *kept = None;
+            window.setCollectionBehavior(NSWindowCollectionBehavior(was));
+        }
+        _ => {}
+    }
+}
+
 /// A Curtain window's level (`ottospace_core::curtain::cover_level`): under macOS's sheet while it
 /// asks, else screen-saver level.
 ///

@@ -233,7 +233,8 @@ Design note: `docs/ai/attention/plan.md`.
     `OTTOSPACE_REDUCE_TRANSPARENCY` (read only under `OTTOSPACE_E2E`) stands for the system's
     Reduce Transparency: no blur, opaque. A test run sets no presentation options: the state's
     `curtain_guard` (null outside a test run and while it is down) says what it would, `options`
-    (`NSApplicationPresentationOptions` bits) and the covers' `level` (under modals once macOS's
+    (`NSApplicationPresentationOptions` bits), the covers' `level` and `all_spaces` (the main window
+    joins every Space) (under modals once macOS's
     sheet, never found in a test run, is a second late).
   - `app_activated`: another app came to the front, as the shell would see it: under the Curtain
     ottospace is brought back, but not while macOS asks; a test run brings nothing forward, the
