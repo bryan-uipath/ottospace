@@ -19,21 +19,13 @@ pub enum Os {
     Linux,
 }
 
-/// A folder the worker's policy grants, by its alias: never its path (plan rule 2).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Alias {
-    pub name: String,
-    pub write: bool,
-}
-
 /// The worker's load, as it last said, and when that came (`at`, ms).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Vitals {
     /// Percent.
     pub cpu: u8,
     pub memory: u8,
-    /// Its charge in percent while on battery; `None` on the adapter.
-    pub battery: Option<u8>,
+    pub on_battery: bool,
     /// Jobs running there: any makes it busy.
     pub jobs: u32,
     pub at: u64,
@@ -67,7 +59,8 @@ pub struct Worker {
     pub arch: String,
     pub link: Link,
     pub runners: Vec<RunnerId>,
-    pub aliases: Vec<Alias>,
+    /// The folders its policy grants, by alias: never a path (plan rule 2).
+    pub aliases: Vec<String>,
     /// Its policy's revision: a job names the one it was chosen under.
     pub policy_rev: u64,
     pub vitals: Option<Vitals>,
@@ -87,7 +80,7 @@ impl Worker {
 /// What a worker says of itself: at each connection, and its load now and then.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Said {
-    Hello { os: Os, arch: String, runners: Vec<RunnerId>, aliases: Vec<Alias>, policy_rev: u64 },
+    Hello { os: Os, arch: String, runners: Vec<RunnerId>, aliases: Vec<String>, policy_rev: u64 },
     Vitals(Vitals),
 }
 
@@ -124,7 +117,6 @@ pub struct Ask<'a> {
     /// The folder it runs in, by the alias a worker grants: its repository's name. None: no
     /// worker can take it.
     pub alias: Option<&'a str>,
-    pub write: bool,
     /// This Mac has the repository.
     pub here: bool,
     /// Its `%name` tag.
@@ -148,17 +140,17 @@ pub struct Choice {
 /// Why `worker` can never take the task, link aside: e.g. `has no codex`. None: it can.
 pub fn unfit(worker: &Worker, ask: &Ask) -> Option<String> {
     let runner = ask.runner.unwrap_or(RunnerId::DEFAULT);
-    let alias = ask.alias.and_then(|alias| worker.aliases.iter().find(|a| a.name.eq_ignore_ascii_case(alias)));
-    match (ask.alias, alias) {
+    let granted = |alias: &str| worker.aliases.iter().any(|a| a.eq_ignore_ascii_case(alias));
+    match ask.alias {
         _ if !worker.runners.contains(&runner) => Some(format!("has no {}", runner.name())),
-        (None, _) => Some("needs a repository".into()),
-        (Some(name), None) => Some(format!("has no {name}")),
-        (Some(name), Some(alias)) if ask.write && !alias.write => Some(format!("reads {name} only")),
-        _ => None,
+        None => Some("needs a repository".into()),
+        Some(alias) if !granted(alias) => Some(format!("has no {alias}")),
+        Some(_) => None,
     }
 }
 
-/// Whether `worker` can take the task now: online, the runner installed, the alias granted.
+/// Whether `worker` can take the task now: online, the runner installed, the alias granted (the
+/// policy's folder grant: `Hello` carries no other).
 pub fn eligible(worker: &Worker, ask: &Ask) -> bool {
     worker.link == Link::Up && unfit(worker, ask).is_none()
 }
@@ -193,7 +185,10 @@ pub fn suggest(workers: &[Worker], ask: &Ask) -> Choice {
     if let ([only], false, Some(alias)) = (fit.as_slice(), ask.here, ask.alias) {
         return to(only, format!("only it has {alias}"));
     }
-    if let Some(os) = ask.os.filter(|os| *os != Os::Mac) {
+    if ask.os == Some(Os::Mac) {
+        return here(Some("wants macOS".into()));
+    }
+    if let Some(os) = ask.os {
         let of_os: Vec<&&Worker> = fit.iter().filter(|w| w.os == os).collect();
         let pick = of_os.iter().find(|w| Some(w.id) == ask.last).or(of_os.first());
         if let Some(w) = pick {
@@ -231,21 +226,21 @@ mod tests {
             arch: "x86_64".into(),
             link: Link::Up,
             runners: vec![RunnerId::Claude],
-            aliases: vec![Alias { name: "app".into(), write: true }],
+            aliases: vec!["app".into()],
             policy_rev: 1,
             vitals: None,
         }
     }
 
     fn ask<'a>() -> Ask<'a> {
-        Ask { alias: Some("app"), write: true, here: true, ..Ask::default() }
+        Ask { alias: Some("app"), here: true, ..Ask::default() }
     }
 
     #[test]
     fn a_worker_is_online_busy_reconnecting_then_offline() {
         let mut w = worker(1, "atlas", Os::Windows);
         assert_eq!(w.state(0), State::Online);
-        w.vitals = Some(Vitals { cpu: 5, memory: 40, battery: None, jobs: 1, at: 0 });
+        w.vitals = Some(Vitals { cpu: 5, memory: 40, on_battery: false, jobs: 1, at: 0 });
         assert_eq!(w.state(0), State::Busy);
         w.link = Link::Lost { since: 1_000 };
         assert_eq!(w.state(1_000 + RECONNECTING - 1), State::Reconnecting);
@@ -253,7 +248,7 @@ mod tests {
     }
 
     #[test]
-    fn eligible_needs_the_link_the_runner_the_alias_and_its_grant() {
+    fn eligible_needs_the_link_the_runner_and_the_alias() {
         let w = worker(1, "atlas", Os::Windows);
         assert!(eligible(&w, &ask()));
         let lost = Worker { link: Link::Lost { since: 0 }, ..w.clone() };
@@ -262,9 +257,8 @@ mod tests {
         assert_eq!(unfit(&w, &codex).as_deref(), Some("has no codex"));
         assert_eq!(unfit(&w, &Ask { alias: Some("web"), ..ask() }).as_deref(), Some("has no web"));
         assert_eq!(unfit(&w, &Ask { alias: None, ..ask() }).as_deref(), Some("needs a repository"));
-        let read_only = Worker { aliases: vec![Alias { name: "App".into(), write: false }], ..w.clone() };
-        assert_eq!(unfit(&read_only, &ask()).as_deref(), Some("reads app only"));
-        assert!(eligible(&read_only, &Ask { write: false, ..ask() }), "an alias matches whatever the case");
+        let cased = Worker { aliases: vec!["App".into()], ..w.clone() };
+        assert!(eligible(&cased, &ask()), "an alias matches whatever the case");
     }
 
     #[test]
@@ -306,7 +300,8 @@ mod tests {
         assert_eq!(suggest(&workers, &last_mini).reason, "→ mini · last chosen for it");
         let words = Ask { words: "run it in powershell", ..ask() };
         assert_eq!(suggest(&workers, &words).reason, "→ atlas · mentions PowerShell");
-        assert_eq!(suggest(&workers, &Ask { os: Some(Os::Mac), ..ask() }).machine, None, "macOS: this Mac");
+        let mac = Ask { os: Some(Os::Mac), last: Some(WorkerId(1)), words: "PowerShell", ..ask() };
+        assert_eq!(suggest(&workers, &mac).reason, "→ this Mac · wants macOS", "over history and OS words");
     }
 
     #[test]
@@ -319,7 +314,7 @@ mod tests {
     #[test]
     fn a_worker_says_only_its_own_status_and_only_the_user_pairs_removes_or_assigns() {
         let w = WorkerId(7);
-        let vitals = Said::Vitals(Vitals { cpu: 1, memory: 2, battery: None, jobs: 0, at: 0 });
+        let vitals = Said::Vitals(Vitals { cpu: 1, memory: 2, on_battery: false, jobs: 0, at: 0 });
         let own = Action::WorkerSaid { worker: w, said: vitals.clone() };
         assert_eq!(refusal(&own, Origin::Worker(w)), None);
         assert_eq!(refusal(&own, Origin::Worker(WorkerId(8))), Some(WORKERS_OWN));

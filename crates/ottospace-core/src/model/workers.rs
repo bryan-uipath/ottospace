@@ -3,16 +3,18 @@
 use super::{Action, Model};
 use crate::compose::Draft;
 use crate::talk::Subject;
-use crate::tasks::TaskId;
+use crate::tasks::{MAX_TAG, TaskId};
 use crate::workers::{self, Ask, Choice, Link, Said, Worker, WorkerId};
 
 impl Model {
     /// A worker's, or the user's, action on the list or a task's machine.
     pub(super) fn worker_act(&mut self, action: Action) {
         match action {
+            // Its name must read as a `%` tag, and name it alone.
             Action::WorkerPaired { worker } => {
                 let taken = self.workers.iter().any(|w| w.id == worker.id || w.name.eq_ignore_ascii_case(&worker.name));
-                if !taken {
+                let tag = crate::compose::taggable('%', &worker.name) && worker.name.chars().count() <= MAX_TAG;
+                if !taken && tag {
                     self.workers.push(worker);
                 }
             }
@@ -44,11 +46,8 @@ impl Model {
 
     /// Whether a task's agent ever started, or is starting: it is never re-routed.
     pub(crate) fn task_started(&self, id: TaskId) -> bool {
-        let subject = Subject::Task(id);
         let ran = |t: &crate::tasks::Task| t.started_at.is_some() || t.session.is_some() || !t.work.is_empty();
-        self.agents.contains(&subject)
-            || self.starting.iter().any(|(s, _)| *s == subject)
-            || self.tasks.get(id).is_some_and(ran)
+        self.agent_runs(&Subject::Task(id)) || self.tasks.get(id).is_some_and(ran)
     }
 
     /// The paired worker a `%name` tag names, whatever the case; none with the flag off.
@@ -57,23 +56,25 @@ impl Model {
         self.workers.iter().filter(|_| on).find(|w| w.name.eq_ignore_ascii_case(name))
     }
 
-    /// Where `draft` would run and why: its chip (`workers::suggest`).
+    /// Where `draft` would run and why: its chip (`workers::suggest`). This Mac with the flag off.
     pub fn machine_for(&self, draft: &Draft) -> Choice {
+        let on = self.features.on(crate::features::Feature::Workers);
+        let workers = if on { self.workers.as_slice() } else { &[] };
         let path = draft.repo.as_deref().and_then(|name| self.repo_named(name));
-        let last = path.as_deref().and_then(|path| {
-            self.tasks.list.iter().rev().filter(|t| t.repo.as_deref() == Some(path)).find_map(|t| t.machine)
-        });
+        // The newest task of the repository says where it last ran: this Mac too.
+        let newest =
+            path.as_deref().and_then(|path| self.tasks.list.iter().rev().find(|t| t.repo.as_deref() == Some(path)));
+        let last = newest.and_then(|t| t.machine);
         let ask = Ask {
             runner: self.agent_runner(draft.agent.as_deref()),
             alias: draft.repo.as_deref(),
-            write: true,
             here: path.is_some(),
             tag: draft.machine.as_deref(),
             os: None,
             last,
             words: &draft.title,
         };
-        workers::suggest(&self.workers, &ask)
+        workers::suggest(workers, &ask)
     }
 
     /// The machine a task filed from the user's own line takes: its `%` tag's, if that worker
@@ -89,7 +90,7 @@ mod tests {
     use crate::features::{Feature, Features};
     use crate::model::Origin;
     use crate::runner::RunnerId;
-    use crate::workers::{Alias, Os, State, Vitals};
+    use crate::workers::{Os, State, Vitals};
 
     fn atlas() -> Worker {
         Worker {
@@ -99,7 +100,7 @@ mod tests {
             arch: "x86_64".into(),
             link: Link::Up,
             runners: vec![RunnerId::Claude],
-            aliases: vec![Alias { name: "app".into(), write: true }],
+            aliases: vec!["app".into()],
             policy_rev: 1,
             vitals: None,
         }
@@ -120,7 +121,14 @@ mod tests {
         let twin = Worker { id: WorkerId(10), name: "Atlas".into(), ..atlas() };
         m.update(Action::WorkerPaired { worker: twin }.sent_by(Origin::User));
         assert_eq!(m.workers.len(), 1, "one name, one worker: a tag names one");
-        let vitals = Vitals { cpu: 12, memory: 50, battery: Some(80), jobs: 1, at: 5 };
+        for name in ["2box", "Bryan's PC", ""] {
+            m.update(
+                Action::WorkerPaired { worker: Worker { id: WorkerId(11), name: name.into(), ..atlas() } }
+                    .sent_by(Origin::User),
+            );
+        }
+        assert_eq!(m.workers.len(), 1, "a name no `%` tag can name");
+        let vitals = Vitals { cpu: 12, memory: 50, on_battery: true, jobs: 1, at: 5 };
         let said = |said| Action::WorkerSaid { worker: WorkerId(9), said };
         m.update(said(Said::Vitals(vitals)).sent_by(Origin::Worker(WorkerId(9))));
         assert_eq!(m.workers[0].state(5), State::Busy);
@@ -178,14 +186,19 @@ mod tests {
         assert_eq!(json["machine"], 9);
         let back: crate::tasks::Task = serde_json::from_value(json).expect("a task file");
         assert_eq!(back.machine, Some(WorkerId(9)));
-        // A suggestion alone moves nothing.
+        // This Mac never starts a worker's task.
+        let id = task.as_ref().map_or(0, |t| t.id);
+        assert_eq!(m.agent_start(&Subject::Task(id)), None);
+        // A suggestion alone moves nothing; the newest task of the repository ran here.
         m.update(Action::OpenCompose { text: "build the .exe >app".into() });
         m.update(Action::ComposeSubmit { open: false });
         assert_eq!(m.tasks.list.last().and_then(|t| t.machine), None);
+        assert_eq!(m.machine_for(&m.draft("fix it >app")).reason, "→ this Mac");
         // With the flag off, `%atlas` is a word of the title.
         m.update(
             Action::SetFeatures { features: Features::all().with(Feature::Workers, false) }.sent_by(Origin::System),
         );
         assert_eq!(m.draft("build it %atlas").title, "build it %atlas");
+        assert_eq!(m.machine_for(&m.draft("build the .exe >app")).machine, None);
     }
 }
