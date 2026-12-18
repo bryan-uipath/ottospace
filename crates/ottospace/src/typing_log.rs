@@ -75,7 +75,9 @@ impl Log {
 
     pub fn tick(&mut self, now: Instant, shown: Option<Instant>, quit: bool) {
         for (surface, batch) in [("terminal", &mut self.terminal), ("compose", &mut self.compose)] {
-            batch.observe(now, shown);
+            if !quit {
+                batch.observe(now, shown);
+            }
             if batch.since.is_some_and(|start| quit || now.duration_since(start) >= PERIOD && batch.pending.is_none()) {
                 crate::event_log::event("typing_frames", std::mem::take(batch).summary(surface));
             }

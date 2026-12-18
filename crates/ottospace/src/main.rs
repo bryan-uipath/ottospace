@@ -11657,6 +11657,7 @@ impl Workspace {
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.frame_start.set(Some(Instant::now()));
         self.renders += 1;
         chat_trace::mark("render", || serde_json::json!({ "n": self.renders, "forced": self.injected }));
         terminal::frame_begun();
@@ -11716,9 +11717,7 @@ impl Render for Workspace {
         // This frame draws every action so far: the replies held for it can go (`settle`).
         self.drawn_seq = self.seq;
         self.output = false;
-        let rendered = Instant::now();
-        self.frame_start.set(Some(rendered));
-        self.rendered_at = Some(rendered);
+        self.rendered_at = Some(Instant::now());
         self.city_spin_frames(window, cx);
         // `cut_texts` lists this frame's texts only.
         CUT_TEXTS.with_borrow_mut(Vec::clear);
