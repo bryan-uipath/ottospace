@@ -32,7 +32,7 @@ struct Part {
 fn scopes(id: &str, text: &str) -> Option<Vec<Part>> {
     let lang = ottospace_core::viewer::lang_of(id)?;
     let until = crate::syntax::deadline(Duration::from_millis(100));
-    let tree = crate::syntax::parse(lang, text, until)?;
+    let (tree, until) = crate::syntax::parse_with_deadline(lang, text, until)?;
     if tree.root_node().has_error() {
         return None;
     }
