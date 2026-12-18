@@ -75,7 +75,7 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 /src/(.*/)?(sessions|activity|cadence|station|snapshot|claude|codex|spent)(\.rs|/) session|dial|watched|tool_rows|native_conversation|page_header
 /src/(.*/)?(tasks|new_task|pickers|progress|list|later|later_start)(\.rs|/)                    tasks_|task_|new_task|boxs_pickers|a_done_row|inbox|later_asks|with_later
 /src/(.*/)?awake(\.rs|/)|^crates/ottospace-mac/src/power\.rs$                 keeps_the_mac_awake
-/src/curtain\.rs$|^crates/ottospace-mac/src/auth\.rs$                                   the_curtain_takes_every_key|on_a_low_battery_the_curtain
+/src/curtain(\.rs$|/)|^crates/ottospace-mac/src/auth\.rs$                               the_curtain
 /src/(.*/)?(finish|seal)(\.rs|/)                                             done|seal
 /src/(.*/)?decisions(\.rs|/)                                                 decisions
 /src/(.*/)?rank\.rs                                                          decisions

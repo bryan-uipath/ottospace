@@ -7,17 +7,21 @@
 //! While it is up, ⌘Tab, the Dock and the menu bar are kept away (presentation options), and
 //! ottospace is brought back when another app comes forward; a test run sets none and brings
 //! nothing forward: the state's `curtain_guard` and `counts.curtain_fronts` say what it would.
+//! Its face (`rules::face`): where it is at a moment is the core's; this draws it on the prompt's
+//! display and asks for a frame only when the core says (`face::wake`), on a timer, at most 30 a
+//! second (`counts.curtain_frames`). A lift's wink and fade play over the workspace, letting input through.
 
 use std::time::{Duration, Instant};
 
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use gpui::{
-    AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement, Styled, Window,
-    WindowBackgroundAppearance, div, px, rgb, rgba,
+    AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement, PathBuilder, Styled, Window,
+    WindowBackgroundAppearance, canvas, div, point, px, rgb, rgba,
 };
 use ottospace_core::ax::Frame;
-use ottospace_core::curtain::{self as rules, Curtain};
+use ottospace_core::curtain::face::{self, Face};
+use ottospace_core::curtain::{self as rules, Cover, Curtain};
 use ottospace_core::{Action, Origin, theme};
 
 use crate::{Workspace, float_panel, now_ms};
@@ -25,6 +29,16 @@ use crate::{Workspace, float_panel, now_ms};
 /// How dark a window over a display is, over the blur of what is behind it: shapes show, no text
 /// reads. Opaque under Reduce Transparency (no blur).
 const OVER_BLUR: u32 = 0x0b0c0e_bf;
+/// The eyes' warm ivory (the mockup's).
+const IVORY: u32 = 0xecebe8;
+
+/// Lifted (`Effect::CurtainLift`): since when (ms), what it last drew (its words' place), and
+/// the windows it had, kept open and letting clicks through while it fades.
+struct Lifting {
+    at: u64,
+    shows: Shows,
+    covers: Vec<Cover>,
+}
 
 /// What the Curtain draws besides the counts and the prompt.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -60,6 +74,13 @@ pub struct Answers {
     drawn: Option<(String, bool, Vec<bool>, bool, Shows)>,
     /// What the window's own curtain last drew besides the counts and prompt.
     shown: Option<Shows>,
+    /// The windows last wanted over the displays: a lift fades them.
+    wanted: Vec<Cover>,
+    lifting: Option<Lifting>,
+    /// When the face's timer is set for (`face::wake`).
+    face_due: Option<u64>,
+    /// The face's and fades' frames asked for (`counts.curtain_frames`): none at rest.
+    pub frames: u64,
 }
 
 impl Default for Answers {
@@ -77,6 +98,10 @@ impl Default for Answers {
             fronts: 0,
             drawn: None,
             shown: None,
+            wanted: Vec::new(),
+            lifting: None,
+            face_due: None,
+            frames: 0,
         }
     }
 }
@@ -116,6 +141,7 @@ impl Workspace {
         }
         self.dispatch(Action::CurtainStir { now: now_ms() }, self.input, window, cx);
         cx.notify();
+        self.curtain_face_wake(cx);
         true
     }
 
@@ -233,7 +259,15 @@ impl Workspace {
         if std::env::var_os("OTTOSPACE_E2E").is_some() {
             self.curtain.level.0 = level;
         }
-        let want = if std::env::var_os("OTTOSPACE_E2E").is_some() { Vec::new() } else { self.model.curtain_covers() };
+        let want = match (std::env::var_os("OTTOSPACE_E2E"), &self.curtain.lifting) {
+            (Some(_), _) => Vec::new(),
+            (None, Some(lifting)) if self.model.curtain.is_none() => lifting.covers.clone(),
+            (None, _) => self.model.curtain_covers(),
+        };
+        if self.model.curtain.is_some() {
+            self.curtain.wanted = want.clone();
+        }
+        self.curtain_face_wake(cx);
         // Nothing to draw or close: no system call each tick.
         if want.is_empty() && !self.covered() {
             return;
@@ -278,10 +312,16 @@ impl Workspace {
     /// The window over display `at`: dark over the blur, the counts and prompt on the main one's.
     /// A click anywhere opens the prompt.
     fn draw_cover(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        if self.model.curtain.is_none() {
+            return self.draw_lifting_cover(at, window);
+        }
         let covers = self.model.curtain_covers();
         let (Some(curtain), Some(cover)) = (self.model.curtain, covers.get(at)) else {
             return div().into_any_element();
         };
+        // Fading in as drawn: the whole window, its blur too.
+        let veil = face::veil(curtain.since, now_ms(), crate::dial::calm());
+        cover_alpha(window, veil, false);
         // GPUI's behind-window blur; dropped again if Reduce Transparency comes on while drawn.
         let blur = self.curtain.drawn.as_ref().is_none_or(|drawn| drawn.3);
         window.set_background_appearance(match blur {
@@ -292,6 +332,84 @@ impl Workspace {
         let base = div().size_full().bg(bg).on_any_mouse_down(cx.listener(stirred));
         let base = if cover.prompt { self.curtain_words(base, &curtain) } else { base };
         base.into_any_element()
+    }
+
+    /// A window of a lifted Curtain while its fade plays: clicks pass through to what is under it.
+    fn draw_lifting_cover(&self, at: usize, window: &mut Window) -> AnyElement {
+        let Some((veil, face, shows)) = self.lift_now() else { return div().into_any_element() };
+        let Some(cover) = self.curtain.lifting.as_ref().and_then(|lifting| lifting.covers.get(at).copied()) else {
+            return div().into_any_element();
+        };
+        cover_alpha(window, veil, true);
+        let bg = if blurred() { rgba(OVER_BLUR) } else { rgba(0x0b0c0e_ff) };
+        let base = div().size_full().bg(bg);
+        let base = if cover.prompt { self.words(base, face, shows, 0.) } else { base };
+        base.into_any_element()
+    }
+
+    /// `Effect::CurtainLift`: its wink and fade over the workspace, which already takes input.
+    /// None under Reduce Motion: gone at once.
+    pub(crate) fn curtain_lift(&mut self, since: u64, cx: &mut Context<Self>) {
+        if crate::dial::calm() {
+            return;
+        }
+        let covers = std::mem::take(&mut self.curtain.wanted);
+        let drift = rules::drift(since, now_ms(), false);
+        let shows = self.curtain.shown.unwrap_or(Shows { note: false, low: false, drift });
+        self.curtain.lifting = Some(Lifting { at: now_ms(), shows, covers });
+        self.curtain_face_wake(cx);
+    }
+
+    /// The lift playing now: how much of the curtain shows, its face, and what it last drew.
+    fn lift_now(&self) -> Option<(f32, Face, Shows)> {
+        let lifting = self.curtain.lifting.as_ref().filter(|_| self.model.curtain.is_none())?;
+        face::lift(now_ms().saturating_sub(lifting.at), crate::dial::calm()).map(|(veil, f)| (veil, f, lifting.shows))
+    }
+
+    /// The face's next frame (`face::wake`), or the lift's, set on a timer: each redraws the
+    /// window and its covers, then sets the next. None at rest: no frame between peeks.
+    pub(crate) fn curtain_face_wake(&mut self, cx: &mut Context<Self>) {
+        let now = now_ms();
+        if self.curtain.lifting.is_some() && self.lift_now().is_none() {
+            self.curtain.lifting = None;
+            // Its windows close now, not at the loop's next look.
+            self.sync_curtain_covers(cx);
+            cx.notify();
+            return;
+        }
+        let due = match (&self.curtain.lifting, self.model.curtain) {
+            (Some(_), _) => Some(now + face::FRAME_MS),
+            (None, Some(c)) if self.model.features.on(ottospace_core::features::Feature::Curtain) => {
+                face::wake(&c, now, crate::dial::calm())
+            }
+            _ => None,
+        };
+        // While it moves (a frame from now), a timer already set that soon stays: set again at each
+        // call (the loop's, each 16 ms) it would never fire.
+        let moving = due == Some(now + face::FRAME_MS);
+        if due == self.curtain.face_due || moving && self.curtain.face_due.is_some_and(|t| due.is_some_and(|d| t <= d))
+        {
+            return;
+        }
+        self.curtain.face_due = due;
+        let Some(at) = due else { return };
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(at.saturating_sub(now_ms()))).await;
+            let _ = this.update(cx, |this, cx| {
+                // Set again for another time since: that timer draws.
+                if this.curtain.face_due != Some(at) {
+                    return;
+                }
+                this.curtain.face_due = None;
+                this.curtain.frames += 1;
+                cx.notify();
+                for handle in this.curtain.covers.iter().filter_map(float_panel::Panel::handle) {
+                    cx.defer(move |cx| drop(handle.update(cx, |_, window, _| window.refresh())));
+                }
+                this.curtain_face_wake(cx);
+            });
+        })
+        .detach();
     }
 
     /// What it draws now besides the counts and prompt: its note, the low battery's line, its drift.
@@ -311,13 +429,39 @@ impl Workspace {
         }
     }
 
+    /// The face a test run draws: its `phase` and how much shows (`alpha`), and the curtain's
+    /// (`veil`); while it is up or its lift plays, else null.
+    pub(crate) fn curtain_face_state(&self) -> serde_json::Value {
+        let (now, calm) = (now_ms(), crate::dial::calm());
+        let shown = match self.model.curtain {
+            Some(c) => Some((face::veil(c.since, now, calm), face::face(&c, now, calm))),
+            None => self.lift_now().map(|(veil, face, _)| (veil, face)),
+        };
+        let two = |x: f32| (x * 100.).round() / 100.;
+        shown.map_or(
+            serde_json::Value::Null,
+            |(veil, face)| serde_json::json!({ "phase": face.phase, "alpha": two(face.alpha), "veil": two(veil) }),
+        )
+    }
+
     /// The counts (never a title); the first one's note that it is not a lock; on a low battery,
     /// how to lock; while a key or click asked, Touch ID's prompt. Near the middle of `base`,
     /// moved each minute (`rules::drift`) so nothing burns in.
     fn curtain_words(&self, base: Div, curtain: &Curtain) -> Div {
+        let face = face::face(curtain, now_ms(), crate::dial::calm());
+        // The prompt fades out with the face.
+        let prompt = match face.phase {
+            _ if curtain.prompt(now_ms()) => 1.,
+            face::Phase::Out => face.alpha,
+            _ => 0.,
+        };
+        self.words(base, face, self.curtain_shows(curtain), prompt)
+    }
+
+    /// The face, the counts, the note and low battery's line, the prompt as much as shows: its room
+    /// kept while hidden, so the face never moves as it comes and goes.
+    fn words(&self, base: Div, face: Face, shows: Shows, prompt: f32) -> Div {
         let counts = self.model.agents().text(false);
-        let prompt = curtain.prompt(now_ms());
-        let shows = self.curtain_shows(curtain);
         let line = |text: String, color: u32| div().text_size(px(theme::TEXT_SM)).text_color(rgb(color)).child(text);
         let note = "The Curtain is not a lock: Force Quit gets past it · ⌃⌘Q locks your Mac";
         let low = "Battery low: your Mac may sleep and lock · ⌃⌘Q locks it";
@@ -329,10 +473,11 @@ impl Workspace {
             .flex_col()
             .items_center()
             .gap(px(theme::SPACE_3))
+            .child(face_canvas(face))
             .child(line(counts, theme::MUTED))
             .children(shows.note.then(|| line(note.into(), theme::TEXT)))
             .children(shows.low.then(|| line(low.into(), theme::SNEAK)))
-            .children(prompt.then(|| {
+            .child(
                 div()
                     .px(px(14.))
                     .py(px(8.))
@@ -341,8 +486,9 @@ impl Workspace {
                     .border_color(rgb(theme::BORDER_STRONG))
                     .text_size(px(theme::TEXT_SM))
                     .text_color(rgb(theme::TEXT))
-                    .child("Touch ID or your password lifts the Curtain")
-            }));
+                    .opacity(prompt)
+                    .child("Touch ID or your password lifts the Curtain"),
+            );
         base.flex().items_center().justify_center().child(words)
     }
 
@@ -354,10 +500,53 @@ impl Workspace {
         let curtain = if self.covered() {
             base
         } else {
-            base.bg(rgb(0x0b0c0e)).children([self.curtain_words(div().size_full(), curtain)])
+            let veil = face::veil(curtain.since, now_ms(), crate::dial::calm());
+            base.bg(rgb(0x0b0c0e)).opacity(veil).children([self.curtain_words(div().size_full(), curtain)])
         };
         // After every other deferred element (a picker's list, a dropdown): nothing draws over it.
         gpui::deferred(curtain).with_priority(1)
+    }
+
+    /// A lifted Curtain fading over the window, when it had no windows of its own: no click or key
+    /// stops at it, the workspace under it already takes them.
+    pub(crate) fn render_curtain_lift(&self) -> Option<AnyElement> {
+        let (veil, face, shows) = self.lift_now().filter(|_| !self.covered())?;
+        let base = div().absolute().inset_0().bg(rgb(0x0b0c0e)).opacity(veil);
+        Some(gpui::deferred(self.words(base, face, shows, 0.)).with_priority(1).into_any_element())
+    }
+}
+
+/// The face: its two eye shapes (`face::outline`), warm ivory, as much as shows. Its room is kept
+/// while hidden, so nothing moves as it shows.
+fn face_canvas(face: Face) -> impl IntoElement {
+    let paint = move |bounds: gpui::Bounds<gpui::Pixels>, _: (), window: &mut Window, _: &mut gpui::App| {
+        if face.alpha <= 0. {
+            return;
+        }
+        let c = bounds.center();
+        for side in 0..2 {
+            let pts = face::outline(&face, side);
+            let mut path = PathBuilder::fill();
+            for (i, (x, y)) in pts.iter().enumerate() {
+                let p = c + point(px(*x), px(*y));
+                if i == 0 { path.move_to(p) } else { path.line_to(p) }
+            }
+            path.close();
+            if pts.len() > 2 {
+                crate::dial::stroke(window, path, crate::dial::colour(IVORY).opacity(face.alpha));
+            }
+        }
+    };
+    let (w, h) = (2. * (face::EYE_GAP + face::EYE_R) + 8., 2. * face::EYE_R + 8.);
+    canvas(|_, _, _| {}, paint).w(px(w)).h(px(h))
+}
+
+/// A cover window's whole picture, blur too, as much as shows; while a lift fades, clicks pass
+/// through it. A test run opens none.
+fn cover_alpha(window: &Window, alpha: f32, through: bool) {
+    if let Some(view) = crate::ns_view(window) {
+        // SAFETY: GPUI's own view, on the main thread.
+        unsafe { ottospace_mac::window::curtain_alpha(view, f64::from(alpha), through) };
     }
 }
 
@@ -368,6 +557,12 @@ pub(crate) fn blurred() -> bool {
         Some(_) => std::env::var_os("OTTOSPACE_REDUCE_TRANSPARENCY").is_none(),
         None => !ottospace_mac::window::reduce_transparency(),
     }
+}
+
+/// A random number for a new Curtain's peeks (`Curtain::seed`): std's per-process random keys.
+pub(crate) fn seed() -> u64 {
+    use std::hash::BuildHasher;
+    std::collections::hash_map::RandomState::new().hash_one(now_ms())
 }
 
 /// A cover's frame as the state says it: `[x, y, w, h]`.

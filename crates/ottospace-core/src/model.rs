@@ -1436,6 +1436,8 @@ pub enum Action {
     /// Draw the Curtain over ottospace (`curtain`): the user's palette command or menu item.
     CurtainDraw {
         now: u64,
+        /// A random number of the shell's: when its face peeks.
+        seed: u64,
     },
     /// The user's key or click while the Curtain is up: its prompt opens, and the system is asked
     /// (Touch ID or the password) if it is not already.
@@ -4908,6 +4910,11 @@ pub enum Effect {
     },
     /// Bring ottospace back to the front: keys under the Curtain reach no hidden app.
     CurtainFront,
+    /// The system's yes lifted the Curtain drawn at `since`: its eyes wink and it fades over the
+    /// workspace, which already takes input (`curtain::face::lift`).
+    CurtainLift {
+        since: u64,
+    },
     /// The Curtain's first-use note was shown: write `curtain_noted` in the settings file.
     SaveCurtainNoted,
     /// The user's ☕ pick: write `awake` and `awake_unlocked` in the settings file.
@@ -10615,7 +10622,7 @@ impl Model {
                 self.awake.unlocked = on;
                 self.save_awake(effects);
             }
-            Action::CurtainDraw { now } => self.curtain_draw(now, effects),
+            Action::CurtainDraw { now, seed } => self.curtain_draw(now, seed, effects),
             Action::CurtainStir { now } => self.curtain_stir(now, effects),
             // The user's own made-up answer lifts nothing: only the system's.
             Action::CurtainAnswer { since, ok } if !self.by_user => self.curtain_answer(since, ok, effects),
@@ -16549,7 +16556,7 @@ mod tests {
             Action::SetZone { zone: crate::later::Zone::default() },
             Action::Awake { mode: crate::awake::Mode::On { until: 60_000, hours: 1 } },
             Action::AwakeUnlocked { on: false },
-            Action::CurtainDraw { now: 0 },
+            Action::CurtainDraw { now: 0, seed: 0 },
             Action::CurtainStir { now: 0 },
             Action::CurtainAnswer { since: 0, ok: true },
             Action::CurtainFrontLost,

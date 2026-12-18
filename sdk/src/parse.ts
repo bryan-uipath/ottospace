@@ -3,6 +3,7 @@
 // Keys the types do not name are dropped, so a test can compare the result with the raw reply.
 
 import type {
+  CurtainFace,
   ChatPage,
   PageStopped,
   ChatPageFoot,
@@ -804,6 +805,15 @@ function curtain(value: unknown, at: string): Curtain {
     prompt_until: orNull(num)(o.prompt_until, `${at}.prompt_until`),
     asking: bool(o.asking, `${at}.asking`),
   };
+}
+
+function curtainFace(value: unknown, at: string): CurtainFace {
+  const f = fields(value, at);
+  const phase = f.phase;
+  if (phase === "hidden" || phase === "peek" || phase === "prompt" || phase === "out" || phase === "wink") {
+    return { phase, alpha: num(f.alpha, `${at}.alpha`), veil: num(f.veil, `${at}.veil`) };
+  }
+  throw new Error(`${at}.phase: not a face's phase: ${JSON.stringify(phase)}`);
 }
 
 function reorder(value: unknown, at: string): { item: ReorderItem; to: number } {
@@ -3580,6 +3590,7 @@ export function snapshot(value: unknown): Snapshot {
         drift: pair(d.drift, `${at}.drift`),
       };
     })(o.curtain_drawn, "curtain_drawn"),
+    curtain_face: orNull(curtainFace)(o.curtain_face, "curtain_face"),
     clip_lights: orNull((value, at) => {
       const lit = fields(value, at);
       return { cells: list(triple)(lit.cells, `${at}.cells`), ring: bool(lit.ring, `${at}.ring`) };

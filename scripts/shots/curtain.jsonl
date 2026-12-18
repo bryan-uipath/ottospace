@@ -1,5 +1,7 @@
 # The Curtain (`curtain` flag): a terminal with made-up output and agents at work; the user's
-# palette draws it; a key opens its prompt; macOS's no keeps it up, its yes lifts it.
+# palette draws it, fading in; its face's first peek (1.5 s on: in, left, right, blink, out); a key
+# squints it in with the prompt; macOS's no keeps it up, its yes lifts it with a wink. `drawn` is
+# taken mid-peek, the eyes looking left: counts alone come out "one colour" to `scripts/shot`.
 {"env":{"OTTOSPACE_FEATURES":"curtain"}}
 {"cmd":"split"}
 {"cmd":"task_add","title":"made-up fix","state":"running"}
@@ -15,8 +17,9 @@
 {"keys_typed":"Draw the Curtain"}
 {"sleep_ms":700}
 {"cmd":"key","keys":"enter","as":"user"}
-{"sleep_ms":1500}
+{"sleep_ms":2600}
 {"shot":"drawn"}
+{"sleep_ms":2600}
 {"cmd":"key","keys":"z","as":"user"}
 {"sleep_ms":1500}
 {"shot":"prompt"}
@@ -25,5 +28,7 @@
 {"cmd":"key","keys":"z","as":"user"}
 {"sleep_ms":1500}
 {"cmd":"auth_answer","ok":true}
+{"sleep_ms":120}
+{"shot":"wink"}
 {"sleep_ms":1200}
 {"shot":"lifted"}

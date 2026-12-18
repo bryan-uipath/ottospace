@@ -535,6 +535,19 @@ pub unsafe fn curtain_level(ns_view: *mut c_void, level: i64) {
     }
 }
 
+/// A Curtain window's whole picture, its blur too, as much as shows (0 to 1); `through`: clicks
+/// pass to what is under it (its lift fading over the workspace).
+///
+/// # Safety
+/// As `curtain_panel`.
+pub unsafe fn curtain_alpha(ns_view: *mut c_void, alpha: f64, through: bool) {
+    let view = unsafe { &*(ns_view as *const NSView) };
+    if let Some(window) = view.window() {
+        window.setAlphaValue(alpha.clamp(0., 1.));
+        window.setIgnoresMouseEvents(through);
+    }
+}
+
 /// The system's Reduce Transparency.
 pub fn reduce_transparency() -> bool {
     objc2_app_kit::NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceTransparency()

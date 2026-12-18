@@ -1731,7 +1731,7 @@ const MAKERS: &[Make] = &[
         Action::Awake { mode: g.rng.pick(&modes) }
     },
     |g| Action::AwakeUnlocked { on: g.rng.coin() },
-    |g| Action::CurtainDraw { now: g.time() },
+    |g| Action::CurtainDraw { now: g.time(), seed: g.time() },
     |g| Action::CurtainStir { now: g.time() },
     |g| Action::CurtainAnswer { since: g.m.curtain.map_or(0, |c| c.since), ok: g.rng.coin() },
     |_| Action::CurtainFrontLost,
@@ -8053,6 +8053,13 @@ impl Run {
                 Effect::SaveCurtainNoted => ensure!(
                     user && matches!(action, Action::CurtainDraw { .. }) && m.curtain.is_some_and(|c| c.note),
                     "{origin:?}'s {action:?} wrote curtain_noted"
+                ),
+                // Its wink plays only as the system's yes lifts it.
+                Effect::CurtainLift { .. } => ensure!(
+                    origin == Origin::System
+                        && matches!(action, Action::CurtainAnswer { ok: true, .. })
+                        && m.curtain.is_none(),
+                    "{origin:?}'s {action:?} played the Curtain's lift"
                 ),
                 // Brought back in front only by the system: another app came forward, or macOS's no.
                 Effect::CurtainFront => ensure!(

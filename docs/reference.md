@@ -1783,8 +1783,12 @@ then does nothing (a toast says so). A preference is a normal setting.
   menu bar when the sheet is above them (its level is logged, `curtain_sheet`); a sheet not found
   within a second, under it whatever its level. A click on it brings ottospace forward, so keys go
   to it. On battery below 20% it holds the Mac awake no more (it may sleep and lock) and says
-  `⌃⌘Q locks it`. Its words move a little each minute so nothing burns in (still under Reduce
-  Motion). The first one ever says once that it is not a lock: Force Quit gets past it, ⌃⌘Q locks
+  `⌃⌘Q locks it`. It fades in as drawn. Its face, two eye shapes over the counts, is mostly hidden:
+  every 45 to 90 s it peeks (fades in, looks left, looks right, blinks, fades out); a key or click
+  brings it in at once, squinting, with the prompt, and 5 s with no input fades both out. Touch ID's
+  yes lifts it at once: the eyes wink and it fades over a workspace already taking your keys and
+  clicks. Under Reduce Motion: at once, no peeks, the face still with the prompt. Its words and
+  face move a little each minute so nothing burns in (still under Reduce Motion). The first one ever says once that it is not a lock: Force Quit gets past it, ⌃⌘Q locks
   your Mac (`curtain_noted`). Not a lock (design: [proposals.md](ai/curtain/proposals.md)).
 
 ### Decisions

@@ -1853,6 +1853,13 @@ export interface Curtain {
   asking: boolean;
 }
 
+/** The Curtain's face in a test run: its phase, how much of it shows, and of the curtain. */
+export interface CurtainFace {
+  phase: "hidden" | "peek" | "prompt" | "out" | "wink";
+  alpha: number;
+  veil: number;
+}
+
 export interface Clip {
   /** Null: a copy from no pane (a text field, a chat's Copy). */
   pane: PaneId | null;
@@ -3057,6 +3064,8 @@ export interface Snapshot {
   /** Test runs only, while the Curtain is up: its first-use `note`, the `low_battery` line, and its
    * words' `drift` from the middle (points). Else null. */
   curtain_drawn: { note: boolean; low_battery: boolean; drift: [number, number] } | null;
+  /** Test runs only: the Curtain's face while it is up or its lift plays, its `phase` (`hidden`, `peek`, `prompt` (squinting), `out`, `wink`), how much of it shows (`alpha`) and of the curtain (`veil`); else null. */
+  curtain_face: CurtainFace | null;
   /** Test runs only: what a copy or paste lights while its notice shows (the pulse is its first
    * 600 ms): cells (row, first column, last column) or the pane's border (`ring`). Else null. */
   clip_lights: { cells: Array<[number, number, number]>; ring: boolean } | null;

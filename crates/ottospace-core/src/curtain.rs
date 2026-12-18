@@ -10,6 +10,8 @@ use crate::ax::Frame;
 use crate::features::Feature;
 use crate::model::{Effect, Model};
 
+pub mod face;
+
 /// What a client's draw or key answers.
 pub const USERS_ALONE: &str = "only you draw the Curtain or open its prompt";
 /// What anyone's made-up answer answers: only the system's lifts it.
@@ -46,6 +48,16 @@ pub struct Curtain {
     /// test-only `curtain_drawn` says it.
     #[serde(skip)]
     pub note: bool,
+    /// The shell's random number at its draw: when its face peeks (`face`). Not in the state.
+    #[serde(skip)]
+    pub seed: u64,
+    /// When its face's first peek from now is (`face::FIRST_PEEK_MS` after it is drawn,
+    /// `face::QUIET_MS` after its prompt closes); one each 45 to 90 s after.
+    #[serde(skip)]
+    pub peeks_from: u64,
+    /// When its prompt last closed: its face fades out from then (`face::OUT_MS`).
+    #[serde(skip)]
+    pub closed: Option<u64>,
 }
 
 /// One of the Curtain's windows: a display's whole frame, and whether it shows the counts and
@@ -66,10 +78,13 @@ impl Curtain {
 impl Model {
     /// Drawn now, its prompt closed; already up, it stays as it is. The first one ever carries
     /// the note that it is not a lock, remembered in the settings.
-    pub(crate) fn curtain_draw(&mut self, now: u64, effects: &mut Vec<Effect>) {
+    pub(crate) fn curtain_draw(&mut self, now: u64, seed: u64, effects: &mut Vec<Effect>) {
         if self.curtain.is_none() {
             let note = !self.curtain_noted;
-            self.curtain = Some(Curtain { since: now.max(self.now), prompt_until: None, asking: false, note });
+            let since = now.max(self.now);
+            let peeks_from = since.saturating_add(face::FIRST_PEEK_MS);
+            self.curtain =
+                Some(Curtain { since, prompt_until: None, asking: false, note, seed, peeks_from, closed: None });
             if note {
                 self.curtain_noted = true;
                 effects.push(Effect::SaveCurtainNoted);
@@ -96,7 +111,9 @@ impl Model {
         if let Some(curtain) = self.curtain.as_mut().filter(|c| c.asking && c.since == since) {
             curtain.asking = false;
             if ok {
+                // Down at once; its wink and fade play over the workspace (`face::lift`).
                 self.curtain = None;
+                effects.push(Effect::CurtainLift { since });
             } else {
                 effects.push(Effect::CurtainFront);
             }
@@ -117,10 +134,14 @@ impl Model {
         self.curtain.is_some() && self.features.on(Feature::Curtain)
     }
 
-    /// The prompt's time over: it closes (an ask still out may still lift it).
+    /// The prompt's time over: it closes (an ask still out may still lift it); its face fades out
+    /// from then, and peeks again only after a quiet while.
     pub(crate) fn curtain_tick(&mut self, now: u64) {
-        if let Some(curtain) = self.curtain.as_mut().filter(|c| !c.prompt(now)) {
-            curtain.prompt_until = None;
+        if let Some(curtain) = self.curtain.as_mut().filter(|c| !c.prompt(now))
+            && let Some(until) = curtain.prompt_until.take()
+        {
+            curtain.closed = Some(until);
+            curtain.peeks_from = until.saturating_add(face::OUT_MS + face::QUIET_MS);
         }
     }
 
@@ -194,7 +215,7 @@ mod tests {
     use crate::model::{Action, Origin};
 
     fn up(m: &mut Model) {
-        m.update(Action::CurtainDraw { now: 1_000 }.sent_by(Origin::User));
+        m.update(Action::CurtainDraw { now: 1_000, seed: 7 }.sent_by(Origin::User));
         assert!(m.curtain.is_some(), "drawn");
     }
 
@@ -206,8 +227,8 @@ mod tests {
     fn only_the_user_draws_it_and_opens_its_prompt() {
         let mut m = Model::default();
         for origin in [Origin::Socket, Origin::System] {
-            assert_eq!(m.refusal(&Action::CurtainDraw { now: 0 }, origin), Some(USERS_ALONE));
-            m.update(Action::CurtainDraw { now: 0 }.sent_by(origin));
+            assert_eq!(m.refusal(&Action::CurtainDraw { now: 0, seed: 7 }, origin), Some(USERS_ALONE));
+            m.update(Action::CurtainDraw { now: 0, seed: 7 }.sent_by(origin));
             assert_eq!(m.curtain, None, "{origin:?} draws none");
         }
         up(&mut m);
@@ -259,7 +280,7 @@ mod tests {
         m.update(Action::NewTab.sent_by(Origin::Socket));
         assert_eq!(m.tabs.len(), tabs + 1, "an agent's request goes on");
         let since = m.curtain.map(|c| c.since);
-        m.update(Action::CurtainDraw { now: 9_000 }.sent_by(Origin::User));
+        m.update(Action::CurtainDraw { now: 9_000, seed: 7 }.sent_by(Origin::User));
         assert_eq!(m.curtain.map(|c| c.since), since);
     }
 
@@ -273,7 +294,7 @@ mod tests {
             Action::SetFeatures { features: Features::all().with(Feature::Curtain, false) }.sent_by(Origin::System),
         );
         m.update(Action::SetFeatures { features: Features::all() }.sent_by(Origin::System));
-        m.update(Action::CurtainDraw { now: 3_000 }.sent_by(Origin::User));
+        m.update(Action::CurtainDraw { now: 3_000, seed: 7 }.sent_by(Origin::User));
         m.update(Action::CurtainStir { now: 3_500 }.sent_by(Origin::User));
         m.update(Action::CurtainAnswer { since: 1_000, ok: true }.sent_by(Origin::System));
         assert!(m.curtain.is_some_and(|c| c.asking), "the old ask's yes lifts none");
@@ -300,7 +321,7 @@ mod tests {
         let mut m = Model::default();
         m.update(Action::Awake { mode: Mode::Off }.sent_by(Origin::User));
         m.update(Action::AwakeUnlocked { on: false }.sent_by(Origin::User));
-        let drawn = m.update(Action::CurtainDraw { now: 1_000 }.sent_by(Origin::User));
+        let drawn = m.update(Action::CurtainDraw { now: 1_000, seed: 7 }.sent_by(Origin::User));
         assert_eq!(holds(&drawn), [Hold::Unlocked], "☕ off and unlocked off: still held");
         let awake_off = Features::all().with(Feature::Awake, false);
         let off = m.update(Action::SetFeatures { features: awake_off }.sent_by(Origin::System));
@@ -420,26 +441,26 @@ mod tests {
     fn the_first_one_drawn_says_once_it_is_not_a_lock() {
         let saved = |e: &[Effect]| e.contains(&Effect::SaveCurtainNoted);
         let mut m = Model::default();
-        let first = m.update(Action::CurtainDraw { now: 1_000 }.sent_by(Origin::User));
+        let first = m.update(Action::CurtainDraw { now: 1_000, seed: 7 }.sent_by(Origin::User));
         assert!(saved(&first) && m.curtain.is_some_and(|c| c.note), "the first: noted, remembered");
-        let again = m.update(Action::CurtainDraw { now: 1_500 }.sent_by(Origin::User));
+        let again = m.update(Action::CurtainDraw { now: 1_500, seed: 7 }.sent_by(Origin::User));
         assert!(!saved(&again), "already up: nothing");
         m.update(Action::CurtainStir { now: 2_000 }.sent_by(Origin::User));
         m.update(Action::CurtainAnswer { since: 1_000, ok: true }.sent_by(Origin::System));
-        let second = m.update(Action::CurtainDraw { now: 3_000 }.sent_by(Origin::User));
+        let second = m.update(Action::CurtainDraw { now: 3_000, seed: 7 }.sent_by(Origin::User));
         assert!(!saved(&second) && m.curtain.is_some_and(|c| !c.note), "the next: no note");
         // Remembered in the settings: a new run reads it.
         let mut m = Model::default();
         m.update(
             Action::SettingsRead { text: r#"{"curtain_noted": true}"#.into(), written: false }.sent_by(Origin::System),
         );
-        let read = m.update(Action::CurtainDraw { now: 1_000 }.sent_by(Origin::User));
+        let read = m.update(Action::CurtainDraw { now: 1_000, seed: 7 }.sent_by(Origin::User));
         assert!(!saved(&read) && m.curtain.is_some_and(|c| !c.note));
         // Read at start with a wrong key elsewhere: still remembered.
         let mut m = Model::default();
         let text = r#"{"curtain_noted": true, "terminal": 42}"#.into();
         m.update(Action::SettingsRead { text, written: false }.sent_by(Origin::System));
-        let wrong = m.update(Action::CurtainDraw { now: 1_000 }.sent_by(Origin::User));
+        let wrong = m.update(Action::CurtainDraw { now: 1_000, seed: 7 }.sent_by(Origin::User));
         assert!(!saved(&wrong), "a wrong key elsewhere brings it back");
     }
 
@@ -465,7 +486,7 @@ mod tests {
         let off = Features::all().with(Feature::Curtain, false);
         let effects = m.update(Action::SetFeatures { features: off.clone() }.sent_by(Origin::System));
         assert_eq!((m.curtain, holds(&effects)), (None, vec![Hold::None]));
-        m.update(Action::CurtainDraw { now: 2_000 }.sent_by(Origin::User));
+        m.update(Action::CurtainDraw { now: 2_000, seed: 7 }.sent_by(Origin::User));
         assert_eq!(m.curtain, None, "off: drawn by nobody");
     }
 }
