@@ -418,6 +418,11 @@ impl Model {
             if matches!(view.read, Read::Diff { .. }) != matches!(read, Read::Diff { .. }) {
                 view.top = 0;
             }
+            if let (Some(row), Read::Diff { hunks, .. }) = (view.start_hunk.take(), &read)
+                && hunks.contains(&row)
+            {
+                view.top = row;
+            }
             view.read = read;
         }
     }

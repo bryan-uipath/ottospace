@@ -175,9 +175,17 @@ fn glimpse(who: &str, colour: Option<u8>, glance: &Glance, dir: &str, from: &str
     Some(Glimpse { id, search, scope, found: found.collect(), colour })
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Hunk {
+    pub row: u32,
+    pub base: String,
+    pub head: String,
+}
+
 /// A step of the city's camera, the user's pointer's (the shell translates it).
 #[derive(Clone, Debug, PartialEq)]
 pub enum CameraStep {
+    Frame(View),
     Tour,
     Visit {
         caller: Caller,
@@ -939,6 +947,7 @@ impl Model {
         }
         let now = self.city_view(at);
         let view = match step {
+            CameraStep::Frame(view) => view.clamped(),
             CameraStep::Orbit { yaw, pitch } => now.orbited(yaw, pitch),
             CameraStep::Spin => now.orbited(SPIN_DEGREES, 0.),
             CameraStep::Pan { dx, dz, up } => now.panned(dx, dz, up),
@@ -985,7 +994,14 @@ impl Model {
     /// Repos opens a checkout. In the empty pane the city is in (its tab's, for an empty tab, if
     /// the keyboard is there). Nothing for a place that shows no city, or a path that is not a
     /// plain one inside the checkout (`..`, `.`, empty parts, absolute).
-    pub(crate) fn city_open(&mut self, at: At, id: &str, folder: bool, effects: &mut Vec<Effect>) {
+    pub(crate) fn city_open(
+        &mut self,
+        at: At,
+        id: &str,
+        folder: bool,
+        lines: Option<crate::viewer::Lines>,
+        effects: &mut Vec<Effect>,
+    ) {
         // A file that shares a folder's name has `/` at the end of its id (`atlas::repo`); a folder never.
         let id = if folder { id } else { id.strip_suffix('/').unwrap_or(id) };
         let plain = !id.is_empty() && id.split('/').all(|part| !matches!(part, "" | "." | ".."));
@@ -1006,10 +1022,7 @@ impl Model {
             }
             self.open_terminal_at(Axis::Right, Some(path), effects);
         } else {
-            self.open_file(path, Axis::Right, pane, false, None, effects);
-            if let Some(viewer) = self.focused.and_then(|id| self.viewers.get_mut(&id)) {
-                viewer.structure = true;
-            }
+            self.open_file(path, Axis::Right, pane, false, lines, effects);
         }
     }
 
@@ -1028,7 +1041,7 @@ impl Model {
     /// The user's click on building `id` of `at`'s city (`review`): its diff from the checkout's
     /// base, if it is in the change. Through a review list of the checkout on its tab (ticked, its
     /// viewer reused), else in the empty place the city is in.
-    pub(crate) fn city_diff(&mut self, at: At, id: &str, effects: &mut Vec<Effect>) {
+    pub(crate) fn city_diff(&mut self, at: At, id: &str, hunk: Option<Hunk>, effects: &mut Vec<Effect>) {
         let id = id.strip_suffix('/').unwrap_or(id);
         let Some(dir) = self.empty_folder(at).filter(|_| self.empty_places().contains(&at)).map(String::from) else {
             return;
@@ -1037,29 +1050,47 @@ impl Model {
         if matches!(at, At::Tab(tab) if self.tabs.get(self.active).is_none_or(|shown| shown.id != tab)) {
             return;
         }
-        let Some(change) = self.changes.get(&dir) else { return };
-        let crate::review::Listing::Read { files, base, .. } = &change.listing else { return };
-        let Some(file) = files.iter().find(|f| f.path == id && f.status != crate::review::Status::Removed) else {
-            return;
-        };
-        let (base, from) = (base.clone(), file.from.clone());
-        if let Some(list) = self.review_list_on(&dir, self.tab_at(at)) {
-            return self.review_pick(list, id, effects);
-        }
-        let pane = match at {
-            At::Pane(pane) => Some(pane),
-            At::Tab(_) => None,
-        };
+        let Some(base) = self.city_base(at, id) else { return };
         let path = format!("{}/{id}", dir.trim_end_matches('/'));
-        self.open_diff(path, pane, Some(crate::review::Base { root: dir, base, from, head: None }), effects);
+        if let Some(list) = self.review_list_on(&dir, self.tab_at(at)) {
+            self.review_pick(list, id, effects);
+        } else {
+            let pane = match at {
+                At::Pane(pane) => Some(pane),
+                At::Tab(_) => None,
+            };
+            self.open_diff(path.clone(), pane, Some(base), effects);
+        }
+        if let Some(pane) = self.focused.filter(|p| {
+            self.pane(*p).is_some_and(|p| matches!(&p.kind, crate::Kind::File { path: file } if file == &path))
+        }) && let Some(view) = self.viewers.get_mut(&pane).filter(|v| v.diff)
+        {
+            if let Some(hunk) = hunk
+                && let Some(base) = &mut view.base
+                && crate::review::commit_id(&hunk.head)
+                && crate::review::commit_id(&hunk.base)
+            {
+                // The displayed strip belongs to a particular pair of commits.
+                base.base = hunk.base;
+                base.head = Some(hunk.head);
+                view.start_hunk = Some(hunk.row);
+            }
+        }
+    }
+
+    pub fn city_base(&self, at: At, id: &str) -> Option<crate::review::Base> {
+        let dir = self.empty_folder(at)?;
+        let change = self.changes.get(dir)?;
+        let crate::review::Listing::Read { files, base, .. } = &change.listing else { return None };
+        let file = files.iter().find(|f| f.path == id && f.status != crate::review::Status::Removed)?;
+        Some(crate::review::Base { root: dir.into(), base: base.clone(), from: file.from.clone(), head: None })
     }
 
     /// Whether the user's click on building `id` of `at`'s city opens its diff (`city_diff`): a
     /// file of the change there. Then a double-click opens nothing more.
     pub fn city_changed(&self, at: At, id: &str) -> bool {
         let id = id.strip_suffix('/').unwrap_or(id);
-        let change = self.empty_folder(at).and_then(|dir| self.changes.get(dir));
-        change.is_some_and(|c| c.files().iter().any(|f| f.path == id && f.status != crate::review::Status::Removed))
+        self.city_base(at, id).is_some()
     }
 
     /// The tab place `at` is on.
@@ -2116,7 +2147,9 @@ src/main.rs:9:loop
     fn the_users_double_click_opens_a_file_or_a_folder_from_the_city() {
         let open = |m: &mut Model, at: At, id: &str, folder: bool, by: Origin| {
             let before = m.panes.len();
-            m.update(Action::CityOpen { at, id: id.into(), folder }.sent_by(by));
+            m.update(
+                Action::CityOpen { at, id: id.into(), folder, lines: crate::viewer::Lines::new(5, 8) }.sent_by(by),
+            );
             (m.panes.len() > before).then(|| m.panes.last().map(|p| (p.kind.clone(), p.cwd.clone()))).flatten()
         };
         let file = |path: &str| Some((Kind::File { path: path.into() }, None));
@@ -2132,7 +2165,7 @@ src/main.rs:9:loop
             assert_eq!(open(&mut m, at, bad, false, Origin::User), None, "{bad}");
         }
         assert_eq!(open(&mut m, at, "src/a.rs", false, Origin::User), file("/code/app/src/a.rs"));
-        assert!(m.viewer(m.focused.unwrap()).unwrap().structure);
+        assert_eq!(m.viewer(m.focused.unwrap()).unwrap().marked, crate::viewer::Lines::new(5, 8));
         // The viewer covers the floor: no city there now, so no second open.
         assert_eq!(open(&mut m, at, "src/b.rs", false, Origin::User), None);
         // A district: a terminal in its folder. A file that shares a folder's name (`a/`) is the file.
@@ -2637,11 +2670,18 @@ src/main.rs:9:loop
     #[test]
     fn a_click_on_a_changed_building_opens_its_diff() {
         let diff = |m: &mut Model, at: At, id: &str, by: Origin| {
-            m.update(Action::CityDiff { at, id: id.into() }.sent_by(by));
+            m.update(
+                Action::CityDiff {
+                    at,
+                    id: id.into(),
+                    hunk: Some(super::Hunk { row: 12, head: "b".repeat(40), base: "a".repeat(40) }),
+                }
+                .sent_by(by),
+            );
             let viewer = m.viewers.iter().find(|(_, v)| v.diff).map(|(id, v)| (*id, v.base.clone()));
             viewer.and_then(|(id, base)| Some((m.pane(id)?.kind.clone(), base?.base)))
         };
-        let file = |path: &str| Some((Kind::File { path: path.into() }, "main".to_string()));
+        let file = |path: &str| Some((Kind::File { path: path.into() }, "a".repeat(40)));
         let mut m = with_change();
         let at = m.empty_places()[0];
         for none in ["src/b.rs", "old.rs", "../x", ""] {
@@ -2649,6 +2689,13 @@ src/main.rs:9:loop
         }
         assert_eq!(diff(&mut m, at, "src/a.rs", Origin::Socket), None, "a client's");
         assert_eq!(diff(&mut m, at, "src/a.rs", Origin::User), file("/code/app/src/a.rs"));
+        let pane = m.focused.unwrap();
+        m.viewer_read(
+            pane,
+            "/code/app/src/a.rs",
+            crate::viewer::Read::Diff { rows: 20, hunks: vec![0, 12], added: 2, removed: 1, cut: false },
+        );
+        assert_eq!(m.viewer(pane).unwrap().top, 12);
         // Through the list beside it.
         let mut m = with_change();
         m.update(Action::ReviewOpen { root: Some("/code/app".into()) });
