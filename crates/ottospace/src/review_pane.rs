@@ -93,10 +93,30 @@ pub(crate) fn read(
     diff.args(["diff", "--no-color", "--no-ext-diff", "--no-textconv", "-M", "--raw", "--numstat", "-z"]);
     // `--`: a base that is also a folder's name is still the base.
     diff.args(["--merge-base", &from, &head, "--"]);
-    let files = match crate::child::run(diff, DIFF_TIME, DIFF_BYTES) {
+    let mut files = match crate::child::run(diff, DIFF_TIME, DIFF_BYTES) {
         Ok(said) if said.ok && (said.out.len() as u64) < DIFF_BYTES => Some(parse_change(&said.out)),
         _ => None,
     };
+    // One bounded local log per comparison. A missing log still leaves the net diff.
+    if let Some((files, _)) = files.as_mut().filter(|(files, _)| !files.is_empty()) {
+        let mut log = crate::child::git_read(&top);
+        log.env("GIT_NO_LAZY_FETCH", "1");
+        log.args(["log", "--no-merges", "--no-renames", "--format=", "--name-only", "-z"])
+            .arg(format!("{from}..{head}"))
+            .arg("--");
+        if let Ok(said) = crate::child::run(log, Duration::from_secs(1), DIFF_BYTES)
+            && said.ok
+            && (said.out.len() as u64) < DIFF_BYTES
+        {
+            let mut counts: std::collections::HashMap<_, _> =
+                files.iter_mut().map(|f| (f.path.as_str(), &mut f.commits)).collect();
+            for path in said.out.split_terminator('\0') {
+                if let Some(n) = counts.get_mut(path) {
+                    **n += 1;
+                }
+            }
+        }
+    }
     let cut = files.as_ref().is_some_and(|(_, cut)| *cut);
     (Some(base.clone()), files.map(|(files, _)| files), cut)
 }
@@ -392,6 +412,8 @@ mod tests {
         std::fs::write(top.join("b.rs"), "new\n").expect("a new file");
         git(&["add", "."]);
         git(&["commit", "-q", "-m", "two"]);
+        std::fs::write(top.join("a.rs"), "one\nthree\n").unwrap();
+        git(&["commit", "-qam", "edit again"]);
         // A commit on the base since: not the branch's change.
         git(&["checkout", "-q", "develop"]);
         std::fs::write(top.join("c.rs"), "theirs\n").expect("theirs");
@@ -408,6 +430,7 @@ mod tests {
         let want: [(String, Status, u32); 2] =
             [("a.rs".into(), Status::Modified, 1), ("b.rs".into(), Status::Added, 1)];
         assert_eq!(base.as_deref(), Some("develop"));
+        assert_eq!(files.as_ref().unwrap().iter().map(|f| f.commits).collect::<Vec<_>>(), [2, 1]);
         assert_eq!(said(files), want);
         assert!(!cut);
         assert_eq!(read(root, &bases, None, &[]), (None, None, false), "not listed");

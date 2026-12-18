@@ -2423,8 +2423,15 @@ src/main.rs:9:loop
         let mut m = task_in_app();
         let asked = m.changes_asked().first().map(|(_, bases, _)| bases.to_vec()).unwrap_or_default();
         assert!(!asked.is_empty(), "a city on show asks its checkout's change");
-        let file =
-            |path: &str, status| File { path: path.into(), from: None, status, added: 3, removed: 1, binary: false };
+        let file = |path: &str, status| File {
+            path: path.into(),
+            from: None,
+            status,
+            added: 3,
+            removed: 1,
+            commits: 0,
+            binary: false,
+        };
         let files = vec![
             file("src/a.rs", Status::Modified),
             file("src/new.rs", Status::Added),

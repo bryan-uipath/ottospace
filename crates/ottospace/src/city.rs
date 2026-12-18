@@ -1407,7 +1407,7 @@ fn make(
     let boxes = boxes.unwrap_or_else(|| {
         scene.tints = tints.clone();
         scene.caps = if key.kinds { city_kinds::caps(plan, &scene.blocks) } else { Vec::new() };
-        Arc::new(Boxes::new(&scene, key.glass))
+        Arc::new(Boxes::for_city(&scene, key.glass, plan, &key.changes.files))
     });
     let tree = tree.unwrap_or_else(|| {
         let tree = lod::Tree::new(plan, &layout.blocks);
@@ -4241,6 +4241,14 @@ fn beacon(
     let lead = tag.as_ref().map_or(px(0.), |tag| px(SWATCH + 4. + 8.) + tag.width);
     let most = (most - lead).max(px(40.));
     let mut text: String = place.id.chars().map(|c| if c.is_control() { '?' } else { c }).collect();
+    if !folder && let Some(file) = made.key.changes.files.iter().find(|f| f.path == place.id) {
+        if file.commits > 0 {
+            text.push_str(&format!(" · {} commit{}", file.commits, if file.commits == 1 { "" } else { "s" }));
+        }
+        if !file.binary {
+            text.push_str(&format!(" · +{} −{}", file.added, file.removed));
+        }
+    }
     let line = loop {
         let line = shape(&text, colour, theme::TEXT_XS, window);
         let count = text.chars().count();

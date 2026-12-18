@@ -1343,7 +1343,11 @@ says so.
   the pull request's base is known, and again when Review is chosen with the list on show. The state has its rows' kinds and counts, never a
   path or the base's name.
 - A city of a checkout lights its change from that base: added
-  files green, modified (and renamed) blue, every other building dimmed to glass; a closed
+  files green, modified (and renamed) blue. The solid base inside the glass shows the change.
+  Its area estimates the fraction edited (the larger of additions and deletions divided by the larger file size,
+  using the checkout's line count). Tiny changes keep a minimum mark. Its height shows non-merge commits
+  touching that path on the branch, up to the visible history. A missing count gets one level.
+  Hover for counts. A closed
   folder glows in the strongest kind under it (added over modified). A review list's cursor puts
   a beam on its file in the city on its tab. A click on a lit building opens its diff, through
   that list if there is one (ticked), else in the city's place. Changed files are named first.
