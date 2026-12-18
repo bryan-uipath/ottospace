@@ -1,5 +1,7 @@
 //! The runners against hand-written session files in `tests/fixtures`: made-up content in the
-//! real schema. No test reads a real config dir.
+//! real schema. No test reads a real config dir. Unix only: the files were recorded on a Mac,
+//! their paths unix ones (`/work/app`), which Windows does not take as absolute.
+#![cfg(unix)]
 
 use std::fs;
 use std::io::{ErrorKind, Write};

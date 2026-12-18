@@ -368,6 +368,8 @@ mod tests {
         assert!(m.filing_refusal(&f, 1_000_000).is_some_and(|why| why.contains("last hour")), "still refused");
     }
 
+    /// Unix paths: this Mac's checkouts.
+    #[cfg(unix)]
     #[test]
     fn evidence_lies_in_a_listed_checkout() {
         let mut m = Model::default();

@@ -365,7 +365,8 @@ pub(crate) mod tests {
         link(root.join("superfans/ci.md"), root.join("linked.md"));
         let (listed, broken) = read(root, &[], 0);
         let at = |file: &str| root.join(file).to_string_lossy().into_owned();
-        assert_eq!(listed.iter().map(|r| r.file.clone()).collect::<Vec<_>>(), [at("superfans/ci.md")]);
+        let ci = root.join("superfans").join("ci.md").to_string_lossy().into_owned();
+        assert_eq!(listed.iter().map(|r| r.file.clone()).collect::<Vec<_>>(), [ci]);
         // The whole file's hash: a body change counts.
         assert_eq!(listed[0].hash, hash(CI));
         assert_ne!(hash(CI), hash(&CI.replace("Body.", "Body!")));
@@ -374,6 +375,9 @@ pub(crate) mod tests {
         assert_eq!(read(&root.join("none"), &[], 0), (Vec::new(), Vec::new()));
     }
 
+    /// A repository's folder is named for a unix path (`-code-app`); Windows' (`C--code-app`) is
+    /// not decided yet.
+    #[cfg(unix)]
     #[test]
     fn a_listed_repositorys_routines_are_read_from_its_folder_and_its_own() {
         let dir = temp("repos");
