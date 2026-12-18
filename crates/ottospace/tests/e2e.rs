@@ -350,6 +350,40 @@ fn with_tabs_in_panes_the_top_row_is_the_selected_workspaces_header() {
     assert_eq!(drawn(&otto.drawn()), [other]);
 }
 
+/// Tabs in panes, a narrow window: a workspace of two long-titled tasks says `2 tasks ▾` whole,
+/// between its name (cut) and the header's buttons; its menu, of the same titles, fits the window.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_workspaces_tasks_menu_stays_whole_beside_long_titles() {
+    let env = [("OTTOSPACE_FEATURES", "pane_tabs"), ("OTTOSPACE_E2E_WINDOW", "720x560")];
+    let otto = Otto::launch_with("space-tasks-long", &env);
+    otto.user_click(at(otto.control("top:new_workspace"), 0.5, 0.5));
+    otto.call(json!({"cmd": "split"}));
+    for title in [
+        "Rework zoom and pan so very large boards stay smooth while many people edit them at once",
+        "Make the minimap follow the viewport and keep its thumbnails sharp on every display",
+    ] {
+        otto.user_key("cmd-n");
+        let typed: Vec<String> = title.chars().map(|c| if c == ' ' { "space".into() } else { c.to_string() }).collect();
+        otto.user_key(&typed.join(" "));
+        otto.user_key("enter");
+    }
+    let pill = otto.wait_for("2 tasks ▾", |o| o.control_opt("space-tasks"));
+    let buttons = otto.control("top:new_workspace");
+    // Whole: its right edge short of the header's buttons, its left past the window's buttons.
+    assert!(pill[0] > 70. && pill[0] + pill[2] <= buttons[0], "{pill:?} against {buttons:?}");
+    let reply = otto.user_click(at(pill, 0.5, 0.5));
+    let items = reply["row_menu"]["items"].as_array().cloned().unwrap_or_default();
+    assert_eq!(items.len(), 2, "{}", reply["row_menu"]);
+    // The window's right edge: its last button's.
+    let fill = otto.control("top:fill");
+    let window = fill[0] + fill[2];
+    for item in &items {
+        let rect: Vec<f64> = item["rect"].as_array().into_iter().flatten().filter_map(Value::as_f64).collect();
+        assert!(rect.len() == 4 && rect[0] >= 0. && rect[0] + rect[2] <= window, "{item} in {window}");
+    }
+}
+
 /// Pane tabs (`pane_tabs`): a tab kept behind a pane's shown one is there after a restart, still
 /// behind it; shown, its terminal runs.
 #[test]
