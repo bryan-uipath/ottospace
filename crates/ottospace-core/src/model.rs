@@ -8393,6 +8393,7 @@ impl Model {
                             asked,
                             root,
                             removed: false,
+                            own: making.own,
                         };
                         if let Some(task) = self.tasks.list.iter_mut().find(|task| task.id == making.task) {
                             task.made = Some(made);
@@ -13037,18 +13038,12 @@ impl Model {
         }
     }
 
-    /// The workspace the box's ↵ puts its task in, as `joins`; none with a new worktree chosen,
-    /// whose task gets a workspace of its own (`start_in_worktree`).
-    pub fn compose_joined(&self) -> Option<Owner> {
-        self.joins().filter(|_| !self.compose_worktree().is_some_and(|choice| choice.new))
-    }
-
     /// Whether ↵ in the new-task box would start the task in a workspace that holds something
     /// (a pane, a task): the box says so.
     pub fn compose_binds(&self) -> bool {
         // While ↵ would take a row of the dropdown it starts nothing: the box says that instead.
         let starts = !self.enter_completes() && self.compose_plan().is_some_and(|plan| plan.starts);
-        starts && self.compose_joined().is_some_and(|of| self.space_holds(&of) || !self.members(&of).is_empty())
+        starts && self.joins().is_some_and(|of| self.space_holds(&of) || !self.members(&of).is_empty())
     }
 
     /// The repository and folder a task started now with none of its own would share: the
@@ -13111,7 +13106,7 @@ impl Model {
     /// and its conversation is in front. A kept workspace of no task becomes the task's space,
     /// in place, and stays listed, bound to it (`Workbook::task`); a workspace that has tasks
     /// takes one more, which works in the same folder unless its line said another.
-    fn join_space(&mut self, id: TaskId, shares: bool) {
+    pub(crate) fn join_space(&mut self, id: TaskId, shares: bool) {
         if shares {
             self.share_place(id);
         }
@@ -19861,12 +19856,12 @@ mod tests {
         assert_eq!(m.refusal(&Action::ComposeHere, Origin::Socket), Some(spaces::PIN_USERS));
         m.update(Action::ComposeHere.sent_by(Origin::Socket));
         assert_eq!(m.compose_space(), Some(a.clone()));
-        // ↵: in A, its new worktree asked for; the view goes with it.
+        // ↵: in A, its new worktree asked for; A is the task's, in place; the view goes with it.
         let effects = m.update(Action::ComposeEnter);
         assert!(effects.iter().any(|e| matches!(e, Effect::AddWorktree { repo, .. } if repo == "/code/app")));
         assert_eq!((m.task_space(1), m.space()), (task_space(1), &task_space(1)));
         assert!(matches!(m.workbooks.space_of(&b), Owner::Workbook { .. }), "B is not bound");
-        assert!(m.spaces.iter().any(|space| space.of == a), "A stays as it was");
+        assert_eq!(m.workbooks.space_of(&a), task_space(1), "A joined");
         // Pinned to task 1's, the view moved to B: the user's Switch brings it to B, which has no
         // repository, so no new worktree. The user's this-checkout choice stays.
         m.update(Action::OpenCompose { text: "Second".into() });
@@ -19896,10 +19891,34 @@ mod tests {
 
     /// The owner's canvas: "⌘N here joins this workspace and shares its checkout; the new-task box
     /// offers a new worktree as the other choice". The user's ↵ with it asks git for one named
-    /// for the task; the task is in a new workspace at once, selected, and its agent starts
-    /// there once it is made, the workspace's default with it.
+    /// for the task; the task joins the workspace at once, its tabs kept, and its agent starts
+    /// there once it is made, the workspace's default with it while it is its one task.
     /// A new worktree's workspace is selected, from a workspace or from Home, and takes its
     /// place on the row as its workspace's in the list (by name here), as a Repos click's does.
+    /// The bug report: a task in a new worktree, started where the user works, keeps that
+    /// workspace's tabs in view (a browser pane they want it to use); its Done closes none of them.
+    #[test]
+    fn a_new_worktree_task_joins_the_workspace_and_its_done_leaves_its_tabs() {
+        let mut m = Model::default();
+        m.update(Action::SetRepos { repos: branched() });
+        let dirs = repos::RepoDirs { worktrees: Some("/w".into()), ..Default::default() };
+        m.update(Action::SetRepoDirs { dirs });
+        m.update(Action::RepoClick { path: "/code/app".into(), axis: Right });
+        m.update(Action::Split { axis: Right, kind: Kind::Terminal });
+        let first = m.tasks.list.len();
+        m.update(Action::OpenCompose { text: "use this page".into() });
+        assert!(m.compose_worktree().is_some_and(|choice| choice.new));
+        assert_eq!(m.compose_status().as_deref().map(|s| s.contains("in this workspace")), Some(true));
+        let (tabs, panes) = (m.tabs.iter().map(|tab| tab.id).collect::<Vec<_>>(), m.tab_panes());
+        assert!(m.update(Action::ComposeEnter).iter().any(|e| matches!(e, Effect::AddWorktree { .. })));
+        let id = m.tasks.list[first].id;
+        let of = task_space(id);
+        assert_eq!((m.space(), m.front(&of)), (&of, Some(id)));
+        assert_eq!((m.tabs.iter().map(|tab| tab.id).collect::<Vec<_>>(), m.tab_panes()), (tabs.clone(), panes.clone()));
+        m.update(Action::TaskDone { id });
+        assert_eq!((m.tabs.iter().map(|tab| tab.id).collect::<Vec<_>>(), m.tab_panes()), (tabs, panes));
+    }
+
     #[test]
     fn a_new_worktrees_workspace_is_selected_in_its_lists_place() {
         let mut m = Model::default();
@@ -19909,16 +19928,16 @@ mod tests {
         m.update(Action::RepoClick { path: "/code/app".into(), axis: Right });
         let app = m.space().clone();
         let row = |m: &Model| m.spaces.iter().filter(|s| !s.hidden).map(|s| s.of.clone()).collect::<Vec<_>>();
-        // "aaa task" is listed before "app".
-        m.update(Action::OpenCompose { text: "aaa task".into() });
+        // In app's workspace: it joins it, in place.
+        m.update(Action::OpenCompose { text: "zzz task".into() });
         m.update(Action::ComposeEnter);
-        assert_eq!((m.space(), row(&m)), (&task_space(1), vec![Owner::Home, task_space(1), app.clone()]));
-        // From Home, naming the repository: "bbb" after both.
+        assert_eq!((m.workbooks.space_of(&app), row(&m)), (task_space(1), vec![Owner::Home, task_space(1)]));
+        // From Home, naming the repository, "aaa": its own, listed before "app".
         m.update(Action::SpaceOpen { space: Owner::Home });
-        m.update(Action::OpenCompose { text: "bbb >app".into() });
+        m.update(Action::OpenCompose { text: "aaa >app".into() });
         assert!(m.compose_worktree().is_some_and(|choice| choice.new));
         m.update(Action::ComposeEnter);
-        assert_eq!((m.space(), row(&m)), (&task_space(2), vec![Owner::Home, task_space(1), app, task_space(2)]));
+        assert_eq!((m.space(), row(&m)), (&task_space(2), vec![Owner::Home, task_space(2), task_space(1)]));
     }
 
     #[test]
@@ -19980,7 +19999,8 @@ mod tests {
         let effects = m.update(made(&path, &repos).sent_by(Origin::System));
         assert_eq!(started_in(&effects, 1), Some(Some(path.clone())));
         assert_eq!((m.task_worktree(1), m.space_worktree(&of), m.space()), (Some(&*path), Some(&*path), &of));
-        // A second, the same words, a box opened later: its own pair, in a workspace of its own.
+        // A second, the same words, a box opened later: its own pair, joining this workspace; its
+        // default stays the first's.
         m.update(Action::Tick { now: 1 });
         m.update(Action::OpenCompose { text: "fix the zoom".into() });
         m.update(Action::ComposeWorktree { new: Some(true) });
@@ -19991,8 +20011,8 @@ mod tests {
         let effects = m.update(made(&second, &repos).sent_by(Origin::System));
         assert_eq!(started_in(&effects, 2), Some(Some(second.clone())));
         assert_eq!((m.task_worktree(2), m.space_worktree(&of)), (Some(&*second), Some(&*path)));
-        assert_eq!((m.space(), m.space_worktree(&task_space(2))), (&task_space(2), Some(&*second)));
-        // Git refused: the task waits in the checkout it was asked from (task 2's), unstarted; its Start is the user's.
+        assert_eq!((m.space(), m.task_space(2), m.front(&of)), (&of, of.clone(), Some(2)));
+        // Git refused: the task waits in the checkout it was asked from (the workspace's default), unstarted; its Start is the user's.
         m.update(Action::Tick { now: 2 });
         m.update(Action::OpenCompose { text: "deploy".into() });
         m.update(Action::ComposeWorktree { new: Some(true) });
@@ -20015,7 +20035,7 @@ mod tests {
         assert_eq!(m.refusal(&failed, Origin::Socket), Some(repos::USERS_ALONE));
         assert_eq!(m.update(failed.sent_by(Origin::System)), []);
         assert_eq!((m.talk_note(), m.talk_resumes()), (None, Some(false)));
-        assert_eq!(m.agent_dir(&Subject::Task(3)).as_deref(), Some(&*second));
+        assert_eq!(m.agent_dir(&Subject::Task(3)).as_deref(), Some(&*path));
         // A line a client wrote, filed by its ↵: no worktree, nothing started.
         m.update(Action::OpenCompose { text: "theirs".into() }.sent_by(Origin::Socket));
         m.update(Action::ComposeWorktree { new: Some(true) });
@@ -20024,7 +20044,7 @@ mod tests {
     }
 
     /// A branch git has though no checkout lists it (one Done kept, a remote's): the next pair is
-    /// asked for, the workspace still the task's title; refused `RETRIES` times, the task waits.
+    /// asked for, the workspace it joined keeps its name; refused `RETRIES` times, the task waits.
     #[test]
     fn a_branch_git_has_already_asks_for_the_next_pair() {
         let mut m = Model::default();
@@ -20043,13 +20063,13 @@ mod tests {
         let refused =
             |asked: &str| Action::WorktreeFailed { asked: asked.into(), fresh: true, taken: true, repos: branched() };
         let name = |m: &Model| m.workbooks.bound_to(1).and_then(|id| m.workbooks.get(id)).map(|book| book.name.clone());
-        assert_eq!(name(&m).as_deref(), Some("i need help"), "named for the task");
+        assert_eq!(name(&m).as_deref(), Some("app"), "the workspace it joined");
         for _ in 0..worktrees::RETRIES {
             let (next, at) = added(&m.update(refused(&path).sent_by(Origin::System))).expect("the next pair");
             assert!(next != branch && next.split('-').count() == 2, "{next} after {branch}");
             assert_eq!(at, format!("{root}/app/{next}"));
             assert_eq!(m.talk_note(), Some(format!("making its worktree {next}…")));
-            assert_eq!(name(&m).as_deref(), Some("i need help"));
+            assert_eq!(name(&m).as_deref(), Some("app"));
             (branch, path) = (next, at);
         }
         assert_eq!(added(&m.update(refused(&path).sent_by(Origin::System))), None, "waits in its checkout");
@@ -22344,6 +22364,7 @@ mod tests {
             asked: String::new(),
             root: String::new(),
             removed: true,
+            own: true,
         });
         let groups = m.project_groups(0);
         let names: Vec<_> =

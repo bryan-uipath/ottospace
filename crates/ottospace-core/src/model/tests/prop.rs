@@ -914,8 +914,8 @@ impl Gen<'_> {
                 let branch = self.name(WORDS);
                 let root = self.rng.pick(&["/w", "/w", "/elsewhere"]).to_string();
                 let path = if self.rng.coin() { format!("{root}/app/{branch}") } else { self.name(CWDS) };
-                let removed = self.rng.coin();
-                tasks::Made { repo: self.name(DIRS), branch, asked: path.clone(), path, root, removed }
+                let (removed, own) = (self.rng.coin(), self.rng.coin());
+                tasks::Made { repo: self.name(DIRS), branch, asked: path.clone(), path, root, removed, own }
             }),
             agent: self.rng.coin().then(|| self.name(AGENTS)),
             persona: self.rng.coin().then(|| self.name(AGENTS)),

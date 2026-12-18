@@ -11154,9 +11154,11 @@ fn the_new_task_box_makes_a_new_worktree_and_starts_the_task_there() {
     assert_eq!(chosen["compose_worktree"]["new"], true);
     let said = "↵ start · ⌘⇧↵ later · ⌃G editor · Esc";
     assert_eq!(chosen["compose_status"], said);
-    let was = space(&chosen)["of"].clone();
+    let count = |reply: &Value| reply["spaces"].as_array().map_or(0, Vec::len);
+    let before = count(&chosen);
 
-    // ↵: a new workspace, selected; the worktree is made, the agent starts there, its default follows it.
+    // ↵: it joins the repository's workspace, in place; the worktree is made, the agent starts
+    // there, the default of that workspace of one task follows it.
     otto.user_key("enter");
     let started = |dir: String| {
         let bin = bin.clone();
@@ -11166,12 +11168,10 @@ fn the_new_task_box_makes_a_new_worktree_and_starts_the_task_there() {
     assert!(Path::new(&made).join(".git").is_file(), "no worktree at {made}");
     let state = otto.call(json!({"cmd": "state"}));
     assert_eq!(space(&state)["worktree"], json!(made), "{}", space(&state));
-    // Named for the task, not its branch.
+    // No workspace made for it.
     let books = state["workbooks"].as_array().cloned().unwrap_or_default();
-    assert!(books.iter().any(|b| b["name"] == "Fix the zoom"), "{books:?}");
-    let spaces = state["spaces"].as_array().cloned().unwrap_or_default();
-    let stays = spaces.iter().any(|s| s["of"] == was && s["selected"] == false && s["worktree"] == json!(app));
-    assert!(stays, "the repository's workspace stays as it was: {spaces:?}");
+    assert!(!books.iter().any(|b| b["name"] == "Fix the zoom"), "{books:?}");
+    assert_eq!(count(&state), before, "{}", state["spaces"]);
     let listed = state["state"]["repos"][0]["worktrees"].as_array().cloned().unwrap_or_default();
     assert!(listed.iter().any(|w| w["path"] == made && w["branch"] == json!(branch)), "{listed:?}");
 

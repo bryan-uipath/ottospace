@@ -386,6 +386,14 @@ pub struct Made {
     pub root: String,
     #[serde(default)]
     pub removed: bool,
+    /// Its task got a workspace of its own for it, which Done closes; false: it joined one.
+    #[serde(default = "own_space")]
+    pub own: bool,
+}
+
+/// Before joining, every made worktree's task had a workspace of its own.
+fn own_space() -> bool {
+    true
 }
 
 /// Also the shape of a task's file on disk; fields a hand-written file leaves out take a default.
