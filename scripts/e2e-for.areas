@@ -45,6 +45,7 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 ^crates/ottospace-mac/(examples|swift)/                                      -
 ^crates/ottospace-link/                                                       -
 ^crates/ottospace-worker-core/                                                -
+^crates/ottospace-worker/                                                     -
 
 # Reaches every test.
 ^Cargo\.(toml|lock)$|/Cargo\.toml$|^\.cargo/|^\.config/nextest\.toml$|^rust-toolchain   ALL
