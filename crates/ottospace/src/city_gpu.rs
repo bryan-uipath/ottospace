@@ -1090,7 +1090,7 @@ fn perches(scene: &Scene) -> Vec<[f32; 21]> {
             roof.min[1],
             None,
         ));
-        let Some((_, end)) = scene.beam(i).filter(|(_, end)| end[1] > top) else { continue };
+        let Some(end) = scene.agent_tip(i).filter(|end| end[1] > top) else { continue };
         let (x, z, w) = ((b.min[0] + b.max[0]) / 2., (b.min[2] + b.max[2]) / 2., side * SHAFT / 2.);
         let shaft = Block { min: [x - w, top, z - w], max: [x + w, end[1], z + w], ..*b };
         let hue = ottospace_core::palette::dim(colour, 0xffffff);

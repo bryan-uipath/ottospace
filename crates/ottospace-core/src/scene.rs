@@ -708,12 +708,21 @@ impl Scene {
         Some((foot, up(highest_inside(&inside, beam))))
     }
 
-    /// Each agent's mark, given the box it is at (none: no file known, or a file not in the
-    /// city). Over a box: at its beam's end (`beam`), where a lit building's beam has its dot.
-    /// At none (most of an agent's work is shell lines): hovering over the buildings, above the
-    /// point the camera looks at (the city's middle, moved by a pan), as high as a beam rises. Several at one place are fanned in the order given.
+    /// A short shaft even when zoomed in. Only the roof and camera matter.
+    pub fn agent_tip(&self, i: usize) -> Option<[f32; 3]> {
+        let camera = self.camera?;
+        let roof = self.blocks.get(i).filter(|b| b.kind != Kind::Ground)?.top();
+        let matrix = camera.matrix();
+        let project = |p| camera.project_by(&matrix, p);
+        let floor = (project(roof)?.1 - 0.06).max(MARGIN);
+        let up = |h| [roof[0], roof[1] + h, roof[2]];
+        let inside = |h| project(up(h)).is_some_and(|(_, y)| y >= floor);
+        Some(up(highest_inside(&inside, camera.far)))
+    }
+
+    /// Agents fan out over their roof or, without a file, over the camera target.
     pub fn marks(&self, at: &[Option<usize>]) -> Vec<Mark> {
-        let over: Vec<Option<usize>> = at.iter().map(|i| i.filter(|i| self.beam(*i).is_some())).collect();
+        let over: Vec<_> = at.iter().map(|i| i.and_then(|i| Some((i, self.agent_tip(i)?)))).collect();
         let hover = self.camera.filter(|_| over.contains(&None)).map(|camera| {
             let m = camera.target;
             let up = |h: f32| [m[0], m[1] + h, m[2]];
@@ -722,9 +731,13 @@ impl Scene {
         });
         (over.iter().enumerate())
             .map(|(n, here)| {
-                let point = here.and_then(|i| self.beam(i)).map(|(_, end)| end).or(hover).unwrap_or_default();
+                let point = here.map(|(_, end)| end).or(hover).unwrap_or_default();
                 let k = over[..n].iter().filter(|other| *other == here).count();
-                Mark { over: *here, at: point, fan: (k, over.iter().filter(|other| *other == here).count()) }
+                Mark {
+                    over: here.map(|(i, _)| i),
+                    at: point,
+                    fan: (k, over.iter().filter(|other| *other == here).count()),
+                }
             })
             .collect()
     }
@@ -1212,7 +1225,14 @@ mod tests {
         let s = scene(&many(), &[], 1.6, &View::default());
         let (a, b) = (s.blocks.len() - 1, s.blocks.len() - 5);
         let marks = s.marks(&[Some(a), None, Some(b), Some(a), None, Some(0)]);
-        let end = |i: usize| s.beam(i).unwrap().1;
+        let end = |i: usize| {
+            let camera = s.camera.unwrap();
+            let roof = s.blocks[i].top();
+            let end = s.agent_tip(i).unwrap();
+            let rise = camera.project(roof).unwrap().1 - camera.project(end).unwrap().1;
+            assert!((rise - 0.06).abs() < 0.001, "{rise}");
+            end
+        };
         assert_eq!((marks[0].over, marks[0].at, marks[0].fan), (Some(a), end(a), (0, 2)));
         assert_eq!((marks[3].over, marks[3].at, marks[3].fan), (Some(a), end(a), (1, 2)));
         assert_eq!((marks[2].at, marks[2].fan), (end(b), (0, 1)));
