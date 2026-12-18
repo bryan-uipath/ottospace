@@ -3912,7 +3912,8 @@ fn check(m: &Model) -> Result<(), String> {
         m.sidebar == Some(Section::History) || m.rail_focus == Some(zones::RailFocus::Left(Section::History));
     ensure!(!history_shown || m.history.on, "the History section with no sessions read");
     let newest: Vec<_> = m.history.listed.iter().map(|s| std::cmp::Reverse(s.last_activity)).collect();
-    ensure!(newest.is_sorted() && newest.len() <= crate::history::MAX_HISTORY, "history out of order");
+    ensure!(newest.is_sorted() && newest.len() <= crate::history::MAX_READ, "history out of order");
+    ensure!(m.history_shown().len() <= crate::history::MAX_HISTORY, "history rows over the cap");
 
     // The Calendar is open, or has the rail's keyboard, only while a feed is set.
     let calendar_shown =
@@ -4957,11 +4958,13 @@ fn but_talks(m: &Model, (panes, tabs): &PanesHeld) -> PanesHeld {
 }
 
 /// The panes held now, less the city a new task opened beside its conversation
-/// (`city_beside_task`): a start moves no pane but adds that one.
+/// (`city_beside_task`): a start moves no pane but adds that one. Two new cities: neither is.
 fn started_panes(m: &Model, (before, _): &PanesHeld) -> PanesHeld {
-    let new_city = |id: &PaneId| {
+    let city = |id: &PaneId| {
         m.city_beside_task && m.pane(*id).is_some_and(|p| p.kind == Kind::City) && !before.iter().any(|p| p.id == *id)
     };
+    let one = m.panes.iter().filter(|p| city(&p.id)).count() == 1;
+    let new_city = |id: &PaneId| one && city(id);
     let panes = m.panes.iter().filter(|p| !new_city(&p.id)).cloned().collect();
     let tabs =
         tab_panes_by_id(m).into_iter().map(|(tab, ids)| (tab, ids.into_iter().filter(|id| !new_city(id)).collect()));

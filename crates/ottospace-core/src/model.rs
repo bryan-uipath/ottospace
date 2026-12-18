@@ -10427,7 +10427,10 @@ impl Model {
                 }
             }
             Action::SetHistory { on, listed } => {
+                // A read reorders rows (a session at work goes first): list mode stays on its session.
+                let kept = self.list_row();
                 self.history.set(on, listed);
+                self.list_back(kept);
                 if !on {
                     self.section_gone(Section::History);
                 }
@@ -13576,7 +13579,8 @@ impl Model {
 
     /// The History section's sessions as drawn: those the user hid left out.
     pub fn history_shown(&self) -> Vec<&crate::sessions::Found> {
-        self.history.listed.iter().filter(|s| !self.is_hidden(&s.runner, &s.id)).collect()
+        let shown = self.history.listed.iter().filter(|s| !self.is_hidden(&s.runner, &s.id));
+        shown.take(crate::history::MAX_HISTORY).collect()
     }
 
     /// True if the user hid the session and it stays hidden: until it asks again in a new turn,

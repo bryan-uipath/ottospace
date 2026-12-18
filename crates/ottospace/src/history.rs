@@ -2,31 +2,49 @@
 //! on a thread of its own while the section is open (the poller's listing, `sessions::list`), and
 //! drawn newest first. Read-only; a row opens nothing yet (`docs/ai/history.md`).
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use gpui::{AnyView, Context, IntoElement, ParentElement, Styled, div, prelude::*, rgb};
 use ottospace_core::features::Feature;
 use ottospace_core::history::Row;
 use ottospace_core::sessions::Found;
+use ottospace_core::tasks::Group;
 use ottospace_core::{Action, Origin, Section, projects, theme};
-use ottospace_sessions::SessionReader;
+use ottospace_sessions::{ConfigDirs, SessionReader};
 
 use crate::{Mark, Workspace, config, cut_text, home, mark, now_ms, progress, rect, repos, row_meta, sidebar_row};
 
-/// The reader thread, and when it was last asked.
+/// The reader thread (started at the first read), and when it was last asked.
 pub struct Reader {
-    /// `None`: no session is read (`"sessions": false`, or a test run that names no folder).
+    /// Sessions are read: not with `"sessions": false`, nor in a test run that names no folder.
+    on: bool,
+    /// Where they are read, until the thread takes them.
+    dirs: Option<ConfigDirs>,
     asks: Option<Sender<u64>>,
-    reads: Receiver<Vec<Found>>,
+    reads: Option<Receiver<Vec<Found>>>,
+    /// The section is open: an ask queued behind a slow listing is dropped once it closes.
+    shown: Arc<AtomicBool>,
     last: Option<u64>,
     open: bool,
 }
 
 impl Reader {
     pub fn new() -> Self {
-        let (done, reads) = channel();
-        let asks = config::session_dirs().map(|dirs| {
+        let shown = Arc::new(AtomicBool::new(false));
+        let dirs = config::session_dirs();
+        Self { on: dirs.is_some(), dirs, asks: None, reads: None, shown, last: None, open: false }
+    }
+
+    /// Asks for a read, starting the thread the first time.
+    fn ask(&mut self, now: u64) {
+        if self.asks.is_none()
+            && let Some(dirs) = self.dirs.take()
+        {
             let (asks, inbox) = channel::<u64>();
+            let (done, reads) = channel();
+            let shown = self.shown.clone();
             std::thread::spawn(move || {
                 // Kept across reads: each runner caches the heads it read.
                 let readers = ottospace_sessions::readers(&dirs);
@@ -36,27 +54,32 @@ impl Reader {
                     while let Ok(newer) = inbox.try_recv() {
                         now = newer;
                     }
+                    if !shown.load(Ordering::Relaxed) {
+                        continue;
+                    }
                     if done.send(read(&runners, now)).is_err() {
                         return;
                     }
                     ottospace_mac::wake::post();
                 }
             });
-            asks
-        });
-        Self { asks, reads, last: None, open: false }
+            (self.asks, self.reads) = (Some(asks), Some(reads));
+        }
+        if let Some(asks) = &self.asks {
+            let _ = asks.send(now);
+        }
     }
 }
 
 /// Every session of the listed repositories and worktrees, newest first, with its title and model
-/// for the first `MAX_HISTORY` (each read from its file's end, again only when it changed).
+/// for the first `MAX_READ` (each read from its file's end, again only when it changed).
 fn read(runners: &[&dyn SessionReader], now: u64) -> Vec<Found> {
     let (checkouts, sessions) = crate::sessions::list(runners, &repos::scan());
     let placed = sessions.iter().filter_map(|(runner, session)| {
         let repo = crate::sessions::repo_of(&checkouts, session)?;
         Some((*runner, session, repo))
     });
-    let found = placed.take(ottospace_core::history::MAX_HISTORY).map(|(runner, session, repo)| Found {
+    let found = placed.take(ottospace_core::history::MAX_READ).map(|(runner, session, repo)| Found {
         title: runner.title(session),
         model: runner.model(session),
         ..crate::sessions::as_found(session, repo, now)
@@ -68,19 +91,20 @@ impl Workspace {
     /// Whether sessions are read to the core, and a read while the section is open: on its
     /// opening, then every 10 s (`projects::due`).
     pub(crate) fn tick_history(&mut self, window: &gpui::Window, cx: &mut Context<Self>) {
-        let on = self.history.asks.is_some();
+        let on = self.history.on;
         if on != self.model.history.on {
             self.dispatch(Action::SetHistory { on, listed: Vec::new() }, Origin::System, window, cx);
         }
         let open = self.model.sidebar == Some(Section::History);
         let opened = open && !self.history.open;
         self.history.open = open;
+        self.history.shown.store(open, Ordering::Relaxed);
         let now = now_ms();
-        if let Some(asks) = self.history.asks.as_ref().filter(|_| projects::due(open, opened, self.history.last, now)) {
+        if on && projects::due(open, opened, self.history.last, now) {
             self.history.last = Some(now);
-            let _ = asks.send(now);
+            self.history.ask(now);
         }
-        let reads: Vec<Vec<Found>> = self.history.reads.try_iter().collect();
+        let reads: Vec<Vec<Found>> = self.history.reads.iter().flat_map(|reads| reads.try_iter()).collect();
         if let Some(listed) = reads.into_iter().last() {
             self.dispatch(Action::SetHistory { on, listed }, Origin::System, window, cx);
             cx.notify();
@@ -96,8 +120,12 @@ impl Workspace {
             div().px_2().text_xs().text_color(rgb(theme::MUTED)).child(hint)
         });
         let drawn = rows.into_iter().enumerate().map(|(at, row)| {
-            let color =
-                if row.active { theme::task(ottospace_core::tasks::Group::Running) } else { theme::BORDER_STRONG };
+            // As Elsewhere's: amber while it needs you, lit while it works.
+            let color = match (row.waits_for, row.active) {
+                (Some(_), _) => theme::task(Group::NeedsYou),
+                (None, true) => theme::task(Group::Running),
+                (None, false) => theme::BORDER_STRONG,
+            };
             let card = row.clone();
             sidebar_row(("past", at), self.model.list == Some(at))
                 .child(home::dot(color))
