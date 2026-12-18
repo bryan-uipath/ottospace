@@ -119,6 +119,12 @@ fn vs(@builtin(vertex_index) i: u32, @location(0) lo: vec3<f32>, @location(1) hi
     return out;
 }
 
+// The streets and buildings share a palette. The grid fades across a wider span.
+fn synthwave(p: vec2<f32>, span: f32) -> vec3<f32> {
+    let hue = smoothstep(-span, span, p.x - 0.32 * p.y);
+    return mix(vec3(0.12, 0.83, 0.92), vec3(0.91, 0.13, 0.56), hue);
+}
+
 @fragment
 fn fs(in: Out) -> @location(0) vec4<f32> {
     // Edges: on the face's two axes, pixels to its nearest edge and its size in pixels. A face
@@ -142,9 +148,7 @@ fn fs(in: Out) -> @location(0) vec4<f32> {
     var colour = mix(select(in.colour, in.cap.rgb, capped), edge, line);
     // Light pools around the corners of the dark terraces. File hues still identify their folders.
     if frame.fog.w > 0. && in.lit == 0. && in.alpha >= 0.75 {
-        let ice = vec3(0.04, 1., 0.97);
-        let pink = vec3(1., 0.06, 0.51);
-        let tint = mix(ice, pink, smoothstep(-0.36, 0.36, in.world.x - 0.8 - 0.32 * (in.world.z - 0.5)));
+        let tint = synthwave(in.world.xz - vec2(0.8, 0.5), 0.50);
         let rim = 1. - smoothstep(0., 5., to_edge);
         let roof = in.axis == 1u;
         if in.sides < 1. {
@@ -210,8 +214,7 @@ fn fs_grid(in: GridOut) -> @location(0) vec4<f32> {
     if frame.fog.w > 0. {
         // World-space colour washes stay put through a turn. The line cores approach white.
         let p = in.world.xz - vec2(0.8, 0.5);
-        let hue = smoothstep(-0.84, 0.84, p.x - 0.32 * p.y);
-        let neon = mix(vec3(0.03, 0.98, 1.), vec3(1., 0.055, 0.49), hue);
+        let neon = synthwave(p, 1.05);
         let d = min(to.x, to.y);
         let core = 1. - smoothstep(0.25, 1.65, d);
         let halo = 1. / (1. + 0.18 * d * d);
