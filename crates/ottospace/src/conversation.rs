@@ -619,14 +619,14 @@ impl Workspace {
             command.env_remove("ANTHROPIC_API_KEY");
         }
         let name = runner.name();
-        let driver: Box<dyn Process> = Box::new(Driver::spawn(command, wire).map_err(|err| format!("{name}: {err}"))?);
+        let driver = Driver::spawn(command, wire).map_err(|err| format!("{name}: {err}"))?;
         if let Some(text) = prompt {
             driver.send(Input::Send { text, images }).map_err(|err| format!("{name}: {err}"))?;
         }
         let model = model.unwrap_or_else(|| name.into());
         let given = session.clone().map(|id| (runner, id));
         let (tickets, since, cwd) = (Vec::new(), Instant::now(), dir.map(str::to_string));
-        let native = Native { driver, tickets, next: 0, since, model, session: given, cwd, pass };
+        let native = Native { driver: Box::new(driver), tickets, next: 0, since, model, session: given, cwd, pass };
         self.drawer.native.insert(subject.clone(), native);
         Ok(session)
     }
