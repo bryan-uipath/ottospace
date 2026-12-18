@@ -31,6 +31,8 @@ mod paths;
 #[cfg(target_os = "macos")]
 mod run;
 #[cfg(target_os = "macos")]
+mod screen;
+#[cfg(target_os = "macos")]
 mod signin;
 #[cfg(target_os = "macos")]
 mod tree;
