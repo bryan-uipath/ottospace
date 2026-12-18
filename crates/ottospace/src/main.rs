@@ -9980,9 +9980,9 @@ Open the conversation (⌘⇧R)"
                 (Glyph::App { name }, _) if self.icons.contains_key(name) => {
                     Some(img(self.icons[name].clone()).size(px(16.)).flex_none().into_any_element())
                 }
-                // Its tasks' badges, the most urgent first and on top of the next.
+                // Its tasks' badges, the one in front first and on top, the others dimmed behind it.
                 (Glyph::Tasks, _) => {
-                    let tasks = self.model.space_badges(&of);
+                    let tasks = self.model.space_stack(&of);
                     // The first (most urgent) carries the space's activity when no badge drawn says it.
                     let space = self.model.space_activity(&of);
                     let badges: Vec<Div> = tasks
@@ -9998,8 +9998,10 @@ Open the conversation (⌘⇧R)"
                     // Each 11 points right of the one before; drawn last to first, so the first is on top.
                     let width = 18. + 11. * badges.len().saturating_sub(1) as f32;
                     let placed = badges.into_iter().enumerate().rev();
-                    let placed =
-                        placed.map(|(at, badge)| div().absolute().top_0().left(px(11. * at as f32)).child(badge));
+                    let behind = |at: usize| if at > 0 { 0.5 } else { 1. };
+                    let placed = placed.map(|(at, badge)| {
+                        div().absolute().top_0().left(px(11. * at as f32)).opacity(behind(at)).child(badge)
+                    });
                     Some(div().relative().flex_none().w(px(width)).h(px(18.)).children(placed).into_any_element())
                 }
                 // A workspace, or a task's whose tasks are all done: a quiet dot, lit as a checkout's
@@ -10087,6 +10089,30 @@ Open the conversation (⌘⇧R)"
                 }
                 _ => None,
             };
+            // The selected space's tasks, two or more: `3 tasks ▾`, a menu to put one in front.
+            let picks = self.model.space_picks(&of).len();
+            let tasks = (on && picks > 1).then(|| {
+                let row = MenuOf::SpaceTasks(of.clone());
+                let open = self.model.row_menu().is_some_and(|(menu, _)| menu.row == row);
+                div()
+                    .id("space-tasks")
+                    .flex_none()
+                    .px_1p5()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(rgb(theme::BORDER_STRONG))
+                    .text_xs()
+                    .text_color(rgb(theme::MUTED))
+                    .when(open, |d| d.bg(rgb(theme::SELECTED)))
+                    .hover(|s| s.bg(rgb(theme::SELECTED)).text_color(rgb(theme::TEXT)))
+                    .child(format!("{picks} tasks ▾"))
+                    .child(self.controls.mark("space-tasks"))
+                    .tooltip(|_, cx| AnyView::from(cx.new(|_| Tooltip("This workspace's tasks (⌘⌥] / ⌘⌥[)".into()))))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation(); // not a click on the space
+                        this.open_row_menu(row.clone(), false, window, cx);
+                    }))
+            });
             // The header's … goes to the row's right (`tail`), by its + and split buttons.
             let dots = if on && header {
                 tail.borrow_mut().extend(dots.map(IntoElement::into_any_element));
@@ -10167,6 +10193,7 @@ Open the conversation (⌘⇧R)"
                     (count > 1 && !small)
                         .then(|| div().flex_none().text_xs().text_color(rgb(theme::MUTED)).child(count.to_string())),
                 )
+                .children(tasks)
                 .children(dots)
                 // Narrow, only the selected keeps its ×, as Chrome's tabs.
                 .children(hide)
