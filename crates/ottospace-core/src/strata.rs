@@ -48,12 +48,47 @@ pub struct Level {
 pub struct History {
     pub files: HashMap<String, Vec<Level>>,
     pub span: (u64, u64),
+    /// Totals only for files whose oldest levels had to be dropped.
+    pub clipped: HashMap<String, (usize, usize)>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Layer {
+    Hotspots(std::num::NonZeroUsize),
+    Fixes(std::num::NonZeroUsize),
+}
+
+fn fixes(levels: &[Level]) -> usize {
+    levels.iter().filter(|l| l.change == Some(Change::Fix)).count()
+}
+
+impl Layer {
+    pub fn tint(self, history: &History, path: &str, levels: &[Level]) -> u32 {
+        let totals = history.clipped.get(path);
+        let (count, min, colour) = match self {
+            Self::Hotspots(min) => (totals.map_or(levels.len(), |t| t.0), min, 0xfbbf24),
+            Self::Fixes(min) => (totals.map_or_else(|| fixes(levels), |t| t.1), min, 0xfb5265),
+        };
+        if count >= min.get() { colour } else { 0x344357 }
+    }
+}
+
+#[test]
+fn layers_count_before_clipping() {
+    let log = "\x012\tfeat: new\0a\0".repeat(120) + &"\x011\tfix: old\0a\0".repeat(30);
+    let h = history(&log);
+    let levels = &h.files["a"];
+    assert_eq!(levels.len(), 120);
+    assert_eq!(Layer::Fixes(30.try_into().unwrap()).tint(&h, "a", levels), 0xfb5265);
+    assert_eq!(Layer::Hotspots(150.try_into().unwrap()).tint(&h, "a", levels), 0xfbbf24);
+    assert_eq!(Layer::Hotspots(151.try_into().unwrap()).tint(&h, "a", levels), 0x344357);
 }
 
 /// From `git log -z --name-only --format=%x01%ct%x09%s`: each commit a `\x01`, its time, a tab
 /// and its subject, then a new line and the paths it changed, each ended by a NUL.
 pub fn history(log: &str) -> History {
-    let mut history = History { files: HashMap::new(), span: (u64::MAX, 0) };
+    let mut history = History { span: (u64::MAX, 0), ..History::default() };
     let (mut commit, mut first): (Option<Level>, bool) = (None, false);
     for said in log.split('\0') {
         // The new line is git's, before a commit's first path only.
@@ -70,7 +105,10 @@ pub fn history(log: &str) -> History {
     }
     // Newest first by time, as the owner's city sorts them: a commit's clock may be behind its parent's.
     // No more than a file stands, the newest: a city draws no more.
-    for levels in history.files.values_mut() {
+    for (path, levels) in &mut history.files {
+        if levels.len() > crate::scene::LEVELS as usize {
+            history.clipped.insert(path.clone(), (levels.len(), fixes(levels)));
+        }
         levels.sort_by(|a, b| b.at.cmp(&a.at));
         levels.truncate(crate::scene::LEVELS as usize);
     }

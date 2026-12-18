@@ -1159,7 +1159,7 @@ pub(crate) mod tests {
                     .map(move |c| Level { at: c, change: kinds[c as usize % 5] })
             };
             let paths = files.iter().enumerate().map(|(i, (path, _))| (path.clone(), levels(i as u64).collect()));
-            let history = History { files: paths.collect(), span: (1, 25) };
+            let history = History { files: paths.collect(), span: (1, 25), ..History::default() };
             let started = std::time::Instant::now();
             let plan = atlas::atlas(&atlas::repo_with(&files, &history));
             let laid = started.elapsed();

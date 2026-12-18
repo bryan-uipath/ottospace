@@ -272,6 +272,10 @@ pub fn repo(files: &[(String, u64)]) -> Node {
 /// its colour (`strata::colour`, its age through the history), as tall (`scene::height`): at most
 /// `scene::LEVELS`, and fewer for all if the city's would be more than `MOST_LEVELS`.
 pub fn repo_with(files: &[(String, u64)], history: &History) -> Node {
+    repo_layer(files, history, None)
+}
+
+pub fn repo_layer(files: &[(String, u64)], history: &History, layer: Option<strata::Layer>) -> Node {
     let mut root = Folder::default();
     for (path, lines) in files {
         let mut parts: Vec<&str> = path.split('/').filter(|part| !part.is_empty()).collect();
@@ -283,7 +287,13 @@ pub fn repo_with(files: &[(String, u64)], history: &History) -> Node {
     let most = most_levels(&files.iter().map(|(path, _)| levels(path).len()).collect::<Vec<_>>());
     let (oldest, span) = (history.span.0, history.span.1.saturating_sub(history.span.0).max(1));
     let age = |at: u64| at.saturating_sub(oldest) as f32 / span as f32;
-    root.node("", "", &|id| levels(id).iter().take(most).map(|l| strata::colour(l.change, age(l.at))).collect())
+    root.node("", "", &|id| {
+        let levels = levels(id);
+        match layer {
+            Some(layer) => vec![layer.tint(history, id, levels); levels.len().min(most)],
+            None => levels.iter().take(most).map(|l| strata::colour(l.change, age(l.at))).collect(),
+        }
+    })
 }
 
 /// The levels drawn in a city at most: boxes for the GPU, one each.
@@ -383,6 +393,7 @@ mod tests {
         let history = crate::strata::History {
             files: [("archives/a.md".to_string(), vec![crate::strata::Level { change: None, at: 0 }])].into(),
             span: (0, 1),
+            ..History::default()
         };
         let plain = atlas(&repo_with(&of, &history));
         let small = atlas(&quieted(repo_with(&of, &history), &|id| id == "archives"));
