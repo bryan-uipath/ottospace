@@ -5493,6 +5493,7 @@ impl Workspace {
             // The History section (`history`): `on` while sessions are read, and each row's runner,
             // `last_activity`, `titled` and rect. Never a title, model or path.
             "history_bar": self.history_bar(),
+            "history_usage": self.history_usage(),
             "agents_bar": self.agents_bar(),
             // The Changes section (`changes`): `on`, `checkout` while the workspace has one Repos
             // lists, `pr`, the branch's read, and each row's area, status, `read` and rect. Never a path.

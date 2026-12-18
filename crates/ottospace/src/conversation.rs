@@ -1583,7 +1583,8 @@ impl Workspace {
             .text_color(rgb(theme::MUTED));
         // History's look: nothing to take over.
         if self.model.history_inspects(subject) {
-            return banner.child(div().flex_1().min_w_0().child("Read-only: from History."));
+            let line = div().w_full().min_w_0().child("Read-only: from History.");
+            return banner.flex_col().items_start().gap_1().child(line).children(self.history_usage_strip(subject));
         }
         let ready = self.model.take_over_ready(subject);
         // Not ready: the line says how, by the runner's spec. One that records its holder

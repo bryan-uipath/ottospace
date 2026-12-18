@@ -191,6 +191,7 @@ import type {
   RoutinesBar,
   SkillsBar,
   HistoryBar,
+  HistoryUsage,
   HistoryRow,
   AgentsBar,
   AgentRow,
@@ -2116,6 +2117,24 @@ function historyBar(value: unknown, at: string): HistoryBar {
   return { on: bool(o.on, `${at}.on`), rows: list(historyRow)(o.rows, `${at}.rows`) };
 }
 
+function historyUsage(value: unknown, at: string): HistoryUsage {
+  const o = fields(value, at);
+  return {
+    models: num(o.models, `${at}.models`),
+    sub_models: num(o.sub_models, `${at}.sub_models`),
+    fresh: num(o.fresh, `${at}.fresh`),
+    cached: num(o.cached, `${at}.cached`),
+    cache_write: orNull(num)(o.cache_write, `${at}.cache_write`),
+    output: num(o.output, `${at}.output`),
+    steps: num(o.steps, `${at}.steps`),
+    compactions: num(o.compactions, `${at}.compactions`),
+    skill_calls: num(o.skill_calls, `${at}.skill_calls`),
+    context: orNull(num)(o.context, `${at}.context`),
+    window: orNull(num)(o.window, `${at}.window`),
+    rect: orNull(rect)(o.rect, `${at}.rect`),
+  };
+}
+
 function historyRow(value: unknown, at: string): HistoryRow {
   const o = fields(value, at);
   return {
@@ -3502,6 +3521,7 @@ export function snapshot(value: unknown): Snapshot {
     routines_bar: routinesBar(o.routines_bar, "routines_bar"),
     skills_bar: skillsBar(o.skills_bar, "skills_bar"),
     history_bar: historyBar(o.history_bar, "history_bar"),
+    history_usage: orNull(historyUsage)(o.history_usage, "history_usage"),
     agents_bar: agentsBar(o.agents_bar, "agents_bar"),
     changes_bar: changesBar(o.changes_bar, "changes_bar"),
     // Null from an older build with `decision_sources` off.

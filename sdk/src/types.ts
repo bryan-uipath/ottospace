@@ -1313,6 +1313,28 @@ export interface HistoryBar {
   rows: HistoryRow[];
 }
 
+/** The tokens of the session History's look shows. Numbers only: never a model's or skill's name. */
+export interface HistoryUsage {
+  /** The main loop's models, and the sub-agents'. */
+  models: number;
+  sub_models: number;
+  /** Prompt tokens neither read from nor written to the cache. */
+  fresh: number;
+  cached: number;
+  /** Null: not recorded (Codex). */
+  cache_write: number | null;
+  output: number;
+  /** The main loop's requests, and its compactions. */
+  steps: number;
+  compactions: number;
+  skill_calls: number;
+  /** The context after the last request, and the window when known. */
+  context: number | null;
+  window: number | null;
+  /** Where its strip was drawn. */
+  rect: Rect | null;
+}
+
 export interface HistoryRow {
   /** Its runner: `claude`, `codex`. */
   runner: string;
@@ -2975,6 +2997,8 @@ export interface Snapshot {
   routines_bar: RoutinesBar;
   skills_bar: SkillsBar;
   history_bar: HistoryBar;
+  /** Null while History's look shows no tallied session. */
+  history_usage: HistoryUsage | null;
   agents_bar: AgentsBar;
   changes_bar: ChangesBar;
   /** Decisions filed from any source. Null only from an older build with `decision_sources` off. */

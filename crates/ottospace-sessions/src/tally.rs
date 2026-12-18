@@ -10,6 +10,16 @@ use crate::{Cursor, Event, SessionRef, Usage, What};
 
 /// A model's name when a request did not say it.
 pub const UNKNOWN: &str = "unknown";
+/// The most main-loop requests kept in `Tally::steps`: those after are summed, not listed.
+pub const MAX_STEPS: usize = 5000;
+
+/// One main-loop request: when, the context it used (prompt and reply) and its reply's tokens.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Step {
+    pub at: u64,
+    pub context: u64,
+    pub output: u64,
+}
 
 /// Tokens of a session's model requests, summed.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -21,14 +31,26 @@ pub struct Tally {
     pub window: Option<u64>,
     /// The folder the main loop last recorded working in.
     pub cwd: Option<PathBuf>,
+    /// The main loop's requests, oldest first, at most `MAX_STEPS`.
+    pub steps: Vec<Step>,
+    /// Each main-loop compaction, as how many `steps` came before it.
+    pub compactions: Vec<usize>,
+    /// `Skill` calls (not `ToolSearch`), sub-agents' too, by the skill's label (`station::name`).
+    pub skills: BTreeMap<String, u32>,
 }
 
 impl Tally {
     /// Adds one event. `sub`: it is a sub-agent's.
     pub fn apply(&mut self, event: &Event, sub: bool) {
         // After a compaction the context holds what it says, as `Snapshot` has it.
-        if let (What::Compaction { tokens_after: Some(after) }, false) = (&event.what, sub) {
-            self.context = Some(*after);
+        if let (What::Compaction { tokens_after }, false) = (&event.what, sub) {
+            self.context = tokens_after.or(self.context);
+            self.compactions.push(self.steps.len());
+        }
+        if let What::ToolStart { tool, summary, .. } = &event.what
+            && tool == "Skill"
+        {
+            *self.skills.entry(summary.clone()).or_default() += 1;
         }
         if let (What::Cwd { cwd }, false) = (&event.what, sub) {
             self.cwd = Some(cwd.clone());
@@ -39,9 +61,17 @@ impl Tally {
         sum.input = sum.input.saturating_add(usage.input);
         sum.output = sum.output.saturating_add(usage.output);
         sum.cached = sum.cached.saturating_add(usage.cached);
+        // Known once any request says it: Codex's stay None.
+        if let Some(written) = usage.cache_write {
+            sum.cache_write = Some(sum.cache_write.unwrap_or(0).saturating_add(written));
+        }
         if !sub {
-            self.context = Some(usage.input.saturating_add(usage.output));
+            let context = usage.input.saturating_add(usage.output);
+            self.context = Some(context);
             self.window = window.or(self.window);
+            if self.steps.len() < MAX_STEPS {
+                self.steps.push(Step { at: event.at, context, output: usage.output });
+            }
         }
     }
 }
@@ -119,13 +149,54 @@ mod tests {
 
     #[test]
     fn a_compaction_sets_the_context_and_a_sub_agents_does_not() {
-        let step =
-            What::ModelStep { model: None, usage: Some(Usage { input: 90, output: 10, cached: 0 }), window: None };
+        let step = What::ModelStep {
+            model: None,
+            usage: Some(Usage { input: 90, output: 10, ..Usage::default() }),
+            window: None,
+        };
         let mut tally = Tally::default();
         tally.apply(&Event { at: 1, what: step }, false);
         tally.apply(&Event { at: 2, what: What::Compaction { tokens_after: Some(30) } }, true);
         assert_eq!(tally.context, Some(100));
         tally.apply(&Event { at: 3, what: What::Compaction { tokens_after: Some(30) } }, false);
         assert_eq!((tally.context, tally.models[&(UNKNOWN.to_string(), false)].input), (Some(30), 90));
+    }
+
+    /// The main loop's requests as steps, a compaction by the steps before it, `Skill` calls by
+    /// name (not `ToolSearch`'s), and cache writes summed only once a request says them.
+    #[test]
+    fn steps_compactions_skills_and_cache_writes_are_kept() {
+        let step = |input, cache_write| What::ModelStep {
+            model: None,
+            usage: Some(Usage { input, output: 5, cached: 0, cache_write }),
+            window: None,
+        };
+        let call = |tool: &str, summary: &str| What::ToolStart {
+            id: "t".into(),
+            tool: tool.into(),
+            station: crate::Station::Skills,
+            summary: summary.into(),
+            detail: None,
+            diff: None,
+            gist: None,
+        };
+        let mut tally = Tally::default();
+        let events = [
+            (step(10, None), false),
+            (call("Skill", "review"), false),
+            (What::Compaction { tokens_after: None }, false),
+            (step(20, Some(7)), false),
+            (call("Skill", "review"), true),
+            (call("ToolSearch", "search"), false),
+            (step(99, Some(1)), true),
+        ];
+        for (at, (what, sub)) in events.into_iter().enumerate() {
+            tally.apply(&Event { at: at as u64, what }, sub);
+        }
+        let steps: Vec<(u64, u64)> = tally.steps.iter().map(|s| (s.at, s.context)).collect();
+        assert_eq!((steps, tally.compactions.clone()), (vec![(0, 15), (3, 25)], vec![1]));
+        assert_eq!(tally.skills.into_iter().collect::<Vec<_>>(), [("review".to_string(), 2)]);
+        let main = tally.models[&(UNKNOWN.to_string(), false)];
+        assert_eq!((main.cache_write, tally.context), (Some(7), Some(25)), "a compaction that says none keeps it");
     }
 }

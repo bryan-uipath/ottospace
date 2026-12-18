@@ -16,6 +16,7 @@ use crate::compose::{Known, Names, PathFound, SkillName};
 use crate::dictation::{Ended, Press};
 use crate::features::{self, Feature, Features};
 use crate::fuzz::{self, Rng};
+use crate::history::{ModelTokens, RequestTokens, Tokens};
 use crate::ics::Show;
 use crate::layout_file;
 use crate::listen::Heard;
@@ -2710,6 +2711,27 @@ const MAKERS: &[Make] = &[
         let real: Vec<(String, String)> = g.m.history.listed.iter().map(|s| (s.runner.clone(), s.id.clone())).collect();
         let (runner, id) = g.one_of(&real, |g| (g.runner(), g.name(SESSIONS)));
         Action::HistoryOpen { runner, id }
+    },
+    |g| {
+        let real: Vec<(String, String)> = g.m.history.listed.iter().map(|s| (s.runner.clone(), s.id.clone())).collect();
+        let (runner, id) = g.one_of(&real, |g| (g.runner(), g.name(SESSIONS)));
+        let step = |g: &mut Gen<'_>| RequestTokens { at: g.time(), context: g.time(), output: g.time() };
+        let model = |g: &mut Gen<'_>| ModelTokens {
+            model: g.name(&["claude-opus-5-5", "gpt-6"]),
+            sub: g.rng.coin(),
+            input: g.time(),
+            cached: g.time(),
+            cache_write: g.rng.coin().then(|| g.time()),
+            output: g.time(),
+        };
+        let usage = Tokens {
+            models: (0..g.rng.below(3)).map(|_| model(g)).collect(),
+            steps: (0..g.rng.below(4)).map(|_| step(g)).collect(),
+            compactions: (0..g.rng.below(2)).map(|_| g.rng.below(5)).collect(),
+            skills: (0..g.rng.below(2)).map(|_| (g.name(&["review"]), g.rng.below(3) as u32)).collect(),
+            window: g.rng.coin().then(|| g.time()),
+        };
+        Action::HistoryUsage { runner, id, usage }
     },
     |g| {
         // Saved agents of the pool's names: a runner and model, ottobot's form, none, or one that is no name.
@@ -8726,6 +8748,9 @@ fn code(sent: &Envelope) -> String {
         "Ref",
         "PageStop",
         "Anchored",
+        "Tokens",
+        "ModelTokens",
+        "RequestTokens",
     ];
     const ENUM_OF: &[(&str, &str)] = &[
         ("when", "crate::later::When"),

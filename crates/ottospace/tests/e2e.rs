@@ -28338,6 +28338,16 @@ fn the_history_section_lists_a_repositorys_past_sessions_newest_first() {
     assert!(!text.contains("Add a greeting") && !text.contains("Say hello"), "no words or title in the state");
     assert_eq!(std::fs::read(&transcript).unwrap(), before, "the session file is only read");
     assert!(!home.join("images").exists(), "no copies of its images");
+    // Its tokens tallied from its files, drawn over it: numbers alone in the state.
+    let usage = otto.wait_for("its tokens drawn", |o| {
+        let usage = o.call(json!({"cmd": "state"}))["history_usage"].clone();
+        (!usage["rect"].is_null()).then_some(usage)
+    });
+    assert!(usage["models"].as_u64() >= Some(1) && usage["steps"].as_u64() >= Some(1), "{usage}");
+    assert!(
+        usage["output"].as_u64() > Some(0) && !usage["cache_write"].is_null(),
+        "Claude records cache writes: {usage}"
+    );
     drop(otto);
 
     // The flag off: no cell, and the section answers so.
