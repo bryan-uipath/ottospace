@@ -568,7 +568,7 @@ impl Worker<'_> {
             .and_then(|r| {
                 // The worker's settings alone: a folder's allow rules, MCP servers or hooks never
                 // reach past `Policy::decide`.
-                let confined = r.spec().confined?.iter().map(|f| f.to_string()).collect();
+                let confined = r.spec().confined?.args.iter().map(|f| f.to_string()).collect();
                 agents::structured(r, Path::new(&j.path), j.spec.model.as_deref(), &start, confined)
             })
             .ok_or_else(|| std::io::Error::other("no structured mode"))
@@ -577,6 +577,10 @@ impl Worker<'_> {
                 let mut command = Command::new(exe);
                 command.arg("guard").arg("--").arg(argv.program).args(&argv.args);
                 command.current_dir(&j.path);
+                // Its config folder the worker's own (`login`): never the user's settings or login.
+                if let Some((var, dir)) = runner(&j.spec.runner).and_then(|r| runner_home(self.home, r)) {
+                    command.env(var, dir);
+                }
                 // The job's mark: every process it starts inherits it on fd 4 (`tree`). The
                 // worker holds it only until the spawn, so no sweep of the job finds the worker.
                 let path = tree::mark_path(self.home, &j.token);
@@ -947,7 +951,7 @@ impl Worker<'_> {
                     .map(|(k, m)| {
                         let up = if self.conns.contains_key(k) { "connected" } else { "offline" };
                         format!(
-                            "main {} [{}] ({}): {up}, pin {:?}",
+                            "main {} [fp:{}] ({}): {up}, pin {:?}",
                             m.name,
                             home::fingerprint(&m.pin.peer),
                             m.addr,
@@ -1033,8 +1037,29 @@ impl Worker<'_> {
     }
 }
 
+/// A runner's config folder, the worker's own: `<home>/runners/<program>`, made 0700, and the
+/// variable that names it.
+pub(crate) fn runner_home(home: &Home, r: RunnerId) -> Option<(&'static str, std::path::PathBuf)> {
+    use std::os::unix::fs::DirBuilderExt;
+    let var = r.spec().confined?.config_env;
+    let dir = home.path(&format!("runners/{}", r.spec().terminal.program));
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir).ok()?;
+    Some((var, dir))
+}
+
+/// `login claude`: the runner's own sign-in (`claude auth login`), run with its config folder the
+/// worker's, so jobs use that login and never the user's. Once per runner.
+pub(crate) fn login(home: &Home, name: &str) -> Result<(), String> {
+    let r = runner(name).ok_or_else(|| format!("{name}: not a runner the worker can confine"))?;
+    let (var, dir) = runner_home(home, r).ok_or("no config folder")?;
+    let program = r.spec().terminal.program;
+    let status =
+        Command::new(program).args(["auth", "login"]).env(var, &dir).status().map_err(|e| format!("{program}: {e}"))?;
+    if status.success() { Ok(()) } else { Err(format!("{program} auth login: {status}")) }
+}
+
 /// A runner the worker can confine (`RunnerSpec::confined`): others are refused.
-fn runner(name: &str) -> Option<RunnerId> {
+pub(crate) fn runner(name: &str) -> Option<RunnerId> {
     RunnerId::ALL.into_iter().find(|r| r.spec().terminal.program == name && r.spec().confined.is_some())
 }
 

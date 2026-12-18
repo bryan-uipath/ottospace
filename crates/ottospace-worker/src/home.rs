@@ -107,21 +107,32 @@ pub(crate) fn fingerprint(key: &[u8; 32]) -> String {
     hex(&key[..8])
 }
 
-/// The paired main `which` names: its fingerprint (`fingerprint`, or the full key in hex), else its
-/// name when exactly one has it. Two of a name: refused, with their fingerprints.
+/// A name a main may pair with: not empty, no `:` (a selector's), and not hex of a fingerprint's
+/// or a key's length, so no name reads as another main's key.
+pub(crate) fn name_ok(name: &str) -> bool {
+    let hexy = matches!(name.len(), 16 | 64) && name.chars().all(|c| c.is_ascii_hexdigit());
+    !name.trim().is_empty() && !name.contains(':') && !hexy
+}
+
+/// The paired main `which` names: `fp:<fingerprint>` (or `fp:<key in hex>`), else a name, when
+/// exactly one main has it. Two of a name: refused, with their fingerprints.
 pub(crate) fn find_main<'a>(mains: impl IntoIterator<Item = &'a Main>, which: &str) -> Result<[u8; 32], String> {
     let mains: Vec<&Main> = mains.into_iter().collect();
-    let by_key = |m: &&&Main| fingerprint(&m.pin.peer) == which || hex(&m.pin.peer) == which;
-    if let Some(m) = mains.iter().find(by_key) {
-        return Ok(m.pin.peer);
+    if let Some(print) = which.strip_prefix("fp:") {
+        let by_key = |m: &&&Main| fingerprint(&m.pin.peer) == print || hex(&m.pin.peer) == print;
+        return mains
+            .iter()
+            .find(by_key)
+            .map(|m| m.pin.peer)
+            .ok_or_else(|| format!("no main with the fingerprint {print}"));
     }
     let named: Vec<&&Main> = mains.iter().filter(|m| m.name == which).collect();
     match named.as_slice() {
-        [] => Err(format!("no main named or with the fingerprint {which}")),
+        [] => Err(format!("no main named {which} (a fingerprint: fp:<it>)")),
         [m] => Ok(m.pin.peer),
         _ => {
             let prints: Vec<String> = named.iter().map(|m| fingerprint(&m.pin.peer)).collect();
-            Err(format!("{} mains are named {which}: give its fingerprint ({})", named.len(), prints.join(", ")))
+            Err(format!("{} mains are named {which}: give its fingerprint (fp:{})", named.len(), prints.join(", fp:")))
         }
     }
 }
@@ -163,12 +174,24 @@ mod tests {
 
     #[test]
     fn a_main_is_found_by_fingerprint_or_a_name_only_it_has() {
-        let mains = [main("a", 1), main("b", 2), main("b", 3)];
+        // A name that is another's fingerprint is a name: only `fp:` selects by key.
+        let mains = [main("a", 1), main("b", 2), main("b", 3), main(&fingerprint(&[1; 32]), 4)];
         assert_eq!(find_main(&mains, "a"), Ok([1; 32]));
-        assert_eq!(find_main(&mains, &fingerprint(&[3; 32])), Ok([3; 32]));
-        assert_eq!(find_main(&mains, &hex(&[2; 32])), Ok([2; 32]));
+        assert_eq!(find_main(&mains, &format!("fp:{}", fingerprint(&[3; 32]))), Ok([3; 32]));
+        assert_eq!(find_main(&mains, &format!("fp:{}", hex(&[2; 32]))), Ok([2; 32]));
+        assert_eq!(find_main(&mains, &fingerprint(&[1; 32])), Ok([4; 32]), "by name");
+        assert!(find_main(&mains, "fp:a").is_err());
         let two = find_main(&mains, "b").unwrap_err();
         assert!(two.contains("2 mains are named b") && two.contains(&fingerprint(&[2; 32])), "{two}");
         assert!(find_main(&mains, "c").is_err());
+    }
+
+    #[test]
+    fn a_name_never_reads_as_a_key() {
+        assert!(name_ok("bryans-mac"));
+        for bad in ["", " ", "fp:x", "a:b", "0123456789abcdef", &hex(&[7; 32])] {
+            assert!(!name_ok(bad), "{bad:?}");
+        }
+        assert!(name_ok("0123456789abcdeg"), "not hex");
     }
 }
