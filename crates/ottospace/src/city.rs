@@ -570,6 +570,7 @@ struct Key {
     lit: Vec<(String, u32)>,
     size: (u32, u32),
     glass: bool,
+    synthwave: bool,
     /// How far through its rise, in thousandths: 1000 standing.
     rise: u16,
     /// The camera's view, as bits: yaw, pitch, zoom, pan, lift.
@@ -1426,7 +1427,7 @@ fn make(
     let boxes = boxes.unwrap_or_else(|| {
         scene.tints = tints.clone();
         scene.caps = if key.kinds { city_kinds::caps(plan, &scene.blocks) } else { Vec::new() };
-        Arc::new(Boxes::for_city(&scene, key.glass, plan, &key.changes, &layout.blocks))
+        Arc::new(Boxes::for_city(&scene, key.glass, key.synthwave, plan, &key.changes, &layout.blocks))
     });
     let tree = tree.unwrap_or_else(|| {
         let tree = lod::Tree::new(plan, &layout.blocks);
@@ -2252,6 +2253,7 @@ impl Workspace {
                     room: room.map(f32::to_bits),
                     folders: crate::config::live().city_folder_colors.clone().unwrap_or_default().into_iter().collect(),
                     glass: !crate::config::live().developer.city_opaque,
+                    synthwave: crate::config::live().city_synthwave,
                     moving,
                     detail_at,
                     calm: crate::dial::calm(),
@@ -4610,6 +4612,7 @@ mod tests {
             lit: Vec::new(),
             size: (10, 10),
             glass: true,
+            synthwave: false,
             rise: 1000,
             view: [yaw, 0, 0, 0, 0, 0],
             lower: 0,
@@ -4719,6 +4722,7 @@ mod tests {
             lit: Vec::new(),
             size: (w, h),
             glass: true,
+            synthwave: false,
             rise: 1000,
             view: [0; 6],
             lower: scene::LOWER.to_bits(),
@@ -4908,6 +4912,7 @@ mod tests {
             lit: Vec::new(),
             size: (400, 250),
             glass: true,
+            synthwave: false,
             rise: 1000,
             view: {
                 let v = View::default();
@@ -4951,6 +4956,7 @@ mod tests {
             lit: Vec::new(),
             size: (1600, 1000),
             glass: true,
+            synthwave: false,
             rise: 1000,
             view: [0; 6],
             lower: scene::LOWER.to_bits(),

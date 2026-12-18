@@ -139,7 +139,12 @@ fn fs(in: Out) -> @location(0) vec4<f32> {
     let edge = select(in.edge * in.sides, in.edge, in.axis == 1u);
     // A roof cap (`city_kinds`): the box's top `cap.w` in its kind's colour.
     let capped = in.cap.w > 0. && in.world.y >= in.hi.y - in.cap.w;
-    let colour = mix(select(in.colour, in.cap.rgb, capped), edge, line);
+    var colour = mix(select(in.colour, in.cap.rgb, capped), edge, line);
+    // A narrow rim in the existing pass. Keep agents and review glass clear.
+    if frame.fog.w > 0. && in.lit == 0. && in.alpha >= 0.75 {
+        let rim = (1. - smoothstep(0., 4., to_edge)) * smoothstep(6., 22., size);
+        colour += in.edge * (rim * 0.34 + line * 0.22);
+    }
     // Fog: from nothing at `fog.x` from the eye to `fog.z` at `fog.y`.
     let far = clamp((distance(in.world, frame.eye.xyz) - frame.fog.x) / (frame.fog.y - frame.fog.x), 0., 1.);
     // Glass: the faces see-through, the edges whole.
@@ -178,6 +183,12 @@ fn fs_grid(in: GridOut) -> @location(0) vec4<f32> {
     let line = 1. - min(min(to.x, to.y), 1.);
     let crowd = 1. - smoothstep(0.15, 0.4, max(step.x, step.y));
     let far = pow(max(1. - distance(in.world, frame.eye.xyz) / (frame.eye.w * 2.5), 0.), 1.6);
+    if frame.fog.w > 0. {
+        let hue = smoothstep(-0.65, 0.65, in.world.x + 0.45 * in.world.z);
+        let neon = mix(vec3(1., 0.19, 0.65), vec3(0.16, 0.96, 1.), hue);
+        let glow = 1. - smoothstep(0., 4., min(to.x, to.y));
+        return vec4(neon, (0.86 * line + 0.15 * glow) * crowd * sqrt(far));
+    }
     return vec4(GRID.rgb, GRID.a * line * crowd * far);
 }
 "#;
@@ -318,6 +329,7 @@ struct Back {
 /// opaque, the solid first, then the glass. Made once a layout (`Boxes::new`); a camera move only
 /// orders the glass and copies each box's corners.
 pub struct Boxes {
+    synthwave: bool,
     base: Vec<[f32; 21]>,
     /// Each instance's block, and a stratum's slice of its height (`Scene::layers`).
     owner: Vec<u32>,
@@ -334,12 +346,13 @@ pub struct Boxes {
 
 impl Boxes {
     pub fn new(scene: &Scene, glass: bool) -> Self {
-        Self::for_city(scene, glass, &Default::default(), &Default::default(), &scene.blocks)
+        Self::for_city(scene, glass, false, &Default::default(), &Default::default(), &scene.blocks)
     }
 
     pub fn for_city(
         scene: &Scene,
         glass: bool,
+        synthwave: bool,
         plan: &ottospace_core::atlas::Atlas,
         changes: &crate::city::Changes,
         uncut: &[Block],
@@ -349,7 +362,11 @@ impl Boxes {
         let changed = |i: usize| scene.changes.get(i).is_some_and(Option::is_some);
         let ground = 0x111115;
         let tint = |i: usize| {
-            let original = scene.tints.get(i).copied().flatten();
+            let original = scene.tints.get(i).copied().flatten().or_else(|| match scene.blocks[i].kind {
+                Kind::Plate(n) if synthwave => Some((0x191336 + 0x05050a * n.min(5) as u32, 0x49f6ff)),
+                Kind::Building if synthwave => Some((0x514183, 0xff69c5)),
+                _ => None,
+            });
             if review && (scene.blocks[i].kind == Kind::Building || changed(i)) {
                 original.map(|(top, edge)| {
                     let dim = |c: u32| ottospace_core::palette::dim(ottospace_core::palette::dim(c, ground), ground);
@@ -367,6 +384,7 @@ impl Boxes {
             }
         }
         let mut boxes = Self {
+            synthwave,
             base: Vec::new(),
             owner: Vec::new(),
             layer: Vec::new(),
@@ -879,8 +897,8 @@ impl Gpu {
         // The frame: the camera, the eye, the fog (from a bit before the target to far past it,
         // at most this thick) and the light.
         let d: f32 = (0..3).map(|i| (camera.eye[i] - camera.target[i]).powi(2)).sum::<f32>().sqrt();
-        let reach = [d * 0.75, d * 1.6, 0.85, 0.];
-        let bg = rgb(theme::BACKGROUND);
+        let reach = [d * 0.75, d * 1.6, 0.85, if boxes.synthwave { 1. } else { 0. }];
+        let bg = rgb(if boxes.synthwave { 0x0b0620 } else { theme::BACKGROUND });
         let mut frame: Vec<f32> = camera.matrix().iter().flatten().copied().collect();
         frame.extend([camera.eye[0], camera.eye[1], camera.eye[2], d]);
         frame.extend(reach);
@@ -1202,7 +1220,7 @@ pub(crate) mod tests {
         for b in &mut scene.blocks {
             b.max[1] = (b.min[1] + b.max[1]) / 2.;
         }
-        let boxes = Boxes::for_city(&scene, false, &plan, &changes, &uncut);
+        let boxes = Boxes::for_city(&scene, false, false, &plan, &changes, &uncut);
         assert_eq!((boxes.glass.len(), boxes.insets.len()), (1, 1));
         let (i, inset) = boxes.insets[0];
         let b = &scene.blocks[i];

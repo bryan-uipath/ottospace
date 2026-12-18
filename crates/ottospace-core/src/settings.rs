@@ -242,6 +242,8 @@ pub struct Settings {
     pub city_folder_colors: Option<std::collections::BTreeMap<String, String>>,
     #[serde(default)]
     pub city_layer: Option<crate::strata::Layer>,
+    #[serde(default)]
+    pub city_synthwave: bool,
     /// Folders the code city leaves out, by checkout: `{"*": ["archive"], "~/notes": ["old"]}`
     /// (`city_filter`).
     #[serde(default)]
@@ -950,6 +952,7 @@ fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
         // The code city reads it for each picture.
         city_folder_colors: _,
         city_layer: _,
+        city_synthwave: _,
         // The code city reads it for each read of a checkout.
         city_exclude: _,
         city_draw: _,
@@ -1518,6 +1521,13 @@ mod tests {
         let (bad, wrong) = Settings::read(r#"{"city_exclude": {"*": ["/etc"]}}"#);
         assert!(bad.city_exclude.is_none(), "{wrong:?}");
         assert!(wrong.len() == 1 && wrong[0].starts_with("city_exclude: \"/etc\" is outside"), "{wrong:?}");
+    }
+
+    #[test]
+    fn synthwave_is_opt_in() {
+        assert!(!Settings::read("{}").0.city_synthwave);
+        let (settings, errors) = Settings::read(r#"{"city_synthwave":true}"#);
+        assert!(settings.city_synthwave && errors.is_empty());
     }
 
     /// `city_folder_colors` names a folder and a palette colour; one wrong is left out, said.

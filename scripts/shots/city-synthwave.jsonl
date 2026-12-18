@@ -1,0 +1,9 @@
+{"write":"home/settings.json","text":"{\"city_synthwave\":true}"}
+{"tree":"repos/app","files":400}
+{"cmd":"repo_add","path":"{ROOT}/repos/app"}
+{"until":"repos_bar.0"}
+{"cmd":"open_repo","path":"{ROOT}/repos/app"}
+{"cmd":"close"}
+{"until":"city.picture"}
+{"settle":1400}
+{"shot":"grid"}
