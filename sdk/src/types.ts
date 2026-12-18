@@ -2641,6 +2641,8 @@ export interface CityAgent {
   mood: "thinking" | "talking" | "sent" | null;
   /** Each sub-agent's icon drawn, tied to it: over its call's building (`cone`) or in a row under it. */
   subs: CitySub[];
+  /** It needs you (its task under Needs you, or a session's card): its radar pings, over the file it was last at. */
+  needs: boolean;
 }
 
 export interface CitySub {

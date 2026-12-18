@@ -360,6 +360,17 @@ impl Activity {
         self.ended.iter().filter(move |(_, at)| now < at + HOLD_MS).map(|(label, _)| label.as_str())
     }
 
+    /// The file its agent was last at, for one that waits on the person: `at`, else its turn's
+    /// newest file call ended, else its last call if a file's. None ended, or never at a file.
+    pub fn file_last(&self, is: &Is) -> Option<&str> {
+        if !is.live && !is.watched {
+            return None;
+        }
+        let ended = self.ended.last().map(|(label, _)| label.as_str());
+        let last = self.last.as_ref().filter(|last| last.station == Station::Files).map(|last| last.label.as_str());
+        self.at(is).or(ended).or(last)
+    }
+
     /// The one file its agent is at now, of `files`: its newest call's if a file's, else its
     /// newest running call on a file. None with no file (a shell line, the turn over).
     pub fn at(&self, is: &Is) -> Option<&str> {

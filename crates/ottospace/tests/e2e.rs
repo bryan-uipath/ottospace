@@ -26054,10 +26054,86 @@ fn a_task_that_joined_a_space_floats_on_its_city() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// An agent that asks the user stays on the city, marked `needs`, over the file it last read, its
+/// radar pinging: frames while a ping plays, then a rest with none. Under Reduce Motion a still
+/// ring: no frames.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn an_agent_that_needs_you_stands_over_its_last_file_its_radar_pinging() {
+    const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003""#;
+    for calm in [false, true] {
+        let extra: Vec<(&str, &str)> = calm.then_some(("OTTOSPACE_REDUCE_MOTION", "1")).into_iter().collect();
+        let name = if calm { "city-needs-calm" } else { "city-needs" };
+        let (root, _, env) = native_setup(name, &[], &extra);
+        let app = root.join("repos/app");
+        for (file, bytes) in [("src/main.rs", 3000), ("src/ui/mod.rs", 9000), ("docs/a.md", 500)] {
+            let path = app.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "x".repeat(bytes)).unwrap();
+        }
+        let app = app.canonicalize().unwrap();
+        let assistant = |call: Value| {
+            format!(r#"{{"type":"assistant",{S},"parent_tool_use_id":null,"message":{{"content":[{call}]}}}}"#)
+        };
+        let read =
+            json!({"type": "tool_use", "id": "r1", "name": "Read", "input": {"file_path": app.join("src/main.rs")}});
+        let done = json!({"type": "tool_result", "tool_use_id": "r1", "content": "ok", "is_error": false});
+        let push = json!({"command": "git push", "description": "Push the branch"});
+        let call = json!({"type": "tool_use", "id": "p1", "name": "Bash", "input": push});
+        let ask = json!({"type": "control_request", "request_id": "push", "request": {"subtype": "can_use_tool", "tool_name": "Bash", "input": push, "tool_use_id": "p1"}});
+        let init =
+            format!(r#"{{"type":"system","subtype":"init",{S},"model":"claude-opus-5-5","permissionMode":"default"}}"#);
+        let lines = [
+            init,
+            assistant(read),
+            r#"{"_sleep":2}"#.into(),
+            format!(r#"{{"type":"user",{S},"parent_tool_use_id":null,"message":{{"content":[{done}]}}}}"#),
+            assistant(call),
+            ask.to_string(),
+        ];
+        std::fs::write(root.join("fixtures/turn1.jsonl"), lines.join("\n") + "\n").unwrap();
+        let otto = launch_env(name, &env);
+        otto.call(json!({"cmd": "task_new", "line": "first >app"}));
+        otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+        otto.start_task(1);
+        otto.call(json!({"cmd": "open_space", "space": {"kind": "task", "id": 1}}));
+        let agent = |o: &Otto| o.call(json!({"cmd": "state"}))["city"]["agents"][0].clone();
+        let radar = |o: &Otto| o.call(json!({"cmd": "state"}))["counts"]["city_radar_frames"].as_u64().unwrap();
+        let waits = otto.wait_for("it waits on the user, over src/main.rs", |o| {
+            Some(agent(o)).filter(|a| a["needs"] == json!(true) && a["cone"] == json!(true))
+        });
+        assert_eq!(waits["pulsing"], json!(false), "{waits}");
+        // A ping, then a rest: frames come, then none for a while.
+        let (mut counts, start) = (Vec::new(), Instant::now());
+        while start.elapsed() < Duration::from_millis(4600) {
+            counts.push((start.elapsed(), radar(&otto)));
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let (first, last) = (counts[0].1, counts[counts.len() - 1].1);
+        if calm {
+            assert_eq!((first, last), (0, 0), "a still ring: no frames");
+        } else {
+            assert!(last > first, "frames while it pings: {counts:?}");
+            // The longest stretch with no new frame: the rest.
+            let mut still = Duration::ZERO;
+            let mut since = counts[0];
+            for &(at, n) in &counts[1..] {
+                if n != since.1 {
+                    since = (at, n);
+                }
+                still = still.max(at - since.0);
+            }
+            assert!(still >= Duration::from_millis(1800), "a rest with no frames: {counts:?}");
+        }
+        drop(otto);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
 /// Shell lines as activity in the code city: while `cd <checkout> && ls src/ui` runs, the agent
 /// stands over that folder's plinth, its cone on it, pulsing; while `git status` (no path) runs, it
-/// hovers, its icon pulsing; its turn over, it is gone and no frame pulses. Under Reduce Motion
-/// nothing pulses.
+/// hovers, its icon pulsing; its turn over, it waits on the user and no frame pulses. Under Reduce
+/// Motion nothing pulses.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_shell_line_in_the_city_stands_its_agent_over_the_path_it_names_and_pulses() {
@@ -26117,8 +26193,10 @@ fn a_shell_line_in_the_city_stands_its_agent_over_the_path_it_names_and_pulses()
         let before = pulses(&otto);
         std::thread::sleep(Duration::from_millis(400));
         assert!(if calm { pulses(&otto) == 0 } else { pulses(&otto) > before }, "pulse frames while busy");
-        // The turn over: no agent, no frame.
-        otto.wait_for("the turn over", |o| Some(agent(o)).filter(Value::is_null));
+        // The turn over: it waits on the user (needs you), no pulse frame.
+        otto.wait_for("the turn over", |o| {
+            Some(agent(o)).filter(|a| a["needs"] == json!(true) && a["pulsing"] == json!(false))
+        });
         std::thread::sleep(Duration::from_millis(300));
         let rest = pulses(&otto);
         std::thread::sleep(Duration::from_millis(600));

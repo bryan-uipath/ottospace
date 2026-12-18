@@ -883,7 +883,11 @@ impl Gpu {
             }
             one
         };
-        let data: Vec<f32> = solid.iter().chain(&clear).map(placed).flatten().collect();
+        // The agents' places, solid, after the solid boxes: a beam and a glowing roof each.
+        let perches: Vec<[f32; 21]> = perches(scene);
+        let solid_count = solid_count + perches.len() as u32;
+        let data: Vec<f32> =
+            (solid.iter().map(placed)).chain(perches).chain(clear.iter().map(placed)).flatten().collect();
         let bytes_of = bytes(&data);
         let boxes_us = boxing.elapsed().as_micros() as u64;
         let allocating = std::time::Instant::now();
@@ -1058,6 +1062,42 @@ fn instance(
         cr, cg, cb, ch,
     ]
 }
+
+/// The agents' places (`Scene::perched`), each shown once, its first agent's: its roof glowing in
+/// its colour (a slab over its top, more than half way to white, edged whiter), and its beam, a
+/// shaft from the slab up to the icon's point (`Scene::beam`) in its colour a third of the way to
+/// white. Both lit (unfogged), standing (no rise), depth tested as any box.
+fn perches(scene: &Scene) -> Vec<[f32; 21]> {
+    let mut seen = Vec::new();
+    let mut out = Vec::new();
+    for &(i, colour) in &scene.perched {
+        let Some(b) = scene.blocks.get(i).filter(|_| !seen.contains(&i) && scene.is_shown(i)) else { continue };
+        seen.push(i);
+        let side = (b.max[0] - b.min[0]).min(b.max[2] - b.min[2]);
+        let top = b.max[1] + side * ROOF;
+        let roof = Block { min: [b.min[0], b.max[1], b.min[2]], max: [b.max[0], top, b.max[2]], ..*b };
+        let bright = ottospace_core::palette::dim(ottospace_core::palette::dim(colour, 0xffffff), 0xffffff);
+        let edge = ottospace_core::palette::dim(bright, 0xffffff);
+        out.push(instance(
+            &Block { kind: Kind::Lit(colour), ..roof },
+            -1.,
+            Some((bright, edge)),
+            1.,
+            roof.min[1],
+            None,
+        ));
+        let Some((_, end)) = scene.beam(i).filter(|(_, end)| end[1] > top) else { continue };
+        let (x, z, w) = ((b.min[0] + b.max[0]) / 2., (b.min[2] + b.max[2]) / 2., side * SHAFT / 2.);
+        let shaft = Block { min: [x - w, top, z - w], max: [x + w, end[1], z + w], ..*b };
+        let hue = ottospace_core::palette::dim(colour, 0xffffff);
+        out.push(instance(&Block { kind: Kind::Lit(colour), ..shaft }, -1., Some((hue, hue)), 1., shaft.min[1], None));
+    }
+    out
+}
+
+/// A glowing roof's slab, and a beam's shaft, as shares of the building's shorter side.
+const ROOF: f32 = 0.12;
+const SHAFT: f32 = 0.16;
 
 /// A building's roof cap's height: a thin slab, a quarter of its shorter side thick (it scales
 /// with the city's lots), at most a third of its height.

@@ -3226,6 +3226,7 @@ function cityAgent(value: unknown, at: string): CityAgent {
     context_level: orNull(oneOf(["calm", "amber", "red"] as const, "a context level"))(o.context_level, `${at}.context_level`),
     mood: orNull(oneOf(["thinking", "talking", "sent"] as const, "an agent's mood"))(o.mood, `${at}.mood`),
     subs: list(citySub)(o.subs, `${at}.subs`),
+    needs: bool(o.needs, `${at}.needs`),
   };
 }
 

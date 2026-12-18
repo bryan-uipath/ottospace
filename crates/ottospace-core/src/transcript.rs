@@ -1221,6 +1221,11 @@ impl Transcript {
         self.activity.at(&self.is())
     }
 
+    /// The file its agent was last at (`Activity::file_last`).
+    pub fn file_last(&self) -> Option<&str> {
+        self.activity.file_last(&self.is())
+    }
+
     /// The labels of the files its agent is at now (`Activity::files`).
     pub fn files(&self) -> Vec<(&str, bool)> {
         self.activity.files(&self.is())

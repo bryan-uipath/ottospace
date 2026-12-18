@@ -135,6 +135,9 @@ pub struct Scene {
     /// The strata a building is drawn as, in place of its box (`Layer`), by block. Shared with
     /// its layout: a camera move copies none.
     pub layers: Arc<[Layer]>,
+    /// The blocks agents are over and their colours: each drawn with its beam and its roof
+    /// glowing (the shell's `city_gpu::perch`). Empty: none.
+    pub perched: Vec<(usize, u32)>,
 }
 
 /// A slice of building `block`'s box, drawn in place of it: from `y[0]` up to `y[1]` (no higher
@@ -511,6 +514,7 @@ impl Layout {
                 glow: Vec::new(),
                 changes: Vec::new(),
                 layers,
+                perched: Vec::new(),
             };
         };
         let camera = fit.camera(view, self.aspect);
@@ -528,6 +532,7 @@ impl Layout {
             glow: Vec::new(),
             changes: Vec::new(),
             layers,
+            perched: Vec::new(),
         }
     }
 }
