@@ -213,7 +213,8 @@ export type Feature =
   | "later"
   | "say_warm"
   | "cookie_import"
-  | "history";
+  | "history"
+  | "curtain";
 /** Pane kinds `split` may create. App panes come from `open_app`. */
 export type SplitKind = "terminal" | "empty";
 /** The clone dialog and the clone on its way, in a test run. */
@@ -1819,6 +1820,12 @@ export interface Amount {
 }
 
 /** What the title strip of `pane` and the status bar say for 2 seconds after a copy or paste. */
+export interface Curtain {
+  since: number;
+  prompt_until: number | null;
+  asking: boolean;
+}
+
 export interface Clip {
   /** Null: a copy from no pane (a text field, a chat's Copy). */
   pane: PaneId | null;
@@ -2029,6 +2036,8 @@ export interface Model {
   inspector: InspectorState | null;
   /** The quit question while it is up. */
   confirm: Confirm | null;
+  /** The Curtain over the window while it is up (`curtain` flag): drawn at `since` (ms), its prompt open until `prompt_until`, macOS asked (`asking`). */
+  curtain: Curtain | null;
   /** The user's drag of a Workspaces row or a top-row space, while it lasts: the place it takes if dropped now, among the rows listed or the spaces shown. Only the user drags one. */
   reorder: { item: ReorderItem; to: number } | null;
   /** "Copied 3 lines", while it shows. */

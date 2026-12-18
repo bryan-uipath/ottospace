@@ -505,6 +505,13 @@ export class Client {
     return this.snapshot({ cmd: "city_spin" });
   }
   /**
+   * For tests (`OTTOSPACE_E2E`): macOS's answer to the Curtain's ask for Touch ID or the password,
+   * as the system's: yes lifts it. Rejects outside a test run: only macOS answers.
+   */
+  authAnswer(args: { ok: boolean }): Promise<Snapshot> {
+    return this.snapshot({ cmd: "auth_answer", ...args });
+  }
+  /**
    * For tests (`OTTOSPACE_E2E`): the Developer command's timed typing, as the user: made-up keys
    * into a throwaway `cat` in a new pane (`full`: a full-screen program; `busy`: a pane printing
    * beside it); its numbers then in `typing`. Rejects outside a test run.

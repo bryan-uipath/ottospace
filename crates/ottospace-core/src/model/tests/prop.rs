@@ -1724,6 +1724,9 @@ const MAKERS: &[Make] = &[
         Action::Awake { mode: g.rng.pick(&modes) }
     },
     |g| Action::AwakeUnlocked { on: g.rng.coin() },
+    |g| Action::CurtainDraw { now: g.time() },
+    |g| Action::CurtainStir { now: g.time() },
+    |g| Action::CurtainAnswer { since: g.m.curtain.map_or(0, |c| c.since), ok: g.rng.coin() },
     |g| Action::SetPower { power: g.rng.pick(&[crate::awake::Power::Adapter, crate::awake::Power::Battery]) },
     |g| {
         let named: Vec<Option<String>> = g.m.tasks.list.iter().map(|t| t.project.clone()).collect();
@@ -3693,6 +3696,14 @@ fn check_reorder(m: &Model) -> Result<(), String> {
 }
 
 fn check(m: &Model) -> Result<(), String> {
+    // The Curtain up keeps the display on and unlocked, whatever Stay awake says.
+    ensure!(
+        m.curtain.is_none()
+            || !m.features.on(crate::features::Feature::Curtain)
+            || m.awake.held == crate::awake::Hold::Unlocked,
+        "the Curtain is up but {:?} is held",
+        m.awake.held
+    );
     check_run_folds(m)?;
     check_ax_mode(m)?;
     check_comment(m)?;
@@ -7955,6 +7966,11 @@ impl Run {
                     let picked = pick(Some(&action)) || pick(menu_chose.as_ref());
                     ensure!(user && picked && held, "{origin:?}'s {action:?} wrote awake {mode:?}")
                 }
+                // The system is asked by the user's key, once a prompt: never by a client's.
+                Effect::CurtainAsk { .. } => ensure!(
+                    user && matches!(action, Action::CurtainStir { .. }) && m.curtain.is_some_and(|c| c.asking),
+                    "{origin:?}'s {action:?} asked to lift the Curtain"
+                ),
                 // A hold is the model's judgement, said once at its change.
                 Effect::KeepAwake { hold } => ensure!(m.awake.held == *hold, "{origin:?}'s {action:?} held {hold:?}"),
                 // The box's ✎ asks the shell for a capture: the user's alone, as the capture key is.
@@ -13613,6 +13629,23 @@ fn a_new_tasks_city_beside_its_conversation_is_no_pane_moved() {
         set_features(&["pane_tabs"]).into(),
         Action::RepoClick { path: "/code/app".into(), axis: Axis::Right }.into(),
         Action::TaskFromLine { line: "x".into(), known: Known::default(), open: true, body: None, by: None }.into(),
+    ])
+    .unwrap();
+}
+
+/// A task from the line in a listed repository, beside a file pane, opens its city beside its
+/// conversation (`city_beside_task`): the check took the city for a pane moved (seed 1745).
+#[test]
+fn a_task_beside_a_file_opens_its_city_and_moves_nothing() {
+    replay(&[
+        Action::OpenDiff { path: "/w/app/README.md".into(), beside: None }.into(),
+        Action::SetRepos {
+            repos: vec![Repo { name: "canvas".into(), path: "/code/canvas".into(), branch: None, worktrees: vec![] }],
+        }
+        .sent_by(Origin::System),
+        set_features(&["pane_tabs"]).sent_by(Origin::System),
+        Action::TaskFromLine { line: ">canvas x".into(), known: Known::default(), open: true, body: None, by: None }
+            .into(),
     ])
     .unwrap();
 }

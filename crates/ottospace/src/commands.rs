@@ -49,7 +49,8 @@ actions!(
         CalendarBack,
         CalendarForward,
         CalendarToday,
-        PauseRoutines
+        PauseRoutines,
+        DrawCurtain
     ]
 );
 
@@ -144,6 +145,7 @@ pub fn action(command: Command) -> Box<dyn gpui::Action> {
         Command::AgentAct => Box::new(crate::agent_mode::AgentAct),
         Command::PauseTranscript => Box::new(crate::listen::PauseTranscribing),
         Command::PauseRoutines => Box::new(PauseRoutines),
+        Command::DrawCurtain => Box::new(DrawCurtain),
         Command::OpenSettings => Box::new(OpenSettings),
         Command::OpenFolder => Box::new(OpenFolder),
         Command::BringBack => Box::new(BringBack),
@@ -209,6 +211,10 @@ impl Workspace {
             .on_action(cx.listener(|this, _: &CitySpin, window, cx| this.city_spin_start(this.input, window, cx)))
             .on_action(cx.listener(|this, _: &PauseRoutines, window, cx| match this.on(Feature::Routines) {
                 true => this.routines_pause(window, cx),
+                false => cx.propagate(),
+            }))
+            .on_action(cx.listener(|this, _: &DrawCurtain, window, cx| match this.on(Feature::Curtain) {
+                true => drop(this.dispatch(Action::CurtainDraw { now: now_ms() }, this.input, window, cx)),
                 false => cx.propagate(),
             }))
             .on_action(

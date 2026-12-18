@@ -224,6 +224,10 @@ Design note: `docs/ai/attention/plan.md`.
     on show turns once round (`CameraStep::Spin`, a step a frame), its camera then back; the numbers
     in the state's `city.spin` (`scripts/bench`'s spin). Outside a test run only the user moves the
     city's camera; the core refuses a `CityCamera` of any other origin.
+  - `auth_answer` (`"ok"`): macOS's answer to the Curtain's ask for Touch ID or the password
+    (`curtain` flag), as the system's: yes lifts it. A test run never asks macOS: the state's
+    `counts.auth_asks` counts the asks. Outside a test run only macOS answers. The user draws it
+    with the palette's Draw the Curtain (`"as":"user"` keys).
   - `typing_time` (`"full"`, `"busy"`, both optional): the Developer command "Time Typing in This
     Terminal", as the user's: made-up keys into a throwaway `cat` in a new pane (`full`: the made-up
     full-screen `ottospace typing-echo`; `busy`: a pane printing without end beside it), each timed
