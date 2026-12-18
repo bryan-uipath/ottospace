@@ -2839,6 +2839,12 @@ pub enum Action {
         runner: String,
         id: String,
     },
+    /// A session's tokens as tallied from its files: kept while History shows it. The shell's alone.
+    HistoryUsage {
+        runner: String,
+        id: String,
+        usage: crate::history::Tokens,
+    },
     /// The saved agents as last read (`~/.ottospace/agents`): who an `@name` of one starts. The shell's alone.
     SetSavedAgents {
         saved: Vec<agents::Saved>,
@@ -3938,6 +3944,7 @@ impl Action {
             | Action::SetSkills { .. }
             | Action::SetHistory { .. }
             | Action::HistoryOpen { .. }
+            | Action::HistoryUsage { .. }
             | Action::SetSavedAgents { .. }
             | Action::SetRoutineArms { .. }
             | Action::SetLaterArms { .. }
@@ -4217,7 +4224,9 @@ impl Action {
                 Some(Feature::Agents)
             }
             Action::ToggleSection { section: Section::Changes } => Some(Feature::Changes),
-            Action::ToggleSection { section: Section::History } | Action::HistoryOpen { .. } => {
+            Action::ToggleSection { section: Section::History }
+            | Action::HistoryOpen { .. }
+            | Action::HistoryUsage { .. } => {
                 Some(Feature::History)
             }
             Action::ChangesBase { .. } | Action::ChangesPr { .. } => Some(Feature::Changes),
@@ -9222,6 +9231,13 @@ impl Model {
                     self.history.open = Some((runner, id));
                 }
             }
+            // Kept only for the session History shows: a late tally of another is dropped.
+            Action::HistoryUsage { runner, id, usage } => {
+                let key = (runner, id);
+                if self.history.open.as_ref() == Some(&key) {
+                    self.history.usage = Some((key, usage));
+                }
+            }
             Action::SessionsRange { range } => self.sessions_range = range,
             // List mode's selection stays on its row, or goes to the routine whose runs folded away.
             Action::RoutineRuns { name } => {
@@ -13710,6 +13726,13 @@ impl Model {
         shown && self.history.open.as_ref().is_some_and(|(r, i)| (r, i) == (runner, id))
     }
 
+    /// The session History's look shows, open: the shell tallies its tokens while it does.
+    pub fn history_looked(&self) -> Option<&crate::sessions::Found> {
+        let talk = self.talk.as_ref().filter(|talk| talk.open && self.history_inspects(&talk.task))?;
+        let (runner, id) = self.session_of(&talk.task)?;
+        self.history.find(&runner, &id)
+    }
+
     pub fn history_shown(&self) -> Vec<&crate::sessions::Found> {
         let shown = self.history.listed.iter().filter(|s| !self.is_hidden(&s.runner, &s.id));
         shown.take(crate::history::MAX_HISTORY).collect()
@@ -15895,6 +15918,7 @@ mod tests {
         Action::SetSkills { .. },
         Action::SetHistory { .. },
         Action::HistoryOpen { .. },
+        Action::HistoryUsage { .. },
         Action::SetSavedAgents { .. },
         Action::RestoreProjects { .. },
         Action::ProjectOpen { .. },
@@ -16476,6 +16500,7 @@ mod tests {
             Action::SetSkills { on: true, dir: None, listed: Vec::new() },
             Action::SetHistory { on: true, listed: Vec::new() },
             Action::HistoryOpen { runner: "claude".into(), id: "h".into() },
+            Action::HistoryUsage { runner: "claude".into(), id: "h".into(), usage: Default::default() },
             Action::SetSavedAgents { saved: Vec::new(), dir: None },
             Action::RoutineRun { name: "ci".into() },
             Action::RoutineRunOpen { task: 1 },

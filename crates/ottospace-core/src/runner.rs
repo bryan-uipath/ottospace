@@ -193,6 +193,8 @@ pub struct Disk {
     /// Its record of a live process says when that session waits on the user, and why:
     /// `sessions::InPane::waits_for` is known at once, not only after the session goes quiet.
     pub waits: bool,
+    /// Its records say the model's context window; else it is estimated from the most used.
+    pub window: bool,
 }
 
 /// What can be done with a session started elsewhere. Stated even where the answer is no, so the
@@ -265,7 +267,7 @@ const CLAUDE: RunnerSpec = RunnerSpec {
         limited: &["rate_limit"],
     },
     // `sessions/<pid>.json` names the process; each record carries the `cwd` the agent is in.
-    disk: Disk { held: true, cwd: true, cwd_moves: true, waits: true },
+    disk: Disk { held: true, cwd: true, cwd_moves: true, waits: true, window: false },
     attach: Attach {
         watch: Support::Yes,
         take_over_when_idle: Support::Yes,
@@ -328,7 +330,7 @@ const CODEX: RunnerSpec = RunnerSpec {
     },
     // No process is recorded; `session_meta` carries `cwd`. A `turn_context`'s `cwd` is the
     // client's choice for the turn, never the agent's: ottospace sets none, so it never moves.
-    disk: Disk { held: false, cwd: true, cwd_moves: false, waits: false },
+    disk: Disk { held: false, cwd: true, cwd_moves: false, waits: false, window: true },
     attach: Attach {
         // Probe 2026-11-13: the rollout grows per item; a call's start is on disk before it ends.
         watch: Support::Yes,

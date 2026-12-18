@@ -861,6 +861,8 @@ enum Mark {
     Skill(usize),
     /// A row of the History section, by its place in the list.
     Past(usize),
+    /// History's look's token strip: the state's `history_usage.rect`.
+    HistoryUsage,
     /// A row of the Agents section, a persona's or a task's, by its place in the list.
     AgentRow(usize),
     /// A row of the Changes section, by its place in the list.
@@ -5537,6 +5539,7 @@ impl Workspace {
             // The History section (`history`): `on` while sessions are read, and each row's runner,
             // `last_activity`, `titled` and rect. Never a title, model or path.
             "history_bar": self.history_bar(),
+            "history_usage": self.history_usage(),
             "agents_bar": self.agents_bar(),
             // The Changes section (`changes`): `on`, `checkout` while the workspace has one Repos
             // lists, `pr`, the branch's read, and each row's area, status, `read` and rect. Never a path.
@@ -11788,6 +11791,7 @@ impl Render for Workspace {
                     | Mark::Routine(_)
                     | Mark::Skill(_)
                     | Mark::Past(_)
+                    | Mark::HistoryUsage
                     | Mark::BarHeader
                     | Mark::TasksDot
                     | Mark::Tab(_)

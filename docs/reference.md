@@ -1968,9 +1968,15 @@ works), its title (else its repository) and how long ago; its hover gives the re
 model and when it was last active. Sessions you hid stay hidden. Read only while the section is open
 (on opening, then every 10 s), from what `sessions` reads; with `"sessions": false` there is no
 cell. A click or ↵ on a row shows its transcript read-only, as Elsewhere's open places one (the
-drawer, or a pane with `pane_tabs`): nothing resumes, no Take over, its images not copied. Its
-tokens are planned ([history.md](ai/history.md)). The state's `history_bar` gives `on` and each row's `runner`,
-`last_activity`, `titled` and rect, never a title, model or path.
+drawer, or a pane with `pane_tabs`): nothing resumes, no Take over, its images not copied. Over it,
+its tokens, tallied from its files (sub-agents' too) every 2 s while it shows: each model's prompt
+tokens (fresh, read from the cache, written to it: Claude Code only) and replies; the context of each
+request as bars, a compaction an amber mark; the context used (Claude Code's window is estimated);
+and the skills it called. Tokens only, no cost ([history.md](ai/history.md)). The state's
+`history_bar` gives `on` and each row's `runner`, `last_activity`, `titled` and rect, never a title,
+model or path; `history_usage` the look's numbers (`models`, `sub_models`, `fresh`, `cached`,
+`cache_write`, `output`, `steps`, `compactions`, `skill_calls`, `context`, `window`, `rect`), never a
+model's or skill's name.
 
 ### Changes
 

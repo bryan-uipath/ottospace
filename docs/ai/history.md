@@ -1,6 +1,6 @@
 # History: past conversations, read-only
 
-Status: decided 2026-12-17; slices 1 (the list) and 2 (opening one) built. The owner: "review past conversations and be
+Status: decided 2026-12-17; slices 1 (the list), 2 (opening one) and 3 (its tokens) built. The owner: "review past conversations and be
 able to see token usage, skill usage, context ... what model was used, messages sent back and forth,
 tool calls". Like [claude-conversation-visualizer](https://github.com/UiPath/claude-conversation-visualizer)
 (cc-inspect), without its system-prompt reconstruction. Proposed by Fable 5.2, Opus 5.5 and Codex
@@ -47,3 +47,17 @@ gpt-6.3-astra, then cross-checked against the code.
   "Read-only: from History.".
 - Placed as Elsewhere's open: with `pane_tabs`, a conversation pane that takes the focus, its
   title in the state's pane titles as Elsewhere's are.
+
+## Slice 3
+
+- `ottospace-sessions`: `Usage.cache_write` (Claude Code's `cache_creation_input_tokens`; None for
+  Codex, which records none). `Tally` gains the main loop's requests (`steps`: when, context, reply
+  tokens; at most 5000), its compactions (by the steps before each) and `Skill` calls by label (not
+  `ToolSearch`).
+- Shell: while History's look shows (`history_looked`), a thread tallies its files every 2 s
+  (`tally::Reader`, sub-agents too) and sends each change as `Action::HistoryUsage`, kept only for
+  the session shown.
+- Core: `history::Usage`; the strip's words (`lines`, `context_line`, `skills_line`) and bars (`bars`,
+  at most 120, a bucket's most of the window) are built there. The window is estimated where the
+  runner's records do not say it (`Disk::window`).
+- State: `history_usage`, numbers only.

@@ -28443,7 +28443,8 @@ fn the_history_section_lists_a_repositorys_past_sessions_newest_first() {
     let dirs = json!({"claude": [claude], "codex": codex});
     let settings = json!({"repos": [app], "sessions": true, "session_dirs": dirs, "restore_layout": false});
     std::fs::write(home.join("settings.json"), settings.to_string()).unwrap();
-    let otto = Otto::launch_with("history-1", &[("OTTOSPACE_HOME", home.to_str().unwrap()), HISTORY]);
+    // No slide: the rows are read where they come to rest.
+    let otto = Otto::launch_with("history-1", &[("OTTOSPACE_HOME", home.to_str().unwrap()), HISTORY, OVERLAYS[0]]);
 
     // On, nothing read before the section opens.
     assert_eq!(otto.call(json!({"cmd": "state"}))["history_bar"], json!({"on": true, "rows": []}));
@@ -28476,6 +28477,21 @@ fn the_history_section_lists_a_repositorys_past_sessions_newest_first() {
     assert!(!text.contains("Add a greeting") && !text.contains("Say hello"), "no words or title in the state");
     assert_eq!(std::fs::read(&transcript).unwrap(), before, "the session file is only read");
     assert!(!home.join("images").exists(), "no copies of its images");
+    // Its tokens tallied from its files, drawn over it: numbers alone in the state.
+    let usage = otto.wait_for("its tokens drawn", |o| {
+        let usage = o.call(json!({"cmd": "state"}))["history_usage"].clone();
+        (!usage["rect"].is_null()).then_some(usage)
+    });
+    assert!(usage["models"].as_u64() >= Some(1) && usage["steps"].as_u64() >= Some(1), "{usage}");
+    assert!(
+        usage["output"].as_u64() > Some(0) && !usage["cache_write"].is_null(),
+        "Claude records cache writes: {usage}"
+    );
+    // The drawer folded: the look ends, and its numbers with it.
+    otto.user_key("cmd-shift-r");
+    otto.wait_for("no tokens once folded", |o| {
+        o.call(json!({"cmd": "state"}))["history_usage"].is_null().then_some(())
+    });
     drop(otto);
 
     // The flag off: no cell, and the section answers so.
