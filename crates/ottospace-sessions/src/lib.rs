@@ -460,6 +460,16 @@ fn identity(file: &File, _: &std::fs::Metadata) -> io::Result<(u64, u64)> {
 mod tests {
     use super::*;
 
+    #[cfg(windows)]
+    #[test]
+    fn a_recorded_cwd_on_windows_has_its_drive() {
+        assert_eq!(recorded_cwd(r"C:\work\app"), Some(PathBuf::from(r"C:\work\app")));
+        for bad in ["/work/app", r"C:work", r"C:\work\..\etc", "C:\\a\npp"] {
+            assert_eq!(recorded_cwd(bad), None, "{bad:?}");
+        }
+    }
+
+    #[cfg(unix)]
     #[test]
     fn a_recorded_cwd_must_be_a_plain_absolute_path() {
         assert_eq!(recorded_cwd("/work/app"), Some(PathBuf::from("/work/app")));
