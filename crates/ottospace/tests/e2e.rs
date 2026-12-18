@@ -26831,6 +26831,7 @@ fn a_tasks_empty_tab_draws_its_checkout_as_a_city_and_lights_the_file_its_agent_
     let centre = (icon[0] + icon[2] / 2., icon[1] + icon[3] / 2.);
     let beam = numbers(&hovered["beam"]);
     let x = beam[0] + (centre.1 - beam[1]) / (beam[3] - beam[1]) * (beam[2] - beam[0]);
+    assert!(top[1] - centre.1 <= (numbers(&city(&otto)["bounds"])[3] * 0.06).max(32.) + 1.);
     assert!((centre.0 - x).abs() < 2. && centre.1 < top[1], "{icon:?} on {beam:?} over {top:?}");
     assert!(apart(&icon, &hints), "{icon:?} over {hints:?}");
     let glides = || otto.call(json!({"cmd": "state"}))["counts"]["city_agent_frames"].as_u64().unwrap();
