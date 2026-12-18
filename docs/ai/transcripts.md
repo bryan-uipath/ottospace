@@ -219,7 +219,7 @@ Permissions:
   if one were asked for.
 
 macOS versions: SCK audio 13.0, `captureMicrophone` 15.0, `SpeechAnalyzer` 26.0. The bundle's
-`LSMinimumSystemVersion` stays 15.0: below 26 the feature is absent (no button, no command), and
+`LSMinimumSystemVersion` is 15.0: below 26 the feature is absent (no button, no command), and
 the Features list says "needs macOS 26".
 
 Rejected:
@@ -265,8 +265,8 @@ crate already builds its own Swift bridge, behind a C ABI: `listen_new(locale) -
 `bestAvailableAudioFormat`, measured as 16 kHz mono Int16) is done in Swift with `AVAudioConverter`.
 The build checks the SDK is 26 or later and builds a stub that says "unavailable" otherwise, so
 CI on an older Xcode still builds. The package targets macOS 15 and guards every Speech call with
-`#available(macOS 26, *)`, so the new symbols are weak-linked and the binary still launches on 15
-(checked in slice 2: `otool -l` shows Speech.framework as `LC_LOAD_WEAK_DYLIB`; it is on 15 too,
+`#available(macOS 26, *)`, so the new symbols are weak-linked and the binary launches below 26
+(checked on 14 in slice 2: `otool -l` shows Speech.framework as `LC_LOAD_WEAK_DYLIB`; it is on 14 too,
 for `SFSpeechRecognizer`). The shell reads the OS version once and sends `ListenAvailable { on }`
 (`System`): the core, which has no system data, then shows or hides the feature's controls. Rejected: a separate helper executable (the bundle ships only
 the `ottospace` binary); objc2 bindings (there are none for a Swift-only API).
