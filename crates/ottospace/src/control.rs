@@ -439,6 +439,13 @@ pub enum Request {
         app: String,
         tree: ottospace_core::ax::Tree,
     },
+    /// A stop on a user-enabled tour of a visible city.
+    CityFocus {
+        pane: PaneId,
+        path: String,
+        #[serde(default)]
+        trail: String,
+    },
     /// The workspace of the task whose agent asks (its pass), else of `pane`: its tabs, what each
     /// pane holds and each app pane's agent mode grant. The reply is `{"ok":true,"task":7,
     /// "space":{..},"name":"..","tabs":[{"id":..,"title":..,"panes":[{"id":..,"kind":{..},"cwd":..,
