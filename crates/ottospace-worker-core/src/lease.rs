@@ -25,9 +25,10 @@ impl Lease {
         Self { renewed: now, interrupted: None, killed: false }
     }
 
-    /// The main renewed it: an interrupted job goes on, unless it was killed.
+    /// The main renewed it: an interrupted job goes on, unless it was killed or its kill is due.
     pub fn renew(&mut self, now: u64) {
-        if !self.killed {
+        let overdue = self.interrupted.is_some_and(|at| now >= at.saturating_add(GRACE));
+        if !self.killed && !overdue {
             self.renewed = self.renewed.max(now);
             self.interrupted = None;
         }
@@ -82,6 +83,14 @@ mod tests {
     }
 
     #[test]
+    fn a_renewal_after_the_kill_was_due_saves_nothing() {
+        let mut lease = Lease::new(0);
+        assert_eq!(lease.due(1_000, 1_000), Some(Due::Interrupt));
+        lease.renew(1_000 + GRACE + 1);
+        assert_eq!(lease.due(1_000 + GRACE + 1, 1_000), Some(Due::Kill));
+    }
+
+    #[test]
     fn a_killed_job_stays_killed() {
         let mut lease = Lease::new(0);
         lease.due(10, 10);
@@ -102,7 +111,7 @@ mod tests {
                 now += r.below(3_000);
                 if r.below(4) == 0 {
                     lease.renew(now);
-                    if kills == 0 {
+                    if kills == 0 && interrupted.is_none_or(|at| now < at + GRACE) {
                         renewed = now;
                         interrupted = None;
                     }

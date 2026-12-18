@@ -12,6 +12,8 @@ workspace = true
 # A remote worker's rules (`docs/ai/remote-workers/plan.md` §1, §5): policy, jobs, leases,
 # approvals. Pure: no I/O, clock or randomness of its own.
 [dependencies]
+# `paths::inside`: a request's path in its folder, by the same fail-closed rules as Codex's.
+ottospace-core = { path = "../ottospace-core" }
 # `Key`, `JobId`, `Ticket`: the link's own types.
 ottospace-link = { path = "../ottospace-link" }
 serde = { version = "1.0.229", features = ["derive"] }
