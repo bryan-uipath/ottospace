@@ -9,7 +9,7 @@ use std::time::Duration;
 use ottospace_agents::claude::{self, Claude};
 use ottospace_agents::codex::{self, Codex};
 use ottospace_agents::driver::Driver;
-use ottospace_agents::{Answer, Argv, Event, Input, Process, Provenance, Start, Wire};
+use ottospace_agents::{Answer, Argv, Event, Input, Process, Start, Wire};
 use ottospace_core::transcript::Outcome;
 
 const CLAUDE_SESSION: &str = "8f14e45f-ceea-467f-a8d3-0242ac130003";
@@ -296,7 +296,7 @@ fn a_send_never_waits_on_the_cli() {
     let mut command = Command::new("/bin/sh");
     command.args(["-c", "exec sleep 1000"]);
     let mut driver = Driver::spawn(command, Claude::new()).unwrap();
-    assert_eq!(driver.provenance(), Provenance::Local);
+    assert_eq!(driver.machine(), None);
     let big = "x".repeat(1 << 20);
     for _ in 0..8 {
         driver.send(Input::Send { text: big.clone(), images: vec![] }).unwrap();
