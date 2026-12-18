@@ -1,0 +1,10 @@
+# A web page in a pane of tabs (flag `pane_tabs`, the web bundle): the address row sits under the
+# tab strip, as a browser's; the base draws it beside the strip.
+{"env":{"OTTOSPACE_E2E_WEB":"1","OTTOSPACE_FEATURES":"pane_tabs"}}
+{"cmd":"split","axis":"right"}
+{"cmd":"key","keys":"cmd-t","as":"user"}
+{"cmd":"key","keys":"cmd-b","as":"user"}
+{"keys_typed":"{ROOT}/page.html"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"sleep_ms":2000}
+{"shot":"tabs"}
