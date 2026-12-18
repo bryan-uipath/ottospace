@@ -34,6 +34,11 @@
       "a": "ottospace-core:width",
       "b": "ottospace-core:width",
       "reason": "talk::width and sidebar::width each name their panel's bounds and default over one shared helper, layout_file::bounded; no logic is copied."
+    },
+    {
+      "a": "ottospace-worker:lock",
+      "b": "ottospace:lock",
+      "reason": "A three-line poison-tolerant Mutex lock. The worker is a separate bin that cannot depend on the shell crate, and a shared crate for three lines would add a dependency edge for nothing."
     }
   ]
 }
