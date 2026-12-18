@@ -10,9 +10,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::Key;
 
-/// A tombstone older than this is dropped when the journal is compacted.
-pub const TOMBSTONE_MS: u64 = 30 * 24 * 3_600_000;
-
 /// What a `Start` asked: the same job again must ask the same.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Spec {
@@ -44,8 +41,8 @@ pub struct Job {
     pub session: String,
     /// Marks every process of the job (its environment): what a stop looks for.
     pub token: String,
-    /// The last `op` applied.
-    pub op: u64,
+    /// The last `op` applied: none yet.
+    pub op: Option<u64>,
     pub state: State,
     /// When it was accepted, then when it exited.
     pub at: u64,
@@ -74,6 +71,12 @@ pub enum Record {
         job: JobId,
         code: Option<i32>,
         signal: Option<i32>,
+        at: u64,
+    },
+    /// An exited job goes on with its session (`Resume`).
+    Resumed {
+        main: Key,
+        job: JobId,
         at: u64,
     },
     /// The main was removed: its jobs and tombstones go.
@@ -135,12 +138,13 @@ impl Jobs {
         }
     }
 
-    /// `Some` the first time an `op` comes: journal and apply it, then carry it out. A retry
-    /// after a reconnect (an `op` at or below the last) gets `None`. A main numbers a job's ops
-    /// upwards and resends them in order.
+    /// `Some` the first time an `op` comes: journal and apply it, then carry it out (at most
+    /// once: a crash between the two loses it, never repeats it). A retry after a reconnect (an
+    /// `op` at or below the last) gets `None`, as does a job not running. A main numbers a job's
+    /// ops upwards, from any number, and resends them in order.
     pub fn op(&self, main: Key, job: JobId, op: u64) -> Option<Record> {
         let j = self.get(&main, &job)?;
-        (j.state == State::Accepted && op > j.op).then_some(Record::Op { main, job, op })
+        (j.state == State::Accepted && j.op.is_none_or(|last| op > last)).then_some(Record::Op { main, job, op })
     }
 
     /// `None` for a job not running.
@@ -149,7 +153,14 @@ impl Jobs {
         (j.state == State::Accepted).then_some(Record::Exited { main, job, code, signal, at: now })
     }
 
-    /// The main's running jobs, to end, and the record that forgets them all.
+    /// `Some` for an exited job: journal and apply it, then launch its session again.
+    pub fn resume(&self, main: Key, job: JobId, now: u64) -> Option<Record> {
+        let j = self.get(&main, &job)?;
+        matches!(j.state, State::Exited { .. }).then_some(Record::Resumed { main, job, at: now })
+    }
+
+    /// The main's running jobs, to end, and the record that forgets them all. Journal it once
+    /// they have ended: replayed, it drops their tokens, which a sweep after a crash needs.
     pub fn forget(&self, main: Key, now: u64) -> (Vec<JobId>, Record) {
         let running = self.running().filter(|j| j.main == main).map(|j| j.id.clone()).collect();
         (running, Record::Forgot { main, at: now })
@@ -166,14 +177,14 @@ impl Jobs {
                     path: path.clone(),
                     session: session.clone(),
                     token: token.clone(),
-                    op: 0,
+                    op: None,
                     state: State::Accepted,
                     at: *at,
                 });
             }
             Record::Op { main, job, op } => {
                 if let Some(j) = self.jobs.get_mut(&(*main, job.clone())) {
-                    j.op = j.op.max(*op);
+                    j.op = j.op.max(Some(*op));
                 }
             }
             Record::Exited { main, job, code, signal, at } => {
@@ -184,17 +195,21 @@ impl Jobs {
                     j.at = *at;
                 }
             }
+            Record::Resumed { main, job, at } => {
+                if let Some(j) = self.jobs.get_mut(&(*main, job.clone())) {
+                    j.state = State::Accepted;
+                    j.at = *at;
+                }
+            }
             Record::Forgot { main, .. } => self.jobs.retain(|(m, _), _| m != main),
         }
     }
 
-    /// The journal rewritten: every job as records, tombstones older than `TOMBSTONE_MS` gone.
-    pub fn compact(&self, now: u64) -> Vec<Record> {
+    /// The journal rewritten: every job, tombstones too, as few records. A tombstone goes only
+    /// with its main (`Forgot`): a retry of a finished job must never run it again.
+    pub fn compact(&self) -> Vec<Record> {
         let mut out = Vec::new();
         for j in self.jobs.values() {
-            if matches!(j.state, State::Exited { .. }) && now.saturating_sub(j.at) > TOMBSTONE_MS {
-                continue;
-            }
             let (main, job) = (j.main, j.id.clone());
             out.push(Record::Accepted {
                 main,
@@ -205,8 +220,8 @@ impl Jobs {
                 token: j.token.clone(),
                 at: j.at,
             });
-            if j.op > 0 {
-                out.push(Record::Op { main, job: job.clone(), op: j.op });
+            if let Some(op) = j.op {
+                out.push(Record::Op { main, job: job.clone(), op });
             }
             if let State::Exited { code, signal } = j.state {
                 out.push(Record::Exited { main, job, code, signal, at: j.at });
@@ -275,11 +290,24 @@ mod tests {
     }
 
     #[test]
+    fn only_an_exited_job_resumes() {
+        let (mut jobs, mut journal) = (Jobs::default(), Vec::new());
+        started(&mut jobs, &mut journal, A, "j", "hi");
+        assert_eq!(jobs.resume(A, id("j"), 11), None, "still running");
+        jobs.apply(&jobs.exited(A, id("j"), Some(0), None, 12).unwrap());
+        let r = jobs.resume(A, id("j"), 13).unwrap();
+        jobs.apply(&r);
+        assert_eq!(jobs.get(&A, &id("j")).map(|j| (j.state, j.session.as_str())), Some((State::Accepted, "s0")));
+    }
+
+    #[test]
     fn an_op_is_applied_once() {
         let (mut jobs, mut journal) = (Jobs::default(), Vec::new());
         started(&mut jobs, &mut journal, A, "j", "hi");
-        let op = jobs.op(A, id("j"), 1).unwrap();
+        let op = jobs.op(A, id("j"), 0).unwrap();
         jobs.apply(&op);
+        assert_eq!(jobs.op(A, id("j"), 0), None, "a retry of the first, numbered 0");
+        jobs.apply(&jobs.op(A, id("j"), 1).unwrap());
         assert_eq!(jobs.op(A, id("j"), 1), None, "a retry");
         assert!(jobs.op(A, id("j"), 2).is_some());
         assert_eq!(jobs.op(A, id("x"), 1), None, "no such job");
@@ -297,16 +325,15 @@ mod tests {
     }
 
     #[test]
-    fn compaction_keeps_the_table_and_drops_old_tombstones() {
+    fn compaction_keeps_the_table_and_its_tombstones() {
         let (mut jobs, mut journal) = (Jobs::default(), Vec::new());
         started(&mut jobs, &mut journal, A, "old", "a");
         started(&mut jobs, &mut journal, A, "new", "b");
         let op = jobs.op(A, id("new"), 4).unwrap();
         jobs.apply(&op);
         jobs.apply(&jobs.exited(A, id("old"), None, Some(9), 0).unwrap());
-        assert_eq!(Jobs::replay(&jobs.compact(5)), jobs);
-        let later = Jobs::replay(&jobs.compact(TOMBSTONE_MS + 1));
-        assert_eq!((later.get(&A, &id("old")), later.get(&A, &id("new")).map(|j| j.op)), (None, Some(4)));
+        assert_eq!(Jobs::replay(&jobs.compact()), jobs);
+        assert_eq!(jobs.compact().len(), 4, "two accepts, an op, a tombstone");
     }
 
     #[test]
@@ -336,7 +363,8 @@ mod tests {
                 let main = [r.below(2) as u8; 32];
                 let job = ["a", "b", "c"][r.below(3) as usize];
                 let mut record = None;
-                match r.below(5) {
+                match r.below(6) {
+                    5 => record = jobs.resume(main, id(job), step),
                     0 | 1 => {
                         let before = jobs.get(&main, &id(job)).cloned();
                         let prompt = ["x", "y"][r.below(2) as usize];
@@ -367,7 +395,7 @@ mod tests {
                     jobs.apply(&rec);
                 }
                 assert_eq!(Jobs::replay(&journal), jobs, "seed {seed} step {step}");
-                assert_eq!(Jobs::replay(&jobs.compact(step)), jobs, "seed {seed} step {step}");
+                assert_eq!(Jobs::replay(&jobs.compact()), jobs, "seed {seed} step {step}");
                 let doubled: Vec<Record> = journal.iter().flat_map(|r| [r.clone(), r.clone()]).collect();
                 assert_eq!(Jobs::replay(&doubled), jobs, "seed {seed} step {step}: replay is idempotent");
             }

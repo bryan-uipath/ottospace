@@ -4792,6 +4792,7 @@ dependencies = [
 name = "ottospace-worker-core"
 version = "0.1.0"
 dependencies = [
+ "ottospace-core",
  "ottospace-link",
  "serde",
  "serde_json",
