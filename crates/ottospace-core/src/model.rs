@@ -8209,7 +8209,7 @@ impl Model {
             }
             Action::Split { axis, kind } => {
                 self.leave(effects);
-                let id = self.add(kind, self.focused, axis);
+                let id = self.split_focused(kind, axis);
                 effects.push(Effect::Opened(id));
             }
             Action::Open { kind, axis, beside } => drop(self.open(kind, axis, beside, effects)),
@@ -14206,6 +14206,7 @@ impl Model {
                 self.show_tab_of(id, effects);
                 id
             }
+            None if beside.is_none() => self.split_focused(kind, axis),
             None => self.add(kind, target, axis),
         };
         self.focused = Some(id);
@@ -15006,6 +15007,25 @@ impl Model {
             effects.push(Effect::CloseWindow { pane: id, window: *window });
         }
         effects.push(Effect::Closed(closed));
+    }
+
+    // Keep the task's width when its right half is a dedicated city.
+    fn split_focused(&mut self, kind: Kind, axis: Axis) -> PaneId {
+        if self.by_user
+            && kind == Kind::Terminal
+            && axis == Axis::Right
+            && let Some(task) = self.focused
+            && matches!(self.pane(task).map(|p| &p.kind), Some(Kind::Conversation { subject: Subject::Task(_) }))
+            && let Some(tree) = &self.layout
+            && let Some(city) = tree.neighbor(task, Dir::Right)
+            && tree.is_split(task, city, Axis::Right, false)
+            && self.pane(city).is_some_and(|p| p.kind == Kind::City)
+        {
+            let id = self.add(kind, Some(city), Axis::Down);
+            self.layout.as_mut().unwrap().swap(city, id);
+            return id;
+        }
+        self.add(kind, self.focused, axis)
     }
 
     fn add(&mut self, kind: Kind, beside: Option<PaneId>, axis: Axis) -> PaneId {

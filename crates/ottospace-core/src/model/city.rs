@@ -2301,6 +2301,24 @@ src/main.rs:9:loop
         assert_eq!(kinds(&m), ["conversation", "city"]);
         assert_eq!(m.focused.and_then(|id| m.pane(id)).map(|p| p.kind.name()), Some("conversation"));
         assert!(m.behind_tab().is_none());
+        for (action, origin, above) in [
+            (Action::Split { axis: Axis::Right, kind: Kind::Terminal }, Origin::User, true),
+            (Action::Open { axis: Axis::Right, kind: Kind::Terminal, beside: None }, Origin::User, true),
+            (Action::Split { axis: Axis::Right, kind: Kind::Terminal }, Origin::Socket, false),
+            (Action::Split { axis: Axis::Down, kind: Kind::Terminal }, Origin::User, false),
+        ] {
+            let mut m = start("{}");
+            let city = m.leaves_of(m.active)[1];
+            let before = m.layout.clone();
+            m.update(action.sent_by(origin));
+            let terminal =
+                m.leaves_of(m.active).into_iter().find(|id| m.pane(*id).unwrap().kind == Kind::Terminal).unwrap();
+            if origin == Origin::User {
+                assert_eq!(m.focused, Some(terminal));
+            }
+            assert_eq!(m.layout.as_ref().unwrap().is_split(city, terminal, Axis::Down, true), above);
+            assert_eq!(m.layout.unwrap().remove(terminal), before);
+        }
         let m = start(r#"{"city_beside_task": false}"#);
         assert_eq!(kinds(&m), ["conversation"]);
     }
