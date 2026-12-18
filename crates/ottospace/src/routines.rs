@@ -106,7 +106,7 @@ impl Workspace {
             self.dispatch(set, Origin::System, window, cx);
             (self.routines.last, self.routines.dir) = (None, dir.clone());
         }
-        let shown = self.model.sidebar == Some(Section::Routines);
+        let shown = self.model.sidebar() == Some(Section::Routines);
         // A device following them reads them as the open section does.
         let open = shown || self.model.remote_routines_followed();
         let opened = open && !self.routines.open;
@@ -420,7 +420,7 @@ impl Workspace {
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.dispatch(Action::RoutineRunOpen { task: id }, this.input, window, cx);
                         // Its row in Done, revealed: scrolled into view, as ↵ would.
-                        if this.model.sidebar == Some(Section::Tasks) {
+                        if this.model.sidebar() == Some(Section::Tasks) {
                             this.reveal_pending.set(true);
                         }
                     }))

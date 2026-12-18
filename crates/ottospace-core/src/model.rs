@@ -270,6 +270,11 @@ fn named<S: serde::Serializer, T>(name: &Option<T>, serializer: S) -> Result<S::
     serializer.serialize_bool(name.is_some())
 }
 
+/// The state's `sidebar`: the open section's name, the transcript none.
+fn left_section<S: serde::Serializer>(left: &Option<Left>, serializer: S) -> Result<S::Ok, S::Error> {
+    serde::Serialize::serialize(&left.and_then(Left::section), serializer)
+}
+
 impl Confirm {
     /// What a key does to the question. The user's: ↵, Q or ⌘Q quits; every other key or
     /// shortcut cancels, and does nothing else, e.g. ⌘W cancels and closes nothing. A socket
@@ -691,6 +696,24 @@ fn offered(installed: &[Installed], running: &[String], items: &[PickItem]) -> V
     apps.retain(|app| !listed(&app.path));
     apps.sort_by_key(|app| (app.name.to_lowercase(), app.path.clone()));
     apps.into_iter().map(|app| PickItem::Closed { name: app.name, path: app.path }).collect()
+}
+
+/// What is open from the left rail, over the panes or, pinned, beside them: a section's list, or
+/// with tabs in panes (`tools_left`) the transcript. One at a time: opening one replaces the other.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Left {
+    Section(Section),
+    Transcript,
+}
+
+impl Left {
+    /// Its section; the transcript none.
+    pub fn section(self) -> Option<Section> {
+        match self {
+            Left::Section(section) => Some(section),
+            Left::Transcript => None,
+        }
+    }
 }
 
 /// A category on the left rail. Its list shows in the secondary bar.
@@ -1352,6 +1375,11 @@ pub enum Action {
         /// The user's folder: a path inside it is shown as `~/..` on a dropdown's row.
         home: Option<String>,
     },
+    TaskDecision {
+        id: TaskId,
+        ticket: u64,
+        question: Box<crate::ask::TaskQuestion>,
+    },
     TaskSetState {
         id: TaskId,
         state: State,
@@ -1419,6 +1447,9 @@ pub enum Action {
         since: u64,
         ok: bool,
     },
+    /// Another app came to the front, or another Space shows, while the Curtain is up: the
+    /// shell's alone.
+    CurtainFrontLost,
     /// The power source, at launch and on each change. The shell's alone.
     SetPower {
         power: crate::awake::Power,
@@ -3732,6 +3763,7 @@ impl Action {
             | Action::ComposeAttach { .. }
             | Action::ComposeRef { .. }
             | Action::ComposePick { .. }
+            | Action::TaskDecision { .. }
             | Action::TaskSetState { .. }
             | Action::TaskSnooze { .. }
             | Action::TaskHold { .. }
@@ -3866,6 +3898,7 @@ impl Action {
             | Action::AwakeUnlocked { .. }
             | Action::CurtainStir { .. }
             | Action::CurtainAnswer { .. }
+            | Action::CurtainFrontLost
             | Action::SetPower { .. } => false,
             | Action::SetAgents { .. }
             | Action::ComposeEnter
@@ -4142,9 +4175,10 @@ impl Action {
             | Action::AppOpen { .. }
             | Action::LayoutUndo => Some(Feature::DesktopTools),
             Action::AskBarOpen | Action::AskBarClose | Action::AskBarSubmit { .. } => Some(Feature::Ask),
-            Action::CurtainDraw { .. } | Action::CurtainStir { .. } | Action::CurtainAnswer { .. } => {
-                Some(Feature::Curtain)
-            }
+            Action::CurtainDraw { .. }
+            | Action::CurtainStir { .. }
+            | Action::CurtainAnswer { .. }
+            | Action::CurtainFrontLost => Some(Feature::Curtain),
             Action::RemoteAnswer { .. }
             | Action::RemoteInput { .. }
             | Action::RemoteMessage { .. }
@@ -4477,6 +4511,7 @@ impl Action {
             | Action::TaskAdd { .. }
             | Action::SetKnown { .. }
             | Action::SetTerminals { .. }
+            | Action::TaskDecision { .. }
             | Action::TaskSetState { .. }
             | Action::TaskSnooze { .. }
             | Action::TaskHold { .. }
@@ -4861,6 +4896,8 @@ pub enum Effect {
     CurtainAsk {
         since: u64,
     },
+    /// Bring ottospace back to the front: keys under the Curtain reach no hidden app.
+    CurtainFront,
     /// The user's ☕ pick: write `awake` and `awake_unlocked` in the settings file.
     SaveAwake {
         mode: crate::awake::Saved,
@@ -5653,8 +5690,9 @@ pub struct Model {
     /// Each joined task and its space, as the last step left them.
     #[serde(skip)]
     joined_before: Vec<(TaskId, Owner)>,
-    /// Rail section shown in the secondary bar. `None`: the bar is closed.
-    pub sidebar: Option<Section>,
+    /// What is open from the left rail (`Left`). In the state as `sidebar`, its section alone.
+    #[serde(rename = "sidebar", serialize_with = "left_section")]
+    pub on_left: Option<Left>,
     /// The sidebar's width in points (`sidebar::width`).
     pub sidebar_width: f32,
     /// The sidebar is pinned beside the panes, which make room for it, and stays open after use.
@@ -6290,7 +6328,7 @@ impl Default for Model {
             desktop: desktop::Desktop::default(),
             ask_bar: None,
             main_display: None,
-            sidebar: None,
+            on_left: None,
             sidebar_width: crate::sidebar::WIDTH,
             sidebar_pinned: false,
             sidebar_last: None,
@@ -6745,7 +6783,7 @@ impl Model {
             Action::TalkToggle => Some(rail::DRAWER_USERS),
             Action::TalkWide => Some(overlay::WIDE_USERS),
             Action::SidebarPin => Some(crate::sidebar::PIN_USERS),
-            Action::TalkKeys { on: true } if self.listen.shown => Some(rail::RAIL_USERS),
+            Action::TalkKeys { on: true } if self.listen_shown() => Some(rail::RAIL_USERS),
             Action::TalkKeys { on: true } if self.talk.as_ref().is_some_and(|talk| !talk.open) => {
                 Some(rail::DRAWER_USERS)
             }
@@ -6892,15 +6930,16 @@ impl Model {
             Action::SetPower { .. } if origin != Origin::System => Some(crate::awake::POWER_SHELLS),
             Action::CurtainDraw { .. } | Action::CurtainStir { .. } => Some(crate::curtain::USERS_ALONE),
             Action::CurtainAnswer { .. } if origin != Origin::System => Some(crate::curtain::SYSTEMS_ALONE),
+            Action::CurtainFrontLost if origin != Origin::System => Some(crate::curtain::FRONT_SHELLS),
             Action::SetZone { .. } if origin != Origin::System => Some(crate::later::ZONE_SHELLS),
-            Action::ListChoose { .. } if self.sidebar == Some(Section::Routines) && self.rail_focus.is_none() => {
+            Action::ListChoose { .. } if self.sidebar() == Some(Section::Routines) && self.rail_focus.is_none() => {
                 Some(crate::routines::USERS_ALONE)
             }
-            Action::ListChoose { .. } if self.sidebar == Some(Section::Projects) && self.rail_focus.is_none() => {
+            Action::ListChoose { .. } if self.sidebar() == Some(Section::Projects) && self.rail_focus.is_none() => {
                 Some(crate::projects::USERS_ALONE)
             }
             // ↵ on a meeting joins it, as its Join does.
-            Action::ListChoose { .. } if self.sidebar == Some(Section::Calendar) && self.rail_focus.is_none() => {
+            Action::ListChoose { .. } if self.sidebar() == Some(Section::Calendar) && self.rail_focus.is_none() => {
                 Some(calendar::USERS_ALONE)
             }
             // A meeting's link opens only by the user's own click or key; nor does a client
@@ -7609,7 +7648,7 @@ impl Model {
         let states: Vec<(TaskId, State)> = self.tasks.list.iter().map(|task| (task.id, task.state)).collect();
         let fronts_were: Vec<TaskId> = self.spaces.iter().filter_map(|space| self.front(&space.of)).collect();
         let task_spaces_held = self.task_spaces_held(origin);
-        let listed = self.sidebar.zip(self.list);
+        let listed = self.sidebar().zip(self.list);
         let undo = matches!(sent.action, Action::TaskUndo | Action::ListUndo);
         // The user's step releases a held card; a zoom step is only a look and moves nothing.
         let own = origin == Origin::User && !sent.action.zooms();
@@ -7754,7 +7793,7 @@ impl Model {
         if self.list.is_none() && listed.is_some() {
             self.list_kept = zones::KeptRow(listed);
         }
-        self.sidebar_last = self.sidebar.or(self.sidebar_last);
+        self.sidebar_last = self.sidebar().or(self.sidebar_last);
         self.settle_zone();
         // Visual mode is the focused terminal's: focus moved under it (a flag on, a workspace followed), it ends
         // (seed 68).
@@ -8150,7 +8189,7 @@ impl Model {
         let followed = selected.and_then(|row| rows.iter().position(|r| *r == row));
         // Its row is gone, or the move was the user's: stay at the same place, on a row.
         let stay = |at: usize| at.min(rows.len().saturating_sub(1));
-        self.list = self.list.filter(|_| self.sidebar.is_some()).map(|at| followed.unwrap_or_else(|| stay(at)));
+        self.list = self.list.filter(|_| self.sidebar().is_some()).map(|at| followed.unwrap_or_else(|| stay(at)));
         effects
     }
 
@@ -8766,9 +8805,9 @@ impl Model {
             // The bar is ottospace's own UI, so using it takes the keyboard back.
             Action::ToggleSection { section } => {
                 self.leave(effects);
-                self.sidebar = (self.sidebar != Some(section)).then_some(section);
+                self.set_sidebar((self.sidebar() != Some(section)).then_some(section));
                 self.list = self.list.map(|_| self.first_row());
-                if self.sidebar == Some(Section::Changes) {
+                if self.sidebar() == Some(Section::Changes) {
                     self.changes_opened();
                 }
             }
@@ -9129,7 +9168,7 @@ impl Model {
                     }
                     // Its row selected, Tasks open and its heading unfolded: no guess at a pane.
                     Some((None, runner, id)) => {
-                        if self.sidebar != Some(Section::Tasks) {
+                        if self.sidebar() != Some(Section::Tasks) {
                             self.act(Action::ToggleSection { section: Section::Tasks }, effects);
                         }
                         self.collapsed.retain(|h| !matches!(h, Heading::Running | Heading::Sessions));
@@ -9275,7 +9314,7 @@ impl Model {
             Action::FocusList => {
                 self.leave(effects);
                 // The rail's first section.
-                self.sidebar = self.sidebar.or(Some(self.sections()[0]));
+                self.set_sidebar(self.sidebar().or(Some(self.sections()[0])));
                 self.list = Some(0);
                 self.list = Some(self.first_row());
                 self.list_keys = crate::vim::Keys::default();
@@ -9302,9 +9341,9 @@ impl Model {
             }
             Action::ListSection { delta } => {
                 let order = self.sections();
-                let at = order.iter().position(|s| Some(*s) == self.sidebar).unwrap_or(0) as i64;
+                let at = order.iter().position(|s| Some(*s) == self.sidebar()).unwrap_or(0) as i64;
                 if self.list.is_some() {
-                    self.sidebar = Some(order[(at + i64::from(delta)).rem_euclid(order.len() as i64) as usize]);
+                    self.set_sidebar(Some(order[(at + i64::from(delta)).rem_euclid(order.len() as i64) as usize]));
                     self.list = Some(self.first_row());
                 }
             }
@@ -9704,7 +9743,7 @@ impl Model {
             }
             Action::CloseSidebar => {
                 self.leave(effects);
-                self.sidebar = None;
+                self.set_sidebar(None);
             }
             Action::Sneak { .. } if self.sneak.is_some() => self.sneak = None,
             Action::SneakEnter { .. } if self.sneak.is_some() => {}
@@ -9927,11 +9966,11 @@ impl Model {
             Action::Titles { titles } => self.retitle(titles),
             Action::Unfilled { pane, why } => self.unfilled(pane, why),
             Action::MarkUndo => self.mark_undo(),
-            Action::ListUndo if self.sidebar == Some(Section::Marks) => self.mark_undo(),
+            Action::ListUndo if self.sidebar() == Some(Section::Marks) => self.mark_undo(),
             // Nothing in Projects or Routines to take back: not the tasks' last move either.
             Action::ListUndo
                 if matches!(
-                    self.sidebar,
+                    self.sidebar(),
                     Some(Section::Projects | Section::Routines | Section::Skills | Section::Changes | Section::History)
                 ) => {}
             Action::ListUndo => self.later_undo(),
@@ -10147,7 +10186,8 @@ impl Model {
                 self.default_agent = default;
                 self.conversation_view = shows;
             }
-            action @ (Action::AgentEvents { .. }
+            action @ (Action::TaskDecision { .. }
+            | Action::AgentEvents { .. }
             | Action::AgentSendFailed { .. }
             | Action::ImagePaste { .. }
             | Action::ImageRemove { .. }
@@ -10494,7 +10534,7 @@ impl Model {
             }
             Action::SetRoutines { dir, listed, broken } => {
                 // Open on an empty list, list mode starts past the first read's heading, as on opening.
-                let was_empty = self.sidebar == Some(Section::Routines) && self.list_rows().is_empty();
+                let was_empty = self.sidebar() == Some(Section::Routines) && self.list_rows().is_empty();
                 self.routines.dir = dir;
                 self.routines.set(listed, broken);
                 if was_empty && self.list.is_some() {
@@ -10559,8 +10599,10 @@ impl Model {
             Action::CurtainDraw { now } => self.curtain_draw(now),
             Action::CurtainStir { now } => self.curtain_stir(now, effects),
             // The user's own made-up answer lifts nothing: only the system's.
-            Action::CurtainAnswer { since, ok } if !self.by_user => self.curtain_answer(since, ok),
+            Action::CurtainAnswer { since, ok } if !self.by_user => self.curtain_answer(since, ok, effects),
             Action::CurtainAnswer { .. } => {}
+            Action::CurtainFrontLost if !self.by_user => self.curtain_front_lost(effects),
+            Action::CurtainFrontLost => {}
             Action::SetPower { power } if !self.by_user => self.awake.power = power,
             Action::SetPower { .. } => {}
             // Only the instance that runs routines (it holds their folder) pauses them.
@@ -10637,7 +10679,7 @@ impl Model {
                 if !self.calendar.on {
                     return;
                 }
-                if self.sidebar != Some(Section::Calendar) {
+                if self.sidebar() != Some(Section::Calendar) {
                     self.act(Action::ToggleSection { section: Section::Calendar }, effects);
                 }
                 self.calendar.step(step);
@@ -10752,8 +10794,9 @@ impl Model {
             self.unstack_all();
         }
         let sections = self.sections();
-        if self.sidebar.is_some_and(|section| !sections.contains(&section)) {
-            (self.sidebar, self.list) = (None, None);
+        if self.sidebar().is_some_and(|section| !sections.contains(&section)) {
+            self.set_sidebar(None);
+            self.list = None;
         }
         if let Some(zones::RailFocus::Left(section)) = self.rail_focus
             && !sections.contains(&section)
@@ -11432,7 +11475,7 @@ impl Model {
     /// Only the same conversation, and not under a transcript shown since (it holds the drawer).
     fn keys_closed(&mut self, effects: &mut Vec<Effect>) {
         let over = self.keys_over_talk.take();
-        if over.is_some() && over.as_ref() == self.talk.as_ref().map(|talk| &talk.task) && !self.listen.shown {
+        if over.is_some() && over.as_ref() == self.talk.as_ref().map(|talk| &talk.task) && !self.listen_shown() {
             self.talk_keys(true, effects);
         }
     }
@@ -11601,7 +11644,7 @@ impl Model {
     }
 
     /// The new-task box's line has the keyboard: it is open, and nothing is over it.
-    fn composing(&self) -> bool {
+    pub fn composing(&self) -> bool {
         self.field().is_some_and(|(of, _)| of == "compose")
     }
 
@@ -12675,7 +12718,7 @@ impl Model {
         let Some(project) = self.tasks.get(id).filter(|t| t.group().is_some()).map(|t| self.task_project(t)) else {
             return;
         };
-        if self.sidebar != Some(Section::Tasks) {
+        if self.sidebar() != Some(Section::Tasks) {
             self.act(Action::ToggleSection { section: Section::Tasks }, effects);
         }
         self.collapsed.retain(|h| !matches!(h, Heading::Done | Heading::DoneToday));
@@ -12731,8 +12774,9 @@ impl Model {
     /// A section no longer shown (its setting went): its list closes, and a rail focus on it
     /// moves to Tasks.
     fn section_gone(&mut self, section: Section) {
-        if self.sidebar == Some(section) {
-            (self.sidebar, self.list) = (None, None);
+        if self.sidebar() == Some(section) {
+            self.set_sidebar(None);
+            self.list = None;
         }
         if self.rail_focus == Some(zones::RailFocus::Left(section)) {
             self.rail_focus = Some(zones::RailFocus::Left(Section::Tasks));
@@ -12749,7 +12793,7 @@ impl Model {
     /// the bar; else the one open last, else the rail's first.
     pub fn sidebar_toggled(&self) -> Section {
         let sections = self.sections();
-        self.sidebar.or(self.sidebar_last).filter(|s| sections.contains(s)).unwrap_or(Section::Repos)
+        self.sidebar().or(self.sidebar_last).filter(|s| sections.contains(s)).unwrap_or(Section::Repos)
     }
 
     /// True if a `Tick` now would change what shows: a snoozed task's time has come, or the
@@ -12842,7 +12886,7 @@ impl Model {
     fn first_row(&self) -> usize {
         // The Calendar: the meeting that runs or comes next (`Calendar::first_row`); the shell
         // passes the time in a `Tick` before entering list mode.
-        if self.sidebar == Some(Section::Calendar) {
+        if self.sidebar() == Some(Section::Calendar) {
             return self.calendar.first_row(self.now);
         }
         let heading = |row: &ListRow| {
@@ -14171,7 +14215,7 @@ impl Model {
 
     /// The rows of the open section, top to bottom, as the secondary bar draws them.
     pub fn list_rows(&self) -> Vec<ListRow> {
-        match self.sidebar {
+        match self.sidebar() {
             // Each repository's name, then its rows unless it is folded.
             Some(Section::Repos) => self.repo_list_rows(),
             Some(Section::Tasks) => self.task_list_rows(self.tasks_view, false),
@@ -14674,7 +14718,7 @@ impl Model {
             return;
         }
         self.leave(effects);
-        self.sidebar = Some(Section::Repos);
+        self.set_sidebar(Some(Section::Repos));
         self.repos_folded.retain(|folded| *folded != dir);
         // A group's folder, listed already: unfolded.
         if !self.group_repos(&dir).is_empty() {
@@ -15658,6 +15702,7 @@ mod tests {
         Action::ComposeAttach { .. },
         Action::ComposeRef { .. },
         Action::ComposePick { .. },
+        Action::TaskDecision { .. },
         Action::TaskSetState { .. },
         Action::TaskSnooze { .. },
         Action::TaskHold { .. },
@@ -15905,6 +15950,7 @@ mod tests {
         Action::CurtainDraw { .. },
         Action::CurtainStir { .. },
         Action::CurtainAnswer { .. },
+        Action::CurtainFrontLost,
         Action::SetPower { .. },
         Action::RoutineArmsChanged,
         Action::RoutineVerdict { .. },
@@ -16214,6 +16260,11 @@ mod tests {
             Action::ComposeAttach { paths: Vec::new(), home: None, unreadable: 0 },
             Action::ComposeRef { target: Pointed::Tab(1) },
             Action::ComposePick { mark: '>', name: None },
+            Action::TaskDecision {
+                id: 1,
+                ticket: 1,
+                question: Box::new(crate::ask::task_question("What?", "Now", "Wait", vec![], true).unwrap()),
+            },
             Action::TaskSetState { id: 1, state: State::Done },
             Action::TaskSnooze { id: 1, until: 0 },
             Action::TaskHold { id: 1 },
@@ -16479,6 +16530,7 @@ mod tests {
             Action::CurtainDraw { now: 0 },
             Action::CurtainStir { now: 0 },
             Action::CurtainAnswer { since: 0, ok: true },
+            Action::CurtainFrontLost,
             Action::SetPower { power: crate::awake::Power::Battery },
             Action::RoutineArmsChanged,
             Action::RoutineVerdict { task: 1, text: None, report: None },
@@ -17329,6 +17381,7 @@ mod tests {
                     Action::SetPower { .. } if origin == Origin::Socket => Some(crate::awake::POWER_SHELLS),
                     Action::CurtainDraw { .. } | Action::CurtainStir { .. } => Some(crate::curtain::USERS_ALONE),
                     Action::CurtainAnswer { .. } if origin == Origin::Socket => Some(crate::curtain::SYSTEMS_ALONE),
+                    Action::CurtainFrontLost if origin == Origin::Socket => Some(crate::curtain::FRONT_SHELLS),
                     Action::EditorOpen | Action::EditorKeys { .. } => Some(editor::USERS_ALONE),
                     Action::EditorDone { .. } if origin == Origin::Socket => Some(editor::SHELLS_ALONE),
                     Action::ViewerRead { .. } | Action::ViewerScrolled { .. } if origin == Origin::Socket => {
@@ -17702,16 +17755,16 @@ mod tests {
     #[test]
     fn rail_buttons_switch_sections_and_the_open_one_closes_the_bar() {
         let mut m = Model::default();
-        assert_eq!(m.sidebar, None);
+        assert_eq!(m.sidebar(), None);
         m.update(Action::ToggleSection { section: Section::Tasks });
-        assert_eq!(m.sidebar, Some(Section::Tasks));
+        assert_eq!(m.sidebar(), Some(Section::Tasks));
         m.update(Action::ToggleSection { section: Section::Marks });
-        assert_eq!(m.sidebar, Some(Section::Marks));
+        assert_eq!(m.sidebar(), Some(Section::Marks));
         m.update(Action::ToggleSection { section: Section::Marks });
-        assert_eq!(m.sidebar, None);
+        assert_eq!(m.sidebar(), None);
         m.update(Action::ToggleSection { section: Section::Repos });
         m.update(Action::CloseSidebar);
-        assert_eq!(m.sidebar, None);
+        assert_eq!(m.sidebar(), None);
     }
 
     #[test]
@@ -17816,7 +17869,7 @@ mod tests {
         ] {
             assert_eq!(m.update(action), []);
         }
-        assert_eq!((ids(&m), m.focused, m.live, m.sidebar, m.mode()), (vec![1, 2], Some(2), None, None, Mode::Pick));
+        assert_eq!((ids(&m), m.focused, m.live, m.sidebar(), m.mode()), (vec![1, 2], Some(2), None, None, Mode::Pick));
     }
 
     #[test]
@@ -19363,18 +19416,21 @@ mod tests {
         // Only the bar changes: the box keeps its line, its cursor and the keyboard.
         let mut m = boxed();
         m.update(toggle());
-        assert_eq!((m.sidebar, line(&m), cursor(&m), m.mode()), (Some(Section::Repos), "mine", Some(3), Mode::Compose));
+        assert_eq!(
+            (m.sidebar(), line(&m), cursor(&m), m.mode()),
+            (Some(Section::Repos), "mine", Some(3), Mode::Compose)
+        );
         m.update(Action::RepoFold { path: "/code/app".into(), fold: Some(true) });
         assert_eq!((m.repo_folded(&listed()[0]), line(&m), m.mode()), (true, "mine", Mode::Compose));
         keys(&mut m, "!");
         assert_eq!(line(&m), "min!e");
         m.update(Action::CloseSidebar);
-        assert_eq!((m.sidebar, line(&m), m.mode()), (None, "min!e", Mode::Compose));
+        assert_eq!((m.sidebar(), line(&m), m.mode()), (None, "min!e", Mode::Compose));
         // A client's waits, and is told why.
         for origin in [Origin::Socket, Origin::System] {
             assert_eq!(m.waits_for(&toggle(), origin), Some(WHY));
             m.update(toggle().sent_by(origin));
-            assert_eq!((m.sidebar, m.mode()), (None, Mode::Compose), "{origin:?}");
+            assert_eq!((m.sidebar(), m.mode()), (None, Mode::Compose), "{origin:?}");
         }
         // The keyboard goes where the click says: the line is put aside, and comes back.
         let click = Action::RepoClick { path: "/code/app-2".into(), axis: Right };
@@ -19407,7 +19463,7 @@ mod tests {
         m.update(Action::ToggleKeys);
         for action in [toggle(), open()] {
             m.update(action);
-            assert_eq!((m.sidebar, m.tabs.len(), line(&m)), (None, 2, "mine"));
+            assert_eq!((m.sidebar(), m.tabs.len(), line(&m)), (None, 2, "mine"));
         }
         // A follow-up that comes later (a pressed field's app, a launched app's window) is the
         // system's: it waits, and the line stays where it is. So does a branch's field with no folder.
@@ -19462,7 +19518,7 @@ mod tests {
         assert_eq!((m.edits_compose(), m.waits_for(&open(), Origin::User)), (true, Some(WHY)));
         m.update(open());
         m.update(toggle());
-        assert_eq!((m.tabs.len(), m.sidebar, m.edits_compose(), line(&m)), (2, Some(Section::Repos), true, "mine"));
+        assert_eq!((m.tabs.len(), m.sidebar(), m.edits_compose(), line(&m)), (2, Some(Section::Repos), true, "mine"));
     }
 
     #[test]
@@ -20637,12 +20693,12 @@ mod tests {
         m.update(Action::SetRepos { repos: listed() });
         // With no section open the bar opens on the rail's first, Repos.
         m.update(Action::FocusList);
-        assert_eq!((m.mode(), m.sidebar), (Mode::List, Some(Section::Repos)));
+        assert_eq!((m.mode(), m.sidebar()), (Mode::List, Some(Section::Repos)));
         m.update(Action::FocusList);
         m.update(Action::ToggleSection { section: Section::Tasks });
         m.update(Action::ToggleSection { section: Section::Repos });
         // The repository's name is a row, over its checkouts; the list starts on the first checkout.
-        assert_eq!((m.mode(), m.sidebar, m.list), (Mode::List, Some(Section::Repos), Some(1)));
+        assert_eq!((m.mode(), m.sidebar(), m.list), (Mode::List, Some(Section::Repos), Some(1)));
         let rows = [
             ListRow::RepoHead("/code/app".into()),
             ListRow::Repo("/code/app".into()),
@@ -20768,12 +20824,12 @@ mod tests {
         let mut m = Model::default();
         m.update(Action::ToggleSection { section: Section::Repos });
         m.update(Action::ListSection { delta: -1 }); // Repos is first: before it, Changes, with no rows yet
-        assert_eq!((m.sidebar, m.list_rows()), (Some(Section::Changes), vec![]));
+        assert_eq!((m.sidebar(), m.list_rows()), (Some(Section::Changes), vec![]));
         m.update(Action::ListSection { delta: 2 }); // then Repos again, and Tasks
         m.update(Action::ListMove { delta: 1 });
         // Nothing to move to or open there.
         assert_eq!(
-            (m.sidebar, m.list, m.update(Action::ListChoose { axis: Right })),
+            (m.sidebar(), m.list, m.update(Action::ListChoose { axis: Right })),
             (Some(Section::Tasks), Some(0), vec![])
         );
         // Closing the bar, or a click on a pane, ends list mode. A second FocusList leaves too, and
@@ -20782,7 +20838,7 @@ mod tests {
         assert_eq!((m.mode(), m.list), (Mode::Normal, None));
         m.update(Action::FocusList);
         m.update(Action::FocusList);
-        assert_eq!((m.mode(), m.sidebar), (Mode::Normal, None));
+        assert_eq!((m.mode(), m.sidebar()), (Mode::Normal, None));
         // Not behind the picker.
         m.update(Action::OpenPicker { axis: Right, new_tab: false, items: vec![PickItem::Terminal] });
         m.update(Action::FocusList);
@@ -22687,7 +22743,7 @@ mod tests {
         assert_eq!((m.rail(), m.rail_selected(), m.drawer_collapsed()), (vec![RailItem::Transcript], None, false));
         m.update(Action::TalkCycle { delta: 1 });
         assert_eq!(m.rail_selected(), Some(RailItem::Transcript));
-        m.listen.shown = false;
+        m.show_listen(false);
         m.update(Action::TalkCycle { delta: -1 });
         assert_eq!(m.rail_selected(), Some(RailItem::Transcript));
     }
@@ -23879,7 +23935,7 @@ mod tests {
     fn an_opened_terminal_session_is_read_on() {
         let now = 100 * sessions::QUIET_MS;
         let mut m = cards_model(now);
-        if m.sidebar != Some(Section::Tasks) {
+        if m.sidebar() != Some(Section::Tasks) {
             m.update(Action::ToggleSection { section: Section::Tasks });
         }
         let held = Found { held: true, ..session("claude", "h", "/code/app", true, now) };
@@ -23887,7 +23943,7 @@ mod tests {
         assert!(!m.shows_session());
         m.update(Action::SessionOpen { runner: "claude".into(), id: "h".into() });
         let shown = Subject::Session { runner: "claude".into(), id: "h".into() };
-        assert_eq!((m.sidebar, m.shows_session(), m.watching(&shown)), (None, true, true));
+        assert_eq!((m.sidebar(), m.shows_session(), m.watching(&shown)), (None, true, true));
         // Read on, though no section that lists sessions is open: still watched, still counted.
         m.update(Action::SetSessions { found: vec![held], day: 0 }.sent_by(Origin::System));
         assert_eq!((m.watching(&shown), m.agents().in_terminal), (true, 1));
@@ -24338,7 +24394,7 @@ mod tests {
         assert_eq!(agents(&m), (2, 1, 0));
         // Its pane not known: its Elsewhere row, Tasks open and the group unfolded.
         m.update(Action::TerminalAgentGo);
-        assert_eq!(m.sidebar, Some(Section::Tasks));
+        assert_eq!(m.sidebar(), Some(Section::Tasks));
         let row = m.list.and_then(|at| m.list_rows().into_iter().nth(at));
         assert_eq!(row, Some(ListRow::Session("claude".into(), "a".into())));
         // Found in a pane of another tab: that pane.
@@ -24764,7 +24820,7 @@ mod tests {
         assert_eq!(m.update(Action::TaskStop { id: Subject::Task(1) }.sent_by(Origin::Socket)), []);
         assert_eq!(m.update(Action::TaskStop { id: Subject::Task(1) }), [Effect::StopAgent { task: Subject::Task(1) }]);
         system(&mut m, Action::AgentExited { task: Subject::Task(1) });
-        assert_eq!((m.agents.len(), m.tasks.get(1).unwrap().state, m.mode()), (0, State::NeedsYou, Mode::Normal));
+        assert_eq!((m.agents.len(), m.tasks.get(1).unwrap().state, m.mode()), (0, State::NeedsYou, Mode::Talk));
         assert_eq!(m.update(Action::TaskStop { id: Subject::Task(1) }), []);
 
         // No `@agent`: the default agent, in the home folder. Claude takes the session's id:
@@ -25177,7 +25233,7 @@ mod tests {
         let both = vec![dir("~/w/app", "/code/app"), dir("/src/zed", "/src/zed")];
         assert_eq!(m.update(add("/src/zed", vec![repo("/src/zed")])), [Effect::SaveRepos { dirs: both.clone() }]);
         assert_eq!(m.repo_dirs.dirs, both);
-        assert_eq!((m.sidebar, m.mode(), m.list), (Some(Section::Repos), Mode::List, Some(4)));
+        assert_eq!((m.sidebar(), m.mode(), m.list), (Some(Section::Repos), Mode::List, Some(4)));
         assert_eq!(m.list_rows()[4], ListRow::Repo("/src/zed".into()));
         // Listed already, as itself or as a worktree of one: selected, nothing written.
         m.update(Action::LeaveList);
@@ -27030,6 +27086,7 @@ mod tests {
                     Action::SetPower { .. } if origin == Origin::Socket => Some(crate::awake::POWER_SHELLS),
                     Action::CurtainDraw { .. } | Action::CurtainStir { .. } => Some(crate::curtain::USERS_ALONE),
                     Action::CurtainAnswer { .. } if origin == Origin::Socket => Some(crate::curtain::SYSTEMS_ALONE),
+                    Action::CurtainFrontLost if origin == Origin::Socket => Some(crate::curtain::FRONT_SHELLS),
                     Action::EditorOpen | Action::EditorKeys { .. } => Some(editor::USERS_ALONE),
                     Action::EditorDone { .. } if origin == Origin::Socket => Some(editor::SHELLS_ALONE),
                     Action::ViewerRead { .. } | Action::ViewerScrolled { .. } if origin == Origin::Socket => {

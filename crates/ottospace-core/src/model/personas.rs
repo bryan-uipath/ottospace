@@ -252,7 +252,7 @@ impl Model {
 
     /// The agent of list mode's selected row in Agents (its `key`): its heading's, or the one whose task it is.
     pub fn selected_agent(&self) -> Option<String> {
-        let at = self.list.filter(|_| self.sidebar == Some(crate::model::Section::Agents))?;
+        let at = self.list.filter(|_| self.sidebar() == Some(crate::model::Section::Agents))?;
         let mut rows = 0;
         self.personas().into_iter().find_map(|persona| {
             let key = persona.key();
@@ -476,7 +476,7 @@ mod tests {
         let at = |s| crate::model::zones::SECTIONS.iter().position(|x| *x == s);
         assert_eq!((at(Section::Tasks), at(Section::Agents), at(Section::Routines)), (Some(2), Some(3), Some(4)));
         m.update(Action::ToggleSection { section: Section::Agents });
-        assert_eq!(m.sidebar, Some(Section::Agents));
+        assert_eq!(m.sidebar(), Some(Section::Agents));
         let rows = m.list_rows();
         let agent = |name: &str| ListRow::Agent(name.into());
         assert_eq!(rows, [agent("worker"), ListRow::Task(1), agent("dispatcher"), agent("briefer")]);
@@ -489,7 +489,7 @@ mod tests {
         // The flag off: no cell, no section.
         let off = crate::features::Features::all().with(Feature::Agents, false);
         m.update(Action::SetFeatures { features: off }.sent_by(Origin::System));
-        assert!(!m.sections().contains(&Section::Agents) && m.sidebar.is_none());
+        assert!(!m.sections().contains(&Section::Agents) && m.sidebar().is_none());
     }
 
     #[test]

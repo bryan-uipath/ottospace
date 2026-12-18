@@ -86,7 +86,7 @@ impl Model {
         Before {
             origin: sent.origin,
             action: sent.action.clone(),
-            sidebar: self.sidebar.is_some(),
+            sidebar: self.sidebar().is_some(),
             collapsed: self.drawer_collapsed(),
             paned: self.paned_talk(),
             target: self.focus_target(),
@@ -122,10 +122,15 @@ impl Model {
             return;
         }
         self.close_overlay_sidebar();
+        // Pinned, the transcript over the left rail stays too, as a section does: the drawer's fold leaves it.
+        let kept = self.transcript_left() && self.sidebar_pinned;
         if self.tools_left() {
-            self.listen.shown = false;
+            self.show_listen(false);
         }
         self.fold_drawer(effects);
+        if kept {
+            self.show_listen(true);
+        }
     }
 
     /// The drawer folds into its rail, whatever it shows (the inspector, the box's line put
@@ -139,11 +144,11 @@ impl Model {
         // Folded: no Esc in the sidebar hands the keyboard back to it.
         self.overlay_back = false;
         self.folded = Some(match () {
-            _ if self.listen.shown => rail::Folded::Transcript,
+            _ if self.listen_shown() => rail::Folded::Transcript,
             _ if self.welcome() || self.compose_host() == Some(super::Host::Drawer) => rail::Folded::Box,
             _ => rail::Folded::Rest,
         });
-        self.listen.shown = false;
+        self.show_listen(false);
         self.talk_keys(false, effects);
         if let Some(talk) = &mut self.talk {
             talk.open = false;
@@ -158,7 +163,7 @@ impl Model {
     fn close_overlay_sidebar(&mut self) {
         let left = matches!(self.focus_target(), Target::List(_) | Target::Rail(_) | Target::RailMore);
         if !self.sidebar_pinned {
-            self.sidebar = None;
+            self.set_sidebar(None);
         }
         if left {
             (self.list, self.rail_focus) = (None, None);
@@ -167,10 +172,10 @@ impl Model {
 
     /// Pinned, whether the action opens or closes the sidebar beside the panes, moving them.
     pub fn moves_docked(&self, action: &Action) -> bool {
-        let open = self.sidebar.is_some();
+        let open = self.sidebar().is_some();
         self.sidebar_pinned
             && match action {
-                Action::ToggleSection { section } => !open || self.sidebar == Some(*section),
+                Action::ToggleSection { section } => !open || self.sidebar() == Some(*section),
                 Action::FocusList | Action::ListSection { .. } => !open,
                 Action::CloseSidebar => open,
                 _ => false,
@@ -184,29 +189,18 @@ impl Model {
 
     /// After a step: what opened or closed an overlay by the rules above.
     pub(super) fn settle_overlays(&mut self, before: Before, effects: &mut Vec<Effect>) {
-        // Over the left rail one at a time (`tools_left`), pinned or not: a section opened takes the
-        // transcript's place, the transcript shown an open section's.
-        if self.transcript_left() && self.sidebar.is_some() {
-            match before.sidebar {
-                false => self.listen.shown = false,
-                true => {
-                    self.close_overlay_sidebar();
-                    self.sidebar = None;
-                }
-            }
-        }
         // A client's or a timer's step opens neither by the way (a close that leaves the fresh start's
         // box): only one that asks (a section, the list, a draft; the first launch's Repos).
         // Pinned, it opens by the way neither: the panes would move. But a restore: the user's own.
         if before.origin != Origin::User && !Self::opens_overlay(&before.action, before.origin) {
-            if !before.sidebar && self.sidebar.is_some() && !self.restores_pinned(&before.action) {
+            if !before.sidebar && self.sidebar().is_some() && !self.restores_pinned(&before.action) {
                 self.close_overlay_sidebar();
-                self.sidebar = None;
+                self.set_sidebar(None);
             }
             // Nor a flag turned off: the fresh start's box, or the transcript off the left rail, is the
             // drawer's again (no `pane_tabs`), as a conversation leaving its pane.
             let flag =
-                matches!(before.action, Action::SetFeatures { .. }) && (self.welcome_shown() || self.listen.shown);
+                matches!(before.action, Action::SetFeatures { .. }) && (self.welcome_shown() || self.listen_shown());
             if before.collapsed && !self.drawer_collapsed() && !self.unpaned(before.paned.as_ref()) && !flag {
                 self.fold_drawer(effects);
             }
@@ -220,7 +214,7 @@ impl Model {
         let own =
             matches!(before.action, Action::ToggleSection { .. } | Action::ListSection { .. } | Action::CloseSidebar);
         let free = matches!(self.mode(), Mode::Normal | Mode::Talk | Mode::List);
-        if !before.sidebar && self.sidebar.is_some() && free {
+        if !before.sidebar && self.sidebar().is_some() && free {
             // Opened by the user: its list takes the keyboard, from the conversation too. Not from
             // a box, a mode or an app that has it.
             self.overlay_back = before.target == Target::Drawer;
@@ -228,7 +222,7 @@ impl Model {
             if self.list.is_none() {
                 (self.list, self.rail_focus) = (Some(self.first_row()), None);
             }
-        } else if before.sidebar && self.sidebar.is_some() && !own {
+        } else if before.sidebar && self.sidebar().is_some() && !own {
             let view = (self.tabs[self.active].id, self.space().clone(), self.focused);
             let esc = matches!(before.action, Action::LeaveList) && left(before.target);
             // The drawer's own keys take the keyboard beside it: both may be open.
@@ -257,13 +251,13 @@ impl Model {
                     self.talk_keys(true, effects);
                 }
             }
-        } else if before.sidebar && self.sidebar.is_none() && own && left(before.target) {
+        } else if before.sidebar && self.sidebar().is_none() && own && left(before.target) {
             // Its toggle by key or click: the keyboard back where it came from.
             if std::mem::take(&mut self.overlay_back) {
                 self.talk_keys(true, effects);
             }
         }
-        if self.sidebar.is_none() && !left(self.focus_target()) {
+        if self.sidebar().is_none() && !left(self.focus_target()) {
             self.overlay_back = false;
         }
         // The keyboard left the drawer for a pane: it folds.
@@ -345,14 +339,14 @@ mod tests {
         let mut m = workspace();
         for close in [Action::LeaveList, Action::ToggleSection { section: Section::Repos }, Action::CloseSidebar] {
             m.update(Action::ToggleSection { section: Section::Repos });
-            assert_eq!((m.mode(), m.sidebar), (Mode::List, Some(Section::Repos)), "{close:?}");
+            assert_eq!((m.mode(), m.sidebar()), (Mode::List, Some(Section::Repos)), "{close:?}");
             // ↓ in the list and another section keep it open.
             m.update(Action::ListMove { delta: 1 });
             m.update(Action::ToggleSection { section: Section::Tasks });
             m.update(Action::ToggleSection { section: Section::Repos });
-            assert_eq!(m.sidebar, Some(Section::Repos), "{close:?}");
+            assert_eq!(m.sidebar(), Some(Section::Repos), "{close:?}");
             m.update(close.clone());
-            assert_eq!((m.sidebar, m.focus_target()), (None, Target::Pane(1)), "{close:?}");
+            assert_eq!((m.sidebar(), m.focus_target()), (None, Target::Pane(1)), "{close:?}");
         }
     }
 
@@ -373,7 +367,7 @@ mod tests {
             Action::TaskTalk { id: 1 },
         ];
         for step in outside {
-            if m.sidebar.is_none() {
+            if m.sidebar().is_none() {
                 m.update(Action::ToggleSection { section: Section::Tasks });
             }
             if m.mode() != Mode::List {
@@ -381,7 +375,7 @@ mod tests {
             }
             assert_eq!(m.mode(), Mode::List, "{step:?}");
             m.update(step.clone());
-            assert_eq!((m.sidebar, m.list), (Some(Section::Tasks), None), "{step:?}");
+            assert_eq!((m.sidebar(), m.list), (Some(Section::Tasks), None), "{step:?}");
             assert_ne!(m.mode(), Mode::List, "{step:?}: the keyboard left it");
         }
         // Kept by a restart: it opens again, though a restore (no user's act) opens no overlay.
@@ -391,7 +385,7 @@ mod tests {
         back.update(
             Action::RestoreLayout { layout, gone: Vec::new(), home: None, launch: false }.sent_by(Origin::System),
         );
-        assert_eq!((back.sidebar_pinned, back.sidebar), (true, Some(Section::Tasks)));
+        assert_eq!((back.sidebar_pinned, back.sidebar()), (true, Some(Section::Tasks)));
         // A client's opening or closing of it is refused (the panes would move); its switch is not.
         let refused = |m: &Model, a: Action| m.refusal(&a, Origin::Socket);
         assert_eq!(refused(&m, Action::CloseSidebar), Some(crate::sidebar::DOCKED_USERS));
@@ -400,14 +394,14 @@ mod tests {
         // Its toggle closes it; unpinned, a click outside closes it again.
         m.update(Action::ToggleSection { section: Section::Tasks });
         assert_eq!(refused(&m, Action::FocusList), Some(crate::sidebar::DOCKED_USERS));
-        assert_eq!(m.sidebar, None);
+        assert_eq!(m.sidebar(), None);
         m.update(Action::ToggleSection { section: Section::Tasks });
         m.update(Action::CloseSidebar);
-        assert_eq!(m.sidebar, None);
+        assert_eq!(m.sidebar(), None);
         m.update(Action::SidebarPin);
         m.update(Action::ToggleSection { section: Section::Tasks });
         m.update(Action::OverlayDismiss);
-        assert_eq!((m.sidebar_pinned, m.sidebar), (false, None));
+        assert_eq!((m.sidebar_pinned, m.sidebar()), (false, None));
     }
 
     #[test]
@@ -415,32 +409,32 @@ mod tests {
         let mut m = workspace();
         let open = |m: &mut Model| {
             m.update(Action::ToggleSection { section: Section::Tasks });
-            assert!(m.sidebar.is_some());
+            assert!(m.sidebar().is_some());
         };
         // A click on a pane, on what is outside both, or the keys back to the panes.
         for outside in [Action::Focus { pane: 2 }, Action::OverlayDismiss, Action::FocusDir { dir: Dir::Right }] {
             open(&mut m);
             m.update(outside.clone());
-            assert!(m.sidebar.is_none() && m.list.is_none(), "{outside:?}");
+            assert!(m.sidebar().is_none() && m.list.is_none(), "{outside:?}");
         }
         // A tab or a task chosen from it: it closes, by click or by ↵.
         m.update(Action::NewTab);
         open(&mut m);
         m.update(Action::SelectTab { index: 0 });
-        assert!(m.sidebar.is_none());
+        assert!(m.sidebar().is_none());
         open(&mut m);
         m.update(Action::TaskTalk { id: 1 });
-        assert!(m.sidebar.is_none());
+        assert!(m.sidebar().is_none());
         open(&mut m);
         let row = m.list_rows().iter().position(|row| matches!(row, crate::list::ListRow::Task(1)));
         m.list = row;
         m.update(Action::ListChoose { axis: Axis::Right });
-        assert!(m.sidebar.is_none() && row.is_some(), "{:?}", m.list_rows());
+        assert!(m.sidebar().is_none() && row.is_some(), "{:?}", m.list_rows());
         // A menu over it: the click is the menu's.
         open(&mut m);
         m.update(Action::PaletteOpen);
         m.update(Action::OverlayDismiss);
-        assert!(m.sidebar.is_some());
+        assert!(m.sidebar().is_some());
     }
 
     #[test]
@@ -471,21 +465,21 @@ mod tests {
         m.update(Action::TalkKeys { on: true });
         assert_eq!(m.focus_target(), Target::Drawer);
         m.update(Action::ToggleSection { section: Section::Repos });
-        assert!(m.sidebar.is_some() && !m.drawer_collapsed());
+        assert!(m.sidebar().is_some() && !m.drawer_collapsed());
         assert_eq!(m.mode(), Mode::List);
         m.update(Action::LeaveList);
-        assert_eq!((m.sidebar, m.focus_target(), m.drawer_collapsed()), (None, Target::Drawer, false));
+        assert_eq!((m.sidebar(), m.focus_target(), m.drawer_collapsed()), (None, Target::Drawer, false));
         // One click outside both closes both.
         m.update(Action::ToggleSection { section: Section::Repos });
         m.update(Action::OverlayDismiss);
-        assert!(m.sidebar.is_none() && m.drawer_collapsed());
+        assert!(m.sidebar().is_none() && m.drawer_collapsed());
         // Review: the drawer folded while the sidebar had the keyboard; Esc there does not reopen it.
         m.update(Action::TalkToggle);
         m.update(Action::ToggleSection { section: Section::Repos });
         m.update(Action::TalkToggle);
-        assert!(m.sidebar.is_some() && m.drawer_collapsed());
+        assert!(m.sidebar().is_some() && m.drawer_collapsed());
         m.update(Action::LeaveList);
-        assert!(m.sidebar.is_none() && m.drawer_collapsed());
+        assert!(m.sidebar().is_none() && m.drawer_collapsed());
     }
 
     /// The box sent while its editor (⌃G) still runs: the editor writes no box, and keeps no drawer open.
@@ -623,7 +617,7 @@ mod tests {
         assert_eq!(m.refusal(&Action::OpenCompose { text: "theirs".into() }, Origin::Socket), None);
         m.update(Action::OpenCompose { text: "theirs".into() }.sent_by(Origin::Socket));
         assert!(!m.drawer_collapsed() && !m.compose_centred() && m.compose.is_some());
-        assert!(m.sidebar.is_none());
+        assert!(m.sidebar().is_none());
     }
 
     #[test]
@@ -646,11 +640,11 @@ mod tests {
             let mut m = workspace();
             m.update(Action::TalkToggle);
             m.update(Action::ToggleSection { section: Section::Repos }.sent_by(origin));
-            assert_eq!(m.sidebar, Some(Section::Repos), "{origin:?}");
+            assert_eq!(m.sidebar(), Some(Section::Repos), "{origin:?}");
             m.update(Action::ToggleSection { section: Section::Tasks }.sent_by(origin));
-            assert_eq!(m.sidebar, Some(Section::Tasks), "{origin:?}");
+            assert_eq!(m.sidebar(), Some(Section::Tasks), "{origin:?}");
             m.update(Action::CloseSidebar.sent_by(origin));
-            assert!(m.sidebar.is_none(), "{origin:?}");
+            assert!(m.sidebar().is_none(), "{origin:?}");
         }
         // A needs-you change of the task in front, or its agent's news: the user's drawer stays as left.
         let mut m = workspace();
@@ -669,8 +663,8 @@ mod tests {
         let empty = m.focused;
         assert!(m.focused_empty());
         m.update(Action::ToggleSection { section: Section::Repos }.sent_by(Origin::Socket));
-        assert_eq!(m.sidebar, Some(Section::Repos));
+        assert_eq!(m.sidebar(), Some(Section::Repos));
         m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
-        assert_eq!((m.focused, m.sidebar), (empty, None));
+        assert_eq!((m.focused, m.sidebar()), (empty, None));
     }
 }

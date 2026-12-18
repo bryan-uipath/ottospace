@@ -174,7 +174,7 @@ impl Workspace {
         if on != self.model.history.on {
             self.dispatch(Action::SetHistory { on, listed: Vec::new() }, Origin::System, window, cx);
         }
-        let open = self.model.sidebar == Some(Section::History);
+        let open = self.model.sidebar() == Some(Section::History);
         let opened = open && !self.history.open;
         self.history.open = open;
         self.history.shown.store(open, Ordering::Relaxed);

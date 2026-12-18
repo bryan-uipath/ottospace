@@ -10,7 +10,7 @@ use std::path::Path;
 use std::process::Command;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::mpsc::Receiver;
+use std::sync::mpsc::{Receiver, Sender};
 use std::time::Instant;
 
 use gpui::{
@@ -71,6 +71,8 @@ enum Part {
 pub struct Native {
     driver: Driver,
     tickets: Vec<(u64, Ticket)>,
+    // MCP answers return over the requesting socket, never the runner's permission channel.
+    decision: Option<(u64, Sender<String>, std::os::unix::net::UnixStream)>,
     next: u64,
     pub since: Instant,
     /// What the header names: the model, else the runner.
@@ -204,6 +206,7 @@ impl Stopping {
         if let Some(native) = &mut native {
             // Stopped, its pass goes now: its file too, though its stdout may stay open.
             native.pass = None;
+            native.end_decision();
             let _ = native.driver.kill();
         }
         Self { terminal, native, since: Instant::now(), job }
@@ -628,7 +631,7 @@ impl Workspace {
         let model = model.unwrap_or_else(|| name.into());
         let given = session.clone().map(|id| (runner, id));
         let (tickets, since, cwd) = (Vec::new(), Instant::now(), dir.map(str::to_string));
-        let native = Native { driver, tickets, next: 0, since, model, session: given, cwd, pass };
+        let native = Native { driver, tickets, decision: None, next: 0, since, model, session: given, cwd, pass };
         self.drawer.native.insert(subject.clone(), native);
         Ok(session)
     }
@@ -646,6 +649,33 @@ impl Workspace {
         self.drawer.native.contains_key(subject) || (kept && !self.drawer.agents.contains_key(subject))
     }
 
+    pub(crate) fn task_decision(
+        &mut self,
+        id: TaskId,
+        question: ottospace_core::ask::TaskQuestion,
+        reply: Sender<String>,
+        client: Option<std::os::unix::net::UnixStream>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(client) = client else { return };
+        let subject = Subject::Task(id);
+        let Some(native) = self.drawer.native.get_mut(&subject) else {
+            return drop(reply.send(crate::control::error("task_decision requires native chat")));
+        };
+        native.next += 1;
+        let ticket = native.next;
+        self.dispatch(Action::TaskDecision { id, ticket, question: Box::new(question) }, Origin::Socket, window, cx);
+        let shown = self.model.chat(&subject).and_then(|chat| chat.transcript.cards.front());
+        if shown.is_some_and(|card| card.ticket == ticket)
+            && let Some(native) = self.drawer.native.get_mut(&subject)
+        {
+            native.decision = Some((ticket, reply, client));
+        } else {
+            let _ = reply.send(crate::control::error("requires an active, unsnoozed turn with no pending card"));
+        }
+    }
+
     /// A message, an answer or an interrupt the core asked for, to the agent.
     /// False: a message it could not write (no agent, or its pipe broke as it ended).
     pub(crate) fn native_input(&mut self, subject: &Subject, input: NativeInput) -> bool {
@@ -656,17 +686,27 @@ impl Workspace {
             NativeInput::Interrupt => Input::Interrupt,
             NativeInput::SetModel(model) => Input::SetModel { model },
             NativeInput::Answer { ticket: n, allow, message } => {
+                if native.reply_decision(n, serde_json::json!({"ok": true, "declined": true})) {
+                    return true;
+                }
                 let answer = if allow { Answer::Allow } else { Answer::Deny { message } };
                 let Some(ticket) = native.take(n) else { return true };
                 Input::Answer { ticket, answer }
             }
             NativeInput::Answers { ticket: n, answers } => {
+                if let Some(choice) = answers.first()
+                    && native.reply_decision(n, serde_json::json!({
+                        "ok": true, "declined": false, "option": choice.options.first().map(|i| i + 1), "other": choice.other,
+                    }))
+                {
+                    return true;
+                }
                 let Some(ticket) = native.take(n) else { return true };
                 Input::Answer { ticket, answer: Answer::Questions(answers) }
             }
         };
         if let Err(err) = native.driver.send(input) {
-            self.broke(format!("claude: {err}"));
+            self.broke(err.to_string());
             return !sends;
         }
         true
@@ -699,6 +739,14 @@ impl Workspace {
                 native.pass = None;
             }
             let mut events = Vec::new();
+            if let Some((ticket, _, _)) = native.decision.take_if(|(_, _, client)| {
+                use std::os::fd::AsRawFd;
+                let mut fd = libc::pollfd { fd: client.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+                // SAFETY: one live fd, checked without blocking the UI.
+                unsafe { libc::poll(&mut fd, 1, 0) > 0 && fd.revents & (libc::POLLHUP | libc::POLLERR) != 0 }
+            }) {
+                events.push(Event::PermissionClosed { ticket });
+            }
             while let Ok(said) = native.driver.events().try_recv() {
                 let task = subject.clone();
                 match said {
@@ -2795,7 +2843,14 @@ impl Workspace {
                 .child(body)
                 .children(cut)
                 .children(claim)
-                .child(div().flex().gap_1().child(allow).child(deny).child(note)),
+                .child(
+                    div()
+                        .flex()
+                        .gap_1()
+                        .child(allow)
+                        .child(deny)
+                        .children(self.model.can_deny_note(subject).then_some(note)),
+                ),
         )
     }
 
@@ -3595,6 +3650,20 @@ impl Native {
         self.driver.reaped()
     }
 
+    fn end_decision(&mut self) {
+        if let Some((_, reply, _)) = self.decision.take() {
+            let _ = reply.send(crate::control::error("turn ended before the user answered"));
+        }
+    }
+
+    fn reply_decision(&mut self, ticket: u64, result: serde_json::Value) -> bool {
+        if let Some((_, reply, _)) = self.decision.take_if(|(n, _, _)| *n == ticket) {
+            let _ = reply.send(result.to_string());
+            return true;
+        }
+        false
+    }
+
     /// The request numbered `n`, to answer once.
     fn take(&mut self, n: u64) -> Option<Ticket> {
         let at = self.tickets.iter().position(|(of, _)| *of == n)?;
@@ -3609,6 +3678,9 @@ impl Native {
 
 /// A runner's event as the core's, its requests numbered. `None`: nothing the drawer shows.
 fn translate(native: &mut Native, said: Said, details: bool) -> Option<Event> {
+    if matches!(said, Said::TurnFinished { .. } | Said::Exited { .. }) {
+        native.end_decision();
+    }
     let text = |u: &ottospace_agents::Untrusted| Text::new(u.text());
     Some(match said {
         Said::Started { session, model, mode } => {
@@ -3618,7 +3690,9 @@ fn translate(native: &mut Native, said: Said, details: bool) -> Option<Event> {
             Event::Started { session, model, mode }
         }
         // Past `MAX_CARDS` waiting, denied at once: no request is left waiting unseen.
-        Said::Permission { ticket, tool, label, detail, .. } if native.tickets.len() >= MAX_CARDS => {
+        Said::Permission { ticket, tool, label, detail, .. }
+            if native.tickets.len() + usize::from(native.decision.is_some()) >= MAX_CARDS =>
+        {
             let answer = Answer::Deny { message: Some("Too many requests at once: ask again.".into()) };
             let _ = native.driver.send(Input::Answer { ticket, answer });
             let reason = "too many requests at once".to_string();
