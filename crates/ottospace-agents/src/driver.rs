@@ -11,7 +11,7 @@ use std::thread;
 use std::time::Duration;
 
 use crate::lines::{Line, Lines, MAX_LINE};
-use crate::{Event, Input, Process, Provenance, Untrusted, Wire};
+use crate::{Event, Input, Process, Untrusted, Wire};
 
 /// How much of stderr is kept for `Exited`.
 const STDERR_TAIL: usize = 4096;
@@ -224,8 +224,8 @@ impl Process for Driver {
         *lock(&self.reaped)
     }
 
-    fn provenance(&self) -> Provenance {
-        Provenance::Local
+    fn machine(&self) -> Option<ottospace_core::workers::WorkerId> {
+        None
     }
 }
 
