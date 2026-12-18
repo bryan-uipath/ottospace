@@ -996,7 +996,10 @@ impl Workspace {
         // A session's: Adopt makes it a task, its conversation and all.
         let adopt = match subject {
             // Only a listed session can be adopted: not with the Tasks section closed, nor hidden.
-            Subject::Session { runner, id } if self.model.session_listed(runner, id) => {
+            // Not History's look: it resumes nothing.
+            Subject::Session { runner, id }
+                if self.model.session_listed(runner, id) && !self.model.history_inspects(subject) =>
+            {
                 let (runner, id) = (runner.clone(), id.clone());
                 Some(self.talk_action("talk-adopt", "Track", "Track as a task").on_click(cx.listener(
                     move |this, _, window, cx| {

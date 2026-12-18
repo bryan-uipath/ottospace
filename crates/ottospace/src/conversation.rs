@@ -239,6 +239,8 @@ pub struct Watch {
     following: Arc<std::sync::atomic::AtomicBool>,
     /// What the header last drew of `following`: a change is drawn though nothing was read.
     told: std::cell::Cell<bool>,
+    /// Its messages' images are kept (`Follow::images`).
+    images: bool,
 }
 
 /// How often a watched session's file is read again, and how much of it at once.
@@ -357,7 +359,7 @@ impl Watch {
                 }
             }
         });
-        Self { subject, read, stop, following, told: std::cell::Cell::new(false) }
+        Self { subject, read, stop, following, told: std::cell::Cell::new(false), images }
     }
 
     /// Its file was found and read at the last look.
@@ -840,13 +842,18 @@ impl Workspace {
     /// reader as the target changes, and gives the core what it read. True if it read anything.
     fn sync_watch(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
         let target = self.model.watch_target();
-        let same = |watch: &Watch| target.as_ref().is_some_and(|(subject, ..)| *subject == watch.subject);
+        // History's look keeps no copies of its images (`kept_images`): a change of look starts again.
+        let images = |subject: &Subject| !self.model.history_inspects(subject);
+        let same = |watch: &Watch| {
+            target.as_ref().is_some_and(|(subject, ..)| *subject == watch.subject && images(subject) == watch.images)
+        };
         if self.drawer.watch.as_ref().is_some_and(|watch| !same(watch)) {
             self.drawer.watch = None;
         }
         if let (None, Some((subject, runner, id, cwd))) = (&self.drawer.watch, target) {
+            let images = images(&subject);
             self.drawer.watch =
-                crate::config::session_dirs().map(|dirs| Watch::start(subject, runner, id, cwd, dirs, true));
+                crate::config::session_dirs().map(|dirs| Watch::start(subject, runner, id, cwd, dirs, images));
         }
         let Some(watch) = &self.drawer.watch else { return false };
         let following = watch.following();
@@ -1564,6 +1571,20 @@ impl Workspace {
     /// Over a watched transcript: it is read-only, and Take over goes on with the session here
     /// once it is idle (the user's click: the same as on its row).
     fn watch_banner(&self, subject: &Subject, cx: &mut Context<Self>) -> Div {
+        let banner = div()
+            .px_3()
+            .py_1()
+            .flex()
+            .items_center()
+            .gap_2()
+            .border_b_1()
+            .border_color(rgb(theme::BORDER))
+            .text_xs()
+            .text_color(rgb(theme::MUTED));
+        // History's look: nothing to take over.
+        if self.model.history_inspects(subject) {
+            return banner.child(div().flex_1().min_w_0().child("Read-only: from History."));
+        }
         let ready = self.model.take_over_ready(subject);
         // Not ready: the line says how, by the runner's spec. One that records its holder
         // (Claude Code) is ready once quit there; one that doesn't (Codex), once idle.
@@ -1598,18 +1619,7 @@ impl Workspace {
                 }
             }),
         );
-        div()
-            .px_3()
-            .py_1()
-            .flex()
-            .items_center()
-            .gap_2()
-            .border_b_1()
-            .border_color(rgb(theme::BORDER))
-            .text_xs()
-            .text_color(rgb(theme::MUTED))
-            .child(div().flex_1().min_w_0().child(line))
-            .child(take)
+        banner.child(div().flex_1().min_w_0().child(line)).child(take)
     }
 
     /// The header's chip on a watched conversation: it follows another process's file, a

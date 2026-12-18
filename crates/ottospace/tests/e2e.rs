@@ -28288,7 +28288,8 @@ fn the_skills_section_lists_made_up_skills_by_runner_links_dimmed_and_a_click_op
 }
 
 /// The History section (`history`): the listed repository's past sessions, Claude Code's and
-/// Codex's, newest first, read only while it is open. Never a title, model or path in the state.
+/// Codex's, newest first, read only while it is open; a click shows one read-only in the drawer.
+/// Never a title, model, path or word in the state.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_history_section_lists_a_repositorys_past_sessions_newest_first() {
@@ -28308,7 +28309,8 @@ fn the_history_section_lists_a_repositorys_past_sessions_newest_first() {
 
     // On, nothing read before the section opens.
     assert_eq!(otto.call(json!({"cmd": "state"}))["history_bar"], json!({"on": true, "rows": []}));
-    otto.call(json!({"cmd": "section", "section": "history"}));
+    // The user's own opening: its rows then stay under the user's click.
+    otto.call(json!({"cmd": "section", "section": "history", "as": "user"}));
     let rows = otto.wait_for("two sessions drawn", |o| {
         let rows = o.call(json!({"cmd": "state"}))["history_bar"]["rows"].as_array()?.clone();
         (rows.len() == 2 && rows.iter().all(|row| !row["row"].is_null())).then_some(rows)
@@ -28320,6 +28322,22 @@ fn the_history_section_lists_a_repositorys_past_sessions_newest_first() {
     assert!(rect(&rows[0]["row"])[1] < rect(&rows[1]["row"])[1], "drawn in order");
     let state = otto.call(json!({"cmd": "state"})).to_string();
     assert!(!state.contains("Greet the user") && !state.contains("Say hello"), "no title in the state");
+
+    // A click: its transcript in the drawer from its file, read-only. Its words drawn, never in the state.
+    let before = std::fs::read(&transcript).unwrap();
+    otto.user_click(at(rect(&rows[0]["row"]), 0.5, 0.5));
+    let key = format!("claude:{id}");
+    let chat = otto.wait_for("the transcript read", |o| {
+        let chat = o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"][&key].clone();
+        (chat["transcript"]["watched"] == true && !chat["transcript"]["entries"].as_array()?.is_empty()).then_some(chat)
+    });
+    assert_eq!((&chat["transcript"]["live"], &chat["transcript"]["turn"]), (&json!(false), &json!(null)), "{chat}");
+    let state = otto.call(json!({"cmd": "state"}));
+    assert_eq!(state["state"]["talk"]["keys"], false, "the keyboard stays where it was");
+    let text = state.to_string();
+    assert!(!text.contains("Add a greeting") && !text.contains("Say hello"), "no words or title in the state");
+    assert_eq!(std::fs::read(&transcript).unwrap(), before, "the session file is only read");
+    assert!(!home.join("images").exists(), "no copies of its images");
     drop(otto);
 
     // The flag off: no cell, and the section answers so.

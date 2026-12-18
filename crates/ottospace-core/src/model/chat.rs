@@ -975,6 +975,10 @@ impl Model {
             return None;
         }
         let (name, id) = self.session_of(&subject)?;
+        // History's look at a past session: read from its file whatever holds it.
+        if let Some(found) = self.history.find(&name, &id).filter(|_| self.history_inspects(&subject)) {
+            return Some((subject, runner, id, found.cwd.clone()));
+        }
         if let Some(found) = self.facts(&name, &id).flatten().filter(|found| self.in_use(found)) {
             return Some((subject, runner, id, found.cwd.clone()));
         }
@@ -1005,6 +1009,9 @@ impl Model {
     /// True if the session the drawer follows from its file (`watch_target`) is another
     /// program's now: read-only. Else it is a task's past, the user's to go on with.
     fn watched_elsewhere(&self, subject: &Subject) -> bool {
+        if self.history_inspects(subject) {
+            return true;
+        }
         let found = self.session_of(subject).and_then(|(runner, id)| self.facts(&runner, &id).flatten());
         found.is_some_and(|found| self.in_use(found))
     }
@@ -1018,7 +1025,7 @@ impl Model {
         // Not listed nor read (the Tasks section closed): the click reads it first.
         let idle = idle || self.session_unread(subject);
         let can = self.runner_of(subject).is_some_and(|r| r.spec().attach.take_over_when_idle == Support::Yes);
-        can && idle && !self.agent_runs(subject)
+        can && idle && !self.agent_runs(subject) && !self.history_inspects(subject)
     }
 
     /// The views the user picked for tasks' conversations, for the layout file.

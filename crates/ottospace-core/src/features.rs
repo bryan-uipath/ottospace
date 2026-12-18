@@ -289,7 +289,7 @@ impl Feature {
                 "A pop-up for quick asks: \"open Slack\", \"tile Slack and Zoom\" and \"undo\" are done at once (with desktop_tools on), anything else goes to the dispatcher (design: docs/ai/desktop-tools.md)"
             }
             Feature::History => {
-                "The past Claude Code and Codex sessions of your listed repositories on the left rail, newest first (design: docs/ai/history.md)"
+                "The past Claude Code and Codex sessions of your listed repositories on the left rail, newest first; a row shows its transcript, read-only (design: docs/ai/history.md)"
             }
         }
     }
