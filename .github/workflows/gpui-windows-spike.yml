@@ -61,7 +61,7 @@ jobs:
           # Transparency: under the overlay, away from the glyph's path, the backdrop's colour (#1f8a70)
           # shows (physical pixels: 96 dpi on the runner); outside the backdrop, the screen as before.
           $inBackdrop = $d1.GetPixel(130, 660)
-          $outside = $d1.GetPixel(1200, 150); $outsideBefore = $before.GetPixel(1200, 150)
+          $outside = $d1.GetPixel(1010, 300); $outsideBefore = $before.GetPixel(1010, 300)
           "pixel in the backdrop under the overlay: $inBackdrop"
           "pixel outside the backdrop: during $outside, before $outsideBefore"
           "screen: $($before.Width)x$($before.Height)"
