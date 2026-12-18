@@ -357,8 +357,7 @@ fn with_tabs_in_panes_the_top_row_is_the_selected_workspaces_header() {
 fn a_workspaces_tasks_menu_stays_whole_beside_long_titles() {
     let env = [("OTTOSPACE_FEATURES", "pane_tabs"), ("OTTOSPACE_E2E_WINDOW", "720x560")];
     let otto = Otto::launch_with("space-tasks-long", &env);
-    otto.user_click(at(otto.control("top:new_workspace"), 0.5, 0.5));
-    otto.call(json!({"cmd": "split"}));
+    otto.user_click(at(otto.control("home:terminal"), 0.5, 0.5));
     for title in [
         "Rework zoom and pan so very large boards stay smooth while many people edit them at once",
         "Make the minimap follow the viewport and keep its thumbnails sharp on every display",
@@ -369,9 +368,11 @@ fn a_workspaces_tasks_menu_stays_whole_beside_long_titles() {
         otto.user_key("enter");
     }
     let pill = otto.wait_for("2 tasks ▾", |o| o.control_opt("space-tasks"));
-    let buttons = otto.control("top:new_workspace");
+    // The header's buttons on the right, the leftmost first.
+    let buttons = ["top:split_down", "top:split_right", "top:fill"].map(|id| otto.control(id)[0]);
+    let buttons = buttons.into_iter().fold(f64::MAX, f64::min);
     // Whole: its right edge short of the header's buttons, its left past the window's buttons.
-    assert!(pill[0] > 70. && pill[0] + pill[2] <= buttons[0], "{pill:?} against {buttons:?}");
+    assert!(pill[0] > 70. && pill[0] + pill[2] <= buttons, "{pill:?} against {buttons}");
     let reply = otto.user_click(at(pill, 0.5, 0.5));
     let items = reply["row_menu"]["items"].as_array().cloned().unwrap_or_default();
     assert_eq!(items.len(), 2, "{}", reply["row_menu"]);
