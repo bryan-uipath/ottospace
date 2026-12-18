@@ -11669,7 +11669,13 @@ impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.frame_start.set(Some(Instant::now()));
         self.renders += 1;
-        chat_trace::mark("render", || serde_json::json!({ "n": self.renders, "forced": self.injected }));
+        chat_trace::mark("render", || {
+            let f = window.frame_facts().unwrap_or_default();
+            serde_json::json!({
+                "n": self.renders, "forced": self.injected, "steps": f.steps,
+                "handed": f.handed, "shown": f.shown, "dropped": f.dropped, "wait_us": f.drawable_wait_us,
+            })
+        });
         terminal::frame_begun();
         // A web pane closed: its page closes too; one not on show is hidden; the one with the
         // keyboard, in the window that has it, is focused.

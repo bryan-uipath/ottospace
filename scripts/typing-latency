@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Measure synthetic typing to visible echo in private test windows.
 
-Build with scripts/web-bundle --release. Requires Screen Recording. Compare
-scripts/typing-latency with scripts/typing-latency --lattice (same loaded
-layout, GPU city replaced by its grid). Raw captures live in the instance's
-temporary directory until it closes. Allow several GB of free space.
+Build with scripts/web-bundle --release. Compare --loaded with --lattice
+(same layout with a grid in place of the city) or --loaded --reduce-motion.
+Recording requires Screen Recording and several GB of temporary space.
+Use --no-record to measure rendering and Metal waits without capturing pixels.
 
 Times start inside GPUI after the socket and test setup draw. Dispatch measures
 the synchronous key call. Render covers all traced frames, including unrelated
@@ -90,7 +90,7 @@ def report(label, values):
         print(f"{label:20} {len(values):4}", *[f"{chat['pct'](values, p):7.2f}" for p in (.5, .95, 1)], flush=True)
 
 
-def measure(inst, name, count, stress):
+def measure(inst, name, count, stress, record):
     def key(k):
         inst.ok({"cmd": "key", "keys": k, "as": "user"})
 
@@ -107,29 +107,46 @@ def measure(inst, name, count, stress):
         raise shot.Failed("missing tasks, city or web conversation")
     print(stress or "bare", name, flush=True)
     folder = Path(inst.root) / name
-    inst.ok({"cmd": "record_start", "dir": str(folder)})
-    inst.wait("first frame", lambda: chat["recorded"](folder), timeout=10)
+    if record:
+        inst.ok({"cmd": "record_start", "dir": str(folder)})
+        inst.wait("first frame", lambda: chat["recorded"](folder), timeout=10)
     start = time.time_ns() / 1000
     for n in range(count):
         key("w" if n % 2 == 0 else "backspace")
         time.sleep(.21 + .013 * (n % 4))
     # Check that the window still responds and paints after the last sample.
     stop = time.time_ns() / 1000
-    last = inst.state()["frame"]["number"]
+    end = inst.state()
+    last = end["frame"]["number"]
+    for counter, total in end["counts"].items():
+        if counter.endswith("_frames") and total != state["counts"][counter]:
+            print(counter, total - state["counts"][counter])
     key("x")
     inst.wait("post-run frame", lambda: inst.state()["frame"]["number"] > last)
-    inst.ok({"cmd": "record_stop"})
+    if record:
+        inst.ok({"cmd": "record_stop"})
     events = [json.loads(line) for line in (Path(inst.root) / "trace.jsonl").read_text().splitlines()]
     events = [e for e in events if start <= e["us"] < stop]
     keys = [e["us"] for e in events if e["ev"] == "dispatch_key"]
     ends = [e["us"] for e in events if e["ev"] == "dispatched"]
     if len(keys) != count or len(ends) != count:
         raise shot.Failed("missing dispatch markers, rebuild with scripts/web-bundle --release")
-    renders = {e["n"]: e["us"] for e in events if e["ev"] == "render"}
+    frames = [e for e in events if e["ev"] == "render"]
+    renders = {e["n"]: e["us"] for e in frames}
     report("dispatch", [(end - at) / 1000 for at, end in zip(keys, ends)])
     report("render", [(e["us"] - renders[e["n"]]) / 1000 for e in events
                       if e["ev"] == "frame_paint" and e["n"] in renders])
     print("forced draws", sum(e["ev"] == "forced_draw" for e in events), flush=True)
+    print("CEF paints", sum(e["ev"] == "cef_paint" for e in events), "seconds", round((stop - start) / 1e6, 2))
+    if frames and "wait_us" in frames[0]:
+        def delta(key):
+            return frames[-1][key] - frames[0][key]
+
+        print("presents", delta("handed"), "ticks", delta("steps"), "dropped", delta("dropped"))
+        if delta("handed"):
+            print("mean drawable wait per present (ms)", round(delta("wait_us") / 1000 / delta("handed"), 3))
+    if not record:
+        return
     rows = visible(folder, keys, stop)
     report("dispatch to shown", rows)
     print(f"under 10 ms {sum(t < 10 for t in rows)}/{len(rows)}, "
@@ -143,13 +160,20 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--bin", default="target/web/ottospace.app/Contents/MacOS/ottospace")
     ap.add_argument("--keys", type=int, default=20)
-    ap.add_argument("--lattice", action="store_true", help="run only the loaded layout with the city GPU disabled")
+    ap.add_argument("--no-record", action="store_true", help="measure frame activity without screen capture")
+    ap.add_argument("--reduce-motion", action="store_true", help="use Reduce Motion in the test window")
+    layout = ap.add_mutually_exclusive_group()
+    layout.add_argument("--loaded", action="store_true", help="run only the populated workspace")
+    layout.add_argument("--lattice", action="store_true", help="run only the loaded layout with the city GPU disabled")
     args = ap.parse_args()
     if args.keys < 8 or args.keys % 2:
         ap.error("--keys must be even and at least 8")
     print("ms                      n     p50     p95     max")
-    for stress in (["lattice"] if args.lattice else [None, "loaded"]):
+    layouts = ["loaded"] if args.loaded else [None, "loaded"]
+    for stress in (["lattice"] if args.lattice else layouts):
         env = {"OTTOSPACE_E2E_WINDOW": "1400x900", "OTTOSPACE_CHAT_TRACE": "{ROOT}/trace.jsonl", "OTTOSPACE_E2E_WEB": "1"}
+        if args.reduce_motion:
+            env["OTTOSPACE_REDUCE_MOTION"] = "1"
         if args.lattice:
             env["OTTOSPACE_CITY_NO_GPU"] = "1"
         inst = shot.Instance(os.path.abspath(args.bin), "chat-page-city" if stress else None, env,
@@ -170,9 +194,9 @@ def main():
             x, y, w, h = inst.state()["bounds"][str(pane)]
             chat["click"](inst, x + w / 2, y + h / 2)
             time.sleep(.5)
-            measure(inst, "terminal", args.keys, stress)
+            measure(inst, "terminal", args.keys, stress, not args.no_record)
             inst.ok({"cmd": "key", "keys": "cmd-n", "as": "user"})
-            measure(inst, "compose", args.keys, stress)
+            measure(inst, "compose", args.keys, stress, not args.no_record)
         finally:
             inst.close()
 
