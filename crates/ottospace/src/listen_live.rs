@@ -217,9 +217,15 @@ impl Live {
         self.taken.lock().map(|mut taken| std::mem::take(&mut *taken)).unwrap_or_default()
     }
 
-    /// The lines that came since the last look, the rest left for it.
-    pub(crate) fn take_lines(&self) -> Vec<Heard> {
-        self.taken.lock().map(|mut taken| std::mem::take(&mut taken.lines)).unwrap_or_default()
+    /// The lines that came since the last look and the mic's loss, the rest left for it.
+    pub(crate) fn take_lines(&self) -> (Vec<Heard>, Option<MicLost>) {
+        let take = |taken: &mut Taken| (std::mem::take(&mut taken.lines), taken.mic_lost.take());
+        self.taken.lock().map(|mut taken| take(&mut taken)).unwrap_or_default()
+    }
+
+    /// The mic and its recogniser, given up: a lost one hears no more (dropped off the main thread).
+    pub(crate) fn close_mic(&mut self) -> Option<(Mic, Arc<Recogniser>)> {
+        self._mic.take()
     }
 }
 
@@ -241,8 +247,10 @@ fn said(
                 let start_ms = start_ms.saturating_sub(shift.load(Ordering::Relaxed));
                 taken.lines.push(Heard { from, start_ms, text, is_final })
             }
+            // `lose_mic` would lock `taken` again.
             speech::Heard::Failed(why) if from == Speaker::Me => {
                 event_log::event("listen_mic_failed", serde_json::json!({ "why": why.to_string() }));
+                event_log::event("listen_mic_lost", serde_json::json!({ "why": "Failed" }));
                 taken.mic_lost = Some(MicLost::Failed);
             }
             speech::Heard::Failed(why) => taken.failed = Some(format!("the recogniser: {why}")),

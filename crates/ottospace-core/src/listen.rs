@@ -310,8 +310,15 @@ impl Listen {
     /// The lines still being heard kept as they stand, at `at`: a pause or an end cuts them off,
     /// and the recogniser's best guess is worth more than nothing. Their records for the file.
     pub fn settle(&mut self, at: u64) -> Vec<Record> {
+        self.settle_of(at, |_| true)
+    }
+
+    /// `settle` of the speakers `whose` alone: the mic's at its loss.
+    pub fn settle_of(&mut self, at: u64, whose: impl Fn(Speaker) -> bool) -> Vec<Record> {
         let into = self.elapsed(at);
-        let records = std::mem::take(&mut self.volatile).into_iter().map(|(from, text)| {
+        let (settled, kept) = std::mem::take(&mut self.volatile).into_iter().partition(|(from, _)| whose(*from));
+        self.volatile = kept;
+        let records = settled.into_iter().map(|(from, text): (Speaker, String)| {
             self.rows.push_back(Row::Heard { from, at: into, text: text.clone() });
             Record::Line { from, at, text }
         });
