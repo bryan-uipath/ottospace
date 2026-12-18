@@ -634,6 +634,8 @@ impl Gpu {
             format: wgpu::TextureFormat::R8Unorm,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
+            // Bound as `D2` (`atlas_layout`).
+            texture_binding_view_dimension: Some(wgpu::TextureViewDimension::D2),
         });
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             mag_filter: wgpu::FilterMode::Linear,
@@ -1041,6 +1043,8 @@ fn texture(
         format,
         usage,
         view_formats: &[],
+        // Never bound for sampling: render targets and a copy source.
+        texture_binding_view_dimension: None,
     })
 }
 
