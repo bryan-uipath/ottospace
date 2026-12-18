@@ -122,7 +122,7 @@ fn vs(@builtin(vertex_index) i: u32, @location(0) lo: vec3<f32>, @location(1) hi
 // The streets and buildings share a palette. The grid fades across a wider span.
 fn synthwave(p: vec2<f32>, span: f32) -> vec3<f32> {
     let hue = smoothstep(-span, span, p.x - 0.32 * p.y);
-    return mix(vec3(0.12, 0.83, 0.92), vec3(0.91, 0.13, 0.56), hue);
+    return mix(vec3(0.24, 0.48, 0.62), vec3(0.57, 0.27, 0.47), hue);
 }
 
 @fragment
@@ -159,8 +159,8 @@ fn fs(in: Out) -> @location(0) vec4<f32> {
             let strip = 1. - smoothstep(0.35, 1.7, to_edge);
             let lit = select(0.45, 1., roof);
             colour = in.colour * vec3(0.27, 0.18, 0.55)
-                + tint * (strip * 0.9 + rim * 0.38 + 0.8 * spill) * lit
-                + vec3(lamp) * lit;
+                + tint * (strip * 0.65 + rim * 0.24 + 0.48 * spill) * lit
+                + vec3(0.55 * lamp) * lit;
         } else if roof && capped {
             // Keep the file kind legible even when the rim spans most of a small roof.
             let base = in.cap.rgb;
@@ -168,9 +168,9 @@ fn fs(in: Out) -> @location(0) vec4<f32> {
             let vivid = max(vec3(0.), mix(vec3(grey), base, 1.55));
             colour = vivid * (1.12 + 0.22 * rim) + vec3(0.15 * line);
         } else {
-            let accent = mix(in.edge, tint, 0.44);
+            let accent = mix(in.edge, tint, 0.55);
             colour = select(in.colour * 0.78, in.cap.rgb, capped)
-                + accent * (line * 1.04 + 0.32 * rim * smoothstep(5., 20., size));
+                + accent * (line * 0.85 + 0.20 * rim * smoothstep(5., 20., size));
         }
     }
     // Fog: from nothing at `fog.x` from the eye to `fog.z` at `fog.y`.
@@ -212,19 +212,9 @@ fn fs_grid(in: GridOut) -> @location(0) vec4<f32> {
     let crowd = 1. - smoothstep(0.15, 0.4, max(step.x, step.y));
     let far = pow(max(1. - distance(in.world, frame.eye.xyz) / (frame.eye.w * 2.5), 0.), 1.6);
     if frame.fog.w > 0. {
-        // World-space colour washes stay put through a turn. The line cores approach white.
-        let p = in.world.xz - vec2(0.8, 0.5);
-        let neon = synthwave(p, 1.05);
-        let d = min(to.x, to.y);
-        let core = 1. - smoothstep(0.25, 1.65, d);
-        let halo = 1. / (1. + 0.18 * d * d);
-        let radius = max(abs(p.x) * 0.625, abs(p.y));
-        let wash = 1. / (1. + 6. * (radius - 0.53) * (radius - 0.53));
-        let fade = smoothstep(0.04, 0.69, far);
-        let power = crowd * fade * (0.57 + 0.43 * wash);
-        let colour = neon * (power * (core + 0.30 * halo) + 0.15 * wash)
-            + vec3(0.62, 0.52, 0.75) * core * power;
-        return vec4(frame.background.rgb + colour, smoothstep(0., 0.09, far));
+        // Tint only the lattice so the space between buildings stays dark.
+        let tint = synthwave(in.world.xz - vec2(0.8, 0.5), 1.05);
+        return vec4(tint, line * crowd * far * 0.62);
     }
     return vec4(GRID.rgb, GRID.a * line * crowd * far);
 }
