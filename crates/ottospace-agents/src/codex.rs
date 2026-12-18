@@ -100,30 +100,51 @@ fn inside(cwd: &str, path: &str) -> bool {
     !path.iter().any(|part| part == "..") && path.starts_with(&parts(cwd))
 }
 
-/// As on unix, by Windows' own parse, parts compared without case (`C:\Work` is `c:/work`). Its
+/// As on unix, by Windows' own parse, ASCII compared without case (`C:\Work` is `c:/work`). Its
 /// prefix (a drive, a UNC share, a verbatim or device path) and root must be `cwd`'s, kind and all:
-/// `C:x`, `\x` (the drive's root) and `\\C:\x` (a share) are outside `C:\`.
+/// `C:x`, `\x` (the drive's root) and `\\C:\x` (a share) are outside `C:\`. Fails closed, with no
+/// file read: a name Win32 would rewrite (`work.`, `work `, `...`) is outside, and links and
+/// junctions are not followed.
 #[cfg(windows)]
 fn inside(cwd: &str, path: &str) -> bool {
     use std::path::{Component, Prefix};
-    // Each part; the prefix as one, named by its kind. `None`: a `..`.
-    let parts = |path: &Path| -> Option<Vec<String>> {
-        let lower = |text: &std::ffi::OsStr| text.to_string_lossy().to_lowercase();
+    // A name's bytes to compare: ASCII folded if it is UTF-8, else as they are.
+    let key = |name: &std::ffi::OsStr| match name.to_str() {
+        Some(name) => name.to_ascii_lowercase().into_bytes(),
+        None => name.as_encoded_bytes().to_vec(),
+    };
+    // Each part; the prefix as one, its kind first. `None`: a `..`, or a name Win32 rewrites.
+    let parts = |path: &Path| -> Option<Vec<Vec<u8>>> {
         let mut parts = Vec::new();
         for component in path.components() {
             parts.push(match component {
-                Component::Prefix(prefix) => match prefix.kind() {
-                    Prefix::Disk(drive) => format!("disk {}", char::from(drive).to_ascii_lowercase()),
-                    Prefix::VerbatimDisk(drive) => format!("verbatim disk {}", char::from(drive).to_ascii_lowercase()),
-                    Prefix::UNC(server, share) => format!("unc {}\\{}", lower(server), lower(share)),
-                    Prefix::VerbatimUNC(server, share) => format!("verbatim unc {}\\{}", lower(server), lower(share)),
-                    Prefix::Verbatim(name) => format!("verbatim {}", lower(name)),
-                    Prefix::DeviceNS(name) => format!("device {}", lower(name)),
-                },
-                Component::RootDir => "\\".to_string(),
+                Component::Prefix(prefix) => {
+                    let (kind, names) = match prefix.kind() {
+                        Prefix::Disk(drive) => ("disk", vec![vec![drive.to_ascii_lowercase()]]),
+                        Prefix::VerbatimDisk(drive) => ("verbatim disk", vec![vec![drive.to_ascii_lowercase()]]),
+                        Prefix::UNC(server, share) => ("unc", vec![key(server), key(share)]),
+                        Prefix::VerbatimUNC(server, share) => ("verbatim unc", vec![key(server), key(share)]),
+                        Prefix::Verbatim(name) => ("verbatim", vec![key(name)]),
+                        Prefix::DeviceNS(name) => ("device", vec![key(name)]),
+                    };
+                    // Each name after its length, so no two lists join alike.
+                    let mut part = kind.as_bytes().to_vec();
+                    for name in names {
+                        part.extend((name.len() as u64).to_le_bytes());
+                        part.extend(name);
+                    }
+                    part
+                }
+                Component::RootDir => b"\\".to_vec(),
                 Component::CurDir => continue,
                 Component::ParentDir => return None,
-                Component::Normal(part) => lower(part),
+                Component::Normal(name) => {
+                    let bytes = name.as_encoded_bytes();
+                    if bytes.iter().all(|byte| *byte == b'.') || bytes.ends_with(b".") || bytes.ends_with(b" ") {
+                        return None;
+                    }
+                    key(name)
+                }
             });
         }
         Some(parts)
@@ -984,7 +1005,7 @@ mod tests {
     #[test]
     fn a_windows_path_is_inside_only_under_the_same_prefix_and_root() {
         assert!(inside(r"C:\Work\App", r"c:/work/app/src/a.rs") && inside(r"C:\work\app", r"src\a.rs"));
-        assert!(inside(r"\\srv\share\w", r"\\SRV\Share\w\x"));
+        assert!(inside(r"\\srv\share\w", r"\\SRV\Share\w\x") && inside(r"C:\Ünï", r"c:\Ünï\x"));
         for (cwd, path) in [
             (r"C:\work", r"C:x"),
             (r"C:\work", r"\work\x"),
@@ -995,6 +1016,13 @@ mod tests {
             (r"C:\work", r"src\..\..\x"),
             (r"\\srv\share\w", r"\srv\share\w\x"),
             (r"\\srv\share\w", r"\\srv\other\w\x"),
+            (r"C:\work", r"C:\work.\x"),
+            (r"C:\work", r"C:\work \x"),
+            (r"C:\work", r"C:\work\...\x"),
+            (r"C:\work", r"src.\x"),
+            // Folded in ASCII only: the Kelvin sign is not `k`.
+            (r"C:\work", "C:\\wor\u{212a}\\x"),
+            (r"C:\Ünï", r"c:\üNÏ\x"),
         ] {
             assert!(!inside(cwd, path), "{path} in {cwd}");
         }
