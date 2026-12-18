@@ -13,13 +13,16 @@ pub const POWER_SHELLS: &str = "only ottospace reads the power source";
 
 /// Auto holds this long after the last agent stops: a gap between turns keeps it.
 pub const GRACE_MS: u64 = 5 * 60_000;
+/// Auto holds while a routine's run or a Later start is due this soon (`later.md`'s
+/// `later.awake.within`): the Mac is awake when it fires.
+pub const WITHIN_MS: u64 = 12 * HOUR;
 
 /// What the ☕ menu picked.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Mode {
     Off,
-    /// While an agent works, on the adapter.
+    /// While an agent works or a run is due, on the adapter.
     #[default]
     Auto,
     /// Until then (ms since 1970), battery too; Auto after. `hours`: as picked, for its ✓.
@@ -137,19 +140,23 @@ impl Awake {
     }
 
     /// A row's words, the one in force checked, with why: `✓ Auto · 1 working · on power`,
-    /// `✓ On for 4 hours · 3h 12m left`, `✓ Keep screen unlocked`.
-    pub fn label(&self, pick: Pick, now: u64, working: usize) -> String {
+    /// `✓ Auto · next run in 3h · on power`, `✓ On for 4 hours · 3h 12m left`, `✓ Keep screen
+    /// unlocked`. `due`: the soonest run due within `WITHIN_MS`.
+    pub fn label(&self, pick: Pick, now: u64, working: usize, due: Option<u64>) -> String {
         let check = |on: bool| if on { "✓ " } else { "" };
         match pick {
             Pick::Off => format!("{}Off", check(self.mode == Mode::Off)),
             Pick::Auto => {
                 let why = match (self.power, working) {
                     (Power::Battery, _) => "paused on battery".to_string(),
-                    // Auto's grace: still held a while after the last agent stopped.
-                    (Power::Adapter, 0) if self.mode == Mode::Auto && self.held != Hold::None => {
-                        "held 5 min after the last agent".to_string()
+                    (Power::Adapter, 0) if let Some(at) = due => {
+                        format!("next run in {} · on power", crate::calendar::span(at.saturating_sub(now)))
                     }
-                    (Power::Adapter, 0) => "no agent working".to_string(),
+                    // Auto's grace: still held a while after the last work or run due went.
+                    (Power::Adapter, 0) if self.mode == Mode::Auto && self.held != Hold::None => {
+                        "held 5 min more".to_string()
+                    }
+                    (Power::Adapter, 0) => "nothing at work or due".to_string(),
                     (Power::Adapter, n) => format!("{n} working · on power"),
                 };
                 format!("{}Auto · {why}", check(self.mode == Mode::Auto))
@@ -212,7 +219,12 @@ impl Model {
             self.awake.expire(self.now);
             let counts = self.awake.mode == Mode::Auto && self.awake.power == Power::Adapter;
             let working = counts && self.agents().working > 0;
-            self.awake.judge(self.now, working)
+            // A run only due keeps the Mac from sleeping, never the screen unlocked: its agent, once
+            // at work, does.
+            match self.awake.judge(self.now, working) {
+                Hold::None if counts && self.awake_due().is_some() => Hold::System,
+                hold => hold,
+            }
         } else {
             Hold::None
         };
@@ -222,9 +234,28 @@ impl Model {
         }
     }
 
-    /// When a `Tick` is due for the hold (`Model::due`, `next_due`): none while the flag is off.
+    /// When a `Tick` is due for the hold (`Model::due`, `next_due`): its end, or a run coming
+    /// within `WITHIN_MS`. None while the flag is off.
     pub(crate) fn awake_ends(&self) -> Option<u64> {
-        self.awake.ends().filter(|_| self.features.on(Feature::Awake))
+        if !self.features.on(Feature::Awake) {
+            return None;
+        }
+        // A run's coming counts only where it decides: a mode or power change judges again.
+        let counts = self.awake.mode == Mode::Auto && self.awake.power == Power::Adapter;
+        let next = self.awake_next().filter(|_| counts);
+        let near = next.map(|at| at.saturating_sub(WITHIN_MS)).filter(|at| *at > self.now);
+        self.awake.ends().into_iter().chain(near).min()
+    }
+
+    /// The soonest run that may start by itself: an armed routine's, an armed Later task's.
+    fn awake_next(&self) -> Option<u64> {
+        let routine = self.routines.next_armed(self.now).filter(|_| self.features.on(Feature::Routines));
+        routine.into_iter().chain(self.later_armed_next()).min()
+    }
+
+    /// That run, when it is due within `WITHIN_MS`: Auto holds for it.
+    pub(crate) fn awake_due(&self) -> Option<u64> {
+        self.awake_next().filter(|at| *at <= self.now.saturating_add(WITHIN_MS))
     }
 
     /// The user's pick, to the settings file; the shell's own (read from it) is not written back.
@@ -376,21 +407,22 @@ mod tests {
     #[test]
     fn the_menu_checks_what_is_in_force_and_says_why() {
         let mut a = Awake::default();
-        assert_eq!(a.label(Pick::Auto, 0, 1), "✓ Auto · 1 working · on power");
-        assert_eq!(a.label(Pick::Off, 0, 1), "Off");
-        assert_eq!(a.label(Pick::Unlocked, 0, 1), "✓ Keep screen unlocked");
-        assert_eq!(a.label(Pick::Auto, 0, 0), "✓ Auto · no agent working");
+        assert_eq!(a.label(Pick::Auto, 0, 1, None), "✓ Auto · 1 working · on power");
+        assert_eq!(a.label(Pick::Off, 0, 1, None), "Off");
+        assert_eq!(a.label(Pick::Unlocked, 0, 1, None), "✓ Keep screen unlocked");
+        assert_eq!(a.label(Pick::Auto, 0, 0, None), "✓ Auto · nothing at work or due");
+        assert_eq!(a.label(Pick::Auto, 0, 0, Some(3 * HOUR)), "✓ Auto · next run in 3h · on power");
         a.held = Hold::Unlocked;
-        assert_eq!(a.label(Pick::Auto, 0, 0), "✓ Auto · held 5 min after the last agent", "its grace");
+        assert_eq!(a.label(Pick::Auto, 0, 0, None), "✓ Auto · held 5 min more", "its grace");
         a.held = Hold::None;
         a.power = Power::Battery;
-        assert_eq!(a.label(Pick::Auto, 0, 1), "✓ Auto · paused on battery");
+        assert_eq!(a.label(Pick::Auto, 0, 1, None), "✓ Auto · paused on battery");
         let crate::model::Action::Awake { mode } = a.action(Pick::Hours(4), 0) else { panic!() };
         assert_eq!(mode, Mode::On { until: 4 * HOUR, hours: 4 });
         a.mode = mode;
-        assert_eq!(a.label(Pick::Hours(4), 48 * MIN, 0), "✓ On for 4 hours · 3h 12m left");
-        assert_eq!(a.label(Pick::Hours(1), 48 * MIN, 0), "On for 1 hour");
-        assert_eq!(a.label(Pick::Auto, 0, 0), "Auto · paused on battery");
+        assert_eq!(a.label(Pick::Hours(4), 48 * MIN, 0, None), "✓ On for 4 hours · 3h 12m left");
+        assert_eq!(a.label(Pick::Hours(1), 48 * MIN, 0, None), "On for 1 hour");
+        assert_eq!(a.label(Pick::Auto, 0, 0, None), "Auto · paused on battery");
         assert_eq!(a.action(Pick::Unlocked, 0), crate::model::Action::AwakeUnlocked { on: false });
     }
 

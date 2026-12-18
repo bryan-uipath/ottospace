@@ -670,6 +670,13 @@ impl Routines {
         self.listed.iter().filter_map(|routine| self.fresh(routine)).min()
     }
 
+    /// The soonest next fire, after `now`, of an armed, unchanged routine. None while paused. One
+    /// due already fires, or is missed, at this step: never a hold of its own.
+    pub fn next_armed(&self, now: u64) -> Option<u64> {
+        let armed = |r: &&Routine| self.armed(r) == Armed::On && !self.paused;
+        self.listed.iter().filter(armed).filter_map(|r| r.next_fire).filter(|at| *at > now).min()
+    }
+
     /// An armed, unchanged cron routine's last scheduled time, if not used yet: none while paused,
     /// nor one from before the resume.
     fn fresh(&self, routine: &Routine) -> Option<u64> {
@@ -1164,6 +1171,8 @@ mod tests {
         use crate::talk::Subject;
         use crate::transcript::{Event, Outcome};
         let mut m = Model::default();
+        // Not of stay awake: its hold on an armed run due would join the effects.
+        m.features = m.features.with(crate::features::Feature::Awake, false);
         let set = |last_due| Action::SetRoutines {
             dir: Some("/r".into()),
             listed: vec![Routine { last_due, ..cron("ci", Some(60_000)) }],
@@ -2020,6 +2029,30 @@ mod tests {
         exited(&mut m);
         m.update(set("h2").sent_by(Origin::System));
         assert_eq!(bypass(&m.update(Action::RoutineRun { name: "ci".into() })), Some(false));
+    }
+
+    #[test]
+    fn auto_keeps_the_mac_awake_for_an_armed_routines_run_within_12_hours() {
+        use crate::awake::{Hold, WITHIN_MS};
+        use crate::model::{Action, Model, Origin};
+        let mut m = Model::default();
+        let at = WITHIN_MS + 3_600_000;
+        // A run due at the start, not fired yet: fired or missed at its step, never held for.
+        let ci = Routine { last_due: Some(0), ..cron("ci", Some(at)) };
+        let set = Action::SetRoutines { dir: Some("/r".into()), listed: vec![ci], broken: Vec::new() };
+        m.update(set.sent_by(Origin::System));
+        assert_eq!(m.awake.held, Hold::None, "not armed: no run of its own");
+        m.update(Action::RoutineArm { name: "ci".into(), on: true });
+        assert_eq!(m.awake.held, Hold::None, "13 hours ahead, and the run due at the start: not yet");
+        // Read again with nothing due now.
+        let set =
+            Action::SetRoutines { dir: Some("/r".into()), listed: vec![cron("ci", Some(at))], broken: Vec::new() };
+        m.update(set.sent_by(Origin::System));
+        assert_eq!(m.next_due(), Some(3_600_000), "ticks as it comes within 12 hours");
+        m.update(Action::Tick { now: 3_600_000 }.sent_by(Origin::System));
+        assert_eq!(m.awake.held, Hold::System, "awake, the screen free to lock until its agent works");
+        m.update(Action::RoutinesPause { on: true, now: 3_600_000 });
+        assert_eq!(m.awake.held, Hold::None, "paused: nothing runs");
     }
 
     #[test]

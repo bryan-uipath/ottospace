@@ -435,7 +435,7 @@ impl Model {
                 let title = crate::ax::truncate(pr.title.as_deref().unwrap_or_default(), MENU_TITLE);
                 format!("{check}#{number} {title}").trim_end().to_string()
             }
-            Item::Awake(pick) => self.awake.label(pick, self.now, self.agents().working),
+            Item::Awake(pick) => self.awake.label(pick, self.now, self.agents().working, self.awake_due()),
             item => item.label().into(),
         }
     }

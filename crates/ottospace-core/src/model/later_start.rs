@@ -111,6 +111,14 @@ impl Model {
         now.or(ahead).filter(|_| self.features.on(Feature::Later) && self.later.read)
     }
 
+    /// The soonest time after `now` of a task armed to start by itself. One whose time passed
+    /// starts, waits for its runner (at work) or is missed: never a hold of its own.
+    pub(crate) fn later_armed_next(&self) -> Option<u64> {
+        let armed = |task: &&Task| waits(task, u64::MAX) && self.later.armed(task);
+        let ats = self.tasks.list.iter().filter(armed).filter_map(|task| task.later.as_ref()?.at());
+        ats.filter(|at| *at > self.now).min().filter(|_| self.features.on(Feature::Later) && self.later.read)
+    }
+
     /// On ottospace's clock: each task whose time has come starts, armed as it is and its runner
     /// free (`AT_ONCE`), where it was filed for; or, missed, waits for the person. Never shown.
     pub(crate) fn later_fires(&mut self, effects: &mut Vec<Effect>) {
@@ -205,6 +213,28 @@ mod tests {
             m.later.arm(&task, 0);
         }
         id
+    }
+
+    #[test]
+    fn auto_keeps_the_mac_awake_for_an_armed_start_and_never_for_an_unarmed_one() {
+        use crate::awake::{Hold, Power};
+        let mut m = Model::default();
+        tick(&mut m, 1_000);
+        filed(&mut m, "not armed", 5_000, false);
+        tick(&mut m, 2_000);
+        assert_eq!(m.awake.held, Hold::None, "a task file alone keeps nothing awake");
+        filed(&mut m, "tidy the e2e helpers", 6_000, true);
+        tick(&mut m, 3_000);
+        assert_eq!(m.awake.held, Hold::System, "awake, the screen free to lock");
+        m.update(Action::SetPower { power: Power::Battery }.sent_by(Origin::System));
+        assert_eq!(m.awake.held, Hold::None, "never on battery");
+        // Its time passed with Later off: missed at the next step, never a hold of its own.
+        m.update(Action::SetPower { power: Power::Adapter }.sent_by(Origin::System));
+        let flags = |on: &str| Action::SetFeatures { features: crate::features::Features::parse_list(on).unwrap() };
+        m.update(flags("awake").sent_by(Origin::System));
+        tick(&mut m, 6_000 + crate::awake::GRACE_MS + 1);
+        m.update(flags("awake,later").sent_by(Origin::System));
+        assert_eq!(m.awake.held, Hold::None);
     }
 
     #[test]
