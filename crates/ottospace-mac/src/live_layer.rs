@@ -81,6 +81,15 @@ impl MetalLayer {
     }
 }
 
+/// `f`, then this thread's Core Animation transaction committed. A thread of ours runs no run loop:
+/// its implicit transaction (a live layer's drawable size, set by wgpu) is never committed, and
+/// holds every layer it touched, with its drawables, after the place is gone.
+pub fn committed<R>(f: impl FnOnce() -> R) -> R {
+    let made = f();
+    objc2_quartz_core::CATransaction::flush();
+    made
+}
+
 impl Drop for LiveLayer {
     fn drop(&mut self) {
         self.view.removeFromSuperview();

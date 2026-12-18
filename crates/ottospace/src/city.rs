@@ -191,7 +191,7 @@ where
             let keys: Vec<K> = waiting.iter().map(key).collect();
             for (i, job) in waiting.into_iter().enumerate() {
                 let newer = keys[i + 1..].contains(&keys[i]);
-                let answer = (!newer).then(|| work(&job));
+                let answer = (!newer).then(|| ottospace_mac::live_layer::committed(|| work(&job)));
                 if done.send((job, answer)).is_err() {
                     return;
                 }
