@@ -69,7 +69,7 @@ enum Part {
 
 /// A native agent: its process, the requests it waits on by our number, and when it started.
 pub struct Native {
-    driver: Driver,
+    driver: Box<dyn Process>,
     tickets: Vec<(u64, Ticket)>,
     next: u64,
     pub since: Instant,
@@ -619,7 +619,7 @@ impl Workspace {
             command.env_remove("ANTHROPIC_API_KEY");
         }
         let name = runner.name();
-        let driver = Driver::spawn(command, wire).map_err(|err| format!("{name}: {err}"))?;
+        let driver: Box<dyn Process> = Box::new(Driver::spawn(command, wire).map_err(|err| format!("{name}: {err}"))?);
         if let Some(text) = prompt {
             driver.send(Input::Send { text, images }).map_err(|err| format!("{name}: {err}"))?;
         }
