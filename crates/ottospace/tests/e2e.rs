@@ -24730,6 +24730,9 @@ fn a_city_pane_draws_the_city_and_none_behind_its_tab() {
     for i in 0..20 {
         std::fs::write(app.join(format!("src/f{i}.rs")), "x".repeat(200 + i * 50)).unwrap();
     }
+    for i in 0..100 {
+        std::fs::write(app.join(format!("other{i}.rs")), "fn other() {}\n".repeat(30)).unwrap();
+    }
     let app = app.canonicalize().unwrap().to_string_lossy().into_owned();
     let settings = json!({"repos": [app], "restore_layout": false, "opacity": 0.8}).to_string();
     let home = user_folder("city-pane", &settings);
@@ -24746,6 +24749,12 @@ fn a_city_pane_draws_the_city_and_none_behind_its_tab() {
     let kinds: Vec<Value> =
         state["state"]["panes"].as_array().unwrap().iter().map(|p| p["kind"]["type"].clone()).collect();
     assert_eq!(kinds, [json!("terminal"), json!("city")]);
+    otto.user_click(at(otto.control("city:follow:2"), 0.5, 0.5));
+    otto.call(json!({"cmd": "focus", "pane": 1}));
+    otto.call(json!({"cmd": "type", "pane": 1, "text": "cd src\r"}));
+    otto.wait_for("the city follows cd", |o| city(o)["view"]["zoom"].as_f64().filter(|z| *z < 0.95));
+    otto.call(json!({"cmd": "type", "pane": 1, "text": "cd ..\r"}));
+    otto.wait_for("back at the root", |o| city(o)["view"]["zoom"].as_f64().filter(|z| *z == 1.0));
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&home);
