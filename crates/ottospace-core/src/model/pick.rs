@@ -110,7 +110,7 @@ impl Model {
                 let made = self.active;
                 self.active = self.tabs.iter().position(|tab| tab.id == shown).unwrap_or(made);
                 self.unpark_active();
-                self.open_in_background(made, kind, wait.axis, None, effects)
+                self.open_in_background(made, kind, wait.axis, None, true, effects)
             }
             (Some(of), _) => {
                 self.leave(effects);
@@ -119,7 +119,9 @@ impl Model {
                 self.open(kind, wait.axis, None, effects)
             }
             // The tab it was asked from, in the background now: it goes there, and the user stays.
-            (None, Some(at)) if at != self.active => self.open_in_background(at, kind, wait.axis, wait.beside, effects),
+            (None, Some(at)) if at != self.active => {
+                self.open_in_background(at, kind, wait.axis, wait.beside, true, effects)
+            }
             // That tab, on show; or gone: the tab on show.
             _ => {
                 let shown = self.layout.as_ref().map(Node::leaves).unwrap_or_default();
@@ -141,21 +143,35 @@ impl Model {
         self.slot_pick.take_if(|(_, pick)| *pick == super::slots::Pick::NewWindow);
     }
 
-    /// `OpenOwned`: a pane of `kind` in task `owner`'s workspace (`owner_place`). On show, as `Open`
-    /// beside its pane there; off screen, in its tab behind. None: nothing opens (the task is gone).
+    /// `OpenOwned`: a pane of `kind` in task `owner`'s workspace (`owner_place`), split as `Split`
+    /// does: it fills an empty pane only when that pane is its tab's only one, never with an empty
+    /// pane. On show it takes the keyboard there; off screen it opens in its tab behind. Gone task: nothing.
     pub(super) fn open_owned(
         &mut self,
         kind: Kind,
         axis: Axis,
-        beside: Option<PaneId>,
         cwd: Option<String>,
         owner: crate::tasks::TaskId,
         effects: &mut Vec<Effect>,
     ) {
-        let id = match self.owner_place(owner, beside) {
+        let id = match self.owner_place(owner, None) {
             None => return,
-            Some(super::spaces::Place::Shown(from)) => self.open(kind, axis, from, effects),
-            Some(super::spaces::Place::Behind(tab, from)) => self.open_in_background(tab, kind, axis, from, effects),
+            Some(super::spaces::Place::Shown(from)) => {
+                let target = from.or(self.focused);
+                if kind != Kind::Empty && target.is_some_and(|id| self.lone_empty(id)) {
+                    self.open(kind, axis, target, effects)
+                } else {
+                    self.leave(effects);
+                    let id = self.add(kind, target, axis);
+                    effects.push(Effect::Opened(id));
+                    id
+                }
+            }
+            Some(super::spaces::Place::Behind(tab, from)) => {
+                let leaves = self.tabs[tab].layout.as_ref().map(Node::leaves).unwrap_or_default();
+                let fill = kind != Kind::Empty && leaves.len() == 1 && !leaves.iter().any(|id| self.offer_waits(*id));
+                self.open_in_background(tab, kind, axis, from, fill, effects)
+            }
         };
         if let Some(pane) = self.panes.iter_mut().find(|p| p.id == id) {
             pane.cwd = cwd.or(pane.cwd.take());
@@ -163,19 +179,22 @@ impl Model {
     }
 
     /// A pane of `kind` in background tab `at`, beside `beside` if that tab holds it, else its
-    /// focused pane; it fills that pane if empty. The tab on show does not change.
+    /// focused pane; it fills that pane if empty and `fill`. The tab on show does not change.
     pub(super) fn open_in_background(
         &mut self,
         at: usize,
         kind: Kind,
         axis: Axis,
         beside: Option<PaneId>,
+        fill: bool,
         effects: &mut Vec<Effect>,
     ) -> PaneId {
         let tab = &self.tabs[at];
         let held = tab.layout.as_ref().map(Node::leaves).unwrap_or_default();
         let beside = beside.filter(|pane| held.contains(pane)).or(tab.focused.filter(|pane| held.contains(pane)));
-        if let Some(empty) = beside.and_then(|id| self.panes.iter_mut().find(|p| p.id == id && p.kind == Kind::Empty)) {
+        if let Some(empty) =
+            beside.filter(|_| fill).and_then(|id| self.panes.iter_mut().find(|p| p.id == id && p.kind == Kind::Empty))
+        {
             empty.kind = kind;
             effects.push(Effect::Opened(empty.id));
             return empty.id;

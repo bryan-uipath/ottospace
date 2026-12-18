@@ -772,7 +772,6 @@ pub enum Action {
     OpenOwned {
         kind: Kind,
         axis: Axis,
-        beside: Option<PaneId>,
         cwd: Option<String>,
         owner: TaskId,
     },
@@ -7824,9 +7823,7 @@ impl Model {
                 effects.push(Effect::Opened(id));
             }
             Action::Open { kind, axis, beside } => drop(self.open(kind, axis, beside, effects)),
-            Action::OpenOwned { kind, axis, beside, cwd, owner } => {
-                self.open_owned(kind, axis, beside, cwd, owner, effects)
-            }
+            Action::OpenOwned { kind, axis, cwd, owner } => self.open_owned(kind, axis, cwd, owner, effects),
             Action::SetRepos { repos } => {
                 self.repos = repos::arrange(repos, &self.repo_dirs);
                 // An unlisted repository's routines go at once: none of them runs or fires.
@@ -15348,7 +15345,7 @@ mod tests {
         let samples = vec![
             Action::Split { axis: Right, kind: Kind::Empty },
             Action::Open { kind: app(1), axis: Right, beside: None },
-            Action::OpenOwned { kind: Kind::Terminal, axis: Right, beside: None, cwd: None, owner: 1 },
+            Action::OpenOwned { kind: Kind::Terminal, axis: Right, cwd: None, owner: 1 },
             Action::Adopt { kind: app(1), beside: None, seen: None },
             Action::DropPane { source: 1, target: 1, zone: Zone::Left },
             Action::PaneWants { pane: 1, content: [400., 600.], outer: [406., 638.], window: [520., 600.] },
@@ -17572,7 +17569,6 @@ mod tests {
         let open = |cwd: Option<&str>| Action::OpenOwned {
             kind: Kind::Terminal,
             axis: Right,
-            beside: None,
             cwd: cwd.map(Into::into),
             owner: task,
         };
@@ -17588,10 +17584,41 @@ mod tests {
         m.update(open(None).sent_by(Origin::Socket));
         assert_eq!(shown_kinds(&m), [talk, Kind::Terminal, Kind::Terminal]);
         assert_eq!(m.shown_panes().get(1).copied(), m.focused, "the new one sits beside its conversation");
+        // An empty split adds a pane, as `Split` does, never fills an empty one.
+        let empty = |m: &mut Model| {
+            let before = m.panes.len();
+            m.update(
+                Action::OpenOwned { kind: Kind::Empty, axis: Right, cwd: None, owner: task }.sent_by(Origin::Socket),
+            );
+            m.panes.len() - before
+        };
+        assert_eq!((empty(&mut m), empty(&mut m)), (1, 1));
         // A gone task's opens nothing.
         let panes = m.panes.len();
-        m.update(Action::OpenOwned { kind: Kind::Terminal, axis: Right, beside: None, cwd: None, owner: 99 });
+        m.update(Action::OpenOwned { kind: Kind::Terminal, axis: Right, cwd: None, owner: 99 });
         assert_eq!(m.panes.len(), panes);
+    }
+
+    /// Off screen, an empty split adds a pane beside an empty one; a terminal fills a lone empty
+    /// pane, as `Split` does, but never an empty one among others.
+    #[test]
+    fn a_tasks_split_behind_fills_only_a_lone_empty_pane_and_never_with_an_empty_one() {
+        let mut m = Model::default();
+        let task = add_task(&mut m, "check the mockup", State::Running);
+        m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
+        let owned = |kind| Action::OpenOwned { kind, axis: Right, cwd: None, owner: task }.sent_by(Origin::Socket);
+        let theirs = |m: &Model| -> Vec<Kind> {
+            let tabs = m.space_tabs(&task_space(task));
+            tabs.into_iter()
+                .flat_map(|at| m.leaves_of(at))
+                .filter_map(|id| m.pane(id).map(|p| p.kind.clone()))
+                .collect()
+        };
+        m.update(owned(Kind::Empty));
+        m.update(owned(Kind::Empty));
+        assert_eq!(theirs(&m), [Kind::Empty, Kind::Empty], "the second split added, not filled");
+        m.update(owned(Kind::Terminal));
+        assert_eq!(theirs(&m).len(), 3, "an empty pane among others is not filled");
     }
 
     /// A task with no workspace open gets one, behind, holding the file; a gone task's opens nothing.

@@ -183,7 +183,7 @@ impl Model {
         if let Some((id, at)) = at.and_then(|at| Some((self.viewer_of(&path, anchor?)?, at))) {
             return self.mark_lines(id, &path, at, effects);
         }
-        let id = self.open_in_background(tab, Kind::File { path: path.clone() }, axis, from, effects);
+        let id = self.open_in_background(tab, Kind::File { path: path.clone() }, axis, from, true, effects);
         self.viewers.insert(id, Viewer::at(&path, at, None));
         effects.push(Effect::ViewFile { pane: id });
     }

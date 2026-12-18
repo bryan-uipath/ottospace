@@ -1218,13 +1218,7 @@ type Make = fn(&mut Gen) -> Action;
 const MAKERS: &[Make] = &[
     |g| Action::Split { axis: g.axis(), kind: g.kind() },
     |g| Action::Open { kind: g.kind(), axis: g.axis(), beside: g.rng.coin().then(|| g.pane()) },
-    |g| Action::OpenOwned {
-        kind: g.kind(),
-        axis: g.axis(),
-        beside: g.rng.coin().then(|| g.pane()),
-        cwd: g.rng.coin().then(|| g.name(DIRS)),
-        owner: g.task(),
-    },
+    |g| Action::OpenOwned { kind: g.kind(), axis: g.axis(), cwd: g.rng.coin().then(|| g.name(DIRS)), owner: g.task() },
     |g| Action::Adopt { kind: g.kind(), beside: g.rng.coin().then(|| g.pane()), seen: None },
     |g| Action::Close { pane: g.rng.coin().then(|| g.pane()) },
     |g| Action::Focus { pane: g.pane() },

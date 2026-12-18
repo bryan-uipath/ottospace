@@ -395,7 +395,7 @@ impl Model {
                 if let Some(id) = showing {
                     return effects.push(Effect::PageReload { pane: Some(id) });
                 }
-                self.open_in_background(tab, Kind::Page { page }, crate::layout::Axis::Right, from, effects);
+                self.open_in_background(tab, Kind::Page { page }, crate::layout::Axis::Right, from, true, effects);
                 return;
             }
             Some(Some(super::spaces::Place::Shown(from))) => {

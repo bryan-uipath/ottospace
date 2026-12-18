@@ -19483,8 +19483,10 @@ fn a_tasks_split_opens_in_its_own_workspace_never_beside_the_users_pane() {
     // No pass: here, beside the focused pane.
     let s = otto.call(json!({"cmd": "split", "kind": "terminal"}));
     assert!(terminals(&s).contains(&(json!(1), true)), "{:?}", terminals(&s));
-    let refused = otto.raw(&json!({"cmd": "split", "kind": "terminal", "pass": "made-up"}).to_string());
-    assert!(refused["error"].is_string(), "{refused}");
+    // A well-formed pass no agent holds: refused by the owner check, not the parser.
+    let made_up = "0123456789abcdef0123456789abcdef";
+    let refused = otto.raw(&json!({"cmd": "split", "kind": "terminal", "pass": made_up}).to_string());
+    assert!(refused["error"].as_str().is_some_and(|e| e.contains("no running agent")), "{refused}");
     drop(otto);
 }
 

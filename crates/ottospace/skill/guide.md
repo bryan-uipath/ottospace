@@ -1057,7 +1057,9 @@ ottospace ctl '{"cmd":"capture","pane":3,"history":true}'
 `7f3a` is a token made up for this run; the number after it is the command's exit status.
 
 Check that the id from the split reply was not in the first `state`. If it was, the split was
-ignored (the picker or key reference was open): do not type.
+ignored (the picker or key reference was open): do not type. With your pass, a split while your
+workspace is off screen leaves `state.focused` as it was: find the new terminal with `workspace`
+instead (a pane id not there before).
 
 What is in my workspace: an agent ottospace started for a task works in the space whose `tasks`
 hold `$OTTOSPACE_TASK` (not the Decisions space, which lists the task of the card on show). Its

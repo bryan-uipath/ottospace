@@ -3671,7 +3671,7 @@ impl Workspace {
                             failure = Some(why);
                             None
                         }
-                        Ok(Some(owner)) => Some(Action::OpenOwned { kind, axis, beside: None, cwd: None, owner }),
+                        Ok(Some(owner)) => Some(Action::OpenOwned { kind, axis, cwd: None, owner }),
                         Ok(None) => Some(Action::Split { axis, kind }),
                     }
                 }
@@ -3958,9 +3958,7 @@ impl Workspace {
                         failure = Some(why);
                         None
                     }
-                    Ok(Some(owner)) => {
-                        Some(Action::OpenOwned { kind: Kind::Terminal, axis, beside: None, cwd: Some(path), owner })
-                    }
+                    Ok(Some(owner)) => Some(Action::OpenOwned { kind: Kind::Terminal, axis, cwd: Some(path), owner }),
                     Ok(None) => Some(Action::OpenRepo { path, axis }),
                 },
                 // Judged before the core: one line, absolute, and on disk a regular file (the
