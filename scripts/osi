@@ -27,7 +27,9 @@ webzip="ottospace-$target-web.app.zip"
 marker="# ottospace-installer"
 # Bump on every change to this file: an install replaces an older installed osi with the one
 # its build carries, never with an older or equal one.
-OSI_VERSION=6
+OSI_VERSION=7
+# The oldest macOS the app runs on (LSMinimumSystemVersion).
+min_macos=15
 
 tmp=""
 bg=""
@@ -581,6 +583,13 @@ note_new_commits() {
 install_build() {
   channel="$1"
   ref="$2"
+
+  # The `ottospace` command runs the binary directly, past Finder's minimum check.
+  # OSI_MACOS_VERSION stands for sw_vers' answer, for tests.
+  macos="${OSI_MACOS_VERSION:-$(sw_vers -productVersion)}"
+  major="${macos%%.*}"
+  is_number "$major" && [ "$major" -ge "$min_macos" ] ||
+    die "ottospace needs macOS $min_macos or later; this Mac has $macos."
 
   # Never replace an `ottospace` command osi has no record of.
   if { [ -e "$cmd" ] || [ -L "$cmd" ]; } && [ ! -f "$state_dir/current" ] && [ "$force" != 1 ]; then
