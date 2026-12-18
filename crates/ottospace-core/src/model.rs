@@ -11585,7 +11585,7 @@ impl Model {
     }
 
     /// The new-task box's line has the keyboard: it is open, and nothing is over it.
-    fn composing(&self) -> bool {
+    pub fn composing(&self) -> bool {
         self.field().is_some_and(|(of, _)| of == "compose")
     }
 

@@ -455,6 +455,9 @@ impl EntityInputHandler for Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.input == crate::Origin::User && self.model.composing() {
+            self.typing_log.borrow_mut().compose.input(Instant::now());
+        }
         self.edit(Edit::Replace { range, text: text.into() }, window, cx);
     }
 

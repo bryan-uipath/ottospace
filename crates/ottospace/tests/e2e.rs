@@ -23293,9 +23293,19 @@ fn the_log_says_the_start_the_displays_and_the_quit() {
     let has = |events: &[Value], ev: &str| events.iter().any(|e| e["ev"] == ev);
     otto.call(json!({"cmd": "display_change"}));
     otto.wait_for("the change in the log", |_| Some(events()).filter(|e| has(e, "displays")));
+    // Ordinary typing is batched separately for each surface. Quit flushes the partial batches.
+    otto.call(json!({"cmd": "split"}));
+    otto.user_key("q");
+    otto.user_key("cmd-n x");
+    assert!(!has(&events(), "typing_frames"));
     otto.call(json!({"cmd": "quit"}));
     exits(&mut otto);
     let events = events();
+    for surface in ["terminal", "compose"] {
+        let batch = events.iter().find(|e| e["ev"] == "typing_frames" && e["surface"] == surface).expect(surface);
+        assert_eq!(batch["samples"], 1, "{batch}");
+        assert_eq!(batch["paint_ms"]["n"], 1, "{batch}");
+    }
     // Start first, then the change once, the window's display at least once and the quit (a slow
     // machine's stall, or GPUI's warning as the window closes, may come too: not what this is about).
     let names: Vec<&str> = events.iter().filter_map(|e| e["ev"].as_str()).collect();

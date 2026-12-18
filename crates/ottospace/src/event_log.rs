@@ -238,6 +238,9 @@ fn fields_of(event: &str) -> &'static [&'static str] {
         "city_gpu_lost" => &["error"],
         // Why a waiting slot is offered nothing: counts by reason code, never a title or id.
         "slot_miss" => &["pane", "bundle", "why"],
+        "typing_frames" => {
+            &["surface", "samples", "missing", "paint_ms", "render_ms", "observed_ms", "under_10", "over_100"]
+        }
         // The developer's timed typing: times by stage and counts only.
         "typing_time" => &[
             "keys",
@@ -502,6 +505,11 @@ mod tests {
             ("comment_read", json!({ "ok": true, "nodes": 960, "ms": 25, "truncated": false })),
             ("slot_miss", json!({ "pane": 3, "bundle": "us.zoom.xos", "why": { "no_id": 1, "in_pane": 1 } })),
             (
+                "typing_frames",
+                json!({"surface": "compose", "samples": 1, "missing": 0, "paint_ms": {},
+                "render_ms": {}, "observed_ms": {}, "under_10": 0, "over_100": 1}),
+            ),
+            (
                 "typing_time",
                 json!({ "keys": 250, "missed": 0, "app": { "n": 250, "p50": 0.4, "p95": 9.1, "p99": 15.8, "max": 16.3 },
                     "total": { "n": 250, "p50": 18.0, "p95": 29.2, "p99": 31.0, "max": 33.0 }, "full": false,
@@ -531,7 +539,7 @@ mod tests {
             write(event, fields, Some(&*dir));
         }
         let text = fs::read_to_string(dir.join(NAME)).unwrap();
-        assert_eq!(text.lines().count(), 40, "{text}");
+        assert_eq!(text.lines().count(), 41, "{text}");
         // `at` is each line's time, never overwritten by a field.
         assert!(
             text.lines().all(|line| serde_json::from_str::<Value>(line).unwrap()["at"].as_str().unwrap().len() == 25)
