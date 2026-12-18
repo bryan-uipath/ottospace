@@ -50,7 +50,7 @@ jobs:
           save-if: ${{ github.event_name != 'merge_group' }}
       # rustfmt needs no build: the shell is checked here too. ottospace-mac is not rustfmt-clean yet.
       - name: Format
-        run: cargo fmt -p ottospace -p ottospace-core -p ottospace-sessions -p ottospace-agents -p ottospace-routines -p ottospace-remote -p ottospace-link -p ottospace-worker-core --check
+        run: cargo fmt -p ottospace -p ottospace-core -p ottospace-sessions -p ottospace-agents -p ottospace-routines -p ottospace-remote -p ottospace-link -p ottospace-worker-core -p ottospace-worker --check
       # Fails on errors and unused code (`-D unused`); other clippy warnings do not fail. A library's
       # `pub` in a private module fails: as `pub(crate)` the dead-code check sees it.
       - name: Clippy
@@ -60,7 +60,7 @@ jobs:
       # The same crates as macOS compiles them (its `cfg`s, its libc), without linking: no Apple SDK.
       - name: Clippy for macOS
         run: >-
-          cargo clippy -p ottospace-core -p ottospace-sessions -p ottospace-agents -p ottospace-routines -p ottospace-remote -p ottospace-link -p ottospace-worker-core --all-targets --locked
+          cargo clippy -p ottospace-core -p ottospace-sessions -p ottospace-agents -p ottospace-routines -p ottospace-remote -p ottospace-link -p ottospace-worker-core -p ottospace-worker --all-targets --locked
           --target aarch64-apple-darwin -- -D unused -D unreachable_pub
       # The crates a Windows worker needs, without linking: no MSVC. windows.yml runs their tests.
       - name: Clippy for Windows

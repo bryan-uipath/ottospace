@@ -1,0 +1,61 @@
+//! `ottospace-worker`: a remote worker (`docs/ai/remote-workers/plan.md`). It dials a paired main
+//! (it opens no port), runs that main's jobs with the runner CLIs here, under a policy only this
+//! machine's user changes. macOS first.
+//!
+//! ```text
+//! ottospace-worker pair <host:port>   make and show the code, pair with the main there
+//! ottospace-worker run                dial every paired main and run their jobs
+//! ottospace-worker status             mains and jobs
+//! ottospace-worker stop <job> | --all end a job's every process
+//! ottospace-worker forget <main>      remove a main: its pin, its jobs, its approvals
+//! ottospace-worker policy [<file>]    show the policy, or replace it from a JSON file
+//! ```
+
+#[cfg(target_os = "macos")]
+mod control;
+#[cfg(target_os = "macos")]
+mod convert;
+#[cfg(target_os = "macos")]
+mod guard;
+#[cfg(target_os = "macos")]
+mod home;
+#[cfg(target_os = "macos")]
+mod journal;
+#[cfg(target_os = "macos")]
+mod keys;
+#[cfg(target_os = "macos")]
+mod pair;
+#[cfg(target_os = "macos")]
+mod paths;
+#[cfg(target_os = "macos")]
+mod run;
+#[cfg(target_os = "macos")]
+mod tree;
+
+#[cfg(target_os = "macos")]
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let result = match args.as_slice() {
+        ["guard", "--", program, rest @ ..] => guard::guard(program, rest),
+        ["pair", addr] => home::Home::find().and_then(|home| pair::pair(&home, addr)),
+        ["run"] => home::Home::find().and_then(|home| run::run(&home)),
+        ["status"] => home::Home::find().and_then(|home| control::status(&home)),
+        ["stop", "--all"] => home::Home::find().and_then(|home| control::stop(&home, None)),
+        ["stop", job] => home::Home::find().and_then(|home| control::stop(&home, Some(job))),
+        ["forget", main] => home::Home::find().and_then(|home| control::forget(&home, main)),
+        ["policy"] => home::Home::find().and_then(|home| control::policy(&home, None)),
+        ["policy", file] => home::Home::find().and_then(|home| control::policy(&home, Some(file))),
+        _ => Err("usage: ottospace-worker pair <host:port> | run | status | stop <job>|--all | forget <main> | policy [<file>]".into()),
+    };
+    if let Err(why) = result {
+        eprintln!("ottospace-worker: {why}");
+        std::process::exit(2);
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn main() {
+    eprintln!("ottospace-worker: macOS only for now (Windows: slice 4b)");
+    std::process::exit(2);
+}
