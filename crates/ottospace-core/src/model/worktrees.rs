@@ -401,12 +401,13 @@ impl Model {
         effects.push(Effect::AddWorktree { repo, branch, path, root, fresh: true, restore: false });
     }
 
-    /// A new task's worktree is made at `path`: the task works there (and its workspace's
-    /// default with it, if it is its one task), and its agent starts, unless it went or runs.
-    pub(crate) fn worktree_made(&mut self, id: TaskId, path: String, effects: &mut Vec<Effect>) {
+    /// A new task's worktree is made at `path`: the task works there (and, `own`, its workspace's
+    /// default with it, if it is its one task: a workspace it joined keeps the user's, which
+    /// outlives the worktree Done removes), and its agent starts, unless it went or runs.
+    pub(crate) fn worktree_made(&mut self, id: TaskId, path: String, own: bool, effects: &mut Vec<Effect>) {
         let Some(task) = self.tasks.live(id) else { return };
         let (was, brief) = (task.dir().cloned(), task.materials_dir().map(str::to_string));
-        if let Some(was) = was.as_deref().and_then(|dir| self.checkout_at(dir)).map(String::from) {
+        if let Some(was) = was.as_deref().and_then(|dir| self.checkout_at(dir)).filter(|_| own).map(String::from) {
             self.default_follows(id, &was, &path);
         }
         if let Some(task) = self.tasks.list.iter_mut().find(|task| task.id == id) {

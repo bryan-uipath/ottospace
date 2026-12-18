@@ -11158,7 +11158,7 @@ fn the_new_task_box_makes_a_new_worktree_and_starts_the_task_there() {
     let before = count(&chosen);
 
     // ↵: it joins the repository's workspace, in place; the worktree is made, the agent starts
-    // there, the default of that workspace of one task follows it.
+    // there; the workspace keeps its checkout.
     otto.user_key("enter");
     let started = |dir: String| {
         let bin = bin.clone();
@@ -11167,7 +11167,7 @@ fn the_new_task_box_makes_a_new_worktree_and_starts_the_task_there() {
     otto.wait_for("the agent, in the new worktree", started(made.clone()));
     assert!(Path::new(&made).join(".git").is_file(), "no worktree at {made}");
     let state = otto.call(json!({"cmd": "state"}));
-    assert_eq!(space(&state)["worktree"], json!(made), "{}", space(&state));
+    assert_eq!(space(&state)["worktree"], json!(app), "{}", space(&state));
     // No workspace made for it.
     let books = state["workbooks"].as_array().cloned().unwrap_or_default();
     assert!(!books.iter().any(|b| b["name"] == "Fix the zoom"), "{books:?}");
@@ -19712,8 +19712,10 @@ fn made_launch(name: &str) -> (PathBuf, PathBuf, String, String, Otto) {
     let otto = Otto::launch_with(name, &env);
     otto.call(json!({"cmd": "section", "section": "repos", "as": "user"}));
     otto.user_click(at(otto.control(&format!("repo:{app}")), 0.5, 0.5));
+    // From Home: a workspace made for it, which Done closes (one it joined stays).
+    otto.call(json!({"cmd": "open_space", "space": {"kind": "home"}}));
     otto.user_key("cmd-n");
-    let typed = otto.user_key("f i x space l o g i n");
+    let typed = otto.user_key("f i x space l o g i n space > a p p space");
     let branch = typed["compose_worktree"]["branch"].as_str().expect("a worktree offered").to_owned();
     let made = home.canonicalize().unwrap().join("worktrees/app").join(branch).to_string_lossy().into_owned();
     otto.user_key("enter");

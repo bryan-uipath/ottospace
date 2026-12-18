@@ -8384,6 +8384,7 @@ impl Model {
                     // The box's choice: the task works there, and its agent starts.
                     Some(at) => {
                         let making = self.making.remove(at);
+                        let own = making.own;
                         // The folder it was asked in (`<root>/<repo>/<branch>`), not the setting now.
                         let root = asked.rsplitn(3, '/').nth(2).unwrap_or_default().to_string();
                         let made = tasks::Made {
@@ -8398,7 +8399,7 @@ impl Model {
                         if let Some(task) = self.tasks.list.iter_mut().find(|task| task.id == making.task) {
                             task.made = Some(made);
                         }
-                        self.worktree_made(making.task, path, effects);
+                        self.worktree_made(making.task, path, own, effects);
                         // Done while git made it: it goes now, as Done would have taken it.
                         self.late_worktree(making.task, effects);
                     }
@@ -19917,6 +19918,7 @@ mod tests {
         assert_eq!((m.tabs.iter().map(|tab| tab.id).collect::<Vec<_>>(), m.tab_panes()), (tabs.clone(), panes.clone()));
         m.update(Action::TaskDone { id });
         assert_eq!((m.tabs.iter().map(|tab| tab.id).collect::<Vec<_>>(), m.tab_panes()), (tabs, panes));
+        assert_eq!(m.space_worktree(&of), Some("/code/app"), "its checkout, not the worktree Done removes");
     }
 
     #[test]
@@ -19980,7 +19982,7 @@ mod tests {
         assert_eq!((m.space(), m.compose_worktree), (&of, true), "the box back to its default");
         assert_eq!(m.talk_note().as_deref(), Some("making its worktree swift-robin…"));
         assert_eq!((m.talk_resumes(), m.agent_dir(&Subject::Task(1))), (None, None));
-        // Made: the agent starts there, and the workspace of one task follows.
+        // Made: the agent starts there; the workspace it joined keeps its checkout.
         let mut repos = branched();
         let listed = |name: &str, path: &str| repos::Worktree {
             name: name.into(),
@@ -19998,9 +20000,8 @@ mod tests {
         };
         let effects = m.update(made(&path, &repos).sent_by(Origin::System));
         assert_eq!(started_in(&effects, 1), Some(Some(path.clone())));
-        assert_eq!((m.task_worktree(1), m.space_worktree(&of), m.space()), (Some(&*path), Some(&*path), &of));
-        // A second, the same words, a box opened later: its own pair, joining this workspace; its
-        // default stays the first's.
+        assert_eq!((m.task_worktree(1), m.space_worktree(&of), m.space()), (Some(&*path), Some("/code/app"), &of));
+        // A second, the same words, a box opened later: its own pair, joining this workspace.
         m.update(Action::Tick { now: 1 });
         m.update(Action::OpenCompose { text: "fix the zoom".into() });
         m.update(Action::ComposeWorktree { new: Some(true) });
@@ -20010,7 +20011,7 @@ mod tests {
         repos[0].worktrees.push(listed("steady-badger", &second));
         let effects = m.update(made(&second, &repos).sent_by(Origin::System));
         assert_eq!(started_in(&effects, 2), Some(Some(second.clone())));
-        assert_eq!((m.task_worktree(2), m.space_worktree(&of)), (Some(&*second), Some(&*path)));
+        assert_eq!((m.task_worktree(2), m.space_worktree(&of)), (Some(&*second), Some("/code/app")));
         assert_eq!((m.space(), m.task_space(2), m.front(&of)), (&of, of.clone(), Some(2)));
         // Git refused: the task waits in the checkout it was asked from (the workspace's default), unstarted; its Start is the user's.
         m.update(Action::Tick { now: 2 });
@@ -20035,7 +20036,7 @@ mod tests {
         assert_eq!(m.refusal(&failed, Origin::Socket), Some(repos::USERS_ALONE));
         assert_eq!(m.update(failed.sent_by(Origin::System)), []);
         assert_eq!((m.talk_note(), m.talk_resumes()), (None, Some(false)));
-        assert_eq!(m.agent_dir(&Subject::Task(3)).as_deref(), Some(&*path));
+        assert_eq!(m.agent_dir(&Subject::Task(3)).as_deref(), Some("/code/app"));
         // A line a client wrote, filed by its ↵: no worktree, nothing started.
         m.update(Action::OpenCompose { text: "theirs".into() }.sent_by(Origin::Socket));
         m.update(Action::ComposeWorktree { new: Some(true) });

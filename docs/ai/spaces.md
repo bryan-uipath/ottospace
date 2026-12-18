@@ -254,7 +254,8 @@ main checkout.
   plain words, lowercase, `-`; `-2`… past a listed branch or folder) and remembers it (`making`):
   meanwhile `agent_start` is `None` and the drawer says "making its worktree …".
   Only a task with a workspace made for it (`Made::own`: from Home, a later start, a bug
-  report) has Done close that workspace; one it joined stays, its tabs as they were.
+  report) has Done close that workspace, and has its default follow the task into the worktree;
+  one it joined stays, its tabs and its default as they were (Done removes the worktree).
   `WorktreeAdded` with that `asked` path: the task's folder is the worktree, the default of a
   workspace of that one task follows from its old checkout (`default_follows`, #186's rule), and
   its agent starts (`launch`, the system's, for the user's ↵). `WorktreeFailed`: the task waits,
