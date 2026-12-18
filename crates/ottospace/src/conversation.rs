@@ -739,7 +739,7 @@ impl Workspace {
             let mut events = Vec::new();
             if let Some((ticket, _, _)) = native.decision.take_if(|(_, _, client)| {
                 use std::os::fd::AsRawFd;
-                let mut fd = libc::pollfd { fd: client.as_raw_fd(), events: 0, revents: 0 };
+                let mut fd = libc::pollfd { fd: client.as_raw_fd(), events: libc::POLLIN, revents: 0 };
                 // SAFETY: one live fd, checked without blocking the UI.
                 unsafe { libc::poll(&mut fd, 1, 0) > 0 && fd.revents & (libc::POLLHUP | libc::POLLERR) != 0 }
             }) {
