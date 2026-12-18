@@ -366,6 +366,40 @@ mod tests {
         assert_eq!(Tokens::default().bars(4), (Vec::new(), Vec::new()));
     }
 
+    /// History's look at a session nothing holds: ended at its file's last change. One another
+    /// process holds, or the look closed: not ended.
+    #[test]
+    fn a_looked_at_session_ends_at_its_files_last_change_while_nothing_holds_it() {
+        use crate::activity::Ended;
+        use crate::model::{Action, Model, Origin};
+        use crate::talk::Subject;
+        use crate::transcript::Event;
+        let mut m = Model::default();
+        // Opened, its file read: a watched transcript.
+        let open = |m: &mut Model, id: &str| {
+            m.update(Action::HistoryOpen { runner: "claude".into(), id: id.into() });
+            let task = Subject::Session { runner: "claude".into(), id: id.into() };
+            let events = vec![Event::Text { text: crate::transcript::Text::new("made-up") }];
+            m.update(Action::AgentEvents { task, events, at: 100 }.sent_by(Origin::System));
+        };
+        let held = Found { held: true, ..found("b", Some(9)) };
+        m.update(Action::SetHistory {
+            on: true,
+            listed: vec![Found { started: Some(1), ..found("a", Some(5)) }, held],
+        });
+        let (a, b) = ["a", "b"].map(|id| Subject::Session { runner: "claude".into(), id: id.into() }).into();
+        assert_eq!(m.watched_ended(&a), None, "not looked at");
+        open(&mut m, "a");
+        assert_eq!(m.watched_ended(&a), Some(Ended { started: Some(1), at: 5 }));
+        open(&mut m, "b");
+        assert_eq!((m.watched_ended(&a), m.watched_ended(&b)), (None, None), "another process holds it");
+        // History's list read before a resume elsewhere: the sessions' newer read says it is held.
+        open(&mut m, "a");
+        let resumed = Found { held: true, ..found("a", Some(8)) };
+        m.update(Action::SetSessions { found: vec![resumed], day: 0 });
+        assert_eq!(m.watched_ended(&a), None, "held now");
+    }
+
     /// A task's session, looked at from History: the look stays (a glance at a task's session
     /// otherwise gives way to the space's conversation).
     #[test]

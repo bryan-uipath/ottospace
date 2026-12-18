@@ -1227,10 +1227,10 @@ pub fn cell(station: Station) -> Station {
     }
 }
 
-/// `t`'s readout at `now`, from its dial (`Transcript::dial`) and the time it spent (`spent`).
-pub fn readout(t: &Transcript, now: u64) -> Readout {
+/// `t`'s readout at `now`, from its dial (`Transcript::dial_ended`) and the time it spent (`spent`).
+pub fn readout(t: &Transcript, now: u64, ended: Option<crate::activity::Ended>) -> Readout {
     use crate::activity::Pulse;
-    let dial = t.dial(now);
+    let dial = t.dial_ended(now, ended);
     let state = match dial.pulse {
         Pulse::Running => HeadState::Run,
         Pulse::NeedsYou => HeadState::Need,
@@ -1250,7 +1250,8 @@ pub fn readout(t: &Transcript, now: u64) -> Readout {
         let tip = if tips.is_empty() { of.name().to_string() } else { tips.join("\n") };
         Dot { station: of, lit, tip }
     });
-    let calling = t.calling_station();
+    // Ended: a call its file never closed is no station at work.
+    let calling = t.calling_station().filter(|_| ended.is_none());
     let spent = t.spent.view(now, calling, state == HeadState::Need, t.live);
     let calls = spent.as_ref().map_or(0, |w| w.calls);
     let now_line = dial.lines.now.clone();
@@ -2123,7 +2124,8 @@ mod tests {
         let Row::Group { title, count, done, failed, running, open, calls, .. } = &view.rows[1] else { panic!() };
         assert_eq!(
             (title.as_deref(), *count, *done, *failed, *running, *open),
-            (Some("Looking"), 2, 1, 1, false, false)
+            (Some("List it"), 2, 1, 1, false, false),
+            "\"Looking.\" is drawn just above: its first call's description"
         );
         // Its rows ride along, closed, for the page to open at the click; a click on one is refused.
         assert_eq!(calls.len(), 2);
@@ -2582,7 +2584,7 @@ mod tests {
         call_at(&mut t, "a", "Read", Station::Files, "src/a.rs", 1_000);
         t.fold(end("a", false), 2_000);
         call_at(&mut t, "b", "Bash", Station::Shell, "cargo", 3_000);
-        let r = readout(&t, 11_000);
+        let r = readout(&t, 11_000, None);
         assert_eq!(r.state, HeadState::Run);
         assert_eq!(lit(&r), [("model", DotLit::Used), ("files", DotLit::Used), ("shell", DotLit::On)]);
         let s = &r.status;
@@ -2593,7 +2595,7 @@ mod tests {
         assert_eq!(s.key, "run:shell");
         assert_eq!(r.dots[4].tip, "Shell · 1 call");
         // Its next tick says another time under the same key: no turn of the line.
-        assert_eq!(readout(&t, 12_000).status.key, "run:shell");
+        assert_eq!(readout(&t, 12_000, None).status.key, "run:shell");
         // Where the time went: the read's second, the shell's eight so far, the model's two between.
         let spent = r.spent.unwrap();
         let rows: Vec<_> = spent.rows.iter().map(|row| (row.name, row.pct, row.on)).collect();
@@ -2619,7 +2621,7 @@ mod tests {
             questions: Vec::new(),
         };
         t.fold(card, 1_000);
-        let r = readout(&t, 2_000);
+        let r = readout(&t, 2_000, None);
         assert_eq!(r.state, HeadState::Need);
         assert_eq!(r.dots[0].lit, DotLit::Wait);
         let s = &r.status;
@@ -2644,7 +2646,7 @@ mod tests {
             4_000,
         );
         t.fold(Event::Exited { code: Some(0), signal: None, details: false }, 5_000);
-        let r = readout(&t, 60_000);
+        let r = readout(&t, 60_000, None);
         assert_eq!(r.state, HeadState::Done);
         assert_eq!(lit(&r), [("model", DotLit::Used), ("mcp", DotLit::Used)]);
         assert_eq!(r.dots[6].tip, "Tools · 1 call");
@@ -2666,7 +2668,7 @@ mod tests {
     fn a_header_click_names_a_control_on_show() {
         let t = transcript();
         let mut view = view(&t, &look(&|_| false, &|_| false));
-        let readout = readout(&t, 0);
+        let readout = readout(&t, 0, None);
         let done =
             Control {
                 id: "talk-done", label: "✓ Done".into(), kbd: None, tip: String::new(), look: ControlLook::Done
@@ -2755,7 +2757,7 @@ mod tests {
 
         let mut view = view(&t, &look(&|_| false, &|_| false));
         view.head = Some(Head {
-            readout: readout(&t, 0),
+            readout: readout(&t, 0, None),
             badge: "FL".into(),
             title: "fix login".into(),
             prompt: None,

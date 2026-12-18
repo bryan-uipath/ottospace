@@ -1009,6 +1009,27 @@ impl Model {
         self.watch_target().is_some_and(|(watched, ..)| watched == *subject)
     }
 
+    /// The shown watched session's start and last change, while nothing holds it: it ended (also
+    /// once its holder let go and it is no longer followed, `watch_target`). None while another
+    /// process holds it, or one ottospace runs.
+    pub fn watched_ended(&self, subject: &Subject) -> Option<crate::activity::Ended> {
+        let shown = self.talk.as_ref().is_some_and(|talk| talk.open && talk.task == *subject);
+        let watched = self.chat(subject).is_some_and(|chat| chat.transcript.watched && !chat.transcript.live);
+        if !shown || !watched || self.agent_runs(subject) {
+            return None;
+        }
+        let (runner, id) = self.session_of(subject)?;
+        // Both records: History's is read only while its section is open, the sessions' while it shows.
+        let history = self.history.find(&runner, &id).filter(|_| self.history_inspects(subject));
+        let records: Vec<&crate::sessions::Found> =
+            [history, self.facts(&runner, &id).flatten()].into_iter().flatten().collect();
+        if records.iter().any(|found| self.in_use(found)) {
+            return None;
+        }
+        let at = records.iter().filter_map(|found| found.last_activity).max()?;
+        Some(crate::activity::Ended { started: records.iter().find_map(|found| found.started), at })
+    }
+
     /// True if the session the drawer follows from its file (`watch_target`) is another
     /// program's now: read-only. Else it is a task's past, the user's to go on with.
     fn watched_elsewhere(&self, subject: &Subject) -> bool {

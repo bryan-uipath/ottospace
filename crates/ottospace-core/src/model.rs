@@ -22854,6 +22854,8 @@ mod tests {
         let free = Found { repo: "/code/app".into(), ..session("claude", HELD, "/code/app", false, 2_000) };
         m.update(Action::SetSessions { found: vec![free], day: 0 });
         assert!(m.watch_target().is_none() && m.take_over_ready(&held));
+        // No longer followed, still shown: it ended, at its file's last change.
+        assert_eq!(m.watched_ended(&held).map(|ended| ended.at), Some(2_000));
         let took = started(&mut m, Action::SessionOpen { runner: "claude".into(), id: HELD.into() });
         assert!(matches!(&took[..], [Effect::StartAgent { start: agents::Start::Resume { .. }, .. }]), "{took:?}");
     }
