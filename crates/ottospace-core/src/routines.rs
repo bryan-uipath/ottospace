@@ -970,13 +970,13 @@ mod tests {
         let mut m = Model::default();
         let open = Action::ToggleSection { section: Section::Routines };
         m.update(open.clone());
-        assert!(!m.sections().contains(&Section::Routines) && m.sidebar.is_none());
+        assert!(!m.sections().contains(&Section::Routines) && m.sidebar().is_none());
         let set =
             |listed, broken| Action::SetRoutines { dir: Some("/r".into()), listed, broken }.sent_by(Origin::System);
         let broken = vec![Broken { file: "x.md".into(), why: "no trigger".into(), repo: None }];
         m.update(set(vec![cron("late", Some(9)), cron("soon", Some(1))], broken));
         m.update(open.clone());
-        assert_eq!(m.sidebar, Some(Section::Routines));
+        assert_eq!(m.sidebar(), Some(Section::Routines));
         let rows = [
             ListRow::RoutineGroup(None),
             ListRow::RoutineFile("x.md".into()),
@@ -989,13 +989,13 @@ mod tests {
         assert_eq!(m.update(Action::ListChoose { axis: crate::Axis::Right }), []);
         // The folder gone: the section closes.
         m.update(Action::SetRoutines { dir: None, listed: Vec::new(), broken: Vec::new() }.sent_by(Origin::System));
-        assert!(m.sidebar.is_none() && !m.sections().contains(&Section::Routines));
+        assert!(m.sidebar().is_none() && !m.sections().contains(&Section::Routines));
         // The flag off: no cell.
         m.update(set(Vec::new(), Vec::new()));
         let off = Features::all().with(Feature::Routines, false);
         m.update(Action::SetFeatures { features: off }.sent_by(Origin::System));
         m.update(open);
-        assert!(!m.sections().contains(&Section::Routines) && m.sidebar.is_none());
+        assert!(!m.sections().contains(&Section::Routines) && m.sidebar().is_none());
     }
 
     #[test]
@@ -1418,7 +1418,7 @@ mod tests {
         assert_eq!(m.update(Action::RowMenuChoose { index: Some(0) }), vec![]);
         assert!(m.row_menu.is_none() && m.confirm.is_none());
         // Delete routine…: asked first, nothing trashed; Keep it keeps it.
-        if m.sidebar != Some(Section::Routines) {
+        if m.sidebar() != Some(Section::Routines) {
             m.update(Action::ToggleSection { section: Section::Routines });
         }
         m.update(open.clone());
@@ -1577,7 +1577,7 @@ mod tests {
         let effects = m.update(Action::RoutineRunOpen { task: with_report });
         assert!(effects.contains(&Effect::OpenReport { task: with_report, report: Report::Markdown }), "{effects:?}");
         m.update(Action::RoutineRunOpen { task: runs[2] });
-        assert_eq!(m.sidebar, Some(Section::Tasks));
+        assert_eq!(m.sidebar(), Some(Section::Tasks));
         let at = m.list.and_then(|at| m.list_rows().get(at).cloned());
         assert_eq!(at, Some(ListRow::Task(runs[2])));
         assert_eq!(m.tasks.get(runs[2]).map(|t| t.state), Some(State::Done), "nothing resumes it");

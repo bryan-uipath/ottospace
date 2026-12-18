@@ -1046,7 +1046,7 @@ impl Model {
     /// is in the drawer's place. What its agent does, with no clock in it.
     pub fn agent_chip(&self) -> Option<Chip> {
         let subject = &self.talk.as_ref().filter(|talk| !talk.open)?.task;
-        if self.drawer_view().shows() || self.inspector.is_some() || self.listen.shown {
+        if self.drawer_view().shows() || self.inspector.is_some() || self.listen_shown() {
             return None;
         }
         let space = self.shown_spaces().iter().position(|space| space.of == *self.space());
@@ -2064,10 +2064,10 @@ pub(in crate::model) mod tests {
         let source = crate::listen::Source::Pane(m.focused.unwrap_or_default());
         m.update(Action::ListenStart { source, mic: false, id: "t".into(), at: 1 });
         m.update(Action::ListenShow { on: true });
-        assert!(m.listen.shown);
+        assert!(m.listen_shown());
         assert_eq!(m.agent_chip(), None);
         m.update(Action::SpaceClick { index: at.unwrap_or_default() });
-        assert!(m.listen.shown && m.talk.as_ref().is_some_and(|talk| !talk.open));
+        assert!(m.listen_shown() && m.talk.as_ref().is_some_and(|talk| !talk.open));
     }
 
     /// A session looked at over Home: its chip names no place on the row (Home is off it), and

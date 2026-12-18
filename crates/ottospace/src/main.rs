@@ -1973,7 +1973,7 @@ impl Workspace {
                             // while the Tasks section or the drawer is open to show one.
                             let minute = now / 60_000;
                             // The Calendar's now line and its time too.
-                            let shown = matches!(this.model.sidebar, Some(Section::Tasks | Section::Calendar))
+                            let shown = matches!(this.model.sidebar(), Some(Section::Tasks | Section::Calendar))
                                 || this.model.talk.is_some();
                             if minute != this.minute && shown {
                                 cx.notify();
@@ -1993,7 +1993,7 @@ impl Workspace {
                                 cx.notify();
                             }
                             // The Marks list says what is missing as it is now.
-                            if this.model.sidebar == Some(Section::Marks) {
+                            if this.model.sidebar() == Some(Section::Marks) {
                                 this.check_marks(cx);
                             }
                         }
@@ -2557,7 +2557,7 @@ impl Workspace {
             self.edited_now(pane.or(self.model.focused), window, cx);
         }
         // Opening the Repos section reads the list again: repositories come and go on disk.
-        let opens_repos = self.model.sidebar != Some(Section::Repos);
+        let opens_repos = self.model.sidebar() != Some(Section::Repos);
         if opens_repos && matches!(action, Action::ToggleSection { section: Section::Repos }) {
             self.model.update(Action::SetRepos { repos: repos::scan() }.sent_by(Origin::System));
         }
@@ -2615,7 +2615,7 @@ impl Workspace {
         let answering = matches!(action, Action::DecisionsAsk { .. }).then(|| self.model.decision_card()).flatten();
         // The centred box: where it was, for its ghost once it leaves.
         let (boxed, entered) = (self.fly_before(), matches!(action, Action::ComposeEnter));
-        let shut = (self.model.sidebar.is_none(), self.model.drawer_collapsed());
+        let shut = (self.model.sidebar().is_none(), self.model.drawer_collapsed());
         let closed = self.model.compose.is_none();
         let effects = self.model.update(action.sent_by(origin));
         // The box the core opened at an empty place's foot: what ⌘N's would know (`new_task`).
@@ -2624,8 +2624,10 @@ impl Workspace {
             self.tell_compose_context(cx);
         }
         // A client's or the system's step that opened an overlay over the user's panes: logged, not refused.
-        let opened =
-            [("sidebar", shut.0 && self.model.sidebar.is_some()), ("drawer", shut.1 && !self.model.drawer_collapsed())];
+        let opened = [
+            ("sidebar", shut.0 && self.model.sidebar().is_some()),
+            ("drawer", shut.1 && !self.model.drawer_collapsed()),
+        ];
         for (side, _) in opened.into_iter().filter(|(_, opened)| *opened && origin != Origin::User) {
             event_log::event("overlay_opened", serde_json::json!({ "side": side, "by": format!("{origin:?}") }));
         }
@@ -3421,10 +3423,10 @@ impl Workspace {
             || config::get().home.is_some()
             || model.calendar.on
             || model.inspector.is_some()
-            || matches!(model.sidebar, Some(Section::Marks | Section::Repos | Section::Tasks))
+            || matches!(model.sidebar(), Some(Section::Marks | Section::Repos | Section::Tasks))
             || talk.is_some()
             || !model.seeking().is_empty()
-            || model.listen.shown
+            || model.listen_shown()
             || model.fill_display
             || self.drawer.editor.is_some()
             || self.notice_shown().is_some();
@@ -4821,10 +4823,10 @@ impl Workspace {
         let now = now_ms();
         // Read for the Tasks section, a session's space, the Repos section's dots and a code city's agents.
         // A session's space on show lists them as Tasks does: its watch and the counts need them.
-        let tasks = self.model.sidebar == Some(Section::Tasks) || self.model.shows_session();
+        let tasks = self.model.sidebar() == Some(Section::Tasks) || self.model.shows_session();
         let city = self.model.empty_places().into_iter().any(|at| self.model.city_at(at).is_some())
             || self.model.behind_tab().is_some();
-        let open = tasks || self.model.sidebar == Some(Section::Repos) || city;
+        let open = tasks || self.model.sidebar() == Some(Section::Repos) || city;
         // The agent CLIs our panes run, by their processes alone: a city's agents, no setting
         // needed. Read only while a city is on show; told only when they change.
         let due = self.pane_agents_read.is_none_or(|at| at.elapsed() >= Duration::from_secs(1));
@@ -7102,10 +7104,10 @@ impl Workspace {
         {
             // Pages are rows on show, none in the Calendar (its blocks are no rows).
             let rows = f32::from(self.list_scroll.bounds().size.height) / ROW;
-            let page = if self.model.sidebar == Some(Section::Calendar) { 0 } else { rows as u32 };
+            let page = if self.model.sidebar() == Some(Section::Calendar) { 0 } else { rows as u32 };
             self.dispatch(Action::ListVim { key, page }, self.input, window, cx);
             if takes {
-                if self.model.sidebar == Some(Section::Calendar) {
+                if self.model.sidebar() == Some(Section::Calendar) {
                     self.reveal_meeting();
                 } else {
                     self.reveal_pending.set(true);
@@ -7126,7 +7128,7 @@ impl Workspace {
         let action = match pressed {
             Some(ListKey::Move(delta)) => Action::ListMove { delta },
             // In Repos: a new worktree of the selected row's repository.
-            Some(ListKey::Add) if self.model.sidebar == Some(Section::Repos) => {
+            Some(ListKey::Add) if self.model.sidebar() == Some(Section::Repos) => {
                 if let Some(path) = self.model.selected_repo() {
                     self.add_worktree(&path, window, cx);
                 }
@@ -7154,30 +7156,30 @@ impl Workspace {
             Some(ListKey::Side(side)) if self.model.rail_focus.is_some() => {
                 Action::FocusDir { dir: if side < 0 { Dir::Left } else { Dir::Right } }
             }
-            Some(ListKey::Side(side)) if self.model.sidebar == Some(Section::Calendar) => {
+            Some(ListKey::Side(side)) if self.model.sidebar() == Some(Section::Calendar) => {
                 let step = if side < 0 { DayStep::Back } else { DayStep::Forward };
                 Action::CalendarDay { step }
             }
             // In Repos ← folds the selected row's repository under its name, → unfolds it.
-            Some(ListKey::Side(side)) if self.model.sidebar == Some(Section::Repos) => {
+            Some(ListKey::Side(side)) if self.model.sidebar() == Some(Section::Repos) => {
                 let Some(path) = self.model.selected_repo() else { return };
                 Action::RepoFold { path, fold: Some(side < 0) }
             }
             // In Agents, the same for the selected row's agent.
-            Some(ListKey::Side(side)) if self.model.sidebar == Some(Section::Agents) => {
+            Some(ListKey::Side(side)) if self.model.sidebar() == Some(Section::Agents) => {
                 let Some(name) = self.model.selected_agent() else { return };
                 Action::AgentFold { name, fold: Some(side < 0) }
             }
-            Some(ListKey::Today) if self.model.sidebar == Some(Section::Calendar) => {
+            Some(ListKey::Today) if self.model.sidebar() == Some(Section::Calendar) => {
                 Action::CalendarDay { step: DayStep::Today }
             }
-            Some(ListKey::Base) if self.model.sidebar == Some(Section::Changes) => {
+            Some(ListKey::Base) if self.model.sidebar() == Some(Section::Changes) => {
                 return self.open_row_menu(MenuOf::ChangesBase, true, window, cx);
             }
             Some(ListKey::Side(_) | ListKey::Today | ListKey::Base) | None => return,
         };
         self.dispatch(action, self.input, window, cx);
-        if self.model.sidebar == Some(Section::Calendar) {
+        if self.model.sidebar() == Some(Section::Calendar) {
             self.reveal_meeting();
         } else {
             self.reveal_pending.set(true);
@@ -7778,7 +7780,7 @@ impl Workspace {
     /// The left rail's …, its tools folded: a click or its label opens their menu. Raised while
     /// one of them is open.
     fn rail_more_cell(&self, cx: &mut Context<Self>) -> Stateful<Div> {
-        let active = self.model.sidebar.is_some_and(Section::tool) || self.model.transcript_left();
+        let active = self.model.sidebar().is_some_and(Section::tool) || self.model.transcript_left();
         let recording = self.model.listen.on.as_ref().is_some_and(|on| on.status == ottospace_core::listen::Status::On);
         let state = ui::State::focus(self.model.rail_focus == Some(RailFocus::More));
         let colour = if active { theme::TEXT } else { theme::MUTED };
@@ -7822,7 +7824,7 @@ impl Workspace {
         label: &'static str,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let active = self.model.sidebar == Some(section);
+        let active = self.model.sidebar() == Some(section);
         let accent = active.then_some(theme::PRIMARY);
         let state = ui::State::focus(self.model.rail_focus == Some(RailFocus::Left(section)));
         ui::rail_cell(("rail", i), ui::Side::Left, accent, state)
@@ -8055,17 +8057,17 @@ impl Workspace {
             return;
         }
         let checkouts = |repo: &Repo| repo.checkouts().into_iter().map(|c| (c.path, c.branch)).collect();
-        let listed = self.model.sidebar == Some(Section::Repos);
+        let listed = self.model.sidebar() == Some(Section::Repos);
         let talk = self.model.talk.as_ref().filter(|talk| talk.open).map(|talk| talk.task.clone());
         // Tabs in panes: else the header's checkout (`header_where`), its mark.
         // The Changes section open: its checkout's, for its pull request's stack.
-        let changes = self.model.changes_root().filter(|_| self.model.sidebar == Some(Section::Changes));
+        let changes = self.model.changes_root().filter(|_| self.model.sidebar() == Some(Section::Changes));
         let chat = talk.and_then(|subject| self.chat_checkout(&subject)).or_else(|| self.header_checkout());
         let chat = changes.map(String::from).or(chat);
         let of_chat = |repo: &&Repo| chat.as_ref().is_some_and(|c| repo.checkouts().iter().any(|k| k.path == *c));
         let chat = self.model.repos.iter().find(of_chat).map(|repo| repo.path.as_str());
         // The Tasks section open: the repositories its tasks work in, for each row's mark.
-        let tasks = self.model.sidebar == Some(Section::Tasks);
+        let tasks = self.model.sidebar() == Some(Section::Tasks);
         let worked = if tasks { self.model.worked_checkouts() } else { Default::default() };
         let worked_in = |repo: &Repo| repo.checkouts().iter().any(|c| worked.contains(c.path.as_str()));
         let wanted = |repo: &&Repo| listed || chat == Some(repo.path.as_str()) || worked_in(repo);
@@ -8092,7 +8094,7 @@ impl Workspace {
 
     /// While the Repos section is open: each checkout's `HEAD` log, by one stat, so a commit pulses its dot.
     fn read_heads(&mut self, cx: &mut Context<Self>) {
-        if self.model.sidebar != Some(Section::Repos) {
+        if self.model.sidebar() != Some(Section::Repos) {
             return;
         }
         let checkouts = self.model.repos.iter().flat_map(Repo::checkouts);
@@ -11821,7 +11823,7 @@ impl Render for Workspace {
         let normal = drawer;
         let pulled = self.model.talk_pulled();
         let window_width = f32::from(window.viewport_size().width);
-        let shown_left = left + if self.model.sidebar.is_some() { self.slides.sidebar } else { 0. };
+        let shown_left = left + if self.model.sidebar().is_some() { self.slides.sidebar } else { 0. };
         let to = if pulled {
             ottospace_core::model::overlay::pulled_width(window_width, shown_left, drawer)
         } else {
@@ -11847,16 +11849,7 @@ impl Render for Workspace {
             None => 0.,
         };
         // Pinned and open: the bar or the transcript beside the panes, which make room for it.
-        let docked = self.docked().and_then(|width| match self.model.sidebar {
-            Some(section) => Some(self.render_bar(section, cx).into_any_element()),
-            // What the drawer noted it drew (`kept`) stays its own, as in `overlays_drawn`.
-            None => {
-                let kept = self.slides.kept.get();
-                let body = self.render_listen_view(width, cx);
-                self.slides.kept.set(kept);
-                body
-            }
-        });
+        let docked = self.docked().zip(self.model.on_left).and_then(|(width, on)| self.left_body(on, width, cx));
         // Its bounds as the sidebar's (`Mark::Overlay`): a click there is on the rails.
         let docked = docked
             .map(|bar| div().h_full().flex_none().flex().child(bar).child(mark(&self.marks, Mark::Overlay(true))));

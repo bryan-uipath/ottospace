@@ -807,7 +807,7 @@ impl Workspace {
     /// each line one line (`capture::plain` in the core): no markdown, no links. None on: idle.
     pub(crate) fn render_listen_view(&self, width: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
         // Folded, still drawn while it slides back (`overlays::Kept`).
-        if !self.model.listen.shown && self.slides.ghost != Some(Kept::Transcript) {
+        if !self.model.listen_shown() && self.slides.ghost != Some(Kept::Transcript) {
             return None;
         }
         self.slides.kept.set(Some(Kept::Transcript));
@@ -1243,7 +1243,7 @@ impl Workspace {
     /// About once a second while the idle view shows: today's files of `transcripts_dir`, to
     /// the core when they changed. The open one's lines are read again with them.
     pub(crate) fn listen_read_past(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let idle = self.model.listen.shown && self.model.listen.on.is_none();
+        let idle = self.model.listen_shown() && self.model.listen.on.is_none();
         let Some(dir) = config::transcripts_dir().filter(|_| idle) else {
             // Shown again, it is all read and sent anew.
             self.listen_past = Past::default();

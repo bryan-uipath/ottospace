@@ -357,7 +357,7 @@ impl Model {
                 None => &[],
             },
             // One decision with the palette's and the menu bar's (`listen_pause_action`).
-            MenuOf::Transcript => match self.listen_pause_action(0).filter(|_| self.listen.shown) {
+            MenuOf::Transcript => match self.listen_pause_action(0).filter(|_| self.listen_shown()) {
                 Some(Action::ListenPause { .. }) => &[Item::Pause],
                 Some(Action::ListenResume { .. }) => &[Item::Resume],
                 _ => &[],
@@ -449,11 +449,11 @@ impl Model {
             // A link is not the model's: it may be open over whatever drew it.
             MenuOf::Link(..) => true,
             // `OTTOSPACE_REPOS` names the list: nothing is added to it.
-            MenuOf::ReposAdd => self.sidebar == Some(crate::model::Section::Repos) && !self.repo_dirs.fixed,
+            MenuOf::ReposAdd => self.sidebar() == Some(crate::model::Section::Repos) && !self.repo_dirs.fixed,
             MenuOf::RailTools => self.rail_folded(),
             MenuOf::Awake => self.features.on(crate::features::Feature::Awake),
             MenuOf::ChangesBase | MenuOf::ChangesPr => {
-                self.sidebar == Some(Section::Changes) && self.changes_root().is_some()
+                self.sidebar() == Some(Section::Changes) && self.changes_root().is_some()
             }
             // On the tab on show.
             MenuOf::Pane(id) => self.layout.as_ref().is_some_and(|layout| layout.leaves().contains(id)),
@@ -545,7 +545,7 @@ impl Model {
             (MenuOf::Awake, Item::Awake(pick)) => return Some(self.awake.action(*pick, at)),
             (_, Item::FromGitHub) => return Some(Action::CloneOpen),
             (_, Item::Tool(section)) => return Some(Action::ToggleSection { section: *section }),
-            (_, Item::TranscriptShow) => return Some(Action::ListenShow { on: !self.listen.shown }),
+            (_, Item::TranscriptShow) => return Some(Action::ListenShow { on: !self.listen_shown() }),
             (MenuOf::Row(ListRow::Repo(path)), Item::ExplorerHere) => {
                 return Some(Action::ExplorerOpen { root: Some(path.clone()), axis: crate::layout::Axis::Right });
             }

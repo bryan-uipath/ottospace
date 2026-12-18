@@ -1973,7 +1973,7 @@ mod tests {
         let mut m = in_its_worktree();
         m.update(Action::AgentExited { task: ONE }.sent_by(Origin::System));
         m.update(Action::TaskDismiss { id: 1 });
-        if m.sidebar != Some(crate::model::Section::Repos) {
+        if m.sidebar() != Some(crate::model::Section::Repos) {
             m.update(Action::ToggleSection { section: crate::model::Section::Repos });
         }
         let row = crate::list::ListRow::Repo(row.into());
@@ -2065,7 +2065,7 @@ mod tests {
         // The agent runs there: the item says why, and choosing it asks nothing.
         let mut m = in_its_worktree();
         m.update(Action::ToggleSection { section: crate::model::Section::Repos });
-        if m.sidebar != Some(crate::model::Section::Repos) {
+        if m.sidebar() != Some(crate::model::Section::Repos) {
             m.update(Action::ToggleSection { section: crate::model::Section::Repos });
         }
         m.update(Action::RowMenu { row: crate::list::ListRow::Repo(WORKTREE.into()).into(), dots: None, keys: true });
