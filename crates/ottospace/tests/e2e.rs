@@ -28305,7 +28305,8 @@ fn the_history_section_lists_a_repositorys_past_sessions_newest_first() {
     let dirs = json!({"claude": [claude], "codex": codex});
     let settings = json!({"repos": [app], "sessions": true, "session_dirs": dirs, "restore_layout": false});
     std::fs::write(home.join("settings.json"), settings.to_string()).unwrap();
-    let otto = Otto::launch_with("history-1", &[("OTTOSPACE_HOME", home.to_str().unwrap()), HISTORY]);
+    // No slide: the rows are read where they come to rest.
+    let otto = Otto::launch_with("history-1", &[("OTTOSPACE_HOME", home.to_str().unwrap()), HISTORY, OVERLAYS[0]]);
 
     // On, nothing read before the section opens.
     assert_eq!(otto.call(json!({"cmd": "state"}))["history_bar"], json!({"on": true, "rows": []}));
