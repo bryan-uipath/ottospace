@@ -81,7 +81,13 @@ fn talk(
                 match notice {
                     None => {}
                     Some(Notice::Main { digits, name }) => {
-                        // Names are how a person picks a main: one each.
+                        // Names are how a person picks a main: one each, never like a key.
+                        if !home::name_ok(&name) {
+                            let _ = stream.write_all(&pairing.reject());
+                            return Err(format!(
+                                "the main's name {name:?} could read as a key (`:`, or hex of a key's length): rename it; the code is spent"
+                            ));
+                        }
                         if let Some(m) = home.mains().into_iter().find(|m| m.name == name) {
                             let _ = stream.write_all(&pairing.reject());
                             let print = home::fingerprint(&m.pin.peer);

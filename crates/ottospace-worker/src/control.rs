@@ -115,7 +115,7 @@ pub(crate) fn status(home: &Home) -> Result<(), String> {
     }
     println!("not running");
     for m in home.mains() {
-        println!("main {} [{}] ({}): pin {:?}", m.name, home::fingerprint(&m.pin.peer), m.addr, m.pin.state);
+        println!("main {} [fp:{}] ({}): pin {:?}", m.name, home::fingerprint(&m.pin.peer), m.addr, m.pin.state);
     }
     Ok(())
 }

@@ -123,6 +123,15 @@ pub(crate) fn files(tool: &str, payload: &str, in_files: bool) -> Files {
 /// relative (under the search's checked path); else an absolute pattern's part before its first
 /// wildcard: `/w/src/**/*.rs` → `/w/src`.
 fn fixed(pattern: &str) -> Option<Option<String>> {
+    // Braces expand to anything (`{/etc,x}`, `{..,a}`); a part of wildcards and dots alone may
+    // match `..` (`.*`, `[.][.]`): none can be checked.
+    let dots = |c: &str| {
+        let bare: String = c.chars().filter(|ch| !matches!(ch, '*' | '?' | '[' | ']')).collect();
+        bare != c && !bare.is_empty() && bare.chars().all(|ch| ch == '.')
+    };
+    if pattern.contains(['{', '}']) || pattern.split('/').any(dots) {
+        return None;
+    }
     if Path::new(pattern).components().any(|c| c == Component::ParentDir) {
         return None;
     }
@@ -206,6 +215,14 @@ mod tests {
         assert_eq!(glob("../**/*"), Files::Unchecked, "climbs out");
         assert_eq!(glob("src/../../x"), Files::Unchecked);
         assert_eq!(glob("~/.ssh/*"), Files::Unchecked);
+        for braced in ["{/etc,x}/*", "{..,a}/*", "src/{a,b}.rs", "src/}"] {
+            assert_eq!(glob(braced), Files::Unchecked, "{braced}");
+        }
+        for dotted in [".*/x", "[.][.]/x", "src/?./y", ".?"] {
+            assert_eq!(glob(dotted), Files::Unchecked, "{dotted}");
+        }
+        assert_eq!(glob("src/*.rs"), Files::Paths(vec![".".into()], false));
+        assert_eq!(glob(".github/*.yml"), Files::Paths(vec![".".into()], false), "a dotted name, not dots alone");
         let grep = r#"input: {"pattern":"secret","glob":"/Users/me/**"}"#;
         assert_eq!(files("Grep", grep, true), Files::Paths(vec!["/Users/me".into()], false));
         assert_eq!(
