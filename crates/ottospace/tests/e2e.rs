@@ -9011,8 +9011,9 @@ impl Otto {
     }
 
     /// The user's click on the drawer's Start agent (Resume session): a selection starts nothing.
+    /// Waits for it: a page opening under its cover marks no control yet.
     fn user_start(&self) -> Value {
-        self.user_click(at(self.control("talk:talk-start"), 0.5, 0.5))
+        self.user_click(at(self.wait_for("Start agent drawn", |o| o.control_opt("talk:talk-start")), 0.5, 0.5))
     }
 
     fn user_click(&self, p: [f64; 2]) -> Value {
@@ -9040,6 +9041,13 @@ impl Otto {
     /// then on Start agent.
     fn start_task(&self, task: u64) -> Value {
         self.user_click(at(self.control(&format!("task:{task}")), 0.3, 0.3));
+        // With Chromium, the page's Start (its composer drawn) or a stopped page's native one: the
+        // native Start a late page shows can be replaced between press and release, starting nothing.
+        if self.call(json!({"cmd": "state"}))["drawer"]["page"]["on"] == true {
+            self.wait_for("the page drawn, or stopped", |o| {
+                (o.control_opt("talk:composer").is_some() || talk_stop(o).is_some()).then_some(())
+            });
+        }
         self.user_start()
     }
 
@@ -16952,7 +16960,8 @@ fn the_page_draws_the_permission_card_and_answers_it_as_the_user_does() {
     otto.user_key("g o enter");
     let cut = otto.wait_for("a cut card", |o| card(o).filter(|c| c["cut"] == true));
     assert_eq!(cut["allowable"], false);
-    otto.user_click(at(otto.control("talk:chat-allow"), 0.5, 0.5));
+    // The card is in the state before the page reports its controls.
+    otto.user_click(at(otto.wait_for("the card's Allow drawn", |o| o.control_opt("talk:chat-allow")), 0.5, 0.5));
     otto.user_key("a");
     assert!(!stdin().contains(r#""behavior":"allow""#), "a cut request is not allowed unseen");
     otto.user_click(at(otto.control("talk:chat-show-all"), 0.5, 0.5));
@@ -19717,7 +19726,6 @@ fn an_agent_that_ends_before_replying_says_why() {
     if otto.call(json!({"cmd": "state"}))["drawer"]["collapsed"] == true {
         otto.user_key("cmd-shift-r");
     }
-    otto.wait_for("Resume session drawn", |o| o.control_opt("talk:talk-start"));
     otto.user_start();
     otto.wait_for("a second start", |_| (starts() == 2).then_some(()));
     let again = otto.wait_for("its end", |o| (chat(o)["transcript"]["live"] == false).then_some(chat(o)));
@@ -24535,7 +24543,6 @@ fn bug_save_for_later_files_a_task_that_starts_in_its_worktree_at_the_users_star
     // Opened, its drawer offers Start; the user's click asks git for its worktree first.
     otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     otto.user_click(at(otto.control(&format!("task:{}", task["id"])), 0.3, 0.3));
-    otto.wait_for("Start agent drawn", |o| o.control_opt("talk:talk-start"));
     otto.user_start();
     let tag = &dir.file_name().unwrap().to_str().unwrap().split_once('-').unwrap().1[..4];
     let worktree = home.canonicalize().unwrap().join(format!("worktrees/ottospace/bug-tabs-flicker-{tag}"));
