@@ -2759,8 +2759,8 @@ impl Workspace {
                 }
                 // Its images read from their files now: the drop after it in this step removes them.
                 Effect::AgentSendWith { task, text, images } => {
-                    let read = self.images_of(images);
-                    if !self.native_input(task, NativeInput::Send(text.clone(), read)) {
+                    let (noted, read) = self.message_of(text, images);
+                    if !self.native_input(task, NativeInput::Send(noted, read)) {
                         let failed =
                             Action::AgentSendFailed { task: task.clone(), text: text.clone(), images: images.clone() };
                         drop(self.dispatch(failed, Origin::System, window, cx));
@@ -3193,6 +3193,9 @@ impl Workspace {
                 Effect::Snapshot { draft, material, pane } => self.ask_snapshot(draft, *material, *pane),
                 Effect::CommentOverlay { on } => self.comment_overlay(*on, cx),
                 Effect::CommentRead { window: id, pid, read } => self.comment_read(*id, *pid, *read, window, cx),
+                Effect::CommentPicture { chat, window: id, size, rect, note } => {
+                    self.comment_picture(chat, *id, *size, *rect, note, window, cx)
+                }
                 Effect::CommentShot { draft, material, window: id, size } => {
                     self.comment_shot(draft, *material, *id, *size, window, cx)
                 }
@@ -10728,7 +10731,7 @@ Open the conversation (⌘⇧R)"
             let lit = self.model.comment.is_some();
             button("top-comment".into(), "icons/comment.svg", "comment".into(), tip, None, lit).on_click(cx.listener(
                 |this, _, window, cx| {
-                    this.error = this.comment_start(this.input, window, cx).err();
+                    this.error = this.comment_start(this.input, false, window, cx).err();
                     cx.notify();
                 },
             ))
@@ -11813,7 +11816,7 @@ impl Workspace {
                 false => cx.propagate(),
             }))
             .on_action(cx.listener(|this, _: &comment::CommentAnywhere, window, cx| {
-                this.error = this.comment_start(this.input, window, cx).err();
+                this.error = this.comment_start(this.input, false, window, cx).err();
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &CapturePane, window, cx| {
