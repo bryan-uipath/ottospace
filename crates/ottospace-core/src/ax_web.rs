@@ -335,9 +335,14 @@ fn allowed(reach: Reach, loopback: bool) -> Result<(), &'static str> {
 /// An address's reach: `calendar::public_address` judges the internet (IPv4 inside IPv6 as that
 /// IPv4: `::ffff:127.0.0.1` is local, not this Mac).
 fn ip_reach(ip: std::net::IpAddr) -> Reach {
+    // `64:ff9b::/32` outside NAT64's `/96`: its IPv4 sits elsewhere (`64:ff9b:0:a00:1::`), refused.
+    let nat64_elsewhere = match ip {
+        std::net::IpAddr::V6(v6) => v6.segments()[..2] == [0x64, 0xff9b] && v6.segments()[2..6] != [0; 4],
+        std::net::IpAddr::V4(_) => false,
+    };
     if ip.is_loopback() {
         Reach::Loopback
-    } else if crate::calendar::public_address(ip) {
+    } else if !nat64_elsewhere && crate::calendar::public_address(ip) {
         Reach::Internet
     } else {
         Reach::Local
@@ -511,6 +516,7 @@ mod tests {
             "http://[2002:a00:1::]/",
             "http://[fec0::1]/",
             "http://[64:ff9b:1::a00:1]/",
+            "http://[64:ff9b:0:a00:1::]/",
             "http://[2001:0:4136:e378:8000:63bf:3fff:fdd2]/",
         ] {
             assert!(go(local).is_err(), "{local}");
@@ -561,6 +567,8 @@ mod tests {
             &["0.0.0.0"],
             &["198.18.0.1"],
             &["224.0.0.1"],
+            &["64:ff9b:0:a00:1::"],
+            &["64:ff9b:1:a00:1::"],
             &["fd00::1"],
             &["::ffff:10.0.0.1"],
             &["93.184.215.14", "10.0.0.1"],
