@@ -23300,7 +23300,9 @@ fn a_transcript_whose_mic_is_lost_says_so_and_goes_on() {
     otto.user_key("cmd-ctrl-t");
     let said = "Transcript hears the app alone: ottospace may not use the microphone \
                 (System Settings, Privacy & Security, Microphone)";
-    otto.wait_for("the mic's toast", |o| Some(o.call(json!({"cmd": "state"}))).filter(|s| s["notice"] == said));
+    // On the user's toast, not only in a reply: the shell found it, no step of a client's.
+    let on_toast = |s: &Value| s["toast"]["cards"].as_array().is_some_and(|c| c.iter().any(|c| c["text"] == said));
+    otto.wait_for("the mic's toast", |o| Some(o.call(json!({"cmd": "state"}))).filter(on_toast));
     otto.listen_finals(2);
     otto.user_key("cmd-ctrl-t");
     let file = otto.wait_for("the transcript's file", |_| files_in(&dir).pop());

@@ -5547,6 +5547,8 @@ impl Run {
         let box_no_repo = m.compose_picked.no_repo;
         // Each pane's kind before: a terminal made now with no folder given starts in its space's default.
         let kinds_before: Vec<(PaneId, Kind)> = m.panes.iter().map(|p| (p.id, p.kind.clone())).collect();
+        // The transcript on, while it hears the mic: its id.
+        let mic_before = m.listen.on.as_ref().filter(|on| on.mic).map(|on| on.id.clone());
         // A pane opened with a folder (`OpenOwned`'s `cwd`) keeps it when a terminal fills it.
         let cwds_before: Vec<(PaneId, String)> = m.panes.iter().filter_map(|p| Some((p.id, p.cwd.clone()?))).collect();
         // A draft started now, tabs in panes: it is the box's, never the drawer's.
@@ -7087,12 +7089,12 @@ impl Run {
             if kinds_before.iter().any(|(id, kind)| *id == pane.id && *kind == Kind::Terminal) {
                 continue;
             }
-            if cwds_before.iter().any(|(id, cwd)| *id == pane.id && pane.cwd.as_ref() == Some(cwd)) {
-                continue;
-            }
             let tab = m.tab_of(pane.id).and_then(|id| m.tabs.iter().find(|tab| tab.id == id));
             let own = tab.and_then(|tab| tab.folder.as_deref()).filter(|path| m.repo_listed(path));
             let default = own.or_else(|| tab.and_then(|tab| m.space_worktree(&tab.space)));
+            // A folder the pane already held (`OpenOwned`'s `cwd`) comes first.
+            let held = cwds_before.iter().find(|(id, _)| *id == pane.id).map(|(_, cwd)| cwd.as_str());
+            let default = held.or(default);
             ensure!(
                 pane.cwd.as_deref() == default,
                 "{action:?} started terminal {pane:?}, its tab's checkout or space's default {default:?}"
@@ -7951,9 +7953,7 @@ impl Run {
                     }
                 }
                 Effect::Notice { text } => {
-                    // The transcript's mic stopped (the shell says so): it hears the app alone.
-                    let mic_lost = origin == Origin::System && matches!(action, Action::ListenMicLost { .. });
-                    ensure!((user || answered || mic_lost) && !text.is_empty(), "{origin:?} is told {text:?}")
+                    ensure!((user || answered) && !text.is_empty(), "{origin:?} is told {text:?}")
                 }
                 // Only a window that did not come in time, by a tick.
                 // Or why the ask itself failed, as the shell said it.
@@ -7961,7 +7961,13 @@ impl Run {
                     let late = waited.as_ref().map(|wait| crate::new_window::late(&wait.app));
                     let tick = matches!(action, Action::Tick { .. }) && late.as_ref() == Some(text);
                     let failed = matches!(&action, Action::NewWindowFailed { text: why } if why == text);
-                    ensure!((tick || failed) && waited.is_some() && m.new_window.is_none(), "{action:?} said {text:?}")
+                    // The shell found the transcript's mic stopped, while it heard the mic.
+                    let mic_lost = origin == Origin::System
+                        && matches!(&action, Action::ListenMicLost { id, .. } if mic_before.as_ref() == Some(id));
+                    ensure!(
+                        mic_lost || ((tick || failed) && waited.is_some() && m.new_window.is_none()),
+                        "{action:?} said {text:?}"
+                    )
                 }
                 Effect::NewWindow { app, .. } => {
                     let waits = m.new_window.as_ref().is_some_and(|wait| wait.app == *app);
@@ -9540,8 +9546,8 @@ fn a_terminal_filling_an_agents_pane_keeps_its_folder() {
     .unwrap();
 }
 
-/// The transcript's mic stopped, as the shell reports it (#1150): its notice is the shell's, which
-/// the check took for a client told something (seed 1851, with one more maker).
+/// The transcript's mic stopped, as the shell reports it (#1150): said as a refusal of the shell's
+/// step, which the toast never shows (seed 1851, with one more maker). It is a failure now.
 #[test]
 fn the_shells_mic_lost_says_the_transcript_hears_the_app_alone() {
     let app = Kind::App { window: 3, title: "w3".into(), bundle: None, name: "app".into() };
