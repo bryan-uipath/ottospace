@@ -3107,8 +3107,16 @@ export interface Snapshot {
    * 600 ms): cells (row, first column, last column) or the pane's border (`ring`). Else null. */
   clip_lights: { cells: Array<[number, number, number]>; ring: boolean } | null;
   /** Test runs only: Ask's panel while open: its line (`said`), whether it waits for the
-   * dispatcher, and its proposal (the dispatcher's decision, carried out on ↵). Else null. */
-  ask_bar: { said: string | null; waiting: boolean; proposal: Record<string, unknown> | null } | null;
+   * dispatcher, its proposal (the dispatcher's decision, carried out on ↵), and the keys it takes
+   * now. Else null. */
+  ask_bar: {
+    said: string | null;
+    waiting: boolean;
+    proposal: Record<string, unknown> | null;
+    keys: { escape: boolean; enter: boolean };
+  } | null;
+  /** Test runs only: where Ask's card is drawn (`panel`), while Ask is open. Else null. */
+  ask_rects: { panel: Rect | null } | null;
   /** The marks, in the user's order. */
   marks: Mark[];
   /** The name of the mark just taken off, while the Marks section offers to put it back. */

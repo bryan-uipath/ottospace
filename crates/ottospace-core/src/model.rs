@@ -2862,6 +2862,11 @@ pub enum Action {
     },
     /// ↵ on the dispatcher's proposal: carried out as the user's. Only the user's.
     AskBarConfirm,
+    /// ↵ or Esc on Ask's panel, in ottospace or from any app (`Model::ask_keys`): ↵ asks the words
+    /// heard or sends the proposal; Esc drops what it holds and closes it. Only the user's.
+    AskBarKey {
+        enter: bool,
+    },
     /// Start the shown conversation's agent, or go on with its session: the drawer's Resume
     /// session (Start agent), Take over, ↵ in an ended composer. Selecting a conversation (its
     /// row, its rail cell, its tab) never starts one. Only the user's.
@@ -4031,6 +4036,7 @@ impl Action {
             | Action::AskBarSubmit { .. }
             | Action::AskBarRouted { .. }
             | Action::AskBarConfirm
+            | Action::AskBarKey { .. }
             | Action::SetProjects { .. }
             | Action::SetRoutines { .. }
             | Action::SetRoutineNotes { .. }
@@ -4277,6 +4283,7 @@ impl Action {
             | Action::AskBarSubmit { .. }
             | Action::AskBarRouted { .. }
             | Action::AskBarConfirm
+            | Action::AskBarKey { .. }
             | Action::SayToggle { .. } => Some(Feature::Ask),
             Action::CurtainDraw { .. }
             | Action::CurtainStir { .. }
@@ -8706,6 +8713,7 @@ impl Model {
                 self.curtain_tick(now);
                 self.close_ended();
                 self.clip = self.clip.take().filter(|clip| clip.shows(now));
+                self.ask_bar_tick(now);
                 self.new_window_late(now, effects);
                 self.listen_meetings(now, effects);
                 let alerts = self.calendar.tick(now);
@@ -10744,7 +10752,8 @@ impl Model {
             | Action::AskBarClose
             | Action::AskBarSubmit { .. }
             | Action::AskBarRouted { .. }
-            | Action::AskBarConfirm) => self.ask_bar_act(action, effects),
+            | Action::AskBarConfirm
+            | Action::AskBarKey { .. }) => self.ask_bar_act(action, effects),
             Action::SetProjects { on, listed } => {
                 self.projects.on = on;
                 self.projects.set(listed);
@@ -13044,6 +13053,7 @@ impl Model {
             || self.needs_wanted().next().is_some()
             || self.awake_ends().is_some_and(|at| at <= now)
             || self.curtain_ends().is_some_and(|at| at <= now)
+            || self.ask_bar_due().is_some_and(|at| at <= now)
     }
 
     /// When the city's file holds end (`HOLD_MS`) and its agents' sent messages stop showing
@@ -13069,6 +13079,7 @@ impl Model {
         let later = self.later_next();
         let awake = self.awake_ends();
         let curtain = self.curtain_ends();
+        let ask = self.ask_bar_due();
         // A name wanted: due now.
         let names = (self.names_wanted().next().is_some() || self.needs_wanted().next().is_some()).then_some(0);
         let snoozed = self.finish.snoozed.iter().filter_map(|snooze| snooze.until).min();
@@ -13088,6 +13099,7 @@ impl Model {
             names,
             awake,
             curtain,
+            ask,
         ]
         .into_iter()
         .flatten()
@@ -16170,6 +16182,7 @@ mod tests {
         Action::AskBarSubmit { .. },
         Action::AskBarRouted { .. },
         Action::AskBarConfirm,
+        Action::AskBarKey { .. },
         Action::TalkStart,
         Action::SetProjects { .. },
         Action::SetRoutines { .. },
@@ -16769,6 +16782,7 @@ mod tests {
             Action::AskBarSubmit { text: "open notes".into() },
             Action::AskBarRouted { id: 1, answer: Err(text()) },
             Action::AskBarConfirm,
+            Action::AskBarKey { enter: true },
             Action::TalkStart,
             Action::SetProjects { on: true, listed: Vec::new() },
             Action::SetRoutines { dir: Some("/r".into()), listed: Vec::new(), broken: Vec::new() },
@@ -17602,9 +17616,11 @@ mod tests {
                     Action::DesktopGrant { .. } => Some(desktop::USERS_ALONE),
                     // The samples name windows the desktop does not have.
                     Action::WindowPlace { .. } | Action::WindowTile { .. } => Some(desktop::NO_WINDOW),
-                    Action::AskBarOpen | Action::AskBarClose | Action::AskBarSubmit { .. } | Action::AskBarConfirm => {
-                        Some(ask_bar::USERS_ALONE)
-                    }
+                    Action::AskBarOpen
+                    | Action::AskBarClose
+                    | Action::AskBarSubmit { .. }
+                    | Action::AskBarConfirm
+                    | Action::AskBarKey { .. } => Some(ask_bar::USERS_ALONE),
                     Action::AskBarRouted { .. } if origin == Origin::Socket => Some(ask_bar::SHELLS_ALONE),
                     Action::HistoryOpen { .. } => Some(crate::history::USERS_ALONE),
                     Action::AgentSendFailed { .. } if origin != Origin::System => Some(chat::RUNNERS_ALONE),
@@ -27657,9 +27673,11 @@ mod tests {
                     Action::DesktopGrant { .. } => Some(desktop::USERS_ALONE),
                     // The samples name windows the desktop does not have.
                     Action::WindowPlace { .. } | Action::WindowTile { .. } => Some(desktop::NO_WINDOW),
-                    Action::AskBarOpen | Action::AskBarClose | Action::AskBarSubmit { .. } | Action::AskBarConfirm => {
-                        Some(ask_bar::USERS_ALONE)
-                    }
+                    Action::AskBarOpen
+                    | Action::AskBarClose
+                    | Action::AskBarSubmit { .. }
+                    | Action::AskBarConfirm
+                    | Action::AskBarKey { .. } => Some(ask_bar::USERS_ALONE),
                     Action::AskBarRouted { .. } if origin == Origin::Socket => Some(ask_bar::SHELLS_ALONE),
                     Action::HistoryOpen { .. } => Some(crate::history::USERS_ALONE),
                     Action::AgentSendFailed { .. } if origin != Origin::System => Some(chat::RUNNERS_ALONE),

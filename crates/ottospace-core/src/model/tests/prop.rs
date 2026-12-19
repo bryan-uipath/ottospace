@@ -2749,6 +2749,7 @@ const MAKERS: &[Make] = &[
         }
     },
     |_| Action::AskBarConfirm,
+    |g| Action::AskBarKey { enter: g.rng.coin() },
     |g| {
         // A few made-up projects, a path sometimes twice.
         let project = |g: &mut Gen| Project {
@@ -5948,7 +5949,7 @@ impl Run {
             Action::AskBarRouted { answer: Ok(answer), .. } if origin == Origin::System => {
                 matches!(Routed::parse(answer), Routed::Message { task, .. } if task == t)
             }
-            Action::AskBarConfirm if origin == Origin::User => {
+            Action::AskBarConfirm | Action::AskBarKey { enter: true } if origin == Origin::User => {
                 matches!(&ask_proposal_before, Some(Routed::Message { task, .. }) if *task == t)
             }
             _ => false,
@@ -7630,7 +7631,8 @@ impl Run {
                 // A task Ask files: the dispatcher's answer, or the user's ↵ on its proposal.
                 Effect::AskFile { .. } => {
                     let answered = origin != Origin::Socket && matches!(action, Action::AskBarRouted { .. });
-                    let confirmed = origin == Origin::User && matches!(action, Action::AskBarConfirm);
+                    let confirmed = origin == Origin::User
+                        && matches!(action, Action::AskBarConfirm | Action::AskBarKey { enter: true });
                     ensure!(answered || confirmed, "{origin:?}'s {action:?} filed a task from Ask")
                 }
                 Effect::OpenApp { app } => {
@@ -7757,7 +7759,10 @@ impl Run {
                     let asked = user
                         || (matches!(origin, Origin::Remote(_))
                             && matches!(action, Action::RemoteMessage { .. } | Action::RemoteTask { .. }))
-                        || matches!(action, Action::AskBarRouted { .. } | Action::AskBarConfirm);
+                        || matches!(
+                            action,
+                            Action::AskBarRouted { .. } | Action::AskBarConfirm | Action::AskBarKey { enter: true }
+                        );
                     ensure!(
                         (asked && waits && !listed) || ticked,
                         "{origin:?} read {runner} {id}: no resume waits on it"
@@ -14276,6 +14281,16 @@ fn seed_152_a_devices_message_moves_the_dial() {
         }
         .sent_by(Origin::System),
         Action::RemoteMessage { task: 2, text: "rebase it\nthen test".into() }.sent_by(device),
+    ])
+    .unwrap();
+}
+
+/// Ask's line timed at the clock's end: its close time saturates (seed 1864).
+#[test]
+fn seed_1864_an_asks_line_timed_at_the_clocks_end() {
+    replay(&[
+        Action::AskBarSubmit { text: "undo".into() }.sent_by(Origin::User),
+        Action::Tick { now: u64::MAX }.sent_by(Origin::System),
     ])
     .unwrap();
 }

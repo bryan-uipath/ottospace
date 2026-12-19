@@ -73,6 +73,7 @@ mod agent_mode;
 mod agents_section;
 mod app_wheel;
 mod apps;
+mod ask_panel;
 mod awake;
 mod ax_debug;
 mod ax_mode;
@@ -946,6 +947,8 @@ enum Mark {
     StatusDictation,
     /// The command card over a terminal.
     DictateCard,
+    /// Ask's card (`ask_panel.rs`).
+    AskPanel,
 }
 
 type Marks = Rc<RefCell<HashMap<Mark, Bounds<Pixels>>>>;
@@ -1593,6 +1596,8 @@ struct Workspace {
     toast: notices::Toast,
     /// The toast's floating panels, over a live app's window: one a piece (`toast::PIECES`).
     toast_panels: [float_panel::Panel; toast::PIECES],
+    /// Ask's panel: what say anything hears, and the dispatcher's answer.
+    ask: ask_panel::AskPanel,
     /// False in e2e runs, which must never move the user's real windows.
     hosting: bool,
     /// While the window fills its display.
@@ -1965,6 +1970,7 @@ impl Workspace {
                         this.pinch(at, pinch.magnification as f32, Origin::User, window, cx);
                     }
                     this.comment_tick(window, cx);
+                    this.ask_tick(window, cx);
                     if hotkey::take_capture() && !covered {
                         this.key_used(Binding::CaptureKey);
                         // From any app: ottospace comes forward with the picture to draw on.
@@ -2422,6 +2428,7 @@ impl Workspace {
             error_seen: (None, None),
             toast: notices::Toast::default(),
             toast_panels: Default::default(),
+            ask: Default::default(),
             notice,
             settings_looked: settings_read,
             settings_read,
@@ -3497,6 +3504,7 @@ impl Workspace {
             || !self.settling.is_empty()
             || !self.filing.is_empty()
             || !self.ask_filing.is_empty()
+            || self.model.ask_bar().is_some()
             || self.remote.filing()
             || !self.pending.is_empty()
             || !self.held_effects.is_empty()
@@ -5901,11 +5909,15 @@ impl Workspace {
                 covers.map(|c| serde_json::json!({"frame": curtain::rect(c.frame), "prompt": c.prompt, "blur": blur})).collect::<Vec<_>>()
             }),
             // Test runs only: Ask's panel while open: its line, whether it waits for the
-            // dispatcher, and its proposal. Null outside a test run.
+            // dispatcher, its proposal, and the keys it takes. Null outside a test run.
             "ask_bar": std::env::var_os("OTTOSPACE_E2E").and_then(|_| {
                 let bar = self.model.ask_bar()?;
-                Some(serde_json::json!({"said": bar.said, "waiting": bar.waiting(), "proposal": bar.proposal}))
+                let keys = self.model.ask_keys();
+                let keys = serde_json::json!({"escape": keys.escape, "enter": keys.enter});
+                Some(serde_json::json!({"said": bar.said, "waiting": bar.waiting(), "proposal": bar.proposal, "keys": keys}))
             }),
+            // Test runs only: where Ask's card is drawn. Null outside a test run.
+            "ask_rects": self.ask_rects(),
             // Test runs only: what a copy or paste lights while its notice shows (`Clip::lights`;
             // the pulse is its first `PULSE_MS`): the cells, by (row, first column, last column),
             // and whether the pane's border. Null outside a test run.
@@ -6642,6 +6654,10 @@ impl Workspace {
             return cx.stop_propagation();
         }
         if key.key == "enter" && key.modifiers == Modifiers::default() && self.dictate_enter(window, cx) {
+            return cx.stop_propagation();
+        }
+        // Ask's panel: its Esc and ↵ while it has something to answer.
+        if key.modifiers == Modifiers::default() && self.ask_key(&key.key, window, cx) {
             return cx.stop_propagation();
         }
         // A bug report covers the window: it takes every key but ⌘ shortcuts.
@@ -12392,6 +12408,8 @@ impl Render for Workspace {
             // The toast, over the panes at the bottom right, clear of the overlays: it takes no room.
             // A live app's window is above it.
             .children(self.render_toast(toast_right, centre - toast_right - toast_left, cx))
+            // Ask's card, in a test run (outside one, its panel).
+            .children(self.render_ask())
             // Over everything of ottospace's own. It is never on while an app's window is.
             .children(self.render_row_menu(window, cx))
             .children(self.render_agent_menu(window, cx))

@@ -223,8 +223,9 @@ Design note: `docs/ai/attention/plan.md`.
     controls are drawn, by id, while a report is open) is null outside a test run.
   - `ask_bar` (`"text"`, `"confirm"`): Ask (`ask` flag) as the user's: `text` opens its panel and asks
     it, `confirm` is ↵ on the dispatcher's proposal (a test run's dispatcher is `OTTOSPACE_SAY`'s
-    stand-in). The state's `ask_bar` (`said`, `waiting`, `proposal`) is null outside a test run.
-    Outside a test run only the user asks.
+    stand-in). The state's `ask_bar` (`said`, `waiting`, `proposal`, `keys`: the Esc and ↵ its
+    panel takes now) and `ask_rects` (`panel`: where its card is drawn; a test run draws it in the
+    window, never a float panel) are null outside a test run. Outside a test run only the user asks.
   - `city_spin`: the Developer command "Spin the City and Time Its Frames", as the user's: the city
     on show turns once round (`CameraStep::Spin`, a step a frame), its camera then back; the numbers
     in the state's `city.spin` (`scripts/bench`'s spin). Outside a test run only the user moves the
