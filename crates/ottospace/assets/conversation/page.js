@@ -1388,7 +1388,7 @@
         const left = Math.max(r.left, by.left), right = Math.min(r.right, by.right);
         if (bottom - top > 1 && right - left > 1) out.push([e.dataset.control, left, top, right - left, bottom - top]);
       }
-      post({ t: "controls", rects: out, seen: footSerial });
+      post({ t: "controls", rects: out, seen: key === "box" ? footSerial : undefined });
       caret();
     });
   }

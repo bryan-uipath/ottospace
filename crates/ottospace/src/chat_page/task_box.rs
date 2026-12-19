@@ -254,7 +254,7 @@ impl Workspace {
             let asked = chat_page::ask(&message, sent.view.as_ref().unwrap_or(&empty), KEY);
             // A place in the draft measured on an older one (a key came between): dropped.
             let seen = serde_json::from_str::<Value>(&message).ok().and_then(|m| m["seen"].as_u64());
-            if matches!(asked, Ok(Ask::Controls(_))) && seen.is_some_and(|n| n < sent.began) {
+            if matches!(asked, Ok(Ask::Controls(_))) && seen.is_none_or(|n| n < sent.began) {
                 continue;
             }
             let stale = matches!(asked, Ok(Ask::Press { .. } | Ask::Drag(_) | Ask::Caret { .. }))
@@ -332,9 +332,10 @@ impl Workspace {
             self.page_pointer(div().id("new-task-page").size_full(), ChatHost::Compose, cx).occlude().child(page);
         let body =
             body.child(self.controls.marks(marks)).when(open, |b| b.child(self.controls.mark("new-task-centred")));
-        let body = body.on_drop(cx.listener(|this, dropped: &ExternalPaths, window, cx| {
+        let attach = |this: &mut Self, dropped: &ExternalPaths, window: &mut Window, cx: &mut Context<Self>| {
             this.compose_attach(dropped.paths(), this.input, window, cx);
-        }));
+        };
+        let body = body.on_drop(cx.listener(attach));
         // The keys and the input method stay the window's, at the field the page drew.
         let slot = field.filter(|_| open && self.model.features.on(ottospace_core::features::Feature::NativeEditing));
         // Until slice 3 the lists are native, over the page: the tag's dropdown at the field, a
@@ -381,7 +382,14 @@ impl Workspace {
                         .absolute()
                         .inset_0(),
                 )
-                .child(at([x, y, w, h]).id("native-task-field").occlude().overflow_hidden().child(editor))
+                .child(
+                    at([x, y, w, h])
+                        .id("native-task-field")
+                        .on_drop(cx.listener(attach))
+                        .occlude()
+                        .overflow_hidden()
+                        .child(editor),
+                )
                 .children(dropdown)
                 .children(picker)
                 .into_any_element()
