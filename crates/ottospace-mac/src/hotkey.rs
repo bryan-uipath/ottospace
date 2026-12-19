@@ -5,17 +5,21 @@
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
-/// One flag a key, by its id less 1: the return key (`RETURN`), the capture key (`CAPTURE`), and
-/// comment mode's Esc, ↑ and ↓ (`COMMENT`, while it is on).
-static PRESSED: [AtomicBool; 5] = [const { AtomicBool::new(false) }; 5];
+/// One flag a key, by its id less 1: the return key (`RETURN`), the capture key (`CAPTURE`),
+/// comment mode's Esc, ↑ and ↓ (`COMMENT`, while it is on), and Ask's ⌘↵ (`ASK`).
+static PRESSED: [AtomicBool; 6] = [const { AtomicBool::new(false) }; 6];
 static INSTALLED: AtomicBool = AtomicBool::new(false);
 /// Comment mode's keys while registered (`EventHotKeyRef`s), to unregister them.
 static COMMENT_REFS: std::sync::Mutex<Vec<usize>> = std::sync::Mutex::new(Vec::new());
+/// Ask's ⌘↵ while registered.
+static ASK_REF: std::sync::Mutex<Option<usize>> = std::sync::Mutex::new(None);
 
 const RETURN: u32 = 1;
 const CAPTURE: u32 = 2;
 /// Esc, ↑, ↓: ids 3, 4, 5, by their key codes.
 const COMMENT: [(u32, u32); 3] = [(3, 53), (4, 126), (5, 125)];
+/// ⌘↵: id 6, ↵'s key code. Never a plain key: another app may be typing it.
+const ASK: (u32, u32) = (6, 36);
 
 /// A key of comment mode, pressed in any app.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -169,6 +173,29 @@ pub fn comment_keys(on: bool) {
             }
         }
     }
+}
+
+/// Ask's ⌘↵ from any app while its panel sends with it, given back when it no longer does. Main
+/// thread. False: it is not held (another app holds it, say).
+pub fn ask_send(want: bool) -> bool {
+    let Ok(mut slot) = ASK_REF.lock() else { return false };
+    let (id, key_code) = ASK;
+    match (*slot, want) {
+        (Some(hot_key), false) => {
+            unsafe { UnregisterEventHotKey(hot_key as *mut c_void) };
+            *slot = None;
+            PRESSED[id as usize - 1].store(false, Relaxed);
+        }
+        // cmdKey
+        (None, true) => *slot = register_ref(id, key_code, 1 << 8, 0).ok().map(|hot_key| hot_key as usize),
+        _ => {}
+    }
+    slot.is_some() == want
+}
+
+/// Whether Ask's ⌘↵ was pressed since the last call.
+pub fn take_ask_send() -> bool {
+    PRESSED[ASK.0 as usize - 1].swap(false, Relaxed)
 }
 
 /// The comment key pressed since the last call, if one was.

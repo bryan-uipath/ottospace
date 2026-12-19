@@ -2954,6 +2954,22 @@ impl Workspace {
         snapshot
     }
 
+    /// Tells the core which empty panes a frame measured too small for a city (they draw its
+    /// lattice): none of them hides the city behind its tab's panes. Every tick; sent on a change.
+    pub(crate) fn sync_city_small(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let mut panes: Vec<ottospace_core::PaneId> = (self.city_drawn.borrow().places.iter())
+            .filter(|(_, place)| place.measured && place.small)
+            .filter_map(|(floor, _)| match floor {
+                Floor::Pane(id) => Some(*id),
+                Floor::Main => None,
+            })
+            .collect();
+        panes.sort_unstable();
+        if panes != self.model.city_small() {
+            self.dispatch(Action::CitySmall { panes }, Origin::System, window, cx);
+        }
+    }
+
     /// File lists read so far, a city on show or not: for the counts of a test run.
     pub(crate) fn city_reads(&self) -> usize {
         self.city.came

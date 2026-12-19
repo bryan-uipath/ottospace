@@ -62,7 +62,8 @@
 {"cmd":"task_new","line":"fix the retry #api","body":"It retries at once on 429."}
 {"cmd":"task_handoff","summary":"Tests pass","open":["docs"],"verify":["cargo test"],"files":["src/a.rs"]}
 {"cmd":"handoff","id":1}
-{"cmd":"task_evidence","id":1,"path":"/w/app/target/after.png","kind":"screenshot","summary":"after: no flicker"}
+{"cmd":"task_evidence","id":1,"path":"/w/app/target/after.png","kind":"screenshot","summary":"after: no flicker","subject":"chart","role":"after"}
+{"cmd":"task_evidence","id":1,"kind":"snippet","summary":"the 429 path","text":"if status == 429 {\n  retry();\n}","subject":"429"}
 {"cmd":"task_evidence","id":1}
 {"cmd":"task_group","heading":"later"}
 {"cmd":"session_adopt","runner":"claude","id":"11111111-1111-4111-8111-111111111111"}
@@ -90,6 +91,8 @@
 {"cmd":"task_brief","id":1}
 {"cmd":"ax_tree","pane":1,"depth":20,"nodes":500}
 {"cmd":"app_read","pane":1,"depth":20,"nodes":500}
+{"cmd":"app_read","pane":1,"query":"properties"}
+{"cmd":"app_read","pane":1,"root":12,"depth":3}
 {"cmd":"app_look","pane":1}
 {"cmd":"app_press","pane":1,"ref":3}
 {"cmd":"app_set","pane":1,"ref":5,"value":"made-up words"}

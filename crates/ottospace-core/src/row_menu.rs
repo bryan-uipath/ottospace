@@ -1026,6 +1026,13 @@ mod tests {
         assert_eq!(m.row_menu().map(|(_, items)| items.to_vec()), Some(vec![Item::Rename]));
         m.update(Action::RowMenuChoose { index: None });
         assert!(matches!(m.mark_input, Some(MarkInput::Task { task: 1, .. })));
+
+        // Hover cards stay off while the menu or the name field is open.
+        assert!(!m.task_hover());
+        m.update(Action::MarkCancel);
+        assert!(m.task_hover());
+        m.update(open(ListRow::Task(1).into(), false));
+        assert!(!m.task_hover());
     }
 
     /// Review: with the new task open in the drawer, Rename from a menu did nothing (the box held

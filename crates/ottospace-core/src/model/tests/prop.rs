@@ -399,7 +399,7 @@ impl Gen<'_> {
     /// of its kind or not.
     fn proof(&mut self) -> crate::evidence::Proof {
         use crate::evidence::Kind;
-        let kind = self.rng.pick(&[Kind::Tests, Kind::Screenshot, Kind::Demo]);
+        let kind = self.rng.pick(&[Kind::Tests, Kind::Screenshot, Kind::Demo, Kind::Html, Kind::Snippet]);
         let summary = if self.rng.coin() { "cargo test: 12 passed".into() } else { self.text() };
         crate::evidence::Proof {
             task: self.task(),
@@ -413,6 +413,15 @@ impl Gen<'_> {
             tree: self.rng.coin().then(|| "4567def".into()),
             at: self.time(),
             created: None,
+            subject: self.rng.coin().then(|| self.rng.pick(&["chart", "", "a\nb"]).to_string()),
+            role: self
+                .rng
+                .coin()
+                .then(|| self.rng.pick(&[crate::evidence::Role::Before, crate::evidence::Role::After])),
+            verdict: self
+                .rng
+                .coin()
+                .then_some(crate::evidence::Verdict { passed: 3, failed: self.rng.below(2) as u32 }),
         }
     }
 
@@ -1541,6 +1550,7 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::CookieImportSource { index: g.index(3) },
     |g| Action::CookieImportTick { site: g.rng.pick(&["github.com", "example.com", "evil.com"]).to_string() },
+    |_| Action::CookieImportTickShown,
     |_| Action::CookieImportGo,
     |g| {
         use crate::cookie_import::{Row, SameSite};
@@ -1605,6 +1615,7 @@ const MAKERS: &[Make] = &[
         let url = if g.rng.coin() { g.rng.pick(&urls).to_string() } else { g.text() };
         Action::LinkOpen { url, pane: g.rng.coin().then(|| g.pane()), browser: g.rng.coin() }
     },
+    |g| Action::CitySmall { panes: (0..g.rng.below(3)).map(|_| g.pane()).collect() },
     |g| {
         let heads = (0..g.rng.below(3)).map(|_| (g.repo_path(), g.rng.below(4) as u64 * 80)).collect();
         Action::SetHeads { heads, at: g.rng.below(2_000) as u64, calm: g.rng.coin() }
@@ -2740,6 +2751,7 @@ const MAKERS: &[Make] = &[
         }
     },
     |_| Action::AskBarConfirm,
+    |g| Action::AskBarKey { enter: g.rng.coin(), chord: g.rng.coin() },
     |g| {
         // A few made-up projects, a path sometimes twice.
         let project = |g: &mut Gen| Project {
@@ -4439,6 +4451,11 @@ fn check(m: &Model) -> Result<(), String> {
         (Some(("clone", field)), None, None, ..) => {
             m.palette.is_none() && m.clone.as_ref().is_some_and(|d| std::ptr::eq(field, &d.query))
         }
+        (Some(("cookie", field)), None, None, ..) => {
+            m.palette.is_none()
+                && m.clone.is_none()
+                && m.cookie_import.as_ref().is_some_and(|d| std::ptr::eq(field, &d.filter))
+        }
         (Some(("inspector", field)), None, None, ..) => {
             m.inspector.as_ref().is_some_and(|i| i.filtering && std::ptr::eq(field, &i.filter))
         }
@@ -4454,6 +4471,8 @@ fn check(m: &Model) -> Result<(), String> {
             _ if m.slot_words().is_some() => true,
             Mode::Mark => renaming.is_some(),
             Mode::Pick | Mode::Palette | Mode::Clone | Mode::Inspect => true,
+            // The import dialog's filter, over the modes under it.
+            mode if m.cookie_import.is_some() && !matches!(mode, Mode::Sneak | Mode::Confirm | Mode::Annotate) => true,
             // The new-task box's line, unless the user's editor has it.
             Mode::Compose => !m.edits_compose(),
             // A bug report's comment, over any capture's note.
@@ -5941,7 +5960,7 @@ impl Run {
             Action::AskBarRouted { answer: Ok(answer), .. } if origin == Origin::System => {
                 matches!(Routed::parse(answer), Routed::Message { task, .. } if task == t)
             }
-            Action::AskBarConfirm if origin == Origin::User => {
+            Action::AskBarConfirm | Action::AskBarKey { enter: true, .. } if origin == Origin::User => {
                 matches!(&ask_proposal_before, Some(Routed::Message { task, .. }) if *task == t)
             }
             _ => false,
@@ -6382,6 +6401,7 @@ impl Run {
                 | Action::TalkSendNow
                 | Action::QueueSendAll
                 | Action::RemoteSendNow { .. }
+                | Action::RemoteMessage { .. }
                 | Action::AgentStarted { .. }
                 | Action::AgentExited { .. }
         );
@@ -7622,7 +7642,8 @@ impl Run {
                 // A task Ask files: the dispatcher's answer, or the user's ↵ on its proposal.
                 Effect::AskFile { .. } => {
                     let answered = origin != Origin::Socket && matches!(action, Action::AskBarRouted { .. });
-                    let confirmed = origin == Origin::User && matches!(action, Action::AskBarConfirm);
+                    let confirmed = origin == Origin::User
+                        && matches!(action, Action::AskBarConfirm | Action::AskBarKey { enter: true, .. });
                     ensure!(answered || confirmed, "{origin:?}'s {action:?} filed a task from Ask")
                 }
                 Effect::OpenApp { app } => {
@@ -7749,7 +7770,10 @@ impl Run {
                     let asked = user
                         || (matches!(origin, Origin::Remote(_))
                             && matches!(action, Action::RemoteMessage { .. } | Action::RemoteTask { .. }))
-                        || matches!(action, Action::AskBarRouted { .. } | Action::AskBarConfirm);
+                        || matches!(
+                            action,
+                            Action::AskBarRouted { .. } | Action::AskBarConfirm | Action::AskBarKey { enter: true, .. }
+                        );
                     ensure!(
                         (asked && waits && !listed) || ticked,
                         "{origin:?} read {runner} {id}: no resume waits on it"
@@ -14242,6 +14266,42 @@ fn seed_1962_a_left_transcript_leaves_the_agent_chip() {
         .sent_by(Origin::System),
         Action::ListenFixture.sent_by(Origin::System),
         Action::TalkCycle { delta: 2147483647 }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// A device's message to an idle agent is sent, as the user's: its dial moves (seed 152).
+#[test]
+fn seed_152_a_devices_message_moves_the_dial() {
+    let device = Origin::Remote(crate::model::remote::Grants { read: true, answer: true, start: true, control: false });
+    replay(&[
+        Action::TaskAdd { title: "a".into(), priority: 2, state: State::Triaged, tab: None, assign: Assign::default() }
+            .sent_by(Origin::User),
+        Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign: Assign::default() }
+            .sent_by(Origin::User),
+        Action::TaskTalk { id: 2 }.sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
+        Action::AgentStarted { task: Subject::Task(2), session: None, at: 1 }.sent_by(Origin::System),
+        Action::AgentEvents {
+            task: Subject::Task(2),
+            events: vec![
+                Said::TurnFinished { outcome: Outcome::Interrupted },
+                Said::TextDelta { text: Text::new("xx") },
+            ],
+            at: 0,
+        }
+        .sent_by(Origin::System),
+        Action::RemoteMessage { task: 2, text: "rebase it\nthen test".into() }.sent_by(device),
+    ])
+    .unwrap();
+}
+
+/// Ask's line timed at the clock's end: its close time saturates (seed 1864).
+#[test]
+fn seed_1864_an_asks_line_timed_at_the_clocks_end() {
+    replay(&[
+        Action::AskBarSubmit { text: "undo".into() }.sent_by(Origin::User),
+        Action::Tick { now: u64::MAX }.sent_by(Origin::System),
     ])
     .unwrap();
 }

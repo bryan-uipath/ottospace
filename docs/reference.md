@@ -115,7 +115,7 @@ Short version: [cheat-sheet.md](cheat-sheet.md).
 | ⌘P | [Go to](#go-to): a file of the checkout on show (↵ opens, ⌘↵ below); ⌫ for a place by name, Tab or `/` for its files; `>` for the commands |
 | ⌘, | Open Settings: `settings.json` in your editor, in a tab of its own (see [Settings](#settings)) |
 | ⌘⌘ or F18 | From any app: take the keyboard back and bring ottospace forward. With `ask` on, ⌘⌘ says anything instead; F18 still returns |
-| ⌘⌘ (`ask`) | Say anything, from any app or ottospace: Ask listens (hands-free, on this Mac); ⌘⌘ again, or a pause, asks your words, as typed into Ask. ottospace stays where it is |
+| ⌘⌘ (`ask`) | Say anything, from any app or ottospace: Ask's card shows what it hears (hands-free, on this Mac); ⌘⌘ again, ↵, or a pause, asks your words, as typed into Ask. The card says the answer, then closes by itself; a proposal (words the dispatcher wrote) waits up to 30 s for ↵ to send it, Esc to drop it; from another app ⌘↵ sends it. ⌘⌘ always listens at once, in place of what the card shows (a proposal left unanswered is said dropped). Esc while it listens drops your words. "Clear the card" or "never mind" closes it, no dispatcher. The card floats on the display with the pointer, over any app, and ottospace stays where it is: no plain key is taken from another app |
 | ⌘T | New tab, with an empty pane: ⌘E picks what goes in it. Opened from a tab that keeps a checkout (`open_repo` made it), it keeps that checkout too: its code city, and a terminal there starts in it (until the tab moves to another workspace; kept across a restart). |
 | ⌘1 … ⌘9 | Select a tab of the selected task (the second row) |
 | ⌘⇧] / ⌘⇧[ or ⌃Tab / ⌃⇧Tab | Next / previous tab of the selected task |
@@ -837,13 +837,17 @@ Design: [capture.md](ai/capture.md).
 ## Task evidence
 
 A task's agent attaches what it verified, for your review: `task_evidence` (MCP tool, or
-`ottospace ctl`) with an absolute `path`, a `kind` and a one-line `summary`.
+`ottospace ctl`) with an absolute `path`, a `kind` and a one-line `summary`. Its instructions ask it
+to, before ending a turn that changed what you see or with a question: you need not ask for a
+before/after or a diagram.
 
 | Kind | Files |
 |---|---|
 | `tests` | a test run's output: `.txt`, `.log`, `.json`, `.jsonl`, `.xml`, `.md` |
 | `screenshot` | `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp` |
 | `demo` | `.mp4`, `.mov`, `.webm`, `.gif` |
+| `html` | `.html`, `.htm`: a self-contained page, a diagram of the change or of a decision |
+| `snippet` | no file: its `text`, at most 6 lines and 600 bytes |
 
 - **Where from**: a file in the task's checkout or `$TMPDIR` (links followed), at most 50 MB, never in
   ottospace's own folder. A task's agent reaches only its own task.
@@ -853,6 +857,16 @@ A task's agent attaches what it verified, for your review: `task_evidence` (MCP 
 - **Status**, when listed: `current` (the checkout's tracked files are as they were when
   attached: a commit of exactly them keeps it current), `stale` (they changed since), `missing` (its
   copy is gone), `unknown` (git could not say).
+- **Subject and role**: `subject` names what a piece is of (`chart`); a newer of the same kind,
+  subject and role replaces it. `role` (`before`, `after`) pairs a screenshot or demo with its other
+  half.
+- **Verdict**: for `tests`, the counts read from the log's last cargo or nextest summary, never the
+  agent's words.
+- **Shelf**: what the task's brief shows of it, picked by the core (`evidence::shelf`): a picture (a
+  before/after pair, else a demo, else a screenshot), the newest test verdict (failing leads), one
+  HTML page and one snippet, only those still current; stale ones are counted. The reply to an
+  attach says where it landed (`shown`, `held`, `hidden`, `stale`). Design:
+  [proof-shelf.md](ai/proof-shelf.md).
 
 ## Bug reports
 
@@ -1736,7 +1750,7 @@ A change is read when the file is saved: what is wrong in it is said in a toast 
 | `city_synthwave` | Set to `true` for an indigo city with cyan and pink grid lighting. Off by default. |
 | `city_layer` | Set a minimum count with `{"hotspots": 10}` (amber) or `{"fixes": 3}` (red). Other levels turn slate. Counts use the available past year of Git history. Fixes are estimated from commit subjects. Changes take precedence. Remove the setting to restore commit colours. | unset |
 | `city_folder_colors` | The code city's colours by folder name, over the built-in ones: `{"notes": "teal", "docs": "red"}`. A name is one folder's (case ignored), a colour `red`, `orange`, `yellow`, `green`, `teal`, `cyan`, `blue`, `indigo`, `violet`, `pink`, `brown` or `slate`. At most 64 | `docs`/`doc` green, `tests`/`test`/`__tests__`/`spec` violet, `e2e` pink, `src`/`lib` blue, `crates`/`packages`/`pkg` teal, `apps` cyan, `scripts`/`tools` slate, `assets` brown, `examples` yellow |
-| `opacity` | How opaque terminals', file explorers', file viewers' and conversation panes' backgrounds are over their tab's city: 0.6 to 1, kept in that range. Under 1, the tab's city is drawn once behind its panes, dimmed by the background, with no names and taking no clicks; app panes stay opaque. Replaces `terminal_opacity` and `explorer_opacity` | `1` |
+| `opacity` | How opaque terminals', file explorers', file viewers' and conversation panes' backgrounds are over their tab's city: 0.6 to 1, kept in that range. Under 1, the tab's city is drawn once behind its panes (none while an empty or city pane draws it), dimmed by the background, with no names and taking no clicks; app panes stay opaque. Replaces `terminal_opacity` and `explorer_opacity` | `1` |
 | `city_beside_task` | A new task's conversation pane opens with its checkout's code city in a pane on its right (tabs in panes), once: when its workspace is made, started or not, or as it starts; a task started unseen (at its time) at its first open; closed, it stays closed. The conversation keeps the keyboard | `true` |
 | `features` | [Feature flags](#features), by name: `true` or `false`. A name that is no flag is a mistake, named in a toast with the flags there are; the others still apply | each flag's default |
 | `paste_confirm` | Retired: ⌘V never asks. Still read, so a file that has it applies; the Settings pane's header asks to remove it | |
@@ -1779,7 +1793,7 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `say_warm` | Experimental | off | Say's router kept running: With remote on, the router of a say with no tools (a device without control, or a preview) is one Claude Code process kept between says, the dispatcher's model with no tools, not one started for each: about half a second a say in place of four. It remembers the says before it (their words, titles and conversation rows), until it is started again: after 20 says, 10 idle minutes, or a change of the device's grants or token |
 | `desktop_tools` | Experimental | off | Desktop tools: agents arrange the desktop's windows: Agents open apps and place or tile windows on the desktop, not in panes; each app's windows are read only once you grant it See (design: docs/ai/desktop-tools.md) |
 | `awake` | Experimental | off | Stay awake: Keeps the Mac from sleeping, and its screen from locking, while an agent works on the adapter (Auto), for a time you pick (On), or never (Off) |
-| `cookie_import` | Experimental | off | Import sign-ins from Chrome: In the web build, a web pane's ⋯ imports the sites you tick from a Chrome profile into the pane's profile; with it on, every profile keeps session cookies over a quit. Unfinished: no Refresh yet, and the profile keeps them under Chromium's fixed key, not your Keychain (docs/ai/web-sign-in-via-chrome.md) |
+| `cookie_import` | Experimental | off | Import sign-ins from Chrome: In the web build, a web pane's ⋯ imports the sites you tick from a Chrome profile into the pane's profile (a filter and Tick N tick many at once); with it on, every profile keeps session cookies over a quit. Unfinished: no Refresh yet, and the profile keeps them under Chromium's fixed key, not your Keychain (docs/ai/web-sign-in-via-chrome.md) |
 | `ask` | Experimental | off | Ask: quick asks from any app: A pop-up for quick asks: "open Slack", "tile Slack and Zoom" and "undo" are done at once (with desktop_tools on), anything else goes to the dispatcher (design: docs/ai/desktop-tools.md) |
 | `history` | Experimental | off | History: The past Claude Code and Codex sessions of your listed repositories on the left rail, newest first; a row shows its transcript, read-only (design: docs/ai/history.md) |
 | `curtain` | Experimental | off | The Curtain: Dims every display, blurred, and keeps the Mac awake and unlocked while you are away; Touch ID or your password lifts it. Not a lock: Force Quit still gets past it (design: docs/ai/curtain/proposals.md) |
@@ -2179,9 +2193,10 @@ a file or a folder changes no other building's colour. A lit building keeps its 
 - It takes no click and no key, and nothing in it moves: a still picture, made again when the
   files, the lit files or the tab's size change. No path or name is in the socket's state or the logs.
 - It is drawn straight to a layer of its own under the window's content, a new picture each
-  display refresh; an empty pane over its tab's city behind paints it as an image.
+  display refresh.
 - With `opacity` under 1, a tab with panes draws its city behind them, seen through terminals,
-  explorers, file viewers and conversation panes (their cards stay raised).
+  explorers, file viewers and conversation panes (their cards stay raised); none while an empty
+  pane or a city pane on show draws it.
 - **Code city** in ⌘E's list (only with a checkout on show), or **Code City** in the palette or the View menu, opens the city of the checkout on show as a pane
   beside the focused one, `City · app` in its header: the same city an empty pane draws, without
   its hints, centred in the pane. While one is on show its tab draws no city behind its panes. A restored layout brings
@@ -2225,8 +2240,8 @@ a file or a folder changes no other building's colour. A lit building keeps its 
   `app_read` of the pane, found again and checked first (same role, within 2 pt); never a password
   field, a disabled control or the window's own buttons, and not while you are in the pane or your
   sneak labels it (also MCP tools). A web pane has the same robot and grant, for every task:
-  `app_read` answers with the page's accessibility tree from the browser (and its address),
-  `app_look` with a picture of the page. At See and act a task acts on the page: `web_click`,
+  `app_read` answers with the page's accessibility tree from the browser (and its address), or
+  one subtree (`root`: a node's `ref`; `query`: part of a node's name), `app_look` with a picture of the page. At See and act a task acts on the page: `web_click`,
   `web_type` (never a password field), `web_key`, `web_scroll`, `web_go` (also MCP tools; the
   agent's CLI asks you before each, as its permission mode says). Another profile sets the pane Off.
 
@@ -2481,6 +2496,7 @@ first brainstorm:
 - [code-city/kinds.md](ai/code-city/kinds.md): a building's roof cap by its file's kind. Built.
 - [file-viewer.md](ai/file-viewer.md): the read-only file viewer pane, and what comes after it (the markdown pass, the explorer, comments).
 - [review/plan.md](ai/review/plan.md): reviewing a change (design): a checkout's PR diff from its merge base, seen as the city's changes layer, a change list ordered for reading, and a diff mode of the viewer.
+- [proof-shelf.md](ai/proof-shelf.md): a task's agent attaches proof as it works (before/after, the test verdict, a diagram, a snippet), and the task's brief shows the few pieces that matter. In: the API and the shelf's rules.
 - [bug-reporter.md](ai/bug-reporter.md): marking a bug in ottospace's own window and handing it to an agent.
 - [fill-display.md](ai/fill-display.md): the window over the menu bar and the Dock (⌃⌘F, the green button): what macOS does, measured, and what is left to check by hand.
 - [sneak-apps.md](ai/sneak-apps.md): sneak labels that press controls inside the focused app pane, and why agents still cannot.

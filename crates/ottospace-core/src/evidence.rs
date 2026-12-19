@@ -1,6 +1,6 @@
 //! Verification evidence a task's agent attached for review (`task_evidence`): a test run's
-//! summary, a screenshot or a demo, each a copy of its file kept at attach time, and the commit
-//! its checkout was at.
+//! summary, a screenshot, a demo, an HTML page or a snippet, each a copy kept at attach time, and
+//! the commit its checkout was at. `shelf` picks what the task's brief shows of it.
 
 use serde::{Deserialize, Serialize};
 
@@ -13,6 +13,11 @@ pub const MAX_SUMMARY: usize = 280;
 /// A file's size, as copied.
 pub const MAX_BYTES: u64 = 50 * 1024 * 1024;
 pub const SHELLS_ALONE: &str = "kept evidence is read by ottospace alone";
+/// A subject's length: a short name, `chart`, `retry-path`.
+pub const MAX_SUBJECT: usize = 60;
+/// A snippet: a few lines of text, under the shelf's tiles.
+pub const MAX_SNIPPET_LINES: usize = 6;
+pub const MAX_SNIPPET_BYTES: usize = 600;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -21,6 +26,10 @@ pub enum Kind {
     Tests,
     Screenshot,
     Demo,
+    /// A self-contained page: a diagram of the change or of a decision.
+    Html,
+    /// A few lines of text the agent gives, no file (kept as one).
+    Snippet,
 }
 
 impl Kind {
@@ -30,8 +39,25 @@ impl Kind {
             Kind::Tests => &["txt", "log", "json", "jsonl", "xml", "md"],
             Kind::Screenshot => &["png", "jpg", "jpeg", "gif", "webp"],
             Kind::Demo => &["mp4", "mov", "webm", "gif"],
+            Kind::Html => &["html", "htm"],
+            Kind::Snippet => &["txt"],
         }
     }
+}
+
+/// Which side of a before/after pair: one tile on the shelf once both of a subject are there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Role {
+    Before,
+    After,
+}
+
+/// A test run's counts, read by the shell from the kept log (never the agent's words).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Verdict {
+    pub passed: u32,
+    pub failed: u32,
 }
 
 /// One piece of evidence, as kept in `<home>/evidence/<task>/index.json`.
@@ -61,6 +87,15 @@ pub struct Proof {
     /// another task, and gets none of this.
     #[serde(default)]
     pub created: Option<u64>,
+    /// What it is of, the agent's short name (`chart`): a newer of its kind, subject and role
+    /// replaces it on the shelf. `None`: its file's name.
+    #[serde(default)]
+    pub subject: Option<String>,
+    #[serde(default)]
+    pub role: Option<Role>,
+    /// `tests` only: the counts its log ends with. `None`: none read.
+    #[serde(default)]
+    pub verdict: Option<Verdict>,
 }
 
 /// Whether a proof still speaks for the checkout as it is.
@@ -89,10 +124,16 @@ impl Proof {
     }
 }
 
-/// Why a proof of `kind` named `name` with `summary` is refused, or `None`.
-pub fn refusal(kind: Kind, name: &str, summary: &str) -> Option<String> {
+/// Why a proof of `kind` named `name` with `summary`, `subject` and `role` is refused, or `None`.
+pub fn refusal(kind: Kind, name: &str, summary: &str, subject: Option<&str>, role: Option<Role>) -> Option<String> {
     let ext = name.rsplit_once('.').map(|(_, ext)| ext.to_ascii_lowercase()).unwrap_or_default();
-    let fault = if summary.trim().is_empty() {
+    let subject_fault =
+        subject.is_some_and(|s| s.trim().is_empty() || s.chars().count() > MAX_SUBJECT || s.contains(['\n', '\r']));
+    let fault = if subject_fault {
+        format!("the subject is one line of 1 to {MAX_SUBJECT} characters")
+    } else if role.is_some() && !matches!(kind, Kind::Screenshot | Kind::Demo) {
+        "a role is a screenshot's or a demo's".into()
+    } else if summary.trim().is_empty() {
         "the summary is empty".into()
     } else if summary.chars().count() > MAX_SUMMARY {
         format!("the summary is longer than {MAX_SUMMARY} characters")
@@ -128,6 +169,121 @@ pub fn reachable(path: &str, checkout: Option<&str>, tmp: &str, home: Option<&st
         denied.extend(owned(home));
     }
     allowed(path, &owned(checkout), &denied) || allowed(path, &owned(Some(tmp)), &[owned(home), owned(kept)].concat())
+}
+
+/// What a task's brief shows of its evidence: at most a picture (a before/after pair, else a demo,
+/// else a screenshot), a test verdict, a page and a snippet, each by its `n`. Only pieces that
+/// still speak for the checkout (current, or unknown: nothing to compare); `stale`: how many of
+/// the newest of their subject no longer do.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Shelf {
+    /// One `n`, or a pair's before and after.
+    pub see: Vec<u32>,
+    pub check: Option<u32>,
+    /// The check's verdict has failures: it leads.
+    pub failing: bool,
+    pub understand: Option<u32>,
+    pub snippet: Option<u32>,
+    pub stale: usize,
+}
+
+impl Shelf {
+    fn shows(&self, n: u32) -> bool {
+        self.see.contains(&n) || [self.check, self.understand, self.snippet].contains(&Some(n))
+    }
+}
+
+/// Where a piece is, against the shelf: what the agent is told back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Place {
+    Shown,
+    /// A lone before: shown once its after comes.
+    Held,
+    /// Outranked, or replaced by a newer of its subject.
+    Hidden,
+    Stale,
+    Missing,
+}
+
+/// A piece's key: a newer of the same replaces it.
+fn key(p: &Proof) -> (Kind, &str, Option<Role>) {
+    (p.kind, p.subject.as_deref().unwrap_or(&p.name), p.role)
+}
+
+/// A before is of the code before the change, so stale by design: it counts as current.
+fn seen(p: &Proof, status: Status) -> Status {
+    if p.role == Some(Role::Before) && status == Status::Stale { Status::Current } else { status }
+}
+
+/// The newest of each key, each with its status; a missing one hides none.
+fn newest<'a>(pieces: &[(&'a Proof, Status)]) -> Vec<(&'a Proof, Status)> {
+    let kept = |s: &Status| *s != Status::Missing;
+    pieces
+        .iter()
+        .filter(|(p, s)| !kept(s) || !pieces.iter().any(|(q, t)| kept(t) && key(q) == key(p) && q.n > p.n))
+        .map(|&(p, s)| (p, seen(p, s)))
+        .collect()
+}
+
+/// The older pieces of `old` that `new` replaces: those of its key.
+pub fn replaces(old: &[Proof], new: &Proof) -> Vec<u32> {
+    old.iter().filter(|p| key(p) == key(new)).map(|p| p.n).collect()
+}
+
+/// The shelf of one task's `pieces`, each with its status now.
+pub fn shelf(pieces: &[(&Proof, Status)]) -> Shelf {
+    let live = newest(pieces);
+    let shown: Vec<&Proof> =
+        live.iter().filter(|(_, s)| matches!(s, Status::Current | Status::Unknown)).map(|(p, _)| *p).collect();
+    let newest_of = |kind: Kind, role: &dyn Fn(Option<Role>) -> bool| {
+        shown.iter().filter(|p| p.kind == kind && role(p.role)).max_by_key(|p| p.n).copied()
+    };
+    // A pair: a before and an after of one subject; the newest pair by its after.
+    let pair = shown
+        .iter()
+        .filter(|p| p.role == Some(Role::After))
+        .filter_map(|after| {
+            let before = shown
+                .iter()
+                .find(|p| p.role == Some(Role::Before) && p.kind == after.kind && key(p).1 == key(after).1)?;
+            Some((before.n, after.n))
+        })
+        .max_by_key(|(_, after)| *after);
+    let not_before = |role: Option<Role>| role != Some(Role::Before);
+    let see = match pair {
+        Some((before, after)) => vec![before, after],
+        None => newest_of(Kind::Demo, &not_before)
+            .or_else(|| newest_of(Kind::Screenshot, &not_before))
+            .map(|p| vec![p.n])
+            .unwrap_or_default(),
+    };
+    let check = newest_of(Kind::Tests, &|_| true);
+    Shelf {
+        see,
+        check: check.map(|p| p.n),
+        failing: check.and_then(|p| p.verdict).is_some_and(|v| v.failed > 0),
+        understand: newest_of(Kind::Html, &|_| true).map(|p| p.n),
+        snippet: newest_of(Kind::Snippet, &|_| true).map(|p| p.n),
+        stale: live.iter().filter(|(_, s)| *s == Status::Stale).count(),
+    }
+}
+
+/// Where piece `n` of `pieces` is on `shelf`.
+pub fn place(pieces: &[(&Proof, Status)], shelf: &Shelf, n: u32) -> Place {
+    let Some(&(piece, status)) = pieces.iter().find(|(p, _)| p.n == n) else { return Place::Missing };
+    let newer = pieces.iter().any(|(p, _)| p.n > n && key(p) == key(piece));
+    // A lone before waits for its after; one whose after came was outranked.
+    let after = pieces.iter().any(|(p, s)| {
+        p.role == Some(Role::After) && p.kind == piece.kind && key(p).1 == key(piece).1 && *s != Status::Missing
+    });
+    match seen(piece, status) {
+        _ if shelf.shows(n) => Place::Shown,
+        Status::Missing => Place::Missing,
+        Status::Stale => Place::Stale,
+        _ if !newer && !after && piece.role == Some(Role::Before) => Place::Held,
+        _ => Place::Hidden,
+    }
 }
 
 /// Every task's evidence.
@@ -173,6 +329,9 @@ pub(crate) mod tests {
             tree: commit.map(Into::into),
             at: 1,
             created: None,
+            subject: None,
+            role: None,
+            verdict: None,
         }
     }
 
@@ -219,16 +378,16 @@ pub(crate) mod tests {
 
     #[test]
     fn a_summary_is_one_short_line_and_a_file_fits_its_kind() {
-        assert_eq!(refusal(Kind::Tests, "run.log", "12 passed"), None);
-        assert_eq!(refusal(Kind::Screenshot, "after.PNG", "after"), None);
-        assert_eq!(refusal(Kind::Tests, "run.log", " "), Some("the summary is empty".into()));
-        assert_eq!(refusal(Kind::Tests, "run.log", "a\nb"), Some("the summary is one line".into()));
-        assert!(refusal(Kind::Tests, "run.log", &"x".repeat(MAX_SUMMARY + 1)).is_some());
+        assert_eq!(refusal(Kind::Tests, "run.log", "12 passed", None, None), None);
+        assert_eq!(refusal(Kind::Screenshot, "after.PNG", "after", None, None), None);
+        assert_eq!(refusal(Kind::Tests, "run.log", " ", None, None), Some("the summary is empty".into()));
+        assert_eq!(refusal(Kind::Tests, "run.log", "a\nb", None, None), Some("the summary is one line".into()));
+        assert!(refusal(Kind::Tests, "run.log", &"x".repeat(MAX_SUMMARY + 1), None, None).is_some());
         assert_eq!(
-            refusal(Kind::Screenshot, "run.log", "x"),
+            refusal(Kind::Screenshot, "run.log", "x", None, None),
             Some("screenshot takes .png, .jpg, .jpeg, .gif, .webp".into())
         );
-        assert!(refusal(Kind::Demo, "demo", "x").is_some(), "no extension");
+        assert!(refusal(Kind::Demo, "demo", "x", None, None).is_some(), "no extension");
     }
 
     #[test]
@@ -245,5 +404,130 @@ pub(crate) mod tests {
         let ns: Vec<u32> = e.of(1).map(|p| p.n).collect();
         assert_eq!((ns.len(), ns[0], *ns.last().unwrap_or(&0)), (MAX_PER_TASK, 3, 18));
         assert_eq!(e.of(2).count(), 1);
+    }
+
+    /// A piece `n` of `kind`, its subject and role, current unless said.
+    fn piece(n: u32, kind: Kind, subject: &str, role: Option<Role>) -> Proof {
+        Proof { n, kind, subject: Some(subject.into()), role, ..proof(1, Some("t")) }
+    }
+
+    #[test]
+    fn the_shelf_shows_the_newest_current_of_each_and_counts_the_stale() {
+        use Kind::*;
+        use Role::*;
+        use Status::{Current, Stale};
+        let shot = |n, s: &str, r| piece(n, Screenshot, s, r);
+        let tests =
+            |n, failed| Proof { verdict: Some(Verdict { passed: 812, failed }), ..piece(n, Tests, "cargo", None) };
+        let cases: Vec<(&str, Vec<(Proof, Status)>, Shelf)> = vec![
+            ("none: no shelf", vec![], Shelf::default()),
+            (
+                "a stale one: only counted",
+                vec![(shot(1, "chart", None), Stale)],
+                Shelf { stale: 1, ..Shelf::default() },
+            ),
+            (
+                "a before and an after: one tile",
+                vec![(shot(1, "chart", Some(Before)), Current), (shot(2, "chart", Some(After)), Current)],
+                Shelf { see: vec![1, 2], ..Shelf::default() },
+            ),
+            ("a lone before: held", vec![(shot(1, "chart", Some(Before)), Current)], Shelf::default()),
+            (
+                "the same subject twice: the newer",
+                vec![(shot(1, "chart", None), Current), (shot(2, "chart", None), Current)],
+                Shelf { see: vec![2], ..Shelf::default() },
+            ),
+            (
+                "a newer stale one hides the older current one",
+                vec![(shot(1, "chart", None), Current), (shot(2, "chart", None), Stale)],
+                Shelf { stale: 1, ..Shelf::default() },
+            ),
+            (
+                "a demo over a screenshot",
+                vec![(piece(1, Demo, "flow", None), Current), (shot(2, "chart", None), Current)],
+                Shelf { see: vec![1], ..Shelf::default() },
+            ),
+            (
+                "tests: the newest verdict, failing leads",
+                vec![(tests(1, 0), Current), (tests(2, 3), Current)],
+                Shelf { check: Some(2), failing: true, ..Shelf::default() },
+            ),
+            (
+                "everything: one of each",
+                vec![
+                    (shot(1, "chart", Some(Before)), Current),
+                    (shot(2, "chart", Some(After)), Current),
+                    (tests(3, 0), Current),
+                    (piece(4, Html, "retry-path", None), Current),
+                    (piece(5, Snippet, "429", None), Current),
+                    (shot(6, "old", None), Stale),
+                ],
+                Shelf {
+                    see: vec![1, 2],
+                    check: Some(3),
+                    understand: Some(4),
+                    snippet: Some(5),
+                    stale: 1,
+                    ..Shelf::default()
+                },
+            ),
+        ];
+        for (why, pieces, want) in cases {
+            let pieces: Vec<(&Proof, Status)> = pieces.iter().map(|(p, s)| (p, *s)).collect();
+            assert_eq!(shelf(&pieces), want, "{why}");
+        }
+    }
+
+    #[test]
+    fn each_piece_is_told_where_it_landed_and_what_it_replaced() {
+        use Role::*;
+        let pieces = [
+            piece(1, Kind::Screenshot, "chart", None),
+            piece(2, Kind::Screenshot, "chart", None),
+            piece(3, Kind::Screenshot, "flow", Some(Before)),
+            piece(4, Kind::Screenshot, "old", None),
+        ];
+        let status = [Status::Current, Status::Current, Status::Current, Status::Stale];
+        let pieces: Vec<(&Proof, Status)> = pieces.iter().zip(status).collect();
+        let s = shelf(&pieces);
+        assert_eq!(place(&pieces, &s, 2), Place::Shown);
+        assert_eq!(place(&pieces, &s, 1), Place::Hidden);
+        assert_eq!(place(&pieces, &s, 3), Place::Held);
+        assert_eq!(place(&pieces, &s, 4), Place::Stale);
+        let kept: Vec<Proof> = pieces.iter().take(1).map(|(p, _)| (*p).clone()).collect();
+        assert_eq!(replaces(&kept, pieces[1].0), vec![1]);
+    }
+
+    #[test]
+    fn a_before_taken_before_the_edit_still_pairs_and_a_missing_piece_hides_none() {
+        use Role::*;
+        let pieces = [
+            piece(1, Kind::Screenshot, "chart", Some(Before)),
+            piece(2, Kind::Screenshot, "chart", Some(After)),
+            piece(3, Kind::Screenshot, "flow", None),
+            piece(4, Kind::Screenshot, "flow", None),
+            piece(5, Kind::Screenshot, "old", Some(After)),
+            piece(6, Kind::Screenshot, "old", Some(Before)),
+        ];
+        // The before is of the old code: stale. The newer `flow` lost its copy.
+        let status = [Status::Stale, Status::Current, Status::Current, Status::Missing, Status::Stale, Status::Stale];
+        let pieces: Vec<(&Proof, Status)> = pieces.iter().zip(status).collect();
+        let s = shelf(&pieces);
+        assert_eq!(s.see, vec![1, 2]);
+        assert_eq!(s.stale, 1, "the stale after alone");
+        assert!(newest(&pieces).iter().any(|(p, _)| p.n == 3), "the missing newer hides no older");
+        assert_eq!(place(&pieces, &s, 6), Place::Hidden, "its after came: outranked, not held");
+    }
+
+    #[test]
+    fn a_subject_is_short_and_a_role_is_a_pictures() {
+        let ok = |kind, name, subject, role| refusal(kind, name, "x", subject, role).is_none();
+        assert!(ok(Kind::Screenshot, "a.png", Some("chart"), Some(Role::After)));
+        assert!(ok(Kind::Html, "a.html", None, None));
+        assert!(ok(Kind::Snippet, "snippet.txt", Some("429"), None));
+        assert!(!ok(Kind::Tests, "a.log", None, Some(Role::Before)), "a role is a picture's");
+        assert!(!ok(Kind::Screenshot, "a.png", Some(""), None));
+        assert!(!ok(Kind::Screenshot, "a.png", Some("a\nb"), None));
+        assert!(!ok(Kind::Screenshot, "a.png", Some(&"x".repeat(MAX_SUBJECT + 1)), None));
     }
 }

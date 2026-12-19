@@ -10,7 +10,7 @@ use std::sync::mpsc::Sender;
 
 use gpui::{AnyElement, AnyView, Context, MouseDownEvent, Window, actions, div, prelude::*, px, rgb, svg};
 use ottospace_core::agent_mode::{self, AppUse, Level, menu_key};
-use ottospace_core::ax::{Frame, Tree};
+use ottospace_core::ax::{Frame, Limits, Pick, Tree};
 use ottospace_core::tasks::{Caller, TaskId};
 use ottospace_core::{Action, Origin, PaneId, theme};
 
@@ -164,16 +164,43 @@ fn read_answer(
     task: Option<TaskId>,
     (window, millis, tree): (Frame, f64, Tree),
     url: Option<String>,
+    pick: Option<(Pick, Limits)>,
 ) -> String {
+    // Seen first: a pick never reaches under a secure field.
+    let tree = Tree { root: agent_mode::seen(tree.root), ..tree };
+    let tree = match pick {
+        None => tree,
+        Some((pick, limits)) => match ottospace_core::ax::pick(tree, &pick, limits) {
+            Ok(tree) => tree,
+            Err(why) => return control::error(&why),
+        },
+    };
     let mut captured = serde_json::json!({
         "untrusted": true, "warning": ottospace_core::capture::WARNING,
-        "count": tree.count, "truncated": tree.truncated, "tree": agent_mode::seen(tree.root),
+        "count": tree.count, "truncated": tree.truncated, "tree": tree.root,
     });
     if let Some(url) = url {
         captured["url"] = url.into();
     }
     serde_json::json!({ "ok": true, "pane": pane, "task": task, "window": window, "millis": millis, "captured": captured })
         .to_string()
+}
+
+/// A read with a pick reads all it may, and the pick keeps the asked limits from its node.
+fn picked(
+    pick: Pick,
+    (depth, nodes): (Option<usize>, Option<usize>),
+) -> (Option<(Pick, Limits)>, (Option<usize>, Option<usize>)) {
+    if pick.is_none() {
+        return (None, (depth, nodes));
+    }
+    let most = Limits::default();
+    let limits = Limits {
+        depth: depth.map_or(most.depth, |d| d.min(most.depth)),
+        nodes: nodes.map_or(most.nodes, |n| n.min(most.nodes)),
+        ..most
+    };
+    (Some((pick, limits)), (None, None))
 }
 
 fn colour(level: Level) -> u32 {
@@ -343,6 +370,7 @@ impl Workspace {
         what: AppUse,
         pass: Option<Pass>,
         limits: (Option<usize>, Option<usize>),
+        pick: Pick,
         reply: Sender<String>,
         window: &Window,
         cx: &mut Context<Self>,
@@ -358,11 +386,15 @@ impl Workspace {
             Ok(task) => task,
             Err(why) => return drop(reply.send(control::error(&why))),
         };
+        // A pick that cannot be answered: refused before the read.
+        if let Err(why) = pick.check() {
+            return drop(reply.send(control::error(&why)));
+        }
         let web = matches!(self.model.pane(pane).map(|pane| &pane.kind), Some(ottospace_core::Kind::Web { .. }));
         match (what, web) {
-            (AppUse::Read, false) => self.serve_read(pane, (task, pass), limits, reply, cx),
+            (AppUse::Read, false) => self.serve_read(pane, (task, pass), (limits, pick), reply, cx),
             (AppUse::Look, false) => self.serve_look(pane, (task, pass), reply, cx),
-            (AppUse::Read, true) => self.serve_web_read(pane, (task, pass), limits, reply, cx),
+            (AppUse::Read, true) => self.serve_web_read(pane, (task, pass), (limits, pick), reply, cx),
             (AppUse::Look, true) => self.serve_web_look(pane, (task, pass), reply, cx),
             // An act comes by `serve_web_act`.
             _ => drop(reply.send(control::error("not a read"))),
@@ -386,7 +418,7 @@ impl Workspace {
             .spawn(async move {
                 let answer = match read.await {
                     Err(why) => control::error(&why),
-                    Ok(read) => read_answer(pane, None, read, None),
+                    Ok(read) => read_answer(pane, None, read, None, None),
                 };
                 let _ = reply.send(answer);
             })
@@ -530,7 +562,7 @@ impl Workspace {
         &mut self,
         pane: PaneId,
         (task, pass): (TaskId, Option<Pass>),
-        (depth, nodes): (Option<usize>, Option<usize>),
+        (limits, pick): ((Option<usize>, Option<usize>), Pick),
         reply: Sender<String>,
         cx: &mut Context<Self>,
     ) {
@@ -540,6 +572,7 @@ impl Workspace {
         let Some(host) = self.hosted.get(&pane).map(|hosted| (hosted.pid, hosted.window_id)) else {
             return drop(reply.send(control::error("no window in this pane yet")));
         };
+        let (pick, (depth, nodes)) = picked(pick, limits);
         let read = cx.background_executor().spawn(async move { crate::ax_debug::read_hosted(source, depth, nodes) });
         cx.spawn(async move |this, cx| {
             let mut read = read.await;
@@ -559,7 +592,7 @@ impl Workspace {
             let answer = match read {
                 _ if !seeing => control::error("agent mode went off on this pane while it was read"),
                 Err(why) => control::error(&why),
-                Ok(read) => read_answer(pane, Some(task), read, None),
+                Ok(read) => read_answer(pane, Some(task), read, None, pick),
             };
             let _ = reply.send(answer);
         })
@@ -593,10 +626,11 @@ impl Workspace {
         &mut self,
         pane: PaneId,
         (task, pass): (TaskId, Option<Pass>),
-        (depth, nodes): (Option<usize>, Option<usize>),
+        (limits, pick): ((Option<usize>, Option<usize>), Pick),
         reply: Sender<String>,
         cx: &mut Context<Self>,
     ) {
+        let (pick, (depth, nodes)) = picked(pick, limits);
         let defaults = ottospace_core::ax::Limits::default();
         let limits = ottospace_core::ax::Limits {
             depth: depth.map_or(defaults.depth, |d| d.min(defaults.depth)),
@@ -614,7 +648,7 @@ impl Workspace {
             let answer = match read {
                 _ if !seeing => control::error("agent mode went off on this pane while it was read"),
                 Err(why) => control::error(&why),
-                Ok((tree, url)) => read_answer(pane, Some(task), (window, millis, tree), url),
+                Ok((tree, url)) => read_answer(pane, Some(task), (window, millis, tree), url, pick),
             };
             let _ = reply.send(answer);
         })

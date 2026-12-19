@@ -228,6 +228,8 @@ export interface CookieImportDrawn {
   sources: number;
   source: number;
   sites: number;
+  /** Sites the filter shows. */
+  shown: number;
   ticked: number;
   said: string | null;
 }
@@ -1717,7 +1719,7 @@ export type PickItem =
 /** The text field that has the keyboard. Offsets are UTF-16 units: JavaScript string indexes. */
 export interface Field {
   /** Whose it is: the new-task line, the picker's filter, a mark's name, a note on a capture, or a native conversation's composer (`talk`). */
-  of: "compose" | "picker" | "palette" | "clone" | "inspector" | "mark" | "workbook" | "tab" | "task" | "worktree" | "note" | "talk" | "btw" | "bug" | "slot" | "comment";
+  of: "compose" | "picker" | "palette" | "clone" | "cookie" | "inspector" | "mark" | "workbook" | "tab" | "task" | "worktree" | "note" | "talk" | "btw" | "bug" | "slot" | "comment";
   text: string;
   cursor: number;
   /** Start and end, in text order. Equal: only a cursor. */
@@ -1954,6 +1956,8 @@ export interface Finish {
   snooze: boolean;
   /** "Hit a usage limit · Try another account" shows: a turn failed on the account's limit and `account_switch` names its runner; the chat goes on in a new process. */
   restart: boolean;
+  /** "Hit a usage limit · Set account_switch …" shows: a turn failed on the account's limit and no `account_switch` names its runner. */
+  unset: boolean;
   /** Done's tip: what Done does with the task's worktree ("… · Removes worktree fix-login, unless it has changes"); null for a session. */
   tip: string | null;
   rects: {
@@ -3107,8 +3111,16 @@ export interface Snapshot {
    * 600 ms): cells (row, first column, last column) or the pane's border (`ring`). Else null. */
   clip_lights: { cells: Array<[number, number, number]>; ring: boolean } | null;
   /** Test runs only: Ask's panel while open: its line (`said`), whether it waits for the
-   * dispatcher, and its proposal (the dispatcher's decision, carried out on ↵). Else null. */
-  ask_bar: { said: string | null; waiting: boolean; proposal: Record<string, unknown> | null } | null;
+   * dispatcher, its proposal (the dispatcher's decision, carried out on ↵), and the keys it takes
+   * now. Else null. */
+  ask_bar: {
+    said: string | null;
+    waiting: boolean;
+    proposal: Record<string, unknown> | null;
+    keys: { escape: boolean; enter: boolean; send: boolean };
+  } | null;
+  /** Test runs only: where Ask's card is drawn (`panel`), while Ask is open. Else null. */
+  ask_rects: { panel: Rect | null } | null;
   /** The marks, in the user's order. */
   marks: Mark[];
   /** The name of the mark just taken off, while the Marks section offers to put it back. */
@@ -3425,17 +3437,42 @@ export interface EvidenceRow {
   /** The checkout had uncommitted changes then. */
   dirty: boolean;
   at: number;
+  /** What it is of: a newer of its kind, subject and role replaces it. Null: its file's name. */
+  subject: string | null;
+  role: EvidenceRole | null;
+  /** `tests`: the counts read from its log; null: none read. */
+  verdict: EvidenceVerdict | null;
   /** Listed only: against the checkout's tracked files now. */
   status?: EvidenceStatus;
 }
 
-export type EvidenceKind = "tests" | "screenshot" | "demo";
+export type EvidenceKind = "tests" | "screenshot" | "demo" | "html" | "snippet";
+export type EvidenceRole = "before" | "after";
 export type EvidenceStatus = "current" | "stale" | "missing" | "unknown";
+export type EvidencePlace = "shown" | "held" | "hidden" | "stale" | "missing";
 
-/** `task_evidence`'s reply with `path`: what was kept. */
+export interface EvidenceVerdict {
+  passed: number;
+  failed: number;
+}
+
+/** What the task's brief shows of its evidence, by `n`. */
+export interface EvidenceShelf {
+  /** One `n`, or a pair's before and after. */
+  see: number[];
+  check: number | null;
+  /** The check's verdict has failures. */
+  failing: boolean;
+  understand: number | null;
+  snippet: number | null;
+  /** How many of the newest of their subject are stale. */
+  stale: number;
+}
+
+/** `task_evidence`'s reply with `path` or `text`: what was kept, and where it landed. */
 export interface EvidenceAttachReply {
   ok: true;
-  evidence: EvidenceRow;
+  evidence: EvidenceRow & { shelf: EvidencePlace; replaced: number[] };
 }
 
 /** `task_evidence`'s reply without `path`: the task's, each with its status. */
@@ -3445,6 +3482,7 @@ export interface EvidenceListReply {
   /** The checkout's `HEAD` now; null: none. */
   head: string | null;
   evidence: EvidenceRow[];
+  shelf: EvidenceShelf;
 }
 
 /** `task_new`'s reply. */
@@ -3752,6 +3790,10 @@ export interface AppReadArgs {
   pane: PaneId;
   depth?: number;
   nodes?: number;
+  /** A web node's `ref`: its subtree alone. Not with `query`. */
+  root?: number;
+  /** Part of a node's name, any case: the first such node's subtree. */
+  query?: string;
 }
 /** Which mark: by its `name` or by its `key`, one of them. */
 export interface MarkRefArgs {

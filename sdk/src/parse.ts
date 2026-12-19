@@ -231,6 +231,8 @@ import type {
   EvidenceRow,
   EvidenceAttachReply,
   EvidenceListReply,
+  EvidenceShelf,
+  EvidenceVerdict,
   TaskReply,
   TaskRow,
   RunFold,
@@ -2371,7 +2373,7 @@ function pickItem(value: unknown, at: string): PickItem {
 
 function field(value: unknown, at: string): Field {
   const o = fields(value, at);
-  const owners = ["compose", "picker", "palette", "clone", "inspector", "mark", "workbook", "tab", "task", "worktree", "note", "talk", "btw", "bug", "slot", "comment"];
+  const owners = ["compose", "picker", "palette", "clone", "cookie", "inspector", "mark", "workbook", "tab", "task", "worktree", "note", "talk", "btw", "bug", "slot", "comment"];
   if (typeof o.of !== "string" || !owners.includes(o.of)) {
     throw wrong(`${at}.of`, "compose, picker, mark, workbook, note or talk", o.of);
   }
@@ -2613,6 +2615,7 @@ function finish(value: unknown, at: string): Finish {
     done: bool(o.done, `${at}.done`),
     snooze: bool(o.snooze, `${at}.snooze`),
     restart: bool(o.restart, `${at}.restart`),
+    unset: bool(o.unset, `${at}.unset`),
     tip: orNull(str)(o.tip, `${at}.tip`),
     rects: {
       done: orNull(rect)(r.done, `${at2}.done`),
@@ -2692,6 +2695,7 @@ function cookieImportDrawn(value: unknown, at: string): CookieImportDrawn {
     sources: num(o.sources, `${at}.sources`),
     source: num(o.source, `${at}.source`),
     sites: num(o.sites, `${at}.sites`),
+    shown: num(o.shown, `${at}.shown`),
     ticked: num(o.ticked, `${at}.ticked`),
     said: orNull(str)(o.said, `${at}.said`),
   };
@@ -3652,8 +3656,17 @@ export function snapshot(value: unknown): Snapshot {
         said: orNull(str)(bar.said, `${at}.said`),
         waiting: bool(bar.waiting, `${at}.waiting`),
         proposal: orNull(fields)(bar.proposal, `${at}.proposal`),
+        keys: ((keys) => ({
+          escape: bool(keys.escape, `${at}.keys.escape`),
+          enter: bool(keys.enter, `${at}.keys.enter`),
+          send: bool(keys.send, `${at}.keys.send`),
+        }))(fields(bar.keys, `${at}.keys`)),
       };
     })(o.ask_bar, "ask_bar"),
+    ask_rects: orNull((value, at) => ({ panel: orNull(rect)(fields(value, at).panel, `${at}.panel`) }))(
+      o.ask_rects,
+      "ask_rects",
+    ),
     marks: list(mark)(o.marks, "marks"),
     mark_removed: orNull(str)(o.mark_removed, "mark_removed"),
     unfilled: list((value, at) => {
@@ -3896,13 +3909,16 @@ function evidenceRow(value: unknown, at: string): EvidenceRow {
   const o = fields(value, at);
   const row: EvidenceRow = {
     n: num(o.n, `${at}.n`),
-    kind: oneOf(["tests", "screenshot", "demo"] as const, "an evidence kind")(o.kind, `${at}.kind`),
+    kind: oneOf(["tests", "screenshot", "demo", "html", "snippet"] as const, "an evidence kind")(o.kind, `${at}.kind`),
     summary: str(o.summary, `${at}.summary`),
     name: str(o.name, `${at}.name`),
     path: str(o.path, `${at}.path`),
     commit: orNull(str)(o.commit, `${at}.commit`),
     dirty: bool(o.dirty, `${at}.dirty`),
     at: num(o.at, `${at}.at`),
+    subject: orNull(str)(o.subject, `${at}.subject`),
+    role: orNull(oneOf(["before", "after"] as const, "a role"))(o.role, `${at}.role`),
+    verdict: orNull(evidenceVerdict)(o.verdict, `${at}.verdict`),
   };
   if (o.status !== undefined) {
     row.status = oneOf(["current", "stale", "missing", "unknown"] as const, "a status")(o.status, `${at}.status`);
@@ -3910,8 +3926,33 @@ function evidenceRow(value: unknown, at: string): EvidenceRow {
   return row;
 }
 
+function evidenceVerdict(value: unknown, at: string): EvidenceVerdict {
+  const o = fields(value, at);
+  return { passed: num(o.passed, `${at}.passed`), failed: num(o.failed, `${at}.failed`) };
+}
+
+function evidenceShelf(value: unknown, at: string): EvidenceShelf {
+  const o = fields(value, at);
+  return {
+    see: list(num)(o.see, `${at}.see`),
+    check: orNull(num)(o.check, `${at}.check`),
+    failing: bool(o.failing, `${at}.failing`),
+    understand: orNull(num)(o.understand, `${at}.understand`),
+    snippet: orNull(num)(o.snippet, `${at}.snippet`),
+    stale: num(o.stale, `${at}.stale`),
+  };
+}
+
 export function evidenceAttachReply(value: unknown): EvidenceAttachReply {
-  return { ok: true, evidence: evidenceRow(fields(value, "reply").evidence, "evidence") };
+  const o = fields(fields(value, "reply").evidence, "evidence");
+  return {
+    ok: true,
+    evidence: {
+      ...evidenceRow(o, "evidence"),
+      shelf: oneOf(["shown", "held", "hidden", "stale", "missing"] as const, "a place")(o.shelf, "evidence.shelf"),
+      replaced: list(num)(o.replaced, "evidence.replaced"),
+    },
+  };
 }
 
 export function evidenceListReply(value: unknown): EvidenceListReply {
@@ -3921,6 +3962,7 @@ export function evidenceListReply(value: unknown): EvidenceListReply {
     task: num(o.task, "task"),
     head: orNull(str)(o.head, "head"),
     evidence: list(evidenceRow)(o.evidence, "evidence"),
+    shelf: evidenceShelf(o.shelf, "shelf"),
   };
 }
 

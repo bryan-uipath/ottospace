@@ -3669,7 +3669,47 @@ fn task_evidence_keeps_a_copy_at_its_commit_and_says_when_it_is_stale_or_missing
     let mut dead = attach(&log, "tests");
     dead["pass"] = json!("0123456789abcdef0123456789abcdef");
     assert!(refused(dead).contains("no running agent"));
-    assert_eq!(otto.call(json!({"cmd": "task_evidence", "id": 1}))["evidence"].as_array().map(Vec::len), Some(3));
+
+    // The shelf: a before held until its after, a verdict read from the log (not the summary), a
+    // snippet's text kept as a file, a page; the stale one counted, the missing one not.
+    let shelf_attach = |name: &str, kind: &str, more: Value| {
+        let path = app.join("target").join(name);
+        std::fs::write(&path, if kind == "tests" { "test result: ok. 812 passed; 0 failed\n" } else { "x" }).unwrap();
+        let mut ask = attach(&path, kind);
+        ask.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        otto.call(ask)["evidence"].clone()
+    };
+    let before = shelf_attach("before.png", "screenshot", json!({"subject": "chart", "role": "before"}));
+    assert_eq!((&before["n"], &before["shelf"]), (&json!(4), &json!("held")));
+    let after = shelf_attach("after.png", "screenshot", json!({"subject": "chart", "role": "after"}));
+    assert_eq!(after["shelf"], "shown");
+    let tests = shelf_attach("run.log", "tests", json!({"summary": "all green, trust me"}));
+    assert_eq!(tests["verdict"], json!({"passed": 812, "failed": 0}));
+    let snippet = otto.call(json!({"cmd": "task_evidence", "id": 1, "kind": "snippet", "summary": "the 429 path",
+        "text": "if status == 429 {\n    retry();\n}"}))["evidence"]
+        .clone();
+    assert_eq!((&snippet["name"], &snippet["shelf"]), (&json!("snippet.txt"), &json!("shown")));
+    assert_eq!(
+        std::fs::read_to_string(snippet["path"].as_str().unwrap()).unwrap(),
+        "if status == 429 {\n    retry();\n}"
+    );
+    shelf_attach("retry-path.html", "html", json!({}));
+    let listed = otto.call(json!({"cmd": "task_evidence", "id": 1}));
+    assert_eq!(
+        listed["shelf"],
+        json!({"see": [4, 5], "check": 6, "failing": false, "understand": 8, "snippet": 7, "stale": 1})
+    );
+    // Refused: a snippet with a path, too long a snippet, a role on a log.
+    let snip = |text: &str| json!({"cmd": "task_evidence", "id": 1, "kind": "snippet", "summary": "x", "text": text});
+    assert!(
+        refused(json!({"cmd": "task_evidence", "id": 1, "kind": "snippet", "summary": "x", "path": log}))
+            .contains("no path")
+    );
+    assert!(refused(snip(&"line\n".repeat(7))).contains("at most 6 lines"));
+    let mut role = attach(&log, "tests");
+    role["role"] = json!("before");
+    assert!(refused(role).contains("a role is"));
+    assert_eq!(otto.call(json!({"cmd": "task_evidence", "id": 1}))["evidence"].as_array().map(Vec::len), Some(8));
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&home);
@@ -17497,6 +17537,101 @@ fn a_tasks_web_go_reaches_this_mac_in_chromium_never_the_local_network() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// A page server on 127.0.0.1 answering every path with `body`.
+fn page_server(body: &'static str) -> u16 {
+    use std::io::{BufRead, BufReader, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    // A thread each: Chromium may open a connection it sends nothing on.
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            std::thread::spawn(move || {
+                let mut line = String::new();
+                let mut reader = BufReader::new(&stream);
+                while reader.read_line(&mut line).is_ok_and(|n| n > 0) && line != "\r\n" {
+                    line.clear();
+                }
+                let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                let _ = (&stream).write_all((head + body).as_bytes());
+            });
+        }
+    });
+    port
+}
+
+/// In the web bundle (`OTTOSPACE_E2E_WEB_BIN`; without it, skipped) a task's `app_read` with `query`
+/// gives the subtree of the first node whose name has it, with `root` that of a node's `ref`; not both.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_tasks_app_read_gives_one_subtree_in_chromium() {
+    let Some(bin) = web_bin() else { return };
+    let port = page_server(
+        "<button>Made-up outside</button><section aria-label=\"Made-up panel\">\
+         <button>Made-up save</button><button>Made-up undo</button></section>",
+    );
+    let extra = [("FAKE_SAY_PASS", "1")];
+    let (root, record, mut env) = native_setup("app-read-pick", &[], &extra);
+    env.push(("OTTOSPACE_E2E_WEB".into(), "1".into()));
+    let pairs: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let otto = launch_web(&bin, "app-read-pick", &pairs);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "first >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    let file = record.join("pass");
+    otto.start_task(1);
+    let pass = otto.wait_for("its pass", |_| {
+        std::fs::read_to_string(&file).ok().filter(|t| t.ends_with('\n')).map(|t| t.trim().to_string())
+    });
+    let empty = otto.call(json!({"cmd": "split", "kind": "empty"}))["state"]["focused"].as_u64().unwrap();
+    otto.user_click(at(otto.bounds(&[empty])[0], 0.05, 0.5));
+    otto.user_key("cmd-b");
+    let keys: Vec<String> = format!("http://127.0.0.1:{port}/").chars().map(String::from).collect();
+    let page = otto.user_key(&format!("{} enter", keys.join(" ")))["state"]["focused"].as_u64().unwrap();
+    // One read a second per pane: each after the last's.
+    let read = |extra: Value| {
+        std::thread::sleep(Duration::from_millis(1100));
+        let mut line = json!({"cmd": "app_read", "pane": page, "pass": pass});
+        line.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        otto.raw(&line.to_string())
+    };
+    let names = |node: &Value| -> Vec<String> {
+        fn walk(node: &Value, out: &mut Vec<String>) {
+            out.extend(node["title"].as_str().map(str::to_string));
+            node["children"].as_array().into_iter().flatten().for_each(|child| walk(child, out));
+        }
+        let mut out = Vec::new();
+        walk(node, &mut out);
+        out
+    };
+    // The page's whole tree once it has loaded: the panel and what is outside it.
+    let whole = otto.wait_for("the page read", |_| {
+        let reply = read(json!({}));
+        names(&reply["captured"]["tree"]).contains(&"Made-up undo".to_string()).then_some(reply)
+    });
+    assert!(names(&whole["captured"]["tree"]).contains(&"Made-up outside".to_string()), "{whole}");
+    // By name, any case: the panel alone.
+    let panel = read(json!({"query": "MADE-UP PANEL"}));
+    let tree = &panel["captured"]["tree"];
+    assert_eq!(names(tree), ["Made-up panel", "Made-up save", "Made-up undo"], "{panel}");
+    assert_eq!(panel["captured"]["untrusted"], true);
+    // By ref: the save button alone; depth counts from it.
+    let save = tree["children"][0]["ref"].as_u64().unwrap();
+    let button = read(json!({"root": save}));
+    assert_eq!(names(&button["captured"]["tree"]), ["Made-up save"], "{button}");
+    let shallow = read(json!({"query": "made-up panel", "depth": 0}));
+    assert_eq!(names(&shallow["captured"]["tree"]), ["Made-up panel"], "{shallow}");
+    assert_eq!(shallow["captured"]["truncated"]["depth"], true, "{shallow}");
+    // Refused: both, or no node so named.
+    let refused = |reply: Value, part: &str| {
+        let error = reply["error"].as_str().unwrap_or_default().to_string();
+        assert!(reply["ok"] == false && error.contains(part), "{reply} has no {part:?}");
+    };
+    refused(read(json!({"root": save, "query": "made-up"})), "root or query, not both");
+    refused(read(json!({"query": "nowhere"})), "no node's name has the query");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// A made-up Chrome folder at `dir` (`OTTOSPACE_CHROME_HOME`): one profile whose cookie file
 /// (the columns the reader reads, values in plain text) holds 127.0.0.1's `sid=fresh`, its session
 /// cookie `tab=s` (no expiry), an expired cookie of it, and one of another site.
@@ -17556,7 +17691,7 @@ fn cookie_server() -> (u16, std::sync::Arc<std::sync::Mutex<Vec<(String, String)
 
 /// In the web bundle (`OTTOSPACE_E2E_WEB_BIN`; without it, skipped), the user's Import Sign-in
 /// from Chrome (the web pane's ⋯, `cookie_import`) on a made-up Chrome (`OTTOSPACE_CHROME_HOME`):
-/// the pane's site is ticked, Import writes its live cookies into the pane's profile and skips the
+/// the pane's site is ticked, a filter's Tick ticks and unticks the sites it shows, Import writes its live cookies into the pane's profile and skips the
 /// expired one, the pane's stale `sid` at another path goes, and the page reloads sending the
 /// imported ones alone. The session cookie outlives a restart. The toast says counts; the state
 /// never a site.
@@ -17609,6 +17744,13 @@ fn a_cookie_import_in_chromium_writes_the_ticked_sites_cookies_into_the_panes_pr
         (&json!(1), &json!(2), &json!(1)),
         "{listed}"
     );
+    // The filter: typed words show their sites; Tick ticks those shown, again unticks them; a hidden tick stays.
+    otto.user_key("o t h e r");
+    otto.wait_for("the filter", |o| (dialog(o)["shown"] == 1).then_some(()));
+    otto.user_click(at(otto.control("cookie:tick-shown"), 0.5, 0.5));
+    assert_eq!(dialog(&otto)["ticked"], 2);
+    otto.user_click(at(otto.control("cookie:tick-shown"), 0.5, 0.5));
+    assert_eq!(dialog(&otto)["ticked"], 1);
     let loads = got("/x/").len();
     otto.user_click(at(otto.control("cookie:import"), 0.5, 0.5));
     let toast = otto.wait_for("the import's toast", |o| {
@@ -21920,6 +22062,33 @@ fn a_turn_refused_by_its_limit_restarts_in_a_new_process() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// The same refused turn with no `account_switch`: the line says how to switch accounts, no link.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_turn_refused_by_its_limit_says_how_to_switch_accounts() {
+    const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003""#;
+    let limited = [
+        format!(r#"{{"type":"system","subtype":"init",{S},"model":"claude-opus-5-5","permissionMode":"default"}}"#),
+        format!(
+            r#"{{"type":"assistant",{S},"parent_tool_use_id":null,"message":{{"content":[{{"type":"text","text":"You've hit your 5-hour limit · resets 10:40pm"}}]}},"error":"rate_limit"}}"#
+        ),
+        r#"{"type":"result","subtype":"success","is_error":true,"result":"You've hit your 5-hour limit"}"#.into(),
+    ];
+    let (root, _record, mut env) = native_setup("limit-unset", &[("turn1.jsonl", limited.join("\n"))], &[]);
+    env.push(("FAKE_SESSIONS".into(), root.join("sessions/claude").to_str().unwrap().into()));
+    let otto = launch_env("limit-unset", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "plan the week >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    let finish = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["finish"].clone();
+    otto.start_task(1);
+    otto.wait_for("the hint", |o| (finish(o)["unset"] == true).then_some(()));
+    let f = finish(&otto);
+    assert_eq!((f["restart"].clone(), f["rects"]["offer_restart"].clone()), (json!(false), Value::Null));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// A task's agent ran here and ottospace quit. On the same home again: its agent ended with the
 /// app, it is gone on with by itself in the same session (`--resume <id>`), nothing says another
 /// terminal has it, and the user's message goes to it.
@@ -24201,8 +24370,9 @@ fn a_double_tap_of_cmd_returns_and_a_shortcut_does_not() {
     assert_eq!(send(double), 1);
 }
 
-/// With `ask` on, ⌘⌘ says anything: Ask listens, a second ⌘⌘ asks the words heard, and the
-/// dispatcher's answer is said. It never returns, nor brings the window forward.
+/// With `ask` on, ⌘⌘ says anything: Ask's card shows what it hears; a second ⌘⌘ asks the words,
+/// and the dispatcher's line shows, then closes by itself. Its proposal is sent on ↵; Esc while it
+/// listens drops the words and closes it. It never returns, nor brings the window forward.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_double_tap_of_cmd_says_anything_into_ask() {
@@ -24210,7 +24380,12 @@ fn a_double_tap_of_cmd_says_anything_into_ask() {
     let fixture = support::temp(&format!("ottospace-e2e-say-fixture-{}", std::process::id()));
     std::fs::write(&fixture, "{\"after_ms\":50,\"settled\":\"what is next?\"}\n").unwrap();
     let router = support::temp(&format!("ottospace-e2e-say-router-{}", std::process::id()));
-    let script = "#!/bin/sh\ncase \"$(cat)\" in\n  *'<words>what is next?</words>'*) echo '{\"do\":\"reply\",\"task\":null,\"text\":\"Nothing waits.\"}' ;;\n  *) echo 'no' ;;\nesac\n";
+    let count = support::temp(&format!("ottospace-e2e-say-count-{}", std::process::id()));
+    // The first ask a reply; the next, a task in the router's words: a proposal.
+    let script = format!(
+        "#!/bin/sh\ncat >/dev/null\nn=$(cat '{count}' 2>/dev/null || echo 0); echo $((n+1)) > '{count}'\ncase $n in\n  0) echo '{{\"do\":\"reply\",\"task\":null,\"text\":\"Nothing waits.\"}}' ;;\n  *) echo '{{\"do\":\"new_task\",\"title\":\"Repair sign-in\",\"text\":\"Repair the sign-in flow\"}}' ;;\nesac\n",
+        count = count.display()
+    );
     std::fs::write(&router, script).unwrap();
     std::fs::set_permissions(&router, std::fs::Permissions::from_mode(0o755)).unwrap();
     let env = [
@@ -24223,22 +24398,61 @@ fn a_double_tap_of_cmd_says_anything_into_ask() {
         let taps = json!([{"at": at, "cmd": true}, {"at": at + 80, "cmd": false}, {"at": at + 200, "cmd": true}, {"at": at + 270, "cmd": false}]);
         otto.call(json!({"cmd": "modifier_flags", "changes": taps}))
     };
+    let ask = |o: &Otto| o.call(json!({"cmd": "state"}))["ask_bar"].clone();
     let on = double(1000);
     assert_eq!(on["counts"]["double_cmds"], 1);
     let dictation = &on["state"]["dictation"];
     assert_eq!((&dictation["target"], &dictation["press"]), (&json!("ask"), &json!("hands_free")), "{dictation}");
-    assert!(!on["ask_bar"].is_null(), "Ask opened");
+    assert_eq!(on["ask_bar"]["keys"], json!({"escape": true, "enter": true, "send": false}), "{}", on["ask_bar"]);
+    let card = on["ask_rects"]["panel"].as_array().cloned().unwrap_or_default();
+    assert!(card.len() == 4 && card[2].as_f64() > Some(300.), "the card is drawn: {}", on["ask_rects"]);
     std::thread::sleep(Duration::from_millis(300));
     assert!(!otto.call(json!({"cmd": "state"})).to_string().contains("what is next"), "the words reached the state");
     double(3000);
-    let said = otto.wait_for("the dispatcher's reply", |o| {
-        let ask = o.call(json!({"cmd": "state"}))["ask_bar"].clone();
-        (ask["said"] == "Nothing waits.").then_some(ask)
-    });
-    assert_eq!(said["waiting"], false, "{said}");
+    let said = otto.wait_for("the dispatcher's reply", |o| Some(ask(o)).filter(|a| a["said"] == "Nothing waits."));
+    // A line alone takes no key, and closes by itself.
+    assert_eq!(
+        (&said["waiting"], &said["keys"]),
+        (&json!(false), &json!({"escape": false, "enter": false, "send": false})),
+        "{said}"
+    );
+    otto.wait_for("the line to close", |o| ask(o).is_null().then_some(()));
+    assert!(otto.call(json!({"cmd": "state"}))["ask_rects"].is_null());
+
+    // The router's words: proposed; ⌘↵ from another app armed once it has shown; filed on ↵.
+    double(10_000);
+    double(12_000);
+    let proposed = otto.wait_for("the proposal armed", |o| Some(ask(o)).filter(|a| a["keys"]["send"] == true));
+    assert_eq!(proposed["keys"], json!({"escape": true, "enter": true, "send": true}), "{proposed}");
+    // A client's ↵ sends nothing: it goes on, as to any terminal.
+    let client = otto.call(json!({"cmd": "key", "keys": "enter"}));
+    assert!(!client["ask_bar"]["proposal"].is_null(), "{}", client["ask_bar"]);
+    let sent = otto.call(json!({"cmd": "key", "keys": "enter", "as": "user"}));
+    assert_eq!(sent["ask_bar"]["said"], "Filing Repair sign-in…", "{}", sent["ask_bar"]);
+    let tasks = |o: &Otto| o.call(json!({"cmd": "state"}))["state"]["tasks"]["list"].as_array().cloned().unwrap();
+    otto.wait_for("the task filed", |o| tasks(o).into_iter().find(|t| t["title"] == "Repair sign-in"));
+
+    // Esc while it listens: nothing is asked, and Ask closes.
+    double(20_000);
+    std::thread::sleep(Duration::from_millis(200));
+    let dropped = otto.call(json!({"cmd": "key", "keys": "escape", "as": "user"}));
+    assert!(dropped["ask_bar"].is_null(), "{}", dropped["ask_bar"]);
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(std::fs::read_to_string(&count).unwrap().trim(), "2", "a dropped ask reached the router");
+
+    // ⌘⌘ on a proposal listens at once in its place: the proposal dropped.
+    double(30_000);
+    double(32_000);
+    otto.wait_for("another proposal", |o| Some(ask(o)).filter(|a| !a["proposal"].is_null()));
+    let listening = double(40_000);
+    assert_eq!(listening["state"]["dictation"]["target"], "ask", "{}", listening["state"]["dictation"]);
+    assert!(listening["ask_bar"]["proposal"].is_null(), "{}", listening["ask_bar"]);
+    let closed = otto.call(json!({"cmd": "key", "keys": "escape", "as": "user"}));
+    assert!(closed["ask_bar"].is_null(), "{}", closed["ask_bar"]);
     drop(otto);
-    let _ = std::fs::remove_file(&fixture);
-    let _ = std::fs::remove_file(&router);
+    for path in [&fixture, &router, &count] {
+        let _ = std::fs::remove_file(path);
+    }
 }
 
 /// A change of the displays (a laptop taken off its monitors) has the shell kick GPUI to draw
