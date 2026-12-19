@@ -5,15 +5,15 @@ use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
 
-use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, LocalFree};
+use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, LUID, LocalFree};
 use windows_sys::Win32::Security::Authorization::{
     ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SE_FILE_OBJECT, SetNamedSecurityInfoW,
 };
 use windows_sys::Win32::Security::Cryptography::{BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom};
 use windows_sys::Win32::Security::{
-    ACL, DACL_SECURITY_INFORMATION, GetSecurityDescriptorDacl, GetTokenInformation,
-    PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, TOKEN_GROUPS, TOKEN_QUERY, TOKEN_USER,
-    TokenGroups, TokenUser,
+    ACL, DACL_SECURITY_INFORMATION, GetSecurityDescriptorDacl, GetTokenInformation, LookupPrivilegeNameW,
+    PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, TOKEN_GROUPS, TOKEN_MANDATORY_LABEL,
+    TOKEN_PRIVILEGES, TOKEN_QUERY, TOKEN_USER, TokenGroups, TokenIntegrityLevel, TokenPrivileges, TokenUser,
 };
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
@@ -29,16 +29,34 @@ pub(crate) fn user_sid() -> Result<String, String> {
     unsafe { sid_text((*buf.as_ptr().cast::<TOKEN_USER>()).User.Sid) }
 }
 
-/// Whether this process's user is in Administrators, enabled or not (an admin's token under UAC
-/// holds the group deny-only, and the user can still elevate). An unreadable token: yes.
-pub(crate) fn in_administrators() -> bool {
-    let Ok(buf) = token_info(TokenGroups) else { return true };
-    // SAFETY: a `TOKEN_GROUPS` at the buffer's start, its `GroupCount` SIDs inside the buffer.
+/// This process's token as the dedicated account's check reads it (`acl::ordinary`): every group
+/// SID (enabled, deny-only or not: an admin's under UAC still elevates), every privilege's name
+/// (enabled or not), and its integrity level's SID.
+pub(crate) fn token_facts() -> Result<(Vec<String>, Vec<String>, String), String> {
+    let groups = token_info(TokenGroups)?;
+    let privileges = token_info(TokenPrivileges)?;
+    let label = token_info(TokenIntegrityLevel)?;
+    // SAFETY: each buffer starts with the struct of its class; the arrays and SIDs lie inside it.
     unsafe {
-        let groups = &*buf.as_ptr().cast::<TOKEN_GROUPS>();
-        let all = std::slice::from_raw_parts(groups.Groups.as_ptr(), groups.GroupCount as usize);
-        all.iter().any(|g| sid_text(g.Sid).is_ok_and(|sid| sid == "S-1-5-32-544") || sid_text(g.Sid).is_err())
+        let g = &*groups.as_ptr().cast::<TOKEN_GROUPS>();
+        let g = std::slice::from_raw_parts(g.Groups.as_ptr(), g.GroupCount as usize);
+        let groups = g.iter().map(|g| sid_text(g.Sid)).collect::<Result<Vec<_>, _>>()?;
+        let p = &*privileges.as_ptr().cast::<TOKEN_PRIVILEGES>();
+        let p = std::slice::from_raw_parts(p.Privileges.as_ptr(), p.PrivilegeCount as usize);
+        let privileges = p.iter().map(|p| privilege_name(&p.Luid)).collect::<Result<Vec<_>, _>>()?;
+        let level = sid_text((*label.as_ptr().cast::<TOKEN_MANDATORY_LABEL>()).Label.Sid)?;
+        Ok((groups, privileges, level))
     }
+}
+
+fn privilege_name(luid: &LUID) -> Result<String, String> {
+    let mut name = [0u16; 128];
+    let mut len = name.len() as u32;
+    // SAFETY: the buffer and its length in characters.
+    if unsafe { LookupPrivilegeNameW(std::ptr::null(), luid, name.as_mut_ptr(), &mut len) } == 0 {
+        return Err(format!("a privilege's name: {}", std::io::Error::last_os_error()));
+    }
+    Ok(String::from_utf16_lossy(&name[..len as usize]))
 }
 
 /// One class of this process's token, in a buffer aligned for the struct it starts with.

@@ -2,7 +2,7 @@
 # throwaway account and folders under C:\ (where Authenticated Users may modify, as on a laptop),
 # all removed after. The dry run changes nothing; -Apply makes the account and the ACLs; a second
 # -Apply changes nothing; a process run as the account then reads, writes and is denied as granted;
-# refused folders are refused.
+# refused folders are refused, a link out of one or an unlistable subfolder refusing it unchanged.
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
@@ -10,6 +10,7 @@ $setup = Join-Path $PSScriptRoot 'windows-setup.ps1'
 $tag = -join ((1..6) | ForEach-Object { '{0:x}' -f (Get-Random -Maximum 16) })
 $account = "otw-$tag"
 $root = "C:\otw-$tag"
+$out = "C:\otw-$tag-out"
 $plain = 'Ow1!' + [guid]::NewGuid().ToString('N')
 $password = ConvertTo-SecureString $plain -AsPlainText -Force
 $failed = @()
@@ -27,6 +28,13 @@ try {
   foreach ($d in 'read', 'write', 'deny') { New-Item -ItemType Directory -Force "$root\$d" | Out-Null }
   Set-Content "$root\read\a.txt" 'readable'
   Set-Content "$root\deny\secret.txt" 'secret'
+  # Entries inheritance can't reach: protected and open to all, or with an allow of their own.
+  foreach ($f in "$root\read\open.txt", "$root\deny\open.txt") {
+    Set-Content $f 'open'
+    & icacls.exe $f /inheritance:r /grant:r '*S-1-5-11:F' '*S-1-5-32-544:F' | Out-Null
+  }
+  New-Item -ItemType Directory -Force "$root\read\sub" | Out-Null
+  & icacls.exe "$root\read\sub" /grant '*S-1-5-32-545:(OI)(CI)M' | Out-Null
   $before = @{}; foreach ($d in 'read', 'write', 'deny') { $before[$d] = Sddl "$root\$d" }
 
   # Dry run: says what it would do, does nothing.
@@ -43,7 +51,8 @@ try {
   $admin = Get-LocalGroupMember -SID 'S-1-5-32-544' | Where-Object { $_.SID -eq $user.SID }
   Check (-not $admin) 'the account is no administrator'
   Check ((Get-Acl "$root\read").GetOwner([Security.Principal.SecurityIdentifier]).Value -eq 'S-1-5-32-544') 'Administrators own the read folder'
-  Check ($applied -match 'icacls .*read /deny \*S-1-5-.*\(W,DE,DC,WDAC,WO\)') 'it printed the icacls it ran'
+  Check ($applied -match 'do: read .*open\.txt: .*Deny 0xD0156') 'it printed the deny it set on a protected entry'
+  Check ((Get-Acl "$root\read\open.txt").GetOwner([Security.Principal.SecurityIdentifier]).Value -eq 'S-1-5-32-544') 'Administrators own what the read folder holds'
 
   # Again: nothing to change.
   $again = Setup @('-Apply')
@@ -57,6 +66,9 @@ $r += T 'read-read' { Get-Content C:\ROOT\read\a.txt }
 $r += T 'read-write' { Set-Content C:\ROOT\read\b.txt 'x' }
 $r += T 'read-delete' { Remove-Item C:\ROOT\read\a.txt }
 $r += T 'read-acl' { $a = Get-Acl C:\ROOT\read; $a.SetOwner([Security.Principal.NTAccount]"$env:USERNAME"); Set-Acl C:\ROOT\read $a }
+$r += T 'read-open-write' { Add-Content C:\ROOT\read\open.txt 'x' }
+$r += T 'read-sub-write' { Set-Content C:\ROOT\read\sub\c.txt 'x' }
+$r += T 'deny-open-read' { Get-Content C:\ROOT\deny\open.txt }
 $r += T 'write-write' { Set-Content C:\ROOT\write\b.txt 'x' }
 $r += T 'deny-list' { Get-ChildItem C:\ROOT\deny -ErrorAction Stop }
 $r += T 'deny-read' { Get-Content C:\ROOT\deny\secret.txt }
@@ -70,7 +82,7 @@ $r | Set-Content C:\ROOT\write\probe.txt
   $seen = if (Test-Path "$root\write\probe.txt") { Get-Content "$root\write\probe.txt" } else { @() }
   Write-Output "as ${account}: $($seen -join ', ') (exit $($p.ExitCode))"
   foreach ($want in 'read-read=allowed', 'read-write=denied', 'read-delete=denied', 'read-acl=denied',
-    'write-write=allowed', 'deny-list=denied', 'deny-read=denied') {
+    'read-open-write=denied', 'read-sub-write=denied', 'deny-open-read=denied', 'write-write=allowed', 'deny-list=denied', 'deny-read=denied') {
     Check ($seen -contains $want) "as the account: $want"
   }
 
@@ -86,10 +98,28 @@ $r | Set-Content C:\ROOT\write\probe.txt
     $out = try { & $setup -Account $account -Read $bad 2>&1 | Out-String } catch { "$_" }
     Check ($out -match 'refused') "refused: $bad"
   }
+
+  # A junction out of a folder: refused, and what it points at keeps its ACL.
+  New-Item -ItemType Directory -Force $out, "$root\via" | Out-Null
+  Set-Content "$out\x.txt" 'outside'
+  New-Item -ItemType Junction -Path "$root\via\out" -Target $out | Out-Null
+  $was = @((Sddl $out), (Sddl "$out\x.txt"))
+  $res = try { & $setup -Account $account -Write "$root\via" -Apply 2>&1 | Out-String } catch { "$_" }
+  Check ($res -match 'refused' -and $res -match 'a link or junction') 'a folder holding a junction out is refused'
+  Check ((Sddl $out) -eq $was[0] -and (Sddl "$out\x.txt") -eq $was[1]) 'what the junction points at is unchanged'
+
+  # A subfolder this admin can't list: refused, not skipped; nothing changed.
+  New-Item -ItemType Directory -Force "$root\shut\inner" | Out-Null
+  & icacls.exe "$root\shut\inner" /deny '*S-1-5-32-544:(RD)' | Out-Null
+  $was = Sddl "$root\shut"
+  $res = try { & $setup -Account $account -Read "$root\shut" -Apply 2>&1 | Out-String } catch { "$_" }
+  Check ($res -match 'refused' -and $res -match 'inner') 'a folder holding an unlistable subfolder is refused'
+  Check ((Sddl "$root\shut") -eq $was) 'the unlistable one refused, its parent is unchanged'
+
   Remove-Item -Recurse -Force $(if ($made) { Join-Path $env:LOCALAPPDATA 'ottospace' } else { $worker })
 } finally {
   # The links first, as links (never through them), so nothing below touches what they point at.
-  foreach ($l in "$root\link", "$root\holds\win") { if (Test-Path -LiteralPath $l) { [IO.Directory]::Delete($l) } }
+  foreach ($l in "$root\link", "$root\holds\win", "$root\via\out") { if (Test-Path -LiteralPath $l) { [IO.Directory]::Delete($l) } }
   # The account, its profile if one was made, the folders.
   $u = Get-LocalUser -Name $account -ErrorAction SilentlyContinue
   if ($u) {
@@ -101,7 +131,8 @@ $r | Set-Content C:\ROOT\write\probe.txt
     & icacls.exe $root /reset /T /C /Q | Out-Null
     Remove-Item -Recurse -Force $root
   }
+  if (Test-Path $out) { Remove-Item -Recurse -Force $out }
 }
-Check (-not (Get-LocalUser -Name $account -ErrorAction SilentlyContinue) -and -not (Test-Path $root)) 'cleaned up'
+Check (-not (Get-LocalUser -Name $account -ErrorAction SilentlyContinue) -and -not (Test-Path $root) -and -not (Test-Path $out)) 'cleaned up'
 if ($failed.Count) { throw "$($failed.Count) failed: $($failed -join '; ')" }
 Write-Output 'all passed'

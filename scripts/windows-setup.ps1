@@ -10,12 +10,13 @@
   -Create makes the account if it is missing (local, in Users, never in Administrators); its password
   is asked, or given as -Password. An account in Administrators, or not a local one, is refused.
 
-  Each folder must exist and neither be nor hold a link. Read folders: this account may read; every write is denied
-  (also delete, its permissions and owner), and Administrators own all it holds, so the account
-  cannot give itself write (the owners of a deny folder's files are left as they are). Write folders: it may change them (Modify). Deny folders (your own
-  working trees, say): it reaches nothing in them. The account's own explicit entries under each
-  folder are removed first. Refused: a drive's root, Windows, Program Files, the Users folder, a
-  profile's root, and any folder holding worker data (an `ottospace` folder under a profile's
+  Each folder must exist; it is walked entry by entry, never through a link, and refused if it holds
+  a link or anything unreadable. Read folders: this account may read; every write is denied (also
+  delete, its permissions and owner), and Administrators own all it holds, so the account cannot
+  give itself write. Write folders: it may change them (Modify). Deny folders (your own working
+  trees, say): it reaches nothing in them. Below each folder, the account's own entries are removed,
+  except a deny on any entry inheritance can't reach (protected, or with an allow of its own).
+  Refused: a drive's root, Windows, Program Files, the Users folder, a profile's root, and any folder holding worker data (an `ottospace` folder under a profile's
   AppData\Local) or inside it.
 
   The worker's home is the account's own %LOCALAPPDATA%\ottospace\worker: its profile is made at its
@@ -100,48 +101,75 @@ function Folder([string] $path) {
   if (-not $item -or -not $item.PSIsContainer) { Refuse "$path is not a folder" }
   if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { Refuse "$path is a link or junction" }
   $full = $item.FullName.TrimEnd('\')
-  if ($full -match '^[A-Za-z]:$' -or $full.StartsWith('\\')) { Refuse "$full is a drive's root or a share" }
+  if ($full -notmatch '^[A-Za-z]:\\' -or $full -match '^[A-Za-z]:$') { Refuse "$full is a drive's root or a share" }
   foreach ($n in $never) { if ($full -ieq $n) { Refuse "$full is a system or profile folder" } }
   foreach ($d in $workerData) {
     if ((Inside $full $d) -or (Inside $d $full)) { Refuse "$full holds worker data or is in it ($d)" }
   }
-  # icacls /T would carry its changes through a link to wherever it points.
-  $link = Get-ChildItem -LiteralPath $full -Recurse -Force -Attributes ReparsePoint -ErrorAction SilentlyContinue |
-    Select-Object -First 1
-  if ($link) { Refuse "$full holds a link or junction ($($link.FullName)): remove it first" }
   return $full
 }
 
-# What each kind sets on the folder itself, inherited by all it holds: (kind, rights, inheritance).
-$want = @{
-  read  = @(@('Allow', 'ReadAndExecute'), @('Deny', 'Write, Delete, DeleteSubdirectoriesAndFiles, ChangePermissions, TakeOwnership'))
-  write = @(@('Allow', 'Modify'))
-  deny  = @(@('Deny', 'FullControl'))
-}
-# The same as icacls sets it, one call each.
-$grants = @{
-  read  = @(@('/grant:r', '*{0}:(OI)(CI)RX'), @('/deny', '*{0}:(OI)(CI)(W,DE,DC,WDAC,WO)'))
-  write = @(, @('/grant:r', '*{0}:(OI)(CI)M'))
-  deny  = @(, @('/deny', '*{0}:(OI)(CI)F'))
+# Everything a folder holds, walked by hand, never through a link: a link, an entry outside the
+# folder, or anything unreadable refuses the folder, so nothing is skipped and nothing changed.
+$MaxEntries = 200000
+function Walk([string] $full) {
+  $items = New-Object Collections.Generic.List[IO.FileSystemInfo]
+  $bad = New-Object Collections.Generic.List[string]
+  $stack = New-Object Collections.Generic.Stack[IO.DirectoryInfo]
+  $top = New-Object IO.DirectoryInfo $full
+  $items.Add($top); $stack.Push($top)
+  while ($stack.Count -and $bad.Count -lt 20) {
+    $dir = $stack.Pop()
+    try { $kids = $dir.GetFileSystemInfos() } catch { $bad.Add("$($dir.FullName): $($_.Exception.Message)"); continue }
+    foreach ($k in $kids) {
+      if (-not (Inside $full $k.FullName) -or $k.FullName.Contains('\..\')) { $bad.Add("$($k.FullName): outside $full"); continue }
+      if ($k.Attributes -band [IO.FileAttributes]::ReparsePoint) { $bad.Add("$($k.FullName): a link or junction"); continue }
+      $items.Add($k)
+      if ($k -is [IO.DirectoryInfo]) { $stack.Push($k) }
+    }
+    if ($items.Count -gt $MaxEntries) { $bad.Add("$full holds more than $MaxEntries entries"); break }
+  }
+  if ($bad.Count) { Refuse "$full`: remove or fix these first:`n  $($bad -join "`n  ")" }
+  return $items
 }
 
-function Explicit([string] $path, [string] $sid) {
-  if (-not $sid) { return @() }
-  (Get-Acl -LiteralPath $path).Access | Where-Object {
-    $id = try { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value } catch { $null }
-    -not $_.IsInherited -and $id -eq $sid
-  } | ForEach-Object {
-    $ok = $_.InheritanceFlags -eq 'ContainerInherit, ObjectInherit' -and $_.PropagationFlags -eq 'None'
-    "$($_.AccessControlType)|$($_.FileSystemRights)|$ok"
-  } | Sort-Object
+# Rights as masks, Synchronize left out (.NET adds it to allows, drops it from denies).
+$RX = 0x200A9
+$Modify = 0x301BF
+$Full = 0xF01FF
+# Write, append, attributes, delete, delete children, change permissions, take ownership.
+$Writes = 0x2 -bor 0x4 -bor 0x10 -bor 0x40 -bor 0x100 -bor 0x10000 -bor 0x40000 -bor 0x80000
+# The account's explicit entries each kind wants: on the folder (inherited by all it holds), and on
+# an entry inheritance can't reach (its DACL protected, or an explicit allow of its own, which would
+# come before an inherited deny). A write folder's such entries just stay closed to the account.
+$onFolder = @{ read = @(@('Allow', $RX), @('Deny', $Writes)); write = @(, @('Allow', $Modify)); deny = @(, @('Deny', $Full)) }
+$onEntry = @{ read = @(, @('Deny', $Writes)); write = @(); deny = @(, @('Deny', $Full)) }
+
+function Flags([IO.FileSystemInfo] $i) {
+  if ($i -is [IO.DirectoryInfo]) { 'ContainerInherit, ObjectInherit' } else { 'None' }
+}
+function Show($rules) { ($rules | ForEach-Object { "$($_[0]) 0x$('{0:X}' -f $_[1])" }) -join ', ' }
+
+# The account's explicit entries on $i, as (kind, mask, inherits) text, to compare.
+function Has($acl, [IO.FileSystemInfo] $i) {
+  if (-not $sid) { return '' }
+  ($acl.GetAccessRules($true, $false, [Security.Principal.SecurityIdentifier]) |
+    Where-Object { $_.IdentityReference.Value -eq $sid } |
+    ForEach-Object { "$($_.AccessControlType)|$([int] $_.FileSystemRights -band -bnot 0x100000)|$($_.InheritanceFlags)|$($_.PropagationFlags)" } |
+    Sort-Object) -join ';'
+}
+function Wants($rules, [IO.FileSystemInfo] $i) {
+  ($rules | ForEach-Object { "$($_[0])|$($_[1])|$(Flags $i)|None" } | Sort-Object) -join ';'
 }
 
-function Expected([string] $kind) {
-  $want[$kind] | ForEach-Object {
-    $rights = [Security.AccessControl.FileSystemRights] $_[1]
-    if ($_[0] -eq 'Allow') { $rights = $rights -bor [Security.AccessControl.FileSystemRights]::Synchronize }
-    "$($_[0])|$rights|True"
-  } | Sort-Object
+function SetRules([IO.FileSystemInfo] $i, $rules) {
+  $who = New-Object Security.Principal.SecurityIdentifier $sid
+  $acl = $i.GetAccessControl('Access')
+  $acl.PurgeAccessRules($who)
+  foreach ($r in $rules) {
+    $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule $who, $r[1], (Flags $i), 'None', $r[0]))
+  }
+  $i.SetAccessControl($acl)
 }
 
 $seen = @{}
@@ -151,22 +179,27 @@ foreach ($kind in 'read', 'write', 'deny') {
     $full = Folder $p
     if ($seen.ContainsKey($full.ToLowerInvariant())) { Refuse "$full is named twice" }
     $seen[$full.ToLowerInvariant()] = $kind
-    $owner = (Get-Acl -LiteralPath $full).GetOwner([Security.Principal.SecurityIdentifier]).Value
-    # A read folder's owner could rewrite its DACL: Administrators own it. Not a deny folder's
-    # (your own files keep theirs).
-    $needOwner = $kind -eq 'read' -and $owner -ne $Admins
-    $done = $sid -and -not $needOwner -and ((Explicit $full $sid) -join ';') -eq ((Expected $kind) -join ';')
-    if ($done) { Say "ok: $kind $full"; continue }
-    Change "$kind $full for $Account" {
-      Icacls @($full, '/remove', "*$sid", '/T', '/C', '/Q')
-      if ($kind -eq 'read') { Icacls @($full, '/setowner', "*$Admins", '/T', '/C', '/Q') }
-      foreach ($g in $grants[$kind]) { Icacls @($full, $g[0], ($g[1] -f $sid)) }
+    $before = $script:changes
+    foreach ($i in (Walk $full)) {
+      $path = $i.FullName
+      $acl = try { $i.GetAccessControl('Access, Owner') } catch { Refuse "$path`: $($_.Exception.Message)" }
+      $rules = @(if ($path -eq $full) { $onFolder[$kind] } else {
+        $open = $acl.AreAccessRulesProtected -or ($acl.GetAccessRules($true, $false, [Security.Principal.SecurityIdentifier]) |
+          Where-Object { $_.AccessControlType -eq 'Allow' -and $_.IdentityReference.Value -ne $sid })
+        if ($open) { $onEntry[$kind] } else { @() }
+      })
+      if ((Has $acl $i) -ne (Wants $rules $i)) {
+        $what = if ($rules.Count) { Show $rules } else { 'none' }
+        Change "$kind $path`: $Account's own entries: $what" { SetRules $i $rules }
+      }
+      # Whoever owns an entry may rewrite its DACL: Administrators own what a read folder holds, and
+      # whatever the account owns in a deny folder.
+      $owner = $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value
+      if (($kind -eq 'read' -and $owner -ne $Admins) -or ($kind -eq 'deny' -and $sid -and $owner -eq $sid)) {
+        Change "$kind $path`: owner $owner -> Administrators" { Icacls @($path, '/setowner', "*$Admins", '/L', '/Q') }
+      }
     }
-    if (-not $Apply) {
-      Say "  icacls $full /remove *<$Account> /T /C /Q"
-      if ($kind -eq 'read') { Say "  icacls $full /setowner *$Admins /T /C /Q" }
-      foreach ($g in $grants[$kind]) { Say "  icacls $full $($g[0]) $($g[1] -f "<$Account>")" }
-    }
+    if ($script:changes -eq $before) { Say "ok: $kind $full" }
   }
 }
 
