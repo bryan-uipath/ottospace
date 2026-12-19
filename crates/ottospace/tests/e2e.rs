@@ -24308,12 +24308,15 @@ fn a_double_tap_of_cmd_says_anything_into_ask() {
     std::thread::sleep(Duration::from_millis(500));
     assert_eq!(std::fs::read_to_string(&count).unwrap().trim(), "2", "a dropped ask reached the router");
 
-    // ⌘⌘ on a proposal drops it.
+    // ⌘⌘ on a proposal listens at once in its place: the proposal dropped.
     double(30_000);
     double(32_000);
     otto.wait_for("another proposal", |o| Some(ask(o)).filter(|a| !a["proposal"].is_null()));
-    let dropped = double(40_000);
-    assert!(dropped["ask_bar"].is_null() && dropped["state"]["dictation"].is_null(), "{}", dropped["ask_bar"]);
+    let listening = double(40_000);
+    assert_eq!(listening["state"]["dictation"]["target"], "ask", "{}", listening["state"]["dictation"]);
+    assert!(listening["ask_bar"]["proposal"].is_null(), "{}", listening["ask_bar"]);
+    let closed = otto.call(json!({"cmd": "key", "keys": "escape", "as": "user"}));
+    assert!(closed["ask_bar"].is_null(), "{}", closed["ask_bar"]);
     drop(otto);
     for path in [&fixture, &router, &count] {
         let _ = std::fs::remove_file(path);
