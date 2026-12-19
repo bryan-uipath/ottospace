@@ -1,0 +1,24 @@
+# Spike, not for merge: does the pinned GPUI fork build on Windows and draw a transparent,
+# click-through, non-activating, always-on-top overlay (remote-workers plan, slice 3)?
+# Outside the workspace: its own lock, no effect on the app's build.
+[package]
+name = "gpui-windows-spike"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+# The app's pinned fork (root Cargo.toml `[patch.crates-io]`), with the app's feature.
+gpui = { git = "https://github.com/bryan-uipath/gpui", rev = "5b3601ba2964464da312c65dd99470271be6fc4d", features = ["runtime_shaders"] }
+raw-window-handle = "0.6"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }
