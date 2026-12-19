@@ -44,11 +44,61 @@ fn local(path: &Path) -> bool {
     disk && path.has_root() && !stream && path.to_str().is_some_and(|t| ottospace_core::paths::inside(t, t))
 }
 
-/// A folder the local user grants, made canonical: it exists. On Windows `local` first, before
-/// any file is touched.
+/// Windows: whether resolving `path` stays on local disks: its drive is a fixed or removable one
+/// (not a mapped share), and every link on the way (read, never followed) leads to such a path,
+/// itself checked so, at most 32 deep. Run before `canonicalize`, which would follow a link to
+/// `\\host\share` and contact that host.
+#[cfg(windows)]
+fn stays_local(path: &Path, depth: u32) -> bool {
+    use windows_sys::Win32::Storage::FileSystem::GetDriveTypeW;
+    /// `DRIVE_REMOVABLE`, `DRIVE_FIXED`, `DRIVE_CDROM`, `DRIVE_RAMDISK`; not `DRIVE_REMOTE` (4).
+    const LOCAL: [u32; 4] = [2, 3, 5, 6];
+    let mut parts = path.components();
+    let Some(Component::Prefix(drive)) = parts.next() else { return false };
+    let root = crate::win::wide(format!(r"{}\", drive.as_os_str().to_str().unwrap_or_default()));
+    // SAFETY: a NUL-terminated path.
+    if depth > 32 || !local(path) || !LOCAL.contains(&unsafe { GetDriveTypeW(root.as_ptr()) }) {
+        return false;
+    }
+    let mut so_far = PathBuf::from(drive.as_os_str());
+    so_far.push(r"\");
+    let names: Vec<_> = parts.skip(1).collect();
+    for (i, name) in names.iter().enumerate() {
+        let parent = so_far.clone();
+        so_far.push(name);
+        // Not there: nothing past it to follow.
+        let Ok(meta) = std::fs::symlink_metadata(&so_far) else { return true };
+        if !meta.file_type().is_symlink() {
+            continue;
+        }
+        let Ok(target) = std::fs::read_link(&so_far) else { return false };
+        let Some(target) = target.to_str().map(|t| t.strip_prefix(r"\\?\").unwrap_or(t).to_string()) else {
+            return false;
+        };
+        // Relative: from the link's folder, `..` taken by its text (what is above is no link).
+        let mut next = if Path::new(&target).has_root() { PathBuf::new() } else { parent };
+        for c in Path::new(&target).components().chain(names[i + 1..].iter().copied()) {
+            match c {
+                Component::ParentDir => {
+                    next.pop();
+                }
+                Component::CurDir => {}
+                c => next.push(c),
+            }
+        }
+        return stays_local(&next, depth + 1);
+    }
+    true
+}
+
+/// A folder the local user grants, made canonical: it exists. On Windows `local` and
+/// `stays_local` first, before anything is resolved; and what it resolves to is local too.
 pub(crate) fn folder(path: &str) -> Option<String> {
     #[cfg(windows)]
-    return local(Path::new(path)).then(|| real(Path::new(path))).flatten();
+    return (local(Path::new(path)) && stays_local(Path::new(path), 0))
+        .then(|| real(Path::new(path)))
+        .flatten()
+        .filter(|real| local(Path::new(real)));
     #[cfg(unix)]
     canonical("/", path)
 }
@@ -56,11 +106,16 @@ pub(crate) fn folder(path: &str) -> Option<String> {
 /// `path` (relative to `cwd` if it is relative) made canonical. `None` for a `..` past what
 /// exists (it could climb out through a link), or nothing that exists at all. On Windows, before
 /// any file is touched, `None` unless `cwd` and the path are `local` and the path is in `cwd` by
-/// its text: what is outside is never resolved (a share's host never contacted).
+/// its text: what is outside is never resolved; and unless it `stays_local` (a share's host never
+/// contacted, even through a link).
 pub(crate) fn canonical(cwd: &str, path: &str) -> Option<String> {
     let full = Path::new(cwd).join(path);
     #[cfg(windows)]
-    if !local(Path::new(cwd)) || !local(&full) || !ottospace_core::paths::inside(cwd, full.to_str()?) {
+    if !local(Path::new(cwd))
+        || !local(&full)
+        || !ottospace_core::paths::inside(cwd, full.to_str()?)
+        || !stays_local(&full, 0)
+    {
         return None;
     }
     let mut existing = full.clone();
@@ -82,7 +137,17 @@ pub(crate) fn canonical(cwd: &str, path: &str) -> Option<String> {
     };
     let mut out: PathBuf = base;
     out.extend(rest.iter().rev());
-    out.to_str().map(str::to_string)
+    let out = out.to_str()?.to_string();
+    // In `cwd` only as the disk spells it: a case-sensitive folder may hold `App` and `app`, which
+    // `inside` (folding case) takes for one.
+    #[cfg(windows)]
+    {
+        let pre = if cwd.ends_with('\\') { cwd.to_string() } else { format!(r"{cwd}\") };
+        if out != cwd && !out.starts_with(&pre) {
+            return None;
+        }
+    }
+    Some(out)
 }
 
 /// The files a permission request names, as the policy checks them.
@@ -287,6 +352,39 @@ mod tests {
         assert_eq!(folder(&w), Some(w.clone()));
         for bad in [r"\\attacker\share", r"\\?\C:\Windows", r"C:\work.", "C:x", r"C:\NUL"] {
             assert_eq!(folder(bad), None, "{bad}");
+        }
+        // Links (made, never followed): to a share, refused unresolved, there or on the way; one
+        // that stays on this disk, resolved. Making one needs the right (the runner has it).
+        let (share, near) = (dir.0.join(r"work\share"), dir.0.join(r"work\near"));
+        std::fs::create_dir_all(dir.0.join(r"work\sub")).unwrap();
+        if std::os::windows::fs::symlink_dir(r"\\attacker.invalid\share", &share).is_ok() {
+            std::os::windows::fs::symlink_dir(r"sub\..\share", &near).unwrap();
+            assert_eq!(canonical(&w, r"share\x"), None, "a link to a share");
+            assert_eq!(canonical(&w, r"near\x"), None, "a relative link to a link to a share");
+            assert_eq!(folder(&format!(r"{w}\share")), None);
+            std::fs::remove_dir(&near).unwrap();
+            std::os::windows::fs::symlink_dir("sub", &near).unwrap();
+            assert_eq!(canonical(&w, r"near\x"), Some(format!(r"{w}\sub\x")), "a link on this disk");
+            std::fs::remove_dir(&near).unwrap();
+            std::fs::remove_dir(&share).unwrap();
+        } else {
+            eprintln!("no right to make links: not tested");
+        }
+        // A case-sensitive folder holding `App` and `app`: one granted is not the other.
+        let cs = dir.0.join("cs");
+        std::fs::create_dir_all(&cs).unwrap();
+        let on = std::process::Command::new("fsutil")
+            .args(["file", "setCaseSensitiveInfo", cs.to_str().unwrap(), "enable"])
+            .output()
+            .is_ok_and(|o| o.status.success());
+        if on && std::fs::create_dir(cs.join("App")).is_ok() && std::fs::create_dir(cs.join("app")).is_ok() {
+            std::fs::write(cs.join(r"app\x"), "x").unwrap();
+            let app = real(&cs.join("App")).unwrap();
+            let theirs = format!(r"{}\app\x", real(&cs).unwrap());
+            assert_eq!(canonical(&app, &theirs), None, "a sibling that differs by case");
+            assert_eq!(canonical(&app, "y"), Some(format!(r"{app}\y")));
+        } else {
+            eprintln!("no case-sensitive folders here: not tested");
         }
     }
 

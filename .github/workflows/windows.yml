@@ -56,6 +56,7 @@ jobs:
           $demo = Join-Path $env:RUNNER_TEMP "ow-demo"
           $env:OW_DEMO = $demo
           $test = Start-Process -FilePath cargo -ArgumentList "test -p ottospace-worker --locked --test loopback window_demo -- --ignored --exact" -PassThru -NoNewWindow
+          $null = $test.Handle  # keeps its exit code readable
           $deadline = (Get-Date).AddMinutes(5)
           while (-not (Test-Path $demo) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 500 }
           $home_ = (Get-Content $demo)[0]
@@ -71,6 +72,7 @@ jobs:
           New-Item -ItemType File -Force "$demo.done" | Out-Null
           if (-not $test.WaitForExit(120000)) { Stop-Process -Id $test.Id -Force }
           if ($early) { throw "the window exited before its screenshot: $($w.ExitCode)" }
+          if (-not $test.HasExited -or $test.ExitCode -ne 0) { throw "the demo failed: $($test.ExitCode)" }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

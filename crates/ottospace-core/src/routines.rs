@@ -159,8 +159,10 @@ pub const IN_REPO: &str = ".ottospace/routines";
 /// digits as `-`, as Claude Code names its projects. `/code/my.app` → `-code-my-app`. Always
 /// `-` first, which keeps it out of the global routines: Windows' `C:\code\app` → `-C--code-app`.
 pub fn repo_folder(repo: &str) -> String {
+    // A trailing `\` is a separator on Windows only; on unix it is part of a name.
+    let seps: &[char] = if cfg!(windows) { &['/', '\\'] } else { &['/'] };
     let dashed: String =
-        repo.trim_end_matches(['/', '\\']).chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+        repo.trim_end_matches(seps).chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
     if dashed.starts_with('-') { dashed } else { format!("-{dashed}") }
 }
 
@@ -1759,7 +1761,8 @@ mod tests {
         m.update(Action::SetRepos { repos: vec![repo("zed")] }.sent_by(Origin::System));
         assert_eq!(names(&m.routines), ["ci", "/code/zed/ci"]);
         assert_eq!(repo_folder("/Users/me/code/my.app"), "-Users-me-code-my-app");
-        assert_eq!(repo_folder(r"C:\code\app\"), "-C--code-app", "a global folder's name never");
+        assert_eq!(repo_folder(r"C:\code\app"), "-C--code-app", "a global folder's name never");
+        assert_eq!(repo_folder(r"/code/app\"), if cfg!(windows) { "-code-app" } else { "-code-app-" });
     }
 
     #[test]
