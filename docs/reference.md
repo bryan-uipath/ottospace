@@ -129,6 +129,7 @@ Short version: [cheat-sheet.md](cheat-sheet.md).
 | Wheel / trackpad | Scroll a terminal back through its history |
 | ⇧PageUp / ⇧PageDown | Scroll a terminal a page |
 | ⇧Home / ⇧End | Top / bottom of a terminal's history |
+| ⌘K | Clear a terminal: its history and the screen above the prompt (vim: history only) |
 | Drag / double-click / triple-click | Select text / a word / a line in a terminal. ⇧-click moves the selection's end to the click. A drag held past the top or bottom scrolls the history. The selection stays through new output until a click in the pane, Esc, or output written over it |
 | ⌘C | Copy the terminal's selection: a wrapped line as one line, trailing spaces trimmed, no newline at the end. The copied cells pulse once (scrolled out of view: the pane's border does), held still under Reduce Motion, and the pane's header and the status bar say "Copied 3 lines" for 2 seconds. Nothing selected: ⌘C does nothing (Edit ▸ Copy is off). In a [text field](#keys): its selection. ⌘X in a terminal does nothing |
 | ⌘V | Paste into the terminal, or into the open text field. Into a terminal: line breaks become ↵, other control characters are dropped, bracketed when the program asks for it. Text with a line break goes at once, as in Terminal: bracketed, the program holds it until your ↵; not bracketed (a plain shell prompt), each line runs. The pane pulses and says "Pasted 4 lines". Only your own ⌘V pastes: a socket client's is refused |

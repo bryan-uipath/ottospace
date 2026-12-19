@@ -1,0 +1,7 @@
+# ⌘K in a terminal: its output and history cleared, the prompt's line kept at the top.
+{"cmd":"split"}
+{"cmd":"type","pane":1,"text":"seq 1 200; echo end-$((6*7))\r"}
+{"cmd":"wait","pane":1,"pattern":"^end-42$"}
+{"cmd":"key","keys":"cmd-k"}
+{"settle":500}
+{"shot":"cleared"}
