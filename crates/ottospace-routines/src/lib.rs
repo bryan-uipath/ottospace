@@ -415,7 +415,8 @@ pub(crate) mod tests {
         let (listed, _) = read(&home, std::slice::from_ref(&repo_path), 0);
         assert!(listed.iter().filter(|r| r.repo.is_some()).all(|r| r.own));
         // Two repositories of one dashed name: their folder is read for neither, and says why.
-        std::fs::remove_file(&mine).unwrap();
+        // A link to a folder is a folder's on Windows.
+        std::fs::remove_file(&mine).or_else(|_| std::fs::remove_dir(&mine)).unwrap();
         std::fs::create_dir_all(&mine).unwrap();
         let twin = repo_path.replace(&format!("code{}app", std::path::MAIN_SEPARATOR), "code-app");
         let (listed, broken) = read(&home, &[repo_path.clone(), twin], 0);
