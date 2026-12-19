@@ -1031,11 +1031,15 @@ impl Model {
     }
 
     /// The shown watched session ended: its unclosed calls end with it (no spinner over a file
-    /// nothing writes). Run as it is read and on each tick (its holder may quit unread).
+    /// nothing writes). Run as it is read, on each tick and as sessions are read again (its holder
+    /// may quit unread). Only once its file is read to its end (a call's result may be in the next
+    /// read), and never past a record newer than the listing that says it ended (resumed since).
     pub(super) fn close_ended(&mut self) {
         let Some(subject) = self.talk.as_ref().filter(|talk| talk.open).map(|talk| talk.task.clone()) else { return };
-        if self.watched_ended(&subject).is_some()
-            && let Some(chat) = self.chat_mut(&subject)
+        let Some(ended) = self.watched_ended(&subject) else { return };
+        if let Some(chat) = self.chat_mut(&subject)
+            && chat.transcript.caught_up
+            && chat.transcript.recorded_at().is_none_or(|at| at <= ended.at)
         {
             chat.transcript.ended_there();
         }

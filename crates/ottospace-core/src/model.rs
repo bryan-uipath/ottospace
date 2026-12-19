@@ -9099,6 +9099,7 @@ impl Model {
                 let seen = self.found.iter().map(|s| (s.runner.clone(), s.id.clone(), s.active, s.last_activity));
                 self.follow_sessions(seen.collect());
                 self.note_cards(effects);
+                self.close_ended();
                 self.list_back(kept);
             }
             Action::SessionQuiet { ms } => self.session_quiet_ms = ms,
@@ -10575,6 +10576,7 @@ impl Model {
                 // A read reorders rows (a session at work goes first): list mode stays on its session.
                 let kept = self.list_row();
                 self.history.set(on, listed);
+                self.close_ended();
                 self.list_back(kept);
                 if !on {
                     self.section_gone(Section::History);
