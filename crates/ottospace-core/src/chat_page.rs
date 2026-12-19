@@ -913,6 +913,8 @@ pub const BOX_TOOLS: [&str; 4] = ["compose-attach", "compose-pen", "compose-edit
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Offer {
     pub restart: bool,
+    /// Limited with no `account_switch`: the line says how to switch accounts.
+    pub unset: bool,
 }
 
 /// The draft as the core holds it (`chat.draft`): its text, selection, caret and the input

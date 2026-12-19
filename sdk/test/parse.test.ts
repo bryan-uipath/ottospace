@@ -404,6 +404,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
         done: true,
         snooze: true,
         restart: false,
+        unset: false,
         tip: "I'm done: stop the agent, finish the task (⌘↵)",
         rects: { done: [44, 0, 50, 20], snooze: [0, 0, 40, 20], offer_restart: null },
       },

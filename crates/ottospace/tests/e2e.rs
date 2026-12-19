@@ -22052,6 +22052,33 @@ fn a_turn_refused_by_its_limit_restarts_in_a_new_process() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// The same refused turn with no `account_switch`: the line says how to switch accounts, no link.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_turn_refused_by_its_limit_says_how_to_switch_accounts() {
+    const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003""#;
+    let limited = [
+        format!(r#"{{"type":"system","subtype":"init",{S},"model":"claude-opus-5-5","permissionMode":"default"}}"#),
+        format!(
+            r#"{{"type":"assistant",{S},"parent_tool_use_id":null,"message":{{"content":[{{"type":"text","text":"You've hit your 5-hour limit · resets 10:40pm"}}]}},"error":"rate_limit"}}"#
+        ),
+        r#"{"type":"result","subtype":"success","is_error":true,"result":"You've hit your 5-hour limit"}"#.into(),
+    ];
+    let (root, _record, mut env) = native_setup("limit-unset", &[("turn1.jsonl", limited.join("\n"))], &[]);
+    env.push(("FAKE_SESSIONS".into(), root.join("sessions/claude").to_str().unwrap().into()));
+    let otto = launch_env("limit-unset", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "plan the week >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    let finish = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["finish"].clone();
+    otto.start_task(1);
+    otto.wait_for("the hint", |o| (finish(o)["unset"] == true).then_some(()));
+    let f = finish(&otto);
+    assert_eq!((f["restart"].clone(), f["rects"]["offer_restart"].clone()), (json!(false), Value::Null));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// A task's agent ran here and ottospace quit. On the same home again: its agent ended with the
 /// app, it is gone on with by itself in the same session (`--resume <id>`), nothing says another
 /// terminal has it, and the user's message goes to it.
