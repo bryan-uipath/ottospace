@@ -81,6 +81,16 @@ impl MetalLayer {
     }
 }
 
+/// `f` on a thread with no run loop (the city's painter), then its Core Animation transaction
+/// committed: left open, it holds every layer it touched, with its drawables.
+pub fn committed<R>(f: impl FnOnce() -> R) -> R {
+    objc2::rc::autoreleasepool(|_| {
+        let made = f();
+        objc2_quartz_core::CATransaction::flush();
+        made
+    })
+}
+
 impl Drop for LiveLayer {
     fn drop(&mut self) {
         self.view.removeFromSuperview();

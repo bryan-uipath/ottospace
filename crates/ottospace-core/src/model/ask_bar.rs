@@ -215,7 +215,7 @@ impl Model {
 
     /// The user's words: done here if the local match knows them and their windows are there,
     /// else the dispatcher's.
-    fn ask_bar_submit(&mut self, text: String, effects: &mut Vec<Effect>) {
+    pub(super) fn ask_bar_submit(&mut self, text: String, effects: &mut Vec<Effect>) {
         if text.trim().is_empty() {
             return;
         }

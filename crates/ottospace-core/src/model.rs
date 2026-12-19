@@ -805,11 +805,20 @@ pub enum Action {
     },
     /// `Open` of task `owner`'s agent (its pass): in its workspace (`owner_place`), never another;
     /// off screen, behind, the tab on show and the keyboard left alone. `cwd`: a terminal's folder.
+    /// `beside`: the pane it splits, one of that workspace (else its conversation's).
     OpenOwned {
         kind: Kind,
         axis: Axis,
+        beside: Option<PaneId>,
         cwd: Option<String>,
         owner: TaskId,
+    },
+    /// A client's `split` of `pane` (no pass), as `Split` does from it: in the tab on show it takes
+    /// the keyboard; in a tab behind it opens there, the tab on show and the keyboard left alone.
+    SplitBeside {
+        kind: Kind,
+        axis: Axis,
+        pane: PaneId,
     },
     /// Add a pane for a window the app opened itself (e.g. DevTools), beside `beside`.
     /// Focus and the keyboard stay where they are: the user did not ask for this pane.
@@ -2389,6 +2398,15 @@ pub enum Action {
         key: String,
         now: u64,
     },
+    /// A task's agent attached evidence (`task_evidence`), checked and copied by the shell: kept as
+    /// its task's next. Refused as `evidence::refusal` says, or for a task not there.
+    EvidenceAdd {
+        proof: Box<crate::evidence::Proof>,
+    },
+    /// The evidence kept on disk, read at start. The shell's alone.
+    RestoreEvidence {
+        kept: Vec<crate::evidence::Proof>,
+    },
     /// The decisions kept on disk, read at start, and the prefixes the user promoted. The shell's alone.
     RestoreDecisions {
         kept: Vec<crate::filed::Decision>,
@@ -3180,6 +3198,12 @@ pub enum Action {
         id: String,
         at: u64,
     },
+    /// ⌘⌘ (`ask`), say anything: Ask opens and listens hands-free; again, it stops and its words
+    /// are asked. `id` and `at` are the shell's. Only the user's.
+    SayToggle {
+        id: String,
+        at: u64,
+    },
     /// Esc, or another key while Right Option is down: stops, keeping nothing.
     DictateCancel,
     /// The shell's: words heard for `id`. `settled` join those before; `volatile` is the guess after.
@@ -3478,6 +3502,7 @@ impl Action {
             Action::Split { kind, .. }
             | Action::Open { kind, .. }
             | Action::OpenOwned { kind, .. }
+            | Action::SplitBeside { kind, .. }
             | Action::Adopt { kind, .. }
             | Action::Fill { kind, .. } => Some(kind),
             Action::SlotHosted { kind, .. } => kind.as_ref(),
@@ -3503,6 +3528,7 @@ impl Action {
             Action::Split { kind, .. }
             | Action::Open { kind, .. }
             | Action::OpenOwned { kind, .. }
+            | Action::SplitBeside { kind, .. }
             | Action::Adopt { kind, .. }
             | Action::Fill { kind, .. } => Some(kind),
             Action::SlotHosted { kind, .. } => kind.as_ref(),
@@ -3538,6 +3564,7 @@ impl Action {
                 | Action::AgentOpen { .. }
                 | Action::OpenPage { .. }
                 | Action::OpenOwned { .. }
+                | Action::SplitBeside { .. }
                 | Action::WebTools { .. }
                 | Action::PaneDrop { .. }
                 | Action::OpenRepo { .. }
@@ -3697,6 +3724,7 @@ impl Action {
             | Action::WebTools { .. }
             | Action::Open { .. }
             | Action::OpenOwned { .. }
+            | Action::SplitBeside { .. }
             | Action::Adopt { .. }
             | Action::NewWindowCame { .. }
             | Action::NewWindowFailed { .. }
@@ -4184,6 +4212,7 @@ impl Action {
             // Words go into the box that already has the keyboard.
             | Action::DictateKey { .. }
             | Action::DictateToggle { .. }
+            | Action::SayToggle { .. }
             | Action::DictateCancel
             | Action::DictateHeard { .. }
             | Action::DictateEnded { .. }
@@ -4196,6 +4225,8 @@ impl Action {
             | Action::TaskNeeds { .. }
             | Action::OpenPage { .. }
             | Action::TaskSummarized { .. }
+            | Action::EvidenceAdd { .. }
+            | Action::RestoreEvidence { .. }
             | Action::Brief { .. } => false,
         }
     }
@@ -4232,7 +4263,8 @@ impl Action {
             | Action::AskBarClose
             | Action::AskBarSubmit { .. }
             | Action::AskBarRouted { .. }
-            | Action::AskBarConfirm => Some(Feature::Ask),
+            | Action::AskBarConfirm
+            | Action::SayToggle { .. } => Some(Feature::Ask),
             Action::CurtainDraw { .. }
             | Action::CurtainStir { .. }
             | Action::CurtainPoint { .. }
@@ -4325,6 +4357,8 @@ impl Action {
             | Action::QuickOpen { .. }
             | Action::QuickPill { .. }
             | Action::TalkWide
+            | Action::EvidenceAdd { .. }
+            | Action::RestoreEvidence { .. }
             // The facts of a hosted window, kept with the flag off: turned on, it finds them.
             | Action::AxFacts { .. } => None,
             // Shared with workbooks (a name typed, a row's letter), or data a restore reads.
@@ -4463,6 +4497,7 @@ impl Action {
             | Action::Split { .. }
             | Action::Open { .. }
             | Action::OpenOwned { .. }
+            | Action::SplitBeside { .. }
             | Action::Adopt { .. }
             | Action::NewWindowCame { .. }
             | Action::NewWindowFailed { .. }
@@ -4983,6 +5018,13 @@ pub enum Effect {
     /// The Projects order or an open time changed: write `projects.json` (`projects::Kept`).
     SaveProjects {
         kept: crate::projects::Kept,
+    },
+    /// A task's evidence changed: write `<home>/evidence/<task>/index.json` with `kept`, and remove
+    /// the copies of those that went (`gone`).
+    SaveEvidence {
+        task: TaskId,
+        kept: Vec<crate::evidence::Proof>,
+        gone: Vec<String>,
     },
     /// A filed decision changed: write `<home>/decisions/<id>.json`.
     SaveDecision {
@@ -5637,6 +5679,7 @@ pub mod ask_bar;
 pub mod decisions;
 pub mod desktop;
 pub mod displays;
+mod evidence;
 mod filed;
 pub mod focus;
 pub mod inspector_pane;
@@ -6277,6 +6320,10 @@ pub struct Model {
     /// others' (the shell's `filed` gives ids, kinds and counts).
     #[serde(skip)]
     pub filed: crate::filed::Filed,
+    /// Tasks' verification evidence (`task_evidence`). Not in the state: summaries are agents'
+    /// words (the `task_evidence` request gives them).
+    #[serde(skip)]
+    pub evidence: crate::evidence::Evidence,
     /// The week's focus (`decision_sources`). Not in the state: its names are the user's (the
     /// shell's `focus` gives counts; the `focus` request the names).
     #[serde(skip)]
@@ -6607,6 +6654,7 @@ impl Default for Model {
             history: crate::history::History::default(),
             changes_bar: crate::changes::Changes::default(),
             filed: crate::filed::Filed::default(),
+            evidence: crate::evidence::Evidence::default(),
             focus: crate::focus::Focus::default(),
             focus_edit: None,
             setting_asks: Default::default(),
@@ -6856,6 +6904,7 @@ impl Model {
             // Only the user opens their microphone, ends what they are saying, or takes a command.
             Action::DictateKey { .. }
             | Action::DictateToggle { .. }
+            | Action::SayToggle { .. }
             | Action::DictateCancel
             | Action::DictateCardKey { .. } => Some(crate::dictation::USERS_ALONE),
             // A notice is said to the user: no client takes it off the bar.
@@ -7278,6 +7327,8 @@ impl Model {
             | Action::SortToggle { .. }
             | Action::SortPromote { .. }
             | Action::SortUndo => Some(decisions::USERS_ALONE),
+            // What is kept, the shell reads.
+            Action::RestoreEvidence { .. } if origin == Origin::Socket => Some(crate::evidence::SHELLS_ALONE),
             // The week's focus is the user's to set; what week it is, the shell's to say.
             Action::FocusEditOpen { .. }
             | Action::FocusAccept { .. }
@@ -7805,7 +7856,7 @@ impl Model {
         let sneak_was = self.sneak.is_some();
         let dictated = matches!(sent.action, Action::DictateClosed { .. });
         let ticked = matches!(sent.action, Action::Tick { .. });
-        let (space_was, travels) = (self.space().clone(), matches!(sent.action, Action::SpaceHistory { .. }));
+        let space_was = self.space().clone();
         let mut effects = self.step(sent);
         self.close_emptied_task_spaces(&task_spaces_held, &mut effects);
         self.settle_verdicts(&states, &mut effects);
@@ -7922,7 +7973,7 @@ impl Model {
         // are the user's own.
         let changed = origin != Origin::User && !dictated && self.compose_line() != line.as_ref();
         self.compose_theirs = (self.compose_theirs || changed) && self.compose_line().is_some_and(|l| !l.is_empty());
-        self.settle_history(space_was, travels);
+        self.settle_history(space_was);
         effects
     }
 
@@ -8429,7 +8480,10 @@ impl Model {
                 effects.push(Effect::Opened(id));
             }
             Action::Open { kind, axis, beside } => drop(self.open(kind, axis, beside, effects)),
-            Action::OpenOwned { kind, axis, cwd, owner } => self.open_owned(kind, axis, cwd, owner, effects),
+            Action::OpenOwned { kind, axis, beside, cwd, owner } => {
+                self.open_owned(kind, axis, beside, cwd, owner, effects)
+            }
+            Action::SplitBeside { kind, axis, pane } => self.split_beside(kind, axis, pane, effects),
             Action::SetRepos { repos } => {
                 self.repos = repos::arrange(repos, &self.repo_dirs);
                 // An unlisted repository's routines go at once: none of them runs or fires.
@@ -10341,6 +10395,9 @@ impl Model {
             action @ (Action::DecisionFile { .. }
             | Action::DecisionWithdraw { .. }
             | Action::RestoreDecisions { .. }) => self.filed_act(action, effects),
+            action @ (Action::EvidenceAdd { .. } | Action::RestoreEvidence { .. }) => {
+                self.evidence_act(action, effects)
+            }
             action @ (Action::SortStart
             | Action::SortSkip
             | Action::SortItem { .. }
@@ -10852,6 +10909,7 @@ impl Model {
             | Action::ListenOpenPast { .. }) => self.listen_act(action, effects),
             action @ (Action::DictateKey { .. }
             | Action::DictateToggle { .. }
+            | Action::SayToggle { .. }
             | Action::DictateCancel
             | Action::DictateHeard { .. }
             | Action::DictateEnded { .. }
@@ -15721,6 +15779,7 @@ mod tests {
         Action::Split { .. },
         Action::Open { .. },
         Action::OpenOwned { .. },
+        Action::SplitBeside { .. },
         Action::Adopt { .. },
         Action::Close { .. },
         Action::Focus { .. },
@@ -16142,6 +16201,8 @@ mod tests {
         Action::DecisionsClose,
         Action::DecisionFile { .. },
         Action::DecisionWithdraw { .. },
+        Action::EvidenceAdd { .. },
+        Action::RestoreEvidence { .. },
         Action::RestoreDecisions { .. },
         Action::SortStart,
         Action::SortSkip,
@@ -16221,6 +16282,7 @@ mod tests {
         Action::ListenOpenPast { .. },
         Action::DictateKey { .. },
         Action::DictateToggle { .. },
+        Action::SayToggle { .. },
         Action::DictateCancel,
         Action::DictateHeard { .. },
         Action::DictateEnded { .. },
@@ -16280,7 +16342,8 @@ mod tests {
         let samples = vec![
             Action::Split { axis: Right, kind: Kind::Empty },
             Action::Open { kind: app(1), axis: Right, beside: None },
-            Action::OpenOwned { kind: Kind::Terminal, axis: Right, cwd: None, owner: 1 },
+            Action::OpenOwned { kind: Kind::Terminal, axis: Right, beside: None, cwd: None, owner: 1 },
+            Action::SplitBeside { kind: Kind::Terminal, axis: Right, pane: 1 },
             Action::Adopt { kind: app(1), beside: None, seen: None },
             Action::DropPane { source: 1, target: 1, zone: Zone::Left },
             Action::PaneWants { pane: 1, content: [400., 600.], outer: [406., 638.], window: [520., 600.] },
@@ -16809,6 +16872,7 @@ mod tests {
             Action::ListenOpenPast { name: None },
             Action::DictateKey { down: true, id: text(), at: 0, shift: false },
             Action::DictateToggle { id: text(), at: 0 },
+            Action::SayToggle { id: text(), at: 0 },
             Action::DictateCancel,
             Action::DictateHeard { id: text(), settled: text(), volatile: text() },
             Action::DictateEnded { id: text(), why: crate::dictation::Ended::Silence },
@@ -16869,6 +16933,8 @@ mod tests {
             Action::RemoteTask { line: text(), known: Default::default() },
             Action::RemoteCity { task: 1 },
             Action::RemoteRoutines,
+            Action::EvidenceAdd { proof: Box::new(crate::evidence::tests::proof(1, Some("abc"))) },
+            Action::RestoreEvidence { kept: Vec::new() },
         ];
         let mut places: Vec<usize> = samples.iter().map(index).collect();
         places.sort_unstable();
@@ -17514,6 +17580,7 @@ mod tests {
                     Action::RestoreKeyUse { .. } if origin == Origin::Socket => Some(key_use::READ_ALONE),
                     Action::DictateKey { .. }
                     | Action::DictateToggle { .. }
+                    | Action::SayToggle { .. }
                     | Action::DictateCancel
                     | Action::DictateCardKey { .. } => Some(crate::dictation::USERS_ALONE),
                     Action::DictateHeard { .. }
@@ -17657,6 +17724,7 @@ mod tests {
                     Action::WorktreeRemoved { .. } if origin == Origin::Socket => Some(finish::SHELLS_ALONE),
                     Action::WorktreeDelete { .. } | Action::WorktreesDelete => Some(crate::repos::DELETE_USERS),
                     Action::WorktreeLock { .. } => Some(crate::repos::LOCK_USERS),
+                    Action::RestoreEvidence { .. } if origin == Origin::Socket => Some(crate::evidence::SHELLS_ALONE),
                     Action::LocalDay { .. } if origin == Origin::Socket => Some(finish::DAY_SHELLS),
                     Action::TalkKeys { on: true } if m.talk.as_ref().is_some_and(|t| !t.open) => {
                         Some(rail::DRAWER_USERS)
@@ -18589,6 +18657,7 @@ mod tests {
         let open = |cwd: Option<&str>| Action::OpenOwned {
             kind: Kind::Terminal,
             axis: Right,
+            beside: None,
             cwd: cwd.map(Into::into),
             owner: task,
         };
@@ -18608,15 +18677,126 @@ mod tests {
         let empty = |m: &mut Model| {
             let before = m.panes.len();
             m.update(
-                Action::OpenOwned { kind: Kind::Empty, axis: Right, cwd: None, owner: task }.sent_by(Origin::Socket),
+                Action::OpenOwned { kind: Kind::Empty, axis: Right, beside: None, cwd: None, owner: task }
+                    .sent_by(Origin::Socket),
             );
             m.panes.len() - before
         };
         assert_eq!((empty(&mut m), empty(&mut m)), (1, 1));
         // A gone task's opens nothing.
         let panes = m.panes.len();
-        m.update(Action::OpenOwned { kind: Kind::Terminal, axis: Right, cwd: None, owner: 99 });
+        m.update(Action::OpenOwned { kind: Kind::Terminal, axis: Right, beside: None, cwd: None, owner: 99 });
         assert_eq!(m.panes.len(), panes);
+    }
+
+    /// A task's agent's split names its neighbour (`beside`): on show and off screen, beside that pane.
+    #[test]
+    fn a_tasks_split_goes_beside_the_pane_it_names() {
+        let mut m = Model::default();
+        m.update(Action::SetFeatures { features: Features::all() });
+        term(&mut m);
+        let task = add_task(&mut m, "build on the PR", State::Running);
+        m.update(Action::TaskTalk { id: task });
+        m.update(Action::Split { axis: Right, kind: Kind::Terminal });
+        let shell = m.focused;
+        let split = |beside| {
+            Action::OpenOwned { kind: Kind::Terminal, axis: Down, beside, cwd: None, owner: task }
+                .sent_by(Origin::Socket)
+        };
+        // Pane `at` split along `Down`, the new one `new` under it, in the tab at `tab`.
+        let under = |m: &Model, tab: usize, at: Option<PaneId>, new: Option<PaneId>| {
+            m.tree_at(tab).zip(at.zip(new)).is_some_and(|(root, (at, new))| root.is_split(at, new, Down, false))
+        };
+        // Named: its shell, though the user focused its conversation.
+        m.update(Action::Focus { pane: m.talk_pane(&Subject::Task(task)).unwrap_or_default() });
+        let before = m.leaves_of(m.active);
+        m.update(split(shell));
+        let new = m.leaves_of(m.active).into_iter().find(|id| !before.contains(id));
+        assert!(under(&m, m.active, shell, new), "on show: under the pane named");
+        // Off screen: under it, in its tab behind; the user's tab and focus stay.
+        let (id, named) = (m.tabs[m.active].id, shell);
+        m.update(Action::WorkbookNew { uid: "00000000000000ee".into() });
+        m.update(Action::Split { axis: Right, kind: Kind::Terminal });
+        let (here, mine) = (m.space().clone(), m.focused);
+        let theirs = m.tabs.iter().position(|tab| tab.id == id).unwrap_or_default();
+        let before: Vec<PaneId> = m.leaves_of(theirs);
+        m.update(split(named));
+        let new = m.leaves_of(theirs).into_iter().find(|id| !before.contains(id));
+        assert!(under(&m, theirs, named, new), "off screen: under the pane named");
+        assert_eq!((m.space(), m.focused), (&here, mine));
+    }
+
+    /// Its workspace on show, a task's agent's split of its pane in another of its tabs goes there,
+    /// behind; one stacked behind a pane tab, beside the pane its stack draws.
+    #[test]
+    fn a_tasks_split_of_its_pane_in_another_tab_or_a_stack_goes_there() {
+        let mut m = Model::default();
+        m.update(Action::SetFeatures { features: Features::all().with(Feature::PaneTabs, false) });
+        let task = add_task(&mut m, "build on the PR", State::Running);
+        m.update(Action::TaskTalk { id: task });
+        m.update(Action::Split { axis: Right, kind: Kind::Terminal });
+        let (id, shell) = (m.tabs[m.active].id, m.focused);
+        m.update(Action::NewTab);
+        m.update(Action::ComposeEscape);
+        m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
+        let (here, mine) = (m.active, m.focused);
+        assert_eq!(m.tabs[here].space, task_space(task), "a second tab of its workspace");
+        let theirs = m.tabs.iter().position(|tab| tab.id == id).unwrap_or_default();
+        let before = m.leaves_of(theirs);
+        m.update(
+            Action::OpenOwned { kind: Kind::Terminal, axis: Down, beside: shell, cwd: None, owner: task }
+                .sent_by(Origin::Socket),
+        );
+        let new = m.leaves_of(theirs).into_iter().find(|id| !before.contains(id));
+        let under = new
+            .zip(shell)
+            .is_some_and(|(new, shell)| m.tree_at(theirs).is_some_and(|t| t.is_split(shell, new, Down, false)));
+        assert!(under, "under its shell, in that tab");
+        assert_eq!((m.active, m.focused), (here, mine), "the tab on show and focus stay");
+        // A pane stacked behind a pane tab: beside the pane its stack draws, not the focused one.
+        m.update(Action::SetFeatures { features: Features::all() });
+        m.update(Action::PaneTabNew);
+        m.update(Action::ComposeEscape);
+        let drawn = m.focused;
+        m.update(Action::Split { axis: Right, kind: Kind::Terminal });
+        let stacked = m.panes.iter().map(|p| p.id).find(|id| m.stacked_behind(*id));
+        assert!(stacked.is_some() && stacked.map(|id| m.shown_of(id)) == drawn, "a pane behind the one drawn");
+        let before = m.shown_panes();
+        m.update(
+            Action::OpenOwned { kind: Kind::Terminal, axis: Down, beside: stacked, cwd: None, owner: task }
+                .sent_by(Origin::Socket),
+        );
+        let new = m.shown_panes().into_iter().find(|id| !before.contains(id));
+        let under =
+            new.zip(drawn).is_some_and(|(new, at)| m.layout.as_ref().is_some_and(|t| t.is_split(at, new, Down, false)));
+        assert!(under, "under the pane its stack draws");
+    }
+
+    /// A client's split of a pane (no pass): in a tab behind, there, the tab on show and focus left
+    /// alone; an empty split adds a pane, never fills an empty one.
+    #[test]
+    fn a_clients_split_of_a_pane_goes_where_its_tab_is() {
+        let mut m = Model::default();
+        m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
+        let (id, first) = (m.tabs[m.active].id, m.focused.unwrap_or_default());
+        m.update(Action::NewTab);
+        m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
+        let (here, mine) = (m.active, m.focused);
+        let theirs = m.tabs.iter().position(|tab| tab.id == id).unwrap_or_default();
+        let split = |kind, pane| Action::SplitBeside { kind, axis: Down, pane }.sent_by(Origin::Socket);
+        m.update(split(Kind::Terminal, first));
+        let new = m.leaves_of(theirs).into_iter().find(|id| *id != first);
+        assert!(new.is_some_and(|new| m.tree_at(theirs).is_some_and(|t| t.is_split(first, new, Down, false))));
+        assert_eq!((m.active, m.focused), (here, mine));
+        // On show, an empty pane named gets an empty one beside it, as `Split` does.
+        m.update(Action::Split { axis: Right, kind: Kind::Empty });
+        let empty = m.focused.unwrap_or_default();
+        let panes = m.panes.len();
+        m.update(split(Kind::Empty, empty));
+        assert_eq!(m.panes.len(), panes + 1);
+        // A pane no longer there: nothing.
+        m.update(split(Kind::Terminal, 999));
+        assert_eq!(m.panes.len(), panes + 1);
     }
 
     /// Off screen, an empty split adds a pane beside an empty one; a terminal fills a lone empty
@@ -18626,7 +18806,9 @@ mod tests {
         let mut m = Model::default();
         let task = add_task(&mut m, "check the mockup", State::Running);
         m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
-        let owned = |kind| Action::OpenOwned { kind, axis: Right, cwd: None, owner: task }.sent_by(Origin::Socket);
+        let owned = |kind| {
+            Action::OpenOwned { kind, axis: Right, beside: None, cwd: None, owner: task }.sent_by(Origin::Socket)
+        };
         let theirs = |m: &Model| -> Vec<Kind> {
             let tabs = m.space_tabs(&task_space(task));
             tabs.into_iter()
@@ -27332,6 +27514,7 @@ mod tests {
                     Action::RestoreKeyUse { .. } if origin == Origin::Socket => Some(key_use::READ_ALONE),
                     Action::DictateKey { .. }
                     | Action::DictateToggle { .. }
+                    | Action::SayToggle { .. }
                     | Action::DictateCancel
                     | Action::DictateCardKey { .. } => Some(crate::dictation::USERS_ALONE),
                     Action::DictateHeard { .. }
@@ -27475,6 +27658,7 @@ mod tests {
                     Action::WorktreeRemoved { .. } if origin == Origin::Socket => Some(finish::SHELLS_ALONE),
                     Action::WorktreeDelete { .. } | Action::WorktreesDelete => Some(crate::repos::DELETE_USERS),
                     Action::WorktreeLock { .. } => Some(crate::repos::LOCK_USERS),
+                    Action::RestoreEvidence { .. } if origin == Origin::Socket => Some(crate::evidence::SHELLS_ALONE),
                     Action::LocalDay { .. } if origin == Origin::Socket => Some(finish::DAY_SHELLS),
                     Action::TalkKeys { on: true } if m.talk.as_ref().is_some_and(|t| !t.open) => {
                         Some(rail::DRAWER_USERS)

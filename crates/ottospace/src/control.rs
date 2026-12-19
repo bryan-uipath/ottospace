@@ -26,12 +26,15 @@ use crate::pass::Pass;
 #[serde(tag = "cmd", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Request {
     State,
-    /// With a task's pass: in its workspace, never switched to (`Model::owner_place`).
+    /// With a task's pass: in its workspace, never switched to (`Model::owner_place`). `pane`: the
+    /// one split (default: the focused one; a task's: its conversation), with a pass one of its workspace.
     Split {
         #[serde(default)]
         axis: Axis,
         #[serde(default)]
         kind: PaneKind,
+        #[serde(default)]
+        pane: Option<PaneId>,
     },
     /// Sends `text` to a terminal pane (default: the focused one), as if typed.
     Type {
@@ -357,6 +360,21 @@ pub enum Request {
         #[serde(default)]
         body: Option<String>,
     },
+    /// A task's verification evidence. With `path`: attaches that file (absolute, in the task's
+    /// checkout or `$TMPDIR`) as `kind` (`tests`, `screenshot`, `demo`) with a one-line `summary`;
+    /// ottospace keeps a copy and the checkout's commit. Without: lists the task's, each
+    /// with its `status` (`current`, `stale`, `missing`, `unknown`). A task's agent names no `id`
+    /// (its pass says it); anyone else names one. Reply: `{"ok":true,"evidence":..}`, not the state.
+    TaskEvidence {
+        #[serde(default)]
+        id: Option<TaskId>,
+        #[serde(default)]
+        path: Option<String>,
+        #[serde(default)]
+        kind: Option<ottospace_core::evidence::Kind>,
+        #[serde(default)]
+        summary: Option<String>,
+    },
     /// Collapses or expands a heading of the Tasks section: `needs_you`, `running`, `snoozed`,
     /// `later`, `done`, `sessions`.
     TaskGroup {
@@ -461,6 +479,9 @@ pub enum Request {
     /// the Curtain ottospace is brought back (`counts.curtain_fronts`). Refused outside a test run:
     /// only macOS says which app is in front.
     AppActivated,
+    /// For tests (`OTTOSPACE_E2E`): the app shown again after a hide (⌘H), the app in front kept
+    /// in front. Refused outside a test run: only the user brings ottospace back.
+    Unhide,
     /// For tests (`OTTOSPACE_E2E`): the Developer command "Time Typing in This Terminal", run as
     /// the user: made-up keys into a throwaway `cat` in a new pane (`full`: a full-screen program;
     /// `busy`: a pane printing without end beside it), each timed to the frame that paints its
@@ -975,7 +996,8 @@ fn two() -> f32 {
 /// own, and end sneak mode or answer the quit question in their place. `capture_start`: a
 /// capture hands over a hosted app's picture and text, and outside a test only the user starts one.
 /// `bug_start`: a bug report pictures the window, and outside a test only the user starts one.
-/// `city_spin`: it would turn the user's city, which only their pointer moves. `auth_answer`: it would lift the Curtain without Touch ID. `app_activated`: only macOS says which app is in front. `typing_time`: it
+/// `city_spin`: it would turn the user's city, which only their pointer moves. `auth_answer`: it would lift the Curtain without Touch ID. `app_activated`: only macOS says which app is in front. `unhide`: it would bring back the windows the user
+/// hid. `typing_time`: it
 /// opens panes and types keys into the window, as only the user's own command does. `city_under`:
 /// a test's city under a terminal, not a feature.
 /// `repo_add`: it writes the user's settings, as only the user's own choice in the folder picker does.
@@ -1020,6 +1042,7 @@ pub fn test_refusal(request: &Request, e2e: bool) -> Option<&'static str> {
         Request::AppActivated => {
             Some("app_activated is for tests (OTTOSPACE_E2E): only macOS says which app is in front")
         }
+        Request::Unhide => Some("unhide is for tests (OTTOSPACE_E2E): only the user brings ottospace back"),
         Request::TypingTime { .. } => {
             Some("typing_time is for tests (OTTOSPACE_E2E): only the user times typing, with the Developer command")
         }
@@ -1355,6 +1378,10 @@ mod tests {
         let spin = parse(r#"{"cmd":"city_spin"}"#);
         assert!(test_refusal(&spin, false).expect("refused").contains("only the user"));
         assert_eq!(test_refusal(&spin, true), None);
+        // Nor an unhide: it brings back the windows the user hid.
+        let unhide = parse(r#"{"cmd":"unhide"}"#);
+        assert!(test_refusal(&unhide, false).expect("refused").contains("only the user"));
+        assert_eq!(test_refusal(&unhide, true), None);
         // Nor timed typing: it opens panes and types into the window.
         let typing = parse(r#"{"cmd":"typing_time","full":true,"busy":true}"#);
         assert!(test_refusal(&typing, false).expect("refused").contains("only the user"));
