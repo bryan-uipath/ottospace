@@ -2434,6 +2434,7 @@ impl Workspace {
             .children(tour)
             .children(follow)
             .children(reset)
+            .children(self.roof_controls(floor, at, cx))
             .into_any_element()
     }
 
@@ -2654,7 +2655,7 @@ impl Workspace {
             return;
         }
         if e.button == MouseButton::Left && e.modifiers.alt {
-            self.inspect_roof(floor, e.position, Some(window), cx);
+            self.inspect_roof(floor, e.position, window, true, cx);
             cx.stop_propagation();
             return;
         }
@@ -2728,7 +2729,15 @@ impl Workspace {
             Some(drag) if drag.button == MouseButton::Left => {
                 if let Some((id, false)) = self.city_target(drag.floor, drag.from) {
                     let hunk = match self.city_tile(drag.floor, drag.from) {
-                        Some((_, None)) => return,
+                        Some((lines, None)) => {
+                            if let Some(roof) =
+                                self.city_drawn.borrow_mut().places.get_mut(&drag.floor).and_then(|p| p.roof.as_mut())
+                            {
+                                roof.selected = Some(lines);
+                                cx.notify();
+                            }
+                            return;
+                        }
                         Some((_, hunk)) => hunk,
                         None => None,
                     };
@@ -2810,13 +2819,16 @@ impl Workspace {
         let when = Instant::now();
         let closer = matches!(step,CameraStep::Zoom {factor,..} if factor<1.);
         self.city_wheeled.set(Some((at, when)));
+        let handle = window.window_handle();
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(WHEELING + Duration::from_millis(20)).await;
-            let _ = this.update(cx, |this, cx| {
-                if closer && this.city_wheeled.get() == Some((at, when)) && this.at_of(this.floor_of(at)) == at {
-                    this.inspect_roof(this.floor_of(at), position, None, cx);
-                }
-                cx.notify()
+            let _ = handle.update(cx, |_, window, cx| {
+                let _ = this.update(cx, |this, cx| {
+                    if closer && this.city_wheeled.get() == Some((at, when)) && this.at_of(this.floor_of(at)) == at {
+                        this.inspect_roof(this.floor_of(at), position, window, false, cx);
+                    }
+                    cx.notify();
+                });
             });
         })
         .detach();
@@ -2829,7 +2841,12 @@ impl Workspace {
         let id = window.window_handle().window_id();
         let found = {
             let drawn = self.city_drawn.borrow();
-            let over = |(_, place): &(&Floor, &Place)| !place.behind && place.window == Some(id) && place.hit(position);
+            let over = |(_, place): &(&Floor, &Place)| {
+                !place.behind
+                    && place.window == Some(id)
+                    && place.hit(position)
+                    && !place.roof.as_ref().is_some_and(|r| r.reading.is_some())
+            };
             drawn.places.iter().find(over).map(|(floor, _)| *floor)
         };
         let Some(floor) = found.filter(|floor| self.input == Origin::User && !self.over_hints(*floor, position)) else {

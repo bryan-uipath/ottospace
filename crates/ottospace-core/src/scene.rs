@@ -717,8 +717,7 @@ impl Scene {
         let [x, height, z] = area.top();
         // Face a file squarely from above, turning at most 45 degrees. Keep a district's bearing.
         let file = area.place.and_then(|i| plan.places.get(i)).is_some_and(|p| !p.group && p.id == folder);
-        let view =
-            if file { View { yaw: (view.yaw / 90.).round() * 90., pitch: view.pitch.max(72.), ..view } } else { view };
+        let view = if file { View { yaw: (view.yaw / 90.).round() * 90., pitch: PITCH_RANGE.1, ..view } } else { view };
         if file {
             area.min[1] = height;
         }
@@ -1351,9 +1350,9 @@ mod tests {
         let view = s.folder_view(&atlas, "a/b", View::default()).unwrap();
         assert!(view.zoom < 1. && view.pan != [0., 0.]);
         let roof = s.folder_view(&atlas, "a/b/x.rs", View { yaw: 353., ..view }).unwrap();
-        assert_eq!((roof.yaw, roof.pitch), (0., 72.));
+        assert_eq!((roof.yaw, roof.pitch), (0., PITCH_RANGE.1));
         let lit = scene(&atlas, &[("a/b/x.rs", 0x00ff00)], 1.6, &View::default());
-        assert_eq!(lit.folder_view(&atlas, "a/b/x.rs", view).unwrap().pitch, 72.);
+        assert_eq!(lit.folder_view(&atlas, "a/b/x.rs", view).unwrap().pitch, PITCH_RANGE.1);
         assert_eq!(s.folder_view(&atlas, "", view), Some(View::default()));
         assert_eq!(s.folder_view(&atlas, "unknown", view), None);
     }

@@ -47,6 +47,17 @@ const SPIN_FADE: Duration = Duration::from_millis(200);
 /// What a file was when it was read: a change to any of these reads it again.
 type Stamp = Option<(SystemTime, u64, u64)>;
 
+pub(crate) fn source_line(line: String, runs: Vec<Mark>) -> StyledText {
+    let styles: Vec<_> = runs
+        .into_iter()
+        .map(|(range, token)| {
+            let colour = rgb(highlight::colour(token)).into();
+            (range, HighlightStyle { color: Some(colour), ..Default::default() })
+        })
+        .collect();
+    StyledText::new(SharedString::from(line)).with_highlights(styles)
+}
+
 /// What was read, ready to draw.
 enum Body {
     None,
@@ -835,14 +846,7 @@ impl Workspace {
                                     Some(colours) => colours.line(at),
                                     None => marks.get(at).map_or(Vec::new(), |marks| highlight::within(marks, &line)),
                                 };
-                                let styles: Vec<_> = runs
-                                    .into_iter()
-                                    .map(|(range, token)| {
-                                        let colour = rgb(highlight::colour(token)).into();
-                                        (range, HighlightStyle { color: Some(colour), ..Default::default() })
-                                    })
-                                    .collect();
-                                let text = StyledText::new(SharedString::from(line)).with_highlights(styles);
+                                let text = source_line(line, runs);
                                 let on = marked.as_ref().is_some_and(|marked| marked.contains(&at));
                                 div()
                                     .h(px(LINE))

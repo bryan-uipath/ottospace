@@ -1496,6 +1496,8 @@ struct Workspace {
     city_changes: RefCell<HashMap<String, city::Changes>>,
     /// The code city's last wheel or trackpad step: its place moves until `city::WHEELING` after it.
     city_wheeled: Cell<Option<(ottospace_core::model::city::At, std::time::Instant)>>,
+    /// The district view a roof's breadcrumb framed: shortcuts stay off while the camera holds it.
+    city_crumb: Cell<Option<(ottospace_core::model::city::At, ottospace_core::scene::View)>>,
     city_frames: Cell<usize>,
     /// The developer's timed turn of a city in flight, and the last one's numbers.
     city_spin: Option<city::Spin>,
@@ -1528,6 +1530,8 @@ struct Workspace {
     folder_picks: u32,
     /// Socket calls that file a task and wait for the reader: (the call's number, what to file, where to reply).
     filing: Vec<(u64, Filing, Sender<String>)>,
+    /// Tasks Ask's dispatcher filed, waiting for the reader: each its call's number.
+    ask_filing: Vec<u64>,
     /// How many such calls there were: each has its own number.
     calls: u64,
     /// Reads agent sessions on a thread of its own. `None`: the settings turn it off.
@@ -1600,6 +1604,8 @@ struct Workspace {
     dictate_ears: Option<dictate::Ears>,
     /// Agent mode's pictures of app panes, by pane: their folders (`agent_mode::Looks`).
     looks: agent_mode::Looks,
+    /// Each web pane's last `web_go`, counted: one waiting on its lookup goes only if still the last.
+    web_goes: HashMap<PaneId, u64>,
     /// Panes whose window is gone while their app runs, since when (`drop_closed`).
     gone_since: HashMap<PaneId, u64>,
     /// A test run's fixture windows on offer (`window_fixture`), by id: their titles.
@@ -2354,6 +2360,7 @@ impl Workspace {
             city_glides: Cell::new(0),
             city_changes: RefCell::default(),
             city_wheeled: Cell::new(None),
+            city_crumb: Cell::new(None),
             city_frames: Cell::new(0),
             city_spin: None,
             city_spun: None,
@@ -2374,6 +2381,7 @@ impl Workspace {
             cookie_reader: cookie_import::Reader::new(),
             folder_picks: 0,
             filing: Vec::new(),
+            ask_filing: Vec::new(),
             calls: 0,
             sessions: sessions::Poller::start(),
             sessions_listed: false,
@@ -2424,6 +2432,7 @@ impl Workspace {
             dictate_sound: None,
             dictate_ears: None,
             looks: agent_mode::Looks::default(),
+            web_goes: HashMap::new(),
             offer_fixtures: HashMap::new(),
             offer_thumbs: HashMap::new(),
             gone_since: HashMap::new(),
@@ -2866,8 +2875,10 @@ impl Workspace {
                     self.host_picked(app, *id, *axis, *new_tab, window, cx)
                 }
                 Effect::LaunchApp { name, path, axis, new_tab } => self.launch_picked(name, path, *axis, *new_tab),
-                // Not wired yet: no shell path sends the desktop's or Ask's actions (`desktop_tools`, `ask`: off).
-                Effect::MoveWindows { .. } | Effect::OpenApp { .. } | Effect::AskDispatch { .. } => {}
+                // Not wired yet: no shell path sends the desktop's actions (`desktop_tools`: off).
+                Effect::MoveWindows { .. } | Effect::OpenApp { .. } => {}
+                Effect::AskDispatch { id, input } => self.ask_dispatch(*id, input.clone(), window, cx),
+                Effect::AskFile { line } => self.ask_file(line.clone()),
                 Effect::SaveFeature { feature, on } => self.save_feature(*feature, *on, cx),
                 Effect::KeepAwake { .. } => self.keep_awake(),
                 Effect::CurtainAsk { since } => self.curtain_ask(*since),
@@ -3239,6 +3250,14 @@ impl Workspace {
                 }
                 continue;
             }
+            if let Some(at) = self.ask_filing.iter().position(|number| *number == call) {
+                self.ask_filing.remove(at);
+                let known = compose::Known { names: names.unwrap_or_default(), paths, entries: Vec::new() };
+                let filed = Action::TaskFromLine { line, known, open: false, body: None, by: None };
+                self.dispatch(filed, Origin::System, window, cx);
+                cx.notify();
+                continue;
+            }
             let Some(at) = self.filing.iter().position(|(number, _, _)| *number == call) else { continue };
             let (_, filing, reply) = self.filing.remove(at);
             let known = compose::Known { names: names.unwrap_or_default(), paths, entries: Vec::new() };
@@ -3305,6 +3324,15 @@ impl Workspace {
         let repo = self.model.draft_repo(&line);
         reader.ask(tags::Job { call: self.calls, line, typing: None, repo, names: true });
         self.filing.push((self.calls, filing, reply));
+    }
+
+    /// A task Ask's dispatcher filed (`Effect::AskFile`): filed once the reader has read its tags.
+    fn ask_file(&mut self, line: String) {
+        let Some(reader) = &self.tags else { return };
+        self.calls += 1;
+        let repo = self.model.draft_repo(&line);
+        reader.ask(tags::Job { call: self.calls, line, typing: None, repo, names: true });
+        self.ask_filing.push(self.calls);
     }
 
     /// The tasks as they are kept on disk.
@@ -3416,6 +3444,7 @@ impl Workspace {
             || !self.launching.is_empty()
             || !self.settling.is_empty()
             || !self.filing.is_empty()
+            || !self.ask_filing.is_empty()
             || self.remote.filing()
             || !self.pending.is_empty()
             || !self.held_effects.is_empty()
@@ -4176,6 +4205,19 @@ impl Workspace {
                 // A test run only: the Developer command's spin, as the user's.
                 Request::CitySpin => {
                     self.with_origin(Origin::User, |this| this.city_spin_start(Origin::User, window, cx));
+                    None
+                }
+                // A test run only: Ask's words or ↵, as the user's.
+                Request::AskBar { text, confirm } => {
+                    self.with_origin(Origin::User, |this| {
+                        if let Some(text) = text {
+                            this.dispatch(Action::AskBarOpen, Origin::User, window, cx);
+                            this.dispatch(Action::AskBarSubmit { text }, Origin::User, window, cx);
+                        }
+                        if confirm {
+                            this.dispatch(Action::AskBarConfirm, Origin::User, window, cx);
+                        }
+                    });
                     None
                 }
                 // A test run only: macOS's answer to the ask, as the system's.
@@ -5783,6 +5825,12 @@ impl Workspace {
                 let blur = curtain::blurred();
                 let covers = self.model.curtain_covers().into_iter();
                 covers.map(|c| serde_json::json!({"frame": curtain::rect(c.frame), "prompt": c.prompt, "blur": blur})).collect::<Vec<_>>()
+            }),
+            // Test runs only: Ask's panel while open: its line, whether it waits for the
+            // dispatcher, and its proposal. Null outside a test run.
+            "ask_bar": std::env::var_os("OTTOSPACE_E2E").and_then(|_| {
+                let bar = self.model.ask_bar()?;
+                Some(serde_json::json!({"said": bar.said, "waiting": bar.waiting(), "proposal": bar.proposal}))
             }),
             // Test runs only: what a copy or paste lights while its notice shows (`Clip::lights`;
             // the pulse is its first `PULSE_MS`): the cells, by (row, first column, last column),
@@ -12537,7 +12585,7 @@ mod tests {
     /// them (see `AGENTS.md`).
     #[test]
     fn the_agent_guide_covers_every_request() {
-        const TESTS_ONLY: [&str; 33] = [
+        const TESTS_ONLY: [&str; 34] = [
             "capture_start",
             "bug_start",
             "city_spin",
@@ -12571,6 +12619,7 @@ mod tests {
             "displays_set",
             "auth_answer",
             "app_activated",
+            "ask_bar",
         ];
         assert!(TESTS_ONLY.iter().all(|name| !SKILL_GUIDE.contains(name)));
         for name in request_names().into_iter().filter(|name| !TESTS_ONLY.contains(&name.as_str())) {

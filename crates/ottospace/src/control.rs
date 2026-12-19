@@ -443,6 +443,15 @@ pub enum Request {
     /// as the user: the city on show turns once round, a step a frame; its numbers then in the
     /// state's `city.spin`. Refused outside a test run: only the user moves the city's camera.
     CitySpin,
+    /// For tests (`OTTOSPACE_E2E`): Ask (`ask` flag) as the user: `text` opens its panel and asks
+    /// it; `confirm` is ↵ on the dispatcher's proposal. Its panel then in the state's `ask_bar`.
+    /// `{"cmd":"ask_bar","text":"fix the flaky test"}`. Refused outside a test run: only the user asks.
+    AskBar {
+        #[serde(default)]
+        text: Option<String>,
+        #[serde(default)]
+        confirm: bool,
+    },
     /// For tests (`OTTOSPACE_E2E`): macOS's answer to the Curtain's ask for Touch ID or the
     /// password (`counts.auth_asks`), as the system's. Refused outside a test run: only macOS answers.
     AuthAnswer {
@@ -1001,6 +1010,7 @@ pub fn test_refusal(request: &Request, e2e: bool) -> Option<&'static str> {
         Request::CityUnder { .. } => {
             Some("city_under is for tests (OTTOSPACE_E2E): the city behind panes is not built")
         }
+        Request::AskBar { .. } => Some("ask_bar is for tests (OTTOSPACE_E2E): only the user asks"),
         Request::CitySpin => {
             Some("city_spin is for tests (OTTOSPACE_E2E): only the user turns the city, with the Developer command")
         }

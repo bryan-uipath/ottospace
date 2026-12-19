@@ -3636,6 +3636,14 @@ export function snapshot(value: unknown): Snapshot {
       const lit = fields(value, at);
       return { cells: list(triple)(lit.cells, `${at}.cells`), ring: bool(lit.ring, `${at}.ring`) };
     })(o.clip_lights, "clip_lights"),
+    ask_bar: orNull((value, at) => {
+      const bar = fields(value, at);
+      return {
+        said: orNull(str)(bar.said, `${at}.said`),
+        waiting: bool(bar.waiting, `${at}.waiting`),
+        proposal: orNull(fields)(bar.proposal, `${at}.proposal`),
+      };
+    })(o.ask_bar, "ask_bar"),
     marks: list(mark)(o.marks, "marks"),
     mark_removed: orNull(str)(o.mark_removed, "mark_removed"),
     unfilled: list((value, at) => {

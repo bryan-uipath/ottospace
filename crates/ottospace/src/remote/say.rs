@@ -215,6 +215,22 @@ fn with_words(mut reply: Reply, words: &str) -> Reply {
 }
 
 impl Workspace {
+    /// Ask's words for the dispatcher (`Effect::AskDispatch`): the router, with no tools (the core
+    /// carries out its checked decision), answers off the main thread as `AskBarRouted`. Never
+    /// `ROUTING`'s: an ask never makes a device's say busy.
+    pub(crate) fn ask_dispatch(&mut self, id: u64, input: String, window: &Window, cx: &mut Context<Self>) {
+        let by = self.model.dispatcher(false);
+        cx.spawn_in(window, async move |this, cx| {
+            let answer = cx.background_executor().spawn(async move { route(&input, by, None, false) }).await;
+            let answer = answer.map(|(answer, _)| answer);
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.dispatch(Action::AskBarRouted { id, answer }, Origin::System, window, cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// `Ask::Say`: the router asked off the main thread; its checked decision is the reply.
     pub(super) fn remote_say(&mut self, call: Call, window: &Window, cx: &mut Context<Self>) {
         let grants = self.remote.grants();

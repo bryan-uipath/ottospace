@@ -121,6 +121,8 @@ const CALLS: Array<(client: Client) => Promise<unknown>> = [
   (c) => c.captureStart({ pane: 1 }),
   (c) => c.bugStart(),
   (c) => c.citySpin(),
+  (c) => c.askBar({ text: "fix the login" }),
+  (c) => c.askBar({ confirm: true }),
   (c) => c.authAnswer({ ok: true }),
   (c) => c.appActivated(),
   (c) => c.typingTime({ full: true, busy: true }),

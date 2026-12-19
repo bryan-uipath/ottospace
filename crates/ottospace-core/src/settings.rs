@@ -129,6 +129,10 @@ pub struct Settings {
     /// wheel there does nothing.
     #[serde(default)]
     pub wheel_to_apps: Option<bool>,
+    /// A task's `web_go` may send its web pane to this Mac (`localhost`, `127.x`, `::1`), never
+    /// the local network (`ax_web::agent_address`). Default: true. False: the internet only.
+    #[serde(default)]
+    pub web_go_loopback: Option<bool>,
     /// List the agent sessions (Claude Code, Codex) of the listed repositories in the Tasks
     /// section. Default: true. False: no session file is ever read.
     #[serde(default)]
@@ -930,6 +934,7 @@ fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
         projects_dir: _,
         repos_prs: _,
         wheel_to_apps: _,
+        web_go_loopback: _,
         sessions,
         session_dirs,
         // Told to the core again on each good read.
@@ -1743,6 +1748,7 @@ mod tests {
     #[test]
     fn the_wheel_setting_is_read() {
         assert_eq!(Settings::parse(r#"{"wheel_to_apps": false}"#).unwrap().wheel_to_apps, Some(false));
+        assert_eq!(Settings::parse(r#"{"web_go_loopback": false}"#).unwrap().web_go_loopback, Some(false));
     }
 
     #[test]
