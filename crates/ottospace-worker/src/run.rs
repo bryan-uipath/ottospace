@@ -237,6 +237,9 @@ impl<'h> Worker<'h> {
             tx,
         };
         w.read_lock();
+        // Read once here and at each policy change, not at each start: a long walk would hold
+        // the loop that keeps leases and Stop. Only an admin changes these ACLs.
+        w.host.read_only = crate::acl::read_only(&w.policy);
         w
     }
 
@@ -256,11 +259,6 @@ impl<'h> Worker<'h> {
             let (shared, tx) = (self.shared.clone(), self.tx.clone());
             std::thread::spawn(move || dial(main, &shared, &tx));
         }
-    }
-
-    /// The host as a start meets it: its read-only folders' ACLs read now.
-    fn starting(&self) -> Host {
-        Host { read_only: crate::acl::read_only(&self.policy), ..self.host }
     }
 
     /// The lock as it is now, not as last polled; a change applied (`lock_changed`).
@@ -591,7 +589,7 @@ impl Worker<'_> {
             policy_rev: spec.policy_rev,
             data: &self.home.data(),
         };
-        match self.policy.decide(&request, Origin::Main(main), self.starting()) {
+        match self.policy.decide(&request, Origin::Main(main), self.host) {
             Decision::Allow => {}
             Decision::Deny(Why::Alias) => return self.reject(main, job, Rejection::Alias),
             Decision::Deny(Why::Stale) => return self.reject(main, job, Rejection::Stale),
@@ -635,7 +633,7 @@ impl Worker<'_> {
             data: &self.home.data(),
         };
         let bound = self.policy.folder(&j.spec.alias).is_some_and(|f| f.path == j.path);
-        if !bound || self.policy.decide(&request, Origin::Main(main), self.starting()) != Decision::Allow {
+        if !bound || self.policy.decide(&request, Origin::Main(main), self.host) != Decision::Allow {
             return self.reject(main, job, Rejection::Policy);
         }
         if let Some(record) = self.jobs.resume(main, job.clone(), home::now())
@@ -1243,6 +1241,7 @@ impl Worker<'_> {
                             return Reply::err(format!("not saved, not applied: {e}"));
                         }
                         self.policy = next;
+                        self.host.read_only = host.read_only;
                         self.hello_changed();
                         self.policy_changed();
                         // Connected mains hear the new aliases and revision on their next `Hello`.

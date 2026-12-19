@@ -2,7 +2,7 @@
 //! own checks, as its shell is refused. Windows: only in dedicated mode, run as an ordinary account
 //! (`ordinary`), with every entry of each read-only folder denying this account every write, as the
 //! system answers for this process's own token (`scripts/windows-setup.ps1` sets them from an admin
-//! account). Read at each start and each policy change; what fails says why in the worker's log.
+//! account). Read when the worker starts and at each policy change; what fails says why in its log.
 
 use ottospace_worker_core::policy::Policy;
 
@@ -22,7 +22,7 @@ pub(crate) fn read_only(policy: &Policy) -> bool {
     let held =
         (policy.mode == Mode::Dedicated).then_some(()).ok_or("not in dedicated mode".to_string()).and_then(|()| {
             let (groups, privileges, level) = crate::win::token_facts()?;
-            ordinary(&groups, &privileges, &level)?;
+            ordinary(&crate::win::user_sid()?, &groups, &privileges, &level)?;
             folders.iter().try_for_each(|f| unwritable(f))
         });
     if let Err(why) = &held {
@@ -49,13 +49,34 @@ const PRIVILEGES_OK: [&str; 5] = [
     "SeUndockPrivilege",
 ];
 
-/// Whether a token of these groups, privileges and integrity level is an ordinary user's: no
-/// builtin group but those allowed, no privilege but those allowed, at most medium integrity
-/// (`S-1-16-8192`). An allowlist: what it does not know is refused.
+/// The other groups every logon of a local account may hold: Everyone, LOCAL, CONSOLE LOGON,
+/// BATCH, INTERACTIVE, Authenticated Users, REMOTE INTERACTIVE, This Organization, Local account.
 #[cfg_attr(not(windows), allow(dead_code, reason = "Windows' check, tested everywhere"))]
-fn ordinary(groups: &[String], privileges: &[String], level: &str) -> Result<(), String> {
-    if let Some(g) = groups.iter().find(|g| g.starts_with("S-1-5-32-") && !BUILTIN_OK.contains(&g.as_str())) {
-        return Err(format!("this account is in the builtin group {g}: not an ordinary user"));
+const LOGON_OK: [&str; 9] =
+    ["S-1-1-0", "S-1-2-0", "S-1-2-1", "S-1-5-3", "S-1-5-4", "S-1-5-11", "S-1-5-14", "S-1-5-15", "S-1-5-113"];
+
+/// Whether a token of this user, groups, privileges and integrity level is an ordinary local
+/// user's: the user a local account (`Local account`, `S-1-5-113`, among its groups), in no group
+/// but the builtin and logon ones allowed, this machine's own (its SID's domain), its logon
+/// session's, its sign-in package's or its integrity label; no privilege but those allowed; at
+/// most medium integrity (`S-1-16-8192`). An allowlist: what it does not know (a domain's group,
+/// `Administrators`, a service's SID) is refused.
+#[cfg_attr(not(windows), allow(dead_code, reason = "Windows' check, tested everywhere"))]
+fn ordinary(user: &str, groups: &[String], privileges: &[String], level: &str) -> Result<(), String> {
+    let machine =
+        user.rsplit_once('-').map(|(domain, _)| format!("{domain}-")).filter(|_| user.starts_with("S-1-5-21-"));
+    let Some(machine) = machine else { return Err(format!("this account ({user}) is no local account")) };
+    if !groups.iter().any(|g| g == "S-1-5-113") {
+        return Err(format!("this account ({user}) is no local account"));
+    }
+    let known = |g: &str| {
+        BUILTIN_OK.contains(&g)
+            || LOGON_OK.contains(&g)
+            || g.starts_with(&machine)
+            || ["S-1-5-5-", "S-1-5-64-", "S-1-16-"].iter().any(|p| g.starts_with(p))
+    };
+    if let Some(g) = groups.iter().find(|g| !known(g)) {
+        return Err(format!("this account is in the group {g}: not an ordinary local user"));
     }
     if let Some(p) = privileges.iter().find(|p| !PRIVILEGES_OK.contains(&p.as_str())) {
         return Err(format!("this account holds {p}: not an ordinary user"));
@@ -276,13 +297,29 @@ mod tests {
     /// does not.
     #[test]
     fn only_an_ordinary_users_token_is_dedicated() {
-        let groups = s(&["S-1-1-0", "S-1-5-32-545", "S-1-5-4", "S-1-5-11", "S-1-5-113", "S-1-5-5-0-123"]);
+        const ME: &str = "S-1-5-21-1-2-3-1001";
+        let groups =
+            s(&["S-1-1-0", "S-1-5-32-545", "S-1-5-4", "S-1-5-11", "S-1-5-113", "S-1-5-5-0-123", "S-1-5-21-1-2-3-513"]);
         let privileges = s(&["SeChangeNotifyPrivilege", "SeShutdownPrivilege"]);
-        assert_eq!(ordinary(&groups, &privileges, "S-1-16-8192"), Ok(()));
-        for group in ["S-1-5-32-544", "S-1-5-32-547", "S-1-5-32-548", "S-1-5-32-549", "S-1-5-32-551", "S-1-5-32-999"] {
+        assert_eq!(ordinary(ME, &groups, &privileges, "S-1-16-8192"), Ok(()));
+        for group in [
+            "S-1-5-32-544",
+            "S-1-5-32-547",
+            "S-1-5-32-548",
+            "S-1-5-32-549",
+            "S-1-5-32-551",
+            "S-1-5-32-999",
+            "S-1-5-114",
+            "S-1-5-21-9-9-9-513",
+            "S-1-5-80-1-2-3-4-5",
+            "S-1-5-6",
+        ] {
             let more = [groups.clone(), s(&[group])].concat();
-            assert!(ordinary(&more, &privileges, "S-1-16-8192").is_err(), "{group}");
+            assert!(ordinary(ME, &more, &privileges, "S-1-16-8192").is_err(), "{group}");
         }
+        let domain = groups.iter().filter(|g| *g != "S-1-5-113").cloned().collect::<Vec<_>>();
+        assert!(ordinary(ME, &domain, &privileges, "S-1-16-8192").is_err(), "no Local account: a domain's user");
+        assert!(ordinary("S-1-5-18", &groups, &privileges, "S-1-16-8192").is_err(), "SYSTEM");
         for privilege in [
             "SeBackupPrivilege",
             "SeRestorePrivilege",
@@ -294,10 +331,10 @@ mod tests {
             "SeSomethingNewPrivilege",
         ] {
             let more = [privileges.clone(), s(&[privilege])].concat();
-            assert!(ordinary(&groups, &more, "S-1-16-8192").is_err(), "{privilege}");
+            assert!(ordinary(ME, &groups, &more, "S-1-16-8192").is_err(), "{privilege}");
         }
         for level in ["S-1-16-12288", "S-1-16-16384", "x"] {
-            assert!(ordinary(&groups, &privileges, level).is_err(), "{level}");
+            assert!(ordinary(ME, &groups, &privileges, level).is_err(), "{level}");
         }
     }
 
@@ -306,7 +343,13 @@ mod tests {
     #[test]
     fn this_admin_token_is_not_ordinary() {
         let (groups, privileges, level) = crate::win::token_facts().unwrap();
-        assert!(ordinary(&groups, &privileges, &level).is_err(), "{groups:?} {privileges:?} {level}");
+        // Run as an ordinary account (a dedicated one's own run of the tests): nothing to assert.
+        if !groups.iter().any(|g| g == "S-1-5-32-544") {
+            eprintln!("not an admin: not tested");
+            return;
+        }
+        let me = crate::win::user_sid().unwrap();
+        assert!(ordinary(&me, &groups, &privileges, &level).is_err(), "{groups:?} {privileges:?} {level}");
     }
 
     #[cfg(windows)]
@@ -381,7 +424,9 @@ mod tests {
         let given = closed
             && icacls(&[&root, "/setowner", "*S-1-5-32-544", "/T", "/C"])
             && icacls(&[&ro, "/setowner", "*S-1-5-18", "/T", "/C"])
-            && icacls(&[&ro, "/deny", &format!("{star}:(OI)(CI)(W,DE,DC,WDAC,WO)")]);
+            // Each write right by name: icacls' `W` also holds SYNCHRONIZE and READ_CONTROL, whose
+            // deny would keep this admin from opening the folder at all.
+            && icacls(&[&ro, "/deny", &format!("{star}:(OI)(CI)(WD,AD,WEA,WA,DE,DC,WDAC,WO)")]);
         let user = restricted();
         let ask = |folder: &str| unwritable_as(folder, &user, &me);
         let mut results = vec![("held", ask(&ro))];

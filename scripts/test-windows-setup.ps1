@@ -19,10 +19,10 @@ $failed = @()
 function Check([bool] $ok, [string] $what) {
   if ($ok) { Write-Output "ok   $what" } else { Write-Output "FAIL $what"; $script:failed += $what }
 }
-function Setup([string[]] $more) {
-  $out = & $setup -Account $account -Create -Password $password -Read "$root\read" -Write "$root\write" -Deny "$root\deny" @more 2>&1 | Out-String
-  $out | Out-Host
-  return $out
+function Setup([switch] $Apply) {
+  $res = & $setup -Account $account -Create -Password $password -Read "$root\read" -Write "$root\write" -Deny "$root\deny" -Apply:$Apply 2>&1 | Out-String
+  $res | Out-Host
+  return $res
 }
 function Sddl([string] $p) { (Get-Acl -LiteralPath $p).Sddl }
 
@@ -48,14 +48,14 @@ try {
   $before = @{}; foreach ($d in 'read', 'write', 'deny') { $before[$d] = Sddl "$root\$d" }
 
   # Dry run: says what it would do, does nothing.
-  $dry = Setup @()
+  $dry = Setup
   Check ($dry -match "would: create the local account $account") 'the dry run would create the account'
   Check ($dry -match "would: read $([regex]::Escape("$root\read"))") 'the dry run would set the read folder'
   Check (-not (Get-LocalUser -Name $account -ErrorAction SilentlyContinue)) 'the dry run made no account'
   Check ((Sddl "$root\read") -eq $before.read -and (Sddl "$root\deny") -eq $before.deny) 'the dry run changed no ACL'
 
   # Applied.
-  $applied = Setup @('-Apply')
+  $applied = Setup -Apply
   $user = Get-LocalUser -Name $account -ErrorAction SilentlyContinue
   Check ([bool] $user) 'the account exists'
   $admin = Get-LocalGroupMember -SID 'S-1-5-32-544' | Where-Object { $_.SID -eq $user.SID }
@@ -65,11 +65,12 @@ try {
   Check ((Get-Acl "$root\read\open.txt").GetOwner([Security.Principal.SecurityIdentifier]).Value -eq 'S-1-5-32-544') 'Administrators own what the read folder holds'
 
   # Again: nothing to change.
-  $again = Setup @('-Apply')
+  $again = Setup -Apply
   Check ($again -match 'nothing to change') 'a second run changes nothing'
 
   # As the account: what it may and may not do.
   $probe = @'
+$ErrorActionPreference = 'Stop'
 $r = @()
 function T($name, [scriptblock] $act) { try { & $act | Out-Null; "$name=allowed" } catch { "$name=denied" } }
 $r += T 'read-read' { Get-Content C:\ROOT\read\a.txt }
@@ -116,9 +117,27 @@ $r | Set-Content C:\ROOT\write\probe.txt
   New-Item -ItemType Junction -Path "$root\holds\win" -Target $env:SystemRoot | Out-Null
   foreach ($bad in 'C:\', $env:SystemRoot, (Split-Path $env:PUBLIC), $worker, (Join-Path $env:LOCALAPPDATA 'ottospace'),
     $env:USERPROFILE, "$root\link", "$root\holds", "$root\none") {
-    $out = try { & $setup -Account $account -Read $bad 2>&1 | Out-String } catch { "$_" }
-    Check ($out -match 'refused') "refused: $bad"
+    $res = try { & $setup -Account $account -Read $bad 2>&1 | Out-String } catch { "$_" }
+    Check ($res -match 'refused') "refused: $bad"
   }
+
+  # Refused, each checked before anything changes: in a system folder; holding a hard link; one
+  # folder in another; a write folder under a junction.
+  $res = try { & $setup -Account $account -Write (Join-Path $env:SystemRoot 'Temp') 2>&1 | Out-String } catch { "$_" }
+  Check ($res -match 'a system folder or in one') 'a write folder in Windows is refused'
+  New-Item -ItemType Directory -Force "$root\hl" | Out-Null
+  Set-Content "$root\hl\a.txt" 'a'
+  New-Item -ItemType HardLink -Path "$root\hl\b.txt" -Target "$root\hl\a.txt" | Out-Null
+  $was = Sddl "$root\hl"
+  $res = try { & $setup -Account $account -Read "$root\hl" -Apply 2>&1 | Out-String } catch { "$_" }
+  Check ($res -match 'a hard link' -and (Sddl "$root\hl") -eq $was) 'a folder holding a hard link is refused unchanged'
+  New-Item -ItemType Directory -Force "$root\write\inner" | Out-Null
+  $was = Sddl "$root\write\inner"
+  $res = try { & $setup -Account $account -Write "$root\write" -Deny "$root\write\inner" -Apply 2>&1 | Out-String } catch { "$_" }
+  Check ($res -match 'also named' -and (Sddl "$root\write\inner") -eq $was) 'a folder in another named is refused unchanged'
+  New-Item -ItemType Junction -Path "$root\alias" -Target "$root\write" | Out-Null
+  $res = try { & $setup -Account $account -Write "$root\alias\inner" 2>&1 | Out-String } catch { "$_" }
+  Check ($res -match 'is a link or junction') 'a write folder under a junction is refused'
 
   # A junction out of a folder: refused, and what it points at keeps its ACL.
   New-Item -ItemType Directory -Force $out, "$root\via" | Out-Null
@@ -140,7 +159,7 @@ $r | Set-Content C:\ROOT\write\probe.txt
   Remove-Item -Recurse -Force $(if ($made) { Join-Path $env:LOCALAPPDATA 'ottospace' } else { $worker })
 } finally {
   # The links first, as links (never through them), so nothing below touches what they point at.
-  foreach ($l in "$root\link", "$root\holds\win", "$root\via\out") { if (Test-Path -LiteralPath $l) { [IO.Directory]::Delete($l) } }
+  foreach ($l in "$root\link", "$root\holds\win", "$root\via\out", "$root\alias") { if (Test-Path -LiteralPath $l) { [IO.Directory]::Delete($l) } }
   # The account, its profile if one was made, the folders.
   $u = Get-LocalUser -Name $account -ErrorAction SilentlyContinue
   if ($u) {
