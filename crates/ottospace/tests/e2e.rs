@@ -17716,7 +17716,7 @@ fn a_cookie_import_in_chromium_writes_the_ticked_sites_cookies_into_the_panes_pr
         ("OTTOSPACE_CHROME_KEY", "made-up-password"),
     ];
     let url = format!("http://127.0.0.1:{port}/x/");
-    // The page in a web pane: the user's ⌘⇧-click on its address, printed in a terminal.
+    // The page in a web pane: the user's ⌘-click on its address, printed in a terminal.
     let open_page = |otto: &Otto| {
         otto.call(json!({"cmd": "split"}));
         otto.call(json!({"cmd": "type", "pane": 1, "text": format!("printf 'see {url} now\\n'\r")}));
@@ -17726,12 +17726,8 @@ fn a_cookie_import_in_chromium_writes_the_ticked_sites_cookies_into_the_panes_pr
         let row = lines.iter().position(|l| l.as_str().is_some_and(|l| l.starts_with("see "))).unwrap();
         let (bounds, cell) =
             (rect(&state["bounds"]["1"]), (state["cell"][0].as_f64().unwrap(), state["cell"][1].as_f64().unwrap()));
-        let reply = click_with(
-            otto,
-            [bounds[0] + cell.0 * 10.5, bounds[1] + cell.1 * (row as f64 + 0.5)],
-            &["cmd", "shift"],
-            true,
-        );
+        let reply =
+            click_with(otto, [bounds[0] + cell.0 * 10.5, bounds[1] + cell.1 * (row as f64 + 0.5)], &["cmd"], true);
         reply["state"]["focused"].as_u64().unwrap()
     };
     let mut otto = launch_web(&bin, "cookie-import", &env);
