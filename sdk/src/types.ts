@@ -1853,11 +1853,14 @@ export interface Curtain {
   asking: boolean;
 }
 
-/** The Curtain's face in a test run: its phase, how much of it shows, and of the curtain. */
+/** The Curtain's face in a test run: its phase, how much of it shows, and of the curtain; where it
+ * looks (`gaze`, -1 left or up to 1 right or down) and how open each eye is (`lids`, left and right, 0 to 1). */
 export interface CurtainFace {
-  phase: "hidden" | "peek" | "prompt" | "out" | "wink";
+  phase: "hidden" | "peek" | "prompt" | "out" | "wink" | "look";
   alpha: number;
   veil: number;
+  gaze: [number, number];
+  lids: [number, number];
 }
 
 export interface Clip {
@@ -3064,7 +3067,7 @@ export interface Snapshot {
   /** Test runs only, while the Curtain is up: its first-use `note`, the `low_battery` line, and its
    * words' `drift` from the middle (points). Else null. */
   curtain_drawn: { note: boolean; low_battery: boolean; drift: [number, number] } | null;
-  /** Test runs only: the Curtain's face while it is up or its lift plays, its `phase` (`hidden`, `peek`, `prompt` (squinting), `out`, `wink`), how much of it shows (`alpha`) and of the curtain (`veil`); else null. */
+  /** Test runs only: the Curtain's face while it is up or its lift plays, its `phase` (`hidden`, `peek`, `prompt` (squinting), `out`, `wink`, `look` (following the pointer)), how much of it shows (`alpha`) and of the curtain (`veil`), its `gaze` and each eye's openness (`lids`); else null. */
   curtain_face: CurtainFace | null;
   /** Test runs only: what a copy or paste lights while its notice shows (the pulse is its first
    * 600 ms): cells (row, first column, last column) or the pane's border (`ring`). Else null. */

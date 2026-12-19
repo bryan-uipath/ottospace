@@ -242,8 +242,10 @@ Design note: `docs/ai/attention/plan.md`.
     battery below 20% its hold is let go) and its words' `drift` from the middle (points; a jump each
     minute, none under `OTTOSPACE_REDUCE_MOTION`). Null outside a test run and while it is down.
   - State field `curtain_face`: the Curtain's face while it is up or its lift plays: its `phase`
-    (`hidden`, `peek`, `prompt` (squinting), `out`, `wink`), how much of it shows (`alpha`) and of
-    the curtain (`veil`, fading in). The first peek comes 1.5 s after it is drawn. Null outside a
+    (`hidden`, `peek`, `prompt` (squinting), `out`, `wink`, `look`: the user's pointer moved, a
+    `mouse` `move` with `"as":"user"`), how much of it shows (`alpha`) and of the curtain (`veil`,
+    fading in), where it looks (`gaze`, `[x, y]`, -1 left or up to 1 right or down) and how open each
+    eye is (`lids`, left and right, 0 to 1). The first peek comes 1.5 s after it is drawn. Null outside a
     test run and once lifted. `counts.curtain_frames` counts the frames its fades, peeks and wink
     asked for (none at rest, none under `OTTOSPACE_REDUCE_MOTION`).
   - `app_activated`: another app came to the front, as the shell would see it: under the Curtain

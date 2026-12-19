@@ -1444,6 +1444,13 @@ pub enum Action {
     CurtainStir {
         now: u64,
     },
+    /// The user's pointer moved while the Curtain is up: where it is from the face's middle, in
+    /// points, across every display. The eyes come in calm and follow it; never the prompt.
+    CurtainPoint {
+        now: u64,
+        dx: i32,
+        dy: i32,
+    },
     /// The system's answer to the Curtain's ask, for the Curtain drawn at `since`. The shell's alone.
     CurtainAnswer {
         since: u64,
@@ -3907,6 +3914,7 @@ impl Action {
             | Action::Awake { .. }
             | Action::AwakeUnlocked { .. }
             | Action::CurtainStir { .. }
+            | Action::CurtainPoint { .. }
             | Action::CurtainAnswer { .. }
             | Action::CurtainFrontLost
             | Action::SetPower { .. } => false,
@@ -4188,6 +4196,7 @@ impl Action {
             Action::AskBarOpen | Action::AskBarClose | Action::AskBarSubmit { .. } => Some(Feature::Ask),
             Action::CurtainDraw { .. }
             | Action::CurtainStir { .. }
+            | Action::CurtainPoint { .. }
             | Action::CurtainAnswer { .. }
             | Action::CurtainFrontLost => Some(Feature::Curtain),
             Action::RemoteAnswer { .. }
@@ -6952,7 +6961,9 @@ impl Model {
                 Some(crate::awake::USERS_ALONE)
             }
             Action::SetPower { .. } if origin != Origin::System => Some(crate::awake::POWER_SHELLS),
-            Action::CurtainDraw { .. } | Action::CurtainStir { .. } => Some(crate::curtain::USERS_ALONE),
+            Action::CurtainDraw { .. } | Action::CurtainStir { .. } | Action::CurtainPoint { .. } => {
+                Some(crate::curtain::USERS_ALONE)
+            },
             Action::CurtainAnswer { .. } if origin != Origin::System => Some(crate::curtain::SYSTEMS_ALONE),
             Action::CurtainFrontLost if origin != Origin::System => Some(crate::curtain::FRONT_SHELLS),
             Action::SetZone { .. } if origin != Origin::System => Some(crate::later::ZONE_SHELLS),
@@ -10624,6 +10635,7 @@ impl Model {
             }
             Action::CurtainDraw { now, seed } => self.curtain_draw(now, seed, effects),
             Action::CurtainStir { now } => self.curtain_stir(now, effects),
+            Action::CurtainPoint { now, dx, dy } => self.curtain_point(now, dx, dy),
             // The user's own made-up answer lifts nothing: only the system's.
             Action::CurtainAnswer { since, ok } if !self.by_user => self.curtain_answer(since, ok, effects),
             Action::CurtainAnswer { .. } => {}
@@ -15977,6 +15989,7 @@ mod tests {
         Action::AwakeUnlocked { .. },
         Action::CurtainDraw { .. },
         Action::CurtainStir { .. },
+        Action::CurtainPoint { .. },
         Action::CurtainAnswer { .. },
         Action::CurtainFrontLost,
         Action::SetPower { .. },
@@ -16558,6 +16571,7 @@ mod tests {
             Action::AwakeUnlocked { on: false },
             Action::CurtainDraw { now: 0, seed: 0 },
             Action::CurtainStir { now: 0 },
+            Action::CurtainPoint { now: 0, dx: 0, dy: 0 },
             Action::CurtainAnswer { since: 0, ok: true },
             Action::CurtainFrontLost,
             Action::SetPower { power: crate::awake::Power::Battery, battery: Some(15) },
@@ -17410,7 +17424,9 @@ mod tests {
                         Some(crate::awake::USERS_ALONE)
                     }
                     Action::SetPower { .. } if origin == Origin::Socket => Some(crate::awake::POWER_SHELLS),
-                    Action::CurtainDraw { .. } | Action::CurtainStir { .. } => Some(crate::curtain::USERS_ALONE),
+                    Action::CurtainDraw { .. } | Action::CurtainStir { .. } | Action::CurtainPoint { .. } => {
+                Some(crate::curtain::USERS_ALONE)
+            },
                     Action::CurtainAnswer { .. } if origin == Origin::Socket => Some(crate::curtain::SYSTEMS_ALONE),
                     Action::CurtainFrontLost if origin == Origin::Socket => Some(crate::curtain::FRONT_SHELLS),
                     Action::EditorOpen | Action::EditorKeys { .. } => Some(editor::USERS_ALONE),
@@ -27141,7 +27157,9 @@ mod tests {
                         Some(crate::awake::USERS_ALONE)
                     }
                     Action::SetPower { .. } if origin == Origin::Socket => Some(crate::awake::POWER_SHELLS),
-                    Action::CurtainDraw { .. } | Action::CurtainStir { .. } => Some(crate::curtain::USERS_ALONE),
+                    Action::CurtainDraw { .. } | Action::CurtainStir { .. } | Action::CurtainPoint { .. } => {
+                Some(crate::curtain::USERS_ALONE)
+            },
                     Action::CurtainAnswer { .. } if origin == Origin::Socket => Some(crate::curtain::SYSTEMS_ALONE),
                     Action::CurtainFrontLost if origin == Origin::Socket => Some(crate::curtain::FRONT_SHELLS),
                     Action::EditorOpen | Action::EditorKeys { .. } => Some(editor::USERS_ALONE),

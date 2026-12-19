@@ -810,8 +810,14 @@ function curtain(value: unknown, at: string): Curtain {
 function curtainFace(value: unknown, at: string): CurtainFace {
   const f = fields(value, at);
   const phase = f.phase;
-  if (phase === "hidden" || phase === "peek" || phase === "prompt" || phase === "out" || phase === "wink") {
-    return { phase, alpha: num(f.alpha, `${at}.alpha`), veil: num(f.veil, `${at}.veil`) };
+  if (phase === "hidden" || phase === "peek" || phase === "prompt" || phase === "out" || phase === "wink" || phase === "look") {
+    return {
+      phase,
+      alpha: num(f.alpha, `${at}.alpha`),
+      veil: num(f.veil, `${at}.veil`),
+      gaze: pair(f.gaze, `${at}.gaze`),
+      lids: pair(f.lids, `${at}.lids`),
+    };
   }
   throw new Error(`${at}.phase: not a face's phase: ${JSON.stringify(phase)}`);
 }

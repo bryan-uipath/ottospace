@@ -2,8 +2,9 @@
 //! mostly hidden. Every 45 to 90 s a peek: in, look left, look right, blink, out. The user's key or
 //! click: in at once, squinting, with the prompt; out again with it. Drawn: the curtain fades in;
 //! lifted: the eyes wink and it fades over a model that has already lifted. Under Reduce Motion
-//! (`still`) all at once, no peeks: the face shows only with the prompt. Pure: the shell keeps the
-//! clock, draws, and asks for a frame only when `wake` says.
+//! (`still`) all at once, no peeks: the face shows only with the prompt. The user's pointer moving
+//! brings the eyes in calm (`Phase::Look`), following it; each eye's lids lean by where it is
+//! (`biased`). Pure: the shell keeps the clock, draws, and asks for a frame only when `wake` says.
 
 use serde::Serialize;
 
@@ -30,6 +31,13 @@ pub const OUT_MS: u64 = 500;
 pub const LIFT_MS: u64 = 600;
 /// While it moves, a frame each this often: under 30 a second (33 ms would allow 31).
 pub const FRAME_MS: u64 = 34;
+/// A pointer move: the eyes look this long after it, fading in over `LOOK_IN_MS`.
+pub const LOOK_MS: u64 = 5_000;
+const LOOK_IN_MS: u64 = 250;
+/// The gaze eases to a new pointer place in this long.
+const POINT_MS: u64 = 150;
+/// How far the pointer is, in points across and down, for the eyes to look all the way.
+const REACH: (f32, f32) = (400., 300.);
 /// An eye's radius, and its middle from the face's, in points: the face about 220 wide.
 pub const EYE_R: f32 = 44.;
 pub const EYE_GAP: f32 = 66.;
@@ -45,6 +53,48 @@ pub enum Phase {
     Out,
     /// Lifted: the wink.
     Wink,
+    /// The user's pointer moved: calm, following it.
+    Look,
+}
+
+/// Where the user's pointer last moved: the gaze eases `from` the one shown then `to` its place,
+/// in thousandths (-1000 left or up, 1000 right or down).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Look {
+    /// Shown since then; until `until`, then out over `OUT_MS`.
+    pub since: u64,
+    pub until: u64,
+    /// The last move.
+    pub at: u64,
+    pub from: (i32, i32),
+    pub to: (i32, i32),
+}
+
+impl Look {
+    /// A move at `now`, `dx`, `dy` points from the face: eased from the gaze shown, if any.
+    pub(crate) fn moved(c: &Curtain, now: u64, dx: i32, dy: i32) -> Look {
+        let toward = |d: i32, reach: f32| ((d as f32 / reach).clamp(-1., 1.) * 1000.) as i32;
+        let to = (toward(dx, REACH.0), toward(dy, REACH.1));
+        let shown = c.look.filter(|l| now < l.until.saturating_add(OUT_MS));
+        let from = match shown {
+            Some(l) => l.milli(now),
+            None if c.prompt(now) => (0, 0),
+            None => to,
+        };
+        Look { since: shown.map_or(now, |l| l.since), until: now.saturating_add(LOOK_MS), at: now, from, to }
+    }
+
+    /// The gaze at `now`, in thousandths; `still`: at once where the pointer is.
+    fn milli(&self, now: u64) -> (i32, i32) {
+        let k = smooth(part(now.saturating_sub(self.at) as f32, 0., POINT_MS as f32));
+        let mix = |a: i32, b: i32| a + ((b - a) as f32 * k) as i32;
+        (mix(self.from.0, self.to.0), mix(self.from.1, self.to.1))
+    }
+
+    fn gaze(&self, now: u64, still: bool) -> (f32, f32) {
+        let (x, y) = if still { self.to } else { self.milli(now) };
+        (x as f32 / 1000., y as f32 / 1000.)
+    }
 }
 
 /// An eye's lids, each a share of its height: `top` down from its top (1 shut), `low` up from its
@@ -57,6 +107,8 @@ pub struct Lid {
 }
 
 const OPEN: Lid = Lid { top: 0., low: 0., slant: 0. };
+/// At ease, a little hooded, so a pointer above can still lift the lids.
+const CALM: Lid = Lid { top: 0.12, low: 0., slant: 0. };
 /// Suspicious: the lids narrowed, slanted toward the nose, the right one more.
 const SQUINT: [Lid; 2] = [Lid { top: 0.35, low: 0.18, slant: 0.22 }, Lid { top: 0.35, low: 0.18, slant: 0.32 }];
 
@@ -66,13 +118,36 @@ pub struct Face {
     pub phase: Phase,
     /// How much of it shows.
     pub alpha: f32,
-    /// Where it looks: -1 left, 1 right.
-    pub gaze: f32,
+    /// Where it looks: -1 left or up, 1 right or down.
+    pub gaze: (f32, f32),
     /// The left eye's, then the right's.
     pub eyes: [Lid; 2],
 }
 
-const HIDDEN: Face = Face { phase: Phase::Hidden, alpha: 0., gaze: 0., eyes: [OPEN, OPEN] };
+const HIDDEN: Face = Face { phase: Phase::Hidden, alpha: 0., gaze: (0., 0.), eyes: [OPEN, OPEN] };
+
+/// Each eye's lids leant by the gaze: the eye on its side opens a little, the far one narrows (a
+/// side-eye); looking up lifts both lids, down lowers them; a squint's slant tilts toward it.
+/// Never shut: a blink alone shuts an eye.
+pub fn biased(base: [Lid; 2], (gx, gy): (f32, f32)) -> [Lid; 2] {
+    let (gx, gy) = (gx.clamp(-1., 1.), gy.clamp(-1., 1.));
+    std::array::from_fn(|i| {
+        let sign = if i == 0 { -1. } else { 1. };
+        let near = sign * gx;
+        let lid = base[i];
+        let low = (lid.low + 0.05 * (-near).max(0.)).clamp(0., 0.3);
+        let top = lid.top - 0.08 * near.max(0.) + 0.1 * (-near).max(0.) + 0.12 * gy;
+        // Toward the pointer: for the left eye (its inner end its right) a pointer right lowers it more.
+        let slant = if lid.slant > 0. { (lid.slant - sign * gx * 0.08).max(0.) } else { 0. };
+        // At least 30% open: subtle, and never shut but by a blink.
+        Lid { top: top.clamp(0., 0.7 - low), low, slant }
+    })
+}
+
+/// How open each eye is, 0 to 1: what its lids leave.
+pub fn openness(face: &Face) -> [f32; 2] {
+    face.eyes.map(|l| (1. - l.top - l.low).clamp(0., 1.))
+}
 
 /// How much of the curtain shows `now`: fading in from `since`, at once under Reduce Motion.
 pub fn veil(since: u64, now: u64, still: bool) -> f32 {
@@ -104,12 +179,23 @@ fn peeks(c: &Curtain, now: u64) -> (Option<u64>, u64) {
 
 /// The face `now`.
 pub fn face(c: &Curtain, now: u64, still: bool) -> Face {
+    // The pointer's place, once moved: the prompt's squint looks at it too.
+    let pointed = c.look.map_or((0., 0.), |l| l.gaze(now, still));
     if c.prompt(now) {
-        return Face { phase: Phase::Prompt, alpha: 1., gaze: 0., eyes: SQUINT };
+        return Face { phase: Phase::Prompt, alpha: 1., gaze: pointed, eyes: biased(SQUINT, pointed) };
+    }
+    let look = c.look.filter(|l| now < l.until.saturating_add(if still { 0 } else { OUT_MS }));
+    let calm = |alpha: f32| Face { phase: Phase::Look, alpha, gaze: pointed, eyes: biased([CALM; 2], pointed) };
+    if let Some(l) = look.filter(|l| now < l.until) {
+        return calm(if still { 1. } else { part(now.saturating_sub(l.since) as f32, 0., LOOK_IN_MS as f32) });
     }
     if let Some(t) = closed(c).filter(|_| !still).map(|at| now.saturating_sub(at)).filter(|t| *t < OUT_MS) {
         let alpha = 1. - t as f32 / OUT_MS as f32;
-        return Face { phase: Phase::Out, alpha, gaze: 0., eyes: SQUINT };
+        return Face { phase: Phase::Out, alpha, gaze: pointed, eyes: biased(SQUINT, pointed) };
+    }
+    if let Some(l) = look {
+        let alpha = part(now.saturating_sub(l.since) as f32, 0., LOOK_IN_MS as f32);
+        return calm(alpha.min(1. - part(now.saturating_sub(l.until) as f32, 0., OUT_MS as f32)));
     }
     match peeks(c, now).0.filter(|_| !still) {
         Some(at) => peek((now - at) as f32),
@@ -121,15 +207,15 @@ pub fn face(c: &Curtain, now: u64, still: bool) -> Face {
 fn peek(t: f32) -> Face {
     let alpha = part(t, 0., 500.).min(1. - part(t, 2_900., PEEK_MS as f32));
     let look = |at: f32, from: f32, to: f32| from + (to - from) * smooth(part(t, at, at + GAZE_MS));
-    let gaze = match t {
+    let gx = match t {
         t if t < 1_300. => look(500., 0., -1.),
         t if t < 2_100. => look(1_300., -1., 1.),
         _ => look(2_100., 1., 0.),
     };
     let blink = part(t, BLINK_AT, BLINK_AT + BLINK_MS);
-    let top = if blink > 0. && blink < 1. { (std::f32::consts::PI * blink).sin() } else { 0. };
-    let lid = Lid { top, ..OPEN };
-    Face { phase: Phase::Peek, alpha, gaze, eyes: [lid, lid] }
+    let shut = if blink > 0. && blink < 1. { (std::f32::consts::PI * blink).sin() } else { 0. };
+    let eyes = biased([CALM; 2], (gx, 0.)).map(|l| Lid { top: l.top.max(shut), ..l });
+    Face { phase: Phase::Peek, alpha, gaze: (gx, 0.), eyes }
 }
 
 /// `t` ms after the system's yes: how much of the curtain shows, and the face winking. None once
@@ -147,24 +233,29 @@ pub fn lift(t: u64, still: bool) -> Option<(f32, Face)> {
     let shut = part(t, 0., 60.).min(1. - part(t, 220., 300.));
     let right = Lid { top: shut, low: mix(SQUINT[1].low, 0.), slant: mix(SQUINT[1].slant, 0.) };
     let alpha = 1. - part(t, 300., 550.);
-    Some((veil, Face { phase: Phase::Wink, alpha, gaze: 0., eyes: [left, right] }))
+    Some((veil, Face { phase: Phase::Wink, alpha, gaze: (0., 0.), eyes: [left, right] }))
 }
 
 /// When the shell draws the face again: the next frame while something moves (the fade in, a peek,
-/// the fade out), else when the next starts. None under Reduce Motion: nothing moves.
+/// a fade out, the gaze easing to the pointer), else when the next starts. Under Reduce Motion
+/// nothing moves: only a look's end.
 pub fn wake(c: &Curtain, now: u64, still: bool) -> Option<u64> {
+    let look_ends = c.look.map(|l| l.until).filter(|until| *until > now);
     if still {
-        return None;
+        return look_ends;
     }
-    let fading = now < c.since.saturating_add(FADE_IN_MS);
-    if fading || matches!(face(c, now, still).phase, Phase::Peek | Phase::Out) {
+    let shown = face(c, now, still);
+    let easing = c.look.is_some_and(|l| now < l.at.saturating_add(POINT_MS)) && shown.alpha > 0.;
+    let fading_look = c.look.is_some_and(|l| {
+        now < l.since.saturating_add(LOOK_IN_MS) || (l.until..l.until.saturating_add(OUT_MS)).contains(&now)
+    });
+    let fading = now < c.since.saturating_add(FADE_IN_MS) || fading_look;
+    if fading || easing || matches!(shown.phase, Phase::Peek | Phase::Out) {
         return Some(now.saturating_add(FRAME_MS));
     }
-    // The prompt open: its close starts the fade out; peeks wait until after it.
-    match c.prompt_until {
-        Some(until) => Some(until),
-        None => Some(peeks(c, now).1).filter(|at| *at < u64::MAX),
-    }
+    // The prompt or a look on: their end starts a fade out; peeks wait until after them.
+    let next_peek = Some(peeks(c, now).1).filter(|at| *at < u64::MAX && c.prompt_until.is_none() && look_ends.is_none());
+    [c.prompt_until, look_ends, next_peek].into_iter().flatten().min()
 }
 
 /// Eye `side` (0 left, 1 right) as a polygon, in points from the face's middle (y down): a circle
@@ -172,17 +263,18 @@ pub fn wake(c: &Curtain, now: u64, still: bool) -> Option<u64> {
 pub fn outline(face: &Face, side: usize) -> Vec<(f32, f32)> {
     let sign = if side == 0 { -1. } else { 1. };
     let lid = face.eyes[side.min(1)];
-    let (ex, r) = (sign * EYE_GAP + face.gaze * EYE_R * 0.6, EYE_R);
+    let (ex, r) = (sign * EYE_GAP + face.gaze.0 * EYE_R * 0.6, EYE_R);
+    let ey = face.gaze.1 * EYE_R * 0.3;
     if lid.top >= 0.98 {
         // A bar 4 points high with round ends.
         let ends = (0..=8).map(|i| std::f32::consts::PI * (i as f32 / 8. - 0.5));
-        let right = ends.clone().map(|a| (ex + r - 2. + 2. * a.cos(), 2. * a.sin()));
-        let left = ends.map(|a| (ex - r + 2. - 2. * a.cos(), -2. * a.sin()));
+        let right = ends.clone().map(|a| (ex + r - 2. + 2. * a.cos(), ey + 2. * a.sin()));
+        let left = ends.map(|a| (ex - r + 2. - 2. * a.cos(), ey - 2. * a.sin()));
         return right.chain(left).collect();
     }
     let circle: Vec<(f32, f32)> =
-        (0..48).map(|i| std::f32::consts::TAU * i as f32 / 48.).map(|a| (ex + r * a.cos(), r * a.sin())).collect();
-    let (top, low) = (-r + 2. * r * lid.top, r - 2. * r * lid.low);
+        (0..48).map(|i| std::f32::consts::TAU * i as f32 / 48.).map(|a| (ex + r * a.cos(), ey + r * a.sin())).collect();
+    let (top, low) = (ey - r + 2. * r * lid.top, ey + r - 2. * r * lid.low);
     // The top lid: from its inner end (toward the nose), lowered by `slant`, to its outer, raised a little.
     let (inner, outer) = (ex - sign * r, ex + sign * r);
     let (y_in, y_out) = (top + lid.slant * r, top - lid.slant * r * 0.3);
@@ -256,10 +348,12 @@ mod tests {
         let at = |t: u64| face(&c, 1_000 + FIRST_PEEK_MS + t, false);
         assert_eq!((at(0).phase, at(0).alpha), (Phase::Peek, 0.));
         assert_eq!(at(500).alpha, 1.);
-        assert_eq!(at(1_000).gaze, -1., "left");
-        assert_eq!(at(1_800).gaze, 1., "right");
+        assert_eq!(at(1_000).gaze, (-1., 0.), "left");
+        assert_eq!(at(1_800).gaze, (1., 0.), "right");
+        let [left, right] = openness(&at(1_000));
+        assert!(left > right, "a side-eye: the eye it looks toward the more open");
         assert!(at(BLINK_AT as u64 + 75).eyes.iter().all(|l| l.top > 0.98), "blinks");
-        assert_eq!(at(2_200).eyes, [OPEN, OPEN], "eyes open, no squint");
+        assert!(at(2_200).eyes.iter().all(|l| l.slant == 0. && l.top < 0.35), "eyes open, no squint");
         assert!(at(3_150).alpha > 0. && at(3_150).alpha < 1., "fading out");
         assert_eq!(at(PEEK_MS), HIDDEN, "hidden again");
         assert_eq!(face(&c, 1_000 + FIRST_PEEK_MS + 1_000, true), HIDDEN, "Reduce Motion: no peek");
@@ -303,7 +397,7 @@ mod tests {
         m.update(Action::CurtainStir { now: 3_500 }.sent_by(Origin::User));
         let c = m.curtain.expect("up");
         let squint = face(&c, 3_500, false);
-        assert_eq!((squint.phase, squint.alpha, squint.gaze), (Phase::Prompt, 1., 0.));
+        assert_eq!((squint.phase, squint.alpha, squint.gaze), (Phase::Prompt, 1., (0., 0.)));
         let [left, right] = squint.eyes;
         assert!(left.top > 0. && left.low > 0. && left.slant > 0., "narrowed, slanted to the nose");
         assert!(right.slant > left.slant, "one more");
@@ -363,8 +457,90 @@ mod tests {
         assert!(low < EYE_R * 0.7, "the low lid up: {low}");
         let shut = Face { eyes: [Lid { top: 1., ..OPEN }; 2], ..HIDDEN };
         assert!(outline(&shut, 1).iter().all(|p| p.1.abs() <= 2.01), "shut: a bar");
-        let left = Face { gaze: -1., ..HIDDEN };
+        let left = Face { gaze: (-1., 0.), ..HIDDEN };
         let mid = |pts: Vec<(f32, f32)>| pts.iter().map(|p| p.0).sum::<f32>() / pts.len() as f32;
         assert!(mid(outline(&left, 1)) < EYE_GAP - 20., "looking left: slid left");
+    }
+
+    #[test]
+    fn a_pointer_move_brings_the_eyes_in_calm_following_it_and_5_s_still_they_go() {
+        let (mut m, _) = drawn(7);
+        // Left of the face and a little above: in calm, no prompt, nothing asked.
+        let moved = m.update(Action::CurtainPoint { now: 10_000, dx: -800, dy: -150 }.sent_by(Origin::User));
+        assert!(moved.is_empty(), "{moved:?}");
+        let c = m.curtain.expect("up");
+        assert!(c.prompt_until.is_none() && !c.asking, "a move opens no prompt");
+        assert_eq!(face(&c, 10_000, false).alpha, 0., "fading in");
+        let look = face(&c, 10_400, false);
+        assert_eq!((look.phase, look.alpha), (Phase::Look, 1.));
+        assert_eq!(look.gaze, (-1., -0.5), "toward the pointer, all the way left at its reach");
+        assert!(look.eyes.iter().all(|l| l.slant == 0.), "calm: no squint");
+        // To the right: eased over, there by `POINT_MS`.
+        m.update(Action::CurtainPoint { now: 11_000, dx: 200, dy: 0 }.sent_by(Origin::User));
+        let c = m.curtain.expect("up");
+        let half = face(&c, 11_075, false).gaze.0;
+        assert!(half > -1. && half < 0.5, "easing: {half}");
+        assert_eq!(face(&c, 11_000 + POINT_MS, false).gaze, (0.5, 0.));
+        assert_eq!(face(&c, 11_000, true).gaze, (0.5, 0.), "Reduce Motion: at once");
+        // 5 s with no move: out over `OUT_MS`, then hidden; no peek for a quiet while.
+        let end = 11_000 + LOOK_MS;
+        assert_eq!(face(&c, end - 1, false).alpha, 1.);
+        assert!(face(&c, end + 250, false).alpha < 1.);
+        assert_eq!(face(&c, end + OUT_MS, false), HIDDEN);
+        assert_eq!(face(&c, end, true), HIDDEN, "Reduce Motion: gone at once");
+        assert!(wake(&c, end + OUT_MS, false).expect("a peek later") >= end + OUT_MS + QUIET_MS);
+        // A client's move does nothing.
+        let mut m2 = drawn(7).0;
+        m2.update(Action::CurtainPoint { now: 10_000, dx: 5, dy: 5 }.sent_by(Origin::Socket));
+        assert_eq!(m2.curtain.and_then(|c| c.look), None);
+    }
+
+    #[test]
+    fn with_the_prompt_up_the_squint_follows_the_pointer() {
+        let (mut m, _) = drawn(7);
+        m.update(Action::CurtainStir { now: 10_000 }.sent_by(Origin::User));
+        m.update(Action::CurtainPoint { now: 10_100, dx: 400, dy: 0 }.sent_by(Origin::User));
+        let c = m.curtain.expect("up");
+        let f = face(&c, 10_100 + POINT_MS, false);
+        assert_eq!((f.phase, f.gaze), (Phase::Prompt, (1., 0.)));
+        assert!(f.eyes[0].slant > 0. && f.eyes[1].slant > 0., "still squinting");
+        let [left, right] = openness(&f);
+        assert!(right > left, "the far eye the narrower");
+        assert_eq!(face(&c, 10_100, true).gaze, (1., 0.), "Reduce Motion: jumps");
+    }
+
+    #[test]
+    fn each_eye_leans_by_where_the_pointer_is() {
+        let open = |gaze| {
+            let eyes = biased([CALM; 2], gaze);
+            eyes.map(|l| 1. - l.top - l.low)
+        };
+        let [l, r] = open((0., 0.));
+        assert_eq!(l, r, "centred: alike");
+        let [l, r] = open((-1., 0.));
+        assert!(l > open((0., 0.))[0] && r < open((0., 0.))[1], "left: the left opens, the right narrows");
+        let [l, r] = open((1., 0.));
+        assert!(r > l, "right: the right the more open");
+        assert!(open((0., -1.))[0] > open((0., 0.))[0], "up: lids lifted");
+        assert!(open((0., 1.))[0] < open((0., 0.))[0], "down: lids lowered");
+        // Never shut outside a blink, at any corner, from calm or the squint.
+        for base in [[CALM; 2], SQUINT] {
+            for gaze in [(-1., -1.), (-1., 1.), (1., 1.), (1., -1.), (3., 3.)] {
+                assert!(biased(base, gaze).iter().all(|l| l.top + l.low <= 0.7 + 1e-6), "{gaze:?}");
+            }
+        }
+        // The squint's slant tilts toward the pointer: right, the left eye's lid lower at its inner end.
+        let right = biased(SQUINT, (1., 0.));
+        assert!(right[0].slant > SQUINT[0].slant && right[1].slant < SQUINT[1].slant);
+    }
+
+    #[test]
+    fn a_still_pointer_asks_for_no_frame() {
+        let (mut m, _) = drawn(7);
+        m.update(Action::CurtainPoint { now: 10_000, dx: -300, dy: 0 }.sent_by(Origin::User));
+        let c = m.curtain.expect("up");
+        assert_eq!(wake(&c, 10_100, false), Some(10_100 + FRAME_MS), "fading in, easing");
+        assert_eq!(wake(&c, 10_500, false), Some(10_000 + LOOK_MS), "still: none until it goes");
+        assert_eq!(wake(&c, 10_500, true), Some(10_000 + LOOK_MS), "Reduce Motion: only its end");
     }
 }

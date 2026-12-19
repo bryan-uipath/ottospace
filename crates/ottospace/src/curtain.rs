@@ -11,6 +11,8 @@
 //! display and asks for a frame only when the core says (`face::wake`), on a timer, at most 30 a
 //! second (`counts.curtain_frames`). A lift's wink and fade play over the workspace, letting input through.
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -81,6 +83,11 @@ pub struct Answers {
     face_due: Option<u64>,
     /// The face's and fades' frames asked for (`counts.curtain_frames`): none at rest.
     pub frames: u64,
+    /// Where the face's middle was last painted, in its window's points.
+    face_at: Rc<Cell<Option<(f32, f32)>>>,
+    /// The pointer's last move told to the core, and one held back until a frame has passed.
+    pointed: Option<Instant>,
+    held_point: Option<(i32, i32)>,
 }
 
 impl Default for Answers {
@@ -102,6 +109,9 @@ impl Default for Answers {
             lifting: None,
             face_due: None,
             frames: 0,
+            face_at: Rc::default(),
+            pointed: None,
+            held_point: None,
         }
     }
 }
@@ -330,7 +340,9 @@ impl Workspace {
             false => WindowBackgroundAppearance::Opaque,
         });
         let bg = if blur { rgba(OVER_BLUR) } else { rgba(0x0b0c0e_ff) };
-        let base = div().size_full().bg(bg).on_any_mouse_down(cx.listener(stirred));
+        let moved =
+            cx.listener(move |ws, e: &gpui::MouseMoveEvent, window, cx| ws.curtain_moved(Some(at), e, window, cx));
+        let base = div().size_full().bg(bg).on_any_mouse_down(cx.listener(stirred)).on_mouse_move(moved);
         let base = if cover.prompt { self.curtain_words(base, &curtain) } else { base };
         base.into_any_element()
     }
@@ -416,6 +428,55 @@ impl Workspace {
         .detach();
     }
 
+    /// The user's pointer moved over the Curtain (over cover `at`, else the window's own): told to
+    /// the core as its place from the face, across displays, at most once a frame; one held back is
+    /// told when the frame has passed, so the last place always arrives.
+    fn curtain_moved(
+        &mut self,
+        at: Option<usize>,
+        e: &gpui::MouseMoveEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(face) = self.curtain.face_at.get() else { return };
+        let (x, y) = (f32::from(e.position.x), f32::from(e.position.y));
+        // On covers, both in screen points: the cover's frame and the face's (on the prompt's cover).
+        let covers = self.model.curtain_covers();
+        let origin = |i: usize| covers.get(i).map_or((0., 0.), |c| (c.frame.x as f32, c.frame.y as f32));
+        let (from, to) = match at {
+            Some(at) => {
+                let face_cover = covers.iter().position(|c| c.prompt).unwrap_or(0);
+                let (fx, fy) = origin(face_cover);
+                let (px, py) = origin(at);
+                ((fx + face.0, fy + face.1), (px + x, py + y))
+            }
+            None => (face, (x, y)),
+        };
+        let point = ((to.0 - from.0) as i32, (to.1 - from.1) as i32);
+        let soon = self.curtain.pointed.is_some_and(|t| t.elapsed() < Duration::from_millis(face::FRAME_MS));
+        if !soon {
+            self.curtain_point(point, window, cx);
+            return;
+        }
+        if self.curtain.held_point.replace(point).is_none() {
+            cx.spawn_in(window, async move |this, cx| {
+                cx.background_executor().timer(Duration::from_millis(face::FRAME_MS)).await;
+                let _ = this.update_in(cx, |this, window, cx| {
+                    if let Some(point) = this.curtain.held_point.take() {
+                        this.curtain_point(point, window, cx);
+                    }
+                });
+            })
+            .detach();
+        }
+    }
+
+    fn curtain_point(&mut self, (dx, dy): (i32, i32), window: &Window, cx: &mut Context<Self>) {
+        self.curtain.pointed = Some(Instant::now());
+        self.dispatch(Action::CurtainPoint { now: now_ms(), dx, dy }, self.input, window, cx);
+        self.curtain_face_wake(cx);
+    }
+
     /// What it draws now besides the counts and prompt: its note, the low battery's line, its drift.
     pub(crate) fn curtain_shows(&self, curtain: &Curtain) -> Shows {
         let drift = rules::drift(curtain.since, now_ms(), crate::dial::calm());
@@ -433,19 +494,26 @@ impl Workspace {
         }
     }
 
-    /// The face a test run draws: its `phase` and how much shows (`alpha`), and the curtain's
-    /// (`veil`); while it is up or its lift plays, else null.
+    /// The face a test run draws: its `phase`, how much shows (`alpha`), the curtain's (`veil`),
+    /// where it looks (`gaze`) and how open each eye is (`lids`); while it is up or its lift
+    /// plays, else null.
     pub(crate) fn curtain_face_state(&self) -> serde_json::Value {
         let (now, calm) = (now_ms(), crate::dial::calm());
         let shown = match self.model.curtain {
             Some(c) => Some((face::veil(c.since, now, calm), face::face(&c, now, calm))),
             None => self.lift_now().map(|(veil, face, _)| (veil, face)),
         };
-        let two = |x: f32| (x * 100.).round() / 100.;
-        shown.map_or(
-            serde_json::Value::Null,
-            |(veil, face)| serde_json::json!({ "phase": face.phase, "alpha": two(face.alpha), "veil": two(veil) }),
-        )
+        let two = |x: f32| (f64::from(x) * 100.).round() / 100.;
+        shown.map_or(serde_json::Value::Null, |(veil, face)| {
+            let [l, r] = face::openness(&face);
+            serde_json::json!({
+                "phase": face.phase,
+                "alpha": two(face.alpha),
+                "veil": two(veil),
+                "gaze": [two(face.gaze.0), two(face.gaze.1)],
+                "lids": [two(l), two(r)],
+            })
+        })
     }
 
     /// The counts (never a title); the first one's note that it is not a lock; on a low battery,
@@ -477,7 +545,7 @@ impl Workspace {
             .flex_col()
             .items_center()
             .gap(px(theme::SPACE_3))
-            .child(face_canvas(face))
+            .child(face_canvas(face, self.curtain.face_at.clone()))
             .child(line(counts, theme::MUTED))
             .children(shows.note.then(|| line(note.into(), theme::TEXT)))
             .children(shows.low.then(|| line(low.into(), theme::SNEAK)))
@@ -499,7 +567,14 @@ impl Workspace {
     /// Over the whole window: opaque, the counts and prompt (`curtain_words`); under its windows,
     /// nothing drawn. A click anywhere opens the prompt; nothing under it gets one.
     pub(crate) fn render_curtain(&self, curtain: &Curtain, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let base = div().id("curtain").absolute().inset_0().occlude().on_any_mouse_down(cx.listener(stirred));
+        let moved = cx.listener(|ws, e: &gpui::MouseMoveEvent, window, cx| ws.curtain_moved(None, e, window, cx));
+        let base = div()
+            .id("curtain")
+            .absolute()
+            .inset_0()
+            .occlude()
+            .on_any_mouse_down(cx.listener(stirred))
+            .on_mouse_move(moved);
         // Under its windows it only takes the clicks: they draw it, blurred.
         let curtain = if self.covered() {
             base
@@ -522,12 +597,13 @@ impl Workspace {
 
 /// The face: its two eye shapes (`face::outline`), warm ivory, as much as shows. Its room is kept
 /// while hidden, so nothing moves as it shows.
-fn face_canvas(face: Face) -> impl IntoElement {
+fn face_canvas(face: Face, at: Rc<Cell<Option<(f32, f32)>>>) -> impl IntoElement {
     let paint = move |bounds: gpui::Bounds<gpui::Pixels>, _: (), window: &mut Window, _: &mut gpui::App| {
+        let c = bounds.center();
+        at.set(Some((f32::from(c.x), f32::from(c.y))));
         if face.alpha <= 0. {
             return;
         }
-        let c = bounds.center();
         for side in 0..2 {
             let pts = face::outline(&face, side);
             let mut path = PathBuilder::fill();

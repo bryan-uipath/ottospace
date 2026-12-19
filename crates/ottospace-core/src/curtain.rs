@@ -58,6 +58,9 @@ pub struct Curtain {
     /// When its prompt last closed: its face fades out from then (`face::OUT_MS`).
     #[serde(skip)]
     pub closed: Option<u64>,
+    /// The user's pointer, last moved: its face looks at it (`face::Look`).
+    #[serde(skip)]
+    pub look: Option<face::Look>,
 }
 
 /// One of the Curtain's windows: a display's whole frame, and whether it shows the counts and
@@ -84,7 +87,7 @@ impl Model {
             let since = now.max(self.now);
             let peeks_from = since.saturating_add(face::FIRST_PEEK_MS);
             self.curtain =
-                Some(Curtain { since, prompt_until: None, asking: false, note, seed, peeks_from, closed: None });
+                Some(Curtain { since, prompt_until: None, asking: false, note, seed, peeks_from, closed: None, look: None });
             if note {
                 self.curtain_noted = true;
                 effects.push(Effect::SaveCurtainNoted);
@@ -101,6 +104,17 @@ impl Model {
                 curtain.asking = true;
                 effects.push(Effect::CurtainAsk { since: curtain.since });
             }
+        }
+    }
+
+    /// The user's pointer moved, `dx`, `dy` points from the face: its eyes come in calm and look
+    /// at it for `face::LOOK_MS` more; no peek until a quiet while after. Never the prompt.
+    pub(crate) fn curtain_point(&mut self, now: u64, dx: i32, dy: i32) {
+        let now = now.max(self.now);
+        if let Some(curtain) = &mut self.curtain {
+            curtain.look = Some(face::Look::moved(curtain, now, dx, dy));
+            let quiet = now.saturating_add(face::LOOK_MS + face::OUT_MS + face::QUIET_MS);
+            curtain.peeks_from = curtain.peeks_from.max(quiet);
         }
     }
 

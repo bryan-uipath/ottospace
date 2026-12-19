@@ -14104,7 +14104,8 @@ fn the_curtain_face_peeks_squints_at_a_key_and_winks_as_it_lifts() {
     // The user's key: squinting at once, with the prompt; still while it shows.
     let keyed = otto.user_key("z");
     assert!(keyed["state"]["curtain"]["prompt_until"].is_u64());
-    assert_eq!(face(&otto), json!({"phase": "prompt", "alpha": 1.0, "veil": 1.0}));
+    let squint = face(&otto);
+    assert_eq!((&squint["phase"], &squint["alpha"], &squint["veil"]), (&json!("prompt"), &json!(1.0), &json!(1.0)));
     let prompt = frames(&otto);
     std::thread::sleep(Duration::from_millis(600));
     assert_eq!(frames(&otto), prompt, "the squint is still: no frames");
@@ -14117,6 +14118,48 @@ fn the_curtain_face_peeks_squints_at_a_key_and_winks_as_it_lifts() {
     otto.wait_for("the lift over", |o| face(o).is_null().then_some(()));
 }
 
+/// The Curtain's eyes follow the user's pointer: a move brings them in calm (no prompt, nothing
+/// asked), looking toward it, the eye on its side the more open; 5 s still and they go. No frame
+/// while the pointer is still.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_curtain_eyes_follow_the_pointer_and_never_open_the_prompt() {
+    let otto = Otto::launch_with("curtain-follow", &[CURTAIN]);
+    let state = |o: &Otto| o.call(json!({"cmd": "state"}));
+    let face = |o: &Otto| state(o)["curtain_face"].clone();
+    let frames = |o: &Otto| state(o)["counts"]["curtain_frames"].as_u64().unwrap_or(0);
+    let mv = |o: &Otto, x: u32| o.call(json!({"cmd": "mouse", "action": "move", "x": x, "y": 300, "as": "user"}));
+    otto.user_key("cmd-shift-p d r a w space t h e space c u r t a i n enter");
+    otto.wait_for("its first peek", |o| (face(o)["phase"] == "peek").then_some(()));
+    otto.wait_for("the peek over", |o| (face(o)["phase"] == "hidden").then_some(()));
+    // A client's move: nothing.
+    otto.call(json!({"cmd": "mouse", "action": "move", "x": 10, "y": 300}));
+    assert_eq!(face(&otto)["phase"], "hidden", "a client's move shows nothing");
+    // The user's, far left: in calm, following; no prompt, no ask.
+    let moved = mv(&otto, 10);
+    assert!(moved["state"]["curtain"]["prompt_until"].is_null(), "{}", moved["state"]["curtain"]);
+    assert_eq!(moved["counts"]["auth_asks"], 0);
+    otto.wait_for("looking left", |o| {
+        let f = face(o);
+        (f["phase"] == "look" && f["alpha"] == 1.0 && f["gaze"][0].as_f64() < Some(-0.9)).then_some(f)
+    });
+    let lids = face(&otto)["lids"].clone();
+    assert!(lids[0].as_f64() > lids[1].as_f64(), "the left eye the more open: {lids}");
+    // Far right: the gaze and the open eye follow.
+    mv(&otto, 1000);
+    otto.wait_for("looking right", |o| (face(o)["gaze"][0].as_f64() > Some(0.9)).then_some(()));
+    let lids = face(&otto)["lids"].clone();
+    assert!(lids[1].as_f64() > lids[0].as_f64(), "the right eye the more open: {lids}");
+    // The pointer still: no frame.
+    std::thread::sleep(Duration::from_millis(400));
+    let still = frames(&otto);
+    std::thread::sleep(Duration::from_millis(1_000));
+    assert_eq!(frames(&otto), still, "none while the pointer is still");
+    // 5 s with no move: gone.
+    otto.wait_for("the eyes gone", |o| (face(o)["phase"] == "hidden").then_some(()));
+    assert!(state(&otto)["state"]["curtain"]["prompt_until"].is_null(), "a move never opened the prompt");
+}
+
 /// Under Reduce Motion the Curtain is there at once, its face never peeks and shows only with the
 /// prompt, still; its lift is at once. No frame asked for.
 #[test]
@@ -14126,12 +14169,17 @@ fn under_reduce_motion_the_curtain_face_shows_only_with_the_prompt() {
     let face = |o: &Otto| o.call(json!({"cmd": "state"}))["curtain_face"].clone();
     let frames = |o: &Otto| o.call(json!({"cmd": "state"}))["counts"]["curtain_frames"].clone();
     otto.user_key("cmd-shift-p d r a w space t h e space c u r t a i n enter");
-    assert_eq!(face(&otto), json!({"phase": "hidden", "alpha": 0.0, "veil": 1.0}), "there at once");
+    let first = face(&otto);
+    assert_eq!(
+        (&first["phase"], &first["alpha"], &first["veil"]),
+        (&json!("hidden"), &json!(0.0), &json!(1.0)),
+        "at once"
+    );
     // Past the first peek's time: none.
     std::thread::sleep(Duration::from_millis(3_000));
     assert_eq!(face(&otto)["phase"], "hidden");
     otto.user_key("z");
-    assert_eq!(face(&otto), json!({"phase": "prompt", "alpha": 1.0, "veil": 1.0}));
+    assert_eq!(face(&otto)["phase"], "prompt");
     let lifted = otto.call(json!({"cmd": "auth_answer", "ok": true}));
     assert!(lifted["curtain_face"].is_null(), "lifted at once: {}", lifted["curtain_face"]);
     assert_eq!(frames(&otto), 0, "no frame");

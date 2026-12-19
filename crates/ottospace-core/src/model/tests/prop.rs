@@ -1733,6 +1733,7 @@ const MAKERS: &[Make] = &[
     |g| Action::AwakeUnlocked { on: g.rng.coin() },
     |g| Action::CurtainDraw { now: g.time(), seed: g.time() },
     |g| Action::CurtainStir { now: g.time() },
+    |g| Action::CurtainPoint { now: g.time(), dx: g.delta(), dy: g.delta() },
     |g| Action::CurtainAnswer { since: g.m.curtain.map_or(0, |c| c.since), ok: g.rng.coin() },
     |_| Action::CurtainFrontLost,
     |g| Action::SetPower {
@@ -7806,7 +7807,10 @@ impl Run {
                 }
                 // Chrome's copy goes whenever an import ends, whoever ended it.
                 Effect::CookieImportEnd => {
-                    ensure!(m.cookie_import.is_none(), "{action:?} dropped Chrome's copy with the dialog open");
+                    // Or opened again: the old import ends, a new one lists.
+                    let again = matches!(action, Action::CookieImportOpen { .. })
+                        && m.cookie_import.as_ref().is_some_and(|d| d.stage == crate::cookie_import::Stage::Listing);
+                    ensure!(m.cookie_import.is_none() || again, "{action:?} dropped Chrome's copy with the dialog open");
                 }
                 Effect::CookieWrite { pane, .. } => {
                     let rows = origin != Origin::Socket && matches!(action, Action::CookieImportRows { .. });
@@ -9492,6 +9496,20 @@ fn random_actions_keep_the_model_sound_for_long() {
 
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
+
+/// Import Sign-in opened again over its open dialog ends the old import before the new one lists:
+/// the check took that end for one with the dialog left open (seed 525). It is the old one's.
+#[test]
+fn cookie_import_opened_again_ends_the_old_import_first() {
+    replay(&[
+        Action::OpenDiff { path: "/w/app/src/main.rs".into(), beside: None }.sent_by(Origin::Socket),
+        Action::EditSettings.into(),
+        Action::WebNew { axis: Axis::Down }.into(),
+        Action::CookieImportOpen { pane: 3 }.into(),
+        Action::CookieImportOpen { pane: 3 }.into(),
+    ])
+    .unwrap();
+}
 
 /// With tabs in panes, the user's click on the rail cell of a conversation in its pane toggled it
 /// closed and opened the box in the collapsed drawer (seed 341). The drawer stays collapsed.

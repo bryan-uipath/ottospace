@@ -486,6 +486,8 @@ pub unsafe fn curtain_panel(ns_view: *mut c_void) {
     let Some(window) = view.window() else { return };
     window.setLevel(NSScreenSaverWindowLevel);
     window.setHidesOnDeactivate(false);
+    // The pointer's moves come to it while ottospace is not in front: the eyes follow them.
+    window.setAcceptsMouseMovedEvents(true);
     let _: () = unsafe { msg_send![&*window, setBecomesKeyOnlyIfNeeded: true] };
     window.setCollectionBehavior(
         NSWindowCollectionBehavior::CanJoinAllSpaces
