@@ -3682,10 +3682,8 @@ fn paint(
         beacon(made, i, beam, pointer, alpha, bounds, clear, window, cx, &shape)
     });
     let fades = beacon.is_some() && alpha < 1.;
-    if fades {
-        window.request_animation_frame();
-    }
-    if gliding || glimmering || stationing || radar.pinging {
+    let animating = fades || gliding || glimmering || stationing || radar.pinging;
+    if animating {
         window.request_animation_frame();
     }
     drawn.paints += 1;
@@ -3699,7 +3697,7 @@ fn paint(
     drawn.rise_frames += u64::from(rising);
     drawn.agent_frames += u64::from(gliding);
     // A 1.6 s pulse needs no full-window redraw every refresh. Other frames still sample its clock.
-    if pulsing && drawn.pulse_wake.is_none_or(|due| due <= Instant::now()) {
+    if pulsing && !animating && !rising && !fading_in && drawn.pulse_wake.is_none_or(|due| due <= Instant::now()) {
         let delay = Duration::from_millis(66);
         drawn.pulse_wake = Some(Instant::now() + delay);
         drawn.pulse_frames += 1;

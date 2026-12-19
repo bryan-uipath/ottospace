@@ -27024,10 +27024,11 @@ fn a_shell_line_in_the_city_stands_its_agent_over_the_path_it_names_and_pulses()
             std::fs::write(path, "x".repeat(bytes)).unwrap();
         }
         let app = app.canonicalize().unwrap();
-        let bash = |id: &str, line: String| {
-            let call = json!({"type": "tool_use", "id": id, "name": "Bash", "input": {"command": line}});
+        let tool = |id: &str, name: &str, input: Value| {
+            let call = json!({"type": "tool_use", "id": id, "name": name, "input": input});
             format!(r#"{{"type":"assistant",{S},"parent_tool_use_id":null,"message":{{"content":[{call}]}}}}"#)
         };
+        let bash = |id: &str, line: String| tool(id, "Bash", json!({"command": line}));
         let result = |id: &str| {
             let r = json!({"type": "tool_result", "tool_use_id": id, "content": "ok", "is_error": false});
             format!(r#"{{"type":"user",{S},"parent_tool_use_id":null,"message":{{"content":[{r}]}}}}"#)
@@ -27043,6 +27044,9 @@ fn a_shell_line_in_the_city_stands_its_agent_over_the_path_it_names_and_pulses()
             bash("b2", format!("cd {} && git status", app.display())),
             r#"{"_sleep":4}"#.into(),
             result("b2"),
+            tool("b3", "TodoWrite", json!({"todos": []})),
+            r#"{"_sleep":4}"#.into(),
+            result("b3"),
             done.into(),
         ];
         std::fs::write(root.join("fixtures/turn1.jsonl"), lines.join("\n") + "\n").unwrap();
@@ -27061,11 +27065,24 @@ fn a_shell_line_in_the_city_stands_its_agent_over_the_path_it_names_and_pulses()
             Some(agent(o)).filter(|a| a["cone"] == json!(false) && (calm || a["pulsing"] == json!(true)))
         });
         assert_eq!(hovers["pulsing"], json!(!calm), "{hovers}");
+        // A tool with no beam leaves only the pulse to wake the city.
+        otto.wait_for("pulse alone", |o| {
+            let a = agent(o);
+            (a["effect"].is_null() && (calm || a["pulsing"] == true) && a["station"] == "other").then_some(())
+        });
+        std::thread::sleep(Duration::from_millis(500));
+        let paints = |o: &Otto| o.call(json!({"cmd": "state"}))["city"]["paints"].as_u64().unwrap();
+        let first = paints(&otto);
         let start = Instant::now();
         let before = pulses(&otto);
         std::thread::sleep(Duration::from_millis(400));
         let after = pulses(&otto);
         assert!(if calm { after == 0 } else { after > before }, "pulse frames while busy");
+        let count = paints(&otto) - first;
+        let elapsed = start.elapsed().as_millis() as u64;
+        // Allow the three state requests and unrelated periodic redraws.
+        assert!(count <= 8 + elapsed / 66, "{count} paints in {elapsed} ms");
+        assert!(calm || count >= 4, "pulse timer failed to redraw");
         // The pulse alone asks for at most one frame every 66 ms.
         assert!(after - before <= 1 + start.elapsed().as_millis() as u64 / 66, "pulse asked for every refresh");
         // The turn over: it waits on the user (needs you), no pulse frame.
