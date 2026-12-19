@@ -23,13 +23,18 @@ pub const STILL_ASKING: &str = "Still asking the dispatcher…";
 
 /// How long a line with nothing to answer shows before the panel closes: longer for more words,
 /// e.g. 4.6 s for `Opened Slack`, at most 20 s.
-pub fn shown_ms(said: &str) -> u64 {
+pub(crate) fn shown_ms(said: &str) -> u64 {
     (4_000 + 50 * said.chars().count() as u64).min(20_000)
 }
 
-/// How long a proposal shows before ⌘↵ from another app sends it: a ↵ or ⌘↵ already on its way
-/// never does.
+/// How long a proposal shows before ↵ or ⌘↵ sends it: a key already on its way never does.
 pub const ARM_MS: u64 = 500;
+
+/// How long a proposal waits for an answer: then dropped, its keys given back (`PROPOSAL_GONE`).
+pub const PROPOSAL_MS: u64 = 30_000;
+
+/// What a notice says of a proposal left unanswered.
+pub const PROPOSAL_GONE: &str = "Ask's proposal dropped: say it again";
 
 /// The keys Ask's panel takes now (`Action::AskBarKey`): Esc and ↵ in ottospace; ⌘↵ (`send`)
 /// from any app, never a plain key another app is typing.
@@ -54,8 +59,9 @@ pub struct AskBar {
     pub proposal: Option<Decision>,
     /// When its line closes it (`shown_ms`), set by the first tick that sees it.
     pub(crate) until: Option<u64>,
-    /// When ⌘↵ may send its proposal (`ARM_MS`), set by the first tick that sees it.
-    pub(crate) arms: Option<u64>,
+    /// When its proposal first showed, set by the first tick that sees it: ↵ and ⌘↵ send it
+    /// `ARM_MS` on, and it is dropped `PROPOSAL_MS` on.
+    pub(crate) shown: Option<u64>,
 }
 
 impl AskBar {
@@ -205,17 +211,22 @@ impl Model {
         self.dictation.as_ref().filter(|on| on.target == Target::Ask).map(|on| on.press)
     }
 
-    /// The keys Ask's panel takes: Esc while it listens, waits or proposes; ↵ to ask the words
-    /// heard hands-free, or to send a proposal; ⌘↵ to send one shown `ARM_MS`. A line alone takes
-    /// none: it closes by itself. Under the curtain, none.
+    /// The keys Ask's panel takes: Esc while it listens or proposes; ↵ to ask the words heard
+    /// hands-free; ↵ or ⌘↵ to send a proposal shown `ARM_MS`. A line or a wait takes none. Under
+    /// the curtain, or while other dictation or its command card has the keys, none.
     pub fn ask_keys(&self) -> AskKeys {
-        let Some(bar) = self.ask_bar.as_ref().filter(|_| self.curtain.is_none()) else { return AskKeys::default() };
+        let others = self.dictate_card.is_some() || self.dictation.as_ref().is_some_and(|on| on.target != Target::Ask);
+        let Some(bar) = self.ask_bar.as_ref().filter(|_| self.curtain.is_none() && !others) else {
+            return AskKeys::default();
+        };
         let listening = self.ask_listening();
-        let proposal = listening.is_none() && bar.proposal.is_some();
+        let armed = listening.is_none()
+            && bar.proposal.is_some()
+            && bar.shown.is_some_and(|at| at.saturating_add(ARM_MS) <= self.now);
         AskKeys {
-            escape: listening.is_some() || bar.waiting() || bar.proposal.is_some(),
-            enter: listening == Some(Press::HandsFree) || proposal,
-            send: proposal && bar.arms.is_some_and(|at| at <= self.now),
+            escape: listening.is_some() || bar.proposal.is_some(),
+            enter: listening == Some(Press::HandsFree) || armed,
+            send: armed,
         }
     }
 
@@ -240,11 +251,17 @@ impl Model {
         }
     }
 
-    /// Each tick: a proposal arms ⌘↵ (`ARM_MS`); a line alone closes the panel once it has shown
-    /// long enough (`shown_ms`), not while it listens again.
-    pub(super) fn ask_bar_tick(&mut self, now: u64) {
+    /// Each tick: a proposal's time starts (`ARM_MS`), and one unanswered `PROPOSAL_MS` is dropped;
+    /// a line alone closes the panel once it has shown long enough (`shown_ms`), not while it
+    /// listens again.
+    pub(super) fn ask_bar_tick(&mut self, now: u64, effects: &mut Vec<Effect>) {
         if let Some(bar) = self.ask_bar.as_mut().filter(|bar| bar.proposal.is_some()) {
-            bar.arms.get_or_insert(now.saturating_add(ARM_MS));
+            let shown = *bar.shown.get_or_insert(now);
+            if shown.saturating_add(PROPOSAL_MS) <= now {
+                self.ask_bar = None;
+                effects.push(Effect::Notice { text: PROPOSAL_GONE.into() });
+            }
+            return;
         }
         let listening = self.ask_listening().is_some();
         let Some(bar) = self.ask_bar.as_mut().filter(|bar| bar.said_only() && !listening) else { return };
@@ -254,12 +271,14 @@ impl Model {
         }
     }
 
-    /// When the panel's line closes it, or its proposal arms ⌘↵, next: now, for one no tick has
-    /// timed yet.
+    /// When the panel's line closes it, or its proposal arms or is dropped, next: now, for one no
+    /// tick has timed yet.
     pub(super) fn ask_bar_due(&self) -> Option<u64> {
         let bar = self.ask_bar.as_ref()?;
         if bar.proposal.is_some() {
-            return bar.arms.map_or(Some(0), |at| (at > self.now).then_some(at));
+            let Some(shown) = bar.shown else { return Some(0) };
+            let armed = shown.saturating_add(ARM_MS);
+            return Some(if armed > self.now { armed } else { shown.saturating_add(PROPOSAL_MS) });
         }
         let listening = self.ask_listening().is_some();
         bar.said_only().then_some(()).filter(|_| !listening).map(|_| bar.until.unwrap_or(0))
@@ -600,8 +619,13 @@ mod tests {
         key(&mut m, true);
         assert_eq!(keys(&m), (true, false), "closing");
         assert!(matches!(&mic_closed(&mut m)[..], [Effect::AskDispatch { words, .. }] if words == "what is next?"));
-        assert_eq!(keys(&m), (true, false), "waiting");
+        // Waiting takes no key: Esc is vim's, a palette's.
+        assert_eq!(keys(&m), (false, false), "waiting");
         routed(&mut m, 1, r#"{"do":"message","task":1,"text":"hurry up"}"#);
+        // ↵ only once it has shown: one typed just as it lands sends nothing.
+        assert_eq!(keys(&m), (true, false), "a proposal, just landed");
+        tick(&mut m, 1_000);
+        tick(&mut m, 1_000 + ARM_MS);
         assert_eq!(keys(&m), (true, true), "a proposal");
         assert!(!key(&mut m, true).is_empty(), "↵ sends it");
         assert_eq!(said(&m), Some("Sent to Rebase it"));
@@ -620,11 +644,13 @@ mod tests {
         key(&mut m, false);
         assert_eq!(m.ask_bar, None);
         assert_eq!(mic_closed(&mut m), []);
-        // Waiting: its answer finds no panel.
+        // Waiting: Esc is not the panel's; ⌘⌘ drops it, and its answer finds no panel.
         let mut m = listening("what is next?");
         key(&mut m, true);
         mic_closed(&mut m);
         key(&mut m, false);
+        assert!(m.ask_bar.as_ref().is_some_and(AskBar::waiting));
+        m.update(Action::SayToggle { id: "d2".into(), at: 0 }.sent_by(Origin::User));
         assert_eq!(m.ask_bar, None);
         assert_eq!(routed(&mut m, 1, r#"{"do":"reply","task":null,"text":"Nothing."}"#), []);
         // A proposal: dropped, nothing sent.
@@ -652,16 +678,22 @@ mod tests {
         assert!(m.ask_bar.is_some());
         tick(&mut m, 1_000 + shown);
         assert_eq!(m.ask_bar, None);
-        // A proposal waits for the user, however long.
+        // A proposal waits for the user `PROPOSAL_MS`, then is dropped, saying so.
         submit_open(&mut m, "tell the rebase to hurry");
         routed(&mut m, 2, r#"{"do":"message","task":1,"text":"hurry up"}"#);
         tick(&mut m, 100_000);
-        tick(&mut m, 200_000);
+        assert_eq!(m.ask_bar_due(), Some(100_000 + ARM_MS));
+        tick(&mut m, 100_000 + ARM_MS);
+        assert_eq!(m.ask_bar_due(), Some(100_000 + PROPOSAL_MS));
+        tick(&mut m, 100_000 + PROPOSAL_MS - 1);
         assert!(m.ask_bar.as_ref().is_some_and(|bar| bar.proposal.is_some()));
-        assert_eq!(m.ask_bar_due(), None, "armed: nothing more to time");
+        let gone = m.update(Action::Tick { now: 100_000 + PROPOSAL_MS }.sent_by(Origin::System));
+        assert!(gone.contains(&Effect::Notice { text: PROPOSAL_GONE.into() }), "{gone:?}");
+        assert_eq!((m.ask_bar.is_none(), m.ask_keys()), (true, AskKeys::default()));
         assert_eq!(shown_ms(&"x".repeat(400)), 20_000);
         // A line timed, then ⌘⌘: it drops the line, ⌘⌘ again listens however long.
-        m.update(Action::AskBarKey { enter: true, chord: false }.sent_by(Origin::User));
+        submit_open(&mut m, "tell the rebase to hurry");
+        routed(&mut m, 3, r#"{"do":"reply","task":null,"text":"Nothing."}"#);
         tick(&mut m, 200_000);
         m.update(Action::SayToggle { id: "d1".into(), at: 100_001 }.sent_by(Origin::User));
         assert!(m.ask_bar.is_none() && m.dictation.is_none());
@@ -688,12 +720,20 @@ mod tests {
         assert_eq!(chord(&mut m), []);
         tick(&mut m, 1_100 + ARM_MS);
         assert!(m.ask_keys().send);
-        assert_eq!(m.ask_bar_due(), None);
+        assert_eq!(m.ask_bar_due(), Some(1_100 + PROPOSAL_MS));
         // Under the curtain no key reaches it.
         m.update(Action::CurtainDraw { now: 2_000, seed: 7 }.sent_by(Origin::User));
         assert_eq!(m.ask_keys(), AskKeys::default());
         assert_eq!(chord(&mut m), []);
         m.curtain = None;
+        // Nor while other dictation, or its command card, has the keys.
+        m.dictation = Some(crate::dictation::On::new("d3".into(), Target::Compose, Press::HandsFree, 2_100));
+        assert_eq!(m.ask_keys(), AskKeys::default());
+        m.dictation = None;
+        let stage = crate::dictation::Stage::Ask;
+        m.dictate_card = Some(crate::dictation::Card { id: 0, pane: 1, words: "ls".into(), stage });
+        assert_eq!(m.ask_keys(), AskKeys::default());
+        m.dictate_card = None;
         assert!(!chord(&mut m).is_empty(), "⌘↵ sends it");
         assert_eq!(said(&m), Some("Sent to Rebase it"));
     }

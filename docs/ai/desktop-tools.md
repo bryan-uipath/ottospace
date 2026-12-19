@@ -206,8 +206,10 @@ come first.
    and the meter), waiting, the proposal (what, to which task, the exact words) or the line. It
    never takes the keyboard; Esc and ↵ reach it only while it has something to answer, and only in
    ottospace's window (`Model::ask_keys`, `Action::AskBarKey`). From another app no plain key is
-   taken (that app may be typing it): ⌘↵ sends a proposal, a hot key held just then and armed 500
-   ms after it shows (`ask_bar::ARM_MS`), and ⌘⌘ drops what the card shows. A line alone takes no key and closes by itself
+   taken (that app may be typing it): ⌘↵ sends a proposal, a hot key held just then, and ⌘⌘ drops
+   what the card shows. A proposal's ↵ and ⌘↵ wait 500 ms after it shows (`ask_bar::ARM_MS`), and
+   one unanswered 30 s (`PROPOSAL_MS`) is dropped, a notice saying so. Ask takes no key while other
+   dictation or its command card has them. A line alone takes no key and closes by itself
    (`ask_bar::shown_ms`, timed by the first tick that sees it). In a test run the window draws the
    card instead: no panel opens on the user's screen.
 2. **Point**: `window_read` and `window_point` at See, drawn with comment-anywhere's overlay
