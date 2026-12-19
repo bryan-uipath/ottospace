@@ -270,7 +270,8 @@ whether the regression is real and accepted.
   app: their build scripts need Apple's SDK (Swift bridges, `cc`, `bindgen`), which is not put on
   a Linux runner.
 - `.github/workflows/macos.yml`, the one macOS job: clippy over the workspace, `cargo test
-  --workspace`, `cargo e2e` under cargo-nextest (a failed test is tried twice more, and one that
+  --workspace`, the remote worker's tests (worker-core, its unit and loopback tests) as their own
+  step, `cargo e2e` under cargo-nextest (a failed test is tried twice more, and one that
   then passes is listed as flaky in the summary, with the slowest tests and waits; failure folders
   are an artifact), the SDK's tests against a private instance, then `cargo e2e-apps`. One build;
   each suite runs though an earlier one failed, and the summary names the failed tests. On every

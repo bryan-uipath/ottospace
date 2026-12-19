@@ -73,13 +73,24 @@ jobs:
           { cargo clippy --workspace --all-targets --locked -- -D unused &&
             cargo clippy -p ottospace-mac --all-targets --locked -- -D unused -D unreachable_pub; } 2>&1 |
             tee "$RUNNER_TEMP/logs/clippy.log"
-      # Every crate, the pure ones too: macOS paths and its case-insensitive file system.
+      # Every crate, the pure ones too: macOS paths and its case-insensitive file system. The
+      # remote worker's are the next step.
       - name: Unit tests
         id: unit
         continue-on-error: true
         run: |
           set -o pipefail
-          cargo test --workspace --locked 2>&1 | tee "$RUNNER_TEMP/logs/unit.log"
+          cargo test --workspace --exclude ottospace-worker-core --exclude ottospace-worker --locked 2>&1 |
+            tee "$RUNNER_TEMP/logs/unit.log"
+      # The remote worker: worker-core, its unit tests, and its loopback tests against a small main
+      # (pairing, a job with the fake CLI, reconnect, revocation, every descendant ended). macOS
+      # only: Linux's `check` cannot run them.
+      - name: Worker tests
+        id: worker
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          cargo test -p ottospace-worker-core -p ottospace-worker --locked 2>&1 | tee "$RUNNER_TEMP/logs/worker.log"
       # `cargo e2e` under nextest (`.config/nextest.toml`): each test in its own process, one at a
       # time, up to three tries. One that passes on a retry is flaky: the summary says so. On a
       # pull request, the tests scripts/e2e-for selects from the diff: all of them if it reaches all.
@@ -182,6 +193,7 @@ jobs:
         env:
           CLIPPY: ${{ steps.clippy.outcome }}
           UNIT: ${{ steps.unit.outcome }}
+          WORKER: ${{ steps.worker.outcome }}
           E2E: ${{ steps.e2e.outcome }}
           SDK: ${{ steps.sdk.outcome }}
           APPS: ${{ steps.apps.outcome }}
@@ -197,12 +209,13 @@ jobs:
             echo
             echo "| Suite | Outcome |"
             echo "|---|---|"
-            for s in "clippy:$CLIPPY" "unit tests:$UNIT" "cargo e2e:$E2E" "SDK tests:$SDK" "cargo e2e-apps:$APPS" "transcript tests:$TRANSCRIPT"; do
+            for s in "clippy:$CLIPPY" "unit tests:$UNIT" "worker tests:$WORKER" "cargo e2e:$E2E" "SDK tests:$SDK" "cargo e2e-apps:$APPS" "transcript tests:$TRANSCRIPT"; do
               echo "| ${s%%:*} | ${s#*:} |"
             done
           } >> "$GITHUB_STEP_SUMMARY"
           [ "$CLIPPY" = failure ] && echo "clippy" >> "$failed"
           if [ "$UNIT" = failure ]; then echo "unit tests" >> "$failed"; libtest_failures "$OUT/logs/unit.log" >> "$failed"; fi
+          if [ "$WORKER" = failure ]; then echo "worker tests" >> "$failed"; libtest_failures "$OUT/logs/worker.log" >> "$failed"; fi
           if [ "$E2E" = failure ]; then
             echo "cargo e2e" >> "$failed"
             sed -n 's/^- /  /p' "$OUT/e2e/failed.md" >> "$failed" 2>/dev/null || echo "  (no report: see the log)" >> "$failed"

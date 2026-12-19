@@ -495,7 +495,12 @@ impl Worker<'_> {
     }
 
     fn start(&mut self, main: Key, job: JobId, spec: Spec) {
-        let request = Request::Start { alias: &spec.alias, mode: spec.mode.as_deref(), policy_rev: spec.policy_rev };
+        let request = Request::Start {
+            alias: &spec.alias,
+            mode: spec.mode.as_deref(),
+            policy_rev: spec.policy_rev,
+            data: &self.home.data(),
+        };
         match self.policy.decide(&request, Origin::Main(main), self.host) {
             Decision::Allow => {}
             Decision::Deny(Why::Alias) => return self.reject(main, job, Rejection::Alias),
@@ -533,8 +538,12 @@ impl Worker<'_> {
             return self.replay(main, &job);
         }
         let Some(j) = self.jobs.get(&main, &job) else { return self.reject(main, job, Rejection::Conflict) };
-        let request =
-            Request::Start { alias: &j.spec.alias, mode: j.spec.mode.as_deref(), policy_rev: self.policy.rev };
+        let request = Request::Start {
+            alias: &j.spec.alias,
+            mode: j.spec.mode.as_deref(),
+            policy_rev: self.policy.rev,
+            data: &self.home.data(),
+        };
         let bound = self.policy.folder(&j.spec.alias).is_some_and(|f| f.path == j.path);
         if !bound || self.policy.decide(&request, Origin::Main(main), self.host) != Decision::Allow {
             return self.reject(main, job, Rejection::Policy);
@@ -1032,7 +1041,7 @@ impl Worker<'_> {
                 }
                 // Saved before it applies: a restart never comes back to the old one.
                 let mut next = self.policy.clone();
-                match next.change(policy, Origin::Local, self.host) {
+                match next.change(policy, Origin::Local, self.host, &self.home.data()) {
                     Ok(rev) => {
                         if let Err(e) = self.home.save_policy(&next) {
                             return Reply::err(format!("not saved, not applied: {e}"));

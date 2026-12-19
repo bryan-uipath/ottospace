@@ -90,6 +90,12 @@ impl Home {
         Ok(out)
     }
 
+    /// This home, canonical, for `Policy::check` (no folder holds it or is in it). Empty if it
+    /// can't be resolved: then the policy grants nothing.
+    pub(crate) fn data(&self) -> String {
+        fs::canonicalize(&self.dir).ok().and_then(|d| d.to_str().map(str::to_string)).unwrap_or_default()
+    }
+
     /// Whether a folder (canonical) may be granted: neither in this home nor holding it.
     pub(crate) fn may_grant(&self, folder: &str) -> bool {
         let dir = fs::canonicalize(&self.dir).unwrap_or_else(|_| self.dir.clone());
