@@ -2862,10 +2862,12 @@ pub enum Action {
     },
     /// ↵ on the dispatcher's proposal: carried out as the user's. Only the user's.
     AskBarConfirm,
-    /// ↵ or Esc on Ask's panel, in ottospace or from any app (`Model::ask_keys`): ↵ asks the words
-    /// heard or sends the proposal; Esc drops what it holds and closes it. Only the user's.
+    /// ↵ or Esc on Ask's panel in ottospace, or ⌘↵ (`chord`) from any app (`Model::ask_keys`): ↵
+    /// asks the words heard or sends the proposal; Esc drops what it holds and closes it. Only the
+    /// user's.
     AskBarKey {
         enter: bool,
+        chord: bool,
     },
     /// Start the shown conversation's agent, or go on with its session: the drawer's Resume
     /// session (Start agent), Take over, ↵ in an ended composer. Selecting a conversation (its
@@ -16782,7 +16784,7 @@ mod tests {
             Action::AskBarSubmit { text: "open notes".into() },
             Action::AskBarRouted { id: 1, answer: Err(text()) },
             Action::AskBarConfirm,
-            Action::AskBarKey { enter: true },
+            Action::AskBarKey { enter: true, chord: false },
             Action::TalkStart,
             Action::SetProjects { on: true, listed: Vec::new() },
             Action::SetRoutines { dir: Some("/r".into()), listed: Vec::new(), broken: Vec::new() },

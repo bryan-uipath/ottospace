@@ -477,7 +477,7 @@ pub enum Request {
     CitySpin,
     /// For tests (`OTTOSPACE_E2E`): Ask (`ask` flag) as the user: `text` opens its panel and asks
     /// it; `confirm` is ↵ on the dispatcher's proposal. Its panel then in the state's `ask_bar`
-    /// (with `keys`, the Esc and ↵ it takes now) and `ask_rects` (where its card is drawn).
+    /// (with `keys`, the Esc, ↵ and ⌘↵ it takes now) and `ask_rects` (where its card is drawn).
     /// `{"cmd":"ask_bar","text":"fix the flaky test"}`. Refused outside a test run: only the user asks.
     AskBar {
         #[serde(default)]

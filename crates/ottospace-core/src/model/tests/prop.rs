@@ -2749,7 +2749,7 @@ const MAKERS: &[Make] = &[
         }
     },
     |_| Action::AskBarConfirm,
-    |g| Action::AskBarKey { enter: g.rng.coin() },
+    |g| Action::AskBarKey { enter: g.rng.coin(), chord: g.rng.coin() },
     |g| {
         // A few made-up projects, a path sometimes twice.
         let project = |g: &mut Gen| Project {
@@ -5949,7 +5949,7 @@ impl Run {
             Action::AskBarRouted { answer: Ok(answer), .. } if origin == Origin::System => {
                 matches!(Routed::parse(answer), Routed::Message { task, .. } if task == t)
             }
-            Action::AskBarConfirm | Action::AskBarKey { enter: true } if origin == Origin::User => {
+            Action::AskBarConfirm | Action::AskBarKey { enter: true, .. } if origin == Origin::User => {
                 matches!(&ask_proposal_before, Some(Routed::Message { task, .. }) if *task == t)
             }
             _ => false,
@@ -7632,7 +7632,7 @@ impl Run {
                 Effect::AskFile { .. } => {
                     let answered = origin != Origin::Socket && matches!(action, Action::AskBarRouted { .. });
                     let confirmed = origin == Origin::User
-                        && matches!(action, Action::AskBarConfirm | Action::AskBarKey { enter: true });
+                        && matches!(action, Action::AskBarConfirm | Action::AskBarKey { enter: true, .. });
                     ensure!(answered || confirmed, "{origin:?}'s {action:?} filed a task from Ask")
                 }
                 Effect::OpenApp { app } => {
@@ -7761,7 +7761,7 @@ impl Run {
                             && matches!(action, Action::RemoteMessage { .. } | Action::RemoteTask { .. }))
                         || matches!(
                             action,
-                            Action::AskBarRouted { .. } | Action::AskBarConfirm | Action::AskBarKey { enter: true }
+                            Action::AskBarRouted { .. } | Action::AskBarConfirm | Action::AskBarKey { enter: true, .. }
                         );
                     ensure!(
                         (asked && waits && !listed) || ticked,

@@ -224,7 +224,7 @@ Design note: `docs/ai/attention/plan.md`.
   - `ask_bar` (`"text"`, `"confirm"`): Ask (`ask` flag) as the user's: `text` opens its panel and asks
     it, `confirm` is ↵ on the dispatcher's proposal (a test run's dispatcher is `OTTOSPACE_SAY`'s
     stand-in). The state's `ask_bar` (`said`, `waiting`, `proposal`, `keys`: the Esc and ↵ its
-    panel takes now) and `ask_rects` (`panel`: where its card is drawn; a test run draws it in the
+    panel takes now, and `send`, ⌘↵ from another app, armed 500 ms after a proposal shows) and `ask_rects` (`panel`: where its card is drawn; a test run draws it in the
     window, never a float panel) are null outside a test run. Outside a test run only the user asks.
   - `city_spin`: the Developer command "Spin the City and Time Its Frames", as the user's: the city
     on show turns once round (`CameraStep::Spin`, a step a frame), its camera then back; the numbers
