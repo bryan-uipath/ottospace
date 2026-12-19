@@ -204,7 +204,11 @@ impl Workspace {
         sent.key = KEY.into();
         sent.view = Some(View { foot: Some(foot), ..Default::default() });
         drop(sent);
-        self.web.chat_run(ChatHost::Compose, &format!("window.chat({patch})"));
+        let mut script = format!("window.chat({patch})");
+        if crate::chat_trace::on() {
+            script = format!("window.__trace = true; window.__sent = {}; {script}", crate::chat_trace::now_us());
+        }
+        self.web.chat_run(ChatHost::Compose, &script);
         self.web.chat_frame(ChatHost::Compose);
     }
 

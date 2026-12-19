@@ -1,0 +1,31 @@
+# Typing latency
+
+Aim for less than 10 ms from dispatch to visible text in the terminal and New Task. Keep input responsive during animation, output floods and display changes. Limit native editing to ottospace-owned controls. Leave other web content alone.
+
+## What we measured
+
+A private GPUI build sampled pixels from test drawables and matched alternating insertions and deletions to Metal presentation timestamps. Six loaded runs on a 60 Hz Mac used the Tasks sidebar, city and web conversation. Each field had 24 keys per run. The table shows New Task milliseconds, median / p95.
+
+| Window | Chromium | GPUI field over Chromium |
+| --- | --- | --- |
+| Corner, two runs each | 50.3 / 67.3 | 30.0 / 51.4 |
+| Centered, one run each | 48.3 / 71.5 | 30.8 / 48.2 |
+
+Median dispatch to submission fell from 26.0 to 7.6 ms. GPU completion to presentation still took about 18 ms. Both windows were inactive. Machine load varied, sampling adds work, and one native echo took 112 ms. This excludes hardware delivery and scanout. Treat the numbers as experimental.
+
+## Landing order
+
+1. Add frame timing and a repeatable typing benchmark. Log aggregate durations and counts, never text, paths or keys. Separate key dispatch, page readiness, scheduling and paint. Use pixel matches to verify echoes. Recording can change presentation, so compare against runs without recording.
+2. Reduce background chat draws and city pulse requests. Move routine layout sync off the UI thread. Preserve the final save and recovery after display changes.
+3. Build expensive sidebar rows only when visible. Preserve keyboard positions and reveal, including variable-height tasks, Git lists, agents and skills.
+4. Add experimental `native_editing`, off by default. Start with New Task in a web build. Chromium draws the surrounding controls and reserves a field slot. The existing core field remains authoritative. GPUI draws text, caret, selection and marked text. Use one input handler and one pointer owner. Fall back to the existing path when the flag is off or the page is unavailable.
+5. Verify wrapping, scroll, resize, marked text, candidate placement, pointer selection, tags, attachments, dictation, keyboard navigation and accessibility. Let native measurement determine field height. Bound feedback between the page and native layout. Test delayed messages, closing and reopening, and toggling with a draft in progress.
+6. Extend to the conversation composer only after New Task passes. Keep the same ownership rules and test streaming, queued messages and IME.
+
+## Validation and rollout
+
+Run `scripts/web-bundle --release`, then `scripts/typing-latency --loaded --no-record` and repeat with recording. Compare flag states on the same build. Alternate order and report matched keys, median, p95, worst case, dropped frames and freezes. The stock benchmark measures render stages and recorded echoes. Per-drawable GPU timings above required the private probe.
+
+Require the unchanged flag-off behavior, lower median and p95 under load, no lost input and no new freezes before expanding. Check live resize, occlusion, display sleep and wake. Disable the flag to roll back. A default change needs a separate decision.
+
+Keep immediate submission, disabled display sync, uncapped Chromium and independent Metal layers out of this stack. Some improved medians but worsened tails or dropped frames. A page's draw acknowledgement precedes paint, so it cannot prove which draft a texture contains.

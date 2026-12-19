@@ -1335,7 +1335,10 @@
       post({ t: "drew", serial: d.serial });
       motion();
       const raf = T();
-      if (window.__trace) setTimeout(() => trace("p_chat", { in: d.tin, dom: d.dom, raf, after: T(), serial: d.serial, sent: d.sent }), 0);
+      if (window.__trace) {
+        const event = key === "box" ? "p_box" : "p_chat";
+        setTimeout(() => trace(event, { in: d.tin, dom: d.dom, raf, after: T(), serial: d.serial, sent: d.sent }), 0);
+      }
     });
   };
 

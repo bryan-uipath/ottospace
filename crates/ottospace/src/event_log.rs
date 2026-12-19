@@ -240,9 +240,30 @@ fn fields_of(event: &str) -> &'static [&'static str] {
         "city_gpu_lost" => &["error"],
         // Why a waiting slot is offered nothing: counts by reason code, never a title or id.
         "slot_miss" => &["pane", "bundle", "why"],
-        "typing_frames" => {
-            &["surface", "samples", "missing", "paint_ms", "render_ms", "observed_ms", "under_10", "over_100"]
-        }
+        "workspace_frames" => &[
+            "sidebar",
+            "frames",
+            "mean_ms",
+            "max_ms",
+            "layout_mean_ms",
+            "layout_max_ms",
+            "over_10",
+            "over_16",
+            "over_33",
+            "over_100",
+            "slowest_us",
+        ],
+        "typing_frames" => &[
+            "surface",
+            "samples",
+            "missing",
+            "paint_ms",
+            "render_ms",
+            "stages_ms",
+            "observed_ms",
+            "under_10",
+            "over_100",
+        ],
         // A hosted window's stream that would not start or stop: its window id.
         "stream_start_failed" | "stream_stop_failed" => &["window"],
         // The Curtain's ask: the level of macOS's Touch ID sheet, and how long after the ask it was read.
@@ -560,9 +581,15 @@ mod tests {
             ("comment_read", json!({ "ok": true, "nodes": 960, "ms": 25, "truncated": false })),
             ("slot_miss", json!({ "pane": 3, "bundle": "us.zoom.xos", "why": { "no_id": 1, "in_pane": 1 } })),
             (
+                "workspace_frames",
+                json!({"sidebar": "tasks", "frames": 1, "mean_ms": 1., "max_ms": 1.,
+                    "layout_mean_ms": 0.4, "layout_max_ms": 0.4, "over_10": 0, "over_16": 0,
+                    "over_33": 0, "over_100": 0, "slowest_us": {"layout": 400}}),
+            ),
+            (
                 "typing_frames",
                 json!({"surface": "compose", "samples": 1, "missing": 0, "paint_ms": {},
-                "render_ms": {}, "observed_ms": {}, "under_10": 0, "over_100": 1}),
+                "render_ms": {}, "stages_ms": {"layout": {"n": 1}}, "observed_ms": {}, "under_10": 0, "over_100": 1}),
             ),
             (
                 "typing_time",
@@ -590,11 +617,13 @@ mod tests {
         let (pass, title) = (PASS, TITLE);
         // A warning outside it is not an event at all.
         assert_eq!(gpui_record(log::Level::Warn, &format!("{home}/code/app/src/lib.rs"), pass), None);
-        for (event, fields) in samples(&home) {
+        let events = samples(&home);
+        let count = events.len();
+        for (event, fields) in events {
             write(event, fields, Some(&*dir));
         }
         let text = fs::read_to_string(dir.join(NAME)).unwrap();
-        assert_eq!(text.lines().count(), 42, "{text}");
+        assert_eq!(text.lines().count(), count, "{text}");
         // `at` is each line's time, never overwritten by a field.
         assert!(
             text.lines().all(|line| serde_json::from_str::<Value>(line).unwrap()["at"].as_str().unwrap().len() == 25)
