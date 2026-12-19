@@ -526,6 +526,13 @@ export class Client {
     return this.snapshot({ cmd: "city_spin" });
   }
   /**
+   * For tests (`OTTOSPACE_E2E`): Ask (`ask` flag) as the user: `text` opens its panel and asks it;
+   * `confirm` is ↵ on the dispatcher's proposal. Its panel then in `ask_bar`. Rejects outside a test run.
+   */
+  askBar(args: { text?: string; confirm?: boolean }): Promise<Snapshot> {
+    return this.snapshot({ cmd: "ask_bar", ...args });
+  }
+  /**
    * For tests (`OTTOSPACE_E2E`): macOS's answer to the Curtain's ask for Touch ID or the password,
    * as the system's: yes lifts it. Rejects outside a test run: only macOS answers.
    */

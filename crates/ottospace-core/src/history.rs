@@ -5,6 +5,8 @@ use serde::Serialize;
 
 use crate::sessions::{Found, kept};
 
+/// Why only the user opens a past session: it takes the drawer from what they were doing.
+pub const USERS_ALONE: &str = "only the user opens a past session";
 /// The most sessions listed.
 pub const MAX_HISTORY: usize = 500;
 /// The most read: room for hidden ones, left out after (`Model::history_shown`).
