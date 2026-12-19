@@ -392,6 +392,26 @@ impl Gen<'_> {
         self.one_of(&real, Self::stray)
     }
 
+    /// A piece of evidence: for a task or a stray, its summary words or hostile text, its file
+    /// of its kind or not, said shared.
+    fn proof(&mut self) -> crate::evidence::Proof {
+        use crate::evidence::Kind;
+        let kind = self.rng.pick(&[Kind::Tests, Kind::Screenshot, Kind::Demo]);
+        let summary = if self.rng.coin() { "cargo test: 12 passed".into() } else { self.text() };
+        crate::evidence::Proof {
+            task: self.task(),
+            n: self.rng.below(3) as u32,
+            kind,
+            summary,
+            name: self.rng.pick(&["test.log", "after.png", "demo.mp4", "x"]).to_string(),
+            file: "1-x".into(),
+            commit: self.rng.coin().then(|| "0123abc".into()),
+            dirty: self.rng.coin(),
+            at: self.time(),
+            shared: self.rng.coin(),
+        }
+    }
+
     /// An item of the drawer's rail: the transcript, or a task (on the rail or not).
     fn rail_item(&mut self) -> RailItem {
         if self.rng.below(3) == 0 { RailItem::Transcript } else { RailItem::Task { id: self.task() } }
@@ -2403,6 +2423,14 @@ const MAKERS: &[Make] = &[
     |g| {
         let (source, key) = g.filed_key();
         Action::DecisionWithdraw { source, key, now: g.filed_time() }
+    },
+    // Evidence a task's agent attached, against the rules or not; shared by its sender, or kept.
+    |g| Action::EvidenceAdd { proof: Box::new(g.proof()) },
+    |g| Action::EvidenceShare { task: g.task(), n: g.rng.below(3) as u32, shared: g.rng.coin() },
+    |g| {
+        let mut kept = g.m.evidence.list.clone();
+        kept.push(g.proof());
+        Action::RestoreEvidence { kept }
     },
     |g| {
         // What was kept, sometimes changed on disk: twice, a key that is no key, words.
@@ -5756,6 +5784,7 @@ impl Run {
             .then(|| (m.sidebar(), m.compose.clone().filter(|field| !field.text().is_empty() && !m.compose_theirs)));
         let kept_before = m.compose_kept.clone().filter(|kept| !kept.theirs).map(|kept| kept.line);
         let kept_any = m.compose_kept.as_ref().map(|kept| kept.line.line().clone());
+        let evidence_before = m.evidence.list.clone();
         let listen_before = m.listen.on.as_ref().map(|on| on.id.clone());
         let ax_before = m.ax_mode.apps.clone();
         let dictate_before = m.dictation.as_ref().map(|on| (on.id.clone(), on.press));
@@ -7878,6 +7907,16 @@ impl Run {
                         "{action:?} wrote {decision:?}, not what is held"
                     );
                 }
+                // What is written is what is held; it is shared only by the user's own share.
+                Effect::SaveEvidence { task, kept } => {
+                    let held: Vec<_> = m.evidence.of(*task).cloned().collect();
+                    ensure!(*kept == held, "{action:?} wrote {kept:?}, not what is held");
+                    let shares = user && matches!(action, Action::EvidenceShare { shared: true, .. });
+                    ensure!(
+                        shares || !kept.iter().any(|p| p.shared && !evidence_before.contains(p)),
+                        "{origin:?}'s {action:?} shared evidence"
+                    );
+                }
                 // Only the user's ↵ in the focus editor writes the week's focus; and it is what is held.
                 Effect::SaveFocus { kept } => {
                     // An accept sets the proposal of the revision it names, as it was: no other.
@@ -8950,6 +8989,15 @@ fn code(sent: &Envelope) -> String {
         let filing = serde_json::to_string(filing).unwrap_or_default();
         return format!("decision_file({filing:?}, {now}).sent_by(Origin::{:?})", sent.origin);
     }
+    // Evidence is JSON on disk: given as its JSON.
+    if let Action::EvidenceAdd { proof } = &sent.action {
+        let proof = serde_json::to_string(proof).unwrap_or_default();
+        return format!("evidence_add({proof:?}).sent_by(Origin::{:?})", sent.origin);
+    }
+    if let Action::RestoreEvidence { kept } = &sent.action {
+        let kept = serde_json::to_string(kept).unwrap_or_default();
+        return format!("restore_evidence({kept:?}).sent_by(Origin::{:?})", sent.origin);
+    }
     if let Action::FocusPropose { week, areas, provenance, now } = &sent.action {
         let (areas, provenance) =
             (serde_json::to_string(areas).unwrap_or_default(), serde_json::to_string(provenance).unwrap_or_default());
@@ -9294,6 +9342,17 @@ fn set_features(on: &[&str]) -> Action {
 #[allow(dead_code)] // for a regression `code` writes; none is pasted yet
 fn decision_file(filing: &str, now: u64) -> Action {
     Action::DecisionFile { filing: Box::new(serde_json::from_str(filing).expect("a filing is JSON")), now }
+}
+
+/// `EvidenceAdd` and `RestoreEvidence` from their JSON, as `code` writes them.
+#[allow(dead_code)] // for a regression `code` writes; none is pasted yet
+fn evidence_add(proof: &str) -> Action {
+    Action::EvidenceAdd { proof: Box::new(serde_json::from_str(proof).expect("evidence is JSON")) }
+}
+
+#[allow(dead_code)] // for a regression `code` writes; none is pasted yet
+fn restore_evidence(kept: &str) -> Action {
+    Action::RestoreEvidence { kept: serde_json::from_str(kept).expect("evidence is JSON") }
 }
 
 #[allow(dead_code)] // for a regression `code` writes; none is pasted yet
