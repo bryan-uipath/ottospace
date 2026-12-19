@@ -68,6 +68,7 @@ pub(crate) struct Log {
     pub compose: Samples,
     since: Option<Instant>,
     frames: BTreeMap<&'static str, Frames>,
+    writer: Option<crate::event_log::writer::Writer<Report>>,
 }
 
 /// Bounded even when an animation runs for the entire five minutes.
@@ -179,6 +180,21 @@ impl Samples {
     }
 }
 
+enum Report {
+    Workspace(&'static str, Frames),
+    Typing(&'static str, Samples),
+}
+
+impl Report {
+    fn write(self) -> std::io::Result<()> {
+        match self {
+            Self::Workspace(sidebar, frames) => crate::event_log::event("workspace_frames", frames.summary(sidebar)),
+            Self::Typing(surface, batch) => crate::event_log::event("typing_frames", batch.summary(surface)),
+        }
+        Ok(())
+    }
+}
+
 impl Log {
     pub fn paint(&mut self, now: Instant, render_us: u64, stages: Stages, sidebar: Option<Section>) {
         self.since.get_or_insert(now);
@@ -188,10 +204,15 @@ impl Log {
     }
 
     pub fn tick(&mut self, now: Instant, shown: Option<Instant>, quit: bool) {
+        let mut report = |row| {
+            self.writer
+                .get_or_insert_with(|| crate::event_log::writer::Writer::start("frame metrics", 64, Report::write))
+                .push(row);
+        };
         if self.since.is_some_and(|start| quit || now.duration_since(start) >= PERIOD) {
             self.since = None;
             for (sidebar, frames) in std::mem::take(&mut self.frames) {
-                crate::event_log::event("workspace_frames", frames.summary(sidebar));
+                report(Report::Workspace(sidebar, frames));
             }
         }
         for (surface, batch) in [("terminal", &mut self.terminal), ("compose", &mut self.compose)] {
@@ -199,8 +220,11 @@ impl Log {
                 batch.observe(now, shown);
             }
             if batch.since.is_some_and(|start| quit || now.duration_since(start) >= PERIOD && batch.pending.is_none()) {
-                crate::event_log::event("typing_frames", std::mem::take(batch).summary(surface));
+                report(Report::Typing(surface, std::mem::take(batch)));
             }
+        }
+        if quit && self.writer.as_ref().is_some_and(|writer| !writer.drain(Duration::from_secs(1))) {
+            eprintln!("frame metrics did not drain on quit");
         }
     }
 }
@@ -208,6 +232,28 @@ impl Log {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn periodic_reports_run_off_thread_and_quit_drains_partial_batches() {
+        use std::sync::mpsc;
+        let (tx, rx) = mpsc::channel();
+        let caller = std::thread::current().id();
+        let writer = crate::event_log::writer::Writer::start("test", 4, move |report| {
+            assert_ne!(std::thread::current().id(), caller);
+            if let Report::Workspace(sidebar, frames) = report {
+                tx.send((sidebar, frames.n)).unwrap();
+            }
+            Ok(())
+        });
+        let mut log = Log { writer: Some(writer), ..Log::default() };
+        let now = Instant::now();
+        log.paint(now, 100, Stages::default(), None);
+        log.tick(now + PERIOD, None, false);
+        assert_eq!(rx.recv_timeout(Duration::from_secs(1)).unwrap(), ("closed", 1));
+        log.paint(now + PERIOD, 200, Stages::default(), Some(Section::Tasks));
+        log.tick(now + PERIOD, None, true);
+        assert_eq!(rx.try_recv().unwrap(), ("tasks", 1));
+    }
 
     #[test]
     fn frames_without_typing_keep_the_slowest_breakdown_per_sidebar() {

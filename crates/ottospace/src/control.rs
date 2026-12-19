@@ -1242,6 +1242,7 @@ fn handle(stream: UnixStream, calls: Sender<Call>) {
                 } else {
                     None
                 };
+                let trace_read = matches!(request, Request::Trace);
                 if calls.send(Call { request, reply, pass, client }).is_err() {
                     return;
                 }
@@ -1252,7 +1253,16 @@ fn handle(stream: UnixStream, calls: Sender<Call>) {
                 let took = received.elapsed().as_millis() as u64;
                 let fields = serde_json::json!({ "cmd": cmd, "took_ms": took, "ok": !failed, "stale": stale });
                 crate::trace::record("reply", fields);
-                reply
+                // Tests read the log as soon as a call returns. Only the socket thread waits.
+                let test = std::env::var_os("OTTOSPACE_E2E").is_some();
+                if test {
+                    crate::event_log::drain();
+                }
+                if test && trace_read && !crate::chat_trace::drain(std::time::Duration::from_secs(4)) {
+                    error("incomplete chat trace")
+                } else {
+                    reply
+                }
             }
             Err(err) => error(&err),
         };
