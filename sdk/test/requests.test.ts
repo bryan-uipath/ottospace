@@ -19,7 +19,7 @@ const CONTROL_RS = join(import.meta.dirname, "..", "..", "crates", "ottospace", 
 /** Every method, with every field the request has. */
 const CALLS: Array<(client: Client) => Promise<unknown>> = [
   (c) => c.state(),
-  (c) => c.split({ axis: "down", kind: "empty" }),
+  (c) => c.split({ axis: "down", kind: "empty", pane: 1 }),
   (c) => c.type({ pane: 1, text: "ls\r" }),
   (c) => c.close({ pane: 1 }),
   (c) => c.focus({ pane: 1 }),
@@ -106,6 +106,8 @@ const CALLS: Array<(client: Client) => Promise<unknown>> = [
   (c) => c.taskNew({ line: "fix the retry #api", body: "It retries at once on 429." }),
   (c) => c.taskHandoff({ summary: "Tests pass", open: ["docs"], verify: ["cargo test"], files: ["src/a.rs"] }),
   (c) => c.handoff({ id: 1 }),
+  (c) => c.taskEvidence({ id: 1, path: "/w/app/target/after.png", kind: "screenshot", summary: "after: no flicker" }),
+  (c) => c.taskEvidence({ id: 1 }),
   (c) => c.taskGroup({ heading: "later" }),
   (c) => c.sessionAdopt({ runner: "claude", id: "11111111-1111-4111-8111-111111111111" }),
   (c) => c.sessionHide({ runner: "codex", id: "c0de0001-0000-4000-8000-000000000001" }),
@@ -125,6 +127,7 @@ const CALLS: Array<(client: Client) => Promise<unknown>> = [
   (c) => c.askBar({ confirm: true }),
   (c) => c.authAnswer({ ok: true }),
   (c) => c.appActivated(),
+  (c) => c.unhide(),
   (c) => c.typingTime({ full: true, busy: true }),
   (c) => c.cityUnder({ pane: 1, opacity: 0.85 }),
   (c) =>

@@ -113,6 +113,7 @@ mod drawer_rail;
 mod ear;
 mod editor;
 mod event_log;
+mod evidence;
 mod explorer_pane;
 mod features;
 mod field;
@@ -121,6 +122,7 @@ mod float_panel;
 mod fly;
 mod freeze;
 mod give_back;
+mod go_back;
 mod goto;
 mod highlight;
 mod history;
@@ -654,6 +656,7 @@ impl AssetSource for Assets {
             "icons/fill-expand.svg" => Some(include_bytes!("../assets/icons/fill-expand.svg")),
             "icons/fill-collapse.svg" => Some(include_bytes!("../assets/icons/fill-collapse.svg")),
             "icons/pull-back.svg" => Some(include_bytes!("../assets/icons/pull-back.svg")),
+            "icons/go-back.svg" => Some(include_bytes!("../assets/icons/go-back.svg")),
             "icons/pin.svg" => Some(include_bytes!("../assets/icons/pin.svg")),
             "icons/dismiss.svg" => Some(include_bytes!("../assets/icons/dismiss.svg")),
             "icons/slide-left.svg" => Some(include_bytes!("../assets/icons/slide-left.svg")),
@@ -695,6 +698,8 @@ fn listen_double_cmd() -> Option<String> {
     if config::get().settings.return_double_cmd == Some(false) || std::env::var_os("OTTOSPACE_E2E").is_some() {
         return None;
     }
+    // In ottospace's own windows too, Accessibility or not.
+    ottospace_mac::modifiers::listen_here();
     match ottospace_mac::modifiers::listen() {
         Ok(()) => DOUBLE_CMD.store(true, Relaxed),
         Err(err) => return Some(format!("⌘⌘ is off: {err}")),
@@ -703,10 +708,16 @@ fn listen_double_cmd() -> Option<String> {
 }
 
 /// The return keys that work, as the status bar and ⌘/ name them: `⌘⌘ or F18`. None: none.
-fn return_keys() -> Option<String> {
-    let double = DOUBLE_CMD.load(Relaxed).then_some("⌘⌘");
+/// With `ask` on, ⌘⌘ says anything instead (`say_keys`).
+fn return_keys(ask: bool) -> Option<String> {
+    let double = (DOUBLE_CMD.load(Relaxed) && !ask).then_some("⌘⌘");
     let keys: Vec<&str> = double.into_iter().chain(RETURN_KEY.get().map(String::as_str)).collect();
     (!keys.is_empty()).then(|| keys.join(" or "))
+}
+
+/// Say anything's key, as ⌘/ names it: ⌘⌘ while it is listened for and `ask` is on.
+fn say_keys(ask: bool) -> Option<String> {
+    (ask && DOUBLE_CMD.load(Relaxed)).then(|| "⌘⌘".into())
 }
 
 /// The window while it fills its display, in Accessibility's coordinates.
@@ -758,8 +769,7 @@ const TRAFFIC_LIGHTS: f32 = 80.;
 const MIN_TAB: f32 = 80.;
 /// The left rail's width.
 const RAIL: f32 = 56.;
-/// Height of every rail cell (left and right) and of the section panel's header: the open cell
-/// and the header end on one line.
+/// Height of every rail cell (left and right).
 const RAIL_CELL: f32 = 40.;
 /// The line over the left rail's foot, with its room above and below.
 const RAIL_DIVIDER: f32 = 17.;
@@ -1386,6 +1396,8 @@ struct Workspace {
     row_menu_spent: bool,
     /// Where the right click that opened a row's menu was: the menu is drawn there.
     row_menu_at: Option<gpui::Point<Pixels>>,
+    /// When ‹ was pressed, while held (`go_back`): released before the hold's time, it goes back.
+    back_held: Option<std::time::Instant>,
     /// What a tick with no window brought (`tick_now`), carried out at the next dispatch: a
     /// closed workspace's panes, its Undo run out.
     held_effects: Vec<Effect>,
@@ -1946,10 +1958,6 @@ impl Workspace {
                         let at = point(px(pinch.x as f32), px(pinch.y as f32));
                         this.pinch(at, pinch.magnification as f32, Origin::User, window, cx);
                     }
-                    // In front, the listener hears no release: a ⌘ still down then is forgotten.
-                    if window.is_window_active() && std::env::var_os("OTTOSPACE_E2E").is_none() {
-                        this.cmd_taps = Default::default();
-                    }
                     this.comment_tick(window, cx);
                     if hotkey::take_capture() && !covered {
                         this.key_used(Binding::CaptureKey);
@@ -2180,6 +2188,7 @@ impl Workspace {
         model.update(Action::RestoreFocus { kept: config::read_focus() }.sent_by(Origin::System));
         let (decisions, trusted) = (config::load_decisions(), config::load_trust());
         model.update(Action::RestoreDecisions { kept: decisions, trusted }.sent_by(Origin::System));
+        model.update(Action::RestoreEvidence { kept: config::load_evidence() }.sent_by(Origin::System));
         // The first problem found at start, for the toast: settings, the font, then tasks.
         let unread = (unread > 0).then(|| format!("tasks: {unread} file(s) in the tasks folder could not be read"));
         let notice = config::get().error.clone().or(terminal::choose_font(window)).or(kept.error).or(unread);
@@ -2416,6 +2425,7 @@ impl Workspace {
             kept_marks: marks::Kept::default(),
             row_menu_spent: false,
             row_menu_at: None,
+            back_held: None,
             held_effects: Vec::new(),
             ticks: 0,
             kept_layout: layout_file::Kept::default(),
@@ -2958,6 +2968,11 @@ impl Workspace {
                         self.error = Some(format!("projects.json: {err}"));
                     }
                 }
+                Effect::SaveEvidence { task, kept, gone } => {
+                    if let Err(err) = config::save_evidence(*task, kept, gone) {
+                        self.error = Some(format!("evidence: {err}"));
+                    }
+                }
                 Effect::SaveDecision { decision } => {
                     if let Err(err) = config::save_decision(decision) {
                         self.error = Some(format!("decisions: {err}"));
@@ -3433,13 +3448,23 @@ impl Workspace {
         }
     }
 
-    /// The user's modifier changes in another app: a double ⌘ returns, as the return key.
+    /// The user's modifier changes: a double ⌘ says anything (`ask`), else returns, as the return
+    /// key. Saying never brings ottospace forward.
     fn modifier_changes(&mut self, changes: Vec<double_cmd::Flags>, window: &Window, cx: &mut Context<Self>) {
         let taps = self.cmd_taps.run(changes);
-        if taps > 0 {
-            self.double_cmds += taps as u64;
-            self.key_used(Binding::ReturnKey);
-            self.return_to_ottospace(window, cx);
+        // In ottospace's own window ⌘⌘ only says: returning there does nothing.
+        if !self.on(Feature::Ask) && window.is_window_active() {
+            return;
+        }
+        for _ in 0..taps {
+            self.double_cmds += 1;
+            if self.on(Feature::Ask) {
+                self.key_used(Binding::SayAnything);
+                self.dictate_say(now_ms(), window, cx);
+            } else {
+                self.key_used(Binding::ReturnKey);
+                self.return_to_ottospace(window, cx);
+            }
         }
     }
 
@@ -3854,19 +3879,27 @@ impl Workspace {
                     failure = self.open_app(&name, axis, false, window, cx).err();
                     None
                 }
-                Request::Split { axis, kind } => {
+                Request::Split { pane: Some(pane), .. } if self.model.pane(pane).is_none() => {
+                    failure = Some(format!("no pane {pane}"));
+                    None
+                }
+                Request::Split { axis, kind, pane } => {
                     let kind = match kind {
                         PaneKind::Terminal => Kind::Terminal,
                         PaneKind::Empty => Kind::Empty,
                     };
-                    // A task's agent's opens in its workspace, never beside the user's pane in another.
-                    match self.model.file_owner(self.caller(pass.as_ref()), None) {
+                    // A task's agent's opens in its workspace, never beside the user's pane in another;
+                    // its `pane` must be there.
+                    match self.model.file_owner(self.caller(pass.as_ref()), pane) {
                         Err(why) => {
                             failure = Some(why);
                             None
                         }
-                        Ok(Some(owner)) => Some(Action::OpenOwned { kind, axis, cwd: None, owner }),
-                        Ok(None) => Some(Action::Split { axis, kind }),
+                        Ok(Some(owner)) => Some(Action::OpenOwned { kind, axis, beside: pane, cwd: None, owner }),
+                        Ok(None) => Some(match pane {
+                            Some(pane) => Action::SplitBeside { kind, axis, pane },
+                            None => Action::Split { axis, kind },
+                        }),
                     }
                 }
                 Request::Type { pane, text } => {
@@ -4061,6 +4094,10 @@ impl Workspace {
                     self.file_when_read(Filing::Line { open, body, by }, line, reply);
                     continue;
                 }
+                Request::TaskEvidence { id, path, kind, summary } => {
+                    self.serve_evidence(evidence::Ask { id, path, kind, summary }, pass.as_ref(), reply, window, cx);
+                    continue;
+                }
                 Request::TaskAdd { title, .. } if title.chars().count() > MAX_TITLE => {
                     failure = Some(format!("the title is longer than {MAX_TITLE} characters"));
                     None
@@ -4152,7 +4189,9 @@ impl Workspace {
                         failure = Some(why);
                         None
                     }
-                    Ok(Some(owner)) => Some(Action::OpenOwned { kind: Kind::Terminal, axis, cwd: Some(path), owner }),
+                    Ok(Some(owner)) => {
+                        Some(Action::OpenOwned { kind: Kind::Terminal, axis, beside: None, cwd: Some(path), owner })
+                    }
                     Ok(None) => Some(Action::OpenRepo { path, axis }),
                 },
                 // Judged before the core: one line, absolute, and on disk a regular file (the
@@ -4246,6 +4285,11 @@ impl Workspace {
                 // A test run only: another app came to the front, as the shell would see it.
                 Request::AppActivated => {
                     self.curtain_front_lost(window, cx);
+                    None
+                }
+                // A test run only: back from a hide, nothing activated.
+                Request::Unhide => {
+                    ottospace_mac::window::unhide_without_activation();
                     None
                 }
                 // A test run only: the Developer command's timed typing, as the user's.
@@ -8060,6 +8104,8 @@ impl Workspace {
             _ => None,
         };
         let header = ui::panel_header(title)
+            // Beside the tab row, its foot on the row's line, not the pane headers' under it.
+            .when(self.space_tabs_shown(), |d| d.h(px(SPACE_TABS)))
             .child(mark(&self.marks, Mark::BarHeader))
             // How many tasks wait for the user.
             .children(Some(self.model.needs_you()).filter(|n| section == Section::Tasks && *n > 0).map(|n| {
@@ -10109,6 +10155,7 @@ impl Workspace {
         // As the header: where its work is, repository › worktree, and that checkout's pull request.
         let tail = std::cell::RefCell::new(Vec::<AnyElement>::new());
         let (mut context, mut pr) = header.then(|| self.header_where(cx)).unwrap_or_default();
+        let back = self.render_back(cx);
         let spaces = shown.into_iter().map(|(place, space)| {
             let of = space.of.clone();
             // The pane being heard is in this space, selected or not: a red dot at its corner.
@@ -10484,6 +10531,8 @@ Open the conversation (⌘⇧R)"
                     .h_full()
                     .flex()
                     .overflow_hidden()
+                    // In the title bar's held room: a press held on ‹ never moves the window.
+                    .child(back)
                     .children(spaces)
                     // The carried space's room, at the end: a release where the row was still drops.
                     .when(carried.is_some(), |d| d.child(div().flex_none().w(px(self.reorder_room))))
@@ -10658,14 +10707,18 @@ Open the conversation (⌘⇧R)"
             .children(report)
     }
 
+    /// The tab row shows: two tabs or more, or one whose name is being typed (Rename Tab).
+    fn space_tabs_shown(&self) -> bool {
+        let renaming = matches!(self.model.mark_input, Some(MarkInput::Tab { .. }));
+        self.model.space_tabs(self.model.space()).len() >= 2 || renaming
+    }
+
     /// The second row: the selected space's tabs, only while it has more than one. The one on
     /// show is underlined in the space's colour. A tab drags onto another tab or a space.
     fn render_space_tabs(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let of = self.model.space().clone();
         let places = self.model.space_tabs(&of);
-        // One tab: no strip, unless its name is being typed (Rename Tab).
-        let renaming = matches!(self.model.mark_input, Some(MarkInput::Tab { .. }));
-        if places.len() < 2 && !renaming {
+        if !self.space_tabs_shown() {
             // Back on this row (e.g. from Home), its tab on show scrolls into view again.
             self.tabs_shown.set(None);
             return None;
@@ -10824,7 +10877,7 @@ Open the conversation (⌘⇧R)"
     fn render_status(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let color = theme::accent(self.model.mode());
         // Name the return key only if it works: a wrong hint strands the user in the app.
-        let app_hint = match return_keys() {
+        let app_hint = match return_keys(self.on(Feature::Ask)) {
             Some(keys) => format!("{keys} returns"),
             None => "click to return".to_string(),
         };
@@ -12123,7 +12176,7 @@ impl Render for Workspace {
         let whole = self.chip_reserve(window);
         // The comment button and its gap, while shown.
         let comment = if self.on(Feature::CommentAnywhere) { 32. } else { 0. };
-        let free = centre - (TRAFFIC_LIGHTS - left).max(0.) - 140. - comment;
+        let free = centre - (TRAFFIC_LIGHTS - left).max(0.) - 140. - comment - go_back::BACK_ROOM;
         let reserve = if whole <= free - TITLED_SPACE { whole } else { self.chip_badge().min(whole) };
         let room = free - reserve;
         // The city's live layers under this window (`city_live_layer`): the background is painted
@@ -12658,6 +12711,7 @@ mod tests {
             "capture_start",
             "bug_start",
             "city_spin",
+            "unhide",
             "typing_time",
             "city_under",
             "repo_add",

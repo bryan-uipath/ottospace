@@ -114,13 +114,14 @@ Short version: [cheat-sheet.md](cheat-sheet.md).
 | ⌘B / ⌘⇧B | In the web bundle: a web page right of / below the focused pane, its address to type (also Web page in ⌘E's list, New Web Page and New Web Page Below in the Pane menu and the palette); ⌘B on a web pane: its address. A web pane's header has ‹ › ↻, ↗ (the page in the default browser, the pane kept) and its address: click it to type another (`http`/`https`; a bare host gets `https://`, one with a port or a local one `http://`; a local file as `/path`, `~/path` or `file:///path`, yours to open, never a task's), ↵ goes there; anything else stays typed and a toast says why. Its profile chip picks the logins and cookies it uses: `default`, a profile made before, or New Profile… (a name of letters, digits, `-` and `_`); each profile is kept in `<home>/web/profile-<name>` |
 | ⌘P | [Go to](#go-to): a file of the checkout on show (↵ opens, ⌘↵ below); ⌫ for a place by name, Tab or `/` for its files; `>` for the commands |
 | ⌘, | Open Settings: `settings.json` in your editor, in a tab of its own (see [Settings](#settings)) |
-| ⌘⌘ or F18 | From any app: take the keyboard back and bring ottospace forward |
+| ⌘⌘ or F18 | From any app: take the keyboard back and bring ottospace forward. With `ask` on, ⌘⌘ says anything instead; F18 still returns |
+| ⌘⌘ (`ask`) | Say anything, from any app or ottospace: Ask listens (hands-free, on this Mac); ⌘⌘ again, or a pause, asks your words, as typed into Ask. ottospace stays where it is |
 | ⌘T | New tab, with an empty pane: ⌘E picks what goes in it. Opened from a tab that keeps a checkout (`open_repo` made it), it keeps that checkout too: its code city, and a terminal there starts in it (until the tab moves to another workspace; kept across a restart). |
 | ⌘1 … ⌘9 | Select a tab of the selected task (the second row) |
 | ⌘⇧] / ⌘⇧[ or ⌃Tab / ⌃⇧Tab | Next / previous tab of the selected task |
 | ⌘⌃1 … ⌘⌃9 | Select a space of the top row: each open task and workspace, in order. Not ⌥1…⌥9: ⌥ is Meta in a terminal. With `pane_tabs` (on by default) retired: ⌘P goes to a workspace |
 | ⌘⌃] / ⌘⌃[ | Next / previous space of the top row. With `pane_tabs` retired: ⌘P |
-| ⌃- / ⌃⇧- | Back / forward through the spaces visited, as a browser's history: the last 10, closed ones dropped. Go Back, Go Forward in the palette |
+| ⌃- / ⌃⇧- | Back / forward through the spaces visited, as a browser's history: the last 10, closed ones dropped. Go Back, Go Forward in the palette. ‹ on the top row goes back; a right click or a hold lists them, nearest first |
 | ⌘⌥] / ⌘⌥[ | Next / previous item of the drawer's rail: this workspace's tasks, then the transcript (`pane_tabs` off: with it there is no drawer's rail) |
 | ⌘⌃W | Hide the selected task: it leaves the top row and nothing in it stops; its row in Tasks, or go-to (⌘P), opens it again. On a workspace: close it, Undo on a toast for six seconds. Not Home |
 | ⌘⇧W | Close the tab and its panes |
@@ -832,6 +833,26 @@ once, read-only: nothing in the app is pressed or set), for a terminal the rows.
 
 Design: [capture.md](ai/capture.md).
 
+## Task evidence
+
+A task's agent attaches what it verified, for your review: `task_evidence` (MCP tool, or
+`ottospace ctl`) with an absolute `path`, a `kind` and a one-line `summary`.
+
+| Kind | Files |
+|---|---|
+| `tests` | a test run's output: `.txt`, `.log`, `.json`, `.jsonl`, `.xml`, `.md` |
+| `screenshot` | `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp` |
+| `demo` | `.mp4`, `.mov`, `.webm`, `.gif` |
+
+- **Where from**: a file in the task's checkout or `$TMPDIR` (links followed), at most 50 MB, never in
+  ottospace's own folder. A task's agent reaches only its own task.
+- **Kept**: a copy in `~/.ottospace/evidence/<task>/` (0600; not the tasks folder, which may be
+  shared), with the checkout's commit and whether it had uncommitted changes. Later edits to the
+  file change nothing. A task keeps its 16 newest.
+- **Status**, when listed: `current` (the checkout's tracked files are as they were when
+  attached: a commit of exactly them keeps it current), `stale` (they changed since), `missing` (its
+  copy is gone), `unknown` (git could not say).
+
 ## Bug reports
 
 For working on ottospace itself. With `developer.ottospace_repo` naming a git checkout of
@@ -1260,7 +1281,8 @@ opens **Copy path** and **Reveal in Finder**, and for a page **Open in browser**
 browser, outside the sandbox: its videos and scripts run there).
 
 A task's agent's `open_file`, `split` and `open_repo` open in that task's workspace: beside its
-conversation while it is on show; else there, behind, the workspace on show untouched, and the
+conversation while it is on show (`open_file`'s `beside` or `split`'s `pane` names another pane
+there instead); else there, behind, the workspace on show untouched, and the
 task's row says `opened` until you go there.
 
 - It reads only a regular file (no folder, device or pipe), at most 5 MB ("Too large"); "File not
@@ -1473,7 +1495,8 @@ button in between. ⌘ held, ⌘C, ⌘Tab, ⌘-click and ⌘⇧ do not count. Wh
 keyboard, ⌘⌘ does nothing. ottospace hears only the modifier keys' changes (never which key you
 type), cannot change or stop them, and uses the Accessibility access ottospace already has. A key or
 mouse button held, or Caps Lock toggled, between the taps spoils them. `"return_double_cmd": false`
-turns it off, e.g. for another tool that uses ⌘⌘.
+turns it off, e.g. for another tool that uses ⌘⌘. With the `ask` flag on, ⌘⌘ says anything instead
+(also in ottospace's own window): Ask listens, and ⌘⌘ again asks what you said; F18 still returns.
 
 F18 works too. Set `OTTOSPACE_RETURN_KEY` to another of `f13`-`f20`. If another program already
 holds the key, ottospace logs that and runs without it. The status bar names the keys in use. Most
@@ -1688,7 +1711,7 @@ A change is read when the file is saved: what is wrong in it is said in a toast 
 | `curtain_noted` | The Curtain's one-time note (it is not a lock: Force Quit gets past it, ⌃⌘Q locks your Mac) was shown. Written when the first Curtain is drawn; `false` shows it again | `false` |
 | `sessions_range` | Which sessions Elsewhere lists: `today`, `week` (7 days), `month` (30 days) or `all`. Set by hand: nothing on screen picks it | `week` |
 | `capture_key` | The key that captures the pane in use, from any app: modifiers (`ctrl`, `alt`, `cmd`, `shift`) and a key, with `-` between them. `"off"`: no key. `OTTOSPACE_CAPTURE_KEY` wins over it. Not `ctrl-alt-space`: macOS uses it to change the input source | `ctrl-alt-cmd-space` |
-| `return_double_cmd` | ⌘ tapped twice, alone, takes the keyboard back from any app, as the return key does ([the return key](#the-return-key)). `false`: only F18. Read at start | `true` |
+| `return_double_cmd` | ⌘ tapped twice, alone, takes the keyboard back from any app, as the return key does ([the return key](#the-return-key)); with `ask` on, it says anything instead. `false`: no ⌘⌘, only F18. Read at start | `true` |
 | `return_caps_lock` | Caps Lock is the return key while ottospace runs: one entry added to macOS's key mapping at start, only it taken out at quit; Caps Lock stops toggling capitals everywhere meanwhile. A Caps Lock you mapped yourself is left alone. Read at start ([the return key](#the-return-key)) | `false` |
 | `capture.keep_images` | Keep a capture's pictures on disk. `false`: no picture is ever written | `true` |
 | `developer.ottospace_repo` | A git checkout of ottospace (`~` is your home). While it is one, the [bug button](#bug-reports) shows. Applies at once | none |
@@ -2383,10 +2406,11 @@ topic `settings`: the [Settings](#settings) table), and `settings_propose` (one 
 only keys of how things look and group, listed in `settings`' `proposable`: never `features`,
 `agent_mode`, a folder, `repos`, `windows`, `developer` or a runner's command or model), and `task_new` (a follow-up task
 filed in the inbox from a line and a `body`, captured: its agent is not started, nothing takes focus; the task keeps
-`filed_by`, and its own agent is told its words are that agent's, not the user's), and `task_handoff` (a checkpoint on
+`filed_by`, and its own agent is told its words are that agent's, not the user's), `task_handoff` (a checkpoint on
 its own task for the next runner, Claude Code or Codex: a summary, decisions, open work, how to verify, files; it
 replaces the last, is kept in the task's file over a restart, and is read back with the socket's `handoff`, labelled
-untrusted; the state has only when, whose and how many it replaced), each one socket request on the
+untrusted; the state has only when, whose and how many it replaced), and `task_evidence` (attaches
+a test run's output, a screenshot or a demo to the agent's own task, or lists it: see [Task evidence](#task-evidence)), each one socket request on the
 socket's terms (a task's agent's pass, agent mode's grants; with a task's pass, `capture` and
 `wait` read only that task's workspace's terminals). Its instructions are that guidance,
 with its tools. ottospace gives it to the agent of every task it starts, for that run

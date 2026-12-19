@@ -112,6 +112,11 @@ impl Workspace {
         self.dispatch(Action::DictateKey { down, id: new_id(at), at, shift }, Origin::User, window, cx);
     }
 
+    /// ⌘⌘: Ask listens, or stops and asks (`Action::SayToggle`). The user's own key.
+    pub(crate) fn dictate_say(&mut self, at: u64, window: &Window, cx: &mut Context<Self>) {
+        self.dispatch(Action::SayToggle { id: new_id(at), at }, Origin::User, window, cx);
+    }
+
     /// Right Option's presses, in the order they came: a chord (⌥B, ⌘⌥R) ends a held one,
     /// keeping nothing; its key has gone on as pressed.
     pub(crate) fn dictate_presses(&mut self, presses: Vec<Change>, window: &Window, cx: &mut Context<Self>) {
@@ -158,9 +163,11 @@ impl Workspace {
         true
     }
 
-    /// ottospace's window lost the keyboard: one listening stops, its words kept.
+    /// ottospace's window lost the keyboard: one listening stops, its words kept. Not Ask's: ⌘⌘
+    /// listens over any app.
     pub(crate) fn dictate_focus_lost(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let Some(on) = self.model.dictation.as_ref().filter(|on| on.press != Press::Closing) else { return };
+        let listening = |on: &&On| on.press != Press::Closing && on.target != Target::Ask;
+        let Some(on) = self.model.dictation.as_ref().filter(listening) else { return };
         let ended = Action::DictateEnded { id: on.id.clone(), why: Ended::FocusLost };
         self.dispatch(ended, Origin::System, window, cx);
     }
@@ -550,6 +557,7 @@ impl Workspace {
             Target::Compose => "new task",
             Target::Reply(_) => "reply",
             Target::Terminal(_) => "terminal",
+            Target::Ask => "Ask",
         };
         Some(format!("● Listening · {into}"))
     }

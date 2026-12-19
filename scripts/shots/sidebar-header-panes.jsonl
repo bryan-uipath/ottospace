@@ -1,0 +1,7 @@
+# The sidebar's header beside two panes' headers: their bottom borders on one line.
+{"cmd":"task_add","title":"fix the login loop","state":"needs_you"}
+{"cmd":"split","kind":"empty"}
+{"cmd":"split","axis":"right","kind":"empty"}
+{"section":"tasks"}
+{"settle":300}
+{"shot":"open"}

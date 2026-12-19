@@ -436,7 +436,13 @@ impl Model {
             let leaves = tabs.iter().find(|(tab, _)| *tab == at).map(|(_, leaves)| leaves.clone()).unwrap_or_default();
             leaves.into_iter().find(|id| self.pane(*id).map(|p| &p.kind) == Some(&conversation))
         };
+        // A pane stacked behind a pane tab: its stack's pane drawn.
+        let beside = beside.map(|id| self.shown_of(id));
         if *self.space() == of {
+            // A pane named in another of its tabs: there, behind.
+            if let Some(at) = beside.and_then(holding).filter(|at| *at != self.active) {
+                return Some(Place::Behind(at, beside));
+            }
             let shown = beside.filter(|id| holding(*id) == Some(self.active));
             return Some(Place::Shown(shown.or_else(|| talk(self.active))));
         }

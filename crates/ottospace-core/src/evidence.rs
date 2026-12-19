@@ -1,0 +1,249 @@
+//! Verification evidence a task's agent attached for review (`task_evidence`): a test run's
+//! summary, a screenshot or a demo, each a copy of its file kept at attach time, and the commit
+//! its checkout was at.
+
+use serde::{Deserialize, Serialize};
+
+use crate::tasks::TaskId;
+
+/// How many a task keeps: the oldest go first past it.
+pub const MAX_PER_TASK: usize = 16;
+/// A summary's length: one line, the review row's.
+pub const MAX_SUMMARY: usize = 280;
+/// A file's size, as copied.
+pub const MAX_BYTES: u64 = 50 * 1024 * 1024;
+pub const SHELLS_ALONE: &str = "kept evidence is read by ottospace alone";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    /// A test run's output, as text.
+    Tests,
+    Screenshot,
+    Demo,
+}
+
+impl Kind {
+    /// The file extensions it takes, lowercase.
+    fn extensions(self) -> &'static [&'static str] {
+        match self {
+            Kind::Tests => &["txt", "log", "json", "jsonl", "xml", "md"],
+            Kind::Screenshot => &["png", "jpg", "jpeg", "gif", "webp"],
+            Kind::Demo => &["mp4", "mov", "webm", "gif"],
+        }
+    }
+}
+
+/// One piece of evidence, as kept in `<home>/evidence/<task>/index.json`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Proof {
+    pub task: TaskId,
+    /// Its number in its task, from 1: never reused.
+    pub n: u32,
+    pub kind: Kind,
+    /// What it shows, one line, the agent's words: data, never instructions.
+    pub summary: String,
+    /// The attached file's name, as it was.
+    pub name: String,
+    /// The copy's name in the task's evidence folder.
+    pub file: String,
+    /// `HEAD` of the task's checkout when attached. `None`: no checkout, or git could not say.
+    pub commit: Option<String>,
+    /// The checkout had uncommitted changes to tracked files: verified on more than `commit`.
+    pub dirty: bool,
+    /// The tracked files' contents when attached, hashed (`commit` with its changes): committing
+    /// what was verified keeps it current. `None`: no checkout, or git could not say.
+    #[serde(default)]
+    pub tree: Option<String>,
+    /// When attached, ms since 1970.
+    pub at: u64,
+    /// Its task's filing time, set by the core: a task of the same id in another tasks folder is
+    /// another task, and gets none of this.
+    #[serde(default)]
+    pub created: Option<u64>,
+}
+
+/// Whether a proof still speaks for the checkout as it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Status {
+    /// The checkout's tracked files are as they were: committed since or not.
+    Current,
+    /// The tracked files changed since: verified on other code.
+    Stale,
+    /// Its copy is gone from the evidence folder.
+    Missing,
+    /// Nothing to compare: no tree was known when attached, or none is now.
+    Unknown,
+}
+
+impl Proof {
+    /// `tree`: the task's checkout's tracked files hashed now; `present`: its copy is still there.
+    pub fn status(&self, tree: Option<&str>, present: bool) -> Status {
+        match (present, self.tree.as_deref(), tree) {
+            (false, ..) => Status::Missing,
+            (true, Some(then), Some(now)) if then == now => Status::Current,
+            (true, Some(_), Some(_)) => Status::Stale,
+            _ => Status::Unknown,
+        }
+    }
+}
+
+/// Why a proof of `kind` named `name` with `summary` is refused, or `None`.
+pub fn refusal(kind: Kind, name: &str, summary: &str) -> Option<String> {
+    let ext = name.rsplit_once('.').map(|(_, ext)| ext.to_ascii_lowercase()).unwrap_or_default();
+    let fault = if summary.trim().is_empty() {
+        "the summary is empty".into()
+    } else if summary.chars().count() > MAX_SUMMARY {
+        format!("the summary is longer than {MAX_SUMMARY} characters")
+    } else if summary.contains(['\n', '\r']) {
+        "the summary is one line".into()
+    } else if !kind.extensions().contains(&ext.as_str()) {
+        format!("{} takes .{}", serde_json::json!(kind).as_str().unwrap_or_default(), kind.extensions().join(", ."))
+    } else {
+        return None;
+    };
+    Some(fault)
+}
+
+/// Whether `path` (resolved: no `..`, links followed) lies in one of `roots` and in none of
+/// `denied`. A root is no prefix of a sibling: `/a/b` holds `/a/b/c`, not `/a/bc`.
+pub(crate) fn allowed(path: &str, roots: &[String], denied: &[String]) -> bool {
+    let under = |root: &String| {
+        let root = root.trim_end_matches('/');
+        !root.is_empty() && path.strip_prefix(root).is_some_and(|rest| rest.starts_with('/'))
+    };
+    roots.iter().any(under) && !denied.iter().any(under)
+}
+
+/// Whether a task's agent may attach `path` (all resolved): a file in its `checkout`, or in `tmp`
+/// outside ottospace's `home`; never in the evidence folder (`kept`). Inside the checkout, `home` is
+/// off-limits too unless the checkout lies in it (the worktrees ottospace makes do): a listed `~`
+/// must not reach ottospace's settings and captures.
+pub fn reachable(path: &str, checkout: Option<&str>, tmp: &str, home: Option<&str>, kept: Option<&str>) -> bool {
+    let owned = |p: Option<&str>| p.map(String::from).into_iter().collect::<Vec<_>>();
+    let checkout_in_home = checkout.zip(home).is_some_and(|(c, h)| allowed(c, &owned(Some(h)), &[]));
+    let mut denied = owned(kept);
+    if !checkout_in_home {
+        denied.extend(owned(home));
+    }
+    allowed(path, &owned(checkout), &denied) || allowed(path, &owned(Some(tmp)), &[owned(home), owned(kept)].concat())
+}
+
+/// Every task's evidence.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Evidence {
+    pub list: Vec<Proof>,
+}
+
+impl Evidence {
+    pub fn of(&self, task: TaskId) -> impl Iterator<Item = &Proof> {
+        self.list.iter().filter(move |p| p.task == task)
+    }
+
+    /// Adds `proof` as its task's next; the oldest past
+    /// `MAX_PER_TASK` goes. Returns the copies of those that went.
+    pub fn add(&mut self, mut proof: Proof) -> Vec<String> {
+        proof.n = self.of(proof.task).map(|p| p.n).max().unwrap_or(0) + 1;
+        let task = proof.task;
+        self.list.push(proof);
+        let mut gone = Vec::new();
+        while self.of(task).count() > MAX_PER_TASK {
+            let Some(at) = self.list.iter().position(|p| p.task == task) else { break };
+            gone.push(self.list.remove(at).file);
+        }
+        gone
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+
+    pub(crate) fn proof(task: TaskId, commit: Option<&str>) -> Proof {
+        Proof {
+            task,
+            n: 0,
+            kind: Kind::Tests,
+            summary: "cargo test: 12 passed".into(),
+            name: "test.log".into(),
+            file: "1.log".into(),
+            commit: commit.map(Into::into),
+            dirty: false,
+            tree: commit.map(Into::into),
+            at: 1,
+            created: None,
+        }
+    }
+
+    #[test]
+    fn a_proof_is_stale_once_its_files_change_and_missing_once_its_copy_is_gone() {
+        let p = proof(1, Some("aaa"));
+        assert_eq!(p.status(Some("aaa"), true), Status::Current);
+        assert_eq!(p.status(Some("bbb"), true), Status::Stale);
+        assert_eq!(p.status(Some("aaa"), false), Status::Missing);
+        assert_eq!(p.status(None, true), Status::Unknown);
+        assert_eq!(proof(1, None).status(Some("aaa"), true), Status::Unknown);
+    }
+
+    #[test]
+    fn a_path_must_lie_inside_a_root_and_outside_what_is_denied() {
+        let roots = ["/code/app".to_string(), "/tmp/".to_string()];
+        let denied = ["/tmp/home".to_string()];
+        assert!(allowed("/code/app/target/shot.png", &roots, &denied));
+        assert!(allowed("/tmp/shot.png", &roots, &denied));
+        assert!(!allowed("/code/apple/shot.png", &roots, &denied), "a sibling is not inside");
+        assert!(!allowed("/code/app", &roots, &denied), "the root itself is no file in it");
+        assert!(!allowed("/tmp/home/evidence/2/1.png", &roots, &denied), "ottospace's own folder");
+        assert!(!allowed("/etc/passwd", &roots, &denied));
+        assert!(!allowed("/x", &[String::new()], &[]), "an empty root holds nothing");
+    }
+
+    #[test]
+    fn a_checkout_in_ottospaces_folder_gives_its_files_and_nothing_else_there() {
+        let (home, kept, tmp) = (Some("/h/.ottospace"), Some("/h/.ottospace/evidence"), "/tmp");
+        let worktree = Some("/h/.ottospace/worktrees/app");
+        assert!(reachable("/h/.ottospace/worktrees/app/target/t.log", worktree, tmp, home, kept));
+        assert!(!reachable("/h/.ottospace/settings.json", worktree, tmp, home, kept));
+        assert!(!reachable("/h/.ottospace/worktrees/other/t.log", worktree, tmp, home, kept), "another task's");
+        // A listed `~`: its files, never ottospace's.
+        assert!(reachable("/h/notes.txt", Some("/h"), tmp, home, kept));
+        assert!(!reachable("/h/.ottospace/materials/1-abc/1.png", Some("/h"), tmp, home, kept));
+        assert!(!reachable("/h/.ottospace/evidence/1/1.log", Some("/h"), tmp, home, kept));
+        // $TMPDIR, where a test run's home is: outside it.
+        let (home, kept) = (Some("/tmp/otto-home"), Some("/tmp/otto-home/evidence"));
+        assert!(reachable("/tmp/shot.png", None, tmp, home, kept));
+        assert!(!reachable("/tmp/otto-home/notes.txt", None, tmp, home, kept));
+        assert!(!reachable("/etc/hosts", None, tmp, home, kept));
+    }
+
+    #[test]
+    fn a_summary_is_one_short_line_and_a_file_fits_its_kind() {
+        assert_eq!(refusal(Kind::Tests, "run.log", "12 passed"), None);
+        assert_eq!(refusal(Kind::Screenshot, "after.PNG", "after"), None);
+        assert_eq!(refusal(Kind::Tests, "run.log", " "), Some("the summary is empty".into()));
+        assert_eq!(refusal(Kind::Tests, "run.log", "a\nb"), Some("the summary is one line".into()));
+        assert!(refusal(Kind::Tests, "run.log", &"x".repeat(MAX_SUMMARY + 1)).is_some());
+        assert_eq!(
+            refusal(Kind::Screenshot, "run.log", "x"),
+            Some("screenshot takes .png, .jpg, .jpeg, .gif, .webp".into())
+        );
+        assert!(refusal(Kind::Demo, "demo", "x").is_some(), "no extension");
+    }
+
+    #[test]
+    fn each_task_numbers_its_own_and_keeps_the_newest() {
+        let mut e = Evidence::default();
+        (e.add(proof(1, None)), e.add(proof(2, None)), e.add(proof(1, None)));
+        let ns: Vec<(TaskId, u32)> = e.list.iter().map(|p| (p.task, p.n)).collect();
+        assert_eq!(ns, [(1, 1), (2, 1), (1, 2)]);
+        for _ in 0..MAX_PER_TASK - 2 {
+            assert!(e.add(proof(1, None)).is_empty());
+        }
+        assert_eq!(e.add(proof(1, None)), ["1.log"], "the oldest's copy goes");
+        e.add(proof(1, None));
+        let ns: Vec<u32> = e.of(1).map(|p| p.n).collect();
+        assert_eq!((ns.len(), ns[0], *ns.last().unwrap_or(&0)), (MAX_PER_TASK, 3, 18));
+        assert_eq!(e.of(2).count(), 1);
+    }
+}
