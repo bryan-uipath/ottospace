@@ -13,12 +13,22 @@ pub enum Req {
     Status,
     /// For the window: `Reply::state`.
     State,
-    /// One job, or every one.
-    Stop { job: Option<String> },
+    /// One job, or every one; of one main (its name or `fp:<key>`), as two mains' jobs may share
+    /// an id.
+    Stop {
+        job: Option<String>,
+        #[serde(default)]
+        main: Option<String>,
+    },
     /// A main by its name or its fingerprint.
     Forget { main: String },
-    /// Show it, or replace it.
-    Policy { policy: Option<Box<Policy>> },
+    /// Show it, or replace it; with `base`, only if it is still that revision (a window's draft
+    /// never undoes a change it did not see).
+    Policy {
+        policy: Option<Box<Policy>>,
+        #[serde(default)]
+        base: Option<u64>,
+    },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -43,6 +53,8 @@ pub struct State {
 pub struct MainRow {
     pub name: String,
     pub fingerprint: String,
+    /// Its whole key in hex: what an action names it by.
+    pub key: String,
     pub addr: String,
     pub connected: bool,
     /// Paired here, not yet confirmed by the main.
@@ -54,6 +66,8 @@ pub struct JobRow {
     pub id: String,
     /// Its main's name.
     pub main: String,
+    /// Its main's whole key in hex.
+    pub main_key: String,
     pub alias: String,
     pub running: bool,
     /// While running: the lease's time left, in ms.
@@ -95,7 +109,9 @@ mod tests {
     #[test]
     fn requests_read_as_the_console_writes_them() {
         let r: Req = serde_json::from_str(r#"{"t":"stop","job":null}"#).unwrap();
-        assert!(matches!(r, Req::Stop { job: None }));
+        assert!(matches!(r, Req::Stop { job: None, main: None }));
+        let r: Req = serde_json::from_str(r#"{"t":"policy","policy":null}"#).unwrap();
+        assert!(matches!(r, Req::Policy { policy: None, base: None }));
         let r: Reply = serde_json::from_str(r#"{"ok":true,"text":"x"}"#).unwrap();
         assert!(r.state.is_none(), "a reply without a state");
     }

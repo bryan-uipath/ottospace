@@ -60,6 +60,17 @@ pub enum Shell {
     Allowed,
 }
 
+impl Shell {
+    /// As the editor shows it: what it does today, not only what it says.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Ask => "ask",
+            Self::Allowed => "allowed (needs a sandbox: refused for now)",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Policy {
@@ -364,15 +375,17 @@ impl Policy {
     }
 }
 
-fn is_alias(alias: &str) -> bool {
+/// An alias a policy takes.
+pub fn is_alias(alias: &str) -> bool {
     (1..=64).contains(&alias.len())
         && !alias.starts_with(['.', '-'])
         && alias.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
 }
 
-/// Absolute, with no `..` (nor, on Windows, a name Win32 rewrites), no NUL.
+/// Absolute, with no `..` (nor, on Windows, a name Win32 rewrites), no control character (a NUL,
+/// or a line break that would forge a line of the pairing screen).
 fn is_plain_absolute(path: &str) -> bool {
-    Path::new(path).is_absolute() && !path.contains('\0') && inside(path, path)
+    Path::new(path).is_absolute() && !path.chars().any(char::is_control) && inside(path, path)
 }
 
 fn never(app: &str) -> bool {
@@ -633,6 +646,7 @@ mod tests {
             |p| p.folders[1].alias = "../x".into(),
             |p| p.folders[1].path = at("../etc"),
             |p| p.folders[1].path = "code".into(),
+            |p| p.folders[1].path = at("x\nshell: allowed"),
             |p| p.offline_limit = 0,
         ];
         for case in cases {

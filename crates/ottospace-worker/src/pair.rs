@@ -143,7 +143,7 @@ fn talk(
                         if let Err(e) = saved {
                             eprintln!("mains.json: {e}: the first run makes it active");
                         }
-                        println!("Paired with {main_name}. Start the worker: ottospace-worker run");
+                        println!("Paired with {main_name}. A running worker dials it now; else: ottospace-worker run");
                         return Ok(true);
                     }
                     Some(Notice::Worker { .. } | Notice::Allowed) => return Err("a main's notice on the worker".into()),

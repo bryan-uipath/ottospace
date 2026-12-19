@@ -77,7 +77,7 @@ pub(crate) fn status(home: &Home) -> Result<(), String> {
 }
 
 pub(crate) fn stop(home: &Home, job: Option<&str>) -> Result<(), String> {
-    if let Some(reply) = ask(home, &Req::Stop { job: job.map(str::to_string) }) {
+    if let Some(reply) = ask(home, &Req::Stop { job: job.map(str::to_string), main: None }) {
         return print(reply);
     }
     // Not running: end what the journal says runs (a worker that died), each exit journalled.
@@ -120,7 +120,7 @@ pub(crate) fn forget(home: &Home, main: &str) -> Result<(), String> {
 /// each folder made canonical first, the revision bumped.
 pub(crate) fn policy(home: &Home, file: Option<&str>) -> Result<(), String> {
     let Some(file) = file else {
-        let reply = ask(home, &Req::Policy { policy: None });
+        let reply = ask(home, &Req::Policy { policy: None, base: None });
         return match reply {
             Some(reply) => print(reply),
             None => print(Reply::ok(serde_json::to_string_pretty(&home.policy()?).unwrap_or_default())),
@@ -136,7 +136,7 @@ pub(crate) fn policy(home: &Home, file: Option<&str>) -> Result<(), String> {
             .filter(|p| std::path::Path::new(p).is_dir() && home.may_grant(p))
             .ok_or_else(|| format!("{}: not a folder a job may have (or the worker's home is in it)", f.path))?;
     }
-    if let Some(reply) = ask(home, &Req::Policy { policy: Some(Box::new(new.clone())) }) {
+    if let Some(reply) = ask(home, &Req::Policy { policy: Some(Box::new(new.clone())), base: None }) {
         return print(reply);
     }
     let _held = home.lock()?;
