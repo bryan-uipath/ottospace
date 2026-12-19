@@ -978,7 +978,6 @@ impl Gpu {
             if !scene.is_shown(i) {
                 return None;
             }
-            inset[4] = inset[4].min(block.max[1]);
             // Each unit of the plan this many pixels at the building: `MIN_INSET_PX` at the least.
             let d: f32 = (0..3).map(|k| (block.top()[k] - camera.eye[k]).powi(2)).sum::<f32>().sqrt();
             let px = height as f32 / (2. * (camera.fov / 2.).tan() * d.max(1e-6));
@@ -1216,8 +1215,9 @@ fn legible(inset: &mut [f32; 21], block: &Block, least: f32) {
     for axis in [0, 2] {
         let (lo, hi) = (inset[axis], inset[axis + 3]);
         let side = (hi - lo).max(least).min(block.max[axis] - block.min[axis]);
-        let mid = ((lo + hi) / 2.).clamp(block.min[axis] + side / 2., block.max[axis] - side / 2.);
-        (inset[axis], inset[axis + 3]) = (mid - side / 2., mid + side / 2.);
+        // Not `clamp`: rounding can put its bounds the wrong way round (a full-width inset) and panic.
+        let start = ((lo + hi - side) / 2.).min(block.max[axis] - side).max(block.min[axis]);
+        (inset[axis], inset[axis + 3]) = (start, (start + side).min(block.max[axis]));
     }
     inset[4] = inset[4].max(inset[1] + least).min(block.max[1]);
 }
@@ -1284,6 +1284,16 @@ pub(crate) mod tests {
         // Never past its building.
         legible(&mut inset, &block, 20.);
         assert_eq!(inset[..6], [0., 0., 0., 4., 10., 4.]);
+        // A full-width inset whose midpoint rounds past its bounds: no panic, still inside.
+        let block = Block { min: [0.303578645, 0., 0.0035], max: [1.296421409, 1., 0.025911765], ..block };
+        inset[..6].copy_from_slice(&[block.min[0], 0., block.min[2], block.max[0], 1., block.max[2]]);
+        legible(&mut inset, &block, 0.01);
+        assert!(
+            inset[0] >= block.min[0]
+                && inset[3] <= block.max[0]
+                && inset[2] >= block.min[2]
+                && inset[5] <= block.max[2]
+        );
     }
 
     /// Renders made-up repositories and writes each into the folder `CITY_PICTURE` names, as a
