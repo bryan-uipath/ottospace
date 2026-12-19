@@ -63,8 +63,8 @@ fn main() {
     // artifacts) stays in every build folder otherwise. Its autolinks are system libraries only.
     let lib = format!("{out}/listen-lib");
     fs::create_dir_all(&lib).expect("the archive's folder");
-    fs::copy(format!("{bin}/libOttospaceListen.a"), format!("{lib}/libOttospaceListen.a"))
-        .expect("copy libOttospaceListen.a");
+    fs::rename(format!("{bin}/libOttospaceListen.a"), format!("{lib}/libOttospaceListen.a"))
+        .expect("move libOttospaceListen.a");
     let _ = fs::remove_dir_all(&scratch);
     let _ = fs::remove_file(&stamp);
     println!("cargo:rustc-link-search=native={lib}");
