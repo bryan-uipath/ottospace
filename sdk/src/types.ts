@@ -1125,6 +1125,8 @@ export interface ChatPage {
     /** Of them, a resume's. */
     resumed: number;
     working: boolean;
+    /** The idle line saying how long ago the last message came shows. */
+    said: boolean;
     allowed: number;
     denied: number;
     answered: number;

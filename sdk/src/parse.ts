@@ -1903,6 +1903,7 @@ function chatPage(value: unknown, at: string): ChatPage {
       dividers: num(r.dividers, `${at}.dividers`),
       resumed: num(r.resumed, `${at}.resumed`),
       working: bool(r.working, `${at}.working`),
+      said: bool(r.said, `${at}.said`),
       allowed: num(r.allowed, `${at}.allowed`),
       denied: num(r.denied, `${at}.denied`),
       answered: num(r.answered, `${at}.answered`),
