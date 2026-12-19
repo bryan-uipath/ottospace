@@ -4,8 +4,9 @@
 //! result. Every call is the socket's (`Origin::Socket`); nothing the socket refuses becomes
 //! possible. Read-only tools but the web pane's acts, on agent mode's terms, `open_file`, a
 //! pane beside the user's, `task_decision`, a question card, `task_new`, a captured task
-//! in the inbox (no agent started, no focus taken), and `task_handoff`, its own task's checkpoint:
-//! no `type` to a terminal, no keys to ottospace, nothing that closes.
+//! in the inbox (no agent started, no focus taken), `task_handoff`, its own task's checkpoint,
+//! and `task_evidence`, a file kept for its own task's review: no `type` to a terminal, no keys
+//! to ottospace, nothing that closes.
 
 use std::io::{BufRead, Write};
 use std::path::Path;
@@ -29,7 +30,7 @@ struct Tool {
 const PANE: (&str, &str, &str, bool) = ("pane", "integer", "", true);
 const REF: (&str, &str, &str, bool) = ("ref", "integer", "", true);
 
-const TOOLS: [Tool; 22] = [
+const TOOLS: [Tool; 23] = [
     Tool {
         name: "city_focus",
         about: "Frame a city after Allow local tour.",
@@ -100,7 +101,10 @@ const TOOLS: [Tool; 22] = [
         name: "open_file",
         about: "Shows the user a file in your task's workspace: HTML as a page, keyboard left theirs; else a viewer.",
         cmd: Some("open_file"),
-        args: &[("path", "string", "absolute", true)],
+        args: &[
+            ("path", "string", "absolute", true),
+            ("tab", "boolean", "a tab in the pane of your last file, not a new pane", false),
+        ],
     },
     Tool {
         name: "capture",
@@ -158,6 +162,19 @@ const TOOLS: [Tool; 22] = [
             ("open", "array", "work left", false),
             ("verify", "array", "checks", false),
             ("files", "array", "paths", false),
+        ],
+    },
+    Tool {
+        name: "task_evidence",
+        about: "Attach proof: before/after shots, test log, HTML diagram; none lists.",
+        cmd: Some("task_evidence"),
+        args: &[
+            ("path", "string", "checkout or $TMPDIR", false),
+            ("kind", "string", "tests|screenshot|demo|html|snippet", false),
+            ("summary", "string", "one line", false),
+            ("subject", "string", "newer replaces", false),
+            ("role", "string", "before|after", false),
+            ("text", "string", "snippet, ≤6 lines", false),
         ],
     },
     Tool {
@@ -303,8 +320,8 @@ fn tools() -> Vec<Value> {
             "name": tool.name,
             "description": tool.about,
             "inputSchema": { "type": "object", "properties": properties, "required": required, "additionalProperties": false },
-            // A proposal, a pane opened, a task filed or a handoff saved: no read, the user sees it.
-            "annotations": { "readOnlyHint": !tool.cmd.is_some_and(|cmd| matches!(cmd, "settings_propose" | "open_file" | "task_new" | "task_handoff" | "task_decision" | "pane_focus") || ottospace_core::agents::MCP_ACTS.contains(&cmd)) },
+            // A proposal, a pane opened, a task filed, a handoff saved or evidence kept: no read, the user sees it.
+            "annotations": { "readOnlyHint": !tool.cmd.is_some_and(|cmd| matches!(cmd, "settings_propose" | "open_file" | "task_new" | "task_handoff" | "task_evidence" | "task_decision" | "pane_focus") || ottospace_core::agents::MCP_ACTS.contains(&cmd)) },
         })
     };
     TOOLS.iter().map(tool).collect()
@@ -616,6 +633,37 @@ mod tests {
         assert_eq!(sent, [want]);
     }
 
+    /// `task_evidence` sends its file with the pass and never an `id`: an agent reaches its own
+    /// task's evidence alone. The socket's refusal (a path outside) is the error.
+    #[test]
+    fn task_evidence_attaches_to_its_own_task_alone() {
+        let (_dir, socket, lines) = fake("task-evidence", |request| match request["path"].as_str() {
+            Some("/etc/passwd") => {
+                json!({ "ok": false, "error": "/etc/passwd: evidence is a file in the task's checkout or $TMPDIR" })
+            }
+            _ => json!({ "ok": true, "evidence": { "n": 1, "kind": "tests" } }),
+        });
+        let attach = json!({ "path": "/w/app/test.log", "kind": "tests", "summary": "12 passed" });
+        let replies = talk(
+            &socket,
+            Some(PASS),
+            &[
+                tool(1, "task_evidence", attach.clone()),
+                tool(2, "task_evidence", json!({ "id": 3 })),
+                tool(3, "task_evidence", json!({ "path": "/etc/passwd", "kind": "tests", "summary": "x" })),
+            ],
+        );
+        let text = |id| of(&replies, id)["result"]["content"][0]["text"].as_str().unwrap().to_string();
+        assert_eq!(of(&replies, 1)["result"]["isError"], false);
+        assert_eq!(text(2), "task_evidence: no argument id");
+        assert!(text(3).ends_with("in the task's checkout or $TMPDIR"), "{}", text(3));
+        let sent: Vec<Value> = lines.try_iter().collect();
+        let mut first = attach;
+        (first["cmd"], first["pass"]) = (json!("task_evidence"), json!(PASS));
+        assert_eq!(sent.len(), 2, "none for `id`: {sent:?}");
+        assert!(sent.contains(&first), "{sent:?}");
+    }
+
     /// An argument a tool does not name never reaches the socket (not `pass`), nor one of another
     /// type (a null pane would be the focused one), nor a call missing one it needs.
     #[test]
@@ -698,6 +746,9 @@ mod tests {
                 .iter()
                 .map(|(name, kind, _, _)| {
                     let value = match *kind {
+                        // An evidence kind and role are words of their own.
+                        _ if *name == "kind" => json!("tests"),
+                        _ if *name == "role" => json!("after"),
                         "integer" => json!(1),
                         "boolean" => json!(true),
                         "ids" => json!([1]),
@@ -724,6 +775,6 @@ mod tests {
         }
         assert_eq!(std::fs::read_to_string(&path).unwrap_or_default(), list, "UPDATE_FIXTURE=1 cargo test mcp");
         let compact = json!({ "tools": tools() }).to_string();
-        assert!(compact.len() < 7800, "{} bytes of tool definitions", compact.len());
+        assert!(compact.len() < 8800, "{} bytes of tool definitions", compact.len());
     }
 }

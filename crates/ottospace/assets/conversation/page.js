@@ -17,7 +17,7 @@
   const SVG = "http://www.w3.org/2000/svg";
   // Each row's element and the JSON it was drawn from, by id.
   const rows = new Map();
-  let key = "", revision = 0, still = false, working = null, workingEl = null, droppedEl = null, composer = null;
+  let key = "", revision = 0, still = false, working = null, workingEl = null, droppedEl = null, said = null, saidEl = null, composer = null;
   // The permission card waiting first (`card`), drawn over the composer.
   let card = null, ask = null, menu = null;
   // The push whose draft the composer shows: its places are measured on it.
@@ -527,6 +527,18 @@
     if (e.textContent !== said) e.textContent = said;
   }
 
+  // As the core's `tasks::age`, by this page's clock: just now, 5m ago, 3h ago, 2d ago.
+  // True if its words changed. A conversation page draws only on a frame asked for: the timer asks.
+  function ago() {
+    if (!said || !saidEl) return false;
+    const m = Math.floor(Math.max(0, Date.now() - said) / 60000);
+    const words = m < 1 ? "just now" : (m < 60 ? m + "m" : m < 1440 ? Math.floor(m / 60) + "h" : Math.floor(m / 1440) + "d") + " ago";
+    if (saidEl.textContent === words) return false;
+    saidEl.textContent = words;
+    return true;
+  }
+  setInterval(() => { if (ago()) post({ t: "frame" }); }, 30000);
+
   // ---- The composer (mockup §3 to §5) ----
 
   const KIND_ICON = { pr: "pr", issue: "ticket", ticket: "ticket", url: "web" };
@@ -685,7 +697,11 @@
       c.appendChild(row);
     }
     const field = el("div", "field");
-    if (f.draft) field.appendChild(draft(f));
+    if (t.native_height) {
+      const slot = ctl(el("otto-text-field"), "talk:field");
+      slot.style.cssText = `flex:1;height:${t.native_height}px`;
+      field.appendChild(slot);
+    } else if (f.draft) field.appendChild(draft(f));
     c.appendChild(field);
     if (t.note) c.appendChild(el("div", "boxnote", t.note));
     const tools = ctl(el("div", "tools"), "compose-edge");
@@ -754,7 +770,8 @@
         const chip = el("span", "img");
         // Its thumbnail, as the native chip's, once the app sent it (`thumbs`).
         if (thumbs.has(id)) { const t = el("img", "thumb"); t.src = thumbs.get(id); t.alt = ""; chip.appendChild(t); }
-        chip.appendChild(document.createTextNode("Image " + (n + 1)));
+        // A comment's picture (its note goes with it): 💬 marks it.
+        chip.appendChild(document.createTextNode((f.comments.includes(id) ? "💬 Comment " : "Image ") + (n + 1)));
         const x = ctl(el("span", "x", "×"), "talk-image:" + n); x.dataset.image = id; x.title = "Remove it";
         chip.appendChild(x); imgs.appendChild(chip);
       });
@@ -764,6 +781,12 @@
     if (f.draft) field.appendChild(draft(f));
     else field.appendChild(el("span", "text" + (f.editing ? " editing" : " empty"), f.editing || f.placeholder));
     if (f.start) { const b = ctl(el("span", "startbtn", f.start), "talk:talk-start"); b.dataset.act = "start"; field.appendChild(b); }
+    if (f.comment) {
+      const b = ctl(icon("comment", "mic"), "talk:talk-comment");
+      b.dataset.act = "comment";
+      b.appendChild(document.createElementNS(SVG, "title")).textContent = "Comment on any window: its picture and text join the message";
+      field.appendChild(b);
+    }
     if (f.mic != null) {
       const mic = ctl(icon("mic", "mic" + (f.mic ? " on" : "")), "dictate-mic");
       mic.dataset.act = "mic";
@@ -1242,7 +1265,7 @@
     const kept = anchor && rows.get(anchor.id);
     const was = kept ? kept.el.getBoundingClientRect().top : 0;
     const anew = patch.reset || patch.key !== key;
-    if (anew) { rows.clear(); stream.textContent = ""; workingEl = null; droppedEl = null; card = null; ask = null; menu = null; placed = ""; }
+    if (anew) { rows.clear(); stream.textContent = ""; workingEl = null; droppedEl = null; saidEl = null; card = null; ask = null; menu = null; placed = ""; }
     // The app read these clicks: its rows say how the groups are now.
     for (const [id, h] of held) if (h.n <= (patch.clicks || 0) || patch.key !== key) held.delete(id);
     key = patch.key;
@@ -1305,6 +1328,14 @@
       if (g.textContent !== now) g.textContent = now;
     }
     if (workingEl) tick();
+    // While idle, how long ago the last message came (`View::said`), under the last row.
+    said = patch.said ?? null;
+    if (!said && saidEl) { saidEl.remove(); saidEl = null; }
+    if (said) {
+      saidEl = saidEl || el("div", "rule said");
+      ago();
+      if (stream.lastElementChild !== saidEl) stream.appendChild(saidEl);
+    }
     for (const [id, src] of Object.entries(patch.thumbs || {})) thumbs.set(id, src);
     // A removed image's thumbnail forgotten, as the app forgets it.
     if ("foot" in patch) for (const id of thumbs.keys()) if (!(patch.foot && patch.foot.images.includes(id))) thumbs.delete(id);
@@ -1335,7 +1366,10 @@
       post({ t: "drew", serial: d.serial });
       motion();
       const raf = T();
-      if (window.__trace) setTimeout(() => trace("p_chat", { in: d.tin, dom: d.dom, raf, after: T(), serial: d.serial, sent: d.sent }), 0);
+      if (window.__trace) {
+        const event = key === "box" ? "p_box" : "p_chat";
+        setTimeout(() => trace(event, { in: d.tin, dom: d.dom, raf, after: T(), serial: d.serial, sent: d.sent }), 0);
+      }
     });
   };
 
@@ -1381,7 +1415,7 @@
         const left = Math.max(r.left, by.left), right = Math.min(r.right, by.right);
         if (bottom - top > 1 && right - left > 1) out.push([e.dataset.control, left, top, right - left, bottom - top]);
       }
-      post({ t: "controls", rects: out });
+      post({ t: "controls", rects: out, seen: key === "box" ? footSerial : undefined });
       caret();
     });
   }

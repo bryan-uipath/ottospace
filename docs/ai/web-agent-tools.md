@@ -1,0 +1,108 @@
+# Web tools for agents
+
+Proposed (2026-12-19). An agent debugging a web app (a portal on `https://localhost:5174`) could not
+open a web pane, set the app's feature flags (local storage), run its eval driver (an injected
+script) or see a request fail (a 404, a masked name). It fell back to the user's browser over
+agent-tab-bridge. This note is the set of tools that removes that fallback, and its guardrails.
+
+Built on what exists: web panes already speak to Chromium's DevTools
+(`BrowserHost::send_dev_tools_message`, `agent_mode.rs`), for `app_read`, `app_look` and the five
+acts (`agent-mode.md`, "Web panes: See").
+
+## Owner's calls
+
+- `web_open` opens in the **default profile** unless the agent names another.
+- Profiles are the auth boundary: per profile, the user says whether agents may use it and
+  whether DevTools are open to them. The logins the user puts in a profile are what an agent in
+  it can use.
+- **Develop on loopback needs no ask** from ottospace: a page on this Mac (`localhost`, `*.localhost`, `127.x`,
+  `::1`: `ax_web`'s own test, by name, never a DNS answer) in a profile at `devtools: local` takes
+  `web_eval` at See and act.
+
+## Profiles
+
+`settings.json`, the user's alone: it grants, so `settings_propose` refuses it (`setting_ask.rs`).
+
+```json
+"web": {
+  "profiles": {
+    "default":  { "agents": "act", "devtools": "local", "about": "alpha + localhost test tenants" },
+    "personal": { "agents": "off", "devtools": "off" }
+  }
+}
+```
+
+- `agents` (`off`, `see`, `act`): the most any pane of the profile may be granted. The pane's
+  robot still sets its level, never above it. `off`: its panes are not read, it is not listed,
+  no page opens in it.
+- `devtools` (`off`, `local`, `on`): whether the Develop tools answer. `local`: loopback pages
+  only. `on`: any page, the user's pick per profile.
+- `about`: the user's words, so an agent picks a profile without ottospace reading its cookies.
+- Defaults: `default` is `act`, `local`. A new profile: agent mode's default, `off`.
+- An agent never makes a profile or moves a pane to another. Its logins come from the user
+  (signing in, or `cookie_import`). `web_type` refuses credential fields, but a click on
+  "Continue with Google" over a live session still signs in: not signing in is the guide's rule
+  for agents, not a gate.
+
+`workspace` adds each web pane's `profile`, and `profiles`: the ones not `off`, each `name`,
+`agents`, `devtools`, `about`. An `off` profile's name is never in a reply: its panes carry no
+`profile`, and `web` joins `settings::WITHHELD`, so the `settings` request does not list it.
+
+## Tools
+
+| Tool | Needs | What it does |
+|---|---|---|
+| `app_read` `root`, `query` | See | One subtree: by `ref`, or the first node of a role and name. |
+| `web_console` | See and act | The pane's last errors and warnings (`Runtime.consoleAPICalled`, `Log.entryAdded`, `Runtime.exceptionThrown`), a ring per page, capped; emptied when the profile or grant changes, nothing kept while Off. |
+| `web_wait` | See | Until text shows, a `ref` exists, or the network is quiet for N ms; a timeout. |
+| `web_open` | profile not `off` | A web pane in the task's own workspace, never focused; the address as `web_go` allows; `profile` default `default`. |
+| `web_network` | See and act | Requests by URL pattern: method, status, type, timing, size; URLs without query or fragment (as `captured.url`) below Develop. `Authorization`, `Cookie`, `Set-Cookie` always dropped. Bodies (capped) only for a request made while its document was under Develop, dropped on navigation or a grant change. |
+| `web_eval` | Develop | An expression in the page's main world, `returnByValue`, about 32 KB at most; in the execution context checked, its result dropped if the document changed meanwhile. One shot: a recorder is run again after each load. |
+
+Develop is See and act plus the profile's `devtools` for the page's address. It is checked again
+at each call, so a page that leaves loopback loses it.
+
+Every reply that carries page content is `captured`, `untrusted: true`, as `app_read`'s. Every
+call is an `AppUsed` row in the task's conversation. MCP: `web_open`, `web_network` and `web_eval`
+join `MCP_ACTS`: ottospace asks nothing on loopback, but the CLI asks per its own mode, as for the
+five acts (the owner's call, 2026-12-19). `web_console` is at See and act, as `web_network`: what a
+page logs may carry a token (the owner's call).
+
+Not built: `web_storage`. Under Develop, `web_eval` sets local storage; elsewhere, reading cookies
+through DevTools reads HttpOnly session tokens, for little gain.
+
+Rejected: `on_load` (`Page.addScriptToEvaluateOnNewDocument`). A script added on localhost runs
+in the next document too, a signed-in site's, with no call left to check.
+
+Rejected: handing the agent a raw DevTools endpoint (`devtools_bridge.rs` serves one to the
+user's DevTools). Unchecked control of Chromium, outside the grants; `Request` stays a closed set.
+
+## Why `web_eval` is a level of its own
+
+See and act gates credentials by field: `web_type` refuses a credential field and `app_read`
+drops its value (`ax_web::secret`; `app_look`'s picture still shows a password the user reveals).
+Script in the page passes every field gate: it reads a password field, a token in storage, and
+sends requests as the signed-in user. So it is never implied by act.
+
+## Risks left
+
+- In a profile at `act`, an agent uses every login there, on any site `web_go` allows. Keep what
+  matters in a profile at `off`.
+- `web_go` checks the address it is given, not a redirect's target: a public page that redirects
+  to the local network is followed. `web_open` shares it; slice 3 checks redirects of an agent's
+  navigation (`on_before_browse`).
+- `cookie_import` keeps cookies under Chromium's fixed key, not the Keychain
+  (`web-sign-in-via-chrome.md`): weightier for a profile agents use.
+
+## Slices
+
+Each: the `Action` and its core test, then the shell, behind `web_devtools`; guide, SDK and
+`MAKERS` with it.
+
+1. `app_read` `root`/`query`, `web_console`, `web_wait`. MCP's tool list is near its cap (8300
+   bytes, `mcp.rs`): the slice makes room first.
+2. Profile settings (`agents`, `devtools`, `about`), the `agents` cap on grants, `profiles` in
+   `workspace`.
+3. `web_open`.
+4. `web_network`.
+5. Develop and `web_eval`.

@@ -84,6 +84,8 @@ pub struct Drawer {
     pub kept: std::cell::RefCell<HashMap<ottospace_core::model::PaneId, crate::chat_page::Sent>>,
     /// The same for the new-task box's page (`chat_page::task_box`).
     pub task_box: std::cell::RefCell<crate::chat_page::Sent>,
+    /// The native field's measured height for the next page layout.
+    pub task_field_height: std::cell::Cell<u16>,
     /// ⌘N's key as bound, for the box's closed line.
     pub task_box_key: std::cell::RefCell<String>,
 }

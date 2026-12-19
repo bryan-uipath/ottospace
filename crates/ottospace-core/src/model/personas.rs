@@ -202,7 +202,10 @@ impl Model {
             }
             None => {
                 let axis = crate::layout::Axis::Right;
-                self.act(Action::OpenFile { path, axis, beside: None, reuse: false, at: None, owner: None }, effects);
+                self.act(
+                    Action::OpenFile { path, axis, beside: None, reuse: false, at: None, owner: None, tab: false },
+                    effects,
+                );
                 let Some(id) = self.focused.filter(|id| self.pane(*id).is_some_and(|pane| pane.kind == kind)) else {
                     return;
                 };

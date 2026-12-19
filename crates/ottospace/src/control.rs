@@ -249,7 +249,8 @@ pub enum Request {
     /// names a regular file; the viewer reloads it when it changes. Nothing is ever written.
     /// `line` (from 1), to `last` if given: those lines marked and in view; a viewer of the file
     /// in that tab goes there instead of a new one. With a task's pass: in its workspace, never
-    /// switched to (`Model::owner_place`); `beside` then a pane of it.
+    /// switched to (`Model::owner_place`); `beside` then a pane of it. `tab` (`pane_tabs`): a pane
+    /// tab in `beside`'s place, else in a file's or page's there; none, a split.
     OpenFile {
         path: String,
         #[serde(default)]
@@ -258,6 +259,8 @@ pub enum Request {
         line: Option<u32>,
         #[serde(default)]
         last: Option<u32>,
+        #[serde(default)]
+        tab: bool,
     },
     /// Opens a terminal in a listed repository or worktree, by its `path` from `state.repos`.
     /// With a task's pass: in its workspace, as `split`'s.
@@ -333,9 +336,10 @@ pub enum Request {
         id: TaskId,
         state: State,
     },
-    /// Hides a task from the inbox for `seconds`, or until it needs the user for a new reason.
+    /// Hides a task from the inbox for `seconds` (default an hour), or until it needs the user for a new reason.
     TaskSnooze {
         id: TaskId,
+        #[serde(default = "an_hour")]
         seconds: u64,
     },
     TaskHold {
@@ -359,6 +363,31 @@ pub enum Request {
         open: bool,
         #[serde(default)]
         body: Option<String>,
+    },
+    /// A task's verification evidence. With `path`: attaches that file (absolute, in the task's
+    /// checkout or `$TMPDIR`) as `kind` (`tests`, `screenshot`, `demo`, `html`) with a one-line
+    /// `summary`; a `snippet` is its `text` instead (at most 6 lines); `subject` (a short name: a
+    /// newer of it replaces it) and `role` (`before`, `after`: one tile once both are there).
+    /// ottospace keeps a copy and the checkout's commit; the reply says where it landed on the
+    /// task's shelf (`shelf`: `shown`, `held`, `hidden`, `stale`) and what it `replaced`. Without
+    /// either: lists the task's, each with its `status` (`current`, `stale`, `missing`, `unknown`),
+    /// and the `shelf`. A task's agent names no `id` (its pass says it); anyone else names one.
+    /// Reply: `{"ok":true,"evidence":..}`, not the state.
+    TaskEvidence {
+        #[serde(default)]
+        id: Option<TaskId>,
+        #[serde(default)]
+        path: Option<String>,
+        #[serde(default)]
+        kind: Option<ottospace_core::evidence::Kind>,
+        #[serde(default)]
+        summary: Option<String>,
+        #[serde(default)]
+        subject: Option<String>,
+        #[serde(default)]
+        role: Option<ottospace_core::evidence::Role>,
+        #[serde(default)]
+        text: Option<String>,
     },
     /// Collapses or expands a heading of the Tasks section: `needs_you`, `running`, `snoozed`,
     /// `later`, `done`, `sessions`.
@@ -464,6 +493,9 @@ pub enum Request {
     /// the Curtain ottospace is brought back (`counts.curtain_fronts`). Refused outside a test run:
     /// only macOS says which app is in front.
     AppActivated,
+    /// For tests (`OTTOSPACE_E2E`): the app shown again after a hide (⌘H), the app in front kept
+    /// in front. Refused outside a test run: only the user brings ottospace back.
+    Unhide,
     /// For tests (`OTTOSPACE_E2E`): the Developer command "Time Typing in This Terminal", run as
     /// the user: made-up keys into a throwaway `cat` in a new pane (`full`: a full-screen program;
     /// `busy`: a pane printing without end beside it), each timed to the frame that paints its
@@ -978,7 +1010,8 @@ fn two() -> f32 {
 /// own, and end sneak mode or answer the quit question in their place. `capture_start`: a
 /// capture hands over a hosted app's picture and text, and outside a test only the user starts one.
 /// `bug_start`: a bug report pictures the window, and outside a test only the user starts one.
-/// `city_spin`: it would turn the user's city, which only their pointer moves. `auth_answer`: it would lift the Curtain without Touch ID. `app_activated`: only macOS says which app is in front. `typing_time`: it
+/// `city_spin`: it would turn the user's city, which only their pointer moves. `auth_answer`: it would lift the Curtain without Touch ID. `app_activated`: only macOS says which app is in front. `unhide`: it would bring back the windows the user
+/// hid. `typing_time`: it
 /// opens panes and types keys into the window, as only the user's own command does. `city_under`:
 /// a test's city under a terminal, not a feature.
 /// `repo_add`: it writes the user's settings, as only the user's own choice in the folder picker does.
@@ -1023,6 +1056,7 @@ pub fn test_refusal(request: &Request, e2e: bool) -> Option<&'static str> {
         Request::AppActivated => {
             Some("app_activated is for tests (OTTOSPACE_E2E): only macOS says which app is in front")
         }
+        Request::Unhide => Some("unhide is for tests (OTTOSPACE_E2E): only the user brings ottospace back"),
         Request::TypingTime { .. } => {
             Some("typing_time is for tests (OTTOSPACE_E2E): only the user times typing, with the Developer command")
         }
@@ -1218,6 +1252,7 @@ fn handle(stream: UnixStream, calls: Sender<Call>) {
                 } else {
                     None
                 };
+                let trace_read = matches!(request, Request::Trace);
                 if calls.send(Call { request, reply, pass, client }).is_err() {
                     return;
                 }
@@ -1228,7 +1263,16 @@ fn handle(stream: UnixStream, calls: Sender<Call>) {
                 let took = received.elapsed().as_millis() as u64;
                 let fields = serde_json::json!({ "cmd": cmd, "took_ms": took, "ok": !failed, "stale": stale });
                 crate::trace::record("reply", fields);
-                reply
+                // Tests read the log as soon as a call returns. Only the socket thread waits.
+                let test = std::env::var_os("OTTOSPACE_E2E").is_some();
+                if test {
+                    crate::event_log::drain();
+                }
+                if test && trace_read && !crate::chat_trace::drain(std::time::Duration::from_secs(4)) {
+                    error("incomplete chat trace")
+                } else {
+                    reply
+                }
             }
             Err(err) => error(&err),
         };
@@ -1266,9 +1310,20 @@ pub fn send(path: &Path, request: &str) -> io::Result<String> {
     Ok(reply.trim_end().to_string())
 }
 
+/// `task_snooze`'s default: a row's `s` snoozes as long.
+fn an_hour() -> u64 {
+    3600
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn task_snooze_defaults_to_an_hour() {
+        let got: Request = serde_json::from_str(r#"{"cmd":"task_snooze","id":1}"#).unwrap();
+        assert!(matches!(got, Request::TaskSnooze { id: 1, seconds: 3600 }));
+    }
 
     #[test]
     fn a_pass_rides_on_any_request_and_never_reaches_the_request() {
@@ -1358,6 +1413,10 @@ mod tests {
         let spin = parse(r#"{"cmd":"city_spin"}"#);
         assert!(test_refusal(&spin, false).expect("refused").contains("only the user"));
         assert_eq!(test_refusal(&spin, true), None);
+        // Nor an unhide: it brings back the windows the user hid.
+        let unhide = parse(r#"{"cmd":"unhide"}"#);
+        assert!(test_refusal(&unhide, false).expect("refused").contains("only the user"));
+        assert_eq!(test_refusal(&unhide, true), None);
         // Nor timed typing: it opens panes and types into the window.
         let typing = parse(r#"{"cmd":"typing_time","full":true,"busy":true}"#);
         assert!(test_refusal(&typing, false).expect("refused").contains("only the user"));

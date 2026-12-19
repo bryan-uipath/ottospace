@@ -2079,6 +2079,8 @@ pub enum Action {
     /// its tab, shows it instead, and the keyboard stays on `beside` (`docs/ai/file-viewer.md`).
     /// `at`: those lines marked and in view; a viewer of the file in that tab goes there instead.
     /// `owner`: the task whose agent asked (its pass); it opens in that task's workspace (`owner_place`).
+    /// `tab` (`pane_tabs`): a pane tab in `beside`'s place, else in a file's or page's there
+    /// (`tab_target`); none, a split as without.
     OpenFile {
         path: String,
         axis: Axis,
@@ -2086,6 +2088,7 @@ pub enum Action {
         reuse: bool,
         at: Option<crate::viewer::Lines>,
         owner: Option<TaskId>,
+        tab: bool,
     },
     /// The change to the file at `path` (absolute) since the last commit, in a viewer beside
     /// `beside` (default: the focused pane): the one `beside` opened before, reused, as `OpenFile`'s
@@ -2097,11 +2100,12 @@ pub enum Action {
     /// The HTML file at `path` (absolute) as a page of ours (`web::Page::File`), right of `beside`
     /// (default: the focused pane); the keyboard stays where it was. A pane showing it already stays.
     /// The shell's answer to a client's `open_file` of an `.html` file, in a build that draws pages.
-    /// `owner`: as `OpenFile`'s.
+    /// `owner`, `tab`: as `OpenFile`'s.
     OpenPage {
         path: String,
         beside: Option<PaneId>,
         owner: Option<TaskId>,
+        tab: bool,
     },
     /// A key while the focused viewer has the keyboard, named as `vim::Keys::press` takes it.
     ViewerKey {
@@ -2408,6 +2412,15 @@ pub enum Action {
         source: crate::filed::Source,
         key: String,
         now: u64,
+    },
+    /// A task's agent attached evidence (`task_evidence`), checked and copied by the shell: kept as
+    /// its task's next. Refused as `evidence::refusal` says, or for a task not there.
+    EvidenceAdd {
+        proof: Box<crate::evidence::Proof>,
+    },
+    /// The evidence kept on disk, read at start. The shell's alone.
+    RestoreEvidence {
+        kept: Vec<crate::evidence::Proof>,
     },
     /// The decisions kept on disk, read at start, and the prefixes the user promoted. The shell's alone.
     RestoreDecisions {
@@ -3200,6 +3213,12 @@ pub enum Action {
         id: String,
         at: u64,
     },
+    /// ⌘⌘ (`ask`), say anything: Ask opens and listens hands-free; again, it stops and its words
+    /// are asked. `id` and `at` are the shell's. Only the user's.
+    SayToggle {
+        id: String,
+        at: u64,
+    },
     /// Esc, or another key while Right Option is down: stops, keeping nothing.
     DictateCancel,
     /// The shell's: words heard for `id`. `settled` join those before; `volatile` is the guess after.
@@ -3317,11 +3336,19 @@ pub enum Action {
         pane: PaneId,
     },
     /// 💬 or its key: comment mode over every display (`model::comment`). `draft`, `word`: made
-    /// up by the shell, for a box with no draft yet; `images`: pictures are kept. The user's alone.
+    /// up by the shell, for a box with no draft yet; `images`: pictures are kept. `chat`: the
+    /// shown conversation's 💬, its take joins that draft. The user's alone.
     CommentStart {
         draft: String,
         word: String,
         images: bool,
+        chat: bool,
+    },
+    /// The shell kept `Effect::CommentPicture`'s picture as `image` (its note beside it): it joins
+    /// `chat`'s draft. `None`: none could be kept. The shell's alone.
+    CommentPictured {
+        chat: Subject,
+        image: Option<crate::tasks::Pasted>,
     },
     /// The user's pointer is at `at` (global points), over `window` (none: no window there).
     CommentPoint {
@@ -4100,6 +4127,7 @@ impl Action {
             | Action::CommentStart { .. }
             | Action::CommentPoint { .. }
             | Action::CommentTree { .. }
+            | Action::CommentPictured { .. }
             | Action::CommentWiden
             | Action::CommentNarrow
             | Action::CommentTake
@@ -4210,6 +4238,7 @@ impl Action {
             // Words go into the box that already has the keyboard.
             | Action::DictateKey { .. }
             | Action::DictateToggle { .. }
+            | Action::SayToggle { .. }
             | Action::DictateCancel
             | Action::DictateHeard { .. }
             | Action::DictateEnded { .. }
@@ -4222,6 +4251,8 @@ impl Action {
             | Action::TaskNeeds { .. }
             | Action::OpenPage { .. }
             | Action::TaskSummarized { .. }
+            | Action::EvidenceAdd { .. }
+            | Action::RestoreEvidence { .. }
             | Action::Brief { .. } => false,
         }
     }
@@ -4258,7 +4289,8 @@ impl Action {
             | Action::AskBarClose
             | Action::AskBarSubmit { .. }
             | Action::AskBarRouted { .. }
-            | Action::AskBarConfirm => Some(Feature::Ask),
+            | Action::AskBarConfirm
+            | Action::SayToggle { .. } => Some(Feature::Ask),
             Action::CurtainDraw { .. }
             | Action::CurtainStir { .. }
             | Action::CurtainPoint { .. }
@@ -4336,6 +4368,7 @@ impl Action {
             Action::CommentStart { .. }
             | Action::CommentPoint { .. }
             | Action::CommentTree { .. }
+            | Action::CommentPictured { .. }
             | Action::CommentWiden
             | Action::CommentNarrow
             | Action::CommentTake
@@ -4351,6 +4384,8 @@ impl Action {
             | Action::QuickOpen { .. }
             | Action::QuickPill { .. }
             | Action::TalkWide
+            | Action::EvidenceAdd { .. }
+            | Action::RestoreEvidence { .. }
             // The facts of a hosted window, kept with the flag off: turned on, it finds them.
             | Action::AxFacts { .. } => None,
             // Shared with workbooks (a name typed, a row's letter), or data a restore reads.
@@ -5013,6 +5048,13 @@ pub enum Effect {
     SaveProjects {
         kept: crate::projects::Kept,
     },
+    /// A task's evidence changed: write `<home>/evidence/<task>/index.json` with `kept`, and remove
+    /// the copies of those that went (`gone`).
+    SaveEvidence {
+        task: TaskId,
+        kept: Vec<crate::evidence::Proof>,
+        gone: Vec<String>,
+    },
     /// A filed decision changed: write `<home>/decisions/<id>.json`.
     SaveDecision {
         decision: Box<crate::filed::Decision>,
@@ -5481,6 +5523,16 @@ pub enum Effect {
         pid: i32,
         read: u64,
     },
+    /// A comment for `chat`'s draft: take a picture of window `window` (`size` in points), box
+    /// `rect` (0..1 of it) on it, keep it in the images folder with `note` beside it; answer with
+    /// `Action::CommentPictured`.
+    CommentPicture {
+        chat: Subject,
+        window: u32,
+        size: [f64; 2],
+        rect: [f64; 4],
+        note: String,
+    },
     /// Take a picture of window `window` (`size` in points) as capture `material` of `draft`;
     /// answer with `Action::CaptureTaken`.
     CommentShot {
@@ -5672,6 +5724,7 @@ pub mod ask_bar;
 pub mod decisions;
 pub mod desktop;
 pub mod displays;
+mod evidence;
 mod filed;
 pub mod focus;
 pub mod inspector_pane;
@@ -6315,6 +6368,10 @@ pub struct Model {
     /// others' (the shell's `filed` gives ids, kinds and counts).
     #[serde(skip)]
     pub filed: crate::filed::Filed,
+    /// Tasks' verification evidence (`task_evidence`). Not in the state: summaries are agents'
+    /// words (the `task_evidence` request gives them).
+    #[serde(skip)]
+    pub evidence: crate::evidence::Evidence,
     /// The week's focus (`decision_sources`). Not in the state: its names are the user's (the
     /// shell's `focus` gives counts; the `focus` request the names).
     #[serde(skip)]
@@ -6646,6 +6703,7 @@ impl Default for Model {
             history: crate::history::History::default(),
             changes_bar: crate::changes::Changes::default(),
             filed: crate::filed::Filed::default(),
+            evidence: crate::evidence::Evidence::default(),
             focus: crate::focus::Focus::default(),
             focus_edit: None,
             setting_asks: Default::default(),
@@ -6863,8 +6921,10 @@ impl Model {
             }
             Action::AxModeOff { .. } => Some(crate::ax_mode::USERS_ALONE),
             // What is on the user's screen is theirs: no client points, sees, takes or ends.
-            Action::CommentTree { .. } if origin == Origin::Socket => Some(comment::SHELLS_ALONE),
-            Action::CommentTree { .. } => None,
+            Action::CommentTree { .. } | Action::CommentPictured { .. } if origin == Origin::Socket => {
+                Some(comment::SHELLS_ALONE)
+            }
+            Action::CommentTree { .. } | Action::CommentPictured { .. } => None,
             Action::CommentStart { .. }
             | Action::CommentPoint { .. }
             | Action::CommentWiden
@@ -6895,6 +6955,7 @@ impl Model {
             // Only the user opens their microphone, ends what they are saying, or takes a command.
             Action::DictateKey { .. }
             | Action::DictateToggle { .. }
+            | Action::SayToggle { .. }
             | Action::DictateCancel
             | Action::DictateCardKey { .. } => Some(crate::dictation::USERS_ALONE),
             // A notice is said to the user: no client takes it off the bar.
@@ -7317,6 +7378,8 @@ impl Model {
             | Action::SortToggle { .. }
             | Action::SortPromote { .. }
             | Action::SortUndo => Some(decisions::USERS_ALONE),
+            // What is kept, the shell reads.
+            Action::RestoreEvidence { .. } if origin == Origin::Socket => Some(crate::evidence::SHELLS_ALONE),
             // The week's focus is the user's to set; what week it is, the shell's to say.
             Action::FocusEditOpen { .. }
             | Action::FocusAccept { .. }
@@ -7846,7 +7909,7 @@ impl Model {
         let sneak_was = self.sneak.is_some();
         let dictated = matches!(sent.action, Action::DictateClosed { .. });
         let ticked = matches!(sent.action, Action::Tick { .. });
-        let (space_was, travels) = (self.space().clone(), matches!(sent.action, Action::SpaceHistory { .. }));
+        let space_was = self.space().clone();
         let mut effects = self.step(sent);
         self.close_emptied_task_spaces(&task_spaces_held, &mut effects);
         self.settle_verdicts(&states, &mut effects);
@@ -7963,7 +8026,7 @@ impl Model {
         // are the user's own.
         let changed = origin != Origin::User && !dictated && self.compose_line() != line.as_ref();
         self.compose_theirs = (self.compose_theirs || changed) && self.compose_line().is_some_and(|l| !l.is_empty());
-        self.settle_history(space_was, travels);
+        self.settle_history(space_was);
         effects
     }
 
@@ -9579,7 +9642,15 @@ impl Model {
                 Some(ListRow::Skill(at)) => {
                     if let Some(path) = self.skills.listed.iter().find(|s| s.at == at).map(|s| s.file.clone()) {
                         self.act(
-                            Action::OpenFile { path, axis, beside: None, reuse: false, at: None, owner: None },
+                            Action::OpenFile {
+                                path,
+                                axis,
+                                beside: None,
+                                reuse: false,
+                                at: None,
+                                owner: None,
+                                tab: false,
+                            },
                             effects,
                         )
                     }
@@ -9593,8 +9664,10 @@ impl Model {
                 Some(ListRow::Agent(key)) => self.agent_fold(&key, None),
                 Some(ListRow::Past(runner, id)) => self.act(Action::HistoryOpen { runner, id }, effects),
                 // ↵ on a file that did not read opens it, to fix it (a folder's clash: nothing to open).
-                Some(ListRow::RoutineFile(path)) if crate::routines::opens(&path) => self
-                    .act(Action::OpenFile { path, axis, beside: None, reuse: false, at: None, owner: None }, effects),
+                Some(ListRow::RoutineFile(path)) if crate::routines::opens(&path) => self.act(
+                    Action::OpenFile { path, axis, beside: None, reuse: false, at: None, owner: None, tab: false },
+                    effects,
+                ),
                 Some(ListRow::RoutineFile(_)) | None => {}
             },
             Action::ListSnooze { until } => {
@@ -10218,14 +10291,14 @@ impl Model {
                 effects.push(Effect::ForgetLayout);
             }
             Action::EditSettings => self.edit_settings(effects),
-            Action::OpenFile { path, axis, beside, at, owner: Some(owner), .. } => {
-                self.open_file_owned(path, axis, beside, at, owner, effects)
+            Action::OpenFile { path, axis, beside, at, owner: Some(owner), tab, .. } => {
+                self.open_file_owned(path, axis, beside, at, owner, tab, effects)
             }
-            Action::OpenFile { path, axis, beside, reuse, at, owner: None } => {
-                self.open_file(path, axis, beside, reuse, at, effects)
+            Action::OpenFile { path, axis, beside, reuse, at, owner: None, tab } => {
+                self.open_file(path, axis, beside, reuse, at, tab, effects)
             }
             Action::OpenDiff { path, beside } => self.open_diff(path, beside, None, effects),
-            Action::OpenPage { path, beside, owner } => self.page_file_open(path, beside, owner, effects),
+            Action::OpenPage { path, beside, owner, tab } => self.page_file_open(path, beside, owner, tab, effects),
             Action::ViewerKey { key } => self.viewer_key(&key, effects),
             Action::ViewerScrolled { pane, top, most, page } => self.viewer_scrolled(pane, top, most, page),
             Action::ViewerRead { pane, path, read } => {
@@ -10413,6 +10486,9 @@ impl Model {
             action @ (Action::DecisionFile { .. }
             | Action::DecisionWithdraw { .. }
             | Action::RestoreDecisions { .. }) => self.filed_act(action, effects),
+            action @ (Action::EvidenceAdd { .. } | Action::RestoreEvidence { .. }) => {
+                self.evidence_act(action, effects)
+            }
             action @ (Action::SortStart
             | Action::SortSkip
             | Action::SortItem { .. }
@@ -10924,6 +11000,7 @@ impl Model {
             | Action::ListenOpenPast { .. }) => self.listen_act(action, effects),
             action @ (Action::DictateKey { .. }
             | Action::DictateToggle { .. }
+            | Action::SayToggle { .. }
             | Action::DictateCancel
             | Action::DictateHeard { .. }
             | Action::DictateEnded { .. }
@@ -10949,6 +11026,7 @@ impl Model {
             action @ (Action::CommentStart { .. }
             | Action::CommentPoint { .. }
             | Action::CommentTree { .. }
+            | Action::CommentPictured { .. }
             | Action::CommentWiden
             | Action::CommentNarrow
             | Action::CommentTake
@@ -12973,7 +13051,7 @@ impl Model {
         self.projects.use_at(path, self.now);
         self.list = selected.and_then(|row| self.list_rows().iter().position(|r| *r == row)).or(self.list);
         effects.push(Effect::SaveProjects { kept: self.projects.kept() });
-        self.open_file(note, axis, None, false, None, effects);
+        self.open_file(note, axis, None, false, None, false, effects);
     }
 
     /// A section no longer shown (its setting went): its list closes, and a rail focus on it
@@ -13896,8 +13974,8 @@ impl Model {
             && retired.is_none_or(|feature| !self.features.on(feature))
     }
 
-    /// The sessions whose work the shell reads (`SessionWork`), as (runner, id, the task's
-    /// repository): of the tasks that are listed and not done, or done in the last
+    /// The sessions whose work the shell reads (`SessionWork`), as (runner, id, where the task's
+    /// agent starts: its folder, else its repository): of the tasks that are listed and not done, or done in the last
     /// `progress::LAST_READ_MS` (what came after the last read). Those that need you or run come
     /// first; at most `progress::MAX_SESSIONS`.
     pub fn worked_sessions(&self) -> Vec<(String, String, Option<String>)> {
@@ -13910,7 +13988,7 @@ impl Model {
         let mut linked: Vec<&Task> = self.tasks.list.iter().filter(read).filter(|t| t.session.is_some()).collect();
         linked.sort_by_key(|task| task.group().map(Heading::from));
         let key =
-            |task: &Task| task.session.as_ref().map(|link| (link.runner.clone(), link.id.clone(), task.repo.clone()));
+            |task: &Task| task.session.as_ref().map(|link| (link.runner.clone(), link.id.clone(), task.dir().cloned()));
         linked.into_iter().filter_map(key).take(progress::MAX_SESSIONS).collect()
     }
 
@@ -14564,7 +14642,8 @@ impl Model {
                 self.show_tab_of(id, effects);
                 id
             }
-            None if beside.is_none() => self.split_focused(kind, axis),
+            // Beside the focused pane, named or not (the file picker names it): as a split of it.
+            None if beside.is_none_or(|b| Some(b) == self.focused) => self.split_focused(kind, axis),
             None => self.add(kind, target, axis),
         };
         self.focused = Some(id);
@@ -15092,10 +15171,8 @@ impl Model {
 
     /// The open pull request of the branch checked out at `path`, by `prs::pick`.
     pub fn checkout_pr(&self, path: &str) -> Option<&crate::prs::Pr> {
-        // The branch read with the pull requests must be the one listed now: none after a switch.
-        let now = self.repos.iter().flat_map(Repo::checkouts).find(|c| c.path == path)?.branch;
-        let (_, prs, branches) = self.prs.iter().find(|(_, _, branches)| branches.iter().any(|b| b.path == path))?;
-        crate::prs::pick(prs, branches.iter().find(|b| b.path == path).filter(|b| b.name == now)?)
+        let (prs, branch) = self.checkout_prs(path)?;
+        crate::prs::pick(prs, branch)
     }
 
     /// The merged pull request of the branch checked out at `path` (`prs::merged`), while it has no open one.
@@ -15115,9 +15192,23 @@ impl Model {
     /// The branch checked out at `path` as last read with its pull requests, if it is the one
     /// listed now.
     pub(crate) fn checkout_branch(&self, path: &str) -> Option<&crate::prs::Branch> {
-        let now = self.repos.iter().flat_map(Repo::checkouts).find(|c| c.path == path)?.branch;
-        let (_, _, branches) = self.prs.iter().find(|(_, _, branches)| branches.iter().any(|b| b.path == path))?;
-        branches.iter().find(|b| b.path == path).filter(|b| b.name == now)
+        self.checkout_prs(path).map(|(_, branch)| branch)
+    }
+
+    /// Reject stale PRs after a branch switch without cloning every checkout for each row.
+    fn checkout_prs(&self, path: &str) -> Option<(&[crate::prs::Pr], &crate::prs::Branch)> {
+        let (prs, branch) = self
+            .prs
+            .iter()
+            .find_map(|(_, prs, branches)| branches.iter().find(|b| b.path == path).map(|b| (prs.as_slice(), b)))?;
+        let current = self.repos.iter().find_map(|repo| {
+            if repo.path == path {
+                Some(&repo.branch)
+            } else {
+                repo.worktrees.iter().find(|w| w.path == path).map(|w| &w.branch)
+            }
+        })?;
+        (branch.name == current.as_deref().unwrap_or("(no branch)")).then_some((prs, branch))
     }
 
     /// The repository whose rows list mode's selection is on: its name or one of its checkouts;
@@ -15381,10 +15472,9 @@ impl Model {
         effects.push(Effect::Closed(closed));
     }
 
-    // Keep the task's width when its right half is a dedicated city.
+    // Keep the task's width when its right half is a dedicated city: any new pane goes above it.
     fn split_focused(&mut self, kind: Kind, axis: Axis) -> PaneId {
         if self.by_user
-            && kind == Kind::Terminal
             && axis == Axis::Right
             && let Some(task) = self.focused
             && matches!(self.pane(task).map(|p| &p.kind), Some(Kind::Conversation { subject: Subject::Task(_) }))
@@ -16205,6 +16295,8 @@ mod tests {
         Action::DecisionsClose,
         Action::DecisionFile { .. },
         Action::DecisionWithdraw { .. },
+        Action::EvidenceAdd { .. },
+        Action::RestoreEvidence { .. },
         Action::RestoreDecisions { .. },
         Action::SortStart,
         Action::SortSkip,
@@ -16284,6 +16376,7 @@ mod tests {
         Action::ListenOpenPast { .. },
         Action::DictateKey { .. },
         Action::DictateToggle { .. },
+        Action::SayToggle { .. },
         Action::DictateCancel,
         Action::DictateHeard { .. },
         Action::DictateEnded { .. },
@@ -16309,6 +16402,7 @@ mod tests {
         Action::CommentStart { .. },
         Action::CommentPoint { .. },
         Action::CommentTree { .. },
+        Action::CommentPictured { .. },
         Action::CommentWiden,
         Action::CommentNarrow,
         Action::CommentTake,
@@ -16644,9 +16738,10 @@ mod tests {
                 reuse: false,
                 at: None,
                 owner: None,
+                tab: false,
             },
             Action::OpenDiff { path: "/w/a.md".into(), beside: None },
-            Action::OpenPage { path: "/w/a.html".into(), beside: None, owner: None },
+            Action::OpenPage { path: "/w/a.html".into(), beside: None, owner: None, tab: false },
             Action::ViewerKey { key: "j".into() },
             Action::ViewerScrolled { pane: 1, top: 0, most: 0, page: 0 },
             Action::ViewerRead { pane: 1, path: "/w/a.md".into(), read: crate::viewer::Read::Missing },
@@ -16875,6 +16970,7 @@ mod tests {
             Action::ListenOpenPast { name: None },
             Action::DictateKey { down: true, id: text(), at: 0, shift: false },
             Action::DictateToggle { id: text(), at: 0 },
+            Action::SayToggle { id: text(), at: 0 },
             Action::DictateCancel,
             Action::DictateHeard { id: text(), settled: text(), volatile: text() },
             Action::DictateEnded { id: text(), why: crate::dictation::Ended::Silence },
@@ -16897,9 +16993,13 @@ mod tests {
             Action::AxModeChecked { pid: 1, check: 1, already: false },
             Action::AxModeFilled { pid: 1, filled: false },
             Action::AxModeOff { pane: 1 },
-            Action::CommentStart { draft: text(), word: text(), images: true },
+            Action::CommentStart { draft: text(), word: text(), images: true, chat: true },
             Action::CommentPoint { at: [0.0, 0.0], window: None },
             Action::CommentTree { window: 1, read: 1, root: crate::ax::Node::default(), truncated: false },
+            Action::CommentPictured {
+                chat: Subject::Task(1),
+                image: crate::tasks::Pasted::comment("0123456789abcdef", "png"),
+            },
             Action::CommentWiden,
             Action::CommentNarrow,
             Action::CommentTake,
@@ -16935,6 +17035,8 @@ mod tests {
             Action::RemoteTask { line: text(), known: Default::default() },
             Action::RemoteCity { task: 1 },
             Action::RemoteRoutines,
+            Action::EvidenceAdd { proof: Box::new(crate::evidence::tests::proof(1, Some("abc"))) },
+            Action::RestoreEvidence { kept: Vec::new() },
         ];
         let mut places: Vec<usize> = samples.iter().map(index).collect();
         places.sort_unstable();
@@ -17010,7 +17112,9 @@ mod tests {
                 Some(crate::ax_mode::SHELLS_ALONE)
             }
             Action::AxModeOff { .. } if origin != Origin::User => Some(crate::ax_mode::USERS_ALONE),
-            Action::CommentTree { .. } if origin == Origin::Socket => Some(comment::SHELLS_ALONE),
+            Action::CommentTree { .. } | Action::CommentPictured { .. } if origin == Origin::Socket => {
+                Some(comment::SHELLS_ALONE)
+            }
             Action::CommentStart { .. }
             | Action::CommentPoint { .. }
             | Action::CommentWiden
@@ -17580,6 +17684,7 @@ mod tests {
                     Action::RestoreKeyUse { .. } if origin == Origin::Socket => Some(key_use::READ_ALONE),
                     Action::DictateKey { .. }
                     | Action::DictateToggle { .. }
+                    | Action::SayToggle { .. }
                     | Action::DictateCancel
                     | Action::DictateCardKey { .. } => Some(crate::dictation::USERS_ALONE),
                     Action::DictateHeard { .. }
@@ -17724,6 +17829,7 @@ mod tests {
                     Action::WorktreeRemoved { .. } if origin == Origin::Socket => Some(finish::SHELLS_ALONE),
                     Action::WorktreeDelete { .. } | Action::WorktreesDelete => Some(crate::repos::DELETE_USERS),
                     Action::WorktreeLock { .. } => Some(crate::repos::LOCK_USERS),
+                    Action::RestoreEvidence { .. } if origin == Origin::Socket => Some(crate::evidence::SHELLS_ALONE),
                     Action::LocalDay { .. } if origin == Origin::Socket => Some(finish::DAY_SHELLS),
                     Action::TalkKeys { on: true } if m.talk.as_ref().is_some_and(|t| !t.open) => {
                         Some(rail::DRAWER_USERS)
@@ -18579,7 +18685,7 @@ mod tests {
     }
 
     fn file(path: &str, owner: Option<TaskId>) -> Action {
-        Action::OpenFile { path: path.into(), axis: Right, beside: None, reuse: false, at: None, owner }
+        Action::OpenFile { path: path.into(), axis: Right, beside: None, reuse: false, at: None, owner, tab: false }
     }
 
     /// Whether task `task`'s row is marked: something opened in its workspace behind.
@@ -18619,7 +18725,8 @@ mod tests {
         let (here, mine, panes) = (m.space().clone(), m.focused, m.shown_panes());
         m.update(file("/w/a.md", Some(task)).sent_by(Origin::Socket));
         m.update(
-            Action::OpenPage { path: "/w/b.html".into(), beside: None, owner: Some(task) }.sent_by(Origin::Socket),
+            Action::OpenPage { path: "/w/b.html".into(), beside: None, owner: Some(task), tab: false }
+                .sent_by(Origin::Socket),
         );
         assert_eq!((m.space(), m.focused, m.shown_panes()), (&here, mine, panes), "nothing here moved");
         let theirs: Vec<Kind> = m
@@ -18857,7 +18964,7 @@ mod tests {
         assert_eq!(m.task_space(joined), task_space(task));
         m.update(Action::WorkbookNew { uid: "00000000000000ee".into() });
         m.update(Action::Split { axis: Right, kind: Kind::Terminal });
-        let page = |owner| Action::OpenPage { path: "/w/b.html".into(), beside: None, owner };
+        let page = |owner| Action::OpenPage { path: "/w/b.html".into(), beside: None, owner, tab: false };
         m.update(page(None).sent_by(Origin::Socket));
         let here = m.space().clone();
         m.update(page(Some(task)).sent_by(Origin::Socket));
@@ -18872,6 +18979,7 @@ mod tests {
             reuse: false,
             at,
             owner: Some(task),
+            tab: false,
         };
         m.update(lines(at(5)).sent_by(Origin::Socket));
         let viewers = m.viewers.len();
@@ -18897,9 +19005,81 @@ mod tests {
                 .count()
         };
         m.update(
-            Action::OpenPage { path: "/w/b.html".into(), beside: None, owner: Some(task) }.sent_by(Origin::Socket),
+            Action::OpenPage { path: "/w/b.html".into(), beside: None, owner: Some(task), tab: false }
+                .sent_by(Origin::Socket),
         );
         assert_eq!(pages(&m), 1);
+    }
+
+    /// `tab`: a task's agent's pages, on show or behind, join one pane as its tabs: the first beside
+    /// its conversation, the next in that place. Its conversation is never stacked on unnamed.
+    #[test]
+    fn a_tasks_pages_opened_as_tabs_share_one_pane_on_show_or_behind() {
+        let page = |path: &str, task, tab| {
+            Action::OpenPage { path: path.into(), beside: None, owner: Some(task), tab }.sent_by(Origin::Socket)
+        };
+        let is_page = |m: &Model, id: &PaneId| matches!(m.pane(*id).map(|p| &p.kind), Some(Kind::Page { .. }));
+        let mut m = Model::default();
+        m.update(Action::SetFeatures { features: Features::all() });
+        term(&mut m);
+        let task = add_task(&mut m, "plan the week", State::Captured);
+        m.update(Action::TaskTalk { id: task });
+        let shown = m.shown_panes().len();
+        for path in ["/w/a.html", "/w/b.html", "/w/c.html"] {
+            m.update(page(path, task, true));
+        }
+        let pages: Vec<PaneId> = m.shown_panes().into_iter().filter(|id| is_page(&m, id)).collect();
+        assert_eq!((m.shown_panes().len(), pages.len()), (shown + 1, 1), "one pane split off, no more");
+        let stack = m.stack_shown(pages[0]).map(|s| s.tabs.len());
+        assert_eq!(stack, Some(3), "the three pages its tabs, the last shown");
+        // Its first page, kept behind, named with no pass: its stack takes the next.
+        let behind = m.stack_shown(pages[0]).map_or(0, |s| s.tabs[0]);
+        m.update(Action::OpenPage { path: "/w/e.html".into(), beside: Some(behind), owner: None, tab: true });
+        assert_eq!(m.stack_shown(m.shown_of(behind)).map(|s| s.tabs.len()), Some(4));
+        // Without `tab`, a split as before.
+        m.update(page("/w/d.html", task, false));
+        assert_eq!(m.shown_panes().len(), shown + 2);
+        // Behind: the same, in its tab there; the workspace on show stays.
+        let other = add_task(&mut m, "write the brief", State::Running);
+        m.update(Action::TaskTalk { id: other });
+        let here = m.space().clone();
+        for path in ["/w/a.html", "/w/b.html"] {
+            m.update(page(path, other, true));
+        }
+        assert_eq!(m.space(), &here);
+        let theirs: Vec<PaneId> = m.shown_panes().into_iter().filter(|id| is_page(&m, id)).collect();
+        assert_eq!(theirs.iter().map(|id| m.stack_shown(*id).map(|s| s.tabs.len())).collect::<Vec<_>>(), [Some(2)]);
+    }
+
+    /// `tab` for a file: a viewer joins the pane named as a tab, focused; with the flag off it splits.
+    #[test]
+    fn a_file_opened_as_a_tab_joins_the_pane_named_and_splits_with_the_flag_off() {
+        let open = |path: &str, beside| Action::OpenFile {
+            path: path.into(),
+            axis: Right,
+            beside,
+            reuse: false,
+            at: None,
+            owner: None,
+            tab: true,
+        };
+        let mut m = Model::default();
+        m.update(Action::SetFeatures { features: Features::all() });
+        term(&mut m);
+        let shell = m.focused;
+        m.update(open("/w/a.md", None).sent_by(Origin::Socket));
+        assert_eq!(m.shown_panes().len(), 2, "nothing to join: split");
+        m.update(open("/w/b.md", None).sent_by(Origin::Socket));
+        let b = m.focused.unwrap_or_default();
+        assert_eq!((m.shown_panes().len(), m.stack_shown(b).map(|s| s.tabs.len())), (2, Some(2)));
+        m.update(open("/w/c.md", shell).sent_by(Origin::Socket));
+        let c = m.focused.unwrap_or_default();
+        assert_eq!((m.shown_panes().len(), m.stack_shown(c).map(|s| s.tabs.len())), (2, Some(2)), "on the shell's");
+        assert_eq!(m.pane(c).map(|p| p.kind.clone()), Some(Kind::File { path: "/w/c.md".into() }));
+        m.update(Action::SetFeatures { features: Features::all().with(Feature::PaneTabs, false) });
+        let panes = m.shown_panes().len();
+        m.update(open("/w/d.md", None).sent_by(Origin::Socket));
+        assert_eq!(m.shown_panes().len(), panes + 1);
     }
 
     /// `workspace`: the caller's task's space, its tabs and what each pane holds, each app pane's
@@ -20638,6 +20818,53 @@ mod tests {
         let theirs = progress::Work { runner: "claude".into(), session: "x".into(), ..Default::default() };
         let action = Action::SessionWork { work: theirs, cwd: Some("/code/app".into()) };
         assert_eq!(m.refusal(&action, Origin::Socket), Some("only ottospace reads sessions"));
+    }
+
+    /// The owner: "how come pr 1129 doesn't show up ... as clickable for this task?". A task of no
+    /// checkout (a routine's, in its folder) whose agent moves into a listed one works there: its
+    /// pull request is the task's. A move into a folder no repository lists: still none.
+    #[test]
+    fn a_task_of_no_checkout_follows_its_agent_into_a_listed_one() {
+        let mut m = one_task_in_app("claude");
+        m.tasks.list[0].repo = None;
+        m.tasks.list[0].folder = Some("/routines".into());
+        assert_eq!(m.task_worktree(1), None);
+        // In its own folder: nothing to follow, the list not read again.
+        assert!(!agent_in(&mut m, "claude", "/routines/notes").contains(&Effect::ReadRepos));
+        agent_in(&mut m, "claude", "/elsewhere");
+        assert_eq!(m.task_worktree(1), None);
+        agent_in(&mut m, "claude", "/code/app-2/src");
+        assert_eq!(m.task_worktree(1), Some("/code/app-2"));
+        // Then another repository's checkout: it follows there too.
+        agent_in(&mut m, "claude", "/code/zed");
+        assert_eq!(m.task_worktree(1), Some("/code/zed"));
+        // Back in its folder: it stays where it last worked, the list not read again.
+        assert!(!agent_in(&mut m, "claude", "/routines").contains(&Effect::ReadRepos));
+        assert_eq!(m.task_worktree(1), Some("/code/zed"));
+        // Its session's file is looked for where its agent started: its folder.
+        let folder = m.worked_sessions().into_iter().map(|(_, _, dir)| dir).next();
+        assert_eq!(folder, Some(Some("/routines".into())));
+    }
+
+    /// A task of no checkout whose agent enters a worktree inside a listed checkout, not listed
+    /// yet: it works in the checkout around it meanwhile, and in the worktree once listed.
+    #[test]
+    fn a_task_of_no_checkout_finds_a_worktree_listed_late() {
+        let mut m = one_task_in_app("claude");
+        m.tasks.list[0].repo = None;
+        m.tasks.list[0].folder = Some("/routines".into());
+        let fresh = "/code/app/wt/fix";
+        assert!(agent_in(&mut m, "claude", fresh).contains(&Effect::ReadRepos));
+        assert_eq!(m.task_worktree(1), Some("/code/app"));
+        let mut repos = branched();
+        repos[0].worktrees.push(repos::Worktree {
+            name: "fix".into(),
+            path: fresh.into(),
+            branch: None,
+            locked: false,
+        });
+        m.update(Action::SetRepos { repos }.sent_by(Origin::System));
+        assert_eq!(m.task_worktree(1), Some(fresh));
     }
 
     /// The owner: "good call on differentiating the subagent worktrees". A sub-agent's worktree is
@@ -27570,6 +27797,7 @@ mod tests {
                     Action::RestoreKeyUse { .. } if origin == Origin::Socket => Some(key_use::READ_ALONE),
                     Action::DictateKey { .. }
                     | Action::DictateToggle { .. }
+                    | Action::SayToggle { .. }
                     | Action::DictateCancel
                     | Action::DictateCardKey { .. } => Some(crate::dictation::USERS_ALONE),
                     Action::DictateHeard { .. }
@@ -27714,6 +27942,7 @@ mod tests {
                     Action::WorktreeRemoved { .. } if origin == Origin::Socket => Some(finish::SHELLS_ALONE),
                     Action::WorktreeDelete { .. } | Action::WorktreesDelete => Some(crate::repos::DELETE_USERS),
                     Action::WorktreeLock { .. } => Some(crate::repos::LOCK_USERS),
+                    Action::RestoreEvidence { .. } if origin == Origin::Socket => Some(crate::evidence::SHELLS_ALONE),
                     Action::LocalDay { .. } if origin == Origin::Socket => Some(finish::DAY_SHELLS),
                     Action::TalkKeys { on: true } if m.talk.as_ref().is_some_and(|t| !t.open) => {
                         Some(rail::DRAWER_USERS)

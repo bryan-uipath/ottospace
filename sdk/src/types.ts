@@ -1125,6 +1125,8 @@ export interface ChatPage {
     /** Of them, a resume's. */
     resumed: number;
     working: boolean;
+    /** The idle line saying how long ago the last message came shows. */
+    said: boolean;
     allowed: number;
     denied: number;
     answered: number;
@@ -1236,6 +1238,10 @@ export interface ChatPageFoot {
   chips: number;
   /** The mic, on or off; null: none shows. */
   mic: boolean | null;
+  /** 💬 shows: comment mode for this conversation. */
+  comment: boolean;
+  /** Of the images, the comments' (a picture with its note). */
+  comments: number;
   /** Pasted images, and how many have their thumbnail sent. */
   images: number;
   thumbs: number;
@@ -1996,6 +2002,8 @@ export interface RowMenu {
   rail_tools: boolean;
   /** The selected space's `N tasks ▾` (two tasks or more): a task each, to put it in front. */
   space_tasks: boolean;
+  /** The top row's ‹: the spaces back. */
+  back: boolean;
   /** The item the keys are on; null: none (a click opened it). */
   selected: number | null;
   /** `why`: the item does nothing now, and why (drawn dimmed, why in its tooltip). */
@@ -2005,7 +2013,7 @@ export interface RowMenu {
       | "close" | "explorer_here" | "review" | "open" | "open_diff" | "open_below" | "reveal" | "copy_path"
       | "terminal_here" | "open_link" | "copy_link" | "model" | "base" | "pr" | "skills" | "calendar" | "marks" | "transcript" | "history"
       | "open_in_browser"
-      | "snooze_needs_you" | "snooze_hour" | "snooze_3_hours" | "snooze_tomorrow" | "awake" | "task";
+      | "snooze_needs_you" | "snooze_hour" | "snooze_3_hours" | "snooze_tomorrow" | "awake" | "task" | "back";
     label: string;
     why: string | null;
     rect: Rect | null;
@@ -2354,8 +2362,8 @@ export interface DictateCard {
 }
 
 export interface Dictation {
-  /** Where the words go: the new-task box, or the reply of a conversation on show. */
-  target: "compose" | { reply: Subject } | { terminal: number };
+  /** Where the words go: the new-task box, the reply of a conversation on show, a terminal, or Ask (⌘⌘). */
+  target: "compose" | "ask" | { reply: Subject } | { terminal: number };
   /** Right Option held, hands-free after a tap or the mic button, or closing (its last words to come). */
   press: "held" | "hands_free" | "closing";
   /** When it started, ms (the key's clock). */
@@ -3399,6 +3407,70 @@ export interface MarkReply {
 export interface TaskReply {
   ok: true;
   task: Task;
+}
+
+/** A piece of a task's evidence (`task_evidence`). */
+export interface EvidenceRow {
+  /** Its number in its task, from 1. */
+  n: number;
+  kind: EvidenceKind;
+  /** What it shows, one line: the agent's words, data. */
+  summary: string;
+  /** The attached file's name. */
+  name: string;
+  /** ottospace's copy, private. */
+  path: string;
+  /** The checkout's `HEAD` when attached; null: none known. */
+  commit: string | null;
+  /** The checkout had uncommitted changes then. */
+  dirty: boolean;
+  at: number;
+  /** What it is of: a newer of its kind, subject and role replaces it. Null: its file's name. */
+  subject: string | null;
+  role: EvidenceRole | null;
+  /** `tests`: the counts read from its log; null: none read. */
+  verdict: EvidenceVerdict | null;
+  /** Listed only: against the checkout's tracked files now. */
+  status?: EvidenceStatus;
+}
+
+export type EvidenceKind = "tests" | "screenshot" | "demo" | "html" | "snippet";
+export type EvidenceRole = "before" | "after";
+export type EvidenceStatus = "current" | "stale" | "missing" | "unknown";
+export type EvidencePlace = "shown" | "held" | "hidden" | "stale" | "missing";
+
+export interface EvidenceVerdict {
+  passed: number;
+  failed: number;
+}
+
+/** What the task's brief shows of its evidence, by `n`. */
+export interface EvidenceShelf {
+  /** One `n`, or a pair's before and after. */
+  see: number[];
+  check: number | null;
+  /** The check's verdict has failures. */
+  failing: boolean;
+  understand: number | null;
+  snippet: number | null;
+  /** How many of the newest of their subject are stale. */
+  stale: number;
+}
+
+/** `task_evidence`'s reply with `path` or `text`: what was kept, and where it landed. */
+export interface EvidenceAttachReply {
+  ok: true;
+  evidence: EvidenceRow & { shelf: EvidencePlace; replaced: number[] };
+}
+
+/** `task_evidence`'s reply without `path`: the task's, each with its status. */
+export interface EvidenceListReply {
+  ok: true;
+  task: number;
+  /** The checkout's `HEAD` now; null: none. */
+  head: string | null;
+  evidence: EvidenceRow[];
+  shelf: EvidenceShelf;
 }
 
 /** `task_new`'s reply. */

@@ -4,17 +4,33 @@
 //! now()` is on that clock. Off (no file), each mark costs one check.
 
 use std::io::Write;
-use std::sync::{Mutex, OnceLock};
+use std::sync::OnceLock;
+use std::time::Duration;
 
 use serde_json::Value;
 
-fn file() -> &'static Option<Mutex<std::fs::File>> {
-    static FILE: OnceLock<Option<Mutex<std::fs::File>>> = OnceLock::new();
+use crate::event_log::writer::Writer;
+
+fn file() -> &'static Option<Writer<Value>> {
+    static FILE: OnceLock<Option<Writer<Value>>> = OnceLock::new();
     FILE.get_or_init(|| {
         let path = std::env::var_os("OTTOSPACE_CHAT_TRACE")?;
-        let file = std::fs::OpenOptions::new().create(true).append(true).open(path).ok()?;
-        Some(Mutex::new(file))
+        let mut output = None;
+        let mut buf = Vec::new();
+        Some(Writer::start("chat trace", 4096, move |line| {
+            if output.is_none() {
+                output = Some(std::fs::OpenOptions::new().create(true).append(true).open(&path)?);
+            }
+            buf.clear();
+            serde_json::to_writer(&mut buf, &line)?;
+            buf.push(b'\n');
+            output.as_mut().unwrap().write_all(&buf)
+        }))
     })
+}
+
+pub(crate) fn drain(timeout: Duration) -> bool {
+    file().as_ref().is_none_or(|writer| writer.drain(timeout))
 }
 
 pub(crate) fn on() -> bool {
@@ -39,9 +55,7 @@ fn write(ev: &str, us: f64, fields: Value) {
     if let (Some(line), Value::Object(fields)) = (line.as_object_mut(), fields) {
         line.extend(fields);
     }
-    if let Ok(mut file) = file.lock() {
-        let _ = writeln!(file, "{line}");
-    }
+    file.push(line);
 }
 
 /// A line the page traced (`ottospace-trace:<json>`), with when the app heard it.

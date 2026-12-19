@@ -67,7 +67,7 @@ impl Model {
             Action::QuickLookPane if self.quick_look.as_ref().is_some_and(|look| !look.pane) => {}
             Action::QuickLookPane => {
                 if let Some(path) = self.quick_look.take().and_then(|look| look.shown().map(str::to_owned)) {
-                    self.open_file(path, Axis::Right, None, false, None, effects);
+                    self.open_file(path, Axis::Right, None, false, None, false, effects);
                 }
             }
             _ => {}

@@ -1057,6 +1057,7 @@ impl Workspace {
             reuse: false,
             at: None,
             owner: None,
+            tab: false,
         };
         self.dispatch(open, self.input, window, cx);
     }

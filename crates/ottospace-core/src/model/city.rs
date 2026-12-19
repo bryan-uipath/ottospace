@@ -1022,7 +1022,7 @@ impl Model {
             }
             self.open_terminal_at(Axis::Right, Some(path), effects);
         } else {
-            self.open_file(path, Axis::Right, pane, false, lines, effects);
+            self.open_file(path, Axis::Right, pane, false, lines, false, effects);
         }
     }
 
@@ -2493,18 +2493,34 @@ src/main.rs:9:loop
             (Action::Open { axis: Axis::Right, kind: Kind::Terminal, beside: None }, Origin::User, true),
             (Action::Split { axis: Axis::Right, kind: Kind::Terminal }, Origin::Socket, false),
             (Action::Split { axis: Axis::Down, kind: Kind::Terminal }, Origin::User, false),
+            // Any pane, not only a terminal: a page, a file.
+            (Action::WebNew { axis: Axis::Right }, Origin::User, true),
+            (
+                // The file picker's: it names the focused pane.
+                Action::OpenFile {
+                    path: "/a.rs".into(),
+                    axis: Axis::Right,
+                    beside: None,
+                    reuse: false,
+                    at: None,
+                    owner: None,
+                    tab: false,
+                },
+                Origin::User,
+                true,
+            ),
         ] {
             let mut m = start("{}");
-            let city = m.leaves_of(m.active)[1];
+            let old = m.leaves_of(m.active);
+            let city = old[1];
             let before = m.layout.clone();
             m.update(action.sent_by(origin));
-            let terminal =
-                m.leaves_of(m.active).into_iter().find(|id| m.pane(*id).unwrap().kind == Kind::Terminal).unwrap();
+            let new = m.leaves_of(m.active).into_iter().find(|id| !old.contains(id)).unwrap();
             if origin == Origin::User {
-                assert_eq!(m.focused, Some(terminal));
+                assert_eq!(m.focused, Some(new));
             }
-            assert_eq!(m.layout.as_ref().unwrap().is_split(city, terminal, Axis::Down, true), above);
-            assert_eq!(m.layout.unwrap().remove(terminal), before);
+            assert_eq!(m.layout.as_ref().unwrap().is_split(city, new, Axis::Down, true), above);
+            assert_eq!(m.layout.unwrap().remove(new), before);
         }
         let mut m = start("{}");
         let (task, city) = (m.focused.unwrap(), m.leaves_of(m.active)[1]);
@@ -2514,6 +2530,41 @@ src/main.rs:9:loop
         assert!(m.layout.unwrap().is_split(city, m.focused.unwrap(), Axis::Down, true));
         let m = start(r#"{"city_beside_task": false}"#);
         assert_eq!(kinds(&m), ["conversation"]);
+    }
+
+    /// A restart restores a task's conversation and city panes as empty ones: its workspace is not
+    /// new, so it is due no city. Its empty pane draws the one city; a city closed stays closed.
+    #[test]
+    fn a_restored_tasks_workspace_opens_no_second_city() {
+        let restarted = |close_city: bool| {
+            let mut m = Model::default();
+            m.update(Action::SetFeatures { features: Features::all() }.sent_by(Origin::System));
+            let repo = Repo { name: "app".into(), path: "/code/app".into(), branch: None, worktrees: vec![] };
+            m.update(Action::SetRepos { repos: vec![repo.clone()] }.sent_by(Origin::System));
+            for act in [
+                Action::RepoClick { path: "/code/app".into(), axis: Axis::Right },
+                Action::OpenCompose { text: "fix it".into() },
+                Action::ComposeEnter,
+            ] {
+                m.update(act.sent_by(Origin::User));
+            }
+            if close_city {
+                let city = m.panes.iter().find(|p| p.kind == Kind::City).map(|p| p.id);
+                m.update(Action::Close { pane: Some(city.expect("its city pane")) });
+            }
+            let mut r = Model::default();
+            r.update(Action::SetFeatures { features: Features::all() }.sent_by(Origin::System));
+            r.update(Action::SetRepos { repos: vec![repo] }.sent_by(Origin::System));
+            r.update(Action::RestoreTasks { tasks: m.tasks.list.clone(), floor: 9 }.sent_by(Origin::System));
+            let file = Box::new(m.layout_file(&[], &[], 0));
+            r.update(
+                Action::RestoreLayout { layout: file, gone: vec![], home: None, launch: true }.sent_by(Origin::System),
+            );
+            r.update(Action::TaskGo { id: Some(1) }.sent_by(Origin::User));
+            r.leaves_of(r.active).into_iter().map(|id| r.pane(id).unwrap().kind.name()).collect::<Vec<_>>()
+        };
+        assert_eq!(restarted(false), ["conversation", "empty"]);
+        assert_eq!(restarted(true), ["conversation"]);
     }
 
     /// While a new task's worktree is made, its conversation collapsed and opened again brings no

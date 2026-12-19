@@ -1,0 +1,7 @@
+# Say anything (`ask`): ⌘⌘ from another app (made-up changes), Ask listening, the status bar's line.
+{"env":{"OTTOSPACE_FEATURES":"ask","OTTOSPACE_DICTATE_FIXTURE":"{ROOT}/said.jsonl"}}
+{"cmd":"split","kind":"empty"}
+{"shot":"before"}
+{"cmd":"modifier_flags","changes":[{"at":1000,"cmd":true},{"at":1080,"cmd":false},{"at":1200,"cmd":true},{"at":1270,"cmd":false}]}
+{"sleep_ms":900}
+{"shot":"listening"}
