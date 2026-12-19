@@ -231,7 +231,9 @@ impl Workspace {
                         }
                         _ if paused => row_meta("paused"),
                         // ◐ said in words: its next time would not fire.
-                        _ if armed == Armed::Changed => row_meta("changed").text_color(rgb(theme::SNEAK)),
+                        _ if armed == Armed::Changed && matches!(routine.trigger, Trigger::Cron { .. }) => {
+                            row_meta("changed").text_color(rgb(theme::SNEAK))
+                        }
                         _ if self.model.routines.missed(routine) => {
                             row_meta(format!("missed · {}", routine.when(now))).text_color(rgb(theme::SNEAK))
                         }
