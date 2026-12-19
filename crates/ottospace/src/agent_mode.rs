@@ -457,13 +457,13 @@ impl Workspace {
             if self.looks.acting.contains_key(&pane) {
                 return Err(format!("an act on pane {pane} is still running: try again in a moment"));
             }
-            let host = host.ok_or_else(|| "no window in this pane yet".to_string())?;
             let last = self.looks.refs.get(&(pane, task));
+            let refs = last.map(|(_, refs)| refs.as_slice());
+            let target = agent_mode::app_target(refs, pane, reference, what, value.as_deref())?;
+            let host = host.ok_or_else(|| "no window in this pane yet".to_string())?;
             if last.is_some_and(|(read, _)| *read != host) {
                 return Err(format!("the window in pane {pane} changed since your read: app_read it again"));
             }
-            let target =
-                agent_mode::app_target(last.map(|(_, refs)| refs.as_slice()), pane, reference, what, value.as_deref())?;
             Ok((task, target.clone(), host))
         });
         let (task, target, host) = match access {

@@ -2846,6 +2846,8 @@ fn a_task_reads_looks_and_acts_on_the_canary_until_the_user_turns_it_off() {
     let set = act(json!({"cmd": "app_set", "pane": pane, "ref": field, "value": "made-up words", "pass": pass}));
     assert_eq!(set["done"], "set", "{set}");
     wait_for("the field set", || (canary.call(json!({"cmd": "state"}))["field"] == "made-up words").then_some(()));
+    // Past the 0.3 s between two sets of one pane.
+    std::thread::sleep(Duration::from_millis(400));
     let wrong = act(json!({"cmd": "app_set", "pane": pane, "ref": check, "value": "x", "pass": pass}));
     assert!(wrong["error"].as_str().is_some_and(|e| e.contains("not a text field")), "{wrong}");
     let look = ask("app_look", pane, &pass);
