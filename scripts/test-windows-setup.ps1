@@ -76,15 +76,20 @@ $r | Set-Content C:\ROOT\write\probe.txt
 
   # Refused folders.
   $worker = Join-Path $env:LOCALAPPDATA "ottospace\worker\otw-$tag"
+  $made = -not (Test-Path (Join-Path $env:LOCALAPPDATA 'ottospace'))
   New-Item -ItemType Directory -Force $worker | Out-Null
   New-Item -ItemType Junction -Path "$root\link" -Target "$root\write" | Out-Null
+  New-Item -ItemType Directory -Force "$root\holds" | Out-Null
+  New-Item -ItemType Junction -Path "$root\holds\win" -Target $env:SystemRoot | Out-Null
   foreach ($bad in 'C:\', $env:SystemRoot, (Split-Path $env:PUBLIC), $worker, (Join-Path $env:LOCALAPPDATA 'ottospace'),
-    $env:USERPROFILE, "$root\link", "$root\none") {
+    $env:USERPROFILE, "$root\link", "$root\holds", "$root\none") {
     $out = try { & $setup -Account $account -Read $bad 2>&1 | Out-String } catch { "$_" }
     Check ($out -match 'refused') "refused: $bad"
   }
-  Remove-Item -Recurse -Force $worker
+  Remove-Item -Recurse -Force $(if ($made) { Join-Path $env:LOCALAPPDATA 'ottospace' } else { $worker })
 } finally {
+  # The links first, as links (never through them), so nothing below touches what they point at.
+  foreach ($l in "$root\link", "$root\holds\win") { if (Test-Path -LiteralPath $l) { [IO.Directory]::Delete($l) } }
   # The account, its profile if one was made, the folders.
   $u = Get-LocalUser -Name $account -ErrorAction SilentlyContinue
   if ($u) {

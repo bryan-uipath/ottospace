@@ -10,7 +10,7 @@
   -Create makes the account if it is missing (local, in Users, never in Administrators); its password
   is asked, or given as -Password. An account in Administrators, or not a local one, is refused.
 
-  Each folder must exist and be no link. Read folders: this account may read; every write is denied
+  Each folder must exist and neither be nor hold a link. Read folders: this account may read; every write is denied
   (also delete, its permissions and owner), and Administrators own all it holds, so the account
   cannot give itself write (the owners of a deny folder's files are left as they are). Write folders: it may change them (Modify). Deny folders (your own
   working trees, say): it reaches nothing in them. The account's own explicit entries under each
@@ -105,6 +105,10 @@ function Folder([string] $path) {
   foreach ($d in $workerData) {
     if ((Inside $full $d) -or (Inside $d $full)) { Refuse "$full holds worker data or is in it ($d)" }
   }
+  # icacls /T would carry its changes through a link to wherever it points.
+  $link = Get-ChildItem -LiteralPath $full -Recurse -Force -Attributes ReparsePoint -ErrorAction SilentlyContinue |
+    Select-Object -First 1
+  if ($link) { Refuse "$full holds a link or junction ($($link.FullName)): remove it first" }
   return $full
 }
 
