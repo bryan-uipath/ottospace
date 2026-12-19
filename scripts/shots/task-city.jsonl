@@ -19,3 +19,10 @@
 {"cmd":"key","keys":"cmd-d","as":"user"}
 {"settle":900}
 {"shot":"terminal"}
+{"cmd":"key","keys":"cmd-w","as":"user"}
+{"settle":500}
+{"click":"task:2","at":[0.3,0.3]}
+{"settle":900}
+{"cmd":"key","keys":"cmd-b","as":"user"}
+{"settle":900}
+{"shot":"page"}

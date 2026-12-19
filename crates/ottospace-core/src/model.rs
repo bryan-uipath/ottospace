@@ -15326,10 +15326,9 @@ impl Model {
         effects.push(Effect::Closed(closed));
     }
 
-    // Keep the task's width when its right half is a dedicated city.
+    // Keep the task's width when its right half is a dedicated city: any new pane goes above it.
     fn split_focused(&mut self, kind: Kind, axis: Axis) -> PaneId {
         if self.by_user
-            && kind == Kind::Terminal
             && axis == Axis::Right
             && let Some(task) = self.focused
             && matches!(self.pane(task).map(|p| &p.kind), Some(Kind::Conversation { subject: Subject::Task(_) }))
