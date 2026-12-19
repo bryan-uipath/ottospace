@@ -877,8 +877,9 @@ fn window_demo() {
     drop(conn);
 }
 
-/// Start at login: unset until chosen; on writes a LaunchAgent (a test run's in its home) that
-/// runs this worker; off removes it.
+/// Start at login: unset until chosen; on writes the entry that starts this worker (macOS: a
+/// LaunchAgent, a test run's in its home; Windows: a Run value of the test's own name); off
+/// removes it.
 #[test]
 fn start_at_login_on_and_off() {
     let w = World::new("login");
@@ -888,14 +889,33 @@ fn start_at_login_on_and_off() {
         String::from_utf8(out.stdout).unwrap().trim().to_string()
     };
     assert_eq!(said(&["start-at-login"]), "unset");
-    said(&["start-at-login", "on"]);
+    let entry = said(&["start-at-login", "on"]);
     assert_eq!(said(&["start-at-login"]), "on");
-    let agent = w.home().join("worker/LaunchAgents/com.ottospace.worker.plist");
-    let plist = std::fs::read_to_string(&agent).unwrap();
-    assert!(
-        plist.contains(&format!("<string>{}</string><string>run</string>", env!("CARGO_BIN_EXE_ottospace-worker")))
-    );
+    #[cfg(target_os = "macos")]
+    {
+        let agent = w.home().join("worker/LaunchAgents/com.ottospace.worker.plist");
+        assert_eq!(Path::new(&entry), agent);
+        let plist = std::fs::read_to_string(&agent).unwrap();
+        let exe = env!("CARGO_BIN_EXE_ottospace-worker");
+        assert!(plist.contains(&format!("<string>{exe}</string><string>run</string>")), "{plist}");
+    }
+    // `reg query <key> /v <name>`: the window beside the worker, `--start-worker`.
+    #[cfg(windows)]
+    let query = || {
+        let (key, name) = entry.rsplit_once('\\').unwrap();
+        assert!(name.starts_with("ottospace-worker-test-"), "{name}");
+        Command::new("reg").args(["query", key, "/v", name]).output().unwrap()
+    };
+    #[cfg(windows)]
+    {
+        let out = query();
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success() && text.contains(r#"ottospace-worker-window.exe" --start-worker"#), "{text}");
+    }
     said(&["start-at-login", "off"]);
     assert_eq!(said(&["start-at-login"]), "off");
-    assert!(!agent.exists());
+    #[cfg(target_os = "macos")]
+    assert!(!Path::new(&entry).exists());
+    #[cfg(windows)]
+    assert!(!query().status.success(), "the value is gone");
 }

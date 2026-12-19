@@ -5,7 +5,7 @@
 //!
 //! It holds nothing itself: it asks the running worker over `<home>/worker/control.sock` (on
 //! Windows the named pipe `<home>\worker\control.pipe` names) and runs `ottospace-worker pair` for
-//! a pairing.
+//! a pairing. `--start-worker` (start at login on Windows) starts the worker and opens no window.
 
 // No console window of its own on Windows.
 #![cfg_attr(windows, windows_subsystem = "windows")]

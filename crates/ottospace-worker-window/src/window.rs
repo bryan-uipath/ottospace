@@ -174,7 +174,14 @@ impl Panel {
     /// Start at login on or off (a LaunchAgent; Windows: a Run value), by the worker.
     fn set_login(&mut self, on: bool) {
         let arg = if on { "on" } else { "off" };
-        let out = worker().and_then(|w| Command::new(w).args(["start-at-login", arg]).stdin(Stdio::null()).output());
+        let out = worker().and_then(|w| {
+            let mut command = Command::new(w);
+            command.args(["start-at-login", arg]).stdin(Stdio::null());
+            // No console window (`CREATE_NO_WINDOW`).
+            #[cfg(windows)]
+            command.creation_flags(0x0800_0000);
+            command.output()
+        });
         self.said = Some(match out {
             Ok(o) if o.status.success() => (true, format!("start at login: {arg}")),
             Ok(o) => (false, String::from_utf8_lossy(&o.stderr).trim().to_string()),
@@ -638,6 +645,14 @@ impl Render for Panel {
 }
 
 pub(crate) fn main() {
+    // `--start-worker` (start at login, Windows' Run value): the worker started, no window.
+    if std::env::args().nth(1).as_deref() == Some("--start-worker") {
+        if let Err(e) = worker().and_then(|w| Panel::spawn_worker(&w)) {
+            eprintln!("ottospace-worker-window: ottospace-worker: {e}");
+            std::process::exit(2);
+        }
+        return;
+    }
     Application::new().run(|cx: &mut App| {
         let bounds = Bounds::centered(None, size(px(720.), px(760.)), cx);
         let options = WindowOptions {

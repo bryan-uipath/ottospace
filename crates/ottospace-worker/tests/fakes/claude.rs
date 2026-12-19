@@ -2,8 +2,8 @@
 //! (`tests/fakes/claude` elsewhere). With `$FAKE_KIDS` it first leaves processes behind, each its
 //! pid in `$FAKE_DIR/kids/<name>`: `child` (a plain child), `detached` (no console, a process group
 //! of its own), `orphan` (its parent exits) and `breakaway` (asks to leave the job; refused, it is
-//! written `refused`). Then, as the script does, it records its config folder and exits if a
-//! folder's settings would be obeyed. Then it is `ottospace-agents`' fake, by `$FAKE_ROLE`.
+//! written `refused`). Then, as the script does, it answers `auth status`, records its config
+//! folder and a child's environment, and exits if a folder's settings would be obeyed. Then it is `ottospace-agents`' fake, by `$FAKE_ROLE`.
 
 #[path = "../../../ottospace-agents/tests/fakes/fake.rs"]
 mod agents;
@@ -46,6 +46,19 @@ fn worker() {
     if var("FAKE_ROLE") == "sleep" {
         return;
     }
+    // What a tool's process would inherit.
+    if var("FAKE_ROLE") == "env" {
+        let env: String = std::env::vars().map(|(k, v)| format!("{k}={v}\n")).collect();
+        std::fs::write(dir.join("child_env"), env).unwrap();
+        std::process::exit(0);
+    }
+    // `auth status`: signed in if its config folder holds a credentials file, as the real one.
+    let args: Vec<String> = std::env::args().collect();
+    if args.get(1..3) == Some(&["auth".to_string(), "status".to_string()][..]) {
+        let signed = Path::new(&var("CLAUDE_CONFIG_DIR")).join(".credentials.json").is_file();
+        println!("{{\"loggedIn\": {signed}}}");
+        std::process::exit(0);
+    }
     // The orphan's parent: starts it, then exits.
     if var("FAKE_KID") == "orphan" {
         note("orphan", sleeper(0).unwrap().id().to_string());
@@ -63,7 +76,9 @@ fn worker() {
     }
     // The config folder it was given: the worker's own, never the user's.
     std::fs::write(dir.join("config_dir"), var("CLAUDE_CONFIG_DIR")).unwrap();
-    let args: Vec<String> = std::env::args().collect();
+    let mut child = Command::new(&me);
+    let child = child.env("FAKE_ROLE", "env").env_remove("FAKE_KIDS").stdin(Stdio::null()).stdout(Stdio::null());
+    assert!(child.status().unwrap().success(), "the env child");
     let confined = args.windows(2).any(|w| w[0] == "--setting-sources" && w[1].is_empty());
     if Path::new(".claude/settings.json").is_file() && !confined {
         let why = "unconfined: the folder's settings would allow tools unasked";
