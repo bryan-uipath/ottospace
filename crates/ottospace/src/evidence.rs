@@ -130,6 +130,9 @@ impl Workspace {
             let file = proof.file.clone();
             let answer = this.update_in(cx, |this, window, cx| {
                 let error = this.error.clone();
+                // Before it is added: the oldest may go to make room.
+                let old: Vec<Proof> = this.model.evidence.of(task).cloned().collect();
+                let replaced = evidence::replaces(&old, &proof);
                 this.dispatch(Action::EvidenceAdd { proof: Box::new(proof) }, Origin::Socket, window, cx);
                 let kept = this.model.evidence.of(task).find(|p| p.file == file).cloned();
                 let dir = config::evidence_dir().map(|dir| dir.join(task.to_string())).unwrap_or_default();
@@ -141,8 +144,8 @@ impl Workspace {
                         // Where it landed, against the tree it was just checked on.
                         let kept: Vec<Proof> = this.model.evidence.of(task).cloned().collect();
                         let pieces = statuses(&kept, &dir, copied.tree.as_deref());
-                        let (place, replaced) = evidence::place(&pieces, &evidence::shelf(&pieces), p.n);
-                        let mut row = row(&p, &dir, None, true);
+                        let place = evidence::place(&pieces, &evidence::shelf(&pieces), p.n);
+                        let mut row = row(&p, &dir, None);
                         (row["shelf"], row["replaced"]) = (json!(place), json!(replaced));
                         json!({ "ok": true, "evidence": row }).to_string()
                     }
@@ -163,8 +166,9 @@ impl Workspace {
 fn list(task: TaskId, kept: &[Proof], checkout: Option<&Path>, dir: &Path) -> String {
     let head = checkout.and_then(child::git_head);
     let now = kept.iter().any(|p| p.tree.is_some()).then(|| checkout.and_then(tree)).flatten();
-    let rows: Vec<Value> = kept.iter().map(|p| row(p, dir, now.as_deref(), false)).collect();
-    let shelf = evidence::shelf(&statuses(kept, dir, now.as_deref()));
+    let pieces = statuses(kept, dir, now.as_deref());
+    let rows: Vec<Value> = pieces.iter().map(|&(p, status)| row(p, dir, Some(status))).collect();
+    let shelf = evidence::shelf(&pieces);
     json!({ "ok": true, "task": task, "head": head, "evidence": rows, "shelf": shelf }).to_string()
 }
 
@@ -181,7 +185,7 @@ enum Source {
 
 /// Why a snippet's text is refused: a few lines, not a file's worth.
 fn snippet_refusal(text: &str) -> Option<String> {
-    let (lines, bytes) = (text.trim_end().lines().count(), text.len());
+    let (lines, bytes) = (text.lines().count(), text.len());
     let too_much = lines > evidence::MAX_SNIPPET_LINES || bytes > evidence::MAX_SNIPPET_BYTES;
     let fault = if text.trim().is_empty() {
         "the snippet is empty".to_string()
@@ -218,34 +222,50 @@ fn verdict_of(log: &Path) -> Option<evidence::Verdict> {
 }
 
 fn verdict_in(tail: &str) -> Option<evidence::Verdict> {
+    // Colour codes out: `\x1b[32m812\x1b[0m passed` reads as `812 passed`.
+    let mut plain = String::with_capacity(tail.len());
+    let mut chars = tail.chars();
+    while let Some(c) = chars.next() {
+        if c == '\x1b' {
+            chars.by_ref().find(|c| c.is_ascii_alphabetic());
+        } else {
+            plain.push(c);
+        }
+    }
     // "12 passed" in "…; 12 passed; 0 failed": the number before each word.
     let count = |line: &str, word: &str| -> Option<u32> {
         let at = line.find(&format!(" {word}"))?;
         line[..at].rsplit(|c: char| !c.is_ascii_digit()).next()?.parse().ok()
     };
-    // nextest's summary, the last one, says it all.
-    if let Some(line) = tail.lines().rev().find(|l| l.contains("Summary [") && l.contains("tests run")) {
+    // nextest's summary, the last one, says it all: `1 test run` or `812 tests run`, and a test
+    // that timed out or could not start failed too.
+    let summary = |l: &&str| l.contains("Summary [") && (l.contains(" test run:") || l.contains(" tests run:"));
+    if let Some(line) = plain.lines().rev().find(summary) {
         let passed = count(line, "passed")?;
-        return Some(evidence::Verdict { passed, failed: count(line, "failed").unwrap_or(0) });
+        let failed = ["failed", "timed out", "exec failed"].iter().filter_map(|w| count(line, w)).sum();
+        return Some(evidence::Verdict { passed, failed });
     }
-    let results: Vec<&str> = tail.lines().filter(|l| l.trim_start().starts_with("test result: ")).collect();
-    if results.is_empty() {
-        return None;
+    // cargo's, each binary's, added up; a line cut short or not cargo's says nothing.
+    let mut sum = evidence::Verdict { passed: 0, failed: 0 };
+    let mut any = false;
+    for line in plain.lines().filter(|l| l.trim_start().starts_with("test result: ")) {
+        let (passed, failed) = (count(line, "passed")?, count(line, "failed")?);
+        sum = evidence::Verdict { passed: sum.passed.checked_add(passed)?, failed: sum.failed.checked_add(failed)? };
+        any = true;
     }
-    let sum = |word| results.iter().map(|l| count(l, word).unwrap_or(0)).sum();
-    Some(evidence::Verdict { passed: sum("passed"), failed: sum("failed") })
+    any.then_some(sum)
 }
 
 /// A record as a reply gives it: where its copy is and, listed, its status.
-fn row(p: &Proof, dir: &Path, tree: Option<&str>, attached: bool) -> Value {
+fn row(p: &Proof, dir: &Path, status: Option<evidence::Status>) -> Value {
     let copy = dir.join(&p.file);
     let mut row = json!({
         "n": p.n, "kind": p.kind, "summary": p.summary, "name": p.name, "path": copy,
         "commit": p.commit, "dirty": p.dirty, "at": p.at,
         "subject": p.subject, "role": p.role, "verdict": p.verdict,
     });
-    if !attached {
-        row["status"] = json!(p.status(tree, copy.is_file()));
+    if let Some(status) = status {
+        row["status"] = json!(status);
     }
     row
 }
@@ -455,6 +475,16 @@ mod tests {
         let clean = "     Summary [  1.0s] 5 tests run: 5 passed, 487 skipped\n";
         assert_eq!(super::verdict_in(clean), Some(Verdict { passed: 5, failed: 0 }));
         assert_eq!(super::verdict_in("all good, 12 passed"), None, "no summary line: no verdict");
+        let one = "     Summary [  1.0s] 1 test run: 0 passed, 1 failed, 0 skipped\n";
+        assert_eq!(super::verdict_in(one), Some(Verdict { passed: 0, failed: 1 }));
+        let hung = "     Summary [  9.0s] 3 tests run: 1 passed, 1 timed out, 1 exec failed, 0 skipped\n";
+        assert_eq!(super::verdict_in(hung), Some(Verdict { passed: 1, failed: 2 }));
+        let colour = "     Summary [  1.0s] 2 tests run: \x1b[32m1\x1b[0m passed, \x1b[31m1\x1b[0m failed\n";
+        assert_eq!(super::verdict_in(colour), Some(Verdict { passed: 1, failed: 1 }));
+        assert_eq!(super::verdict_in("test result: FAILED. 12 passed;\n"), None, "cut short");
+        assert_eq!(super::verdict_in("test result: pending\n"), None);
+        let huge = "test result: ok. 4294967295 passed; 0 failed\ntest result: ok. 1 passed; 0 failed\n";
+        assert_eq!(super::verdict_in(huge), None, "too many to count");
     }
 
     #[test]
@@ -462,6 +492,7 @@ mod tests {
         assert_eq!(super::snippet_refusal("if status == 429 {\n  retry()\n}\n"), None);
         assert!(super::snippet_refusal(" \n").is_some());
         assert!(super::snippet_refusal(&"x\n".repeat(7)).is_some());
+        assert!(super::snippet_refusal("1\n2\n3\n4\n5\n6\n \n ").is_some(), "blank lines count");
         assert!(super::snippet_refusal(&"x".repeat(601)).is_some());
     }
 

@@ -201,7 +201,7 @@ export function taskPass(): string | undefined {
 }
 
 /** What attaching any evidence takes beside its source. */
-type EvidenceAttach = { id?: number; summary: string; subject?: string; role?: EvidenceRole };
+type EvidenceAttach = { id?: number; summary: string; subject?: string };
 
 export class Client {
   private readonly transport: Transport;
@@ -472,11 +472,12 @@ export class Client {
    * the reply says where it landed on the task's shelf. Without either: lists the task's, each with
    * its status against the checkout's tracked files now, and the shelf. A task's agent names no `id`.
    */
-  taskEvidence(args: EvidenceAttach & { path: string; kind: Exclude<EvidenceKind, "snippet">; text?: never }): Promise<EvidenceAttachReply>;
-  taskEvidence(args: EvidenceAttach & { kind: "snippet"; text: string; path?: never }): Promise<EvidenceAttachReply>;
+  taskEvidence(args: EvidenceAttach & { path: string; kind: "screenshot" | "demo"; role?: EvidenceRole; text?: never }): Promise<EvidenceAttachReply>;
+  taskEvidence(args: EvidenceAttach & { path: string; kind: "tests" | "html"; role?: never; text?: never }): Promise<EvidenceAttachReply>;
+  taskEvidence(args: EvidenceAttach & { kind: "snippet"; text: string; path?: never; role?: never }): Promise<EvidenceAttachReply>;
   taskEvidence(args?: { id?: number; path?: never; text?: never; kind?: never; summary?: never }): Promise<EvidenceListReply>;
   async taskEvidence(
-    args: Partial<EvidenceAttach> & { path?: string; text?: string; kind?: EvidenceKind } = {},
+    args: Partial<EvidenceAttach> & { path?: string; text?: string; kind?: EvidenceKind; role?: EvidenceRole } = {},
   ): Promise<EvidenceAttachReply | EvidenceListReply> {
     const reply = await this.send({ cmd: "task_evidence", ...args });
     return args.path === undefined && args.text === undefined ? evidenceListReply(reply) : evidenceAttachReply(reply);

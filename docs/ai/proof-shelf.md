@@ -69,7 +69,7 @@ already publish to gists and pull requests.
 ## 4. Asking without being asked
 
 Two places, both capped: the server's instructions (`guidance()`), which Codex keeps in view only to
-512 characters, get one line; the tool's description (the tool list stays under 8,300 bytes) says
+512 characters, get one line; the tool's description (the tool list stays under 8,450 bytes) says
 what proof is.
 
 > Instructions: Ending a turn that changed things, add `task_evidence`.

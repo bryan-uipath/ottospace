@@ -188,10 +188,6 @@ pub struct Shelf {
 }
 
 impl Shelf {
-    pub fn is_empty(&self) -> bool {
-        *self == Shelf::default()
-    }
-
     fn shows(&self, n: u32) -> bool {
         self.see.contains(&n) || [self.check, self.understand, self.snippet].contains(&Some(n))
     }
@@ -215,9 +211,24 @@ fn key(p: &Proof) -> (Kind, &str, Option<Role>) {
     (p.kind, p.subject.as_deref().unwrap_or(&p.name), p.role)
 }
 
-/// The newest of each key, each with its status.
+/// A before is of the code before the change, so stale by design: it counts as current.
+fn seen(p: &Proof, status: Status) -> Status {
+    if p.role == Some(Role::Before) && status == Status::Stale { Status::Current } else { status }
+}
+
+/// The newest of each key, each with its status; a missing one hides none.
 fn newest<'a>(pieces: &[(&'a Proof, Status)]) -> Vec<(&'a Proof, Status)> {
-    pieces.iter().filter(|(p, _)| !pieces.iter().any(|(q, _)| key(q) == key(p) && q.n > p.n)).copied().collect()
+    let kept = |s: &Status| *s != Status::Missing;
+    pieces
+        .iter()
+        .filter(|(p, s)| !kept(s) || !pieces.iter().any(|(q, t)| kept(t) && key(q) == key(p) && q.n > p.n))
+        .map(|&(p, s)| (p, seen(p, s)))
+        .collect()
+}
+
+/// The older pieces of `old` that `new` replaces: those of its key.
+pub fn replaces(old: &[Proof], new: &Proof) -> Vec<u32> {
+    old.iter().filter(|p| key(p) == key(new)).map(|p| p.n).collect()
 }
 
 /// The shelf of one task's `pieces`, each with its status now.
@@ -258,19 +269,21 @@ pub fn shelf(pieces: &[(&Proof, Status)]) -> Shelf {
     }
 }
 
-/// Where piece `n` of `pieces` is on `shelf`, and the older ones of its key it replaced.
-pub fn place(pieces: &[(&Proof, Status)], shelf: &Shelf, n: u32) -> (Place, Vec<u32>) {
-    let Some(&(piece, status)) = pieces.iter().find(|(p, _)| p.n == n) else { return (Place::Missing, Vec::new()) };
-    let replaced = pieces.iter().filter(|(p, _)| p.n < n && key(p) == key(piece)).map(|(p, _)| p.n).collect();
+/// Where piece `n` of `pieces` is on `shelf`.
+pub fn place(pieces: &[(&Proof, Status)], shelf: &Shelf, n: u32) -> Place {
+    let Some(&(piece, status)) = pieces.iter().find(|(p, _)| p.n == n) else { return Place::Missing };
     let newer = pieces.iter().any(|(p, _)| p.n > n && key(p) == key(piece));
-    let place = match status {
+    // A lone before waits for its after; one whose after came was outranked.
+    let after = pieces.iter().any(|(p, s)| {
+        p.role == Some(Role::After) && p.kind == piece.kind && key(p).1 == key(piece).1 && *s != Status::Missing
+    });
+    match seen(piece, status) {
         _ if shelf.shows(n) => Place::Shown,
         Status::Missing => Place::Missing,
         Status::Stale => Place::Stale,
-        _ if !newer && piece.role == Some(Role::Before) => Place::Held,
+        _ if !newer && !after && piece.role == Some(Role::Before) => Place::Held,
         _ => Place::Hidden,
-    };
-    (place, replaced)
+    }
 }
 
 /// Every task's evidence.
@@ -477,10 +490,33 @@ pub(crate) mod tests {
         let status = [Status::Current, Status::Current, Status::Current, Status::Stale];
         let pieces: Vec<(&Proof, Status)> = pieces.iter().zip(status).collect();
         let s = shelf(&pieces);
-        assert_eq!(place(&pieces, &s, 2), (Place::Shown, vec![1]));
-        assert_eq!(place(&pieces, &s, 1), (Place::Hidden, vec![]));
-        assert_eq!(place(&pieces, &s, 3), (Place::Held, vec![]));
-        assert_eq!(place(&pieces, &s, 4), (Place::Stale, vec![]));
+        assert_eq!(place(&pieces, &s, 2), Place::Shown);
+        assert_eq!(place(&pieces, &s, 1), Place::Hidden);
+        assert_eq!(place(&pieces, &s, 3), Place::Held);
+        assert_eq!(place(&pieces, &s, 4), Place::Stale);
+        let kept: Vec<Proof> = pieces.iter().take(1).map(|(p, _)| (*p).clone()).collect();
+        assert_eq!(replaces(&kept, pieces[1].0), vec![1]);
+    }
+
+    #[test]
+    fn a_before_taken_before_the_edit_still_pairs_and_a_missing_piece_hides_none() {
+        use Role::*;
+        let pieces = [
+            piece(1, Kind::Screenshot, "chart", Some(Before)),
+            piece(2, Kind::Screenshot, "chart", Some(After)),
+            piece(3, Kind::Screenshot, "flow", None),
+            piece(4, Kind::Screenshot, "flow", None),
+            piece(5, Kind::Screenshot, "old", Some(After)),
+            piece(6, Kind::Screenshot, "old", Some(Before)),
+        ];
+        // The before is of the old code: stale. The newer `flow` lost its copy.
+        let status = [Status::Stale, Status::Current, Status::Current, Status::Missing, Status::Stale, Status::Stale];
+        let pieces: Vec<(&Proof, Status)> = pieces.iter().zip(status).collect();
+        let s = shelf(&pieces);
+        assert_eq!(s.see, vec![1, 2]);
+        assert_eq!(s.stale, 1, "the stale after alone");
+        assert!(newest(&pieces).iter().any(|(p, _)| p.n == 3), "the missing newer hides no older");
+        assert_eq!(place(&pieces, &s, 6), Place::Hidden, "its after came: outranked, not held");
     }
 
     #[test]
