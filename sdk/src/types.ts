@@ -1958,12 +1958,18 @@ export interface Finish {
   restart: boolean;
   /** "Hit a usage limit · Set account_switch …" shows: a turn failed on the account's limit and no `account_switch` names its runner. */
   unset: boolean;
+  /** "Resume at …" shows: when the refusing window resets (ms since 1970), by the agent's last usage reading. */
+  resume: number | null;
+  /** The user chose Resume: when `continue` is sent (the reset and a minute), until then or a Cancel. */
+  resuming: number | null;
   /** Done's tip: what Done does with the task's worktree ("… · Removes worktree fix-login, unless it has changes"); null for a session. */
   tip: string | null;
   rects: {
     done: Rect | null;
     snooze: Rect | null;
     offer_restart: Rect | null;
+    offer_resume: Rect | null;
+    offer_resume_cancel: Rect | null;
   };
 }
 

@@ -366,10 +366,13 @@ Other keys go to the focused terminal. ⌃ sends control codes, ⌥ is Meta.
    did not make are never touched. Done tasks are under Done today in Tasks, below the open
    ones; a click there makes it a task again and goes on with its session. Snooze and Done are
    the header's alone: none under the reply. A turn your account's usage limit refused ("You've
-   hit your 5-hour limit"), with an `account_switch` for its agent, shows under the last reply
-   "Hit a usage limit · Try another account": the same chat goes on in a new process,
-   and your switch (`ja`) runs again to pick an account with room. Only yours: a
-   socket client's click, label or key on any of them is refused.
+   hit your 5-hour limit") shows a line under the last reply. "Resume at 16:41", when the agent
+   said when its window resets (Claude's and Codex's usage readings): a minute after, the agent
+   is sent `continue` (the line says "Resumes at 16:41 · Cancel" meanwhile; a message of yours,
+   or another account, drops it). "Try another account", with an `account_switch` for its agent:
+   the same chat goes on in a new process, and your switch (`ja`) runs again to pick an account
+   with room; without one, the line says to set it. Only yours: a socket client's click, label
+   or key on any of them is refused.
 6. **Dismissing.** A dismissed task leaves the top row and the drawer (the drawer shows
    nothing, not another conversation); its tabs go to the workspace selected last. Dismissing a task whose agent
    runs asks first: Stop its agent and dismiss?

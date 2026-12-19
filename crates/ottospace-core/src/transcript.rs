@@ -207,6 +207,11 @@ pub enum Event {
         output: Option<u64>,
     },
     Compaction,
+    /// The account's usage read again: when the window that refuses turns resets (ms since 1970);
+    /// `None`: none refuses.
+    Limit {
+        resets: Option<u64>,
+    },
     TurnFinished {
         outcome: Outcome,
     },
@@ -859,6 +864,8 @@ pub struct Transcript {
     pub cards: VecDeque<Card>,
     pub turn: Option<Turn>,
     pub session: Option<String>,
+    /// When the account's refusing window resets (ms since 1970), by its last reading (`Event::Limit`).
+    pub limit_resets: Option<u64>,
     pub model: Option<String>,
     pub mode: Option<String>,
     pub context: Option<u64>,
@@ -1606,6 +1613,7 @@ impl Transcript {
                 self.cost_micro_usd = cost_micro_usd.or(self.cost_micro_usd);
             }
             Event::Compaction => self.push(Entry::Notice(Notice::Compacted)),
+            Event::Limit { resets } => self.limit_resets = resets,
             Event::TurnFinished { outcome } => {
                 self.settle();
                 self.end_calls(self.time(at));

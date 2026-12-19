@@ -22121,6 +22121,51 @@ fn a_turn_refused_by_its_limit_says_how_to_switch_accounts() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// A turn refused by its limit, the reading saying when it resets (here two minutes ago): the
+/// user's Resume sends `continue` once the reset and its minute have passed, and the turn goes on.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_turn_refused_by_its_limit_resumes_after_the_reset() {
+    const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003""#;
+    let past = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() - 120;
+    let info = json!({"status": "rejected", "resetsAt": past, "unifiedWindows": {"five_hour": {"status": "rejected", "resetsAt": past}}});
+    let limited = [
+        format!(r#"{{"type":"system","subtype":"init",{S},"model":"claude-opus-5-5","permissionMode":"default"}}"#),
+        json!({"type": "rate_limit_event", "rate_limit_info": info}).to_string(),
+        format!(
+            r#"{{"type":"assistant",{S},"parent_tool_use_id":null,"message":{{"content":[{{"type":"text","text":"You've hit your 5-hour limit"}}]}},"error":"rate_limit"}}"#
+        ),
+        r#"{"type":"result","subtype":"success","is_error":true,"result":"You've hit your 5-hour limit"}"#.into(),
+    ];
+    let resumed = [
+        format!(
+            r#"{{"type":"assistant",{S},"parent_tool_use_id":null,"message":{{"content":[{{"type":"text","text":"went on"}}]}}}}"#
+        ),
+        r#"{"type":"result","subtype":"success","is_error":false,"result":"went on"}"#.into(),
+    ];
+    let fixtures = [("turn1.jsonl", limited.join("\n")), ("turn2.jsonl", resumed.join("\n"))];
+    let (root, record, mut env) = native_setup("limit-resume", &fixtures, &[]);
+    env.push(("FAKE_SESSIONS".into(), root.join("sessions/claude").to_str().unwrap().into()));
+    let otto = launch_env("limit-resume", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "plan the week >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    let finish = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["finish"].clone();
+    otto.start_task(1);
+    otto.wait_for("Resume offered", |o| finish(o)["resume"].as_u64().filter(|at| *at == past * 1000));
+    let stdin = || std::fs::read_to_string(record.join("stdin")).unwrap_or_default();
+    assert!(!stdin().contains("continue"), "nothing sent before the user's click");
+    otto.user_click(at(otto.control("talk:offer-resume"), 0.5, 0.5));
+    otto.wait_for("continue sent", |_| stdin().contains(r#""continue""#).then_some(()));
+    otto.wait_for("the turn went on", |o| {
+        let f = finish(o);
+        (f["resume"].is_null() && f["resuming"].is_null() && f["unset"] == false).then_some(())
+    });
+    assert_eq!(stdin().matches(r#""continue""#).count(), 1, "once");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// A task's agent ran here and ottospace quit. On the same home again: its agent ended with the
 /// app, it is gone on with by itself in the same session (`--resume <id>`), nothing says another
 /// terminal has it, and the user's message goes to it.

@@ -329,6 +329,7 @@ impl Codex {
                 emit.push(Event::Usage { context, window, cost_micro_usd: None, output });
             }
             "thread/compacted" if ours => emit.push(Event::Compaction),
+            "account/rateLimits/updated" => emit.push(Event::Limit { resets: limit_resets(&params["rateLimits"]) }),
             "error" if ours => emit.push(Event::Error {
                 kind: code(&params["error"]["codexErrorInfo"], "error"),
                 retrying: params["willRetry"] == true,
@@ -625,6 +626,14 @@ fn answer_text(asked: &[(String, Vec<String>)], chosen: &[Chosen]) -> Result<Str
 }
 
 /// A method as a label: `item/tool/call` → `item.tool.call`, if that is a name.
+/// When the window that refuses turns resets (ms since 1970): one used up (`usedPercent` 100), the
+/// later if both. A limit no window explains (credits) gives none. `resetsAt`: seconds.
+fn limit_resets(limits: &Value) -> Option<u64> {
+    let full = |w: &&&Value| w["usedPercent"].as_u64().is_some_and(|p| p >= 100);
+    let windows = [&limits["primary"], &limits["secondary"]];
+    windows.iter().filter(full).filter_map(|w| w["resetsAt"].as_u64()).max().map(|s| s.saturating_mul(1000))
+}
+
 fn method_kind(method: &str) -> String {
     kind_of(Some(&method.replace('/', ".")))
 }
@@ -967,6 +976,20 @@ mod tests {
             r#"{{"method":"turn/completed","params":{{"threadId":"{UUID}","turn":{{"id":"t1","status":"interrupted"}}}}}}"#
         ));
         assert_eq!(out.events, [Event::TurnFinished { outcome: Outcome::Interrupted }]);
+    }
+
+    /// `account/rateLimits/updated`: the used-up window's reset; none used up, none.
+    #[test]
+    fn a_used_up_window_says_when_it_resets() {
+        let read = |limits: Value| {
+            codex()
+                .read(&json!({"method": "account/rateLimits/updated", "params": {"rateLimits": limits}}).to_string())
+                .events
+        };
+        let limits = json!({"primary": {"usedPercent": 100, "resetsAt": 100}, "secondary": {"usedPercent": 40, "resetsAt": 900}});
+        assert_eq!(read(limits), [Event::Limit { resets: Some(100_000) }]);
+        let limits = json!({"primary": {"usedPercent": 99, "resetsAt": 100}, "secondary": null, "rateLimitReachedType": "workspace_owner_credits_depleted"});
+        assert_eq!(read(limits), [Event::Limit { resets: None }], "no window explains it");
     }
 
     /// A turn's output tokens: the thread's `total` less what came before the turn's first

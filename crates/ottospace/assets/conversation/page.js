@@ -11,6 +11,13 @@
   const SPIN = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏";
   // No account_switch: how to get Try another account (`finish::UNSET`).
   const UNSET = "Set account_switch in settings.json to try another account";
+  // A resume's local time, as the native line's (`finish::resume_time`): 16:41, or Mon 16 Nov 16:41.
+  const when = ms => {
+    const d = new Date(ms), pad = n => String(n).padStart(2, "0"), hm = pad(d.getHours()) + ":" + pad(d.getMinutes());
+    if (d.toDateString() === new Date().toDateString()) return hm;
+    const day = d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" }).replace(",", "");
+    return day + " " + hm;
+  };
   // Braille cell with n dots lit, filled column by column (1,2,3,7 then 4,5,6,8): the mockup's.
   const BITS = [0x01, 0x02, 0x04, 0x40, 0x08, 0x10, 0x20, 0x80];
   const cells = n => { let out = ""; for (; n > 0; n -= 8) out += String.fromCharCode(0x2800 + BITS.slice(0, Math.min(n, 8)).reduce((a, b) => a | b, 0)); return out; };
@@ -809,9 +816,16 @@
     const d = el("div", "offerline");
     const link = (cls, text, name, act) => { const a = ctl(el("a", cls, text), "talk:" + name); a.dataset.offer = act; return a; };
     const o = f.offer;
-    if (o && o.restart) { d.appendChild(document.createTextNode("Hit a usage limit")); d.appendChild(document.createTextNode("·")); d.appendChild(link("again", "Try another account", "offer-restart", "restart")); }
     // Spans, not text nodes: adjacent text is one flex item, with no gap between.
-    if (o && o.unset) for (const t of ["Hit a usage limit", "·", UNSET]) d.appendChild(el("span", "", t));
+    const say = t => d.appendChild(el("span", "", t));
+    if (o) {
+      say("Hit a usage limit");
+      if (o.resume != null) { say("·"); d.appendChild(link("again", "Resume at " + when(o.resume), "offer-resume", "resume")); }
+      if (o.resuming != null) { say("·"); say("Resumes at " + when(o.resuming)); d.appendChild(link("again", "Cancel", "offer-resume-cancel", "resume-cancel")); }
+      say("·");
+      if (o.restart) d.appendChild(link("again", "Try another account", "offer-restart", "restart"));
+      else say(UNSET);
+    }
     if (f.unread) {
       const u = ctl(el("span", "unread", "? " + f.unread[0]), "talk:chat-unread"); u.title = f.unread[1]; u.dataset.act = "unread"; d.appendChild(u);
       if (f.unread_open) d.appendChild(el("span", "kinds", f.unread[1]));

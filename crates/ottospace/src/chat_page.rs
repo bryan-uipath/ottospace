@@ -823,7 +823,8 @@ impl Workspace {
         let fact = |name: &str| line.facts.iter().find(|(of, _)| *of == name).map(|(_, value)| value.clone());
         let mode = fact("Mode").and_then(|mode| ottospace_core::talk::unasked(&mode)).map(str::to_string);
         let (restart, unset) = (self.model.restart_offered(subject), self.model.restart_unset(subject));
-        let offer = (restart || unset).then_some(chat_page::Offer { restart, unset });
+        let (resume, resuming) = (self.model.resume_offered(subject), self.model.resuming(subject));
+        let offer = (restart || unset).then_some(chat_page::Offer { restart, unset, resume, resuming });
         let unread = (t.unread_lines() > 0).then(|| {
             let kinds: Vec<String> =
                 t.unread.iter().map(|(kind, n)| format!("{} × {n}", ottospace_core::transcript::clean(kind))).collect();
@@ -1570,6 +1571,12 @@ impl Workspace {
             Ask::Model => self.open_row_menu(MenuOf::Model(subject.clone()), false, window, cx),
             Ask::Start => drop(self.dispatch(Action::TalkStart, Origin::User, window, cx)),
             Ask::Offer("offer-restart") => drop(self.dispatch(Action::TalkRestart, Origin::User, window, cx)),
+            Ask::Offer("offer-resume") => {
+                drop(self.dispatch(Action::TalkResume { on: true }, Origin::User, window, cx))
+            }
+            Ask::Offer("offer-resume-cancel") => {
+                drop(self.dispatch(Action::TalkResume { on: false }, Origin::User, window, cx))
+            }
             Ask::Offer(_) => {}
             Ask::Keys => drop(self.dispatch(Action::TalkKeys { on: true }, Origin::User, window, cx)),
             Ask::ImageRemove(id) => drop(self.dispatch(Action::ImageRemove { id }, Origin::User, window, cx)),

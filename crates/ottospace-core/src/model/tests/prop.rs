@@ -504,6 +504,7 @@ impl Gen<'_> {
                     Outcome::Completed,
                     Outcome::Interrupted,
                     Outcome::Failed { kind: "error".into() },
+                    Outcome::Failed { kind: "rate_limit".into() },
                 ]),
             },
             10 => Said::Usage {
@@ -513,6 +514,7 @@ impl Gen<'_> {
                 output: Some(self.rng.below(5000) as u64),
             },
             11 if self.rng.coin() => Said::Unknown { kind: self.name(WORDS) },
+            11 => Said::Limit { resets: self.rng.coin().then(|| self.rng.below(100_000) as u64) },
             _ => Said::Exited { code: None, signal: None, details: self.rng.coin() },
         }
     }
@@ -2583,6 +2585,7 @@ const MAKERS: &[Make] = &[
     |g| Action::TalkModel { model: g.rng.pick(&["claude-haiku-5-5", "gpt-6-astra", "--x"]).into() },
     |g| Action::TalkView { shows: g.rng.pick(&[View::Native, View::Terminal]) },
     |_| Action::TalkRestart,
+    |g| Action::TalkResume { on: g.rng.coin() },
     |_| Action::BtwOpen,
     |g| Action::BtwKeys { on: g.rng.coin() },
     |_| Action::BtwAsk,
@@ -9441,6 +9444,7 @@ fn event_code(event: &Said) -> String {
             "Said::Usage {{ context: {context:?}, window: {window:?}, cost_micro_usd: {cost_micro_usd:?}, output: {output:?} }}"
         ),
         Said::Compaction => "Said::Compaction".into(),
+        Said::Limit { resets } => format!("Said::Limit {{ resets: {resets:?} }}"),
         Said::TurnFinished { outcome } => {
             let outcome = match outcome {
                 Outcome::Completed => "Outcome::Completed".into(),

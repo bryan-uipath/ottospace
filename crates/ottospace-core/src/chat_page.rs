@@ -915,6 +915,10 @@ pub struct Offer {
     pub restart: bool,
     /// Limited with no `account_switch`: the line says how to switch accounts.
     pub unset: bool,
+    /// "Resume at …": when the refusing window resets (ms since 1970, `resume_offered`).
+    pub resume: Option<u64>,
+    /// "Resumes at … · Cancel": when the chosen resume sends `continue` (`resuming`).
+    pub resuming: Option<u64>,
 }
 
 /// The draft as the core holds it (`chat.draft`): its text, selection, caret and the input
@@ -1672,6 +1676,8 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
             let offer = view.foot.as_ref().and_then(|foot| foot.offer).ok_or("no offer")?;
             match value["do"].as_str() {
                 Some("restart") if offer.restart => Ok(Ask::Offer("offer-restart")),
+                Some("resume") if offer.resume.is_some() => Ok(Ask::Offer("offer-resume")),
+                Some("resume-cancel") if offer.resuming.is_some() => Ok(Ask::Offer("offer-resume-cancel")),
                 _ => Err("not the offer's".into()),
             }
         }

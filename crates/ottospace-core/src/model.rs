@@ -2623,6 +2623,12 @@ pub enum Action {
     /// picks the account).
     /// Only while offered (`restart_offered`). Only the user's.
     TalkRestart,
+    /// "Resume at 4:01 PM" (`on`) under a turn its account's limit refused, or its Cancel: once the
+    /// window resets (a minute after), its agent is sent `continue`. Only while offered
+    /// (`resume_offered`, `resuming`). Only the user's.
+    TalkResume {
+        on: bool,
+    },
     /// ⌘⇧K or the composer's "btw": the shown conversation's btw column opens (if its runner
     /// takes side questions and its agent runs here), its input with the keyboard. Only the user's.
     BtwOpen,
@@ -4101,6 +4107,7 @@ impl Action {
             | Action::TalkModel { .. }
             | Action::TalkView { .. }
             | Action::TalkRestart
+            | Action::TalkResume { .. }
             | Action::BtwKeys { on: false }
             | Action::BtwAsk
             | Action::BtwAnswered { .. }
@@ -4777,6 +4784,7 @@ impl Action {
             | Action::TalkModel { .. }
             | Action::TalkView { .. }
             | Action::TalkRestart
+            | Action::TalkResume { .. }
             | Action::TaskTalk { .. }
             | Action::TaskCard { .. }
             | Action::ComposeEnter
@@ -7507,7 +7515,8 @@ impl Model {
             | Action::TalkInterrupt
             | Action::TalkModel { .. }
             | Action::TalkView { .. }
-            | Action::TalkRestart => Some(chat::USERS_ALONE),
+            | Action::TalkRestart
+            | Action::TalkResume { .. } => Some(chat::USERS_ALONE),
             // A side question is the user's words to their agent, and what it fills theirs.
             Action::BtwOpen | Action::BtwKeys { .. } | Action::BtwAsk | Action::BtwUse { .. } | Action::BtwClose => {
                 Some(btw::USERS_ALONE)
@@ -8746,6 +8755,7 @@ impl Model {
                 self.clear_done(now);
                 self.workbooks.tick(now);
                 self.finish_tick(now);
+                self.resume_tick(now, effects);
                 self.retry_moves(effects);
                 self.undo_offer = self.undo_offer.filter(|offer| offer.until > now);
                 self.curtain_tick(now);
@@ -10475,7 +10485,8 @@ impl Model {
             | Action::TalkBack
             | Action::TalkFaces { .. }
             | Action::TalkView { .. }
-            | Action::TalkRestart) => self.chat_act(action, effects),
+            | Action::TalkRestart
+            | Action::TalkResume { .. }) => self.chat_act(action, effects),
             action @ (Action::DecisionsOpen
             | Action::DecisionsAsk { .. }
             | Action::DecisionsSkip { .. }
@@ -16351,6 +16362,7 @@ mod tests {
         Action::TalkModel { .. },
         Action::TalkView { .. },
         Action::TalkRestart,
+        Action::TalkResume { .. },
         Action::BtwOpen,
         Action::BtwKeys { .. },
         Action::BtwAsk,
@@ -16943,6 +16955,7 @@ mod tests {
             Action::TalkModel { model: "claude-haiku-5-5".into() },
             Action::TalkView { shows: View::Terminal },
             Action::TalkRestart,
+            Action::TalkResume { on: true },
             Action::BtwOpen,
             Action::BtwKeys { on: true },
             Action::BtwAsk,
@@ -17076,6 +17089,7 @@ mod tests {
                 | Action::TalkModel { .. }
                 | Action::TalkView { .. }
                 | Action::TalkRestart
+                | Action::TalkResume { .. }
         )
     }
 
