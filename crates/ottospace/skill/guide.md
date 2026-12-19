@@ -353,6 +353,7 @@ Files, read only:
 ottospace ctl '{"cmd":"open_file","path":"/Users/me/code/app/README.md"}'
 ottospace ctl '{"cmd":"open_file","path":"/Users/me/code/app/src/main.rs","beside":3}'
 ottospace ctl '{"cmd":"open_file","path":"/Users/me/code/app/src/main.rs","line":40,"last":52}'
+ottospace ctl '{"cmd":"open_file","path":"/Users/me/code/app/notes.md","tab":true}'
 ```
 
 `open_file` shows a file in a viewer pane beside `beside` (default: the focused pane; an empty
@@ -373,6 +374,10 @@ A task's agent (its pass attached) opens in its task's workspace, never the one 
 on show, beside `beside` or else its conversation; off screen, there, behind, the workspace on
 show left alone and its task's row marked `opened` until the user goes there. `beside` must be a
 pane of its own workspace. With no pass: beside the focused pane.
+
+`"tab": true` (with Tabs in panes on) opens it as a tab of a pane instead of a new pane: `beside`'s,
+else the first pane there showing a file or page. Several summaries opened this way share one
+pane, one tab each. With nothing to join, or the flag off, it splits as without.
 
 An `.html` or `.htm` file opened with no `line`, in a build that draws web pages, is a page
 instead, right of `beside`, the keyboard left where it was: it loads only its own file, `data:`
@@ -414,7 +419,7 @@ ottospace ctl '{"cmd":"task_set_state","id":1,"state":"needs_you"}'
 ottospace ctl '{"cmd":"task_list"}'
 ottospace ctl '{"cmd":"task_pop"}'
 ottospace ctl '{"cmd":"task_open","id":1}'
-ottospace ctl '{"cmd":"task_snooze","id":1,"seconds":3600}'
+ottospace ctl '{"cmd":"task_snooze","id":1,"seconds":10800}'  # seconds optional: an hour
 ottospace ctl '{"cmd":"task_hold","id":1}'
 ottospace ctl '{"cmd":"task_dismiss","id":1}'
 ottospace ctl '{"cmd":"task_undo"}'

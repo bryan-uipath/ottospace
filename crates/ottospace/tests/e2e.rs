@@ -278,6 +278,34 @@ fn a_panes_tab_strip_shows_and_closes_its_tabs() {
     otto.bounds(&[4, 3, 2]);
 }
 
+/// `open_file`'s `tab` (`pane_tabs`): files join the pane of a file shown as its tabs, the last
+/// drawn and focused; `beside` names another pane to join.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn files_opened_as_tabs_share_one_pane() {
+    let otto = Otto::launch_with("open-file-tab", &[("OTTOSPACE_FEATURES", "pane_tabs")]);
+    let dir = support::temp(&format!("ottospace-e2e-open-file-tab-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let doc = |name: &str| {
+        let path = dir.join(name);
+        std::fs::write(&path, "# made up\n").unwrap();
+        path.to_str().unwrap().to_string()
+    };
+    otto.user_key("cmd-t");
+    otto.call(json!({"cmd": "split", "axis": "right"}));
+    // Nothing to join: a split, as without.
+    otto.call(json!({"cmd": "open_file", "path": doc("a.md"), "tab": true}));
+    otto.bounds(&[1, 2]);
+    otto.call(json!({"cmd": "open_file", "path": doc("b.md"), "tab": true}));
+    let reply = otto.call(json!({"cmd": "open_file", "path": doc("c.md"), "tab": true}));
+    assert_eq!(reply["state"]["stacks"], json!([{"tabs": [2, 3, 4], "shown": 4}]));
+    assert_eq!(reply["state"]["focused"], 4);
+    otto.bounds(&[1, 4]);
+    let reply = otto.call(json!({"cmd": "open_file", "path": doc("d.md"), "tab": true, "beside": 1}));
+    assert_eq!(reply["state"]["stacks"][1], json!({"tabs": [1, 5], "shown": 5}));
+    otto.bounds(&[5, 4]);
+}
+
 /// Pane tabs (`pane_tabs`): ⌘T opens a tab in the focused pane, in its place; the one there is
 /// kept behind it, drawn nowhere. ⌘{ and ⌘1–9 show the pane's tabs, ⌘W the next.
 #[test]
@@ -3778,8 +3806,14 @@ fn the_tasks_section_lists_what_needs_you_then_what_runs_then_what_waits() {
     // A click on that line does what `u` does, and the offer goes.
     let reply = press("task-undo");
     assert_eq!((&reply["tasks_bar"]["undo"], bar(&reply)[1].clone()), (&json!(null), section("running", &[2])));
-    // A click on Snooze. Left alone, the offer goes after a few seconds; the move stays.
-    let reply = press("task-snooze:2");
+    // A click on Snooze opens its times; 1 hour snoozes. Left alone, the offer goes after a few
+    // seconds; the move stays.
+    let user_press = |id: &str| -> Value { otto.user_click(at(otto.control(id), 0.5, 0.5)) };
+    let reply = user_press("task-snooze:2");
+    let items: Vec<&str> =
+        reply["row_menu"]["items"].as_array().unwrap().iter().filter_map(|i| i["item"].as_str()).collect();
+    assert_eq!(items, ["snooze_hour", "snooze_3_hours", "snooze_tomorrow"]);
+    let reply = user_press("row-menu:0");
     assert_eq!(reply["tasks_bar"]["undo"], "Snoozed");
     otto.wait_for("the offer to undo to go", |o| {
         o.call(json!({"cmd": "state"}))["tasks_bar"]["undo"].is_null().then_some(())
@@ -16114,6 +16148,78 @@ fn a_codex_conversation_offers_no_btw() {
     otto.user_key("cmd-shift-k");
     assert!(otto.control_opt("talk:chat-btw").is_none() && otto.control_opt("talk:btw-close").is_none());
     assert_eq!(chat(&otto)["btw"]["offered"], false);
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Codex asks with an async message (`delivery: "async"`, `questions`, as codex-cli 0.179 sent it)
+/// and waits with its turn open: a question card, and the task needs the user. A client's keys and
+/// clicks send nothing; the user's ↓ ↵ goes into the turn as `turn/steer`, and the turn ends.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_codex_question_is_a_card_the_user_answers_into_its_turn() {
+    const THREAD: &str = "019a2b3c-4d5e-7f60-8a9b-0c1d2e3f4a5b";
+    let note = json!({"method": "_fixture", "params": {"note": "Shapes from a codex-cli 0.179.0-alpha.3 probe, 2026-12-18; made-up words."}});
+    let item = json!({"type": "agentMessage", "id": "call-fixture-ask", "text": "Which colour?\n- Blue\n- Green\n- Red",
+        "phase": "final_answer", "delivery": "async",
+        "questions": [{"title": "Which colour?", "options": ["Blue", "Green", "Red"]}]});
+    let turn1 = [
+        note.clone(),
+        json!({"id": 2, "result": {"turn": {"id": "turn-fixture-1", "status": "inProgress", "items": []}}}),
+        json!({"method": "turn/started", "params": {"threadId": THREAD, "turn": {"id": "turn-fixture-1", "status": "inProgress", "items": []}}}),
+        json!({"method": "item/completed", "params": {"threadId": THREAD, "turnId": "turn-fixture-1", "item": item}}),
+        json!({"method": "item/started", "params": {"threadId": THREAD, "turnId": "turn-fixture-1",
+            "item": {"type": "sleep", "id": "call-fixture-sleep", "durationMs": 60000}}}),
+    ];
+    let steer = [
+        note,
+        json!({"id": 3, "result": {"turnId": "turn-fixture-1"}}),
+        json!({"method": "item/completed", "params": {"threadId": THREAD, "turnId": "turn-fixture-1",
+            "item": {"type": "agentMessage", "id": "msg-fixture-2", "text": "Green", "phase": "final_answer"}}}),
+        json!({"method": "turn/completed", "params": {"threadId": THREAD, "turn": {"id": "turn-fixture-1", "status": "completed", "items": []}}}),
+    ];
+    let lines = |all: &[Value]| all.iter().map(Value::to_string).collect::<Vec<_>>().join("\n");
+    let fixtures = [("turn1.jsonl", lines(&turn1)), ("steer.jsonl", lines(&steer))];
+    let (root, record, env) = native_setup("codex-ask", &fixtures, &[]);
+    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ottospace-agents/tests");
+    std::fs::copy(tests.join("fakes/codex"), root.join("bin/codex")).unwrap();
+    std::fs::copy(tests.join("fixtures/codex/thread.jsonl"), root.join("fixtures/thread.jsonl")).unwrap();
+    let otto = launch_env("codex-ask", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "pick a colour @codex-gpt-6-astra >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    let chat = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"].clone();
+    let ask = |o: &Otto| chat(o)["transcript"]["cards"][0]["ask"].clone();
+    let steered = || {
+        std::fs::read_to_string(record.join("stdin"))
+            .unwrap_or_default()
+            .lines()
+            .find(|l| l.contains("turn/steer"))
+            .map(str::to_string)
+    };
+    otto.start_task(1);
+    let card = otto.wait_for("Codex's question card", |o| Some(ask(o)).filter(Value::is_object));
+    let shape = json!({"questions": [{"options": 3, "multi": false, "picked": [], "answered": false}], "cursor": [0, 0], "tabs": 0});
+    assert_eq!(card, shape);
+    let state = otto.call(json!({"cmd": "state"}));
+    assert_eq!(state["needs_you"], 1, "the question needs the user");
+    assert!(!state.to_string().contains("Which colour"), "its words are drawn, never in the state");
+
+    // A client's ↵, number key and click pick and send nothing.
+    otto.call(json!({"cmd": "key", "keys": "2 enter"}));
+    otto.click(at(otto.control("talk:chat-ask:0:1"), 0.5, 0.5), 1);
+    otto.click(at(otto.control("talk:chat-ask-send"), 0.5, 0.5), 1);
+    assert_eq!((ask(&otto), steered()), (shape, None));
+
+    // The user's ↓ ↵: Green, into the turn Codex waits in.
+    otto.user_key("down enter");
+    let line: Value = serde_json::from_str(&otto.wait_for("the steer", |_| steered())).unwrap();
+    assert_eq!(line["params"]["expectedTurnId"], "turn-fixture-1");
+    assert_eq!(line["params"]["input"][0]["text"], "Green");
+    otto.wait_for("the turn to end", |o| {
+        let chat = chat(o);
+        (chat["transcript"]["cards"] == json!([]) && chat["transcript"]["turn"].is_null()).then_some(())
+    });
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }

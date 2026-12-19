@@ -344,6 +344,7 @@ impl Gen<'_> {
     /// A row for `RowMenu`: mostly a workspace's item on the top row, there or not; or another's.
     fn menu_row(&mut self) -> MenuOf {
         match self.rng.below(10) {
+            0 if self.rng.coin() => MenuOf::RowSnooze(self.task()),
             0 => ListRow::Task(self.task()).into(),
             8 => MenuOf::Link(
                 crate::links::Target::Web("https://example.com/a".into()),
@@ -2127,12 +2128,14 @@ const MAKERS: &[Make] = &[
             .coin()
             .then(|| crate::viewer::Lines { first: g.rng.below(400) as u32, last: g.rng.below(400) as u32 }),
         owner: g.rng.coin().then(|| g.task()),
+        tab: g.rng.coin(),
     },
     |g| Action::OpenDiff { path: g.file_path(), beside: g.rng.coin().then(|| g.pane()) },
     |g| Action::OpenPage {
         path: g.file_path(),
         beside: g.rng.coin().then(|| g.pane()),
         owner: g.rng.coin().then(|| g.task()),
+        tab: g.rng.coin(),
     },
     |g| Action::ViewerKey { key: g.name(VIEWER_KEYS) },
     |g| {
@@ -4243,9 +4246,10 @@ fn check(m: &Model) -> Result<(), String> {
     );
     // The agent chip is there exactly while the selected space has a conversation and nothing
     // is in the drawer's place: no conversation open, new task, draft, inspector or
-    // transcript. It is that conversation's, and names its space's place on the row.
+    // transcript (the drawer's: one over the left rail is not in its place, #1115). It is that
+    // conversation's, and names its space's place on the row.
     let busy = m.talk.as_ref().is_some_and(|talk| talk.open) || m.compose.is_some() || m.capture.is_some();
-    let busy = busy || m.inspector.is_some() || m.listen_shown();
+    let busy = busy || m.inspector.is_some() || m.listen.shown;
     let chip = m.agent_chip();
     ensure!(
         chip.is_some() == (m.space_subject(m.space()).is_some() && !busy),
@@ -4867,6 +4871,7 @@ fn check(m: &Model) -> Result<(), String> {
     if let Some((menu, items)) = m.row_menu() {
         let listed = match &menu.row {
             MenuOf::Row(row) => m.list_rows().contains(row),
+            MenuOf::RowSnooze(id) => m.list_rows().contains(&ListRow::Task(*id)),
             // A workspace's item on the top row: on the row.
             MenuOf::Space(id) => m.shown_spaces().iter().any(|space| space.of == Owner::Workbook { id: *id }),
             // A tab of the row on show.
@@ -9662,11 +9667,12 @@ fn every_action_can_be_written_as_code() {
         reuse: false,
         at: Some(lines),
         owner: None,
+        tab: false,
     };
     assert_eq!(
         code(&file.sent_by(Origin::User)),
         "Action::OpenFile { path: \"/a\".into(), axis: Axis::Right, beside: None, reuse: false, \
-         at: Some(crate::viewer::Lines { first: 3, last: 9 }), owner: None }.sent_by(Origin::User)"
+         at: Some(crate::viewer::Lines { first: 3, last: 9 }), owner: None, tab: false }.sent_by(Origin::User)"
     );
     // The helpers its output calls for actions read from files build them again.
     let work = serde_json::to_string(&progress::Work::default()).expect("work is JSON");
@@ -10333,6 +10339,7 @@ fn seed_1010_a_picture_zoomed_from_no_size_stays_fitted() {
             reuse: true,
             at: None,
             owner: None,
+            tab: false,
         }
         .sent_by(Origin::User),
         Action::ViewerRead { pane: 4, path: "/w/notes.txt".into(), read: picture }.sent_by(Origin::System),
@@ -12046,6 +12053,7 @@ fn seed_835_nothing_opens_in_a_closing_workspace() {
                 reuse: true,
                 at: None,
                 owner: None,
+                tab: false,
             },
         ),
     ])
@@ -12401,6 +12409,7 @@ fn seed_26930_a_viewers_count_goes_when_the_sidebar_overlay_takes_the_keyboard()
                 reuse: false,
                 at: Some(crate::viewer::Lines { first: 351, last: 111 }),
                 owner: None,
+                tab: false,
             },
         ),
         by(Origin::Socket, Action::ViewerKey { key: "g".into() }),
@@ -13278,6 +13287,7 @@ fn seed_13_a_file_opened_beside_a_tab_kept_behind_shows_that_tab_first() {
             reuse: true,
             at: None,
             owner: None,
+            tab: false,
         }
         .sent_by(Origin::User),
     ])
@@ -14188,4 +14198,50 @@ fn asks_message_and_snooze_reach_the_task_shown() {
     run.step(routed(3, r#"{"do":"snooze","task":1,"minutes":60}"#)).unwrap();
     run.step(Action::AskBarConfirm.into()).unwrap();
     assert_eq!(said(&run).as_deref(), Some("Snoozed b"));
+}
+
+/// With tabs in panes, a transcript over the left rail leaves the agent chip: only the drawer's
+/// hides it (#1115). The check counted the left one too.
+#[test]
+fn seed_1962_a_left_transcript_leaves_the_agent_chip() {
+    replay(&[
+        Action::TaskAdd { title: "a".into(), priority: 2, state: State::Running, tab: None, assign: Assign::default() }
+            .sent_by(Origin::User),
+        Action::TaskAdd {
+            title: "b".into(),
+            priority: 1,
+            state: State::NeedsYou,
+            tab: None,
+            assign: Assign::default(),
+        }
+        .sent_by(Origin::User),
+        Action::TaskFromLine {
+            line: "fix zoom #canvas >app p1".into(),
+            known: Known::default(),
+            open: false,
+            body: None,
+            by: None,
+        }
+        .sent_by(Origin::User),
+        Action::SpaceOpen { space: Owner::Task { id: 3 } }.sent_by(Origin::User),
+        set_features(&[
+            "routines",
+            "place_box",
+            "comment_anywhere",
+            "pane_tabs",
+            "diff_comments",
+            "parakeet",
+            "remote",
+            "agents",
+            "later",
+            "desktop_tools",
+            "awake",
+            "cookie_import",
+            "history",
+        ])
+        .sent_by(Origin::System),
+        Action::ListenFixture.sent_by(Origin::System),
+        Action::TalkCycle { delta: 2147483647 }.sent_by(Origin::User),
+    ])
+    .unwrap();
 }

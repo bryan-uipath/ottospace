@@ -241,7 +241,11 @@ fn tree(checkout: &Path) -> Option<String> {
     // A regular file of a sane size (a repository's own index could be a link to anything).
     let meta = std::fs::symlink_metadata(&index).ok().filter(|m| m.is_file() && m.len() <= MAX_INDEX)?;
     let mut from = std::fs::File::open(&index).ok()?.take(meta.len());
-    std::io::copy(&mut from, &mut std::fs::File::create(&copy.0).ok()?).ok()?;
+    let mut to = std::fs::File::create(&copy.0).ok()?;
+    std::io::copy(&mut from, &mut to).ok()?;
+    // The index's own time: git rechecks entries as new as it (a same-size edit in the tick of a
+    // commit); a copy timed now would hide that edit.
+    to.set_modified(meta.modified().ok()?).ok()?;
     git(&["add", "--update"], Some(&copy.0))?;
     let tree = git(&["write-tree"], Some(&copy.0))?;
     (matches!(tree.len(), 40 | 64) && tree.bytes().all(|b| b.is_ascii_hexdigit())).then_some(tree)

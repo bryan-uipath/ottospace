@@ -1022,7 +1022,7 @@ impl Model {
             }
             self.open_terminal_at(Axis::Right, Some(path), effects);
         } else {
-            self.open_file(path, Axis::Right, pane, false, lines, effects);
+            self.open_file(path, Axis::Right, pane, false, lines, false, effects);
         }
     }
 
@@ -2493,18 +2493,33 @@ src/main.rs:9:loop
             (Action::Open { axis: Axis::Right, kind: Kind::Terminal, beside: None }, Origin::User, true),
             (Action::Split { axis: Axis::Right, kind: Kind::Terminal }, Origin::Socket, false),
             (Action::Split { axis: Axis::Down, kind: Kind::Terminal }, Origin::User, false),
+            // Any pane, not only a terminal: a page, a file.
+            (Action::WebNew { axis: Axis::Right }, Origin::User, true),
+            (
+                // The file picker's: it names the focused pane.
+                Action::OpenFile {
+                    path: "/a.rs".into(),
+                    axis: Axis::Right,
+                    beside: None,
+                    reuse: false,
+                    at: None,
+                    owner: None,
+                },
+                Origin::User,
+                true,
+            ),
         ] {
             let mut m = start("{}");
-            let city = m.leaves_of(m.active)[1];
+            let old = m.leaves_of(m.active);
+            let city = old[1];
             let before = m.layout.clone();
             m.update(action.sent_by(origin));
-            let terminal =
-                m.leaves_of(m.active).into_iter().find(|id| m.pane(*id).unwrap().kind == Kind::Terminal).unwrap();
+            let new = m.leaves_of(m.active).into_iter().find(|id| !old.contains(id)).unwrap();
             if origin == Origin::User {
-                assert_eq!(m.focused, Some(terminal));
+                assert_eq!(m.focused, Some(new));
             }
-            assert_eq!(m.layout.as_ref().unwrap().is_split(city, terminal, Axis::Down, true), above);
-            assert_eq!(m.layout.unwrap().remove(terminal), before);
+            assert_eq!(m.layout.as_ref().unwrap().is_split(city, new, Axis::Down, true), above);
+            assert_eq!(m.layout.unwrap().remove(new), before);
         }
         let mut m = start("{}");
         let (task, city) = (m.focused.unwrap(), m.leaves_of(m.active)[1]);

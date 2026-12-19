@@ -2068,6 +2068,8 @@ pub enum Action {
     /// its tab, shows it instead, and the keyboard stays on `beside` (`docs/ai/file-viewer.md`).
     /// `at`: those lines marked and in view; a viewer of the file in that tab goes there instead.
     /// `owner`: the task whose agent asked (its pass); it opens in that task's workspace (`owner_place`).
+    /// `tab` (`pane_tabs`): a pane tab in `beside`'s place, else in a file's or page's there
+    /// (`tab_target`); none, a split as without.
     OpenFile {
         path: String,
         axis: Axis,
@@ -2075,6 +2077,7 @@ pub enum Action {
         reuse: bool,
         at: Option<crate::viewer::Lines>,
         owner: Option<TaskId>,
+        tab: bool,
     },
     /// The change to the file at `path` (absolute) since the last commit, in a viewer beside
     /// `beside` (default: the focused pane): the one `beside` opened before, reused, as `OpenFile`'s
@@ -2086,11 +2089,12 @@ pub enum Action {
     /// The HTML file at `path` (absolute) as a page of ours (`web::Page::File`), right of `beside`
     /// (default: the focused pane); the keyboard stays where it was. A pane showing it already stays.
     /// The shell's answer to a client's `open_file` of an `.html` file, in a build that draws pages.
-    /// `owner`: as `OpenFile`'s.
+    /// `owner`, `tab`: as `OpenFile`'s.
     OpenPage {
         path: String,
         beside: Option<PaneId>,
         owner: Option<TaskId>,
+        tab: bool,
     },
     /// A key while the focused viewer has the keyboard, named as `vim::Keys::press` takes it.
     ViewerKey {
@@ -9583,7 +9587,15 @@ impl Model {
                 Some(ListRow::Skill(at)) => {
                     if let Some(path) = self.skills.listed.iter().find(|s| s.at == at).map(|s| s.file.clone()) {
                         self.act(
-                            Action::OpenFile { path, axis, beside: None, reuse: false, at: None, owner: None },
+                            Action::OpenFile {
+                                path,
+                                axis,
+                                beside: None,
+                                reuse: false,
+                                at: None,
+                                owner: None,
+                                tab: false,
+                            },
                             effects,
                         )
                     }
@@ -9597,8 +9609,10 @@ impl Model {
                 Some(ListRow::Agent(key)) => self.agent_fold(&key, None),
                 Some(ListRow::Past(runner, id)) => self.act(Action::HistoryOpen { runner, id }, effects),
                 // ↵ on a file that did not read opens it, to fix it (a folder's clash: nothing to open).
-                Some(ListRow::RoutineFile(path)) if crate::routines::opens(&path) => self
-                    .act(Action::OpenFile { path, axis, beside: None, reuse: false, at: None, owner: None }, effects),
+                Some(ListRow::RoutineFile(path)) if crate::routines::opens(&path) => self.act(
+                    Action::OpenFile { path, axis, beside: None, reuse: false, at: None, owner: None, tab: false },
+                    effects,
+                ),
                 Some(ListRow::RoutineFile(_)) | None => {}
             },
             Action::ListSnooze { until } => {
@@ -10222,14 +10236,14 @@ impl Model {
                 effects.push(Effect::ForgetLayout);
             }
             Action::EditSettings => self.edit_settings(effects),
-            Action::OpenFile { path, axis, beside, at, owner: Some(owner), .. } => {
-                self.open_file_owned(path, axis, beside, at, owner, effects)
+            Action::OpenFile { path, axis, beside, at, owner: Some(owner), tab, .. } => {
+                self.open_file_owned(path, axis, beside, at, owner, tab, effects)
             }
-            Action::OpenFile { path, axis, beside, reuse, at, owner: None } => {
-                self.open_file(path, axis, beside, reuse, at, effects)
+            Action::OpenFile { path, axis, beside, reuse, at, owner: None, tab } => {
+                self.open_file(path, axis, beside, reuse, at, tab, effects)
             }
             Action::OpenDiff { path, beside } => self.open_diff(path, beside, None, effects),
-            Action::OpenPage { path, beside, owner } => self.page_file_open(path, beside, owner, effects),
+            Action::OpenPage { path, beside, owner, tab } => self.page_file_open(path, beside, owner, tab, effects),
             Action::ViewerKey { key } => self.viewer_key(&key, effects),
             Action::ViewerScrolled { pane, top, most, page } => self.viewer_scrolled(pane, top, most, page),
             Action::ViewerRead { pane, path, read } => {
@@ -12982,7 +12996,7 @@ impl Model {
         self.projects.use_at(path, self.now);
         self.list = selected.and_then(|row| self.list_rows().iter().position(|r| *r == row)).or(self.list);
         effects.push(Effect::SaveProjects { kept: self.projects.kept() });
-        self.open_file(note, axis, None, false, None, effects);
+        self.open_file(note, axis, None, false, None, false, effects);
     }
 
     /// A section no longer shown (its setting went): its list closes, and a rail focus on it
@@ -13905,8 +13919,8 @@ impl Model {
             && retired.is_none_or(|feature| !self.features.on(feature))
     }
 
-    /// The sessions whose work the shell reads (`SessionWork`), as (runner, id, the task's
-    /// repository): of the tasks that are listed and not done, or done in the last
+    /// The sessions whose work the shell reads (`SessionWork`), as (runner, id, where the task's
+    /// agent starts: its folder, else its repository): of the tasks that are listed and not done, or done in the last
     /// `progress::LAST_READ_MS` (what came after the last read). Those that need you or run come
     /// first; at most `progress::MAX_SESSIONS`.
     pub fn worked_sessions(&self) -> Vec<(String, String, Option<String>)> {
@@ -13919,7 +13933,7 @@ impl Model {
         let mut linked: Vec<&Task> = self.tasks.list.iter().filter(read).filter(|t| t.session.is_some()).collect();
         linked.sort_by_key(|task| task.group().map(Heading::from));
         let key =
-            |task: &Task| task.session.as_ref().map(|link| (link.runner.clone(), link.id.clone(), task.repo.clone()));
+            |task: &Task| task.session.as_ref().map(|link| (link.runner.clone(), link.id.clone(), task.dir().cloned()));
         linked.into_iter().filter_map(key).take(progress::MAX_SESSIONS).collect()
     }
 
@@ -14573,7 +14587,8 @@ impl Model {
                 self.show_tab_of(id, effects);
                 id
             }
-            None if beside.is_none() => self.split_focused(kind, axis),
+            // Beside the focused pane, named or not (the file picker names it): as a split of it.
+            None if beside.is_none_or(|b| Some(b) == self.focused) => self.split_focused(kind, axis),
             None => self.add(kind, target, axis),
         };
         self.focused = Some(id);
@@ -15402,10 +15417,9 @@ impl Model {
         effects.push(Effect::Closed(closed));
     }
 
-    // Keep the task's width when its right half is a dedicated city.
+    // Keep the task's width when its right half is a dedicated city: any new pane goes above it.
     fn split_focused(&mut self, kind: Kind, axis: Axis) -> PaneId {
         if self.by_user
-            && kind == Kind::Terminal
             && axis == Axis::Right
             && let Some(task) = self.focused
             && matches!(self.pane(task).map(|p| &p.kind), Some(Kind::Conversation { subject: Subject::Task(_) }))
@@ -16665,9 +16679,10 @@ mod tests {
                 reuse: false,
                 at: None,
                 owner: None,
+                tab: false,
             },
             Action::OpenDiff { path: "/w/a.md".into(), beside: None },
-            Action::OpenPage { path: "/w/a.html".into(), beside: None, owner: None },
+            Action::OpenPage { path: "/w/a.html".into(), beside: None, owner: None, tab: false },
             Action::ViewerKey { key: "j".into() },
             Action::ViewerScrolled { pane: 1, top: 0, most: 0, page: 0 },
             Action::ViewerRead { pane: 1, path: "/w/a.md".into(), read: crate::viewer::Read::Missing },
@@ -18639,7 +18654,7 @@ mod tests {
     }
 
     fn file(path: &str, owner: Option<TaskId>) -> Action {
-        Action::OpenFile { path: path.into(), axis: Right, beside: None, reuse: false, at: None, owner }
+        Action::OpenFile { path: path.into(), axis: Right, beside: None, reuse: false, at: None, owner, tab: false }
     }
 
     /// Whether task `task`'s row is marked: something opened in its workspace behind.
@@ -18679,7 +18694,8 @@ mod tests {
         let (here, mine, panes) = (m.space().clone(), m.focused, m.shown_panes());
         m.update(file("/w/a.md", Some(task)).sent_by(Origin::Socket));
         m.update(
-            Action::OpenPage { path: "/w/b.html".into(), beside: None, owner: Some(task) }.sent_by(Origin::Socket),
+            Action::OpenPage { path: "/w/b.html".into(), beside: None, owner: Some(task), tab: false }
+                .sent_by(Origin::Socket),
         );
         assert_eq!((m.space(), m.focused, m.shown_panes()), (&here, mine, panes), "nothing here moved");
         let theirs: Vec<Kind> = m
@@ -18917,7 +18933,7 @@ mod tests {
         assert_eq!(m.task_space(joined), task_space(task));
         m.update(Action::WorkbookNew { uid: "00000000000000ee".into() });
         m.update(Action::Split { axis: Right, kind: Kind::Terminal });
-        let page = |owner| Action::OpenPage { path: "/w/b.html".into(), beside: None, owner };
+        let page = |owner| Action::OpenPage { path: "/w/b.html".into(), beside: None, owner, tab: false };
         m.update(page(None).sent_by(Origin::Socket));
         let here = m.space().clone();
         m.update(page(Some(task)).sent_by(Origin::Socket));
@@ -18932,6 +18948,7 @@ mod tests {
             reuse: false,
             at,
             owner: Some(task),
+            tab: false,
         };
         m.update(lines(at(5)).sent_by(Origin::Socket));
         let viewers = m.viewers.len();
@@ -18957,9 +18974,81 @@ mod tests {
                 .count()
         };
         m.update(
-            Action::OpenPage { path: "/w/b.html".into(), beside: None, owner: Some(task) }.sent_by(Origin::Socket),
+            Action::OpenPage { path: "/w/b.html".into(), beside: None, owner: Some(task), tab: false }
+                .sent_by(Origin::Socket),
         );
         assert_eq!(pages(&m), 1);
+    }
+
+    /// `tab`: a task's agent's pages, on show or behind, join one pane as its tabs: the first beside
+    /// its conversation, the next in that place. Its conversation is never stacked on unnamed.
+    #[test]
+    fn a_tasks_pages_opened_as_tabs_share_one_pane_on_show_or_behind() {
+        let page = |path: &str, task, tab| {
+            Action::OpenPage { path: path.into(), beside: None, owner: Some(task), tab }.sent_by(Origin::Socket)
+        };
+        let is_page = |m: &Model, id: &PaneId| matches!(m.pane(*id).map(|p| &p.kind), Some(Kind::Page { .. }));
+        let mut m = Model::default();
+        m.update(Action::SetFeatures { features: Features::all() });
+        term(&mut m);
+        let task = add_task(&mut m, "plan the week", State::Captured);
+        m.update(Action::TaskTalk { id: task });
+        let shown = m.shown_panes().len();
+        for path in ["/w/a.html", "/w/b.html", "/w/c.html"] {
+            m.update(page(path, task, true));
+        }
+        let pages: Vec<PaneId> = m.shown_panes().into_iter().filter(|id| is_page(&m, id)).collect();
+        assert_eq!((m.shown_panes().len(), pages.len()), (shown + 1, 1), "one pane split off, no more");
+        let stack = m.stack_shown(pages[0]).map(|s| s.tabs.len());
+        assert_eq!(stack, Some(3), "the three pages its tabs, the last shown");
+        // Its first page, kept behind, named with no pass: its stack takes the next.
+        let behind = m.stack_shown(pages[0]).map_or(0, |s| s.tabs[0]);
+        m.update(Action::OpenPage { path: "/w/e.html".into(), beside: Some(behind), owner: None, tab: true });
+        assert_eq!(m.stack_shown(m.shown_of(behind)).map(|s| s.tabs.len()), Some(4));
+        // Without `tab`, a split as before.
+        m.update(page("/w/d.html", task, false));
+        assert_eq!(m.shown_panes().len(), shown + 2);
+        // Behind: the same, in its tab there; the workspace on show stays.
+        let other = add_task(&mut m, "write the brief", State::Running);
+        m.update(Action::TaskTalk { id: other });
+        let here = m.space().clone();
+        for path in ["/w/a.html", "/w/b.html"] {
+            m.update(page(path, other, true));
+        }
+        assert_eq!(m.space(), &here);
+        let theirs: Vec<PaneId> = m.shown_panes().into_iter().filter(|id| is_page(&m, id)).collect();
+        assert_eq!(theirs.iter().map(|id| m.stack_shown(*id).map(|s| s.tabs.len())).collect::<Vec<_>>(), [Some(2)]);
+    }
+
+    /// `tab` for a file: a viewer joins the pane named as a tab, focused; with the flag off it splits.
+    #[test]
+    fn a_file_opened_as_a_tab_joins_the_pane_named_and_splits_with_the_flag_off() {
+        let open = |path: &str, beside| Action::OpenFile {
+            path: path.into(),
+            axis: Right,
+            beside,
+            reuse: false,
+            at: None,
+            owner: None,
+            tab: true,
+        };
+        let mut m = Model::default();
+        m.update(Action::SetFeatures { features: Features::all() });
+        term(&mut m);
+        let shell = m.focused;
+        m.update(open("/w/a.md", None).sent_by(Origin::Socket));
+        assert_eq!(m.shown_panes().len(), 2, "nothing to join: split");
+        m.update(open("/w/b.md", None).sent_by(Origin::Socket));
+        let b = m.focused.unwrap_or_default();
+        assert_eq!((m.shown_panes().len(), m.stack_shown(b).map(|s| s.tabs.len())), (2, Some(2)));
+        m.update(open("/w/c.md", shell).sent_by(Origin::Socket));
+        let c = m.focused.unwrap_or_default();
+        assert_eq!((m.shown_panes().len(), m.stack_shown(c).map(|s| s.tabs.len())), (2, Some(2)), "on the shell's");
+        assert_eq!(m.pane(c).map(|p| p.kind.clone()), Some(Kind::File { path: "/w/c.md".into() }));
+        m.update(Action::SetFeatures { features: Features::all().with(Feature::PaneTabs, false) });
+        let panes = m.shown_panes().len();
+        m.update(open("/w/d.md", None).sent_by(Origin::Socket));
+        assert_eq!(m.shown_panes().len(), panes + 1);
     }
 
     /// `workspace`: the caller's task's space, its tabs and what each pane holds, each app pane's
@@ -20698,6 +20787,53 @@ mod tests {
         let theirs = progress::Work { runner: "claude".into(), session: "x".into(), ..Default::default() };
         let action = Action::SessionWork { work: theirs, cwd: Some("/code/app".into()) };
         assert_eq!(m.refusal(&action, Origin::Socket), Some("only ottospace reads sessions"));
+    }
+
+    /// The owner: "how come pr 1129 doesn't show up ... as clickable for this task?". A task of no
+    /// checkout (a routine's, in its folder) whose agent moves into a listed one works there: its
+    /// pull request is the task's. A move into a folder no repository lists: still none.
+    #[test]
+    fn a_task_of_no_checkout_follows_its_agent_into_a_listed_one() {
+        let mut m = one_task_in_app("claude");
+        m.tasks.list[0].repo = None;
+        m.tasks.list[0].folder = Some("/routines".into());
+        assert_eq!(m.task_worktree(1), None);
+        // In its own folder: nothing to follow, the list not read again.
+        assert!(!agent_in(&mut m, "claude", "/routines/notes").contains(&Effect::ReadRepos));
+        agent_in(&mut m, "claude", "/elsewhere");
+        assert_eq!(m.task_worktree(1), None);
+        agent_in(&mut m, "claude", "/code/app-2/src");
+        assert_eq!(m.task_worktree(1), Some("/code/app-2"));
+        // Then another repository's checkout: it follows there too.
+        agent_in(&mut m, "claude", "/code/zed");
+        assert_eq!(m.task_worktree(1), Some("/code/zed"));
+        // Back in its folder: it stays where it last worked, the list not read again.
+        assert!(!agent_in(&mut m, "claude", "/routines").contains(&Effect::ReadRepos));
+        assert_eq!(m.task_worktree(1), Some("/code/zed"));
+        // Its session's file is looked for where its agent started: its folder.
+        let folder = m.worked_sessions().into_iter().map(|(_, _, dir)| dir).next();
+        assert_eq!(folder, Some(Some("/routines".into())));
+    }
+
+    /// A task of no checkout whose agent enters a worktree inside a listed checkout, not listed
+    /// yet: it works in the checkout around it meanwhile, and in the worktree once listed.
+    #[test]
+    fn a_task_of_no_checkout_finds_a_worktree_listed_late() {
+        let mut m = one_task_in_app("claude");
+        m.tasks.list[0].repo = None;
+        m.tasks.list[0].folder = Some("/routines".into());
+        let fresh = "/code/app/wt/fix";
+        assert!(agent_in(&mut m, "claude", fresh).contains(&Effect::ReadRepos));
+        assert_eq!(m.task_worktree(1), Some("/code/app"));
+        let mut repos = branched();
+        repos[0].worktrees.push(repos::Worktree {
+            name: "fix".into(),
+            path: fresh.into(),
+            branch: None,
+            locked: false,
+        });
+        m.update(Action::SetRepos { repos }.sent_by(Origin::System));
+        assert_eq!(m.task_worktree(1), Some(fresh));
     }
 
     /// The owner: "good call on differentiating the subagent worktrees". A sub-agent's worktree is

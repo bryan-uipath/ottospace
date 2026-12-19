@@ -249,7 +249,8 @@ pub enum Request {
     /// names a regular file; the viewer reloads it when it changes. Nothing is ever written.
     /// `line` (from 1), to `last` if given: those lines marked and in view; a viewer of the file
     /// in that tab goes there instead of a new one. With a task's pass: in its workspace, never
-    /// switched to (`Model::owner_place`); `beside` then a pane of it.
+    /// switched to (`Model::owner_place`); `beside` then a pane of it. `tab` (`pane_tabs`): a pane
+    /// tab in `beside`'s place, else in a file's or page's there; none, a split.
     OpenFile {
         path: String,
         #[serde(default)]
@@ -258,6 +259,8 @@ pub enum Request {
         line: Option<u32>,
         #[serde(default)]
         last: Option<u32>,
+        #[serde(default)]
+        tab: bool,
     },
     /// Opens a terminal in a listed repository or worktree, by its `path` from `state.repos`.
     /// With a task's pass: in its workspace, as `split`'s.
@@ -333,9 +336,10 @@ pub enum Request {
         id: TaskId,
         state: State,
     },
-    /// Hides a task from the inbox for `seconds`, or until it needs the user for a new reason.
+    /// Hides a task from the inbox for `seconds` (default an hour), or until it needs the user for a new reason.
     TaskSnooze {
         id: TaskId,
+        #[serde(default = "an_hour")]
         seconds: u64,
     },
     TaskHold {
@@ -1303,9 +1307,20 @@ pub fn send(path: &Path, request: &str) -> io::Result<String> {
     Ok(reply.trim_end().to_string())
 }
 
+/// `task_snooze`'s default: a row's `s` snoozes as long.
+fn an_hour() -> u64 {
+    3600
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn task_snooze_defaults_to_an_hour() {
+        let got: Request = serde_json::from_str(r#"{"cmd":"task_snooze","id":1}"#).unwrap();
+        assert!(matches!(got, Request::TaskSnooze { id: 1, seconds: 3600 }));
+    }
 
     #[test]
     fn a_pass_rides_on_any_request_and_never_reaches_the_request() {
