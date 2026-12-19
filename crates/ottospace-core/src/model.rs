@@ -6963,7 +6963,7 @@ impl Model {
             Action::SetPower { .. } if origin != Origin::System => Some(crate::awake::POWER_SHELLS),
             Action::CurtainDraw { .. } | Action::CurtainStir { .. } | Action::CurtainPoint { .. } => {
                 Some(crate::curtain::USERS_ALONE)
-            },
+            }
             Action::CurtainAnswer { .. } if origin != Origin::System => Some(crate::curtain::SYSTEMS_ALONE),
             Action::CurtainFrontLost if origin != Origin::System => Some(crate::curtain::FRONT_SHELLS),
             Action::SetZone { .. } if origin != Origin::System => Some(crate::later::ZONE_SHELLS),
@@ -17425,8 +17425,8 @@ mod tests {
                     }
                     Action::SetPower { .. } if origin == Origin::Socket => Some(crate::awake::POWER_SHELLS),
                     Action::CurtainDraw { .. } | Action::CurtainStir { .. } | Action::CurtainPoint { .. } => {
-                Some(crate::curtain::USERS_ALONE)
-            },
+                        Some(crate::curtain::USERS_ALONE)
+                    }
                     Action::CurtainAnswer { .. } if origin == Origin::Socket => Some(crate::curtain::SYSTEMS_ALONE),
                     Action::CurtainFrontLost if origin == Origin::Socket => Some(crate::curtain::FRONT_SHELLS),
                     Action::EditorOpen | Action::EditorKeys { .. } => Some(editor::USERS_ALONE),
@@ -27158,8 +27158,8 @@ mod tests {
                     }
                     Action::SetPower { .. } if origin == Origin::Socket => Some(crate::awake::POWER_SHELLS),
                     Action::CurtainDraw { .. } | Action::CurtainStir { .. } | Action::CurtainPoint { .. } => {
-                Some(crate::curtain::USERS_ALONE)
-            },
+                        Some(crate::curtain::USERS_ALONE)
+                    }
                     Action::CurtainAnswer { .. } if origin == Origin::Socket => Some(crate::curtain::SYSTEMS_ALONE),
                     Action::CurtainFrontLost if origin == Origin::Socket => Some(crate::curtain::FRONT_SHELLS),
                     Action::EditorOpen | Action::EditorKeys { .. } => Some(editor::USERS_ALONE),

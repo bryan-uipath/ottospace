@@ -71,17 +71,20 @@ pub struct Look {
 }
 
 impl Look {
-    /// A move at `now`, `dx`, `dy` points from the face: eased from the gaze shown, if any.
+    /// A move at `now`, `dx`, `dy` points from the face: eased from the face shown (a peek's, a
+    /// look's, the prompt's), as much of it showing as did.
     pub(crate) fn moved(c: &Curtain, now: u64, dx: i32, dy: i32) -> Look {
         let toward = |d: i32, reach: f32| ((d as f32 / reach).clamp(-1., 1.) * 1000.) as i32;
         let to = (toward(dx, REACH.0), toward(dy, REACH.1));
-        let shown = c.look.filter(|l| now < l.until.saturating_add(OUT_MS));
-        let from = match shown {
-            Some(l) => l.milli(now),
-            None if c.prompt(now) => (0, 0),
-            None => to,
+        let shown = face(c, now, false);
+        let milli = |g: f32| (g * 1000.).round() as i32;
+        let from = if shown.alpha > 0. || c.prompt(now) { (milli(shown.gaze.0), milli(shown.gaze.1)) } else { to };
+        // A face half faded in or out goes on in from there: never a jump.
+        let shown_for = match shown.phase {
+            Phase::Look | Phase::Peek | Phase::Out => (shown.alpha * LOOK_IN_MS as f32) as u64,
+            _ => 0,
         };
-        Look { since: shown.map_or(now, |l| l.since), until: now.saturating_add(LOOK_MS), at: now, from, to }
+        Look { since: now.saturating_sub(shown_for), until: now.saturating_add(LOOK_MS), at: now, from, to }
     }
 
     /// The gaze at `now`, in thousandths; `still`: at once where the pointer is.
@@ -159,6 +162,17 @@ fn closed(c: &Curtain) -> Option<u64> {
     c.prompt_until.or(c.closed)
 }
 
+/// How much of the prompt shows `now`: fading out over `OUT_MS` once closed, whatever the eyes do.
+pub fn prompt_alpha(c: &Curtain, now: u64, still: bool) -> f32 {
+    if c.prompt(now) {
+        return 1.;
+    }
+    match closed(c).filter(|_| !still).map(|at| now.saturating_sub(at)) {
+        Some(t) if t < OUT_MS => 1. - t as f32 / OUT_MS as f32,
+        _ => 0.,
+    }
+}
+
 /// Peek `k`'s start: the first at `peeks_from`, then one each slot, jittered by the seed.
 fn start(c: &Curtain, k: u64) -> u64 {
     let jitter = if k == 0 { 0 } else { crate::repos::splitmix(c.seed ^ k) % JITTER_MS };
@@ -189,8 +203,10 @@ pub fn face(c: &Curtain, now: u64, still: bool) -> Face {
     if let Some(l) = look.filter(|l| now < l.until) {
         return calm(if still { 1. } else { part(now.saturating_sub(l.since) as f32, 0., LOOK_IN_MS as f32) });
     }
-    if let Some(t) = closed(c).filter(|_| !still).map(|at| now.saturating_sub(at)).filter(|t| *t < OUT_MS) {
-        let alpha = 1. - t as f32 / OUT_MS as f32;
+    // The prompt's squint fades out, unless a look outlived it: then the look's calm eyes do.
+    let outlived = |at: u64| look.is_some_and(|l| l.until >= at);
+    let alpha = prompt_alpha(c, now, still);
+    if closed(c).is_some_and(|at| !outlived(at)) && alpha > 0. {
         return Face { phase: Phase::Out, alpha, gaze: pointed, eyes: biased(SQUINT, pointed) };
     }
     if let Some(l) = look {
@@ -246,15 +262,19 @@ pub fn wake(c: &Curtain, now: u64, still: bool) -> Option<u64> {
     }
     let shown = face(c, now, still);
     let easing = c.look.is_some_and(|l| now < l.at.saturating_add(POINT_MS)) && shown.alpha > 0.;
-    let fading_look = c.look.is_some_and(|l| {
-        now < l.since.saturating_add(LOOK_IN_MS) || (l.until..l.until.saturating_add(OUT_MS)).contains(&now)
-    });
-    let fading = now < c.since.saturating_add(FADE_IN_MS) || fading_look;
+    // A look's fade only while it is what shows (never under the prompt).
+    let fading_look = shown.phase == Phase::Look
+        && c.look.is_some_and(|l| {
+            now < l.since.saturating_add(LOOK_IN_MS) || (l.until..l.until.saturating_add(OUT_MS)).contains(&now)
+        });
+    let words_fading = (0.01..1.).contains(&prompt_alpha(c, now, still));
+    let fading = now < c.since.saturating_add(FADE_IN_MS) || fading_look || words_fading;
     if fading || easing || matches!(shown.phase, Phase::Peek | Phase::Out) {
         return Some(now.saturating_add(FRAME_MS));
     }
     // The prompt or a look on: their end starts a fade out; peeks wait until after them.
-    let next_peek = Some(peeks(c, now).1).filter(|at| *at < u64::MAX && c.prompt_until.is_none() && look_ends.is_none());
+    let next_peek =
+        Some(peeks(c, now).1).filter(|at| *at < u64::MAX && c.prompt_until.is_none() && look_ends.is_none());
     [c.prompt_until, look_ends, next_peek].into_iter().flatten().min()
 }
 
@@ -532,6 +552,52 @@ mod tests {
         // The squint's slant tilts toward the pointer: right, the left eye's lid lower at its inner end.
         let right = biased(SQUINT, (1., 0.));
         assert!(right[0].slant > SQUINT[0].slant && right[1].slant < SQUINT[1].slant);
+    }
+
+    #[test]
+    fn a_move_goes_on_from_the_face_shown_never_a_jump() {
+        let point = |m: &mut Model, now, dx| m.update(Action::CurtainPoint { now, dx, dy: 0 }.sent_by(Origin::User));
+        // Mid-peek, looking left: it stays in, and eases from the left.
+        let (mut m, _) = drawn(7);
+        point(&mut m, 3_500, 400);
+        let c = m.curtain.expect("up");
+        assert_eq!((face(&c, 3_500, false).alpha, face(&c, 3_500, false).gaze), (1., (-1., 0.)));
+        // Fading out: it comes back from as much as showed.
+        point(&mut m, 10_000, -400);
+        let fading = face(&m.curtain.expect("up"), 15_350, false).alpha;
+        point(&mut m, 15_350, -400);
+        let back = face(&m.curtain.expect("up"), 15_350, false).alpha;
+        assert!(back > 0. && (back - fading).abs() < 0.05, "{fading} then {back}");
+        // The prompt up after the look went: a move eases from where the squint looked, not the middle.
+        m.update(Action::CurtainStir { now: 30_000 }.sent_by(Origin::User));
+        point(&mut m, 30_100, 0);
+        assert_eq!(face(&m.curtain.expect("up"), 30_100, false).gaze, (-1., 0.));
+    }
+
+    #[test]
+    fn the_prompt_closed_under_a_look_never_comes_back() {
+        let (mut m, _) = drawn(7);
+        m.update(Action::CurtainStir { now: 10_000 }.sent_by(Origin::User));
+        m.update(Action::CurtainPoint { now: 10_200, dx: 0, dy: 0 }.sent_by(Origin::User));
+        m.update(Action::Tick { now: 10_000 + PROMPT_MS }.sent_by(Origin::System));
+        let c = m.curtain.expect("up");
+        // The words fade out as the eyes go calm; once the look ends, its calm fades, not the squint.
+        let mut last = 1.;
+        for now in (15_000..15_700).step_by(50) {
+            let words = prompt_alpha(&c, now, false);
+            assert!(words <= last, "the words never come back at {now}");
+            last = words;
+            assert_ne!(face(&c, now, false).phase, Phase::Out, "at {now}");
+        }
+    }
+
+    #[test]
+    fn under_the_prompt_a_look_ending_asks_for_no_frame() {
+        let (mut m, _) = drawn(7);
+        m.update(Action::CurtainPoint { now: 10_000, dx: 0, dy: 0 }.sent_by(Origin::User));
+        m.update(Action::CurtainStir { now: 11_000 }.sent_by(Origin::User));
+        let c = m.curtain.expect("up");
+        assert_eq!(wake(&c, 15_100, false), Some(11_000 + PROMPT_MS));
     }
 
     #[test]

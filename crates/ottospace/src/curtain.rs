@@ -88,6 +88,8 @@ pub struct Answers {
     /// The pointer's last move told to the core, and one held back until a frame has passed.
     pointed: Option<Instant>,
     held_point: Option<(i32, i32)>,
+    /// A timer is set to tell the held move.
+    point_timer: bool,
 }
 
 impl Default for Answers {
@@ -112,6 +114,7 @@ impl Default for Answers {
             face_at: Rc::default(),
             pointed: None,
             held_point: None,
+            point_timer: false,
         }
     }
 }
@@ -402,9 +405,11 @@ impl Workspace {
             }
             _ => None,
         };
-        // A timer already set no later stays: it draws (a fade's last frame too), then sets the
-        // next. Set again at each call (the loop's, each 16 ms), a frame's would never fire.
-        if self.curtain.face_due.is_some_and(|t| due.is_some_and(|d| t <= d)) {
+        // A frame's timer already set no later stays: it draws (a fade's last frame too), then sets
+        // the next. Set again at each call (the loop's, each 16 ms), it would never fire. A later
+        // deadline (a look moved on) replaces an idle one: it would draw a frame for nothing.
+        let keep = |t: u64, d: u64| t == d || (t <= d && t <= now + face::FRAME_MS);
+        if self.curtain.face_due.is_some_and(|t| due.is_some_and(|d| keep(t, d))) {
             return;
         }
         self.curtain.face_due = due;
@@ -438,7 +443,8 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(face) = self.curtain.face_at.get() else { return };
+        // The user's alone: a client's move, held back, would be told as the user's.
+        let Some(face) = self.curtain.face_at.get().filter(|_| self.input == Origin::User) else { return };
         let (x, y) = (f32::from(e.position.x), f32::from(e.position.y));
         // On covers, both in screen points: the cover's frame and the face's (on the prompt's cover).
         let covers = self.model.curtain_covers();
@@ -453,15 +459,20 @@ impl Workspace {
             None => (face, (x, y)),
         };
         let point = ((to.0 - from.0) as i32, (to.1 - from.1) as i32);
-        let soon = self.curtain.pointed.is_some_and(|t| t.elapsed() < Duration::from_millis(face::FRAME_MS));
-        if !soon {
+        let frame = Duration::from_millis(face::FRAME_MS);
+        let wait = self.curtain.pointed.and_then(|t| frame.checked_sub(t.elapsed())).filter(|w| !w.is_zero());
+        let Some(wait) = wait else {
+            // Told now: one held back is older, never told after it.
+            self.curtain.held_point = None;
             self.curtain_point(point, window, cx);
             return;
-        }
-        if self.curtain.held_point.replace(point).is_none() {
+        };
+        self.curtain.held_point = Some(point);
+        if !std::mem::replace(&mut self.curtain.point_timer, true) {
             cx.spawn_in(window, async move |this, cx| {
-                cx.background_executor().timer(Duration::from_millis(face::FRAME_MS)).await;
+                cx.background_executor().timer(wait).await;
                 let _ = this.update_in(cx, |this, window, cx| {
+                    this.curtain.point_timer = false;
                     if let Some(point) = this.curtain.held_point.take() {
                         this.curtain_point(point, window, cx);
                     }
@@ -520,14 +531,9 @@ impl Workspace {
     /// how to lock; while a key or click asked, Touch ID's prompt. Near the middle of `base`,
     /// moved each minute (`rules::drift`) so nothing burns in.
     fn curtain_words(&self, base: Div, curtain: &Curtain) -> Div {
-        let face = face::face(curtain, now_ms(), crate::dial::calm());
-        // The prompt fades out with the face.
-        let prompt = match face.phase {
-            _ if curtain.prompt(now_ms()) => 1.,
-            face::Phase::Out => face.alpha,
-            _ => 0.,
-        };
-        self.words(base, face, self.curtain_shows(curtain), prompt)
+        let (now, calm) = (now_ms(), crate::dial::calm());
+        let prompt = face::prompt_alpha(curtain, now, calm);
+        self.words(base, face::face(curtain, now, calm), self.curtain_shows(curtain), prompt)
     }
 
     /// The face, the counts, the note and low battery's line, the prompt as much as shows: its room

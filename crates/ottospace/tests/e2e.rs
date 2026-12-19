@@ -14145,9 +14145,9 @@ fn the_curtain_eyes_follow_the_pointer_and_never_open_the_prompt() {
     });
     let lids = face(&otto)["lids"].clone();
     assert!(lids[0].as_f64() > lids[1].as_f64(), "the left eye the more open: {lids}");
-    // Far right: the gaze and the open eye follow.
+    // Right (a 1400-wide window's face is at 700: 300 points, past half its reach).
     mv(&otto, 1000);
-    otto.wait_for("looking right", |o| (face(o)["gaze"][0].as_f64() > Some(0.9)).then_some(()));
+    otto.wait_for("looking right", |o| (face(o)["gaze"][0].as_f64() > Some(0.5)).then_some(()));
     let lids = face(&otto)["lids"].clone();
     assert!(lids[1].as_f64() > lids[0].as_f64(), "the right eye the more open: {lids}");
     // The pointer still: no frame.

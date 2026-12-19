@@ -5473,6 +5473,7 @@ impl Run {
         let discard_asked = m.confirm.as_ref().and_then(|c| c.discard.as_ref()).map(|d| d.task);
         let done_asked = m.confirm.as_ref().and_then(|c| c.done);
         let switching = m.switching.clone();
+        let import_before = m.cookie_import.is_some();
         let chats_before = m.chats.clone();
         let queued_before: Vec<TaskId> = m.tasks.list.iter().filter(|t| !t.queued.is_empty()).map(|t| t.id).collect();
         let webs = |m: &Model| m.panes.iter().filter(|p| matches!(p.kind, Kind::Web { .. })).count();
@@ -7808,9 +7809,13 @@ impl Run {
                 // Chrome's copy goes whenever an import ends, whoever ended it.
                 Effect::CookieImportEnd => {
                     // Or opened again: the old import ends, a new one lists.
-                    let again = matches!(action, Action::CookieImportOpen { .. })
+                    let again = import_before
+                        && matches!(action, Action::CookieImportOpen { .. })
                         && m.cookie_import.as_ref().is_some_and(|d| d.stage == crate::cookie_import::Stage::Listing);
-                    ensure!(m.cookie_import.is_none() || again, "{action:?} dropped Chrome's copy with the dialog open");
+                    ensure!(
+                        m.cookie_import.is_none() || again,
+                        "{action:?} dropped Chrome's copy with the dialog open"
+                    );
                 }
                 Effect::CookieWrite { pane, .. } => {
                     let rows = origin != Origin::Socket && matches!(action, Action::CookieImportRows { .. });

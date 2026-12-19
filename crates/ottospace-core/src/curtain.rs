@@ -86,8 +86,16 @@ impl Model {
             let note = !self.curtain_noted;
             let since = now.max(self.now);
             let peeks_from = since.saturating_add(face::FIRST_PEEK_MS);
-            self.curtain =
-                Some(Curtain { since, prompt_until: None, asking: false, note, seed, peeks_from, closed: None, look: None });
+            self.curtain = Some(Curtain {
+                since,
+                prompt_until: None,
+                asking: false,
+                note,
+                seed,
+                peeks_from,
+                closed: None,
+                look: None,
+            });
             if note {
                 self.curtain_noted = true;
                 effects.push(Effect::SaveCurtainNoted);
