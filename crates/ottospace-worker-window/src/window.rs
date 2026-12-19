@@ -40,6 +40,15 @@ fn worker() -> std::io::Result<PathBuf> {
     Ok(std::env::current_exe()?.with_file_name(format!("ottospace-worker{}", std::env::consts::EXE_SUFFIX)))
 }
 
+/// `ottospace-worker <args>`, its output (Windows: no console window, `CREATE_NO_WINDOW`).
+fn login_command(args: &[&str]) -> std::io::Result<std::process::Output> {
+    let mut command = Command::new(worker()?);
+    command.args(args).stdin(Stdio::null());
+    #[cfg(windows)]
+    command.creation_flags(0x0800_0000);
+    command.output()
+}
+
 /// An alias for a folder: its name as the policy takes one (`is_alias`), unique. `.config` →
 /// `config`, `my app` → `my-app`, a second `app` → `app-2`.
 fn alias_for(path: &Path, taken: &[Folder]) -> String {
@@ -113,7 +122,7 @@ impl Panel {
 
     /// The choice, as `ottospace-worker start-at-login` says it: `on`, `off` or `unset`.
     fn read_login() -> String {
-        let out = worker().and_then(|w| Command::new(w).arg("start-at-login").stdin(Stdio::null()).output());
+        let out = login_command(&["start-at-login"]);
         let said =
             out.ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
         said.filter(|s| matches!(s.as_str(), "on" | "off")).unwrap_or_else(|| "unset".into())
@@ -123,7 +132,7 @@ impl Panel {
     /// was set.
     fn set_login(&mut self, on: bool) -> bool {
         let arg = if on { "on" } else { "off" };
-        let out = worker().and_then(|w| Command::new(w).args(["start-at-login", arg]).stdin(Stdio::null()).output());
+        let out = login_command(&["start-at-login", arg]);
         let said = match out {
             Ok(o) if o.status.success() => (true, format!("start at login: {arg}")),
             Ok(o) => (false, String::from_utf8_lossy(&o.stderr).trim().to_string()),
@@ -602,6 +611,14 @@ impl Render for Panel {
 }
 
 pub(crate) fn main() {
+    // `--start-worker` (start at login, Windows' Run value): the worker started, no window.
+    if std::env::args().nth(1).as_deref() == Some("--start-worker") {
+        if let Err(e) = worker().and_then(|w| Panel::spawn_worker(&w)) {
+            eprintln!("ottospace-worker-window: ottospace-worker: {e}");
+            std::process::exit(2);
+        }
+        return;
+    }
     Application::new().run(|cx: &mut App| {
         let bounds = Bounds::centered(None, size(px(720.), px(760.)), cx);
         let options = WindowOptions {

@@ -37,7 +37,7 @@ core-foundation = "0.10"
 security-framework = { version = "3", features = ["OSX_10_15"] }
 
 # Windows: DPAPI (the key), the control pipe and its DACL, the home's DACL, the input desktop and
-# session (the lock), vitals, the system's generator. Already in the lock file.
+# session (the lock), vitals, the system's generator, the Run value (start at login). Already in the lock file.
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
@@ -47,6 +47,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_Storage_FileSystem",
     "Win32_System_IO",
     "Win32_System_Pipes",
+    "Win32_System_Registry",
     "Win32_System_RemoteDesktop",
     "Win32_System_StationsAndDesktops",
     "Win32_System_SystemInformation",

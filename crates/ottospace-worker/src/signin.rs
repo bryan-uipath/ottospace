@@ -41,7 +41,7 @@ pub(crate) fn config(
         return Err(format!("the worker's own sign-in has lapsed: `ottospace-worker login {program}`"));
     }
     let s = c.sign_in;
-    let token = stored(&s).and_then(|json| token(&json, &s, now)).ok_or(
+    let token = stored(&s, c.config_env).and_then(|json| token(&json, &s, now)).ok_or(
         "no Claude sign-in here: run `claude` on this machine (its sign-in lasts 8 h), or `ottospace-worker login claude`",
     )?;
     home::write_json(&user.join(s.file), &token)?;
@@ -55,15 +55,13 @@ pub(crate) fn scrub(command: &mut Command, r: RunnerId) {
     }
 }
 
-/// `<home>/runners/<name>`, made 0700.
+/// `<home>/runners/<name>`, made 0700 (Windows: under the home's protected DACL).
 pub(crate) fn dir(home: &Home, name: &str) -> Result<PathBuf, String> {
-    use std::os::unix::fs::DirBuilderExt;
-    let dir = home.path(&format!("runners/{name}"));
-    std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(&dir)
-        .map_err(|e| format!("{}: {e}", dir.display()))?;
+    let dir = home.path("runners").join(name);
+    let mut builder = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.recursive(true).create(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     Ok(dir)
 }
 
@@ -110,17 +108,30 @@ fn output_within(mut command: Command) -> Option<(bool, Vec<u8>)> {
 }
 
 /// The store's JSON. A test run reads only `OTTOSPACE_SIGN_IN` (a made-up store), never the user's.
-fn stored(s: &SignIn) -> Option<Vec<u8>> {
+fn stored(s: &SignIn, config_env: &str) -> Option<Vec<u8>> {
     if Home::test_run() {
         return std::fs::read(std::env::var_os("OTTOSPACE_SIGN_IN")?).ok();
     }
-    // As the CLI reads it, through `/usr/bin/security`, which the item's access list trusts: no
-    // Keychain prompt. The secret goes to this pipe only.
+    user_store(s, config_env)
+}
+
+/// As the CLI reads it, through `/usr/bin/security`, which the item's access list trusts: no
+/// Keychain prompt. The secret goes to this pipe only.
+#[cfg(target_os = "macos")]
+fn user_store(s: &SignIn, _: &str) -> Option<Vec<u8>> {
     let user = std::env::var("USER").ok()?;
     let mut command = Command::new("/usr/bin/security");
     command.args(["find-generic-password", "-s", s.keychain_service, "-a", &user, "-w"]);
     let (ok, out) = output_within(command)?;
     ok.then_some(out)
+}
+
+/// `<file>` in the user's config folder: the one they name (`config_env`), else `~\<config_dir>`.
+#[cfg(windows)]
+fn user_store(s: &SignIn, config_env: &str) -> Option<Vec<u8>> {
+    let named = std::env::var_os(config_env).map(PathBuf::from);
+    let dir = named.or_else(|| Some(PathBuf::from(std::env::var_os("USERPROFILE")?).join(s.config_dir)))?;
+    std::fs::read(dir.join(s.file)).ok()
 }
 
 /// What the worker's config folder is given from the store: `{<key>: {accessToken, expiresAt,
