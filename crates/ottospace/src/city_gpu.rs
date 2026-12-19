@@ -214,7 +214,7 @@ fn fs_grid(in: GridOut) -> @location(0) vec4<f32> {
     if frame.fog.w > 0. {
         // Tint only the lattice so the space between buildings stays dark.
         let tint = synthwave(in.world.xz - vec2(0.8, 0.5), 1.05);
-        return vec4(tint, line * crowd * far * 0.62);
+        return vec4(tint, line * crowd * far * 0.682);
     }
     return vec4(GRID.rgb, GRID.a * line * crowd * far);
 }
