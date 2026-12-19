@@ -1,8 +1,10 @@
-//! The worker's folder: `<OTTOSPACE_HOME or ~/.ottospace>/worker`, 0700. Its policy, paired
-//! mains, journal and control socket. A test names its own `OTTOSPACE_HOME`.
+//! The worker's folder: `<OTTOSPACE_HOME or ~/.ottospace>/worker` (Windows:
+//! `%LOCALAPPDATA%\ottospace\worker`), 0700 (Windows: a protected DACL, this user and SYSTEM).
+//! Its policy, paired mains, journal and control socket. A test names its own `OTTOSPACE_HOME`.
 
 use std::fs;
-use std::io::{self, Read, Write};
+use std::io::{self, Write};
+#[cfg(unix)]
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -26,13 +28,20 @@ pub(crate) struct Main {
 
 impl Home {
     pub(crate) fn find() -> Result<Self, String> {
+        #[cfg(unix)]
+        let user = || Some(PathBuf::from(std::env::var_os("HOME")?).join(".ottospace"));
+        #[cfg(windows)]
+        let user = || Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("ottospace"));
         let root = match std::env::var_os("OTTOSPACE_HOME") {
             Some(home) => PathBuf::from(home),
-            None => PathBuf::from(std::env::var_os("HOME").ok_or("no HOME")?).join(".ottospace"),
+            None => user().ok_or("no home folder (HOME, or LOCALAPPDATA on Windows)")?,
         };
         let dir = root.join("worker");
         fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        #[cfg(unix)]
         fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
+        #[cfg(windows)]
+        crate::win::protect_dir(&dir)?;
         Ok(Self { dir })
     }
 
@@ -53,13 +62,11 @@ impl Home {
     /// The home's lock, held while one process changes its journal, pins or policy: the running
     /// worker, or an offline `forget` or `policy`. Released when dropped (or the process ends).
     pub(crate) fn lock(&self) -> Result<fs::File, String> {
-        use std::os::fd::AsRawFd;
-        let file = fs::OpenOptions::new().create(true).truncate(false).write(true).mode(0o600).open(self.path("lock"));
+        let file = private().create(true).truncate(false).write(true).open(self.path("lock"));
         let file = file.map_err(|e| e.to_string())?;
-        // SAFETY: a plain call on our own fd.
-        match unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } {
-            0 => Ok(file),
-            _ => Err("another worker process holds this home (a worker running or starting)".into()),
+        match file.try_lock() {
+            Ok(()) => Ok(file),
+            Err(_) => Err("another worker process holds this home (a worker running or starting)".into()),
         }
     }
 
@@ -81,14 +88,10 @@ impl Home {
     /// running worker never write over each other (a revocation undone by a pairing's stale copy).
     /// Not written if `edit` refuses.
     pub(crate) fn edit_mains<R>(&self, edit: impl FnOnce(&mut Vec<Main>) -> Result<R, String>) -> Result<R, String> {
-        use std::os::fd::AsRawFd;
-        let file =
-            fs::OpenOptions::new().create(true).truncate(false).write(true).mode(0o600).open(self.path("mains.lock"));
+        let file = private().create(true).truncate(false).write(true).open(self.path("mains.lock"));
         let file = file.map_err(|e| e.to_string())?;
-        // SAFETY: a plain call on our own fd; released when `file` drops.
-        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } != 0 {
-            return Err("mains.lock".into());
-        }
+        // Released when `file` drops.
+        file.lock().map_err(|e| format!("mains.lock: {e}"))?;
         let mut mains = self.mains();
         let out = edit(&mut mains)?;
         write_json(&self.path("mains.json"), &mains)?;
@@ -98,21 +101,21 @@ impl Home {
     /// This home, canonical, for `Policy::check` (no folder holds it or is in it). Empty if it
     /// can't be resolved: then the policy grants nothing.
     pub(crate) fn data(&self) -> String {
-        fs::canonicalize(&self.dir).ok().and_then(|d| d.to_str().map(str::to_string)).unwrap_or_default()
+        crate::paths::real(&self.dir).unwrap_or_default()
     }
 
     /// Whether a folder (canonical) may be granted: neither in this home nor holding it.
     pub(crate) fn may_grant(&self, folder: &str) -> bool {
-        let dir = fs::canonicalize(&self.dir).unwrap_or_else(|_| self.dir.clone());
-        let holds_home = dir.to_str().is_none_or(|d| ottospace_core::paths::inside(folder, d));
+        let dir = crate::paths::real(&self.dir).or_else(|| self.dir.to_str().map(str::to_string));
+        let holds_home = dir.is_none_or(|d| ottospace_core::paths::inside(folder, &d));
         !self.holds(folder) && !holds_home
     }
 
     /// Whether `path` (canonical) is in this home: its keys, pins, journal, policy and runner
     /// config. No job reads or writes there, whatever folder it was given.
     pub(crate) fn holds(&self, path: &str) -> bool {
-        let dir = fs::canonicalize(&self.dir).unwrap_or_else(|_| self.dir.clone());
-        dir.to_str().is_some_and(|d| ottospace_core::paths::inside(d, path))
+        let dir = crate::paths::real(&self.dir).or_else(|| self.dir.to_str().map(str::to_string));
+        dir.is_some_and(|d| ottospace_core::paths::inside(&d, path))
     }
 
     pub(crate) fn policy(&self) -> ottospace_worker_core::policy::Policy {
@@ -135,9 +138,18 @@ pub(crate) fn write_json<T: Serialize + ?Sized>(path: &Path, value: &T) -> Resul
     write_private(path, &json).map_err(|e| format!("{}: {e}", path.display()))
 }
 
+/// Options that make a file 0600 (Windows: the home's DACL, inherited).
+pub(crate) fn private() -> fs::OpenOptions {
+    #[cfg_attr(windows, expect(unused_mut, reason = "no mode on Windows"))]
+    let mut options = fs::OpenOptions::new();
+    #[cfg(unix)]
+    options.mode(0o600);
+    options
+}
+
 pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let tmp = path.with_extension("tmp");
-    let mut file = fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp)?;
+    let mut file = private().write(true).create(true).truncate(true).open(&tmp)?;
     file.write_all(bytes)?;
     file.sync_all()?;
     fs::rename(&tmp, path)
@@ -188,7 +200,11 @@ pub(crate) fn now() -> u64 {
 /// `N` bytes from the system's generator.
 pub(crate) fn random<const N: usize>() -> [u8; N] {
     let mut bytes = [0; N];
-    fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut bytes)).expect("/dev/urandom is readable");
+    #[cfg(unix)]
+    io::Read::read_exact(&mut fs::File::open("/dev/urandom").expect("/dev/urandom"), &mut bytes)
+        .expect("/dev/urandom is readable");
+    #[cfg(windows)]
+    crate::win::random(&mut bytes);
     bytes
 }
 
@@ -251,8 +267,7 @@ mod tests {
         let dir = root.join("worker");
         fs::create_dir_all(&dir).unwrap();
         let home = Home { dir: dir.clone() };
-        let root_c = fs::canonicalize(&root).unwrap();
-        let r = root_c.to_str().unwrap().to_string();
+        let r = crate::paths::real(&root).unwrap();
         let (holds_root, grant_root) = (home.holds(&r), home.may_grant(&r));
         let inner = format!("{r}/worker/runners/claude");
         let (holds_inner, grant_inner) = (home.holds(&inner), home.may_grant(&inner));

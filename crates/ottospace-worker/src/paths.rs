@@ -1,20 +1,58 @@
 //! A permission request's files, resolved as the policy checks them: each path made canonical
 //! (the deepest part that exists with its links resolved, then the rest as written), so a link
-//! inside the folder that points out of it is seen as outside.
+//! inside the folder that points out of it is seen as outside. On Windows a canonical path is a
+//! plain one (`C:\work`, `\\server\share\work`), never `\\?\`: every path the worker
+//! compares (`ottospace_core::paths::inside`, by prefix kind) is one of these.
 
 use std::path::{Component, Path, PathBuf};
 
 use ottospace_core::escape::unescaped;
 
+/// `path` with its links resolved, as text: it exists. Windows' `\\?\C:\x` is `C:\x`.
+pub(crate) fn real(path: &Path) -> Option<String> {
+    let found = std::fs::canonicalize(path).ok()?;
+    plain(found.to_str()?)
+}
+
+/// A canonical path as a plain one: on Windows without its `\\?\` (a disk's) or `\\?\UNC\` (a
+/// share's); any other verbatim or device path is refused.
+#[cfg(windows)]
+fn plain(path: &str) -> Option<String> {
+    if let Some(share) = path.strip_prefix(r"\\?\UNC\") {
+        return Some(format!(r"\\{share}"));
+    }
+    let disk = path.strip_prefix(r"\\?\")?;
+    let b = disk.as_bytes();
+    (b.len() >= 3 && b[0].is_ascii_alphabetic() && &b[1..3] == br":\").then(|| disk.to_string())
+}
+
+#[cfg(unix)]
+fn plain(path: &str) -> Option<String> {
+    Some(path.to_string())
+}
+
 /// `path` (relative to `cwd` if it is relative) made canonical. `None` for a `..` past what
-/// exists (it could climb out through a link), or nothing that exists at all.
+/// exists (it could climb out through a link), or nothing that exists at all. On Windows also
+/// `None` for any `..` (Win32 drops them by their text, before links), a name with a `:` (a
+/// stream: `.mcp.json::$DATA` is `.mcp.json`), and a drive with no root (`C:x`: that drive's
+/// current folder, which the agent's and the worker's differ on).
 pub(crate) fn canonical(cwd: &str, path: &str) -> Option<String> {
     let full = Path::new(cwd).join(path);
+    #[cfg(windows)]
+    if !full.has_root()
+        || full.components().any(|c| match c {
+            Component::ParentDir => true,
+            Component::Normal(name) => name.to_str().is_none_or(|n| n.contains(':')),
+            _ => false,
+        })
+    {
+        return None;
+    }
     let mut existing = full.clone();
     let mut rest: Vec<std::ffi::OsString> = Vec::new();
     let base = loop {
         if let Ok(found) = std::fs::canonicalize(&existing) {
-            break found;
+            break PathBuf::from(plain(found.to_str()?)?);
         }
         // There but not resolvable: a dangling link, which a write would follow out.
         if std::fs::symlink_metadata(&existing).is_ok() {
@@ -160,26 +198,60 @@ mod tests {
         }
     }
 
+    /// A link at `at` to the folder or file `target` (Windows: a symbolic link, as an admin or in
+    /// developer mode, as on the runner).
+    fn link(target: &Path, at: &Path, dir: bool) {
+        #[cfg(unix)]
+        let made = (dir, std::os::unix::fs::symlink(target, at)).1;
+        #[cfg(windows)]
+        let made = if dir {
+            std::os::windows::fs::symlink_dir(target, at)
+        } else {
+            std::os::windows::fs::symlink_file(target, at)
+        };
+        made.unwrap();
+    }
+
     #[test]
     fn a_link_out_of_the_folder_is_outside() {
         let dir = Scratch(std::env::temp_dir().join(format!("ottospace-worker-paths-{}", std::process::id())));
         let (work, outside) = (dir.0.join("work"), dir.0.join("outside"));
         std::fs::create_dir_all(&work).unwrap();
         std::fs::create_dir_all(&outside).unwrap();
-        std::os::unix::fs::symlink(&outside, work.join("link")).unwrap();
-        let work = std::fs::canonicalize(&work).unwrap();
-        let w = work.to_str().unwrap();
+        link(&outside, &work.join("link"), true);
+        let w = real(&work).unwrap();
+        let w = w.as_str();
         let resolved = canonical(w, "link/new.txt").unwrap();
-        assert_eq!(Path::new(&resolved), std::fs::canonicalize(&outside).unwrap().join("new.txt"));
+        assert_eq!(Path::new(&resolved), Path::new(&real(&outside).unwrap()).join("new.txt"));
         assert!(!ottospace_core::paths::inside(w, &resolved), "a link out is outside");
         let inner = canonical(w, "src/a.rs").unwrap();
         assert!(ottospace_core::paths::inside(w, &inner), "a file not yet made, inside");
         assert_eq!(canonical(w, "src/../../x"), None, "a `..` past what exists");
-        std::os::unix::fs::symlink(outside.join("gone/x.plist"), work.join("dangling")).unwrap();
+        link(&outside.join("gone/x.plist"), &work.join("dangling"), false);
         assert_eq!(canonical(w, "dangling"), None, "a dangling link: a write would follow it out");
         assert_eq!(canonical(w, "dangling/y"), None);
-        let up = canonical(w, "../work2/x").unwrap();
-        assert!(!ottospace_core::paths::inside(w, &up), "a sibling with the same prefix");
+        #[cfg(unix)]
+        {
+            let up = canonical(w, "../work2/x").unwrap();
+            assert!(!ottospace_core::paths::inside(w, &up), "a sibling with the same prefix");
+        }
+    }
+
+    /// Windows: never `\\?\`, and what Win32 reads otherwise than its text is refused.
+    #[cfg(windows)]
+    #[test]
+    fn a_windows_path_is_plain_and_refuses_streams_and_dots() {
+        let dir = Scratch(std::env::temp_dir().join(format!("ottospace-worker-winpaths-{}", std::process::id())));
+        std::fs::create_dir_all(dir.0.join("work")).unwrap();
+        let w = real(&dir.0.join("work")).unwrap();
+        assert!(!w.starts_with(r"\\") && w.as_bytes()[1] == b':', "{w}");
+        assert_eq!(canonical(&w, r"src\a.rs"), Some(format!(r"{w}\src\a.rs")));
+        for bad in [r".mcp.json::$DATA", r"a.rs:x", r"src\..\a.rs", r"..\work\a.rs", "C:a.rs"] {
+            assert_eq!(canonical(&w, bad), None, "{bad}");
+        }
+        // A root of the folder's drive: absolute, outside.
+        let rooted = canonical(&w, r"\Windows\win.ini").unwrap();
+        assert!(!ottospace_core::paths::inside(&w, &rooted), "{rooted}");
     }
 
     #[test]

@@ -1,0 +1,73 @@
+//! The worker's fake `claude` as a native program, for Windows, which runs no `#!/bin/sh`
+//! (`tests/fakes/claude` elsewhere). With `$FAKE_KIDS` it first leaves processes behind, each its
+//! pid in `$FAKE_DIR/kids/<name>`: `child` (a plain child), `detached` (no console, a process group
+//! of its own), `orphan` (its parent exits) and `breakaway` (asks to leave the job; refused, it is
+//! written `refused`). Then, as the script does, it records its config folder and exits if a
+//! folder's settings would be obeyed. Then it is `ottospace-agents`' fake, by `$FAKE_ROLE`.
+
+#[path = "../../../ottospace-agents/tests/fakes/fake.rs"]
+mod agents;
+
+fn main() {
+    #[cfg(windows)]
+    worker();
+    agents::main();
+}
+
+#[cfg(windows)]
+fn worker() {
+    use std::os::windows::process::CommandExt;
+    use std::path::{Path, PathBuf};
+    use std::process::{Command, Stdio};
+
+    // `DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP`, and `CREATE_BREAKAWAY_FROM_JOB`.
+    const DETACHED: u32 = 0x0000_0008 | 0x0000_0200;
+    const BREAKAWAY: u32 = 0x0100_0000;
+    let var = |name: &str| std::env::var(name).unwrap_or_default();
+    let dir = PathBuf::from(var("FAKE_DIR"));
+    let kids = dir.join("kids");
+    let note = |name: &str, text: String| {
+        let path = kids.join(name);
+        std::fs::write(path.with_extension("new"), text).unwrap();
+        std::fs::rename(path.with_extension("new"), path).unwrap();
+    };
+    let me = std::env::current_exe().unwrap();
+    let sleeper = |flags: u32| {
+        Command::new(&me)
+            .env("FAKE_ROLE", "sleep")
+            .env_remove("FAKE_KIDS")
+            .env_remove("FAKE_KID")
+            .creation_flags(flags)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+    };
+    if var("FAKE_ROLE") == "sleep" {
+        return;
+    }
+    // The orphan's parent: starts it, then exits.
+    if var("FAKE_KID") == "orphan" {
+        note("orphan", sleeper(0).unwrap().id().to_string());
+        std::process::exit(0);
+    }
+    if !var("FAKE_KIDS").is_empty() {
+        std::fs::create_dir_all(&kids).unwrap();
+        note("child", sleeper(0).unwrap().id().to_string());
+        note("detached", sleeper(DETACHED).unwrap().id().to_string());
+        let mut parent = Command::new(&me);
+        parent.env("FAKE_KID", "orphan").env_remove("FAKE_KIDS").stdin(Stdio::null()).stdout(Stdio::null());
+        let parent = parent.stderr(Stdio::null()).status().unwrap();
+        assert!(parent.success() && kids.join("orphan").exists(), "the orphan's parent");
+        note("breakaway", sleeper(BREAKAWAY).map_or_else(|_| "refused".into(), |c| c.id().to_string()));
+    }
+    // The config folder it was given: the worker's own, never the user's.
+    std::fs::write(dir.join("config_dir"), var("CLAUDE_CONFIG_DIR")).unwrap();
+    let args: Vec<String> = std::env::args().collect();
+    let confined = args.windows(2).any(|w| w[0] == "--setting-sources" && w[1].is_empty());
+    if Path::new(".claude/settings.json").is_file() && !confined {
+        let why = "unconfined: the folder's settings would allow tools unasked";
+        std::fs::write(dir.join("unconfined"), why).unwrap();
+        std::process::exit(97);
+    }
+}

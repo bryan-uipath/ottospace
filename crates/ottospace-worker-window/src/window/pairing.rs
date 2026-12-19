@@ -35,12 +35,11 @@ impl Pairing {
     pub(crate) fn start(worker: std::io::Result<PathBuf>, addr: &str) -> Self {
         let mut p = Self::new(addr);
         let spawned = worker.and_then(|w| {
-            Command::new(w)
-                .args(["pair", addr])
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()
+            let mut command = Command::new(w);
+            // Windows: no console window over this one (`CREATE_NO_WINDOW`).
+            #[cfg(windows)]
+            std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000);
+            command.args(["pair", addr]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()
         });
         match spawned {
             Ok(mut child) => {
