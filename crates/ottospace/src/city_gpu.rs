@@ -433,7 +433,8 @@ impl Boxes {
                 // The fitted camera can cut a tower down. Cache its full height and clip on draw.
                 let b = &uncut[i];
                 let (side, height) = file.inset(place.lines, place.strata.len());
-                let mut inset = Block { kind: Kind::Building, ..*b };
+                // Lit: fog never fades it into the dark (the closed folder's glow is lit too).
+                let mut inset = Block { kind: Kind::Lit(file.status.colour()), ..*b };
                 for axis in [0, 2] {
                     let gap = (b.max[axis] - b.min[axis]) * (1. - side) / 2.;
                     inset.min[axis] += gap;
@@ -978,6 +979,10 @@ impl Gpu {
                 return None;
             }
             inset[4] = inset[4].min(block.max[1]);
+            // Each unit of the plan this many pixels at the building: `MIN_INSET_PX` at the least.
+            let d: f32 = (0..3).map(|k| (block.top()[k] - camera.eye[k]).powi(2)).sum::<f32>().sqrt();
+            let px = height as f32 / (2. * (camera.fov / 2.).tan() * d.max(1e-6));
+            legible(&mut inset, block, MIN_INSET_PX / px);
             (inset[4] > inset[1]).then_some(inset)
         }));
         let solid_count = solid_count + perches.len() as u32;
@@ -1203,6 +1208,20 @@ const SHAFT: f32 = 0.16;
 
 /// A building's roof cap's height: a thin slab, a quarter of its shorter side thick (it scales
 /// with the city's lots), at most a third of its height.
+/// The fewest pixels a side of a change's inset is drawn: smaller, zoomed out, it flickered out.
+const MIN_INSET_PX: f32 = 6.;
+
+/// `inset` grown about its middle to `least` plan units a side and high, never past `block`.
+fn legible(inset: &mut [f32; 21], block: &Block, least: f32) {
+    for axis in [0, 2] {
+        let (lo, hi) = (inset[axis], inset[axis + 3]);
+        let side = (hi - lo).max(least).min(block.max[axis] - block.min[axis]);
+        let mid = ((lo + hi) / 2.).clamp(block.min[axis] + side / 2., block.max[axis] - side / 2.);
+        (inset[axis], inset[axis + 3]) = (mid - side / 2., mid + side / 2.);
+    }
+    inset[4] = inset[4].max(inset[1] + least).min(block.max[1]);
+}
+
 fn cap(block: &Block) -> f32 {
     let side = (block.max[0] - block.min[0]).min(block.max[2] - block.min[2]);
     (side * 0.25).min((block.max[1] - block.min[1]) / 3.)
@@ -1252,6 +1271,19 @@ pub(crate) mod tests {
         assert!((inset[3] - inset[0] - (b.max[0] - b.min[0]) / 2.).abs() < 1e-5);
         assert_eq!(inset[1], b.min[1]);
         assert_eq!(inset[4], uncut[i].max[1]);
+    }
+
+    /// A change's inset too small to see grows to `least` a side, within its building.
+    #[test]
+    fn a_tiny_inset_grows_to_be_seen_within_its_building() {
+        let block = Block { min: [0., 0., 0.], max: [4., 10., 4.], kind: Kind::Building, place: None, district: None };
+        let mut inset = [0f32; 21];
+        (inset[0], inset[1], inset[2], inset[3], inset[4], inset[5]) = (1.9, 0., 1.9, 2.1, 0.1, 2.1);
+        legible(&mut inset, &block, 1.);
+        assert_eq!(inset[..6], [1.5, 0., 1.5, 2.5, 1., 2.5]);
+        // Never past its building.
+        legible(&mut inset, &block, 20.);
+        assert_eq!(inset[..6], [0., 0., 0., 4., 10., 4.]);
     }
 
     /// Renders made-up repositories and writes each into the folder `CITY_PICTURE` names, as a
