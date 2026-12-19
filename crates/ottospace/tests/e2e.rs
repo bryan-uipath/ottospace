@@ -23837,6 +23837,46 @@ fn a_double_tap_of_cmd_returns_and_a_shortcut_does_not() {
     assert_eq!(send(double), 1);
 }
 
+/// With `ask` on, ⌘⌘ says anything: Ask listens, a second ⌘⌘ asks the words heard, and the
+/// dispatcher's answer is said. It never returns, nor brings the window forward.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_double_tap_of_cmd_says_anything_into_ask() {
+    use std::os::unix::fs::PermissionsExt;
+    let fixture = support::temp(&format!("ottospace-e2e-say-fixture-{}", std::process::id()));
+    std::fs::write(&fixture, "{\"after_ms\":50,\"settled\":\"what is next?\"}\n").unwrap();
+    let router = support::temp(&format!("ottospace-e2e-say-router-{}", std::process::id()));
+    let script = "#!/bin/sh\ncase \"$(cat)\" in\n  *'<words>what is next?</words>'*) echo '{\"do\":\"reply\",\"task\":null,\"text\":\"Nothing waits.\"}' ;;\n  *) echo 'no' ;;\nesac\n";
+    std::fs::write(&router, script).unwrap();
+    std::fs::set_permissions(&router, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let env = [
+        ("OTTOSPACE_FEATURES", "ask"),
+        ("OTTOSPACE_DICTATE_FIXTURE", fixture.to_str().unwrap()),
+        ("OTTOSPACE_SAY", router.to_str().unwrap()),
+    ];
+    let otto = Otto::launch_with("say-anything", &env);
+    let double = |at: u64| {
+        let taps = json!([{"at": at, "cmd": true}, {"at": at + 80, "cmd": false}, {"at": at + 200, "cmd": true}, {"at": at + 270, "cmd": false}]);
+        otto.call(json!({"cmd": "modifier_flags", "changes": taps}))
+    };
+    let on = double(1000);
+    assert_eq!(on["counts"]["double_cmds"], 1);
+    let dictation = &on["state"]["dictation"];
+    assert_eq!((&dictation["target"], &dictation["press"]), (&json!("ask"), &json!("hands_free")), "{dictation}");
+    assert!(!on["ask_bar"].is_null(), "Ask opened");
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!otto.call(json!({"cmd": "state"})).to_string().contains("what is next"), "the words reached the state");
+    double(3000);
+    let said = otto.wait_for("the dispatcher's reply", |o| {
+        let ask = o.call(json!({"cmd": "state"}))["ask_bar"].clone();
+        (ask["said"] == "Nothing waits.").then_some(ask)
+    });
+    assert_eq!(said["waiting"], false, "{said}");
+    drop(otto);
+    let _ = std::fs::remove_file(&fixture);
+    let _ = std::fs::remove_file(&router);
+}
+
 /// A change of the displays (a laptop taken off its monitors) has the shell kick GPUI to draw
 /// again, by GPUI's own `windowDidChangeScreen:` and `displayLayer:`, and the window goes on
 /// drawing after it. A test cannot unplug a display, so its display link never breaks here:

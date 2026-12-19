@@ -695,6 +695,8 @@ fn listen_double_cmd() -> Option<String> {
     if config::get().settings.return_double_cmd == Some(false) || std::env::var_os("OTTOSPACE_E2E").is_some() {
         return None;
     }
+    // In ottospace's own windows too, Accessibility or not.
+    ottospace_mac::modifiers::listen_here();
     match ottospace_mac::modifiers::listen() {
         Ok(()) => DOUBLE_CMD.store(true, Relaxed),
         Err(err) => return Some(format!("⌘⌘ is off: {err}")),
@@ -703,10 +705,16 @@ fn listen_double_cmd() -> Option<String> {
 }
 
 /// The return keys that work, as the status bar and ⌘/ name them: `⌘⌘ or F18`. None: none.
-fn return_keys() -> Option<String> {
-    let double = DOUBLE_CMD.load(Relaxed).then_some("⌘⌘");
+/// With `ask` on, ⌘⌘ says anything instead (`say_keys`).
+fn return_keys(ask: bool) -> Option<String> {
+    let double = (DOUBLE_CMD.load(Relaxed) && !ask).then_some("⌘⌘");
     let keys: Vec<&str> = double.into_iter().chain(RETURN_KEY.get().map(String::as_str)).collect();
     (!keys.is_empty()).then(|| keys.join(" or "))
+}
+
+/// Say anything's key, as ⌘/ names it: ⌘⌘ while it is listened for and `ask` is on.
+fn say_keys(ask: bool) -> Option<String> {
+    (ask && DOUBLE_CMD.load(Relaxed)).then(|| "⌘⌘".into())
 }
 
 /// The window while it fills its display, in Accessibility's coordinates.
@@ -1945,10 +1953,6 @@ impl Workspace {
                     {
                         let at = point(px(pinch.x as f32), px(pinch.y as f32));
                         this.pinch(at, pinch.magnification as f32, Origin::User, window, cx);
-                    }
-                    // In front, the listener hears no release: a ⌘ still down then is forgotten.
-                    if window.is_window_active() && std::env::var_os("OTTOSPACE_E2E").is_none() {
-                        this.cmd_taps = Default::default();
                     }
                     this.comment_tick(window, cx);
                     if hotkey::take_capture() && !covered {
@@ -3429,13 +3433,23 @@ impl Workspace {
         }
     }
 
-    /// The user's modifier changes in another app: a double ⌘ returns, as the return key.
+    /// The user's modifier changes: a double ⌘ says anything (`ask`), else returns, as the return
+    /// key. Saying never brings ottospace forward.
     fn modifier_changes(&mut self, changes: Vec<double_cmd::Flags>, window: &Window, cx: &mut Context<Self>) {
         let taps = self.cmd_taps.run(changes);
-        if taps > 0 {
-            self.double_cmds += taps as u64;
-            self.key_used(Binding::ReturnKey);
-            self.return_to_ottospace(window, cx);
+        // In ottospace's own window ⌘⌘ only says: returning there does nothing.
+        if !self.on(Feature::Ask) && window.is_window_active() {
+            return;
+        }
+        for _ in 0..taps {
+            self.double_cmds += 1;
+            if self.on(Feature::Ask) {
+                self.key_used(Binding::SayAnything);
+                self.dictate_say(now_ms(), window, cx);
+            } else {
+                self.key_used(Binding::ReturnKey);
+                self.return_to_ottospace(window, cx);
+            }
         }
     }
 
@@ -10826,7 +10840,7 @@ Open the conversation (⌘⇧R)"
     fn render_status(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let color = theme::accent(self.model.mode());
         // Name the return key only if it works: a wrong hint strands the user in the app.
-        let app_hint = match return_keys() {
+        let app_hint = match return_keys(self.on(Feature::Ask)) {
             Some(keys) => format!("{keys} returns"),
             None => "click to return".to_string(),
         };

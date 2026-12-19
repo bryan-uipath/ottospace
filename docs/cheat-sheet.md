@@ -111,6 +111,7 @@ ottospace            # opens on the Repos list
 | Type in the app | Click its pane. The status bar turns `APP`; ottospace keys stop |
 | Scroll the app | Wheel or trackpad over its pane: it enters the app (`APP`), as a click does, and the scroll reaches it |
 | Come back | Click ottospace itself, ⌘⌘, or F18 |
+| Say anything (`ask`) | ⌘⌘, talk, ⌘⌘: Ask hears it, from any app |
 | Give the window back to macOS | Come back to ottospace first, then ⌘W on its pane: the window returns to where it was |
 | Find a window lost off screen | `ottospace rescue` in a terminal, or Developer ▸ Bring All Windows Back |
 
@@ -282,7 +283,7 @@ setting takes its default.
 
 `features`: [feature flags](reference.md#features), each `true` or `false`; ⌘⇧P ▸ Features… writes them. A flag is temporary and about readiness; a preference is a normal setting.
 
-`capture_key`: the key that captures the pane in use (`"off"` for none). `return_double_cmd`: `false` turns ⌘⌘ off. `return_caps_lock`: `true` makes Caps Lock the return key while ottospace runs. `capture`: `keep_images` `false` writes no picture; `ax` `false` reads no accessibility tree for a capture.
+`capture_key`: the key that captures the pane in use (`"off"` for none). `return_double_cmd`: `false` turns ⌘⌘ off (return, or say anything with `ask`). `return_caps_lock`: `true` makes Caps Lock the return key while ottospace runs. `capture`: `keep_images` `false` writes no picture; `ax` `false` reads no accessibility tree for a capture.
 
 The Calendar section (at the rail's foot under the divider, with Skills and Marks, only while `calendar_ics` is set) draws a day as Outlook's day view: blocks as tall as they last, overlaps side by side, over an hour free pressed into a band (`2 h free`), all-day events in a strip at the top, and now's line across in the accent colour with the time; it opens with now in view, and ⌘⌃E starts on the meeting that runs (else the next); `‹ ›` in its header (← → in list mode) go a day back and on, 7 each way, `Today` (`t`) comes back; ↵ or `Join` opens a meeting's link. Its rail cell has an amber dot near a meeting, a filled badge while its notice stands.
 
