@@ -2040,10 +2040,12 @@ The MCP tool and control command `city_focus` take a pane ID, a checkout-relativ
 (empty for an overview) and an optional `trail` of up to 8 newline-separated file paths.
 The numbered list preserves repeated frames. Each request replaces the trail. No source is read.
 
-Option-click a building to face its roof, or zoom in over it. Read across in source order.
-Purple marks types, cyan functions, gold branches and loops, mint calls and pink exits.
-Each row nests inside the one above. Double-click a scope to open its lines.
-A changed file shows separate red deletion and green addition strips above the scopes.
+Option-click a building or zoom in to face its roof. Width follows line count in source order.
+Purple marks types and implementations, cyan marks functions and methods.
+Click a section and choose **Read** to see the file there, with those lines highlighted.
+Double-click a section to open its lines in a viewer.
+**Back** restores the roof. Click a folder in the path to fly to its district.
+The red and green strips above the sections show deletions and additions in the reviewed revision.
 Click a strip to open its hunk. Deletions sit at the next surviving line or the end.
 **Reset view** returns to the city. Option-click a folder to frame its district.
 
