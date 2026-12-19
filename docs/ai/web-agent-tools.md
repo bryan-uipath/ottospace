@@ -15,7 +15,7 @@ acts (`agent-mode.md`, "Web panes: See").
 - Profiles are the auth boundary: per profile, the user says whether agents may use it and
   whether DevTools are open to them. The logins the user puts in a profile are what an agent in
   it can use.
-- **Develop on loopback needs no ask**: a page on this Mac (`localhost`, `*.localhost`, `127.x`,
+- **Develop on loopback needs no ask** from ottospace: a page on this Mac (`localhost`, `*.localhost`, `127.x`,
   `::1`: `ax_web`'s own test, by name, never a DNS answer) in a profile at `devtools: local` takes
   `web_eval` at See and act.
 
@@ -53,7 +53,7 @@ acts (`agent-mode.md`, "Web panes: See").
 | Tool | Needs | What it does |
 |---|---|---|
 | `app_read` `root`, `query` | See | One subtree: by `ref`, or the first node of a role and name. |
-| `web_console` | See | The pane's last errors and warnings (`Runtime.consoleAPICalled`, `Log.entryAdded`, `Runtime.exceptionThrown`), a ring per page, capped; emptied when the profile or grant changes, nothing kept while Off. |
+| `web_console` | See and act | The pane's last errors and warnings (`Runtime.consoleAPICalled`, `Log.entryAdded`, `Runtime.exceptionThrown`), a ring per page, capped; emptied when the profile or grant changes, nothing kept while Off. |
 | `web_wait` | See | Until text shows, a `ref` exists, or the network is quiet for N ms; a timeout. |
 | `web_open` | profile not `off` | A web pane in the task's own workspace, never focused; the address as `web_go` allows; `profile` default `default`. |
 | `web_network` | See and act | Requests by URL pattern: method, status, type, timing, size; URLs without query or fragment (as `captured.url`) below Develop. `Authorization`, `Cookie`, `Set-Cookie` always dropped. Bodies (capped) only for a request made while its document was under Develop, dropped on navigation or a grant change. |
@@ -65,7 +65,8 @@ at each call, so a page that leaves loopback loses it.
 Every reply that carries page content is `captured`, `untrusted: true`, as `app_read`'s. Every
 call is an `AppUsed` row in the task's conversation. MCP: `web_open`, `web_network` and `web_eval`
 join `MCP_ACTS`: ottospace asks nothing on loopback, but the CLI asks per its own mode, as for the
-five acts.
+five acts (the owner's call, 2026-12-19). `web_console` is at See and act, as `web_network`: what a
+page logs may carry a token (the owner's call).
 
 Not built: `web_storage`. Under Develop, `web_eval` sets local storage; elsewhere, reading cookies
 through DevTools reads HttpOnly session tokens, for little gain.
