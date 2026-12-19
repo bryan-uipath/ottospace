@@ -1981,6 +1981,24 @@ fn rename_from_a_menu_beside_the_new_task_types_the_name() {
     assert_eq!(reply["state"]["compose"], "half");
 }
 
+/// `task_rename`: a client names a task at once (an agent asked by voice), cut to 40
+/// characters; empty gives the title back; an unknown id is refused.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_client_renames_a_task() {
+    let otto = Otto::launch("task-rename-socket");
+    otto.call(json!({"cmd": "task_add", "title": "hi, can you look at the made-up thing", "state": "needs_you"}));
+    let task = |r: &Value| r["state"]["tasks"]["list"][0].clone();
+    let t = task(&otto.call(json!({"cmd": "task_rename", "id": 1, "name": "Snooze focus"})));
+    assert_eq!((t["name"].as_str(), t["renamed"].as_bool()), (Some("Snooze focus"), Some(true)), "{t}");
+    let t = task(&otto.call(json!({"cmd": "task_rename", "id": 1, "name": "x".repeat(60)})));
+    assert_eq!(t["name"].as_str().map(|n| n.chars().count()), Some(40), "{t}");
+    let t = task(&otto.call(json!({"cmd": "task_rename", "id": 1, "name": ""})));
+    assert_eq!(t["name"], Value::Null, "{t}");
+    let refused = otto.raw(&json!({"cmd": "task_rename", "id": 9, "name": "abc"}).to_string());
+    assert_eq!((&refused["ok"], &refused["error"]), (&json!(false), &json!("no task 9")), "{refused}");
+}
+
 /// A right click on a task's row: Rename types its name in the row; ↵ keeps it, drawn with
 /// `task_names` off; empty gives the title back.
 #[test]

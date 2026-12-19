@@ -4162,6 +4162,7 @@ impl Workspace {
                 | Request::TaskSnooze { id, .. }
                 | Request::TaskHold { id }
                 | Request::TaskDismiss { id }
+                | Request::TaskRename { id, .. }
                     if self.model.tasks.get(id).is_none() =>
                 {
                     failure = Some(format!("no task {id}"));
@@ -4173,6 +4174,7 @@ impl Workspace {
                 }
                 Request::TaskHold { id } => Some(Action::TaskHold { id }),
                 Request::TaskDismiss { id } => Some(Action::TaskDismiss { id }),
+                Request::TaskRename { id, name } => Some(Action::TaskName { id, name }),
                 Request::TaskList => {
                     self.dispatch(Action::Tick { now: now_ms() }, Origin::Socket, window, cx);
                     let _ = reply.send(serde_json::json!({ "ok": true, "inbox": self.inbox() }).to_string());

@@ -1427,6 +1427,12 @@ pub enum Action {
     TaskDismiss {
         id: TaskId,
     },
+    /// Name task `id` at once, as typed in its row (`task_rename`): an agent's rename, e.g. said
+    /// by voice. Empty: its title again.
+    TaskName {
+        id: TaskId,
+        name: String,
+    },
     /// Take back the last snooze, hold or dismiss.
     TaskUndo,
     /// Snooze, hold or dismiss a task with the buttons on its row (the mouse). As `TaskSnooze`
@@ -3874,6 +3880,7 @@ impl Action {
             | Action::TaskSnooze { .. }
             | Action::TaskHold { .. }
             | Action::TaskDismiss { .. }
+            | Action::TaskName { .. }
             | Action::TaskUndo
             | Action::TaskGo { .. }
             | Action::SpaceSelect { .. }
@@ -4649,6 +4656,7 @@ impl Action {
             | Action::TaskSnooze { .. }
             | Action::TaskHold { .. }
             | Action::TaskDismiss { .. }
+            | Action::TaskName { .. }
             | Action::TaskUndo
             | Action::RowSnooze { .. }
             | Action::RowHold { .. }
@@ -8712,6 +8720,7 @@ impl Model {
             Action::TaskSnooze { id, until } => self.tasks.snooze(id, until),
             Action::TaskHold { id } => self.tasks.hold(id),
             Action::TaskDismiss { id } => self.dismiss(id, None, effects),
+            Action::TaskName { id, name } => self.task_rename(id, &name),
             Action::TaskUndo => self.later_undo(),
             Action::RowSnooze { id, until } => self.row_move(id, Moved::Snoozed, |tasks| tasks.snooze(id, until)),
             Action::RowHold { id } => self.row_move(id, Moved::Held, |tasks| tasks.hold(id)),
@@ -16008,6 +16017,7 @@ mod tests {
         Action::TaskSnooze { .. },
         Action::TaskHold { .. },
         Action::TaskDismiss { .. },
+        Action::TaskName { .. },
         Action::TaskUndo,
         Action::RowSnooze { .. },
         Action::RowHold { .. },
@@ -16589,6 +16599,7 @@ mod tests {
             Action::TaskSnooze { id: 1, until: 0 },
             Action::TaskHold { id: 1 },
             Action::TaskDismiss { id: 1 },
+            Action::TaskName { id: 1, name: "n".into() },
             Action::TaskUndo,
             Action::TaskGo { id: None },
             Action::TabPlace { tab: None, at: TabAt::End(Owner::Home) },

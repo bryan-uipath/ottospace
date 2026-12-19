@@ -1677,6 +1677,7 @@ const MAKERS: &[Make] = &[
     |g| Action::TaskSnooze { id: g.task(), until: g.time() },
     |g| Action::TaskHold { id: g.task() },
     |g| Action::TaskDismiss { id: g.task() },
+    |g| Action::TaskName { id: g.task(), name: g.text() },
     |_| Action::TaskUndo,
     |g| Action::RowSnooze { id: g.task(), until: g.time() },
     |g| Action::RowHold { id: g.task() },
