@@ -1,6 +1,6 @@
 //! The worker's policy (`plan.md` §5): a ceiling only its local user changes. Grants start at
 //! none. `Policy::decide` answers each request: a job's start, a runner's permission request, a
-//! change of the policy. What nothing on this machine enforces is refused or asked locally.
+//! change of the policy. What nothing on this machine enforces is refused or asked on the main.
 
 use std::path::Path;
 
@@ -11,7 +11,7 @@ use crate::Origin;
 
 const MINUTE: u64 = 60_000;
 const HOUR: u64 = 60 * MINUTE;
-/// A disconnected job runs this long, by default (attended; plan: 8 h is a dedicated one's).
+/// A disconnected job runs this long, by default (plan: 8 h waits for a dedicated account, Later).
 pub const OFFLINE_LIMIT: u64 = HOUR;
 /// The longest `offline_limit` the editor takes.
 pub const MAX_OFFLINE_LIMIT: u64 = 24 * HOUR;
@@ -50,20 +50,11 @@ pub struct Folder {
 #[serde(rename_all = "snake_case")]
 pub enum Shell {
     Off,
-    /// Each command asked on the worker.
+    /// Each command asked: on the main if `main_approves_shell`, else on the worker.
     #[default]
     Ask,
+    /// Unasked: only inside a sandbox.
     Allowed,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Mode {
-    /// Someone is at the worker: local questions are asked.
-    #[default]
-    Attended,
-    /// Nobody is: shell jobs go on while it is locked.
-    Dedicated,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -71,11 +62,13 @@ pub enum Mode {
 pub struct Policy {
     pub folders: Vec<Folder>,
     pub shell: Shell,
+    /// The worker's user lets the main approve each command (`Shell::Ask`). Unsandboxed, one runs
+    /// as the user, with the account's reach: so only a local grant (pairing's *Allow*, the window).
+    pub main_approves_shell: bool,
     /// Bundle ids the agent may drive.
     pub apps: Vec<String>,
     /// For the agent's children.
     pub network: bool,
-    pub mode: Mode,
     /// Milliseconds a job runs with no `Renew` before it is interrupted, then killed.
     pub offline_limit: u64,
     /// Bumped by each change: a job and an answer name the one they were chosen under.
@@ -87,9 +80,10 @@ impl Default for Policy {
         Self {
             folders: Vec::new(),
             shell: Shell::Ask,
+            // Shown checked on the pairing screen: *Allow* there is the grant.
+            main_approves_shell: true,
             apps: Vec::new(),
             network: true,
-            mode: Mode::Attended,
             offline_limit: OFFLINE_LIMIT,
             rev: 0,
         }
@@ -169,6 +163,8 @@ pub enum Why {
     Locked,
     /// A local question with nobody to answer it.
     NobodyHere,
+    /// A read-only folder while a shell, which no sandbox confines, could write it.
+    ReadOnlyShell,
     /// A restriction this machine cannot enforce is refused, never shown as on.
     Unenforced,
     Invalid(&'static str),
@@ -190,6 +186,7 @@ impl Why {
             Self::Network => "the network is off",
             Self::Locked => "app control pauses while the screen is locked",
             Self::NobodyHere => "nobody is at this machine to answer",
+            Self::ReadOnlyShell => "a read-only folder needs the shell off: nothing here confines a command",
             Self::Unenforced => "nothing on this machine enforces that yet",
             Self::Invalid(why) => why,
         }
@@ -242,9 +239,11 @@ impl Policy {
             Tool::Files { .. } => Decision::Deny(Why::ReadOnly),
             Tool::Shell => match self.shell {
                 Shell::Off => Decision::Deny(Why::ShellOff),
+                // The main's user decides each command, as the worker's user let it.
+                Shell::Ask if self.main_approves_shell => Decision::AskMain,
                 Shell::Ask => Decision::AskLocal,
-                // Unconfined, a command reaches past every folder: its user decides.
-                Shell::Allowed if !host.sandbox => Decision::AskLocal,
+                // Unasked and unconfined would reach past every folder.
+                Shell::Allowed if !host.sandbox => Decision::Deny(Why::Unenforced),
                 Shell::Allowed => Decision::AskMain,
             },
             Tool::Network if self.network => Decision::AskMain,
@@ -292,6 +291,13 @@ impl Policy {
             if f.bypass && !host.sandbox {
                 return Err(Why::Unenforced);
             }
+            // Unconfined, a command could write it: only the file tools' checks would hold.
+            if !f.write && self.shell != Shell::Off && !host.sandbox {
+                return Err(Why::ReadOnlyShell);
+            }
+        }
+        if self.shell == Shell::Allowed && !host.sandbox {
+            return Err(Why::Unenforced);
         }
         if self.apps.iter().any(|a| never(a)) {
             return Err(Why::Invalid("password managers and system settings are never allowed"));
@@ -321,6 +327,9 @@ impl Policy {
         lines.push(
             match self.shell {
                 Shell::Off => "shell: off",
+                Shell::Ask if self.main_approves_shell => {
+                    "Let the Mac approve shell commands. They run as you, with your account's access."
+                }
                 Shell::Ask => "shell: each command asked here",
                 Shell::Allowed => "shell: allowed",
             }
@@ -328,10 +337,6 @@ impl Policy {
         );
         lines.push(if self.apps.is_empty() { "apps: none".into() } else { format!("apps: {}", self.apps.join(", ")) });
         lines.push(format!("network: {}", if self.network { "on" } else { "off" }));
-        lines.push(match self.mode {
-            Mode::Attended => "attended".into(),
-            Mode::Dedicated => "dedicated".into(),
-        });
         lines.push(match self.offline_limit {
             ms if ms < MINUTE => format!("offline limit: {} s", ms / 1_000),
             ms => format!("offline limit: {} min", ms / MINUTE),
@@ -378,14 +383,20 @@ mod tests {
         Folder { alias: alias.into(), path: at(alias), write, bypass: false }
     }
 
+    /// A read-only folder, so the shell off.
     fn policy() -> Policy {
-        Policy { folders: vec![folder("app", true), folder("docs", false)], ..Policy::default() }
+        Policy { folders: vec![folder("app", true), folder("docs", false)], shell: Shell::Off, ..Policy::default() }
+    }
+
+    /// Both folders read and write, the shell asked.
+    fn shell_on() -> Policy {
+        Policy { folders: vec![folder("app", true), folder("docs", true)], ..Policy::default() }
     }
 
     #[test]
     fn grants_start_at_none() {
         let p = Policy::default();
-        assert_eq!((p.folders.len(), p.apps.len(), p.shell, p.mode), (0, 0, Shell::Ask, Mode::Attended));
+        assert_eq!((p.folders.len(), p.apps.len(), p.shell), (0, 0, Shell::Ask));
         assert_eq!(p.offline_limit, OFFLINE_LIMIT);
         let start = Request::Start { alias: "app", mode: None, policy_rev: 0, data: DATA };
         assert_eq!(p.decide(&start, MAIN, HERE), Decision::Deny(Why::Alias));
@@ -394,11 +405,11 @@ mod tests {
     #[test]
     fn every_change_from_a_main_is_refused() {
         let mut p = policy();
-        let wider = Policy { shell: Shell::Allowed, ..p.clone() };
+        let wider = shell_on();
         assert_eq!(p.change(wider.clone(), MAIN, HERE, DATA), Err(Why::FromMain));
         assert_eq!(p.rev, 0);
         assert_eq!(p.change(wider, Origin::Local, HERE, DATA), Ok(1));
-        assert_eq!(p.shell, Shell::Allowed);
+        assert_eq!(p.shell, Shell::Ask);
     }
 
     #[test]
@@ -440,17 +451,51 @@ mod tests {
         assert_eq!(p.change(no_net, Origin::Local, Host { sandbox: true, ..HERE }, DATA), Ok(1));
     }
 
+    /// The agent runs as the user: each command is the main's to allow, headless or not; unasked
+    /// needs a sandbox.
     #[test]
-    fn an_unconfined_shell_is_asked_here_and_headless_denied() {
-        let p = Policy { shell: Shell::Allowed, ..policy() };
+    fn the_shell_is_asked_on_the_main() {
+        let p = shell_on();
+        let app = at("app");
+        let shell = Request::Tool { alias: "app", bound: &app, tool: Tool::Shell };
+        assert_eq!(p.decide(&shell, MAIN, HERE), Decision::AskMain);
+        assert_eq!(p.decide(&shell, MAIN, Host { local_ui: false, ..HERE }), Decision::AskMain);
+        let allowed = Policy { shell: Shell::Allowed, ..shell_on() };
+        assert_eq!(allowed.decide(&shell, MAIN, HERE), Decision::Deny(Why::Unenforced));
+        assert_eq!(allowed.decide(&shell, MAIN, Host { sandbox: true, ..HERE }), Decision::AskMain);
+        let mut q = shell_on();
+        assert_eq!(q.change(allowed, Origin::Local, HERE, DATA), Err(Why::Unenforced), "not shown as on");
+        let off = Policy { shell: Shell::Off, ..shell_on() };
+        assert_eq!(off.decide(&shell, MAIN, HERE), Decision::Deny(Why::ShellOff));
+    }
+
+    /// Off, the main is never asked: the worker's user is (headless: denied). Only that user
+    /// turns it on.
+    #[test]
+    fn only_the_workers_user_lets_the_main_approve_commands() {
+        let mut p = Policy { main_approves_shell: false, ..shell_on() };
         let app = at("app");
         let shell = Request::Tool { alias: "app", bound: &app, tool: Tool::Shell };
         assert_eq!(p.decide(&shell, MAIN, HERE), Decision::AskLocal);
-        assert_eq!(p.decide(&shell, MAIN, Host { sandbox: true, ..HERE }), Decision::AskMain);
         let headless = Host { local_ui: false, ..HERE };
         assert_eq!(p.decide(&shell, MAIN, headless), Decision::Deny(Why::NobodyHere));
-        let off = Policy { shell: Shell::Off, ..policy() };
-        assert_eq!(off.decide(&shell, MAIN, HERE), Decision::Deny(Why::ShellOff));
+        assert_eq!(p.change(shell_on(), MAIN, HERE, DATA), Err(Why::FromMain));
+        assert!(!p.main_approves_shell);
+        assert_eq!(p.change(shell_on(), Origin::Local, HERE, DATA), Ok(1));
+        assert_eq!(p.decide(&shell, MAIN, headless), Decision::AskMain);
+    }
+
+    /// A command could write a read-only folder: one needs the shell off, or a sandbox.
+    #[test]
+    fn a_read_only_folder_needs_the_shell_off() {
+        let mut p = policy();
+        let asked = Policy { shell: Shell::Ask, ..policy() };
+        assert_eq!(p.change(asked.clone(), Origin::Local, HERE, DATA), Err(Why::ReadOnlyShell));
+        assert_eq!(p.change(asked.clone(), Origin::Local, Host { sandbox: true, ..HERE }, DATA), Ok(1));
+        // Saved before this rule: a start is refused.
+        let start = Request::Start { alias: "app", mode: None, policy_rev: 0, data: DATA };
+        assert_eq!(Policy { rev: 0, ..asked }.decide(&start, MAIN, HERE), Decision::Deny(Why::ReadOnlyShell));
+        assert_eq!(policy().decide(&start, MAIN, HERE), Decision::Allow);
     }
 
     #[test]
@@ -566,8 +611,11 @@ mod tests {
     fn its_lines_say_what_it_allows() {
         let lines = policy().lines();
         assert_eq!(lines[0], format!("folder app: {} (read and write)", at("app")));
-        assert_eq!(lines[2], "shell: each command asked here");
-        assert_eq!(Policy::default().lines()[0], "no folders");
+        assert_eq!(lines[2], "shell: off");
+        let ask = "Let the Mac approve shell commands. They run as you, with your account's access.";
+        assert_eq!(Policy::default().lines()[..2], ["no folders", ask]);
+        let here = Policy { main_approves_shell: false, ..Policy::default() };
+        assert_eq!(here.lines()[1], "shell: each command asked here");
     }
 
     /// Random policies, requests and origins: a main never changes the policy, nobody is asked
@@ -586,12 +634,18 @@ mod tests {
                     0 => {
                         let mut new = before.clone();
                         new.shell = [Shell::Off, Shell::Ask, Shell::Allowed][r.below(3) as usize];
+                        new.main_approves_shell = r.coin();
                         new.network = r.coin();
                         new.folders.iter_mut().for_each(|f| f.bypass = r.coin());
                         let res = p.change(new, origin, host, DATA);
                         assert!(origin == Origin::Local || res == Err(Why::FromMain), "seed {seed} step {step}");
                         assert_eq!(p.rev, before.rev + u64::from(res.is_ok()), "seed {seed} step {step}");
                         assert!(res.is_ok() || p == before, "seed {seed} step {step}");
+                        let ro = p.folders.iter().any(|f| !f.write);
+                        assert!(
+                            res.is_err() || host.sandbox || !ro || p.shell == Shell::Off,
+                            "seed {seed} step {step}"
+                        );
                         continue;
                     }
                     1 => {
@@ -610,7 +664,8 @@ mod tests {
                         let bound = at(["app", "docs"][r.below(2) as usize]);
                         let d = p.decide(&Request::Tool { alias, bound: &bound, tool }, origin, host);
                         assert!(p.folder(alias).is_some_and(|f| f.path == bound) || matches!(d, Decision::Deny(_)));
-                        if tool == Tool::Shell && !host.sandbox {
+                        let main_asked = p.shell == Shell::Ask && p.main_approves_shell;
+                        if tool == Tool::Shell && !main_asked && !host.sandbox {
                             assert_ne!(d, Decision::AskMain, "seed {seed} step {step}");
                         }
                         if let Tool::Files { path, write } = tool {
