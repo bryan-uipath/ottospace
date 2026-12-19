@@ -18163,18 +18163,47 @@ fn the_page_says_it_crashed_and_the_users_reload_opens_it_again() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_new_task_box_page_types_picks_and_starts() {
+    check_task_box(false);
+}
+
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_new_task_page_with_a_native_field_types_picks_and_starts() {
+    check_task_box(true);
+}
+
+fn check_task_box(native: bool) {
     let Some(bin) = web_bin() else { return };
-    let (root, _record, mut env) = native_setup("task-box-page", &[], &[("OTTOSPACE_E2E_WEB", "1")]);
+    let name = if native { "task-box-native" } else { "task-box-page" };
+    let (root, _record, mut env) = native_setup(name, &[], &[("OTTOSPACE_E2E_WEB", "1")]);
+    if native {
+        env.push(("OTTOSPACE_FEATURES".into(), "native_editing".into()));
+    }
     env.push(("OTTOSPACE_SHELL".into(), "/bin/sh".into()));
     let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
-    let otto = launch_web(&bin, "task-box-page", &env);
+    let otto = launch_web(&bin, name, &env);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
     otto.user_key("cmd-n");
     let page = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["task_box_page"].clone();
     otto.wait_for("the box's page shown", |o| (page(o)["shown"] == true).then_some(()));
     let typed = otto.user_key("f i x space i t");
     assert_eq!((&typed["mode"], &typed["field"]["text"]), (&json!("compose"), &json!("fix it")), "{typed}");
-    assert_eq!(page(&otto)["foot"]["draft"], true);
+    assert_eq!(page(&otto)["foot"]["draft"], !native);
+    if native {
+        let height = |o: &Otto| page(o)["native_height"].as_u64();
+        let one = height(&otto).unwrap();
+        let selected = otto.user_key("shift-left");
+        assert_eq!(selected["field"]["selected"], "t");
+        let ime = otto.call(json!({"cmd":"input_method","mark":"に","selected":[1,1]}));
+        assert_eq!(ime["ok"], true, "{ime}");
+        assert_eq!(otto.drawn()["field"]["marked"], json!([5, 6]));
+        otto.call(json!({"cmd":"input_method","commit":"日\nsecond"}));
+        otto.wait_for("two native lines", |o| height(o).filter(|h| *h > one));
+        assert_eq!(otto.drawn()["field"]["text"], "fix i日\nsecond");
+        otto.user_key("cmd-a f i x space i t");
+        otto.wait_for("one native line", |o| height(o).filter(|h| *h == one));
+        assert_eq!(otto.drawn()["field"]["text"], "fix it");
+    }
     // Where: its list (no repository, app): app, then no repository. A client's click opens nothing.
     let rects = otto.wait_for("the dropdowns drawn", |o| {
         let state = o.call(json!({"cmd": "state"}));

@@ -697,7 +697,11 @@
       c.appendChild(row);
     }
     const field = el("div", "field");
-    if (f.draft) field.appendChild(draft(f));
+    if (t.native_height) {
+      const slot = ctl(el("otto-text-field"), "talk:field");
+      slot.style.cssText = `flex:1;height:${t.native_height}px`;
+      field.appendChild(slot);
+    } else if (f.draft) field.appendChild(draft(f));
     c.appendChild(field);
     if (t.note) c.appendChild(el("div", "boxnote", t.note));
     const tools = ctl(el("div", "tools"), "compose-edge");
@@ -1404,7 +1408,7 @@
         const left = Math.max(r.left, by.left), right = Math.min(r.right, by.right);
         if (bottom - top > 1 && right - left > 1) out.push([e.dataset.control, left, top, right - left, bottom - top]);
       }
-      post({ t: "controls", rects: out });
+      post({ t: "controls", rects: out, seen: key === "box" ? footSerial : undefined });
       caret();
     });
   }
