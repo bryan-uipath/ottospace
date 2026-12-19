@@ -49,13 +49,15 @@ fn connect() -> Option<std::fs::File> {
     /// `SECURITY_IDENTIFICATION`.
     const IDENTIFY: u32 = 0x0001_0000;
     let name = std::fs::read_to_string(home().join("control.pipe")).ok()?;
-    if !name.starts_with(r"\\.\pipe\ottospace-worker-") {
+    // As the worker writes it (`pipe.rs`): the prefix, 32 hex digits.
+    let hex = name.strip_prefix(r"\\.\pipe\ottospace-worker-")?;
+    if hex.len() != 32 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
     let mut open = std::fs::OpenOptions::new();
     open.read(true).write(true).security_qos_flags(IDENTIFY);
     // Every instance busy with another client (`ERROR_PIPE_BUSY`): tried again, briefly.
-    for _ in 0..20 {
+    for _ in 0..40 {
         match open.open(&name) {
             Err(e) if e.raw_os_error() == Some(231) => std::thread::sleep(Duration::from_millis(50)),
             opened => return opened.ok(),

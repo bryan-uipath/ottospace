@@ -380,7 +380,7 @@ pub(crate) mod tests {
     #[test]
     fn a_listed_repositorys_routines_are_read_from_its_folder_and_its_own() {
         let dir = temp("repos");
-        let (home, repo) = (dir.0.join("routines"), dir.0.join("code/app"));
+        let (home, repo) = (dir.0.join("routines"), dir.0.join("code").join("app"));
         let repo_path = repo.to_string_lossy().into_owned();
         let mine = home.join(repo_folder(&repo_path));
         for folder in [&mine, &repo.join(IN_REPO), &home.join("-code-gone")] {
@@ -419,6 +419,7 @@ pub(crate) mod tests {
         std::fs::remove_file(&mine).or_else(|_| std::fs::remove_dir(&mine)).unwrap();
         std::fs::create_dir_all(&mine).unwrap();
         let twin = repo_path.replace(&format!("code{}app", std::path::MAIN_SEPARATOR), "code-app");
+        assert_ne!(twin, repo_path);
         let (listed, broken) = read(&home, &[repo_path.clone(), twin], 0);
         assert!(listed.iter().filter(|r| r.repo.is_some()).all(|r| r.own));
         assert!(broken.iter().any(|b| b.why.starts_with("its folder is named for each of")));
