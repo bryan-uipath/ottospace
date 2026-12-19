@@ -1,0 +1,360 @@
+#!/usr/bin/env python3
+"""Measure synthetic typing to visible echo in private test windows.
+
+Build with scripts/web-bundle --release. Compare --loaded with --lattice
+(same layout with a grid in place of the city) or --loaded --reduce-motion.
+Compare --tasks 200, --agents 200, --skills 200, --repos 200 or --changes 200
+to isolate different pinned sidebar lists.
+Recording requires Screen Recording and several GB of temporary space.
+Use --no-record to measure rendering and Metal waits without capturing pixels.
+
+Times start inside GPUI after the socket and test setup draw. Dispatch measures
+the synchronous key call. Render covers all traced frames, including unrelated
+animation. The *_build, *_sync and trace_start timers are parts of build. Layout runs from the
+built tree to the first root child's prepaint. Shown ends at the first matching ScreenCaptureKit display timestamp
+(60 fps maximum). The stages overlap. Hardware input and scanout are excluded.
+Scheduling uses the first render with terminal output or a fresh New Task
+surface. Only pixel matching checks the actual echo. Capture can affect Metal
+presentation, so compare with --no-record. For New Task, rAF is the page's
+animation callback after the DOM update. Page times use the estimated clock offset.
+"""
+import argparse
+import os
+from pathlib import Path
+import runpy
+import time
+
+chat = runpy.run_path(str(Path(__file__).with_name("chat-latency")))
+shot = chat["shot"]
+
+
+def loaded(inst):
+    turn = Path(inst.root) / "fixtures/turn1.jsonl"
+    turn.write_text(turn.read_text().replace('"_sleep": 8.0', '"_sleep": 180.0'))
+    tree = os.path.join(inst.root, "repos", "app")
+    Path(tree).mkdir(parents=True, exist_ok=True)
+    for n in range(1500):
+        folder = Path(tree) / f"module{n % 40}"
+        folder.mkdir(exist_ok=True)
+        (folder / f"file{n}.rs").write_text("x" * (200 + n))
+    shot.commit_all(inst.root, "repos/app", stage=True)
+    inst.ok({"cmd": "repo_add", "path": tree})
+    inst.wait("repo", lambda: inst.state().get("repos_bar"))
+    inst.ok({"cmd": "task_new", "line": "record the task fill >app"})
+    inst.ok({"cmd": "section", "section": "tasks"})
+    for name in ["task:1", "talk:talk-start"]:
+        chat["click"](inst, *inst.control(name, [0.3, 0.3]))
+    inst.wait("web conversation", lambda: inst.state()["drawer"]["page"]["ready"])
+    inst.wait("populated conversation", lambda: (inst.state()["drawer"]["page"]["rows"] or {}).get("groups", 0) >= 2)
+    inst.ok({"cmd": "key", "keys": "escape", "as": "user"})
+
+
+def git_list(inst, section, rows):
+    repo = Path(inst.root).resolve() / "bench-repo"
+    repo.mkdir()
+    shot.commit_all(inst.root, "bench-repo", stage=True)
+    if section == "repos":
+        # As in e2e's fake_worktree. Include the main checkout in the requested count.
+        for n in range(1, rows):
+            tree = repo.parent / f"checkout-{n}"
+            admin = repo / ".git/worktrees" / tree.name
+            tree.mkdir()
+            admin.mkdir(parents=True)
+            (admin / "HEAD").write_text(f"ref: refs/heads/feature-{n}\n")
+            (admin / "gitdir").write_text(f"{tree}/.git\n")
+            (tree / ".git").write_text(f"gitdir: {admin}\n")
+    else:
+        for n in range(rows):
+            (repo / f"change-{n}.rs").write_text("new file\n")
+    inst.ok({"cmd": "repo_add", "path": str(repo)})
+    inst.wait("repository", lambda: inst.state()["repos_bar"])
+    inst.ok({"cmd": "open_repo", "path": str(repo)})
+    if inst.state()["state"].get("sidebar") != section:
+        inst.ok({"cmd": "section", "section": section, "as": "user"})
+
+    def populated():
+        state = inst.state()
+        bar = state["repos_bar"][0] if section == "repos" else state["changes_bar"]
+        return bar and len(bar["rows"]) == rows
+
+    inst.wait("Git rows", populated)
+    time.sleep(.4)
+    chat["click"](inst, *inst.control("bar:pin", [.5, .5]))
+    time.sleep(.4)
+    x, y, w, h = next(iter(inst.state()["bounds"].values()))
+    chat["click"](inst, x + w / 2, y + h / 2)
+
+
+def visible(folder, keys, stop, bounds, reference):
+    """Bits toggling on every settled w/backspace pair isolate the echo from unrelated animation."""
+    frames = chat["recorded"](folder)
+    spans = [[(t, n) for t, n in frames if a < t < b] for a, b in zip(keys, keys[1:] + [stop])]
+
+    frame = shot.read_frames(folder)[0]
+    x, y, w, h = map(round, bounds)
+    left, right = max(0, x), min(frame["w"], x + w)
+    scanlines = range(max(0, y), min(frame["h"], y + h))
+
+    def pixels(n):
+        data = (folder / f"{n}.bgra").read_bytes()
+        crop = b"".join(data[4*(r*frame["w"]+left):4*(r*frame["w"]+right)] for r in scanlines)
+        return int.from_bytes(crop, "little")
+
+    before = pixels(max(n for t, n in frames if t <= keys[0]))
+    # Ignore the caret moving to the next cell. Require ink distinct from a control key.
+    control = pixels(max(n for t, n in frames if t <= reference))
+    mask = tolerant = -1
+    pairs = 0
+    for insert, erase in zip(spans[::2], spans[1::2]):
+        if not insert or not erase:
+            continue
+        diff = (pixels(insert[-1][1]) ^ before) & ~(pixels(erase[-1][1]) ^ before)
+        diff &= pixels(insert[-1][1]) ^ control
+        if diff:
+            # One delayed pair may still show the previous letter at the next key.
+            tolerant = (tolerant & diff) | mask
+            mask &= diff
+            pairs += 1
+    if pairs >= 5:
+        mask = tolerant
+    # Reject a blinking caret or an isolated pixel.
+    changed = mask.to_bytes(len(scanlines) * (right - left) * 4, "little") if pairs else b""
+    columns = {i % (right - left) for i, pixel in enumerate(memoryview(changed).cast("I")) if pixel}
+    if pairs < 3 or len(columns) < 4:
+        raise shot.Failed("no consistent visible echo")
+
+    # Accept antialiasing noise. Require a transition, so a missed insert cannot time its erase.
+    rows = {}
+    for j, (at, span) in enumerate(zip(keys, spans)):
+        target = before if j % 2 else before ^ mask
+        prev = max(n for t, n in frames if t <= at)
+
+        def matches(n):
+            return ((pixels(n) ^ target) & mask).bit_count() < mask.bit_count() * .2
+
+        if not matches(prev):
+            shown = next((t for t, n in span if matches(n)), None)
+            if shown is not None:
+                rows[at] = shown
+    return rows
+
+
+def report(label, values):
+    if values:
+        print(f"{label:20} {len(values):4}", *[f"{chat['pct'](values, p):7.2f}" for p in (.5, .95, 1)], flush=True)
+
+
+def scheduling(name, keys, stop, frames, events):
+    """Match each key to one candidate frame before the next key, excluding setup draws."""
+    paints = {e["n"]: e["us"] for e in events if e["ev"] == "frame_paint"}
+    candidates = {}
+    # A caret blink can supply a fresh surface before the key's animation callback.
+    pages = [e for e in events if e["ev"] == "p_box" and e.get("sent")]
+    matched = []
+    for at, until in zip(keys, keys[1:] + [stop]):
+        page = next((p for p in pages if at <= p["sent"] < until), None)
+        for frame in frames:
+            start = frame["us"]
+            if start < at or paints.get(frame["n"], until) >= until:
+                continue
+            age = frame.get("compose_age_us")
+            if name == "compose":
+                if age is None or start - age < (page["raf"] if page else at):
+                    continue
+                if page:
+                    matched.append((at, page, start - age))
+            elif not frame.get("output"):
+                continue
+            candidates[at] = frame
+            break
+    if name == "compose":
+        report("dispatch to push", [(p["sent"] - at) / 1000 for at, p, _ in matched])
+        report("push to JS", [(p["in"] - p["sent"]) / 1000 for _, p, _ in matched])
+        report("JS to DOM", [(p["dom"] - p["in"]) / 1000 for _, p, _ in matched])
+        report("DOM to rAF", [(p["raf"] - p["dom"]) / 1000 for _, p, _ in matched])
+        report("rAF to CEF", [(ready - p["raf"]) / 1000 for _, p, ready in matched])
+        report("dispatch to CEF", [(f["us"] - f["compose_age_us"] - at) / 1000 for at, f in candidates.items()])
+        report("CEF to render", [f["compose_age_us"] / 1000 for f in candidates.values()])
+    report("dispatch to render", [(f["us"] - at) / 1000 for at, f in candidates.items()])
+    report("last tick to render", [f["tick_age_us"] / 1000 for f in candidates.values() if f.get("tick_age_us") is not None])
+    return {at: paints[f["n"]] for at, f in candidates.items()}
+
+
+def measure(inst, name, count, stress, record):
+    def key(k):
+        inst.ok({"cmd": "key", "keys": k, "as": "user"})
+
+    key("a")
+    time.sleep(1)
+    if name == "compose":
+        inst.wait("New Task web surface", lambda: inst.state()["drawer"]["task_box_page"]["shown"])
+    state = inst.state()
+    if state["mode"] != ("normal" if name == "terminal" else "compose"):
+        raise shot.Failed("wrong field")
+    city = bool((state.get("city") or {}).get("picture"))
+    if stress in ("repos", "changes", "tasks", "agents", "skills") and state["state"].get("sidebar") != stress:
+        raise shot.Failed(f"{stress} sidebar closed")
+    if stress in ("loaded", "lattice") and not (state["state"].get("sidebar") == "tasks" and city == (stress == "loaded")
+                       and state["drawer"]["page"]["rows"]):
+        raise shot.Failed("missing tasks, city or web conversation")
+    print(stress or "bare", name, flush=True)
+    folder = Path(inst.root) / name
+    if record:
+        inst.ok({"cmd": "record_start", "dir": str(folder)})
+        inst.wait("first frame", lambda: chat["recorded"](folder), timeout=10)
+        key("space" if name == "terminal" else "m")
+        time.sleep(.35)
+        reference = time.time_ns() / 1000
+        key("backspace")
+        time.sleep(.35)
+    start = time.time_ns() / 1000
+    replies = []
+    for n in range(count):
+        sent = time.monotonic_ns()
+        key("w" if n % 2 == 0 else "backspace")
+        replies.append((time.monotonic_ns() - sent) / 1e6)
+        time.sleep(.21 + .013 * (n % 4))
+    # Check that the window still responds and paints after the last sample.
+    stop = time.time_ns() / 1000
+    end = inst.state()
+    last = end["frame"]["number"]
+    for counter, total in end["counts"].items():
+        if counter.endswith("_frames") and total != state["counts"][counter]:
+            print(counter, total - state["counts"][counter])
+    key("x")
+    inst.wait("post-run frame", lambda: inst.state()["frame"]["number"] > last)
+    if record:
+        inst.ok({"cmd": "record_stop"})
+    events = chat["read"](Path(inst.root) / "trace.jsonl")
+    box = [e for e in events if e["ev"] == "p_box"]
+    if box:
+        uncertainty = chat["to_app_clock"](box)
+        print(f"page clock offset ± {uncertainty:.2f} ms")
+    events = [e for e in events if start <= e["us"] < stop]
+    keys = [e["us"] for e in events if e["ev"] == "dispatch_key"]
+    ends = [e["us"] for e in events if e["ev"] == "dispatched"]
+    if len(keys) != count or len(ends) != count:
+        raise shot.Failed("missing dispatch markers, rebuild with scripts/web-bundle --release")
+    frames = [e for e in events if e["ev"] == "render"]
+    renders = {e["n"]: e["us"] for e in frames}
+    # A delayed reply includes socket work and settling. It can also expose a blocked main thread.
+    report("key round trip", replies)
+    report("dispatch", [(end - at) / 1000 for at, end in zip(keys, ends)])
+    painted = scheduling(name, keys, stop, frames, events)
+    report("render", [(e["us"] - renders[e["n"]]) / 1000 for e in events
+                      if e["ev"] == "frame_paint" and e["n"] in renders])
+    stages = [e["stages_us"] for e in events if e["ev"] == "frame_paint" and e["n"] in renders and "stages_us" in e]
+    for stage in ("build", "trace_start", "web_sync", "chat_sync", "compose_sync", "panes_build",
+                  "sidebar_build", "drawer_build", "layout", "prepaint", "paint"):
+        report(stage, [row[stage] / 1000 for row in stages if stage in row])
+    print("forced draws", sum(e["ev"] == "forced_draw" for e in events), flush=True)
+    print("CEF paints", sum(e["ev"] == "cef_paint" for e in events), "seconds", round((stop - start) / 1e6, 2))
+    if frames and "wait_us" in frames[0]:
+        def delta(key):
+            return frames[-1][key] - frames[0][key]
+
+        print("presents", delta("handed"), "ticks", delta("steps"), "dropped", delta("dropped"))
+        if "no_drawable" in frames[0]:
+            print("shown callbacks", delta("shown"), "no drawable", delta("no_drawable"))
+        if delta("handed"):
+            print("mean drawable wait per present (ms)", round(delta("wait_us") / 1000 / delta("handed"), 3))
+    if not record:
+        return
+    # How far the recorder trailed the displayed frame, including writing its pixels to disk.
+    report("capture to disk", [max(0, f["ms"] - f["shown_us"] / 1000) for f in shot.read_frames(folder)
+                               if f.get("shown_us") and start <= f["shown_us"] < stop])
+    bounds = (state["field"]["bounds"] if name == "compose"
+              else state["bounds"][str(max(map(int, state["terminals"])))])
+    echoes = visible(folder, keys, stop, bounds, reference)
+    rows = [(shown - at) / 1000 for at, shown in echoes.items()]
+    report("paint to capture", [(shown - painted[at]) / 1000 for at, shown in echoes.items()
+                                if at in painted and painted[at] <= shown])
+    report("dispatch to shown", rows)
+    print(f"under 10 ms {sum(t < 10 for t in rows)}/{len(rows)}, "
+          f"over 100 ms {sum(t > 100 for t in rows)}/{len(rows)}, "
+          f"unmatched {count - len(rows)}/{count}", flush=True)
+    if len(rows) < count * .8:
+        raise shot.Failed("too few visible echoes")
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--bin", default="target/web/ottospace.app/Contents/MacOS/ottospace")
+    ap.add_argument("--keys", type=int, default=20)
+    ap.add_argument("--no-record", action="store_true", help="measure frame activity without screen capture")
+    ap.add_argument("--reduce-motion", action="store_true", help="use Reduce Motion in the test window")
+    layout = ap.add_mutually_exclusive_group()
+    layout.add_argument("--loaded", action="store_true", help="run only the populated workspace")
+    layout.add_argument("--lattice", action="store_true", help="run only the loaded layout with the city GPU disabled")
+    layout.add_argument("--repos", type=int, metavar="N", help="pin Repos with N checkouts")
+    layout.add_argument("--changes", type=int, metavar="N", help="pin Changes with N untracked files")
+    layout.add_argument("--tasks", type=int, metavar="N", help="pin Tasks with N tasks")
+    layout.add_argument("--agents", type=int, metavar="N", help="pin Agents with N tasks")
+    layout.add_argument("--skills", type=int, metavar="N", help="pin Skills with N skills")
+    args = ap.parse_args()
+    sections = ("repos", "changes", "tasks", "agents", "skills")
+    section = next((name for name in sections if getattr(args, name) is not None), None)
+    rows = getattr(args, section) if section else 12
+    if rows < 1:
+        ap.error("sidebar row count must be positive")
+    if args.keys < 8 or args.keys % 2:
+        ap.error("--keys must be even and at least 8")
+    print("ms                      n     p50     p95     max")
+    layouts = ["loaded"] if args.loaded else [None, "loaded"]
+    if args.lattice:
+        layouts = ["lattice"]
+    if section:
+        layouts = [section]
+    for stress in layouts:
+        env = {"OTTOSPACE_E2E_WINDOW": "1400x900", "OTTOSPACE_CHAT_TRACE": "{ROOT}/trace.jsonl", "OTTOSPACE_E2E_WEB": "1"}
+        if args.reduce_motion:
+            env["OTTOSPACE_REDUCE_MOTION"] = "1"
+        if args.lattice:
+            env["OTTOSPACE_CITY_NO_GPU"] = "1"
+        flags = ["agents", "web_panes", "web_conversation", "pane_tabs", "code_city", "city_behind", "city_live_layer"]
+        if stress in ("repos", "changes"):
+            env.update(GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1")
+        if args.changes:
+            flags.append("changes")
+        if args.skills:
+            env["OTTOSPACE_SKILLS_HOME"] = "{ROOT}/skills-home"
+            flags.append("skills")
+        fixture = "chat-page-city" if stress in ("loaded", "lattice") else None
+        inst = shot.Instance(os.path.abspath(args.bin), fixture, env, flags)
+        try:
+            if stress in ("repos", "changes"):
+                git_list(inst, stress, rows)
+            else:
+                if fixture:
+                    loaded(inst)
+                state = inst.ok({"cmd": "split"})
+                pane = max(map(int, state["terminals"]))
+                if stress:
+                    bar = section or "tasks"
+                    for n in range(rows):
+                        if args.skills:
+                            name = f"example-{n}"
+                            folder = Path(inst.root) / "skills-home/.agents/skills" / name
+                            folder.mkdir(parents=True)
+                            (folder / "SKILL.md").write_text(f"---\nname: {name}\n---\n")
+                        else:
+                            inst.ok({"cmd": "task_new", "line": f"Investigate typing {n}"})
+                    if inst.state()["state"].get("sidebar") != bar:
+                        inst.ok({"cmd": "section", "section": bar, "as": "user"})
+                    if args.skills:
+                        inst.wait("skills", lambda: len(inst.state()["skills_bar"]["rows"]) == rows)
+                    time.sleep(.4)
+                    chat["click"](inst, *inst.control("bar:pin", [.5, .5]))
+                    time.sleep(.4)
+                x, y, w, h = inst.state()["bounds"][str(pane)]
+                chat["click"](inst, x + w / 2, y + h / 2)
+            time.sleep(.5)
+            measure(inst, "terminal", args.keys, stress, not args.no_record)
+            inst.ok({"cmd": "key", "keys": "cmd-n", "as": "user"})
+            measure(inst, "compose", args.keys, stress, not args.no_record)
+        finally:
+            inst.close()
+
+
+if __name__ == "__main__":
+    main()

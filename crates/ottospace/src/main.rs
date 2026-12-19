@@ -1288,8 +1288,8 @@ struct Workspace {
     settles: bool,
     /// Replies waiting for that frame: (since when, where the reply goes).
     settling: Vec<(Instant, Sender<String>)>,
-    /// When the frame being drawn began, for the trace's frame time.
-    frame_start: Rc<Cell<Option<Instant>>>,
+    /// Time building the pinned or overlay sidebar this frame.
+    sidebar_build: Cell<(Option<Section>, u64)>,
     /// Frames that stopped coming (`stall`), and how often GPUI was kicked to draw again.
     stall: stall::Stall,
     /// The window as it was before the user resized it (`resized`).
@@ -2269,7 +2269,7 @@ impl Workspace {
             drawn_seq: 0,
             settles: std::env::var_os("OTTOSPACE_E2E").is_some(),
             settling: Vec::new(),
-            frame_start: Rc::default(),
+            sidebar_build: Cell::default(),
             stall: stall::Stall::new(),
             resizes: stall::Resizes::default(),
             rendered_at: None,
@@ -5242,7 +5242,9 @@ impl Workspace {
                 if this.read_with(cx, |this, _| this.model.field().is_some()).unwrap_or(false) {
                     window.draw(cx).clear();
                 }
+                chat_trace::mark("dispatch_key", || serde_json::json!({}));
                 window.dispatch_keystroke(keystroke, cx);
+                chat_trace::mark("dispatched", || serde_json::json!({}));
                 // The keys after the one that ended sneak mode were for labels, not a terminal.
                 if client && was && !labelled(cx) {
                     break;
@@ -8354,6 +8356,7 @@ impl Workspace {
 
     /// Secondary bar: the open section's list. Closable.
     fn render_bar(&self, section: Section, cx: &mut Context<Self>) -> impl IntoElement {
+        let start = Instant::now();
         let header = self.bar_header(section, cx);
         let body = ui::reveal_scope(&self.list_focus, || match section {
             Section::Repos => self.render_repos(cx).into_any_element(),
@@ -8367,6 +8370,7 @@ impl Workspace {
             Section::Agents => self.render_agents_section(cx).into_any_element(),
             Section::Changes => self.render_changes_section(cx).into_any_element(),
         });
+        self.sidebar_build.set((Some(section), start.elapsed().as_micros() as u64));
         let reveal = self.list_reveal();
         let width = self.slides.sidebar;
         div()
@@ -11939,10 +11943,23 @@ impl Workspace {
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.frame_start.set(Some(Instant::now()));
+        let start = Instant::now();
+        self.sidebar_build.set((None, 0));
         self.renders += 1;
-        chat_trace::mark("render", || serde_json::json!({ "n": self.renders, "forced": self.injected }));
+        chat_trace::mark("render", || {
+            let f = window.frame_facts().unwrap_or_default();
+            let age = |at: Instant| start.saturating_duration_since(at).as_micros() as u64;
+            let page = self.model.compose.as_ref().and_then(|_| self.web.chat_painted(web::ChatHost::Compose));
+            serde_json::json!({
+                "output": self.output, "compose_age_us": page.map(age),
+                "tick_age_us": f.stepped.map(age), "no_drawable": f.no_drawable,
+                "n": self.renders, "forced": self.injected, "steps": f.steps,
+                "handed": f.handed, "shown": f.shown, "dropped": f.dropped, "wait_us": f.drawable_wait_us,
+            })
+        });
+        let trace_us = start.elapsed().as_micros() as u64;
         terminal::frame_begun();
+        let web_start = Instant::now();
         // A web pane closed: its page closes too; one not on show is hidden; the one with the
         // keyboard, in the window that has it, is focused.
         let shown = self.model.shown_panes();
@@ -11970,6 +11987,7 @@ impl Render for Workspace {
         });
         let local = local.collect();
         self.web.sync(webs.collect(), tools.collect(), local);
+        let chat_start = Instant::now();
         // The conversation's page, made warm with the flag, painting only while on show; told what a
         // change outside an action did (a clock, a picture read).
         let chat_shown = self.chat_page_subject().is_some();
@@ -11982,7 +12000,9 @@ impl Render for Workspace {
         self.chat_kept_sync();
         self.chat_page_sync();
         // The new-task box's page (`chat_page::task_box`).
+        let compose_start = Instant::now();
         self.box_page_sync(cx);
+        let compose_us = compose_start.elapsed().as_micros() as u64;
         // The cell on this display's pixel grid: again once the window moves to another scale.
         self.cell = terminal::cell_size(window);
         self.scale = window.scale_factor();
@@ -12072,7 +12092,9 @@ impl Render for Workspace {
         // Zoomed out at rest the tiles cover the panes area: the tab under them is not drawn.
         let (zoom, covered) = self.render_zoom(window, cx);
         // The tab on show: the live tree.
+        let panes = Instant::now();
         let tree = self.model.layout.as_ref().filter(|_| !covered).map(|root| self.render_node(root, cx));
+        let panes_us = panes.elapsed().as_micros() as u64;
         // Its city behind its panes (`city_behind`), under the tree.
         let behind = tree.as_ref().and_then(|_| self.render_city_behind(cx));
         // Only while the tab on show has no panes. Its lines are built once and kept: a frame
@@ -12113,7 +12135,9 @@ impl Render for Workspace {
         self.drawer.width = drawer;
         // The drawer's place and its rail, always: the rail alone while it is collapsed, or an overlay.
         let last = self.slides.kept.take();
+        let right_start = Instant::now();
         let (right, right_width, drawer_over) = self.render_right(drawer, cx);
+        let drawer_us = right_start.elapsed().as_micros() as u64;
         let inner = (drawer - self.drawer_rail_width()).max(0.);
         let (bar_over, drawer_over, left_in, right_in) = self.overlays_drawn(drawer_over, last, inner, window, cx);
         // The toast keeps clear of an overlay drawer or bar, as far in as it is; over a pulled-out
@@ -12143,11 +12167,36 @@ impl Render for Workspace {
         // The city's live layers under this window (`city_live_layer`): the background is painted
         // round them, so they show through; while opaque, as one fill.
         let around = self.city_background(window);
-        div()
+        let frame = Rc::new(typing_log::Frame {
+            sidebar: self.sidebar_build.get().0,
+            start,
+            built: Cell::new(start),
+            prepaint: Cell::new(start),
+            paint: Cell::new(start),
+            trace_us,
+            web_us: chat_start.duration_since(web_start).as_micros() as u64,
+            chat_us: compose_start.duration_since(chat_start).as_micros() as u64,
+            compose_us,
+            panes_us,
+            drawer_us,
+            sidebar_us: self.sidebar_build.get().1,
+        });
+        let first = frame.clone();
+        let phases = canvas(
+            move |_, _, _| {
+                first.prepaint.set(Instant::now());
+                first
+            },
+            |_, frame, _, _| frame.paint.set(Instant::now()),
+        )
+        .absolute()
+        .size_0();
+        let root = div()
             .size_full()
             .flex()
             .flex_col()
             .when(around.is_none(), |root| root.bg(rgb(theme::BACKGROUND)))
+            .child(phases)
             .children(around)
             .text_color(rgb(theme::TEXT))
             .track_focus(&self.focus)
@@ -12268,27 +12317,28 @@ impl Render for Workspace {
             .children(self.gallery.map(ui::gallery::view))
             .children(seal)
             .children(card_seal)
-            .child(frame_probe(self.frame_start.clone(), self.typing_log.clone(), self.renders, self.seq))
+            .child(frame_probe(frame.clone(), self.typing_log.clone(), self.renders, self.seq));
+        frame.built.set(Instant::now());
+        root
     }
 }
 
 /// Painted last: notes in the trace that frame `number` is drawn, and how long it took from
 /// `render` (layout, prepaint and paint).
 fn frame_probe(
-    start: Rc<Cell<Option<Instant>>>,
+    frame: Rc<typing_log::Frame>,
     typing: Rc<RefCell<typing_log::Log>>,
     number: u64,
     seq: u64,
 ) -> impl IntoElement {
     let paint = move |_, _, _: &mut Window, _: &mut App| {
-        chat_trace::mark("frame_paint", || serde_json::json!({ "n": number }));
-        if let Some(start) = start.take() {
-            let now = Instant::now();
-            let us = now.duration_since(start).as_micros() as u64;
-            typing.borrow_mut().paint(now, us);
-            let took = us as f64 / 1000.0;
-            trace::record("frame", serde_json::json!({ "number": number, "seq": seq, "took_ms": took }));
-        }
+        let now = Instant::now();
+        let stages = frame.stages(now);
+        let us = now.duration_since(frame.start).as_micros() as u64;
+        typing.borrow_mut().paint(now, us, stages, frame.sidebar);
+        chat_trace::mark("frame_paint", || serde_json::json!({ "n": number, "stages_us": stages }));
+        let took = us as f64 / 1000.0;
+        trace::record("frame", serde_json::json!({ "number": number, "seq": seq, "took_ms": took }));
     };
     canvas(|_, _, _| {}, paint).absolute().size_0()
 }
