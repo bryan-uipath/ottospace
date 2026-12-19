@@ -645,7 +645,12 @@ impl Worker<'_> {
     fn launch(&mut self, main: Key, job: JobId, resume: bool) {
         let Some(j) = self.jobs.get(&main, &job).cloned() else { return };
         // The folder as granted, not something swapped in since (a link put in its place).
-        if paths::real(Path::new(&j.path)).as_deref() != Some(&j.path) {
+        // Windows: `folder`, which reaches no share on the way (a junction to one put above it).
+        #[cfg(windows)]
+        let found = paths::folder(&j.path);
+        #[cfg(unix)]
+        let found = paths::real(Path::new(&j.path));
+        if found.as_deref() != Some(&j.path) {
             eprintln!("job {}: {} is no longer the granted folder", job.0, j.path);
             self.send(main, &ToMain::Accepted { job: job.clone() });
             return self.exited(main, job, None, None);

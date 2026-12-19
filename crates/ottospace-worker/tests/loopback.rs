@@ -643,7 +643,14 @@ fn revocation_ends_that_mains_jobs_and_forgets_it() {
     let left = all_gone(&kids, Duration::from_secs(10));
     assert_eq!(left.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), SURVIVE, "only the one that shed every mark");
     assert!(conn.closed(Duration::from_secs(5)), "the connection ends");
-    let mains = std::fs::read_to_string(w.home().join("worker/mains.json")).unwrap();
+    // Written just after the connection ends: waited for.
+    let file = w.home().join("worker/mains.json");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut mains = std::fs::read_to_string(&file).unwrap();
+    while mains.trim() != "[]" && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+        mains = std::fs::read_to_string(&file).unwrap_or_default();
+    }
     assert_eq!(mains.trim(), "[]", "its pin is gone");
     // It never dials that main again.
     w.listener.set_nonblocking(true).unwrap();
