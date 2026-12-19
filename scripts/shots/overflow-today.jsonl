@@ -31,7 +31,8 @@
 {"write": "home/transcripts/{DATE}-2130-microsoft-teams.md", "text": "# Transcript: Microsoft Teams, {DATE} 21:30\n\n- Started: {DATE} 21:30 (+00:00)\n- Ended: 21:50, 20 minutes\n- App: Microsoft Teams\n- Microphone: off\n- Started by: you\n\n> Heard on this Mac.\n\n- 21:30:05 **them**: Made-up line 28.\n"}
 {"write": "home/transcripts/{DATE}-2200-zoom-us.md", "text": "# Transcript: zoom.us, {DATE} 22:00\n\n- Started: {DATE} 22:00 (+00:00)\n- Ended: 22:20, 20 minutes\n- App: zoom.us\n- Microphone: off\n- Started by: you\n\n> Heard on this Mac.\n\n- 22:00:05 **them**: Made-up line 29.\n"}
 {"write": "home/transcripts/{DATE}-2230-google-chrome.md", "text": "# Transcript: Google Chrome, {DATE} 22:30\n\n- Started: {DATE} 22:30 (+00:00)\n- Ended: 22:50, 20 minutes\n- App: Google Chrome\n- Microphone: off\n- Started by: you\n\n> Heard on this Mac.\n\n- 22:30:05 **them**: Made-up line 30.\n"}
-{"click": "top:new_workspace"}
+{"cmd":"open_space","space":{"kind":"home"}}
+{"cmd":"key","keys":"cmd-t","as":"user"}
 {"cmd": "key", "keys": "cmd-d", "as": "user"}
 {"cmd": "key", "keys": "cmd-shift-r", "as": "user"}
 {"until": "state.transcripts.today", "len": 30}

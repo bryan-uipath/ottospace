@@ -88,6 +88,14 @@ const CALLS: Array<(client: Client) => Promise<unknown>> = [
       paths: ["/src/export"],
       skills: ["code-review"],
     }),
+  (c) => c.paneFocus({ panes: [1, 2] }),
+  (c) => c.taskDecision({
+    question: "Ship now?",
+    why: "A check failed",
+    recommend: "Wait",
+    options: ["Wait", "Ship"],
+    critical: true,
+  }),
   (c) => c.taskSetState({ id: 1, state: "running" }),
   (c) => c.taskSnooze({ id: 1, seconds: 3600 }),
   (c) => c.taskHold({ id: 1 }),
@@ -96,6 +104,8 @@ const CALLS: Array<(client: Client) => Promise<unknown>> = [
   (c) => c.taskList(),
   (c) => c.taskNew({ line: "fix zoom flicker #canvas >app @claude p1" }),
   (c) => c.taskNew({ line: "fix the retry #api", body: "It retries at once on 429." }),
+  (c) => c.taskHandoff({ summary: "Tests pass", open: ["docs"], verify: ["cargo test"], files: ["src/a.rs"] }),
+  (c) => c.handoff({ id: 1 }),
   (c) => c.taskGroup({ heading: "later" }),
   (c) => c.sessionAdopt({ runner: "claude", id: "11111111-1111-4111-8111-111111111111" }),
   (c) => c.sessionHide({ runner: "codex", id: "c0de0001-0000-4000-8000-000000000001" }),
@@ -111,6 +121,10 @@ const CALLS: Array<(client: Client) => Promise<unknown>> = [
   (c) => c.captureStart({ pane: 1 }),
   (c) => c.bugStart(),
   (c) => c.citySpin(),
+  (c) => c.askBar({ text: "fix the login" }),
+  (c) => c.askBar({ confirm: true }),
+  (c) => c.authAnswer({ ok: true }),
+  (c) => c.appActivated(),
   (c) => c.typingTime({ full: true, busy: true }),
   (c) => c.cityUnder({ pane: 1, opacity: 0.85 }),
   (c) =>
@@ -206,6 +220,7 @@ const CALLS: Array<(client: Client) => Promise<unknown>> = [
       areas: [{ name: "Login rewrite", projects: ["atlas"] }, { name: "Hiring" }],
       provenance: { path: "~/notes/weekly/2026-w48.md", lines: [5, 9], quote: "- Login rewrite" },
     }),
+  (c) => c.cityFocus({ pane: 3, path: "src", trail: "src/app.rs\nsrc/map.rs" }),
   (c) => c.workspace({ pane: 3 }),
   (c) => c.marks(),
   (c) => c.markAdd({ pane: 1, name: "notes", key: "n" }),
@@ -217,7 +232,7 @@ const CALLS: Array<(client: Client) => Promise<unknown>> = [
 ];
 
 /** Not requests: the connection's own methods. */
-const NOT_REQUESTS = ["constructor", "disconnect", "send", "over", "snapshot"];
+const NOT_REQUESTS = ["constructor", "disconnect", "send", "over", "snapshot", "waitForReply"];
 
 /** Keeps each line the client sends, and refuses it. */
 async function record(): Promise<string[]> {

@@ -27,7 +27,7 @@ A pane that shows a file, read only. Owner-approved plan: A the viewer, B a mark
 - **Keys** (`vim::Keys`, reusable by the explorer): a count before a motion (`10j`, `3G`, `12gg`),
   `0` alone no count, capped at 99,999, Esc takes it back, any other key drops it. `vim::moved`
   says where a motion goes. ⌃G or Edit: `Effect::EditFile`, the user's editor in a terminal beside
-  the viewer, run as Open Settings runs it (`Terminal::edit`).
+  the viewer, run as Open Settings runs it (`Terminal::edit`); none on a picture, by its name (`viewer_editable`).
 - **Draws**: markdown by the conversation's renderer, shared (`conversation::Links` says whose
   links: a chat's, judged in its repository; a viewer's, in its file's folder), with larger caps
   (`markdown::FILE`); code and text as a virtual list of lines with numbers; a picture.
@@ -73,6 +73,10 @@ A pane that shows a file, read only. Owner-approved plan: A the viewer, B a mark
   left when it runs out is the lexer's (or plain) and is not kept: the window draws again and the
   next draw goes on. A parse that had at least half the time and still ran out is too slow for
   the main thread: kept as the lexer's (or plain).
+- **Title menu** (`MenuOf::Title`): a viewer's or an agent's page's (`Page::File`) header title is
+  a button, its full path (`~/…`) in a tooltip; the user's click (only theirs: `TITLE_USERS`) opens
+  Copy path, Reveal in Finder and, for a page, Open in browser (`Effect::OpenFileInBrowser`; a test
+  run counts `counts.browser_opens`, opens none). A press that moves drags the pane, as before.
 - **Kept** in `layout.json` (and marks, workspaces) as `RecordKind::File { path, top }`.
 - **B, the fixture**: `crates/ottospace/tests/fixtures/markdown/fixture.md` and `checker.png`.
   Beside the tests, not in `docs/`: the renderer's unit test includes it, the e2e tests copy it,

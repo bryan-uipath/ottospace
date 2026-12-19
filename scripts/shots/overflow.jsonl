@@ -45,7 +45,8 @@
 {"settle": 300}
 {"cmd": "mouse", "action": "wheel", "x": 150, "y": 400, "dy": -240, "precise": true}
 {"shot": "tasks"}
-{"click": "top:new_workspace"}
+{"cmd":"open_space","space":{"kind":"home"}}
+{"cmd":"key","keys":"cmd-t","as":"user"}
 {"cmd": "key", "keys": "cmd-t cmd-t cmd-t cmd-t cmd-t cmd-t cmd-t cmd-t cmd-t cmd-t cmd-t cmd-t cmd-t cmd-t cmd-t cmd-t cmd-t cmd-t cmd-t", "as": "user"}
 {"settle": 300}
 {"shot": "tabs"}

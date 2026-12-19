@@ -178,7 +178,6 @@ test("tasks: add, list, open", async () => {
       title: "Write the note",
       state: "captured",
       priority: 3,
-      snoozed_until: null,
       dismissed: false,
       project: null,
       repo: null,

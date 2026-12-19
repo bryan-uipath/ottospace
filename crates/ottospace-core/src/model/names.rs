@@ -58,7 +58,9 @@ impl Model {
     /// unreadable one leaves the title: it is not asked again this run.
     pub(super) fn task_named(&mut self, id: TaskId, answer: Result<String, String>) {
         let name = answer.ok().as_deref().and_then(|a| tasks::line_from(a, tasks::NAME_MOST));
-        if let Some(task) = self.tasks.list.iter_mut().find(|task| task.id == id && task.name.is_none()) {
+        if let Some(task) =
+            self.tasks.list.iter_mut().find(|task| task.id == id && task.name.is_none() && !task.renamed)
+        {
             task.name = name;
         }
     }

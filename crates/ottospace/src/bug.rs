@@ -158,11 +158,12 @@ impl Workspace {
     }
 
     /// Send, with what the shell says of itself: the build, the OS, the event log's last lines.
-    pub(crate) fn bug_send(&mut self, window: &Window, cx: &mut Context<Self>) {
+    /// `later`: Save for Later, filed for the user to start.
+    pub(crate) fn bug_send(&mut self, later: bool, window: &Window, cx: &mut Context<Self>) {
         let (commit, date) = (option_env!("OTTOSPACE_COMMIT"), option_env!("OTTOSPACE_BUILD_DATE"));
         let build = crate::version_line(env!("CARGO_PKG_VERSION"), commit, date);
         let log = crate::event_log::last_lines(core_bug::MAX_EVENTS);
-        self.dispatch(Action::BugSend { build, os: os_version(), log }, self.input, window, cx);
+        self.dispatch(Action::BugSend { build, os: os_version(), log, later }, self.input, window, cx);
         cx.notify();
     }
 
@@ -240,7 +241,7 @@ impl Workspace {
         let typing = self.model.field().is_some();
         let action = match key {
             _ if event.is_held && matches!(key, "enter" | "escape") => return cx.stop_propagation(),
-            "enter" if m.platform => return self.bug_send(window, cx),
+            "enter" if m.platform => return self.bug_send(false, window, cx),
             "enter" | "escape" if typing => Action::BugEdit { mark: None },
             "escape" => Action::BugCancel,
             _ if typing => {
@@ -291,7 +292,8 @@ impl Workspace {
             ("whole", _) => Action::BugWhole,
             ("apps", _) => Action::BugApps { on: None },
             ("cancel", _) => Action::BugCancel,
-            ("send", _) => return self.bug_send(window, cx),
+            ("send", _) => return self.bug_send(false, window, cx),
+            ("later", _) => return self.bug_send(true, window, cx),
             ("comment", Some(n)) => Action::BugEdit { mark: Some(n) },
             ("remove", Some(n)) => Action::BugRemove { mark: n },
             _ => return,
@@ -341,6 +343,7 @@ impl Workspace {
                     .child(self.bug_button("bug:whole".into(), secondary("Whole app"), ui::State::Rest, cx))
                     .child(self.bug_control("bug:apps".into(), apps, cx))
                     .child(self.bug_button("bug:cancel".into(), secondary("Cancel"), ui::State::Rest, cx))
+                    .child(self.bug_button("bug:later".into(), secondary("Save for Later"), ui::State::Rest, cx))
                     .child(self.bug_control("bug:send".into(), send, cx)),
             )
             .child(div().text_xs().text_color(rgb(theme::MUTED)).child(

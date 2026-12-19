@@ -106,7 +106,9 @@ impl Workspace {
             self.dispatch(set, Origin::System, window, cx);
             (self.routines.last, self.routines.dir) = (None, dir.clone());
         }
-        let open = self.model.sidebar == Some(Section::Routines);
+        let shown = self.model.sidebar() == Some(Section::Routines);
+        // A device following them reads them as the open section does.
+        let open = shown || self.model.remote_routines_followed();
         let opened = open && !self.routines.open;
         self.routines.open = open;
         let now = now_ms();
@@ -117,7 +119,10 @@ impl Workspace {
             self.routines.last = Some(now);
             let repos = self.model.repos.iter().map(|repo| repo.path.clone()).collect();
             let _ = self.routines.asks.send((dir, repos, self.routines.epoch));
-            self.routines.changed |= self.routines.written_elsewhere();
+            // The arms file is checked on the Mac's own cadence only: a device's read writes nothing.
+            if shown || armed {
+                self.routines.changed |= self.routines.written_elsewhere();
+            }
         }
         if std::mem::take(&mut self.routines.changed) {
             self.dispatch(Action::RoutineArmsChanged, Origin::System, window, cx);
@@ -141,7 +146,7 @@ impl Workspace {
     /// The Routines section, a heading over each group (global, then each repository's) that
     /// folds as a repository's name does: each routine's arm first, in a column of its own (the
     /// names line up), its name and when it next fires (`bypass` if its file asks for it), or its run at
-    /// work; a file that did not read first, in red, its reason on hover. Its hover says its file.
+    /// work; a file that did not read first, in red, its reason on hover, a click opens it. Its hover says its file.
     /// A click folds its last runs under it (`RUNS_SHOWN`), ⋯ on hover opens its menu (`row_menu`); ▶ runs it now.
     pub(crate) fn render_routines_section(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let now = now_ms();
@@ -190,8 +195,20 @@ impl Workspace {
                 Entry::Broken(broken) => {
                     let file = broken.file.rsplit('/').next().unwrap_or(&broken.file).to_string();
                     let name = div().flex_1().text_color(rgb(theme::ERROR)).child(cut_text(file));
+                    // A click opens its file, to fix it (a folder's clash: nothing to open).
+                    let path = broken.file.clone();
+                    let opens = routines::opens(&path);
+                    let open = cx.listener(move |this, _, window, cx| {
+                        let path = path.clone();
+                        let axis = ottospace_core::Axis::Right;
+                        let open = Action::OpenFile { path, axis, beside: None, reuse: false, at: None, owner: None };
+                        this.dispatch(open, this.input, window, cx);
+                    });
                     (
-                        row.child(slot()).child(name).child(row_meta("can't read")),
+                        row.child(slot())
+                            .child(name)
+                            .child(row_meta("can't read"))
+                            .when(opens, |row| row.on_click(open)),
                         format!("{}\n{}", broken.why, short(&broken.file, &home)),
                         Vec::new(),
                     )
@@ -264,9 +281,6 @@ impl Workspace {
                         .text_xs()
                         .text_color(rgb(theme::MUTED))
                         .hover(|s| s.bg(rgb(theme::BACKGROUND)).text_color(rgb(theme::TEXT)))
-                        .when(self.model.sneak.is_none() && !menu_open, |b| {
-                            b.invisible().group_hover("routine-row", |s| s.visible())
-                        })
                         .child("⋯")
                         .child(self.controls.mark(format!("routine-menu:{at}")))
                         .on_click(cx.listener(move |this, _, window, cx| {
@@ -297,7 +311,8 @@ impl Workspace {
                             this.dispatch(act, this.input, window, cx);
                         }));
                     // ▤ opens its last report: Markdown beside, HTML in the browser.
-                    let report = self.model.routine_report(&routine.name).is_some().then(|| {
+                    let has_report = self.model.routine_report(&routine.name).is_some();
+                    let report = {
                         let name = routine.name.clone();
                         div()
                             .id(("routine-report", at))
@@ -309,12 +324,17 @@ impl Workspace {
                             .text_color(rgb(theme::MUTED))
                             .hover(|s| s.bg(rgb(theme::BACKGROUND)).text_color(rgb(theme::TEXT)))
                             .child("▤")
-                            .child(self.controls.mark(format!("routine-report:{at}")))
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                cx.stop_propagation();
-                                this.dispatch(Action::RoutineReport { name: name.clone() }, this.input, window, cx);
-                            }))
-                    });
+                            .when(!has_report, |b| b.invisible())
+                            .when(has_report, |b| {
+                                b.child(self.controls.mark(format!("routine-report:{at}"))).on_click(cx.listener(
+                                    move |this, _, window, cx| {
+                                        cx.stop_propagation();
+                                        let act = Action::RoutineReport { name: name.clone() };
+                                        this.dispatch(act, this.input, window, cx);
+                                    },
+                                ))
+                            })
+                    };
                     // `notes` on hover, once a run kept some: its memory in the viewer.
                     let notes = self.model.routine_notes(&routine.name).map(|_| {
                         let name = routine.name.clone();
@@ -327,9 +347,6 @@ impl Workspace {
                             .text_xs()
                             .text_color(rgb(theme::MUTED))
                             .hover(|s| s.bg(rgb(theme::BACKGROUND)).text_color(rgb(theme::TEXT)))
-                            .when(self.model.sneak.is_none(), |b| {
-                                b.invisible().group_hover("routine-row", |s| s.visible())
-                            })
                             .child("notes")
                             .child(self.controls.mark(format!("routine-notes:{at}")))
                             .on_click(cx.listener(move |this, _, window, cx| {
@@ -339,11 +356,32 @@ impl Workspace {
                                 }
                             }))
                     });
-                    let row = row.child(meta).children(notes).child(dots).children(report).child(play).on_click(
-                        cx.listener(move |this, _, window, cx| {
-                            this.dispatch(Action::RoutineRuns { name: open.clone() }, this.input, window, cx);
-                        }),
-                    );
+                    // `notes` and ⋯ float over the time on hover (the time hidden), taking no room, so
+                    // every row's time lines up. Shown at rest while sneak labels or its menu is open.
+                    let inline = self.model.sneak.is_some() || menu_open;
+                    let hovered = crate::words::words("routine-row", inline)
+                        .right(gpui::relative(1.))
+                        .top_0()
+                        .bottom_0()
+                        .items_center()
+                        .gap_1()
+                        .px_1()
+                        .children(notes)
+                        .child(dots);
+                    let meta = meta.group_hover("routine-row", |s| s.invisible());
+                    // ▤ keeps its room when absent, so ▶ and the time line up.
+                    let end = div()
+                        .relative()
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .child(hovered)
+                        .child(report)
+                        .child(play);
+                    let row = row.child(meta).child(end).on_click(cx.listener(move |this, _, window, cx| {
+                        this.dispatch(Action::RoutineRuns { name: open.clone() }, this.input, window, cx);
+                    }));
                     let runs = if shown { self.routine_run_rows(&runs, &mut listed, now, cx) } else { Vec::new() };
                     (row, tip(routine, armed, paused, last, &home), runs)
                 }
@@ -363,8 +401,8 @@ impl Workspace {
     }
 
     /// A routine's runs shown under its row, newest first, each a list row (`listed` counts them):
-    /// its state's icon in the tasks' colours (`run_icon`), how long ago; its verdict on hover. A click opens it
-    /// (`RoutineRunOpen`: its conversation, report, or row in Done).
+    /// its state's icon in the tasks' colours (`run_icon`), how long ago, its verdict's headline; its
+    /// verdict on hover. A click opens it (`RoutineRunOpen`: its conversation, report, or row in Done).
     fn routine_run_rows(
         &self,
         runs: &[&ottospace_core::tasks::Task],
@@ -381,20 +419,21 @@ impl Workspace {
                 let when = run.created.map(|then| ottospace_core::tasks::age(then, now)).unwrap_or_default();
                 // Its state and verdict in words, on hover: the agent's headline as plain text.
                 let tip = run_said(run);
+                // Its verdict's headline beside its age, the run in one line: `1d  CI green, 2 flaky`.
+                let headline = run.verdict.as_ref().map(|v| v.headline.clone()).unwrap_or_default();
                 let control = format!("routine-runrow:{id}");
                 sidebar_row(("routine-runrow", id as usize), selected)
                     .child(slot())
                     .child(div().flex_none().w(px(16.)).flex().justify_center().child(icon))
-                    .child(cut_text(when).flex_1().text_color(rgb(theme::MUTED)))
+                    .child(div().flex_none().min_w(px(28.)).text_color(rgb(theme::MUTED)).child(when))
+                    .child(cut_text(headline).flex_1())
                     .child(self.controls.mark(control))
                     .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone().into()))))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.dispatch(Action::RoutineRunOpen { task: id }, this.input, window, cx);
                         // Its row in Done, revealed: scrolled into view, as ↵ would.
-                        if let Some(child) =
-                            this.selected_child().filter(|_| this.model.sidebar == Some(Section::Tasks))
-                        {
-                            this.list_scroll.scroll_to_item(child);
+                        if this.model.sidebar() == Some(Section::Tasks) {
+                            this.reveal_pending.set(true);
                         }
                     }))
                     .into_any_element()

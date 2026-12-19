@@ -67,6 +67,7 @@ macro_rules! commands {
                     Command::CommentAnywhere => Some(Feature::CommentAnywhere),
                     Command::PauseRoutines => Some(Feature::Routines),
                     Command::ShowChanges => Some(Feature::Changes),
+                    Command::DrawCurtain => Some(Feature::Curtain),
                     _ => None,
                 }
             }
@@ -115,6 +116,8 @@ commands! {
     CloseTab: "Close Tab", Tabs;
     RenameTab: "Rename Tab", Tabs;
     FileExplorer: "File Explorer", Panes;
+    CodeCity: "Code City", Panes;
+    FileExplorerBelow: "File Explorer Below", Panes;
     ReviewChanges: "Review Changes", Panes;
     ShowChanges: "Show Changes", View;
     ZoomOut: "Zoom Out or In", View;
@@ -132,6 +135,8 @@ commands! {
     PrevChat: "Previous in the Drawer's Rail", Tabs;
     HideSpace: "Hide", Tabs;
     GoHome: "Go to Welcome", Tabs;
+    GoBack: "Go Back", Tabs;
+    GoForward: "Go Forward", Tabs;
     CapturePane: "Capture the Pane", Tasks;
     CommentAnywhere: "Comment on Any Window", Tasks;
     TalkFocus: "Type in the Conversation", Tasks;
@@ -178,6 +183,7 @@ commands! {
     OpenFolder: "Open the ottospace Folder", Developer;
     BringBack: "Bring All Windows Back", Developer;
     About: "About ottospace", App;
+    DrawCurtain: "Draw the Curtain", App;
     Hide: "Hide ottospace", App;
     Quit: "Quit ottospace", App;
 }

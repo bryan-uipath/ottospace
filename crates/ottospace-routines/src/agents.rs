@@ -21,24 +21,28 @@ struct Front {
 /// it starts nothing.
 pub fn read(dir: &Path) -> Vec<Saved> {
     let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
-    let mut files: Vec<(String, PathBuf)> = entries
+    let mut files: Vec<(String, PathBuf, String)> = entries
         .flatten()
         .filter_map(|entry| {
             let name = entry.file_name().into_string().ok()?;
             let stem = md_stem(&name).filter(|stem| !stem.is_empty() && !stem.starts_with('.'))?;
             // A link (to a dotfiles repo): the file it points to, which `plain` opens.
             let path = std::fs::canonicalize(entry.path()).ok().filter(|path| path.is_file())?;
-            Some((stem.to_string(), path))
+            Some((stem.to_string(), path, name))
         })
         .collect();
     files.sort();
     // Past the cap, the built-ins still read: without them their jobs would run on another model.
     let (builtins, mut files): (Vec<_>, Vec<_>) =
-        files.into_iter().partition(|(name, _)| BUILTIN.iter().any(|b| name.eq_ignore_ascii_case(b)));
+        files.into_iter().partition(|(name, ..)| BUILTIN.iter().any(|b| name.eq_ignore_ascii_case(b)));
     files.truncate(MAX_AGENTS.saturating_sub(builtins.len()));
     files.extend(builtins);
     files.sort();
-    files.into_iter().map(|(name, path)| saved(name, &crate::plain(&path).unwrap_or_default())).collect()
+    let read = |(name, path, file): (String, PathBuf, String)| Saved {
+        file,
+        ..saved(name, &crate::plain(&path).unwrap_or_default())
+    };
+    files.into_iter().map(read).collect()
 }
 
 fn saved(name: String, text: &str) -> Saved {

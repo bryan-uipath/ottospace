@@ -39,7 +39,8 @@ impl Model {
     /// `None`: no such task.
     pub fn remote_brief(&self, task: TaskId, now: u64) -> Option<BriefView> {
         let t = self.tasks.get(task)?;
-        let name = t.name.clone().filter(|_| self.features.on(Feature::TaskNames));
+        let shown = t.shown_name(self.features.on(Feature::TaskNames));
+        let name = Some(shown.to_string()).filter(|name| *name != t.title);
         let needs = self.needs_line(task).map(str::to_string);
         let read = self.brief_read.iter().find(|(id, _)| *id == task).map(|(_, at)| now.saturating_sub(*at));
         let late = now.saturating_sub(self.now);

@@ -264,7 +264,7 @@ mod tests {
 
     #[test]
     fn context_percent_needs_both_numbers() {
-        let usage = Some(Usage { input: 49_000, output: 1_000, cached: 40_000 });
+        let usage = Some(Usage { input: 49_000, output: 1_000, cached: 40_000, cache_write: None });
         let mut s = Snapshot::fold(&[at(1, What::ModelStep { model: None, usage, window: None })]);
         assert_eq!((s.context_tokens, s.context_percent()), (Some(50_000), None));
         s.apply(&at(2, What::ModelStep { model: None, usage, window: Some(200_000) }));

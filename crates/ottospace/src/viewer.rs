@@ -47,6 +47,17 @@ const SPIN_FADE: Duration = Duration::from_millis(200);
 /// What a file was when it was read: a change to any of these reads it again.
 type Stamp = Option<(SystemTime, u64, u64)>;
 
+pub(crate) fn source_line(line: String, runs: Vec<Mark>) -> StyledText {
+    let styles: Vec<_> = runs
+        .into_iter()
+        .map(|(range, token)| {
+            let colour = rgb(highlight::colour(token)).into();
+            (range, HighlightStyle { color: Some(colour), ..Default::default() })
+        })
+        .collect();
+    StyledText::new(SharedString::from(line)).with_highlights(styles)
+}
+
 /// What was read, ready to draw.
 enum Body {
     None,
@@ -277,8 +288,15 @@ fn worktree_lines(path: &str) -> Option<Loaded> {
 /// No line changed: the file on the diff's right side (the working tree, the index, the reviewed
 /// commit), as code. None: no file there, empty or not text.
 fn right_side(top: &str, base: &review::Base, rel: &str, path: &str) -> Option<Loaded> {
+    if matches!(base.base.as_str(), review::UNSTAGED | review::CONFLICTED) {
+        return worktree_lines(path);
+    }
+    Some(lines_of(path, Shows::Code, revision_text(top, base, rel)?))
+}
+
+pub(super) fn revision_text(top: &str, base: &review::Base, rel: &str) -> Option<String> {
     let rev = match base.base.as_str() {
-        review::UNSTAGED | review::CONFLICTED => return worktree_lines(path),
+        review::UNSTAGED | review::CONFLICTED => return None,
         review::STAGED => String::new(),
         _ => base.head.clone().unwrap_or_else(|| "HEAD".into()),
     };
@@ -288,7 +306,7 @@ fn right_side(top: &str, base: &review::Base, rel: &str, path: &str) -> Option<L
     let said = crate::child::run(show, DIFF_TIME, MAX_BYTES).ok()?;
     let text = Some(said.out).filter(|text| said.ok && (text.len() as u64) < MAX_BYTES);
     let text = text.filter(|text| !text.is_empty() && !text.contains(['\0', char::REPLACEMENT_CHARACTER]))?;
-    Some(lines_of(path, Shows::Code, text))
+    Some(text)
 }
 
 /// The change to the file at `path` from the merge base of a review list's base to `HEAD` (`git
@@ -343,27 +361,35 @@ pub(crate) fn base_patch(path: &str, base: &review::Base, roots: &[String]) -> R
     }
 }
 
-/// `git diff` of `rels` in checkout `top` between `revs`, hardened (`child::git_read`), local
-/// objects only, parsed, its lines coloured as `path`'s kind.
-fn git_diff(top: &str, revs: &[&str], rels: &[&str], path: &str) -> (Read, Option<Loaded>) {
+pub(super) fn git_patch(top: &str, revs: &[&str], rels: &[&str]) -> Result<review::Patch, Read> {
     // A fixed argv; the paths literal pathspecs, never patterns.
     let mut diff = crate::child::git_read(Path::new(top));
     diff.env("GIT_LITERAL_PATHSPECS", "1").env("GIT_NO_LAZY_FETCH", "1");
     diff.args(["diff", "--no-color", "--no-ext-diff", "--no-textconv", "-U3"]).args(revs).arg("--").args(rels);
     // Past the cap git is stopped: too large, never "no change". A git that failed: unread.
     let said = match crate::child::run(diff, DIFF_TIME, DIFF_BYTES) {
-        Ok(said) if said.out.len() as u64 >= DIFF_BYTES => return (Read::TooLarge { bytes: DIFF_BYTES }, None),
+        Ok(said) if said.out.len() as u64 >= DIFF_BYTES => return Err(Read::TooLarge { bytes: DIFF_BYTES }),
         Ok(said) if said.ok => said,
-        _ => return (Read::Unreadable, None),
+        _ => return Err(Read::Unreadable),
     };
     let patch = review::parse(&said.out);
     if patch.binary {
-        return (Read::Binary, None);
+        return Err(Read::Binary);
     }
     // No line changed: none at all, or only its mode, or a new empty file.
     if patch.rows.is_empty() {
-        return (Read::NoChange, None);
+        return Err(Read::NoChange);
     }
+    Ok(patch)
+}
+
+/// `git diff` of `rels` in checkout `top` between `revs`, hardened (`child::git_read`), local
+/// objects only, parsed, its lines coloured as `path`'s kind.
+fn git_diff(top: &str, revs: &[&str], rels: &[&str], path: &str) -> (Read, Option<Loaded>) {
+    let patch = match git_patch(top, revs, rels) {
+        Ok(patch) => patch,
+        Err(read) => return (read, None),
+    };
     // One line a row (a hunk's start an empty one), coloured as the file's kind.
     let text: Vec<&str> = (patch.rows.iter())
         .map(|row| match row {
@@ -566,7 +592,8 @@ impl Workspace {
         let drawn = self.model.shown_panes();
         for id in drawn {
             let (Some(view), Some(core)) = (self.viewers.get_mut(&id), self.model.viewer(id)) else { continue };
-            if view.reading.is_some() || matches!(view.body, Body::None) {
+            // The pending read sets the requested hunk. Place it once its rows have layout.
+            if core.start_hunk.is_some() || view.reading.is_some() || matches!(view.body, Body::None) {
                 continue;
             }
             let handle = view.handle();
@@ -819,14 +846,7 @@ impl Workspace {
                                     Some(colours) => colours.line(at),
                                     None => marks.get(at).map_or(Vec::new(), |marks| highlight::within(marks, &line)),
                                 };
-                                let styles: Vec<_> = runs
-                                    .into_iter()
-                                    .map(|(range, token)| {
-                                        let colour = rgb(highlight::colour(token)).into();
-                                        (range, HighlightStyle { color: Some(colour), ..Default::default() })
-                                    })
-                                    .collect();
-                                let text = StyledText::new(SharedString::from(line)).with_highlights(styles);
+                                let text = source_line(line, runs);
                                 let on = marked.as_ref().is_some_and(|marked| marked.contains(&at));
                                 div()
                                     .h(px(LINE))

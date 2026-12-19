@@ -29,6 +29,11 @@ pub fn scroll_key(key: &str, mods: Mods, alt_screen: bool) -> Option<Scroll> {
     }
 }
 
+/// ⌘K clears the terminal, as in Terminal.app: its history and the screen above the cursor's line.
+pub fn clear_key(key: &str, mods: Mods) -> bool {
+    key == "k" && mods == Mods { cmd: true, ..Mods::default() }
+}
+
 /// `LANG` for a terminal's programs when ottospace has neither `LANG` nor `LC_ALL` (started from
 /// the Dock): the system's locale as UTF-8 if `exists` knows it, e.g. `de_CH@rg=chzzzz` →
 /// `de_CH.UTF-8`, `zh-Hans_CN` → `zh_CN.UTF-8`, `ca_ES_VALENCIA` → `ca_ES.UTF-8`, else `en_US.UTF-8`. `None`: one is set, keep it.
@@ -487,6 +492,16 @@ mod tests {
         assert_eq!(scroll_key("pageup", Mods { ctrl: true, ..SHIFT }, false), None);
         assert_eq!(scroll_key("pageup", SHIFT, true), None, "less and vim get it");
         assert_eq!(scroll_key("a", SHIFT, false), None);
+    }
+
+    #[test]
+    fn cmd_k_alone_clears() {
+        let cmd = Mods { cmd: true, ..Mods::default() };
+        assert!(clear_key("k", cmd));
+        assert!(!clear_key("k", Mods::default()), "plain k is typed");
+        assert!(!clear_key("k", Mods { shift: true, ..cmd }));
+        assert!(!clear_key("k", Mods { alt: true, ..cmd }), "⌘⌥K is focus up");
+        assert!(!clear_key("j", cmd));
     }
 
     const CLICKS: MouseMode =

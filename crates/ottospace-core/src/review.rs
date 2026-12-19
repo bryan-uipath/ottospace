@@ -213,6 +213,23 @@ pub struct File {
     pub removed: u32,
     /// Git says it differs as bytes: no lines counted.
     pub binary: bool,
+    /// Non-merge commits touching this path in the comparison range. Zero when unavailable.
+    #[serde(default)]
+    pub commits: u32,
+}
+
+impl File {
+    /// Side and height fractions. Count replacements once and keep tiny edits visible.
+    pub fn inset(&self, lines: u32, levels: usize) -> (f32, f32) {
+        let changed = self.added.max(self.removed);
+        let larger = lines.saturating_add(self.removed.saturating_sub(self.added));
+        let side = match self.status {
+            Status::Added => 1.,
+            _ if self.binary || changed == 0 || larger == 0 => 0.25,
+            _ => (changed as f32 / larger as f32).sqrt().clamp(0.15, 1.),
+        };
+        (side, (self.commits.max(1) as f32 / levels.max(1) as f32).min(1.))
+    }
 }
 
 /// `git diff --raw --numstat -z`: each file's raw record (`:modes shas STATUS\0path\0`, a rename's
@@ -237,7 +254,7 @@ pub fn parse_change(out: &str) -> (Vec<File>, bool) {
                 _ => Status::Modified,
             };
             let from = from.filter(|_| status == Status::Renamed).map(str::to_string);
-            files.push(File { path: path.to_string(), from, status, added: 0, removed: 0, binary: false });
+            files.push(File { path: path.to_string(), from, status, added: 0, removed: 0, commits: 0, binary: false });
         } else if let [added, removed, path] = part.splitn(3, '\t').collect::<Vec<_>>()[..] {
             // A rename's paths follow, its new one last.
             let path = if path.is_empty() { parts.nth(1).unwrap_or_default() } else { path };
@@ -635,7 +652,28 @@ index 1111111..2222222 100644
     }
 
     fn file(path: &str, size: u32) -> File {
-        File { path: path.into(), from: None, status: Status::Modified, added: size, removed: 0, binary: false }
+        File {
+            path: path.into(),
+            from: None,
+            status: Status::Modified,
+            added: size,
+            removed: 0,
+            commits: 0,
+            binary: false,
+        }
+    }
+
+    #[test]
+    fn a_change_occupies_its_share_of_the_floor_and_the_newest_levels() {
+        let mut f = file("a", 25);
+        f.removed = 25;
+        f.commits = 2;
+        let (width, height) = f.inset(100, 8);
+        assert_eq!((width, height), (0.5, 0.25));
+        f.added = 0;
+        assert_eq!(f.inset(75, 8), (0.5, 0.25));
+        f.status = Status::Added;
+        assert_eq!(f.inset(0, 0), (1., 1.));
     }
 
     /// Raw records give each file's status (a rename its old path), counts give its lines; a

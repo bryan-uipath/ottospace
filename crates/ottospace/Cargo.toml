@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 publish.workspace = true
 license.workspace = true
+rust-version.workspace = true
 # The package also builds `ottospace-canary`, a test app (src/bin).
 default-run = "ottospace"
 
@@ -67,8 +68,10 @@ tree-sitter-lua = "=0.5.0"
 tree-sitter-make = "=1.1.1"
 tree-sitter-xml = "=0.7.0"
 tree-sitter-md = "=0.5.4"
+# The city's instances as bytes for the GPU, in place (`city_gpu::bytes`): in the lock already, through wgpu.
+bytemuck = "1"
 # The code city drawn offscreen (`city_gpu.rs`): the platform's own backends, WGSL shaders. MIT OR Apache-2.0.
-wgpu = { version = "30", default-features = false, features = ["std", "wgsl", "metal", "vulkan", "dx12", "gles"] }
+wgpu = { version = "31", default-features = false, features = ["std", "wgsl", "metal", "vulkan", "dx12", "gles"] }
 # A rendered picture as GPUI's image (`RenderImage`): same version gpui uses, in the lock already.
 # The viewer decodes pictures with it, off the main thread, with limits: the formats gpui's own
 # defaults already build (no new crate in the lock).
@@ -79,8 +82,8 @@ pollster = "1.0"
 rustybuzz = "=0.20.1"
 # Chromium (CEF) for web panes (`web.rs`), with `--features web` alone: CMake and Ninja build its
 # C++ wrapper, `CEF_PATH` names its binaries, and it runs from the bundle `scripts/web-bundle`
-# makes. MIT OR Apache-2.0. 158.0: the newest outside the 7-day cooldown.
-cef = { version = "=158.0.0", default-features = false, optional = true }
+# makes. MIT OR Apache-2.0. 158.1: its sys crate 158.1.1 finds Cargo 1.100's build dir.
+cef = { version = "=158.1.0", default-features = false, optional = true }
 # A web pane's DevTools over a loopback WebSocket (`devtools_bridge.rs`), with `--features web` alone.
 # MIT OR Apache-2.0.
 tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"], optional = true }
@@ -94,6 +97,12 @@ url = "2"
 whisper-rs = { version = "=0.16.0", features = ["metal"] }
 # A downloaded model's checksum (`whisper.rs`). In the lock already.
 sha2 = "0.10"
+# Reads a copy of Chrome's cookie file for an import (`cookie_import.rs`), read-only. MIT; links
+# the system's libsqlite3 (no `bundled`).
+rusqlite = { version = "0.44.0", default-features = false }
+# The public suffix list, compiled in: a cookie's site, its registrable domain (`cookie_import.rs`).
+# MIT OR Apache-2.0, no I/O.
+psl = "2.1.276"
 
 [features]
 web = ["dep:cef", "dep:tungstenite", "dep:metal", "core-video/metal"]

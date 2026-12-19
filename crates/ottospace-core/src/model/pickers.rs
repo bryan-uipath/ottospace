@@ -97,7 +97,18 @@ impl Model {
                 }
                 rows
             }
-            '>' => std::iter::once(none("no repository")).chain(named("repo")).collect(),
+            // Repositories, not their worktrees (the box's worktree choice is its own); a worktree
+            // the line names is still the one chosen.
+            '>' => {
+                let home = self.home.as_deref();
+                let repos = self.repos.iter().map(|r| row("repo", r.name.clone(), super::short(home, &r.path)));
+                let mut rows: Vec<Row> = std::iter::once(none("no repository")).chain(repos).collect();
+                let typed = self.picker_current('>');
+                if !typed.is_empty() && !rows.iter().any(|row| row.name.eq_ignore_ascii_case(&typed)) {
+                    rows.push(row("repo", typed, "worktree".into()));
+                }
+                rows
+            }
             // Now, then each time still ahead with its local time.
             '~' => {
                 let (now, zone) = (self.now, self.zone);

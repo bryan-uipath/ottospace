@@ -122,6 +122,7 @@ pub struct Codex {
     asked: BTreeMap<i64, Asked>,
     /// The thread's id, as the server wrote it. Our requests name it.
     thread: Option<String>,
+    startup_failed: bool,
     /// The turn running now: an interrupt names it.
     turn: Option<String>,
     /// Messages sent before the thread is ready.
@@ -162,6 +163,7 @@ impl Codex {
             next: 0,
             asked: BTreeMap::new(),
             thread,
+            startup_failed: false,
             turn,
             queued: Vec::new(),
             files: BTreeMap::new(),
@@ -212,6 +214,7 @@ impl Codex {
         if message.get("error").is_some() {
             out.events.push(Event::Error { kind: "request_failed".into(), retrying: false });
             // No thread or no turn: the messages waiting for one end here, as a failed turn.
+            self.startup_failed |= matches!(asked, Some(Asked::Initialize | Asked::Thread));
             let lost = !std::mem::take(&mut self.queued).is_empty();
             if asked == Some(Asked::Turn) || (lost && matches!(asked, Some(Asked::Initialize | Asked::Thread))) {
                 self.interrupt_pending = false;
@@ -448,7 +451,12 @@ impl Codex {
                 let error =
                     json!({"id": id, "error": {"code": NOT_HANDLED, "message": "not supported by this client"}});
                 out.replies.push(error.to_string());
-                out.events.push(Event::Unknown { kind: method_kind(method) });
+                out.events.push(Event::AutoDenied {
+                    tool: method_kind(method),
+                    label: String::new(),
+                    reason: "Unsupported in Chat. Use Terminal for this request.",
+                    detail: Untrusted::default(),
+                });
                 return;
             }
         };
@@ -597,6 +605,9 @@ impl Wire for Codex {
                 if text.is_empty() && images.is_empty() {
                     return Err(Refused("nothing to send"));
                 }
+                if self.startup_failed {
+                    return Err(Refused("Codex could not open the thread. Restart or use Terminal."));
+                }
                 let Some(thread) = self.thread.clone() else {
                     self.queued.push(Input::Send { text, images });
                     return Ok(Vec::new());
@@ -731,6 +742,7 @@ mod tests {
         let out = codex.read(r#"{"id":7,"method":"item/tool/requestUserInput","params":{}}"#);
         assert_eq!(sent(&out.replies[0])["error"]["code"], NOT_HANDLED);
         assert_eq!(sent(&out.replies[0])["id"], 7);
+        assert!(matches!(&out.events[..], [Event::AutoDenied { reason, .. }] if reason.contains("Terminal")));
     }
 
     /// The file-change approval the real codex-cli 0.166.0 sent (probe of 2026-11-13, folder
@@ -930,6 +942,7 @@ mod tests {
         let out = codex.read(r#"{"id":1,"error":{"code":-32000,"message":"no such thread"}}"#);
         let failed = Event::TurnFinished { outcome: Outcome::Failed { kind: "request_failed".into() } };
         assert_eq!(out.events.last(), Some(&failed));
+        assert!(codex.write(Input::Send { text: "again".into(), images: vec![] }).is_err());
         assert!(codex.queued.is_empty());
     }
 

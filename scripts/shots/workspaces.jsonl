@@ -1,11 +1,12 @@
-# + makes a new, empty workspace on the top row, twice. Neither takes the tab on show (a task's
-# here). A terminal in the second; closed with ×, it leaves the row.
+# ⌘T on Welcome makes a new, empty workspace on the top row, twice. A terminal in the second; closed with ×, it leaves the row.
 {"cmd":"task_new","line":"Fix the login loop #auth p1"}
 {"cmd":"open_space","space":{"kind":"task","id":1}}
 {"shot":"none-yet"}
-{"click":"top:new_workspace"}
+{"cmd":"open_space","space":{"kind":"home"}}
+{"cmd":"key","keys":"cmd-t","as":"user"}
 {"shot":"one"}
-{"click":"top:new_workspace"}
+{"cmd":"open_space","space":{"kind":"home"}}
+{"cmd":"key","keys":"cmd-t","as":"user"}
 {"shot":"two"}
 {"cmd":"key","keys":"cmd-d","as":"user"}
 {"shot":"a-terminal-in-it"}

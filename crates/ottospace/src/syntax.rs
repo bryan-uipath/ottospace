@@ -394,6 +394,11 @@ pub fn token(capture: &str) -> Option<Token> {
 /// `text` parsed as `lang`, if within `MAX_PARSE` and before `deadline` (one passed: nothing is
 /// parsed). The languages inside it are parsed as their lines are first drawn (`Colours::span`).
 pub fn parse(lang: Lang, text: &str, deadline: Instant) -> Option<Tree> {
+    parse_with_deadline(lang, text, deadline).map(|(tree, _)| tree)
+}
+
+/// A tree walk sharing the parse budget must exclude the same one-time query build.
+pub fn parse_with_deadline(lang: Lang, text: &str, deadline: Instant) -> Option<(Tree, Instant)> {
     if text.len() > MAX_PARSE || now() >= deadline {
         return None;
     }
@@ -403,7 +408,7 @@ pub fn parse(lang: Lang, text: &str, deadline: Instant) -> Option<Tree> {
     let deadline = deadline + (now() - start);
     let mut parser = Parser::new();
     parser.set_language(&grammar(lang)?).ok()?;
-    parse_with(&mut parser, text, deadline)
+    Some((parse_with(&mut parser, text, deadline)?, deadline))
 }
 
 /// `text` parsed by `parser` over its included ranges, if before `deadline`.

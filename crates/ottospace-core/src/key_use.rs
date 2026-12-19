@@ -62,6 +62,8 @@ pub enum Binding {
     NextSpace,
     NextChat,
     HideSpace,
+    /// ⌃-, ⌃⇧-: back and forward through the spaces visited.
+    GoBack,
     MarkJump,
     MarkNumber,
     Copy,
@@ -117,6 +119,7 @@ pub const ALL: &[Binding] = &[
     Binding::NextSpace,
     Binding::NextChat,
     Binding::HideSpace,
+    Binding::GoBack,
     Binding::MarkJump,
     Binding::MarkNumber,
     Binding::Copy,
@@ -144,7 +147,7 @@ impl Binding {
             Binding::SplitRight => &[C::SplitRight],
             Binding::SplitDown => &[C::SplitDown],
             Binding::PickPane => &[C::PickPane, C::PickPaneDown],
-            Binding::FileExplorer => &[C::FileExplorer],
+            Binding::FileExplorer => &[C::FileExplorer, C::FileExplorerBelow],
             Binding::NewWebPage => &[C::NewWebPage, C::NewWebPageBelow],
             Binding::WebTools => &[C::WebTools, C::WebToolsBelow],
             Binding::ClosePane => &[C::ClosePane],
@@ -170,6 +173,7 @@ impl Binding {
             Binding::NextSpace => &[C::NextSpace, C::PrevSpace],
             Binding::NextChat => &[C::NextChat, C::PrevChat],
             Binding::HideSpace => &[C::HideSpace],
+            Binding::GoBack => &[C::GoBack, C::GoForward],
             Binding::MarkJump => &[C::MarkJump],
             Binding::VisualMode => &[C::VisualMode],
             Binding::ListMode => &[C::ListMode],
@@ -223,6 +227,7 @@ impl Binding {
             | B::NextSpace
             | B::NextChat
             | B::HideSpace
+            | B::GoBack
             | B::NewTab
             | B::TabNumber
             | B::NextTab
@@ -255,7 +260,7 @@ impl Binding {
             B::SplitRight => "Terminal right",
             B::SplitDown => "Terminal below",
             B::PickPane => "New pane, right / below",
-            B::FileExplorer => "File explorer of the checkout",
+            B::FileExplorer => "File explorer of the checkout, right / below",
             B::NewWebPage => "New web page, right / below",
             B::WebTools => "Inspect page (DevTools), right / below",
             B::ClosePane => "Close pane",
@@ -286,6 +291,7 @@ impl Binding {
             B::NextSpace => "Next / previous group",
             B::NextChat => "Next / previous in the drawer's rail",
             B::HideSpace => "Hide tab group",
+            B::GoBack => "Back / forward through workspaces visited",
             B::CaptureKey => "Capture, from any app",
             B::Transcribe => "Transcribe the pane / stop",
             B::AgentMenu => "What the task may do in the app pane",

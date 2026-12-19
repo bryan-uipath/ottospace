@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use super::{Ask, Reply, Shared, heard, is_wav, new_task, said, stamped};
+use super::{Ask, Reply, Shared, heard, is_wav, new_task, said, snooze, stamped};
 use crate::http;
 
 /// The longest a device waits for the router: past it, the shell runs none for that call.
@@ -127,16 +127,29 @@ pub(super) fn say(propose: bool, request: &http::Request, shared: &Shared) -> Ve
             task.map(|task| Ask::Message { task, text: text.clone() })
         }
         Some("new_task") => line.and_then(|line| new_task(&json!({ "text": line, "repo": decision["repo"] }))),
+        // As the device's own snooze: its range checked again.
+        Some("snooze") => {
+            decision["task"].as_u64().and_then(|t| u32::try_from(t).ok()).and_then(|t| snooze(t, &decision))
+        }
         _ => None,
     };
-    // A reply's words are the device's to show; anything else not carried out is `none`.
-    let kept = if decision["do"] == "reply" { "reply" } else { "none" };
+    // A reply's words and a question's choices are the device's to show; anything else not
+    // carried out is `none`.
+    let kept = match decision["do"].as_str() {
+        Some(kept @ ("reply" | "ask")) => kept,
+        _ => "none",
+    };
     let Some(ask) = ask else { return done(kept, Value::Null, false) };
-    let created = matches!(ask, Ask::NewTask { .. });
+    let did = match ask {
+        Ask::NewTask { .. } => "new_task",
+        Ask::Snooze { .. } => "snooze",
+        _ => "message",
+    };
+    let created = did == "new_task";
     match shared.ask(ask) {
         Some(Reply::Json(200, body)) => {
             let task = if created { body["task"].clone() } else { decision["task"].clone() };
-            done(if created { "new_task" } else { "message" }, task, created)
+            done(did, task, created)
         }
         Some(Reply::Json(status, mut body)) => {
             (body["decision"], body["show"]) = (decision, show);

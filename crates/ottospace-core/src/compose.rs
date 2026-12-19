@@ -329,7 +329,11 @@ pub enum Part {
 pub fn parts(line: &str, task: &crate::tasks::Task) -> Vec<Part> {
     let same = |a: &str, b: &str| a.eq_ignore_ascii_case(b);
     let took = |mark: char, name: &str| match mark {
-        '>' => task.repo.is_some(),
+        // A `>word` the task kept as text is in its title: `echo hi >out` took no repository.
+        '>' => {
+            task.repo.is_some()
+                && !task.title.split_whitespace().any(|word| word.strip_prefix('>').is_some_and(|w| same(w, name)))
+        }
         '@' => task.agent.as_deref().is_some_and(|agent| same(agent, name)),
         '$' => task.skills.iter().any(|skill| same(skill, name)),
         '^' => !task.refs.is_empty(),

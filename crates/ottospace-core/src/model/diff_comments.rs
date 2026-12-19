@@ -379,7 +379,7 @@ impl Model {
 
     /// Send goes to an agent (else the new-task box): what the tray's button says.
     pub fn comments_reach_agent(&self) -> bool {
-        self.comments_agent().is_some()
+        self.comments_agent().is_some() && self.comments_agent_file(&self.space_comments()).is_none()
     }
 
     /// ⌘↵ or the tray's Send: the workspace's comments in one message to its agent, queued while
@@ -391,7 +391,9 @@ impl Model {
         }
         let (text, n) = (message(&comments), comments.len());
         let space = self.space().clone();
-        match self.comments_agent() {
+        // On one agent's file (its ✎, `AgentOpen`): the box for its draft, the comments its line.
+        let draft = self.comments_agent_file(&comments);
+        match self.comments_agent().filter(|_| draft.is_none()) {
             Some(subject) => {
                 if !self.send_message(&subject, text, effects) {
                     return;
@@ -407,9 +409,25 @@ impl Model {
             None if text.chars().count() > crate::tasks::MAX_PROMPT => {
                 return effects.push(Effect::Notice { text: TOO_LONG.into() });
             }
-            None => self.open_box(text, false, effects),
+            None => {
+                self.open_box(text, false, effects);
+                if draft.is_some() {
+                    self.compose_agent = draft;
+                }
+            }
         }
         self.diff_comments.retain(|c| c.space != space);
+    }
+
+    /// The saved agent whose file every comment is on (the Agents flag on): its name, for its draft.
+    fn comments_agent_file(&self, comments: &[&DiffComment]) -> Option<String> {
+        let dir = self.agents_dir.as_deref().filter(|_| self.features.on(Feature::Agents))?;
+        let name = |c: &DiffComment| {
+            let file = c.path.strip_prefix(dir)?.strip_prefix('/').filter(|_| !c.diff)?;
+            self.saved_agents.iter().find(|saved| saved.file == file).map(|saved| saved.name.clone())
+        };
+        let first = name(comments.first()?)?;
+        comments.iter().all(|c| name(c).as_deref() == Some(first.as_str())).then_some(first)
     }
 
     /// The tray's ×: the workspace's comments gone, Undo offered for a toast's while.

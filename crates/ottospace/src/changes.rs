@@ -72,7 +72,7 @@ impl Workspace {
     /// every 10 s while the flag is on (the rail's count is of it too).
     pub(crate) fn tick_changes(&mut self, window: &gpui::Window, cx: &mut Context<Self>) {
         let of = self.model.changes_root().map(str::to_string).filter(|_| self.on(Feature::Changes));
-        let open = self.model.sidebar == Some(Section::Changes);
+        let open = self.model.sidebar() == Some(Section::Changes);
         let opened = open && !self.changes.open;
         self.changes.open = open;
         if of != self.changes.of {
@@ -303,31 +303,6 @@ impl Workspace {
         let list = div().id("changes").flex_1().flex().flex_col().gap_1().p_2().overflow_y_scroll();
         let list = list.track_scroll(&self.list_scroll).children(children);
         self.bars.tracked("changes", list, &self.list_scroll, theme::RAISED).min_h(px(0.))
-    }
-
-    /// Each area's lines, in order: its folders and files (`changes::trees`, `at` a row of
-    /// `changes_files`).
-    fn changes_lines(&self) -> Vec<(Area, Vec<Tree>)> {
-        let rows: Vec<Row> = self.model.changes_files().into_iter().map(|(row, _)| row).collect();
-        trees(&rows)
-    }
-
-    /// Where list mode's row `at` is among the section's children: the checkout's line, each
-    /// area's heading, and the folders over it come before it.
-    pub(crate) fn changes_child(&self, at: usize) -> usize {
-        // The branch heading's note comes before its rows too.
-        let under = usize::from(self.model.changes_bar.gone.is_some());
-        let mut child = 1;
-        for (area, lines) in self.changes_lines() {
-            child += 1 + if area == Area::Branch { under } else { 0 };
-            for line in lines {
-                if matches!(line, Tree::File { at: here, .. } if here == at) {
-                    return child;
-                }
-                child += 1;
-            }
-        }
-        child
     }
 
     /// The section as the state gives it: `on`, whether the workspace has a checkout, its pull

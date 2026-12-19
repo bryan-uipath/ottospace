@@ -59,7 +59,10 @@ impl Model {
     /// The user's `action` takes the place or the view from the box at its foot (`beside_box`).
     pub(super) fn place_box_gives_way(&self, action: &Action) -> bool {
         let only_bar = matches!(action, Action::ToggleSection { .. } | Action::CloseSidebar);
-        let fills = matches!(action, Action::OpenPicker { .. } | Action::ExplorerOpen { .. });
+        let fills = matches!(
+            action,
+            Action::OpenPicker { .. } | Action::ExplorerOpen { .. } | Action::CityPane { .. } | Action::WebNew { .. }
+        );
         (action.for_panes() && !only_bar) || fills
     }
 
@@ -176,6 +179,22 @@ mod tests {
         assert_eq!((m.compose.is_none(), m.box_place(), m.mode()), (true, None, Mode::Normal));
         m.update(Action::Close { pane: None });
         assert_eq!((m.compose_placed(), line(&m)), (true, Some("half".into())));
+    }
+
+    /// ⌘B and ⌘⇧B fill the place past the box, as ⌘D: a web page, its address to type.
+    #[test]
+    fn a_web_page_fills_the_place_past_the_box() {
+        for axis in [Axis::Right, Axis::Down] {
+            let mut m = workspace();
+            m.update(Action::NewEmptyTab);
+            typed(&mut m, "half");
+            m.update(Action::WebNew { axis });
+            assert_eq!(
+                (m.compose.is_none(), m.box_place(), m.field().map(|(of, _)| of)),
+                (true, None, Some("address"))
+            );
+            assert_eq!(m.compose_kept.as_ref().map(|kept| kept.line.text().to_string()), Some("half".into()));
+        }
     }
 
     /// A client's step that leaves a place empty takes no keyboard.

@@ -1,0 +1,20 @@
+# ⌘↵ with words written while two messages wait: all three go as one message, the queue empties
+# (before: the words alone went, the queue stayed). The stand-in `claude` as chat-stop's.
+{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin"}}
+{"cmd":"split","kind":"empty"}
+{"cmd":"task_new","line":"plan the week >app"}
+{"cmd":"section","section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"until":"drawer.native.chats.1.replies","len":1}
+{"click":"talk"}
+{"cmd":"key","keys":"g o space o n enter","as":"user"}
+{"until":"drawer.native.chats.1.transcript.turn"}
+{"cmd":"key","keys":"a l s o space c h e c k space t h e space d o c s enter","as":"user"}
+{"cmd":"key","keys":"a n d space t h e space t e s t s enter","as":"user"}
+{"cmd":"key","keys":"t h e n space s u m m a r i s e","as":"user"}
+{"settle":300}
+{"shot":"queued"}
+{"cmd":"key","keys":"cmd-enter","as":"user"}
+{"settle":800}
+{"shot":"sent"}

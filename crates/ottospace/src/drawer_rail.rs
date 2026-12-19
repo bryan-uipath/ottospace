@@ -252,7 +252,7 @@ impl Workspace {
 
     /// The left rail's transcript, clicked or its sneak label: shown, or hidden again.
     pub(crate) fn rail_transcript(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let show = Action::ListenShow { on: !self.model.listen.shown };
+        let show = Action::ListenShow { on: !self.model.listen_shown() };
         if let Some(why) = self.model.refusal(&show, self.input) {
             self.error = Some(why.into());
             return cx.notify();

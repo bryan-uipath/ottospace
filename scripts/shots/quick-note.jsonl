@@ -1,7 +1,8 @@
 # The quick note box (⌘⇧N): centred over the panes, a pill for the made-up
 # meeting on now and one for the workspace in front; × on the meeting's leaves it out.
 {"until":"calendar.updated"}
-{"click":"top:new_workspace"}
+{"cmd":"open_space","space":{"kind":"home"}}
+{"cmd":"key","keys":"cmd-t","as":"user"}
 {"cmd":"key","keys":"cmd-d","as":"user"}
 {"cmd":"type","pane":1,"text":"clear; echo left pane: build log\r"}
 {"cmd":"key","keys":"cmd-shift-n","as":"user"}

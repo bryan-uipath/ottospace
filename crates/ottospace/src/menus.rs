@@ -27,6 +27,7 @@ pub fn app_menus(features: &ottospace_core::features::Features) -> Vec<Menu> {
     let routines = features.on(ottospace_core::features::Feature::Routines);
     let changes = features.on(ottospace_core::features::Feature::Changes);
     let pane_tabs = features.on(ottospace_core::features::Feature::PaneTabs);
+    let curtain = features.on(ottospace_core::features::Feature::Curtain);
     vec![
         Menu {
             name: "ottospace".into(),
@@ -39,10 +40,11 @@ pub fn app_menus(features: &ottospace_core::features::Features) -> Vec<Menu> {
                 MenuItem::separator(),
                 item("Features…", features::ShowFeatures),
                 MenuItem::separator(),
-                item("Hide ottospace", Hide),
-                MenuItem::separator(),
-                item("Quit ottospace", Quit),
-            ],
+            ]
+            .into_iter()
+            .chain(curtain.then(|| item("Draw the Curtain", commands::DrawCurtain)))
+            .chain([item("Hide ottospace", Hide), MenuItem::separator(), item("Quit ottospace", Quit)])
+            .collect(),
         },
         Menu {
             name: "File".into(),
@@ -85,6 +87,8 @@ pub fn app_menus(features: &ottospace_core::features::Features) -> Vec<Menu> {
                 item("Command Palette…", commands::CommandPalette),
                 item("Go to Place or File…", commands::GoToPlace),
                 item("File Explorer", commands::FileExplorer),
+                item("Code City", commands::CodeCity),
+                item("File Explorer Below", commands::FileExplorerBelow),
                 item("Review Changes", commands::ReviewChanges),
                 MenuItem::separator(),
                 item("Previous Day in Calendar", commands::CalendarBack),
@@ -103,7 +107,12 @@ pub fn app_menus(features: &ottospace_core::features::Features) -> Vec<Menu> {
                 item("Previous Tab", PrevTab),
                 item("Zoom Out or In", zoom::ZoomToggle),
             ])
-            .chain([MenuItem::separator(), item("Go to Welcome", GoHome)])
+            .chain([
+                MenuItem::separator(),
+                item("Go to Welcome", GoHome),
+                item("Go Back", GoBack),
+                item("Go Forward", GoForward),
+            ])
             // Tabs in panes retire the workspace keys: ⌘P and the Tasks tab switch.
             .chain((!pane_tabs).then(|| item("Next Tab Group", NextSpace)))
             .chain((!pane_tabs).then(|| item("Previous Tab Group", PrevSpace)))

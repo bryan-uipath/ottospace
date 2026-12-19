@@ -49,9 +49,8 @@ extern "C-unwind" fn should_terminate(_: *mut AnyObject, _: Sel, _: *mut AnyObje
                 let app = NSApplication::sharedApplication(mtm);
                 let none: *mut AnyObject = std::ptr::null_mut();
                 // SAFETY: NSApp's `terminate:`, from the run loop's next turn.
-                let _: () = unsafe {
-                    msg_send![&app, performSelector: sel!(terminate:), withObject: none, afterDelay: 0.0f64]
-                };
+                let _: () =
+                    unsafe { msg_send![&app, performSelector: sel!(terminate:), withObject: none, afterDelay: 0.0f64] };
             }
             0
         }

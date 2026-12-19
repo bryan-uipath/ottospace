@@ -1,5 +1,5 @@
-# A task from a repository's workspace: the box's default (a new worktree), then ↵: the task's
-# own workspace, named for its branch, selected; the repository's workspace stays.
+# A task from a repository's workspace: the box's default (a new worktree), then ↵: it joins that
+# workspace, in place, on its new branch.
 {"commit":"repos/canvas"}
 {"cmd":"section","section":"repos"}
 {"until":"repos_bar.0"}

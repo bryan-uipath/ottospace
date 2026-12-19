@@ -210,12 +210,18 @@ const OPEN_PLAIN: i32 = 0x0004 | 0x0100;
 /// what was opened. What is on disk can be written by any program of the user's.
 pub(crate) fn read_plain(file: &std::path::Path, most: u64) -> Option<Vec<u8>> {
     use std::io::Read;
+    let (opened, len) = open_plain(file)?;
+    let mut bytes = Vec::new();
+    let read = (len <= most).then(|| opened.take(most + 1).read_to_end(&mut bytes))?;
+    (read.ok()? as u64 <= most).then_some(bytes)
+}
+
+/// `file` opened as `read_plain` opens it, a regular file alone, and its length.
+pub(crate) fn open_plain(file: &std::path::Path) -> Option<(std::fs::File, u64)> {
     use std::os::unix::fs::OpenOptionsExt;
     let opened = std::fs::OpenOptions::new().read(true).custom_flags(OPEN_PLAIN).open(file).ok()?;
     let meta = opened.metadata().ok()?;
-    let mut bytes = Vec::new();
-    let read = (meta.is_file() && meta.len() <= most).then(|| opened.take(most + 1).read_to_end(&mut bytes))?;
-    (read.ok()? as u64 <= most).then_some(bytes)
+    meta.is_file().then_some((opened, meta.len()))
 }
 
 /// Removes the folders of drafts no run will come back to: those of a process that is gone (or
@@ -1053,8 +1059,8 @@ impl Workspace {
             _ => None,
         };
         let buttons = bar.asked.then(|| {
-            let discard = self.capture_button("discard", "Discard (↵)".into(), false, cx);
-            div().flex().gap_2().child(discard).child(self.capture_button("keep", "Keep (esc)".into(), false, cx))
+            let discard = self.capture_button("discard", "Discard (esc)".into(), false, cx);
+            div().flex().gap_2().child(discard).child(self.capture_button("keep", "Keep (↵)".into(), false, cx))
         });
         let asks = buttons.map(|buttons| {
             let n = bar.materials.len();

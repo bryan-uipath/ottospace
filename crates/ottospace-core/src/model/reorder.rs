@@ -593,7 +593,7 @@ mod tests {
     fn a_folded_repository_moves_the_same_and_the_selected_row_stays_selected() {
         let mut m = repos_model(&["/a", "/b", "/c"]);
         m.update(Action::RepoFold { path: "/b".into(), fold: Some(true) });
-        m.sidebar = Some(super::super::Section::Repos);
+        m.set_sidebar(Some(super::super::Section::Repos));
         let row = crate::list::ListRow::Repo("/c".into());
         m.list = m.list_rows().iter().position(|r| *r == row);
         move_repo(&mut m, "/b", 0);

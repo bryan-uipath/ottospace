@@ -1,0 +1,18 @@
+# A reply naming an HTML file's path as code (`~/report/index.html`): a link, and the user's click
+# opens it in a web pane. The web bundle (`--bin target/web/ottospace.app/Contents/MacOS/ottospace`).
+{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_E2E_WEB":"1"}}
+{"cmd":"split","kind":"empty"}
+{"cmd":"task_new","line":"regenerate the made-up report >app"}
+{"cmd":"section","section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"until":"drawer.page.ready","is":true}
+{"until":"drawer.page.rows.working","is":false}
+{"settle":1000}
+{"shot":"reply"}
+{"hover":"talk","at":[0.22,0.326]}
+{"settle":500}
+{"shot":"hover"}
+{"click":"talk","at":[0.22,0.326]}
+{"sleep_ms":2500}
+{"shot":"opened"}

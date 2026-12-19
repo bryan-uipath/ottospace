@@ -100,12 +100,11 @@ impl Model {
         }
     }
 
-    /// A quit row's name: its task's short name while `task_names` is on, as its row; else `named`.
-    fn row_named(&self, subject: &Subject) -> String {
+    /// A row's name: its task's name as its row says it (`Task::shown_name`); else `named`.
+    pub fn row_named(&self, subject: &Subject) -> String {
+        let named = self.features.on(crate::features::Feature::TaskNames);
         match subject {
-            Subject::Task(id) if self.features.on(crate::features::Feature::TaskNames) => {
-                self.tasks.get(*id).map(|task| task.row_title().to_string()).unwrap_or_default()
-            }
+            Subject::Task(id) => self.tasks.get(*id).map(|task| task.shown_name(named).to_string()).unwrap_or_default(),
             _ => self.named(subject),
         }
     }

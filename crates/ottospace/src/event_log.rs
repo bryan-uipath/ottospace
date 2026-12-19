@@ -199,6 +199,10 @@ fn fields_of(event: &str) -> &'static [&'static str] {
         "page_stopped" => &["page", "stop", "end"],
         "listen_counts" => &["bundle", "buffers", "loud", "lines"],
         "listen_failed" => &["why", "up_min", "ports"],
+        // Why the mic stopped (`MicLost`); `listen_mic_failed` has none (it may name a path).
+        "listen_mic_lost" => &["why"],
+        // A speech model's name; never why (its error may name a path).
+        "whisper_failed" | "parakeet_failed" => &["model"],
         // Asked at a transcript's or dictation's start.
         "speech_ready" => &["status", "up_min", "ports"],
         // The picker's list of an app's windows: how many, and why each other was left out.
@@ -236,6 +240,13 @@ fn fields_of(event: &str) -> &'static [&'static str] {
         "city_gpu_lost" => &["error"],
         // Why a waiting slot is offered nothing: counts by reason code, never a title or id.
         "slot_miss" => &["pane", "bundle", "why"],
+        "typing_frames" => {
+            &["surface", "samples", "missing", "paint_ms", "render_ms", "observed_ms", "under_10", "over_100"]
+        }
+        // A hosted window's stream that would not start or stop: its window id.
+        "stream_start_failed" | "stream_stop_failed" => &["window"],
+        // The Curtain's ask: the level of macOS's Touch ID sheet, and how long after the ask it was read.
+        "curtain_sheet" => &["level", "after_ms"],
         // The developer's timed typing: times by stage and counts only.
         "typing_time" => &[
             "keys",
@@ -413,6 +424,54 @@ mod tests {
         }
     }
 
+    /// Every `event("name", ..)` in the shell's source names an event on the list, and each field
+    /// it writes in a `json!({ .. })` there is on that event's list: a debug build panics on one
+    /// that is not (a Curtain's ask once did).
+    #[test]
+    fn every_event_the_shell_writes_is_on_the_list_with_its_fields() {
+        fn files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for entry in fs::read_dir(dir).unwrap().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    files(&path, out);
+                } else if path.extension().is_some_and(|e| e == "rs") && !path.ends_with("event_log.rs") {
+                    out.push(path);
+                }
+            }
+        }
+        let mut paths = Vec::new();
+        files(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut paths);
+        let mut seen = 0;
+        for path in paths {
+            let text = fs::read_to_string(&path).unwrap();
+            for (at, _) in text.match_indices("event(\"") {
+                let rest = &text[at + 7..];
+                let Some(name) = rest.split('"').next() else { continue };
+                if !name.chars().all(|c| c.is_ascii_lowercase() || c == '_') {
+                    continue;
+                }
+                seen += 1;
+                // One with no fields may have no list (`watchdog_failed`); each field it writes must be on it.
+                let listed = fields_of(name);
+                // Its call, to the end of its statement: the fields of a `json!({ .. })` in it.
+                let call = &rest[..rest.find(");").unwrap_or(rest.len())];
+                if let Some(open) = call.find("json!({") {
+                    let body = &call[open..];
+                    let body = &body[..body.find("})").unwrap_or(body.len())];
+                    for key in body
+                        .split('"')
+                        .collect::<Vec<_>>()
+                        .windows(2)
+                        .filter_map(|w| w[1].trim_start().starts_with(':').then_some(w[0]))
+                    {
+                        assert!(listed.contains(&key), "{}: {name}: field {key:?} is not on its list", path.display());
+                    }
+                }
+            }
+        }
+        assert!(seen > 30, "found {seen} events: the scan is broken");
+    }
+
     #[test]
     fn gpui_is_heard_at_its_first_second_fourth_time() {
         let mut seen = BTreeMap::new();
@@ -445,6 +504,7 @@ mod tests {
             ("window_display", json!({ "display": 1, "size": "1728x1117" })),
             ("window_state", json!({ "visible": 0, "key": 1 })),
             ("hidden_wait", json!({ "key": 1, "n": 1 })),
+            ("curtain_sheet", json!({ "level": 102, "after_ms": 40 })),
             (
                 "resized",
                 json!({ "render_ms": 40, "present_ms": 9000, "step_ms": 9000, "key_ms": 3000, "app_key_ms": 200,
@@ -475,6 +535,8 @@ mod tests {
             ("page_stopped", json!({ "page": "report", "stop": "webrtc", "end": { "how": "exited", "code": 77 } })),
             ("listen_counts", json!({ "bundle": "us.zoom.xos", "buffers": 500, "loud": 0, "lines": 0 })),
             ("listen_failed", json!({ "why": "no_format", "up_min": 130, "ports": 1504 })),
+            ("whisper_failed", json!({ "model": "base.en" })),
+            ("parakeet_failed", json!({ "model": "parakeet-tdt-0.6b-v3" })),
             ("speech_ready", json!({ "status": "Installed", "up_min": 130, "ports": 1504 })),
             (
                 "place",
@@ -497,6 +559,11 @@ mod tests {
             ("ax_mode_fill", json!({ "filled": true, "before": 13, "after": 960, "ms": 2250 })),
             ("comment_read", json!({ "ok": true, "nodes": 960, "ms": 25, "truncated": false })),
             ("slot_miss", json!({ "pane": 3, "bundle": "us.zoom.xos", "why": { "no_id": 1, "in_pane": 1 } })),
+            (
+                "typing_frames",
+                json!({"surface": "compose", "samples": 1, "missing": 0, "paint_ms": {},
+                "render_ms": {}, "observed_ms": {}, "under_10": 0, "over_100": 1}),
+            ),
             (
                 "typing_time",
                 json!({ "keys": 250, "missed": 0, "app": { "n": 250, "p50": 0.4, "p95": 9.1, "p99": 15.8, "max": 16.3 },
@@ -527,7 +594,7 @@ mod tests {
             write(event, fields, Some(&*dir));
         }
         let text = fs::read_to_string(dir.join(NAME)).unwrap();
-        assert_eq!(text.lines().count(), 38, "{text}");
+        assert_eq!(text.lines().count(), 42, "{text}");
         // `at` is each line's time, never overwritten by a field.
         assert!(
             text.lines().all(|line| serde_json::from_str::<Value>(line).unwrap()["at"].as_str().unwrap().len() == 25)

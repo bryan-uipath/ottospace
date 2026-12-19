@@ -205,7 +205,7 @@ fn below<'a>(dir: &'a str, root: &str) -> Option<&'a str> {
 }
 
 /// `dir` with the home folder as `~`: `~/code/app`.
-fn tilde(dir: &str, home: Option<&str>) -> String {
+pub fn tilde(dir: &str, home: Option<&str>) -> String {
     home.and_then(|home| below(dir, home)).map_or_else(|| dir.to_string(), |rest| format!("~{rest}"))
 }
 

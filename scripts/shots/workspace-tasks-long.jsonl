@@ -1,0 +1,20 @@
+# Two tasks of long titles in a workspace whose checkout has a pull request, in CI's narrow window:
+# the title gives way; the repository, the pull request and `2 tasks ▾` stay whole. Its menu caps each title.
+{"env":{"OTTOSPACE_GH":"{ROOT}/gh","OTTOSPACE_FEATURES":"pane_tabs","OTTOSPACE_E2E_WINDOW":"1024x674"}}
+{"cmd":"section","section":"repos"}
+{"until":"repos_bar.0.rows.1.pr.look","is":"ready"}
+{"click":"repo:{ROOT}/repos/canvas-app-3"}
+{"cmd":"key","keys":"cmd-n","as":"user"}
+{"cmd":"key","keys":"R e w o r k space z o o m space a n d space p a n space s o space v e r y space l a r g e space b o a r d s space s t a y space s m o o t h space w h i l e space m a n y space p e o p l e space e d i t space t h e m space a t space o n c e","as":"user"}
+{"cmd":"key","keys":"alt-cmd-n","as":"user"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"cmd":"key","keys":"cmd-n","as":"user"}
+{"cmd":"key","keys":"M a k e space t h e space m i n i m a p space f o l l o w space t h e space v i e w p o r t space a n d space k e e p space i t s space t h u m b n a i l s space s h a r p space o n space e v e r y space d i s p l a y","as":"user"}
+{"cmd":"key","keys":"alt-cmd-n","as":"user"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"cmd":"mouse","action":"move","x":-50,"y":-50,"as":"user"}
+{"settle":800}
+{"shot":"header"}
+{"click":"space-tasks"}
+{"settle":300}
+{"shot":"the-menu"}

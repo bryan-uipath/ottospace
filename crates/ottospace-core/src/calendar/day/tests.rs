@@ -189,10 +189,4 @@ fn the_section_opens_with_now_a_third_down_and_a_selection_scrolls_into_view() {
     assert_eq!(v.opening_scroll(NINE, 300., 0.), 0.);
     assert!(near(v.opening_scroll(NINE + 8 * H, 300., 0.), 180.));
     assert_eq!(v.opening_scroll(DAY.1 + H, 300., 0.), 0.);
-    // A block above the view scrolls up to it, one below just into it, one shown not at all.
-    assert_eq!(reveal(100., 300., (40., 70.)), 40.);
-    assert_eq!(reveal(100., 300., (420., 450.)), 150.);
-    assert_eq!(reveal(100., 300., (200., 230.)), 100.);
-    // Taller than the view: its top.
-    assert_eq!(reveal(0., 100., (300., 500.)), 300.);
 }

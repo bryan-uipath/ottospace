@@ -163,12 +163,14 @@ struct Refined {
     failed: bool,
 }
 
-/// Tokens of one model request. `input` counts every prompt token, cached or not.
+/// Tokens of one model request. `input` counts every prompt token, cached or not: `cached` read
+/// from the cache, `cache_write` written to it (None: the runner does not record it, Codex).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Usage {
     pub input: u64,
     pub output: u64,
     pub cached: u64,
+    pub cache_write: Option<u64>,
 }
 
 /// An image a user's message carried, as its record has it: its type (`image/png`) and its bytes
