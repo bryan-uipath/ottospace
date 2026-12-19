@@ -920,6 +920,26 @@ mod tests {
         assert_eq!((m.snoozed(1), m.snooze_until(1)), (true, None));
     }
 
+    /// A row's Snooze menu: times alone; its pick snoozes the row as its button did.
+    #[test]
+    fn a_rows_snooze_menu_picks_a_time() {
+        use crate::row_menu::{Item, MenuOf, ROW_SNOOZE_FOR};
+        let mut m = idle();
+        m.update(Action::Tick { now: 10_000 }.sent_by(Origin::System));
+        m.update(Action::ToggleSection { section: crate::model::Section::Tasks });
+        m.update(Action::RowMenu { row: MenuOf::RowSnooze(1), dots: None, keys: false });
+        let items = m.row_menu().map(|(_, items)| items).unwrap_or_default();
+        assert_eq!(items, ROW_SNOOZE_FOR.map(Item::Snooze));
+        assert_eq!(m.row_menu_action(Some(1)), Some(Action::RowSnooze { id: 1, until: 10_000 + 3 * 3_600_000 }));
+        m.update(Action::RowMenuChoose { index: Some(1) });
+        let task = m.tasks.get(1).cloned().expect("task 1");
+        assert_eq!((m.row_menu(), task.snoozed_until()), (None, Some(10_000 + 3 * 3_600_000)));
+        // Done while it is open: it offers nothing, so it closes.
+        m.update(Action::RowMenu { row: MenuOf::RowSnooze(2), dots: None, keys: false });
+        m.update(Action::TaskSetState { id: 2, state: crate::tasks::State::Done }.sent_by(Origin::Socket));
+        assert_eq!(m.row_menu(), None);
+    }
+
     /// Idle, waiting on work of its own (a background review): Snooze waits for its next turn's end.
     #[test]
     fn snooze_on_an_idle_agent_waits_for_its_next_turn() {

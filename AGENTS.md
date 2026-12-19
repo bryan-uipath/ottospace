@@ -223,8 +223,9 @@ Design note: `docs/ai/attention/plan.md`.
     controls are drawn, by id, while a report is open) is null outside a test run.
   - `ask_bar` (`"text"`, `"confirm"`): Ask (`ask` flag) as the user's: `text` opens its panel and asks
     it, `confirm` is ↵ on the dispatcher's proposal (a test run's dispatcher is `OTTOSPACE_SAY`'s
-    stand-in). The state's `ask_bar` (`said`, `waiting`, `proposal`) is null outside a test run.
-    Outside a test run only the user asks.
+    stand-in). The state's `ask_bar` (`said`, `waiting`, `proposal`, `keys`: the Esc and ↵ its
+    panel takes now, and `send`, ⌘↵ from another app, armed 500 ms after a proposal shows) and `ask_rects` (`panel`: where its card is drawn; a test run draws it in the
+    window, never a float panel) are null outside a test run. Outside a test run only the user asks.
   - `city_spin`: the Developer command "Spin the City and Time Its Frames", as the user's: the city
     on show turns once round (`CameraStep::Spin`, a step a frame), its camera then back; the numbers
     in the state's `city.spin` (`scripts/bench`'s spin). Outside a test run only the user moves the
@@ -301,9 +302,9 @@ Design note: `docs/ai/attention/plan.md`.
     `OTTOSPACE_GH` a stand-in that makes a local repository; no request clones.
   - State field `cookie_import`: Import Sign-in from Chrome's dialog (a web pane's ⋯, `cookie_import`
     flag) while open, in counts: `stage` (`listing`, `picking`, `reading`, `writing`), `sources`,
-    `source`, `sites`, `ticked`, `said`. Null outside a test run: a site or a Chrome profile's name is
+    `source`, `sites`, `shown` (those its filter shows), `ticked`, `said`. Null outside a test run: a site or a Chrome profile's name is
     the user's data, never in a reply. Its controls (`cookie:source:<n>`, `cookie:site:<n>`,
-    `cookie:import`, `cookie:cancel`) are by place, never by name.
+    `cookie:tick-shown`, `cookie:import`, `cookie:cancel`) are by place, never by name.
   - State fields `drawer.native.chats[k].transcript.entries[n].images` and `images_read`: how many
     images a user's message carries, and of them how many are read (drawn as thumbnails,
     `chat-image:<key>:<id>:<n>`); never their names or bytes. Absent outside a test run.
@@ -395,7 +396,8 @@ Design note: `docs/ai/attention/plan.md`.
     test's window. Outside a test run only the user's hand fills the display.
   - `modifier_flags` (`"changes": [{"at", "cmd", "others", "input_at"}]`): modifier changes as ⌘⌘'s
     listener would hear them in another app (`double_cmd`; a test run listens to no keyboard); a
-    double tap returns as the return key, without bringing the window forward. The state's
+    double tap returns as the return key, without bringing the window forward (with `ask` on, it says
+    anything: `SayToggle`). The state's
     `counts.double_cmds` counts them. Outside a test run only the user's own ⌘⌘ returns.
   - `option_key` (`"down"`): Right Option alone, down or up, as the user's: dictation's key.
     Outside a test run only the user opens their microphone; a test run never
@@ -488,6 +490,8 @@ Design note: `docs/ai/attention/plan.md`.
   (`bin/web_helper.rs`). It also proves the mark (`web_scheme::OURS`) still reaches the renderer: an
   unmarked page would draw. The state's `page_stops` lists each page of ours whose renderer ended
   (`pane`, null the drawer's; `stop`: `webrtc` or `crashed`; `reload`; `end`), never its address.
+- `scripts/typing-latency --loaded --no-record` measures New Task script delivery, DOM updates,
+  animation callback and Chromium paint.
 - `scripts/chat-latency --bin <web bundle>` times the conversation page
   (clicks, keys, first show, reopen, frames at rest): `OTTOSPACE_CHAT_TRACE=<file>` makes the app and
   the page append each stage there, and `OTTOSPACE_INJECT_NO_DRAW` draws no frame around a `mouse`

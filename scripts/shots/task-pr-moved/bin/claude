@@ -1,0 +1,13 @@
+#!/bin/sh
+# The agents crate's stand-in. Once its session file is written, a line from canvas-app-3, as
+# after the agent's `cd` into that worktree (a routine's agent moving into a PR's checkout).
+export FAKE_SESSIONS="{ROOT}/sessions/claude" FAKE_FIXTURES="{REPO}/scripts/shots/chat-finish/fixtures"
+prev=
+for arg; do [ "$prev" = --session-id ] && id=$arg; prev=$arg; done
+[ -n "$id" ] && (
+  sleep 3
+  file=$(find "$FAKE_SESSIONS/projects" -name "$id.jsonl" | head -1)
+  printf '{"type":"user","message":{"role":"user","content":"made-up"},"cwd":"%s","sessionId":"%s"}\n' \
+    "{ROOT}/repos/canvas-app-3" "$id" >>"$file"
+) &
+exec "{REPO}/crates/ottospace-agents/tests/fakes/claude" "$@"

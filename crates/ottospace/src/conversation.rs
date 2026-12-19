@@ -445,6 +445,8 @@ fn call_time(time: String) -> Div {
 
 /// The largest pasted image, in bytes: what an agent's API takes in one image.
 pub(crate) const MAX_PASTED: u64 = 5 << 20;
+/// The most of a comment's note read: its captured text is capped far below this (`capture::MAX_CAPTURED`).
+const NOTE_MOST: u64 = 64 << 10;
 /// Its largest side, and most pixels: drawn as a thumbnail, it is decoded whole.
 const MAX_SIDE: u32 = 8000;
 const MAX_PIXELS: u64 = 25_000_000;
@@ -458,7 +460,7 @@ const BATCH: usize = 500;
 
 /// What `bytes` are, if an image of at most `most` bytes small enough to draw: header-checked,
 /// nothing decoded here.
-fn fitting(bytes: &[u8], most: u64) -> Option<ottospace_agents::Media> {
+pub(crate) fn fitting(bytes: &[u8], most: u64) -> Option<ottospace_agents::Media> {
     let small = |(w, h): (u32, u32)| w > 0 && h > 0 && w.max(h) <= MAX_SIDE && w as u64 * h as u64 <= MAX_PIXELS;
     let media = ottospace_agents::Media::sniff(bytes)?;
     (bytes.len() as u64 <= most && media.size(bytes).is_some_and(small)).then_some(media)
@@ -508,6 +510,34 @@ impl Workspace {
         pasted.iter().filter_map(|image| ottospace_agents::Image::load(&path(image)?).ok()).collect()
     }
 
+    /// A message as its agent gets it: `pasted`'s images read from their files, and `text` with
+    /// each read comment's note after it, numbered by the images that go (one not read: nor its
+    /// note). A note is read as `image_file` reads a picture: a regular file in the folder itself.
+    pub(crate) fn message_of(
+        &self,
+        text: &str,
+        pasted: &[ottospace_core::tasks::Pasted],
+    ) -> (String, Vec<ottospace_agents::Image>) {
+        let Some(dir) = crate::config::images_dir() else { return (text.to_string(), Vec::new()) };
+        let note = |image: &ottospace_core::tasks::Pasted| {
+            let path = dir.join(image.note_file()?);
+            std::fs::symlink_metadata(&path).ok()?.is_file().then_some(())?;
+            let mut read = String::new();
+            let file = std::fs::File::open(path).ok()?;
+            std::io::Read::read_to_string(&mut std::io::Read::take(file, NOTE_MOST), &mut read).ok()?;
+            Some(read)
+        };
+        let (mut images, mut notes) = (Vec::new(), Vec::new());
+        for image in pasted {
+            let Some(read) = image_file(&dir, image).and_then(|path| ottospace_agents::Image::load(&path).ok()) else {
+                continue;
+            };
+            images.push(read);
+            notes.extend(note(image).map(|note| (images.len(), note)));
+        }
+        (ottospace_core::capture::with_comments(text, &notes), images)
+    }
+
     /// The image on the clipboard, for the message being written: saved under a name made here
     /// (never one from the clipboard) in the private images folder, then offered to the core,
     /// which takes it or says why not. False: no image there, or none could be kept.
@@ -552,6 +582,9 @@ impl Workspace {
                     continue;
                 }
                 let _ = std::fs::remove_file(path);
+                if let Some(note) = image.note_file() {
+                    let _ = std::fs::remove_file(dir.join(note));
+                }
             }
         }
     }
@@ -1080,6 +1113,7 @@ impl Workspace {
                             reuse,
                             at: None,
                             owner: None,
+                            tab: false,
                         };
                         self.dispatch(open, Origin::User, window, cx);
                     }
@@ -1122,6 +1156,7 @@ impl Workspace {
             reuse: false,
             at: None,
             owner: None,
+            tab: false,
         };
         self.dispatch(open, Origin::User, window, cx);
         cx.notify();
@@ -3419,6 +3454,7 @@ impl Workspace {
                             .children(editing)
                             .children(self.dictate_ring(crate::dictate::Spot::Reply)),
                     )
+                    .children(self.composer_comment(&chat.subject, cx))
                     .children(self.dictate_mic(crate::dictate::Spot::Reply, cx))
                     .children(button.map(|button| button.flex_none())),
             )
@@ -3799,6 +3835,15 @@ pub(crate) fn clean_images(tasks: &[ottospace_core::tasks::Task]) {
     let Ok(entries) = std::fs::read_dir(&dir) else { return };
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().to_string();
+        // A comment's note (`<id>.note.txt`) goes with its picture.
+        if let Some(id) = name.strip_suffix(".note.txt") {
+            let picture = ottospace_core::tasks::Pasted::comment(id, "png");
+            let gone = picture.is_some_and(|picture| !named.contains(&picture.file()));
+            if gone && entry.file_type().is_ok_and(|kind| kind.is_file()) {
+                let _ = std::fs::remove_file(entry.path());
+            }
+            continue;
+        }
         let ours = name.split_once('.').and_then(|(id, kind)| ottospace_core::tasks::Pasted::new(id, kind));
         if let Some(image) = ours.filter(|image| !named.contains(&image.file())) {
             if let Some(path) = image_file(&dir, &image) {
@@ -4028,6 +4073,7 @@ impl Workspace {
                 reuse: false,
                 at: None,
                 owner: None,
+                tab: false,
             }
         } else {
             let pictures = checked.into_iter().map(|(_, real)| real).collect();

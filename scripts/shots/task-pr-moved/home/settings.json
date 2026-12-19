@@ -1,0 +1,1 @@
+{"repos": ["{ROOT}/repos/canvas-app", "{ROOT}/repos/design-system", "{ROOT}/repos/notes"], "conversation_view": "native", "session_dirs": {"claude": ["{ROOT}/sessions/claude"]}, "restore_layout": false}

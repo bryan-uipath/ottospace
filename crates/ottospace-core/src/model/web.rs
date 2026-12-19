@@ -392,21 +392,33 @@ impl Model {
         path: String,
         beside: Option<PaneId>,
         owner: Option<crate::tasks::TaskId>,
+        tab: bool,
         effects: &mut Vec<Effect>,
     ) {
         if !crate::viewer::sound(&path) {
             return;
         }
         let page = Page::File { path };
+        let named = beside;
         // An owner's: where its workspace takes it, and a pane there showing it already reads it again.
         let beside = match owner.map(|owner| self.owner_place(owner, beside)) {
             Some(None) => return,
-            Some(Some(super::spaces::Place::Behind(tab, from))) => {
-                let showing = self.with_stacked(self.leaves_of(tab)).into_iter().find(|id| self.shows_page(*id, &page));
+            Some(Some(super::spaces::Place::Behind(at, from))) => {
+                let showing = self.with_stacked(self.leaves_of(at)).into_iter().find(|id| self.shows_page(*id, &page));
                 if let Some(id) = showing {
                     return effects.push(Effect::PageReload { pane: Some(id) });
                 }
-                self.open_in_background(tab, Kind::Page { page }, crate::layout::Axis::Right, from, true, effects);
+                match tab.then(|| self.tab_target(at, named.and(from))).flatten() {
+                    Some(to) => self.open_tab(to, Kind::Page { page }, effects),
+                    None => self.open_in_background(
+                        at,
+                        Kind::Page { page },
+                        crate::layout::Axis::Right,
+                        from,
+                        true,
+                        effects,
+                    ),
+                };
                 return;
             }
             Some(Some(super::spaces::Place::Shown(from))) => {
@@ -417,12 +429,19 @@ impl Model {
                 }
                 from
             }
-            None if beside.is_some_and(|id| !self.shown_panes().contains(&id)) => return,
+            // A pane kept behind a pane tab stands for its stack's place.
+            None if beside.is_some_and(|id| !self.shown_panes().contains(&self.shown_of(id))) => return,
             None => match self.page_pane(&page) {
                 Some(id) => return effects.push(Effect::PageReload { pane: Some(id) }),
                 None => beside,
             },
         };
+        // A tab joins the pane named, else a file's or page's: never an owner's conversation unnamed.
+        let named = if owner.is_some() { named.and(beside) } else { beside };
+        if let Some(to) = tab.then(|| self.tab_target(self.active, named)).flatten() {
+            self.open_tab(to, Kind::Page { page }, effects);
+            return;
+        }
         let keyboard = self.focused;
         let id = self.add(Kind::Page { page }, beside.or(keyboard), crate::layout::Axis::Right);
         self.focused = keyboard.or(Some(id));
@@ -795,7 +814,7 @@ mod tests {
         let mut m = Model::default();
         m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
         let typing = m.focused;
-        let open = Action::OpenPage { path: "/tmp/brief/index.html".into(), beside: None, owner: None };
+        let open = Action::OpenPage { path: "/tmp/brief/index.html".into(), beside: None, owner: None, tab: false };
         assert_eq!(m.refusal(&open, Origin::Socket), None);
         m.update(open.clone().sent_by(Origin::Socket));
         let page = Page::File { path: "/tmp/brief/index.html".into() };
@@ -811,11 +830,18 @@ mod tests {
         let hidden = m.focused;
         m.update(Action::NewTab);
         let panes = m.panes.len();
-        m.update(Action::OpenPage { path: "index.html".into(), beside: None, owner: None }.sent_by(Origin::Socket));
         m.update(
-            Action::OpenPage { path: "/tmp/b.html".into(), beside: Some(99), owner: None }.sent_by(Origin::Socket),
+            Action::OpenPage { path: "index.html".into(), beside: None, owner: None, tab: false }
+                .sent_by(Origin::Socket),
         );
-        m.update(Action::OpenPage { path: "/tmp/b.html".into(), beside: hidden, owner: None }.sent_by(Origin::Socket));
+        m.update(
+            Action::OpenPage { path: "/tmp/b.html".into(), beside: Some(99), owner: None, tab: false }
+                .sent_by(Origin::Socket),
+        );
+        m.update(
+            Action::OpenPage { path: "/tmp/b.html".into(), beside: hidden, owner: None, tab: false }
+                .sent_by(Origin::Socket),
+        );
         assert_eq!(m.panes.len(), panes);
     }
 

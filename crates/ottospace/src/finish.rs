@@ -18,6 +18,8 @@ pub(crate) const SNOOZE_TIP: &str = "Keep working; back when it needs you, or at
 pub(crate) const SNOOZE: &str = "Snooze ▾";
 /// Its tooltip: the chat goes on; `account_switch` runs again (`ja` picks the account).
 const RESTART_TIP: &str = "Same chat, new process: your account_switch picks the account";
+/// No `account_switch`: how to get Try another account. The page's `UNSET` says the same.
+const UNSET: &str = "Set account_switch in settings.json to try another account";
 
 impl Workspace {
     /// Snooze, then ✓ Done, at the header's right, as the core says for its agent now.
@@ -39,6 +41,10 @@ impl Workspace {
     /// "Hit a usage limit · Try another account" under the last reply, after a turn the account's
     /// limit refused: the session in a new process (`TalkRestart`). Snooze and Done are the header's.
     pub(crate) fn restart_line(&self, subject: &Subject, cx: &mut Context<Self>) -> Option<Div> {
+        let line = div().flex().items_center().gap_2().text_xs().text_color(rgb(theme::MUTED));
+        if self.model.restart_unset(subject) {
+            return Some(line.child("Hit a usage limit").child("·").child(UNSET));
+        }
         if !self.model.restart_offered(subject) {
             return None;
         }
@@ -57,7 +63,6 @@ impl Workspace {
                 this.dispatch(Action::TalkRestart, this.input, window, cx);
                 cx.notify();
             }));
-        let line = div().flex().items_center().gap_2().text_xs().text_color(rgb(theme::MUTED));
         Some(line.child("Hit a usage limit").child("·").child(again))
     }
 
@@ -113,6 +118,8 @@ impl Workspace {
             "done": buttons.is_some_and(|b| b.done),
             "snooze": buttons.is_some_and(|b| b.snooze),
             "restart": self.model.restart_offered(subject),
+            // Limited with no `account_switch`: the line says how to set it.
+            "unset": self.model.restart_unset(subject),
             // Done's tip: what Done does with the task's worktree.
             "tip": subject.task().map(|id| self.model.done_tip(id)),
             "rects": {

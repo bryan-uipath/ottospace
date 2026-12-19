@@ -1556,6 +1556,7 @@ mod tests {
             reuse: false,
             at: None,
             owner: None,
+            tab: false,
         });
         assert!(!m.viewer_takes("tab"));
     }
@@ -1659,6 +1660,7 @@ mod tests {
             reuse: true,
             at: None,
             owner: None,
+            tab: false,
         });
         let viewer = m.focused;
         m.update(Action::Split { axis: crate::layout::Axis::Down, kind: crate::model::Kind::Terminal });

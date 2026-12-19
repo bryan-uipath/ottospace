@@ -21,6 +21,9 @@ pub struct View {
     pub rows: Vec<Row>,
     /// The thinking line at the stream's end, while a turn runs.
     pub working: Option<Working>,
+    /// While none runs, when the last message came (`Transcript::said`, ms since 1970): the page
+    /// says how long ago under the last row (`— 2h ago —`).
+    pub said: Option<u64>,
     /// Reduce Motion, or nothing to sweep for (`Model::working_sweeps`): every glyph still.
     pub still: bool,
     /// The composer and what docks on it; `None`: drawn natively (a card waits).
@@ -302,7 +305,10 @@ pub fn around(t: &Transcript, look: &Look, mut rows: Vec<Row>) -> View {
         }
     }
     let (revision, dropped, still) = (t.revision(), t.dropped, look.still);
-    View { revision, dropped, rows, working, still, foot: None, head: None, card: None, ask: None, menu: None }
+    // A watched session has no turn: a call running says it is busy.
+    let idle = working.is_none() && !t.calling() && look.drilled.is_none() && !rows.is_empty();
+    let said = t.said.filter(|_| idle);
+    View { revision, dropped, rows, working, said, still, foot: None, head: None, card: None, ask: None, menu: None }
 }
 
 /// A streaming reply's text less a table row still being written: each half-typed cell
@@ -842,6 +848,10 @@ pub struct Foot {
     pub bypass: bool,
     /// The mic: `Some(true)` while dictating into the composer.
     pub mic: Option<bool>,
+    /// 💬: comment mode for this conversation (`comment_anywhere`); a take joins the draft.
+    pub comment: bool,
+    /// Of `images`, the comments' (a picture with its note): drawn as a comment's chip.
+    pub comments: Vec<String>,
     /// Resume or Start, once the agent ended.
     pub start: Option<String>,
     /// Under the last reply: a usage limit's way on.
@@ -859,6 +869,8 @@ pub struct Foot {
 pub struct TaskBox {
     /// Closed: one line, a click opens it.
     pub idle: bool,
+    /// Height in points reserved for the native field, which keeps its text out of the page.
+    pub native_height: Option<u16>,
     /// Its words over the field: "NEW TASK", a routine's line.
     pub lines: Vec<String>,
     /// Its dropdowns, in order: where, who, and a project once some task has one.
@@ -901,6 +913,8 @@ pub const BOX_TOOLS: [&str; 4] = ["compose-attach", "compose-pen", "compose-edit
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Offer {
     pub restart: bool,
+    /// Limited with no `account_switch`: the line says how to switch accounts.
+    pub unset: bool,
 }
 
 /// The draft as the core holds it (`chat.draft`): its text, selection, caret and the input
@@ -1357,6 +1371,8 @@ pub enum Ask {
     Brief(crate::summary::Act),
     /// The mic, as its press: dictation starts, or keeps the words.
     Mic,
+    /// 💬, as its click: comment mode for this conversation.
+    Comment,
     /// The model's chip: its picker.
     Model,
     Start,
@@ -1515,6 +1531,7 @@ impl Ask {
             | Ask::QueueNow
             | Ask::Brief(_)
             | Ask::Mic
+            | Ask::Comment
             | Ask::Model
             | Ask::Start
             | Ask::Offer(_)
@@ -1653,10 +1670,11 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                 _ => Err("not the offer's".into()),
             }
         }
-        Some(kind @ ("mic" | "model" | "start" | "unread" | "keys")) => {
+        Some(kind @ ("mic" | "comment" | "model" | "start" | "unread" | "keys")) => {
             let foot = view.foot.as_ref().ok_or("no composer")?;
             let shown = match kind {
                 "mic" => foot.mic.is_some(),
+                "comment" => foot.comment,
                 "model" => foot.switch,
                 "start" => foot.start.is_some(),
                 "unread" => foot.unread.is_some(),
@@ -1667,6 +1685,7 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
             }
             Ok(match kind {
                 "mic" => Ask::Mic,
+                "comment" => Ask::Comment,
                 "model" => Ask::Model,
                 "start" => Ask::Start,
                 "unread" => Ask::Unread,
@@ -1980,6 +1999,7 @@ fn foot_control(foot: &Foot, name: &str) -> bool {
         }
         "brief-copy" => brief.is_some_and(|b| b.open && b.state == BriefState::Ready),
         "talk-model" => foot.switch,
+        "talk-comment" => foot.comment,
         "talk-start" => foot.start.is_some(),
         "suggestion" => foot.ghost,
         _ if let Some(id) = n("queue-edit:").or_else(|| n("queue-remove:")) => {
@@ -2179,6 +2199,30 @@ mod tests {
         assert_eq!((calls[0].input.as_deref(), calls[0].output.as_deref()), (Some("ls"), Some("printed")));
     }
 
+    /// While idle, the view says when the last message came, a file's by its record; never while
+    /// a turn or a call runs, or before any message.
+    #[test]
+    fn an_idle_view_says_when_the_last_message_came() {
+        let never = |_: u64| false;
+        assert_eq!(view(&Transcript::default(), &look(&never, &never)).said, None);
+        let mut t = transcript();
+        // Its last call still runs (a watched session has no turn): busy.
+        assert_eq!(view(&t, &look(&never, &never)).said, None);
+        t.fold(end("c", false), 1);
+        assert_eq!(view(&t, &look(&never, &never)).said, Some(1));
+        t.fold(Event::Recorded { at: 7_000 }, 50);
+        t.fold(Event::UserText { text: Text::new("made-up"), images: Vec::new() }, 50);
+        assert_eq!(view(&t, &look(&never, &never)).said, Some(7_000));
+        // A slash command typed in the session's terminal is a message too.
+        t.fold(Event::Recorded { at: 8_000 }, 60);
+        t.fold(Event::MessageElsewhere, 60);
+        assert_eq!(view(&t, &look(&never, &never)).said, Some(8_000));
+        t.send("made-up words", 9_000);
+        assert_eq!(view(&t, &look(&never, &never)).said, None);
+        t.turn = None;
+        assert_eq!(view(&t, &look(&never, &never)).said, Some(9_000));
+    }
+
     #[test]
     fn the_working_line_is_the_turns_label_and_how_long_it_ran() {
         let mut t = transcript();
@@ -2314,6 +2358,7 @@ mod tests {
                 ],
             }),
             mic: Some(false),
+            comment: true,
             ..Default::default()
         });
         view
@@ -2323,6 +2368,7 @@ mod tests {
     #[test]
     fn the_new_task_boxs_asks_are_about_what_it_shows() {
         let task = TaskBox {
+            native_height: Some(20),
             picks: vec![BoxPick { mark: '>', label: "app".into() }, BoxPick { mark: '@', label: "claude".into() }],
             worktree: Some(false),
             chips: vec![BoxChip { id: "compose-folder-clear".into(), text: "runs in ~/x".into() }],
@@ -2351,6 +2397,11 @@ mod tests {
         assert_eq!(asked(json!({"t": "start"})), Ok(Ask::Start));
         // Its controls by their native ids; another's refused.
         let rects = |name: &str| asked(json!({"t": "controls", "rects": [[name, 0, 0, 5, 5]]}));
+        // A native field accepts layout from the page, never a second editor.
+        assert!(rects("talk:field").is_ok());
+        assert!(asked(json!({"t":"press","at":0})).is_err());
+        assert!(asked(json!({"t":"drag","at":0})).is_err());
+        assert!(asked(json!({"t":"caret","rect":[1,2,1,20]})).is_err());
         // A pasted image's × with them: one report, all known.
         let both =
             asked(json!({"t": "controls", "rects": [["talk-image:0", 0, 0, 5, 5], ["compose-start", 0, 9, 5, 5]]}));
@@ -2395,6 +2446,7 @@ mod tests {
         assert_eq!(asked(json!({"t": "brief", "do": "take", "n": 0})), Ok(Ask::Brief(Act::Take(Some(0)))));
         assert!(asked(json!({"t": "brief", "do": "take", "n": 1})).is_err());
         assert_eq!(asked(json!({"t": "mic"})), Ok(Ask::Mic));
+        assert_eq!(asked(json!({"t": "comment"})), Ok(Ask::Comment));
         assert!(asked(json!({"t": "offer", "do": "done"})).is_err(), "no offer on show");
         assert!(asked(json!({"t": "model"})).is_err(), "no picker: no model ask");
         assert!(asked(json!({"t": "unread"})).is_err(), "no unread count on show");

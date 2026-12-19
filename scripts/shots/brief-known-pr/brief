@@ -1,0 +1,4 @@
+#!/bin/sh
+# The brief's stand-in: a bare `#120`, no URL, as a routine's brief names its pull request.
+cat > /dev/null
+echo '{"status":"Rebased the made-up redirect fix","next":"Nothing until you review","needs_you":"Review #120, still a draft","artifacts":[{"kind":"pr","ref":"#120"}]}'

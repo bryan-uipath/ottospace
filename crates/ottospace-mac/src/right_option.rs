@@ -65,6 +65,10 @@ fn change(event: &NSEvent) -> Option<Change> {
 /// Starts listening. Call once, on the main thread. Errors when AppKit gives no monitor.
 pub fn listen() -> Result<(), String> {
     let block = RcBlock::new(|event: NonNull<NSEvent>| -> *mut NSEvent {
+        // ⌘⌘ in ottospace's own windows, which the global monitor never hears.
+        if unsafe { event.as_ref() }.r#type() == NSEventType::FlagsChanged {
+            crate::modifiers::here(unsafe { event.as_ref() });
+        }
         if let Some(change) = change(unsafe { event.as_ref() }) {
             if let Ok(mut changes) = CHANGES.lock() {
                 changes.push(change);
