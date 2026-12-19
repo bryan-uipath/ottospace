@@ -4272,7 +4272,7 @@ esac
     let tasks = |o: &Otto| o.call(json!({"cmd": "state"}))["state"]["tasks"]["list"].as_array().cloned().unwrap();
 
     // The user's own words: filed in the repository the dispatcher chose.
-    assert_eq!(ask(&otto, json!({"cmd": "ask_bar", "text": "fix the login"}))["waiting"], true);
+    ask(&otto, json!({"cmd": "ask_bar", "text": "fix the login"}));
     said(&otto, "the task filing", "Filing Fix the login…");
     let filed = otto.wait_for("the task filed", |o| tasks(o).into_iter().find(|t| t["title"] == "Fix the login"));
     assert!(filed["repo"].as_str().is_some_and(|r| r.ends_with("/app")), "{filed}");

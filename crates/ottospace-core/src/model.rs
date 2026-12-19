@@ -5316,11 +5316,13 @@ pub enum Effect {
     OpenApp {
         app: String,
     },
-    /// The user's words from Ask that no local match knew: the dispatcher's (`ask`). `input`: what
-    /// the router is told (`Model::remote_say_input`); its answer comes back as `AskBarRouted { id }`.
+    /// The user's words from Ask that no local match knew: the dispatcher's (`ask`), with what the
+    /// user looked at. The shell writes the router's input (`Model::remote_say_input`, its passes
+    /// hidden); its answer comes back as `AskBarRouted { id }`.
     AskDispatch {
         id: u64,
-        input: String,
+        words: String,
+        context: remote_say::Context,
     },
     /// A new task the dispatcher filed for Ask: the line, `>repo` first, read by the tags reader,
     /// then filed as the user's (`TaskFromLine`).
@@ -7020,6 +7022,16 @@ impl Model {
             }
             Action::ListChoose { .. } if self.sidebar() == Some(Section::Projects) && self.rail_focus.is_none() => {
                 Some(crate::projects::USERS_ALONE)
+            }
+            // ↵ on a past session opens it, as its click does: the user's alone.
+            Action::ListChoose { .. }
+                if self.rail_focus.is_none()
+                    && matches!(
+                        self.list.and_then(|at| self.list_rows().into_iter().nth(at)),
+                        Some(ListRow::Past(..))
+                    ) =>
+            {
+                Some(crate::history::USERS_ALONE)
             }
             // ↵ on a meeting joins it, as its Join does.
             Action::ListChoose { .. } if self.sidebar() == Some(Section::Calendar) && self.rail_focus.is_none() => {
