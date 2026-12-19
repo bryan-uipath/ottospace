@@ -13083,7 +13083,7 @@ impl Model {
             || self.workbooks.due(now)
             || self.finish.offer.as_ref().is_some_and(|offer| offer.until <= now)
             || self.calendar.due(now)
-            || self.new_window.as_ref().is_some_and(|wait| wait.since + crate::new_window::WAIT_MS <= now)
+            || self.new_window.as_ref().is_some_and(|wait| wait.since.saturating_add(crate::new_window::WAIT_MS) <= now)
             || self.filed.next_due().is_some_and(|at| at <= now)
             || self.hold_ends().any(|at| at <= now)
             || (self.features.on(Feature::Routines) && !self.routines.due(now).is_empty())
@@ -13111,7 +13111,7 @@ impl Model {
         let comments = self.comments_discarded.iter().map(|gone| gone.until).min();
         let clip = self.clip.as_ref().map(|clip| clip.at.saturating_add(crate::clip::NOTICE_MS));
         let done = self.finish.offer.as_ref().map(|offer| offer.until);
-        let window = self.new_window.as_ref().map(|wait| wait.since + crate::new_window::WAIT_MS);
+        let window = self.new_window.as_ref().map(|wait| wait.since.saturating_add(crate::new_window::WAIT_MS));
         let filed = self.filed.next_due();
         let hold = self.hold_ends().min();
         let routine = self.routines.next_due().filter(|_| self.features.on(Feature::Routines));
