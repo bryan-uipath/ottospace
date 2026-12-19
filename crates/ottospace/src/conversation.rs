@@ -612,6 +612,8 @@ impl Workspace {
         if let Some(dir) = dir {
             command.current_dir(dir);
         }
+        // Ours, also once its shell `exec`s it: an ottospace that ends unclean finds it (`strays`).
+        command.env(crate::strays::VAR, "1");
         if let Some(task) = subject.task() {
             command.env("OTTOSPACE_TASK", task.to_string());
         }
@@ -1660,12 +1662,13 @@ impl Workspace {
         let subject = subject.clone();
         let take = self.talk_button("chat-take-over", "Take over", tip).when(!ready, |b| b.opacity(0.4)).on_click(
             cx.listener(move |this, _, window, cx| {
+                // Held by an earlier ottospace's agent: stopped, and gone on with once read free.
+                if let Some(stray) = this.model.stray(&subject) {
+                    let (runner, id) = (stray.runner.clone(), stray.id.clone());
+                    this.dispatch(Action::StrayStop { runner, id }, this.input, window, cx);
+                    return;
+                }
                 if this.model.take_over_ready(&subject) {
-                    // Held by an earlier ottospace's agent: stopped first.
-                    if let Some(stray) = this.model.stray(&subject) {
-                        let (runner, id) = (stray.runner.clone(), stray.id.clone());
-                        this.dispatch(Action::StrayStop { runner, id }, this.input, window, cx);
-                    }
                     // A session no task has becomes one, gone on with here (as its card's Take over);
                     // one that cannot be tracked now (hidden, not listed) is gone on with as before.
                     let action = match &subject {

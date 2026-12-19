@@ -6019,6 +6019,7 @@ pub struct Model {
     #[serde(skip)]
     in_panes: Vec<sessions::InPane>,
     /// Sessions held by agents an earlier ottospace left running.
+    #[serde(skip)]
     strays: Vec<sessions::Stray>,
     /// How long an adopted session is quiet before its task needs the user. 0: never.
     #[serde(skip)]
@@ -9265,10 +9266,28 @@ impl Model {
                 let Some(at) = self.strays.iter().position(|s| (&s.runner, &s.id) == (&runner, &id)) else { return };
                 let stray = self.strays.remove(at);
                 effects.push(Effect::StopStray { group: stray.group });
-                // Its last writes and the listing's hold are the stopped agent's, as ours that ended.
+                // Its last writes are the stopped agent's (`ours`); whether anything else holds the
+                // session, a read after the stop says, not the listing (`held_elsewhere`).
                 let now = self.now;
                 self.ended.retain(|(r, i, at)| (r, i) != (&runner, &id) && now.saturating_sub(*at) <= ENDED_MS);
-                self.ended.push((runner, id, now));
+                self.ended.push((runner.clone(), id.clone(), now));
+                self.found.retain(|s| (&s.runner, &s.id) != (&runner, &id));
+                self.read_sessions.retain(|(r, i, _)| (r, i) != (&runner, &id));
+                // Its task no longer runs elsewhere: the stopped agent was its work.
+                let task = self.tasks.adopter(&runner, &id).map(|t| (t.id, t.state == State::Running && !t.dismissed));
+                if let Some((task, ran)) = task {
+                    self.tasks.followed(task, State::NeedsYou);
+                    if ran {
+                        self.tasks.set_state(task, State::NeedsYou);
+                    }
+                }
+                // Gone on with here once the read finds nothing holds it (`SessionRead`).
+                let subject =
+                    task.map_or(Subject::Session { runner: runner.clone(), id: id.clone() }, |(t, _)| Subject::Task(t));
+                let past = self.past_wanted(&subject);
+                self.awaiting.retain(|s| *s != subject);
+                self.awaiting.push(subject);
+                effects.push(Effect::ReadSession { runner, id, past });
             }
             Action::SessionAdopt { runner, id } => {
                 if let Some(session) = self.session(&runner, &id).cloned() {
@@ -23513,22 +23532,56 @@ mod tests {
     /// user's click alone) and goes on with the session here.
     #[test]
     fn take_over_stops_an_agent_an_earlier_ottospace_left_running() {
+        let system = |m: &mut Model, action: Action| m.update(action.sent_by(Origin::System));
+        let stray = || sessions::Stray { runner: "claude".into(), id: HELD.into(), group: 42 };
+        let stop = || Action::StrayStop { runner: "claude".into(), id: HELD.into() };
+        let read = |held: bool| Action::SessionRead {
+            runner: "claude".into(),
+            id: HELD.into(),
+            found: Some(Found {
+                held,
+                repo: "/code/app".into(),
+                ..session("claude", HELD, "/code/app", false, 9_000_000)
+            }),
+            past: Vec::new(),
+        };
+        let ask = |past: bool| Effect::ReadSession { runner: "claude".into(), id: HELD.into(), past };
+        // A task adopted from it, at work there: nothing to take over, until the stray is known.
+        let adopted = || {
+            let mut m = conversations();
+            let busy = Found { held: true, active: true, ..m.found.iter().find(|s| s.id == HELD).cloned().unwrap() };
+            let found: Vec<Found> =
+                m.found.iter().map(|s| if s.id == HELD { busy.clone() } else { s.clone() }).collect();
+            system(&mut m, Action::SetSessions { found, day: 0 });
+            m.update(Action::SessionAdopt { runner: "claude".into(), id: HELD.into() }.sent_by(Origin::Socket));
+            m
+        };
+        let mut m = adopted();
+        let task = Subject::Task(1);
+        assert_eq!(m.tasks.get(1).map(|t| t.state), Some(State::Running));
+        assert_eq!(started(&mut m, Action::TaskTalk { id: 1 }), []);
+        assert!(!m.take_over_ready(&task) && m.stray(&task).is_none());
+        system(&mut m, Action::SessionStrays { strays: vec![stray()] });
+        assert!(m.take_over_ready(&task) && m.stray(&task).is_some());
+        // Never a client's: it stops a process.
+        assert_eq!(m.update(stop().sent_by(Origin::Socket)), []);
+        // The user's: stopped, then read again; gone on with once nothing holds it. Once only.
+        assert_eq!(m.update(stop()), [Effect::StopStray { group: 42 }, ask(true)]);
+        assert!(m.stray(&task).is_none());
+        assert_eq!(m.update(stop()), []);
+        assert_eq!(system(&mut m, read(false)), [resumed(task, "claude", HELD, "/code/app")]);
+        // Another process holds it still (a terminal's, or the stop failed): nothing starts.
+        let mut m = adopted();
+        system(&mut m, Action::SessionStrays { strays: vec![stray()] });
+        assert_eq!(m.update(stop()), [Effect::StopStray { group: 42 }, ask(true)]);
+        assert_eq!(system(&mut m, read(true)), []);
+        // A session no task has: gone on with as itself.
         let mut m = conversations();
         let held = of_session("claude", HELD);
-        let open = Action::SessionOpen { runner: "claude".into(), id: HELD.into() };
-        assert_eq!(started(&mut m, open), []);
-        assert!(!m.take_over_ready(&held) && m.stray(&held).is_none());
-        let stray = sessions::Stray { runner: "claude".into(), id: HELD.into(), group: 42 };
-        m.update(Action::SessionStrays { strays: vec![stray] }.sent_by(Origin::System));
-        assert!(m.take_over_ready(&held) && m.stray(&held).is_some());
-        // Never a client's: it stops a process.
-        let stop = Action::StrayStop { runner: "claude".into(), id: HELD.into() };
-        assert_eq!(m.update(stop.clone().sent_by(Origin::Socket)), []);
-        assert_eq!(m.update(stop.clone()), [Effect::StopStray { group: 42 }]);
-        // Stopped: its hold was its own, and Take over goes on with it here. Once only.
-        assert!(m.stray(&held).is_none() && m.take_over_ready(&held));
-        assert_eq!(m.update(stop), []);
-        assert_eq!(m.update(Action::TalkStart), [resumed(held, "claude", HELD, "/code/app")]);
+        assert_eq!(started(&mut m, Action::SessionOpen { runner: "claude".into(), id: HELD.into() }), []);
+        system(&mut m, Action::SessionStrays { strays: vec![stray()] });
+        assert_eq!(m.update(stop()), [Effect::StopStray { group: 42 }, ask(false)]);
+        assert_eq!(system(&mut m, read(false)), [resumed(held, "claude", HELD, "/code/app")]);
     }
 
     /// An adopted session gone on with in the drawer: its task runs at once, as on a new start.
