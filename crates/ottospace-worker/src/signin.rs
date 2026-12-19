@@ -169,6 +169,8 @@ fn token(json: &[u8], s: &SignIn, now: u64) -> Option<serde_json::Value> {
 mod tests {
     use super::*;
 
+    /// `sh` for a child that outlives it: unix only.
+    #[cfg(unix)]
     #[test]
     fn a_probe_ends_at_its_deadline_though_a_child_holds_its_output() {
         let mut command = Command::new("/bin/sh");

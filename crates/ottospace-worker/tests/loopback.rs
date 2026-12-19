@@ -692,7 +692,8 @@ fn a_policy_change_keeps_retries_and_stops_ungranted_jobs() {
     w.start(&mut conn, "j1");
     let other = w.dir.0.join("other");
     std::fs::create_dir_all(&other).unwrap();
-    w.policy(&format!(r#"{{"folders":[{{"alias":"app","path":"{}","write":true}}]}}"#, other.display()));
+    let path = serde_json::json!(other.to_str().unwrap());
+    w.policy(&format!(r#"{{"folders":[{{"alias":"app","path":{path},"write":true}}]}}"#));
     drop(conn);
     let mut conn = w.accept();
     conn.until(|m| matches!(m, ToMain::Exited { job, .. } if job.0 == "j1"), 10);
