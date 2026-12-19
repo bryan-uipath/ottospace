@@ -24360,8 +24360,9 @@ fn a_double_tap_of_cmd_returns_and_a_shortcut_does_not() {
     assert_eq!(send(double), 1);
 }
 
-/// With `ask` on, ⌘⌘ says anything: Ask listens, a second ⌘⌘ asks the words heard, and the
-/// dispatcher's answer is said. It never returns, nor brings the window forward.
+/// With `ask` on, ⌘⌘ says anything: Ask's card shows what it hears; a second ⌘⌘ asks the words,
+/// and the dispatcher's line shows, then closes by itself. Its proposal is sent on ↵; Esc while it
+/// listens drops the words and closes it. It never returns, nor brings the window forward.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_double_tap_of_cmd_says_anything_into_ask() {
@@ -24369,7 +24370,12 @@ fn a_double_tap_of_cmd_says_anything_into_ask() {
     let fixture = support::temp(&format!("ottospace-e2e-say-fixture-{}", std::process::id()));
     std::fs::write(&fixture, "{\"after_ms\":50,\"settled\":\"what is next?\"}\n").unwrap();
     let router = support::temp(&format!("ottospace-e2e-say-router-{}", std::process::id()));
-    let script = "#!/bin/sh\ncase \"$(cat)\" in\n  *'<words>what is next?</words>'*) echo '{\"do\":\"reply\",\"task\":null,\"text\":\"Nothing waits.\"}' ;;\n  *) echo 'no' ;;\nesac\n";
+    let count = support::temp(&format!("ottospace-e2e-say-count-{}", std::process::id()));
+    // The first ask a reply; the next, a task in the router's words: a proposal.
+    let script = format!(
+        "#!/bin/sh\ncat >/dev/null\nn=$(cat '{count}' 2>/dev/null || echo 0); echo $((n+1)) > '{count}'\ncase $n in\n  0) echo '{{\"do\":\"reply\",\"task\":null,\"text\":\"Nothing waits.\"}}' ;;\n  *) echo '{{\"do\":\"new_task\",\"title\":\"Repair sign-in\",\"text\":\"Repair the sign-in flow\"}}' ;;\nesac\n",
+        count = count.display()
+    );
     std::fs::write(&router, script).unwrap();
     std::fs::set_permissions(&router, std::fs::Permissions::from_mode(0o755)).unwrap();
     let env = [
@@ -24382,22 +24388,61 @@ fn a_double_tap_of_cmd_says_anything_into_ask() {
         let taps = json!([{"at": at, "cmd": true}, {"at": at + 80, "cmd": false}, {"at": at + 200, "cmd": true}, {"at": at + 270, "cmd": false}]);
         otto.call(json!({"cmd": "modifier_flags", "changes": taps}))
     };
+    let ask = |o: &Otto| o.call(json!({"cmd": "state"}))["ask_bar"].clone();
     let on = double(1000);
     assert_eq!(on["counts"]["double_cmds"], 1);
     let dictation = &on["state"]["dictation"];
     assert_eq!((&dictation["target"], &dictation["press"]), (&json!("ask"), &json!("hands_free")), "{dictation}");
-    assert!(!on["ask_bar"].is_null(), "Ask opened");
+    assert_eq!(on["ask_bar"]["keys"], json!({"escape": true, "enter": true, "send": false}), "{}", on["ask_bar"]);
+    let card = on["ask_rects"]["panel"].as_array().cloned().unwrap_or_default();
+    assert!(card.len() == 4 && card[2].as_f64() > Some(300.), "the card is drawn: {}", on["ask_rects"]);
     std::thread::sleep(Duration::from_millis(300));
     assert!(!otto.call(json!({"cmd": "state"})).to_string().contains("what is next"), "the words reached the state");
     double(3000);
-    let said = otto.wait_for("the dispatcher's reply", |o| {
-        let ask = o.call(json!({"cmd": "state"}))["ask_bar"].clone();
-        (ask["said"] == "Nothing waits.").then_some(ask)
-    });
-    assert_eq!(said["waiting"], false, "{said}");
+    let said = otto.wait_for("the dispatcher's reply", |o| Some(ask(o)).filter(|a| a["said"] == "Nothing waits."));
+    // A line alone takes no key, and closes by itself.
+    assert_eq!(
+        (&said["waiting"], &said["keys"]),
+        (&json!(false), &json!({"escape": false, "enter": false, "send": false})),
+        "{said}"
+    );
+    otto.wait_for("the line to close", |o| ask(o).is_null().then_some(()));
+    assert!(otto.call(json!({"cmd": "state"}))["ask_rects"].is_null());
+
+    // The router's words: proposed; ⌘↵ from another app armed once it has shown; filed on ↵.
+    double(10_000);
+    double(12_000);
+    let proposed = otto.wait_for("the proposal armed", |o| Some(ask(o)).filter(|a| a["keys"]["send"] == true));
+    assert_eq!(proposed["keys"], json!({"escape": true, "enter": true, "send": true}), "{proposed}");
+    // A client's ↵ sends nothing: it goes on, as to any terminal.
+    let client = otto.call(json!({"cmd": "key", "keys": "enter"}));
+    assert!(!client["ask_bar"]["proposal"].is_null(), "{}", client["ask_bar"]);
+    let sent = otto.call(json!({"cmd": "key", "keys": "enter", "as": "user"}));
+    assert_eq!(sent["ask_bar"]["said"], "Filing Repair sign-in…", "{}", sent["ask_bar"]);
+    let tasks = |o: &Otto| o.call(json!({"cmd": "state"}))["state"]["tasks"]["list"].as_array().cloned().unwrap();
+    otto.wait_for("the task filed", |o| tasks(o).into_iter().find(|t| t["title"] == "Repair sign-in"));
+
+    // Esc while it listens: nothing is asked, and Ask closes.
+    double(20_000);
+    std::thread::sleep(Duration::from_millis(200));
+    let dropped = otto.call(json!({"cmd": "key", "keys": "escape", "as": "user"}));
+    assert!(dropped["ask_bar"].is_null(), "{}", dropped["ask_bar"]);
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(std::fs::read_to_string(&count).unwrap().trim(), "2", "a dropped ask reached the router");
+
+    // ⌘⌘ on a proposal listens at once in its place: the proposal dropped.
+    double(30_000);
+    double(32_000);
+    otto.wait_for("another proposal", |o| Some(ask(o)).filter(|a| !a["proposal"].is_null()));
+    let listening = double(40_000);
+    assert_eq!(listening["state"]["dictation"]["target"], "ask", "{}", listening["state"]["dictation"]);
+    assert!(listening["ask_bar"]["proposal"].is_null(), "{}", listening["ask_bar"]);
+    let closed = otto.call(json!({"cmd": "key", "keys": "escape", "as": "user"}));
+    assert!(closed["ask_bar"].is_null(), "{}", closed["ask_bar"]);
     drop(otto);
-    let _ = std::fs::remove_file(&fixture);
-    let _ = std::fs::remove_file(&router);
+    for path in [&fixture, &router, &count] {
+        let _ = std::fs::remove_file(path);
+    }
 }
 
 /// A change of the displays (a laptop taken off its monitors) has the shell kick GPUI to draw
