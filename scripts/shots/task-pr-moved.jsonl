@@ -1,0 +1,20 @@
+# A task started in a folder of no repository (as a routine's is) whose agent `cd`s into canvas-app-3:
+# its row, chat header and top row show that worktree's pull request, #128 (before: none).
+{"env":{"OTTOSPACE_GH":"{ROOT}/gh","OTTOSPACE_AGENTS_DIR":"{ROOT}/bin"}}
+{"cmd":"split","kind":"empty"}
+{"cmd":"section","section":"repos"}
+{"until":"repos_bar.0.rows.1.pr.look","is":"ready"}
+{"cmd":"section","section":"tasks"}
+{"click":"bar:add"}
+{"keys_typed":"check the zoom pull request {ROOT}/routine"}
+{"sleep_ms":1000}
+{"cmd":"key","keys":"tab","as":"user"}
+{"sleep_ms":500}
+{"cmd":"key","keys":"enter","as":"user"}
+{"until":"state.tasks.list.0","timeout_ms":10000}
+{"sleep_ms":10000}
+{"section":"tasks"}
+{"cmd":"mouse","action":"move","x":-50,"y":-50,"as":"user"}
+{"settle":1500}
+{"print":"tasks_bar.sections"}
+{"shot":"moved"}

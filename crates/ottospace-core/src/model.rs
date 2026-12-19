@@ -13824,8 +13824,8 @@ impl Model {
             && retired.is_none_or(|feature| !self.features.on(feature))
     }
 
-    /// The sessions whose work the shell reads (`SessionWork`), as (runner, id, the task's
-    /// repository): of the tasks that are listed and not done, or done in the last
+    /// The sessions whose work the shell reads (`SessionWork`), as (runner, id, where the task's
+    /// agent starts: its folder, else its repository): of the tasks that are listed and not done, or done in the last
     /// `progress::LAST_READ_MS` (what came after the last read). Those that need you or run come
     /// first; at most `progress::MAX_SESSIONS`.
     pub fn worked_sessions(&self) -> Vec<(String, String, Option<String>)> {
@@ -13838,7 +13838,7 @@ impl Model {
         let mut linked: Vec<&Task> = self.tasks.list.iter().filter(read).filter(|t| t.session.is_some()).collect();
         linked.sort_by_key(|task| task.group().map(Heading::from));
         let key =
-            |task: &Task| task.session.as_ref().map(|link| (link.runner.clone(), link.id.clone(), task.repo.clone()));
+            |task: &Task| task.session.as_ref().map(|link| (link.runner.clone(), link.id.clone(), task.dir().cloned()));
         linked.into_iter().filter_map(key).take(progress::MAX_SESSIONS).collect()
     }
 
@@ -20460,6 +20460,9 @@ mod tests {
         assert_eq!(m.task_worktree(1), None);
         agent_in(&mut m, "claude", "/code/app-2/src");
         assert_eq!(m.task_worktree(1), Some("/code/app-2"));
+        // Its session's file is looked for where its agent started: its folder.
+        let folder = m.worked_sessions().into_iter().map(|(_, _, dir)| dir).next();
+        assert_eq!(folder, Some(Some("/routines".into())));
     }
 
     /// The owner: "good call on differentiating the subagent worktrees". A sub-agent's worktree is
