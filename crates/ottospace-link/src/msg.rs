@@ -1,6 +1,7 @@
 //! What crosses the link, inside a session. Our own types: `ottospace-agents`' `Event` and `Input`
 //! are converted to and from these by a `match` with no wildcard (the adapter, a later slice), so
-//! a new variant there fails to compile until it is carried here. Changes only by adding.
+//! a new variant there fails to compile until it is carried here. Changes only by adding, and a
+//! peer that reads a message it does not know ends the session: a new message needs `Hello.version`.
 
 use serde::{Deserialize, Serialize};
 
@@ -87,8 +88,6 @@ pub struct Answer {
     /// The request's digest, as the worker sent it in `Pending`.
     pub digest: Key,
     pub policy_rev: u64,
-    /// Unix milliseconds, the main's clock.
-    pub expires: u64,
     pub answer: Reply,
 }
 

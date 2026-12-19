@@ -57,9 +57,9 @@ pub enum Notice {
     Allowed,
     /// Write this pin, pending, then call `committed`.
     Commit(Pin),
-    /// Both pins are written: erase the code. The main marks its pin active; the worker's stays
-    /// pending until its first `reconnect` says paired, so neither side holds an active pin the
-    /// other may let lapse. The worker dials at once.
+    /// Both pins are written (the peer's `Paired` proves its own): erase the code and mark this
+    /// side's pin active. Only a side that never saw it keeps a pending pin, which lapses unless a
+    /// `reconnect` reconciles it. The worker dials at once.
     Paired,
 }
 
@@ -164,9 +164,10 @@ impl WorkerPairing {
         Ok((worker, msg1))
     }
 
-    /// Past the window with the confirms not both in: the code is spent here too.
+    /// Past the window, its user not having allowed: the code is spent here too. Once Allow is
+    /// sent the main's window decides: it opened when the code was typed, later than this one.
     fn lapsed(&mut self, now: u64) -> Result<(), Error> {
-        let confirmed = matches!(&self.state, Worker::Talk(t, _) if t.sent && t.got);
+        let confirmed = matches!(&self.state, Worker::Talk(t, _) if t.sent);
         if now >= self.closes && !confirmed {
             self.state = Worker::Dead;
             return Err(Error::Expired);

@@ -101,12 +101,14 @@ pub enum Greeted {
 }
 
 impl Greeting {
-    pub fn read(mut self, frame: &[u8], now: u64) -> Result<Greeted, Error> {
+    /// `pins` as in `Accept::read`, asked again: a pin removed since message 1 gets no session.
+    pub fn read(mut self, frame: &[u8], now: u64, pins: impl Fn(&Key) -> Option<Pin>) -> Result<Greeted, Error> {
         let hello = match self.session.open(frame)? {
             None => return Ok(Greeted::More(self)),
             Some(ToMain::Hello(hello)) => hello,
             Some(_) => return Err(self.session.fail(Error::Malformed)),
         };
+        self.pin = pins(&self.session.remote()).ok_or_else(|| self.session.fail(Error::UnknownPeer))?;
         let reconciled =
             if self.pin.lapsed(now) { Reconciled::RePair } else { reconcile(&self.pin, &hello.pairing, hello.pin) };
         let paired = reconciled != Reconciled::RePair;

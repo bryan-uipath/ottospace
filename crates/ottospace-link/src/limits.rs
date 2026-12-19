@@ -149,10 +149,11 @@ impl Gate {
     }
 }
 
-/// What one host holds: its IPv4 address, or its IPv6 /64 (a host picks any address in it).
+/// What one host holds: its IPv4 address, or its IPv6 /64 (a host picks any address in it). An
+/// IPv4-mapped address (a dual-stack listener's) is its IPv4 one: never one `::` for them all.
 fn network(ip: IpAddr) -> IpAddr {
-    match ip {
-        IpAddr::V4(_) => ip,
+    match ip.to_canonical() {
+        v4 @ IpAddr::V4(_) => v4,
         IpAddr::V6(v6) => IpAddr::V6((u128::from(v6) & !u128::from(u64::MAX)).into()),
     }
 }
@@ -221,6 +222,16 @@ mod tests {
         g.failed(1, 0);
         assert_eq!(g.admit(2, b, 1), Err(Refusal::BackOff));
         assert_eq!(g.admit(2, "2001:db8:0:1::1".parse().unwrap(), 1), Ok(()));
+    }
+
+    #[test]
+    fn ipv4_mapped_hosts_are_their_own_sources() {
+        let mut g = Gate::new(Limits::default());
+        let a: IpAddr = "::ffff:10.0.0.1".parse().unwrap();
+        g.admit(1, a, 0).unwrap();
+        g.failed(1, 0);
+        assert_eq!(g.admit(2, "::ffff:192.168.7.9".parse().unwrap(), 1), Ok(()), "another host");
+        assert_eq!(g.admit(3, A, 1), Err(Refusal::BackOff), "the same host, unmapped");
     }
 
     #[test]

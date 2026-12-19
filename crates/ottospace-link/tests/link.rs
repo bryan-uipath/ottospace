@@ -263,6 +263,18 @@ fn a_commit_that_crosses_the_window_end_still_finishes() {
     );
 }
 
+/// The worker's window opens when its code is shown, the main's when it is typed (later): once
+/// the worker's user allowed, the main's window decides.
+#[test]
+fn a_pair_inside_the_mains_window_finishes_past_the_workers() {
+    const TYPED: u64 = 40_000;
+    let (mut p, ..) = handshake(PairingWindow::open(&code(), TYPED), 1, WORKER, &code()).unwrap();
+    let allow = p.worker.allow(110_000).unwrap().send;
+    assert_eq!(p.main.read(&mut p.window, &one(&allow), 110_000).unwrap().notice, Some(Notice::Allowed));
+    let Step { send, notice: Some(Notice::Commit(_)) } = p.main.pair(&mut p.window, 125_000).unwrap() else { panic!() };
+    assert!(matches!(p.worker.read(&one(&send), 125_000).unwrap().notice, Some(Notice::Commit(_))));
+}
+
 #[test]
 fn the_code_lapses_on_the_worker_too() {
     let (mut p, ..) = handshake(PairingWindow::open(&code(), 0), 1, WORKER, &code()).unwrap();
@@ -294,14 +306,14 @@ fn paired() -> (Pin, Pin) {
 }
 
 /// The main reads every frame of the worker's `Hello`.
-fn greet(mut greeting: Greeting, wire: &[u8], now: u64) -> Result<Greeted, Error> {
+fn greet(mut greeting: Greeting, wire: &[u8], now: u64, pins: Option<Pin>) -> Result<Greeted, Error> {
     let fs = frames(wire);
     let (last, rest) = fs.split_last().unwrap();
     for f in rest {
-        let Greeted::More(g) = greeting.read(f, now)? else { panic!("done early") };
+        let Greeted::More(g) = greeting.read(f, now, |_| pins.clone())? else { panic!("done early") };
         greeting = g;
     }
-    greeting.read(last, now)
+    greeting.read(last, now, |_| pins.clone())
 }
 
 /// Reconnects with `IK`: the main's view of pins, the worker's pin of the main. Each side's session
@@ -315,9 +327,10 @@ fn reconnect_with(
 ) -> Result<(Option<Session>, Option<Session>, Reconciled), Error> {
     let (dial, msg1) = Dial::start(&Keypair::from_private(worker_key), worker_pin, [31; 32], now)?;
     let accept = Accept::new(&Keypair::from_private(MAIN), [41; 32])?;
+    let pin = main_pins.iter().find(|p| p.peer == Keypair::from_private(worker_key).public()).cloned();
     let (greeting, msg2) = accept.read(&one(&msg1), now, |k| main_pins.iter().find(|p| p.peer == *k).cloned())?;
     let (dialed, wire) = dial.finish(&one(&msg2), hello)?;
-    let Greeted::Done { reconciled, send, session: main, .. } = greet(greeting, &wire, now)? else { panic!() };
+    let Greeted::Done { reconciled, send, session: main, .. } = greet(greeting, &wire, now, pin)? else { panic!() };
     let worker = match dialed.read(&one(&send), worker_pin, now)? {
         Welcomed::Paired(s) => Some(s),
         Welcomed::RePair => None,
@@ -381,12 +394,25 @@ fn ik_message_1_replayed_gets_a_reply_but_no_session() {
     let (first, msg2) =
         Accept::new(&Keypair::from_private(MAIN), [41; 32]).unwrap().read(&one(&msg1), 0, pins).unwrap();
     let (_, hello) = dial.finish(&one(&msg2), &worker_hello(&worker_pin)).unwrap();
-    assert!(matches!(greet(first, &hello, 0), Ok(Greeted::Done { .. })));
+    assert!(matches!(greet(first, &hello, 0, Some(main_pin.clone())), Ok(Greeted::Done { .. })));
     // The attacker replays message 1 and then the worker's Hello: the main's new ephemeral
     // makes other keys, so the Hello fails and nothing is acted on.
     let (replayed, _) =
         Accept::new(&Keypair::from_private(MAIN), [42; 32]).unwrap().read(&one(&msg1), 0, pins).unwrap();
-    assert_eq!(greet(replayed, &hello, 0).err(), Some(Error::Noise));
+    assert_eq!(greet(replayed, &hello, 0, Some(main_pin.clone())).err(), Some(Error::Noise));
+}
+
+/// A pin removed on the main while the worker's `Hello` is on its way: no session.
+#[test]
+fn a_pin_removed_before_the_hello_gets_no_session() {
+    let (main_pin, worker_pin) = paired();
+    let (dial, msg1) = Dial::start(&Keypair::from_private(WORKER), &worker_pin, [31; 32], 0).unwrap();
+    let (greeting, msg2) = Accept::new(&Keypair::from_private(MAIN), [41; 32])
+        .unwrap()
+        .read(&one(&msg1), 0, |_| Some(main_pin.clone()))
+        .unwrap();
+    let (_, hello) = dial.finish(&one(&msg2), &worker_hello(&worker_pin)).unwrap();
+    assert_eq!(greet(greeting, &hello, 0, None).err(), Some(Error::UnknownPeer));
 }
 
 #[test]
@@ -419,7 +445,11 @@ fn an_interrupted_commit_is_reconciled_or_forces_pairing_again() {
     let (greeting, msg2) =
         Accept::new(&Keypair::from_private(MAIN), [41; 32]).unwrap().read(&one(&msg1), PENDING_MS - 1, pins).unwrap();
     let (dialed, hello) = dial.finish(&one(&msg2), &worker_hello(&worker_pin)).unwrap();
-    let Ok(Greeted::Done { reconciled, send, session, .. }) = greet(greeting, &hello, PENDING_MS) else { panic!() };
+    let Ok(Greeted::Done { reconciled, send, session, .. }) =
+        greet(greeting, &hello, PENDING_MS, Some(main_pin.clone()))
+    else {
+        panic!()
+    };
     assert_eq!((reconciled, session.is_none()), (Reconciled::RePair, true));
     assert!(matches!(dialed.read(&one(&send), &worker_pin, PENDING_MS), Ok(Welcomed::RePair)));
 

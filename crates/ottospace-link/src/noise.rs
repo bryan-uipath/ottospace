@@ -215,6 +215,10 @@ impl Session {
         let mut buf = vec![0; MAX_FRAME];
         let n = self.transport.read_message(frame, &mut buf).map_err(|_| self.fail(Error::Noise))?;
         let (flag, body) = buf[..n].split_first().ok_or_else(|| self.fail(Error::Malformed))?;
+        // An empty part before the last adds nothing: endless ones would never reach the limit.
+        if *flag == MORE && body.is_empty() {
+            return Err(self.fail(Error::Malformed));
+        }
         if self.inbox.len() + body.len() > MAX_MESSAGE {
             return Err(self.fail(Error::TooLarge));
         }
@@ -258,6 +262,22 @@ mod tests {
         // With a psk, message 1's empty payload already carries a tag over the prologue.
         let msg1 = write(&mut i).unwrap();
         assert_eq!(read(&mut r, &msg1[2..]), Err(Error::Noise));
+    }
+
+    /// An empty part before the last would never reach `MAX_MESSAGE`: refused.
+    #[test]
+    fn an_empty_continuation_part_ends_the_session() {
+        let (worker, main) = (Keypair::from_private([2; 32]), Keypair::from_private([1; 32]));
+        let mut i = handshake(PAIR, &worker, [3; 32], Some(&[9; 32]), None, true).unwrap();
+        let mut r = handshake(PAIR, &main, [4; 32], Some(&[9; 32]), None, false).unwrap();
+        read(&mut r, &write(&mut i).unwrap()[2..]).unwrap();
+        read(&mut i, &write(&mut r).unwrap()[2..]).unwrap();
+        read(&mut r, &write(&mut i).unwrap()[2..]).unwrap();
+        let (mut a, mut b) = (Session::new(i).unwrap(), Session::new(r).unwrap());
+        let mut buf = vec![0; MAX_FRAME];
+        let n = a.transport.write_message(&[MORE], &mut buf).unwrap();
+        assert_eq!(b.open::<serde_json::Value>(&buf[..n]), Err(Error::Malformed));
+        assert_eq!(b.open::<serde_json::Value>(&buf[..n]), Err(Error::Closed));
     }
 
     #[test]
