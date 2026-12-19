@@ -518,8 +518,8 @@ impl Workspace {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        // The folder is a real one, never a symlink to elsewhere.
-        let dir = config::images_dir().filter(|dir| std::fs::symlink_metadata(dir).is_ok_and(|meta| meta.is_dir()));
+        // The folder is a real one (or none yet: the write makes it), never a symlink to elsewhere.
+        let dir = config::images_dir().filter(|dir| !std::fs::symlink_metadata(dir).is_ok_and(|meta| !meta.is_dir()));
         let name = crate::talk::new_uuid().map(|uuid| uuid.replace('-', "")[..16].to_string());
         let (Some(dir), Some(image)) = (dir, name.and_then(|name| Pasted::comment(&name, "png"))) else {
             return self.comment_pictured(chat.clone(), Err("there is no private images folder"), window, cx);
