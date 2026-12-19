@@ -4268,6 +4268,11 @@ impl Workspace {
                     self.curtain_front_lost(window, cx);
                     None
                 }
+                // A test run only: back from a hide, nothing activated.
+                Request::Unhide => {
+                    ottospace_mac::window::unhide_without_activation();
+                    None
+                }
                 // A test run only: the Developer command's timed typing, as the user's.
                 Request::TypingTime { full, busy } => {
                     self.with_origin(Origin::User, |this| this.typing_start(Origin::User, (full, busy), window, cx));
@@ -12628,6 +12633,7 @@ mod tests {
             "capture_start",
             "bug_start",
             "city_spin",
+            "unhide",
             "typing_time",
             "city_under",
             "repo_add",
