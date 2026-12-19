@@ -417,7 +417,11 @@ mod tests {
         let _ = std::process::Command::new("takeown").args(["/F", &root, "/R", "/D", "Y", "/A"]).output();
         for args in [&[&root, "/setowner", "*S-1-5-32-544", "/T", "/C"][..], &[&root, "/reset", "/T", "/C"]] {
             let out = std::process::Command::new("icacls").args(args).output().unwrap();
-            eprintln!("icacls {args:?}: {}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+            eprintln!(
+                "icacls {args:?}: {}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            );
         }
         let removed = std::fs::remove_dir_all(&root);
         eprintln!("results: {results:?}; unlinked: {unlinked:?}; removed: {removed:?}");
