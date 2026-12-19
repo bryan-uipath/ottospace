@@ -769,6 +769,14 @@ async fn web_act(
         }
         WebAct::Go(url) => {
             let (url, lookup) = ottospace_core::ax_web::agent_address(&url, loopback())?;
+            // Newer than any `web_go` before it on this pane: an older one still looking up then sends nothing.
+            let go = this
+                .update(cx, |this, _| {
+                    let last = this.web_goes.entry(pane).or_default();
+                    *last += 1;
+                    *last
+                })
+                .map_err(|_| "the window is gone")?;
             // A name is looked up first: one of `127.0.0.1` is this Mac's, one rebinding to `10.x` refused.
             if let Some(host) = lookup {
                 let found = cx
@@ -781,6 +789,9 @@ async fn web_act(
                     .unwrap_or_default();
                 // The setting as it is now: the user may have turned it off during the lookup.
                 ottospace_core::ax_web::agent_resolved(&found, loopback())?;
+            }
+            if this.read_with(cx, |this, _| this.web_goes.get(&pane) != Some(&go)).unwrap_or(true) {
+                return Err("a newer web_go on this pane came first: not sent".into());
             }
             ask(this, cx, pane, who, "Page.navigate", json!({ "url": url })).await?;
         }

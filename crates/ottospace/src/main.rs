@@ -1600,6 +1600,8 @@ struct Workspace {
     dictate_ears: Option<dictate::Ears>,
     /// Agent mode's pictures of app panes, by pane: their folders (`agent_mode::Looks`).
     looks: agent_mode::Looks,
+    /// Each web pane's last `web_go`, counted: one waiting on its lookup goes only if still the last.
+    web_goes: HashMap<PaneId, u64>,
     /// Panes whose window is gone while their app runs, since when (`drop_closed`).
     gone_since: HashMap<PaneId, u64>,
     /// A test run's fixture windows on offer (`window_fixture`), by id: their titles.
@@ -2424,6 +2426,7 @@ impl Workspace {
             dictate_sound: None,
             dictate_ears: None,
             looks: agent_mode::Looks::default(),
+            web_goes: HashMap::new(),
             offer_fixtures: HashMap::new(),
             offer_thumbs: HashMap::new(),
             gone_since: HashMap::new(),
