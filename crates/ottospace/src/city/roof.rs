@@ -12,6 +12,7 @@ pub(super) struct Roof {
     plan: std::sync::Weak<Atlas>,
     visible: std::cell::Cell<Option<(Camera, bool)>>,
     block: usize,
+    path: String,
     turn: i32,
     revisions: Option<(String, String)>,
     requested: Instant,
@@ -198,8 +199,8 @@ fn read(
     if text.len() > 1_000_000 || text.contains('\0') {
         return None;
     }
-    let lines = text.lines().count().max(1);
-    let rows = text.lines().map(str::to_owned).collect();
+    let rows: Vec<String> = text.lines().map(str::to_owned).collect();
+    let lines = rows.len().max(1);
     let (mut parts, colours) = match scopes(rel, &text) {
         Some((parts, tree)) => {
             (parts, Some(crate::syntax::Colours::new(ottospace_core::viewer::lang_of(rel)?, tree, text)))
@@ -223,18 +224,19 @@ fn read(
 
 impl Workspace {
     pub(crate) fn inspecting_city(&self, floor: Floor) -> bool {
-        // Keep shortcuts off the district when a breadcrumb takes us up from its roof.
-        let view = self.model.city_view(self.at_of(floor));
-        if view.pitch == scene::PITCH_RANGE.1 && view.zoom < 1. {
+        // Keep shortcuts off the district a breadcrumb framed, until the camera moves.
+        let at = self.at_of(floor);
+        if self.city_crumb.get() == Some((at, self.model.city_view(at))) {
             return true;
         }
         let drawn = self.city_drawn.borrow();
         drawn.places.get(&floor).is_some_and(|p| {
             p.roof.as_ref().is_some_and(|r| {
-                !r.parts.is_empty()
-                    && drawn
-                        .picture(p)
-                        .is_some_and(|m| r.plan.as_ptr() == Arc::as_ptr(&m.plan) && large(m, r.block, p.bounds))
+                r.reading.is_some()
+                    || !r.parts.is_empty()
+                        && drawn
+                            .picture(p)
+                            .is_some_and(|m| r.plan.as_ptr() == Arc::as_ptr(&m.plan) && large(m, r.block, p.bounds))
             })
         })
     }
@@ -269,6 +271,10 @@ impl Workspace {
         let mut drawn = self.city_drawn.borrow_mut();
         let Some(block) = drawn.under(floor, position, self.home.borrow().hints_at(floor)) else { return };
         let Some(place) = drawn.places.get(&floor) else { return };
+        // A late zoom never replaces an open reader.
+        if !explicit && place.roof.as_ref().is_some_and(|r| r.reading.is_some()) {
+            return;
+        }
         let Some(made) = drawn.picture(place) else { return };
         let Some(target) = made.scene.blocks[block].place.and_then(|i| made.plan.places.get(i)) else { return };
         let id = target.id.clone();
@@ -301,6 +307,7 @@ impl Workspace {
                     plan,
                     visible: Default::default(),
                     block,
+                    path: id.trim_end_matches('/').to_owned(),
                     turn: (from.yaw / 90.).round() as i32,
                     revisions: None,
                     requested,
@@ -336,12 +343,32 @@ impl Workspace {
         }
         drop(drawn);
         if let Some(view) = view {
-            self.city_step(at, CameraStep::Frame(view), window, cx);
-            if !crate::dial::calm() {
-                self.city_ease.set(Some((at, from, Instant::now(), EASE)));
-            }
+            self.frame_city(at, from, view, window, cx);
         }
     }
+
+    fn frame_city(&mut self, at: At, from: View, view: View, window: &Window, cx: &mut Context<Self>) {
+        self.city_step(at, CameraStep::Frame(view), window, cx);
+        if !crate::dial::calm() {
+            self.city_ease.set(Some((at, from, Instant::now(), EASE)));
+        }
+    }
+}
+
+/// Whether the roof's building is on show and faces the camera, as `paint` draws it.
+fn on_screen(roof: &Roof, made: &Made) -> bool {
+    let s = &made.scene;
+    let i = roof.block;
+    let Some(camera) = s.camera.filter(|_| s.is_shown(i)) else { return false };
+    let Some((x, y)) = camera.project(s.blocks[i].top()) else { return false };
+    if made.key.moving {
+        return roof.visible.get().is_some_and(|(_, v)| v);
+    }
+    roof.visible.get().filter(|(c, _)| *c == camera).map(|(_, v)| v).unwrap_or_else(|| {
+        let v = s.hit(x, y) == Some(i);
+        roof.visible.set(Some((camera, v)));
+        v
+    })
 }
 
 fn large(made: &Made, i: usize, b: Bounds<Pixels>) -> bool {
@@ -382,24 +409,11 @@ pub(super) fn paint(
     let i = roof.block;
     let s = &made.scene;
     let b = place.bounds;
-    if roof.plan.as_ptr() != Arc::as_ptr(&made.plan) || roof.parts.is_empty() || !s.is_shown(i) || !large(made, i, b) {
+    if roof.plan.as_ptr() != Arc::as_ptr(&made.plan) || roof.parts.is_empty() || !large(made, i, b) {
         return vec![];
     }
-    let Some(camera) = s.camera else { return vec![] };
+    let Some(camera) = s.camera.filter(|_| on_screen(roof, made)) else { return vec![] };
     let block = s.blocks[i];
-    let Some((x, y)) = camera.project(block.top()) else { return vec![] };
-    let visible = if made.key.moving {
-        roof.visible.get().is_some_and(|(_, v)| v)
-    } else {
-        roof.visible.get().filter(|(c, _)| *c == camera).map(|(_, v)| v).unwrap_or_else(|| {
-            let v = s.hit(x, y) == Some(i);
-            roof.visible.set(Some((camera, v)));
-            v
-        })
-    };
-    if !visible {
-        return vec![];
-    }
     let turn = roof.turn;
     let project = |u: f32, v: f32| {
         let (a, c) = match turn.rem_euclid(4) {
@@ -507,13 +521,14 @@ impl Workspace {
         let place = drawn.places.get(&floor)?;
         let roof = place.roof.as_ref()?;
         let made = drawn.picture(place)?;
-        if roof.plan.as_ptr() != Arc::as_ptr(&made.plan)
-            || roof.parts.is_empty()
-            || !large(made, roof.block, place.bounds)
+        // An open reader draws its snapshot whatever the city does meanwhile.
+        let same = roof.plan.as_ptr() == Arc::as_ptr(&made.plan);
+        if roof.reading.is_none()
+            && (!same || roof.parts.is_empty() || !large(made, roof.block, place.bounds) || !on_screen(roof, made))
         {
             return None;
         }
-        let path = made.plan.places.get(made.scene.blocks[roof.block].place?)?.id.trim_end_matches('/');
+        let path = roof.path.as_str();
         let file = path.rsplit('/').next()?;
         let selected = roof.selected;
         let reading = roof.reading.is_some();
@@ -579,10 +594,8 @@ impl Workspace {
                             p.roof = None;
                         }
                         drop(drawn);
-                        this.city_step(at, CameraStep::Frame(view), window, cx);
-                        if !crate::dial::calm() {
-                            this.city_ease.set(Some((at, from, Instant::now(), EASE)));
-                        }
+                        this.frame_city(at, from, view, window, cx);
+                        this.city_crumb.set((!path.is_empty()).then(|| (at, this.model.city_view(at))));
                     }),
                 ))
                 .child("›");
@@ -668,7 +681,8 @@ impl Workspace {
             .map(|tile| tile.face[0] + (tile.face[2] - tile.face[0]) * 0.5)
             .or_else(|| {
                 made.scene
-                    .camera?
+                    .camera
+                    .filter(|_| same)?
                     .project(made.scene.blocks[roof.block].top())
                     .map(|(x, y)| place.bounds.origin + point(width * x, height * y))
             })

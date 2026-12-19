@@ -1492,6 +1492,8 @@ struct Workspace {
     city_changes: RefCell<HashMap<String, city::Changes>>,
     /// The code city's last wheel or trackpad step: its place moves until `city::WHEELING` after it.
     city_wheeled: Cell<Option<(ottospace_core::model::city::At, std::time::Instant)>>,
+    /// The district view a roof's breadcrumb framed: shortcuts stay off while the camera holds it.
+    city_crumb: Cell<Option<(ottospace_core::model::city::At, ottospace_core::scene::View)>>,
     city_frames: Cell<usize>,
     /// The developer's timed turn of a city in flight, and the last one's numbers.
     city_spin: Option<city::Spin>,
@@ -2344,6 +2346,7 @@ impl Workspace {
             city_glides: Cell::new(0),
             city_changes: RefCell::default(),
             city_wheeled: Cell::new(None),
+            city_crumb: Cell::new(None),
             city_frames: Cell::new(0),
             city_spin: None,
             city_spun: None,
