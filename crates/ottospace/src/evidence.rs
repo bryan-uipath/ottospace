@@ -146,13 +146,11 @@ fn attach(path: &str, checkout: Option<&Path>, home: Option<&Path>, dir: &Path, 
         return Err(format!("{path}: an absolute path"));
     }
     let resolved = std::fs::canonicalize(path).map_err(|_| format!("no file at {path}"))?;
-    let resolve = |paths: &[Option<&Path>]| -> Vec<String> {
-        let real = paths.iter().flatten().filter_map(|p| std::fs::canonicalize(p).ok());
-        real.map(|p| p.to_string_lossy().into_owned()).collect()
-    };
-    let (at_path, evidence_dir) = (resolved.to_string_lossy(), config::evidence_dir());
-    let in_checkout = evidence::allowed(&at_path, &resolve(&[checkout]), &resolve(&[evidence_dir.as_deref()]));
-    if !in_checkout && !evidence::allowed(&at_path, &resolve(&[Some(&std::env::temp_dir())]), &resolve(&[home])) {
+    let real = |p: Option<&Path>| Some(std::fs::canonicalize(p?).ok()?.to_string_lossy().into_owned());
+    let (checkout, home, kept) = (real(checkout), real(home), real(config::evidence_dir().as_deref()));
+    let tmp = real(Some(&std::env::temp_dir())).unwrap_or_default();
+    let at_path = resolved.to_string_lossy();
+    if !evidence::reachable(&at_path, checkout.as_deref(), &tmp, home.as_deref(), kept.as_deref()) {
         return Err(format!("{path}: evidence is a file in the task's checkout or $TMPDIR"));
     }
     let (opened, len) = collect::open_plain(&resolved).ok_or_else(|| format!("{path}: not a regular file"))?;

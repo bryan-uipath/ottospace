@@ -108,12 +108,26 @@ pub fn refusal(kind: Kind, name: &str, summary: &str) -> Option<String> {
 
 /// Whether `path` (resolved: no `..`, links followed) lies in one of `roots` and in none of
 /// `denied`. A root is no prefix of a sibling: `/a/b` holds `/a/b/c`, not `/a/bc`.
-pub fn allowed(path: &str, roots: &[String], denied: &[String]) -> bool {
+pub(crate) fn allowed(path: &str, roots: &[String], denied: &[String]) -> bool {
     let under = |root: &String| {
         let root = root.trim_end_matches('/');
         !root.is_empty() && path.strip_prefix(root).is_some_and(|rest| rest.starts_with('/'))
     };
     roots.iter().any(under) && !denied.iter().any(under)
+}
+
+/// Whether a task's agent may attach `path` (all resolved): a file in its `checkout`, or in `tmp`
+/// outside ottospace's `home`; never in the evidence folder (`kept`). Inside the checkout, `home` is
+/// off-limits too unless the checkout lies in it (the worktrees ottospace makes do): a listed `~`
+/// must not reach ottospace's settings and captures.
+pub fn reachable(path: &str, checkout: Option<&str>, tmp: &str, home: Option<&str>, kept: Option<&str>) -> bool {
+    let owned = |p: Option<&str>| p.map(String::from).into_iter().collect::<Vec<_>>();
+    let checkout_in_home = checkout.zip(home).is_some_and(|(c, h)| allowed(c, &owned(Some(h)), &[]));
+    let mut denied = owned(kept);
+    if !checkout_in_home {
+        denied.extend(owned(home));
+    }
+    allowed(path, &owned(checkout), &denied) || allowed(path, &owned(Some(tmp)), &[owned(home), owned(kept)].concat())
 }
 
 /// Every task's evidence.
@@ -195,6 +209,24 @@ pub(crate) mod tests {
         assert!(!allowed("/tmp/home/evidence/2/1.png", &roots, &denied), "ottospace's own folder");
         assert!(!allowed("/etc/passwd", &roots, &denied));
         assert!(!allowed("/x", &[String::new()], &[]), "an empty root holds nothing");
+    }
+
+    #[test]
+    fn a_checkout_in_ottospaces_folder_gives_its_files_and_nothing_else_there() {
+        let (home, kept, tmp) = (Some("/h/.ottospace"), Some("/h/.ottospace/evidence"), "/tmp");
+        let worktree = Some("/h/.ottospace/worktrees/app");
+        assert!(reachable("/h/.ottospace/worktrees/app/target/t.log", worktree, tmp, home, kept));
+        assert!(!reachable("/h/.ottospace/settings.json", worktree, tmp, home, kept));
+        assert!(!reachable("/h/.ottospace/worktrees/other/t.log", worktree, tmp, home, kept), "another task's");
+        // A listed `~`: its files, never ottospace's.
+        assert!(reachable("/h/notes.txt", Some("/h"), tmp, home, kept));
+        assert!(!reachable("/h/.ottospace/materials/1-abc/1.png", Some("/h"), tmp, home, kept));
+        assert!(!reachable("/h/.ottospace/evidence/1/1.log", Some("/h"), tmp, home, kept));
+        // $TMPDIR, where a test run's home is: outside it.
+        let (home, kept) = (Some("/tmp/otto-home"), Some("/tmp/otto-home/evidence"));
+        assert!(reachable("/tmp/shot.png", None, tmp, home, kept));
+        assert!(!reachable("/tmp/otto-home/notes.txt", None, tmp, home, kept));
+        assert!(!reachable("/etc/hosts", None, tmp, home, kept));
     }
 
     #[test]
