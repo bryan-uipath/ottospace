@@ -9,6 +9,12 @@ use crate::marks::{self, MAX_NAME, MarkInput};
 use crate::tasks::TaskId;
 
 impl Model {
+    /// Task rows' hover cards and buttons, off while a row menu or a task's name field is open:
+    /// a card drawn below the pointer would cover them.
+    pub fn task_hover(&self) -> bool {
+        self.row_menu.is_none() && !matches!(self.mark_input, Some(MarkInput::Task { .. }))
+    }
+
     /// Starts typing task `id`'s name in its row, as drawn, all selected.
     pub(crate) fn task_rename_edit(&mut self, id: TaskId) {
         let named = self.features.on(Feature::TaskNames);
