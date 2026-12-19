@@ -87,6 +87,8 @@
 {"cmd":"ax_tree","pane":1,"depth":20,"nodes":500}
 {"cmd":"app_read","pane":1,"depth":20,"nodes":500}
 {"cmd":"app_look","pane":1}
+{"cmd":"app_press","pane":1,"ref":3}
+{"cmd":"app_set","pane":1,"ref":5,"value":"made-up words"}
 {"cmd":"web_click","pane":1,"ref":12}
 {"cmd":"web_type","pane":1,"ref":12,"text":"made-up words"}
 {"cmd":"web_key","pane":1,"key":"enter"}

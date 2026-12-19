@@ -2739,7 +2739,7 @@ fn clicks_reach_hosted_windows_as_the_user_switches_between_their_panes() {
 /// opened; the user's Off refuses the next read and removes the pictures.
 #[test]
 #[ignore = "moves real windows of the canary app; run with `cargo e2e-apps`"]
-fn a_task_reads_and_looks_at_the_canary_until_the_user_turns_it_off() {
+fn a_task_reads_looks_and_acts_on_the_canary_until_the_user_turns_it_off() {
     use std::os::unix::fs::PermissionsExt;
     let root = support::temp(&format!("otto-apps-agent-{}", std::process::id()));
     let (bin, record, home, sessions) =
@@ -2824,6 +2824,37 @@ fn a_task_reads_and_looks_at_the_canary_until_the_user_turns_it_off() {
     assert_eq!(tree["captured"]["tree"]["role"], "AXWindow", "{tree}");
     let children = tree["captured"]["tree"]["children"].as_array().cloned().unwrap_or_default();
     assert!(children.iter().any(|node| node["title"] == "Canary button"), "{tree}");
+    // At See and act the task presses "Canary press" and sets the field by their refs: no keyboard taken.
+    let find = |node: &Value, hit: &dyn Fn(&Value) -> bool| -> Option<u64> {
+        fn walk(node: &Value, hit: &dyn Fn(&Value) -> bool) -> Option<u64> {
+            if hit(node) {
+                return node["ref"].as_u64();
+            }
+            node["children"].as_array()?.iter().find_map(|child| walk(child, hit))
+        }
+        walk(node, hit)
+    };
+    let root = &tree["captured"]["tree"];
+    let check =
+        find(root, &|n| n["title"] == "Canary press").unwrap_or_else(|| panic!("a ref on the checkbox: {tree}"));
+    let field = find(root, &|n| n["role"] == "AXTextField").unwrap_or_else(|| panic!("a ref on the field: {tree}"));
+    assert_eq!(find(root, &|n| n["title"] == "Canary disabled"), None, "a disabled control has none");
+    let act = |line: Value| -> Value {
+        let mut stream = UnixStream::connect(&otto.socket).expect("connect");
+        stream.set_read_timeout(Some(TIMEOUT)).expect("set timeout");
+        writeln!(stream, "{line}").expect("send");
+        let mut reply = String::new();
+        BufReader::new(stream).read_line(&mut reply).expect("a reply");
+        serde_json::from_str(&reply).expect("reply is JSON")
+    };
+    let pressed = act(json!({"cmd": "app_press", "pane": pane, "ref": check, "pass": pass}));
+    assert_eq!(pressed["done"], "press", "{pressed}");
+    wait_for("the checkbox on", || canary.call(json!({"cmd": "state"}))["pressed"].as_bool().filter(|on| *on));
+    let set = act(json!({"cmd": "app_set", "pane": pane, "ref": field, "value": "made-up words", "pass": pass}));
+    assert_eq!(set["done"], "set", "{set}");
+    wait_for("the field set", || (canary.call(json!({"cmd": "state"}))["field"] == "made-up words").then_some(()));
+    let wrong = act(json!({"cmd": "app_set", "pane": pane, "ref": check, "value": "x", "pass": pass}));
+    assert!(wrong["error"].as_str().is_some_and(|e| e.contains("not a text field")), "{wrong}");
     let look = ask("app_look", pane, &pass);
     let png = PathBuf::from(look["captured"]["path"].as_str().unwrap_or_else(|| panic!("{look}")));
     let mode = std::fs::metadata(&png).expect("the picture").permissions().mode() & 0o777;
@@ -2836,6 +2867,8 @@ fn a_task_reads_and_looks_at_the_canary_until_the_user_turns_it_off() {
     assert_eq!(state()["state"]["agent_mode"]["panes"][&id]["level"], "off");
     let again = ask("app_read", pane, &pass);
     assert!(again["error"].as_str().is_some_and(|e| e.contains("agent mode is off on pane")), "{again}");
+    let off = act(json!({"cmd": "app_press", "pane": pane, "ref": check, "pass": pass}));
+    assert!(off["error"].as_str().is_some_and(|e| e.contains("agent mode is off on pane")), "{off}");
     let folder = png.parent().expect("its folder").to_path_buf();
     wait_for("the pictures gone", || (!folder.exists()).then_some(()));
     drop(otto);

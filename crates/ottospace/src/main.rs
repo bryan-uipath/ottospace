@@ -4449,6 +4449,15 @@ impl Workspace {
                     self.serve_app(pane, AppUse::Look, pass, (None, None), reply, window, cx);
                     continue;
                 }
+                // At See and act, a task acts on an app pane (agent mode): its pass says who asks.
+                Request::AppPress { pane, node } => {
+                    self.serve_app_act(pane, node, None, pass, reply, window, cx);
+                    continue;
+                }
+                Request::AppSet { pane, node, value } => {
+                    self.serve_app_act(pane, node, Some(value), pass, reply, window, cx);
+                    continue;
+                }
                 // At See and act, the page's task acts on it (agent mode): its pass says who asks.
                 Request::WebClick { pane, node } => {
                     self.serve_web_act(pane, agent_mode::WebAct::Click(node), pass, reply, window, cx);

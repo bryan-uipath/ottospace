@@ -1,6 +1,6 @@
 //! Agent mode in the shell (`ottospace_core::agent_mode`): the robot dropdown in an app pane's
-//! header and its menu, ⌘⌃V, the palette's commands, and `app_read`, `app_look` and `ax_tree`
-//! served to any task whose pass asks. What a level grants is the core's.
+//! header and its menu, ⌘⌃V, the palette's commands, and `app_read`, `app_look`, `ax_tree`,
+//! `app_press` and `app_set` served to any task whose pass asks. What a level grants is the core's.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -112,14 +112,16 @@ pub(crate) fn sweep_looks() {
 /// when the pane is no longer at See or more, and at the next start.
 /// Also where the open menu's robot was last painted: a frame's render comes before its paint.
 /// Each folder counts its own pictures.
+/// And each task's last read of each app pane: the controls its `ref`s name (`app_press`, `app_set`).
 pub(crate) struct Looks {
     folders: HashMap<(PaneId, TaskId), (PathBuf, u32)>,
     robot: Option<[f32; 4]>,
+    refs: HashMap<(PaneId, TaskId), Vec<agent_mode::AppTarget>>,
 }
 
 impl Default for Looks {
     fn default() -> Self {
-        Self { folders: HashMap::new(), robot: None }
+        Self { folders: HashMap::new(), robot: None, refs: HashMap::new() }
     }
 }
 
@@ -137,7 +139,7 @@ fn tip(level: Level) -> String {
     match level {
         Level::Off => "Agent mode off: no task can see this window".into(),
         Level::See => "Every task can see this window".into(),
-        Level::Act => format!("Every task can see this window. {}", agent_mode::ACT_LATER),
+        Level::Act => format!("Every task can see this window. {}", agent_mode::ACT_APP),
     }
 }
 
@@ -287,8 +289,8 @@ impl Workspace {
         let shown = grant.level;
         let rows = Level::ALL.into_iter().enumerate().map(|(index, level)| {
             let ticked = level == shown;
-            let later = (level == Level::Act)
-                .then(|| div().text_xs().text_color(rgb(theme::MUTED)).child(agent_mode::ACT_LATER));
+            let later =
+                (level == Level::Act).then(|| div().text_xs().text_color(rgb(theme::MUTED)).child(agent_mode::ACT_APP));
             div()
                 .id(("agent-item", index))
                 .relative()
@@ -421,6 +423,53 @@ impl Workspace {
         .detach();
     }
 
+    /// At See and act on an app pane, for the task whose pass asks: `app_press` (`value` none) or
+    /// `app_set` on a control of its last read, found again and checked off the UI thread. A row in
+    /// the task's conversation.
+    pub(crate) fn serve_app_act(
+        &mut self,
+        pane: PaneId,
+        reference: u64,
+        value: Option<String>,
+        pass: Option<Pass>,
+        reply: Sender<String>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let at = now_ms();
+        let what = if value.is_some() { AppUse::Set } else { AppUse::Press };
+        let caller = self.caller(pass.as_ref());
+        let access = self.model.app_access(pane, caller, what, at).and_then(|task| {
+            let last = self.looks.refs.get(&(pane, task)).map(Vec::as_slice);
+            agent_mode::app_target(last, pane, reference, what, value.as_deref()).map(|target| (task, target.clone()))
+        });
+        let host = self.hosted.get(&pane).map(|hosted| (hosted.pid, hosted.window_id));
+        let access =
+            access.and_then(|got| host.map(|host| (got, host)).ok_or_else(|| "no window in this pane yet".into()));
+        if let Caller::Task(task) = caller {
+            let refused = access.as_ref().err().cloned();
+            self.dispatch(Action::AppUsed { task, pane, what, refused, at }, Origin::System, window, cx);
+        }
+        let ((task, target), (pid, id)) = match access {
+            Ok(got) => got,
+            Err(why) => return drop(reply.send(control::error(&why))),
+        };
+        let done = if value.is_some() { "set" } else { "press" };
+        let acted = cx.background_executor().spawn(async move {
+            let act = value.as_deref().map_or(ottospace_mac::ax_press::Act::Press, ottospace_mac::ax_press::Act::Set);
+            ottospace_mac::ax_press::act(pid, id, &target.path, &target.role, target.at, act)
+        });
+        cx.background_executor()
+            .spawn(async move {
+                let answer = match acted.await {
+                    Ok(()) => serde_json::json!({ "ok": true, "pane": pane, "task": task, "done": done }).to_string(),
+                    Err(why) => control::error(why),
+                };
+                let _ = reply.send(answer);
+            })
+            .detach();
+    }
+
     /// As `still_sees`, and the asker's pass still `task`'s: an agent stopped while it waits gets nothing.
     fn still_answers(&self, pane: PaneId, (task, pass): (TaskId, Option<&Pass>)) -> bool {
         self.still_sees(pane) && self.caller(pass) == Caller::Task(task)
@@ -439,8 +488,18 @@ impl Workspace {
         };
         let read = cx.background_executor().spawn(async move { crate::ax_debug::read_hosted(source, depth, nodes) });
         cx.spawn(async move |this, cx| {
-            let read = read.await;
-            let seeing = this.update(cx, |this, _| this.still_answers(pane, (task, pass.as_ref()))).unwrap_or(false);
+            let mut read = read.await;
+            // Each control the task may act on gets a `ref`, kept as this task's last read of the pane.
+            let refs = read.as_mut().map(|(window, _, tree)| agent_mode::app_refs(&mut tree.root, *window)).ok();
+            let seeing = this
+                .update(cx, |this, _| {
+                    let seeing = this.still_answers(pane, (task, pass.as_ref()));
+                    if let Some(refs) = refs.filter(|_| seeing) {
+                        this.looks.refs.insert((pane, task), refs);
+                    }
+                    seeing
+                })
+                .unwrap_or(false);
             let answer = match read {
                 _ if !seeing => control::error("agent mode went off on this pane while it was read"),
                 Err(why) => control::error(&why),
@@ -623,6 +682,8 @@ impl Workspace {
         if let Some(robot) = robot {
             self.looks.robot = Some(rect(robot));
         }
+        let acts = |pane: &PaneId| self.model.agent.panes.get(pane).is_some_and(|grant| grant.level >= Level::Act);
+        self.looks.refs.retain(|(pane, _), _| acts(pane));
         let gone: Vec<(PaneId, TaskId)> =
             self.looks.folders.keys().filter(|(pane, _)| !self.still_sees(*pane)).copied().collect();
         for key in gone {

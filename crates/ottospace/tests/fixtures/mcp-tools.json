@@ -93,6 +93,57 @@
       }
     },
     {
+      "name": "app_press",
+      "description": "At See and act on an app pane: press control `ref` of your last `app_read`.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pane": {
+            "type": "integer"
+          },
+          "ref": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "pane",
+          "ref"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false
+      }
+    },
+    {
+      "name": "app_set",
+      "description": "Set text field `ref`'s value (never a password).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pane": {
+            "type": "integer"
+          },
+          "ref": {
+            "type": "integer"
+          },
+          "value": {
+            "type": "string",
+            "description": "at most 4000 characters"
+          }
+        },
+        "required": [
+          "pane",
+          "ref",
+          "value"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false
+      }
+    },
+    {
       "name": "web_click",
       "description": "At See and act on a web pane: click node `ref` of `app_read`'s tree.",
       "inputSchema": {

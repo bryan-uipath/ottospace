@@ -542,6 +542,23 @@ pub enum Request {
     AppLook {
         pane: PaneId,
     },
+    /// At See and act, on an app pane, for any task's pass (as `app_read`): `AXPress` on the control
+    /// `ref` of that task's last `app_read` of it, found again and checked first (same role, within
+    /// 2 points); refused while the user is in the pane. The reply is `{"ok":true,"pane":1,"task":2,
+    /// "done":"press"}`, not the state.
+    AppPress {
+        pane: PaneId,
+        #[serde(rename = "ref")]
+        node: u64,
+    },
+    /// As `app_press`, the text field `ref`'s value set to `value` (at most 4000 characters): no
+    /// focus, no key. Never a password field.
+    AppSet {
+        pane: PaneId,
+        #[serde(rename = "ref")]
+        node: u64,
+        value: String,
+    },
     /// At See and act, on a web pane, for any task's pass (as `app_read`): a click in the middle of the
     /// node `ref` of the page's tree (`app_read`'s `ref`), scrolled into view first. The reply is
     /// `{"ok":true,"pane":1,"task":2,"done":"click"}`, not the state.

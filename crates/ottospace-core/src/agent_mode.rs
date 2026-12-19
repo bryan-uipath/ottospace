@@ -1,5 +1,5 @@
 //! Agent mode on an app pane (`docs/ai/agent-mode.md`): every task may see a hosted window (See),
-//! and later press its controls (See and act: presses are stage (c), none yet). Each pane is at
+//! and press its controls or set a text field's value (See and act: `app_press`, `app_set`). Each pane is at
 //! the default unless the user picked its level; a task's agent asks with its pass, which the
 //! shell turns into a `Caller` before the core decides (`Model::app_access`).
 
@@ -16,8 +16,8 @@ pub const USERS_ALONE: &str = "only the user lets a task see an app";
 pub const SHELLS_ALONE: &str = "only ottospace records what a task did in an app";
 /// ⌘⌃V, the palette or a level with focus on no app pane.
 pub const FOCUS_APP: &str = "focus an app pane to set what its task may do there";
-/// What See and act grants in this build: what See does. Presses come in stage (c).
-pub const ACT_LATER: &str = "Pressing controls comes later: for now See and act only lets the task see";
+/// What See and act grants on an app's window.
+pub const ACT_APP: &str = "A task may also press its controls and set its text fields";
 /// A request with no pass: no task asked.
 pub const NO_PASS: &str =
     "only a task's agent reads an app pane: run it from the agent ottospace started for the task (its pass)";
@@ -31,8 +31,14 @@ pub const EVERY_MS: u64 = 1_000;
 pub const ACT_EVERY_MS: u64 = 300;
 /// Why an act is refused at See.
 pub const SEE_ONLY: &str = "it lets your task see it, not act on it";
-/// Why an act on an app pane is refused: only a web page is acted on yet.
-pub const APPS_SEEN_ONLY: &str = "an app pane is only read and looked at for now; acting is on web panes";
+/// Why a page's act (`web_click`, …) is refused on an app pane.
+pub const NOT_A_PAGE: &str = "an app pane is acted on with app_press and app_set";
+/// Why `app_press` or `app_set` is refused on a web pane.
+pub const NOT_AN_APP: &str = "a web pane is acted on with web_click, web_type, web_key, web_scroll and web_go";
+/// Most characters `app_set` writes at once.
+pub const MAX_SET: usize = 4000;
+/// Window buttons an agent never presses: close would give the window back, the rest move it.
+const WINDOW_BUTTONS: &[&str] = &["AXCloseButton", "AXMinimizeButton", "AXZoomButton", "AXFullScreenButton"];
 
 /// How much the task of a pane's workspace may do in it. Ordered: `Act` grants all `See` does.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -90,6 +96,10 @@ pub enum AppUse {
     Scroll,
     /// Sent to an address (`web_go`).
     Go,
+    /// At See and act, on an app's window: a control pressed (`app_press`).
+    Press,
+    /// A text field's value set (`app_set`).
+    Set,
 }
 
 impl AppUse {
@@ -102,12 +112,19 @@ impl AppUse {
             AppUse::Key => "pressed a key in",
             AppUse::Scroll => "scrolled",
             AppUse::Go => "sent to an address",
+            AppUse::Press => "pressed a control in",
+            AppUse::Set => "set a field in",
         }
     }
 
     /// Whether it acts on the pane: only at See and act.
     pub fn acts(self) -> bool {
         !matches!(self, AppUse::Read | AppUse::Look)
+    }
+
+    /// Whether it acts on an app's window, not a web page.
+    pub fn on_app(self) -> bool {
+        matches!(self, AppUse::Press | AppUse::Set)
     }
 
     /// The least time between two of it on one pane.
@@ -254,10 +271,122 @@ pub fn seen(mut node: crate::ax::Node) -> crate::ax::Node {
     node
 }
 
+/// A control of an app's window a task may act on, by the `ref` its last `app_read` gave it: found
+/// again by `path` and checked (`sneak_apps::check`: same role, within 2 pt of `at`) before it is.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AppTarget {
+    pub reference: u64,
+    /// Child indices from the window, as the reader counted them.
+    pub path: Vec<usize>,
+    pub role: String,
+    /// Its frame in its window, as read.
+    pub at: crate::ax::Frame,
+    /// A text field whose value is set (`app_set`); else a control pressed (`app_press`).
+    pub field: bool,
+}
+
+/// Gives each control of a read window a task may act on its `ref` (1 up, in tree order), and
+/// returns them: enabled, drawn, and either pressable (`AXPress`) or a text field whose value can
+/// be set. Never a password field or anything under it, nor the window's own buttons.
+pub fn app_refs(root: &mut crate::ax::Node, window: crate::ax::Frame) -> Vec<AppTarget> {
+    fn walk(node: &mut crate::ax::Node, path: &mut Vec<usize>, window: crate::ax::Frame, out: &mut Vec<AppTarget>) {
+        let secure = node.role == "AXSecureTextField" || node.subrole.as_deref() == Some("AXSecureTextField");
+        if secure {
+            return;
+        }
+        let field = crate::sneak_apps::focuses(&node.role);
+        let press = !field && node.actions.iter().any(|a| a == "AXPress");
+        let button = node.subrole.as_deref().is_some_and(|s| WINDOW_BUTTONS.contains(&s));
+        let usable = node.enabled != Some(false) && !button && ((field && node.settable) || press);
+        if let Some(f) = node.frame.filter(|_| usable) {
+            let reference = out.len() as u64 + 1;
+            node.reference = Some(reference);
+            let at = crate::ax::Frame { x: f.x - window.x, y: f.y - window.y, ..f };
+            out.push(AppTarget { reference, path: path.clone(), role: node.role.clone(), at, field });
+        }
+        for (i, child) in node.children.iter_mut().enumerate() {
+            path.push(i);
+            walk(child, path, window, out);
+            path.pop();
+        }
+    }
+    let mut out = Vec::new();
+    walk(root, &mut Vec::new(), window, &mut out);
+    out
+}
+
+/// The control `reference` names in the task's last read of `pane` (`last`: none read yet), if
+/// `what` (`Press` or `Set`) fits it; a value at most `MAX_SET` characters.
+pub fn app_target<'a>(
+    last: Option<&'a [AppTarget]>,
+    pane: PaneId,
+    reference: u64,
+    what: AppUse,
+    value: Option<&str>,
+) -> Result<&'a AppTarget, String> {
+    let last = last.ok_or_else(|| format!("app_read pane {pane} first: a ref comes from your last read of it"))?;
+    let target = (last.iter().find(|t| t.reference == reference))
+        .ok_or_else(|| format!("no ref {reference} in your last read of pane {pane}: app_read it again"))?;
+    match (what, target.field) {
+        (AppUse::Press, true) => Err(format!("ref {reference} is a text field: app_set it")),
+        (AppUse::Set, false) => Err(format!("ref {reference} is not a text field whose value can be set")),
+        (AppUse::Set, true) if value.is_some_and(|v| v.chars().count() > MAX_SET) => {
+            Err(format!("at most {MAX_SET} characters at once"))
+        }
+        (AppUse::Press | AppUse::Set, _) => Ok(target),
+        _ => Err("not an act on an app".into()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::ax::Node;
+
+    fn el(role: &str, actions: &[&str], x: f64) -> Node {
+        Node {
+            role: role.into(),
+            actions: actions.iter().map(|a| a.to_string()).collect(),
+            frame: Some(crate::ax::Frame { x, y: 60., w: 30., h: 20. }),
+            ..Node::default()
+        }
+    }
+
+    /// Refs go to what a task may act on, in tree order, each with its path and place in its window.
+    #[test]
+    fn refs_go_to_pressable_controls_and_settable_fields_only() {
+        let window = crate::ax::Frame { x: 100., y: 50., w: 400., h: 300. };
+        let field = Node { settable: true, ..el("AXTextField", &[], 140.) };
+        let fixed = el("AXTextField", &[], 180.);
+        let off = Node { enabled: Some(false), ..el("AXButton", &["AXPress"], 220.) };
+        let close = Node { subrole: Some("AXCloseButton".into()), ..el("AXButton", &["AXPress"], 104.) };
+        let secret = Node {
+            settable: true,
+            children: vec![el("AXButton", &["AXPress"], 300.)],
+            ..el("AXSecureTextField", &[], 260.)
+        };
+        let group = Node { children: vec![el("AXButton", &["AXPress"], 120.), field], ..el("AXGroup", &[], 110.) };
+        let mut root = Node {
+            children: vec![close, group, fixed, off, secret, el("AXStaticText", &[], 340.)],
+            ..el("AXWindow", &["AXRaise"], 100.)
+        };
+        let refs = app_refs(&mut root, window);
+        let got: Vec<_> =
+            refs.iter().map(|t| (t.reference, t.path.clone(), t.role.as_str(), t.field, t.at.x)).collect();
+        assert_eq!(got, vec![(1, vec![1, 0], "AXButton", false, 20.), (2, vec![1, 1], "AXTextField", true, 40.)]);
+        assert_eq!(root.children[1].children[0].reference, Some(1), "the reply names it");
+        assert_eq!(root.children[0].reference, None, "the window's close button never");
+        // A ref is the task's last read's, for what fits it.
+        let last = Some(refs.as_slice());
+        assert_eq!(app_target(last, 4, 1, AppUse::Press, None).map(|t| t.path.clone()), Ok(vec![1, 0]));
+        assert!(app_target(last, 4, 2, AppUse::Press, None).is_err_and(|why| why.contains("app_set it")));
+        assert!(app_target(last, 4, 1, AppUse::Set, Some("hi")).is_err_and(|why| why.contains("not a text field")));
+        assert_eq!(app_target(last, 4, 2, AppUse::Set, Some("hi")).map(|t| t.reference), Ok(2));
+        let long = "a".repeat(MAX_SET + 1);
+        assert!(app_target(last, 4, 2, AppUse::Set, Some(&long)).is_err_and(|why| why.contains("at most")));
+        assert!(app_target(last, 4, 9, AppUse::Press, None).is_err_and(|why| why.contains("app_read it again")));
+        assert!(app_target(None, 4, 1, AppUse::Press, None).is_err_and(|why| why.contains("app_read pane 4 first")));
+    }
 
     #[test]
     fn a_task_sees_no_password_and_no_hidden_characters() {

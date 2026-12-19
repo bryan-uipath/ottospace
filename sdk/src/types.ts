@@ -3514,7 +3514,7 @@ export interface AxNode {
   frame?: Frame;
   enabled?: boolean;
   actions?: string[];
-  /** A web page's node: what `webClick` and `webType` name it by. */
+  /** What an act names the node by: a web page's (`webClick`, `webType`), or an app's control (`appPress`, `appSet`). */
   ref?: number;
   children?: AxNode[];
   /** A test fixture's only (`inspectorFixture`): `ax_tree` never returns these. */
@@ -3538,6 +3538,14 @@ export interface AppReadReply {
   window: Frame;
   millis: number;
   captured: Untrusted & { count: number; truncated: Truncated; tree: AxNode; url?: string };
+}
+
+/** `appPress`, `appSet`: what was done. */
+export interface AppActReply {
+  ok: true;
+  pane: PaneId;
+  task: TaskId;
+  done: "press" | "set";
 }
 
 /** `webClick`, `webType`, `webKey`, `webScroll`, `webGo`: what was done. */

@@ -137,6 +137,8 @@ const CALLS: Array<(client: Client) => Promise<unknown>> = [
   (c) => c.axTree({ pane: 1, depth: 20, nodes: 500 }),
   (c) => c.appRead({ pane: 1, depth: 20, nodes: 500 }),
   (c) => c.appLook({ pane: 1 }),
+  (c) => c.appPress({ pane: 1, ref: 3 }),
+  (c) => c.appSet({ pane: 1, ref: 5, value: "made-up words" }),
   (c) => c.webClick({ pane: 1, ref: 12 }),
   (c) => c.webType({ pane: 1, ref: 12, text: "made-up words" }),
   (c) => c.webKey({ pane: 1, key: "enter" }),

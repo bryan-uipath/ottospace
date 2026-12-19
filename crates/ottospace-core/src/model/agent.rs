@@ -150,8 +150,18 @@ impl Model {
         if what.acts() && grant.level < Level::Act {
             return Err(format!("pane {pane} is at See: {}", agent_mode::SEE_ONLY));
         }
-        if what.acts() && !matches!(self.pane(pane).map(|pane| &pane.kind), Some(Kind::Web { .. })) {
-            return Err(agent_mode::APPS_SEEN_ONLY.into());
+        let web = matches!(self.pane(pane).map(|pane| &pane.kind), Some(Kind::Web { .. }));
+        match () {
+            _ if what.on_app() && web => return Err(agent_mode::NOT_AN_APP.into()),
+            _ if what.acts() && !what.on_app() && !web => return Err(agent_mode::NOT_A_PAGE.into()),
+            _ => {}
+        }
+        // Nothing presses under the user's hands: not while they type in it, nor while their sneak labels it.
+        if what.on_app() && self.live == Some(pane) {
+            return Err(format!("the user is in pane {pane}: try again once they leave it"));
+        }
+        if what.on_app() && self.sneak.as_ref().and_then(|sneak| sneak.app).is_some_and(|app| app.pane == pane) {
+            return Err(format!("the user's sneak labels are on pane {pane}: try again in a moment"));
         }
         // Going elsewhere leaves the page (`web_go`: a web address alone).
         if what != AppUse::Go && self.shows_no_web_page(pane) {

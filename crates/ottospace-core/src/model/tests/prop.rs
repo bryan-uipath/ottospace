@@ -3072,6 +3072,8 @@ const MAKERS: &[Make] = &[
             AppUse::Key,
             AppUse::Scroll,
             AppUse::Go,
+            AppUse::Press,
+            AppUse::Set,
         ]),
         refused: g.rng.coin().then(|| g.text()),
         at: g.time(),

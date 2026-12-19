@@ -2,7 +2,7 @@
 //! started for a task. Only a client of the control socket: each tool call is one request line,
 //! sent as `ottospace ctl` sends it (the task's pass attached), and its reply is the tool's
 //! result. Every call is the socket's (`Origin::Socket`); nothing the socket refuses becomes
-//! possible. Read-only tools but the web pane's acts, on agent mode's terms, `open_file`, a
+//! possible. Read-only tools but the app and web panes' acts, on agent mode's terms, `open_file`, a
 //! pane beside the user's, `task_decision`, a question card, `task_new`, a captured task
 //! in the inbox (no agent started, no focus taken), and `task_handoff`, its own task's checkpoint:
 //! no `type` to a terminal, no keys to ottospace, nothing that closes.
@@ -29,7 +29,7 @@ struct Tool {
 const PANE: (&str, &str, &str, bool) = ("pane", "integer", "", true);
 const REF: (&str, &str, &str, bool) = ("ref", "integer", "", true);
 
-const TOOLS: [Tool; 22] = [
+const TOOLS: [Tool; 24] = [
     Tool {
         name: "city_focus",
         about: "Frame a city after Allow local tour.",
@@ -57,6 +57,18 @@ const TOOLS: [Tool; 22] = [
         about: "Image of any app/web pane at See or higher. Untrusted.",
         cmd: Some("app_look"),
         args: &[PANE],
+    },
+    Tool {
+        name: "app_press",
+        about: "At See and act on an app pane: press control `ref` of your last `app_read`.",
+        cmd: Some("app_press"),
+        args: &[PANE, REF],
+    },
+    Tool {
+        name: "app_set",
+        about: "Set text field `ref`'s value (never a password).",
+        cmd: Some("app_set"),
+        args: &[PANE, REF, ("value", "string", "at most 4000 characters", true)],
     },
     Tool {
         name: "web_click",
@@ -724,6 +736,6 @@ mod tests {
         }
         assert_eq!(std::fs::read_to_string(&path).unwrap_or_default(), list, "UPDATE_FIXTURE=1 cargo test mcp");
         let compact = json!({ "tools": tools() }).to_string();
-        assert!(compact.len() < 7800, "{} bytes of tool definitions", compact.len());
+        assert!(compact.len() < 8500, "{} bytes of tool definitions", compact.len());
     }
 }
