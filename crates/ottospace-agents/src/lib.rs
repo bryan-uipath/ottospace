@@ -476,7 +476,8 @@ pub trait Wire: Send + 'static {
 }
 
 /// A running agent CLI: what the shell talks to. `driver::Driver` runs one here; a worker's job
-/// will be another (`docs/ai/remote-workers/plan.md` §1).
+/// will be another (`docs/ai/remote-workers/plan.md` §1). Dropped, it ends its CLI: the shell's
+/// quit relies on that.
 pub trait Process {
     fn send(&self, input: Input) -> io::Result<()>;
     /// Events, in order, ending with `Exited`.
@@ -485,8 +486,9 @@ pub trait Process {
     fn stop(&mut self);
     fn kill(&mut self) -> io::Result<()>;
     /// True once the CLI has exited: maybe before `Exited`, which waits for the end of its output.
+    /// True ends its pass, so it must become true once the CLI is gone or out of reach.
     fn reaped(&self) -> bool;
-    /// Where it runs, as `Task::machine` says it: `None`, this Mac; else a paired worker.
+    /// Where it runs, as `Task::machine` says it: `None`, this machine; else a paired worker.
     fn machine(&self) -> Option<WorkerId>;
 }
 
