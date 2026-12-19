@@ -278,6 +278,34 @@ fn a_panes_tab_strip_shows_and_closes_its_tabs() {
     otto.bounds(&[4, 3, 2]);
 }
 
+/// `open_file`'s `tab` (`pane_tabs`): files join the pane of a file shown as its tabs, the last
+/// drawn and focused; `beside` names another pane to join.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn files_opened_as_tabs_share_one_pane() {
+    let otto = Otto::launch_with("open-file-tab", &[("OTTOSPACE_FEATURES", "pane_tabs")]);
+    let dir = support::temp(&format!("ottospace-e2e-open-file-tab-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let doc = |name: &str| {
+        let path = dir.join(name);
+        std::fs::write(&path, "# made up\n").unwrap();
+        path.to_str().unwrap().to_string()
+    };
+    otto.user_key("cmd-t");
+    otto.call(json!({"cmd": "split", "axis": "right"}));
+    // Nothing to join: a split, as without.
+    otto.call(json!({"cmd": "open_file", "path": doc("a.md"), "tab": true}));
+    otto.bounds(&[1, 2]);
+    otto.call(json!({"cmd": "open_file", "path": doc("b.md"), "tab": true}));
+    let reply = otto.call(json!({"cmd": "open_file", "path": doc("c.md"), "tab": true}));
+    assert_eq!(reply["state"]["stacks"], json!([{"tabs": [2, 3, 4], "shown": 4}]));
+    assert_eq!(reply["state"]["focused"], 4);
+    otto.bounds(&[1, 4]);
+    let reply = otto.call(json!({"cmd": "open_file", "path": doc("d.md"), "tab": true, "beside": 1}));
+    assert_eq!(reply["state"]["stacks"][1], json!({"tabs": [1, 5], "shown": 5}));
+    otto.bounds(&[5, 4]);
+}
+
 /// Pane tabs (`pane_tabs`): ⌘T opens a tab in the focused pane, in its place; the one there is
 /// kept behind it, drawn nowhere. ⌘{ and ⌘1–9 show the pane's tabs, ⌘W the next.
 #[test]

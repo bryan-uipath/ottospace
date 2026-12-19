@@ -101,7 +101,10 @@ const TOOLS: [Tool; 23] = [
         name: "open_file",
         about: "Shows the user a file in your task's workspace: HTML as a page, keyboard left theirs; else a viewer.",
         cmd: Some("open_file"),
-        args: &[("path", "string", "absolute", true)],
+        args: &[
+            ("path", "string", "absolute", true),
+            ("tab", "boolean", "a tab in the pane of your last file, not a new pane", false),
+        ],
     },
     Tool {
         name: "capture",
@@ -768,6 +771,6 @@ mod tests {
         }
         assert_eq!(std::fs::read_to_string(&path).unwrap_or_default(), list, "UPDATE_FIXTURE=1 cargo test mcp");
         let compact = json!({ "tools": tools() }).to_string();
-        assert!(compact.len() < 8300, "{} bytes of tool definitions", compact.len());
+        assert!(compact.len() < 8500, "{} bytes of tool definitions", compact.len());
     }
 }

@@ -1179,7 +1179,7 @@ mod tests {
         use crate::model::Effect;
         let mut m = Model::default();
         let path = "/tmp/brief/index.html";
-        m.update(Action::OpenPage { path: path.into(), beside: None, owner: None }.sent_by(Origin::Socket));
+        m.update(Action::OpenPage { path: path.into(), beside: None, owner: None, tab: false }.sent_by(Origin::Socket));
         let page = m.page_pane(&crate::model::web::Page::File { path: path.into() }).expect("a page pane");
         let open =
             |m: &mut Model, pane| m.update(Action::RowMenu { row: MenuOf::Title(pane), dots: DOTS, keys: false });
@@ -1198,8 +1198,15 @@ mod tests {
         assert!(m.update(Action::RowMenuChoose { index: Some(2) }).contains(&browser));
         // A viewer: copy and reveal, no browser.
         let shot = "/tmp/brief/shot.png";
-        let file =
-            Action::OpenFile { path: shot.into(), axis: Right, beside: None, reuse: false, at: None, owner: None };
+        let file = Action::OpenFile {
+            path: shot.into(),
+            axis: Right,
+            beside: None,
+            reuse: false,
+            at: None,
+            owner: None,
+            tab: false,
+        };
         m.update(file);
         let viewer =
             m.panes.iter().find(|p| p.kind == Kind::File { path: shot.into() }).map(|p| p.id).expect("a viewer");

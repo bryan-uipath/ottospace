@@ -1022,7 +1022,7 @@ impl Model {
             }
             self.open_terminal_at(Axis::Right, Some(path), effects);
         } else {
-            self.open_file(path, Axis::Right, pane, false, lines, effects);
+            self.open_file(path, Axis::Right, pane, false, lines, false, effects);
         }
     }
 
