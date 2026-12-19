@@ -1,0 +1,7 @@
+# The top row's ‹ beside the selected workspace's header (tabs in panes): centred on the row, not at its top.
+{"cmd":"open_space","space":{"kind":"home"}}
+{"cmd":"key","keys":"cmd-t","as":"user"}
+{"cmd":"open_space","space":{"kind":"home"}}
+{"cmd":"key","keys":"cmd-t","as":"user"}
+{"settle":500}
+{"shot":"row"}
