@@ -3896,7 +3896,6 @@ function evidenceRow(value: unknown, at: string): EvidenceRow {
     commit: orNull(str)(o.commit, `${at}.commit`),
     dirty: bool(o.dirty, `${at}.dirty`),
     at: num(o.at, `${at}.at`),
-    shared: bool(o.shared, `${at}.shared`),
   };
   if (o.status !== undefined) {
     row.status = oneOf(["current", "stale", "missing", "unknown"] as const, "a status")(o.status, `${at}.status`);

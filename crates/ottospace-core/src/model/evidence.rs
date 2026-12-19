@@ -19,12 +19,6 @@ impl Model {
                 proof.created = created;
                 (task, self.evidence.add(*proof))
             }
-            Action::EvidenceShare { task, n, shared } => {
-                if !self.evidence.share(task, n, shared) {
-                    return;
-                }
-                (task, Vec::new())
-            }
             Action::RestoreEvidence { kept } => {
                 // A record of a task not there (or another of its id: another tasks folder's), one
                 // that breaks the rules or numbered past any real count (changed on disk), is left out.
@@ -72,17 +66,16 @@ mod tests {
             dirty: false,
             at: 5,
             created: None,
-            shared: true,
         })
     }
 
     #[test]
-    fn an_agent_attaches_evidence_unshared_and_it_is_saved() {
+    fn an_agent_attaches_evidence_and_it_is_saved() {
         let mut m = Model::default();
         let id = task(&mut m);
         let effects = m.update(Action::EvidenceAdd { proof: proof(id, "after: no flicker") }.sent_by(Origin::Socket));
         let kept = m.evidence.list.clone();
-        assert_eq!((kept.len(), kept[0].n, kept[0].shared), (1, 1, false));
+        assert_eq!((kept.len(), kept[0].n), (1, 1));
         assert_eq!(kept[0].created, m.tasks.get(id).and_then(|t| t.created), "its task's, set by the core");
         assert_eq!(effects, [Effect::SaveEvidence { task: id, kept, gone: Vec::new() }]);
     }
@@ -94,21 +87,6 @@ mod tests {
         assert!(m.update(Action::EvidenceAdd { proof: proof(id + 1, "x") }.sent_by(Origin::Socket)).is_empty());
         assert!(m.update(Action::EvidenceAdd { proof: proof(id, "a\nb") }.sent_by(Origin::Socket)).is_empty());
         assert!(m.evidence.list.is_empty());
-    }
-
-    #[test]
-    fn only_the_user_shares_evidence() {
-        let mut m = Model::default();
-        let id = task(&mut m);
-        m.update(Action::EvidenceAdd { proof: proof(id, "after") }.sent_by(Origin::Socket));
-        let share = Action::EvidenceShare { task: id, n: 1, shared: true };
-        for origin in [Origin::Socket, Origin::System] {
-            assert!(m.update(share.clone().sent_by(origin)).is_empty());
-            assert!(!m.evidence.list[0].shared, "{origin:?}");
-        }
-        let effects = m.update(share.sent_by(Origin::User));
-        assert!(m.evidence.list[0].shared);
-        assert!(matches!(&effects[..], [Effect::SaveEvidence { kept, .. }] if kept[0].shared));
     }
 
     #[test]

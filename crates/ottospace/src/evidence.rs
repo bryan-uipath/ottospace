@@ -1,7 +1,6 @@
 //! `task_evidence`: a task's agent attaches a file as verification evidence, or lists its task's.
 //! The shell checks where the file is, copies it into `<home>/evidence/<task>/` and reads the
-//! checkout's commit; the core keeps the record (`ottospace_core::evidence`). Nothing leaves this
-//! Mac: sharing is the user's alone, and only marks a record.
+//! checkout's commit; the core keeps the record (`ottospace_core::evidence`).
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -92,7 +91,6 @@ impl Workspace {
                 dirty: copied.dirty,
                 at,
                 created: None,
-                shared: false,
             };
             let file = proof.file.clone();
             let answer = this.update_in(cx, |this, window, cx| {
@@ -130,7 +128,7 @@ fn row(p: &Proof, dir: &Path, head: Option<&str>, attached: bool) -> Value {
     let copy = dir.join(&p.file);
     let mut row = json!({
         "n": p.n, "kind": p.kind, "summary": p.summary, "name": p.name, "path": copy,
-        "commit": p.commit, "dirty": p.dirty, "at": p.at, "shared": p.shared,
+        "commit": p.commit, "dirty": p.dirty, "at": p.at,
     });
     if !attached {
         row["status"] = json!(p.status(head, copy.is_file()));

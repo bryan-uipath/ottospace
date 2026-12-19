@@ -2386,16 +2386,9 @@ pub enum Action {
         now: u64,
     },
     /// A task's agent attached evidence (`task_evidence`), checked and copied by the shell: kept as
-    /// its task's next, unshared. Refused as `evidence::refusal` says, or for a task not there.
+    /// its task's next. Refused as `evidence::refusal` says, or for a task not there.
     EvidenceAdd {
         proof: Box<crate::evidence::Proof>,
-    },
-    /// The user shares a task's evidence `n`, or takes it back: only then may it leave this Mac.
-    /// Only the user's.
-    EvidenceShare {
-        task: TaskId,
-        n: u32,
-        shared: bool,
     },
     /// The evidence kept on disk, read at start. The shell's alone.
     RestoreEvidence {
@@ -4207,7 +4200,6 @@ impl Action {
             | Action::OpenPage { .. }
             | Action::TaskSummarized { .. }
             | Action::EvidenceAdd { .. }
-            | Action::EvidenceShare { .. }
             | Action::RestoreEvidence { .. }
             | Action::Brief { .. } => false,
         }
@@ -4339,7 +4331,6 @@ impl Action {
             | Action::QuickPill { .. }
             | Action::TalkWide
             | Action::EvidenceAdd { .. }
-            | Action::EvidenceShare { .. }
             | Action::RestoreEvidence { .. }
             // The facts of a hosted window, kept with the flag off: turned on, it finds them.
             | Action::AxFacts { .. } => None,
@@ -7289,8 +7280,7 @@ impl Model {
             | Action::SortToggle { .. }
             | Action::SortPromote { .. }
             | Action::SortUndo => Some(decisions::USERS_ALONE),
-            // Only the user shares evidence: no agent publishes its own. What is kept, the shell reads.
-            Action::EvidenceShare { .. } => Some(crate::evidence::USERS_ALONE),
+            // What is kept, the shell reads.
             Action::RestoreEvidence { .. } if origin == Origin::Socket => Some(crate::evidence::SHELLS_ALONE),
             // The week's focus is the user's to set; what week it is, the shell's to say.
             Action::FocusEditOpen { .. }
@@ -10347,7 +10337,7 @@ impl Model {
             action @ (Action::DecisionFile { .. }
             | Action::DecisionWithdraw { .. }
             | Action::RestoreDecisions { .. }) => self.filed_act(action, effects),
-            action @ (Action::EvidenceAdd { .. } | Action::EvidenceShare { .. } | Action::RestoreEvidence { .. }) => {
+            action @ (Action::EvidenceAdd { .. } | Action::RestoreEvidence { .. }) => {
                 self.evidence_act(action, effects)
             }
             action @ (Action::SortStart
@@ -16139,7 +16129,6 @@ mod tests {
         Action::DecisionFile { .. },
         Action::DecisionWithdraw { .. },
         Action::EvidenceAdd { .. },
-        Action::EvidenceShare { .. },
         Action::RestoreEvidence { .. },
         Action::RestoreDecisions { .. },
         Action::SortStart,
@@ -16868,7 +16857,6 @@ mod tests {
             Action::RemoteCity { task: 1 },
             Action::RemoteRoutines,
             Action::EvidenceAdd { proof: Box::new(crate::evidence::tests::proof(1, Some("abc"))) },
-            Action::EvidenceShare { task: 1, n: 1, shared: true },
             Action::RestoreEvidence { kept: Vec::new() },
         ];
         let mut places: Vec<usize> = samples.iter().map(index).collect();
@@ -17658,7 +17646,6 @@ mod tests {
                     Action::WorktreeRemoved { .. } if origin == Origin::Socket => Some(finish::SHELLS_ALONE),
                     Action::WorktreeDelete { .. } | Action::WorktreesDelete => Some(crate::repos::DELETE_USERS),
                     Action::WorktreeLock { .. } => Some(crate::repos::LOCK_USERS),
-                    Action::EvidenceShare { .. } => Some(crate::evidence::USERS_ALONE),
                     Action::RestoreEvidence { .. } if origin == Origin::Socket => Some(crate::evidence::SHELLS_ALONE),
                     Action::LocalDay { .. } if origin == Origin::Socket => Some(finish::DAY_SHELLS),
                     Action::TalkKeys { on: true } if m.talk.as_ref().is_some_and(|t| !t.open) => {
@@ -27478,7 +27465,6 @@ mod tests {
                     Action::WorktreeRemoved { .. } if origin == Origin::Socket => Some(finish::SHELLS_ALONE),
                     Action::WorktreeDelete { .. } | Action::WorktreesDelete => Some(crate::repos::DELETE_USERS),
                     Action::WorktreeLock { .. } => Some(crate::repos::LOCK_USERS),
-                    Action::EvidenceShare { .. } => Some(crate::evidence::USERS_ALONE),
                     Action::RestoreEvidence { .. } if origin == Origin::Socket => Some(crate::evidence::SHELLS_ALONE),
                     Action::LocalDay { .. } if origin == Origin::Socket => Some(finish::DAY_SHELLS),
                     Action::TalkKeys { on: true } if m.talk.as_ref().is_some_and(|t| !t.open) => {

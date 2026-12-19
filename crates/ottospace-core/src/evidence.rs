@@ -1,6 +1,6 @@
 //! Verification evidence a task's agent attached for review (`task_evidence`): a test run's
 //! summary, a screenshot or a demo, each a copy of its file kept at attach time, and the commit
-//! its checkout was at. Private until the user shares it: no agent publishes one that is not.
+//! its checkout was at.
 
 use serde::{Deserialize, Serialize};
 
@@ -12,7 +12,6 @@ pub const MAX_PER_TASK: usize = 16;
 pub const MAX_SUMMARY: usize = 280;
 /// A file's size, as copied.
 pub const MAX_BYTES: u64 = 50 * 1024 * 1024;
-pub const USERS_ALONE: &str = "only the user shares evidence";
 pub const SHELLS_ALONE: &str = "kept evidence is read by ottospace alone";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -58,9 +57,6 @@ pub struct Proof {
     /// another task, and gets none of this.
     #[serde(default)]
     pub created: Option<u64>,
-    /// The user shared it: only then may it leave this Mac. Only the user sets it.
-    #[serde(default)]
-    pub shared: bool,
 }
 
 /// Whether a proof still speaks for the checkout as it is.
@@ -141,11 +137,10 @@ impl Evidence {
         self.list.iter().filter(move |p| p.task == task)
     }
 
-    /// Adds `proof` as its task's next, unshared whatever it said; the oldest past
+    /// Adds `proof` as its task's next; the oldest past
     /// `MAX_PER_TASK` goes. Returns the copies of those that went.
     pub fn add(&mut self, mut proof: Proof) -> Vec<String> {
         proof.n = self.of(proof.task).map(|p| p.n).max().unwrap_or(0) + 1;
-        proof.shared = false;
         let task = proof.task;
         self.list.push(proof);
         let mut gone = Vec::new();
@@ -154,17 +149,6 @@ impl Evidence {
             gone.push(self.list.remove(at).file);
         }
         gone
-    }
-
-    /// Sets a proof's `shared`. Whether it changed.
-    pub fn share(&mut self, task: TaskId, n: u32, shared: bool) -> bool {
-        match self.list.iter_mut().find(|p| p.task == task && p.n == n) {
-            Some(p) if p.shared != shared => {
-                p.shared = shared;
-                true
-            }
-            _ => false,
-        }
     }
 }
 
@@ -184,7 +168,6 @@ pub(crate) mod tests {
             dirty: false,
             at: 1,
             created: None,
-            shared: true,
         }
     }
 
@@ -244,13 +227,11 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn each_task_numbers_its_own_never_shared_on_arrival_and_keeps_the_newest() {
+    fn each_task_numbers_its_own_and_keeps_the_newest() {
         let mut e = Evidence::default();
         (e.add(proof(1, None)), e.add(proof(2, None)), e.add(proof(1, None)));
         let ns: Vec<(TaskId, u32)> = e.list.iter().map(|p| (p.task, p.n)).collect();
         assert_eq!(ns, [(1, 1), (2, 1), (1, 2)]);
-        assert!(e.list.iter().all(|p| !p.shared), "an agent cannot share its own");
-        assert!(e.share(1, 2, true) && !e.share(1, 2, true) && !e.share(1, 9, true));
         for _ in 0..MAX_PER_TASK - 2 {
             assert!(e.add(proof(1, None)).is_empty());
         }

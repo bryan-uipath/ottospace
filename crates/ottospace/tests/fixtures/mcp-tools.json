@@ -450,7 +450,7 @@
     },
     {
       "name": "task_evidence",
-      "description": "Attach a test log, screenshot or demo to your task; no path lists it. Never publish unshared.",
+      "description": "Attach a test log, screenshot or demo to your task; no path lists it.",
       "inputSchema": {
         "type": "object",
         "properties": {

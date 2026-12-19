@@ -163,7 +163,7 @@ const TOOLS: [Tool; 23] = [
     },
     Tool {
         name: "task_evidence",
-        about: "Attach a test log, screenshot or demo to your task; no path lists it. Never publish unshared.",
+        about: "Attach a test log, screenshot or demo to your task; no path lists it.",
         cmd: Some("task_evidence"),
         args: &[
             ("path", "string", "absolute, in checkout or $TMPDIR", false),
@@ -635,7 +635,7 @@ mod tests {
             Some("/etc/passwd") => {
                 json!({ "ok": false, "error": "/etc/passwd: evidence is a file in the task's checkout or $TMPDIR" })
             }
-            _ => json!({ "ok": true, "evidence": { "n": 1, "kind": "tests", "shared": false } }),
+            _ => json!({ "ok": true, "evidence": { "n": 1, "kind": "tests" } }),
         });
         let attach = json!({ "path": "/w/app/test.log", "kind": "tests", "summary": "12 passed" });
         let replies = talk(

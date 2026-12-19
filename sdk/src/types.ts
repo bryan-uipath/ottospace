@@ -3417,8 +3417,6 @@ export interface EvidenceRow {
   /** The checkout had uncommitted changes then. */
   dirty: boolean;
   at: number;
-  /** The user shared it: only then may it leave this Mac. */
-  shared: boolean;
   /** Listed only: against the checkout's `HEAD` now. */
   status?: EvidenceStatus;
 }

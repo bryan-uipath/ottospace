@@ -359,7 +359,7 @@ pub enum Request {
     },
     /// A task's verification evidence. With `path`: attaches that file (absolute, in the task's
     /// checkout or `$TMPDIR`) as `kind` (`tests`, `screenshot`, `demo`) with a one-line `summary`;
-    /// ottospace keeps a copy and the checkout's commit, unshared. Without: lists the task's, each
+    /// ottospace keeps a copy and the checkout's commit. Without: lists the task's, each
     /// with its `status` (`current`, `stale`, `missing`, `unknown`). A task's agent names no `id`
     /// (its pass says it); anyone else names one. Reply: `{"ok":true,"evidence":..}`, not the state.
     TaskEvidence {

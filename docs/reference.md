@@ -849,8 +849,6 @@ A task's agent attaches what it verified, for your review: `task_evidence` (MCP 
   file change nothing. A task keeps its 16 newest.
 - **Status**, when listed: `current` (its commit is the checkout's `HEAD`), `stale` (the checkout
   moved on), `missing` (its copy is gone), `unknown` (no commit known).
-- **Sharing**: each starts unshared. Only you share one; agents are told never to publish evidence
-  that is not shared. ottospace itself uploads nothing.
 
 ## Bug reports
 

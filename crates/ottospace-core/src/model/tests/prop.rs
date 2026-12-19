@@ -393,7 +393,7 @@ impl Gen<'_> {
     }
 
     /// A piece of evidence: for a task or a stray, its summary words or hostile text, its file
-    /// of its kind or not, said shared.
+    /// of its kind or not.
     fn proof(&mut self) -> crate::evidence::Proof {
         use crate::evidence::Kind;
         let kind = self.rng.pick(&[Kind::Tests, Kind::Screenshot, Kind::Demo]);
@@ -409,7 +409,6 @@ impl Gen<'_> {
             dirty: self.rng.coin(),
             at: self.time(),
             created: None,
-            shared: self.rng.coin(),
         }
     }
 
@@ -2425,9 +2424,8 @@ const MAKERS: &[Make] = &[
         let (source, key) = g.filed_key();
         Action::DecisionWithdraw { source, key, now: g.filed_time() }
     },
-    // Evidence a task's agent attached, against the rules or not; shared by its sender, or kept.
+    // Evidence a task's agent attached, against the rules or not; or kept.
     |g| Action::EvidenceAdd { proof: Box::new(g.proof()) },
-    |g| Action::EvidenceShare { task: g.task(), n: g.rng.below(3) as u32, shared: g.rng.coin() },
     |g| {
         let mut kept = g.m.evidence.list.clone();
         kept.push(g.proof());
@@ -5785,7 +5783,6 @@ impl Run {
             .then(|| (m.sidebar(), m.compose.clone().filter(|field| !field.text().is_empty() && !m.compose_theirs)));
         let kept_before = m.compose_kept.clone().filter(|kept| !kept.theirs).map(|kept| kept.line);
         let kept_any = m.compose_kept.as_ref().map(|kept| kept.line.line().clone());
-        let evidence_before = m.evidence.list.clone();
         let listen_before = m.listen.on.as_ref().map(|on| on.id.clone());
         let ax_before = m.ax_mode.apps.clone();
         let dictate_before = m.dictation.as_ref().map(|on| (on.id.clone(), on.press));
@@ -7908,15 +7905,10 @@ impl Run {
                         "{action:?} wrote {decision:?}, not what is held"
                     );
                 }
-                // What is written is what is held; it is shared only by the user's own share.
+                // What is written is what is held.
                 Effect::SaveEvidence { task, kept, .. } => {
                     let held: Vec<_> = m.evidence.of(*task).cloned().collect();
                     ensure!(*kept == held, "{action:?} wrote {kept:?}, not what is held");
-                    let shares = user && matches!(action, Action::EvidenceShare { shared: true, .. });
-                    ensure!(
-                        shares || !kept.iter().any(|p| p.shared && !evidence_before.contains(p)),
-                        "{origin:?}'s {action:?} shared evidence"
-                    );
                 }
                 // Only the user's ↵ in the focus editor writes the week's focus; and it is what is held.
                 Effect::SaveFocus { kept } => {

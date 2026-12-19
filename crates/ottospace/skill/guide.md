@@ -457,9 +457,7 @@ States: `captured` (default), `triaged`, `running`, `needs_you`, `review`, `stal
   Without `path` it lists the task's, each with `status`: `current` (its commit is `HEAD`), `stale`
   (the checkout moved on: verify again), `missing` (its copy is gone) or `unknown` (no commit).
   A task's agent names no `id`: its pass says which task, and it reaches its own alone; anyone
-  else names `id`. Each starts unshared (`"shared":false`). Only the user shares one. **Never
-  publish evidence that is not `shared`** (a gist, a pull request, Slack, any upload): ask the
-  user to share it first. A task keeps its 16 newest.
+  else names `id`. A task keeps its 16 newest.
 - `task_new` files a task from one line, the way the user's new-task box (⌘N) reads it. Tags:
 
   | Tag | Means | Counts when |

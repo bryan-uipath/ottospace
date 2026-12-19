@@ -3482,7 +3482,7 @@ fn tasks_are_listed_as_an_inbox_and_pop_opens_the_next() {
 }
 
 /// `task_evidence` keeps a copy of a file of the task's checkout or `$TMPDIR` and the commit it was
-/// verified at, unshared; a listing says it is stale once the checkout moves on and missing once its
+/// verified at; a listing says it is stale once the checkout moves on and missing once its
 /// copy is gone. A path outside (ottospace's own folder, a link out, none at all), a file not of its
 /// kind, no task named and a dead pass are refused.
 #[test]
@@ -3517,12 +3517,9 @@ fn task_evidence_keeps_a_copy_at_its_commit_and_says_when_it_is_stale_or_missing
     std::fs::write(&log, "test result: ok. 12 passed\n").unwrap();
     let attach = |path: &Path, kind: &str| json!({"cmd": "task_evidence", "id": 1, "path": path, "kind": kind, "summary": "cargo test: 12 passed"});
 
-    // Kept: a copy, the commit, unshared. A later edit of the file changes nothing kept.
+    // Kept: a copy, the commit. A later edit of the file changes nothing kept.
     let kept = otto.call(attach(&log, "tests"))["evidence"].clone();
-    assert_eq!(
-        (&kept["n"], &kept["commit"], &kept["dirty"], &kept["shared"]),
-        (&json!(1), &json!(head(&app)), &json!(false), &json!(false))
-    );
+    assert_eq!((&kept["n"], &kept["commit"], &kept["dirty"]), (&json!(1), &json!(head(&app)), &json!(false)));
     std::fs::write(&log, "edited\n").unwrap();
     let copy = PathBuf::from(kept["path"].as_str().unwrap());
     assert!(
