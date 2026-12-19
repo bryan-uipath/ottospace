@@ -5,7 +5,7 @@ name: Windows
 # hand only: a pull request takes no Windows runner. Not part of "main is red" yet.
 on:
   push:
-    branches: [main, remote-workers-worker-acl]
+    branches: [main]
     paths-ignore: ['docs/**', 'site/**', 'README.md', 'AGENTS.md', 'CLAUDE.md', 'LICENSE']
   workflow_dispatch:
 
@@ -47,7 +47,6 @@ jobs:
         run: cargo test -p ottospace-worker -p ottospace-worker-window --locked --no-fail-fast
       # The dedicated account's setup, as an admin: a throwaway account and folders, removed after.
       - name: Windows setup
-        if: ${{ !cancelled() }}  # TEMPORARY
         shell: powershell
         run: .\scripts\test-windows-setup.ps1
       # The window on the runner's desktop, beside a live worker with a job waiting on an approval
