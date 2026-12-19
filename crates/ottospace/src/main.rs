@@ -758,8 +758,7 @@ const TRAFFIC_LIGHTS: f32 = 80.;
 const MIN_TAB: f32 = 80.;
 /// The left rail's width.
 const RAIL: f32 = 56.;
-/// Height of every rail cell (left and right) and of the section panel's header: the open cell
-/// and the header end on one line.
+/// Height of every rail cell (left and right).
 const RAIL_CELL: f32 = 40.;
 /// The line over the left rail's foot, with its room above and below.
 const RAIL_DIVIDER: f32 = 17.;
