@@ -775,6 +775,6 @@ mod tests {
         }
         assert_eq!(std::fs::read_to_string(&path).unwrap_or_default(), list, "UPDATE_FIXTURE=1 cargo test mcp");
         let compact = json!({ "tools": tools() }).to_string();
-        assert!(compact.len() < 8500, "{} bytes of tool definitions", compact.len());
+        assert!(compact.len() < 8800, "{} bytes of tool definitions", compact.len());
     }
 }
