@@ -8522,11 +8522,15 @@ impl Workspace {
         cx.notify();
     }
 
-    /// A click on a button of a task's row, by the button's name: `task-snooze`, `task-dismiss`
+    /// A click on a button of a task's row, by the button's name: `task-snooze` (its menu), `task-dismiss`
     /// (Done) or `task-clear` (a done task's, as Done). Each offers to be undone.
     pub(crate) fn click_row_button(&mut self, button: &str, id: TaskId, window: &Window, cx: &mut Context<Self>) {
         let action = match button {
-            "task-snooze" => Action::RowSnooze { id, until: now_ms().saturating_add(SNOOZE_MS) },
+            // Its menu of times (1 hour, tomorrow), which count from now.
+            "task-snooze" => {
+                self.tick_now();
+                return self.open_row_menu(MenuOf::RowSnooze(id), false, window, cx);
+            }
             "task-dismiss" | "task-clear" => Action::RowDismiss { id },
             _ => return,
         };
@@ -8813,9 +8817,11 @@ impl Workspace {
         };
         // Over the end of the title line, on the row's own colour: hidden, they take no room from it.
         // No Start or Show: a click on the row opens its conversation. Hold is `h` in list mode.
-        let actions = words::words("task-row", selected).top(px(3.5)).right(px(room)).children(
+        // Shown while its Snooze menu is open, under it.
+        let snoozing = self.model.row_menu().is_some_and(|(menu, _)| menu.row == MenuOf::RowSnooze(id));
+        let actions = words::words("task-row", selected || snoozing).top(px(3.5)).right(px(room)).children(
             row.group.row_actions().iter().map(|action| match action {
-                RowAction::Snooze => button("task-snooze", "Snooze", "1 hour · S"),
+                RowAction::Snooze => button("task-snooze", "Snooze ▾", "For a time · S: 1 hour"),
                 RowAction::Dismiss => button("task-dismiss", "Done", "Out of the inbox · X"),
                 RowAction::Clear => button("task-clear", "Clear", "Off the list · X"),
             }),
