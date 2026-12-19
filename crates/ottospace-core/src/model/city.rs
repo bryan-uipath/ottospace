@@ -322,9 +322,16 @@ impl Model {
         self.shown_panes().into_iter().any(|id| self.pane(id).is_some_and(|pane| pane.kind == crate::Kind::City))
     }
 
-    /// The tab on show draws its city in a pane: a city pane, or an empty one not offering a window.
+    /// The tab on show draws its city in a pane: a city pane, or an empty one not offering a window
+    /// nor too small for a city (`CitySmall`).
     fn city_shown(&self) -> bool {
-        self.shown_panes().into_iter().any(|id| self.is_empty_pane(id) && !self.offer_waits(id))
+        let draws = |id: PaneId| self.is_empty_pane(id) && !self.offer_waits(id) && !self.city_small.contains(&id);
+        self.shown_panes().into_iter().any(draws)
+    }
+
+    /// The empty panes the shell last said are too small for a city.
+    pub fn city_small(&self) -> &[PaneId] {
+        &self.city_small
     }
 
     /// The palette's Code City: a city pane of the checkout on show, beside the focused pane.
@@ -2344,6 +2351,14 @@ src/main.rs:9:loop
         m.update(gone.sent_by(Origin::System));
         assert!(m.offer_waits(app) && m.pane(app).is_some_and(|p| p.kind == Kind::Empty));
         assert!(m.city_behind().is_some());
+        // An empty pane too small for a city draws its lattice: the city stays behind (`CitySmall`).
+        m.update(Action::Split { axis: Axis::Down, kind: Kind::Empty });
+        let small = m.focused.unwrap();
+        assert!(m.city_behind().is_none());
+        m.update(Action::CitySmall { panes: vec![small] }.sent_by(Origin::System));
+        assert!(m.city_behind().is_some());
+        // Only the shell measures: a client's is refused.
+        assert!(m.refusal(&Action::CitySmall { panes: vec![] }, Origin::Socket).is_some());
     }
 
     /// A conversation pane (`pane_tabs`) lets its tab's city show as a terminal does: at the
