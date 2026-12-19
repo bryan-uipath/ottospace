@@ -10595,6 +10595,8 @@ Open the conversation (⌘⇧R)"
                     .min_w_0()
                     .h_full()
                     .flex()
+                    // Centred: stretched, the 24-point ‹ sat at the row's top.
+                    .items_center()
                     .overflow_hidden()
                     // In the title bar's held room: a press held on ‹ never moves the window.
                     .child(back)
