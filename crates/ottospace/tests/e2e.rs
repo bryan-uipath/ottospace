@@ -17054,8 +17054,9 @@ fn a_typed_file_path_loads_in_chromium_and_runs() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
-/// A page server on 127.0.0.1: each answer's title is its request's path; each path kept. A
-/// thread a connection: Chromium opens some it sends nothing on.
+/// A page server on 127.0.0.1: each request's path kept; each page, once loaded, asks for
+/// `/loaded<its path>` (a sign it is there). A thread a connection: Chromium opens some it sends
+/// nothing on.
 fn dev_server() -> (u16, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
     use std::io::{BufRead, BufReader, Write};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -17078,7 +17079,7 @@ fn dev_server() -> (u16, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
                     return;
                 }
                 kept.lock().unwrap().push(path.clone());
-                let body = format!("<title>{path}</title><h1>made-up dev server {path}</h1>");
+                let body = format!("<h1>made-up dev server</h1><script>fetch('/loaded{path}')</script>");
                 let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
                 let _ = (&stream).write_all((head + &body).as_bytes());
             });
@@ -17117,20 +17118,21 @@ fn a_tasks_web_go_reaches_this_mac_in_chromium_never_the_local_network() {
     let keys: Vec<String> = format!("http://127.0.0.1:{port}/start").chars().map(String::from).collect();
     let page = otto.user_key(&format!("{} enter", keys.join(" ")))["state"]["focused"].as_u64().unwrap();
     let title = |o: &Otto| o.call(json!({"cmd": "state"}))["titles"][page.to_string()].as_str().map(str::to_string);
-    otto.wait_for("the user's page", |o| (title(o) == Some(format!("127.0.0.1:{port}"))).then_some(()));
+    let loaded = |path: &str| {
+        let sign = format!("/loaded{path}");
+        otto.wait_for("the page loaded", |_| seen.lock().unwrap().contains(&sign).then_some(()));
+    };
+    loaded("/start");
     // One act of a kind each 300 ms on a pane: each `web_go` after the last's window.
     let go = |url: &str| {
         std::thread::sleep(Duration::from_millis(350));
         otto.raw(&json!({"cmd": "web_go", "pane": page, "url": url, "pass": pass}).to_string())
     };
-    // Each to the other host, so the title (its host) says the last has committed: a `web_go`
-    // while a navigation is in flight can leave the page's DevTools unanswered.
+    // Each loads (its sign), and the pane's title, its host, moves there.
     for (host, path) in [("localhost", "/name"), ("127.0.0.1", "/mac")] {
         let reply = go(&format!("http://{host}:{port}{path}"));
         assert_eq!(reply["ok"], true, "{reply}");
-        otto.wait_for("Chromium asked the dev server", |_| {
-            seen.lock().unwrap().iter().any(|p| p == path).then_some(())
-        });
+        loaded(path);
         let there = format!("{host}:{port}");
         otto.wait_for("the page there", |o| (title(o).as_deref() == Some(there.as_str())).then_some(()));
     }
@@ -17153,7 +17155,8 @@ fn a_tasks_web_go_reaches_this_mac_in_chromium_never_the_local_network() {
     refused(go(&format!("http://127.0.0.1:{port}/off")), "this Mac or the local network");
     refused(go(&format!("http://localhost:{port}/off")), "this Mac or the local network");
     std::thread::sleep(Duration::from_millis(500));
-    let pages: Vec<String> = seen.lock().unwrap().iter().filter(|p| *p != "/favicon.ico").cloned().collect();
+    let pages: Vec<String> =
+        seen.lock().unwrap().iter().filter(|p| *p != "/favicon.ico" && !p.starts_with("/loaded")).cloned().collect();
     assert_eq!(pages, ["/start", "/name", "/mac"], "Chromium asked nothing more");
     assert_eq!(title(&otto).as_deref(), Some(last.as_str()), "the page stays where it was");
     drop(otto);
