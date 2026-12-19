@@ -1,8 +1,8 @@
 //! Ask's panel (`ask` flag): what say anything (⌘⌘) hears, the wait for the dispatcher, its line
 //! or proposal. A float panel over any app, on the display with the pointer: it never takes the
 //! keyboard nor brings ottospace forward. Its Esc and ↵ are the window's; from another app only
-//! ⌘↵ sends (`Model::ask_keys`), and ⌘⌘ drops. In a test run the window draws it: no panel
-//! opens on the user's screen. The words are drawn, never in the state.
+//! ⌘↵ sends (`Model::ask_keys`); ⌘⌘ listens anew in its place. In a test run the window draws
+//! it: no panel opens on the user's screen. The words are drawn, never in the state.
 
 use gpui::{AnyElement, Context, Div, Window, div, prelude::*, px, rgb};
 use ottospace_core::ax::Frame;
@@ -67,8 +67,11 @@ impl Workspace {
                 "snooze" => (format!("Snooze {title}?"), "snooze"),
                 other => (other.to_string(), "do it"),
             };
-            let keys =
-                if self.ask.away { format!("⌘↵ {key} · ⌘⌘ drop") } else { format!("↵ {key} · esc drop") };
+            let keys = if self.ask.away {
+                format!("⌘↵ {key} · ⌘⌘ say again")
+            } else {
+                format!("↵ {key} · esc drop")
+            };
             // A long one scrolls: the card stays on the display.
             let quoted = div()
                 .id("ask-quoted")
@@ -91,7 +94,7 @@ impl Workspace {
         } else if bar.waiting() {
             let asked = bar.asked_words().map(|words| muted(format!("“{words}”")));
             let line = bar.said.clone().unwrap_or_else(|| "Asking the dispatcher…".into());
-            let hint = if self.ask.away { "⌘⌘ drop" } else { "esc drop" };
+            let hint = if self.ask.away { "⌘⌘ say again" } else { "esc drop" };
             div().flex().flex_col().gap_1().children(asked).child(text(line)).child(muted(hint.into()))
         } else {
             div().child(text(bar.said.clone()?))

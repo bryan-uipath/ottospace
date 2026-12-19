@@ -124,6 +124,14 @@ fn region_at_end(words: &str) -> (&str, Option<Region>) {
     (words, None)
 }
 
+/// Words that close the panel at once, no dispatcher: `clear the card`, `never mind`.
+fn clears(words: &str) -> bool {
+    const SAID: &[&str] =
+        &["clear", "clear it", "clear the card", "cancel", "close", "close it", "dismiss", "never mind", "nevermind"];
+    let words = words.trim().trim_end_matches(['.', '!']).to_lowercase();
+    SAID.contains(&words.as_str())
+}
+
 /// The words as an intent, if a local match knows them: `open slack on the left`,
 /// `tile slack and zoom`, `put zoom right`, `zoom full`, `undo`. Case and a trailing `.` ignored.
 /// Apps are names as typed; `Model::ask_bar_submit` finds their windows.
@@ -347,6 +355,11 @@ impl Model {
     /// else the dispatcher's.
     pub(super) fn ask_bar_submit(&mut self, text: String, effects: &mut Vec<Effect>) {
         if text.trim().is_empty() {
+            return;
+        }
+        // "Clear the card": closed, what it held and waited for with it.
+        if clears(&text) {
+            self.ask_bar = None;
             return;
         }
         // An ask still waiting: kept, done locally or not at all. One router at a time.
@@ -644,15 +657,16 @@ mod tests {
         key(&mut m, false);
         assert_eq!(m.ask_bar, None);
         assert_eq!(mic_closed(&mut m), []);
-        // Waiting: Esc is not the panel's; ⌘⌘ drops it, and its answer finds no panel.
+        // Waiting: Esc is not the panel's; ⌘⌘ listens in its place, and its answer finds no ask.
         let mut m = listening("what is next?");
         key(&mut m, true);
         mic_closed(&mut m);
         key(&mut m, false);
         assert!(m.ask_bar.as_ref().is_some_and(AskBar::waiting));
         m.update(Action::SayToggle { id: "d2".into(), at: 0 }.sent_by(Origin::User));
-        assert_eq!(m.ask_bar, None);
+        assert!(m.ask_bar.as_ref().is_some_and(|bar| !bar.waiting()) && m.dictation.is_some());
         assert_eq!(routed(&mut m, 1, r#"{"do":"reply","task":null,"text":"Nothing."}"#), []);
+        assert!(m.ask_bar.as_ref().is_some_and(|bar| bar.said.is_none()));
         // A proposal: dropped, nothing sent.
         let mut m = with_task();
         submit(&mut m, "tell the rebase to hurry");
@@ -691,13 +705,11 @@ mod tests {
         assert!(gone.contains(&Effect::Notice { text: PROPOSAL_GONE.into() }), "{gone:?}");
         assert_eq!((m.ask_bar.is_none(), m.ask_keys()), (true, AskKeys::default()));
         assert_eq!(shown_ms(&"x".repeat(400)), 20_000);
-        // A line timed, then ⌘⌘: it drops the line, ⌘⌘ again listens however long.
+        // A line timed, then ⌘⌘: it listens at once in the line's place, however long.
         submit_open(&mut m, "tell the rebase to hurry");
         routed(&mut m, 3, r#"{"do":"reply","task":null,"text":"Nothing."}"#);
         tick(&mut m, 200_000);
         m.update(Action::SayToggle { id: "d1".into(), at: 100_001 }.sent_by(Origin::User));
-        assert!(m.ask_bar.is_none() && m.dictation.is_none());
-        m.update(Action::SayToggle { id: "d1".into(), at: 100_002 }.sent_by(Origin::User));
         tick(&mut m, 300_000);
         assert!(m.ask_bar.is_some() && m.dictation.is_some());
         assert_eq!(m.ask_bar_due(), None);
@@ -739,13 +751,21 @@ mod tests {
     }
 
     #[test]
-    fn cmd_cmd_drops_what_the_panel_shows_and_nothing_heard_closes_it() {
+    fn cmd_cmd_listens_at_once_in_place_of_what_the_panel_shows_and_nothing_heard_closes_it() {
         let toggle = |m: &mut Model| m.update(Action::SayToggle { id: "d2".into(), at: 0 }.sent_by(Origin::User));
+        let listens = |m: &Model| m.dictation.as_ref().is_some_and(|on| on.target == Target::Ask);
         let mut m = with_task();
         submit(&mut m, "tell the rebase to hurry");
         routed(&mut m, 1, r#"{"do":"message","task":1,"text":"hurry up"}"#);
-        assert_eq!(toggle(&mut m), []);
-        assert_eq!((m.ask_bar.is_none(), m.dictation.is_none()), (true, true), "the proposal dropped");
+        let effects = toggle(&mut m);
+        assert!(effects.contains(&Effect::Notice { text: PROPOSAL_GONE.into() }), "{effects:?}");
+        assert!(listens(&m) && m.ask_bar.as_ref().is_some_and(AskBar::empty), "the proposal dropped");
+        // A line or a wait: replaced, no notice, and the wait's answer finds no ask.
+        let mut m = with_task();
+        submit(&mut m, "what is next?");
+        assert!(!toggle(&mut m).iter().any(|e| matches!(e, Effect::Notice { .. })));
+        assert!(listens(&m));
+        assert_eq!(routed(&mut m, 1, r#"{"do":"new_task","title":"What is next","text":"what is next?"}"#), []);
         // Nothing heard: the empty panel goes with the mic.
         let mut m = listening("");
         key(&mut m, true);
@@ -790,6 +810,23 @@ mod tests {
         let features = Features::all().with(Feature::Ask, false);
         m.update(Action::SetFeatures { features }.sent_by(Origin::System));
         assert_eq!(m.ask_bar, None);
+    }
+
+    #[test]
+    fn clear_the_card_closes_the_panel_with_no_dispatcher() {
+        let mut m = with_task();
+        submit(&mut m, "tell the rebase to hurry");
+        routed(&mut m, 1, r#"{"do":"message","task":1,"text":"hurry up"}"#);
+        assert_eq!(submit(&mut m, "Clear the card."), []);
+        assert_eq!(m.ask_bar, None);
+        // While an ask waits: dropped with it, its answer finds no panel.
+        submit_open(&mut m, "what is next?");
+        assert_eq!(submit(&mut m, "never mind"), []);
+        assert_eq!(routed(&mut m, 2, r#"{"do":"reply","task":null,"text":"Nothing."}"#), []);
+        assert_eq!(m.ask_bar, None);
+        // Not a whole phrase: the dispatcher's.
+        submit_open(&mut m, "clear the flaky test");
+        assert!(m.ask_bar.as_ref().is_some_and(AskBar::waiting));
     }
 
     #[test]

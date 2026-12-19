@@ -78,16 +78,16 @@ impl Model {
                 Some(Press::Closing) => {}
                 Some(_) => self.dictate_stop(true, effects),
             },
-            // ⌘⌘: Ask opens listening, hands-free; again, or with any dictation on, it stops and keeps.
-            // Under the curtain nobody says anything as the user.
+            // ⌘⌘: Ask listens at once, hands-free, in place of what it showed; again, or with any
+            // dictation on, it stops and keeps. Under the curtain nobody says anything as the user.
             Action::SayToggle { .. } if self.curtain.is_some() => {}
-            // Ask showing a line, a wait or a proposal: dropped.
-            Action::SayToggle { .. } if press.is_none() && self.ask_bar.as_ref().is_some_and(|bar| !bar.empty()) => {
-                self.ask_bar = None;
-            }
             Action::SayToggle { id, at } => match press {
                 None => {
-                    self.ask_bar.get_or_insert_default();
+                    // A proposal unanswered is said dropped, as one timed out.
+                    if self.ask_bar.as_ref().is_some_and(|bar| bar.proposal.is_some()) {
+                        effects.push(Effect::Notice { text: super::ask_bar::PROPOSAL_GONE.into() });
+                    }
+                    self.ask_bar = Some(AskBar::default());
                     self.dictation = Some(On::new(id.clone(), Target::Ask, Press::HandsFree, at));
                     effects.push(Effect::MicOpen { id });
                 }
