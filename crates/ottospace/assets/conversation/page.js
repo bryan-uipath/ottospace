@@ -749,7 +749,8 @@
         const chip = el("span", "img");
         // Its thumbnail, as the native chip's, once the app sent it (`thumbs`).
         if (thumbs.has(id)) { const t = el("img", "thumb"); t.src = thumbs.get(id); t.alt = ""; chip.appendChild(t); }
-        chip.appendChild(document.createTextNode("Image " + (n + 1)));
+        // A comment's picture (its note goes with it): 💬 marks it.
+        chip.appendChild(document.createTextNode((f.comments.includes(id) ? "💬 Comment " : "Image ") + (n + 1)));
         const x = ctl(el("span", "x", "×"), "talk-image:" + n); x.dataset.image = id; x.title = "Remove it";
         chip.appendChild(x); imgs.appendChild(chip);
       });
@@ -759,6 +760,12 @@
     if (f.draft) field.appendChild(draft(f));
     else field.appendChild(el("span", "text" + (f.editing ? " editing" : " empty"), f.editing || f.placeholder));
     if (f.start) { const b = ctl(el("span", "startbtn", f.start), "talk:talk-start"); b.dataset.act = "start"; field.appendChild(b); }
+    if (f.comment) {
+      const b = ctl(icon("comment", "mic"), "talk:talk-comment");
+      b.dataset.act = "comment";
+      b.appendChild(document.createElementNS(SVG, "title")).textContent = "Comment on any window: its picture and text join the message";
+      field.appendChild(b);
+    }
     if (f.mic != null) {
       const mic = ctl(icon("mic", "mic" + (f.mic ? " on" : "")), "dictate-mic");
       mic.dataset.act = "mic";

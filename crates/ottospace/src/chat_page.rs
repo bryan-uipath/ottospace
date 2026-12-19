@@ -849,6 +849,13 @@ impl Workspace {
             mode,
             bypass: line.bypass,
             mic: self.dictate_mic_state(crate::dictate::Spot::Reply),
+            comment: self.composer_comments(subject),
+            comments: chat
+                .images
+                .iter()
+                .filter(|image| image.is_comment())
+                .map(|image| image.id().to_string())
+                .collect(),
             start: start.map(str::to_string),
             offer: offer.filter(|_| chat.drilled().is_none()),
             unread,
@@ -1545,6 +1552,7 @@ impl Workspace {
                 }
             }
             Ask::Mic => self.dictate_toggle(window, cx),
+            Ask::Comment => self.error = self.comment_start(Origin::User, true, window, cx).err(),
             Ask::Model => self.open_row_menu(MenuOf::Model(subject.clone()), false, window, cx),
             Ask::Start => drop(self.dispatch(Action::TalkStart, Origin::User, window, cx)),
             Ask::Offer("offer-restart") => drop(self.dispatch(Action::TalkRestart, Origin::User, window, cx)),
@@ -1747,6 +1755,8 @@ pub(crate) fn snapshot(on: bool, sent: &Sent, origin: [f32; 2]) -> Value {
             "unread_open": foot.unread_open,
             "chips": foot.chips.len(),
             "mic": foot.mic,
+            "comment": foot.comment,
+            "comments": foot.comments.len(),
             "images": foot.images.len(),
             "thumbs": foot.images.iter().filter(|id| sent.thumbs.get(*id) == Some(&true)).count(),
         })

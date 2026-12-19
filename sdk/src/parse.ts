@@ -1936,6 +1936,8 @@ function chatPageFoot(value: unknown, at: string): ChatPageFoot {
     unread_open: bool(o.unread_open, `${at}.unread_open`),
     chips: num(o.chips, `${at}.chips`),
     mic: orNull(bool)(o.mic, `${at}.mic`),
+    comment: bool(o.comment, `${at}.comment`),
+    comments: num(o.comments, `${at}.comments`),
     images: num(o.images, `${at}.images`),
     thumbs: num(o.thumbs, `${at}.thumbs`),
   };

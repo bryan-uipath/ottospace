@@ -1179,6 +1179,10 @@ export interface ChatPageFoot {
   chips: number;
   /** The mic, on or off; null: none shows. */
   mic: boolean | null;
+  /** 💬 shows: comment mode for this conversation. */
+  comment: boolean;
+  /** Of the images, the comments' (a picture with its note). */
+  comments: number;
   /** Pasted images, and how many have their thumbnail sent. */
   images: number;
   thumbs: number;

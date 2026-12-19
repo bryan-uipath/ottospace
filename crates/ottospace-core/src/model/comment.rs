@@ -11,8 +11,9 @@ use super::{Action, Effect, Model};
 use crate::ax::{Frame, Node};
 use crate::ax_mode::Family;
 use crate::block::Pick;
-use crate::capture::{MAX_MATERIALS, Source};
+use crate::capture::{MAX_MATERIALS, Shape, Source};
 use crate::features::Feature;
+use crate::talk::Subject;
 
 /// Why a client's comment action is refused: it would see or take what is on the user's screen.
 pub const USERS_ALONE: &str = "only the user comments: starts, points, sizes, takes or ends one";
@@ -78,6 +79,9 @@ pub struct Comment {
     pub(crate) word: String,
     #[serde(skip)]
     pub(crate) images: bool,
+    /// Started by a conversation's 💬: the take joins its draft, not the new-task box.
+    #[serde(skip)]
+    chat: Option<Subject>,
     /// Each app whose window the pointer went over (not one the rules ignore), by process: its
     /// name, bundle and family. Each is a reason for its accessibility mode while the mode lasts.
     #[serde(skip)]
@@ -102,11 +106,22 @@ impl Comment {
 impl Model {
     pub(super) fn comment_act(&mut self, action: Action, effects: &mut Vec<Effect>) {
         // The tree is the shell's news, never the user's hand; the rest is the user's alone.
-        if matches!(action, Action::CommentTree { .. }) == self.by_user {
+        if matches!(action, Action::CommentTree { .. } | Action::CommentPictured { .. }) == self.by_user {
             return;
         }
         match action {
-            Action::CommentStart { draft, word, images } => {
+            Action::CommentStart { chat: true, .. } if self.comment.is_some() || self.bar_draft().is_some() => {}
+            // The shown conversation's 💬: only a draft that takes one more image.
+            Action::CommentStart { draft, word, images, chat: true } => {
+                let Some(subject) = self.shown_draft_chat().map(|chat| chat.subject.clone()) else { return };
+                if let Err(why) = self.chat_room(&subject) {
+                    return effects.push(Effect::Notice { text: why.into() });
+                }
+                self.comment = Some(Comment { draft, word, images, chat: Some(subject), ..Comment::default() });
+                effects.push(Effect::CommentOverlay { on: true });
+            }
+            Action::CommentPictured { chat, image } => self.comment_pictured(&chat, image, effects),
+            Action::CommentStart { draft, word, images, chat: false } => {
                 // One draft at a time: the bar's is the capture key's; a ✎ round marks the box's;
                 // a full one takes no more.
                 let full = self.capture.as_ref().is_some_and(|bar| bar.materials.len() >= MAX_MATERIALS);
@@ -162,10 +177,23 @@ impl Model {
         }
     }
 
-    /// The click: the block outlined goes into the new-task box as a pill, and the mode ends.
+    /// The click: the block outlined goes into the new-task box as a pill, or a conversation's
+    /// draft as a picture with its note, and the mode ends.
     fn comment_take(&mut self, effects: &mut Vec<Effect>) {
         let Some(comment) = self.comment.take_if(|c| c.outline.is_some()) else { return };
         effects.push(Effect::CommentOverlay { on: false });
+        if let Some(chat) = comment.chat {
+            let (Some(under), Some((root, truncated)), Some(outline)) = (comment.under, comment.tree, comment.outline)
+            else {
+                return;
+            };
+            let (window, pid, size) = (under.id, under.pid, [under.frame.w, under.frame.h]);
+            let taken = crate::capture_model::BlockTaken { under, root, truncated, block: outline.frame };
+            let Some(material) = taken.material(1, self.now) else { return };
+            let Some(&Shape::Box { rect }) = material.marks.shapes.first() else { return };
+            let note = crate::capture::comment_note(&material, pid, &outline.role, &comment.word);
+            return effects.push(Effect::CommentPicture { chat, window, size, rect, note });
+        }
         // The box comes forward: what lies over the workspace gives way, as for the capture key.
         self.clear_overlays();
         let (Some(under), Some((root, truncated)), Some(outline)) = (comment.under, comment.tree, comment.outline)
@@ -174,6 +202,18 @@ impl Model {
         };
         let taken = crate::capture_model::BlockTaken { under, root, truncated, block: outline.frame };
         self.capture_block(taken, (comment.draft, comment.word), comment.images, effects);
+    }
+
+    /// A comment's picture, kept by the shell: it joins `chat`'s draft if that still takes it; else
+    /// its file goes (the shell's news: no notice; the draft filled since the click).
+    fn comment_pictured(&mut self, chat: &Subject, image: crate::tasks::Pasted, effects: &mut Vec<Effect>) {
+        if !image.is_comment() || self.holds_image(&image) {
+            return;
+        }
+        match self.chat_room(chat) {
+            Ok(()) => drop(self.chat_mut(chat).map(|chat| chat.images.push(image))),
+            Err(_) => effects.push(Effect::ImagesDrop { images: vec![image] }),
+        }
     }
 
     /// `pid`'s accessibility mode filled its tree: the window under the pointer, if its, is read
@@ -200,7 +240,6 @@ impl Model {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::capture::Shape;
     use crate::model::Origin;
 
     fn node(role: &str, f: [f64; 4], children: Vec<Node>) -> Node {
@@ -231,7 +270,12 @@ mod tests {
 
     fn start() -> Model {
         let mut m = Model::default();
-        let effects = m.update(Action::CommentStart { draft: "d1".into(), word: "k3f9a2c41b7d".into(), images: true });
+        let effects = m.update(Action::CommentStart {
+            draft: "d1".into(),
+            word: "k3f9a2c41b7d".into(),
+            images: true,
+            chat: false,
+        });
         assert_eq!(effects, [Effect::CommentOverlay { on: true }]);
         m
     }
@@ -340,7 +384,7 @@ mod tests {
     #[test]
     fn only_the_user_comments_and_only_ottospace_reads_the_tree() {
         let mut m = Model::default();
-        let start = Action::CommentStart { draft: "d1".into(), word: "k3f9a2c41b7d".into(), images: true };
+        let start = Action::CommentStart { draft: "d1".into(), word: "k3f9a2c41b7d".into(), images: true, chat: false };
         for origin in [Origin::Socket, Origin::System] {
             assert_eq!(m.refusal(&start, origin), Some(USERS_ALONE));
             assert!(m.update(start.clone().sent_by(origin)).is_empty());
@@ -394,7 +438,12 @@ mod tests {
         for picker in [false, true] {
             let mut m = Model::default();
             m.update(Action::OpenCompose { text: "review payroll".into() }.sent_by(Origin::Socket));
-            m.update(Action::CommentStart { draft: "d1".into(), word: "k3f9a2c41b7d".into(), images: true });
+            m.update(Action::CommentStart {
+                draft: "d1".into(),
+                word: "k3f9a2c41b7d".into(),
+                images: true,
+                chat: false,
+            });
             point(&mut m, [150., 120.], Some(window(7, false)));
             tree_of(&mut m, 7);
             if picker {

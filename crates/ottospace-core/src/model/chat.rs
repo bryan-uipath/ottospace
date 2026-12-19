@@ -1565,13 +1565,9 @@ impl Model {
         } else if let Some(subject) =
             self.shown_draft_chat().map(|chat| chat.subject.clone()).filter(|_| self.talk_typing())
         {
-            let takes = self.runner_of(&subject).is_some_and(|runner| runner.spec().structured.images)
-                && self.talk_view(&subject) == View::Native;
-            let full = self.chat(&subject).is_some_and(|chat| chat.images.len() >= MAX_IMAGES);
-            match () {
-                _ if !takes => Some(IMAGES_NOT_HERE),
-                _ if full => Some(TOO_MANY_IMAGES),
-                _ => return drop(self.chat_mut(&subject).map(|chat| chat.images.push(image))),
+            match self.chat_room(&subject) {
+                Err(why) => Some(why),
+                Ok(()) => return drop(self.chat_mut(&subject).map(|chat| chat.images.push(image))),
             }
         } else {
             None
@@ -1580,6 +1576,19 @@ impl Model {
             effects.push(Effect::Notice { text: why.into() });
         }
         effects.push(Effect::ImagesDrop { images: vec![image] });
+    }
+
+    /// `subject`'s draft takes one more image: its agent takes images and draws natively, and it
+    /// holds fewer than `MAX_IMAGES`. `Err`: why not.
+    pub fn chat_room(&self, subject: &Subject) -> Result<(), &'static str> {
+        let takes = self.runner_of(subject).is_some_and(|runner| runner.spec().structured.images)
+            && self.talk_view(subject) == View::Native;
+        let full = self.chat(subject).is_some_and(|chat| chat.images.len() >= MAX_IMAGES);
+        match () {
+            _ if !takes => Err(IMAGES_NOT_HERE),
+            _ if full => Err(TOO_MANY_IMAGES),
+            _ => Ok(()),
+        }
     }
 
     /// The images pasted in the new-task box, for the task it files.
@@ -2443,6 +2452,70 @@ pub(in crate::model) mod tests {
         assert!(m.chat(&one).is_some_and(|chat| chat.held));
         let ids: Vec<u64> = m.queue_of(&one).iter().map(|queued| queued.id).collect();
         assert!(!drawn.contains(&ids[0]), "a new id: an old row's click is not this message's");
+    }
+
+    /// The composer's 💬: comment mode for the shown conversation; the block clicked is asked as a
+    /// picture with a note (the app, its pid, the tree's text under it, fenced) and joins the draft
+    /// as a comment's image, sent with the message. Only the shell keeps the picture.
+    #[test]
+    fn the_composers_comment_joins_its_draft_as_a_picture_with_its_note() {
+        use crate::ax::{Frame, Node};
+        use crate::model::comment::ScreenWindow;
+        use crate::tasks::Pasted;
+        let mut m = two_live();
+        let one = first(&m);
+        let start = Action::CommentStart { draft: "d1".into(), word: "k3f9a2c41b7d".into(), images: true, chat: true };
+        assert_eq!(m.update(start), [Effect::CommentOverlay { on: true }]);
+        let source = crate::capture::Source::App { name: "Chat".into(), bundle: None, title: "#general".into() };
+        let frame = Frame::new(100., 100., 800., 600.);
+        let window = ScreenWindow {
+            id: 7,
+            pid: 501,
+            frame,
+            source,
+            ignored: false,
+            family: crate::ax_mode::Family::AppKit,
+            live: false,
+        };
+        m.update(Action::CommentPoint { at: [150., 120.], window: Some(window) });
+        let text = Node {
+            role: "AXStaticText".into(),
+            value: Some("made-up words".into()),
+            frame: Some(Frame::new(110., 110., 200., 14.)),
+            ..Node::default()
+        };
+        let group = Node {
+            role: "AXGroup".into(),
+            frame: Some(Frame::new(110., 110., 400., 40.)),
+            children: vec![text],
+            ..Node::default()
+        };
+        let root = Node { role: "AXWindow".into(), frame: Some(frame), children: vec![group], ..Node::default() };
+        m.update(Action::CommentTree { window: 7, read: 1, root, truncated: false }.sent_by(Origin::System));
+        let taken = m.update(Action::CommentTake);
+        let Some(Effect::CommentPicture { chat, window: 7, rect, note, .. }) = taken.get(1) else {
+            panic!("{taken:?}")
+        };
+        assert_eq!((chat, rect.map(|v| (v * 100.).round())), (&one, [1., 2., 50., 7.]));
+        for said in [
+            "from the app: Chat",
+            "window: #general",
+            "pid: 501",
+            "AXStaticText \"made-up words\"",
+            "<<<end k3f9a2c41b7d>>>",
+        ] {
+            assert!(note.contains(said), "{said} in {note}");
+        }
+        assert!(m.comment.is_none(), "the mode ended");
+        let image = Pasted::comment("00000000000000c1", "png").unwrap_or_else(|| unreachable!());
+        let pictured = Action::CommentPictured { chat: one.clone(), image: image.clone() };
+        assert_eq!(m.refusal(&pictured, Origin::Socket), Some(crate::model::comment::SHELLS_ALONE));
+        m.update(pictured.clone());
+        assert!(m.chat(&one).is_some_and(|chat| chat.images.is_empty()), "the user's is nothing: only the shell's");
+        m.update(pictured.sent_by(Origin::System));
+        typed(&mut m, "look");
+        let sent = m.update(Action::TalkSend);
+        assert_eq!(sent, [Effect::AgentSendWith { task: one, text: "look".into(), images: vec![image] }]);
     }
 
     /// A pasted image joins the message being written: the composer's goes with its message and

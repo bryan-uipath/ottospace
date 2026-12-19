@@ -319,7 +319,7 @@ mod tests {
         use crate::capture::Source;
         use crate::model::comment::ScreenWindow;
         let mut m = Model::default();
-        m.update(Action::CommentStart { draft: "d1".into(), word: "k3f9a2c41b7d".into(), images: true });
+        m.update(Action::CommentStart { draft: "d1".into(), word: "k3f9a2c41b7d".into(), images: true, chat: false });
         let source = Source::App {
             name: "Slack".into(),
             bundle: Some("com.tinyspeck.slackmacgap".into()),
@@ -359,7 +359,7 @@ mod tests {
         use crate::capture::Source;
         use crate::model::comment::ScreenWindow;
         let mut m = Model::default();
-        m.update(Action::CommentStart { draft: "d1".into(), word: "k3f9a2c41b7d".into(), images: true });
+        m.update(Action::CommentStart { draft: "d1".into(), word: "k3f9a2c41b7d".into(), images: true, chat: false });
         let source = Source::App { name: "Slack".into(), bundle: None, title: String::new() };
         let frame = crate::ax::Frame::new(0., 0., 800., 600.);
         let family = ax_mode::Family::Electron;

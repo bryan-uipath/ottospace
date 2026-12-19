@@ -92,5 +92,13 @@ Not built yet: a big text area's paragraph (§2 rule 5 of the pick design: needs
    click takes it, a right click or Esc ends, the wheel sizes. The picture: ScreenCaptureKit, that
    window alone. A test run opens no panel and reads no window: `comment_fixture` and
    `comment_input` (test-only) stand for the screen and the hand.
-5. **Not built yet**: a key from any app, drag-to-draw, saying a missing permission, e2e-apps
+5. **In a conversation** (Bryan, 2026-12-18: "can i add a 'capture' comment button hr too", with
+   "the pid, application, a11y tree if available, and image"): 💬 in the composer, where its agent
+   takes images. `CommentStart { chat: true }` aims the take at the shown conversation; the take is
+   `Effect::CommentPicture` with its note (`capture::comment_note`: app, bundle, pid, title, the
+   block's place, the tree's text under it, fenced); the shell keeps the picture, the block boxed,
+   in the images folder with `<id>.note.txt` beside it and answers `CommentPictured` (System): a
+   comment's image (`Pasted::comment`) in the draft, a Comment chip. Sent, the notes follow the
+   user's words (`capture::with_comments`), the transcript shows only the words and the picture.
+6. **Not built yet**: a key from any app, drag-to-draw, saying a missing permission, e2e-apps
    on the canary.

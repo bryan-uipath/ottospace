@@ -301,15 +301,8 @@ impl Model {
         }
         bar.next += 1;
         let n = bar.next;
-        let shot = Shot { window: w, crop: 0.0, shown: [w.w, w.h] };
-        // The block in 0..1 of the window's picture, cut to it.
-        let Some(b) = capture::in_picture(&taken.block, &shot) else { return };
-        let mut marks = Marks::default();
-        marks.shapes.push(Shape::Box { rect: [b.x, b.y, b.w, b.h] });
-        let content = Content::App { root: taken.root, shot, truncated: taken.truncated };
-        let (source, window) = (taken.under.source, taken.under.id);
-        let material =
-            Material { n, pane: None, source, marks, content: Some(content), picture: None, stale: false, at };
+        let window = taken.under.id;
+        let Some(material) = taken.material(n, at) else { return };
         bar.materials.push(material);
         bar.typing = true;
         effects.push(Effect::CommentShot { draft: bar.draft.clone(), material: n, window, size: [w.w, w.h] });
@@ -470,6 +463,21 @@ pub(crate) struct BlockTaken {
     pub(crate) truncated: bool,
     /// Global points.
     pub(crate) block: Frame,
+}
+
+impl BlockTaken {
+    /// Capture `n` of it: the window's picture with the block a box on it, 0..1 of it, cut to it;
+    /// none if the block is off the window.
+    pub(crate) fn material(self, n: u32, at: u64) -> Option<Material> {
+        let w = self.under.frame;
+        let shot = Shot { window: w, crop: 0.0, shown: [w.w, w.h] };
+        let b = capture::in_picture(&self.block, &shot)?;
+        let mut marks = Marks::default();
+        marks.shapes.push(Shape::Box { rect: [b.x, b.y, b.w, b.h] });
+        let content = Content::App { root: self.root, shot, truncated: self.truncated };
+        let source = self.under.source;
+        Some(Material { n, pane: None, source, marks, content: Some(content), picture: None, stale: false, at })
+    }
 }
 
 #[cfg(test)]

@@ -13,6 +13,8 @@ use ottospace_core::ax_mode::{self, Family};
 use ottospace_core::block::{self, Listed};
 use ottospace_core::capture::Source;
 use ottospace_core::model::comment::ScreenWindow;
+use ottospace_core::talk::Subject;
+use ottospace_core::tasks::Pasted;
 use ottospace_core::{Action, Kind, Origin, bug, rules, theme};
 use ottospace_mac::hotkey::{self, CommentKey};
 use ottospace_mac::{ax, on_screen as screen};
@@ -98,9 +100,11 @@ pub(crate) struct Comments {
 
 impl Workspace {
     /// The comment button: comment mode, as the user's (`origin`). `Err`: why nothing starts.
+    /// `chat`: the shown conversation's 💬, its take joins that draft.
     pub(crate) fn comment_start(
         &mut self,
         origin: Origin,
+        chat: bool,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
@@ -111,6 +115,7 @@ impl Workspace {
             draft: collect::draft_name(),
             word: collect::new_word().ok_or("comment: the system's random source could not be read")?,
             images: config::live().capture.keep_images && config::materials_dir().is_some(),
+            chat,
         };
         if let Some(why) = self.model.refusal(&action, origin) {
             return Err(why.into());
@@ -500,6 +505,99 @@ impl Workspace {
         .detach();
     }
 
+    /// `Effect::CommentPicture`: window `id`'s picture (as `comment_shot`, in points: it goes to an
+    /// agent, at most `MAX_PASTED`), `rect` boxed on it, kept in the private images folder with
+    /// `note` beside it, then offered to the core for `chat`'s draft. A test run's is a blank one.
+    pub(crate) fn comment_picture(
+        &mut self,
+        chat: &Subject,
+        id: u32,
+        [w, h]: [f64; 2],
+        rect: [f64; 4],
+        note: &str,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(dir) = config::images_dir() else { return };
+        // The folder is a real one, never a symlink to elsewhere.
+        if std::fs::symlink_metadata(&dir).is_ok_and(|meta| !meta.file_type().is_dir()) {
+            return;
+        }
+        let name = crate::talk::new_uuid().map(|uuid| uuid.replace('-', "")[..16].to_string());
+        let Some(image) = name.and_then(|name| Pasted::comment(&name, "png")) else { return };
+        let (pw, ph) = (w.round().max(1.0) as usize, h.round().max(1.0) as usize);
+        let real = std::env::var_os("OTTOSPACE_E2E").is_none();
+        let pre = self.comments.preshot.take().filter(|(of, _)| *of == id).map(|(_, png)| png);
+        let (chat, note) = (chat.clone(), note.to_string());
+        let work = cx.background_executor().spawn(async move {
+            let png = match pre {
+                Some(png) => png,
+                None if real => ottospace_mac::capture::window_rgba(id, pw, ph)
+                    .ok()
+                    .and_then(|rgba| ottospace_mac::image::png_from_rgba(pw, ph, &rgba)),
+                None => ottospace_mac::image::png_from_rgba(pw, ph, &vec![0x30; pw * ph * 4]),
+            };
+            let shape = ottospace_core::capture::Shape::Box { rect };
+            let drawn = png.and_then(|png| ottospace_mac::image::annotate(&png, &[shape], theme::SNEAK, 1.0));
+            let drawn =
+                drawn.filter(|png| crate::conversation::fitting(png, crate::conversation::MAX_PASTED).is_some());
+            let kept = drawn.ok_or("no picture of the window could be taken").and_then(|png| {
+                let file = image.note_file().ok_or("no note")?;
+                config::write_private(&dir, &file, note.as_bytes()).map_err(|_| "its note could not be kept")?;
+                config::write_private(&dir, &image.file(), &png).map_err(|_| {
+                    let _ = std::fs::remove_file(dir.join(&file));
+                    "its picture could not be kept"
+                })
+            });
+            kept.map(|()| image)
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let kept = work.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                match kept {
+                    Ok(image) => {
+                        drop(this.dispatch(Action::CommentPictured { chat, image }, Origin::System, window, cx))
+                    }
+                    Err(why) => this.error = Some(format!("comment: {why}")),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The composer's 💬 shows: the flag is on and `subject`'s agent takes images here.
+    pub(crate) fn composer_comments(&self, subject: &Subject) -> bool {
+        self.on(ottospace_core::features::Feature::CommentAnywhere)
+            && self.model.chat_room(subject) != Err(ottospace_core::model::chat::IMAGES_NOT_HERE)
+    }
+
+    /// The composer's 💬: comment mode for this conversation, as the user's click; the block
+    /// clicked joins its draft as a picture with its note.
+    pub(crate) fn composer_comment(&self, subject: &Subject, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.composer_comments(subject) {
+            return None;
+        }
+        let face = crate::ui::Button::Ghost(crate::ui::Face::Icon("icons/comment.svg"));
+        let button = crate::ui::button("talk-comment", face, crate::ui::State::Rest)
+            .child(self.controls.mark("talk:talk-comment"))
+            .tooltip(|_, cx| {
+                AnyView::from(
+                    cx.new(|_| Tooltip("Comment on any window: its picture and text join the message".into())),
+                )
+            })
+            // On the press, as the mic: the field keeps the keyboard.
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|this, _, window, cx| {
+                    cx.stop_propagation();
+                    this.error = this.comment_start(this.input, true, window, cx).err();
+                    cx.notify();
+                }),
+            );
+        Some(button.into_any_element())
+    }
+
     /// The comment button in the status bar, while the flag is on: comment mode, as the user's click.
     pub(crate) fn comment_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !self.on(ottospace_core::features::Feature::CommentAnywhere) {
@@ -524,7 +622,7 @@ impl Workspace {
             })
             .on_click(cx.listener(|this, _, window, cx| {
                 cx.stop_propagation();
-                this.error = this.comment_start(this.input, window, cx).err();
+                this.error = this.comment_start(this.input, false, window, cx).err();
                 cx.notify();
             }));
         Some(button.into_any_element())

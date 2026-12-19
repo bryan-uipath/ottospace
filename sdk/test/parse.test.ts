@@ -287,6 +287,8 @@ function replyWith(overlay: unknown): Record<string, unknown> {
           unread_open: false,
           chips: 0,
           mic: false,
+          comment: true,
+          comments: 0,
           images: 1,
           thumbs: 1,
         },

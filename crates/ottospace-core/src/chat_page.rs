@@ -839,6 +839,10 @@ pub struct Foot {
     pub bypass: bool,
     /// The mic: `Some(true)` while dictating into the composer.
     pub mic: Option<bool>,
+    /// 💬: comment mode for this conversation (`comment_anywhere`); a take joins the draft.
+    pub comment: bool,
+    /// Of `images`, the comments' (a picture with its note): drawn as a comment's chip.
+    pub comments: Vec<String>,
     /// Resume or Start, once the agent ended.
     pub start: Option<String>,
     /// Under the last reply: a usage limit's way on.
@@ -1350,6 +1354,8 @@ pub enum Ask {
     Brief(crate::summary::Act),
     /// The mic, as its press: dictation starts, or keeps the words.
     Mic,
+    /// 💬, as its click: comment mode for this conversation.
+    Comment,
     /// The model's chip: its picker.
     Model,
     Start,
@@ -1508,6 +1514,7 @@ impl Ask {
             | Ask::QueueNow
             | Ask::Brief(_)
             | Ask::Mic
+            | Ask::Comment
             | Ask::Model
             | Ask::Start
             | Ask::Offer(_)
@@ -1646,10 +1653,11 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                 _ => Err("not the offer's".into()),
             }
         }
-        Some(kind @ ("mic" | "model" | "start" | "unread" | "keys")) => {
+        Some(kind @ ("mic" | "comment" | "model" | "start" | "unread" | "keys")) => {
             let foot = view.foot.as_ref().ok_or("no composer")?;
             let shown = match kind {
                 "mic" => foot.mic.is_some(),
+                "comment" => foot.comment,
                 "model" => foot.switch,
                 "start" => foot.start.is_some(),
                 "unread" => foot.unread.is_some(),
@@ -1660,6 +1668,7 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
             }
             Ok(match kind {
                 "mic" => Ask::Mic,
+                "comment" => Ask::Comment,
                 "model" => Ask::Model,
                 "start" => Ask::Start,
                 "unread" => Ask::Unread,
@@ -1973,6 +1982,7 @@ fn foot_control(foot: &Foot, name: &str) -> bool {
         }
         "brief-copy" => brief.is_some_and(|b| b.open && b.state == BriefState::Ready),
         "talk-model" => foot.switch,
+        "talk-comment" => foot.comment,
         "talk-start" => foot.start.is_some(),
         "suggestion" => foot.ghost,
         _ if let Some(id) = n("queue-edit:").or_else(|| n("queue-remove:")) => {
@@ -2306,6 +2316,7 @@ mod tests {
                 ],
             }),
             mic: Some(false),
+            comment: true,
             ..Default::default()
         });
         view
@@ -2387,6 +2398,7 @@ mod tests {
         assert_eq!(asked(json!({"t": "brief", "do": "take", "n": 0})), Ok(Ask::Brief(Act::Take(Some(0)))));
         assert!(asked(json!({"t": "brief", "do": "take", "n": 1})).is_err());
         assert_eq!(asked(json!({"t": "mic"})), Ok(Ask::Mic));
+        assert_eq!(asked(json!({"t": "comment"})), Ok(Ask::Comment));
         assert!(asked(json!({"t": "offer", "do": "done"})).is_err(), "no offer on show");
         assert!(asked(json!({"t": "model"})).is_err(), "no picker: no model ask");
         assert!(asked(json!({"t": "unread"})).is_err(), "no unread count on show");
