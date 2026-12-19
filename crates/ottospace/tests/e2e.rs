@@ -369,6 +369,46 @@ fn ctrl_minus_goes_back_to_the_workspace_visited_before() {
     assert_eq!(selected(&otto.user_key("ctrl-_")), second, "forward again");
 }
 
+/// The top row's ‹: a click goes back; a right click, or a hold, lists the spaces back, and an
+/// item goes that far back. With nowhere to go back to, ‹ does nothing.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_back_button_goes_back_and_lists_the_spaces_back() {
+    let otto = Otto::launch("back-button");
+    let back = || at(otto.control("top:back"), 0.5, 0.5);
+    let selected =
+        |reply: &Value| reply["spaces"].as_array().and_then(|s| s.iter().position(|s| s["selected"] == true));
+    // Nothing back: a click stays.
+    let before = selected(&otto.drawn());
+    assert_eq!(selected(&otto.user_click(back())), before);
+    let made: Vec<Option<usize>> =
+        (0..3).map(|_| selected(&otto.user_click(at(otto.control("top:new_workspace"), 0.5, 0.5)))).collect();
+    let (first, second, third) = (made[0], made[1], made[2]);
+    assert!(first.is_some() && second.is_some() && third.is_some(), "{made:?}");
+    assert_eq!(selected(&otto.user_click(back())), second, "a click goes back");
+    // Forward to the third, then a right click lists the spaces back, the nearest first.
+    otto.user_key("ctrl-_");
+    let p = back();
+    let right =
+        |action: &str| json!({"cmd": "mouse", "action": action, "button": "right", "x": p[0], "y": p[1], "as": "user"});
+    otto.call(right("down"));
+    let menu = otto.call(right("up"))["row_menu"].clone();
+    assert_eq!(menu["back"], true, "{menu}");
+    let items = menu["items"].as_array().cloned().unwrap_or_default();
+    assert!(items.len() >= 2 && items.iter().all(|i| i["item"] == "back"), "{menu}");
+    // Its second item: two back.
+    let r = otto.user_click(at(otto.control("row-menu:1"), 0.5, 0.5));
+    assert!(r["row_menu"].is_null());
+    assert_eq!(selected(&r), first, "two back");
+    // A hold opens the list without going back.
+    let held = selected(&otto.drawn());
+    let p = back();
+    otto.call(json!({"cmd": "mouse", "action": "down", "x": p[0], "y": p[1], "as": "user"}));
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    let r = otto.call(json!({"cmd": "mouse", "action": "up", "x": p[0], "y": p[1], "as": "user"}));
+    assert_eq!((r["row_menu"]["back"].clone(), selected(&r)), (json!(true), held), "{}", r["row_menu"]);
+}
+
 /// Tabs in panes, a narrow window: a workspace of two long-titled tasks says `2 tasks ▾` whole,
 /// between its name (cut) and the header's buttons; its menu, of the same titles, fits the window.
 #[test]

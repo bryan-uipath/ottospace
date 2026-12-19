@@ -355,6 +355,7 @@ impl Gen<'_> {
             7 => MenuOf::Tab(self.tab_id()),
             6 if self.rng.coin() => MenuOf::SpaceTasks(Owner::Task { id: self.task() }),
             2 if self.rng.coin() => MenuOf::RailTools,
+            6 if self.rng.coin() => MenuOf::Back,
             2 => MenuOf::Transcript,
             4 => ListRow::Repo(self.checkout()).into(),
             5 if self.rng.coin() => MenuOf::Title(self.pane()),
@@ -4836,6 +4837,7 @@ fn check(m: &Model) -> Result<(), String> {
             MenuOf::RailTools => m.rail_folded() && !items.is_empty(),
             // A space of the row with two tasks or more to pick.
             MenuOf::SpaceTasks(of) => m.shown_spaces().iter().any(|space| space.of == *of) && items.len() > 1,
+            MenuOf::Back => !items.is_empty(),
             MenuOf::ChangesBase | MenuOf::ChangesPr => {
                 m.sidebar() == Some(Section::Changes) && m.changes_root().is_some()
             }
@@ -5651,6 +5653,9 @@ impl Run {
         let resume_before: Vec<TaskId> = m.finish.resume.clone();
         let done_before: Vec<TaskId> = m.tasks.list.iter().filter(|t| t.state == State::Done).map(|t| t.id).collect();
         let tab_before = m.tabs[m.active].id;
+        // An item of ‹'s list goes back to its space, as ⌃- does.
+        let chose_back = matches!(action, Action::RowMenuChoose { .. })
+            && m.row_menu().is_some_and(|(menu, _)| menu.row == MenuOf::Back);
         let space_before = m.space().clone();
         let tabs_before: Vec<u32> = m.tabs.iter().map(|tab| tab.id).collect();
         // Yes to "Close this workspace?" hides it, as its × would.
@@ -6684,6 +6689,7 @@ impl Run {
             tab_now == tab_before
                 || !m.tabs.iter().any(|tab| tab.id == tab_before)
                 || selects_tab(&action)
+                || chose_back
                 || closes
                 || left_home
                 || new_window_tab,
@@ -9622,6 +9628,21 @@ fn random_actions_keep_the_model_sound_for_long() {
 
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
+
+/// An item of ‹'s list goes back to its space: a change of the tab on show the check did not allow
+/// (xreview of #1171).
+#[test]
+fn an_item_of_the_back_list_changes_the_tab_on_show() {
+    replay(&[
+        Action::WorkbookNew { uid: "00000000000000e1".into() }.into(),
+        Action::WorkbookNew { uid: "00000000000000e2".into() }.into(),
+        Action::SpaceSelect { index: 0 }.into(),
+        Action::SpaceSelect { index: 1 }.into(),
+        Action::RowMenu { row: MenuOf::Back, dots: None, keys: false }.into(),
+        Action::RowMenuChoose { index: Some(0) }.into(),
+    ])
+    .unwrap();
+}
 
 /// The transcript's mic stopped, as the shell reports it (#1150): said as a refusal of the shell's
 /// step, which the toast never shows (seed 1851, with one more maker). It is a failure now.

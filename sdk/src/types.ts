@@ -1996,6 +1996,8 @@ export interface RowMenu {
   rail_tools: boolean;
   /** The selected space's `N tasks ▾` (two tasks or more): a task each, to put it in front. */
   space_tasks: boolean;
+  /** The top row's ‹: the spaces back. */
+  back: boolean;
   /** The item the keys are on; null: none (a click opened it). */
   selected: number | null;
   /** `why`: the item does nothing now, and why (drawn dimmed, why in its tooltip). */
@@ -2005,7 +2007,7 @@ export interface RowMenu {
       | "close" | "explorer_here" | "review" | "open" | "open_diff" | "open_below" | "reveal" | "copy_path"
       | "terminal_here" | "open_link" | "copy_link" | "model" | "base" | "pr" | "skills" | "calendar" | "marks" | "transcript" | "history"
       | "open_in_browser"
-      | "snooze_needs_you" | "snooze_hour" | "snooze_3_hours" | "snooze_tomorrow" | "awake" | "task";
+      | "snooze_needs_you" | "snooze_hour" | "snooze_3_hours" | "snooze_tomorrow" | "awake" | "task" | "back";
     label: string;
     why: string | null;
     rect: Rect | null;
