@@ -71,7 +71,8 @@ fn ordinary(groups: &[String], privileges: &[String], level: &str) -> Result<(),
 const MAX_ENTRIES: usize = 200_000;
 
 /// Whether this process may make no change to `folder` or anything in it: write or add, delete,
-/// change attributes, DACL or owner (an owner may always rewrite its DACL). Every entry is asked,
+/// change attributes, DACL or owner (an owner may always rewrite its DACL), nor delete it through
+/// its parent. Every entry is asked,
 /// files too, as one may have its own ACEs or a protected DACL. A link or junction in it (which the
 /// setup refuses), an unreadable entry, or more than `MAX_ENTRIES`: unverified.
 #[cfg(windows)]
@@ -79,7 +80,13 @@ fn unwritable(folder: &str) -> Result<(), String> {
     use std::os::windows::fs::MetadataExt;
     /// `FILE_ATTRIBUTE_REPARSE_POINT`.
     const REPARSE: u32 = 0x400;
-    let mut stack = vec![std::path::PathBuf::from(folder)];
+    // Delete-child on its parent would let this account rename the folder away and make its own.
+    let top = std::path::Path::new(folder);
+    let parent = top.parent().ok_or(format!("{folder} has no parent"))?;
+    if granted(parent).is_none_or(|g| g & 0x40 != 0) {
+        return Err(format!("{} lets this account delete what it holds, {folder} too", parent.display()));
+    }
+    let mut stack = vec![top.to_path_buf()];
     let mut seen = 0usize;
     while let Some(dir) = stack.pop() {
         if !denies_write(&dir) {
@@ -242,16 +249,21 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn a_denied_folder_reads_as_unwritable_unless_a_child_is_open() {
-        let dir = std::env::temp_dir().join(format!("ottospace-worker-acl-{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("ottospace-worker-acl-{}", std::process::id()));
+        let dir = base.join("ro");
         let child = dir.join("sub").join("open.txt");
         std::fs::create_dir_all(child.parent().unwrap()).unwrap();
         std::fs::write(&child, "x").unwrap();
         let path = crate::paths::real(&dir).unwrap();
         let c = crate::paths::real(&child).unwrap();
         let me = format!("*{}", crate::win::user_sid().unwrap());
+        let b = crate::paths::real(&base).unwrap();
         let open = unwritable(&path);
         let given = icacls(&[&path, "/setowner", "*S-1-5-18", "/T", "/C"])
             && icacls(&[&path, "/deny", &format!("{me}:(OI)(CI)(W,DE,DC,WDAC,WO)")]);
+        let parent_open = unwritable(&path);
+        // Its parent: no deleting what it holds.
+        let closed = icacls(&[&b, "/deny", &format!("{me}:(DC)")]);
         let denied = unwritable(&path);
         // The child's own: inheritance off, this account allowed all.
         let opened = icacls(&[&c, "/inheritance:r", "/grant:r", &format!("{me}:F")]);
@@ -260,12 +272,15 @@ mod tests {
         icacls(&[&path, "/remove:d", &me, "/T", "/C"]);
         icacls(&[&path, "/setowner", &me, "/T", "/C"]);
         icacls(&[&path, "/reset", "/T", "/C"]);
-        let _ = std::fs::remove_dir_all(&dir);
+        icacls(&[&b, "/remove:d", &me]);
+        let _ = std::fs::remove_dir_all(&base);
         assert!(open.is_err(), "this account's own folder is writable");
         if !given {
             eprintln!("not an admin: the denied half is not tested");
             return;
         }
+        assert!(parent_open.is_err_and(|why| why.contains("delete what it holds")), "its parent may delete it");
+        assert!(closed);
         assert_eq!(denied, Ok(()), "denied every write, owned by SYSTEM");
         assert!(opened);
         assert!(reopened.is_err_and(|why| why.contains("open.txt")), "a child of its own ACL");
