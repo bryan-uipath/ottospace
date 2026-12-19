@@ -65,6 +65,10 @@ import type {
   DecisionFileReply,
   DecisionProvenance,
   DecisionReply,
+  Handoff,
+  HandoffReply,
+  HandoffSeen,
+  TaskHandoffReply,
   Filed,
   FiledRow,
   WorkspaceReply,
@@ -871,6 +875,7 @@ function task(value: unknown, at: string): Task {
     ...(o.body === undefined ? {} : { body: str(o.body, `${at}.body`) }),
     ...(o.queued === undefined ? {} : { queued: num(o.queued, `${at}.queued`) }),
     ...(o.images === undefined ? {} : { images: num(o.images, `${at}.images`) }),
+    ...(o.handoff === undefined ? {} : { handoff: handoffSeen(o.handoff, `${at}.handoff`) }),
     created: orNull(num)(o.created, `${at}.created`),
     session: orNull(sessionLink)(o.session, `${at}.session`),
     refs: list(ref)(o.refs, `${at}.refs`),
@@ -1207,6 +1212,36 @@ function decisionEvidence(value: unknown, at: string): DecisionEvidence {
     at: orNull(decisionAt)(o.at, `${at}.at`),
     provenance: orNull(provenance)(o.provenance, `${at}.provenance`),
   };
+}
+
+function handoffSeen(value: unknown, at: string): HandoffSeen {
+  const o = fields(value, at);
+  return {
+    at: num(o.at, `${at}.at`),
+    runner: orNull(str)(o.runner, `${at}.runner`),
+    replaced: num(o.replaced, `${at}.replaced`),
+  };
+}
+
+export function taskHandoffReply(value: unknown): TaskHandoffReply {
+  return { ok: true, handoff: handoffSeen(fields(value, "reply").handoff, "handoff") };
+}
+
+export function handoffReply(value: unknown): HandoffReply {
+  const o = fields(value, "reply");
+  const handoff = orNull((v: unknown, at: string): Captured<Handoff> => {
+    const h = fields(v, at);
+    return {
+      ...labelled(h, at),
+      ...handoffSeen(v, at),
+      summary: str(h.summary, `${at}.summary`),
+      decisions: list(str)(h.decisions, `${at}.decisions`),
+      open: list(str)(h.open, `${at}.open`),
+      verify: list(str)(h.verify, `${at}.verify`),
+      files: list(str)(h.files, `${at}.files`),
+    };
+  })(o.handoff, "handoff");
+  return { ok: true, task: num(o.task, "task"), handoff };
 }
 
 export function decisionReply(value: unknown): DecisionReply {

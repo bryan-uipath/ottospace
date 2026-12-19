@@ -931,6 +931,7 @@ impl Gen<'_> {
             images: Vec::new(),
             created: self.rng.coin().then(|| self.time()),
             session: self.rng.one_in(4).then(|| self.link()),
+            handoff: None,
             refs: Vec::new(),
             title_generated: self.rng.one_in(4),
             name: self.rng.one_in(4).then(|| self.name(WORDS)),
@@ -1619,6 +1620,16 @@ const MAKERS: &[Make] = &[
         id: g.task(),
         ticket: 12,
         question: Box::new(crate::ask::task_question("What?", "Now", "Wait", vec![], true).unwrap()),
+    },
+    |g| Action::TaskHandoff {
+        id: g.task(),
+        // Now and then empty: saves nothing.
+        given: Box::new(crate::handoff::Given {
+            summary: g.rng.pick(&["", "s", "done\nnext"]).into(),
+            open: g.names(WORDS, 2),
+            ..Default::default()
+        }),
+        at: g.time(),
     },
     |g| Action::TaskSetState { id: g.task(), state: g.state() },
     |g| Action::TaskSnooze { id: g.task(), until: g.time() },
@@ -5547,6 +5558,8 @@ impl Run {
         let box_no_repo = m.compose_picked.no_repo;
         // Each pane's kind before: a terminal made now with no folder given starts in its space's default.
         let kinds_before: Vec<(PaneId, Kind)> = m.panes.iter().map(|p| (p.id, p.kind.clone())).collect();
+        // Empty panes already given a folder (`OpenOwned`'s): a fill starts there.
+        let named_before: Vec<PaneId> = m.panes.iter().filter(|p| p.cwd.is_some()).map(|p| p.id).collect();
         // A draft started now, tabs in panes: it is the box's, never the drawer's.
         let undrafted = m.capture.is_none();
         // Owned app panes and their windows, and the window "New window" waited for.
@@ -7083,6 +7096,9 @@ impl Run {
         );
         for pane in m.panes.iter().filter(|p| unnamed && p.kind == Kind::Terminal) {
             if kinds_before.iter().any(|(id, kind)| *id == pane.id && *kind == Kind::Terminal) {
+                continue;
+            }
+            if matches!(action, Action::Fill { .. }) && named_before.contains(&pane.id) {
                 continue;
             }
             let tab = m.tab_of(pane.id).and_then(|id| m.tabs.iter().find(|tab| tab.id == id));
@@ -8972,6 +8988,16 @@ fn code(sent: &Envelope) -> String {
             sent.origin
         );
     }
+    // A handoff as the maker makes it: a summary and open items.
+    if let Action::TaskHandoff { id, given, at } = &sent.action {
+        let open: Vec<String> = given.open.iter().map(|item| format!("{item:?}.into()")).collect();
+        return format!(
+            "Action::TaskHandoff {{ id: {id}, given: Box::new(crate::handoff::Given {{ summary: {:?}.into(), open: vec![{}], ..Default::default() }}), at: {at} }}.sent_by(Origin::{:?})",
+            given.summary,
+            open.join(", "),
+            sent.origin
+        );
+    }
     if let Action::TaskDecision { id, ticket, .. } = &sent.action {
         return format!(
             r#"Action::TaskDecision {{ id: {id}, ticket: {ticket}, question: Box::new(crate::ask::task_question("What?", "Now", "Wait", vec![], true).unwrap()) }}.sent_by(Origin::{:?})"#,
@@ -9507,6 +9533,27 @@ fn random_actions_keep_the_model_sound_for_long() {
 
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
+
+/// An empty pane a task's agent opened in its folder (`OpenOwned`), filled: the terminal starts in
+/// that folder, named when the pane opened. The check took it for an unnamed one (seed 429).
+#[test]
+fn a_filled_owned_pane_starts_in_the_folder_it_was_opened_with() {
+    replay(&[
+        Action::TaskFromLine {
+            line: "fix zoom >app".into(),
+            known: Known::default(),
+            open: false,
+            body: None,
+            by: None,
+        }
+        .into(),
+        Action::Split { axis: Axis::Down, kind: Kind::Terminal }.into(),
+        Action::OpenOwned { kind: Kind::Empty, axis: Axis::Down, cwd: Some("/code/app-2".into()), owner: 1 }
+            .sent_by(Origin::Socket),
+        Action::Fill { pane: 2, kind: Kind::Terminal }.sent_by(Origin::Socket),
+    ])
+    .unwrap();
+}
 
 /// Import Sign-in opened again over its open dialog ends the old import before the new one lists:
 /// the check took that end for one with the dialog left open (seed 525). It is the old one's.

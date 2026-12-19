@@ -518,6 +518,15 @@ pub struct Task {
     /// What its agent's sessions did, one entry a session, the newest last.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub work: Vec<crate::progress::Work>,
+    /// Its agent's last checkpoint for the next runner (`task_handoff`). The state has its time,
+    /// runner and count; only its file has the words (`file_json`).
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "crate::handoff::seen",
+        deserialize_with = "crate::handoff::kept"
+    )]
+    pub handoff: Option<crate::handoff::Handoff>,
     /// Its identity colour: an index into the shell's palette of `COLOURS`, given when it is
     /// filed (`colour_for`) and kept, so its badge and tabs look the same after a restart.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -623,6 +632,9 @@ impl Task {
         }
         if let Some(fields) = value.as_object_mut().filter(|_| !self.images.is_empty()) {
             fields.insert("images".into(), serde_json::to_value(&self.images).unwrap_or_default());
+        }
+        if let Some((fields, handoff)) = value.as_object_mut().zip(self.handoff.as_ref()) {
+            fields.insert("handoff".into(), serde_json::to_value(handoff).unwrap_or_default());
         }
         value
     }
@@ -1011,6 +1023,7 @@ impl Tasks {
             dispatched: false,
             verdict: None,
             report: None,
+            handoff: None,
             extra: Default::default(),
         });
         self.next_id
@@ -1600,6 +1613,7 @@ mod tests {
             dispatched: false,
             verdict: None,
             report: None,
+            handoff: None,
             extra: Default::default(),
         };
         let mut tasks = Tasks::default();

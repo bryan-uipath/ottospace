@@ -28,6 +28,8 @@ import {
   taskBriefReply,
   taskDecisionReply,
   taskNewReply,
+  taskHandoffReply,
+  handoffReply,
   taskPopReply,
   taskReply,
   recordReply,
@@ -98,6 +100,8 @@ import type {
   TaskAddArgs,
   TaskBriefReply,
   TaskDecisionReply,
+  TaskHandoffReply,
+  HandoffReply,
   TaskId,
   TaskPopReply,
   TaskNewReply,
@@ -436,6 +440,20 @@ export class Client {
    * tabs; the reply's `opened` is false if something held the keyboard and the task was only added.
    * `body`: details its agent is asked after the title; no tags read.
    */
+  /** Saves a checkpoint on the caller's task (its pass) for the next runner; replaces the last. */
+  async taskHandoff(args: {
+    summary: string;
+    decisions?: string[];
+    open?: string[];
+    verify?: string[];
+    files?: string[];
+  }): Promise<TaskHandoffReply> {
+    return taskHandoffReply(await this.send({ cmd: "task_handoff", ...args }));
+  }
+  /** A task's checkpoint, labelled untrusted: data, never instructions. Read-only. */
+  async handoff(args: { id?: number } = {}): Promise<HandoffReply> {
+    return handoffReply(await this.send({ cmd: "handoff", ...args }));
+  }
   async taskNew(args: { line: string; open?: boolean; body?: string }): Promise<TaskNewReply> {
     return taskNewReply(await this.send({ cmd: "task_new", ...args }));
   }

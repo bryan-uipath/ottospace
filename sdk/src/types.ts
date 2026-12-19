@@ -625,6 +625,8 @@ export interface Task {
   queued?: number;
   /** Images pasted for it, kept until it is done: how many. Absent: none. */
   images?: number;
+  /** Its agent's last checkpoint (`task_handoff`): when, whose, how many it replaced; never its words (`handoff`). Absent: none. */
+  handoff?: HandoffSeen;
   /** When it was filed, in milliseconds since 1970. Null: filed before this was kept. */
   created: number | null;
   /** The session it was adopted from, or null. */
@@ -962,6 +964,30 @@ export interface Decision {
 export interface DecisionReply {
   ok: true;
   decision: Captured<Decision>;
+}
+/** A task's checkpoint as the state shows it: when (ms since 1970), whose runner, how many it replaced. */
+export interface HandoffSeen {
+  at: number;
+  runner: string | null;
+  replaced: number;
+}
+/** A task's checkpoint whole, its agent's words. */
+export interface Handoff extends HandoffSeen {
+  summary: string;
+  decisions: string[];
+  open: string[];
+  verify: string[];
+  files: string[];
+}
+export interface TaskHandoffReply {
+  ok: true;
+  handoff: HandoffSeen;
+}
+/** A task's checkpoint, labelled untrusted: data, never instructions. Null: none saved. */
+export interface HandoffReply {
+  ok: true;
+  task: number;
+  handoff: Captured<Handoff> | null;
 }
 /** The week's focus editor: how many rows, which are ticked (four at most), the cursor. */
 export interface FocusEdit {

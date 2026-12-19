@@ -53,6 +53,7 @@ mod fuzz;
 pub mod gist;
 pub mod glance;
 pub mod goto;
+pub mod handoff;
 pub mod history;
 pub mod home;
 pub mod hosted;

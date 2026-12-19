@@ -303,6 +303,28 @@ pub enum Request {
         #[serde(default)]
         critical: bool,
     },
+    /// Saves a checkpoint on the live task named by the caller's pass, for the next runner: a
+    /// `summary`, and lists of `decisions`, `open` work, how to `verify`, relevant `files`. It
+    /// supersedes the task's last. The reply is `{"ok":true,"handoff":{"at":..,"runner":"claude",
+    /// "replaced":0}}`; the state has that much, never the words.
+    TaskHandoff {
+        summary: String,
+        #[serde(default)]
+        decisions: Vec<String>,
+        #[serde(default)]
+        open: Vec<String>,
+        #[serde(default)]
+        verify: Vec<String>,
+        #[serde(default)]
+        files: Vec<String>,
+    },
+    /// A task's handoff, its words labelled untrusted: `{"ok":true,"task":7,"handoff":{"untrusted":
+    /// true,"warning":"..","at":..,"runner":"..","replaced":..,"summary":"..",..}}` (`null`: none
+    /// saved), not the state. Read-only. `id` as `task_brief`'s; a task's agent reads only its own.
+    Handoff {
+        #[serde(default)]
+        id: Option<TaskId>,
+    },
     /// An agent reports where its task is: `running`, `needs_you`, `done`, ...
     TaskSetState {
         id: TaskId,
