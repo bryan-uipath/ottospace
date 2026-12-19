@@ -222,8 +222,8 @@ With no pass: beside `pane` or else the focused one.
 
 `split` puts a new pane beside `pane` (default: the focused one): `axis` is `right` (default) or
 `down`; `kind` is `terminal` (default) or `empty`. A terminal split of an empty pane alone in its tab
-(one offering no window) fills that pane instead: same id, no new pane; with no pass, so does one of
-an empty `pane` named. `dir` is `left`, `right`, `up` or `down`.
+(one offering no window) fills that pane instead: same id, no new pane. A `pane` in a tab not on
+show is split there, behind: the tab on show and the focus stay. `dir` is `left`, `right`, `up` or `down`.
 
 Arranging panes:
 

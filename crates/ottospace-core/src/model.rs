@@ -813,6 +813,13 @@ pub enum Action {
         cwd: Option<String>,
         owner: TaskId,
     },
+    /// A client's `split` of `pane` (no pass), as `Split` does from it: in the tab on show it takes
+    /// the keyboard; in a tab behind it opens there, the tab on show and the keyboard left alone.
+    SplitBeside {
+        kind: Kind,
+        axis: Axis,
+        pane: PaneId,
+    },
     /// Add a pane for a window the app opened itself (e.g. DevTools), beside `beside`.
     /// Focus and the keyboard stay where they are: the user did not ask for this pane.
     /// `seen`: the window's facts (the shell's alone): a slot on the tab on show that selects it
@@ -3480,6 +3487,7 @@ impl Action {
             Action::Split { kind, .. }
             | Action::Open { kind, .. }
             | Action::OpenOwned { kind, .. }
+            | Action::SplitBeside { kind, .. }
             | Action::Adopt { kind, .. }
             | Action::Fill { kind, .. } => Some(kind),
             Action::SlotHosted { kind, .. } => kind.as_ref(),
@@ -3505,6 +3513,7 @@ impl Action {
             Action::Split { kind, .. }
             | Action::Open { kind, .. }
             | Action::OpenOwned { kind, .. }
+            | Action::SplitBeside { kind, .. }
             | Action::Adopt { kind, .. }
             | Action::Fill { kind, .. } => Some(kind),
             Action::SlotHosted { kind, .. } => kind.as_ref(),
@@ -3540,6 +3549,7 @@ impl Action {
                 | Action::AgentOpen { .. }
                 | Action::OpenPage { .. }
                 | Action::OpenOwned { .. }
+                | Action::SplitBeside { .. }
                 | Action::WebTools { .. }
                 | Action::PaneDrop { .. }
                 | Action::OpenRepo { .. }
@@ -3699,6 +3709,7 @@ impl Action {
             | Action::WebTools { .. }
             | Action::Open { .. }
             | Action::OpenOwned { .. }
+            | Action::SplitBeside { .. }
             | Action::Adopt { .. }
             | Action::NewWindowCame { .. }
             | Action::NewWindowFailed { .. }
@@ -4465,6 +4476,7 @@ impl Action {
             | Action::Split { .. }
             | Action::Open { .. }
             | Action::OpenOwned { .. }
+            | Action::SplitBeside { .. }
             | Action::Adopt { .. }
             | Action::NewWindowCame { .. }
             | Action::NewWindowFailed { .. }
@@ -8434,6 +8446,7 @@ impl Model {
             Action::OpenOwned { kind, axis, beside, cwd, owner } => {
                 self.open_owned(kind, axis, beside, cwd, owner, effects)
             }
+            Action::SplitBeside { kind, axis, pane } => self.split_beside(kind, axis, pane, effects),
             Action::SetRepos { repos } => {
                 self.repos = repos::arrange(repos, &self.repo_dirs);
                 // An unlisted repository's routines go at once: none of them runs or fires.
@@ -15713,6 +15726,7 @@ mod tests {
         Action::Split { .. },
         Action::Open { .. },
         Action::OpenOwned { .. },
+        Action::SplitBeside { .. },
         Action::Adopt { .. },
         Action::Close { .. },
         Action::Focus { .. },
@@ -16273,6 +16287,7 @@ mod tests {
             Action::Split { axis: Right, kind: Kind::Empty },
             Action::Open { kind: app(1), axis: Right, beside: None },
             Action::OpenOwned { kind: Kind::Terminal, axis: Right, beside: None, cwd: None, owner: 1 },
+            Action::SplitBeside { kind: Kind::Terminal, axis: Right, pane: 1 },
             Action::Adopt { kind: app(1), beside: None, seen: None },
             Action::DropPane { source: 1, target: 1, zone: Zone::Left },
             Action::PaneWants { pane: 1, content: [400., 600.], outer: [406., 638.], window: [520., 600.] },
@@ -18629,8 +18644,7 @@ mod tests {
         };
         // Pane `at` split along `Down`, the new one `new` under it, in the tab at `tab`.
         let under = |m: &Model, tab: usize, at: Option<PaneId>, new: Option<PaneId>| {
-            let root = if tab == m.active { m.layout.as_ref() } else { m.tabs[tab].layout.as_ref() };
-            root.zip(at.zip(new)).is_some_and(|(root, (at, new))| root.is_split(at, new, Down, false))
+            m.tree_at(tab).zip(at.zip(new)).is_some_and(|(root, (at, new))| root.is_split(at, new, Down, false))
         };
         // Named: its shell, though the user focused its conversation.
         m.update(Action::Focus { pane: m.talk_pane(&Subject::Task(task)).unwrap_or_default() });
@@ -18649,6 +18663,79 @@ mod tests {
         let new = m.leaves_of(theirs).into_iter().find(|id| !before.contains(id));
         assert!(under(&m, theirs, named, new), "off screen: under the pane named");
         assert_eq!((m.space(), m.focused), (&here, mine));
+    }
+
+    /// Its workspace on show, a task's agent's split of its pane in another of its tabs goes there,
+    /// behind; one stacked behind a pane tab, beside the pane its stack draws.
+    #[test]
+    fn a_tasks_split_of_its_pane_in_another_tab_or_a_stack_goes_there() {
+        let mut m = Model::default();
+        m.update(Action::SetFeatures { features: Features::all().with(Feature::PaneTabs, false) });
+        let task = add_task(&mut m, "build on the PR", State::Running);
+        m.update(Action::TaskTalk { id: task });
+        m.update(Action::Split { axis: Right, kind: Kind::Terminal });
+        let (id, shell) = (m.tabs[m.active].id, m.focused);
+        m.update(Action::NewTab);
+        m.update(Action::ComposeEscape);
+        m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
+        let (here, mine) = (m.active, m.focused);
+        assert_eq!(m.tabs[here].space, task_space(task), "a second tab of its workspace");
+        let theirs = m.tabs.iter().position(|tab| tab.id == id).unwrap_or_default();
+        let before = m.leaves_of(theirs);
+        m.update(
+            Action::OpenOwned { kind: Kind::Terminal, axis: Down, beside: shell, cwd: None, owner: task }
+                .sent_by(Origin::Socket),
+        );
+        let new = m.leaves_of(theirs).into_iter().find(|id| !before.contains(id));
+        let under = new
+            .zip(shell)
+            .is_some_and(|(new, shell)| m.tree_at(theirs).is_some_and(|t| t.is_split(shell, new, Down, false)));
+        assert!(under, "under its shell, in that tab");
+        assert_eq!((m.active, m.focused), (here, mine), "the tab on show and focus stay");
+        // A pane stacked behind a pane tab: beside the pane its stack draws, not the focused one.
+        m.update(Action::SetFeatures { features: Features::all() });
+        m.update(Action::PaneTabNew);
+        m.update(Action::ComposeEscape);
+        let drawn = m.focused;
+        m.update(Action::Split { axis: Right, kind: Kind::Terminal });
+        let stacked = m.panes.iter().map(|p| p.id).find(|id| m.stacked_behind(*id));
+        assert!(stacked.is_some() && stacked.map(|id| m.shown_of(id)) == drawn, "a pane behind the one drawn");
+        let before = m.shown_panes();
+        m.update(
+            Action::OpenOwned { kind: Kind::Terminal, axis: Down, beside: stacked, cwd: None, owner: task }
+                .sent_by(Origin::Socket),
+        );
+        let new = m.shown_panes().into_iter().find(|id| !before.contains(id));
+        let under =
+            new.zip(drawn).is_some_and(|(new, at)| m.layout.as_ref().is_some_and(|t| t.is_split(at, new, Down, false)));
+        assert!(under, "under the pane its stack draws");
+    }
+
+    /// A client's split of a pane (no pass): in a tab behind, there, the tab on show and focus left
+    /// alone; an empty split adds a pane, never fills an empty one.
+    #[test]
+    fn a_clients_split_of_a_pane_goes_where_its_tab_is() {
+        let mut m = Model::default();
+        m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
+        let (id, first) = (m.tabs[m.active].id, m.focused.unwrap_or_default());
+        m.update(Action::NewTab);
+        m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
+        let (here, mine) = (m.active, m.focused);
+        let theirs = m.tabs.iter().position(|tab| tab.id == id).unwrap_or_default();
+        let split = |kind, pane| Action::SplitBeside { kind, axis: Down, pane }.sent_by(Origin::Socket);
+        m.update(split(Kind::Terminal, first));
+        let new = m.leaves_of(theirs).into_iter().find(|id| *id != first);
+        assert!(new.is_some_and(|new| m.tree_at(theirs).is_some_and(|t| t.is_split(first, new, Down, false))));
+        assert_eq!((m.active, m.focused), (here, mine));
+        // On show, an empty pane named gets an empty one beside it, as `Split` does.
+        m.update(Action::Split { axis: Right, kind: Kind::Empty });
+        let empty = m.focused.unwrap_or_default();
+        let panes = m.panes.len();
+        m.update(split(Kind::Empty, empty));
+        assert_eq!(m.panes.len(), panes + 1);
+        // A pane no longer there: nothing.
+        m.update(split(Kind::Terminal, 999));
+        assert_eq!(m.panes.len(), panes + 1);
     }
 
     /// Off screen, an empty split adds a pane beside an empty one; a terminal fills a lone empty

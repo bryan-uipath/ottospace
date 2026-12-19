@@ -3867,8 +3867,10 @@ impl Workspace {
                             None
                         }
                         Ok(Some(owner)) => Some(Action::OpenOwned { kind, axis, beside: pane, cwd: None, owner }),
-                        Ok(None) if pane.is_some() => Some(Action::Open { kind, axis, beside: pane }),
-                        Ok(None) => Some(Action::Split { axis, kind }),
+                        Ok(None) => Some(match pane {
+                            Some(pane) => Action::SplitBeside { kind, axis, pane },
+                            None => Action::Split { axis, kind },
+                        }),
                     }
                 }
                 Request::Type { pane, text } => {

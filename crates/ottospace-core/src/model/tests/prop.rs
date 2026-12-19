@@ -1285,6 +1285,7 @@ const MAKERS: &[Make] = &[
         cwd: g.rng.coin().then(|| g.name(DIRS)),
         owner: g.task(),
     },
+    |g| Action::SplitBeside { kind: g.kind(), axis: g.axis(), pane: g.pane() },
     |g| Action::Adopt { kind: g.kind(), beside: g.rng.coin().then(|| g.pane()), seen: None },
     |g| Action::Close { pane: g.rng.coin().then(|| g.pane()) },
     |g| Action::Focus { pane: g.pane() },

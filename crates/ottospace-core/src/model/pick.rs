@@ -1,6 +1,7 @@
 //! The pane picker's second step: a running app's windows. Choosing the app lists them; choosing
 //! one hosts it, or goes to the pane that holds it already.
 
+use super::spaces::Place;
 use super::{
     Action, Effect, Field, Kind, MAX_FILTER, Model, NewWindowWait, Owner, Pane, PaneId, PickItem, PickWindow, Picker,
 };
@@ -144,8 +145,7 @@ impl Model {
     }
 
     /// `OpenOwned`: a pane of `kind` in task `owner`'s workspace (`owner_place`), split as `Split`
-    /// does: it fills an empty pane only when that pane is its tab's only one, never with an empty
-    /// pane. On show it takes the keyboard there; off screen it opens in its tab behind. Gone task: nothing.
+    /// does (`split_in`). Gone task: nothing.
     pub(super) fn open_owned(
         &mut self,
         kind: Kind,
@@ -155,9 +155,28 @@ impl Model {
         owner: crate::tasks::TaskId,
         effects: &mut Vec<Effect>,
     ) {
-        let id = match self.owner_place(owner, beside) {
-            None => return,
-            Some(super::spaces::Place::Shown(from)) => {
+        let Some(place) = self.owner_place(owner, beside) else { return };
+        let id = self.split_in(place, kind, axis, effects);
+        // A terminal's folder: an empty pane filled later starts where its tab's terminals do.
+        if let Some(pane) = self.panes.iter_mut().find(|p| p.id == id && p.kind == Kind::Terminal) {
+            pane.cwd = cwd.or(pane.cwd.take());
+        }
+    }
+
+    /// `SplitBeside`: `pane` (a stacked one: its stack's pane drawn) split where its tab is. Gone: nothing.
+    pub(super) fn split_beside(&mut self, kind: Kind, axis: Axis, pane: PaneId, effects: &mut Vec<Effect>) {
+        let pane = self.shown_of(pane);
+        let Some(at) = (0..self.tabs.len()).find(|at| self.leaves_of(*at).contains(&pane)) else { return };
+        let place = if at == self.active { Place::Shown(Some(pane)) } else { Place::Behind(at, Some(pane)) };
+        drop(self.split_in(place, kind, axis, effects));
+    }
+
+    /// A pane of `kind` split at `place` as `Split` does: it fills an empty pane only when that pane
+    /// is its tab's only one, never with an empty pane. On show it takes the keyboard; behind, the
+    /// tab on show and the keyboard stay.
+    fn split_in(&mut self, place: Place, kind: Kind, axis: Axis, effects: &mut Vec<Effect>) -> PaneId {
+        match place {
+            Place::Shown(from) => {
                 let target = from.or(self.focused);
                 if kind != Kind::Empty && target.is_some_and(|id| self.lone_empty(id)) {
                     self.open(kind, axis, target, effects)
@@ -168,15 +187,11 @@ impl Model {
                     id
                 }
             }
-            Some(super::spaces::Place::Behind(tab, from)) => {
+            Place::Behind(tab, from) => {
                 let leaves = self.tabs[tab].layout.as_ref().map(Node::leaves).unwrap_or_default();
                 let fill = kind != Kind::Empty && leaves.len() == 1 && !leaves.iter().any(|id| self.offer_waits(*id));
                 self.open_in_background(tab, kind, axis, from, fill, effects)
             }
-        };
-        // A terminal's folder: an empty pane filled later starts where its tab's terminals do.
-        if let Some(pane) = self.panes.iter_mut().find(|p| p.id == id && p.kind == Kind::Terminal) {
-            pane.cwd = cwd.or(pane.cwd.take());
         }
     }
 
