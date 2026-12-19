@@ -70,6 +70,15 @@ pub fn git(dir: &std::path::Path) -> Command {
     command
 }
 
+/// The commit `dir`'s checkout is at: 40 or 64 hex digits (SHA-1 or SHA-256). `None`: git could not say.
+pub fn git_head(dir: &std::path::Path) -> Option<String> {
+    let mut git = git_read(dir);
+    git.args(["rev-parse", "HEAD"]);
+    let said = run(git, Duration::from_secs(5), 256).ok().filter(|said| said.ok)?;
+    let head = said.out.trim();
+    (matches!(head.len(), 40 | 64) && head.bytes().all(|b| b.is_ascii_hexdigit())).then(|| head.to_string())
+}
+
 /// `git` for a read in the background: no program the repository's own config or hooks name
 /// (fsmonitor, an external diff, hooks), no system config or attributes, no pager, no optional lock.
 pub fn git_read(dir: &std::path::Path) -> Command {

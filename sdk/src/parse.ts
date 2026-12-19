@@ -227,6 +227,9 @@ import type {
   Later,
   TaskPopReply,
   TaskNewReply,
+  EvidenceRow,
+  EvidenceAttachReply,
+  EvidenceListReply,
   TaskReply,
   TaskRow,
   RunFold,
@@ -3880,6 +3883,39 @@ function scrollbar(value: unknown, at: string): Scrollbar {
 export function taskNewReply(value: unknown): TaskNewReply {
   const opened = fields(value, "reply").opened;
   return { ...taskReply(value), ...(opened === undefined ? {} : { opened: bool(opened, "opened") }) };
+}
+
+function evidenceRow(value: unknown, at: string): EvidenceRow {
+  const o = fields(value, at);
+  const row: EvidenceRow = {
+    n: num(o.n, `${at}.n`),
+    kind: oneOf(["tests", "screenshot", "demo"] as const, "an evidence kind")(o.kind, `${at}.kind`),
+    summary: str(o.summary, `${at}.summary`),
+    name: str(o.name, `${at}.name`),
+    path: str(o.path, `${at}.path`),
+    commit: orNull(str)(o.commit, `${at}.commit`),
+    dirty: bool(o.dirty, `${at}.dirty`),
+    at: num(o.at, `${at}.at`),
+    shared: bool(o.shared, `${at}.shared`),
+  };
+  if (o.status !== undefined) {
+    row.status = oneOf(["current", "stale", "missing", "unknown"] as const, "a status")(o.status, `${at}.status`);
+  }
+  return row;
+}
+
+export function evidenceAttachReply(value: unknown): EvidenceAttachReply {
+  return { ok: true, evidence: evidenceRow(fields(value, "reply").evidence, "evidence") };
+}
+
+export function evidenceListReply(value: unknown): EvidenceListReply {
+  const o = fields(value, "reply");
+  return {
+    ok: true,
+    task: num(o.task, "task"),
+    head: orNull(str)(o.head, "head"),
+    evidence: list(evidenceRow)(o.evidence, "evidence"),
+  };
 }
 
 export function settingsReply(value: unknown): SettingsReply {

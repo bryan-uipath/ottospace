@@ -113,6 +113,7 @@ mod drawer_rail;
 mod ear;
 mod editor;
 mod event_log;
+mod evidence;
 mod explorer_pane;
 mod features;
 mod field;
@@ -2180,6 +2181,7 @@ impl Workspace {
         model.update(Action::RestoreFocus { kept: config::read_focus() }.sent_by(Origin::System));
         let (decisions, trusted) = (config::load_decisions(), config::load_trust());
         model.update(Action::RestoreDecisions { kept: decisions, trusted }.sent_by(Origin::System));
+        model.update(Action::RestoreEvidence { kept: config::load_evidence() }.sent_by(Origin::System));
         // The first problem found at start, for the toast: settings, the font, then tasks.
         let unread = (unread > 0).then(|| format!("tasks: {unread} file(s) in the tasks folder could not be read"));
         let notice = config::get().error.clone().or(terminal::choose_font(window)).or(kept.error).or(unread);
@@ -2952,6 +2954,11 @@ impl Workspace {
                 Effect::SaveProjects { kept } => {
                     if let Err(err) = config::save_projects(kept) {
                         self.error = Some(format!("projects.json: {err}"));
+                    }
+                }
+                Effect::SaveEvidence { task, kept, gone } => {
+                    if let Err(err) = config::save_evidence(*task, kept, gone) {
+                        self.error = Some(format!("evidence: {err}"));
                     }
                 }
                 Effect::SaveDecision { decision } => {
@@ -4055,6 +4062,10 @@ impl Workspace {
                     };
                     self.model.update(Action::SetRepos { repos: repos::scan() }.sent_by(Origin::System));
                     self.file_when_read(Filing::Line { open, body, by }, line, reply);
+                    continue;
+                }
+                Request::TaskEvidence { id, path, kind, summary } => {
+                    self.serve_evidence(evidence::Ask { id, path, kind, summary }, pass.as_ref(), reply, window, cx);
                     continue;
                 }
                 Request::TaskAdd { title, .. } if title.chars().count() > MAX_TITLE => {
