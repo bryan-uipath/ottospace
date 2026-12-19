@@ -1,0 +1,20 @@
+[package]
+name = "ottospace-worker-window"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+# The remote worker's local window (`docs/ai/remote-workers/plan.md` slice 4a): pairing, the policy,
+# jobs, Remove, the lock. It speaks to `ottospace-worker` over its control socket and runs its
+# `pair`. macOS first: elsewhere it says so and exits.
+[target.'cfg(target_os = "macos")'.dependencies]
+ottospace-worker-core = { path = "../ottospace-worker-core" }
+serde_json = "1"
+# runtime_shaders: compile Metal shaders at launch, so builds don't need the Metal toolchain.
+# Exactly 0.2.2: the workspace's [patch.crates-io] (its fork) applies to it alone.
+gpui = { version = "=0.2.2", features = ["runtime_shaders"] }
