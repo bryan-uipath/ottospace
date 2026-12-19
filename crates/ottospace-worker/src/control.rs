@@ -134,7 +134,7 @@ pub(crate) fn policy(home: &Home, file: Option<&str>) -> Result<(), String> {
     let text = std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
     let mut new: Policy = serde_json::from_str(&text).map_err(|e| format!("{file}: {e}"))?;
     for f in &mut new.folders {
-        f.path = paths::canonical("/", &f.path)
+        f.path = paths::folder(&f.path)
             .filter(|p| std::path::Path::new(p).is_dir() && home.may_grant(p))
             .ok_or_else(|| format!("{}: not a folder a job may have (or the worker's home is in it)", f.path))?;
     }
