@@ -210,6 +210,10 @@ ottospace ctl '{"cmd":"focus_cycle","delta":1}'
 ottospace ctl '{"cmd":"close","pane":2}'
 ```
 
+A task's agent (its pass attached) gets its `split` and `open_repo` terminal in its task's
+workspace, never beside the user's pane in another: on show, beside its conversation; off screen,
+there, behind, as `open_file`'s. With no pass: beside the focused pane.
+
 `split` puts a new pane beside the focused one: `axis` is `right` (default) or `down`; `kind` is
 `terminal` (default) or `empty`. A terminal split of an empty pane alone in its tab (one offering
 no window) fills that pane instead: same id, no new pane. `dir` is `left`, `right`, `up` or `down`.
@@ -1089,7 +1093,9 @@ ottospace ctl '{"cmd":"capture","pane":3,"history":true}'
 `7f3a` is a token made up for this run; the number after it is the command's exit status.
 
 Check that the id from the split reply was not in the first `state`. If it was, the split was
-ignored (the picker or key reference was open): do not type.
+ignored (the picker or key reference was open): do not type. With your pass, a split while your
+workspace is off screen leaves `state.focused` as it was: find the new terminal with `workspace`
+instead (a pane id not there before).
 
 What is in my workspace: an agent ottospace started for a task works in the space whose `tasks`
 hold `$OTTOSPACE_TASK` (not the Decisions space, which lists the task of the card on show). Its

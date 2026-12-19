@@ -803,6 +803,14 @@ pub enum Action {
         axis: Axis,
         beside: Option<PaneId>,
     },
+    /// `Open` of task `owner`'s agent (its pass): in its workspace (`owner_place`), never another;
+    /// off screen, behind, the tab on show and the keyboard left alone. `cwd`: a terminal's folder.
+    OpenOwned {
+        kind: Kind,
+        axis: Axis,
+        cwd: Option<String>,
+        owner: TaskId,
+    },
     /// Add a pane for a window the app opened itself (e.g. DevTools), beside `beside`.
     /// Focus and the keyboard stay where they are: the user did not ask for this pane.
     /// `seen`: the window's facts (the shell's alone): a slot on the tab on show that selects it
@@ -3451,6 +3459,7 @@ impl Action {
         let kind = match self {
             Action::Split { kind, .. }
             | Action::Open { kind, .. }
+            | Action::OpenOwned { kind, .. }
             | Action::Adopt { kind, .. }
             | Action::Fill { kind, .. } => Some(kind),
             Action::SlotHosted { kind, .. } => kind.as_ref(),
@@ -3475,6 +3484,7 @@ impl Action {
         let kind = match self {
             Action::Split { kind, .. }
             | Action::Open { kind, .. }
+            | Action::OpenOwned { kind, .. }
             | Action::Adopt { kind, .. }
             | Action::Fill { kind, .. } => Some(kind),
             Action::SlotHosted { kind, .. } => kind.as_ref(),
@@ -3509,6 +3519,7 @@ impl Action {
             Action::Split { .. }
                 | Action::AgentOpen { .. }
                 | Action::OpenPage { .. }
+                | Action::OpenOwned { .. }
                 | Action::WebTools { .. }
                 | Action::PaneDrop { .. }
                 | Action::OpenRepo { .. }
@@ -3666,6 +3677,7 @@ impl Action {
             Action::Split { .. }
             | Action::WebTools { .. }
             | Action::Open { .. }
+            | Action::OpenOwned { .. }
             | Action::Adopt { .. }
             | Action::NewWindowCame { .. }
             | Action::NewWindowFailed { .. }
@@ -4423,6 +4435,7 @@ impl Action {
             | Action::SlotTick { .. }
             | Action::Split { .. }
             | Action::Open { .. }
+            | Action::OpenOwned { .. }
             | Action::Adopt { .. }
             | Action::NewWindowCame { .. }
             | Action::NewWindowFailed { .. }
@@ -8349,6 +8362,7 @@ impl Model {
                 effects.push(Effect::Opened(id));
             }
             Action::Open { kind, axis, beside } => drop(self.open(kind, axis, beside, effects)),
+            Action::OpenOwned { kind, axis, cwd, owner } => self.open_owned(kind, axis, cwd, owner, effects),
             Action::SetRepos { repos } => {
                 self.repos = repos::arrange(repos, &self.repo_dirs);
                 // An unlisted repository's routines go at once: none of them runs or fires.
@@ -15610,6 +15624,7 @@ mod tests {
     every_action!(
         Action::Split { .. },
         Action::Open { .. },
+        Action::OpenOwned { .. },
         Action::Adopt { .. },
         Action::Close { .. },
         Action::Focus { .. },
@@ -16165,6 +16180,7 @@ mod tests {
         let samples = vec![
             Action::Split { axis: Right, kind: Kind::Empty },
             Action::Open { kind: app(1), axis: Right, beside: None },
+            Action::OpenOwned { kind: Kind::Terminal, axis: Right, cwd: None, owner: 1 },
             Action::Adopt { kind: app(1), beside: None, seen: None },
             Action::DropPane { source: 1, target: 1, zone: Zone::Left },
             Action::PaneWants { pane: 1, content: [400., 600.], outer: [406., 638.], window: [520., 600.] },
@@ -18443,6 +18459,75 @@ mod tests {
         // Going there takes the mark off.
         m.update(Action::SpaceOpen { space: task_space(task) });
         assert!(!opened(&m, task));
+    }
+
+    /// A task's agent's terminal (`split`, `open_repo`) opens in its workspace: off screen behind, the
+    /// workspace on show and the keyboard left alone; on show beside its conversation.
+    #[test]
+    fn a_tasks_terminal_opens_in_its_own_workspace_never_beside_the_users_pane() {
+        let mut m = Model::default();
+        m.update(Action::SetFeatures { features: Features::all() });
+        term(&mut m);
+        let task = add_task(&mut m, "build on the PR", State::Running);
+        m.update(Action::TaskTalk { id: task });
+        let talk = Kind::Conversation { subject: Subject::Task(task) };
+        // The user moves to another workspace and works there.
+        m.update(Action::WorkbookNew { uid: "00000000000000ee".into() });
+        m.update(Action::Split { axis: Right, kind: Kind::Terminal });
+        let (here, mine, panes) = (m.space().clone(), m.focused, m.shown_panes());
+        let open = |cwd: Option<&str>| Action::OpenOwned {
+            kind: Kind::Terminal,
+            axis: Right,
+            cwd: cwd.map(Into::into),
+            owner: task,
+        };
+        m.update(open(Some("/w/app")).sent_by(Origin::Socket));
+        assert_eq!((m.space(), m.focused, m.shown_panes()), (&here, mine, panes), "nothing here moved");
+        assert!(opened(&m, task));
+        m.update(Action::SpaceOpen { space: task_space(task) });
+        assert_eq!(shown_kinds(&m), [talk.clone(), Kind::Terminal]);
+        let new = m.shown_panes().last().copied();
+        assert_eq!(new.and_then(|id| m.pane(id)).and_then(|p| p.cwd.clone()).as_deref(), Some("/w/app"));
+        // On show: beside its conversation, not the pane the user focused there.
+        m.update(Action::Focus { pane: new.unwrap_or_default() });
+        m.update(open(None).sent_by(Origin::Socket));
+        assert_eq!(shown_kinds(&m), [talk, Kind::Terminal, Kind::Terminal]);
+        assert_eq!(m.shown_panes().get(1).copied(), m.focused, "the new one sits beside its conversation");
+        // An empty split adds a pane, as `Split` does, never fills an empty one.
+        let empty = |m: &mut Model| {
+            let before = m.panes.len();
+            m.update(
+                Action::OpenOwned { kind: Kind::Empty, axis: Right, cwd: None, owner: task }.sent_by(Origin::Socket),
+            );
+            m.panes.len() - before
+        };
+        assert_eq!((empty(&mut m), empty(&mut m)), (1, 1));
+        // A gone task's opens nothing.
+        let panes = m.panes.len();
+        m.update(Action::OpenOwned { kind: Kind::Terminal, axis: Right, cwd: None, owner: 99 });
+        assert_eq!(m.panes.len(), panes);
+    }
+
+    /// Off screen, an empty split adds a pane beside an empty one; a terminal fills a lone empty
+    /// pane, as `Split` does, but never an empty one among others.
+    #[test]
+    fn a_tasks_split_behind_fills_only_a_lone_empty_pane_and_never_with_an_empty_one() {
+        let mut m = Model::default();
+        let task = add_task(&mut m, "check the mockup", State::Running);
+        m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
+        let owned = |kind| Action::OpenOwned { kind, axis: Right, cwd: None, owner: task }.sent_by(Origin::Socket);
+        let theirs = |m: &Model| -> Vec<Kind> {
+            let tabs = m.space_tabs(&task_space(task));
+            tabs.into_iter()
+                .flat_map(|at| m.leaves_of(at))
+                .filter_map(|id| m.pane(id).map(|p| p.kind.clone()))
+                .collect()
+        };
+        m.update(owned(Kind::Empty));
+        m.update(owned(Kind::Empty));
+        assert_eq!(theirs(&m), [Kind::Empty, Kind::Empty], "the second split added, not filled");
+        m.update(owned(Kind::Terminal));
+        assert_eq!(theirs(&m).len(), 3, "an empty pane among others is not filled");
     }
 
     /// A task with no workspace open gets one, behind, holding the file; a gone task's opens nothing.

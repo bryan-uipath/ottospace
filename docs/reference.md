@@ -1258,9 +1258,9 @@ A file pane's title (a viewer's, or such a page's) shows its full path on hover;
 opens **Copy path** and **Reveal in Finder**, and for a page **Open in browser** (the default
 browser, outside the sandbox: its videos and scripts run there).
 
-A task's agent's `open_file` opens in that task's workspace: beside its conversation while it is on
-show; else there, behind, the workspace on show untouched, and the task's row says `opened` until
-you go there.
+A task's agent's `open_file`, `split` and `open_repo` open in that task's workspace: beside its
+conversation while it is on show; else there, behind, the workspace on show untouched, and the
+task's row says `opened` until you go there.
 
 - It reads only a regular file (no folder, device or pipe), at most 5 MB ("Too large"); "File not
   found" with the path when it is gone, and the file again when it is back.
