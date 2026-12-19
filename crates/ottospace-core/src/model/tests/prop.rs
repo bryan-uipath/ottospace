@@ -4244,9 +4244,10 @@ fn check(m: &Model) -> Result<(), String> {
     );
     // The agent chip is there exactly while the selected space has a conversation and nothing
     // is in the drawer's place: no conversation open, new task, draft, inspector or
-    // transcript. It is that conversation's, and names its space's place on the row.
+    // transcript (the drawer's: one over the left rail is not in its place, #1115). It is that
+    // conversation's, and names its space's place on the row.
     let busy = m.talk.as_ref().is_some_and(|talk| talk.open) || m.compose.is_some() || m.capture.is_some();
-    let busy = busy || m.inspector.is_some() || m.listen_shown();
+    let busy = busy || m.inspector.is_some() || m.listen.shown;
     let chip = m.agent_chip();
     ensure!(
         chip.is_some() == (m.space_subject(m.space()).is_some() && !busy),
@@ -14195,4 +14196,50 @@ fn asks_message_and_snooze_reach_the_task_shown() {
     run.step(routed(3, r#"{"do":"snooze","task":1,"minutes":60}"#)).unwrap();
     run.step(Action::AskBarConfirm.into()).unwrap();
     assert_eq!(said(&run).as_deref(), Some("Snoozed b"));
+}
+
+/// With tabs in panes, a transcript over the left rail leaves the agent chip: only the drawer's
+/// hides it (#1115). The check counted the left one too.
+#[test]
+fn seed_1962_a_left_transcript_leaves_the_agent_chip() {
+    replay(&[
+        Action::TaskAdd { title: "a".into(), priority: 2, state: State::Running, tab: None, assign: Assign::default() }
+            .sent_by(Origin::User),
+        Action::TaskAdd {
+            title: "b".into(),
+            priority: 1,
+            state: State::NeedsYou,
+            tab: None,
+            assign: Assign::default(),
+        }
+        .sent_by(Origin::User),
+        Action::TaskFromLine {
+            line: "fix zoom #canvas >app p1".into(),
+            known: Known::default(),
+            open: false,
+            body: None,
+            by: None,
+        }
+        .sent_by(Origin::User),
+        Action::SpaceOpen { space: Owner::Task { id: 3 } }.sent_by(Origin::User),
+        set_features(&[
+            "routines",
+            "place_box",
+            "comment_anywhere",
+            "pane_tabs",
+            "diff_comments",
+            "parakeet",
+            "remote",
+            "agents",
+            "later",
+            "desktop_tools",
+            "awake",
+            "cookie_import",
+            "history",
+        ])
+        .sent_by(Origin::System),
+        Action::ListenFixture.sent_by(Origin::System),
+        Action::TalkCycle { delta: 2147483647 }.sent_by(Origin::User),
+    ])
+    .unwrap();
 }
