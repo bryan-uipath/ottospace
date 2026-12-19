@@ -15,6 +15,11 @@ pub use noise::{Keypair, PROLOGUE, Session};
 /// A Curve25519 public key, or a handshake hash: 32 bytes.
 pub type Key = [u8; 32];
 
+/// What an approval is bound to: BLAKE2s of the request's whole payload.
+pub fn digest(payload: &[u8]) -> Key {
+    noise::blake2s(&[b"ottospace-approval", payload])
+}
+
 /// Why a frame, handshake or session failed. Every error but `NotYet` ends its connection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {

@@ -4772,6 +4772,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "ottospace-worker"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "ottospace-agents",
+ "ottospace-core",
+ "ottospace-link",
+ "ottospace-worker-core",
+ "security-framework",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "ottospace-worker-core"
 version = "0.1.0"
 dependencies = [

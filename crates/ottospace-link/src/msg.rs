@@ -246,6 +246,11 @@ pub enum ToMain {
         code: Option<i32>,
         signal: Option<i32>,
     },
+    /// A stopped job's processes the worker found still alive: it never says such a job stopped.
+    Survivors {
+        job: JobId,
+        pids: Vec<u32>,
+    },
     /// A routine's run, bounded: the main checks them before it writes them.
     Artifacts {
         job: JobId,
