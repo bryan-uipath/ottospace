@@ -144,6 +144,7 @@ impl Workspace {
                             reuse: false,
                             at: None,
                             owner: None,
+                            tab: false,
                         };
                         this.dispatch(open, this.input, window, cx);
                     }))

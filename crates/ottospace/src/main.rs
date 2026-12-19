@@ -3041,6 +3041,7 @@ impl Workspace {
                             reuse: true,
                             at: None,
                             owner: None,
+                            tab: false,
                         }),
                         // A build that draws pages: in a pane of ours, as the user asked.
                         (Some(_), ottospace_core::routines::Report::Html) if self.web.running() => users
@@ -4211,7 +4212,7 @@ impl Workspace {
                     failure = Some("open_file: lines count from 1".into());
                     None
                 }
-                Request::OpenFile { path, beside, line, last } => {
+                Request::OpenFile { path, beside, line, last, tab } => {
                     // A task's agent's opens in its workspace (`owner_place`), beside its own panes alone.
                     match viewer::open_refusal(&path)
                         .map_or_else(|| self.model.file_owner(self.caller(pass.as_ref()), beside), Err)
@@ -4229,12 +4230,12 @@ impl Workspace {
                                 && self.web.running()
                                 && collect::read_plain(Path::new(&path), web::MAX_PAGE).is_some() =>
                         {
-                            Some(Action::OpenPage { path, beside, owner })
+                            Some(Action::OpenPage { path, beside, owner, tab })
                         }
                         Ok(owner) => {
                             let at =
                                 line.and_then(|line| ottospace_core::viewer::Lines::new(line, last.unwrap_or(line)));
-                            Some(Action::OpenFile { path, axis: Axis::Right, beside, reuse: false, at, owner })
+                            Some(Action::OpenFile { path, axis: Axis::Right, beside, reuse: false, at, owner, tab })
                         }
                     }
                 }

@@ -77,6 +77,7 @@ const CALLS: Array<(client: Client) => Promise<unknown>> = [
   (c) => c.openRepo({ path: "/Users/me/code/app", axis: "down" }),
   (c) => c.openFile({ path: "/Users/me/code/app/README.md", beside: 3 }),
   (c) => c.openFile({ path: "/Users/me/code/app/src/main.rs", line: 12, last: 14 }),
+  (c) => c.openFile({ path: "/Users/me/code/app/notes.md", tab: true }),
   (c) => c.repoAdd({ path: "/Users/me/code/app" }),
   (c) =>
     c.taskAdd({

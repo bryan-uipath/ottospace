@@ -401,7 +401,7 @@ export class Client {
    * A file, read only, in a viewer pane beside `beside` (default: the focused pane). `path` is absolute.
    * `line` (from 1), to `last`: those lines marked and in view; a viewer of the file in that tab goes there.
    */
-  openFile(args: { path: string; beside?: number; line?: number; last?: number }): Promise<Snapshot> {
+  openFile(args: { path: string; beside?: number; line?: number; last?: number; tab?: boolean }): Promise<Snapshot> {
     return this.snapshot({ cmd: "open_file", ...args });
   }
   async taskAdd(args: TaskAddArgs): Promise<TaskReply> {

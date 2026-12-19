@@ -249,7 +249,8 @@ pub enum Request {
     /// names a regular file; the viewer reloads it when it changes. Nothing is ever written.
     /// `line` (from 1), to `last` if given: those lines marked and in view; a viewer of the file
     /// in that tab goes there instead of a new one. With a task's pass: in its workspace, never
-    /// switched to (`Model::owner_place`); `beside` then a pane of it.
+    /// switched to (`Model::owner_place`); `beside` then a pane of it. `tab` (`pane_tabs`): a pane
+    /// tab in `beside`'s place, else in a file's or page's there; none, a split.
     OpenFile {
         path: String,
         #[serde(default)]
@@ -258,6 +259,8 @@ pub enum Request {
         line: Option<u32>,
         #[serde(default)]
         last: Option<u32>,
+        #[serde(default)]
+        tab: bool,
     },
     /// Opens a terminal in a listed repository or worktree, by its `path` from `state.repos`.
     /// With a task's pass: in its workspace, as `split`'s.

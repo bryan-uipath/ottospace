@@ -515,6 +515,7 @@ mod tests {
             reuse: false,
             at,
             owner: None,
+            tab: false,
         });
         m.update(Action::ViewerKey { key: "g".into() });
         assert_eq!(m.viewer_pending().as_deref(), Some("g"));

@@ -1113,6 +1113,7 @@ impl Workspace {
                             reuse,
                             at: None,
                             owner: None,
+                            tab: false,
                         };
                         self.dispatch(open, Origin::User, window, cx);
                     }
@@ -1155,6 +1156,7 @@ impl Workspace {
             reuse: false,
             at: None,
             owner: None,
+            tab: false,
         };
         self.dispatch(open, Origin::User, window, cx);
         cx.notify();
@@ -4071,6 +4073,7 @@ impl Workspace {
                 reuse: false,
                 at: None,
                 owner: None,
+                tab: false,
             }
         } else {
             let pictures = checked.into_iter().map(|(_, real)| real).collect();

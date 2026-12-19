@@ -1286,6 +1286,9 @@ conversation while it is on show (`open_file`'s `beside` or `split`'s `pane` nam
 there instead); else there, behind, the workspace on show untouched, and the
 task's row says `opened` until you go there.
 
+`open_file` with `tab` (Tabs in panes on) opens a tab of a pane instead of a new pane: `beside`'s,
+else the first pane there showing a file or page. An agent's several summaries share one pane.
+
 - It reads only a regular file (no folder, device or pipe), at most 5 MB ("Too large"); "File not
   found" with the path when it is gone, and the file again when it is back.
 - It reloads when the file changes on disk (looked at twice a second, read once the change has

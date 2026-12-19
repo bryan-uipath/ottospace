@@ -2127,12 +2127,14 @@ const MAKERS: &[Make] = &[
             .coin()
             .then(|| crate::viewer::Lines { first: g.rng.below(400) as u32, last: g.rng.below(400) as u32 }),
         owner: g.rng.coin().then(|| g.task()),
+        tab: g.rng.coin(),
     },
     |g| Action::OpenDiff { path: g.file_path(), beside: g.rng.coin().then(|| g.pane()) },
     |g| Action::OpenPage {
         path: g.file_path(),
         beside: g.rng.coin().then(|| g.pane()),
         owner: g.rng.coin().then(|| g.task()),
+        tab: g.rng.coin(),
     },
     |g| Action::ViewerKey { key: g.name(VIEWER_KEYS) },
     |g| {
@@ -9660,11 +9662,12 @@ fn every_action_can_be_written_as_code() {
         reuse: false,
         at: Some(lines),
         owner: None,
+        tab: false,
     };
     assert_eq!(
         code(&file.sent_by(Origin::User)),
         "Action::OpenFile { path: \"/a\".into(), axis: Axis::Right, beside: None, reuse: false, \
-         at: Some(crate::viewer::Lines { first: 3, last: 9 }), owner: None }.sent_by(Origin::User)"
+         at: Some(crate::viewer::Lines { first: 3, last: 9 }), owner: None, tab: false }.sent_by(Origin::User)"
     );
     // The helpers its output calls for actions read from files build them again.
     let work = serde_json::to_string(&progress::Work::default()).expect("work is JSON");
@@ -10331,6 +10334,7 @@ fn seed_1010_a_picture_zoomed_from_no_size_stays_fitted() {
             reuse: true,
             at: None,
             owner: None,
+            tab: false,
         }
         .sent_by(Origin::User),
         Action::ViewerRead { pane: 4, path: "/w/notes.txt".into(), read: picture }.sent_by(Origin::System),
@@ -12044,6 +12048,7 @@ fn seed_835_nothing_opens_in_a_closing_workspace() {
                 reuse: true,
                 at: None,
                 owner: None,
+                tab: false,
             },
         ),
     ])
@@ -12399,6 +12404,7 @@ fn seed_26930_a_viewers_count_goes_when_the_sidebar_overlay_takes_the_keyboard()
                 reuse: false,
                 at: Some(crate::viewer::Lines { first: 351, last: 111 }),
                 owner: None,
+                tab: false,
             },
         ),
         by(Origin::Socket, Action::ViewerKey { key: "g".into() }),
@@ -13276,6 +13282,7 @@ fn seed_13_a_file_opened_beside_a_tab_kept_behind_shows_that_tab_first() {
             reuse: true,
             at: None,
             owner: None,
+            tab: false,
         }
         .sent_by(Origin::User),
     ])
