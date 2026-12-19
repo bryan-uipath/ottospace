@@ -166,12 +166,15 @@ const TOOLS: [Tool; 23] = [
     },
     Tool {
         name: "task_evidence",
-        about: "Attach a test log, screenshot or demo to your task; no path lists it.",
+        about: "Attach proof: before/after shots, test log, HTML diagram; none lists.",
         cmd: Some("task_evidence"),
         args: &[
-            ("path", "string", "absolute, in checkout or $TMPDIR", false),
-            ("kind", "string", "tests, screenshot or demo", false),
+            ("path", "string", "checkout or $TMPDIR", false),
+            ("kind", "string", "tests|screenshot|demo|html|snippet", false),
             ("summary", "string", "one line", false),
+            ("subject", "string", "newer replaces", false),
+            ("role", "string", "before|after", false),
+            ("text", "string", "snippet, ≤6 lines", false),
         ],
     },
     Tool {
@@ -743,8 +746,9 @@ mod tests {
                 .iter()
                 .map(|(name, kind, _, _)| {
                     let value = match *kind {
-                        // An evidence kind is one of three words.
+                        // An evidence kind and role are words of their own.
                         _ if *name == "kind" => json!("tests"),
+                        _ if *name == "role" => json!("after"),
                         "integer" => json!(1),
                         "boolean" => json!(true),
                         "ids" => json!([1]),
@@ -771,6 +775,6 @@ mod tests {
         }
         assert_eq!(std::fs::read_to_string(&path).unwrap_or_default(), list, "UPDATE_FIXTURE=1 cargo test mcp");
         let compact = json!({ "tools": tools() }).to_string();
-        assert!(compact.len() < 8500, "{} bytes of tool definitions", compact.len());
+        assert!(compact.len() < 8800, "{} bytes of tool definitions", compact.len());
     }
 }

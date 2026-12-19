@@ -365,10 +365,14 @@ pub enum Request {
         body: Option<String>,
     },
     /// A task's verification evidence. With `path`: attaches that file (absolute, in the task's
-    /// checkout or `$TMPDIR`) as `kind` (`tests`, `screenshot`, `demo`) with a one-line `summary`;
-    /// ottospace keeps a copy and the checkout's commit. Without: lists the task's, each
-    /// with its `status` (`current`, `stale`, `missing`, `unknown`). A task's agent names no `id`
-    /// (its pass says it); anyone else names one. Reply: `{"ok":true,"evidence":..}`, not the state.
+    /// checkout or `$TMPDIR`) as `kind` (`tests`, `screenshot`, `demo`, `html`) with a one-line
+    /// `summary`; a `snippet` is its `text` instead (at most 6 lines); `subject` (a short name: a
+    /// newer of it replaces it) and `role` (`before`, `after`: one tile once both are there).
+    /// ottospace keeps a copy and the checkout's commit; the reply says where it landed on the
+    /// task's shelf (`shelf`: `shown`, `held`, `hidden`, `stale`) and what it `replaced`. Without
+    /// either: lists the task's, each with its `status` (`current`, `stale`, `missing`, `unknown`),
+    /// and the `shelf`. A task's agent names no `id` (its pass says it); anyone else names one.
+    /// Reply: `{"ok":true,"evidence":..}`, not the state.
     TaskEvidence {
         #[serde(default)]
         id: Option<TaskId>,
@@ -378,6 +382,12 @@ pub enum Request {
         kind: Option<ottospace_core::evidence::Kind>,
         #[serde(default)]
         summary: Option<String>,
+        #[serde(default)]
+        subject: Option<String>,
+        #[serde(default)]
+        role: Option<ottospace_core::evidence::Role>,
+        #[serde(default)]
+        text: Option<String>,
     },
     /// Collapses or expands a heading of the Tasks section: `needs_you`, `running`, `snoozed`,
     /// `later`, `done`, `sessions`.

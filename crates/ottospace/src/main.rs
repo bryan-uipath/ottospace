@@ -4104,8 +4104,9 @@ impl Workspace {
                     self.file_when_read(Filing::Line { open, body, by }, line, reply);
                     continue;
                 }
-                Request::TaskEvidence { id, path, kind, summary } => {
-                    self.serve_evidence(evidence::Ask { id, path, kind, summary }, pass.as_ref(), reply, window, cx);
+                Request::TaskEvidence { id, path, kind, summary, subject, role, text } => {
+                    let ask = evidence::Ask { id, path, kind, summary, subject, role, text };
+                    self.serve_evidence(ask, pass.as_ref(), reply, window, cx);
                     continue;
                 }
                 Request::TaskAdd { title, .. } if title.chars().count() > MAX_TITLE => {

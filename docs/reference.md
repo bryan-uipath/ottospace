@@ -837,13 +837,17 @@ Design: [capture.md](ai/capture.md).
 ## Task evidence
 
 A task's agent attaches what it verified, for your review: `task_evidence` (MCP tool, or
-`ottospace ctl`) with an absolute `path`, a `kind` and a one-line `summary`.
+`ottospace ctl`) with an absolute `path`, a `kind` and a one-line `summary`. Its instructions ask it
+to, before ending a turn that changed what you see or with a question: you need not ask for a
+before/after or a diagram.
 
 | Kind | Files |
 |---|---|
 | `tests` | a test run's output: `.txt`, `.log`, `.json`, `.jsonl`, `.xml`, `.md` |
 | `screenshot` | `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp` |
 | `demo` | `.mp4`, `.mov`, `.webm`, `.gif` |
+| `html` | `.html`, `.htm`: a self-contained page, a diagram of the change or of a decision |
+| `snippet` | no file: its `text`, at most 6 lines and 600 bytes |
 
 - **Where from**: a file in the task's checkout or `$TMPDIR` (links followed), at most 50 MB, never in
   ottospace's own folder. A task's agent reaches only its own task.
@@ -853,6 +857,16 @@ A task's agent attaches what it verified, for your review: `task_evidence` (MCP 
 - **Status**, when listed: `current` (the checkout's tracked files are as they were when
   attached: a commit of exactly them keeps it current), `stale` (they changed since), `missing` (its
   copy is gone), `unknown` (git could not say).
+- **Subject and role**: `subject` names what a piece is of (`chart`); a newer of the same kind,
+  subject and role replaces it. `role` (`before`, `after`) pairs a screenshot or demo with its other
+  half.
+- **Verdict**: for `tests`, the counts read from the log's last cargo or nextest summary, never the
+  agent's words.
+- **Shelf**: what the task's brief shows of it, picked by the core (`evidence::shelf`): a picture (a
+  before/after pair, else a demo, else a screenshot), the newest test verdict (failing leads), one
+  HTML page and one snippet, only those still current; stale ones are counted. The reply to an
+  attach says where it landed (`shown`, `held`, `hidden`, `stale`). Design:
+  [proof-shelf.md](ai/proof-shelf.md).
 
 ## Bug reports
 
@@ -2478,6 +2492,7 @@ first brainstorm:
 - [code-city/kinds.md](ai/code-city/kinds.md): a building's roof cap by its file's kind. Built.
 - [file-viewer.md](ai/file-viewer.md): the read-only file viewer pane, and what comes after it (the markdown pass, the explorer, comments).
 - [review/plan.md](ai/review/plan.md): reviewing a change (design): a checkout's PR diff from its merge base, seen as the city's changes layer, a change list ordered for reading, and a diff mode of the viewer.
+- [proof-shelf.md](ai/proof-shelf.md): a task's agent attaches proof as it works (before/after, the test verdict, a diagram, a snippet), and the task's brief shows the few pieces that matter. In: the API and the shelf's rules.
 - [bug-reporter.md](ai/bug-reporter.md): marking a bug in ottospace's own window and handing it to an agent.
 - [fill-display.md](ai/fill-display.md): the window over the menu bar and the Dock (⌃⌘F, the green button): what macOS does, measured, and what is left to check by hand.
 - [sneak-apps.md](ai/sneak-apps.md): sneak labels that press controls inside the focused app pane, and why agents still cannot.

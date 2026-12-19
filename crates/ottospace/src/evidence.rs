@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::Sender;
 
 use gpui::{Context, Window};
-use ottospace_core::evidence::{self, Kind, Proof};
+use ottospace_core::evidence::{self, Kind, Proof, Role};
 use ottospace_core::tasks::{Caller, TaskId};
 use ottospace_core::{Action, Origin};
 use serde_json::{Value, json};
@@ -21,6 +21,10 @@ pub(crate) struct Ask {
     pub(crate) path: Option<String>,
     pub(crate) kind: Option<Kind>,
     pub(crate) summary: Option<String>,
+    pub(crate) subject: Option<String>,
+    pub(crate) role: Option<Role>,
+    /// A snippet's lines, in place of a path.
+    pub(crate) text: Option<String>,
 }
 
 /// What an attach found: the copy's name and the checkout's commit and tree.
@@ -30,6 +34,7 @@ struct Copied {
     commit: Option<String>,
     dirty: bool,
     tree: Option<String>,
+    verdict: Option<evidence::Verdict>,
 }
 
 impl Workspace {
@@ -56,23 +61,47 @@ impl Workspace {
             Err(why) => return drop(reply.send(control::error(why))),
         };
         let checkout = self.model.task_worktree(task).map(PathBuf::from);
-        let Some(path) = ask.path else {
+        let (path, text) = (ask.path, ask.text);
+        if path.is_none() && text.is_none() {
             let kept: Vec<Proof> = self.model.evidence.of(task).cloned().collect();
             let list = cx.background_executor().spawn(async move { list(task, &kept, checkout.as_deref(), &dir) });
             cx.background_executor().spawn(async move { drop(reply.send(list.await)) }).detach();
             return;
-        };
+        }
         let (Some(kind), Some(summary)) = (ask.kind, ask.summary) else {
-            return drop(reply.send(control::error("attaching takes kind and summary with path")));
+            return drop(
+                reply.send(control::error("attaching takes kind and summary with path (or a snippet's text)")),
+            );
         };
-        let name = Path::new(&path).file_name().and_then(|n| n.to_str()).unwrap_or_default().to_string();
-        if let Some(why) = evidence::refusal(kind, &name, &summary) {
+        // A snippet is its text, kept as a file; anything else a file.
+        let source = match (kind, path, text) {
+            (Kind::Snippet, None, Some(text)) => snippet_refusal(&text).map_or(Ok(Source::Text(text)), Err),
+            (Kind::Snippet, ..) => Err("a snippet is its text, no path".to_string()),
+            (_, Some(path), None) => Ok(Source::File(path)),
+            _ => Err(format!("{} takes a path, no text", json!(kind).as_str().unwrap_or_default())),
+        };
+        let source = match source {
+            Ok(source) => source,
+            Err(why) => return drop(reply.send(control::error(&why))),
+        };
+        let name = match &source {
+            Source::File(path) => Path::new(path).file_name().and_then(|n| n.to_str()).unwrap_or_default().to_string(),
+            Source::Text(_) => "snippet.txt".into(),
+        };
+        let (subject, role) = (ask.subject, ask.role);
+        if let Some(why) = evidence::refusal(kind, &name, &summary, subject.as_deref(), role) {
             return drop(reply.send(control::error(&why)));
         }
         let home = config::get().home.clone();
         let at = now_ms();
         let work = cx.background_executor().spawn(async move {
-            let copied = attach(&path, checkout.as_deref(), home.as_deref(), &dir, at)?;
+            let mut copied = match source {
+                Source::File(path) => attach(&path, checkout.as_deref(), home.as_deref(), &dir, at)?,
+                Source::Text(text) => keep_text(&text, &dir, at)?,
+            };
+            if kind == Kind::Tests {
+                copied.verdict = verdict_of(&dir.join(&copied.file));
+            }
             let (commit, dirty) = checkout.as_deref().map(commit).unwrap_or_default();
             let tree = checkout.as_deref().and_then(tree);
             Ok::<_, String>(Copied { commit, dirty, tree, ..copied })
@@ -91,13 +120,19 @@ impl Workspace {
                 file: copied.file,
                 commit: copied.commit,
                 dirty: copied.dirty,
-                tree: copied.tree,
+                tree: copied.tree.clone(),
                 at,
                 created: None,
+                subject,
+                role,
+                verdict: copied.verdict,
             };
             let file = proof.file.clone();
             let answer = this.update_in(cx, |this, window, cx| {
                 let error = this.error.clone();
+                // Before it is added: the oldest may go to make room.
+                let old: Vec<Proof> = this.model.evidence.of(task).cloned().collect();
+                let replaced = evidence::replaces(&old, &proof);
                 this.dispatch(Action::EvidenceAdd { proof: Box::new(proof) }, Origin::Socket, window, cx);
                 let kept = this.model.evidence.of(task).find(|p| p.file == file).cloned();
                 let dir = config::evidence_dir().map(|dir| dir.join(task.to_string())).unwrap_or_default();
@@ -105,7 +140,15 @@ impl Workspace {
                 let unsaved = this.error.as_ref().filter(|e| this.error != error && e.starts_with("evidence:"));
                 match (kept, unsaved) {
                     (Some(_), Some(why)) => control::error(&format!("{why}: kept until ottospace quits, not saved")),
-                    (Some(p), None) => json!({ "ok": true, "evidence": row(&p, &dir, None, true) }).to_string(),
+                    (Some(p), None) => {
+                        // Where it landed, against the tree it was just checked on.
+                        let kept: Vec<Proof> = this.model.evidence.of(task).cloned().collect();
+                        let pieces = statuses(&kept, &dir, copied.tree.as_deref());
+                        let place = evidence::place(&pieces, &evidence::shelf(&pieces), p.n);
+                        let mut row = row(&p, &dir, None);
+                        (row["shelf"], row["replaced"]) = (json!(place), json!(replaced));
+                        json!({ "ok": true, "evidence": row }).to_string()
+                    }
                     // Refused (its task gone meanwhile): its copy goes.
                     (None, _) => {
                         let _ = std::fs::remove_file(dir.join(&file));
@@ -123,19 +166,106 @@ impl Workspace {
 fn list(task: TaskId, kept: &[Proof], checkout: Option<&Path>, dir: &Path) -> String {
     let head = checkout.and_then(child::git_head);
     let now = kept.iter().any(|p| p.tree.is_some()).then(|| checkout.and_then(tree)).flatten();
-    let rows: Vec<Value> = kept.iter().map(|p| row(p, dir, now.as_deref(), false)).collect();
-    json!({ "ok": true, "task": task, "head": head, "evidence": rows }).to_string()
+    let pieces = statuses(kept, dir, now.as_deref());
+    let rows: Vec<Value> = pieces.iter().map(|&(p, status)| row(p, dir, Some(status))).collect();
+    let shelf = evidence::shelf(&pieces);
+    json!({ "ok": true, "task": task, "head": head, "evidence": rows, "shelf": shelf }).to_string()
+}
+
+/// Each piece with its status against `tree`.
+fn statuses<'a>(kept: &'a [Proof], dir: &Path, tree: Option<&str>) -> Vec<(&'a Proof, evidence::Status)> {
+    kept.iter().map(|p| (p, p.status(tree, dir.join(&p.file).is_file()))).collect()
+}
+
+/// Where an attach's bytes come from.
+enum Source {
+    File(String),
+    Text(String),
+}
+
+/// Why a snippet's text is refused: a few lines, not a file's worth.
+fn snippet_refusal(text: &str) -> Option<String> {
+    let (lines, bytes) = (text.lines().count(), text.len());
+    let too_much = lines > evidence::MAX_SNIPPET_LINES || bytes > evidence::MAX_SNIPPET_BYTES;
+    let fault = if text.trim().is_empty() {
+        "the snippet is empty".to_string()
+    } else if too_much {
+        format!(
+            "a snippet is at most {} lines and {} bytes: attach a file as tests",
+            evidence::MAX_SNIPPET_LINES,
+            evidence::MAX_SNIPPET_BYTES
+        )
+    } else {
+        return None;
+    };
+    Some(fault)
+}
+
+/// A snippet kept as its own file, as an attached one is.
+fn keep_text(text: &str, dir: &Path, at: u64) -> Result<Copied, String> {
+    static SEQ: AtomicU32 = AtomicU32::new(0);
+    let file = format!("{at}-s{}.txt", SEQ.fetch_add(1, Ordering::Relaxed));
+    copy(&mut text.as_bytes(), dir, &file).map_err(|err| format!("evidence: could not keep the snippet: {err}"))?;
+    Ok(Copied { name: "snippet.txt".into(), file, commit: None, dirty: false, tree: None, verdict: None })
+}
+
+/// The counts a test log ends with, read from its last 64 KB: cargo's `test result: ok. 812 passed;
+/// 0 failed` (each binary's, added up) or nextest's `Summary [..] 812 tests run: 810 passed, 2 failed`.
+fn verdict_of(log: &Path) -> Option<evidence::Verdict> {
+    use std::io::{Seek, SeekFrom};
+    let mut file = std::fs::File::open(log).ok()?;
+    let len = file.metadata().ok()?.len();
+    file.seek(SeekFrom::Start(len.saturating_sub(64 << 10))).ok()?;
+    let mut tail = Vec::new();
+    file.take(64 << 10).read_to_end(&mut tail).ok()?;
+    verdict_in(&String::from_utf8_lossy(&tail))
+}
+
+fn verdict_in(tail: &str) -> Option<evidence::Verdict> {
+    // Colour codes out: `\x1b[32m812\x1b[0m passed` reads as `812 passed`.
+    let mut plain = String::with_capacity(tail.len());
+    let mut chars = tail.chars();
+    while let Some(c) = chars.next() {
+        if c == '\x1b' {
+            chars.by_ref().find(|c| c.is_ascii_alphabetic());
+        } else {
+            plain.push(c);
+        }
+    }
+    // "12 passed" in "…; 12 passed; 0 failed": the number before each word.
+    let count = |line: &str, word: &str| -> Option<u32> {
+        let at = line.find(&format!(" {word}"))?;
+        line[..at].rsplit(|c: char| !c.is_ascii_digit()).next()?.parse().ok()
+    };
+    // nextest's summary, the last one, says it all: `1 test run` or `812 tests run`, and a test
+    // that timed out or could not start failed too.
+    let summary = |l: &&str| l.contains("Summary [") && (l.contains(" test run:") || l.contains(" tests run:"));
+    if let Some(line) = plain.lines().rev().find(summary) {
+        let passed = count(line, "passed")?;
+        let failed = ["failed", "timed out", "exec failed"].iter().filter_map(|w| count(line, w)).sum();
+        return Some(evidence::Verdict { passed, failed });
+    }
+    // cargo's, each binary's, added up; a line cut short or not cargo's says nothing.
+    let mut sum = evidence::Verdict { passed: 0, failed: 0 };
+    let mut any = false;
+    for line in plain.lines().filter(|l| l.trim_start().starts_with("test result: ")) {
+        let (passed, failed) = (count(line, "passed")?, count(line, "failed")?);
+        sum = evidence::Verdict { passed: sum.passed.checked_add(passed)?, failed: sum.failed.checked_add(failed)? };
+        any = true;
+    }
+    any.then_some(sum)
 }
 
 /// A record as a reply gives it: where its copy is and, listed, its status.
-fn row(p: &Proof, dir: &Path, tree: Option<&str>, attached: bool) -> Value {
+fn row(p: &Proof, dir: &Path, status: Option<evidence::Status>) -> Value {
     let copy = dir.join(&p.file);
     let mut row = json!({
         "n": p.n, "kind": p.kind, "summary": p.summary, "name": p.name, "path": copy,
         "commit": p.commit, "dirty": p.dirty, "at": p.at,
+        "subject": p.subject, "role": p.role, "verdict": p.verdict,
     });
-    if !attached {
-        row["status"] = json!(p.status(tree, copy.is_file()));
+    if let Some(status) = status {
+        row["status"] = json!(status);
     }
     row
 }
@@ -169,7 +299,7 @@ fn attach(path: &str, checkout: Option<&Path>, home: Option<&Path>, dir: &Path, 
     let copied = copy(&mut opened.take(evidence::MAX_BYTES + 1), dir, &file);
     match copied.map_err(|err| format!("evidence: could not copy {path}: {err}"))? {
         n if n > evidence::MAX_BYTES => Err(too_big()),
-        _ => Ok(Copied { name, file, commit: None, dirty: false, tree: None }),
+        _ => Ok(Copied { name, file, commit: None, dirty: false, tree: None, verdict: None }),
     }
 }
 
@@ -332,6 +462,38 @@ mod tests {
         assert!(!seen.contains(&out));
         git(at, &["commit", "-q", "-m", "z"]);
         assert_eq!(super::tree(at).unwrap(), out);
+    }
+
+    #[test]
+    fn a_verdict_is_read_from_cargos_or_nextests_summary() {
+        use ottospace_core::evidence::Verdict;
+        let cargo = "running 3 tests\ntest result: ok. 3 passed; 0 failed; 0 ignored\n\
+            test result: FAILED. 9 passed; 2 failed; 1 ignored; 0 measured\n";
+        assert_eq!(super::verdict_in(cargo), Some(Verdict { passed: 12, failed: 2 }));
+        let nextest = "        PASS [ 0.4s] a\n     Summary [  14.4s] 812 tests run: 810 passed, 2 failed, 3 skipped\n";
+        assert_eq!(super::verdict_in(nextest), Some(Verdict { passed: 810, failed: 2 }));
+        let clean = "     Summary [  1.0s] 5 tests run: 5 passed, 487 skipped\n";
+        assert_eq!(super::verdict_in(clean), Some(Verdict { passed: 5, failed: 0 }));
+        assert_eq!(super::verdict_in("all good, 12 passed"), None, "no summary line: no verdict");
+        let one = "     Summary [  1.0s] 1 test run: 0 passed, 1 failed, 0 skipped\n";
+        assert_eq!(super::verdict_in(one), Some(Verdict { passed: 0, failed: 1 }));
+        let hung = "     Summary [  9.0s] 3 tests run: 1 passed, 1 timed out, 1 exec failed, 0 skipped\n";
+        assert_eq!(super::verdict_in(hung), Some(Verdict { passed: 1, failed: 2 }));
+        let colour = "     Summary [  1.0s] 2 tests run: \x1b[32m1\x1b[0m passed, \x1b[31m1\x1b[0m failed\n";
+        assert_eq!(super::verdict_in(colour), Some(Verdict { passed: 1, failed: 1 }));
+        assert_eq!(super::verdict_in("test result: FAILED. 12 passed;\n"), None, "cut short");
+        assert_eq!(super::verdict_in("test result: pending\n"), None);
+        let huge = "test result: ok. 4294967295 passed; 0 failed\ntest result: ok. 1 passed; 0 failed\n";
+        assert_eq!(super::verdict_in(huge), None, "too many to count");
+    }
+
+    #[test]
+    fn a_snippet_is_a_few_lines() {
+        assert_eq!(super::snippet_refusal("if status == 429 {\n  retry()\n}\n"), None);
+        assert!(super::snippet_refusal(" \n").is_some());
+        assert!(super::snippet_refusal(&"x\n".repeat(7)).is_some());
+        assert!(super::snippet_refusal("1\n2\n3\n4\n5\n6\n \n ").is_some(), "blank lines count");
+        assert!(super::snippet_refusal(&"x".repeat(601)).is_some());
     }
 
     #[test]
