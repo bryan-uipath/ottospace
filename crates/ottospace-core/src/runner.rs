@@ -113,6 +113,8 @@ pub struct SignIn {
     pub config_dir: &'static str,
     /// The store's JSON: `{<key>: {"accessToken": "...", "expiresAt": <ms>}}`.
     pub key: &'static str,
+    /// Variables that carry a sign-in: removed from what a worker runs, so none reaches a tool.
+    pub env: &'static [&'static str],
 }
 
 /// How a runner takes an MCP server for one run, and lets its read-only tools run unasked.
@@ -349,6 +351,12 @@ const CLAUDE: RunnerSpec = RunnerSpec {
             file: ".credentials.json",
             config_dir: ".claude",
             key: "claudeAiOauth",
+            env: &[
+                "CLAUDE_CODE_OAUTH_TOKEN",
+                "CLAUDE_CODE_OAUTH_REFRESH_TOKEN",
+                "ANTHROPIC_API_KEY",
+                "ANTHROPIC_AUTH_TOKEN",
+            ],
         },
         // `--tools <tools...>` "built-in tools to make available" (2.1.353); probed: its `init`
         // then lists those alone.

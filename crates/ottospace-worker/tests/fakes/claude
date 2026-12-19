@@ -25,6 +25,12 @@ if [ -n "$FAKE_KIDS" ]; then
 fi
 # The config folder it was given: the worker's own, never the user's.
 printf '%s' "$CLAUDE_CONFIG_DIR" >"$FAKE_DIR/config_dir"
+# A new session's file, where the real one keeps it.
+prev=
+for a in "$@"; do
+  if [ "$prev" = "--session-id" ]; then mkdir -p "$CLAUDE_CONFIG_DIR/projects/p" && : >"$CLAUDE_CONFIG_DIR/projects/p/$a.jsonl"; fi
+  prev=$a
+done
 # What a tool's process would inherit.
 sh -c env >"$FAKE_DIR/child_env"
 if [ -f .claude/settings.json ]; then

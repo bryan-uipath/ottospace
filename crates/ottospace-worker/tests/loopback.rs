@@ -140,6 +140,8 @@ impl World {
         c.env("OTTOSPACE_HOME", self.home()).env("OTTOSPACE_E2E", "1");
         c.env("FAKE_DIR", self.dir.0.join("fake")).env("FAKE_FIXTURES", self.dir.0.join("fixtures"));
         c.env("AGENTS_FAKES", agents).env("OTTOSPACE_SIGN_IN", self.dir.0.join("fake/sign-in.json"));
+        // A sign-in in the worker's own environment: never passed on to a job.
+        c.env("CLAUDE_CODE_OAUTH_TOKEN", "parent-token").env("ANTHROPIC_API_KEY", "parent-key");
         if self.kids {
             c.env("FAKE_KIDS", "1").env("FAKE_SHED", "1");
         }
@@ -217,7 +219,7 @@ impl World {
 
     fn grant(&self, offline_limit: u64) {
         self.policy(&format!(
-            r#"{{"folders":[{{"alias":"app","path":"{}","write":true}}],"offline_limit":{offline_limit}}}"#,
+            r#"{{"folders":[{{"alias":"app","path":"{}","write":true}}],"main_approves_shell":true,"offline_limit":{offline_limit}}}"#,
             self.work.display()
         ));
     }
@@ -435,7 +437,8 @@ fn pairing_a_job_reconnect_and_resume() {
     let given = std::fs::read_to_string(user.join(".credentials.json")).unwrap();
     assert!(given.contains("user-at") && !given.contains("user-rt"), "{given}");
     let env = std::fs::read_to_string(w.dir.0.join("fake/child_env")).unwrap();
-    assert!(!env.contains("user-at") && !env.contains("OAUTH"), "a tool's process inherits no token");
+    let leaked = ["user-at", "OAUTH", "parent-token", "parent-key"].iter().any(|t| env.contains(t));
+    assert!(!leaked, "a tool's process inherits no token: {env}");
     let argv = std::fs::read_to_string(w.dir.0.join("fake/argv")).unwrap();
     assert!(argv.lines().any(|a| a == "--disable-slash-commands"), "{argv}");
     // Its tools: files, questions, the network (on by default), the shell (the main approves each
@@ -506,6 +509,9 @@ fn pairing_a_job_reconnect_and_resume() {
     let session = after(&first, "--session-id").expect("a new job's session id");
     conn.send(&ToWorker::Stop { job: job.clone() });
     conn.until(|m| matches!(m, ToMain::Exited { .. }), 10);
+    // Signed in on its own meanwhile: the resumed job keeps the folder holding its session.
+    let own = w.dir.0.join("home/worker/runners/claude");
+    std::fs::write(own.join(".credentials.json"), "{}").unwrap();
     conn.send(&ToWorker::Resume { job: job.clone() });
     conn.until(|m| matches!(m, ToMain::Accepted { .. }), 10);
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -513,6 +519,8 @@ fn pairing_a_job_reconnect_and_resume() {
         let argv = std::fs::read_to_string(w.dir.0.join("fake/argv")).unwrap_or_default();
         if argv.contains("--resume") {
             assert_eq!(after(&argv, "--resume"), Some(session), "the session it started");
+            let config = std::fs::read_to_string(w.dir.0.join("fake/config_dir")).unwrap();
+            assert_eq!(Path::new(&config), user, "the folder holding its session");
             break;
         }
         assert!(Instant::now() < deadline, "resumed with --resume: {argv}");

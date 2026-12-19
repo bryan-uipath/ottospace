@@ -591,7 +591,9 @@ impl Worker<'_> {
                 // Its config folder the worker's own, signed in (`signin`): never the user's
                 // settings, never a token in the job's environment.
                 let r = runner(&j.spec.runner).ok_or_else(|| std::io::Error::other("no runner"))?;
-                let (var, dir) = signin::config(self.home, r, now).map_err(std::io::Error::other)?;
+                let session = resume.then_some(j.session.as_str());
+                let (var, dir) = signin::config(self.home, r, now, session).map_err(std::io::Error::other)?;
+                signin::scrub(&mut command, r);
                 command.env(var, dir);
                 // The job's mark: every process it starts inherits it on fd 4 (`tree`). The
                 // worker holds it only until the spawn, so no sweep of the job finds the worker.
