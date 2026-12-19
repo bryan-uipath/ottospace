@@ -1541,6 +1541,7 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::CookieImportSource { index: g.index(3) },
     |g| Action::CookieImportTick { site: g.rng.pick(&["github.com", "example.com", "evil.com"]).to_string() },
+    |_| Action::CookieImportTickShown,
     |_| Action::CookieImportGo,
     |g| {
         use crate::cookie_import::{Row, SameSite};
@@ -4434,6 +4435,11 @@ fn check(m: &Model) -> Result<(), String> {
         (Some(("clone", field)), None, None, ..) => {
             m.palette.is_none() && m.clone.as_ref().is_some_and(|d| std::ptr::eq(field, &d.query))
         }
+        (Some(("cookie", field)), None, None, ..) => {
+            m.palette.is_none()
+                && m.clone.is_none()
+                && m.cookie_import.as_ref().is_some_and(|d| std::ptr::eq(field, &d.filter))
+        }
         (Some(("inspector", field)), None, None, ..) => {
             m.inspector.as_ref().is_some_and(|i| i.filtering && std::ptr::eq(field, &i.filter))
         }
@@ -4449,6 +4455,8 @@ fn check(m: &Model) -> Result<(), String> {
             _ if m.slot_words().is_some() => true,
             Mode::Mark => renaming.is_some(),
             Mode::Pick | Mode::Palette | Mode::Clone | Mode::Inspect => true,
+            // The import dialog's filter, over the modes under it.
+            mode if m.cookie_import.is_some() => !matches!(mode, Mode::Sneak | Mode::Confirm | Mode::Annotate),
             // The new-task box's line, unless the user's editor has it.
             Mode::Compose => !m.edits_compose(),
             // A bug report's comment, over any capture's note.

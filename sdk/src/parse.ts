@@ -2691,6 +2691,7 @@ function cookieImportDrawn(value: unknown, at: string): CookieImportDrawn {
     sources: num(o.sources, `${at}.sources`),
     source: num(o.source, `${at}.source`),
     sites: num(o.sites, `${at}.sites`),
+    shown: num(o.shown, `${at}.shown`),
     ticked: num(o.ticked, `${at}.ticked`),
     said: orNull(str)(o.said, `${at}.said`),
   };

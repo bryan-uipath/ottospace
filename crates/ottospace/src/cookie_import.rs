@@ -417,12 +417,17 @@ impl Workspace {
         self.web.write_cookies(profile, cookies, done);
     }
 
-    /// A key while the dialog is open: Esc closes it, ↵ imports. The rest go nowhere.
+    /// A key while the dialog is open: Esc closes it, ↵ imports; the rest edit the sites' filter.
     pub(crate) fn cookie_import_key(&mut self, event: &KeyDownEvent, window: &Window, cx: &mut Context<Self>) {
         let action = match event.keystroke.key.as_str() {
             "escape" => Action::CookieImportClose,
             "enter" => Action::CookieImportGo,
-            _ => return,
+            _ => {
+                if self.field_key(event, window, cx) {
+                    cx.stop_propagation();
+                }
+                return;
+            }
         };
         self.dispatch(action, self.input, window, cx);
         cx.stop_propagation();
@@ -432,6 +437,8 @@ impl Workspace {
     /// Cancel and Import. While it reads or writes it says so, and only Cancel (or Esc) acts.
     pub(crate) fn render_cookie_import(&self, dialog: &Dialog, cx: &mut Context<Self>) -> impl IntoElement {
         let picking = dialog.stage == Stage::Picking;
+        let typing = self.model.field().is_some_and(|(of, _)| of == "cookie");
+        let field = ui::dialog::text_box(typing).child(self.render_field_of("cookie", "Filter: github, uipath…", cx));
         let send = |action: Action| {
             cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, window: &mut Window, cx: &mut Context<Self>| {
                 drop(this.dispatch(action.clone(), this.input, window, cx))
@@ -453,12 +460,27 @@ impl Workspace {
             .when(picking, |d| d.on_click(send(Action::CookieImportSource { index: i })))
             .into_any_element()
         });
-        // The pane's own site first, the rest in order: a tick never moves a row under the pointer.
+        // The filter's sites, the pane's own first, the rest in order: a tick never moves a row under the pointer.
         let own = self.cookie_pane_site();
-        let mut order: Vec<usize> = (0..dialog.sites.len()).collect();
-        order.sort_by_key(|i| own.as_ref() != Some(&dialog.sites[*i]));
-        let sites = order.into_iter().map(|i| {
-            let site = dialog.sites[i].clone();
+        let mut shown: Vec<(usize, &String)> =
+            dialog.sites.iter().enumerate().filter(|(_, site)| dialog.shown().contains(site)).collect();
+        shown.sort_by_key(|(_, site)| own.as_ref() != Some(*site));
+        let all_ticked = !shown.is_empty() && shown.iter().all(|(_, site)| dialog.ticked.contains(*site));
+        let tick_label = match all_ticked {
+            true => format!("Untick {}", shown.len()),
+            false => format!("Tick {}", shown.len()),
+        };
+        let tick_shown = ui::dialog::action(
+            "cookie:tick-shown",
+            ui::Button::Secondary(tick_label.into()),
+            &[],
+            state(picking && !shown.is_empty()),
+        )
+        .child(self.controls.mark("cookie:tick-shown".to_string()))
+        .when(picking && !shown.is_empty(), |d| d.on_click(send(Action::CookieImportTickShown)));
+        let filter = div().flex().items_center().gap_2().child(field).child(tick_shown);
+        let sites = shown.into_iter().map(|(i, site)| {
+            let site = site.clone();
             let id = format!("cookie:site:{i}");
             let on = dialog.ticked.contains(&site);
             ui::dialog::choice_row(SharedString::from(id.clone()), false, on, site.clone(), None, state(picking))
@@ -472,7 +494,7 @@ impl Workspace {
                 let list = div().id("cookie-sources").flex().flex_col().max_h(px(120.)).overflow_y_scroll();
                 d.child(label("Chrome profile")).child(list.children(sources))
             })
-            .when(!dialog.sites.is_empty(), |d| d.child(label("Sites")).child(list))
+            .when(!dialog.sites.is_empty(), |d| d.child(label("Sites")).child(filter).child(list))
             .children(dialog.said.clone().map(|said| div().text_xs().text_color(rgb(theme::ERROR)).child(said)));
         let status = match dialog.stage {
             Stage::Listing => "Reading Chrome's profile…".to_string(),
@@ -520,7 +542,8 @@ impl Workspace {
         };
         serde_json::json!({
             "stage": stage, "sources": dialog.sources.len(), "source": dialog.source,
-            "sites": dialog.sites.len(), "ticked": dialog.ticked.len(), "said": dialog.said,
+            "sites": dialog.sites.len(), "shown": dialog.shown().len(), "ticked": dialog.ticked.len(),
+            "said": dialog.said,
         })
     }
 

@@ -228,6 +228,8 @@ export interface CookieImportDrawn {
   sources: number;
   source: number;
   sites: number;
+  /** Sites the filter shows. */
+  shown: number;
   ticked: number;
   said: string | null;
 }

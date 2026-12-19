@@ -4,7 +4,8 @@
 
 use std::collections::BTreeSet;
 
-use crate::model::PaneId;
+use crate::edit::Field;
+use crate::model::{MAX_FILTER, PaneId};
 
 /// Why a client's request opens, ticks in, imports from or closes no import dialog.
 pub const USERS_ALONE: &str = "only the user imports a sign-in";
@@ -211,6 +212,8 @@ pub struct Dialog {
     pub source: usize,
     pub sites: Vec<String>,
     pub ticked: BTreeSet<String>,
+    /// The sites' filter: words, by spaces or commas; a site any of them is in shows.
+    pub filter: Field,
     pub stage: Stage,
     /// A failure or refusal, in the dialog.
     pub said: Option<String>,
@@ -228,10 +231,21 @@ impl Dialog {
             source: 0,
             sites: Vec::new(),
             ticked: BTreeSet::new(),
+            filter: Field::new("", MAX_FILTER),
             stage: Stage::Listing,
             said: None,
             planned: (0, 0),
         }
+    }
+}
+
+impl Dialog {
+    /// The sites the filter shows, in order: all with no words. `git, uipath` shows both's.
+    pub fn shown(&self) -> Vec<&String> {
+        let filter = self.filter.text().to_lowercase();
+        let words: Vec<&str> =
+            filter.split(|c: char| c.is_whitespace() || c == ',').filter(|w| !w.is_empty()).collect();
+        self.sites.iter().filter(|site| words.is_empty() || words.iter().any(|w| site.contains(w))).collect()
     }
 }
 
@@ -333,6 +347,17 @@ mod tests {
         assert_eq!(plan.writes[0].url, "http://intranet.test/");
         assert_eq!(SameSite::from_chromium(-1), SameSite::Unspecified);
         assert_eq!(SameSite::from_chromium(2), SameSite::Strict);
+    }
+
+    #[test]
+    fn the_filter_shows_sites_any_of_its_words_is_in() {
+        let mut dialog = Dialog::new(1, 1, None);
+        dialog.sites = ["github.com", "login.microsoftonline.com", "uipath.com"].map(String::from).to_vec();
+        assert_eq!(dialog.shown().len(), 3, "no words: all");
+        dialog.filter = Field::new("Git, uipath", 0);
+        assert_eq!(dialog.shown(), ["github.com", "uipath.com"]);
+        dialog.filter = Field::new(" , ", 0);
+        assert_eq!(dialog.shown().len(), 3);
     }
 
     #[test]

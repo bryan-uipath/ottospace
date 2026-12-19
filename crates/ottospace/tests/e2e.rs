@@ -17528,7 +17528,7 @@ fn cookie_server() -> (u16, std::sync::Arc<std::sync::Mutex<Vec<(String, String)
 
 /// In the web bundle (`OTTOSPACE_E2E_WEB_BIN`; without it, skipped), the user's Import Sign-in
 /// from Chrome (the web pane's ⋯, `cookie_import`) on a made-up Chrome (`OTTOSPACE_CHROME_HOME`):
-/// the pane's site is ticked, Import writes its live cookies into the pane's profile and skips the
+/// the pane's site is ticked, a filter's Tick ticks and unticks the sites it shows, Import writes its live cookies into the pane's profile and skips the
 /// expired one, the pane's stale `sid` at another path goes, and the page reloads sending the
 /// imported ones alone. The session cookie outlives a restart. The toast says counts; the state
 /// never a site.
@@ -17581,6 +17581,13 @@ fn a_cookie_import_in_chromium_writes_the_ticked_sites_cookies_into_the_panes_pr
         (&json!(1), &json!(2), &json!(1)),
         "{listed}"
     );
+    // The filter: typed words show their sites; Tick ticks those shown, again unticks them; a hidden tick stays.
+    otto.user_key("o t h e r");
+    otto.wait_for("the filter", |o| (dialog(o)["shown"] == 1).then_some(()));
+    otto.user_click(at(otto.control("cookie:tick-shown"), 0.5, 0.5));
+    assert_eq!(dialog(&otto)["ticked"], 2);
+    otto.user_click(at(otto.control("cookie:tick-shown"), 0.5, 0.5));
+    assert_eq!(dialog(&otto)["ticked"], 1);
     let loads = got("/x/").len();
     otto.user_click(at(otto.control("cookie:import"), 0.5, 0.5));
     let toast = otto.wait_for("the import's toast", |o| {
