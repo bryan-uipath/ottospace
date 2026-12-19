@@ -31,21 +31,37 @@ fn plain(path: &str) -> Option<String> {
     Some(path.to_string())
 }
 
+/// Windows: whether `path` may reach the filesystem at all, by its text alone: a local disk's
+/// absolute path (no share, so no SMB to another host; no verbatim or device path), every name as
+/// Win32 keeps it (`ottospace_core::paths::inside`'s rules: no `..`, name ending in `.` or a space,
+/// or device such as `NUL.txt`), and no stream (`.mcp.json::$DATA` is `.mcp.json`).
+#[cfg(windows)]
+fn local(path: &Path) -> bool {
+    use std::path::Prefix;
+    let mut parts = path.components();
+    let disk = matches!(parts.next(), Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_)));
+    let stream = parts.any(|c| matches!(c, Component::Normal(n) if n.to_str().is_none_or(|n| n.contains(':'))));
+    disk && path.has_root() && !stream && path.to_str().is_some_and(|t| ottospace_core::paths::inside(t, t))
+}
+
+/// A folder the local user grants, made canonical: it exists. On Windows `local` first, before
+/// any file is touched.
+pub(crate) fn folder(path: &str) -> Option<String> {
+    #[cfg(windows)]
+    return local(Path::new(path)).then(|| real(Path::new(path))).flatten();
+    // A relative path is no folder: never one read from `/` (`tmp` is not `/tmp`).
+    #[cfg(unix)]
+    Some(path).filter(|p| Path::new(p).is_absolute()).and_then(|p| canonical("/", p))
+}
+
 /// `path` (relative to `cwd` if it is relative) made canonical. `None` for a `..` past what
-/// exists (it could climb out through a link), or nothing that exists at all. On Windows also
-/// `None` for any `..` (Win32 drops them by their text, before links), a name with a `:` (a
-/// stream: `.mcp.json::$DATA` is `.mcp.json`), and a drive with no root (`C:x`: that drive's
-/// current folder, which the agent's and the worker's differ on).
+/// exists (it could climb out through a link), or nothing that exists at all. On Windows, before
+/// any file is touched, `None` unless `cwd` and the path are `local` and the path is in `cwd` by
+/// its text: what is outside is never resolved (a share's host never contacted).
 pub(crate) fn canonical(cwd: &str, path: &str) -> Option<String> {
     let full = Path::new(cwd).join(path);
     #[cfg(windows)]
-    if !full.has_root()
-        || full.components().any(|c| match c {
-            Component::ParentDir => true,
-            Component::Normal(name) => name.to_str().is_none_or(|n| n.contains(':')),
-            _ => false,
-        })
-    {
+    if !local(Path::new(cwd)) || !local(&full) || !ottospace_core::paths::inside(cwd, full.to_str()?) {
         return None;
     }
     let mut existing = full.clone();
@@ -243,21 +259,42 @@ mod tests {
         }
     }
 
-    /// Windows: never `\\?\`, and what Win32 reads otherwise than its text is refused.
+    /// Windows: never `\\?\`; refused before any file is touched: what Win32 reads otherwise
+    /// than its text (a stream, `..`, a name ending in `.` or a space, a device), a share or
+    /// device path, and what is outside the folder by its text.
     #[cfg(windows)]
     #[test]
-    fn a_windows_path_is_plain_and_refuses_streams_and_dots() {
+    fn a_windows_path_is_plain_and_refuses_what_win32_rewrites() {
         let dir = Scratch(std::env::temp_dir().join(format!("ottospace-worker-winpaths-{}", std::process::id())));
         std::fs::create_dir_all(dir.0.join("work")).unwrap();
         let w = real(&dir.0.join("work")).unwrap();
         assert!(!w.starts_with(r"\\") && w.as_bytes()[1] == b':', "{w}");
         assert_eq!(canonical(&w, r"src\a.rs"), Some(format!(r"{w}\src\a.rs")));
-        for bad in [r".mcp.json::$DATA", r"a.rs:x", r"src\..\a.rs", r"..\work\a.rs", "C:a.rs"] {
+        for bad in [
+            r".mcp.json::$DATA",
+            r"a.rs:x",
+            r"src\..\a.rs",
+            r"..\work\a.rs",
+            "C:a.rs",
+            r".claude.\settings.json",
+            r"CLAUDE.md ",
+            r"src\NUL.txt",
+            "con",
+            r"COM1.log",
+            r"lpt9",
+            r"\\attacker\share\x",
+            r"\\?\UNC\attacker\share\x",
+            r"\\.\pipe\x",
+            r"\\?\C:\x",
+            r"\Windows\win.ini",
+            r"D:\x",
+        ] {
             assert_eq!(canonical(&w, bad), None, "{bad}");
         }
-        // A root of the folder's drive: absolute, outside.
-        let rooted = canonical(&w, r"\Windows\win.ini").unwrap();
-        assert!(!ottospace_core::paths::inside(&w, &rooted), "{rooted}");
+        assert_eq!(folder(&w), Some(w.clone()));
+        for bad in [r"\\attacker\share", r"\\?\C:\Windows", r"C:\work.", "C:x", r"C:\NUL"] {
+            assert_eq!(folder(bad), None, "{bad}");
+        }
     }
 
     #[test]

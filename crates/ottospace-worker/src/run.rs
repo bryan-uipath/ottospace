@@ -738,8 +738,7 @@ impl Worker<'_> {
     fn launch(&mut self, main: Key, job: JobId, resume: bool) {
         let Some(j) = self.jobs.get(&main, &job).cloned() else { return };
         // The folder as granted, not something swapped in since (a link put in its place).
-        if std::fs::canonicalize(&j.path).ok().and_then(|p| p.to_str().map(str::to_string)).as_deref() != Some(&j.path)
-        {
+        if paths::real(Path::new(&j.path)).as_deref() != Some(&j.path) {
             eprintln!("job {}: {} is no longer the granted folder", job.0, j.path);
             self.send(main, &ToMain::Accepted { job: job.clone() });
             return self.exited(main, job, None, None);
@@ -1351,9 +1350,7 @@ impl Worker<'_> {
                 // Each folder canonical and a folder, whoever sent it; never in the worker's home.
                 let mut policy = *policy;
                 for f in &mut policy.folders {
-                    // A relative path is no folder: never one read from `/` (`tmp` is not `/tmp`).
-                    let absolute = Some(f.path.as_str()).filter(|p| Path::new(p).is_absolute());
-                    match absolute.and_then(|p| paths::canonical("/", p)).filter(|p| Path::new(p).is_dir()) {
+                    match paths::folder(&f.path).filter(|p| Path::new(p).is_dir()) {
                         Some(p) if self.home.may_grant(&p) => f.path = p,
                         _ => return Reply::err(format!("{}: not a folder a job may have", f.path)),
                     }
