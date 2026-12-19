@@ -6,7 +6,16 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { calendarReply, decisionReply, snapshot } from "../src/parse.ts";
+import { calendarReply, decisionReply, settingsReply, snapshot, taskDecisionReply } from "../src/parse.ts";
+
+test("a task decision is declined, one choice or the user's text", () => {
+  for (const reply of [
+    { ok: true, declined: true },
+    { ok: true, declined: false, option: 2, other: null },
+    { ok: true, declined: false, option: null, other: "Later" },
+  ]) assert.deepEqual(taskDecisionReply(reply), reply);
+  assert.throws(() => taskDecisionReply({ declined: false, option: 0, other: null }));
+});
 
 /** A real `state` reply of an empty app, with `ax_overlay` put in. */
 function replyWith(overlay: unknown): Record<string, unknown> {
@@ -43,6 +52,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
       palette: null,
       inspector: null,
       confirm: null,
+      curtain: null,
       reorder: null,
       clip: null,
       keys: false,
@@ -65,7 +75,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
       transcripts: { today: [{ name: "2026-11-17-0900-zoom.md", started_ms: 1794819600000, length_ms: 2520000 }], open: null },
       agent_mode: { panes: { "3": { level: "see" } }, default: "act", menu: null },
       ax_mode: { apps: [{ pid: 501, app: "Slack", by: "ottospace", filled: true, reasons: ["sneak"] }] },
-      comment: { outline: { window: 7, frame: { x: 10, y: 20, w: 300, h: 40 }, role: "AXGroup" }, reading: false, building: false },
+      comment: { outline: { window: 7, frame: { x: 10, y: 20, w: 300, h: 40 }, role: "AXGroup" }, reading: false, building: false, refining: false },
       slots: {},
       offers: [],
       offer_list: null,
@@ -122,6 +132,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
     palette_rows: null,
     goto_rows: null,
     clone: null,
+    cookie_import: null,
     inspector: null,
     field: null,
     inbox: [],
@@ -162,6 +173,8 @@ function replyWith(overlay: unknown): Record<string, unknown> {
     projects_bar: { on: false, rows: [] },
     routines_bar: { on: false, paused: false, rows: [] },
     skills_bar: { on: false, workspace: false, rows: [] },
+    history_bar: { on: false, rows: [] },
+    history_usage: null,
     agents_bar: { on: false, rows: [] },
     changes_bar: {
       on: false,
@@ -183,7 +196,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
       lit_tops: [[628, 45]], lit_beams: [[628, 45, 629, 9]], labels: 1, names: [{ tier: "wall", rect: [400, 300, 60, 16], plinth: true, hidden: false }], spots: { folder: [500, 400], file: null }, failed: null, reads: 2, renders: 1, paints: 9, render_us: 9100, glass: true, lower: 0.1, folder_colors: 0, kinds: { code: 3, test: 1, docs: 0, config: 0, data: 0 }, changes: null,
       hovered: { file: true, lit: true, beam: [628, 45, 629, 9], outline: null, beacon: [637, 0, 80, 18], kind: null },
       first_ms: 140, read_us: 6200, view: { yaw: 34, pitch: 52, zoom: 1, pan: [0, 0], lift: 0 }, grabbed: false, spin: { running: false, result: null },
-      agents: [{ task: 1, rect: [618, 0, 22, 22], cone: true, fan: [0, 1], hovered: false, pulsing: false, subagents: 0, station: "files", caption: null, followed: false, effect: null, context: null, context_level: null, mood: null, subs: [] }],
+      agents: [{ task: 1, rect: [618, 0, 22, 22], cone: true, fan: [0, 1], hovered: false, pulsing: false, subagents: 0, station: "files", caption: null, followed: false, effect: null, context: null, context_level: null, mood: null, subs: [], needs: false }],
       glimmer: { flash: 0, sweep: 0, found: 0 },
       behind: [{ pane: 1, opacity: 0.85 }],
       goto: { lit: 1, beams: [[628, 45, 629, 9]], selected: [628, 45, 629, 9] },
@@ -204,6 +217,9 @@ function replyWith(overlay: unknown): Record<string, unknown> {
     dictate_rects: null,
     offer_rects: null,
     ax_mode_rects: null,
+    curtain_covers: null,
+    curtain_guard: null,
+    curtain_drawn: null,
     clip_lights: null,
     heading_rects: null,
     marks: [],
@@ -229,6 +245,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
       meeting: { rect: [900, 879, 150, 19], join: null },
       agents: { text: "● 2 working · 1 in a terminal · ● 1 needs you", rect: [1200, 879, 180, 19], working: 2, in_terminal: 1, needs_you: 1, terminal: [1290, 879, 90, 19] },
       usage: null,
+      awake: { rect: [1390, 882, 12, 12], mode: "on", held: "unlocked", left: "3h 12m" },
       shrink: 0,
     },
     calendar: {
@@ -422,6 +439,16 @@ test("sneak's targets parse: a letter, a key's pill, and a row that draws its ke
   assert.deepEqual(parsed.sneak?.targets, targets);
 });
 
+test("Snooze's menu parses: how long, each its item", () => {
+  const items = ["snooze_needs_you", "snooze_hour", "snooze_3_hours", "snooze_tomorrow"].map((item) => ({ item, label: "1 hour", why: null, rect: null }));
+  const row_menu = {
+    workbook: null, space: false, transcript: false, worktree: null, pane: null, open_tab: null, explorer: null, title: null, rail_tools: false, space_tasks: false,
+    selected: null, items,
+  };
+  const parsed = snapshot({ ...replyWith(null), row_menu });
+  assert.deepEqual(parsed.row_menu?.items.map((i) => i.item), items.map((i) => i.item));
+});
+
 test("the field of each owner parses", () => {
   const field = (of: string) => ({
     of, text: "sk", cursor: 2, selection: [2, 2], selected: "", marked: null, bounds: [0, 0, 100, 20], cursor_x: 12,
@@ -472,10 +499,24 @@ test("a conversation pane parses: whose it is", () => {
 test("task_names parses as a flag, and a task's name as its row's words", () => {
   const reply = replyWith(null);
   const state = reply.state as Record<string, unknown>;
-  const task = { id: 1, title: "hi, can you help me with the made-up thing", state: "needs_you", priority: 3, snoozed_until: null, dismissed: false, project: null, repo: null, agent: null, paths: [], resolved: [], skills: [], created: null, session: null, refs: [], title_generated: false, materials: [], name: "Made-up thing" };
+  const task = { id: 1, title: "hi, can you help me with the made-up thing", state: "needs_you", priority: 3, dismissed: false, project: null, repo: null, agent: null, paths: [], resolved: [], skills: [], created: null, session: null, refs: [], title_generated: false, materials: [], name: "Made-up thing" };
   const parsed = snapshot({ ...reply, state: { ...state, features: ["task_names"], tasks: { ...(state.tasks as object), list: [task] } } });
   assert.deepEqual(parsed.state.features, ["task_names"]);
   assert.equal(parsed.state.tasks.list[0]?.name, "Made-up thing");
+});
+
+test("a task's later parses: a snooze comes back, a time to start starts", () => {
+  const reply = replyWith(null);
+  const state = reply.state as Record<string, unknown>;
+  const base = { title: "made-up", state: "running", priority: 3, dismissed: false, project: null, repo: null, agent: null, paths: [], resolved: [], skills: [], created: null, session: null, refs: [], title_generated: false, materials: [] };
+  const list = [
+    { ...base, id: 1, later: { when: { at: 9 }, then: "back" } },
+    { ...base, id: 2, later: { when: { at: 7 }, then: "start", missed: true } },
+  ];
+  const parsed = snapshot({ ...reply, state: { ...state, tasks: { ...(state.tasks as object), list } } });
+  assert.deepEqual(parsed.state.tasks.list.map((t) => t.later), list.map((t) => t.later));
+  const odd = [{ ...base, id: 3, later: { when: { at: 7 }, then: "resume" } }];
+  assert.throws(() => snapshot({ ...reply, state: { ...state, tasks: { ...(state.tasks as object), list: odd } } }), /then: not "start" or "back"/);
 });
 
 test("a calendar reply parses whole, and with no feed says only that", () => {
@@ -507,4 +548,11 @@ test("a filed decision parses: the state's row, and its words labelled untrusted
   };
   assert.deepEqual(decisionReply({ ok: true, decision }).decision, decision);
   assert.throws(() => decisionReply({ ok: true, decision: { ...decision, untrusted: false } }), /untrusted/);
+});
+
+test("settings describe unset keys and accept older servers", () => {
+  const reply = { values: {}, withheld: [], wrong: [], proposable: [] };
+  const descriptions = { opacity: "Window opacity" };
+  assert.deepEqual(settingsReply({ ...reply, descriptions }).descriptions, descriptions);
+  assert.deepEqual(settingsReply(reply).descriptions, {});
 });

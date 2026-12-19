@@ -33,7 +33,7 @@ agent with the brief (see Next).
    named in fixed words by the kind of its first capture ("Capture from an app", "Capture from a
    terminal"), so key, circle, ↵, ↵ is enough. Never by the app's, the window's or the
    directory's name: a title is the ask, and the brief says "(no title typed)" for it. × or
-   Esc cancels; with captures it asks first (↵ discards, Esc keeps). ⌘Q asks too.
+   Esc cancels; with captures it asks first (Esc again discards, ↵ keeps). ⌘Q asks too.
 7. The task has a **brief**. Its row says "2 materials". A terminal opened in a task's tab has
    `OTTOSPACE_TASK`, and
    `{"cmd":"task_brief"}` returns the brief.

@@ -866,6 +866,8 @@ fn claude_tally_sums_tokens_by_model_with_sub_agents_apart() {
         ]
     );
     assert_eq!(reader.tally.context, Some(61_000), "after the main loop's last request");
+    let writes: Vec<Option<u64>> = reader.tally.models.values().map(|u| u.cache_write).collect();
+    assert_eq!(writes, [Some(200), Some(0), Some(1_300)], "cache writes, by model");
     // Activity from every file, oldest first: the sub-agent's at 09:00:12 among the main loop's.
     assert!(read.times.windows(2).all(|pair| pair[0] <= pair[1]));
     assert!(read.times.contains(&1_794_474_012_000), "{:?}", read.times);
@@ -887,6 +889,7 @@ fn codex_tally_counts_a_child_rollout_as_a_sub_agent() {
         [("gpt-6-astra", false, 30_000, 2_000, 20_000), ("gpt-6-astra", true, 8_000, 300, 6_000)]
     );
     assert_eq!((reader.tally.context, reader.tally.window), (Some(32_000), Some(400_000)));
+    assert!(reader.tally.models.values().all(|u| u.cache_write.is_none()), "Codex records none");
 }
 
 #[test]

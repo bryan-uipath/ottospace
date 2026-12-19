@@ -213,7 +213,7 @@ The table, written by a test from the specs (`runner::tests`): every capability 
 | model ids carry the name | true | false |
 | session id at start | chosen (`--session-id`) | found: new in its folder |
 | resume | `claude --resume <id>` | `codex resume <id>` |
-| structured mode | Verified | Experimental |
+| structured mode | Verified | Verified |
 | permission answers | [AllowOnce, Deny] | [AllowOnce, Deny] |
 | interrupt | true | true |
 | asks the user | Some("AskUserQuestion") | None |
@@ -267,7 +267,7 @@ once, or its session is sought), the sessions sought and read (`reader`), the he
 
 Wired with the native view: `structured.asks` (a request for that tool is a question card,
 `ask::Form`), `structured.status` (`Verified` → the drawer may draw it natively,
-`Model::drawable`; Codex is `Experimental` and stays in a terminal), `attach.watch` (`Yes` → a
+`Model::drawable`), `attach.watch` (`Yes` → a
 session at work elsewhere is watched read-only, `Model::watch_target`) and
 `take_over_when_idle` (`Yes` → Take over once it is idle, `Model::take_over_ready`).
 
@@ -488,8 +488,7 @@ each held by code named here:
   kind) is an error. Every other line no rule reads, but for the known quiet ones
   (`ottospace_agents::QUIET`: hooks, status, rate limits), is counted: "3 lines from the agent
   not understood", its kinds on a click; the state has the count alone (`not_understood`).
-- **Not built:** Codex native (its `Wire` exists; the drawer keeps it in a terminal until its
-  app server is probed), images attached from the composer (the runner takes them; no picker
+- **Not built:** images attached from the composer (the runner takes them; no picker
   yet), syntax colouring, drag selection, other rich tool results, the
   radial activity view (2c), mailto links, bare paths as links.
 - **Unverified against the real CLI:** that `claude -p --session-id` writes the session file
@@ -714,9 +713,11 @@ never got a reply from the real one (the CLI was stopped over the terminal ottos
 started from; see the driver's `setsid`). Until this check passed, `conversation_view`
 defaulted to `terminal` (`settings::DEFAULT_VIEW`).
 
+On 2026-12-18, `codex_real` passed with codex-cli 0.179.0-alpha.3. The file appeared only
+after approval and the second turn ended interrupted. Both runners now default to native chat.
+
 2026-11-14: `real_cli_native_smoke` passed on Claude Code, and the user's own build drew the
-native chat. The default is `native` again; Codex still shows in a terminal (its structured
-mode is not verified). Run the check again, with the user's approval (one short model session
+native chat. The default returned to `native` for Claude Code. Run the check again, with the user's approval (one short model session
 on their account, on `claude-haiku-5-5`), before a change to the driver or the native view
 ships:
 

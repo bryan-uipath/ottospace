@@ -45,6 +45,23 @@ impl RepoEntry {
     }
 }
 
+// Keep each key's agent description beside its type. A field without docs fails to compile.
+macro_rules! settings {
+    ($(#[$outer:meta])* pub struct Settings {
+        $($(#[doc = $line:literal])+ #[serde($($attr:tt)*)] pub $key:ident: $ty:ty,)*
+    }) => {
+        $(#[$outer])*
+        pub struct Settings {
+            $($(#[doc = $line])+ #[serde($($attr)*)] pub $key: $ty,)*
+        }
+
+        fn descriptions() -> std::collections::BTreeMap<&'static str, &'static str> {
+            [$( (stringify!($key), concat!($($line),+).trim()), )*].into()
+        }
+    };
+}
+
+settings! {
 /// `~/.ottospace/settings.json`. Every key is optional. An unknown key is an error, so a typing
 /// mistake does not pass for a setting that silently does nothing.
 ///
@@ -70,6 +87,7 @@ impl RepoEntry {
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Settings {
+    /// Terminal font, font_size in points (6 to 72) and cell_width (round_up or round_down).
     #[serde(default)]
     pub terminal: Terminal,
     /// The repositories the Repos section lists, in its order: added by the user (none by
@@ -92,6 +110,9 @@ pub struct Settings {
     /// beside the settings file (`~/.ottospace/transcripts`).
     #[serde(default)]
     pub transcripts_dir: Option<String>,
+    /// A transcript also hears the microphone: the user's voice, its lines `me`. Default: true.
+    #[serde(default)]
+    pub transcribe_mic: Option<bool>,
     /// The folder of projects the Projects section lists: each folder in it, or
     /// lone `.md` file, is one. Only read, never written. None (the default): nothing is read.
     #[serde(default)]
@@ -123,26 +144,23 @@ pub struct Settings {
     /// runner's CLI takes them. `@claude-opus-5-5`, `@codex-gpt-6-astra`.
     #[serde(default)]
     pub agent_models: Option<AgentModels>,
-    /// What the user's shell runs in place of a runner's program, its arguments after it:
-    /// `{"claude": "ja claude"}`. Shell text, so an alias works. Only this file sets it.
+    /// Shell commands that replace runner programs. Only the user can set them.
     #[serde(default)]
     pub agent_commands: Option<std::collections::BTreeMap<String, String>>,
-    /// What picks the account a runner's agent starts on: shell text put before its command at
-    /// every start, `{"claude": "ja"}` (`ja claude`). Set, a turn its account's limit refused
-    /// offers Try another account. Only this file sets it.
+    /// Per-runner command prefixes for account selection. Enables Try another account after a usage limit.
     #[serde(default)]
     pub account_switch: Option<std::collections::BTreeMap<String, String>>,
     /// The agent a task with no `@agent` starts with: a name `@` takes. Default: `claude`.
     #[serde(default)]
     pub default_agent: Option<String>,
-    /// How the drawer shows a Claude Code conversation: `native` (default: drawn by ottospace) or
-    /// `terminal` (the CLI's own TUI). Codex always shows in a terminal for now.
+    /// How the drawer shows a Claude Code or Codex conversation: `native` (default: drawn by ottospace) or
+    /// `terminal` (the CLI's own TUI).
     #[serde(default)]
     pub conversation_view: Option<crate::transcript::View>,
     /// Dictation's command card: `{"translate": true, "translate_model": "haiku"}`.
     #[serde(default)]
     pub dictation: Option<Dictation>,
-    /// What hears transcripts and dictation (`whisper` flag): `{"engine": "whisper", "whisper_model": "base.en"}`.
+    /// What hears transcripts and dictation (`whisper`, `parakeet` flags): `{"engine": "whisper", "whisper_model": "base.en"}`.
     #[serde(default)]
     pub speech: Option<crate::speech::Speech>,
     /// Short task names (`task_names` flag): `{"runner": "claude", "model": "haiku"}`.
@@ -160,6 +178,10 @@ pub struct Settings {
     /// `see` or `off`. The robot in a pane's header changes one pane.
     #[serde(default)]
     pub agent_mode: Option<crate::agent_mode::Level>,
+    /// Whether agents may open apps and place or tile windows on the desktop (`desktop_tools`
+    /// flag): `true` (default) or `false`, for every app. The user's own asks always may.
+    #[serde(default)]
+    pub desktop_arrange: Option<bool>,
     /// The key that captures the pane in use, from any app: modifiers and a key with `-`
     /// between them. Default: `ctrl-alt-cmd-space`. `"off"`: no key.
     #[serde(default)]
@@ -172,6 +194,7 @@ pub struct Settings {
     /// at start, taken out at quit (`caps_return`). Default: false. Only this file sets it.
     #[serde(default)]
     pub return_caps_lock: Option<bool>,
+    /// Capture options keep_images and ax control image storage and accessibility reads. Both default to true.
     #[serde(default)]
     pub capture: Capture,
     /// How many of a terminal's last lines a workbook keeps when it is saved, shown again above
@@ -190,6 +213,16 @@ pub struct Settings {
     /// user picks one in the section's header.
     #[serde(default)]
     pub tasks_view: Option<crate::model::TasksView>,
+    /// Stay awake (`awake` flag): `auto` (default) or `off`. Written when the user picks in the ☕
+    /// menu; a timed On is not kept.
+    #[serde(default)]
+    pub awake: Option<crate::awake::Saved>,
+    /// Stay awake's Keep screen unlocked (default on).
+    #[serde(default)]
+    pub awake_unlocked: Option<bool>,
+    /// The Curtain's first-use note (it is not a lock) was shown. Written when it is.
+    #[serde(default)]
+    pub curtain_noted: Option<bool>,
     /// Which sessions Elsewhere lists: `today`, `week` (default), `month` or `all`. Set by hand:
     /// nothing on screen picks it.
     #[serde(default)]
@@ -229,6 +262,12 @@ pub struct Settings {
     /// (`city_colours`).
     #[serde(default)]
     pub city_folder_colors: Option<std::collections::BTreeMap<String, String>>,
+    /// Highlight Git history in the city with a minimum count, e.g. {"hotspots": 10} or {"fixes": 3}.
+    #[serde(default)]
+    pub city_layer: Option<crate::strata::Layer>,
+    /// Use an indigo city with cyan and pink grid lighting. Off by default.
+    #[serde(default)]
+    pub city_synthwave: bool,
     /// Folders the code city leaves out, by checkout: `{"*": ["archive"], "~/notes": ["old"]}`
     /// (`city_filter`).
     #[serde(default)]
@@ -241,6 +280,10 @@ pub struct Settings {
     /// (`city_behind`): 0.6 to 1 (`OPACITY`). Default: 1, no city behind.
     #[serde(default)]
     pub opacity: Option<f32>,
+    /// A new task's conversation pane opens with its checkout's code city beside it, on the
+    /// right (`pane_tabs`). Default: true.
+    #[serde(default)]
+    pub city_beside_task: Option<bool>,
     /// Feature flags by name, e.g. `{ "routines": true }`: see `features`. One not named keeps its default.
     #[serde(default)]
     pub features: std::collections::BTreeMap<String, bool>,
@@ -251,6 +294,7 @@ pub struct Settings {
     /// For working on ottospace itself: `{ "ottospace_repo": "~/code/ottospace" }`.
     #[serde(default)]
     pub developer: Developer,
+}
 }
 
 /// `developer`: settings for working on ottospace itself.
@@ -881,6 +925,8 @@ fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
         worktrees_dir: _,
         clone_dir: _,
         transcripts_dir: _,
+        // Read at each start.
+        transcribe_mic: _,
         projects_dir: _,
         repos_prs: _,
         wheel_to_apps: _,
@@ -905,6 +951,8 @@ fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
         // Read each time the listener is looked at (every frame).
         remote: _,
         agent_mode: _,
+        // Told to the core again on each good read.
+        desktop_arrange: _,
         capture_key,
         return_double_cmd,
         return_caps_lock,
@@ -913,6 +961,11 @@ fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
         restore_layout,
         restore_apps,
         tasks_view: _,
+        // Told to the core again on each good read.
+        awake: _,
+        awake_unlocked: _,
+        // Told to the core again on each good read.
+        curtain_noted: _,
         sessions_range: _,
         calendar_ics,
         calendar_workday,
@@ -927,11 +980,14 @@ fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
         calendar_colors: _,
         // The code city reads it for each picture.
         city_folder_colors: _,
+        city_layer: _,
+        city_synthwave: _,
         // The code city reads it for each read of a checkout.
         city_exclude: _,
         city_draw: _,
         // Told to the core again on each good read.
         opacity: _,
+        city_beside_task: _,
         // Told to the core again on each good read, as Features… writes them.
         features: _,
         paste_confirm: _,
@@ -1059,10 +1115,7 @@ pub fn value_of(text: &str, key: &str) -> Option<String> {
 /// command may name one.
 pub const WITHHELD: [&str; 4] = ["calendar_ics", "calendar_email", "agent_commands", "account_switch"];
 
-/// The file as the `settings` request gives it: `values` (its keys, those of `WITHHELD` left
-/// out), `withheld` (those of them it sets) and `wrong` (what is wrong, `Settings::read`'s lines;
-/// a withheld key's line without its words). e.g. `{"calendar_ics": "https://…", "opacity": 2}` →
-/// `{"values": {"opacity": 2}, "withheld": ["calendar_ics"], "wrong": ["opacity: …"]}`.
+/// Describe every key, even when unset. Hide private values in both the file and its errors.
 pub fn for_clients(text: &str) -> serde_json::Value {
     let (mut keys, mut wrong) = match object(text) {
         Ok(keys) => (keys, Settings::read(text).1),
@@ -1074,7 +1127,9 @@ pub fn for_clients(text: &str) -> serde_json::Value {
             *line = format!("{key}: not as it should be (its value is withheld)");
         }
     }
-    serde_json::json!({ "values": keys, "withheld": withheld, "wrong": wrong })
+    let mut catalog = descriptions();
+    catalog.insert("assistant", catalog["dispatcher"]);
+    serde_json::json!({ "descriptions": catalog, "values": keys, "withheld": withheld, "wrong": wrong })
 }
 
 /// The settings file's keys: no file or an empty one is `{}`. `Err`: it is not a JSON object.
@@ -1189,6 +1244,17 @@ pub fn expand_home(path: &str, home: &str) -> String {
 mod tests {
     use super::*;
 
+    #[test]
+    fn settings_describe_unset_keys_and_every_proposal() {
+        let catalog = &for_clients("")["descriptions"];
+        assert_eq!(catalog["assistant"], catalog["dispatcher"]);
+        for key in crate::setting_ask::PROPOSABLE {
+            assert!(catalog[key].as_str().is_some_and(|s| !s.trim().is_empty()), "{key}");
+        }
+        assert!(catalog["terminal"].as_str().unwrap().contains("font_size"));
+        assert!(catalog["conversation_view"].as_str().unwrap().contains("terminal"));
+    }
+
     /// A client sees every key but the private ones, which it is told are set; a mistake in one
     /// is said without its words.
     #[test]
@@ -1203,7 +1269,8 @@ mod tests {
         assert!(wrong.contains(&"calendar_email: not as it should be (its value is withheld)"), "{wrong:?}");
         assert!(wrong.iter().any(|l| l.starts_with("nope:")), "{wrong:?}");
         assert!(!seen.to_string().contains("s3cret") && !seen.to_string().contains("ja claude"));
-        let empty = serde_json::json!({ "values": {}, "withheld": [], "wrong": [] });
+        let empty =
+            serde_json::json!({ "values": {}, "withheld": [], "wrong": [], "descriptions": seen["descriptions"] });
         assert_eq!(for_clients(""), empty, "no file: the defaults");
         assert_eq!(for_clients("[1]")["wrong"], serde_json::json!(["the file must be a JSON object: { ... }"]));
     }
@@ -1496,6 +1563,13 @@ mod tests {
         assert!(wrong.len() == 1 && wrong[0].starts_with("city_exclude: \"/etc\" is outside"), "{wrong:?}");
     }
 
+    #[test]
+    fn synthwave_is_opt_in() {
+        assert!(!Settings::read("{}").0.city_synthwave);
+        let (settings, errors) = Settings::read(r#"{"city_synthwave":true}"#);
+        assert!(settings.city_synthwave && errors.is_empty());
+    }
+
     /// `city_folder_colors` names a folder and a palette colour; one wrong is left out, said.
     #[test]
     fn city_folder_colors_name_a_folder_and_a_colour() {
@@ -1685,7 +1759,7 @@ mod tests {
             wrong,
             [
                 "features: \"ax_mode\" must be true or false",
-                "features: \"tabs\" is not a feature: the features are routines, place_box, ax_mode, comment_anywhere, task_names, pane_tabs, task_summaries, skills, suggested_reply, changes, diff_comments, side_questions, whisper, remote, agents, later"
+                "features: \"tabs\" is not a feature: the features are routines, place_box, ax_mode, comment_anywhere, task_names, pane_tabs, task_summaries, skills, suggested_reply, changes, diff_comments, side_questions, whisper, parakeet, remote, agents, later, say_warm, desktop_tools, awake, cookie_import, ask, history, curtain"
             ]
         );
         assert!(Settings::parse(r#"{"features": {"tabs": true}}"#).unwrap_err().contains("routines, place_box"));

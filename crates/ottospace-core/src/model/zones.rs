@@ -11,7 +11,7 @@ use crate::model::PaneId;
 
 /// The left rail's sections, top to bottom, as the shell draws them; the tools (`Section::tool`)
 /// last, in its foot. Calendar only while a feed is set: `Model::sections`.
-pub const SECTIONS: [Section; 9] = [
+pub const SECTIONS: [Section; 10] = [
     Section::Repos,
     Section::Projects,
     Section::Tasks,
@@ -21,6 +21,7 @@ pub const SECTIONS: [Section; 9] = [
     Section::Calendar,
     Section::Marks,
     Section::Changes,
+    Section::History,
 ];
 
 /// The fewest cells the left rail's scrolling sections keep before its tools fold (`rail_folded`).
@@ -128,7 +129,7 @@ impl Model {
             (Action::ListDismiss | Action::ListUndo | Action::ListReorder { .. }, Some(_)) => {}
             (Action::FocusDir { dir: Dir::Left }, None) if self.list.is_some() => {
                 self.list = None;
-                self.rail_focus = self.sidebar.map(|section| self.rail_stop(section));
+                self.rail_focus = self.sidebar().map(|section| self.rail_stop(section));
             }
             (Action::FocusDir { dir: Dir::Right }, None) if self.list.is_some() => {
                 self.back_to_pane(Dir::Left, effects)
@@ -142,7 +143,7 @@ impl Model {
             // A pane at the edge: on into the zone beside it.
             (Action::FocusDir { dir: dir @ (Dir::Left | Dir::Right) }, None) if self.at_edge(*dir) => {
                 if *dir == Dir::Left {
-                    match self.sidebar {
+                    match self.sidebar() {
                         Some(section) => self.open_section(section, effects),
                         None => self.rail_focus = Some(RailFocus::Left(self.sections()[0])),
                     }
@@ -228,7 +229,8 @@ impl Model {
     /// A section's list, with the keyboard on the row it was on when it was left, else its first.
     pub(crate) fn open_section(&mut self, section: Section, effects: &mut Vec<Effect>) {
         self.leave(effects);
-        (self.rail_focus, self.sidebar) = (None, Some(section));
+        self.rail_focus = None;
+        self.set_sidebar(Some(section));
         let kept = self.list_kept.0.filter(|(of, _)| *of == section).map(|(_, row)| row);
         let rows = self.list_rows().len();
         self.list = Some(kept.filter(|row| *row < rows).unwrap_or_else(|| self.first_row()));
@@ -327,13 +329,13 @@ mod tests {
         m.update(Action::ListMove { delta: 3 }.sent_by(Origin::User));
         assert_eq!(m.focus_target(), Target::Rail(Section::Marks));
         assert!(matches!(user(&mut m, Dir::Right), Target::List(_)));
-        assert_eq!(m.sidebar, Some(Section::Marks));
+        assert_eq!(m.sidebar(), Some(Section::Marks));
         // ← goes back to the rail; → the list again; → once more the pane it came from.
         assert_eq!(user(&mut m, Dir::Left), Target::Rail(Section::Marks));
         assert!(matches!(user(&mut m, Dir::Right), Target::List(_)));
         assert_eq!(user(&mut m, Dir::Right), Target::Pane(1));
         // The keys left the sidebar for the pane: it closed, and left of the panes is the rail again.
-        assert_eq!(m.sidebar, None);
+        assert_eq!(m.sidebar(), None);
         // A client's key on a rail does nothing, with a reason.
         let rail = user(&mut m, Dir::Left);
         assert_eq!(m.refusal(&Action::ListMove { delta: 1 }, Origin::Socket), Some(RAILS_USERS));
@@ -353,7 +355,7 @@ mod tests {
         let needs = crate::tasks::State::NeedsYou;
         m.update(Action::TaskSetState { id: 1, state: needs }.sent_by(Origin::System));
         for open in [Some(Section::Tasks), Some(Section::Repos), None] {
-            m.sidebar = open;
+            m.set_sidebar(open);
             assert_eq!(marked(&m), [Section::Tasks], "{open:?}");
         }
         m.update(Action::TaskSetState { id: 1, state: crate::tasks::State::Running }.sent_by(Origin::System));
@@ -389,7 +391,7 @@ mod tests {
         m.update(Action::ListMove { delta: 1 }.sent_by(Origin::User));
         assert_eq!((first, m.focus_target()), (Target::List(1), Target::List(2)));
         m.update(Action::LeaveList.sent_by(Origin::User));
-        assert_eq!((m.sidebar, m.focus_target()), (None, Target::Pane(1)));
+        assert_eq!((m.sidebar(), m.focus_target()), (None, Target::Pane(1)));
         // Esc on the rail goes back to the pane focused.
         assert_eq!(user(&mut m, Dir::Left), Target::Rail(Section::Repos));
         m.update(Action::LeaveList.sent_by(Origin::User));
@@ -508,15 +510,15 @@ mod tests {
         // ↓ ↵: Calendar opens, as its cell's click; the menu is gone.
         m.update(Action::RowMenuMove { delta: 1 }.sent_by(Origin::User));
         m.update(Action::RowMenuChoose { index: None }.sent_by(Origin::User));
-        assert_eq!((m.sidebar, m.row_menu().is_none()), (Some(Section::Calendar), true));
+        assert_eq!((m.sidebar(), m.row_menu().is_none()), (Some(Section::Calendar), true));
         // ↵ on one, as ↵ on its cell: its list with the keys, and never closed by it.
         for _ in 0..2 {
             m.update(open.clone().sent_by(Origin::User));
             m.update(Action::RowMenuChoose { index: None }.sent_by(Origin::User));
-            assert_eq!((m.sidebar, m.focus_target()), (Some(Section::Skills), Target::List(0)));
+            assert_eq!((m.sidebar(), m.focus_target()), (Some(Section::Skills), Target::List(0)));
         }
         // ← from its list: on the …, the section still open (the sidebar not pinned).
-        assert_eq!((user(&mut m, Dir::Left), m.sidebar), (Target::RailMore, Some(Section::Skills)));
+        assert_eq!((user(&mut m, Dir::Left), m.sidebar()), (Target::RailMore, Some(Section::Skills)));
         m.update(Action::LeaveList.sent_by(Origin::User));
         // With tabs in panes the transcript folds too, last, as drawn; its pick does its cell's
         // click: shown over the panes, again hidden.

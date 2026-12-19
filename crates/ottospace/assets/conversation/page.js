@@ -57,7 +57,12 @@
   function spans(parent, list) {
     for (const s of list) {
       let e;
-      if (s.a != null) { e = el("a", null, s.t); e.dataset.link = s.a; if (s.raw) e.title = s.raw; }
+      if (s.a != null) {
+        // A path in code that opens (`~/r/index.html`): still code, inside its link.
+        e = s.c ? el("a") : el("a", null, s.t);
+        if (s.c) e.appendChild(el("code", null, s.t));
+        e.dataset.link = s.a; if (s.raw) e.title = s.raw;
+      }
       else if (s.c) e = el("code", null, s.t);
       else e = document.createTextNode(s.t);
       let w = e;
@@ -336,7 +341,7 @@
     acts.appendChild(allow);
     acts.appendChild(cardBtn("deny", "Deny", "d", "chat-deny", "deny"));
     if (!c.note) {
-      acts.appendChild(cardBtn("", "Deny with a message", "m", "chat-deny-note", "note"));
+      if (c.can_note) acts.appendChild(cardBtn("", "Deny with a message", "m", "chat-deny-note", "note"));
       acts.appendChild(el("span", "hint", "↵ does nothing here"));
     }
     d.appendChild(acts);
@@ -962,6 +967,8 @@
     r1.appendChild(av);
     const ttl = r1.appendChild(el("span", "ttl"));
     const b = ttl.appendChild(el("b", null, h.title)); b.title = h.tip;
+    // A named task's prompt, under its name.
+    if (h.prompt) ttl.appendChild(el("span", "prompt", h.prompt)).title = h.prompt;
     ttl.appendChild(placeLine(h));
     if (h.drawer) {
       const win = r1.appendChild(el("span", "win"));
@@ -1027,7 +1034,7 @@
   // across pushes so the line can turn and the dots flare; a change of shape draws it anew.
   function drawHead(h) {
     const first = !head || headOf !== key || !headBox.firstChild;
-    const shape = h && [h.collapsed, h.badge, h.title, h.tip, JSON.stringify(h.place), JSON.stringify(h.controls), h.view, h.drawer, h.pulled, h.strip].join("\u0001");
+    const shape = h && [h.collapsed, h.badge, h.title, h.prompt, h.tip, JSON.stringify(h.place), JSON.stringify(h.controls), h.view, h.drawer, h.pulled, h.strip].join("\u0001");
     const wasShape = head && head.shape;
     head = h ? { ...h, shape } : null;
     headOf = key;
@@ -1211,6 +1218,22 @@
   let drew = null;
   // The rows' order last placed (`window.chat`).
   let placed = "";
+  // A `data-first` row drawn once has its size remembered (`contain-intrinsic-size: auto`): skipped
+  // from then on. One round at a time: a hidden page's pushes (no frames) keep no replaced rows.
+  let clearing = false;
+  function firstsDrawn() {
+    if (clearing) return;
+    clearing = true;
+    requestAnimationFrame(() => {
+      // Laid out in this frame, cleared at the next; one made meanwhile waits for another round.
+      const drawn = [...stream.querySelectorAll(":scope > [data-first]")];
+      requestAnimationFrame(() => {
+        clearing = false;
+        drawn.forEach(e => delete e.dataset.first);
+        if (stream.querySelector(":scope > [data-first]")) firstsDrawn();
+      });
+    });
+  }
   const opens = e => [...e.querySelectorAll("details[data-group]")].map(d => d.open).join();
   window.chat = patch => {
     const tin = T(), sent = window.__sent;
@@ -1218,7 +1241,8 @@
     const follow = !anchor && (atFoot() || keep());
     const kept = anchor && rows.get(anchor.id);
     const was = kept ? kept.el.getBoundingClientRect().top : 0;
-    if (patch.reset || patch.key !== key) { rows.clear(); stream.textContent = ""; workingEl = null; droppedEl = null; card = null; ask = null; menu = null; placed = ""; }
+    const anew = patch.reset || patch.key !== key;
+    if (anew) { rows.clear(); stream.textContent = ""; workingEl = null; droppedEl = null; card = null; ask = null; menu = null; placed = ""; }
     // The app read these clicks: its rows say how the groups are now.
     for (const [id, h] of held) if (h.n <= (patch.clicks || 0) || patch.key !== key) held.delete(id);
     key = patch.key;
@@ -1231,6 +1255,7 @@
     document.body.classList.toggle("clear", !!patch.clear);
     calm = !!patch.calm;
     document.body.classList.toggle("calm", calm);
+    let made = false;
     for (const [id, r] of Object.entries(patch.rows)) {
       const old = rows.get(id);
       const e = row(r);
@@ -1244,6 +1269,9 @@
       }
       if (old) old.el.replaceWith(e);
       rows.set(id, { el: e, r });
+      // Laid out whole until drawn once (`data-first`): skipped, it would measure 60px here (anchor,
+      // foot). Not a whole new transcript's: the latest are followed, the rest stay skipped.
+      if (!anew) { e.dataset.first = ""; made = true; }
     }
     const order = patch.order.map(String);
     const on = new Set(order);
@@ -1292,6 +1320,7 @@
     anchor = null;
     // A row the user opened stays put: stuck only if it left the view at its very foot.
     stick(anchored ? scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 1 : atFoot());
+    if (made) firstsDrawn();
     latest();
     report();
     const serial = patch.serial;

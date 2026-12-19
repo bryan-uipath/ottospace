@@ -181,7 +181,7 @@ mod tests {
     const ROOT: &str = "/code/app";
 
     fn file(path: &str, status: Status, added: u32, removed: u32) -> File {
-        File { path: path.into(), from: None, status, added, removed, binary: false }
+        File { path: path.into(), from: None, status, added, removed, commits: 0, binary: false }
     }
 
     /// Task 1, in listed checkout `ROOT`.

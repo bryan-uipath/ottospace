@@ -423,10 +423,13 @@ impl Model {
         on.is_some_and(|on| on.strip_suffix("[1m]").unwrap_or(on) == model)
     }
 
-    /// True if the conversation can be drawn natively: its runner's structured mode is verified
-    /// (Claude Code's; Codex's app server is experimental and stays in a terminal).
+    /// True if the conversation can be drawn natively: its runner's structured mode is verified.
     pub fn drawable(&self, subject: &Subject) -> bool {
         self.runner_of(subject).is_some_and(|runner| runner.spec().structured.status == Status::Verified)
+    }
+
+    pub fn can_deny_note(&self, subject: &Subject) -> bool {
+        self.runner_of(subject).is_some_and(|runner| runner.spec().structured.deny_note)
     }
 
     /// How the drawer shows a conversation: the user's pick for it, else `conversation_view`
@@ -789,15 +792,12 @@ impl Model {
         Some(Action::QueueEdit { id: last.id })
     }
 
-    /// ⌘↵ in the shown conversation sends (`TalkSendNow`), not Done: a message written while its
-    /// turn runs, or with the box empty, a queue Send now sends.
+    /// ⌘↵ in the shown conversation sends (`TalkSendNow`), not Done: a queue Send now sends (with
+    /// what is written, idle too), or a message written while its turn runs.
     pub fn talk_sends(&self) -> bool {
         self.shown_chat().filter(|chat| !chat.deny).is_some_and(|chat| {
-            if chat.draft.text().trim().is_empty() {
-                self.queue_sends(&chat.subject)
-            } else {
-                chat.transcript.turn.is_some()
-            }
+            let written = !chat.draft.text().trim().is_empty();
+            self.queue_sends(&chat.subject) || (written && chat.transcript.turn.is_some())
         })
     }
 
@@ -978,6 +978,10 @@ impl Model {
             return None;
         }
         let (name, id) = self.session_of(&subject)?;
+        // History's look at a past session: read from its file whatever holds it.
+        if let Some(found) = self.history.find(&name, &id).filter(|_| self.history_inspects(&subject)) {
+            return Some((subject, runner, id, found.cwd.clone()));
+        }
         if let Some(found) = self.facts(&name, &id).flatten().filter(|found| self.in_use(found)) {
             return Some((subject, runner, id, found.cwd.clone()));
         }
@@ -1005,9 +1009,33 @@ impl Model {
         self.watch_target().is_some_and(|(watched, ..)| watched == *subject)
     }
 
+    /// The shown watched session's start and last change, while nothing holds it: it ended (also
+    /// once its holder let go and it is no longer followed, `watch_target`). None while another
+    /// process holds it, or one ottospace runs.
+    pub fn watched_ended(&self, subject: &Subject) -> Option<crate::activity::Ended> {
+        let shown = self.talk.as_ref().is_some_and(|talk| talk.open && talk.task == *subject);
+        let watched = self.chat(subject).is_some_and(|chat| chat.transcript.watched && !chat.transcript.live);
+        if !shown || !watched || self.agent_runs(subject) {
+            return None;
+        }
+        let (runner, id) = self.session_of(subject)?;
+        // Both records: History's is read only while its section is open, the sessions' while it shows.
+        let history = self.history.find(&runner, &id).filter(|_| self.history_inspects(subject));
+        let records: Vec<&crate::sessions::Found> =
+            [history, self.facts(&runner, &id).flatten()].into_iter().flatten().collect();
+        if records.iter().any(|found| self.in_use(found)) {
+            return None;
+        }
+        let at = records.iter().filter_map(|found| found.last_activity).max()?;
+        Some(crate::activity::Ended { started: records.iter().find_map(|found| found.started), at })
+    }
+
     /// True if the session the drawer follows from its file (`watch_target`) is another
     /// program's now: read-only. Else it is a task's past, the user's to go on with.
     fn watched_elsewhere(&self, subject: &Subject) -> bool {
+        if self.history_inspects(subject) {
+            return true;
+        }
         let found = self.session_of(subject).and_then(|(runner, id)| self.facts(&runner, &id).flatten());
         found.is_some_and(|found| self.in_use(found))
     }
@@ -1021,7 +1049,7 @@ impl Model {
         // Not listed nor read (the Tasks section closed): the click reads it first.
         let idle = idle || self.session_unread(subject);
         let can = self.runner_of(subject).is_some_and(|r| r.spec().attach.take_over_when_idle == Support::Yes);
-        can && idle && !self.agent_runs(subject)
+        can && idle && !self.agent_runs(subject) && !self.history_inspects(subject)
     }
 
     /// The views the user picked for tasks' conversations, for the layout file.
@@ -1156,6 +1184,42 @@ impl Model {
         match action {
             // The shell's runner alone reports events: a key or click of the user's is none.
             Action::AgentEvents { .. } if self.by_user => {}
+            Action::TaskDecision { id, ticket, question } => {
+                let subject = Subject::Task(id);
+                let now = self.now;
+                if self.put_away(id)
+                    || self.snoozed(id)
+                    || self.is_ending(&subject)
+                    || !self
+                        .tasks
+                        .get(id)
+                        .is_some_and(|t| t.state == State::Running && !t.dismissed && t.snoozed_until().is_none())
+                {
+                    return;
+                }
+                let Some(chat) = self.chat_mut(&subject) else { return };
+                let t = &mut chat.transcript;
+                if !t.live || t.turn.is_none() || !t.cards.is_empty() {
+                    return;
+                }
+                t.fold(
+                    Event::Permission {
+                        ticket,
+                        tool: if question.panes.is_empty() { "task_decision" } else { "pane_focus" }.into(),
+                        label: "Task decision".into(),
+                        detail: Default::default(),
+                        len: 0,
+                        cut: false,
+                        claim: Default::default(),
+                        questions: vec![question.question],
+                    },
+                    now,
+                );
+                if let Some(form) = t.form_mut() {
+                    form.panes = question.panes;
+                }
+                self.chat_state(&subject);
+            }
             // A watched session's file: what it shows, read-only. No turn, no card: nothing here
             // can be answered or stopped, and nothing reaches its agent.
             Action::AgentEvents { task: subject, events, at }
@@ -1306,9 +1370,25 @@ impl Model {
                 if text.trim().is_empty() {
                     return self.chat_act(Action::QueueSendAll, effects);
                 }
+                // Messages queued: the words join them, last, and all go as one, as Send now; only
+                // if all fit one message (`MAX_IMAGES`, `MAX_QUEUE`), else the words alone go now.
+                let subject = chat.subject.clone();
+                let images = self.draft_images(&subject);
+                let queue = self.queue_of(&subject);
+                let pictures = images.len() + queue.iter().map(|queued| queued.images.len()).sum::<usize>();
+                let chars =
+                    text.chars().count() + queue.iter().map(|queued| queued.text.chars().count() + 2).sum::<usize>();
+                if self.queue_sends(&subject) && pictures <= MAX_IMAGES && chars <= MAX_QUEUE {
+                    let queued = self.queued(text, images);
+                    if let Some(queue) = self.queue_mut(&subject) {
+                        queue.push(queued);
+                    }
+                    self.clear_draft(&subject);
+                    return self.queue_send_all(&subject, false, effects);
+                }
+                let Some(chat) = self.chat_mut(&subject) else { return };
                 chat.draft = Field::lines(MAX_DRAFT);
                 let images = std::mem::take(&mut chat.images);
-                let subject = chat.subject.clone();
                 self.send_now(subject, text, images, false, effects);
             }
             // Not while the user's editor has the draft: an edit would be written over by its save.
@@ -1390,7 +1470,8 @@ impl Model {
                 }
             }
             // Not while the editor has the draft: the message would have nowhere to be typed.
-            Action::TalkDenyNote if shown.as_ref().is_some_and(|subject| self.edits(subject)) => {}
+            Action::TalkDenyNote
+                if shown.as_ref().is_some_and(|subject| self.edits(subject) || !self.can_deny_note(subject)) => {}
             Action::TalkDenyNote => {
                 if let Some(chat) = self.shown_chat_mut().filter(|chat| !chat.transcript.cards.is_empty()) {
                     (chat.deny, chat.note) = (true, Field::lines(MAX_DRAFT));
@@ -1503,7 +1584,27 @@ impl Model {
                 effects.push(Effect::AgentAnswer { task: subject.clone(), ticket, allow: false, message });
             }
             Act::Submit => {
-                let Some((_, answers)) = chat.transcript.reply(now) else { return };
+                let Some(form) = chat.transcript.form_mut() else { return };
+                let Some(answers) = form.submit() else { return };
+                let target = answers[0]
+                    .options
+                    .first()
+                    .and_then(|&index| Some((*form.panes.get(index)?, form.questions[0].options[index].clone())));
+                if let Some((pane, choice)) = &target
+                    && (!self.by_user
+                        || subject.task().and_then(|task| self.pane_choice(task, *pane)).as_ref() != Some(choice))
+                {
+                    effects.push(Effect::Notice { text: "That pane changed. Ask again.".into() });
+                    return self.ask_act(subject, ticket, Act::Decline, effects);
+                }
+                let Some(chat) = self.chat_mut(subject) else { return };
+                let Some((_, answers)) = chat.transcript.replied_with(answers, now) else { return };
+                if let Some((pane, _)) = target {
+                    if self.decisions.is_some() {
+                        self.end_decisions(effects);
+                    }
+                    self.focus(pane, effects);
+                }
                 effects.push(Effect::AgentAnswers { task: subject.clone(), ticket, answers });
             }
             act => {
@@ -2044,10 +2145,10 @@ pub(in crate::model) mod tests {
         let source = crate::listen::Source::Pane(m.focused.unwrap_or_default());
         m.update(Action::ListenStart { source, mic: false, id: "t".into(), at: 1 });
         m.update(Action::ListenShow { on: true });
-        assert!(m.listen.shown);
+        assert!(m.listen_shown());
         assert_eq!(m.agent_chip(), None);
         m.update(Action::SpaceClick { index: at.unwrap_or_default() });
-        assert!(m.listen.shown && m.talk.as_ref().is_some_and(|talk| !talk.open));
+        assert!(m.listen_shown() && m.talk.as_ref().is_some_and(|talk| !talk.open));
     }
 
     /// A session looked at over Home: its chip names no place on the row (Home is off it), and
@@ -2120,7 +2221,7 @@ pub(in crate::model) mod tests {
     }
 
     #[test]
-    fn with_no_setting_a_verified_runner_shows_natively_and_codex_in_a_terminal() {
+    fn both_runners_default_to_native_and_respect_terminal() {
         let read = |m: &mut Model, text: &str| {
             m.update(Action::SettingsRead { text: text.into(), written: false }.sent_by(Origin::System));
         };
@@ -2131,8 +2232,9 @@ pub(in crate::model) mod tests {
         read(&mut m, "{}");
         assert_eq!(m.talk_view(&one), View::Native, "no key: Claude Code natively");
         read(&mut m, r#"{"default_agent": "codex"}"#);
-        assert_eq!(m.talk_view(&one), View::Terminal, "Codex's structured mode is not verified");
-        read(&mut m, r#"{"conversation_view": "terminal"}"#);
+        assert_eq!(m.talk_view(&one), View::Native, "no key: Codex natively");
+        assert!(!m.can_deny_note(&one));
+        read(&mut m, r#"{"default_agent": "codex", "conversation_view": "terminal"}"#);
         assert_eq!(m.talk_view(&one), View::Terminal, "named: respected");
         read(&mut m, "{}");
         assert_eq!(m.talk_view(&one), View::Native, "the key removed: native again");
@@ -2152,7 +2254,7 @@ pub(in crate::model) mod tests {
         });
         add(&mut m, "codex one");
         let codex = Subject::Task(m.tasks.list.last().map(|task| task.id).unwrap_or_default());
-        assert_eq!(m.talk_view(&codex), View::Terminal, "Codex has no native view yet");
+        assert_eq!(m.talk_view(&codex), View::Native);
         m.update(Action::SetAgents { claude: vec![], codex: vec![], default: None, shows: View::Terminal });
         assert_eq!(m.talk_view(&second(&m)), View::Terminal);
     }
@@ -2354,6 +2456,15 @@ pub(in crate::model) mod tests {
         assert_eq!(m.update(Action::TalkSendNow), [all]);
         assert!(queue(&m).is_empty());
         assert_eq!(m.update(Action::QueueSendAll), [], "nothing queued: nothing sent");
+        // ⌘↵ with words written and some queued: all of them, the words last, as one message.
+        for text in ["ninth", "tenth"] {
+            typed(&mut m, text);
+            m.update(Action::TalkSend);
+        }
+        typed(&mut m, "eleventh");
+        let all = Effect::AgentSend { task: one.clone(), text: "ninth\n\ntenth\n\neleventh".into() };
+        assert_eq!(m.update(Action::TalkSendNow), [all]);
+        assert_eq!((queue(&m), m.chat(&one).map(|chat| chat.draft.text().to_string())), (vec![], Some("".into())));
     }
 
     /// ↑ on an empty composer edits the last queued message; with words written or another key,
@@ -2579,6 +2690,44 @@ pub(in crate::model) mod tests {
         assert!(gone.update(Action::QueueSendAll).is_empty());
     }
 
+    /// ⌘↵ with words written and a queue, idle too: all as one message (not Done); words that
+    /// would not fit one message with the queue (images, length) go alone, first.
+    #[test]
+    fn send_now_with_words_takes_the_queue_while_all_fit() {
+        use crate::tasks::{Pasted, Queued};
+        let image = |n: u8| Pasted::new(&format!("{n:016x}"), "png").unwrap_or_else(|| panic!("{n}"));
+        let queued = |text: &str, images: Vec<Pasted>| Queued { id: 1, text: text.into(), images, device: false };
+        let three = |from: u8| (from..from + 3).map(image).collect::<Vec<_>>();
+        let setup = |text: &str, images: Vec<Pasted>| {
+            let mut m = two_live();
+            let one = first(&m);
+            if let Some(queue) = m.queue_mut(&one) {
+                *queue = vec![queued(text, images)];
+            }
+            (m, one)
+        };
+        let (mut m, one) = setup("a", vec![]);
+        typed(&mut m, "b");
+        assert!(m.talk_sends(), "idle, a queue and words: ⌘↵ sends, never Done");
+        assert_eq!(m.update(Action::TalkSendNow), [Effect::AgentSend { task: one.clone(), text: "a\n\nb".into() }]);
+        assert!(texts(&m, &one).is_empty());
+        // Six images in all: the words and theirs go alone.
+        let (mut m, one) = setup("a", three(1));
+        typed(&mut m, "b");
+        if let Some(chat) = m.chat_mut(&one) {
+            chat.images = three(4);
+        }
+        let with = Effect::AgentSendWith { task: one.clone(), text: "b".into(), images: three(4) };
+        assert_eq!(m.update(Action::TalkSendNow).first(), Some(&with));
+        assert_eq!(texts(&m, &one), ["a"]);
+        // Past `MAX_QUEUE` together: the words alone.
+        let (mut m, one) = setup(&"a".repeat(super::MAX_QUEUE / 2 + 1), vec![]);
+        let words = "b".repeat(super::MAX_QUEUE / 2);
+        typed(&mut m, &words);
+        assert_eq!(m.update(Action::TalkSendNow), [Effect::AgentSend { task: one.clone(), text: words }]);
+        assert_eq!(texts(&m, &one).len(), 1);
+    }
+
     /// A stopped agent's call cut mid-run ends when the stop lands, not at 0s.
     #[test]
     fn a_call_cut_by_a_stop_ends_at_its_stop() {
@@ -2757,6 +2906,84 @@ pub(in crate::model) mod tests {
         assert_eq!(ask_key("tab", none, 4, true), act(Act::Tab { forward: true }));
         assert_eq!(ask_key("tab", shift, 4, false), act(Act::Tab { forward: false }));
         assert_eq!(ask_key("q", Mods { cmd: true, ..none }, 4, false), Key::Pass);
+    }
+
+    #[test]
+    fn pane_picker_only_moves_on_the_users_choice() {
+        use crate::ask::Act;
+        use crate::model::Kind;
+        let mut m = two_live();
+        let one = first(&m);
+        let id = one.task().unwrap();
+        let mut panes = Vec::new();
+        for title in ["GitHub", "Docs"] {
+            let kind = Kind::App {
+                name: "Browser".into(),
+                title: title.into(),
+                window: 100 + panes.len() as u32,
+                bundle: None,
+            };
+            m.update(Action::Split { axis: crate::Axis::Right, kind });
+            panes.push(m.focused.unwrap());
+        }
+        events(&mut m, &one, vec![Event::TurnStarted]);
+        assert!(m.pane_question(id, vec![panes[0], panes[0]]).is_err());
+        assert!(m.pane_question(id, vec![99999]).is_err());
+        let question = m.pane_question(id, panes.clone()).unwrap();
+        assert!(question.question.options[0].label.text().contains("GitHub"));
+        m.update(Action::TaskDecision { id, ticket: 3, question: Box::new(question) }.sent_by(Origin::Socket));
+        assert_eq!(m.focused, Some(panes[1]));
+        m.update(Action::DecisionsOpen);
+        let pick = Action::DecisionsAsk { task: id, ticket: 3, act: Act::Submit };
+        m.update(pick.clone().sent_by(Origin::Socket));
+        assert_eq!(m.decision_card(), Some((id, 3)));
+        assert!(m.remote_cards().is_empty());
+        assert!(!m.chat(&one).unwrap().form().unwrap().summary().contains("GitHub"));
+        m.update(pick);
+        assert_eq!(m.focused, Some(panes[0]));
+        assert_eq!(m.decision_card(), None);
+
+        let question = m.pane_question(id, vec![panes[1]]).unwrap();
+        m.update(Action::TaskDecision { id, ticket: 4, question: Box::new(question) }.sent_by(Origin::Socket));
+        m.update(Action::DecisionsOpen);
+        assert_eq!(m.decision_card(), Some((id, 4)));
+        m.agent.panes.get_mut(&panes[1]).unwrap().level = crate::agent_mode::Level::Off;
+        let effects = m.update(Action::DecisionsAsk { task: id, ticket: 4, act: Act::Submit });
+        assert!(effects.iter().any(|e| matches!(e, Effect::AgentAnswer { allow: false, .. })));
+        assert_eq!(m.focused, Some(panes[0]));
+    }
+
+    #[test]
+    fn task_decision_waits_once_for_the_user_without_switching_chats() {
+        use crate::ask::{Act, task_question};
+        let mut m = two_live();
+        let one = first(&m);
+        let two = second(&m);
+        let id = two.task().unwrap();
+        let question = task_question("Ship?", "Checks failed", "Wait", vec![], true).unwrap();
+        assert!(question.question.question.text().starts_with("Critical"));
+        assert_eq!(question.question.options[0].label.text(), "Acknowledge");
+        let ask =
+            |ticket| Action::TaskDecision { id, ticket, question: Box::new(question.clone()) }.sent_by(Origin::Socket);
+        m.update(ask(1));
+        assert!(m.chat(&two).unwrap().transcript.cards.is_empty(), "idle");
+        events(&mut m, &two, vec![Event::TurnStarted]);
+        m.update(ask(2));
+        m.update(ask(3));
+        assert_eq!(m.chat(&two).unwrap().transcript.cards.len(), 1);
+        assert_eq!(m.tasks.get(id).unwrap().state, State::NeedsYou);
+        assert_eq!(m.talk.as_ref().unwrap().task, one);
+        m.update(m.next_needs_you());
+        assert_eq!(m.decision_card(), Some((id, 2)));
+        m.update(Action::DecisionsClose);
+        m.update(Action::TaskTalk { id });
+        let send = Action::TalkAsk { ticket: 2, act: Act::Submit };
+        assert!(m.update(send.clone().sent_by(Origin::Socket)).is_empty());
+        assert!(matches!(&m.update(send)[..], [Effect::AgentAnswers { ticket: 2, .. }]));
+        assert_eq!(m.tasks.get(id).unwrap().state, State::Running);
+        m.update(Action::TaskSnooze { id, until: 100_000 });
+        m.update(ask(4));
+        assert!(m.chat(&two).unwrap().transcript.cards.is_empty());
     }
 
     fn ask(ticket: u64) -> Event {

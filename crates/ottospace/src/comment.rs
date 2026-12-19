@@ -5,8 +5,7 @@
 //! window is read: `comment_fixture` stands for the screen, `comment_input` for the user's hand.
 
 use gpui::{
-    AnyElement, AnyView, Bounds, Context, MouseButton, Pixels, ScrollWheelEvent, Window, actions, div, prelude::*, px,
-    rgb, rgba, svg,
+    AnyElement, Bounds, Context, MouseButton, Pixels, ScrollWheelEvent, Window, actions, div, prelude::*, px, rgb, rgba,
 };
 use ottospace_core::ax::{Frame, Node};
 use ottospace_core::ax_mode::{self, Family};
@@ -18,7 +17,7 @@ use ottospace_mac::hotkey::{self, CommentKey};
 use ottospace_mac::{ax, on_screen as screen};
 use serde::Deserialize;
 
-use crate::{Mark, Tooltip, Workspace, ax_debug, collect, config, float_panel, ns_view, rect, viewer};
+use crate::{Mark, Workspace, ax_debug, collect, config, float_panel, ns_view, rect, viewer};
 
 actions!(ottospace, [CommentAnywhere]);
 
@@ -87,8 +86,8 @@ pub(crate) struct Comments {
     queued: Vec<Input>,
     /// Counts the modes started: an answer of an earlier one is dropped.
     session: u64,
-    /// What the panels last drew: the outline, and whether it read or built.
-    drawn: (Option<Frame>, bool, bool),
+    /// What the panels last drew: the outline, and whether it read, built or refined.
+    drawn: (Option<Frame>, bool, bool, bool, Option<[f64; 2]>),
     pub(crate) fixture: Option<Vec<FixtureWindow>>,
     /// A take of ottospace's own window waits for its picture, taken before the box opens over it.
     taking: bool,
@@ -240,7 +239,10 @@ impl Workspace {
     pub(crate) fn comment_drawn(&mut self, cx: &mut Context<Self>) {
         let comment = self.model.comment.as_ref();
         let outline = comment.and_then(|c| c.outline.as_ref()).map(|o| o.frame);
-        let drawn = (outline, comment.is_some_and(|c| c.reading), comment.is_some_and(|c| c.building));
+        let state = |f: fn(&ottospace_core::model::comment::Comment) -> bool| comment.is_some_and(f);
+        // While refining, the pointer too: its 🧐 follows it.
+        let pointer = self.comments.last.filter(|_| state(|c| c.refining));
+        let drawn = (outline, state(|c| c.reading), state(|c| c.building), state(|c| c.refining), pointer);
         if drawn != self.comments.drawn && comment.is_some() {
             self.comments.drawn = drawn;
             self.sync_comment_panels(true, cx);
@@ -500,36 +502,6 @@ impl Workspace {
         .detach();
     }
 
-    /// The comment button in the status bar, while the flag is on: comment mode, as the user's click.
-    pub(crate) fn comment_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.on(ottospace_core::features::Feature::CommentAnywhere) {
-            return None;
-        }
-        let on = self.model.comment.is_some();
-        let colour = if on { theme::PRIMARY } else { theme::MUTED };
-        let button = div()
-            .id("status-comment")
-            .relative()
-            .flex_none()
-            .flex()
-            .items_center()
-            .cursor_pointer()
-            .px_1()
-            .rounded(px(theme::RADIUS_SM))
-            .hover(|button| button.bg(rgb(theme::SELECTED)))
-            .child(svg().path("icons/comment.svg").size(px(13.)).text_color(rgb(colour)))
-            .child(self.controls.mark("status:comment"))
-            .tooltip(|_, cx| {
-                AnyView::from(cx.new(|_| Tooltip("Comment on any window: pick a block, file a task".into())))
-            })
-            .on_click(cx.listener(|this, _, window, cx| {
-                cx.stop_propagation();
-                this.error = this.comment_start(this.input, window, cx).err();
-                cx.notify();
-            }));
-        Some(button.into_any_element())
-    }
-
     /// A panel's click or wheel, for the main window's next tick.
     fn comment_queue(&mut self, input: Input, cx: &mut Context<Self>) {
         self.comments.queued.push(input);
@@ -539,11 +511,16 @@ impl Workspace {
     /// A panel over display `at`: a faint wash, the outline of the block a click takes, and
     /// on the main display what the keys do. A click takes it, a right click or Esc ends, the
     /// wheel sizes it.
-    fn draw_comment_panel(&mut self, at: usize, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn draw_comment_panel(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(cover) = self.comments.covers.get(at).copied() else { return div().into_any_element() };
+        // Drawn from where the panel is, not where it was asked to be: macOS may keep a window
+        // below the menu bar, and an outline from the display's top would sit that much low.
+        // SAFETY: GPUI's own view of this panel, on the main thread.
+        let placed = ns_view(window).and_then(|view| unsafe { ottospace_mac::window::placement(view) });
+        let origin = placed.map_or(cover, |placed| placed.window);
         let outline = self.model.comment.as_ref().and_then(|c| c.outline.as_ref()).map(|o| o.frame);
         let outline = outline.filter(|f| f.intersects(&cover)).map(|f| {
-            let (x, y) = ((f.x - cover.x) as f32, (f.y - cover.y) as f32);
+            let (x, y) = ((f.x - origin.x) as f32, (f.y - origin.y) as f32);
             div()
                 .absolute()
                 .left(px(x - 2.))
@@ -556,14 +533,39 @@ impl Workspace {
                 .bg(rgba((theme::PRIMARY << 8) | 0x1a))
         });
         let comment = self.model.comment.as_ref();
-        let (reading, building) = (comment.is_some_and(|c| c.reading), comment.is_some_and(|c| c.building));
+        let reading = comment.is_some_and(|c| c.reading);
+        let refining = comment.is_some_and(|c| c.refining);
         // Drawn on the user's screen only: the app's name is never in the state.
         let app = self.comments.known.as_ref().map(|known| known.source.name());
-        let words: String = match (building, reading) {
-            (true, _) => format!("Comment · {} is building its full tree…", app.unwrap_or_else(|| "the app".into())),
+        let app = app.unwrap_or_else(|| "the app".into());
+        let words: String = match (refining, reading) {
+            (true, _) => format!("Comment · 🧐 {app}"),
             (false, true) => "Comment · reading…".into(),
             (false, false) => "Comment · click a block · ↑↓ size · Esc".into(),
         };
+        // While its tree is refined, in place of an outline that would be wrong: the window under
+        // the pointer framed, dashed, and a 🧐 beside the pointer.
+        let window = self.comments.known.as_ref().map(|known| known.frame).filter(|_| refining);
+        let frame = window.filter(|f| f.intersects(&cover)).map(|f| {
+            div()
+                .absolute()
+                .left(px((f.x - origin.x) as f32))
+                .top(px((f.y - origin.y) as f32))
+                .w(px(f.w as f32))
+                .h(px(f.h as f32))
+                .rounded(px(theme::RADIUS_SM))
+                .border_2()
+                .border_dashed()
+                .border_color(rgb(theme::PRIMARY))
+        });
+        let inside = |[x, y]: [f64; 2]| x >= cover.x && x < cover.x + cover.w && y >= cover.y && y < cover.y + cover.h;
+        let monocle = self.comments.last.filter(|at| refining && inside(*at)).map(|[x, y]| {
+            // Below right of the pointer; flipped to its other side near the display's edge.
+            const ROOM: f64 = 40.;
+            let x = (if x + 14. + ROOM > cover.x + cover.w { x - 14. - ROOM } else { x + 14. }) - origin.x;
+            let y = (if y + 10. + ROOM > cover.y + cover.h { y - 10. - ROOM } else { y + 10. }) - origin.y;
+            div().absolute().left(px(x as f32)).top(px(y as f32)).text_xl().child("🧐")
+        });
         let pill = (at == 0).then(|| {
             div().absolute().top(px(12.)).w_full().flex().justify_center().child(
                 div()
@@ -600,6 +602,8 @@ impl Workspace {
                 }
             }))
             .children(outline)
+            .children(frame)
+            .children(monocle)
             .children(pill)
             .into_any_element()
     }

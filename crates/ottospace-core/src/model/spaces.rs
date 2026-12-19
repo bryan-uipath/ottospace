@@ -300,6 +300,30 @@ impl Model {
         self.space_tasks(of).into_iter().filter(undone).collect()
     }
 
+    /// A space's tasks the rail could put in front (not done, nor put away), in the order they
+    /// joined: its `▾`'s rows (stay put as states change).
+    pub fn space_picks(&self, of: &Owner) -> Vec<TaskId> {
+        let undone = |id: &TaskId| self.tasks.get(*id).is_some_and(Task::undone) && !self.put_away(*id);
+        self.members(of).into_iter().filter(undone).collect()
+    }
+
+    /// The badges of a space's item (`space_badges`); a task's space: the one in front first,
+    /// then as they joined.
+    pub fn space_stack(&self, of: &Owner) -> Vec<TaskId> {
+        let mut badges = self.space_badges(of);
+        if !matches!(of, Owner::Task { .. }) {
+            return badges;
+        }
+        let members = self.members(of);
+        badges.sort_by_key(|id| members.iter().position(|member| member == id));
+        let front = self.front(of).and_then(|id| badges.iter().position(|badge| *badge == id));
+        if let Some(at) = front {
+            let id = badges.remove(at);
+            badges.insert(0, id);
+        }
+        badges
+    }
+
     /// The task a space's item stands for, by its title and colour: its own while not done,
     /// else its most urgent one not done. None once all are done: a done task shows only in Tasks.
     pub fn space_task(&self, of: &Owner) -> Option<TaskId> {
@@ -365,7 +389,7 @@ impl Model {
         }
     }
 
-    /// A space's name: its task's title (`space_task`), its session's, its workbook's.
+    /// A space's name: its task's name as its row says it (`space_task`), its session's, its workbook's.
     pub fn space_title(&self, of: &Owner) -> String {
         match of {
             Owner::Home => HOME.into(),
@@ -374,7 +398,8 @@ impl Model {
                 let task = self.space_task(of);
                 let book = self.workbooks.bound_to(*id).filter(|_| self.members(of).len() > 1 || task.is_none());
                 let name = book.and_then(|book| self.workbooks.get(book)).map(|book| book.name.clone());
-                let title = task.and_then(|id| self.tasks.get(id)).map(|task| task.title.clone());
+                let named = self.features.on(crate::features::Feature::TaskNames);
+                let title = task.and_then(|id| self.tasks.get(id)).map(|task| task.shown_name(named).to_string());
                 name.or(title).unwrap_or_else(|| NO_TASK.into())
             }
             Owner::Session { runner, id } => self.session_title(runner, id),
@@ -432,6 +457,15 @@ impl Model {
     pub(crate) fn push_tab_behind(&mut self, of: Owner) -> usize {
         self.next_tab += 1;
         let title = self.free_title();
+        // `city_beside_task`: a task's workspace made (its first tab), started or not, is due its city.
+        if let Owner::Task { id } = of
+            && self.city_beside_task
+            && !self.tabs.iter().any(|tab| tab.space == of)
+            && !self.city_due.iter().any(|(due, _)| *due == id)
+        {
+            let shown = self.talk_pane(&Subject::Task(id)).is_some();
+            self.city_due.push((id, shown));
+        }
         self.add_space(&of);
         let at = self.space_end(&of);
         let tab = Tab { id: self.next_tab, title, space: of, layout: None, focused: None, folder: None, auto: None };
@@ -862,6 +896,8 @@ impl Model {
     pub(crate) fn follow_space(&mut self, origin: Origin, drawer_keys: bool) {
         // A session looked at in place goes with the space it was opened over, or once a task has it.
         let adopted = |s: &Subject| matches!(s, Subject::Session { runner, id } if self.tasks.adopted(runner, id));
+        // History's look at a task's session stays.
+        let adopted = |s: &Subject| adopted(s) && !self.history_inspects(s);
         if self.glance.as_ref().is_some_and(|(over, s)| over != self.space() || adopted(s)) {
             self.glance = None;
         }

@@ -225,7 +225,10 @@ mod tests {
         // ⌃⌥⌘Space: space is 49; control 0x1000, option 0x800, command 0x100.
         assert_eq!(combo("ctrl-alt-cmd-space"), Some((49, 0x1900)));
         assert_eq!(combo("Cmd-Shift-2"), Some((19, 0x0300)));
-        assert_eq!((combo("ctrl-a"), combo("ctrl-s"), combo("alt-m"), combo("ctrl-/")), (Some((0, 0x1000)), Some((1, 0x1000)), Some((46, 0x0800)), Some((44, 0x1000))));
+        assert_eq!(
+            (combo("ctrl-a"), combo("ctrl-s"), combo("alt-m"), combo("ctrl-/")),
+            (Some((0, 0x1000)), Some((1, 0x1000)), Some((46, 0x0800)), Some((44, 0x1000)))
+        );
         assert_eq!((combo("f19"), combo("ctrl-f1")), (Some((80, 0)), Some((122, 0x1000))));
         // A plain key, or one with ⇧ alone, would be taken from every app.
         assert_eq!((combo("space"), combo("shift-a"), combo("a"), combo("f1")), (None, None, None, None));

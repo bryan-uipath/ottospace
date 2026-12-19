@@ -14,6 +14,7 @@ import type {
   ReviewRow,
   ReviewShape,
   CloneDrawn,
+  CookieImportDrawn,
   Display,
   BugMark,
   BugReport,
@@ -96,9 +97,11 @@ import type {
   Shape,
   Subject,
   TaskBriefReply,
+  TaskDecisionReply,
   Amount,
   Clip,
   Confirm,
+  Curtain,
   Discard,
   Unsent,
   ComposeMenu,
@@ -188,6 +191,9 @@ import type {
   ProjectRow,
   RoutinesBar,
   SkillsBar,
+  HistoryBar,
+  HistoryUsage,
+  HistoryRow,
   AgentsBar,
   AgentRow,
   SkillRow,
@@ -339,7 +345,7 @@ function mode(value: unknown, at: string): Mode {
 function section(value: unknown, at: string): Section {
   if (value === "tasks" || value === "repos") return value;
   if (value === "marks" || value === "calendar" || value === "projects" || value === "routines") return value;
-  if (value === "skills" || value === "changes" || value === "agents") return value;
+  if (value === "skills" || value === "changes" || value === "agents" || value === "history") return value;
   throw wrong(at, "a section", value);
 }
 
@@ -398,7 +404,7 @@ function railRow(value: unknown, at: string): Snapshot["drawer"]["rail"][number]
 
 function heading(value: unknown, at: string): Heading {
   if (value === "needs_you" || value === "running" || value === "snoozed" || value === "later") return value;
-  if (value === "done_today" || value === "done" || value === "sessions") return value;
+  if (value === "done_today" || value === "done" || value === "dispatcher" || value === "sessions") return value;
   throw wrong(at, "a heading", value);
 }
 
@@ -465,6 +471,7 @@ function card(value: unknown, at: string): Card {
   return {
     id: num(o.id, `${at}.id`),
     title: str(o.title, `${at}.title`),
+    ...(o.name === undefined ? {} : { name: str(o.name, `${at}.name`) }),
     priority: num(o.priority, `${at}.priority`),
     filed: orNull(str)(o.filed, `${at}.filed`),
     state: str(o.state, `${at}.state`),
@@ -588,6 +595,7 @@ function paneKind(value: unknown, at: string): PaneKind {
   if (o.type === "web") return { type: "web" };
   if (o.type === "web_tools") return { type: "web_tools", of: num(o.of, `${at}.of`) };
   if (o.type === "inspector") return { type: "inspector", of: num(o.of, `${at}.of`) };
+  if (o.type === "city") return { type: "city" };
   if (o.type === "conversation") return { type: "conversation", subject: subject(o.subject, `${at}.subject`) };
   if (o.type === "page") {
     const p = fields(o.page, `${at}.page`);
@@ -789,6 +797,15 @@ function owner(value: unknown, at: string): Owner {
   }
 }
 
+function curtain(value: unknown, at: string): Curtain {
+  const o = fields(value, at);
+  return {
+    since: num(o.since, `${at}.since`),
+    prompt_until: orNull(num)(o.prompt_until, `${at}.prompt_until`),
+    asking: bool(o.asking, `${at}.asking`),
+  };
+}
+
 function reorder(value: unknown, at: string): { item: ReorderItem; to: number } {
   const o = fields(value, at);
   const item = fields(o.item, `${at}.item`);
@@ -821,7 +838,6 @@ function task(value: unknown, at: string): Task {
     title: str(o.title, `${at}.title`),
     state: taskState(o.state, `${at}.state`),
     priority: num(o.priority, `${at}.priority`),
-    snoozed_until: orNull(num)(o.snoozed_until, `${at}.snoozed_until`),
     ...(o.later === undefined ? {} : { later: later(o.later, `${at}.later`) }),
     dismissed: bool(o.dismissed, `${at}.dismissed`),
     project: orNull(str)(o.project, `${at}.project`),
@@ -844,6 +860,7 @@ function task(value: unknown, at: string): Task {
     refs: list(ref)(o.refs, `${at}.refs`),
     title_generated: bool(o.title_generated, `${at}.title_generated`),
     ...(o.name === undefined ? {} : { name: str(o.name, `${at}.name`) }),
+    ...(o.renamed === undefined ? {} : { renamed: bool(o.renamed, `${at}.renamed`) }),
     materials: list(str)(o.materials, `${at}.materials`),
     // Written only when known.
     ...(o.started_at === undefined ? {} : { started_at: num(o.started_at, `${at}.started_at`) }),
@@ -854,6 +871,7 @@ function task(value: unknown, at: string): Task {
     ...(o.routine === undefined ? {} : { routine: str(o.routine, `${at}.routine`) }),
     ...(o.routine_draft === undefined ? {} : { routine_draft: bool(o.routine_draft, `${at}.routine_draft`) }),
     ...(o.agent_draft === undefined ? {} : { agent_draft: str(o.agent_draft, `${at}.agent_draft`) }),
+    ...(o.bug_saved === undefined ? {} : { bug_saved: bool(o.bug_saved, `${at}.bug_saved`) }),
     ...(o.verdict === undefined ? {} : { verdict: verdict(o.verdict, `${at}.verdict`) }),
     ...(o.report === undefined ? {} : { report: runReport(o.report, `${at}.report`) }),
   };
@@ -1323,6 +1341,15 @@ function filed(value: unknown, at: string): Filed {
   };
 }
 
+export function taskDecisionReply(value: unknown): TaskDecisionReply {
+  const o = fields(value, "reply");
+  if (bool(o.declined, "declined")) return { ok: true, declined: true };
+  if (o.option === null) return { ok: true, declined: false, option: null, other: str(o.other, "other") };
+  const option = num(o.option, "option");
+  if (!Number.isInteger(option) || option < 1 || o.other !== null) throw wrong("reply", "one choice", o);
+  return { ok: true, declined: false, option, other: null };
+}
+
 export function taskBriefReply(value: unknown): TaskBriefReply {
   const o = fields(value, "reply");
   return {
@@ -1423,6 +1450,11 @@ function noticeUndo(value: unknown, at: string): { text: string; rect: Rect | nu
   return { text: str(o.text, `${at}.text`), rect: orNull(rect)(o.rect, `${at}.rect`) };
 }
 
+function statusUsage(value: unknown, at: string): { text: string; rect: Rect | null; heaviest: string[] } {
+  const o = fields(value, at);
+  return { ...noticeUndo(value, at), heaviest: list(str)(o.heaviest, `${at}.heaviest`) };
+}
+
 function toastCard(value: unknown, at: string): ToastCard {
   const o = fields(value, at);
   return {
@@ -1448,6 +1480,19 @@ function toast(value: unknown, at: string): Toast {
   };
 }
 
+const awakeMode = oneOf(["off", "auto", "on"] as const, "awake mode");
+const awakeHeld = oneOf(["none", "system", "unlocked"] as const, "awake hold");
+
+function statusAwake(value: unknown, at: string) {
+  const o = fields(value, at);
+  return {
+    rect: orNull(rect)(o.rect, `${at}.rect`),
+    mode: awakeMode(o.mode, `${at}.mode`),
+    held: awakeHeld(o.held, `${at}.held`),
+    left: orNull(str)(o.left, `${at}.left`),
+  };
+}
+
 function statusBar(value: unknown, at: string): Snapshot["status_bar"] {
   const o = fields(value, at);
   const meeting = (v: unknown, p: string) => {
@@ -1460,7 +1505,8 @@ function statusBar(value: unknown, at: string): Snapshot["status_bar"] {
     place: orNull(noticeUndo)(o.place, `${at}.place`),
     meeting: orNull(meeting)(o.meeting, `${at}.meeting`),
     agents: agentsCount(o.agents, `${at}.agents`),
-    usage: orNull(noticeUndo)(o.usage, `${at}.usage`),
+    usage: orNull(statusUsage)(o.usage, `${at}.usage`),
+    awake: orNull(statusAwake)(o.awake, `${at}.awake`),
     shrink: num(o.shrink, `${at}.shrink`),
   };
 }
@@ -2076,6 +2122,39 @@ function skillsBar(value: unknown, at: string): SkillsBar {
   };
 }
 
+function historyBar(value: unknown, at: string): HistoryBar {
+  const o = fields(value, at);
+  return { on: bool(o.on, `${at}.on`), rows: list(historyRow)(o.rows, `${at}.rows`) };
+}
+
+function historyUsage(value: unknown, at: string): HistoryUsage {
+  const o = fields(value, at);
+  return {
+    models: num(o.models, `${at}.models`),
+    sub_models: num(o.sub_models, `${at}.sub_models`),
+    fresh: num(o.fresh, `${at}.fresh`),
+    cached: num(o.cached, `${at}.cached`),
+    cache_write: orNull(num)(o.cache_write, `${at}.cache_write`),
+    output: num(o.output, `${at}.output`),
+    steps: num(o.steps, `${at}.steps`),
+    compactions: num(o.compactions, `${at}.compactions`),
+    skill_calls: num(o.skill_calls, `${at}.skill_calls`),
+    context: orNull(num)(o.context, `${at}.context`),
+    window: orNull(num)(o.window, `${at}.window`),
+    rect: orNull(rect)(o.rect, `${at}.rect`),
+  };
+}
+
+function historyRow(value: unknown, at: string): HistoryRow {
+  const o = fields(value, at);
+  return {
+    runner: str(o.runner, `${at}.runner`),
+    last_activity: orNull(num)(o.last_activity, `${at}.last_activity`),
+    titled: bool(o.titled, `${at}.titled`),
+    row: orNull(rect)(o.row, `${at}.row`),
+  };
+}
+
 function agentsBar(value: unknown, at: string): AgentsBar {
   const o = fields(value, at);
   return { on: bool(o.on, `${at}.on`), rows: list(agentRow)(o.rows, `${at}.rows`) };
@@ -2213,6 +2292,7 @@ function pickItem(value: unknown, at: string): PickItem {
   if (o.type === "terminal") return { type: "terminal" };
   if (o.type === "web") return { type: "web" };
   if (o.type === "file") return { type: "file" };
+  if (o.type === "city") return { type: "city" };
   if (o.type === "app") return { type: "app", name: str(o.name, `${at}.name`) };
   if (o.type === "new_window") {
     const bundle = orNull(str)(o.bundle, `${at}.bundle`);
@@ -2233,7 +2313,7 @@ function pickItem(value: unknown, at: string): PickItem {
 
 function field(value: unknown, at: string): Field {
   const o = fields(value, at);
-  const owners = ["compose", "picker", "palette", "clone", "inspector", "mark", "workbook", "tab", "worktree", "note", "talk", "btw", "bug", "slot", "comment"];
+  const owners = ["compose", "picker", "palette", "clone", "inspector", "mark", "workbook", "tab", "task", "worktree", "note", "talk", "btw", "bug", "slot", "comment"];
   if (typeof o.of !== "string" || !owners.includes(o.of)) {
     throw wrong(`${at}.of`, "compose, picker, mark, workbook, note or talk", o.of);
   }
@@ -2284,7 +2364,7 @@ function paletteFeature(value: unknown, at: string): PaletteFeature {
 
 function feature(value: unknown, at: string): Feature {
   if (value === "ax_mode" || value === "task_names" || value === "pane_tabs" || value === "task_summaries" || value === "comment_anywhere" || value === "skills" || value === "suggested_reply" || value === "changes" || value === "diff_comments") return value;
-  if (value === "routines" || value === "place_box" || value === "side_questions" || value === "whisper" || value === "agents" || value === "later") return value;
+  if (value === "routines" || value === "place_box" || value === "side_questions" || value === "whisper" || value === "parakeet" || value === "agents" || value === "later" || value === "say_warm" || value === "cookie_import" || value === "history" || value === "curtain") return value;
   throw wrong(at, "a feature", value);
 }
 
@@ -2445,11 +2525,11 @@ function unsent(value: unknown, at: string): Unsent {
 function later(value: unknown, at: string): Later {
   const o = fields(value, at);
   const when = fields(o.when, `${at}.when`);
-  if (o.then !== "start") throw new Error(`${at}.then: not "start"`);
+  if (o.then !== "start" && o.then !== "back") throw new Error(`${at}.then: not "start" or "back"`);
   const worktree = o.worktree === undefined ? undefined : fields(o.worktree, `${at}.worktree`);
   return {
     when: { at: num(when.at, `${at}.when.at`) },
-    then: "start",
+    then: o.then,
     ...(worktree === undefined ? {} : { worktree: { repo: str(worktree.repo, `${at}.worktree.repo`), seed: num(worktree.seed, `${at}.worktree.seed`) } }),
     ...(o.missed === undefined ? {} : { missed: bool(o.missed, `${at}.missed`) }),
   };
@@ -2491,6 +2571,7 @@ function markInput(value: unknown, at: string): MarkInput {
   if (o.type === "set_key") return { type: "set_key", mark: num(o.mark, `${at}.mark`) };
   if (o.type === "workbook") return { type: "workbook", workbook: num(o.workbook, `${at}.workbook`), text: str(o.text, `${at}.text`) };
   if (o.type === "tab") return { type: "tab", tab: num(o.tab, `${at}.tab`), text: str(o.text, `${at}.text`) };
+  if (o.type === "task") return { type: "task", task: num(o.task, `${at}.task`), text: str(o.text, `${at}.text`) };
   if (o.type === "worktree") return { type: "worktree", repo: str(o.repo, `${at}.repo`), text: str(o.text, `${at}.text`) };
   if (o.type === "comment") return { type: "comment", pane: num(o.pane, `${at}.pane`), comment: orNull(num)(o.comment, `${at}.comment`) };
   throw wrong(`${at}.type`, "what a mark waits for", o.type);
@@ -2542,6 +2623,22 @@ function workbook(value: unknown, at: string): Workbook {
   };
 }
 
+function cookieImportDrawn(value: unknown, at: string): CookieImportDrawn {
+  const o = fields(value, at);
+  const stage = o.stage;
+  if (stage !== "listing" && stage !== "picking" && stage !== "reading" && stage !== "writing") {
+    throw wrong(`${at}.stage`, "a stage", stage);
+  }
+  return {
+    stage,
+    sources: num(o.sources, `${at}.sources`),
+    source: num(o.source, `${at}.source`),
+    sites: num(o.sites, `${at}.sites`),
+    ticked: num(o.ticked, `${at}.ticked`),
+    said: orNull(str)(o.said, `${at}.said`),
+  };
+}
+
 function cloneDrawn(value: unknown, at: string): CloneDrawn {
   const o = fields(value, at);
   const dialog = (value: unknown, at: string): CloneDrawn["dialog"] => {
@@ -2571,10 +2668,13 @@ function rowMenu(value: unknown, at: string): RowMenu {
     const i = fields(value, at);
     const kind = i.item;
     const kinds = [
-      "rename", "pause", "resume", "routine_file", "delete_routine", "delete_worktree", "lock_worktree", "unlock_worktree", "local_folder", "from_github",
+      "rename", "pause", "resume", "routine_file", "delete_routine", "cookie_import", "delete_worktree", "lock_worktree", "unlock_worktree", "local_folder", "from_github",
       "slot_keep", "slot_edit", "slot_look_again", "slot_give_back", "slot_swap", "slot_resort", "slot_clear",
       "close", "explorer_here", "review", "open", "open_diff", "open_below", "reveal", "copy_path",
-      "terminal_here", "open_link", "copy_link", "model", "base", "pr", "skills", "calendar", "marks", "transcript",
+      "terminal_here", "open_link", "copy_link", "model", "base", "pr", "skills", "calendar", "marks", "transcript", "history",
+      "open_in_browser",
+      "snooze_needs_you", "snooze_hour", "snooze_3_hours", "snooze_tomorrow", "awake",
+      "task",
     ] as const;
     const known = kinds.find((k) => k === kind);
     if (known === undefined) throw wrong(`${at}.item`, "a menu item", kind);
@@ -2593,7 +2693,9 @@ function rowMenu(value: unknown, at: string): RowMenu {
     pane: orNull(num)(o.pane, `${at}.pane`),
     open_tab: orNull(num)(o.open_tab, `${at}.open_tab`),
     explorer: orNull(num)(o.explorer, `${at}.explorer`),
+    title: orNull(num)(o.title, `${at}.title`),
     rail_tools: bool(o.rail_tools, `${at}.rail_tools`),
+    space_tasks: bool(o.space_tasks, `${at}.space_tasks`),
     selected: orNull(num)(o.selected, `${at}.selected`),
     items: list(item)(o.items, `${at}.items`),
   };
@@ -2645,6 +2747,7 @@ function model(value: unknown, at: string): Model {
     palette: orNull(palette)(o.palette, `${at}.palette`),
     inspector: orNull(inspectorState)(o.inspector, `${at}.inspector`),
     confirm: orNull(confirm)(o.confirm, `${at}.confirm`),
+    curtain: orNull(curtain)(o.curtain, `${at}.curtain`),
     reorder: orNull(reorder)(o.reorder, `${at}.reorder`),
     clip: orNull(clip)(o.clip, `${at}.clip`),
     keys: bool(o.keys, `${at}.keys`),
@@ -2799,6 +2902,7 @@ function comment(value: unknown, at: string): Comment {
     outline: orNull(outline)(o.outline, `${at}.outline`),
     reading: bool(o.reading, `${at}.reading`),
     building: bool(o.building, `${at}.building`),
+    refining: bool(o.refining, `${at}.refining`),
   };
 }
 
@@ -3201,6 +3305,7 @@ function cityAgent(value: unknown, at: string): CityAgent {
     context_level: orNull(oneOf(["calm", "amber", "red"] as const, "a context level"))(o.context_level, `${at}.context_level`),
     mood: orNull(oneOf(["thinking", "talking", "sent"] as const, "an agent's mood"))(o.mood, `${at}.mood`),
     subs: list(citySub)(o.subs, `${at}.subs`),
+    needs: bool(o.needs, `${at}.needs`),
   };
 }
 
@@ -3390,6 +3495,8 @@ export function snapshot(value: unknown): Snapshot {
     palette_rows: orNull(list(paletteRow))(o.palette_rows, "palette_rows"),
     goto_rows: orNull(list(goToRow))(o.goto_rows, "goto_rows"),
     clone: orNull(cloneDrawn)(o.clone, "clone"),
+    // Absent from an older build's reply: null.
+    cookie_import: o.cookie_import === undefined ? null : orNull(cookieImportDrawn)(o.cookie_import, "cookie_import"),
     inspector: orNull(inspector)(o.inspector, "inspector"),
     field: orNull(field)(o.field, "field"),
     inbox: list(inboxRow)(o.inbox, "inbox"),
@@ -3425,6 +3532,8 @@ export function snapshot(value: unknown): Snapshot {
     projects_bar: projectsBar(o.projects_bar, "projects_bar"),
     routines_bar: routinesBar(o.routines_bar, "routines_bar"),
     skills_bar: skillsBar(o.skills_bar, "skills_bar"),
+    history_bar: historyBar(o.history_bar, "history_bar"),
+    history_usage: orNull(historyUsage)(o.history_usage, "history_usage"),
     agents_bar: agentsBar(o.agents_bar, "agents_bar"),
     changes_bar: changesBar(o.changes_bar, "changes_bar"),
     // Null from an older build with `decision_sources` off.
@@ -3449,6 +3558,28 @@ export function snapshot(value: unknown): Snapshot {
     offer_rects: orNull(map(rect))(o.offer_rects, "offer_rects"),
     ax_mode_rects: orNull(map(rect))(o.ax_mode_rects, "ax_mode_rects"),
     heading_rects: orNull(map(rect))(o.heading_rects, "heading_rects"),
+    curtain_covers: orNull(
+      list((value, at) => {
+        const c = fields(value, at);
+        return { frame: rect(c.frame, `${at}.frame`), prompt: bool(c.prompt, `${at}.prompt`), blur: bool(c.blur, `${at}.blur`) };
+      }),
+    )(o.curtain_covers, "curtain_covers"),
+    curtain_guard: orNull((value, at) => {
+      const g = fields(value, at);
+      return {
+        options: num(g.options, `${at}.options`),
+        level: num(g.level, `${at}.level`),
+        all_spaces: bool(g.all_spaces, `${at}.all_spaces`),
+      };
+    })(o.curtain_guard, "curtain_guard"),
+    curtain_drawn: orNull((value, at) => {
+      const d = fields(value, at);
+      return {
+        note: bool(d.note, `${at}.note`),
+        low_battery: bool(d.low_battery, `${at}.low_battery`),
+        drift: pair(d.drift, `${at}.drift`),
+      };
+    })(o.curtain_drawn, "curtain_drawn"),
     clip_lights: orNull((value, at) => {
       const lit = fields(value, at);
       return { cells: list(triple)(lit.cells, `${at}.cells`), ring: bool(lit.ring, `${at}.ring`) };
@@ -3698,6 +3829,7 @@ export function settingsReply(value: unknown): SettingsReply {
     values: fields(o.values, "values"),
     withheld: list(str)(o.withheld, "withheld"),
     wrong: list(str)(o.wrong, "wrong"),
+    descriptions: map(str)(o.descriptions ?? {}, "descriptions"),
     proposable: list(str)(o.proposable, "proposable"),
   };
 }

@@ -133,7 +133,7 @@ pub enum Finding {
     NewInFolder,
 }
 
-/// Its structured mode, driven by `ottospace-agents` (stage 2, not wired into the app yet).
+/// Its structured mode, driven by `ottospace-agents`.
 #[derive(Debug, PartialEq)]
 pub struct Structured {
     pub status: Status,
@@ -141,6 +141,7 @@ pub struct Structured {
     pub answers: &'static [Reply],
     /// A running turn can be stopped with the session kept.
     pub interrupt: bool,
+    pub deny_note: bool,
     /// The tool by which the agent asks the user questions with choices: its request is a
     /// question card, answered with the user's picks (`ask`). `None`: none known.
     pub asks: Option<&'static str>,
@@ -192,6 +193,8 @@ pub struct Disk {
     /// Its record of a live process says when that session waits on the user, and why:
     /// `sessions::InPane::waits_for` is known at once, not only after the session goes quiet.
     pub waits: bool,
+    /// Its records say the model's context window; else it is estimated from the most used.
+    pub window: bool,
 }
 
 /// What can be done with a session started elsewhere. Stated even where the answer is no, so the
@@ -247,6 +250,7 @@ const CLAUDE: RunnerSpec = RunnerSpec {
         status: Status::Verified,
         answers: &[Reply::AllowOnce, Reply::Deny],
         interrupt: true,
+        deny_note: true,
         // Probe 2026-11-18 (2.1.327): allowed with `updatedInput.answers`, question → label.
         asks: Some("AskUserQuestion"),
         // Probe 2026-11-18 (2.1.327): `control_request` `side_question`, mid-turn and while a
@@ -263,7 +267,7 @@ const CLAUDE: RunnerSpec = RunnerSpec {
         limited: &["rate_limit"],
     },
     // `sessions/<pid>.json` names the process; each record carries the `cwd` the agent is in.
-    disk: Disk { held: true, cwd: true, cwd_moves: true, waits: true },
+    disk: Disk { held: true, cwd: true, cwd_moves: true, waits: true, window: false },
     attach: Attach {
         watch: Support::Yes,
         take_over_when_idle: Support::Yes,
@@ -286,7 +290,17 @@ const CODEX: RunnerSpec = RunnerSpec {
     display: "Codex",
     glyph: "◇",
     icon: "icons/runner-codex.svg",
-    models: &["gpt-6-astra"],
+    // Codex's `/model` list (its `models_cache.json`, `visibility: list`), in its order.
+    models: &[
+        "gpt-6.3-astra",
+        "gpt-6.2-astra",
+        "gpt-6.2-sol",
+        "gpt-6.1-terra",
+        "gpt-6.1-sol",
+        "gpt-6-astra",
+        "gpt-6-sol",
+        "gpt-6-luna",
+    ],
     ids_named: false,
     terminal: Terminal {
         program: "codex",
@@ -298,9 +312,10 @@ const CODEX: RunnerSpec = RunnerSpec {
     },
     // Its `item/tool/requestUserInput` is not read yet.
     structured: Structured {
-        status: Status::Experimental,
+        status: Status::Verified,
         answers: &[Reply::AllowOnce, Reply::Deny],
         interrupt: true,
+        deny_note: false,
         asks: None,
         // None yet: `thread/fork`, read-only and ephemeral, is the possible route.
         side_question: false,
@@ -315,7 +330,7 @@ const CODEX: RunnerSpec = RunnerSpec {
     },
     // No process is recorded; `session_meta` carries `cwd`. A `turn_context`'s `cwd` is the
     // client's choice for the turn, never the agent's: ottospace sets none, so it never moves.
-    disk: Disk { held: false, cwd: true, cwd_moves: false, waits: false },
+    disk: Disk { held: false, cwd: true, cwd_moves: false, waits: false, window: true },
     attach: Attach {
         // Probe 2026-11-13: the rollout grows per item; a call's start is on disk before it ends.
         watch: Support::Yes,

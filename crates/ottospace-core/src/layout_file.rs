@@ -85,6 +85,8 @@ pub struct SavedCamera {
     /// A file of a build before it: none.
     #[serde(default)]
     pub lift: f32,
+    #[serde(default)]
+    pub elevation: f32,
 }
 
 /// At most this many cameras kept: the most recent folders' are enough.
@@ -159,6 +161,9 @@ pub struct Drawer {
     /// The tasks whose agent ran in the drawer: gone on with at the next start (`resume_agents`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub running: Vec<TaskId>,
+    /// The tasks snoozed in their header for a time, and when they are back (ms since 1970).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub snoozed: Vec<(TaskId, u64)>,
 }
 
 fn width() -> f32 {
@@ -185,6 +190,7 @@ impl Default for Drawer {
             dials: Vec::new(),
             away: Vec::new(),
             running: Vec::new(),
+            snoozed: Vec::new(),
         }
     }
 }
@@ -551,9 +557,10 @@ impl Model {
                 .filter(|task| self.tasks.live(*task).is_some() && !self.snoozed(*task))
                 .collect(),
             running: self.running_tasks(),
+            snoozed: self.timed_snoozes().into_iter().filter(|(task, _)| self.tasks.live(*task).is_some()).collect(),
         };
-        // Not the Calendar, Agents, Projects, Routines, Skills or Changes: a build without it could not read the file back.
-        let section = self.sidebar.filter(|s| {
+        // Not the Calendar, Agents, Projects, Routines, Skills, Changes or History: a build without it could not read the file back.
+        let section = self.sidebar().filter(|s| {
             !matches!(
                 s,
                 Section::Calendar
@@ -562,6 +569,7 @@ impl Model {
                     | Section::Routines
                     | Section::Skills
                     | Section::Changes
+                    | Section::History
             )
         });
         // Of listed repositories only: one gone from the list takes its fold with it.
@@ -582,6 +590,7 @@ impl Model {
                 zoom: v.zoom,
                 pan: v.pan,
                 lift: v.lift,
+                elevation: v.elevation,
             })
             .collect();
         let mut layout = Layout {
@@ -658,7 +667,14 @@ impl Model {
         self.agents_folded.clone_from(&layout.agents_folded);
         // A camera out of its clamps (a file edited by hand) is not kept.
         for c in &layout.cameras {
-            let view = crate::scene::View { yaw: c.yaw, pitch: c.pitch, zoom: c.zoom, pan: c.pan, lift: c.lift };
+            let view = crate::scene::View {
+                yaw: c.yaw,
+                pitch: c.pitch,
+                zoom: c.zoom,
+                pan: c.pan,
+                lift: c.lift,
+                elevation: c.elevation,
+            };
             if view.sound() {
                 self.cameras.views.insert(c.folder.clone(), view);
             }
@@ -817,7 +833,7 @@ impl Model {
         self.last_spaces.retain(|of| matches!(of, Owner::Task { .. } | Owner::Workbook { .. }));
         // A Calendar left open by a run that had a feed: none without one.
         // Not a section that is not on the rail: Calendar with no feed, one behind a flag that is off.
-        self.sidebar = layout.section.filter(|s| self.sections().contains(s));
+        self.set_sidebar(layout.section.filter(|s| self.sections().contains(s)));
         self.talk_width = talk::width(layout.drawer.width);
         self.sidebar_width = sidebar::width(layout.sidebar_width);
         self.sidebar_pinned = layout.sidebar_pinned;
@@ -829,9 +845,12 @@ impl Model {
         let dials: Vec<_> = dials.collect();
         let away: Vec<TaskId> = layout.drawer.away.iter().copied().filter(live).collect();
         let running: Vec<TaskId> = layout.drawer.running.iter().copied().filter(live).collect();
+        let snoozed: Vec<(TaskId, u64)> =
+            layout.drawer.snoozed.iter().copied().filter(|(task, _)| live(task)).collect();
         self.restore_views(views);
         self.restore_dials(dials);
         self.finish.away = away;
+        self.restore_snoozes(snoozed);
         self.resume_left = running;
         // The selected space's conversation, shown to go on with: never started here.
         self.drawer_open = layout.drawer.open;
@@ -1417,7 +1436,7 @@ mod tests {
         assert_eq!((r.panes.len(), r.pane(1).and_then(|pane| pane.cwd.as_deref())), (3, Some("/code/app")));
         assert_eq!(effects.iter().filter(|effect| matches!(effect, Effect::Opened(_))).count(), 3);
         // The section the file had open stays shut: a restore (no user's act) opens no overlay.
-        assert_eq!((r.tab_panes()[3].len(), r.sidebar), (0, None));
+        assert_eq!((r.tab_panes()[3].len(), r.sidebar()), (0, None));
         // Written again, it names the workspace; read again, the same: no second one is made.
         let again = parse(&write(&r.layout_file(&[], &[], 0))).unwrap();
         let kinds: Vec<&str> = again.spaces.iter().map(|space| space.kind.as_str()).collect();
@@ -1571,7 +1590,7 @@ mod tests {
         let task = tab("fix zoom", Owner::Task { id: 1 });
         assert_eq!(titles(&r), [tab("Tab 1", book.clone()), tab("Tab 2", book), task, tab("Welcome", Owner::Home)]);
         // The section stays shut: a restore (no user's act) opens no overlay.
-        assert_eq!((r.tab_task(), r.active, r.sidebar), (Some(1), 2, None));
+        assert_eq!((r.tab_task(), r.active, r.sidebar()), (Some(1), 2, None));
         // As written, but the section and the drawer, shut.
         let mut shut = m.layout_file(&cwds, &[], 0);
         (shut.section, shut.drawer.open) = (None, false);
@@ -1606,6 +1625,13 @@ mod tests {
         assert_eq!(file.drawer.away, [1]);
         let (back, _) = restored(&away, file, &[], false);
         assert!(back.put_away(1) && back.rail().is_empty() && back.front(&Owner::Task { id: 1 }).is_none());
+        // A snooze for a time keeps its time across a restart: off the rail until then.
+        let mut timed = workspace();
+        timed.restore_snoozes(vec![(1, 9_000_000), (99, 9_000_000)]);
+        let file = parse(&write(&timed.layout_file(&[], &[], 0))).unwrap();
+        assert_eq!(file.drawer.snoozed, [(1, 9_000_000)], "a task that is gone is not kept");
+        let (back, _) = restored(&timed, file, &[], false);
+        assert_eq!((back.put_away(1), back.snooze_until(1)), (true, Some(9_000_000)));
         assert!(!effects.iter().any(|effect| matches!(effect, Effect::StartAgent { .. } | Effect::ReadSession { .. })));
         // The app pane waits for its window: no app is started for it.
         let hosts: Vec<&Effect> = effects.iter().filter(|e| matches!(e, Effect::HostWindow { .. })).collect();
@@ -1662,8 +1688,7 @@ mod tests {
         if let Some(link) = r.tasks.list[0].session.as_mut() {
             link.runner = "codex".into();
         }
-        // A Codex task is drawn in its terminal: no past read for a chat it has not.
-        let read = Effect::ReadSession { runner: "codex".into(), id: ID.into(), past: false };
+        let read = Effect::ReadSession { runner: "codex".into(), id: ID.into(), past: true };
         assert_eq!(r.update(Action::Tick { now: 5_000 }.sent_by(Origin::System)), [read]);
         let mut idle = found(false);
         idle.runner = "codex".into();
@@ -1856,7 +1881,7 @@ mod tests {
         let pane = r.focused.and_then(|id| r.pane(id)).map(|pane| pane.kind.clone());
         let leaves = r.layout.as_ref().map(Node::leaves).map(|leaves| leaves.len());
         assert_eq!((r.tabs.len(), r.active, leaves, pane), (m.tabs.len(), m.active, Some(1), Some(Kind::Empty)));
-        assert_eq!((m.sidebar, r.sidebar), (Some(Section::Tasks), None));
+        assert_eq!((m.sidebar(), r.sidebar()), (Some(Section::Tasks), None));
     }
 
     /// A file of a build with the Workspaces section, open: it reads, with none open.

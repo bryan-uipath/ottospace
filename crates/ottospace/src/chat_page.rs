@@ -720,12 +720,12 @@ impl Workspace {
             Subject::Task(id) => self.model.tasks.get(*id)?.title.clone(),
             Subject::Session { runner, id } => self.model.session_title(runner, id),
         };
-        let title = title.replace('\n', " ");
+        let (title, prompt) = self.head_name(subject, &title);
         let line = self.agent_line(subject);
         // Not its running time: the line shows it, and a tip that changes each second is a push each second.
         let facts = line.facts.iter().filter(|(name, _)| *name != "Running");
         let facts: Vec<String> = facts.map(|(name, value)| format!("{name}: {value}")).collect();
-        let tip = [vec![title.clone()], facts].concat().join("\n");
+        let tip = [vec![prompt.clone().unwrap_or_else(|| title.clone())], facts].concat().join("\n");
         let badge = self.mono_of(subject).unwrap_or_else(|| ottospace_core::talk::monogram(&title));
         let mut controls = Vec::new();
         let control = |id, label: &str, kbd, tip: String, look| Control { id, label: label.into(), kbd, tip, look };
@@ -737,7 +737,8 @@ impl Workspace {
         }
         let buttons = self.model.finish(subject).filter(|_| subject.task().is_some());
         if buttons.is_some_and(|b| b.snooze) {
-            controls.push(control("talk-snooze", "Snooze", None, crate::finish::SNOOZE_TIP.into(), ControlLook::Plain));
+            let tip = crate::finish::SNOOZE_TIP.into();
+            controls.push(control("talk-snooze", crate::finish::SNOOZE, None, tip, ControlLook::Plain));
         }
         // Stop while a turn runs (esc), as the native header's.
         let open = self.model.talk.as_ref().is_some_and(|talk| talk.task == *subject);
@@ -752,9 +753,10 @@ impl Workspace {
         let now = crate::now_ms() / 1000 * 1000;
         let collapsed = self.model.dial_collapsed(subject);
         Some(chat_page::Head {
-            readout: chat_page::readout(t, now),
+            readout: chat_page::readout(t, now, self.model.watched_ended(subject)),
             badge,
             title,
+            prompt,
             tip,
             place: self.head_place(subject),
             controls,
@@ -877,7 +879,13 @@ impl Workspace {
         let ticket = front.ticket;
         let full = (front.cut && front.expanded).then(|| self.drawer.native.get(subject)?.full(ticket)).flatten();
         let note = chat.deny.then(|| self.page_draft(&chat.note, true));
-        chat_page::card(chat, full.as_deref(), note, self.repo_of(subject).as_deref())
+        chat_page::card(
+            chat,
+            full.as_deref(),
+            note,
+            self.model.can_deny_note(subject),
+            self.repo_of(subject).as_deref(),
+        )
     }
 
     /// What the view of `subject` is made from: its rows' looks, what the user opened, the turn,

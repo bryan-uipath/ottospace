@@ -160,6 +160,8 @@ pub struct Activity {
     ended: Vec<(String, u64)>,
     /// When a message was last sent to it as it happened (`messaged_at`).
     sent: Option<u64>,
+    /// Its newest file call's label, started or ended, kept past its turn: where it waits.
+    last_file: Option<String>,
 }
 
 impl Activity {
@@ -172,6 +174,9 @@ impl Activity {
         // The idle line says the last call or message: a model step is no news after it.
         if station != Station::Model {
             self.last = Some(Last { station, label: label.to_string(), at });
+        }
+        if station == Station::Files && !label.is_empty() {
+            self.last_file = Some(label.to_string());
         }
     }
 
@@ -266,6 +271,7 @@ impl Activity {
                 self.ended.remove(0);
             }
             self.ended.push((call.label.clone(), at));
+            self.last_file = Some(call.label.clone()).filter(|label| !label.is_empty());
         }
         if failed {
             let used = &mut self.uses[call.station.at()];
@@ -360,6 +366,15 @@ impl Activity {
         self.ended.iter().filter(move |(_, at)| now < at + HOLD_MS).map(|(label, _)| label.as_str())
     }
 
+    /// The file its agent was last at, for one that waits on the person: `at`, else its newest
+    /// file call's to start or end, a shell line or the turn's end since. None never at a file.
+    pub fn file_last(&self, is: &Is) -> Option<&str> {
+        if !is.live && !is.watched {
+            return None;
+        }
+        self.at(is).or(self.last_file.as_deref())
+    }
+
     /// The one file its agent is at now, of `files`: its newest call's if a file's, else its
     /// newest running call on a file. None with no file (a shell line, the turn over).
     pub fn at(&self, is: &Is) -> Option<&str> {
@@ -375,7 +390,7 @@ impl Activity {
     pub fn pulse(&self, is: &Is) -> Pulse {
         if self.error.is_some() {
             Pulse::Error
-        } else if !is.live && !is.watched {
+        } else if (!is.live && !is.watched) || is.ended.is_some() {
             Pulse::Ended
         } else if is.asking.is_some() {
             Pulse::NeedsYou
@@ -388,6 +403,10 @@ impl Activity {
 
     /// The dial as drawn at `now`, for a conversation in the state `is`.
     pub fn dial(&self, now: u64, is: &Is) -> Dial {
+        // Ended: a call its file never closed runs no more.
+        if is.ended.is_some() && !self.running.is_empty() {
+            return Activity { running: Vec::new(), ..self.clone() }.dial(now, is);
+        }
         let model_lit = self.model_lit(is);
         let weights = Station::DIAL.map(|s| decayed(self.uses[s.at()].weight, self.uses[s.at()].at, now));
         let heaviest = weights.iter().cloned().fold(0., f64::max);
@@ -423,10 +442,8 @@ impl Activity {
             let label = crate::transcript::clean(label).replace('\n', " ");
             Some(label).filter(|l| !l.trim().is_empty() && !l.eq_ignore_ascii_case(station.name()))
         };
-        let ago = |at: u64| match crate::tasks::age(at, now).as_str() {
-            "now" => "just now".to_string(),
-            age => format!("{age} ago"),
-        };
+        // Ended: its records' times are when they were read; the file's last change stands for them.
+        let ago = |at: u64| ago(is.ended.map_or(at, |ended| ended.at), now);
         let newest = self.running.last();
         // The running time, under the centre: the newest call's, else the model's.
         let timer = match (is.asking, newest) {
@@ -452,7 +469,10 @@ impl Activity {
         let end = if is.live || is.watched { now } else { self.latest };
         let turns = (self.turns > 0).then(|| {
             let plural = if self.turns == 1 { "turn" } else { "turns" };
-            let lasted = self.first.map(|first| span(end.saturating_sub(first)));
+            let lasted = match is.ended {
+                Some(Ended { started, at }) => started.map(|first| span(at.saturating_sub(first))),
+                None => self.first.map(|first| span(end.saturating_sub(first))),
+            };
             said(vec![Some(format!("{} {plural}", self.turns)), lasted])
         });
         Lines { now: now_line, turns, timer }
@@ -522,6 +542,31 @@ pub struct Is<'a> {
     /// or a watched file read to its end once (`Event::CaughtUp`). Its starts may not be: a call
     /// running when the file was first read started earlier than it was seen.
     pub held: bool,
+    /// A watched session nothing holds now: its file's times, not when it was read.
+    pub ended: Option<Ended>,
+}
+
+/// A watched session nothing writes now (`Model::watched_ended`): when it started and when its
+/// file last changed (ms since 1970).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Ended {
+    pub started: Option<u64>,
+    pub at: u64,
+}
+
+impl Ended {
+    /// The watch chip's words: `Ended · 3d ago`, `Ended · just now`.
+    pub fn line(&self, now: u64) -> String {
+        format!("Ended · {}", ago(self.at, now))
+    }
+}
+
+/// How long ago `at` was: `just now`, `3d ago`.
+fn ago(at: u64, now: u64) -> String {
+    match crate::tasks::age(at, now).as_str() {
+        "now" => "just now".to_string(),
+        age => format!("{age} ago"),
+    }
 }
 
 /// The share of its context window a conversation used (`context` of `window` tokens), and
@@ -780,6 +825,27 @@ mod tests {
         assert_eq!(a.dial(2, &live()).pulse, Pulse::Error);
         a.message(3);
         assert_eq!(a.dial(4, &live()).pulse, Pulse::Idle, "the user's message clears it");
+    }
+
+    /// A watched session nothing holds: ended, a call its file never closed runs no more, and its
+    /// line says the file's last change and how long it lasted, not when it was read.
+    #[test]
+    fn an_ended_watched_session_says_its_files_times() {
+        const DAY: u64 = 86_400_000;
+        let mut a = Activity::default();
+        // Read today, all at once; written three days ago over 40 minutes.
+        a.message(10 * DAY);
+        a.start("s", Station::Shell, "cargo test", 10 * DAY);
+        let watched = Is { watched: true, ..Is::default() };
+        assert_eq!(a.dial(10 * DAY, &watched).lines.now.as_deref(), Some("Shell · cargo test"), "running");
+        let ended = Ended { started: Some(7 * DAY - 2_400_000), at: 7 * DAY };
+        let dial = a.dial(10 * DAY, &Is { ended: Some(ended), ..watched });
+        assert_eq!(dial.pulse, Pulse::Ended);
+        assert!(!dial.lit && dial.lines.timer.is_none(), "{dial:?}");
+        assert_eq!(dial.lines.now.as_deref(), Some("Shell · cargo test · 3d ago"));
+        assert_eq!(dial.lines.turns.as_deref(), Some("1 turn · 40m"));
+        assert_eq!(ended.line(10 * DAY), "Ended · 3d ago");
+        assert_eq!(ended.line(7 * DAY + 1), "Ended · just now");
     }
 
     #[test]

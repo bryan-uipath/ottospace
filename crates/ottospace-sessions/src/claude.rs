@@ -466,10 +466,9 @@ fn assistant(record: &Value, cursor: &mut Cursor, emit: &mut impl FnMut(What)) {
         cursor.step = id;
         let usage = message["usage"].as_object().map(|u| {
             let count = |key: &str| u.get(key).and_then(Value::as_u64).unwrap_or(0);
-            let cached = count("cache_read_input_tokens");
-            let input =
-                count("input_tokens").saturating_add(cached).saturating_add(count("cache_creation_input_tokens"));
-            Usage { input, output: count("output_tokens"), cached }
+            let (cached, written) = (count("cache_read_input_tokens"), count("cache_creation_input_tokens"));
+            let input = count("input_tokens").saturating_add(cached).saturating_add(written);
+            Usage { input, output: count("output_tokens"), cached, cache_write: Some(written) }
         });
         if let Some(usage) = usage {
             cursor.peak = cursor.peak.max(usage.input.saturating_add(usage.output));

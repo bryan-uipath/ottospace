@@ -299,11 +299,14 @@ fn build_floor(
         radius: (f32::from(b.size.width) / 2. + room.0, f32::from(b.size.height) / 2. + room.1),
         left,
     };
-    let text = around(panel, (150., 120.), 0.05);
+    // No hints drawn (a city pane): no quiet ground around them.
+    let text = (panel.size.width > px(0.)).then(|| around(panel, (150., 120.), 0.05));
     let legend = legend.map(|legend| around(legend, (110., 40.), 0.));
     let horizon = bounds.origin.y + bounds.size.height * HOME.horizon;
     let haze = |at: Point<Pixels>| (f32::from(at.y - horizon) / 120.).clamp(0., 1.);
-    let keep = |at| text.keep(at) * legend.as_ref().map_or(1., |legend| legend.keep(at)) * haze(at);
+    let keep = |at| {
+        text.as_ref().map_or(1., |text| text.keep(at)) * legend.as_ref().map_or(1., |legend| legend.keep(at)) * haze(at)
+    };
     build_lattice(&HOME, bounds, (0.6, 19.), keep)
 }
 
@@ -332,6 +335,7 @@ impl Workspace {
         let (view, drawn) = (cx.entity_id(), &self.home);
         let folder = self.model.empty_folder(self.at_of(floor)).is_some();
         let hints = self.foot_hints(empty::empty(surface, (f32::MAX, f32::MAX), false, folder).hints, floor, surface);
+        let hide_hints = above.is_none() && self.inspecting_city(floor);
         let list = div()
             .relative()
             .flex()
@@ -343,7 +347,27 @@ impl Workspace {
             }))
             .children(above)
             .child(self.hint_list(&hints, &prefix, pane, held, cx));
-        let shared = drawn.clone();
+        let lines = self.lattice(floor);
+        let place = div().absolute().top_0().left_0().w_full().h(relative(1. - FLOOR_ROOM));
+        let place = place.px_4().flex().items_center().justify_center();
+        let at = self.at_of(floor);
+        // With a folder: its city, where the lattice was.
+        let backdrop = self.render_city(floor, at, lines, cx);
+        let foot = self.place_box(floor, held, cx);
+        let place = if hide_hints {
+            drawn.borrow_mut().bare.remove(&floor);
+            place
+        } else {
+            place.child(list)
+        };
+        div().relative().size_full().overflow_hidden().child(backdrop).child(place).children(foot).into_any_element()
+    }
+
+    /// `floor`'s lattice, fading behind its hints (none drawn: none to fade behind): what a place
+    /// too small for a city, or with no GPU, draws.
+    pub(crate) fn lattice(&self, floor: Floor) -> AnyElement {
+        let surface = floor.surface(&self.model);
+        let shared = self.home.clone();
         let lines = canvas(
             |_, _, _| {},
             move |bounds, _, window, _| {
@@ -356,14 +380,7 @@ impl Workspace {
                 paint_lattice(&shared, floor, (bounds, [panel, Bounds::default()]), build, window);
             },
         );
-        let place = div().absolute().top_0().left_0().w_full().h(relative(1. - FLOOR_ROOM));
-        let place = place.px_4().flex().items_center().justify_center();
-        let at = self.at_of(floor);
-        // With a folder: its city, where the lattice was.
-        let backdrop = self.render_city(floor, at, lines.absolute().size_full().into_any_element(), cx);
-        let foot = self.place_box(floor, held, cx);
-        let place = place.child(list);
-        div().relative().size_full().overflow_hidden().child(backdrop).child(place).children(foot).into_any_element()
+        lines.absolute().size_full().into_any_element()
     }
 
     /// `floor` keeps the new-task box at its foot (`Model::box_place`).
@@ -644,6 +661,12 @@ impl Workspace {
         );
         // A task's empty tab, its files read: the city is the floor.
         let tab = At::Tab(self.model.tabs[self.model.active].id);
+        let panel = if !on_home && self.inspecting_city(Floor::Main) {
+            drawn.borrow_mut().bare.remove(&Floor::Main);
+            None
+        } else {
+            Some(panel)
+        };
         let floor = self.render_city(Floor::Main, tab, lines.absolute().size_full().into_any_element(), cx);
         div()
             .relative()
@@ -651,7 +674,7 @@ impl Workspace {
             .overflow_hidden()
             .child(floor)
             .children(nodes)
-            .child(panel)
+            .children(panel)
             .children(legend)
             .children((!on_home).then(|| self.place_box(Floor::Main, held, cx)).flatten())
             .into_any_element()

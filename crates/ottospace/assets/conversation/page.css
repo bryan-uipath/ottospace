@@ -14,6 +14,7 @@ body { color: var(--fg); font: 14px/1.5 var(--sans); background: var(--surface);
    does); each keeps its last drawn height. The margin is the stream's padding: what overflows a row
    (its Copy, 4px over it; a wide picture) is cut where the scroll cut it before. */
 .stream > * { content-visibility: auto; contain-intrinsic-size: auto 60px; overflow-clip-margin: 16px; }
+.stream > [data-first] { content-visibility: visible; }
 .group > summary .what { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .group > summary .meta .failed { color: var(--err); }
 .call { cursor: pointer; }
@@ -54,6 +55,8 @@ body { color: var(--fg); font: 14px/1.5 var(--sans); background: var(--surface);
 .say hr { border: 0; border-top: 1px solid var(--border); margin: 10px 0; }
 .say a { color: var(--brand-hi); text-decoration: none; cursor: pointer; }
 .say a:hover { text-decoration: underline; }
+/* A path in code that opens (`~/r/index.html`): the link's colour. */
+.say a code { color: var(--brand-hi); }
 .say .streaming { color: var(--muted); }
 .say .cut { font: 11px var(--mono); color: var(--subtle); }
 /* A message's, a code block's and a call's part's Copy: over its top right, lit while hovered (the native words). */
@@ -163,6 +166,7 @@ body.calm .flip .it.enter { opacity: 1; }
 
 /* The place line: the place cuts, the pull request after it stays whole. */
 .hdr .ttl > span.place { display: flex; min-width: 0; }
+.hdr .ttl > span.prompt { font: 12px var(--sans); color: var(--muted); } /* a named task's prompt, as natively */
 .hdr .ttl > span.place .where { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hdr .ttl > span.place .pr { flex: none; margin-left: .3em; }
 /* A narrow drawer: the buttons take a second row, never cut. */

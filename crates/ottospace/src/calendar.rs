@@ -920,7 +920,7 @@ impl Workspace {
         let (viewport, scroll) =
             (f32::from(self.calendar_scroll.bounds().size.height), -f32::from(self.calendar_scroll.offset().y));
         let top = LIST_PAD + VIEW_TOP + block.top;
-        let to = calendar::day::reveal(scroll, viewport, (top, top + block.height));
+        let to = ottospace_core::list::reveal(scroll, viewport, (top, top + block.height));
         self.calendar_scroll.set_offset(gpui::point(px(0.), px(-to)));
     }
 

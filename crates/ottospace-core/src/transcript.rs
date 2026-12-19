@@ -639,7 +639,7 @@ fn own(items: &[&Item]) -> Vec<bool> {
 /// calls in a run go with it; before its first counted call they are rows of their own. Open
 /// while any of its rows is `opened` (the user opened it, or a row of it before it was a group):
 /// never by itself. Its title: the first sentence of the agent's prose just before it (`lead`),
-/// else its first call's description (a resumed sub-agent's: its own, found earlier); none, its
+/// unless that sentence is all of the prose (drawn just above: no repeat), else its first call's description (a resumed sub-agent's: its own, found earlier); none, its
 /// count says it.
 pub fn groups(items: &[&Item], opened: impl Fn(u64) -> bool) -> Vec<Group> {
     let mut out = Vec::new();
@@ -648,7 +648,7 @@ pub fn groups(items: &[&Item], opened: impl Fn(u64) -> bool) -> Vec<Group> {
             let open = items[group.items.start..end].iter().any(|item| opened(item.id));
             let before = group.items.start.checked_sub(1).map(|n| &items[n].entry);
             let said = match before {
-                Some(Entry::Assistant { text, .. }) => lead(text.text()),
+                Some(Entry::Assistant { text, .. }) => lead(text.text()).filter(|(_, all)| !all).map(|(said, _)| said),
                 _ => None,
             };
             let title = said.or(group.title);
@@ -692,10 +692,11 @@ pub fn groups(items: &[&Item], opened: impl Fn(u64) -> bool) -> Vec<Group> {
 const MAX_LEAD: usize = 72;
 
 /// The first sentence of `prose`, plain and on one line, cut at a word past `MAX_LEAD` (`…`), its
-/// end's `.` or `:` dropped: "Let me run the tests:" is `Let me run the tests`. None: no words.
-fn lead(prose: &str) -> Option<String> {
+/// end's `.` or `:` dropped: "Let me run the tests:" is `Let me run the tests`; and whether it is all
+/// of the prose. None: no words.
+fn lead(prose: &str) -> Option<(String, bool)> {
     // Its first paragraph, its lines joined: markdown's soft breaks are spaces.
-    let mut lines = prose.lines().map(str::trim).skip_while(|line| line.is_empty());
+    let mut lines = prose.lines().map(str::trim).skip_while(|line| line.is_empty()).peekable();
     // A block's start is not a soft break: a list item (`- a`, `2. b`; `**b**` is not one), a
     // fence, heading, quote or table.
     let block = |line: &&str| {
@@ -705,9 +706,12 @@ fn lead(prose: &str) -> Option<String> {
         let fence = line.starts_with("```") || line.starts_with("~~~");
         item || numbered || fence || line.starts_with(['#', '>', '|'])
     };
-    let first = lines.next()?;
-    let rest = lines.take_while(|line| !line.is_empty() && !block(line));
-    let line = std::iter::once(first).chain(rest).collect::<Vec<_>>().join(" ");
+    let mut paragraph = vec![lines.next()?];
+    while let Some(line) = lines.next_if(|line| !line.is_empty() && !block(line)) {
+        paragraph.push(line);
+    }
+    let more = lines.any(|line| !line.is_empty());
+    let line = paragraph.join(" ");
     // Markdown's marks out: a heading's `#`, a list's `-`, a quote's `>`, emphasis and code. `_`
     // stays: it is in names (`user_id`) more than around words.
     // A fence opens code, not prose: no title from it.
@@ -731,12 +735,14 @@ fn lead(prose: &str) -> Option<String> {
     if sentence.is_empty() {
         return None;
     }
+    // A sentence ends only before more words: none found, and no paragraph after, is all of it.
+    let all = end.is_none() && !more;
     if sentence.chars().count() <= MAX_LEAD {
-        return Some(sentence.to_string());
+        return Some((sentence.to_string(), all));
     }
     let cut: String = sentence.chars().take(MAX_LEAD).collect();
     let cut = cut.rsplit_once(' ').map_or(cut.as_str(), |(head, _)| head).trim_end_matches([',', ';', ':']);
-    Some(format!("{cut}…"))
+    Some((format!("{cut}…"), all))
 }
 
 /// Braille cells of `n` dots, eight to a cell, filled in reading order: `dots(10)` is `⣿⠃`.
@@ -1051,6 +1057,12 @@ impl Transcript {
         self.activity.dial(now, &self.is())
     }
 
+    /// Its dial at `now`, a watched session that `ended` (`Model::watched_ended`) at its file's times.
+    pub fn dial_ended(&self, now: u64, ended: Option<crate::activity::Ended>) -> Dial {
+        let ended = ended.filter(|_| self.watched && !self.live);
+        self.activity.dial(now, &Is { ended, ..self.is() })
+    }
+
     /// Its dial's state alone: what the agent chip says while the conversation is closed.
     pub fn pulse(&self) -> Pulse {
         self.activity.pulse(&self.is())
@@ -1221,6 +1233,11 @@ impl Transcript {
         self.activity.at(&self.is())
     }
 
+    /// The file its agent was last at (`Activity::file_last`).
+    pub fn file_last(&self) -> Option<&str> {
+        self.activity.file_last(&self.is())
+    }
+
     /// The labels of the files its agent is at now (`Activity::files`).
     pub fn files(&self) -> Vec<(&str, bool)> {
         self.activity.files(&self.is())
@@ -1247,7 +1264,7 @@ impl Transcript {
         // A file's records came all at once: no clock says when its calls ran.
         let timed = !watched && (live || !self.past);
         let held = timed || (watched && self.caught_up);
-        Is { live, watched, turn, asking, context: self.context, window: self.window, timed, held }
+        Is { live, watched, turn, asking, context: self.context, window: self.window, timed, held, ended: None }
     }
 
     /// A process for this conversation started (again). A resume with its earlier turns on show
@@ -1345,7 +1362,7 @@ impl Transcript {
         self.replied_with(chosen, at)
     }
 
-    fn replied_with(&mut self, chosen: Vec<Chosen>, at: u64) -> Option<(u64, Vec<Chosen>)> {
+    pub(crate) fn replied_with(&mut self, chosen: Vec<Chosen>, at: u64) -> Option<(u64, Vec<Chosen>)> {
         let card = self.cards.pop_front()?;
         self.prompts_answered((at > 0).then_some(at));
         let form = card.ask.as_ref()?;
@@ -1992,6 +2009,10 @@ mod tests {
         let group = groups(&refs, |_| false).remove(0);
         assert_eq!(group.title.as_deref(), Some("Now the tests"));
         assert_eq!(group.calls, [Call::Failed, Call::Running, Call::Done]);
+        // Prose of that one sentence, drawn just above: not said again; the first call's description.
+        items[0].entry = Entry::Assistant { text: Text::new("Now the tests."), streaming: false };
+        let refs: Vec<&Item> = items.iter().collect();
+        assert_eq!(groups(&refs, |_| false)[0].title.as_deref(), Some("Look 1"));
         // No prose just before (a call ends the run before it): the first call's description.
         let items = run("xrc");
         let refs: Vec<&Item> = items.iter().collect();
@@ -2006,25 +2027,32 @@ mod tests {
 
     #[test]
     fn a_lead_is_the_first_sentence_plain_and_cut_at_a_word() {
-        assert_eq!(lead("Let me run the tests:\n\nmore").as_deref(), Some("Let me run the tests"));
-        assert_eq!(lead("1. Run the tests\n2. Fix").as_deref(), Some("Run the tests"));
-        assert_eq!(lead("```bash\nls\n```"), None);
+        let first = |prose: &str| lead(prose).map(|(said, _)| said);
+        assert_eq!(first("Let me run the tests:\n\nmore").as_deref(), Some("Let me run the tests"));
+        assert_eq!(first("1. Run the tests\n2. Fix").as_deref(), Some("Run the tests"));
+        assert_eq!(first("```bash\nls\n```"), None);
         // A block after it, with no blank line between, is not its words; emphasis is.
-        assert_eq!(lead("Let me check:\n```bash\nls -la\n```").as_deref(), Some("Let me check"));
-        assert_eq!(lead("Done\n## Plan").as_deref(), Some("Done"));
-        assert_eq!(lead("I'll check\n**both** paths.").as_deref(), Some("I'll check both paths"));
+        assert_eq!(first("Let me check:\n```bash\nls -la\n```").as_deref(), Some("Let me check"));
+        assert_eq!(first("Done\n## Plan").as_deref(), Some("Done"));
+        assert_eq!(first("I'll check\n**both** paths.").as_deref(), Some("I'll check both paths"));
         // A soft break is a space; a name keeps its `_`.
-        assert_eq!(lead("I'll check\n`user_id` first. Then rerun.").as_deref(), Some("I'll check user_id first"));
-        assert_eq!(lead("## **Checking** `e2e.rs` now. Then more.").as_deref(), Some("Checking e2e.rs now"));
-        assert_eq!(lead("Done!  Next"), Some("Done!".into()));
-        assert_eq!(lead("  \n\n"), None);
-        assert_eq!(lead("..."), None);
+        assert_eq!(first("I'll check\n`user_id` first. Then rerun.").as_deref(), Some("I'll check user_id first"));
+        assert_eq!(first("## **Checking** `e2e.rs` now. Then more.").as_deref(), Some("Checking e2e.rs now"));
+        assert_eq!(first("Done!  Next"), Some("Done!".into()));
+        assert_eq!(first("  \n\n"), None);
+        assert_eq!(first("..."), None);
         let long = "I'll record the before and after shots of the task fill, then build the PR's pictures from them.";
-        let said = lead(long).unwrap_or_default();
+        let said = first(long).unwrap_or_default();
         assert_eq!(said, "I'll record the before and after shots of the task fill, then build the…");
         assert!(said.chars().count() <= MAX_LEAD + 1);
         // Control characters out, as every drawn text.
-        assert_eq!(lead("a\u{1b}[31mred").as_deref(), Some("ared"));
+        assert_eq!(first("a\u{1b}[31mred").as_deref(), Some("ared"));
+        // All of the prose, or more after it.
+        assert_eq!(lead("Let me run the tests."), Some(("Let me run the tests".into(), true)));
+        assert_eq!(lead("I'll check\nboth paths:"), Some(("I'll check both paths".into(), true)));
+        assert_eq!(lead(long).map(|(_, all)| all), Some(true), "cut, still all of it");
+        assert_eq!(lead("Now the tests. They take long.").map(|(_, all)| all), Some(false));
+        assert_eq!(lead("Let me check:\n```bash\nls\n```").map(|(_, all)| all), Some(false));
     }
 
     #[test]

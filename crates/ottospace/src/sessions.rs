@@ -277,7 +277,7 @@ fn seen(keys: &[Key], files: &HashMap<Key, PathBuf>, last: &mut HashMap<Key, (u6
 /// The listed repositories and worktrees, and every session started in or below one, the most
 /// recently active first. The runners list their folders and read each session file's first
 /// records (cached) to learn where it started.
-fn list<'a>(
+pub(crate) fn list<'a>(
     runners: &[&'a dyn SessionReader],
     listed: &[Repo],
 ) -> (Vec<PathBuf>, Vec<(&'a dyn SessionReader, SessionRef)>) {
@@ -375,12 +375,12 @@ fn file_at(snapshot: &Snapshot) -> Option<String> {
 
 /// The longest listed checkout the session started in or below: a worktree inside its
 /// repository's folder is the worktree's.
-fn repo_of<'a>(checkouts: &'a [PathBuf], session: &SessionRef) -> Option<&'a PathBuf> {
+pub(crate) fn repo_of<'a>(checkouts: &'a [PathBuf], session: &SessionRef) -> Option<&'a PathBuf> {
     checkouts.iter().filter(|dir| session.cwd.starts_with(dir)).max_by_key(|dir| dir.as_os_str().len())
 }
 
 /// What a listing says of a session in `repo`: where and when, at work, held. Nothing it runs.
-fn as_found(session: &SessionRef, repo: &std::path::Path, now: u64) -> Found {
+pub(crate) fn as_found(session: &SessionRef, repo: &std::path::Path, now: u64) -> Found {
     // Only a runner that records its process can say so (`disk.held`): any of its records
     // whose process lives and is the one that wrote it (`sessions::holds`).
     let held = session.runner.spec().disk.held && session.holders.iter().any(holds);

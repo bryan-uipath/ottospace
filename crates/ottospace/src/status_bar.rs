@@ -7,7 +7,11 @@ use std::sync::mpsc::{Receiver, Sender};
 use std::time::Duration;
 
 use gpui::{AnyView, Context, Div, FontWeight, Rems, Stateful, TextRun, Window, div, prelude::*, px, rems, rgb, svg};
-use ottospace_core::status_bar::{self, Agents, Fit, Meeting, Part, Place, Usage, Widths};
+use ottospace_core::awake::{Hold, Mode};
+use ottospace_core::features::Feature;
+use ottospace_core::model::Owner;
+use ottospace_core::row_menu::MenuOf;
+use ottospace_core::status_bar::{self, Agents, Fit, Heavy, Holder, Meeting, Part, Place, Usage, Widths};
 use ottospace_core::tasks::Group;
 use ottospace_core::{Action, Kind, theme};
 
@@ -94,29 +98,45 @@ fn read(dir: &Path, roots: &[String]) -> Option<Checkout> {
 /// How often the Mac's load is sampled.
 const USAGE_EVERY: Duration = Duration::from_secs(2);
 
-/// Samples the Mac's load on a thread of its own, and wakes the loop only when what the bar draws
+/// The memory a space's total moves by before the Mem hover is sent again: what it says (`0.4 GB`).
+const HEAVY_STEP: u64 = 100_000_000;
+
+/// Samples the Mac's load (not in a test run: `system`) and weighs each agent's and terminal's
+/// processes (`roots`) on a thread of its own, and wakes the loop only when what the bar shows
 /// changed. Dropped, the thread ends at its next sample.
 pub struct UsageReader {
-    reads: Receiver<Usage>,
+    reads: Receiver<(Usage, Vec<Heavy>)>,
+    /// The processes to weigh, by the space they count toward: set from the main thread.
+    roots: std::sync::Arc<std::sync::Mutex<Vec<(Owner, i32)>>>,
     _alive: Sender<()>,
 }
 
 impl UsageReader {
-    pub fn new() -> Self {
+    pub fn new(system: bool) -> Self {
         let (alive, stop) = std::sync::mpsc::channel::<()>();
         let (done, reads) = std::sync::mpsc::channel();
+        let roots = std::sync::Arc::new(std::sync::Mutex::new(Vec::<(Owner, i32)>::new()));
+        let weighing = roots.clone();
         std::thread::spawn(move || {
             let mut sampler = ottospace_mac::usage::Sampler::default();
             // The CPU's baseline: the first sample sent says it, so the segment does not widen after.
-            sampler.sample();
+            if system {
+                sampler.sample();
+            }
             let mut sent = None;
             while let Err(std::sync::mpsc::RecvTimeoutError::Timeout) = stop.recv_timeout(USAGE_EVERY) {
-                let usage = sampler.sample();
-                // Only what is drawn changing is sent.
-                let parts = Some(usage.parts());
-                if sent != parts {
-                    sent = parts;
-                    if done.send(usage).is_err() {
+                let usage = if system { sampler.sample() } else { Usage::default() };
+                let roots = weighing.lock().map(|roots| roots.clone()).unwrap_or_default();
+                let trees: Vec<_> =
+                    roots.into_iter().map(|(space, pid)| (space, ottospace_mac::process::tree(pid))).collect();
+                let heavy = status_bar::heaviest(&trees);
+                // Only what is shown changing is sent: the bar's text, the hover's spaces, sizes and programs.
+                let lines: Vec<_> =
+                    heavy.iter().map(|h| (h.space.clone(), h.bytes / HEAVY_STEP, h.top.clone(), h.count)).collect();
+                let shown = Some((usage.parts(), lines));
+                if sent != shown {
+                    sent = shown;
+                    if done.send((usage, heavy)).is_err() {
                         return;
                     }
                     // A routine result: the loop runs once, nothing said to have happened.
@@ -124,7 +144,7 @@ impl UsageReader {
                 }
             }
         });
-        Self { reads, _alive: alive }
+        Self { reads, roots, _alive: alive }
     }
 }
 
@@ -164,6 +184,7 @@ pub struct Segments {
     pub place: Option<Stateful<Div>>,
     pub meeting: Option<Stateful<Div>>,
     pub agents: Stateful<Div>,
+    pub awake: Option<Stateful<Div>>,
     pub fit: Fit,
 }
 
@@ -193,17 +214,34 @@ impl Workspace {
     /// what is drawn changed.
     pub(crate) fn read_status_usage(&mut self, cx: &mut Context<Self>) {
         let test = std::env::var_os("OTTOSPACE_E2E").is_some();
-        let before = self.status_usage;
-        if self.usage_reader.is_none() && !test {
-            self.usage_reader = Some(UsageReader::new());
+        let reader = self.usage_reader.get_or_insert_with(|| UsageReader::new(!test));
+        let read = reader.reads.try_iter().last();
+        let (before, weighed) = (self.status_usage, read.is_some());
+        if let Some((usage, heavy)) = read {
+            (self.status_usage, self.status_heavy) = (usage, heavy);
         }
-        self.status_usage = match (test, &self.usage_reader) {
-            (true, _) => test_usage(),
-            (false, Some(reader)) => reader.reads.try_iter().last().unwrap_or(self.status_usage),
-            (false, None) => self.status_usage,
-        };
-        if self.status_usage != before {
+        // A test run never samples the real Mac's load: its stand-in.
+        if test {
+            self.status_usage = test_usage();
+        }
+        if weighed || self.status_usage != before {
             cx.notify();
+        }
+    }
+
+    /// Hands the sampler each live terminal's and agent's process, by the space it counts toward.
+    /// An exited one is left out: its pid may be another process's by now.
+    pub(crate) fn weigh_status_roots(&self) {
+        let Some(reader) = &self.usage_reader else { return };
+        let live = self.terminals.iter().filter(|(_, terminal)| !terminal.exited());
+        let panes = live.map(|(pane, terminal)| (Holder::Pane(*pane), terminal.pid()));
+        let agents = self.drawer.agents.iter().filter(|(_, agent)| !agent.terminal.exited());
+        let agents = agents.map(|(of, agent)| (Holder::Agent(of.clone()), agent.terminal.pid()));
+        let natives = self.drawer.native.iter().filter(|(_, native)| !native.reaped());
+        let natives = natives.map(|(of, native)| (Holder::Agent(of.clone()), native.pid()));
+        let roots = self.model.holder_spaces(panes.chain(agents).chain(natives).collect());
+        if let Ok(mut held) = reader.roots.lock() {
+            *held = roots;
         }
     }
 
@@ -261,7 +299,12 @@ impl Workspace {
                 figures + (n - 1) as f32 * (width(window, "·") + 12.) + GAP
             }
         };
+        // ☕ (`awake` flag), and a timed On's time left beside it, which may be left out.
+        let awake = self.model.features.on(Feature::Awake);
+        let left = self.awake_left();
+        let awake_left = left.as_ref().map_or(0., |text| width(window, text) + 6.);
         let widths = Widths {
+            awake_left,
             usage: usage_width,
             folder: place_width(false),
             folder_name: place_width(true),
@@ -271,15 +314,17 @@ impl Workspace {
             agents_short: width(window, &agents.text(true)),
         };
         // The bar's padding, the gaps between what it holds and the line before the agents.
-        let shown = 3 + usize::from(place.is_some()) + usize::from(meeting.is_some());
-        // The load's gap is in its width: it may be left out.
-        let room = f32::from(window.viewport_size().width) - 16. - GAP * (shown - 1) as f32 - 1. - middle;
+        let shown = 3 + usize::from(place.is_some()) + usize::from(meeting.is_some()) + usize::from(awake);
+        // The load's gap is in its width: it may be left out. So is the time left; the cup is not.
+        let cup = if awake { 12. } else { 0. };
+        let room = f32::from(window.viewport_size().width) - 16. - GAP * (shown - 1) as f32 - 1. - middle - cup;
         let fit = status_bar::fit(room, widths);
         Segments {
             usage: (usage_width > 0. && !fit.usage_hidden).then(|| self.usage_segment()),
             place: place.map(|place| self.place_segment(&place, fit.folder_name, cx)),
             meeting: meeting.map(|meeting| self.meeting_segment(&meeting, fit.meeting_short, cx)),
             agents: self.agents_segment(agents, fit.agents_short, cx),
+            awake: awake.then(|| self.awake_segment(left.filter(|_| !fit.awake_left_hidden), cx)),
             fit,
         }
     }
@@ -324,7 +369,7 @@ impl Workspace {
             let dot = (n > 0).then(|| div().text_color(rgb(theme::BORDER_STRONG)).child("·"));
             dot.into_iter().chain([div().text_color(rgb(color)).child(text)])
         });
-        let tip = usage_tip(&self.status_usage);
+        let tip = usage_tip(&self.status_usage, &self.model.heavy_lines(&self.status_heavy));
         div()
             .id("status-usage")
             .relative()
@@ -442,6 +487,39 @@ impl Workspace {
         }
     }
 
+    /// A timed On's time left, as the bar says it: `3h 12m`. None while the flag is off: no ☕.
+    pub(crate) fn awake_left(&self) -> Option<String> {
+        let on = self.model.features.on(Feature::Awake);
+        self.model.awake.left(now_ms()).filter(|_| on).map(ottospace_core::calendar::span)
+    }
+
+    /// ☕: lit while it holds, grey in Auto holding none, crossed out when Off; a timed On's time
+    /// left before it. A click opens its menu, anchored on the cup alone: a minute's new width moves
+    /// the time left, never the cup, so the open menu stays.
+    fn awake_segment(&self, left: Option<String>, cx: &mut Context<Self>) -> Stateful<Div> {
+        let state = &self.model.awake;
+        let color = if state.held == Hold::None { theme::MUTED } else { theme::APP };
+        let path = if state.mode == Mode::Off { "icons/coffee-off.svg" } else { "icons/coffee.svg" };
+        div()
+            .id("status-awake")
+            .relative()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .cursor_pointer()
+            .text_color(rgb(color))
+            .children(left)
+            .child(
+                div()
+                    .relative()
+                    .flex_none()
+                    .child(svg().path(path).size(px(12.)).text_color(rgb(color)))
+                    .child(self.controls.mark("status:awake")),
+            )
+            .on_click(cx.listener(|this, _, window, cx| this.click_status("awake", window, cx)))
+    }
+
     /// A click on a segment, or its sneak label: the folder's path is copied (the user's alone),
     /// the meeting joined (the user's alone), the next task that needs you shown (as ⌘J).
     pub(crate) fn click_status(&mut self, name: &str, window: &Window, cx: &mut Context<Self>) {
@@ -458,6 +536,11 @@ impl Workspace {
             }
             "agents" => self.next_task(window, cx),
             "terminal" => drop(self.dispatch(Action::TerminalAgentGo, self.input, window, cx)),
+            "awake" => {
+                // The core's clock as of now: its rows' time left, and an On's end, count from it.
+                self.dispatch(Action::Tick { now: now_ms() }, ottospace_core::Origin::System, window, cx);
+                self.open_row_menu(MenuOf::Awake, false, window, cx)
+            }
             _ => {}
         }
         cx.notify();
@@ -492,20 +575,34 @@ impl Workspace {
                 "needs_you": agents.needs_you,
                 "terminal": self.controls.bounds("status:terminal").map(crate::rect),
             },
-            "usage": drawn(Mark::StatusUsage).map(|rect| serde_json::json!({ "text": self.status_usage.text(), "rect": rect })),
+            "usage": drawn(Mark::StatusUsage).map(|rect| serde_json::json!({
+                "text": self.status_usage.text(),
+                "rect": rect,
+                "heaviest": self.model.heavy_lines(&self.status_heavy),
+            })),
+            // Stay awake's ☕ while its flag is on: what holds, and a timed On's time left as drawn.
+            "awake": self.model.features.on(Feature::Awake).then(|| serde_json::json!({
+                "rect": self.controls.bounds("status:awake").map(crate::rect),
+                "mode": match self.model.awake.mode { Mode::Off => "off", Mode::Auto => "auto", Mode::On { .. } => "on" },
+                "held": match self.model.awake.held { Hold::None => "none", Hold::System => "system", Hold::Unlocked => "unlocked" },
+                "left": self.awake_left().filter(|_| !fit.awake_left_hidden),
+            })),
             "shrink": fit.steps(),
         })
     }
 }
 
-/// The load's hover: each figure named in full, the disk's size with its room.
-fn usage_tip(usage: &Usage) -> String {
+/// The load's hover: each figure named in full, the heaviest tasks under Memory, the disk's size
+/// with its room.
+fn usage_tip(usage: &Usage, heaviest: &[String]) -> String {
     let share = |name: &str, n: Option<u8>| n.map(|n| format!("{name} {n}% used"));
     let disk = usage.disk.map(|(free, total)| {
         format!("Startup disk {} free of {}", status_bar::bytes_text(free), status_bar::bytes_text(total))
     });
-    let lines = [share("CPU", usage.cpu), share("GPU", usage.gpu), share("Memory", usage.memory), disk];
-    lines.into_iter().flatten().collect::<Vec<_>>().join("\n")
+    let tasks = usage.memory.map(|_| heaviest.iter().map(|line| format!("  {line}")).collect::<Vec<_>>());
+    let lines = [share("CPU", usage.cpu), share("GPU", usage.gpu), share("Memory", usage.memory)];
+    let lines = lines.into_iter().flatten().chain(tasks.into_iter().flatten()).chain(disk);
+    lines.collect::<Vec<_>>().join("\n")
 }
 
 fn icon(path: &'static str) -> gpui::Svg {
@@ -517,6 +614,16 @@ mod tests {
     use super::*;
     use crate::scratch::Scratch;
     use std::process::{Command, Stdio};
+
+    #[test]
+    fn the_mem_hover_lists_the_heaviest_tasks_under_memory() {
+        let usage = Usage { cpu: Some(5), gpu: None, memory: Some(91), disk: Some((4e11 as u64, 1e12 as u64)) };
+        let heaviest = ["Fix the form 28 GB · tsc ×5".to_string()];
+        let tip = "CPU 5% used\nMemory 91% used\n  Fix the form 28 GB · tsc ×5\nStartup disk 400 GB free of 1.0 TB";
+        assert_eq!(usage_tip(&usage, &heaviest), tip);
+        let unread = Usage { memory: None, ..usage };
+        assert!(!usage_tip(&unread, &heaviest).contains("Fix"), "no Memory line, no tasks");
+    }
 
     /// A repository with a file not committed, whose own config names an fsmonitor that leaves
     /// `marker` when it runs, and a clean filter that does too.
