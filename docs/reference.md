@@ -1351,8 +1351,9 @@ says so.
   Its area estimates the fraction edited (the larger of additions and deletions divided by the larger file size,
   using the checkout's line count). Tiny changes keep a minimum mark. Its height shows non-merge commits
   touching that path on the branch, up to the visible history. A missing count gets one level.
-  Hover for counts. A closed
-  folder glows in the strongest kind under it (added over modified). A review list's cursor puts
+  Hover for counts. A changed file too small to see, or in a closed folder, is a dot at its own
+  place in its kind's colour (close ones merge, added over modified); large enough, its building
+  shows it instead, its roof lit. A review list's cursor puts
   a beam on its file in the city on its tab. A click on a lit building opens its diff, through
   that list if there is one (ticked), else in the city's place. Changed files are named first.
   One read serves the list and the city.

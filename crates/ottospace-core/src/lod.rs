@@ -54,6 +54,35 @@ pub struct Detail {
     pub since: Vec<Option<u64>>,
 }
 
+/// `wanted` merged: strongest first, each into the first dot under `DOT_MERGE_PT` from it, by
+/// distance on screen (`size` points), else a dot of its own.
+fn merge_dots(mut wanted: Vec<(Status, [f32; 2])>, size: [f32; 2]) -> Vec<Dot> {
+    wanted.sort_by_key(|(s, _)| std::cmp::Reverse(s.strength()));
+    let pt = |at: [f32; 2]| [at[0] * size[0], at[1] * size[1]];
+    let cell = |p: [f32; 2]| ((p[0] / DOT_MERGE_PT).floor() as i64, (p[1] / DOT_MERGE_PT).floor() as i64);
+    // Each cell's dots: a dot within `DOT_MERGE_PT` is in its own cell or one beside it.
+    let mut cells: std::collections::HashMap<(i64, i64), Vec<usize>> = Default::default();
+    let mut dots: Vec<Dot> = Vec::new();
+    for (status, at) in wanted {
+        let p = pt(at);
+        let (cx, cy) = cell(p);
+        let near = (-1..=1).flat_map(|dx| (-1..=1).map(move |dy| (cx + dx, cy + dy))).find_map(|c| {
+            cells.get(&c)?.iter().copied().find(|&d| {
+                let q = pt(dots[d].at);
+                (p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) < DOT_MERGE_PT * DOT_MERGE_PT
+            })
+        });
+        match near {
+            Some(d) => dots[d].files += 1,
+            None => {
+                cells.entry((cx, cy)).or_default().push(dots.len());
+                dots.push(Dot { at, status, files: 1 });
+            }
+        }
+    }
+    dots
+}
+
 impl Tree {
     /// The ladder of `blocks` laid out from `atlas`: a box stands in the nearest plinth whose
     /// folder holds it (a folder of one child has none: its child stands in the next one out).
@@ -111,6 +140,9 @@ impl Tree {
     /// those in the picture.
     pub fn change_dots(&self, scene: &Scene, size: [f32; 2]) -> Vec<Dot> {
         let Some(camera) = scene.camera else { return Vec::new() };
+        // One matrix for every point: a change of thousands of files is projected each frame.
+        let m = camera.matrix();
+        let project = |p: [f32; 3]| camera.project_by(&m, p);
         let mut wanted: Vec<(Status, [f32; 2])> = Vec::new();
         for (i, status) in scene.changes.iter().enumerate().filter_map(|(i, s)| Some((i, (*s)?))) {
             let Some(b) = scene.blocks.get(i) else { continue };
@@ -119,45 +151,29 @@ impl Tree {
                 let Some(p) = self.parent(on) else { break };
                 on = p;
             }
+            // Open: no dot once its roof is `DOT_HIDE_PT` across, its own highlight shows.
+            let y = b.max[1];
+            let corners =
+                [[b.min[0], y, b.min[2]], [b.max[0], y, b.min[2]], [b.max[0], y, b.max[2]], [b.min[0], y, b.max[2]]];
             if on == i
-                && let Some(face) = scene.outline(i)
+                && let [Some(p0), Some(p1), Some(p2), Some(p3)] = corners.map(project)
             {
-                let span = |k: usize, s: f32| {
-                    let (lo, hi) = face
-                        .iter()
-                        .map(|p| if k == 0 { p.0 } else { p.1 })
-                        .fold((1e9f32, -1e9f32), |(a, b), v| (a.min(v), b.max(v)));
-                    (hi - lo) * s
+                let span = |k: fn(&(f32, f32)) -> f32, s: f32| {
+                    let v = [p0, p1, p2, p3].map(|p| k(&p));
+                    (v.iter().copied().fold(f32::MIN, f32::max) - v.iter().copied().fold(f32::MAX, f32::min)) * s
                 };
-                if span(0, size[0]).max(span(1, size[1])) >= DOT_HIDE_PT {
+                if span(|p| p.0, size[0]).max(span(|p| p.1, size[1])) >= DOT_HIDE_PT {
                     continue;
                 }
             }
-            let y = scene.blocks.get(on).map_or(b.max[1], |o| o.max[1]).max(b.max[1]);
+            // On the top of the box drawn for it: a hidden file's own top may stand above it.
+            let y = scene.blocks.get(on).map_or(y, |o| o.max[1]);
             let middle = [(b.min[0] + b.max[0]) / 2., y, (b.min[2] + b.max[2]) / 2.];
-            if let Some((x, y)) =
-                camera.project(middle).filter(|(x, y)| (0. ..=1.).contains(x) && (0. ..=1.).contains(y))
-            {
-                wanted.push((status, [x, y]));
+            if let Some(at) = project(middle).filter(|(x, y)| (0. ..=1.).contains(x) && (0. ..=1.).contains(y)) {
+                wanted.push((status, [at.0, at.1]));
             }
         }
-        // Strongest first, so a merged dot is in its strongest change's colour.
-        wanted.sort_by_key(|(s, _)| std::cmp::Reverse(s.strength()));
-        let cell = |at: [f32; 2]| {
-            ((at[0] * size[0] / DOT_MERGE_PT).floor() as i64, (at[1] * size[1] / DOT_MERGE_PT).floor() as i64)
-        };
-        let mut cells: std::collections::HashMap<(i64, i64), usize> = Default::default();
-        let mut dots: Vec<Dot> = Vec::new();
-        for (status, at) in wanted {
-            match cells.entry(cell(at)) {
-                std::collections::hash_map::Entry::Occupied(e) => dots[*e.get()].files += 1,
-                std::collections::hash_map::Entry::Vacant(e) => {
-                    e.insert(dots.len());
-                    dots.push(Dot { at, status, files: 1 });
-                }
-            }
-        }
-        dots
+        merge_dots(wanted, size)
     }
 
     /// The box `i` stands in, if any.
@@ -460,8 +476,35 @@ mod tests {
         }
         // Large enough on screen, open: each file's own highlight, no dot.
         assert!(dots(true, 100_000.).is_empty());
+        // Closed, each on the top of the box drawn for it, not its own (hidden) top.
+        let mut scene = layout.scene(&View::default());
+        scene.changes = block_changes(&plan, &scene.blocks, &changes);
+        (scene.shown, _) = tree.apply(&mut scene.blocks, &Detail { open: vec![false; n], since: vec![None; n] }, 0, 0);
+        let camera = scene.camera.unwrap_or_else(|| unreachable!("a scene has a camera"));
+        for (i, _) in scene.changes.iter().enumerate().filter(|(_, c)| c.is_some()) {
+            let mut on = i;
+            while !scene.is_shown(on) {
+                on = tree.parent(on).unwrap_or(on);
+            }
+            let b = &scene.blocks[i];
+            let at = camera.project([(b.min[0] + b.max[0]) / 2., scene.blocks[on].max[1], (b.min[2] + b.max[2]) / 2.]);
+            let at = at.map(|(x, y)| [x, y]);
+            assert!(tree.change_dots(&scene, [1000., 1000.]).iter().any(|d| Some(d.at) == at), "file {i} on box {on}");
+        }
         // Tiny: all in one dot, in the strongest change's colour.
         let one = dots(false, 4.);
         assert_eq!((one.len(), one[0].files, one[0].status), (1, 3, Status::Added));
+    }
+
+    /// Dots merge by distance on screen, never by a grid's lines: 0.2 pt apart across a line
+    /// merge, the stronger's colour; 11 pt apart within one cell do not.
+    #[test]
+    fn dots_merge_by_distance() {
+        let at = |x: f32, y: f32| [x / 100., y / 100.];
+        let merged = merge_dots(vec![(Status::Modified, at(8.1, 4.)), (Status::Added, at(7.9, 4.))], [100., 100.]);
+        assert_eq!(merged.len(), 1);
+        assert_eq!((merged[0].status, merged[0].files), (Status::Added, 2));
+        let apart = merge_dots(vec![(Status::Added, at(0.1, 0.1)), (Status::Added, at(7.9, 7.9))], [100., 100.]);
+        assert_eq!(apart.len(), 2);
     }
 }

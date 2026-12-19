@@ -789,6 +789,8 @@ struct Place {
     lit_beams: Vec<[f32; 4]>,
     /// A review list's cursor's beam as drawn (foot and end), if any.
     cursor_beam: Option<[f32; 4]>,
+    /// The changes layer's dots the last paint drew (`lod::Tree::change_dots`), window points.
+    change_dots: Vec<(lod::Dot, [f32; 2])>,
     /// Go-to's lit boxes (`city_goto`), their beams as drawn, and its highlighted one's.
     goto_lit: usize,
     goto_beams: Vec<[f32; 4]>,
@@ -1724,7 +1726,8 @@ impl Drawn {
                 serde_json::json!({ "lit": place.goto_lit, "beams": place.goto_beams, "selected": place.goto_selected })
             }),
             "changes": made.filter(|made| !made.key.changes.is_empty()).map(|made| {
-                changes(made, [x, y, w, h], place.and_then(|place| place.cursor_beam))
+                let painted = place.map_or(&[][..], |place| &place.change_dots[..]);
+                changes(made, [x, y, w, h], place.and_then(|place| place.cursor_beam), painted)
             }),
         })
     }
@@ -1733,7 +1736,12 @@ impl Drawn {
 /// The changes layer as drawn (`review`), never a path: the change's files by kind, the buildings
 /// lit by kind, the dots of those too small to see (`lod::Tree::change_dots`), a point over each lit building's top (window
 /// points, for a test's click) and the list's cursor's beam.
-fn changes(made: &Made, [x, y, w, h]: [f32; 4], cursor: Option<[f32; 4]>) -> serde_json::Value {
+fn changes(
+    made: &Made,
+    [x, y, w, h]: [f32; 4],
+    cursor: Option<[f32; 4]>,
+    painted: &[(lod::Dot, [f32; 2])],
+) -> serde_json::Value {
     use ottospace_core::review::Status;
     let count = |of: &[Status], status: Status| of.iter().filter(|s| **s == status).count();
     let listed: Vec<Status> = made.key.changes.files.iter().map(|f| f.status).collect();
@@ -1746,9 +1754,8 @@ fn changes(made: &Made, [x, y, w, h]: [f32; 4], cursor: Option<[f32; 4]>) -> ser
         })
         .collect();
     let drawn: Vec<Status> = lit.iter().map(|(s, _)| *s).collect();
-    let dots: Vec<serde_json::Value> = (made.tree.change_dots(&made.scene, [w, h]).iter())
-        .map(|d| serde_json::json!({ "kind": d.status, "at": [x + d.at[0] * w, y + d.at[1] * h], "files": d.files }))
-        .collect();
+    let dots: Vec<serde_json::Value> =
+        (painted.iter()).map(|(d, at)| serde_json::json!({ "kind": d.status, "at": at, "files": d.files })).collect();
     let by = |of: &[Status]| serde_json::json!({ "added": count(of, Status::Added), "modified": count(of, Status::Modified), "renamed": count(of, Status::Renamed), "removed": count(of, Status::Removed) });
     serde_json::json!({
         "listed": by(&listed), "lit": by(&drawn), "dots": dots,
@@ -3599,8 +3606,12 @@ fn paint(
     };
     // The changes layer's dots: each changed file too small to see, or in a closed folder, at its
     // own place (`lod::Tree::change_dots`); under the agents' beams. Merged ones a little larger.
-    for dot in made.tree.change_dots(&made.scene, [w, h]) {
+    // None while the city rises: its boxes grow on the GPU, the dots would float over them.
+    let mut change_dots = Vec::new();
+    let dots = if made.key.rise < 1000 { Vec::new() } else { made.tree.change_dots(&made.scene, [w, h]) };
+    for dot in dots {
         let at = bounds.origin + point(px(dot.at[0] * w), px(dot.at[1] * h));
+        change_dots.push((dot, [f32::from(at.x), f32::from(at.y)]));
         let r = 3. + (dot.files.min(4) - 1) as f32 * 0.5;
         crate::dial::disc(window, at, r + 1., Hsla::from(rgb(theme::BACKGROUND)).opacity(0.8));
         crate::dial::disc(window, at, r, Hsla::from(rgb(dot.status.colour())));
@@ -3722,6 +3733,7 @@ fn paint(
         place.tiles = tiles;
         (place.names, place.beacon, place.shown) = (names, beacon, Some(shown));
         (place.fading, place.lit_beams, place.cursor_beam) = (since, lit_beams, cursor_beam);
+        place.change_dots = change_dots;
         (place.goto_lit, place.goto_beams, place.goto_selected) = (goto_lit, goto_beams, goto_selected);
         (place.fade, place.first_ms, place.fell_back) = (fade, first_ms, false);
         (place.icons, place.hovered_agent, place.glimmer) = (icons, hovered_agent, glimmer);
