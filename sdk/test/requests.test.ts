@@ -141,6 +141,8 @@ const CALLS: Array<(client: Client) => Promise<unknown>> = [
   (c) => c.taskBrief({ id: 1 }),
   (c) => c.axTree({ pane: 1, depth: 20, nodes: 500 }),
   (c) => c.appRead({ pane: 1, depth: 20, nodes: 500 }),
+  (c) => c.appRead({ pane: 1, query: "properties" }),
+  (c) => c.appRead({ pane: 1, root: 12, depth: 3 }),
   (c) => c.appLook({ pane: 1 }),
   (c) => c.webClick({ pane: 1, ref: 12 }),
   (c) => c.webType({ pane: 1, ref: 12, text: "made-up words" }),

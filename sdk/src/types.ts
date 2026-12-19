@@ -3770,6 +3770,10 @@ export interface AppReadArgs {
   pane: PaneId;
   depth?: number;
   nodes?: number;
+  /** A web node's `ref`: its subtree alone. Not with `query`. */
+  root?: number;
+  /** Part of a node's name, any case: the first such node's subtree. */
+  query?: string;
 }
 /** Which mark: by its `name` or by its `key`, one of them. */
 export interface MarkRefArgs {
