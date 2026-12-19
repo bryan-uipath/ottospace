@@ -264,7 +264,9 @@ impl Model {
             Some(url) => Some(url).filter(allowed).map(str::to_string),
             None => match slug.as_deref() {
                 Some(slug) => crate::summary::repo_link(artifact, slug),
-                None => self.known_pr(artifact),
+                // No repository at all (a routine's folder): not one whose read is pending.
+                None if self.task_worktree(id).is_none() => self.known_pr(artifact),
+                None => None,
             },
         };
         brief.artifacts.iter().map(link).collect()
@@ -273,17 +275,21 @@ impl Model {
     /// A bare `#N` pull request of a task with no repository (a routine's folder): the one pull
     /// request of that number gh read in the listed repositories. Two or none: no link.
     fn known_pr<'a>(&'a self, artifact: &crate::summary::Artifact) -> Option<String> {
-        let number = artifact.label.strip_prefix('#')?;
-        if artifact.kind != crate::summary::Kind::Pr || number.starts_with('0') {
+        let digits = artifact.label.strip_prefix('#')?;
+        let bare = !digits.is_empty() && !digits.starts_with('0') && digits.bytes().all(|b| b.is_ascii_digit());
+        if artifact.kind != crate::summary::Kind::Pr || !bare {
             return None;
         }
-        let number: u32 = number.parse().ok()?;
+        let number: u32 = digits.parse().ok()?;
         let read = |branch: &'a crate::prs::Branch| branch.prs.as_deref().unwrap_or_default();
+        // Only repositories listed now: an unlisted one's read is kept until its next.
+        let listed = |repo: &&String| self.repos.iter().any(|listed| listed.path == **repo);
         let mut urls: Vec<&str> = (self.prs.iter())
+            .filter(|(repo, ..)| listed(&repo))
             .flat_map(|(_, open, branches)| open.iter().chain(branches.iter().flat_map(read)))
             .filter(|pr| pr.number == number)
-            .filter_map(|pr| pr.url.as_deref().filter(|url| crate::prs::openable(url)))
-            .filter(|url| url.rsplit('/').next() == Some(&number.to_string()))
+            .filter_map(crate::prs::Pr::link)
+            .filter(|url| url.rsplit('/').next() == Some(digits))
             .collect();
         urls.sort_unstable();
         urls.dedup();
@@ -792,9 +798,9 @@ pub(in crate::model) mod tests {
         let (_, item, _) =
             brief_asked(&m.update(Action::Tick { now: 6 })).into_iter().find(|(t, _, _)| *t == id).unwrap();
         let answer = r##"{"status":"Rebased","next":"Review","artifacts":[{"kind":"pr","ref":"#1129"},
-            {"kind":"pr","ref":"#7"},{"kind":"issue","ref":"#1129"}]}"##;
+            {"kind":"pr","ref":"#7"},{"kind":"issue","ref":"#1129"},{"kind":"pr","ref":"#+1129"}]}"##;
         summarized(&mut m, id, item, answer, &[], Origin::System);
-        assert_eq!(m.brief_links(id), [None, None, None], "no pull request read");
+        assert_eq!(m.brief_links(id), [None, None, None, None], "no pull request read");
         let pr = |url: &str, number| crate::prs::Pr { number, url: Some(url.into()), ..Default::default() };
         let ours = "https://github.com/o/app/pull/1129";
         let set = |repo: &str, prs| {
@@ -805,9 +811,29 @@ pub(in crate::model) mod tests {
             set("/code/app", vec![pr(ours, 1129), pr("https://github.com/o/app/pull/7", 7)]).sent_by(Origin::System),
         );
         m.update(set("/code/web", vec![pr("https://github.com/o/web/pull/7", 7)]).sent_by(Origin::System));
-        assert_eq!(m.brief_links(id), [Some(ours.into()), None, None], "#7 is in two repositories; an issue none");
+        assert_eq!(m.brief_links(id), [None, None, None, None], "no repository listed");
+        let repo = |path: &str| crate::repos::Repo {
+            name: "r".into(),
+            path: path.into(),
+            branch: Some("main".into()),
+            worktrees: Vec::new(),
+        };
+        m.update(Action::SetRepos { repos: vec![repo("/code/app"), repo("/code/web")] }.sent_by(Origin::System));
+        assert_eq!(
+            m.brief_links(id),
+            [Some(ours.into()), None, None, None],
+            "#7 is in two repositories; an issue and `#+1129` none"
+        );
         let opened = m.update(Action::Brief { id, does: crate::summary::Act::Open(0) }.sent_by(Origin::User));
         assert_eq!(opened, [Effect::OpenWeb { url: ours.into() }]);
+        // `web` unlisted: #7 is `app`'s alone.
+        m.update(Action::SetRepos { repos: vec![repo("/code/app")] }.sent_by(Origin::System));
+        assert_eq!(m.brief_links(id)[1].as_deref(), Some("https://github.com/o/app/pull/7"));
+        // A task in a listed repository whose read is not in: none of another's.
+        m.tasks.list[0].worktree = Some("/code/web".into());
+        m.update(Action::SetRepos { repos: vec![repo("/code/app"), repo("/code/web")] }.sent_by(Origin::System));
+        m.update(set("/code/web", Vec::new()).sent_by(Origin::System));
+        assert_eq!(m.brief_links(id), [None, None, None, None], "web's read has no #1129: not app's");
     }
 
     /// The user opens a brief, asks again, copies it and opens its links: only checked ones, on
