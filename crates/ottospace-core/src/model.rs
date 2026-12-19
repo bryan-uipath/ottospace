@@ -1925,6 +1925,11 @@ pub enum Action {
         panes: Vec<(PaneId, [f64; 4])>,
         picture: bool,
     },
+    /// The empty panes on show too small for a city (they draw its lattice), as the shell measured
+    /// them: none hides the city behind its tab's panes (`model::city`).
+    CitySmall {
+        panes: Vec<PaneId>,
+    },
     /// The code city's camera of an empty place, moved by the user's pointer (`model::city`).
     CityCamera {
         at: city::At,
@@ -3825,6 +3830,7 @@ impl Action {
             | Action::WorktreeFailed { .. }
             | Action::SetPrs { .. }
             | Action::SetHeads { .. }
+            | Action::CitySmall { .. }
             | Action::PrOpen { .. }
             | Action::LinkOpen { .. }
             | Action::WebProfile { .. }
@@ -4616,6 +4622,7 @@ impl Action {
             | Action::WorktreeFailed { .. }
             | Action::SetPrs { .. }
             | Action::SetHeads { .. }
+            | Action::CitySmall { .. }
             | Action::PrOpen { .. }
             | Action::LinkOpen { .. }
             | Action::RestoreTasks { .. }
@@ -6064,6 +6071,9 @@ pub struct Model {
     /// conversation pane had its city.
     #[serde(skip)]
     pub(crate) city_due: Vec<(TaskId, bool)>,
+    /// `CitySmall`: the empty panes too small for a city, as last measured.
+    #[serde(skip)]
+    pub(crate) city_small: Vec<PaneId>,
     /// Sessions the user hid. Kept between runs, in their own file.
     #[serde(skip)]
     hidden: Vec<sessions::Hidden>,
@@ -6564,6 +6574,7 @@ impl Default for Model {
             opacity: 1.,
             city_beside_task: true,
             city_due: Vec::new(),
+            city_small: Vec::new(),
             hidden: Vec::new(),
             cards_live: Vec::new(),
             hidden_peek: false,
@@ -7287,6 +7298,7 @@ impl Model {
                 Some(diff_comments::USERS_ALONE)
             }
             Action::SetHeads { .. } if origin == Origin::Socket => Some("only ottospace reads the checkouts"),
+            Action::CitySmall { .. } if origin == Origin::Socket => Some("only ottospace measures panes"),
             Action::SessionWork { .. } if origin == Origin::Socket => Some("only ottospace reads sessions"),
             Action::SetHiddenSessions { .. } if origin == Origin::Socket => Some("only ottospace reads its files"),
             Action::FieldEdit { .. }
@@ -8546,6 +8558,7 @@ impl Model {
             Action::DispatcherJob { title, session, folder } => self.dispatcher_job(title, session, folder),
             Action::WorktreeEdit { repo } => self.worktree_edit(repo, effects),
             Action::SetHeads { heads, at, calm } => self.set_heads(heads, at, calm),
+            Action::CitySmall { panes } => self.city_small = panes,
             Action::WorktreeDelete { path } => self.worktree_delete_ask(path, effects),
             Action::WorktreesDelete => self.worktrees_delete_ask(effects),
             Action::WorktreeLock { path, lock } => self.worktree_lock(path, lock, effects),
@@ -15914,6 +15927,7 @@ mod tests {
         Action::WorktreeFailed { .. },
         Action::SetPrs { .. },
         Action::SetHeads { .. },
+        Action::CitySmall { .. },
         Action::PrOpen { .. },
         Action::WebProfile { .. },
         Action::CookieImportOpen { .. },
@@ -16484,6 +16498,7 @@ mod tests {
             Action::WorktreeFailed { asked: text(), fresh: true, taken: false, repos: Vec::new() },
             Action::SetPrs { repo: text(), prs: Vec::new(), branches: Vec::new() },
             Action::SetHeads { heads: Vec::new(), at: 0, calm: false },
+            Action::CitySmall { panes: vec![1] },
             Action::PrOpen { path: text() },
             Action::WebProfile { pane: 1, profile: Some(text()) },
             Action::CookieImportOpen { pane: 1 },
@@ -17706,6 +17721,7 @@ mod tests {
                     Action::CityOpen { .. } | Action::CityDiff { .. } => Some(city::OPEN_USERS),
                     Action::SetPrs { .. } if origin == Origin::Socket => Some("only ottospace reads pull requests"),
                     Action::SetHeads { .. } if origin == Origin::Socket => Some("only ottospace reads the checkouts"),
+                    Action::CitySmall { .. } if origin == Origin::Socket => Some("only ottospace measures panes"),
                     Action::SessionWork { .. } if origin == Origin::Socket => Some("only ottospace reads sessions"),
                     Action::RowMenuDrawn { .. } if origin == Origin::Socket => Some(workbook::USERS_ALONE),
                     Action::NewWindowCame { .. } | Action::NewWindowFailed { .. } | Action::WindowEdited { .. }
@@ -27761,6 +27777,7 @@ mod tests {
                     Action::CityOpen { .. } | Action::CityDiff { .. } => Some(city::OPEN_USERS),
                     Action::SetPrs { .. } if origin == Origin::Socket => Some("only ottospace reads pull requests"),
                     Action::SetHeads { .. } if origin == Origin::Socket => Some("only ottospace reads the checkouts"),
+                    Action::CitySmall { .. } if origin == Origin::Socket => Some("only ottospace measures panes"),
                     Action::SessionWork { .. } if origin == Origin::Socket => Some("only ottospace reads sessions"),
                     Action::RowMenuDrawn { .. } if origin == Origin::Socket => Some(workbook::USERS_ALONE),
                     Action::NewWindowCame { .. } | Action::NewWindowFailed { .. } | Action::WindowEdited { .. }

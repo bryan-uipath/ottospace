@@ -1750,7 +1750,7 @@ A change is read when the file is saved: what is wrong in it is said in a toast 
 | `city_synthwave` | Set to `true` for an indigo city with cyan and pink grid lighting. Off by default. |
 | `city_layer` | Set a minimum count with `{"hotspots": 10}` (amber) or `{"fixes": 3}` (red). Other levels turn slate. Counts use the available past year of Git history. Fixes are estimated from commit subjects. Changes take precedence. Remove the setting to restore commit colours. | unset |
 | `city_folder_colors` | The code city's colours by folder name, over the built-in ones: `{"notes": "teal", "docs": "red"}`. A name is one folder's (case ignored), a colour `red`, `orange`, `yellow`, `green`, `teal`, `cyan`, `blue`, `indigo`, `violet`, `pink`, `brown` or `slate`. At most 64 | `docs`/`doc` green, `tests`/`test`/`__tests__`/`spec` violet, `e2e` pink, `src`/`lib` blue, `crates`/`packages`/`pkg` teal, `apps` cyan, `scripts`/`tools` slate, `assets` brown, `examples` yellow |
-| `opacity` | How opaque terminals', file explorers', file viewers' and conversation panes' backgrounds are over their tab's city: 0.6 to 1, kept in that range. Under 1, the tab's city is drawn once behind its panes, dimmed by the background, with no names and taking no clicks; app panes stay opaque. Replaces `terminal_opacity` and `explorer_opacity` | `1` |
+| `opacity` | How opaque terminals', file explorers', file viewers' and conversation panes' backgrounds are over their tab's city: 0.6 to 1, kept in that range. Under 1, the tab's city is drawn once behind its panes (none while an empty or city pane draws it), dimmed by the background, with no names and taking no clicks; app panes stay opaque. Replaces `terminal_opacity` and `explorer_opacity` | `1` |
 | `city_beside_task` | A new task's conversation pane opens with its checkout's code city in a pane on its right (tabs in panes), once: when its workspace is made, started or not, or as it starts; a task started unseen (at its time) at its first open; closed, it stays closed. The conversation keeps the keyboard | `true` |
 | `features` | [Feature flags](#features), by name: `true` or `false`. A name that is no flag is a mistake, named in a toast with the flags there are; the others still apply | each flag's default |
 | `paste_confirm` | Retired: ⌘V never asks. Still read, so a file that has it applies; the Settings pane's header asks to remove it | |
@@ -2193,9 +2193,10 @@ a file or a folder changes no other building's colour. A lit building keeps its 
 - It takes no click and no key, and nothing in it moves: a still picture, made again when the
   files, the lit files or the tab's size change. No path or name is in the socket's state or the logs.
 - It is drawn straight to a layer of its own under the window's content, a new picture each
-  display refresh; an empty pane over its tab's city behind paints it as an image.
+  display refresh.
 - With `opacity` under 1, a tab with panes draws its city behind them, seen through terminals,
-  explorers, file viewers and conversation panes (their cards stay raised).
+  explorers, file viewers and conversation panes (their cards stay raised); none while an empty
+  pane or a city pane on show draws it.
 - **Code city** in ⌘E's list (only with a checkout on show), or **Code City** in the palette or the View menu, opens the city of the checkout on show as a pane
   beside the focused one, `City · app` in its header: the same city an empty pane draws, without
   its hints, centred in the pane. While one is on show its tab draws no city behind its panes. A restored layout brings

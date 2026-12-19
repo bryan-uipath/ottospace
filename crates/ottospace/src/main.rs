@@ -2076,6 +2076,7 @@ impl Workspace {
                         }
                         this.sync_sneak(window, cx);
                         this.sync_row_menu(window, cx);
+                        this.sync_city_small(window, cx);
                         this.sync_rail_room(window, cx);
                         this.sync_agent_looks();
                         this.read_sneak_app(window, cx);
