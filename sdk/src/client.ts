@@ -565,6 +565,13 @@ export class Client {
     return this.snapshot({ cmd: "app_activated" });
   }
   /**
+   * For tests (`OTTOSPACE_E2E`): the app shown again after a hide (⌘H), the app in front kept in
+   * front. Rejects outside a test run.
+   */
+  unhide(): Promise<Snapshot> {
+    return this.snapshot({ cmd: "unhide" });
+  }
+  /**
    * For tests (`OTTOSPACE_E2E`): the Developer command's timed typing, as the user: made-up keys
    * into a throwaway `cat` in a new pane (`full`: a full-screen program; `busy`: a pane printing
    * beside it); its numbers then in `typing`. Rejects outside a test run.
