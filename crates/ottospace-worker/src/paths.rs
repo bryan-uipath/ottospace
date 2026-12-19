@@ -209,6 +209,12 @@ mod tests {
         assert_eq!(rooted, Files::Paths(vec!["/etc".into()], false));
         let grep = r#"input: {"pattern":"secret","glob":"/Users/me/**"}"#;
         assert_eq!(files("Grep", grep, true), Files::Unchecked, "a rooted glob");
+        // Braces anywhere in a glob (Glob's `pattern`, Grep's `glob`): refused, never asked.
+        for braced in ["*.{rs,toml}", "{a,b}/*.rs", "src/{x", "y}"] {
+            assert_eq!(glob(braced), Files::Unchecked, "{braced}");
+            let grep = format!("input: {{\"pattern\":\"x\",\"glob\":{}}}", serde_json::json!(braced));
+            assert_eq!(files("Grep", &grep, true), Files::Unchecked, "{braced}");
+        }
         assert_eq!(
             files("Grep", r#"input: {"pattern":"/etc/passwd"}"#, true),
             Files::Paths(vec![".".into()], false),
