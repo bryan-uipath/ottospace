@@ -272,13 +272,31 @@ pub fn edits(key: &Key) -> bool {
     key.text == Some(" ") || matches!(key.key, "Backspace" | "Delete")
 }
 
+/// What a host is to a task's page (`web_go`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Reach {
+    Internet,
+    /// This Mac: `localhost`, `127.0.0.0/8`, `::1`.
+    Loopback,
+    /// The local network, or a host that cannot be read.
+    Local,
+}
+
+/// Refused with the `web_go_loopback` setting off.
+const NOT_INTERNET: &str =
+    "not on the internet: a task sends a page to this Mac or the local network only by the user's hand";
+/// Refused with it on (the default).
+const NOT_LOOPBACK: &str =
+    "not on the internet or this Mac: a task sends a page to the local network only by the user's hand";
+
 /// Where a task may send its page (`web_go`): a web address (`model::web::address`) on the
-/// internet, never this Mac or the local network (`localhost`, a `.local` or one-word host,
-/// `127.x`, `10.x`, `172.16-31.x`, `192.168.x`, `169.254.x`, `0.x`, IPv6 loopback, link-local or
-/// unique-local): with the user's logins there, the page reaches what the agent's shell cannot.
-/// An address is read as a browser reads it (`local_host`); a name is judged as a name only (a
-/// public name may still resolve to a local address).
-pub fn agent_address(typed: &str) -> Result<String, &'static str> {
+/// internet, or this Mac (`localhost`, `127.x`, `::1`) while `loopback` (`web_go_loopback`); never
+/// the local network (a `.local` or one-word host, `10.x`, `172.16-31.x`, `192.168.x`,
+/// `169.254.x`, `0.x`, IPv6 link-local or unique-local): with the user's logins there, the page
+/// reaches what the agent's shell cannot. An address is read as a browser reads it (`reach`).
+/// Also the name the shell must look up before going (`agent_resolved`): none for an address or
+/// `localhost`, which Chromium itself keeps on this Mac.
+pub fn agent_address(typed: &str, loopback: bool) -> Result<(String, Option<String>), &'static str> {
     // A file is the user's to open, never a task's (`file:` is no web address).
     let url = crate::model::web::address(typed)
         .filter(|url| crate::model::web::web_url(url).is_some())
@@ -289,53 +307,89 @@ pub fn agent_address(typed: &str) -> Result<String, &'static str> {
         Some(v6) => v6.split(']').next().unwrap_or_default().to_string(),
         None => host_port.rsplit_once(':').map_or(host_port.clone(), |(host, _)| host.to_string()),
     };
-    let local = local_host(host.trim_end_matches('.'));
-    if local {
-        Err("not on the internet: a task sends a page to this Mac or the local network only by the user's hand")
-    } else {
-        Ok(url)
+    let host = host.trim_end_matches('.');
+    let (reach, named) = reach(host);
+    allowed(reach, loopback)?;
+    let lookup = (named && reach == Reach::Internet).then(|| host.to_string());
+    Ok((url, lookup))
+}
+
+/// Whether the addresses a name looked up (`agent_address`'s) are all where a task may go: none
+/// on the local network, none on this Mac unless `loopback`. e.g. a name of `127.0.0.1` goes
+/// while `loopback`; a public name that answers `10.0.0.1` never does. None found: refused.
+pub fn agent_resolved(found: &[std::net::IpAddr], loopback: bool) -> Result<(), &'static str> {
+    if found.is_empty() {
+        return Err("its host could not be looked up");
+    }
+    found.iter().try_for_each(|ip| allowed(ip_reach(*ip), loopback))
+}
+
+fn allowed(reach: Reach, loopback: bool) -> Result<(), &'static str> {
+    match (reach, loopback) {
+        (Reach::Internet, _) | (Reach::Loopback, true) => Ok(()),
+        (_, true) => Err(NOT_LOOPBACK),
+        (_, false) => Err(NOT_INTERNET),
     }
 }
 
-/// Whether `host` (lower case, no port) is this Mac or the local network, read as a browser reads
-/// it: an IPv4 address in any form it takes (`0x7f.1`, `2130706433`, `0177.0.0.1`), IPv6 (also
-/// IPv4 inside it, `::ffff:127.0.0.1`), or a local name. A host it cannot read, or not ASCII, is local: refused.
-fn local_host(host: &str) -> bool {
-    use std::net::{Ipv4Addr, Ipv6Addr};
-    let v4 = |ip: Ipv4Addr| {
-        let [a, b, ..] = ip.octets();
-        ip.is_private()
-            || ip.is_loopback()
-            || ip.is_link_local()
-            || ip.is_broadcast()
-            || a == 0
-            || (a == 100 && (64..128).contains(&b))
-    };
+/// An IPv4 address's reach.
+fn v4_reach(ip: std::net::Ipv4Addr) -> Reach {
+    let [a, b, ..] = ip.octets();
+    if ip.is_loopback() {
+        Reach::Loopback
+    } else if ip.is_private()
+        || ip.is_link_local()
+        || ip.is_broadcast()
+        || a == 0
+        || (a == 100 && (64..128).contains(&b))
+    {
+        Reach::Local
+    } else {
+        Reach::Internet
+    }
+}
+
+/// An IPv6 address's reach: only `::1` is this Mac; IPv4 inside it (mapped, NAT64, 6to4) is local.
+fn v6_reach(ip: std::net::Ipv6Addr) -> Reach {
+    use std::net::Ipv4Addr;
+    if ip.is_loopback() {
+        return Reach::Loopback;
+    }
+    let seg = ip.segments();
+    let at = |i: usize| Ipv4Addr::from((u32::from(seg[i]) << 16) | u32::from(seg[i + 1]));
+    // IPv4 inside: mapped or compatible, NAT64 (`64:ff9b::/96`), 6to4 (`2002::/16`, its gateway).
+    let nat64 = seg[..6] == [0x64, 0xff9b, 0, 0, 0, 0];
+    let inside = ip
+        .to_ipv4_mapped()
+        .or_else(|| ip.to_ipv4())
+        .or_else(|| if nat64 { Some(at(6)) } else { (seg[0] == 0x2002).then(|| at(1)) });
+    // Unique-local, link-local, the old site-local (`fec0::/10`); the rest of `64:ff9b::/32`
+    // (local-use NAT64) and Teredo (`2001::/32`), whose IPv4 sits elsewhere or hidden.
+    let ranges = (seg[0] & 0xfe00) == 0xfc00
+        || matches!(seg[0] & 0xffc0, 0xfe80 | 0xfec0)
+        || (seg[..2] == [0x64, 0xff9b] && !nat64)
+        || seg[..2] == [0x2001, 0];
+    let local = ip.is_unspecified() || ranges || inside.is_some_and(|ip| v4_reach(ip) != Reach::Internet);
+    if local { Reach::Local } else { Reach::Internet }
+}
+
+fn ip_reach(ip: std::net::IpAddr) -> Reach {
+    match ip {
+        std::net::IpAddr::V4(ip) => v4_reach(ip),
+        std::net::IpAddr::V6(ip) => v6_reach(ip),
+    }
+}
+
+/// What `host` (lower case, no port) is, read as a browser reads it: an IPv4 address in any form
+/// it takes (`0x7f.1`, `2130706433`, `0177.0.0.1`), IPv6, or a name; and whether it is a name
+/// (to look up). A host it cannot read, or not ASCII, is local: refused.
+fn reach(host: &str) -> (Reach, bool) {
     // Escapes, and what IDNA maps (`１２７．０．０．１` is 127.0.0.1): refused; a name goes as punycode.
     if host.contains('%') || !host.is_ascii() {
-        return true;
+        return (Reach::Local, false);
     }
     if host.contains(':') {
-        return match host.parse::<Ipv6Addr>() {
-            Ok(ip) => {
-                let seg = ip.segments();
-                let at = |i: usize| Ipv4Addr::from((u32::from(seg[i]) << 16) | u32::from(seg[i + 1]));
-                // IPv4 inside: mapped or compatible, NAT64 (`64:ff9b::/96`), 6to4 (`2002::/16`, its gateway).
-                let nat64 = seg[..6] == [0x64, 0xff9b, 0, 0, 0, 0];
-                let inside = ip
-                    .to_ipv4_mapped()
-                    .or_else(|| ip.to_ipv4())
-                    .or_else(|| if nat64 { Some(at(6)) } else { (seg[0] == 0x2002).then(|| at(1)) });
-                // Unique-local, link-local, the old site-local (`fec0::/10`); the rest of `64:ff9b::/32`
-                // (local-use NAT64) and Teredo (`2001::/32`), whose IPv4 sits elsewhere or hidden.
-                let ranges = (seg[0] & 0xfe00) == 0xfc00
-                    || matches!(seg[0] & 0xffc0, 0xfe80 | 0xfec0)
-                    || (seg[..2] == [0x64, 0xff9b] && !nat64)
-                    || seg[..2] == [0x2001, 0];
-                ip.is_loopback() || ip.is_unspecified() || ranges || inside.is_some_and(v4)
-            }
-            Err(_) => true,
-        };
+        return (host.parse().map_or(Reach::Local, v6_reach), false);
     }
     // WHATWG: a host whose last part is a number is an IPv4 address, each part decimal, `0x` hex or `0` octal.
     let number = |part: &str| match part.strip_prefix("0x") {
@@ -348,15 +402,22 @@ fn local_host(host: &str) -> bool {
     let numeric = !last.is_empty() && (last.chars().all(|c| c.is_ascii_digit()) || last.starts_with("0x"));
     if numeric {
         let values: Option<Vec<u64>> = parts.iter().map(|part| number(part)).collect();
-        let Some(values) = values.filter(|values| (1..=4).contains(&values.len())) else { return true };
+        let Some(values) = values.filter(|values| (1..=4).contains(&values.len())) else {
+            return (Reach::Local, false);
+        };
         let (head, tail) = values.split_at(values.len() - 1);
         if head.iter().any(|v| *v > 255) || tail[0] >= 1u64 << (8 * (5 - values.len())) {
-            return true;
+            return (Reach::Local, false);
         }
         let ip = head.iter().enumerate().fold(tail[0], |ip, (i, v)| ip | (v << (8 * (3 - i))));
-        return u32::try_from(ip).map_or(true, |ip| v4(Ipv4Addr::from(ip)));
+        return (u32::try_from(ip).map_or(Reach::Local, |ip| v4_reach(ip.into())), false);
     }
-    host == "localhost" || host.ends_with(".localhost") || host.ends_with(".local") || !host.contains('.')
+    // Chromium keeps `localhost` and `*.localhost` on this Mac, never asking DNS.
+    if host == "localhost" || host.ends_with(".localhost") {
+        return (Reach::Loopback, false);
+    }
+    let local = host.ends_with(".local") || !host.contains('.');
+    (if local { Reach::Local } else { Reach::Internet }, true)
 }
 
 #[cfg(test)]
@@ -450,41 +511,34 @@ mod tests {
     }
 
     #[test]
-    fn a_task_sends_its_page_only_to_the_internet() {
-        assert_eq!(agent_address("example.com/a"), Ok("https://example.com/a".into()));
-        assert_eq!(agent_address("https://172.32.0.1/"), Ok("https://172.32.0.1/".into()));
-        assert_eq!(agent_address("https://8.8.8.8/"), Ok("https://8.8.8.8/".into()));
-        assert_eq!(agent_address("https://0x8.0x8.0x8.0x8/").map(|_| ()), Ok(()));
-        assert_eq!(agent_address("https://[2606:4700::1111]/").map(|_| ()), Ok(()));
-        assert_eq!(agent_address("https://xn--bcher-kva.example/").map(|_| ()), Ok(()));
-        assert_eq!(agent_address("https://[64:ff9b::808:808]/").map(|_| ()), Ok(()));
+    fn a_task_sends_its_page_to_the_internet_and_this_mac_never_the_local_network() {
+        let go = |typed: &str| agent_address(typed, true).map(|(url, _)| url);
+        assert_eq!(go("example.com/a"), Ok("https://example.com/a".into()));
+        assert_eq!(go("https://172.32.0.1/"), Ok("https://172.32.0.1/".into()));
+        assert_eq!(go("https://8.8.8.8/"), Ok("https://8.8.8.8/".into()));
+        assert_eq!(go("https://0x8.0x8.0x8.0x8/").map(|_| ()), Ok(()));
+        assert_eq!(go("https://[2606:4700::1111]/").map(|_| ()), Ok(()));
+        assert_eq!(go("https://xn--bcher-kva.example/").map(|_| ()), Ok(()));
+        assert_eq!(go("https://[64:ff9b::808:808]/").map(|_| ()), Ok(()));
         for local in [
-            "localhost:3000",
-            "http://127.0.0.1:8799/",
             "http://10.0.0.1/admin",
             "http://192.168.1.1",
             "http://172.20.0.5",
             "http://169.254.169.254/latest/meta-data",
-            "http://[::1]:8080/",
             "http://[fd00::1]/",
             "http://printer.local/",
             "http://intranet/",
-            "http://api.localhost/",
             "file:///etc/passwd",
             "/etc/passwd",
             // As a browser reads them: other forms of an IPv4 address, IPv4 in IPv6; a sign-in before `@` (`web_url`).
-            "http://0x7f.0.0.1/",
-            "http://0177.0.0.1/",
-            "http://2130706433/",
-            "http://127.1/",
-            "http://0x7f000001/",
             "http://x@127.0.0.1/",
+            "http://0.0.0.0/",
+            "http://[::]/",
             "http://user:pw@10.0.0.1:8080/",
             "http://[::ffff:127.0.0.1]/",
             "http://[::ffff:7f00:1]/",
             "http://[fe80::1]/",
             "http://100.64.0.1/",
-            "http://127.0.0.1./",
             "http://１２７．０．０．１/",
             "http://127。0。0。1/",
             "http://ｌｏｃａｌｈｏｓｔ/",
@@ -495,8 +549,60 @@ mod tests {
             "http://[64:ff9b:1::a00:1]/",
             "http://[2001:0:4136:e378:8000:63bf:3fff:fdd2]/",
         ] {
-            assert!(agent_address(local).is_err(), "{local}");
+            assert!(go(local).is_err(), "{local}");
+            assert!(agent_address(local, false).is_err(), "{local}");
         }
+        // Read as a browser reads it, a name or no lookup at all.
+        assert_eq!(
+            agent_address("example.com/a", true),
+            Ok(("https://example.com/a".into(), Some("example.com".into())))
+        );
+        assert_eq!(agent_address("https://8.8.8.8/", true).map(|(_, lookup)| lookup), Ok(None));
+    }
+
+    #[test]
+    fn this_mac_is_a_tasks_by_default_and_never_with_the_setting_off() {
+        for mac in [
+            "localhost:3000",
+            "https://localhost:5175/",
+            "http://127.0.0.1:8799/",
+            "http://127.9.8.7/",
+            "http://[::1]:8080/",
+            "http://api.localhost/",
+            "http://0x7f.0.0.1/",
+            "http://0177.0.0.1/",
+            "http://2130706433/",
+            "http://127.1/",
+            "http://0x7f000001/",
+            "http://127.0.0.1./",
+        ] {
+            assert_eq!(agent_address(mac, true).map(|(_, lookup)| lookup), Ok(None), "{mac}");
+            assert_eq!(agent_address(mac, false), Err(NOT_INTERNET), "{mac}");
+        }
+        assert_eq!(agent_address("http://10.0.0.1/", true), Err(NOT_LOOPBACK));
+    }
+
+    #[test]
+    fn a_name_goes_only_where_every_address_it_looked_up_may() {
+        let ips = |list: &[&str]| list.iter().map(|ip| ip.parse().unwrap()).collect::<Vec<std::net::IpAddr>>();
+        assert_eq!(agent_resolved(&ips(&["93.184.215.14", "2606:2800::1"]), true), Ok(()));
+        assert_eq!(agent_resolved(&ips(&["127.0.0.1", "::1"]), true), Ok(()));
+        assert_eq!(agent_resolved(&ips(&["127.0.0.1"]), false), Err(NOT_INTERNET));
+        // A public name rebinding to the local network, wholly or in part.
+        for local in [
+            &["10.0.0.1"][..],
+            &["192.168.1.1"],
+            &["172.16.0.1"],
+            &["169.254.169.254"],
+            &["0.0.0.0"],
+            &["fd00::1"],
+            &["::ffff:10.0.0.1"],
+            &["93.184.215.14", "10.0.0.1"],
+        ] {
+            assert_eq!(agent_resolved(&ips(local), true), Err(NOT_LOOPBACK), "{local:?}");
+            assert_eq!(agent_resolved(&ips(local), false), Err(NOT_INTERNET), "{local:?}");
+        }
+        assert!(agent_resolved(&[], true).is_err());
     }
 
     #[test]
