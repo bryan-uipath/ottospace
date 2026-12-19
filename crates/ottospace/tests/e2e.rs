@@ -28599,6 +28599,17 @@ fn the_routines_section_lists_made_up_routines_broken_first_then_soonest() {
     });
     click(&otto);
     otto.wait_for("Global unfolded", |o| o.control_opt("routine-run:1"));
+    // A click on the broken file opens it in a viewer, to fix it.
+    let broken = otto.wait_for("the broken row drawn", |o| {
+        let row = o.call(json!({"cmd": "state"}))["routines_bar"]["rows"][0]["row"].clone();
+        (!row.is_null()).then(|| rect(&row))
+    });
+    otto.click(at(broken, 0.3, 0.5), 1);
+    let file = dir.join("broken.md").to_string_lossy().into_owned();
+    otto.wait_for("the broken file open", |o| {
+        let panes = o.call(json!({"cmd": "state"}))["state"]["panes"].clone();
+        panes.as_array()?.iter().any(|p| p["kind"] == json!({"type": "file", "path": file})).then_some(())
+    });
     let state = otto.call(json!({"cmd": "state"})).to_string();
     assert!(!state.contains("made-up-ci") && !state.contains("watcher"), "no name in the state");
     drop(otto);
