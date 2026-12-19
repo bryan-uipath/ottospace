@@ -1,0 +1,26 @@
+# Sidebar pinned beside a task's conversation; another row right-clicked while its hover card
+# shows: the menu, then Rename's field, with no card or row buttons over them.
+{"cmd":"task_new","line":"hi, can you look into why the made-up snooze button loses focus"}
+{"cmd":"task_new","line":"made-up second task with a long title to rename"}
+{"section":"tasks"}
+{"settle":300}
+{"click":"bar:pin"}
+{"click":"task:1","at":[0.3,0.3]}
+{"settle":500}
+{"hover":"task:2","at":[0.5,0.3]}
+{"settle":900}
+{"shot":"hover"}
+{"click":"task:2","at":[0.5,0.3],"button":"right"}
+{"settle":300}
+{"hover":"task:2","at":[0.4,0.4]}
+{"settle":1200}
+{"shot":"menu"}
+{"click":"row-menu:0"}
+{"settle":300}
+{"shot":"clicked"}
+{"keys_typed":"Snooze focus"}
+{"settle":900}
+{"shot":"typing"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"settle":500}
+{"shot":"renamed"}
