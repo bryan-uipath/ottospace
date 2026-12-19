@@ -18,6 +18,18 @@ pub(crate) const GLIDE_MS: u64 = 300;
 pub(crate) const HOLD_MS: u64 = 700;
 pub(crate) const BACK_MS: u64 = 300;
 
+/// How much of the glide a late act still shows: its events reach the model only after the act
+/// and the target's lookup, which may take seconds.
+pub(crate) const LATE_MS: u64 = 100;
+
+/// The times an act's events carry, given when it was sent, when it ended and when they are
+/// dispatched (`now`): a dispatch later than `LATE_MS` after the send glides from `now - LATE_MS`
+/// and ends no earlier, so a slow act or lookup still glides and holds, never drawn already gone.
+pub fn late(sent: u64, ended: u64, now: u64) -> (u64, u64) {
+    let at = sent.max(now.saturating_sub(LATE_MS));
+    (at, ended.max(at))
+}
+
 /// A point in the pane, in points.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Point {
@@ -201,6 +213,18 @@ pub fn ghost(act: &Act, now: u64, calm: bool, spots: Spots) -> Option<Ghost> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An act told 2 s late (a slow page, a slow lookup) still glides and holds.
+    #[test]
+    fn a_late_act_still_glides_and_holds() {
+        assert_eq!(late(1_000, 1_050, 1_080), (1_000, 1_050), "in time: as it was");
+        let (at, ended) = late(1_000, 1_900, 3_000);
+        assert_eq!((at, ended), (2_900, 2_900));
+        let act = Act { at, ended: Some((true, ended)), ..act(AppUse::Click, Some(BOX)) };
+        let now = 3_000;
+        assert!(ghost(&act, now, false, SPOTS).is_some_and(|g| g.moving), "mid-glide");
+        assert!(ghost(&act, at + GLIDE_MS + HOLD_MS - 1, false, SPOTS).is_some());
+    }
 
     const SPOTS: Spots = Spots { robot: Point { x: 300., y: -12. }, header: Point { x: 60., y: -12. } };
     const BOX: Rect = Rect { x: 10., y: 20., w: 100., h: 40. };

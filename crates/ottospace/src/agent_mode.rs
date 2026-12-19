@@ -482,8 +482,10 @@ impl Workspace {
             // Its ghost cursor (`ghost_cursor`), after the reply: a box asked for it delays no act.
             let Some(sent) = sent.filter(|_| ghost_on(&this, cx)) else { return };
             let target = aimed(&this, cx, pane, (task, pass.as_ref(), Level::Act), sent.aim).await;
+            // A slow act or lookup glides from now, not from a send long past (`act::late`).
+            let (at, ended) = ottospace_core::act::late(sent.at, ended, now_ms());
             let _ = this.update_in(cx, |this, window, cx| {
-                let started = Action::ActStarted { pane, act: sent.act, task, what, target, at: sent.at };
+                let started = Action::ActStarted { pane, act: sent.act, task, what, target, at };
                 this.dispatch(started, Origin::System, window, cx);
                 this.dispatch(Action::ActEnded { pane, act: sent.act, ok, at: ended }, Origin::System, window, cx);
             });

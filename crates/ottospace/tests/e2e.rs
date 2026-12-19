@@ -22612,7 +22612,8 @@ fn agent_mode_ghost_cursor_replays_a_tasks_acts_on_a_web_page() {
         // The click: the cursor ends on the button's middle, ringing the box the page drew.
         let clicked = otto.raw(&json!({"cmd": "web_click", "pane": page, "ref": button, "pass": pass}).to_string());
         assert_eq!(clicked["ok"], true, "{clicked}");
-        let first = ghost(&otto);
+        // Its events follow the reply: the first ghost drawn, whenever it comes.
+        let first = otto.wait_for("the ghost", |o| Some(ghost(o)).filter(|g| !g.is_null()));
         if calm {
             assert_eq!(first["mark"], "ring", "at once: {first}");
         }
