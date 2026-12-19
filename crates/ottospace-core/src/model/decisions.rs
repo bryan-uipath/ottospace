@@ -215,19 +215,21 @@ impl Model {
         self.focus.area_of(task.project.as_deref(), repo)
     }
 
-    /// The task ⌘J opens: the one under Needs you after the task on show (wrapping), else the
-    /// first, in focus first; never a snoozed one, nor a run its routine's cap folds away in the
-    /// view on show (`routines::OPEN_CAP`). ⌘J again moves on down the stack, leaving the shown one.
+    /// The task ⌘J opens: the first under Needs you, in focus first; never a snoozed one, nor a
+    /// run its routine's cap folds away in the view on show (`routines::OPEN_CAP`).
     pub fn next_task(&self) -> Option<TaskId> {
+        self.needs_you_after(None)
+    }
+
+    /// As `next_task`, but the one after task `after` (wrapping): ⌘J again moves down the stack.
+    pub(crate) fn needs_you_after(&self, after: Option<TaskId>) -> Option<TaskId> {
         let hidden = self.runs_hidden();
         let needs = |(group, task): &(crate::tasks::Group, &crate::tasks::Task)| {
             *group == crate::tasks::Group::NeedsYou && !self.snoozed(task.id) && !hidden.contains(&task.id)
         };
         let ids: Vec<TaskId> = self.task_inbox().into_iter().filter(needs).map(|(_, task)| task.id).collect();
-        let talk = self.talk.as_ref().filter(|t| t.open).and_then(|t| t.task.task());
-        let shown = talk.or_else(|| self.space().task());
-        let at = shown.and_then(|id| ids.iter().position(|&n| n == id)).map_or(0, |at| at + 1);
-        ids.get(at % ids.len().max(1)).copied()
+        let at = after.and_then(|id| ids.iter().position(|&n| n == id)).map_or(0, |at| at + 1);
+        ids.get(at).or_else(|| ids.first()).copied()
     }
 
     /// Every card that needs the person, in order (`rank::order`): the agents' questions and the

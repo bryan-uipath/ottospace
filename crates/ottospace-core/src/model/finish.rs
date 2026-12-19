@@ -943,8 +943,7 @@ mod tests {
             let rows = m.task_inbox().into_iter().filter(|(g, _)| *g == crate::tasks::Group::NeedsYou);
             rows.map(|(_, t)| t.id).collect::<Vec<_>>()
         };
-        // Task 1's conversation is on show: ⌘J moves on from it.
-        assert_eq!((needs(&m), m.next_task()), (vec![1, 2], Some(2)));
+        assert_eq!((needs(&m), m.next_task()), (vec![1, 2], Some(1)));
         m.update(Action::TaskAwait { id: 1, until: None });
         assert_eq!((needs(&m), m.next_task()), (vec![2, 1], Some(2)));
         // The user's click previews it: still snoozed, still last, until its agent's news.
@@ -970,6 +969,8 @@ mod tests {
         }
         // Task 1 on show (`idle`): 2, 3, then back round.
         assert_eq!(went, [Some(2), Some(3), Some(1), Some(2)]);
+        // `task_pop` (a socket's) still names the first.
+        assert_eq!(m.next_task(), Some(1));
     }
 
     /// Snoozed, in sight: under Snoozed, saying when it is back, until its agent's news or its time.

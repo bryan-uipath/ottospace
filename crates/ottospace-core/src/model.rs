@@ -8651,7 +8651,9 @@ impl Model {
             }
             // ⌘J: the next task's conversation; the tab stays.
             Action::TaskGo { id: None } if self.by_user => {
-                if let Some(id) = self.next_task() {
+                // The one after the task on show (the open drawer's, else the tab's): ⌘J again moves on.
+                let talk = self.talk.as_ref().filter(|t| t.open).and_then(|t| t.task.task());
+                if let Some(id) = self.needs_you_after(talk.or_else(|| self.tab_task())) {
                     self.talk_to(Subject::Task(id), false, effects);
                 } else {
                     // No task needs you: the first terminal session that does, in its pane, else its conversation.
