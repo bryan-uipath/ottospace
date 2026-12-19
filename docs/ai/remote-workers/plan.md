@@ -165,15 +165,16 @@ executables.
   stays offline and says why (*amended*: no 0600 file).
 - **Starts at login,** in the user's session, per user, no admin: a LaunchAgent on macOS, an
   `HKCU\…\Run` value on Windows. A checkbox on first run, on by default; removable in the window.
-- **Logins: the user's own.** A job's CLI keeps a config folder of the worker's (so the user's
-  allow rules, hooks, skills and MCP servers never pass the policy), seeded with only the sign-in:
-  Claude Code's OAuth access token, read at each start from where `claude` keeps it (macOS: the
-  Keychain item `Claude Code-credentials`, through `/usr/bin/security`; Windows and Linux:
-  `.credentials.json` in its config folder) and given as `CLAUDE_CODE_OAUTH_TOKEN`. Never its
-  refresh token (a copy that refreshes would sign the user out) nor the item's other entries (MCP
-  servers' tokens). An expired one (8 h after `claude` last ran there) refuses the job and says to
-  run `claude` once; `ottospace-worker login claude` signs the worker in on its own instead. `git`
-  and `gh` run as the user, their credential helpers as they are.
+- **Logins.** A job's CLI keeps a config folder of the worker's, so the user's allow rules, hooks,
+  skills and MCP servers never pass the policy. Signed in there on its own (`ottospace-worker login
+  claude`) first; else the user's own sign-in, seeded with only what the CLI needs: Claude Code's
+  OAuth access token, read at each start from where `claude` keeps it (macOS: the Keychain item
+  `Claude Code-credentials`, through `/usr/bin/security`; Windows and Linux: `.credentials.json` in
+  its config folder) and written to `.credentials.json` in a second folder of the worker's, which
+  the CLI reads itself. Never in a job's environment (a tool's process would inherit it), never the
+  refresh token (a copy that refreshes would sign the user out), nor the store's other entries
+  (MCP servers' tokens). None fresh (8 h after `claude` last ran there): no job, and the worker
+  says why. `git` and `gh` run as the user, their credential helpers as they are.
 
 ## 3. Pairing
 
@@ -388,7 +389,7 @@ Built first on the Mac, on a web pane's acts, before any worker exists (slice 2b
 | Flooding the main's listener | Bounded work; pairing and reconnecting can be denied while it lasts |
 | Interrupted pairing | Pending pins reconcile against the same hash, or both are discarded |
 | A compromised main, or an injected agent | The policy's ceiling, as §5 enforces it. With `main_approves_shell` on (the worker's user's grant), a command the main approves, or an injected one its user is tricked into approving: the user's account's reach, the worker's own files included (no sandbox yet; none on Windows). Off: no command runs |
-| An agent reads the worker's sign-in | It runs as the user, who already holds it: an access token, 8 h at most; never the refresh token |
+| An agent reads the worker's sign-in | Not inherited; an approved command could read the file, as it could the user's own store: an access token, 8 h at most, never the refresh token |
 | A compromised worker | Lies about its own jobs; sees their prompts. Over the SSH carrier: the main's listener port, no shell |
 | A stolen SSH forwarding key | The listener's port on loopback; still needs a pinned Noise key |
 
