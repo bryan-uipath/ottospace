@@ -932,6 +932,9 @@ impl Workspace {
             self.chat_talk_follows();
         }
         let still = self.working_still(subject);
+        // Quiet the drawer's spinner and shimmer without hiding running calls' elapsed times.
+        let quiet =
+            host == ChatHost::Talk && (self.model.compose.is_some() || self.model.keyboard_terminal().is_some());
         let foot = self.chat_page_foot(subject);
         let foot_json = serde_json::to_value(&foot).unwrap_or(Value::Null);
         let foot_text = foot_json.to_string();
@@ -950,7 +953,7 @@ impl Workspace {
         let menu_json = serde_json::to_value(&menu).unwrap_or(Value::Null);
         let card_text = format!("{card_json}{ask_json}{menu_json}");
         let clear = self.chat_clear(host, subject);
-        let signature = self.signature(subject, still, &format!("{foot_text}{head_text}{card_text}{clear}"));
+        let signature = self.signature(subject, still, &format!("{foot_text}{head_text}{card_text}{clear}{quiet}"));
         let rows_signature = self.signature(subject, still, "");
         let Some(mut sent) = self.sent_at(host) else { return };
         if !sent.ready || signature.is_none() || sent.signature == signature {
@@ -1032,7 +1035,7 @@ impl Workspace {
             "rows": changed,
             "working": view.working,
             "said": view.said,
-            "still": view.still,
+            "still": view.still || quiet,
             "clear": clear,
             "calm": crate::dial::calm(),
             "dropped": view.dropped,

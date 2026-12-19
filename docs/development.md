@@ -243,6 +243,47 @@ ms, and a run of identical code once came out +20% on warm startup. So CI launch
 times a round. A red bench is not a required check: whoever merges says in the pull request
 whether the regression is real and accepted.
 
+### Typing latency
+
+Use a release web build on the same Mac and display for both revisions. Record refresh
+rate, window size, power mode and competing builds. Alternate which revision runs first.
+The benchmark types synthetic keys into a private terminal and New Task.
+
+```sh
+scripts/web-bundle --release
+scripts/typing-latency --loaded --keys 24 --no-record
+scripts/typing-latency --loaded --keys 24
+scripts/typing-latency --lattice --keys 24 --no-record
+scripts/typing-latency --repos 200 --keys 24 --no-record
+```
+
+The loaded workspace includes Tasks, a city and a web conversation. The lattice run
+removes the city GPU work. Compare 12 and 200 rows with the same sidebar flag to
+isolate list costs. Also try `--changes`, `--tasks`, `--agents` and `--skills`.
+
+* Start without recording. Compare dispatch, time waiting for a render, and frame
+  work. Add layout and prepaint to the comparison when deferring row construction.
+  Build subtotals overlap. The socket round trip includes test overhead.
+* Record to check visible echoes. This needs Screen Recording and several GB free.
+  `dispatch to shown` ends at the first matching captured frame, sampled at most
+  60 times per second. Hardware key delivery and display scanout are outside it.
+  Report matched keys, median, p95, maximum, dropped presents and stalls. If capture
+  falls behind or misses echoes, repeat under lighter load before comparing tails.
+* A fast render can still arrive late. For web fields check DOM to animation callback,
+  callback to Chromium paint, then the wait for GPUI. A page acknowledgement alone
+  cannot identify the displayed pixels. See the [investigation](ai/typing-latency.md).
+
+For a regression in everyday use, compare [log batches](reference.md#the-log) across
+builds. Group `typing_frames` by surface and check sample counts and missing timestamps
+alongside p95. The next frame can contain unrelated animation. Use `workspace_frames`
+by sidebar to see if layout or another stage grew on the slowest frame. The stage
+breakdown there uses microseconds. Confirm a suspected regression with the same
+fixture before attributing it to a key or sidebar.
+
+```sh
+jq -c 'select(.ev == "typing_frames" or .ev == "workspace_frames")' "${OTTOSPACE_HOME:-$HOME/.ottospace}/log"
+```
+
 ## Crates
 
 | Path | Role |

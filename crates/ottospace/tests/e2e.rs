@@ -27355,10 +27355,11 @@ fn a_shell_line_in_the_city_stands_its_agent_over_the_path_it_names_and_pulses()
             std::fs::write(path, "x".repeat(bytes)).unwrap();
         }
         let app = app.canonicalize().unwrap();
-        let bash = |id: &str, line: String| {
-            let call = json!({"type": "tool_use", "id": id, "name": "Bash", "input": {"command": line}});
+        let tool = |id: &str, name: &str, input: Value| {
+            let call = json!({"type": "tool_use", "id": id, "name": name, "input": input});
             format!(r#"{{"type":"assistant",{S},"parent_tool_use_id":null,"message":{{"content":[{call}]}}}}"#)
         };
+        let bash = |id: &str, line: String| tool(id, "Bash", json!({"command": line}));
         let result = |id: &str| {
             let r = json!({"type": "tool_result", "tool_use_id": id, "content": "ok", "is_error": false});
             format!(r#"{{"type":"user",{S},"parent_tool_use_id":null,"message":{{"content":[{r}]}}}}"#)
@@ -27374,6 +27375,9 @@ fn a_shell_line_in_the_city_stands_its_agent_over_the_path_it_names_and_pulses()
             bash("b2", format!("cd {} && git status", app.display())),
             r#"{"_sleep":4}"#.into(),
             result("b2"),
+            tool("b3", "TodoWrite", json!({"todos": []})),
+            r#"{"_sleep":4}"#.into(),
+            result("b3"),
             done.into(),
         ];
         std::fs::write(root.join("fixtures/turn1.jsonl"), lines.join("\n") + "\n").unwrap();
@@ -27392,9 +27396,31 @@ fn a_shell_line_in_the_city_stands_its_agent_over_the_path_it_names_and_pulses()
             Some(agent(o)).filter(|a| a["cone"] == json!(false) && (calm || a["pulsing"] == json!(true)))
         });
         assert_eq!(hovers["pulsing"], json!(!calm), "{hovers}");
-        let before = pulses(&otto);
-        std::thread::sleep(Duration::from_millis(400));
-        assert!(if calm { pulses(&otto) == 0 } else { pulses(&otto) > before }, "pulse frames while busy");
+        // A tool with no beam leaves only the pulse to wake the city.
+        otto.wait_for("pulse alone", |o| {
+            let a = agent(o);
+            (a["effect"].is_null() && (calm || a["pulsing"] == true) && a["station"] == "other").then_some(())
+        });
+        std::thread::sleep(Duration::from_millis(500));
+        // Each socket request draws a frame. Read both counts together and leave the window alone.
+        let counts = || {
+            let state = otto.call(json!({"cmd": "state"}));
+            (state["city"]["paints"].as_u64().unwrap(), state["counts"]["city_pulse_frames"].as_u64().unwrap())
+        };
+        let start = Instant::now();
+        let (first, before) = counts();
+        std::thread::sleep(Duration::from_secs(1));
+        let (last, after) = counts();
+        let elapsed = start.elapsed().as_millis() as u64;
+        if calm {
+            assert_eq!(after, 0);
+        } else {
+            // The pulse should keep waking, never at display rate. Other activity also paints.
+            let wakes = after - before;
+            let paints = last - first;
+            assert!((4..=1 + elapsed / 66).contains(&wakes), "{wakes} pulse wakes in {elapsed} ms");
+            assert!(paints >= wakes && paints * 1000 < 45 * elapsed, "{paints} paints in {elapsed} ms");
+        }
         // The turn over: it waits on the user (needs you), no pulse frame.
         otto.wait_for("the turn over", |o| {
             Some(agent(o)).filter(|a| a["needs"] == json!(true) && a["pulsing"] == json!(false))
