@@ -10530,10 +10530,11 @@ Open the conversation (⌘⇧R)"
                     .min_w_0()
                     .h_full()
                     .flex()
+                    // Centred: stretched, the 24-point ‹ sat at the row's top.
+                    .items_center()
                     .overflow_hidden()
                     // In the title bar's held room: a press held on ‹ never moves the window.
-                    // Centred: the row stretches, so a 24-point ‹ sat at its top.
-                    .child(div().flex_none().h_full().flex().items_center().child(back))
+                    .child(back)
                     .children(spaces)
                     // The carried space's room, at the end: a release where the row was still drops.
                     .when(carried.is_some(), |d| d.child(div().flex_none().w(px(self.reorder_room))))

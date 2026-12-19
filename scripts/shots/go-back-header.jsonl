@@ -1,4 +1,5 @@
 # The top row's ‹ beside the selected workspace's header (tabs in panes): centred on the row, not at its top.
+{"env":{"OTTOSPACE_FEATURES":"pane_tabs"}}
 {"cmd":"open_space","space":{"kind":"home"}}
 {"cmd":"key","keys":"cmd-t","as":"user"}
 {"cmd":"open_space","space":{"kind":"home"}}
