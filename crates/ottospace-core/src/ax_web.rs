@@ -332,51 +332,15 @@ fn allowed(reach: Reach, loopback: bool) -> Result<(), &'static str> {
     }
 }
 
-/// An IPv4 address's reach.
-fn v4_reach(ip: std::net::Ipv4Addr) -> Reach {
-    let [a, b, ..] = ip.octets();
+/// An address's reach: `calendar::public_address` judges the internet (IPv4 inside IPv6 as that
+/// IPv4: `::ffff:127.0.0.1` is local, not this Mac).
+fn ip_reach(ip: std::net::IpAddr) -> Reach {
     if ip.is_loopback() {
         Reach::Loopback
-    } else if ip.is_private()
-        || ip.is_link_local()
-        || ip.is_broadcast()
-        || a == 0
-        || (a == 100 && (64..128).contains(&b))
-    {
-        Reach::Local
-    } else {
+    } else if crate::calendar::public_address(ip) {
         Reach::Internet
-    }
-}
-
-/// An IPv6 address's reach: only `::1` is this Mac; IPv4 inside it (mapped, NAT64, 6to4) is local.
-fn v6_reach(ip: std::net::Ipv6Addr) -> Reach {
-    use std::net::Ipv4Addr;
-    if ip.is_loopback() {
-        return Reach::Loopback;
-    }
-    let seg = ip.segments();
-    let at = |i: usize| Ipv4Addr::from((u32::from(seg[i]) << 16) | u32::from(seg[i + 1]));
-    // IPv4 inside: mapped or compatible, NAT64 (`64:ff9b::/96`), 6to4 (`2002::/16`, its gateway).
-    let nat64 = seg[..6] == [0x64, 0xff9b, 0, 0, 0, 0];
-    let inside = ip
-        .to_ipv4_mapped()
-        .or_else(|| ip.to_ipv4())
-        .or_else(|| if nat64 { Some(at(6)) } else { (seg[0] == 0x2002).then(|| at(1)) });
-    // Unique-local, link-local, the old site-local (`fec0::/10`); the rest of `64:ff9b::/32`
-    // (local-use NAT64) and Teredo (`2001::/32`), whose IPv4 sits elsewhere or hidden.
-    let ranges = (seg[0] & 0xfe00) == 0xfc00
-        || matches!(seg[0] & 0xffc0, 0xfe80 | 0xfec0)
-        || (seg[..2] == [0x64, 0xff9b] && !nat64)
-        || seg[..2] == [0x2001, 0];
-    let local = ip.is_unspecified() || ranges || inside.is_some_and(|ip| v4_reach(ip) != Reach::Internet);
-    if local { Reach::Local } else { Reach::Internet }
-}
-
-fn ip_reach(ip: std::net::IpAddr) -> Reach {
-    match ip {
-        std::net::IpAddr::V4(ip) => v4_reach(ip),
-        std::net::IpAddr::V6(ip) => v6_reach(ip),
+    } else {
+        Reach::Local
     }
 }
 
@@ -389,7 +353,7 @@ fn reach(host: &str) -> (Reach, bool) {
         return (Reach::Local, false);
     }
     if host.contains(':') {
-        return (host.parse().map_or(Reach::Local, v6_reach), false);
+        return (host.parse::<std::net::Ipv6Addr>().map_or(Reach::Local, |ip| ip_reach(ip.into())), false);
     }
     // WHATWG: a host whose last part is a number is an IPv4 address, each part decimal, `0x` hex or `0` octal.
     let number = |part: &str| match part.strip_prefix("0x") {
@@ -410,7 +374,7 @@ fn reach(host: &str) -> (Reach, bool) {
             return (Reach::Local, false);
         }
         let ip = head.iter().enumerate().fold(tail[0], |ip, (i, v)| ip | (v << (8 * (3 - i))));
-        return (u32::try_from(ip).map_or(Reach::Local, |ip| v4_reach(ip.into())), false);
+        return (u32::try_from(ip).map_or(Reach::Local, |ip| ip_reach(std::net::Ipv4Addr::from(ip).into())), false);
     }
     // Chromium keeps `localhost` and `*.localhost` on this Mac, never asking DNS.
     if host == "localhost" || host.ends_with(".localhost") {
@@ -595,6 +559,8 @@ mod tests {
             &["172.16.0.1"],
             &["169.254.169.254"],
             &["0.0.0.0"],
+            &["198.18.0.1"],
+            &["224.0.0.1"],
             &["fd00::1"],
             &["::ffff:10.0.0.1"],
             &["93.184.215.14", "10.0.0.1"],

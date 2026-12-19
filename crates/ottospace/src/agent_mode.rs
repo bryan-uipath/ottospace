@@ -768,8 +768,7 @@ async fn web_act(
             ask(this, cx, pane, who, "Input.dispatchMouseEvent", event).await?;
         }
         WebAct::Go(url) => {
-            let loopback = loopback();
-            let (url, lookup) = ottospace_core::ax_web::agent_address(&url, loopback)?;
+            let (url, lookup) = ottospace_core::ax_web::agent_address(&url, loopback())?;
             // A name is looked up first: one of `127.0.0.1` is this Mac's, one rebinding to `10.x` refused.
             if let Some(host) = lookup {
                 let found = cx
@@ -780,7 +779,8 @@ async fn web_act(
                     })
                     .await
                     .unwrap_or_default();
-                ottospace_core::ax_web::agent_resolved(&found, loopback)?;
+                // The setting as it is now: the user may have turned it off during the lookup.
+                ottospace_core::ax_web::agent_resolved(&found, loopback())?;
             }
             ask(this, cx, pane, who, "Page.navigate", json!({ "url": url })).await?;
         }
