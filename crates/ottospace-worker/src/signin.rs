@@ -126,12 +126,24 @@ fn user_store(s: &SignIn, _: &str) -> Option<Vec<u8>> {
     ok.then_some(out)
 }
 
-/// `<file>` in the user's config folder: the one they name (`config_env`), else `~\<config_dir>`.
+/// `<file>` in the user's config folder.
 #[cfg(windows)]
 fn user_store(s: &SignIn, config_env: &str) -> Option<Vec<u8>> {
+    std::fs::read(user_dir(s, config_env)?.join(s.file)).ok()
+}
+
+/// The user's config folder: the one they name (`config_env`), else `~\<config_dir>`.
+#[cfg(windows)]
+fn user_dir(s: &SignIn, config_env: &str) -> Option<PathBuf> {
     let named = std::env::var_os(config_env).map(PathBuf::from);
-    let dir = named.or_else(|| Some(PathBuf::from(std::env::var_os("USERPROFILE")?).join(s.config_dir)))?;
-    std::fs::read(dir.join(s.file)).ok()
+    named.or_else(|| Some(PathBuf::from(std::env::var_os("USERPROFILE")?).join(s.config_dir)))
+}
+
+/// Every confined runner's config folder of the user's: no job's folder holds one or is in one.
+#[cfg(windows)]
+pub(crate) fn user_dirs() -> Vec<PathBuf> {
+    let dirs = RunnerId::ALL.iter().filter_map(|r| r.spec().confined);
+    dirs.filter_map(|c| user_dir(&c.sign_in, c.config_env)).collect()
 }
 
 /// What the worker's config folder is given from the store: `{<key>: {accessToken, expiresAt,

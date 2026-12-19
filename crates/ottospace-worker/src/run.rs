@@ -304,6 +304,7 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 /// The runner CLIs on this machine's `PATH`, by program name.
+/// Windows: `claude.exe` (the native installer's), never npm's `claude.cmd`, a batch file.
 fn runners() -> Vec<String> {
     let path = std::env::var_os("PATH").unwrap_or_default();
     RunnerId::ALL
@@ -1101,11 +1102,17 @@ impl Worker<'_> {
             return Vec::new();
         };
         let mut driver = self.live.get_mut(&(main, job.clone())).and_then(|l| l.driver.take());
-        let survivors = sweep(self.home, &token, || {
-            if let Some(d) = driver.as_mut() {
-                let _ = d.kill();
+        let mut unkilled = None;
+        let mut survivors = sweep(self.home, &token, || {
+            if let Some(d) = driver.as_mut()
+                && d.kill().is_err()
+                && !d.reaped()
+            {
+                unkilled = Some(d.pid() as i32);
             }
         });
+        // Its kill failed: never said stopped (on Windows the sweep finds no marked process).
+        survivors.extend(unkilled.filter(|p| !survivors.contains(p)));
         // Its last events, then its exit, as the driver reports them.
         if let Some(d) = driver {
             let mut events = Vec::new();

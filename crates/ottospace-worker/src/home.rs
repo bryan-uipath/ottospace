@@ -102,9 +102,25 @@ impl Home {
 
     /// Whether a folder (canonical) may be granted: neither in this home nor holding it.
     pub(crate) fn may_grant(&self, folder: &str) -> bool {
+        // Windows: the user's sign-in is a file in their runner's config folder (refresh token
+        // and all), which a job's file tools could read.
+        #[cfg(windows)]
+        let configs: Vec<String> = crate::signin::user_dirs()
+            .iter()
+            .filter_map(|d| crate::paths::real(d).or_else(|| d.to_str().map(str::to_string)))
+            .collect();
+        #[cfg(not(windows))]
+        let configs = Vec::new();
+        self.grantable(folder, &configs)
+    }
+
+    /// `may_grant`, the user's runner config folders given: none held, none holding it.
+    fn grantable(&self, folder: &str, configs: &[String]) -> bool {
+        use ottospace_core::paths::inside;
         let dir = crate::paths::real(&self.dir).or_else(|| self.dir.to_str().map(str::to_string));
-        let holds_home = dir.is_none_or(|d| ottospace_core::paths::inside(folder, &d));
-        !self.holds(folder) && !holds_home
+        let holds_home = dir.is_none_or(|d| inside(folder, &d));
+        let config = configs.iter().any(|c| inside(folder, c) || inside(c, folder));
+        !self.holds(folder) && !holds_home && !config
     }
 
     /// Whether `path` (canonical) is in this home: its keys, pins, journal, policy and runner
@@ -300,5 +316,9 @@ mod tests {
         assert!(!holds_root && !grant_root, "holds the home");
         assert!(holds_inner && !grant_inner, "in the home");
         assert!(grant_sibling);
+        let claude = format!("{r}-user/.claude");
+        assert!(!home.grantable(&format!("{r}-user"), std::slice::from_ref(&claude)), "holds the user's sign-in");
+        assert!(!home.grantable(&format!("{claude}/projects"), std::slice::from_ref(&claude)), "in it");
+        assert!(home.grantable(&sibling, &[claude]));
     }
 }

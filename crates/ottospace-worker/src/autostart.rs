@@ -53,8 +53,11 @@ fn set(home: &Home, on: bool) -> Result<String, String> {
     const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
     const NAME: &str = "ottospace-worker";
     // The window beside this binary: no console of its own.
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let line = format!("\"{}\" --start-worker", exe.with_file_name("ottospace-worker-window.exe").display());
+    let window = std::env::current_exe().map_err(|e| e.to_string())?.with_file_name("ottospace-worker-window.exe");
+    // The home it was set from, as `OTTOSPACE_HOME` named it: the Run value has no environment.
+    let home_arg = std::env::var_os("OTTOSPACE_HOME")
+        .map_or(String::new(), |h| format!(" --home \"{}\"", std::path::Path::new(&h).display()));
+    let line = format!("\"{}\" --start-worker{home_arg}", window.display());
     if Home::test_run() {
         let file = home.path("Run");
         let done = if on { home::write_private(&file, line.as_bytes()) } else { std::fs::remove_file(&file) };
@@ -62,6 +65,10 @@ fn set(home: &Home, on: bool) -> Result<String, String> {
             Err(e) if on || e.kind() != std::io::ErrorKind::NotFound => Err(format!("{}: {e}", file.display())),
             _ => Ok(file.display().to_string()),
         };
+    }
+    // Never a value that starts nothing at the next login.
+    if on && !window.is_file() {
+        return Err(format!("{}: not found; start at login needs it beside the worker", window.display()));
     }
     let (key, value) = (wide(RUN), wide(NAME));
     let err = if on {

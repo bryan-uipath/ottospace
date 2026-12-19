@@ -612,7 +612,15 @@ impl Render for Panel {
 
 pub(crate) fn main() {
     // `--start-worker` (start at login, Windows' Run value): the worker started, no window.
-    if std::env::args().nth(1).as_deref() == Some("--start-worker") {
+    let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("--start-worker") {
+        // `--home <root>`: the home start at login was set from.
+        if let [_, _, flag, root] = args.as_slice()
+            && flag == "--home"
+        {
+            // SAFETY: before any thread of this process starts.
+            unsafe { std::env::set_var("OTTOSPACE_HOME", root) };
+        }
         if let Err(e) = worker().and_then(|w| Panel::spawn_worker(&w)) {
             eprintln!("ottospace-worker-window: ottospace-worker: {e}");
             std::process::exit(2);

@@ -1018,7 +1018,8 @@ fn start_at_login_on_and_off() {
     {
         assert_eq!(Path::new(&entry), w.home().join("worker").join("Run"));
         let line = std::fs::read_to_string(&entry).unwrap();
-        assert!(line.ends_with(r#"ottospace-worker-window.exe" --start-worker"#), "{line}");
+        let home = format!(r#"ottospace-worker-window.exe" --start-worker --home "{}""#, w.home().display());
+        assert!(line.ends_with(&home), "the home it was set from: {line}");
     }
     said(&["start-at-login", "off"]);
     assert_eq!(said(&["start-at-login"]), "off");

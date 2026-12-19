@@ -230,7 +230,8 @@ Linux `check` runs clippy for `x86_64-pc-windows-msvc` too; main's run has a Win
 4a. **Worker over loopback** (macOS): policy, journal, leases, stop, forget (#1160, #1164); a
    minimal window (#1167).
 4b. **Windows port, running as you:** Job Objects, paths, DPAPI, start at login, the user's
-   sign-in (#1172).
+   sign-in (#1172). Claude Code from its native installer (`claude.exe` on `PATH`); npm's
+   `claude.cmd` is not found.
 5. **Main:** listener, SSH carrier, pairing, the Workers tool; a first task on the Windows laptop.
 6. **The worker's overlay** (Windows first); then routines.
 7. **macOS and Linux workers:** Seatbelt, Landlock or bubblewrap, their overlays; app control per
