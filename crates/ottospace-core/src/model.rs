@@ -20447,6 +20447,21 @@ mod tests {
         assert_eq!(m.refusal(&action, Origin::Socket), Some("only ottospace reads sessions"));
     }
 
+    /// The owner: "how come pr 1129 doesn't show up ... as clickable for this task?". A task of no
+    /// checkout (a routine's, in its folder) whose agent moves into a listed one works there: its
+    /// pull request is the task's. A move into a folder no repository lists: still none.
+    #[test]
+    fn a_task_of_no_checkout_follows_its_agent_into_a_listed_one() {
+        let mut m = one_task_in_app("claude");
+        m.tasks.list[0].repo = None;
+        m.tasks.list[0].folder = Some("/routines".into());
+        assert_eq!(m.task_worktree(1), None);
+        agent_in(&mut m, "claude", "/elsewhere");
+        assert_eq!(m.task_worktree(1), None);
+        agent_in(&mut m, "claude", "/code/app-2/src");
+        assert_eq!(m.task_worktree(1), Some("/code/app-2"));
+    }
+
     /// The owner: "good call on differentiating the subagent worktrees". A sub-agent's worktree is
     /// never the task's; nor is anything a runner whose records do not move with its agent says.
     #[test]

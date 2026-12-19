@@ -207,7 +207,17 @@ impl Model {
             // The worktree it moved into last, though no longer listed: what its workspace may still name.
             let stored = task.worktree.clone();
             let Some(current) = self.task_worktree(moving.task).map(String::from) else {
-                self.moving.push(moving);
+                // No checkout of its own (a routine's folder): it works in the listed one it moved into.
+                // e.g. a routine's agent `cd`s into a PR's worktree: the task shows that PR.
+                let all = self.repos.iter().flat_map(paths);
+                let at = all.filter(|path| sessions::below(&moving.cwd, path)).max_by_key(|p| p.len());
+                match at.map(String::from) {
+                    Some(new) => self.moved(moving.task, "", new),
+                    None => {
+                        waits = true;
+                        self.moving.push(moving)
+                    }
+                }
                 continue;
             };
             let siblings = self.sibling_checkouts(&current);
