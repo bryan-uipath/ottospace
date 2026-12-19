@@ -859,6 +859,8 @@ pub struct Foot {
 pub struct TaskBox {
     /// Closed: one line, a click opens it.
     pub idle: bool,
+    /// Height in points reserved for the native field, which keeps its text out of the page.
+    pub native_height: Option<u16>,
     /// Its words over the field: "NEW TASK", a routine's line.
     pub lines: Vec<String>,
     /// Its dropdowns, in order: where, who, and a project once some task has one.

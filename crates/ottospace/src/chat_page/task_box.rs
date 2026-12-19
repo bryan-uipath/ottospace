@@ -12,6 +12,7 @@ use crate::dictate::Spot;
 
 /// The box page's key: each message it sends names it.
 const KEY: &str = "box";
+const LINE: u16 = 20;
 /// The page's height, whatever the box's: clipped to the box, so opening, closing or growing it never
 /// resizes the page (a resize shows its last picture squashed until Chromium paints again).
 const PAGE_HEIGHT: f32 = 640.;
@@ -60,6 +61,16 @@ impl Workspace {
     pub(crate) fn box_page_snapshot(&self) -> Value {
         let mut page = snapshot(self.chat_page_on(), &self.drawer.task_box.borrow(), [0., 0.]);
         page["shown"] = json!(self.box_page_shown());
+        page["native_height"] = json!(
+            self.drawer
+                .task_box
+                .borrow()
+                .view
+                .as_ref()
+                .and_then(|v| v.foot.as_ref())
+                .and_then(|f| f.task.as_ref())
+                .and_then(|t| t.native_height)
+        );
         page
     }
 
@@ -93,15 +104,16 @@ impl Workspace {
                 ..Default::default()
             };
         };
+        let native = m.features.on(ottospace_core::features::Feature::NativeEditing);
         let u = |byte| field.utf16(byte);
         let (sel, keys) = (field.selection(), m.field().is_some_and(|(of, _)| of == "compose"));
-        let draft = Draft {
+        let draft = (!native).then(|| Draft {
             text: field.text().to_string(),
             sel: [u(sel.start), u(sel.end)],
             caret: u(field.cursor()),
             marked: field.marked().map(|r| [u(r.start), u(r.end)]),
             keys,
-        };
+        });
         let folder = m.compose_folder().map(|folder| BoxChip {
             id: "compose-folder-clear".into(),
             text: format!("runs in {}", ottospace_core::transcript::clean(folder)),
@@ -120,7 +132,7 @@ impl Workspace {
                 .collect()
         });
         Foot {
-            draft: Some(draft),
+            draft,
             placeholder: self.compose_placeholder(false).into(),
             hint: m.compose_status().unwrap_or_default(),
             images: m.compose_images().iter().map(|image| image.id().to_string()).collect(),
@@ -128,13 +140,18 @@ impl Workspace {
             start: Some(crate::new_task::start_label(when.as_deref()).into()),
             task: Some(TaskBox {
                 idle: false,
+                native_height: native.then(|| self.drawer.task_field_height.get().max(LINE)),
                 lines: lines.into_iter().collect(),
                 picks,
                 worktree: m.compose_worktree().map(|choice| choice.new),
                 chips: folder.into_iter().collect(),
                 tools: tools(),
                 note: m.compose_note().map(str::to_string),
-                tags: m.compose_spans().into_iter().map(|s| (u(s.range.start), u(s.range.end), s.mark)).collect(),
+                tags: if native {
+                    Vec::new()
+                } else {
+                    m.compose_spans().into_iter().map(|s| (u(s.range.start), u(s.range.end), s.mark)).collect()
+                },
             }),
             ..Default::default()
         }
@@ -160,6 +177,9 @@ impl Workspace {
         if !self.chat_page_on() {
             return;
         }
+        if self.model.compose.is_none() {
+            self.drawer.task_field_height.set(0);
+        }
         let foot = self.box_foot();
         let foot_json = serde_json::to_value(&foot).unwrap_or(Value::Null);
         let foot_text = foot_json.to_string();
@@ -172,7 +192,10 @@ impl Workspace {
         // Opened or closed: hidden until the page paints it, never its other state's last picture.
         let open = foot.task.as_ref().is_some_and(|task| !task.idle);
         let flipped = std::mem::replace(&mut sent.box_open, open) != open;
-        if reset || flipped {
+        let native = |foot: &Foot| foot.task.as_ref().is_some_and(|t| t.native_height.is_some());
+        let changed = sent.view.as_ref().and_then(|v| v.foot.as_ref()).is_some_and(|old| native(old) != native(&foot));
+        if reset || flipped || changed {
+            sent.rects.clear();
             (sent.began, sent.fitted) = (sent.serial, false);
         }
         if reset {
@@ -231,6 +254,9 @@ impl Workspace {
             let asked = chat_page::ask(&message, sent.view.as_ref().unwrap_or(&empty), KEY);
             // A place in the draft measured on an older one (a key came between): dropped.
             let seen = serde_json::from_str::<Value>(&message).ok().and_then(|m| m["seen"].as_u64());
+            if matches!(asked, Ok(Ask::Controls(_))) && seen.is_some_and(|n| n < sent.began) {
+                continue;
+            }
             let stale = matches!(asked, Ok(Ask::Press { .. } | Ask::Drag(_) | Ask::Caret { .. }))
                 && seen.is_none_or(|seen| seen < sent.draft_at);
             sent.said = Some(at);
@@ -310,7 +336,7 @@ impl Workspace {
             this.compose_attach(dropped.paths(), this.input, window, cx);
         }));
         // The keys and the input method stay the window's, at the field the page drew.
-        let input = self.page_input("compose", field, caret, true, cx);
+        let slot = field.filter(|_| open && self.model.features.on(ottospace_core::features::Feature::NativeEditing));
         // Until slice 3 the lists are native, over the page: the tag's dropdown at the field, a
         // picker's at its dropdown, or (none drawn) the field.
         let at = |[x, y, w, h]: [f32; 4]| div().absolute().left(px(x)).top(px(y)).w(px(w)).h(px(h));
@@ -320,7 +346,51 @@ impl Workspace {
             // Where's, at the row's left, opens rightward; the later ones leftward, clear of the edge.
             Some(at(anchor).child(self.picker_list(&menu, menu.mark != '>', cx)))
         });
-        let body = body.child(input).children(dropdown).children(picker);
+        let body = if let Some([x, y, w, h]) = slot {
+            let panel = self.field.clone();
+            let owner = cx.entity().downgrade();
+            // A sibling of the page's pointer target. Only GPUI handles input inside the slot.
+            let editor = div()
+                .absolute()
+                .left_0()
+                .top_0()
+                .w_full()
+                .flex()
+                .items_start()
+                .text_size(px(14.))
+                .line_height(px(LINE as f32))
+                .child(self.render_field_of("compose", self.compose_placeholder(false), cx))
+                .on_children_prepainted(move |children, _, cx| {
+                    let Some(child) = children.first() else { return };
+                    let height = f32::from(child.size.height).round() as u16;
+                    if height == 0 {
+                        return;
+                    }
+                    let _ = owner.update(cx, |this, cx| {
+                        if this.drawer.task_field_height.replace(height) != height {
+                            this.box_page_soon(cx);
+                        }
+                    });
+                });
+            div()
+                .relative()
+                .size_full()
+                .child(body)
+                .child(
+                    canvas(move |bounds, _, _| panel.borrow_mut().set_panel(bounds), |_, _, _, _| {})
+                        .absolute()
+                        .inset_0(),
+                )
+                .child(at([x, y, w, h]).id("native-task-field").occlude().overflow_hidden().child(editor))
+                .children(dropdown)
+                .children(picker)
+                .into_any_element()
+        } else {
+            body.child(self.page_input("compose", field, caret, true, cx))
+                .children(dropdown)
+                .children(picker)
+                .into_any_element()
+        };
         // Painted: as tall as the page's box. Before: laid out by the native box, both unseen until the
         // page paints (a frame or two): no flash of the native box's look, nor the page's last picture.
         let mark = open.then(|| crate::mark(&self.marks, crate::Mark::CentredBox));
