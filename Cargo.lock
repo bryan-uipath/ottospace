@@ -4704,6 +4704,7 @@ dependencies = [
  "ottospace-core",
  "ottospace-sessions",
  "serde_json",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4767,6 +4768,7 @@ version = "0.1.0"
 dependencies = [
  "ottospace-core",
  "serde_json",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
