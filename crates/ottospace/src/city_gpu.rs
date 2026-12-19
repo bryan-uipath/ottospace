@@ -166,7 +166,9 @@ fn fs(in: Out) -> @location(0) vec4<f32> {
             let base = in.cap.rgb;
             let grey = dot(base, vec3(0.2126, 0.7152, 0.0722));
             let vivid = max(vec3(0.), mix(vec3(grey), base, 1.55));
-            colour = vivid * (1.12 + 0.22 * rim) + vec3(0.15 * line);
+            // Scaled so its strongest channel stays at 1: clipped, a test file's pink went magenta.
+            let lit = vivid * (1.12 + 0.22 * rim) + vec3(0.15 * line);
+            colour = lit / max(1., max(lit.r, max(lit.g, lit.b)));
         } else {
             let accent = mix(in.edge, tint, 0.55);
             colour = select(in.colour * 0.78, in.cap.rgb, capped)
@@ -1419,6 +1421,36 @@ pub(crate) mod tests {
         cut.blocks[i].max[1] = b.min[1];
         let kept = gpu.render_boxes(&scene, &Boxes::new(&cut, false), w, h, 1., false, &[]).unwrap();
         assert_eq!(pixel(&kept, roof), pixel(&capped, roof), "its cap as it stands now");
+    }
+
+    /// An unfogged synthwave roof keeps its kind's hue where its rim covers it (a small roof): a
+    /// test file's pink (red over blue) does not clip to magenta.
+    #[test]
+    fn a_small_synthwave_roof_keeps_its_hue() {
+        let Ok(gpu) = Gpu::new() else { return eprintln!("no GPU: skipped") };
+        let plan = atlas::atlas(&atlas::repo(&[("a/b_test.rs".into(), 40_000), ("a/c.rs".into(), 40_000)]));
+        let mut scene = ottospace_core::scene::scene(&plan, &[], 1.6, &View { pitch: 52., ..View::default() });
+        scene.caps = ottospace_core::city_kinds::caps(&plan, &scene.blocks);
+        // The target twice as far down the same line of sight: the same picture, the roof unfogged
+        // (fog starts at 0.75 of the target's distance), as a front building is.
+        let mut camera = scene.camera.unwrap();
+        camera.target = std::array::from_fn(|k| 2. * camera.target[k] - camera.eye[k]);
+        scene.camera = Some(camera);
+        let i = (scene.blocks.iter().enumerate())
+            .position(|(i, b)| {
+                b.kind == Kind::Building && scene.caps[i] == Some(ottospace_core::city_kinds::FileKind::Test)
+            })
+            .unwrap();
+        let b = scene.blocks[i];
+        let roof = [(b.min[0] + b.max[0]) / 2., b.max[1], (b.min[2] + b.max[2]) / 2.];
+        // Opaque: glass would blend in the grid behind it.
+        for (w, h) in [(320, 200), (64, 40)] {
+            let p = gpu.render_boxes(&scene, &Boxes::new(&scene, false), w, h, 1., true, &[]).unwrap();
+            let (x, y) = camera.project(roof).unwrap();
+            let at = (((y * h as f32) as u32 * w + (x * w as f32) as u32) * 4) as usize;
+            let [r, g, bl] = [p.bgra[at + 2], p.bgra[at + 1], p.bgra[at]];
+            assert!(r > bl && bl > g, "{w}x{h}: {:?}", [r, g, bl]);
+        }
     }
 
     /// Kept targets and boxes draw what fresh ones do: a view, another size and view, then the
