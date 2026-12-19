@@ -26,6 +26,7 @@ use crate::model::desktop::{Region, Window};
 use crate::model::diff_comments::Anchored;
 use crate::model::displays::Display;
 use crate::model::rail::RailItem;
+use crate::model::remote_say::Decision as Routed;
 use crate::model::reorder::{Reorder, ReorderItem};
 use crate::model::web::{PageStop, RendererEnd, WEBRTC_EXIT, WebStep};
 use crate::progress;
@@ -2661,15 +2662,31 @@ const MAKERS: &[Make] = &[
     |g| Action::AskBarSubmit {
         text: g.rng.pick(&["open slack", "tile slack and zoom", "zoom left", "undo", "what is next?", ""]).into(),
     },
-    |g| Action::AskBarRouted {
-        id: g.rng.below(4) as u64,
-        answer: match g.rng.below(5) {
-            0 => Err("it took too long".into()),
-            1 => Ok(r#"{"do":"new_task","title":"What is next","text":"what is next?"}"#.into()),
-            2 => Ok(format!(r#"{{"do":"message","task":{},"text":"hurry up"}}"#, g.rng.below(4))),
-            3 => Ok(r#"{"do":"reply","text":"It waits on you."}"#.into()),
-            _ => Ok("prose".into()),
-        },
+    |g| {
+        // Mostly the ask waiting, so its decision is checked and carried out; mostly of the task
+        // it looked at, so the user's own words are sent at once.
+        let asked = g.m.ask_bar().and_then(|bar| bar.asked.as_ref()).map(|asked| (asked.id, asked.context.task));
+        let id = match asked {
+            Some((id, _)) if g.rng.below(4) > 0 => id,
+            _ => g.rng.below(4) as u64,
+        };
+        let task = match asked.and_then(|(_, task)| task) {
+            Some(task) if g.rng.below(4) > 0 => task,
+            _ => g.task(),
+        };
+        Action::AskBarRouted {
+            id,
+            answer: match g.rng.below(7) {
+                0 => Err("it took too long".into()),
+                1 => Ok(r#"{"do":"new_task","title":"What is next","text":"what is next?"}"#.into()),
+                2 => Ok(format!(r#"{{"do":"message","task":{task},"text":"hurry up"}}"#)),
+                // The user's own words, to the task looked at: sent at once.
+                3 => Ok(format!(r#"{{"do":"message","task":{task},"text":"what is next?"}}"#)),
+                4 => Ok(format!(r#"{{"do":"snooze","task":{task},"minutes":60}}"#)),
+                5 => Ok(r#"{"do":"reply","text":"It waits on you."}"#.into()),
+                _ => Ok("prose".into()),
+            },
+        }
     },
     |_| Action::AskBarConfirm,
     |g| {
@@ -5828,6 +5845,18 @@ impl Run {
         };
         let made_before = made(m);
         let talk_before = m.talk.clone();
+        // Ask's message to task `t`: the dispatcher's answer, or the user's ↵ on its proposal.
+        let ask_proposal_before = m.ask_bar().and_then(|bar| bar.proposal.clone());
+        let ask_messages = |t: TaskId| match &action {
+            Action::AskBarRouted { answer: Ok(answer), .. } if origin == Origin::System => {
+                matches!(Routed::parse(answer), Routed::Message { task, .. } if task == t)
+            }
+            Action::AskBarConfirm if origin == Origin::User => {
+                matches!(&ask_proposal_before, Some(Routed::Message { task, .. }) if *task == t)
+            }
+            _ => false,
+        };
+        let asks = |subject: &Subject| subject.task().is_some_and(ask_messages);
         // A device without `control` messaging a task whose live agent asks nothing: its queue then.
         let unasked_before = match (&action, origin) {
             (Action::RemoteMessage { task, .. }, Origin::Remote(g)) if !g.control => {
@@ -6265,7 +6294,8 @@ impl Run {
                 | Action::AgentStarted { .. }
                 | Action::AgentExited { .. }
         );
-        for chat in m.chats.iter().filter(|_| !moves) {
+        // Or Ask's message sent to it.
+        for chat in m.chats.iter().filter(|chat| !moves && !asks(&chat.subject)) {
             let was = chats_before.iter().find(|was| was.subject == chat.subject);
             let same = was.is_none_or(|was| was.transcript.activity == chat.transcript.activity);
             ensure!(same, "{origin:?}'s {action:?} moved the dial of {:?}", chat.subject);
@@ -6720,6 +6750,7 @@ impl Run {
         let waits_more = m.awaiting.iter().any(|subject| !awaiting.contains(subject));
         let devices = matches!(origin, Origin::Remote(_))
             && matches!(action, Action::RemoteMessage { .. } | Action::RemoteTask { .. });
+        let devices = devices || m.awaiting.iter().filter(|s| !awaiting.contains(s)).all(asks);
         ensure!(origin == Origin::User || devices || !waits_more, "{origin:?}'s {action:?} asked for a resume");
         // An action refused for who sent it changes nothing at all.
         if let Some(before) = &refused {
@@ -7099,14 +7130,13 @@ impl Run {
             if kinds_before.iter().any(|(id, kind)| *id == pane.id && *kind == Kind::Terminal) {
                 continue;
             }
-            // Filled, an empty pane keeps the folder the step that made it named (`OpenOwned`).
-            let kept = empty_before.iter().any(|(id, cwd)| *id == pane.id && pane.cwd.as_ref() == Some(cwd));
-            if matches!(action, Action::Fill { .. }) && kept {
-                continue;
-            }
             let tab = m.tab_of(pane.id).and_then(|id| m.tabs.iter().find(|tab| tab.id == id));
             let own = tab.and_then(|tab| tab.folder.as_deref()).filter(|path| m.repo_listed(path));
             let default = own.or_else(|| tab.and_then(|tab| m.space_worktree(&tab.space)));
+            // Filled, an empty pane keeps the folder the step that made it named (`OpenOwned`).
+            let fill = matches!(action, Action::Fill { .. });
+            let filled = empty_before.iter().find(|(id, _)| fill && *id == pane.id).map(|(_, cwd)| cwd.as_str());
+            let default = filled.or(default);
             ensure!(
                 pane.cwd.as_deref() == default,
                 "{action:?} started terminal {pane:?}, its tab's checkout or space's default {default:?}"
@@ -7555,7 +7585,7 @@ impl Run {
                             g.answer && Subject::Task(*task) == *subject
                         }
                         (Action::RemoteTask { .. }, Origin::Remote(g)) => g.start && !resumes && !gone(subject),
-                        _ => false,
+                        _ => asks(subject),
                     };
                     // And ottospace's clock starting a task at its time, armed by the user as it was.
                     let timed = origin == Origin::System
@@ -7619,7 +7649,8 @@ impl Run {
                     // Or a device's message or new task, which starts that task's agent.
                     let asked = user
                         || (matches!(origin, Origin::Remote(_))
-                            && matches!(action, Action::RemoteMessage { .. } | Action::RemoteTask { .. }));
+                            && matches!(action, Action::RemoteMessage { .. } | Action::RemoteTask { .. }))
+                        || matches!(action, Action::AskBarRouted { .. } | Action::AskBarConfirm);
                     ensure!(
                         (asked && waits && !listed) || ticked,
                         "{origin:?} read {runner} {id}: no resume waits on it"
@@ -7676,6 +7707,8 @@ impl Run {
                     // Or its stop of the turn, or its queue sent now.
                     let device = matches!(origin, Origin::Remote(grants) if grants.answer)
                         && matches!(&action, Action::RemoteAnswer { task: t, .. } | Action::RemoteMessage { task: t, .. } | Action::RemoteStop { task: t } | Action::RemoteSendNow { task: t } if Subject::Task(*t) == *task);
+                    // Or Ask's message to it: the user's own words, or ↵ on the dispatcher's proposal.
+                    let device = device || asks(task);
                     // Or its queue's next, a device's that waited for the start, now it has started.
                     // Or the user's message that waited on the start (`Chat::queued`).
                     let held = matches!(&action, Action::AgentStarted { task: t, .. } if t == task)
@@ -13852,6 +13885,14 @@ fn seed_39_only_the_user_opens_a_past_session() {
         open().sent_by(Origin::System),
     ])
     .unwrap();
+    // Nor a client's ↵ on its row in History.
+    let mut m = Model::default();
+    m.update(past_session().sent_by(Origin::System));
+    m.update(Action::ToggleSection { section: Section::History }.sent_by(Origin::User));
+    m.list = Some(0);
+    let choose = Action::ListChoose { axis: Axis::Right };
+    assert_eq!(m.refusal(&choose, Origin::Socket), Some(crate::history::USERS_ALONE));
+    assert_eq!(m.refusal(&choose, Origin::User), None);
 }
 
 /// A terminal filled into an empty pane a task's decision made in its own folder kept that folder:
@@ -13864,4 +13905,42 @@ fn seed_270_a_filled_empty_pane_keeps_its_folder() {
         Action::Fill { pane: 2, kind: Kind::Terminal }.into(),
     ])
     .unwrap();
+}
+
+/// Ask's messages to the task shown pass every rule: the user's own words sent at once by the
+/// dispatcher's answer, its own words on the user's ↵, and a snooze.
+#[test]
+fn asks_message_and_snooze_reach_the_task_shown() {
+    let mut run = Run::default();
+    let said = |run: &Run| run.m.ask_bar().and_then(|bar| bar.said.clone());
+    let routed = |id, answer: &str| Action::AskBarRouted { id, answer: Ok(answer.into()) }.sent_by(Origin::System);
+    // Its turn over: a message is sent at once.
+    let idle = || {
+        let events = vec![Said::TurnFinished { outcome: Outcome::Completed }];
+        Action::AgentEvents { task: Subject::Task(1), events, at: 2 }.sent_by(Origin::System)
+    };
+    for step in [
+        Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign: Assign::default() }
+            .into(),
+        Action::TaskTalk { id: 1 }.into(),
+        Action::TalkStart.into(),
+        Action::AgentStarted { task: Subject::Task(1), session: None, at: 1 }.sent_by(Origin::System),
+        idle(),
+        Action::AskBarOpen.into(),
+        Action::AskBarSubmit { text: "what is next?".into() }.into(),
+        routed(1, r#"{"do":"message","task":1,"text":"what is next?"}"#),
+    ] {
+        run.step(step).unwrap();
+    }
+    assert_eq!(said(&run).as_deref(), Some("Sent to b"));
+    run.step(idle()).unwrap();
+    run.step(Action::AskBarSubmit { text: "tell it to hurry".into() }.into()).unwrap();
+    run.step(routed(2, r#"{"do":"message","task":1,"text":"Hurry up."}"#)).unwrap();
+    assert_eq!(said(&run), None);
+    run.step(Action::AskBarConfirm.into()).unwrap();
+    assert_eq!(said(&run).as_deref(), Some("Sent to b"));
+    run.step(Action::AskBarSubmit { text: "snooze it for an hour".into() }.into()).unwrap();
+    run.step(routed(3, r#"{"do":"snooze","task":1,"minutes":60}"#)).unwrap();
+    run.step(Action::AskBarConfirm.into()).unwrap();
+    assert_eq!(said(&run).as_deref(), Some("Snoozed b"));
 }

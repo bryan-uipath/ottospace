@@ -192,8 +192,9 @@ come first.
    `Action`s and `Effect`s, their tests and `MAKERS`; then the shell (AX frames, Launch Services).
    Ask (the front door) goes beside it, behind its own flag: its local match needs only these.
    Wired (no panel or key yet): the rest goes to the say router with no tools
-   (`Effect::AskDispatch`, `remote/say.rs`'s `ask_dispatch`), never `ROUTING`'s, so an ask never
-   makes a device's say busy. Its answer (`AskBarRouted`) is checked by `remote_say_decide` as the
+   (`Effect::AskDispatch`, `remote/say.rs`'s `ask_dispatch`: its input written there, repositories
+   read again and passes hidden), never `ROUTING`'s, so an ask never makes a device's say busy. One
+   ask waits at a time: another meanwhile says `Still asking the dispatcher…`. Its answer (`AskBarRouted`) is checked by `remote_say_decide` as the
    user's: a message or snooze in the user's own words is carried out at once, a new task filed
    through the tags reader (`Effect::AskFile`, the panel saying `Filing …`), the router's own words
    kept as a proposal for ↵ (`AskBarConfirm`), dropped on close. Words spoken with ⌘⌘ are its
