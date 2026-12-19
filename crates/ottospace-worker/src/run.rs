@@ -6,8 +6,9 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::{Read, Write};
 use std::net::{Shutdown, TcpStream};
+#[cfg(unix)]
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::OpenOptionsExt;
+#[cfg(unix)]
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::Command;
@@ -32,12 +33,14 @@ use ottospace_worker_core::policy::{Decision, Host, Policy, Request, Tool, Why};
 
 use crate::control::{self, Reply, Req};
 use crate::convert::{self, Carried};
+#[cfg(unix)]
 use crate::guard::LIFELINE;
 use crate::home::{self, Home};
 use crate::journal::Journal;
 use crate::keys::Store;
 use crate::paths;
 use crate::signin;
+#[cfg(unix)]
 use crate::tree::{self, Procs};
 use ottospace_worker_core::control::{JobRow, MainRow, State as Shown};
 
@@ -48,6 +51,18 @@ const VITALS_MS: u64 = 5_000;
 const VERSION: u32 = 1;
 /// How long a write to a main may block before it is dropped.
 const WRITE_TIMEOUT: Duration = Duration::from_secs(2);
+/// The signal a stopped job is said to end by: none on Windows, which has no signals.
+#[cfg(unix)]
+const KILLED: Option<i32> = Some(libc::SIGKILL);
+#[cfg(windows)]
+const KILLED: Option<i32> = None;
+
+/// The lifeline's read end, put on each guard's fd 3 (`guard.rs`). Windows needs none: a job's
+/// Job Object closes with the worker, and `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` ends its tree.
+#[cfg(unix)]
+type Lifeline = i32;
+#[cfg(windows)]
+type Lifeline = ();
 
 /// What the threads hand the loop.
 pub(crate) enum In {
@@ -126,7 +141,8 @@ struct Worker<'h> {
     live: BTreeMap<(Key, JobId), Live>,
     conns: BTreeMap<Key, Conn>,
     /// The lifeline's read end, put on each guard's fd 3. Its write end is held, never written.
-    lifeline: i32,
+    #[cfg_attr(windows, allow(dead_code, reason = "Windows has no lifeline: the Job Object is it"))]
+    lifeline: Lifeline,
     /// Random per run, in every approval's digest.
     nonce: [u8; 16],
     /// Reads the console's lock now (`screen::locked`; a test's own in tests).
@@ -153,20 +169,26 @@ pub(crate) fn run(home: &Home) -> Result<(), String> {
     let policy = home.policy();
     let (journal, jobs) = Journal::open(home).map_err(|e| format!("journal: {e}"))?;
     let (tx, rx) = mpsc::channel();
-    let mut fds = [0i32; 2];
-    // SAFETY: two ints for the pipe; both ends close on exec (the guard's copy is dup2'd).
-    unsafe {
-        if libc::pipe(fds.as_mut_ptr()) != 0 {
-            return Err("pipe".into());
+    #[cfg(unix)]
+    let lifeline = {
+        let mut fds = [0i32; 2];
+        // SAFETY: two ints for the pipe; both ends close on exec (the guard's copy is dup2'd).
+        unsafe {
+            if libc::pipe(fds.as_mut_ptr()) != 0 {
+                return Err("pipe".into());
+            }
+            libc::fcntl(fds[0], libc::F_SETFD, libc::FD_CLOEXEC);
+            libc::fcntl(fds[1], libc::F_SETFD, libc::FD_CLOEXEC);
         }
-        libc::fcntl(fds[0], libc::F_SETFD, libc::FD_CLOEXEC);
-        libc::fcntl(fds[1], libc::F_SETFD, libc::FD_CLOEXEC);
-    }
+        fds[0]
+    };
+    #[cfg(windows)]
+    let lifeline = ();
     let hello = Hello {
         pairing: [0; 32],
         pin: PinState::Pending,
         version: VERSION,
-        os: "macos".into(),
+        os: std::env::consts::OS.into(),
         arch: std::env::consts::ARCH.into(),
         runners: runners(),
         aliases: Vec::new(),
@@ -174,7 +196,7 @@ pub(crate) fn run(home: &Home) -> Result<(), String> {
         policy_rev: 0,
     };
     let shared = Arc::new(Mutex::new(Shared { keys, mains, hello }));
-    let mut w = Worker::new(home, shared.clone(), policy, (journal, jobs), fds[0], crate::screen::locked, tx.clone());
+    let mut w = Worker::new(home, shared.clone(), policy, (journal, jobs), lifeline, crate::screen::locked, tx.clone());
     w.hello_changed();
     w.recover();
     control::serve(home, tx.clone())?;
@@ -194,7 +216,7 @@ impl<'h> Worker<'h> {
         shared: Arc<Mutex<Shared>>,
         policy: Policy,
         (journal, jobs): (Journal, Jobs),
-        lifeline: i32,
+        lifeline: Lifeline,
         screen: fn() -> bool,
         tx: Sender<In>,
     ) -> Self {
@@ -255,7 +277,10 @@ fn runners() -> Vec<String> {
         .iter()
         .filter(|r| r.spec().confined.is_some())
         .map(|r| r.spec().terminal.program)
-        .filter(|p| std::env::split_paths(&path).any(|dir| dir.join(p).is_file()))
+        .filter(|p| {
+            let exe = format!("{p}{}", std::env::consts::EXE_SUFFIX);
+            std::env::split_paths(&path).any(|dir| dir.join(&exe).is_file())
+        })
         .map(str::to_string)
         .collect()
 }
@@ -644,40 +669,21 @@ impl Worker<'_> {
             })
             .ok_or_else(|| std::io::Error::other("no structured mode"))
             .and_then(|(argv, wire)| {
-                let exe = std::env::current_exe()?;
-                let mut command = Command::new(exe);
-                command.arg("guard").arg("--").arg(argv.program).args(&argv.args);
+                // macOS: under the guard (`guard.rs`); Windows: the CLI itself, in its Job Object.
+                #[cfg(unix)]
+                let mut command = Command::new(std::env::current_exe()?);
+                #[cfg(unix)]
+                command.arg("guard").arg("--").arg(argv.program);
+                #[cfg(windows)]
+                let mut command = Command::new(argv.program);
+                command.args(&argv.args);
                 command.current_dir(&j.path);
                 // Its config folder the worker's own, signed in (`signin`): never the user's
                 // settings, never a token in the job's environment.
                 let r = runner(&j.spec.runner).ok_or_else(|| std::io::Error::other("no runner"))?;
                 let (var, dir) = signin::config(self.home, r, now).map_err(std::io::Error::other)?;
                 command.env(var, dir);
-                // The job's mark: every process it starts inherits it on fd 4 (`tree`). The
-                // worker holds it only until the spawn, so no sweep of the job finds the worker.
-                let path = tree::mark_path(self.home, &j.token);
-                std::fs::create_dir_all(path.parent().unwrap_or(Path::new(".")))?;
-                let mark =
-                    std::fs::OpenOptions::new().write(true).create(true).truncate(false).mode(0o600).open(&path)?;
-                let (lifeline, fd) = (self.lifeline, mark.as_raw_fd());
-                // SAFETY: `fcntl`, `dup2` and `close` are async-signal-safe. Both are copied above
-                // 10 first: either may already sit on fd 3 or 4 (a `dup2` would clobber the other,
-                // or, onto itself, keep close-on-exec); `dup2` clears close-on-exec on the copy.
-                unsafe {
-                    command.pre_exec(move || {
-                        let high = [libc::fcntl(lifeline, libc::F_DUPFD, 10), libc::fcntl(fd, libc::F_DUPFD, 10)];
-                        for (from, to) in high.into_iter().zip([LIFELINE, tree::MARK_FD]) {
-                            if from == -1 || libc::dup2(from, to) == -1 {
-                                return Err(std::io::Error::last_os_error());
-                            }
-                            libc::close(from);
-                        }
-                        Ok(())
-                    });
-                }
-                let driver = Driver::spawn(command, wire);
-                drop(mark);
-                driver
+                self.spawn(&j, command, wire)
             });
         match spawned {
             Ok(driver) => {
@@ -699,6 +705,42 @@ impl Worker<'_> {
                 self.exited(main, job, None, None);
             }
         }
+    }
+
+    /// The job's process under its mark: every process it starts inherits it on fd 4 (`tree`). The
+    /// worker holds it only until the spawn, so no sweep of the job finds the worker.
+    #[cfg(unix)]
+    fn spawn(&self, j: &Job, mut command: Command, wire: Box<dyn agents::Wire>) -> std::io::Result<Driver> {
+        let path = tree::mark_path(self.home, &j.token);
+        std::fs::create_dir_all(path.parent().unwrap_or(Path::new(".")))?;
+        let mark = home::private().write(true).create(true).truncate(false).open(&path)?;
+        let (lifeline, fd) = (self.lifeline, mark.as_raw_fd());
+        // SAFETY: `fcntl`, `dup2` and `close` are async-signal-safe. Both are copied above
+        // 10 first: either may already sit on fd 3 or 4 (a `dup2` would clobber the other,
+        // or, onto itself, keep close-on-exec); `dup2` clears close-on-exec on the copy.
+        unsafe {
+            command.pre_exec(move || {
+                let high = [libc::fcntl(lifeline, libc::F_DUPFD, 10), libc::fcntl(fd, libc::F_DUPFD, 10)];
+                for (from, to) in high.into_iter().zip([LIFELINE, tree::MARK_FD]) {
+                    if from == -1 || libc::dup2(from, to) == -1 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                    libc::close(from);
+                }
+                Ok(())
+            });
+        }
+        let driver = Driver::spawn(command, wire);
+        drop(mark);
+        driver
+    }
+
+    /// The job's process in a Job Object of its own (`ottospace-agents`' driver): no descendant
+    /// leaves it, `kill` ends them all, and the worker's end (a crash too) closes it, which ends
+    /// them (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`).
+    #[cfg(windows)]
+    fn spawn(&self, _: &Job, command: Command, wire: Box<dyn agents::Wire>) -> std::io::Result<Driver> {
+        Driver::spawn(command, wire)
     }
 
     /// The runner's tools for a job: its file tools and questions, the network's and the shell's
@@ -959,7 +1001,7 @@ impl Worker<'_> {
             }
         }
         if self.jobs.get(&main, job).is_some_and(|j| j.state == State::Accepted) {
-            self.exited(main, job.clone(), None, Some(libc::SIGKILL));
+            self.exited(main, job.clone(), None, KILLED);
         }
         if !survivors.is_empty() {
             eprintln!("job {}: {} processes survive: {survivors:?}", job.0, survivors.len());
@@ -1240,7 +1282,7 @@ impl Worker<'_> {
 }
 
 /// `login claude`: the runner's own sign-in (`claude auth login`), run with its config folder the
-/// worker's: jobs use it when the user's own (`signin`) is not fresh. Once per runner.
+/// worker's: jobs use it first, the user's own sign-in (`signin`) only without it. Once per runner.
 pub(crate) fn login(home: &Home, name: &str) -> Result<(), String> {
     let r = runner(name).ok_or_else(|| format!("{name}: not a runner the worker can confine"))?;
     let var = r.spec().confined.ok_or("not confined")?.config_env;
@@ -1257,6 +1299,7 @@ pub(crate) fn runner(name: &str) -> Option<RunnerId> {
 }
 
 /// Percent, from the 1-minute load over the cores.
+#[cfg(unix)]
 fn cpu() -> u8 {
     let mut load = [0f64; 3];
     // SAFETY: three doubles, as asked.
@@ -1266,6 +1309,7 @@ fn cpu() -> u8 {
 }
 
 /// Percent used: `kern.memorystatus_level` is the share free.
+#[cfg(unix)]
 fn memory() -> u8 {
     let mut level: i32 = 0;
     let mut size = std::mem::size_of::<i32>();
@@ -1283,6 +1327,7 @@ fn memory() -> u8 {
 }
 
 /// Free and total bytes of the worker's own disk.
+#[cfg(unix)]
 fn disk(home: &Home) -> (u64, u64) {
     let Ok(path) = std::ffi::CString::new(home.path("").as_os_str().as_encoded_bytes()) else { return (0, 0) };
     // SAFETY: a zeroed struct `statvfs` fills.
@@ -1296,8 +1341,67 @@ fn disk(home: &Home) -> (u64, u64) {
     }
 }
 
+/// Percent busy since the last call (the first: since boot), from the system's times.
+#[cfg(windows)]
+fn cpu() -> u8 {
+    use windows_sys::Win32::Foundation::FILETIME;
+    static LAST: Mutex<(u64, u64)> = Mutex::new((0, 0));
+    let t = |f: FILETIME| (u64::from(f.dwHighDateTime) << 32) | u64::from(f.dwLowDateTime);
+    let zero = FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
+    let (mut idle, mut kernel, mut user) = (zero, zero, zero);
+    // SAFETY: three structs it fills.
+    if unsafe { windows_sys::Win32::System::Threading::GetSystemTimes(&mut idle, &mut kernel, &mut user) } == 0 {
+        return 0;
+    }
+    // Kernel time includes idle time.
+    let (idle, total) = (t(idle), t(kernel) + t(user));
+    let mut last = lock(&LAST);
+    let (d_idle, d_total) = (idle.saturating_sub(last.0), total.saturating_sub(last.1));
+    *last = (idle, total);
+    (d_idle * 100).checked_div(d_total).map_or(0, |idle| (100 - idle.min(100)) as u8)
+}
+
+/// Percent of physical memory in use.
+#[cfg(windows)]
+fn memory() -> u8 {
+    use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    // SAFETY: a zeroed struct with its length set, as the call asks.
+    let mut m: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
+    m.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
+    if unsafe { GlobalMemoryStatusEx(&mut m) } == 0 { 0 } else { m.dwMemoryLoad.min(100) as u8 }
+}
+
+/// Free (to this user) and total bytes of the worker's own disk.
+#[cfg(windows)]
+fn disk(home: &Home) -> (u64, u64) {
+    let (mut free, mut total) = (0u64, 0u64);
+    let path = crate::win::wide(home.path(""));
+    // SAFETY: a NUL-terminated path and two u64s it fills.
+    let ok = unsafe {
+        windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW(
+            path.as_ptr(),
+            &mut free,
+            &mut total,
+            std::ptr::null_mut(),
+        )
+    };
+    if ok == 0 { (0, 0) } else { (free, total) }
+}
+
+/// Windows: the Job Object ended the job's every process when it was killed (`between`), when
+/// the CLI exited (the driver ends what it left) or when a worker that crashed closed it. No
+/// process leaves its job (breakaway is not allowed), so none survives one: never listed. Not
+/// in it, so not ended: what the agent had another service start (Task Scheduler, WMI, a COM
+/// server), as `tree.rs` says of launchd on macOS.
+#[cfg(windows)]
+pub(crate) fn sweep(_: &Home, _: &str, between: impl FnOnce()) -> Vec<i32> {
+    between();
+    Vec::new()
+}
+
 /// Ends every process holding the job's mark, and their trees; the mark file goes once none is
 /// left (kept while one survives, for the next sweep). Returns the survivors.
+#[cfg(unix)]
 pub(crate) fn sweep(home: &Home, token: &str, between: impl FnOnce()) -> Vec<i32> {
     let path = tree::mark_path(home, token);
     let (mark, me) = (tree::Mark::of(&path), std::process::id() as i32);
@@ -1336,8 +1440,8 @@ mod tests {
             pairing: [0; 32],
             pin: PinState::Pending,
             version: VERSION,
-            os: "macos".into(),
-            arch: "aarch64".into(),
+            os: std::env::consts::OS.into(),
+            arch: std::env::consts::ARCH.into(),
             runners: Vec::new(),
             aliases: Vec::new(),
             apps: Vec::new(),
@@ -1347,7 +1451,8 @@ mod tests {
             Arc::new(Mutex::new(Shared { keys: Keypair::from_private([7; 32]), mains: BTreeMap::new(), hello }));
         let opened = Journal::open(&home);
         let outcome = opened.map(|journal| {
-            let mut w = Worker::new(&home, shared, Policy::default(), journal, -1, screen, mpsc::channel().0);
+            let mut w =
+                Worker::new(&home, shared, Policy::default(), journal, Lifeline::default(), screen, mpsc::channel().0);
             let (main, job) = ([1; 32], JobId("j".into()));
             let answer = |w: &mut Worker, app: bool| {
                 let pending =

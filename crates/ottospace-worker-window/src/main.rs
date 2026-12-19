@@ -3,19 +3,23 @@
 //! policy (only this window, the local user, changes it; each save bumps its revision), the jobs
 //! with Stop and Stop all, Remove a main, and the lock (app control paused while locked).
 //!
-//! It holds nothing itself: it asks the running worker over `<home>/worker/control.sock` and runs
-//! `ottospace-worker pair` for a pairing.
+//! It holds nothing itself: it asks the running worker over `<home>/worker/control.sock` (on
+//! Windows the named pipe `<home>\worker\control.pipe` names) and runs `ottospace-worker pair` for
+//! a pairing.
 
-#[cfg(target_os = "macos")]
+// No console window of its own on Windows.
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
+#[cfg(any(target_os = "macos", windows))]
 mod window;
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 fn main() {
     window::main();
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 fn main() {
-    eprintln!("ottospace-worker-window: macOS only for now (Windows: slice 4b)");
+    eprintln!("ottospace-worker-window: macOS and Windows only for now");
     std::process::exit(2);
 }

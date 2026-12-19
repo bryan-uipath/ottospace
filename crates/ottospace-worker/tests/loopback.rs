@@ -3,8 +3,9 @@
 //! `OTTOSPACE_HOME`, never the Keychain; the runner is the fake CLI (`tests/fakes/claude` over
 //! `ottospace-agents`' fake). Pairing end to end, a job end to end, reconnect and resume,
 //! revocation; and Stop, lease expiry and a worker crash each end the job's every process the
-//! worker can find (`tree.rs` says which those are).
-#![cfg(target_os = "macos")]
+//! worker can find (`tree.rs` says which those are; on Windows the Job Object ends them all, and
+//! the fake is the native `ottospace-worker-fake`, as `claude.exe`).
+#![cfg(any(target_os = "macos", windows))]
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -22,6 +23,28 @@ use ottospace_link::{Keypair, Session};
 use ottospace_worker_core::lease::GRACE;
 
 const SESSION: &str = "8f14e45f-ceea-467f-a8d3-0242ac130003";
+
+/// The fake's processes left behind (`tests/fakes`), and those no stop can find: on macOS the one
+/// that shed every mark; on Windows none, as none leaves its job (`breakaway` is refused).
+#[cfg(target_os = "macos")]
+const KIDS: [&str; 6] = ["group", "pgrp", "orphan", "tree", "tree-parent", "shed"];
+#[cfg(target_os = "macos")]
+const SURVIVE: &[&str] = &["shed"];
+#[cfg(windows)]
+const KIDS: [&str; 4] = ["child", "detached", "orphan", "breakaway"];
+#[cfg(windows)]
+const SURVIVE: &[&str] = &[];
+
+/// A file outside the job's folder.
+#[cfg(target_os = "macos")]
+const OUTSIDE: &str = "/etc/hosts";
+#[cfg(windows)]
+const OUTSIDE: &str = r"C:\Windows\win.ini";
+
+/// `path` as a JSON string, quotes and all (a Windows path's `\` escaped).
+fn json(path: &Path) -> String {
+    serde_json::to_string(path.to_str().unwrap()).unwrap()
+}
 
 fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as u64
@@ -61,7 +84,7 @@ impl Drop for World {
         }
         // What a test left behind on purpose (the shed process), or a failed test's.
         for pid in self.kid_pids() {
-            unsafe { libc::kill(pid, libc::SIGKILL) };
+            kill(pid);
         }
     }
 }
@@ -78,7 +101,13 @@ impl World {
         let all =
             r#"{"permissions":{"allow":["Edit","Write","Bash","Read","mcp__*"],"defaultMode":"bypassPermissions"}}"#;
         std::fs::write(work.join(".claude/settings.json"), all).unwrap();
-        let work = std::fs::canonicalize(&work).unwrap();
+        // The fake as `claude.exe`, the one runner on `PATH`.
+        #[cfg(windows)]
+        {
+            std::fs::create_dir_all(dir.0.join("bin")).unwrap();
+            std::fs::copy(env!("CARGO_BIN_EXE_ottospace-worker-fake"), dir.0.join("bin/claude.exe")).unwrap();
+        }
+        let work = real(&work);
         let w = Self {
             dir,
             work,
@@ -105,12 +134,13 @@ impl World {
         std::fs::create_dir_all(&fx).unwrap();
         let s = SESSION;
         let init = format!(
-            r#"{{"type":"system","subtype":"init","session_id":"{s}","cwd":"{}","tools":["Edit"],"mcp_servers":[],"model":"claude-opus-5-5","permissionMode":"default"}}"#,
-            self.work.display()
+            r#"{{"type":"system","subtype":"init","session_id":"{s}","cwd":{},"tools":["Edit"],"mcp_servers":[],"model":"claude-opus-5-5","permissionMode":"default"}}"#,
+            json(&self.work)
         );
         let ask = |id: &str, path: &str| {
+            let path = json(Path::new(path));
             format!(
-                r#"{{"type":"control_request","request_id":"{id}","request":{{"subtype":"can_use_tool","tool_name":"Edit","input":{{"file_path":"{path}","old_string":"a","new_string":"b"}},"tool_use_id":"tu-{id}"}}}}"#
+                r#"{{"type":"control_request","request_id":"{id}","request":{{"subtype":"can_use_tool","tool_name":"Edit","input":{{"file_path":{path},"old_string":"a","new_string":"b"}},"tool_use_id":"tu-{id}"}}}}"#
             )
         };
         let text = |t: &str| {
@@ -123,7 +153,7 @@ impl World {
         let write = |name: &str, lines: &[String]| std::fs::write(fx.join(name), lines.join("\n") + "\n").unwrap();
         write("turn1.jsonl", &[init, text("first"), ask("r1", inside.to_str().unwrap())]);
         write("turn1-allowed.jsonl", &[text("edited"), result.into()]);
-        write("turn2.jsonl", &[text("second"), ask("r2", "/etc/hosts")]);
+        write("turn2.jsonl", &[text("second"), ask("r2", OUTSIDE)]);
         write("turn2-denied.jsonl", &[text("refused"), result.into()]);
     }
 
@@ -135,8 +165,19 @@ impl World {
         let mut c = Command::new(env!("CARGO_BIN_EXE_ottospace-worker"));
         let fakes = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fakes");
         let agents = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ottospace-agents/tests/fakes");
+        #[cfg(target_os = "macos")]
         let path = format!("{}:/usr/bin:/bin", fakes.display());
+        #[cfg(target_os = "macos")]
         c.args(args).env_clear().env("PATH", path).env("HOME", self.dir.0.join("nohome"));
+        // Windows: `SystemRoot` too, which Winsock needs; the fake by its role.
+        #[cfg(windows)]
+        {
+            let _ = fakes;
+            let root = std::env::var("SystemRoot").unwrap();
+            let path = format!(r"{};{root}\System32", self.dir.0.join("bin").display());
+            c.args(args).env_clear().env("PATH", path).env("SystemRoot", root).env("FAKE_ROLE", "claude");
+            c.env("USERPROFILE", self.dir.0.join("nohome")).env("LOCALAPPDATA", self.dir.0.join("nohome"));
+        }
         c.env("OTTOSPACE_HOME", self.home()).env("OTTOSPACE_E2E", "1");
         c.env("FAKE_DIR", self.dir.0.join("fake")).env("FAKE_FIXTURES", self.dir.0.join("fixtures"));
         c.env("AGENTS_FAKES", agents).env("OTTOSPACE_SIGN_IN", self.dir.0.join("fake/sign-in.json"));
@@ -196,7 +237,7 @@ impl World {
                     stream.write_all(&step.send).unwrap();
                     match step.notice {
                         Some(Notice::Worker { digits, hello }) => {
-                            assert_eq!(hello.os, "macos");
+                            assert_eq!(hello.os, std::env::consts::OS);
                             main_digits = Some(digits);
                         }
                         Some(Notice::Allowed) => steps.push(pairing.pair(&mut window, now()).unwrap()),
@@ -225,8 +266,8 @@ impl World {
 
     fn grant(&self, offline_limit: u64) {
         self.policy(&format!(
-            r#"{{"folders":[{{"alias":"app","path":"{}","write":true}}],"offline_limit":{offline_limit}}}"#,
-            self.work.display()
+            r#"{{"folders":[{{"alias":"app","path":{},"write":true}}],"offline_limit":{offline_limit}}}"#,
+            json(&self.work)
         ));
     }
 
@@ -291,22 +332,25 @@ impl World {
     }
 
     fn kid_pids(&self) -> Vec<i32> {
-        ["group", "pgrp", "orphan", "tree", "tree-parent", "shed"].iter().filter_map(|k| self.kid(k)).collect()
+        KIDS.iter().filter_map(|k| self.kid(k)).collect()
     }
 
     fn kid(&self, name: &str) -> Option<i32> {
         std::fs::read_to_string(self.dir.0.join("fake/kids").join(name)).ok()?.trim().parse().ok()
     }
 
-    /// Waits for the fake's processes, then gives them by name.
+    /// Waits for the fake's processes, then gives them by name. On Windows `breakaway`, refused,
+    /// is no process.
     fn kids_up(&self) -> Vec<(&'static str, i32)> {
-        let names = ["group", "pgrp", "orphan", "tree", "tree-parent", "shed"];
         let deadline = Instant::now() + Duration::from_secs(10);
-        while names.iter().any(|n| self.kid(n).is_none()) {
+        let written = |n: &str| self.dir.0.join("fake/kids").join(n).exists();
+        while KIDS.iter().any(|n| !written(n)) {
             assert!(Instant::now() < deadline, "the fake's processes");
             std::thread::sleep(Duration::from_millis(20));
         }
-        names.iter().map(|n| (*n, self.kid(n).unwrap())).filter(|(_, p)| alive(*p)).collect()
+        #[cfg(windows)]
+        assert_eq!(self.kid("breakaway"), None, "leaving the job is refused");
+        KIDS.iter().filter_map(|n| Some((*n, self.kid(n)?))).filter(|(_, p)| alive(*p)).collect()
     }
 
     fn start(&self, conn: &mut Conn, job: &str) {
@@ -343,11 +387,50 @@ fn wait_line(lines: &Receiver<String>, prefix: &str) -> String {
 }
 
 /// Alive and not a zombie.
+#[cfg(target_os = "macos")]
 fn alive(pid: i32) -> bool {
     let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
     let size = std::mem::size_of::<libc::proc_bsdinfo>() as i32;
     let got = unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size) };
     got == size && info.pbi_status != 5
+}
+
+#[cfg(target_os = "macos")]
+fn kill(pid: i32) {
+    unsafe { libc::kill(pid, libc::SIGKILL) };
+}
+
+/// Running: its exit code not yet set.
+#[cfg(windows)]
+fn alive(pid: i32) -> bool {
+    use windows_sys::Win32::Foundation::{CloseHandle, STILL_ACTIVE};
+    use windows_sys::Win32::System::Threading::{GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    let h = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid as u32) };
+    if h.is_null() {
+        return false;
+    }
+    let mut code = 0u32;
+    let got = unsafe { GetExitCodeProcess(h, &mut code) };
+    unsafe { CloseHandle(h) };
+    got != 0 && code == STILL_ACTIVE as u32
+}
+
+#[cfg(windows)]
+fn kill(pid: i32) {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_TERMINATE, TerminateProcess};
+    let h = unsafe { OpenProcess(PROCESS_TERMINATE, 0, pid as u32) };
+    if !h.is_null() {
+        unsafe { TerminateProcess(h, 1) };
+        unsafe { CloseHandle(h) };
+    }
+}
+
+/// `path` with its links resolved, as the worker writes it: on Windows never `\\?\`.
+fn real(path: &Path) -> PathBuf {
+    let found = std::fs::canonicalize(path).unwrap();
+    let text = found.to_str().unwrap();
+    PathBuf::from(text.strip_prefix(r"\\?\").unwrap_or(text))
 }
 
 fn all_gone(pids: &[(&str, i32)], within: Duration) -> Vec<(String, i32)> {
@@ -570,11 +653,7 @@ fn revocation_ends_that_mains_jobs_and_forgets_it() {
     let kids = w.kids_up();
     conn.send(&ToWorker::Revoke);
     let left = all_gone(&kids, Duration::from_secs(10));
-    assert_eq!(
-        left.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(),
-        vec!["shed"],
-        "only the one that shed every mark"
-    );
+    assert_eq!(left.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), SURVIVE, "only the one that shed every mark");
     assert!(conn.closed(Duration::from_secs(5)), "the connection ends");
     let mains = std::fs::read_to_string(w.home().join("worker/mains.json")).unwrap();
     assert_eq!(mains.trim(), "[]", "its pin is gone");
@@ -593,11 +672,11 @@ fn stop_ends_every_descendant_it_can_find() {
     let (w, mut conn) = World::started("stop", 3_600_000, true);
     w.start(&mut conn, "j1");
     let kids = w.kids_up();
-    assert_eq!(kids.len(), 6, "{kids:?}");
+    assert_eq!(kids.len(), KIDS.len() - usize::from(cfg!(windows)), "{kids:?}");
     conn.send(&ToWorker::Stop { job: JobId("j1".into()) });
     conn.until(|m| matches!(m, ToMain::Exited { .. }), 15);
     let left = all_gone(&kids, Duration::from_secs(5));
-    assert_eq!(left.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), vec!["shed"]);
+    assert_eq!(left.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), SURVIVE);
 }
 
 #[test]
@@ -608,7 +687,7 @@ fn lease_expiry_ends_every_descendant_it_can_find() {
     // No `Renew`: interrupted at 1 s, killed `GRACE` later.
     conn.until(|m| matches!(m, ToMain::Exited { .. }), 1 + GRACE / 1000 + 10);
     let left = all_gone(&kids, Duration::from_secs(5));
-    assert_eq!(left.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), vec!["shed"]);
+    assert_eq!(left.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), SURVIVE);
 }
 
 #[test]
@@ -633,9 +712,10 @@ fn a_worker_crash_ends_every_descendant_it_can_find() {
     let mut worker = w.worker.take().unwrap();
     worker.kill().unwrap();
     worker.wait().unwrap();
-    // The guard sees its lifeline close and ends the job, with no worker left to do it.
+    // The guard sees its lifeline close and ends the job, with no worker left to do it (Windows:
+    // the worker's end closes the Job Object, which ends it).
     let left = all_gone(&kids, Duration::from_secs(10));
-    assert_eq!(left.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), vec!["shed"]);
+    assert_eq!(left.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), SURVIVE);
     // Restarted, the worker finds the job in its journal and says it exited.
     w.run();
     let mut conn = w.accept();
@@ -650,7 +730,7 @@ fn stop_and_forget_from_the_console() {
     let out = w.command(&["stop", "j1"]).output().unwrap();
     let said = String::from_utf8_lossy(&out.stdout);
     assert!(out.status.success() && said.starts_with("ended"), "{out:?}");
-    assert_eq!(all_gone(&kids, Duration::from_secs(5)).len(), 1, "the shed one");
+    assert_eq!(all_gone(&kids, Duration::from_secs(5)).len(), SURVIVE.len(), "the shed one");
     let out = w.command(&["forget", "test-main"]).output().unwrap();
     assert!(out.status.success(), "{out:?}");
     assert!(conn.closed(Duration::from_secs(5)));

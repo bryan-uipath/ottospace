@@ -375,9 +375,8 @@ pub(crate) mod tests {
         assert_eq!(read(&root.join("none"), &[], 0), (Vec::new(), Vec::new()));
     }
 
-    /// A repository's folder is named for a unix path (`-code-app`); Windows' (`C--code-app`) is
-    /// not decided yet.
-    #[cfg(unix)]
+    /// A repository's folder is named for its path: `-code-app`, Windows' `-C--…-code-app`, never
+    /// read as a global one.
     #[test]
     fn a_listed_repositorys_routines_are_read_from_its_folder_and_its_own() {
         let dir = temp("repos");
@@ -418,7 +417,7 @@ pub(crate) mod tests {
         // Two repositories of one dashed name: their folder is read for neither, and says why.
         std::fs::remove_file(&mine).unwrap();
         std::fs::create_dir_all(&mine).unwrap();
-        let twin = repo_path.replace("code/app", "code-app");
+        let twin = repo_path.replace(&format!("code{}app", std::path::MAIN_SEPARATOR), "code-app");
         let (listed, broken) = read(&home, &[repo_path.clone(), twin], 0);
         assert!(listed.iter().filter(|r| r.repo.is_some()).all(|r| r.own));
         assert!(broken.iter().any(|b| b.why.starts_with("its folder is named for each of")));

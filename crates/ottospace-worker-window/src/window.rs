@@ -1,8 +1,12 @@
 //! The window: one view, refreshed from the worker twice a second.
 
 use std::io::{BufRead, BufReader, Write};
+#[cfg(unix)]
 use std::os::unix::net::UnixStream;
+#[cfg(unix)]
 use std::os::unix::process::CommandExt;
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{self, Receiver};
@@ -19,12 +23,45 @@ use crate::window::pairing::Pairing;
 
 mod pairing;
 
-/// `<OTTOSPACE_HOME or ~/.ottospace>/worker`, as the worker finds it.
+/// `<OTTOSPACE_HOME or ~/.ottospace>/worker` (Windows: `%LOCALAPPDATA%\ottospace\worker`), as the
+/// worker finds it.
 fn home() -> PathBuf {
-    let root = std::env::var_os("OTTOSPACE_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".ottospace"));
+    #[cfg(unix)]
+    let user = || PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".ottospace");
+    #[cfg(windows)]
+    let user = || PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join("ottospace");
+    let root = std::env::var_os("OTTOSPACE_HOME").map(PathBuf::from).unwrap_or_else(user);
     root.join("worker")
+}
+
+/// The worker's control socket (Windows: its named pipe, by the name it wrote in its home, and
+/// never letting it impersonate this window beyond identification).
+#[cfg(unix)]
+fn connect() -> Option<UnixStream> {
+    let stream = UnixStream::connect(home().join("control.sock")).ok()?;
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(60)));
+    Some(stream)
+}
+
+#[cfg(windows)]
+fn connect() -> Option<std::fs::File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    /// `SECURITY_IDENTIFICATION`.
+    const IDENTIFY: u32 = 0x0001_0000;
+    let name = std::fs::read_to_string(home().join("control.pipe")).ok()?;
+    if !name.starts_with(r"\\.\pipe\ottospace-worker-") {
+        return None;
+    }
+    let mut open = std::fs::OpenOptions::new();
+    open.read(true).write(true).security_qos_flags(IDENTIFY);
+    // Every instance busy with another client (`ERROR_PIPE_BUSY`): tried again, briefly.
+    for _ in 0..20 {
+        match open.open(&name) {
+            Err(e) if e.raw_os_error() == Some(231) => std::thread::sleep(Duration::from_millis(50)),
+            opened => return opened.ok(),
+        }
+    }
+    None
 }
 
 /// What the worker's socket gave.
@@ -37,8 +74,7 @@ enum Asked {
 
 /// The running worker's reply. Blocking: off the window's thread (`Panel::act`).
 fn ask(req: &Req) -> Asked {
-    let Ok(mut stream) = UnixStream::connect(home().join("control.sock")) else { return Asked::NotRunning };
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(60)));
+    let Some(mut stream) = connect() else { return Asked::NotRunning };
     let mut line = String::new();
     let replied = serde_json::to_string(req)
         .ok()
@@ -50,7 +86,7 @@ fn ask(req: &Req) -> Asked {
 
 /// `ottospace-worker` beside this binary; never one found on `PATH`, which another could plant.
 fn worker() -> std::io::Result<PathBuf> {
-    Ok(std::env::current_exe()?.with_file_name("ottospace-worker"))
+    Ok(std::env::current_exe()?.with_file_name(format!("ottospace-worker{}", std::env::consts::EXE_SUFFIX)))
 }
 
 /// An alias for a folder: its name as the policy takes one (`is_alias`), unique. `.config` →
@@ -203,8 +239,12 @@ impl Panel {
         if let Ok(log) = log {
             command.stdout(log.try_clone().map_or(Stdio::null(), Stdio::from)).stderr(Stdio::from(log));
         }
-        // Its own group: it outlives this window.
+        // Its own group: it outlives this window. Windows: and no console window
+        // (`CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW`).
+        #[cfg(unix)]
         command.process_group(0);
+        #[cfg(windows)]
+        command.creation_flags(0x0000_0200 | 0x0800_0000);
         command.spawn()
     }
 

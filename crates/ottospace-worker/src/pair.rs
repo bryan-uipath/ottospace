@@ -28,7 +28,7 @@ pub(crate) fn pair(home: &Home, addr: &str) -> Result<(), String> {
     let _ = std::io::stdout().flush();
     let hello = WorkerHello {
         name: hostname(),
-        os: "macos".into(),
+        os: std::env::consts::OS.into(),
         arch: std::env::consts::ARCH.into(),
         policy: policy.lines(),
     };
@@ -136,6 +136,12 @@ fn talk(
     }
 }
 
+#[cfg(windows)]
+fn hostname() -> String {
+    std::env::var("COMPUTERNAME").ok().filter(|n| !n.is_empty()).unwrap_or_else(|| "worker".into())
+}
+
+#[cfg(unix)]
 fn hostname() -> String {
     let mut buf = [0u8; 256];
     // SAFETY: the buffer and its length.
