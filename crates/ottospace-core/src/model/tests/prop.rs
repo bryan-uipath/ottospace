@@ -2661,6 +2661,17 @@ const MAKERS: &[Make] = &[
     |g| Action::AskBarSubmit {
         text: g.rng.pick(&["open slack", "tile slack and zoom", "zoom left", "undo", "what is next?", ""]).into(),
     },
+    |g| Action::AskBarRouted {
+        id: g.rng.below(4) as u64,
+        answer: match g.rng.below(5) {
+            0 => Err("it took too long".into()),
+            1 => Ok(r#"{"do":"new_task","title":"What is next","text":"what is next?"}"#.into()),
+            2 => Ok(format!(r#"{{"do":"message","task":{},"text":"hurry up"}}"#, g.rng.below(4))),
+            3 => Ok(r#"{"do":"reply","text":"It waits on you."}"#.into()),
+            _ => Ok("prose".into()),
+        },
+    },
+    |_| Action::AskBarConfirm,
     |g| {
         // A few made-up projects, a path sometimes twice.
         let project = |g: &mut Gen| Project {
@@ -5549,8 +5560,9 @@ impl Run {
         let kinds_before: Vec<(PaneId, Kind)> = m.panes.iter().map(|p| (p.id, p.kind.clone())).collect();
         // The transcript on, while it hears the mic: its id.
         let mic_before = m.listen.on.as_ref().filter(|on| on.mic).map(|on| on.id.clone());
-        // A pane opened with a folder (`OpenOwned`'s `cwd`) keeps it when a terminal fills it.
-        let cwds_before: Vec<(PaneId, String)> = m.panes.iter().filter_map(|p| Some((p.id, p.cwd.clone()?))).collect();
+        // Empty panes made in a folder of their own (`OpenOwned`), and that folder.
+        let empty_before: Vec<(PaneId, String)> =
+            m.panes.iter().filter(|p| p.kind == Kind::Empty).filter_map(|p| Some((p.id, p.cwd.clone()?))).collect();
         // A draft started now, tabs in panes: it is the box's, never the drawer's.
         let undrafted = m.capture.is_none();
         // Owned app panes and their windows, and the window "New window" waited for.
@@ -7089,12 +7101,14 @@ impl Run {
             if kinds_before.iter().any(|(id, kind)| *id == pane.id && *kind == Kind::Terminal) {
                 continue;
             }
+            // Filled, an empty pane keeps the folder the step that made it named (`OpenOwned`).
+            let kept = empty_before.iter().any(|(id, cwd)| *id == pane.id && pane.cwd.as_ref() == Some(cwd));
+            if matches!(action, Action::Fill { .. }) && kept {
+                continue;
+            }
             let tab = m.tab_of(pane.id).and_then(|id| m.tabs.iter().find(|tab| tab.id == id));
             let own = tab.and_then(|tab| tab.folder.as_deref()).filter(|path| m.repo_listed(path));
             let default = own.or_else(|| tab.and_then(|tab| m.space_worktree(&tab.space)));
-            // A folder the pane already held (`OpenOwned`'s `cwd`) comes first.
-            let held = cwds_before.iter().find(|(id, _)| *id == pane.id).map(|(_, cwd)| cwd.as_str());
-            let default = held.or(default);
             ensure!(
                 pane.cwd.as_deref() == default,
                 "{action:?} started terminal {pane:?}, its tab's checkout or space's default {default:?}"
@@ -7477,6 +7491,12 @@ impl Run {
                 Effect::AskDispatch { .. } => {
                     let ask = origin == Origin::User && matches!(action, Action::AskBarSubmit { .. });
                     ensure!(ask, "{origin:?}'s {action:?} dispatched")
+                }
+                // A task Ask files: the dispatcher's answer, or the user's ↵ on its proposal.
+                Effect::AskFile { .. } => {
+                    let answered = origin != Origin::Socket && matches!(action, Action::AskBarRouted { .. });
+                    let confirmed = origin == Origin::User && matches!(action, Action::AskBarConfirm);
+                    ensure!(answered || confirmed, "{origin:?}'s {action:?} filed a task from Ask")
                 }
                 Effect::OpenApp { app } => {
                     let asked = matches!(&action, Action::AppOpen { app: asked, .. } if asked == app);
@@ -9520,31 +9540,6 @@ fn random_actions_keep_the_model_sound_for_long() {
 
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
-
-/// An agent's empty pane opened with a folder (#1163), then filled with a terminal: it starts in
-/// that folder, which the check took for a step naming none (seed 429, with one more maker).
-#[test]
-fn a_terminal_filling_an_agents_pane_keeps_its_folder() {
-    let assign = || Assign { agent: None, paths: vec![], resolved: vec![], skills: vec![] };
-    let known = || Known { names: Names { agents: vec![], skills: vec![] }, paths: vec![], entries: vec![] };
-    replay(&[
-        Action::TaskAdd { title: "b".into(), priority: 1, state: State::NeedsYou, tab: None, assign: assign() }.into(),
-        Action::TaskFromLine {
-            line: "fix zoom #canvas >app p1".into(),
-            known: known(),
-            open: false,
-            body: None,
-            by: None,
-        }
-        .into(),
-        Action::Split { axis: Axis::Down, kind: Kind::Terminal }.into(),
-        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.into(),
-        Action::OpenOwned { kind: Kind::Empty, axis: Axis::Down, cwd: Some("/code/app-2".into()), owner: 2 }
-            .sent_by(Origin::Socket),
-        Action::Fill { pane: 3, kind: Kind::Terminal }.sent_by(Origin::Socket),
-    ])
-    .unwrap();
-}
 
 /// The transcript's mic stopped, as the shell reports it (#1150): said as a refusal of the shell's
 /// step, which the toast never shows (seed 1851, with one more maker). It is a failure now.
@@ -13834,6 +13829,62 @@ fn a_task_beside_a_file_opens_its_city_and_moves_nothing() {
         set_features(&["pane_tabs"]).sent_by(Origin::System),
         Action::TaskFromLine { line: ">canvas x".into(), known: Known::default(), open: true, body: None, by: None }
             .into(),
+    ])
+    .unwrap();
+}
+
+/// A past session's row, active, as History lists it.
+fn past_session() -> Action {
+    let found = Found {
+        runner: "claude".into(),
+        id: "s2".into(),
+        cwd: "/code/app-2".into(),
+        repo: "/tmp".into(),
+        started: None,
+        last_activity: None,
+        len: Some(2),
+        active: true,
+        station: None,
+        label: None,
+        title: Some("Fix the form".into()),
+        model: None,
+        held: false,
+        subagents: 0,
+        sub_files: vec![],
+    };
+    Action::SetHistory { on: true, listed: vec![found] }
+}
+
+/// A client's or a timer's `HistoryOpen` took the new-task box, or the chat typed in, from the
+/// user (seed 39). Only the user's click or ↵ opens a past session.
+#[test]
+fn seed_39_only_the_user_opens_a_past_session() {
+    let open = || Action::HistoryOpen { runner: "claude".into(), id: "s2".into() };
+    replay(&[
+        Action::OpenCompose { text: "fix zoom >ap".into() }.into(),
+        past_session().into(),
+        open().sent_by(Origin::Socket),
+    ])
+    .unwrap();
+    replay(&[
+        Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign: Assign::default() }
+            .into(),
+        Action::TaskTalk { id: 1 }.into(),
+        Action::TalkStart.into(),
+        past_session().into(),
+        open().sent_by(Origin::System),
+    ])
+    .unwrap();
+}
+
+/// A terminal filled into an empty pane a task's decision made in its own folder kept that folder:
+/// the check took it for a terminal started where it names none (seed 270). The fill names none.
+#[test]
+fn seed_270_a_filled_empty_pane_keeps_its_folder() {
+    replay(&[
+        Action::OpenOwned { kind: Kind::Empty, axis: Axis::Down, cwd: Some("/Users/me/My Notes".into()), owner: 1 }
+            .into(),
+        Action::Fill { pane: 2, kind: Kind::Terminal }.into(),
     ])
     .unwrap();
 }

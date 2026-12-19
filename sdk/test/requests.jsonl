@@ -73,6 +73,8 @@
 {"cmd":"capture_start","pane":1}
 {"cmd":"bug_start"}
 {"cmd":"city_spin"}
+{"cmd":"ask_bar","text":"fix the login"}
+{"cmd":"ask_bar","confirm":true}
 {"cmd":"auth_answer","ok":true}
 {"cmd":"app_activated"}
 {"cmd":"typing_time","full":true,"busy":true}
