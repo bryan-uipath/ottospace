@@ -173,7 +173,8 @@ impl Model {
                 self.open_in_background(tab, kind, axis, from, fill, effects)
             }
         };
-        if let Some(pane) = self.panes.iter_mut().find(|p| p.id == id) {
+        // A terminal's folder: an empty pane filled later starts where its tab's terminals do.
+        if let Some(pane) = self.panes.iter_mut().find(|p| p.id == id && p.kind == Kind::Terminal) {
             pane.cwd = cwd.or(pane.cwd.take());
         }
     }
