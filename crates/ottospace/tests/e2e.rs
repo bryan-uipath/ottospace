@@ -20492,6 +20492,127 @@ fn agent_mode_lets_any_tasks_agent_read_a_web_page() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// A page served on 127.0.0.1, the same `body` for every path; each path asked, kept.
+fn page_server(body: &'static str) -> (u16, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    use std::io::{BufRead, BufReader, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let kept = seen.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let mut reader = BufReader::new(&stream);
+            let mut line = String::new();
+            while reader.read_line(&mut line).is_ok_and(|n| n > 0) && line != "\r\n" {
+                if let Some(rest) = line.strip_prefix("GET ") {
+                    kept.lock().unwrap().push(rest.split(' ').next().unwrap_or_default().to_string());
+                }
+                line.clear();
+            }
+            let head = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\n";
+            let _ = write!(&stream, "{head}Content-Length: {}\r\n\r\n{body}", body.len());
+        }
+    });
+    (port, seen)
+}
+
+/// The ghost cursor (`ghost_cursor`; the web bundle, `OTTOSPACE_E2E_WEB_BIN`, else skipped): a
+/// task's click on a page glides from the robot to the button's box, as the page drew it, and
+/// rings it; then goes back and is gone, with frames only while it moves. Typing into a field
+/// that removes itself ends at the header with the act's words. Under Reduce Motion the ring is
+/// there at once and no frame is asked for.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn agent_mode_ghost_cursor_replays_a_tasks_acts_on_a_web_page() {
+    let Some(bin) = web_bin() else { return };
+    const PAGE: &str = "<body style='margin:0'>\
+        <button style='position:absolute;left:100px;top:120px;width:200px;height:60px'>Press me</button>\
+        <input aria-label='Vanishing' oninput='this.remove()' style='position:absolute;left:100px;top:240px'>\
+        </body>";
+    let (port, seen) = page_server(PAGE);
+    for calm in [false, true] {
+        let name = if calm { "ghost-calm" } else { "ghost" };
+        let (root, record, env) = native_setup(name, &[], &[("FAKE_SAY_PASS", "1")]);
+        let mut env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        env.extend([("OTTOSPACE_E2E_WEB", "1"), ("OTTOSPACE_FEATURES", "ghost_cursor")]);
+        if calm {
+            env.push(("OTTOSPACE_REDUCE_MOTION", "1"));
+        }
+        let otto = launch_web(&bin, name, &env);
+        otto.call(json!({"cmd": "task_new", "line": "first >app"}));
+        otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+        otto.start_task(1);
+        let file = record.join("pass");
+        let pass = otto.wait_for("its pass", |_| {
+            std::fs::read_to_string(&file).ok().filter(|t| t.ends_with('\n')).map(|t| t.trim().to_string())
+        });
+        // The page in a web pane: the user's ⌘⇧-click on its address, printed in a terminal.
+        let url = format!("http://127.0.0.1:{port}/{name}");
+        let term = otto.call(json!({"cmd": "split"}))["state"]["focused"].as_u64().unwrap();
+        otto.call(json!({"cmd": "type", "pane": term, "text": format!("printf 'see {url} now\\n'\r")}));
+        otto.call(json!({"cmd": "wait", "pane": term, "pattern": "^see http"}));
+        let state = otto.drawn();
+        let lines = state["terminals"][term.to_string()]["lines"].as_array().unwrap();
+        let row = lines.iter().position(|l| l.as_str().is_some_and(|l| l.starts_with("see "))).unwrap();
+        let (bounds, cell) = (
+            rect(&state["bounds"][term.to_string()]),
+            (state["cell"][0].as_f64().unwrap(), state["cell"][1].as_f64().unwrap()),
+        );
+        let point = [bounds[0] + cell.0 * 10.5, bounds[1] + cell.1 * (row as f64 + 0.5)];
+        let page = click_with(&otto, point, &["cmd", "shift"], true)["state"]["focused"].as_u64().unwrap();
+        otto.wait_for("the page asked for", |_| seen.lock().unwrap().iter().any(|p| p.ends_with(name)).then_some(()));
+        // Its button and field by their names, once the page is drawn (a read a second).
+        let find = |tree: &Value, name: &str| -> Option<u64> {
+            fn walk(node: &Value, name: &str) -> Option<u64> {
+                let named = ["title", "description", "value"].iter().any(|k| node[*k] == name);
+                if named && let Some(id) = node["ref"].as_u64() {
+                    return Some(id);
+                }
+                node["children"].as_array()?.iter().find_map(|child| walk(child, name))
+            }
+            walk(tree, name)
+        };
+        let (button, field) = otto.wait_for("the page's tree", |o| {
+            let read = o.raw(&json!({"cmd": "app_read", "pane": page, "pass": pass}).to_string());
+            let tree = &read["captured"]["tree"];
+            Some((find(tree, "Press me")?, find(tree, "Vanishing")?))
+        });
+        let ghost = |o: &Otto| o.call(json!({"cmd": "state"}))["act_rects"][page.to_string()].clone();
+        let frames = |o: &Otto| o.call(json!({"cmd": "state"}))["counts"]["ghost_frames"].as_u64().unwrap();
+        // The click: the cursor ends on the button's middle, ringing the box the page drew.
+        let clicked = otto.raw(&json!({"cmd": "web_click", "pane": page, "ref": button, "pass": pass}).to_string());
+        assert_eq!(clicked["ok"], true, "{clicked}");
+        let first = ghost(&otto);
+        if calm {
+            assert_eq!(first["mark"], "ring", "at once: {first}");
+        }
+        let ringed = otto.wait_for("the ring", |o| Some(ghost(o)).filter(|g| g["mark"] == "ring"));
+        let body = rect(&otto.call(json!({"cmd": "state"}))["bounds"][page.to_string()]);
+        let target = rect(&ringed["target"]);
+        let want = [body[0] + 100., body[1] + 120., 200., 60.];
+        assert!(target.iter().zip(want).all(|(a, b)| (a - b).abs() < 1.5), "{target:?} is not {want:?}");
+        let tip = (ringed["cursor"][0].as_f64().unwrap(), ringed["cursor"][1].as_f64().unwrap());
+        assert!((tip.0 - (want[0] + 100.)).abs() < 1.5 && (tip.1 - (want[1] + 30.)).abs() < 1.5, "{ringed}");
+        assert_eq!(ringed["to"], "target");
+        // Then gone, back to the robot; at rest no frame is asked for.
+        otto.wait_for("the cursor gone", |o| ghost(o).is_null().then_some(()));
+        let rested = frames(&otto);
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(frames(&otto), rested, "frames at rest");
+        assert_eq!(rested == 0, calm, "frames only while it moves, none under Reduce Motion");
+        // Typed into a field that is gone once typed into: the header, with the act's words.
+        let typed =
+            otto.raw(&json!({"cmd": "web_type", "pane": page, "ref": field, "text": "x", "pass": pass}).to_string());
+        assert_eq!(typed["ok"], true, "{typed}");
+        let words = otto.wait_for("the words", |o| Some(ghost(o)).filter(|g| g["mark"] == "words"));
+        assert_eq!((&words["to"], &words["target"]), (&json!("header"), &Value::Null), "{words}");
+        let header = rect(&otto.call(json!({"cmd": "state"}))["headers"][page.to_string()]);
+        assert!((words["cursor"][1].as_f64().unwrap() - (header[1] + header[3] / 2.)).abs() < 1.5, "{words}");
+        drop(otto);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
 /// Agent mode over a restart: only a level the user picked is kept in `layout.json`, and read
 /// back it is the pane's again once a window of that app fills it, whoever fills it. An older
 /// record's `task` is ignored. Unpicked panes come back at the default.

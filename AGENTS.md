@@ -469,7 +469,9 @@ Design note: `docs/ai/attention/plan.md`.
   `counts.zoom_frames` for zoom-out's zoom both ways (`zoom.rs`);
   `counts.shimmer_frames` for a working line's sweep (`ui::shimmer`): none at rest;
   `counts.space_pulse_frames` for a working space's mark breathing on the top row (none while none
-  works).
+  works); `counts.ghost_frames` for the ghost cursor's glides (`ghost.rs`, `ghost_cursor`: none at
+  rest). The state's `act_rects` (null outside a test run) gives each pane's ghost cursor drawn:
+  its tip (`cursor`), its act's `target` (null: the header), where it is bound (`to`) and its `mark`.
 - A feature is done when both loops cover it. Extend `Request` and the state snapshot when a test
   needs to drive or read something new.
 
