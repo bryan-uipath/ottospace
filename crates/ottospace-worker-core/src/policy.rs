@@ -64,6 +64,8 @@ pub struct Policy {
     pub shell: Shell,
     /// The worker's user lets the main approve each command (`Shell::Ask`). Unsandboxed, one runs
     /// as the user, with the account's reach: so only a local grant (pairing's *Allow*, the window).
+    /// Missing from a saved policy (one from before it): off, never granted by an upgrade.
+    #[serde(default)]
     pub main_approves_shell: bool,
     /// Bundle ids the agent may drive.
     pub apps: Vec<String>,
@@ -614,6 +616,8 @@ mod tests {
         assert_eq!(lines[2], "shell: off");
         let ask = "Let the Mac approve shell commands. They run as you, with your account's access.";
         assert_eq!(Policy::default().lines()[..2], ["no folders", ask]);
+        let saved: Policy = serde_json::from_str(r#"{"shell":"ask"}"#).unwrap();
+        assert!(!saved.main_approves_shell, "a policy saved before it does not grant it");
         let here = Policy { main_approves_shell: false, ..Policy::default() };
         assert_eq!(here.lines()[1], "shell: each command asked here");
     }
