@@ -12,7 +12,7 @@ use ottospace_core::features::Feature;
 use ottospace_core::review::{Listing, Status};
 use ottospace_core::{Action, Origin, Section, projects, theme};
 
-use crate::{Mark, Workspace, cut_text, mark, now_ms, rect, sidebar_row};
+use crate::{Mark, Workspace, cut_text, now_ms, rect, sidebar_row};
 
 /// How long `git status` may take, and how much of what it says is read.
 const STATUS_TIME: Duration = Duration::from_secs(5);
@@ -117,7 +117,7 @@ impl Workspace {
         let name = self.model.repo_names().find(|(_, path)| *path == root).map(|(name, _)| name.to_string());
         let pr = self.model.changes_pr().map(|pr| pr.number);
         children.push(muted(name.unwrap_or_default()).into_any_element());
-        let files = self.model.changes_files();
+        let files = std::rc::Rc::new(self.model.changes_files());
         let branch = self.model.changes_branch();
         let counts: std::collections::HashMap<&str, (u32, u32)> = branch
             .map(|b| b.files().iter().map(|f| (f.path.as_str(), (f.added, f.removed))).collect())
@@ -134,50 +134,54 @@ impl Workspace {
             for line in lines {
                 let (at, depth) = match line {
                     Tree::Folder { name, depth } => {
-                        children.push(folder_row(name, depth).into_any_element());
+                        children
+                            .push(self.virtual_row(None, None, crate::ROW, cx, move |_, _| folder_row(name, depth)));
                         continue;
                     }
                     Tree::File { at, depth } => (at, depth),
                 };
-                let ((area, path), status) = &files[at];
-                let read = self.model.changes_bar.read.contains(&(*area, path.clone()));
-                let file = path.rsplit_once('/').map_or(path.as_str(), |(_, file)| file);
-                let lines = counts.get(path.as_str()).filter(|_| *area == Area::Branch).map(|(add, del)| {
-                    let n = |text: String, colour| div().text_xs().text_color(rgb(colour)).child(text);
-                    let add = (*add > 0).then(|| n(format!("+{add}"), Status::Added.colour()));
-                    let del = (*del > 0).then(|| n(format!("−{del}"), Status::Removed.colour()));
-                    div().flex_none().flex().gap_1().children(add).children(del)
-                });
-                let tick = read.then(|| div().flex_none().text_xs().text_color(rgb(theme::MUTED)).child("✓"));
-                // A rename's hover names the file it was renamed from.
-                let from = (*status == Status::Renamed)
-                    .then(|| self.model.changes_from(&files[at].0))
-                    .flatten()
-                    .map(str::to_string);
-                let row = sidebar_row(("change", at), self.model.list == Some(at))
-                    .gap_1()
-                    .pl(px(indent(depth)))
-                    .when(read, |row| row.opacity(0.55))
-                    // The icon in the change's colour, as the city's changes layer; a removed file struck out.
-                    .child(icon(file, false).text_color(rgb(tint(*area, *status))))
-                    .child(
-                        cut_text(file.to_string())
-                            .flex_1()
-                            .when(*status == Status::Removed, |name| name.line_through()),
-                    )
-                    .children(lines)
-                    .children(tick)
-                    .child(mark(&self.marks, Mark::Change(at)))
-                    .when_some(from, |row, from| {
-                        row.tooltip(move |window, cx| {
-                            let tip = format!("Renamed from {}", fit_path(&from, window));
-                            gpui::AnyView::from(cx.new(|_| crate::Tooltip(tip.into())))
+                let files = files.clone();
+                let count = counts.get(files[at].0.1.as_str()).copied();
+                children.push(self.virtual_row(Some(at), Some(Mark::Change(at)), crate::ROW, cx, move |this, cx| {
+                    let change = &files[at];
+                    let ((area, path), status) = change;
+                    let read = this.model.changes_bar.read.contains(&change.0);
+                    let file = path.rsplit_once('/').map_or(path.as_str(), |(_, file)| file);
+                    let lines = count.as_ref().filter(|_| *area == Area::Branch).map(|(add, del)| {
+                        let n = |text: String, colour| div().text_xs().text_color(rgb(colour)).child(text);
+                        let add = (*add > 0).then(|| n(format!("+{add}"), Status::Added.colour()));
+                        let del = (*del > 0).then(|| n(format!("−{del}"), Status::Removed.colour()));
+                        div().flex_none().flex().gap_1().children(add).children(del)
+                    });
+                    let tick = read.then(|| div().flex_none().text_xs().text_color(rgb(theme::MUTED)).child("✓"));
+                    // A rename's hover names the file it was renamed from.
+                    let from = (*status == Status::Renamed)
+                        .then(|| this.model.changes_from(&change.0))
+                        .flatten()
+                        .map(str::to_string);
+                    sidebar_row(("change", at), this.model.list == Some(at))
+                        .gap_1()
+                        .pl(px(indent(depth)))
+                        .when(read, |row| row.opacity(0.55))
+                        // The icon in the change's colour, as the city's changes layer; a removed file struck out.
+                        .child(icon(file, false).text_color(rgb(tint(*area, *status))))
+                        .child(
+                            cut_text(file.to_string())
+                                .flex_1()
+                                .when(*status == Status::Removed, |name| name.line_through()),
+                        )
+                        .children(lines)
+                        .children(tick)
+                        .when_some(from, |row, from| {
+                            row.tooltip(move |window, cx| {
+                                let tip = format!("Renamed from {}", fit_path(&from, window));
+                                gpui::AnyView::from(cx.new(|_| crate::Tooltip(tip.into())))
+                            })
                         })
-                    })
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.dispatch(Action::ChangesOpen { row: at }, this.input, window, cx);
-                    }));
-                children.push(row.into_any_element());
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.dispatch(Action::ChangesOpen { row: at }, this.input, window, cx);
+                        }))
+                }));
             }
         }
         // Why the branch group is missing.
