@@ -23723,7 +23723,7 @@ fn a_double_tap_of_cmd_says_anything_into_ask() {
     assert_eq!(on["counts"]["double_cmds"], 1);
     let dictation = &on["state"]["dictation"];
     assert_eq!((&dictation["target"], &dictation["press"]), (&json!("ask"), &json!("hands_free")), "{dictation}");
-    assert_eq!(on["ask_bar"]["keys"], json!({"escape": true, "enter": true}), "{}", on["ask_bar"]);
+    assert_eq!(on["ask_bar"]["keys"], json!({"escape": true, "enter": true, "send": false}), "{}", on["ask_bar"]);
     let card = on["ask_rects"]["panel"].as_array().cloned().unwrap_or_default();
     assert!(card.len() == 4 && card[2].as_f64() > Some(300.), "the card is drawn: {}", on["ask_rects"]);
     std::thread::sleep(Duration::from_millis(300));
@@ -23731,15 +23731,19 @@ fn a_double_tap_of_cmd_says_anything_into_ask() {
     double(3000);
     let said = otto.wait_for("the dispatcher's reply", |o| Some(ask(o)).filter(|a| a["said"] == "Nothing waits."));
     // A line alone takes no key, and closes by itself.
-    assert_eq!((&said["waiting"], &said["keys"]), (&json!(false), &json!({"escape": false, "enter": false})), "{said}");
+    assert_eq!(
+        (&said["waiting"], &said["keys"]),
+        (&json!(false), &json!({"escape": false, "enter": false, "send": false})),
+        "{said}"
+    );
     otto.wait_for("the line to close", |o| ask(o).is_null().then_some(()));
     assert!(otto.call(json!({"cmd": "state"}))["ask_rects"].is_null());
 
-    // The router's words: proposed, filed on ↵.
+    // The router's words: proposed; ⌘↵ from another app armed once it has shown; filed on ↵.
     double(10_000);
     double(12_000);
-    let proposed = otto.wait_for("the proposal", |o| Some(ask(o)).filter(|a| !a["proposal"].is_null()));
-    assert_eq!(proposed["keys"], json!({"escape": true, "enter": true}), "{proposed}");
+    let proposed = otto.wait_for("the proposal armed", |o| Some(ask(o)).filter(|a| a["keys"]["send"] == true));
+    assert_eq!(proposed["keys"], json!({"escape": true, "enter": true, "send": true}), "{proposed}");
     let sent = otto.call(json!({"cmd": "key", "keys": "enter", "as": "user"}));
     assert_eq!(sent["ask_bar"]["said"], "Filing Repair sign-in…", "{}", sent["ask_bar"]);
     let tasks = |o: &Otto| o.call(json!({"cmd": "state"}))["state"]["tasks"]["list"].as_array().cloned().unwrap();
@@ -23752,6 +23756,13 @@ fn a_double_tap_of_cmd_says_anything_into_ask() {
     assert!(dropped["ask_bar"].is_null(), "{}", dropped["ask_bar"]);
     std::thread::sleep(Duration::from_millis(500));
     assert_eq!(std::fs::read_to_string(&count).unwrap().trim(), "2", "a dropped ask reached the router");
+
+    // ⌘⌘ on a proposal drops it.
+    double(30_000);
+    double(32_000);
+    otto.wait_for("another proposal", |o| Some(ask(o)).filter(|a| !a["proposal"].is_null()));
+    let dropped = double(40_000);
+    assert!(dropped["ask_bar"].is_null() && dropped["state"]["dictation"].is_null(), "{}", dropped["ask_bar"]);
     drop(otto);
     for path in [&fixture, &router, &count] {
         let _ = std::fs::remove_file(path);

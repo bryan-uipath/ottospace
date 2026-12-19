@@ -3105,7 +3105,7 @@ export interface Snapshot {
     said: string | null;
     waiting: boolean;
     proposal: Record<string, unknown> | null;
-    keys: { escape: boolean; enter: boolean };
+    keys: { escape: boolean; enter: boolean; send: boolean };
   } | null;
   /** Test runs only: where Ask's card is drawn (`panel`), while Ask is open. Else null. */
   ask_rects: { panel: Rect | null } | null;

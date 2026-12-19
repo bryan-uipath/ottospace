@@ -5855,7 +5855,7 @@ impl Workspace {
             "ask_bar": std::env::var_os("OTTOSPACE_E2E").and_then(|_| {
                 let bar = self.model.ask_bar()?;
                 let keys = self.model.ask_keys();
-                let keys = serde_json::json!({"escape": keys.escape, "enter": keys.enter});
+                let keys = serde_json::json!({"escape": keys.escape, "enter": keys.enter, "send": keys.send});
                 Some(serde_json::json!({"said": bar.said, "waiting": bar.waiting(), "proposal": bar.proposal, "keys": keys}))
             }),
             // Test runs only: where Ask's card is drawn. Null outside a test run.
@@ -6587,6 +6587,11 @@ impl Workspace {
             return cx.stop_propagation();
         }
         self.dictate_card_spent = false;
+        // Ask's panel first: its Esc and ↵ while it has something to answer; a ↵ held reaches nothing.
+        if key.modifiers == Modifiers::default() && self.ask_key(&key.key, window, cx) {
+            self.dictate_card_spent = key.key == "enter";
+            return cx.stop_propagation();
+        }
         // The command card over the terminal with the keyboard takes ↵ and Esc; another key drops it.
         if self.dictate_card_key(&key.key, key.modifiers == Modifiers::default(), window, cx) {
             self.dictate_card_spent = key.key == "enter";
@@ -6596,10 +6601,6 @@ impl Workspace {
             return cx.stop_propagation();
         }
         if key.key == "enter" && key.modifiers == Modifiers::default() && self.dictate_enter(window, cx) {
-            return cx.stop_propagation();
-        }
-        // Ask's panel: its Esc and ↵ while it has something to answer.
-        if key.modifiers == Modifiers::default() && self.ask_key(&key.key, window, cx) {
             return cx.stop_propagation();
         }
         // A bug report covers the window: it takes every key but ⌘ shortcuts.

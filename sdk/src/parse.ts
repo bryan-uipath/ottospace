@@ -3644,9 +3644,11 @@ export function snapshot(value: unknown): Snapshot {
         said: orNull(str)(bar.said, `${at}.said`),
         waiting: bool(bar.waiting, `${at}.waiting`),
         proposal: orNull(fields)(bar.proposal, `${at}.proposal`),
-        keys: ((keys) => ({ escape: bool(keys.escape, `${at}.keys.escape`), enter: bool(keys.enter, `${at}.keys.enter`) }))(
-          fields(bar.keys, `${at}.keys`),
-        ),
+        keys: ((keys) => ({
+          escape: bool(keys.escape, `${at}.keys.escape`),
+          enter: bool(keys.enter, `${at}.keys.enter`),
+          send: bool(keys.send, `${at}.keys.send`),
+        }))(fields(bar.keys, `${at}.keys`)),
       };
     })(o.ask_bar, "ask_bar"),
     ask_rects: orNull((value, at) => ({ panel: orNull(rect)(fields(value, at).panel, `${at}.panel`) }))(
