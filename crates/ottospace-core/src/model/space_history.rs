@@ -16,7 +16,7 @@ pub(crate) struct History {
 impl Model {
     /// Where `steps` goes: back (negative) or forward that many places. None past either end.
     pub fn history_target(&self, steps: i32) -> Option<&Owner> {
-        let list = if steps < 0 { &self.history.back } else { &self.history.forward };
+        let list = if steps < 0 { &self.space_history.back } else { &self.space_history.forward };
         let n = steps.unsigned_abs() as usize;
         (n > 0 && n <= list.len()).then(|| &list[list.len() - n])
     }
@@ -25,7 +25,7 @@ impl Model {
     pub(crate) fn travel(&mut self, steps: i32, effects: &mut Vec<Effect>) {
         let Some(to) = self.history_target(steps).cloned() else { return };
         let here = self.space().clone();
-        let History { back, forward } = &mut self.history;
+        let History { back, forward } = &mut self.space_history;
         let (from, onto) = if steps < 0 { (back, forward) } else { (forward, back) };
         onto.push(here);
         while let Some(passed) = from.pop().filter(|of| *of != to) {
@@ -41,14 +41,14 @@ impl Model {
     pub(crate) fn settle_history(&mut self, was: Owner, travelled: bool) {
         let now = self.space().clone();
         if !travelled && was != now {
-            self.history.back.retain(|of| *of != was);
-            self.history.back.push(was);
-            self.history.forward.clear();
+            self.space_history.back.retain(|of| *of != was);
+            self.space_history.back.push(was);
+            self.space_history.forward.clear();
         }
         let spaces = &self.spaces;
         let shown = |of: &Owner| *of == Owner::Home || spaces.iter().any(|space| space.of == *of && !space.hidden);
         let keep = |of: &Owner| *of != now && shown(of);
-        let History { back, forward } = &mut self.history;
+        let History { back, forward } = &mut self.space_history;
         back.retain(keep);
         forward.retain(|of| keep(of) && !back.contains(of));
         for list in [back, forward] {
@@ -76,14 +76,14 @@ mod tests {
             m.update(Action::SpaceSelect { index });
         }
         assert_eq!(m.space(), &c);
-        assert!(m.history.back.ends_with(&[a.clone(), b.clone()]));
+        assert!(m.space_history.back.ends_with(&[a.clone(), b.clone()]));
         m.update(Action::SpaceHistory { steps: -1 });
         assert_eq!(m.space(), &b);
         // Forward to c, then two back: past b to a, both now ahead.
         m.update(Action::SpaceHistory { steps: 1 });
         assert_eq!(m.space(), &c);
         m.update(Action::SpaceHistory { steps: -2 });
-        assert_eq!((m.space(), &m.history.forward), (&a, &vec![c.clone(), b.clone()]));
+        assert_eq!((m.space(), &m.space_history.forward), (&a, &vec![c.clone(), b.clone()]));
         m.update(Action::SpaceHistory { steps: 2 });
         assert_eq!(m.space(), &c);
         // Past the end: nothing moves.
@@ -93,8 +93,8 @@ mod tests {
         // A new visit forgets forward; a hidden space drops out.
         m.update(Action::SpaceHistory { steps: -1 });
         m.update(Action::SpaceSelect { index: 0 });
-        assert_eq!((m.space(), m.history.forward.is_empty()), (&a, true));
+        assert_eq!((m.space(), m.space_history.forward.is_empty()), (&a, true));
         m.update(Action::SpaceHide { index: Some(1) });
-        assert!(!m.history.back.contains(&b));
+        assert!(!m.space_history.back.contains(&b));
     }
 }

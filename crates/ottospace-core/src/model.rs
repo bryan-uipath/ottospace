@@ -5608,7 +5608,6 @@ pub mod desktop;
 pub mod displays;
 mod filed;
 pub mod focus;
-mod history;
 pub mod inspector_pane;
 pub mod rail;
 pub mod remote;
@@ -5619,6 +5618,7 @@ pub mod remote_city;
 pub mod remote_prs;
 pub mod remote_routines;
 pub mod remote_say;
+mod space_history;
 pub mod spaces;
 pub mod stacks;
 mod tab_name;
@@ -5724,9 +5724,9 @@ pub struct Model {
     /// The workspaces selected, the last one last, each once: where a stray tab goes.
     #[serde(skip)]
     pub(crate) last_spaces: Vec<Owner>,
-    /// The spaces left, to go back and forward to (`history`).
+    /// The spaces left, to go back and forward to (`space_history`).
     #[serde(skip)]
-    pub(crate) history: history::History,
+    pub(crate) space_history: space_history::History,
     /// The folder each task's agent last said it works in (`agent_cwd`).
     #[serde(skip)]
     agent_cwds: Vec<(TaskId, String)>,
@@ -6552,7 +6552,7 @@ impl Default for Model {
             departed: Vec::new(),
             joined_before: Vec::new(),
             last_spaces: Vec::new(),
-            history: history::History::default(),
+            space_history: space_history::History::default(),
             agent_cwds: Vec::new(),
             moving: Vec::new(),
             making: Vec::new(),

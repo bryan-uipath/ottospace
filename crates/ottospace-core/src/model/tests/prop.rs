@@ -3748,7 +3748,7 @@ fn check_reorder(m: &Model) -> Result<(), String> {
 
 /// Back and forward hold spaces on the row (or Home), each once, never the one on show.
 fn check_history(m: &Model) -> Result<(), String> {
-    let (back, forward) = (&m.history.back, &m.history.forward);
+    let (back, forward) = (&m.space_history.back, &m.space_history.forward);
     let all: Vec<&Owner> = back.iter().chain(forward).collect();
     for (at, of) in all.iter().enumerate() {
         ensure!(*of != m.space(), "the space on show {of:?} is in its own history");
@@ -3757,7 +3757,7 @@ fn check_history(m: &Model) -> Result<(), String> {
         ensure!(shown, "{of:?} in the history is not on the row");
     }
     ensure!(
-        back.len() <= crate::model::history::KEPT && forward.len() <= crate::model::history::KEPT,
+        back.len() <= crate::model::space_history::KEPT && forward.len() <= crate::model::space_history::KEPT,
         "history over its cap"
     );
     Ok(())
