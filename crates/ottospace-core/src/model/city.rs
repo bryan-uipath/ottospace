@@ -325,7 +325,11 @@ impl Model {
     /// The tab on show draws its city in a pane: a city pane, or an empty one not offering a window
     /// nor too small for a city (`CitySmall`).
     fn city_shown(&self) -> bool {
-        let draws = |id: PaneId| self.is_empty_pane(id) && !self.offer_waits(id) && !self.city_small.contains(&id);
+        let draws = |id: PaneId| match self.pane(id).map(|pane| &pane.kind) {
+            Some(crate::Kind::City) => true,
+            Some(crate::Kind::Empty) => !self.offer_waits(id) && !self.city_small.contains(&id),
+            _ => false,
+        };
         self.shown_panes().into_iter().any(draws)
     }
 
@@ -2359,6 +2363,11 @@ src/main.rs:9:loop
         assert!(m.city_behind().is_some());
         // Only the shell measures: a client's is refused.
         assert!(m.refusal(&Action::CitySmall { panes: vec![] }, Origin::Socket).is_some());
+        // A city pane, however small, is the tab's city: none behind.
+        m.update(Action::CityPane { axis: Axis::Right });
+        let city = m.focused.unwrap();
+        m.update(Action::CitySmall { panes: vec![small, city] }.sent_by(Origin::System));
+        assert!(m.city_behind().is_none());
     }
 
     /// A conversation pane (`pane_tabs`) lets its tab's city show as a terminal does: at the
