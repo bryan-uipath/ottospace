@@ -92,7 +92,7 @@ def to_app_clock(events):
     lows = [e["us"] - e["heard"] for e in events if "heard" in e]
     highs = [e["us"] - e["r"] for e in events if e["ev"] == "pong"]
     # Each push carries the app's time as it was sent (`window.__sent`).
-    highs += [e["in"] - e["sent"] for e in events if e["ev"] == "p_chat" and e.get("sent")]
+    highs += [e["in"] - e["sent"] for e in events if e["ev"] in ("p_chat", "p_box") and e.get("sent")]
     if not lows or not highs:
         return float("nan")
     low, high = max(lows), min(highs)
