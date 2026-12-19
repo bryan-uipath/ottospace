@@ -19,11 +19,9 @@ presentation, so compare with --no-record. For New Task, rAF is the page's
 animation callback after the DOM update. Page times use the estimated clock offset.
 """
 import argparse
-import json
 import os
 from pathlib import Path
 import runpy
-import subprocess
 import time
 
 chat = runpy.run_path(str(Path(__file__).with_name("chat-latency")))
@@ -34,12 +32,12 @@ def loaded(inst):
     turn = Path(inst.root) / "fixtures/turn1.jsonl"
     turn.write_text(turn.read_text().replace('"_sleep": 8.0', '"_sleep": 180.0'))
     tree = os.path.join(inst.root, "repos", "app")
-    subprocess.run(["git", "init", "-q", tree], check=True)
+    Path(tree).mkdir(parents=True, exist_ok=True)
     for n in range(1500):
         folder = Path(tree) / f"module{n % 40}"
         folder.mkdir(exist_ok=True)
         (folder / f"file{n}.rs").write_text("x" * (200 + n))
-    subprocess.run(["git", "-C", tree, "add", "."], check=True)
+    shot.commit_all(inst.root, "repos/app", stage=True)
     inst.ok({"cmd": "repo_add", "path": tree})
     inst.wait("repo", lambda: inst.state().get("repos_bar"))
     inst.ok({"cmd": "task_new", "line": "record the task fill >app"})
@@ -53,7 +51,8 @@ def loaded(inst):
 
 def git_list(inst, section, rows):
     repo = Path(inst.root).resolve() / "bench-repo"
-    subprocess.run(["git", "init", "-q", "-b", "main", repo], check=True)
+    repo.mkdir()
+    shot.commit_all(inst.root, "bench-repo", stage=True)
     if section == "repos":
         # As in e2e's fake_worktree. Include the main checkout in the requested count.
         for n in range(1, rows):
@@ -208,7 +207,7 @@ def measure(inst, name, count, stress, record):
     inst.wait("post-run frame", lambda: inst.state()["frame"]["number"] > last)
     if record:
         inst.ok({"cmd": "record_stop"})
-    events = [json.loads(line) for line in (Path(inst.root) / "trace.jsonl").read_text().splitlines()]
+    events = chat["read"](Path(inst.root) / "trace.jsonl")
     box = [e for e in events if e["ev"] == "p_box"]
     if box:
         uncertainty = chat["to_app_clock"](box)
