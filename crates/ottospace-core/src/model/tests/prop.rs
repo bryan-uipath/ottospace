@@ -9672,7 +9672,8 @@ fn an_owned_empty_pane_takes_no_folder() {
         Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.into(),
         Action::EditSettings.into(),
         Action::TaskFromLine { line: "b".into(), known: Known::default(), open: false, body: None, by: None }.into(),
-        Action::OpenOwned { kind: Kind::Empty, axis: Axis::Down, cwd: Some("/w/x".into()), owner: 4 }.into(),
+        Action::OpenOwned { kind: Kind::Empty, axis: Axis::Down, beside: None, cwd: Some("/w/x".into()), owner: 4 }
+            .into(),
         Action::Fill { pane: 4, kind: Kind::Terminal }.sent_by(Origin::Socket),
     ])
     .unwrap();
@@ -14033,7 +14034,14 @@ fn seed_840_an_open_onto_an_owned_empty_pane_keeps_its_folder() {
         Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.into(),
         Action::TaskFromLine { line: "flicker".into(), known: Known::default(), open: false, body: None, by: None }
             .into(),
-        Action::OpenOwned { kind: Kind::Empty, axis: Axis::Down, cwd: Some("/code/canvas".into()), owner: 1 }.into(),
+        Action::OpenOwned {
+            kind: Kind::Empty,
+            axis: Axis::Down,
+            beside: None,
+            cwd: Some("/code/canvas".into()),
+            owner: 1,
+        }
+        .into(),
         Action::Focus { pane: 2 }.into(),
         Action::Open { kind: Kind::Terminal, axis: Axis::Down, beside: None }.into(),
     ])

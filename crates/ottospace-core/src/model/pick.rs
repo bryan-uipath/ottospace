@@ -163,10 +163,14 @@ impl Model {
         }
     }
 
-    /// `SplitBeside`: `pane` (a stacked one: its stack's pane drawn) split where its tab is. Gone: nothing.
+    /// `SplitBeside`: `pane` (a stacked one: its stack's pane drawn) split where its tab is. Gone, or
+    /// its workspace closing: nothing.
     pub(super) fn split_beside(&mut self, kind: Kind, axis: Axis, pane: PaneId, effects: &mut Vec<Effect>) {
         let pane = self.shown_of(pane);
         let Some(at) = (0..self.tabs.len()).find(|at| self.leaves_of(*at).contains(&pane)) else { return };
+        if self.closing(&self.tabs[at].space) {
+            return;
+        }
         let place = if at == self.active { Place::Shown(Some(pane)) } else { Place::Behind(at, Some(pane)) };
         drop(self.split_in(place, kind, axis, effects));
     }
