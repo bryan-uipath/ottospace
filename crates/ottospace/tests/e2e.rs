@@ -22124,10 +22124,9 @@ fn a_watched_session_says_so_and_shows_its_edits_as_they_land() {
 }
 
 /// Bug: "why can't i continue this convo?" An earlier ottospace was killed and left its agent
-/// running: it holds the session, with no terminal to quit it in. Take over stops it (launchd's
-/// now, its own session's leader) and goes on with the session here. Both ways an agent runs: under
-/// a shell marked `ottospace-agent` (a command of `agent_commands`), and `exec`ed in its place, the
-/// mark in its environment.
+/// running: it holds the session, with no terminal to quit it in. Take over stops it (recorded in
+/// `<home>/agents`, launchd's now, its own session's leader) and goes on with the session here.
+/// Both ways an agent runs: under its shell (a command of `agent_commands`), and `exec`ed by it.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn take_over_stops_an_agent_an_earlier_ottospace_left_running() {
@@ -22147,19 +22146,24 @@ fn stray_taken_over(exec: bool) {
     let user = json!({"type": "user", "message": {"role": "user", "content": "made-up prompt"},
         "timestamp": "2026-11-13T09:00:00.000Z", "cwd": repo, "sessionId": id});
     std::fs::write(&file, format!("{user}\n")).unwrap();
-    // The stray: its own session's leader, its parent gone (launchd's now), and a `sleep` the
-    // process Claude Code records for the session: the marked shell's child, or the leader itself.
+    // The stray: its own session's leader, recorded by its ottospace, its parent gone (launchd's
+    // now), and a `sleep` the process Claude Code records for the session: the shell's child, or
+    // the leader itself.
+    let settings =
+        json!({"repos": repos_in(&repos), "session_dirs": {"claude": [claude]}, "conversation_view": "native"});
+    let home = user_folder(&format!("stray-{exec}"), &settings.to_string());
     let pid_file = root.join("pid");
     let pid_path = pid_file.to_str().unwrap();
-    let script = format!("sleep 600 & echo $! > '{pid_path}'; wait");
-    let (orphan, arg) = match exec {
-        false => ("fork and exit; POSIX::setsid(); exec '/bin/sh', '-c', @ARGV, 'ottospace-agent'", script.as_str()),
-        true => (
-            "fork and exit; POSIX::setsid(); $ENV{OTTOSPACE_AGENT} = 1; open(F, '>', $ARGV[0]); print F $$; close F; exec 'sleep', '600'",
-            pid_path,
-        ),
+    let record =
+        "fork and exit; POSIX::setsid(); open(A, '>>', shift); print A \"$$ \" . time() * 1000 . \"\\n\"; close A;";
+    let (orphan, run) = match exec {
+        false => (format!("{record} exec '/bin/sh', '-c', @ARGV"), format!("sleep 600 & echo $! > '{pid_path}'; wait")),
+        true => {
+            (format!("{record} open(F, '>', shift); print F $$; close F; exec 'sleep', '600'"), pid_path.to_string())
+        }
     };
-    Command::new("/usr/bin/perl").args(["-MPOSIX", "-e", orphan, arg]).status().unwrap();
+    let agents = home.join("agents");
+    Command::new("/usr/bin/perl").args(["-MPOSIX", "-e", &orphan, agents.to_str().unwrap(), &run]).status().unwrap();
     let holder: i32 = loop {
         if let Some(pid) = std::fs::read_to_string(&pid_file).ok().and_then(|s| s.trim().parse().ok()) {
             break pid;
@@ -22187,9 +22191,6 @@ fn stray_taken_over(exec: bool) {
         format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > '{0}.part' && mv '{0}.part' '{0}'\nexec cat\n", record.display());
     std::fs::write(bin.join("claude"), stand_in).unwrap();
     std::fs::set_permissions(bin.join("claude"), std::fs::Permissions::from_mode(0o755)).unwrap();
-    let settings =
-        json!({"repos": repos_in(&repos), "session_dirs": {"claude": [claude]}, "conversation_view": "native"});
-    let home = user_folder(&format!("stray-{exec}"), &settings.to_string());
     let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_AGENTS_DIR", bin.to_str().unwrap())];
     let otto = Otto::launch_with(&format!("stray-{exec}"), &env);
     otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));

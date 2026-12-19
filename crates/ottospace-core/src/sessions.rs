@@ -45,12 +45,14 @@ pub const ENDED_GRACE_MS: u64 = 2_000;
 pub const ENDED_HELD_MS: u64 = 10_000;
 
 /// A session held by an agent an earlier ottospace started and left running (it ended without
-/// stopping it): no terminal has it, so nobody can quit it there. `group`: its process group.
+/// stopping it): no terminal has it, so nobody can quit it there. `group`: its process group, its
+/// leader started at `started` (milliseconds since 1970), as that run recorded.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Stray {
     pub runner: String,
     pub id: String,
     pub group: u32,
+    pub started: u64,
 }
 
 /// Only the user's Take over stops an earlier ottospace's agent.

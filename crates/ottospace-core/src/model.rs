@@ -5184,6 +5184,7 @@ pub enum Effect {
     /// session over.
     StopStray {
         group: u32,
+        started: u64,
     },
     SaveHiddenSessions {
         hidden: Vec<sessions::Hidden>,
@@ -9265,7 +9266,7 @@ impl Model {
             Action::StrayStop { runner, id } => {
                 let Some(at) = self.strays.iter().position(|s| (&s.runner, &s.id) == (&runner, &id)) else { return };
                 let stray = self.strays.remove(at);
-                effects.push(Effect::StopStray { group: stray.group });
+                effects.push(Effect::StopStray { group: stray.group, started: stray.started });
                 // Its last writes are the stopped agent's (`ours`); whether anything else holds the
                 // session, a read after the stop says, not the listing (`held_elsewhere`).
                 let now = self.now;
@@ -23533,7 +23534,7 @@ mod tests {
     #[test]
     fn take_over_stops_an_agent_an_earlier_ottospace_left_running() {
         let system = |m: &mut Model, action: Action| m.update(action.sent_by(Origin::System));
-        let stray = || sessions::Stray { runner: "claude".into(), id: HELD.into(), group: 42 };
+        let stray = || sessions::Stray { runner: "claude".into(), id: HELD.into(), group: 42, started: 7 };
         let stop = || Action::StrayStop { runner: "claude".into(), id: HELD.into() };
         let read = |held: bool| Action::SessionRead {
             runner: "claude".into(),
@@ -23566,21 +23567,21 @@ mod tests {
         // Never a client's: it stops a process.
         assert_eq!(m.update(stop().sent_by(Origin::Socket)), []);
         // The user's: stopped, then read again; gone on with once nothing holds it. Once only.
-        assert_eq!(m.update(stop()), [Effect::StopStray { group: 42 }, ask(true)]);
+        assert_eq!(m.update(stop()), [Effect::StopStray { group: 42, started: 7 }, ask(true)]);
         assert!(m.stray(&task).is_none());
         assert_eq!(m.update(stop()), []);
         assert_eq!(system(&mut m, read(false)), [resumed(task, "claude", HELD, "/code/app")]);
         // Another process holds it still (a terminal's, or the stop failed): nothing starts.
         let mut m = adopted();
         system(&mut m, Action::SessionStrays { strays: vec![stray()] });
-        assert_eq!(m.update(stop()), [Effect::StopStray { group: 42 }, ask(true)]);
+        assert_eq!(m.update(stop()), [Effect::StopStray { group: 42, started: 7 }, ask(true)]);
         assert_eq!(system(&mut m, read(true)), []);
         // A session no task has: gone on with as itself.
         let mut m = conversations();
         let held = of_session("claude", HELD);
         assert_eq!(started(&mut m, Action::SessionOpen { runner: "claude".into(), id: HELD.into() }), []);
         system(&mut m, Action::SessionStrays { strays: vec![stray()] });
-        assert_eq!(m.update(stop()), [Effect::StopStray { group: 42 }, ask(false)]);
+        assert_eq!(m.update(stop()), [Effect::StopStray { group: 42, started: 7 }, ask(false)]);
         assert_eq!(system(&mut m, read(false)), [resumed(held, "claude", HELD, "/code/app")]);
     }
 

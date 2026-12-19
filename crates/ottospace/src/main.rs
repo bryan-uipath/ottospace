@@ -3010,10 +3010,7 @@ impl Workspace {
                     worktree::start(repo.clone(), branch.clone(), path.clone(), root, *fresh, *restore, done);
                 }
                 Effect::SaveHiddenSessions { hidden } => sessions::hidden_write(hidden),
-                Effect::StopStray { group } => {
-                    strays::stop(*group);
-                    self.strays.again();
-                }
+                Effect::StopStray { group, started } => self.strays.stop(*group, *started),
                 Effect::RoutineVerdictRead { task } => {
                     let run = self.model.tasks.get(*task);
                     let (text, report) = (run.and_then(routines::read_verdict), run.and_then(routines::report_found));
@@ -5026,6 +5023,7 @@ impl Workspace {
         // A watched conversation on show: is its holder an agent an earlier ottospace left?
         let watched = self.model.talk.as_ref().filter(|talk| talk.open).and_then(|talk| self.model.chat(&talk.task));
         let watched = watched.is_some_and(|chat| chat.transcript.watched && !chat.transcript.live);
+        self.strays.note(self.drawer.native.values().map(|native| native.pid()));
         if let Some(strays) = self.strays.poll(watched) {
             self.dispatch(Action::SessionStrays { strays }, Origin::System, window, cx);
             cx.notify();

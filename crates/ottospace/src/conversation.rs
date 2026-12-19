@@ -612,8 +612,6 @@ impl Workspace {
         if let Some(dir) = dir {
             command.current_dir(dir);
         }
-        // Ours, also once its shell `exec`s it: an ottospace that ends unclean finds it (`strays`).
-        command.env(crate::strays::VAR, "1");
         if let Some(task) = subject.task() {
             command.env("OTTOSPACE_TASK", task.to_string());
         }

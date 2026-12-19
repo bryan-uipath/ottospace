@@ -1797,7 +1797,7 @@ const MAKERS: &[Make] = &[
     |g| {
         let stray = |g: &mut Gen| {
             let (runner, id) = g.session();
-            sessions::Stray { runner, id, group: g.rng.below(3) as u32 + 2 }
+            sessions::Stray { runner, id, group: g.rng.below(3) as u32 + 2, started: g.time() }
         };
         Action::SessionStrays { strays: (0..g.rng.below(3)).map(|_| stray(g)).collect() }
     },
@@ -7878,9 +7878,9 @@ impl Run {
                     ensure!(asked && wrote, "{origin:?}'s {action:?} opened task {task}'s report");
                 }
                 // A process is stopped by the user's Take over alone, of a stray last read, once.
-                Effect::StopStray { group } => {
+                Effect::StopStray { group, started } => {
                     let asked = origin == Origin::User && matches!(action, Action::StrayStop { .. });
-                    let read = strays_before.iter().any(|s| s.group == *group);
+                    let read = strays_before.iter().any(|s| (s.group, s.started) == (*group, *started));
                     ensure!(asked && read, "{origin:?}'s {action:?} stopped group {group}");
                 }
                 // The hidden sessions' own file: written only for a hide or an unhide.
