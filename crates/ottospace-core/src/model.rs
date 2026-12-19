@@ -2822,6 +2822,13 @@ pub enum Action {
     AskBarSubmit {
         text: String,
     },
+    /// The dispatcher's answer to ask `id` (`Effect::AskDispatch`), or why none came. Only the shell's.
+    AskBarRouted {
+        id: u64,
+        answer: Result<String, String>,
+    },
+    /// ↵ on the dispatcher's proposal: carried out as the user's. Only the user's.
+    AskBarConfirm,
     /// Start the shown conversation's agent, or go on with its session: the drawer's Resume
     /// session (Start agent), Take over, ↵ in an ended composer. Selecting a conversation (its
     /// row, its rail cell, its tab) never starts one. Only the user's.
@@ -3968,6 +3975,8 @@ impl Action {
             | Action::LayoutUndo
             | Action::AskBarClose
             | Action::AskBarSubmit { .. }
+            | Action::AskBarRouted { .. }
+            | Action::AskBarConfirm
             | Action::SetProjects { .. }
             | Action::SetRoutines { .. }
             | Action::SetRoutineNotes { .. }
@@ -4205,7 +4214,11 @@ impl Action {
             | Action::WindowTile { .. }
             | Action::AppOpen { .. }
             | Action::LayoutUndo => Some(Feature::DesktopTools),
-            Action::AskBarOpen | Action::AskBarClose | Action::AskBarSubmit { .. } => Some(Feature::Ask),
+            Action::AskBarOpen
+            | Action::AskBarClose
+            | Action::AskBarSubmit { .. }
+            | Action::AskBarRouted { .. }
+            | Action::AskBarConfirm => Some(Feature::Ask),
             Action::CurtainDraw { .. }
             | Action::CurtainStir { .. }
             | Action::CurtainPoint { .. }
@@ -5294,9 +5307,16 @@ pub enum Effect {
     OpenApp {
         app: String,
     },
-    /// The user's words from Ask that no local match knew: the dispatcher's (`ask`).
+    /// The user's words from Ask that no local match knew: the dispatcher's (`ask`). `input`: what
+    /// the router is told (`Model::remote_say_input`); its answer comes back as `AskBarRouted { id }`.
     AskDispatch {
-        text: String,
+        id: u64,
+        input: String,
+    },
+    /// A new task the dispatcher filed for Ask: the line, `>repo` first, read by the tags reader,
+    /// then filed as the user's (`TaskFromLine`).
+    AskFile {
+        line: String,
     },
     /// The terminal's visual-mode cursor turns on or off.
     Visual {
@@ -5694,6 +5714,9 @@ pub struct Model {
     /// The Ask panel while open (`ask`). Not in the state yet.
     #[serde(skip)]
     pub(crate) ask_bar: Option<ask_bar::AskBar>,
+    /// Asks sent to the dispatcher so far: the next one's id.
+    #[serde(skip)]
+    ask_bar_asks: u64,
     /// The uid of the main window's display.
     #[serde(skip)]
     pub(crate) main_display: Option<String>,
@@ -6371,6 +6394,7 @@ impl Default for Model {
             displays: Vec::new(),
             desktop: desktop::Desktop::default(),
             ask_bar: None,
+            ask_bar_asks: 0,
             main_display: None,
             on_left: None,
             sidebar_width: crate::sidebar::WIDTH,
@@ -7173,6 +7197,7 @@ impl Model {
             | Action::SessionOpen { .. }
             | Action::TalkStart
             | Action::TaskStop { .. } => Some(agents::USERS_ALONE),
+            Action::HistoryOpen { .. } => Some(crate::history::USERS_ALONE),
             // A paste is of the user's clipboard: only their ⌘V.
             Action::Paste { .. } => Some(clip::USERS_ALONE),
             // A program's copy goes to the clipboard only by the user's answer.
@@ -10575,9 +10600,11 @@ impl Model {
             | Action::WindowTile { .. }
             | Action::AppOpen { .. }
             | Action::LayoutUndo => {}
-            action @ (Action::AskBarOpen | Action::AskBarClose | Action::AskBarSubmit { .. }) => {
-                self.ask_bar_act(action, effects)
-            }
+            action @ (Action::AskBarOpen
+            | Action::AskBarClose
+            | Action::AskBarSubmit { .. }
+            | Action::AskBarRouted { .. }
+            | Action::AskBarConfirm) => self.ask_bar_act(action, effects),
             Action::SetProjects { on, listed } => {
                 self.projects.on = on;
                 self.projects.set(listed);
@@ -15974,6 +16001,8 @@ mod tests {
         Action::AskBarOpen,
         Action::AskBarClose,
         Action::AskBarSubmit { .. },
+        Action::AskBarRouted { .. },
+        Action::AskBarConfirm,
         Action::TalkStart,
         Action::SetProjects { .. },
         Action::SetRoutines { .. },
@@ -16559,6 +16588,8 @@ mod tests {
             Action::AskBarOpen,
             Action::AskBarClose,
             Action::AskBarSubmit { text: "open notes".into() },
+            Action::AskBarRouted { id: 1, answer: Err(text()) },
+            Action::AskBarConfirm,
             Action::TalkStart,
             Action::SetProjects { on: true, listed: Vec::new() },
             Action::SetRoutines { dir: Some("/r".into()), listed: Vec::new(), broken: Vec::new() },
@@ -17383,9 +17414,11 @@ mod tests {
                     Action::DesktopGrant { .. } => Some(desktop::USERS_ALONE),
                     // The samples name windows the desktop does not have.
                     Action::WindowPlace { .. } | Action::WindowTile { .. } => Some(desktop::NO_WINDOW),
-                    Action::AskBarOpen | Action::AskBarClose | Action::AskBarSubmit { .. } => {
+                    Action::AskBarOpen | Action::AskBarClose | Action::AskBarSubmit { .. } | Action::AskBarConfirm => {
                         Some(ask_bar::USERS_ALONE)
                     }
+                    Action::AskBarRouted { .. } if origin == Origin::Socket => Some(ask_bar::SHELLS_ALONE),
+                    Action::HistoryOpen { .. } => Some(crate::history::USERS_ALONE),
                     Action::AgentSendFailed { .. } if origin != Origin::System => Some(chat::RUNNERS_ALONE),
                     Action::AgentEvents { .. } if origin == Origin::Socket => Some(chat::RUNNERS_ALONE),
                     Action::DispatcherJob { .. } if origin != Origin::System => Some(chat::RUNNERS_ALONE),
@@ -27187,9 +27220,11 @@ mod tests {
                     Action::DesktopGrant { .. } => Some(desktop::USERS_ALONE),
                     // The samples name windows the desktop does not have.
                     Action::WindowPlace { .. } | Action::WindowTile { .. } => Some(desktop::NO_WINDOW),
-                    Action::AskBarOpen | Action::AskBarClose | Action::AskBarSubmit { .. } => {
+                    Action::AskBarOpen | Action::AskBarClose | Action::AskBarSubmit { .. } | Action::AskBarConfirm => {
                         Some(ask_bar::USERS_ALONE)
                     }
+                    Action::AskBarRouted { .. } if origin == Origin::Socket => Some(ask_bar::SHELLS_ALONE),
+                    Action::HistoryOpen { .. } => Some(crate::history::USERS_ALONE),
                     Action::AgentSendFailed { .. } if origin != Origin::System => Some(chat::RUNNERS_ALONE),
                     Action::AgentEvents { .. } if origin == Origin::Socket => Some(chat::RUNNERS_ALONE),
                     Action::DispatcherJob { .. } if origin != Origin::System => Some(chat::RUNNERS_ALONE),
