@@ -16959,6 +16959,8 @@ fn the_page_sticks_to_the_bottom_while_streaming_and_an_opened_group_stays_put()
     assert!(lone(&otto) < STEPS, "the fixture ran ahead of the test");
     sticks(&otto, shown);
     otto.wait_for("the turn's end", |o| (page(o)["rows"]["working"] == false).then_some(()));
+    // At rest, a line says how long ago the last message came.
+    otto.wait_for("the said line", |o| (page(o)["rows"]["said"] == true).then_some(()));
     // Its working line gone, the rows settled: two reads alike.
     let rows = otto.wait_for("the rows at rest", |o| {
         let rows = drawn_by_id(o, "chat-row:1:");
