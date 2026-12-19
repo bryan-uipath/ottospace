@@ -1,0 +1,13 @@
+# Native chat with Codex: it asks with an async message (`delivery: "async"`, `questions`) and
+# waits in its turn. A question card, as Claude's; the user's pick goes into the turn and it ends.
+# (Before: the question was plain text and the turn looked busy.)
+{"cmd":"split","kind":"empty"}
+{"cmd":"task_new","line":"add a cache @codex-gpt-6-astra >app"}
+{"cmd":"section","section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"settle":2500}
+{"shot":"asked"}
+{"cmd":"key","keys":"down enter","as":"user"}
+{"settle":1500}
+{"shot":"answered"}

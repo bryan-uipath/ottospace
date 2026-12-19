@@ -16124,6 +16124,78 @@ fn a_codex_conversation_offers_no_btw() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// Codex asks with an async message (`delivery: "async"`, `questions`, as codex-cli 0.179 sent it)
+/// and waits with its turn open: a question card, and the task needs the user. A client's keys and
+/// clicks send nothing; the user's ↓ ↵ goes into the turn as `turn/steer`, and the turn ends.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_codex_question_is_a_card_the_user_answers_into_its_turn() {
+    const THREAD: &str = "019a2b3c-4d5e-7f60-8a9b-0c1d2e3f4a5b";
+    let note = json!({"method": "_fixture", "params": {"note": "Shapes from a codex-cli 0.179.0-alpha.3 probe, 2026-12-18; made-up words."}});
+    let item = json!({"type": "agentMessage", "id": "call-fixture-ask", "text": "Which colour?\n- Blue\n- Green\n- Red",
+        "phase": "final_answer", "delivery": "async",
+        "questions": [{"title": "Which colour?", "options": ["Blue", "Green", "Red"]}]});
+    let turn1 = [
+        note.clone(),
+        json!({"id": 2, "result": {"turn": {"id": "turn-fixture-1", "status": "inProgress", "items": []}}}),
+        json!({"method": "turn/started", "params": {"threadId": THREAD, "turn": {"id": "turn-fixture-1", "status": "inProgress", "items": []}}}),
+        json!({"method": "item/completed", "params": {"threadId": THREAD, "turnId": "turn-fixture-1", "item": item}}),
+        json!({"method": "item/started", "params": {"threadId": THREAD, "turnId": "turn-fixture-1",
+            "item": {"type": "sleep", "id": "call-fixture-sleep", "durationMs": 60000}}}),
+    ];
+    let steer = [
+        note,
+        json!({"id": 3, "result": {"turnId": "turn-fixture-1"}}),
+        json!({"method": "item/completed", "params": {"threadId": THREAD, "turnId": "turn-fixture-1",
+            "item": {"type": "agentMessage", "id": "msg-fixture-2", "text": "Green", "phase": "final_answer"}}}),
+        json!({"method": "turn/completed", "params": {"threadId": THREAD, "turn": {"id": "turn-fixture-1", "status": "completed", "items": []}}}),
+    ];
+    let lines = |all: &[Value]| all.iter().map(Value::to_string).collect::<Vec<_>>().join("\n");
+    let fixtures = [("turn1.jsonl", lines(&turn1)), ("steer.jsonl", lines(&steer))];
+    let (root, record, env) = native_setup("codex-ask", &fixtures, &[]);
+    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ottospace-agents/tests");
+    std::fs::copy(tests.join("fakes/codex"), root.join("bin/codex")).unwrap();
+    std::fs::copy(tests.join("fixtures/codex/thread.jsonl"), root.join("fixtures/thread.jsonl")).unwrap();
+    let otto = launch_env("codex-ask", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "pick a colour @codex-gpt-6-astra >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    let chat = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"].clone();
+    let ask = |o: &Otto| chat(o)["transcript"]["cards"][0]["ask"].clone();
+    let steered = || {
+        std::fs::read_to_string(record.join("stdin"))
+            .unwrap_or_default()
+            .lines()
+            .find(|l| l.contains("turn/steer"))
+            .map(str::to_string)
+    };
+    otto.start_task(1);
+    let card = otto.wait_for("Codex's question card", |o| Some(ask(o)).filter(Value::is_object));
+    let shape = json!({"questions": [{"options": 3, "multi": false, "picked": [], "answered": false}], "cursor": [0, 0], "tabs": 0});
+    assert_eq!(card, shape);
+    let state = otto.call(json!({"cmd": "state"}));
+    assert_eq!(state["needs_you"], 1, "the question needs the user");
+    assert!(!state.to_string().contains("Which colour"), "its words are drawn, never in the state");
+
+    // A client's ↵, number key and click pick and send nothing.
+    otto.call(json!({"cmd": "key", "keys": "2 enter"}));
+    otto.click(at(otto.control("talk:chat-ask:0:1"), 0.5, 0.5), 1);
+    otto.click(at(otto.control("talk:chat-ask-send"), 0.5, 0.5), 1);
+    assert_eq!((ask(&otto), steered()), (shape, None));
+
+    // The user's ↓ ↵: Green, into the turn Codex waits in.
+    otto.user_key("down enter");
+    let line: Value = serde_json::from_str(&otto.wait_for("the steer", |_| steered())).unwrap();
+    assert_eq!(line["params"]["expectedTurnId"], "turn-fixture-1");
+    assert_eq!(line["params"]["input"][0]["text"], "Green");
+    otto.wait_for("the turn to end", |o| {
+        let chat = chat(o);
+        (chat["transcript"]["cards"] == json!([]) && chat["transcript"]["turn"].is_null()).then_some(())
+    });
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// `side_questions` off (the default): a Claude conversation's composer has no "btw", and the
 /// user's ⌘⇧K opens no column.
 #[test]
