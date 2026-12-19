@@ -254,8 +254,8 @@ whether the regression is real and accepted.
 | `crates/ottospace-routines` | Reads routine files (ottobot's skill format) in `~/.ottospace/routines`, read-only, and each cron's next fire. See `docs/ai/routines.md` |
 | `crates/ottospace-link` | Remote workers' link: frames, Noise handshakes, pairing rules, wire messages. Pure; not wired into the app yet. See `docs/ai/remote-workers/plan.md` |
 | `crates/ottospace-worker-core` | A remote worker's rules: policy and its decisions, the job journal's table, leases, pending approvals. Pure; not wired into a worker yet. See `docs/ai/remote-workers/plan.md` |
-| `crates/ottospace-worker` | The remote worker's binary (macOS first): pairing at its console, the dialer, the job journal, the runner under a guard, ending a job's processes, a control socket. Tested over loopback against a small main (`tests/loopback.rs`) |
-| `crates/ottospace-worker-window` | The remote worker's window (GPUI, macOS first): pairing, the policy editor, jobs with Stop, Remove a main, the lock. Talks to the running worker over its control socket |
+| `crates/ottospace-worker` | The remote worker's binary (macOS and Windows): pairing at its console, the dialer, the job journal, the runner under a guard (Windows: a Job Object), ending a job's processes, a control socket (Windows: a named pipe). Tested over loopback against a small main (`tests/loopback.rs`) |
+| `crates/ottospace-worker-window` | The remote worker's window (GPUI, macOS and Windows): pairing, the policy editor, jobs with Stop, Remove a main, the lock. Talks to the running worker over its control socket |
 | `crates/ottospace` | The app: GPUI views, terminal, control socket, `ctl` client. Turns input into `Action`s, carries out `Effect`s. The network only to read the calendar feed (`calendar_ics`), through `/usr/bin/curl`, `https:` only, and the open and closed pull requests of listed GitHub repositories, through the user's `gh` (`repos_prs`; `prs.rs`), read-only, a fixed argv; and, started only by the user, listing the user's repositories and cloning one the user chose, through the user's `gh` (`clone.rs`), each a fixed argv |
 | `sdk/` | TypeScript client for the control socket: [`sdk/README.md`](../sdk/README.md). Tests: `npm test` in `sdk/`, after `cargo build -p ottospace` |
 | `harness/` | Local input test page (`python3 -m http.server 8765 -d harness`) |
@@ -289,7 +289,8 @@ whether the regression is real and accepted.
   scripts/e2e-for --run --wait` on a change that reaches the page (`e2e-for` selects from the diff;
   on a clean checkout it selects none: add the label instead).
 - `.github/workflows/windows.yml`, on pushes to `main` and by hand (`gh workflow run windows.yml
-  --ref <branch>`): `cargo test` of the pure crates on `windows-latest`. Pull requests take none.
+  --ref <branch>`): `cargo test` of the pure crates and the worker's (loopback included) on
+  `windows-latest`, and the worker's window launched and pictured. Pull requests take none.
 - `.github/workflows/app-windows.yml`, by hand: `cargo e2e-apps`, or one test repeated.
 - `.github/workflows/reliability.yml`, nightly and by hand (`repeat`, `test`): `cargo e2e` and
   `cargo e2e-apps` five times each, tallied. The nightly run keeps the issue "Flaky tests", one it
