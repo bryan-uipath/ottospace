@@ -13050,17 +13050,25 @@ fn a_session_opened_before_the_section_closed_resumes_or_says_why_not() {
 }
 
 /// The window's buttons sit at its top left, 80 points wide and as tall as the tab strip (28).
-/// Every rail cell is as tall as a section's header; the first starts where the strip ends.
+/// Every rail cell is 40 tall, the first where the strip ends; a section's header ends on the pane header's line.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn nothing_is_drawn_over_the_window_buttons_with_a_section_or_the_drawer_open_or_not() {
     let otto = Otto::launch("lights");
     otto.call(json!({"cmd": "split", "kind": "empty"}));
     let state = otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
-    // Both rects end inside a 1 pt bottom border: the strip is 40 tall, as the top row, the header 40 like a cell.
-    let (mut strip, mut header) = (rect(&state["strip"]), rect(&state["bar_header"]));
-    (strip[3], header[3]) = (strip[3] + 1.0, header[3] + 1.0);
+    // Both rects end inside a 1 pt bottom border: the strip is 40 tall, as the top row.
+    let (mut strip, header) = (rect(&state["strip"]), rect(&state["bar_header"]));
+    strip[3] += 1.0;
     assert_eq!((header[1], strip[1] + strip[3]), (40.0, 40.0), "header {header:?} under the strip {strip:?}");
+    // The header's foot on the pane header's line (the owner: "uneven with the headers of the tabs").
+    let pane = rect(&state["headers"]["1"]);
+    assert_eq!(header[1] + header[3], pane[1] + pane[3], "header {header:?} beside the pane's {pane:?}");
+    // A second tab: the tab row over the panes, and the header's foot on its line.
+    let tabbed = otto.call(json!({"cmd": "new_tab"}));
+    let (header, row) = (rect(&tabbed["bar_header"]), rect(&tabbed["tabs"][0]));
+    assert_eq!(header[1] + header[3], row[1] + row[3], "header {header:?} beside the tab row {row:?}");
+    otto.call(json!({"cmd": "close_tab"}));
     otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     let clear = |what: &str| {
         let state = otto.call(json!({"cmd": "state"}));
@@ -13075,10 +13083,7 @@ fn nothing_is_drawn_over_the_window_buttons_with_a_section_or_the_drawer_open_or
         };
         for rail in rails {
             let cell = otto.control(rail);
-            assert!(
-                cell[1] >= 40.0 && cell[3] == header[3],
-                "{what}: {rail} at {cell:?}, not {header:?} tall below the strip"
-            );
+            assert!(cell[1] >= 40.0 && cell[3] == 40.0, "{what}: {rail} at {cell:?}, not 40 tall below the strip");
         }
         // Repos, the first cell, joins the strip: no gap, no line of its own.
         if let Some(first) = rails.first() {

@@ -768,8 +768,7 @@ const TRAFFIC_LIGHTS: f32 = 80.;
 const MIN_TAB: f32 = 80.;
 /// The left rail's width.
 const RAIL: f32 = 56.;
-/// Height of every rail cell (left and right) and of the section panel's header: the open cell
-/// and the header end on one line.
+/// Height of every rail cell (left and right).
 const RAIL_CELL: f32 = 40.;
 /// The line over the left rail's foot, with its room above and below.
 const RAIL_DIVIDER: f32 = 17.;
@@ -8088,6 +8087,8 @@ impl Workspace {
             _ => None,
         };
         let header = ui::panel_header(title)
+            // Beside the tab row, its foot on the row's line, not the pane headers' under it.
+            .when(self.space_tabs_shown(), |d| d.h(px(SPACE_TABS)))
             .child(mark(&self.marks, Mark::BarHeader))
             // How many tasks wait for the user.
             .children(Some(self.model.needs_you()).filter(|n| section == Section::Tasks && *n > 0).map(|n| {
@@ -10687,14 +10688,18 @@ Open the conversation (⌘⇧R)"
             .children(report)
     }
 
+    /// The tab row shows: two tabs or more, or one whose name is being typed (Rename Tab).
+    fn space_tabs_shown(&self) -> bool {
+        let renaming = matches!(self.model.mark_input, Some(MarkInput::Tab { .. }));
+        self.model.space_tabs(self.model.space()).len() >= 2 || renaming
+    }
+
     /// The second row: the selected space's tabs, only while it has more than one. The one on
     /// show is underlined in the space's colour. A tab drags onto another tab or a space.
     fn render_space_tabs(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let of = self.model.space().clone();
         let places = self.model.space_tabs(&of);
-        // One tab: no strip, unless its name is being typed (Rename Tab).
-        let renaming = matches!(self.model.mark_input, Some(MarkInput::Tab { .. }));
-        if places.len() < 2 && !renaming {
+        if !self.space_tabs_shown() {
             // Back on this row (e.g. from Home), its tab on show scrolls into view again.
             self.tabs_shown.set(None);
             return None;
