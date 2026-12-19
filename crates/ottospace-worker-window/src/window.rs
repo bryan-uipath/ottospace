@@ -13,7 +13,7 @@ use gpui::{
     TitlebarOptions, Window, WindowBounds, WindowOptions, div, prelude::*, px, rgb, size,
 };
 use ottospace_worker_core::control::{Reply, Req, State};
-use ottospace_worker_core::policy::{Folder, Mode, Policy, Shell};
+use ottospace_worker_core::policy::{Folder, Mode, Policy, Shell, is_alias};
 
 use crate::window::pairing::Pairing;
 
@@ -27,14 +27,25 @@ fn home() -> PathBuf {
     root.join("worker")
 }
 
-/// The running worker's reply; `None` if none runs.
-fn ask(req: &Req) -> Option<Reply> {
-    let mut stream = UnixStream::connect(home().join("control.sock")).ok()?;
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
-    writeln!(stream, "{}", serde_json::to_string(req).ok()?).ok()?;
+/// What the worker's socket gave.
+enum Asked {
+    Reply(Reply),
+    NotRunning,
+    /// It runs, but gave no reply in time (busy stopping jobs, say).
+    NoAnswer,
+}
+
+/// The running worker's reply. Blocking: off the window's thread (`Panel::act`).
+fn ask(req: &Req) -> Asked {
+    let Ok(mut stream) = UnixStream::connect(home().join("control.sock")) else { return Asked::NotRunning };
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(60)));
     let mut line = String::new();
-    BufReader::new(stream).read_line(&mut line).ok()?;
-    serde_json::from_str(&line).ok()
+    let replied = serde_json::to_string(req)
+        .ok()
+        .and_then(|r| writeln!(stream, "{r}").ok())
+        .and_then(|()| BufReader::new(stream).read_line(&mut line).ok())
+        .and_then(|_| serde_json::from_str(&line).ok());
+    replied.map_or(Asked::NoAnswer, Asked::Reply)
 }
 
 /// `ottospace-worker` beside this binary; never one found on `PATH`, which another could plant.
@@ -42,12 +53,14 @@ fn worker() -> std::io::Result<PathBuf> {
     Ok(std::env::current_exe()?.with_file_name("ottospace-worker"))
 }
 
-/// An alias for a folder: its name, made of the characters an alias may have, unique.
+/// An alias for a folder: its name as the policy takes one (`is_alias`), unique. `.config` →
+/// `config`, `my app` → `my-app`, a second `app` → `app-2`.
 fn alias_for(path: &Path, taken: &[Folder]) -> String {
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let base: String =
         name.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') { c } else { '-' }).collect();
-    let base = if base.trim_matches(['-', '.']).is_empty() { "folder".to_string() } else { base };
+    let base: String = base.trim_start_matches(['.', '-']).chars().take(56).collect();
+    let base = if is_alias(&base) { base } else { "folder".to_string() };
     let free = |a: &str| !taken.iter().any(|f| f.alias == a);
     (1..).map(|n| if n == 1 { base.clone() } else { format!("{base}-{n}") }).find(|a| free(a)).unwrap_or(base)
 }
@@ -65,32 +78,61 @@ struct Panel {
     addr: String,
     focus: FocusHandle,
     pairing: Option<Pairing>,
+    /// A worker this window started: reaped, and its early exit told.
+    started: Option<Child>,
 }
 
 impl Panel {
-    fn refresh(&mut self) {
-        self.state = ask(&Req::State).and_then(|r| r.state.map(|s| *s));
+    /// The worker's state, as `ask` read it off the window's thread.
+    fn shown(&mut self, asked: Asked) {
+        match asked {
+            Asked::Reply(r) => self.state = r.state.map(|s| *s),
+            Asked::NotRunning => self.state = None,
+            Asked::NoAnswer => self.said = Some((false, "the worker did not answer; still trying".into())),
+        }
         if let Some(p) = &mut self.pairing {
             p.drain();
         }
+        // A worker started here that exited: why, from its log.
+        if let Some(code) = self.started.as_mut().and_then(|c| c.try_wait().ok().flatten()) {
+            self.started = None;
+            let log = std::fs::read_to_string(home().join("worker.log")).unwrap_or_default();
+            let last = log.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("no log").to_string();
+            self.said = Some((false, format!("the worker exited ({code}): {last}")));
+        }
     }
 
-    fn act(&mut self, req: Req) {
-        self.said = Some(match ask(&req) {
-            Some(r) => (r.ok, r.text),
-            None => (false, "the worker is not running".into()),
-        });
-        self.refresh();
+    /// `req` to the worker off the window's thread; `then` with whether it was done.
+    fn act(&mut self, req: Req, cx: &mut Context<Self>, then: fn(&mut Panel, bool)) {
+        self.said = Some((true, "…".into()));
+        cx.spawn(async move |this, cx| {
+            let asked = cx.background_executor().spawn(async move { ask(&req) }).await;
+            let _ = this.update(cx, |this: &mut Panel, cx| {
+                let (ok, text) = match asked {
+                    Asked::Reply(r) => (r.ok, r.text),
+                    Asked::NotRunning => (false, "the worker is not running".into()),
+                    Asked::NoAnswer => (false, "the worker did not answer in time; it may still be doing it".into()),
+                };
+                then(this, ok);
+                this.said = Some((ok, text));
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn start_worker(&mut self) {
-        self.said = Some(match worker().and_then(|w| Self::spawn_worker(&w).map(|()| w)) {
-            Ok(_) => (true, "worker started".into()),
+        let spawned = worker().and_then(|w| Self::spawn_worker(&w));
+        self.said = Some(match spawned {
+            Ok(child) => {
+                self.started = Some(child);
+                (true, "starting the worker…".into())
+            }
             Err(e) => (false, format!("ottospace-worker: {e}")),
         });
     }
 
-    fn spawn_worker(worker: &Path) -> std::io::Result<()> {
+    fn spawn_worker(worker: &Path) -> std::io::Result<Child> {
         let log = std::fs::OpenOptions::new().create(true).append(true).open(home().join("worker.log"));
         let mut command = Command::new(worker);
         command.arg("run").stdin(Stdio::null());
@@ -99,7 +141,7 @@ impl Panel {
         }
         // Its own group: it outlives this window.
         command.process_group(0);
-        command.spawn().map(drop)
+        command.spawn()
     }
 
     fn policy(&self) -> Option<&Policy> {
@@ -116,13 +158,24 @@ impl Panel {
         }
     }
 
-    fn save(&mut self) {
-        if let Some(d) = self.draft.clone() {
-            self.act(Req::Policy { policy: Some(Box::new(d)) });
-            if self.said.as_ref().is_some_and(|(ok, _)| *ok) {
-                self.draft = None;
-            }
+    fn save(&mut self, cx: &mut Context<Self>) {
+        let Some(d) = self.draft.clone() else { return };
+        // The pairing screen showed the policy as it was: a main must not pair under another.
+        if self.pairing.is_some() {
+            self.said = Some((false, "finish or cancel the pairing first".into()));
+            return;
         }
+        if self.state.as_ref().is_some_and(|s| s.policy == d) {
+            self.draft = None;
+            return;
+        }
+        // Based on its revision: refused if the policy changed meanwhile, never undone.
+        let base = Some(d.rev);
+        self.act(Req::Policy { policy: Some(Box::new(d)), base }, cx, |this, ok| {
+            if ok {
+                this.draft = None;
+            }
+        });
     }
 
     fn add_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -155,6 +208,10 @@ impl Panel {
     }
 
     fn key(&mut self, e: &KeyDownEvent, cx: &mut Context<Self>) {
+        // The address is hidden while a pairing runs: Enter there must not start another.
+        if self.pairing.is_some() {
+            return;
+        }
         let k = &e.keystroke;
         match k.key.as_str() {
             "backspace" => drop(self.addr.pop()),
@@ -239,9 +296,6 @@ impl Panel {
             ));
         } else {
             out = out.child(button("pair-cancel", "Cancel").on_click(cx.listener(|this, _, _, cx| {
-                if let Some(p) = &mut this.pairing {
-                    p.cancel();
-                }
                 this.pairing = None;
                 cx.notify();
             })));
@@ -256,27 +310,25 @@ impl Panel {
         if p.folders.is_empty() {
             out = out.child("No folders: a main can start nothing.");
         }
-        for (i, f) in p.folders.iter().enumerate() {
+        for f in &p.folders {
             let access = if f.write { "read and write" } else { "read only" };
+            // By alias, not position: the list may change between this frame and the click.
+            let (w, rm) = (f.alias.clone(), f.alias.clone());
             out = out.child(
                 row()
                     .child(div().w(px(90.)).child(f.alias.clone()))
                     .child(div().flex_1().min_w(px(0.)).overflow_hidden().text_sm().child(f.path.clone()))
-                    .child(button(format!("w{i}"), access).on_click(cx.listener(move |this, _, _, cx| {
-                        this.edit(|p| p.folders[i].write = !p.folders[i].write);
+                    .child(button(format!("w-{}", f.alias), access).on_click(cx.listener(move |this, _, _, cx| {
+                        this.edit(|p| p.folders.iter_mut().filter(|f| f.alias == w).for_each(|f| f.write = !f.write));
                         cx.notify();
                     })))
-                    .child(button(format!("rm{i}"), "Remove").on_click(cx.listener(move |this, _, _, cx| {
-                        this.edit(|p| drop(p.folders.remove(i)));
+                    .child(button(format!("rm-{}", f.alias), "Remove").on_click(cx.listener(move |this, _, _, cx| {
+                        this.edit(|p| p.folders.retain(|f| f.alias != rm));
                         cx.notify();
                     }))),
             );
         }
-        let shell = match p.shell {
-            Shell::Off => "off",
-            Shell::Ask => "ask (no local prompt yet: refused)",
-            Shell::Allowed => "allowed",
-        };
+        let shell = p.shell.label();
         let mode = match p.mode {
             Mode::Attended => "attended",
             Mode::Dedicated => "dedicated",
@@ -319,7 +371,7 @@ impl Panel {
             .children(editing.then(|| {
                 row()
                     .child(button("save", "Save").on_click(cx.listener(|this, _, _, cx| {
-                        this.save();
+                        this.save(cx);
                         cx.notify();
                     })))
                     .child(button("discard", "Discard").on_click(cx.listener(|this, _, _, cx| {
@@ -346,23 +398,23 @@ impl Render for Panel {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| this.key(e, cx)))
             .child(div().text_xl().child("ottospace worker"));
-        let Some(state) = self.state.clone() else {
-            return root.child("The worker is not running.").child(row().child(
+        let state = self.state.clone();
+        // The lock: app control paused; shell jobs go on.
+        root = root.child(match &state {
+            None => div().child("The worker is not running.").child(row().pt_1().child(
                 button("start", "Start worker").on_click(cx.listener(|this, _, _, cx| {
                     this.start_worker();
                     cx.notify();
                 })),
-            ));
-        };
-        // The lock: app control paused; shell jobs go on.
-        root = root.child(if state.locked {
-            let rest = match state.policy.mode {
-                Mode::Dedicated => "shell jobs go on (dedicated)",
-                Mode::Attended => "nobody is here to answer this screen's questions",
-            };
-            div().text_color(rgb(0xfcd34d)).child(format!("Screen locked: app control paused; {rest}."))
-        } else {
-            div().text_color(rgb(0x86efac)).child("Running. Screen unlocked.")
+            )),
+            Some(state) if state.locked => {
+                let rest = match state.policy.mode {
+                    Mode::Dedicated => "shell jobs go on (dedicated)",
+                    Mode::Attended => "nobody is here to answer this screen's questions",
+                };
+                div().text_color(rgb(0xfcd34d)).child(format!("Screen locked: app control paused; {rest}."))
+            }
+            Some(_) => div().text_color(rgb(0x86efac)).child("Running. Screen unlocked."),
         });
         if let Some((ok, text)) = &self.said {
             root = root.child(div().text_color(if *ok { rgb(0x86efac) } else { rgb(0xfca5a5) }).child(text.clone()));
@@ -394,6 +446,9 @@ impl Render for Panel {
                 ),
             ),
         };
+        // Pairing works without a running worker (a fresh one has no key till it pairs); the rest
+        // is the worker's.
+        let Some(state) = state else { return root };
         // Mains.
         let mut mains = section("Mains");
         if state.mains.is_empty() {
@@ -407,13 +462,14 @@ impl Render for Panel {
             } else {
                 "offline"
             };
-            let which = format!("fp:{}", m.fingerprint);
+            // Its whole key: a fingerprint two mains might share.
+            let which = format!("fp:{}", m.key);
             mains = mains.child(
                 row()
                     .child(div().flex_1().child(format!("{} [fp:{}] {} — {up}", m.name, m.fingerprint, m.addr)))
-                    .child(button(format!("forget-{}", m.fingerprint), "Remove").on_click(cx.listener(
+                    .child(button(format!("forget-{}", m.key), "Remove").on_click(cx.listener(
                         move |this, _, _, cx| {
-                            this.act(Req::Forget { main: which.clone() });
+                            this.act(Req::Forget { main: which.clone() }, cx, |_, _| {});
                             cx.notify();
                         },
                     ))),
@@ -428,21 +484,24 @@ impl Render for Panel {
         for j in &state.jobs {
             let left = j.lease_left.map(|ms| format!(", lease {} s left", ms / 1000)).unwrap_or_default();
             let what = if j.running { format!("running{left}") } else { "ended".into() };
-            let id = j.id.clone();
+            // Two mains' jobs may share an id: the main's key too.
+            let (id, main) = (j.id.clone(), format!("fp:{}", j.main_key));
             jobs = jobs.child(
                 row().child(div().flex_1().child(format!("{} — {} in {} — {what}", j.id, j.main, j.alias))).children(
                     j.running.then(|| {
-                        button(format!("stop-{}", j.id), "Stop").on_click(cx.listener(move |this, _, _, cx| {
-                            this.act(Req::Stop { job: Some(id.clone()) });
-                            cx.notify();
-                        }))
+                        button(format!("stop-{}-{}", j.main_key, j.id), "Stop").on_click(cx.listener(
+                            move |this, _, _, cx| {
+                                this.act(Req::Stop { job: Some(id.clone()), main: Some(main.clone()) }, cx, |_, _| {});
+                                cx.notify();
+                            },
+                        ))
                     }),
                 ),
             );
         }
         if state.jobs.iter().any(|j| j.running) {
             jobs = jobs.child(button("stop-all", "Stop all").on_click(cx.listener(|this, _, _, cx| {
-                this.act(Req::Stop { job: None });
+                this.act(Req::Stop { job: None, main: None }, cx, |_, _| {});
                 cx.notify();
             })));
         }
@@ -466,8 +525,15 @@ pub(crate) fn main() {
             cx.new(|cx| {
                 let focus = cx.focus_handle();
                 window.focus(&focus);
-                let mut panel =
-                    Panel { state: None, draft: None, said: None, addr: String::new(), focus, pairing: None };
+                let mut panel = Panel {
+                    state: None,
+                    draft: None,
+                    said: None,
+                    addr: String::new(),
+                    focus,
+                    pairing: None,
+                    started: None,
+                };
                 // `--pair <host:port>`: a pairing with that main, started at once.
                 let args: Vec<String> = std::env::args().collect();
                 if let [_, flag, addr] = args.as_slice()
@@ -476,18 +542,18 @@ pub(crate) fn main() {
                     panel.addr = addr.clone();
                     panel.pair();
                 }
-                panel.refresh();
-                // Twice a second: the worker's state, and the pairing's output.
+                // Twice a second: the worker's state (read off this thread), and the pairing's output.
                 cx.spawn(async move |this, cx| {
                     loop {
-                        cx.background_executor().timer(Duration::from_millis(500)).await;
+                        let asked = cx.background_executor().spawn(async { ask(&Req::State) }).await;
                         let alive = this.update(cx, |this: &mut Panel, cx| {
-                            this.refresh();
+                            this.shown(asked);
                             cx.notify();
                         });
                         if alive.is_err() {
                             break;
                         }
+                        cx.background_executor().timer(Duration::from_millis(500)).await;
                     }
                 })
                 .detach();
@@ -522,7 +588,25 @@ pub(crate) fn lines_of(child: &mut Child) -> (Option<ChildStdin>, Lines) {
             for line in BufReader::new(err).lines().map_while(Result::ok) {
                 let _ = tx.send(pairing::Line::Err(line));
             }
+            let _ = tx.send(pairing::Line::Done);
         });
     }
     (stdin, rx)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_folders_alias_is_one_the_policy_takes() {
+        let taken = [Folder { alias: "app".into(), path: "/a".into(), write: false, bypass: false }];
+        let long = "x".repeat(80);
+        for (name, want) in
+            [(".config", "config"), ("-tmp", "tmp"), ("my app", "my-app"), ("app", "app-2"), ("...", "folder")]
+        {
+            assert_eq!(alias_for(Path::new(&format!("/h/{name}")), &taken), want);
+        }
+        assert!(is_alias(&alias_for(Path::new(&format!("/h/{long}")), &taken)));
+    }
 }

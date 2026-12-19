@@ -25,6 +25,10 @@ pub(crate) struct Pairing {
     stdin: Option<ChildStdin>,
     lines: Option<super::Lines>,
     error: Option<String>,
+    /// The main `pair` said it paired with: shown once it exits 0.
+    paired: Option<String>,
+    /// Output streams closed: both, and then the outcome is known.
+    closed: u8,
 }
 
 impl Pairing {
@@ -61,30 +65,28 @@ impl Pairing {
             stdin: None,
             lines: None,
             error: None,
+            paired: None,
+            closed: 0,
         }
     }
 
     /// What the child wrote since.
     pub(crate) fn drain(&mut self) {
         let Some(lines) = self.lines.take() else { return };
-        let mut done = false;
         for line in lines.try_iter() {
             match line {
-                Line::Out(text) => {
-                    // Kept in the window's log too.
-                    eprintln!("pair: {text}");
-                    self.read(&text);
-                }
+                Line::Out(text) => self.read(&text),
                 Line::Err(text) => self.error = Some(text.trim_start_matches("ottospace-worker: ").to_string()),
-                Line::Done => done = true,
+                Line::Done => self.closed += 1,
             }
         }
-        if done {
+        // Both streams closed: every line read, the reason included. Paired only if it exits 0.
+        if self.closed == 2 {
             let ok = self.child.as_mut().and_then(|c| c.wait().ok()).is_some_and(|s| s.success());
-            if self.outcome.is_none() {
-                let why = self.error.clone().unwrap_or_else(|| "the pairing ended".into());
-                self.outcome = Some((ok, if ok { "paired".into() } else { why }));
-            }
+            self.outcome = Some(match (&self.paired, ok) {
+                (Some(name), true) => (true, format!("Paired with {name}. A running worker dials it now.")),
+                _ => (false, self.error.clone().unwrap_or_else(|| "the pairing ended".into())),
+            });
         } else {
             self.lines = Some(lines);
         }
@@ -103,9 +105,7 @@ impl Pairing {
         } else if let Some(digits) = line.strip_prefix("Digits: ") {
             self.digits = digits.split_whitespace().next().map(str::to_string);
         } else if let Some(rest) = line.strip_prefix("Paired with ") {
-            let name = rest.split(". ").next().unwrap_or(rest);
-            self.outcome =
-                Some((true, format!("Paired with {name}. The worker dials it once it runs (Start worker).")));
+            self.paired = rest.split(". ").next().map(str::to_string);
         }
     }
 
@@ -150,7 +150,8 @@ mod tests {
         assert_eq!(p.code.as_deref(), Some("4F7K-Q2MZ-8XHC"));
         assert_eq!(p.allows, ["folder app: /work (read only)", "shell: ask (no local prompt yet: refused)"]);
         assert_eq!((p.main.as_deref(), p.digits.as_deref()), (Some("bryans-mac"), Some("482913")));
-        p.read("Allow? [y/N] Paired with bryans-mac. Start the worker: ottospace-worker run");
-        assert!(p.outcome.as_ref().is_some_and(|(ok, text)| *ok && text.starts_with("Paired with bryans-mac.")));
+        p.read("Allow? [y/N] Paired with bryans-mac. A running worker dials it now; else: ottospace-worker run");
+        assert_eq!(p.paired.as_deref(), Some("bryans-mac"));
+        assert!(p.outcome.is_none(), "paired once `pair` exits 0, not on a line");
     }
 }

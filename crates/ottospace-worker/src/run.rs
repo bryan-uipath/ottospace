@@ -3,7 +3,7 @@
 //! socket). Every decision is `ottospace-worker-core`'s: the policy, the journal's table, leases,
 //! approvals. Jobs outlive a connection until their lease runs out.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::{Read, Write};
 use std::net::{Shutdown, TcpStream};
 use std::os::fd::AsRawFd;
@@ -128,6 +128,12 @@ struct Worker<'h> {
     lifeline: i32,
     /// Random per run, in every approval's digest.
     nonce: [u8; 16],
+    /// Reads the console's lock now (`screen::locked`; a test's own in tests).
+    screen: fn() -> bool,
+    /// Mains forgotten this run: never taken back from `mains.json`, even if it kept them.
+    forgotten: BTreeSet<Key>,
+    /// The loop's sender, for dialers of mains paired while it runs.
+    tx: Sender<In>,
 }
 
 pub(crate) fn run(home: &Home) -> Result<(), String> {
@@ -167,19 +173,7 @@ pub(crate) fn run(home: &Home) -> Result<(), String> {
         policy_rev: 0,
     };
     let shared = Arc::new(Mutex::new(Shared { keys, mains, hello }));
-    let mut w = Worker {
-        home,
-        shared: shared.clone(),
-        policy,
-        host: Host { sandbox: false, locked: false, local_ui: false },
-        jobs,
-        journal,
-        approvals: Approvals::default(),
-        live: BTreeMap::new(),
-        conns: BTreeMap::new(),
-        lifeline: fds[0],
-        nonce: home::random(),
-    };
+    let mut w = Worker::new(home, shared.clone(), policy, (journal, jobs), fds[0], crate::screen::locked, tx.clone());
     w.hello_changed();
     w.recover();
     control::serve(home, tx.clone())?;
@@ -191,6 +185,62 @@ pub(crate) fn run(home: &Home) -> Result<(), String> {
     eprintln!("worker running: {} main(s) paired", lock(&shared).mains.len());
     w.serve(&rx);
     Ok(())
+}
+
+impl<'h> Worker<'h> {
+    fn new(
+        home: &'h Home,
+        shared: Arc<Mutex<Shared>>,
+        policy: Policy,
+        (journal, jobs): (Journal, Jobs),
+        lifeline: i32,
+        screen: fn() -> bool,
+        tx: Sender<In>,
+    ) -> Self {
+        let mut w = Self {
+            home,
+            shared,
+            policy,
+            // Locked until read: nothing of app control is open before the first read.
+            host: Host { sandbox: false, locked: true, local_ui: false },
+            jobs,
+            journal,
+            approvals: Approvals::default(),
+            live: BTreeMap::new(),
+            conns: BTreeMap::new(),
+            lifeline,
+            nonce: home::random(),
+            screen,
+            forgotten: BTreeSet::new(),
+            tx,
+        };
+        w.read_lock();
+        w
+    }
+
+    /// Mains paired (`pair`) since this run began: dialed now, not at the next start.
+    fn adopt_mains(&mut self, now: u64) {
+        let mut s = lock(&self.shared);
+        let mut new = Vec::new();
+        for m in self.home.mains() {
+            let key = m.pin.peer;
+            if !m.pin.lapsed(now) && !self.forgotten.contains(&key) && !s.mains.contains_key(&key) {
+                s.mains.insert(key, m);
+                new.push(key);
+            }
+        }
+        drop(s);
+        for main in new {
+            let (shared, tx) = (self.shared.clone(), self.tx.clone());
+            std::thread::spawn(move || dial(main, &shared, &tx));
+        }
+    }
+
+    /// The lock as it is now, not as last polled; a change applied (`lock_changed`).
+    fn read_lock(&mut self) {
+        let locked = (self.screen)();
+        self.lock_changed(locked);
+    }
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -304,7 +354,11 @@ impl Worker<'_> {
         let (mut last_lease, mut last_vitals, mut last_lock) = (0, 0, 0);
         loop {
             match rx.recv_timeout(TICK) {
-                Ok(msg) => self.take(msg),
+                Ok(msg) => {
+                    // Every message meets the lock as it is.
+                    self.read_lock();
+                    self.take(msg);
+                }
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
                 Err(mpsc::RecvTimeoutError::Disconnected) => return,
             }
@@ -316,7 +370,8 @@ impl Worker<'_> {
             }
             if now >= last_lock + 1_000 {
                 last_lock = now;
-                self.lock_changed(crate::screen::locked());
+                self.read_lock();
+                self.adopt_mains(now);
             }
             if now >= last_vitals + VITALS_MS {
                 last_vitals = now;
@@ -759,6 +814,9 @@ impl Worker<'_> {
                 worst
             }
             paths::Files::None => {
+                if station == Station::Apps {
+                    self.read_lock();
+                }
                 let tool = match station {
                     Station::Shell => Tool::Shell,
                     Station::Network => Tool::Network,
@@ -802,21 +860,7 @@ impl Worker<'_> {
     }
 
     fn answer(&mut self, main: Key, a: msg::Answer, now: u64) {
-        // An app tool's answer while locked: never forwarded (`lock_changed` voided it already).
-        if self.approvals.get(a.ticket).is_some_and(|p| p.main == main)
-            && !self.approvals.open(a.ticket, self.host.locked)
-        {
-            self.void(main, a.ticket, "The screen is locked: app control is paused.");
-            return self.reject(main, a.job, Rejection::Stale);
-        }
-        let bound = approvals::Answer {
-            ticket: a.ticket,
-            job: &a.job,
-            digest: &a.digest,
-            policy_rev: a.policy_rev,
-            expires: a.expires,
-        };
-        if self.approvals.answer(Origin::Main(main), &bound, self.policy.rev, now).is_err() {
+        if !self.admits(main, &a, now) {
             return self.reject(main, a.job, Rejection::Stale);
         }
         let Some((ticket, _)) = self.live.get_mut(&(main, a.job.clone())).and_then(|l| l.tickets.remove(&a.ticket))
@@ -834,6 +878,28 @@ impl Worker<'_> {
             ),
         };
         self.input(main, &a.job, Input::Answer { ticket, answer });
+    }
+
+    /// Whether an answer stands, its ticket then spent: bound to its request, and an app tool's
+    /// never while locked (read now: `lock_changed` voids it).
+    fn admits(&mut self, main: Key, a: &msg::Answer, now: u64) -> bool {
+        if self.approvals.get(a.ticket).is_some_and(|p| p.main == main && p.app) {
+            self.read_lock();
+        }
+        if self.approvals.get(a.ticket).is_some_and(|p| p.main == main)
+            && !self.approvals.open(a.ticket, self.host.locked)
+        {
+            self.void(main, a.ticket, "The screen is locked: app control is paused.");
+            return false;
+        }
+        let bound = approvals::Answer {
+            ticket: a.ticket,
+            job: &a.job,
+            digest: &a.digest,
+            policy_rev: a.policy_rev,
+            expires: a.expires,
+        };
+        self.approvals.answer(Origin::Main(main), &bound, self.policy.rev, now).is_ok()
     }
 
     /// The job's process ended: journalled, its approvals void, the main told.
@@ -961,6 +1027,7 @@ impl Worker<'_> {
             let _ = conn.stream.shutdown(Shutdown::Both);
         }
         lock(&self.shared).mains.remove(&main);
+        self.forgotten.insert(main);
         journalled?;
         self.home.update_main(&main, None)?;
         Ok(survivors)
@@ -1042,6 +1109,7 @@ impl Worker<'_> {
                     .map(|(k, m)| MainRow {
                         name: m.name.clone(),
                         fingerprint: home::fingerprint(k),
+                        key: home::hex(k),
                         addr: m.addr.clone(),
                         connected: self.conns.contains_key(k),
                         pending: m.pin.state == PinState::Pending,
@@ -1054,6 +1122,7 @@ impl Worker<'_> {
                     .map(|((main, job), live)| JobRow {
                         id: job.0.clone(),
                         main: s.mains.get(main).map_or_else(|| "?".into(), |m| m.name.clone()),
+                        main_key: home::hex(main),
                         alias: self.jobs.get(main, job).map(|j| j.spec.alias.clone()).unwrap_or_default(),
                         running: live.driver.is_some(),
                         lease_left: live.driver.is_some().then(|| live.lease.left(now, self.policy.offline_limit)),
@@ -1062,11 +1131,19 @@ impl Worker<'_> {
                 let state = Shown { mains, jobs, policy: self.policy.clone(), locked: self.host.locked };
                 Reply { state: Some(Box::new(state)), ..Reply::ok("") }
             }
-            Req::Stop { job } => {
+            Req::Stop { job, main } => {
+                let of = match main.map(|m| home::find_main(lock(&self.shared).mains.values(), &m)).transpose() {
+                    Ok(of) => of,
+                    Err(e) => return Reply::err(e),
+                };
                 let targets: Vec<(Key, JobId)> = self
                     .live
                     .iter()
-                    .filter(|((_, j), l)| l.driver.is_some() && job.as_ref().is_none_or(|want| j.0 == *want))
+                    .filter(|((m, j), l)| {
+                        l.driver.is_some()
+                            && job.as_ref().is_none_or(|want| j.0 == *want)
+                            && of.is_none_or(|of| *m == of)
+                    })
                     .map(|(k, _)| k.clone())
                     .collect();
                 if targets.is_empty() {
@@ -1088,10 +1165,16 @@ impl Worker<'_> {
                     Err(e) => Reply::err(e),
                 }
             }
-            Req::Policy { policy } => {
+            Req::Policy { policy, base } => {
                 let Some(policy) = policy else {
                     return Reply::ok(serde_json::to_string_pretty(&self.policy).unwrap_or_default());
                 };
+                if base.is_some_and(|b| b != self.policy.rev) {
+                    let rev = self.policy.rev;
+                    return Reply::err(format!(
+                        "the policy changed meanwhile (revision {rev}): not saved; edit it again"
+                    ));
+                }
                 // Each folder canonical and a folder, whoever sent it; never in the worker's home.
                 let mut policy = *policy;
                 for f in &mut policy.folders {
@@ -1235,4 +1318,69 @@ pub(crate) fn sweep(home: &Home, token: &str, between: impl FnOnce()) -> Vec<i32
         let _ = std::fs::remove_file(&path);
     }
     survivors
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use super::*;
+
+    static LOCKED: AtomicBool = AtomicBool::new(false);
+
+    fn screen() -> bool {
+        LOCKED.load(Ordering::SeqCst)
+    }
+
+    /// An app approval answered after the screen locked, before any poll saw it: refused, as the
+    /// lock is read at the answer.
+    #[test]
+    fn an_app_answer_meets_the_lock_as_it_is_now() {
+        let dir = std::env::temp_dir().join(format!("ottospace-worker-run-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let home = Home::at(dir.clone());
+        let hello = Hello {
+            pairing: [0; 32],
+            pin: PinState::Pending,
+            version: VERSION,
+            os: "macos".into(),
+            arch: "aarch64".into(),
+            runners: Vec::new(),
+            aliases: Vec::new(),
+            apps: Vec::new(),
+            policy_rev: 0,
+        };
+        let shared =
+            Arc::new(Mutex::new(Shared { keys: Keypair::from_private([7; 32]), mains: BTreeMap::new(), hello }));
+        let opened = Journal::open(&home);
+        let outcome = opened.map(|journal| {
+            let mut w = Worker::new(&home, shared, Policy::default(), journal, -1, screen, mpsc::channel().0);
+            let (main, job) = ([1; 32], JobId("j".into()));
+            let answer = |w: &mut Worker, app: bool| {
+                let pending =
+                    Pending { main, job: job.clone(), digest: [2; 32], policy_rev: w.policy.rev, who: Who::Main, app };
+                let ticket = w.approvals.raise(pending);
+                let a = msg::Answer {
+                    job: job.clone(),
+                    ticket,
+                    digest: [2; 32],
+                    policy_rev: w.policy.rev,
+                    expires: u64::MAX,
+                    answer: msg::Reply::Allow,
+                };
+                w.admits(main, &a, 0)
+            };
+            let unlocked = answer(&mut w, true);
+            LOCKED.store(true, Ordering::SeqCst);
+            // Not polled since: the cache still says unlocked.
+            let stale_cache = !w.host.locked;
+            (unlocked, stale_cache, answer(&mut w, true), answer(&mut w, false))
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+        let (unlocked, stale_cache, app_locked, other_locked) = outcome.unwrap();
+        assert!(unlocked, "unlocked: an app answer stands");
+        assert!(stale_cache);
+        assert!(!app_locked, "locked since the last poll: refused");
+        assert!(other_locked, "a file or shell answer stands while locked");
+    }
 }

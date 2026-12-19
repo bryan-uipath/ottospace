@@ -56,6 +56,17 @@ pub enum Shell {
     Allowed,
 }
 
+impl Shell {
+    /// As the pairing screen and the editor show it: what it does today, not only what it says.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Ask => "ask (no local prompt yet: refused)",
+            Self::Allowed => "allowed (unsandboxed: asked here, so refused for now)",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Mode {
@@ -318,14 +329,7 @@ impl Policy {
         if lines.is_empty() {
             lines.push("no folders".into());
         }
-        lines.push(
-            match self.shell {
-                Shell::Off => "shell: off",
-                Shell::Ask => "shell: ask (no local prompt yet: refused)",
-                Shell::Allowed => "shell: allowed",
-            }
-            .into(),
-        );
+        lines.push(format!("shell: {}", self.shell.label()));
         lines.push(if self.apps.is_empty() { "apps: none".into() } else { format!("apps: {}", self.apps.join(", ")) });
         lines.push(format!("network: {}", if self.network { "on" } else { "off" }));
         lines.push(match self.mode {
@@ -340,15 +344,17 @@ impl Policy {
     }
 }
 
-fn is_alias(alias: &str) -> bool {
+/// An alias a policy takes.
+pub fn is_alias(alias: &str) -> bool {
     (1..=64).contains(&alias.len())
         && !alias.starts_with(['.', '-'])
         && alias.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
 }
 
-/// Absolute, with no `..` (nor, on Windows, a name Win32 rewrites), no NUL.
+/// Absolute, with no `..` (nor, on Windows, a name Win32 rewrites), no control character (a NUL,
+/// or a line break that would forge a line of the pairing screen).
 fn is_plain_absolute(path: &str) -> bool {
-    Path::new(path).is_absolute() && !path.contains('\0') && inside(path, path)
+    Path::new(path).is_absolute() && !path.chars().any(char::is_control) && inside(path, path)
 }
 
 fn never(app: &str) -> bool {
@@ -547,13 +553,14 @@ mod tests {
             f(&mut new);
             new
         };
-        let cases: [fn(&mut Policy); 7] = [
+        let cases: [fn(&mut Policy); 8] = [
             |p| p.apps.push("com.1password.1password".into()),
             |p| p.apps.push("com.apple.systempreferences".into()),
             |p| p.folders[1].alias = "app".into(),
             |p| p.folders[1].alias = "../x".into(),
             |p| p.folders[1].path = at("../etc"),
             |p| p.folders[1].path = "code".into(),
+            |p| p.folders[1].path = at("x\nshell: allowed"),
             |p| p.offline_limit = 0,
         ];
         for case in cases {
