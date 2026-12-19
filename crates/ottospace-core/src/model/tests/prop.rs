@@ -9578,6 +9578,39 @@ fn the_shells_mic_lost_says_the_transcript_hears_the_app_alone() {
     .unwrap();
 }
 
+/// A task's `OpenOwned` of an empty pane kept its folder, a terminal's, so the pane filled as a
+/// terminal started there, not in its tab's checkout (seed 1689). Only a terminal takes it.
+#[test]
+fn an_owned_empty_pane_takes_no_folder() {
+    replay(&[
+        Action::TaskAdd { title: "a".into(), priority: 2, state: State::Running, tab: None, assign: Assign::default() }
+            .into(),
+        Action::TaskAdd {
+            title: "b".into(),
+            priority: 1,
+            state: State::NeedsYou,
+            tab: None,
+            assign: Assign::default(),
+        }
+        .into(),
+        Action::TaskFromLine {
+            line: "fix zoom #canvas >app p1".into(),
+            known: Known::default(),
+            open: false,
+            body: None,
+            by: None,
+        }
+        .into(),
+        Action::Split { axis: Axis::Down, kind: Kind::Terminal }.into(),
+        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.into(),
+        Action::EditSettings.into(),
+        Action::TaskFromLine { line: "b".into(), known: Known::default(), open: false, body: None, by: None }.into(),
+        Action::OpenOwned { kind: Kind::Empty, axis: Axis::Down, cwd: Some("/w/x".into()), owner: 4 }.into(),
+        Action::Fill { pane: 4, kind: Kind::Terminal }.sent_by(Origin::Socket),
+    ])
+    .unwrap();
+}
+
 /// Import Sign-in opened again over its open dialog ends the old import before the new one lists:
 /// the check took that end for one with the dialog left open (seed 525). It is the old one's.
 #[test]
