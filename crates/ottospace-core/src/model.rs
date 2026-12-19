@@ -20456,13 +20456,42 @@ mod tests {
         m.tasks.list[0].repo = None;
         m.tasks.list[0].folder = Some("/routines".into());
         assert_eq!(m.task_worktree(1), None);
+        // In its own folder: nothing to follow, the list not read again.
+        assert!(!agent_in(&mut m, "claude", "/routines/notes").contains(&Effect::ReadRepos));
         agent_in(&mut m, "claude", "/elsewhere");
         assert_eq!(m.task_worktree(1), None);
         agent_in(&mut m, "claude", "/code/app-2/src");
         assert_eq!(m.task_worktree(1), Some("/code/app-2"));
+        // Then another repository's checkout: it follows there too.
+        agent_in(&mut m, "claude", "/code/zed");
+        assert_eq!(m.task_worktree(1), Some("/code/zed"));
+        // Back in its folder: it stays where it last worked, the list not read again.
+        assert!(!agent_in(&mut m, "claude", "/routines").contains(&Effect::ReadRepos));
+        assert_eq!(m.task_worktree(1), Some("/code/zed"));
         // Its session's file is looked for where its agent started: its folder.
         let folder = m.worked_sessions().into_iter().map(|(_, _, dir)| dir).next();
         assert_eq!(folder, Some(Some("/routines".into())));
+    }
+
+    /// A task of no checkout whose agent enters a worktree inside a listed checkout, not listed
+    /// yet: it works in the checkout around it meanwhile, and in the worktree once listed.
+    #[test]
+    fn a_task_of_no_checkout_finds_a_worktree_listed_late() {
+        let mut m = one_task_in_app("claude");
+        m.tasks.list[0].repo = None;
+        m.tasks.list[0].folder = Some("/routines".into());
+        let fresh = "/code/app/wt/fix";
+        assert!(agent_in(&mut m, "claude", fresh).contains(&Effect::ReadRepos));
+        assert_eq!(m.task_worktree(1), Some("/code/app"));
+        let mut repos = branched();
+        repos[0].worktrees.push(repos::Worktree {
+            name: "fix".into(),
+            path: fresh.into(),
+            branch: None,
+            locked: false,
+        });
+        m.update(Action::SetRepos { repos }.sent_by(Origin::System));
+        assert_eq!(m.task_worktree(1), Some(fresh));
     }
 
     /// The owner: "good call on differentiating the subagent worktrees". A sub-agent's worktree is
