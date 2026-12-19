@@ -2504,6 +2504,7 @@ src/main.rs:9:loop
                     reuse: false,
                     at: None,
                     owner: None,
+                    tab: false,
                 },
                 Origin::User,
                 true,
