@@ -15,6 +15,13 @@ opens (§2, "SSH carrier"), Noise inside either way; no third-party relay. The p
 carrier only: whether IT's application control (WDAC, AppLocker, EDR) lets a self-built worker
 spawn shells is open decision 8.
 
+**The worker runs as you** (the owner, 2026-12-19: "Install the worker on the Windows laptop and
+open it. It runs as you. It shows a pairing code. Type it on the Mac and compare the 6 digits."
+The dedicated account was more setup than Orca or herdr; "we can always add more complexity
+later"). Two steps: install and open, then pair. No admin prompt, second account, ACL or setup
+script. The agent reaches what the user's account reaches: the reach of Orca, herdr and T3, which
+IT allows. A dedicated account is deferred (Later).
+
 The owner, 2026-12-17: "I have several machines I'd like to interact with ottospace. For example,
 I have a windows laptop - and it'd be ideal if i could kick off tasks here that run on that
 machine." "Something that can work without a central server but can be secure even on untrusted
@@ -39,8 +46,8 @@ Linux machine."
    CA, no bearer token. Trust never rests on the network.
 5. **Policy is a ceiling only the worker's local user changes.** Nothing from the main raises it.
    Each capability says what enforces it on each OS; what nothing enforces is refused or asked
-   locally, and the worker says which. Where the agent runs as the account that holds the policy
-   (Windows, dedicated, §5), the ceiling is what that account's ACLs reach, and the note says so.
+   on the main, and the worker says which. Without an OS sandbox (Windows now; macOS until slice
+   7) nothing confines a granted shell to the folders: §5 says so plainly.
 6. **A worker's events are `Origin::Worker(id)`,** never `User`, `Socket` or `System`: status, and
    events of the jobs assigned to it, nothing else. Pairing, removal and assignment are the
    user's acts alone.
@@ -96,11 +103,11 @@ an `op` the worker journals: a retry after a reconnect is applied once.
 resent. A gap too old gets `Snapshot`, and the drawer marks the gap.
 
 **Leases.** `Renew` keeps each job. Disconnected, a job runs on until `offline_limit` (policy;
-1 h attended, 8 h dedicated), then is interrupted and killed. The worker row shows the lease
+1 h by default), then is interrupted and killed. The worker row shows the lease
 left (*amended*). A waiting approval is never answered by time.
 
 **State.** Main: tasks, cards, routing, the worker list, its own key and the pins. Worker:
-checkouts, session files, CLI logins (never forwarded), policy, pins, journal, audit log. Work
+checkouts, session files, the user's CLI logins (reused, never forwarded: §2), policy, pins, journal, audit log. Work
 comes back as a branch or a pull request.
 
 **Crates.**
@@ -156,7 +163,17 @@ executables.
 - **Keys.** macOS Keychain (`WhenUnlockedThisDeviceOnly`), Windows DPAPI (user scope), Linux Secret
   Service, or on a headless box `systemd-creds` sealed to its TPM. No secure store: the worker
   stays offline and says why (*amended*: no 0600 file).
-  A Mac Mini needs a logged-in session, which the overlay needs anyway (open decision 4).
+- **Starts at login,** in the user's session, per user, no admin: a LaunchAgent on macOS, an
+  `HKCU\…\Run` value on Windows. A checkbox on first run, on by default; removable in the window.
+- **Logins: the user's own.** A job's CLI keeps a config folder of the worker's (so the user's
+  allow rules, hooks, skills and MCP servers never pass the policy), seeded with only the sign-in:
+  Claude Code's OAuth access token, read at each start from where `claude` keeps it (macOS: the
+  Keychain item `Claude Code-credentials`, through `/usr/bin/security`; Windows and Linux:
+  `.credentials.json` in its config folder) and given as `CLAUDE_CODE_OAUTH_TOKEN`. Never its
+  refresh token (a copy that refreshes would sign the user out) nor the item's other entries (MCP
+  servers' tokens). An expired one (8 h after `claude` last ran there) refuses the job and says to
+  run `claude` once; `ottospace-worker login claude` signs the worker in on its own instead. `git`
+  and `gh` run as the user, their credential helpers as they are.
 
 ## 3. Pairing
 
@@ -233,41 +250,33 @@ Sealed on the worker, edited only in its window; `Policy::decide` refuses every 
 | Setting | Default |
 |---|---|
 | `folders [{alias, path, write}]` | none |
-| `shell`: off / ask locally / allowed | ask locally |
+| `shell`: off / ask (each command on the main) | ask |
 | `apps`: an allowlist (never password managers or system settings) | none |
 | `network` for the agent's children | on |
-| `mode`: attended / dedicated | attended |
 | `bypass` (honour `bypassPermissions`), per folder | off |
 | `offline_limit` | 1 h |
 
-Attendance and bypass are separate switches: running with nobody there grants no tool.
+Folders are the user's picks. **Windows confines nothing to them:** the agent runs as the user,
+and no OS limit holds a folder. What holds is the policy's path checks on each file request
+(inside the job's folder, never the worker's own files), the CLI's confinement (its tools listed,
+no settings, hooks, skills or MCP of the user's), and the main's approvals: each command, each
+write. A command the user allows reaches what the account reaches.
 
 | Capability | macOS | Linux | Windows |
 |---|---|---|---|
-| Folders | Seatbelt | Landlock or bubblewrap | Attended (the owner's account): aliases only, *account-wide*, `write: false` refused. Dedicated: NTFS ACLs set from an admin account; `write: false` by ACL |
-| Shell `allowed` | Inside Seatbelt | Inside the sandbox | Attended: explicit *account-wide* mode, each command asked locally. Unattended: the dedicated account only (below; the owner, 2026-12-18) |
-| `bypass` | Inside Seatbelt | Inside the sandbox | Attended: refused. Dedicated: within the account's ACLs |
+| Folders | Seatbelt (slice 7); until then path checks | Landlock or bubblewrap | Path checks only, *account-wide*. Read and write: `write: false` not offered |
+| Read-only folder | Path checks, with the shell off; Seatbelt later | The sandbox | Not offered |
+| Shell `ask` | Each command on the main; inside Seatbelt from slice 7 | Inside the sandbox | Each command on the main, *account-wide* |
+| Shell `allowed` (unasked) | Inside Seatbelt | Inside the sandbox | Refused |
+| `bypass` | Inside Seatbelt | Inside the sandbox | Refused |
 | Network off | Seatbelt | A network namespace (bubblewrap `--unshare-net`): Landlock before ABI v10 leaves UDP open | Refused (*amended*: not offered unenforced) |
 | App control | The allowed app, whole | Same | Same |
 
-**The dedicated Windows account** (the owner, 2026-12-18; reviewed):
-
-- Local, non-admin, no Entra or domain identity, no corporate resources of its own. Its folders
-  are checkouts made for it, never the owner's working trees. Its CLI logins are its own.
-- **The boundary is the account, not the policy.** The worker and the agent run as it, so an
-  unattended shell can read and rewrite the policy, the pins, the Noise key (DPAPI user scope
-  hides nothing from the same user) and the CLI logins, and persist. What holds: the ACLs set from
-  an admin account (what it can reach at all) and the Job Object (every process it starts ends
-  with the job). Accepted for v1 and shown in the worker's detail; the worker's state under a
-  second principal is open decision 7.
-- **Auto-login** stores the account's password (LSA secret) and leaves an unlocked desktop that
-  holds its CLI logins: the machine sits where only the owner reaches it. A managed lock-at-logon
-  policy locks it; *Paused while locked* applies to app control only, shell jobs run on.
 - A restriction the OS cannot enforce is refused, not shown as on (*amended*).
 - The worker checks the runner's effective configuration (project MCP servers and plugins really
   off) before it advertises a restricted capability (*amended*).
-- Approvals: `Deny` is answered on the worker; `AskLocal` raises the robot (headless: denied);
-  `AskMain` is the drawer's card.
+- Approvals: `Deny` is answered on the worker; `AskMain` is the drawer's card. `AskLocal` (the
+  robot asks) is Later: until then nothing is asked locally.
 
 ## 6. The worker's overlay
 
@@ -375,7 +384,8 @@ Built first on the Mac, on a web pane's acts, before any worker exists (slice 2b
 | A scan of a café LAN | The worker: no port. The main: a handshake, within the limits of §2 |
 | Flooding the main's listener | Bounded work; pairing and reconnecting can be denied while it lasts |
 | Interrupted pairing | Pending pins reconcile against the same hash, or both are discarded |
-| A compromised main, or an injected agent | The policy's ceiling, as §5 enforces it. On a dedicated Windows account with shell: the account's reach (its ACLs), not the policy |
+| A compromised main, or an injected agent | The policy's ceiling, as §5 enforces it; a command the main's user allows: the user's account's reach (no sandbox yet; none on Windows) |
+| An agent reads the worker's sign-in | It runs as the user, who already holds it: an access token, 8 h at most; never the refresh token |
 | A compromised worker | Lies about its own jobs; sees their prompts. Over the SSH carrier: the main's listener port, no shell |
 | A stolen SSH forwarding key | The listener's port on loopback; still needs a pinned Noise key |
 
@@ -418,10 +428,10 @@ them. Pull requests take no Windows runner; main's run does, from slice 3.
 4a. **Worker over loopback** (macOS): policy, journal, leases, `stop` and `forget`; a minimal local
    window: pairing screen, grants shown, policy editor, Stop, revocation, lock handling. Stop,
    lease expiry and a worker crash proven to end every descendant before any job runs.
-4b. **Windows port of the worker:** the dedicated account and its ACLs, Job Objects, Windows
-   paths, DPAPI, the same window.
+4b. **Windows port of the worker, running as you:** Job Objects, Windows paths, DPAPI, start at
+   login, the user's Claude sign-in, the same window.
 5. **Main:** listener (and the SSH carrier), pairing, the Workers tool. A first task on the Windows
-   laptop, attended (local approvals exist from 4a).
+   laptop, its approvals on the main.
 6. **The worker's overlay** (Windows first): robot, strip, kill switch, the ghost cursor's worker
    drawer. Then routines: `machine:`, arming, artifacts.
 7. **macOS and Linux workers:** Seatbelt, Landlock or bubblewrap, their overlays. Then app
@@ -431,19 +441,23 @@ them. Pull requests take no Windows runner; main's run does, from slice 3.
 
 1. ~~Is the Windows laptop company-managed?~~ Decided 2026-12-18: yes, work machines on both
    ends; carrier by precedent (see Scope).
-2. ~~A dedicated Windows user or VM for unattended runs?~~ Decided 2026-12-18: a dedicated
-   Windows user; attended runs ask locally.
+2. ~~A dedicated Windows user or VM for unattended runs?~~ Superseded 2026-12-19: the worker
+   runs as you; a dedicated user is Later.
 3. **Schedules held by the worker,** so routines fire with the main asleep. Recommended: later,
    on the Mac Mini, by an explicit transfer.
-4. ~~A dedicated worker after a reboot.~~ Decided 2026-12-18: auto-login (no Mac Mini yet). Where
-   the organisation enforces FileVault (or BitLocker pre-boot PIN), auto-login is unavailable and
-   the worker waits for someone to log in.
+4. ~~A dedicated worker after a reboot.~~ Superseded 2026-12-19: the worker starts at the user's
+   login, in their session (§2); auto-login is Later, with the dedicated user.
 5. **Diffs in the review pane.** Recommended: branches and pull requests only, at first.
 6. **One link crate for devices too?** `remote-devices` §3 plans the same Noise framing in
    `ottospace-remote`. Recommended: devices reuse `ottospace-link`'s frames when they are built.
-7. **The worker's state under a second principal** (a Windows service account holding policy,
-   pins and the key; the agent as the dedicated user), so an unattended shell cannot rewrite its
-   own ceiling. Recommended: after slice 5, once a first task runs; needs a service install.
+7. ~~The worker's state under a second principal.~~ Later, with the dedicated user.
 8. **IT's application control.** Whether WDAC, AppLocker or the EDR lets an unsigned, self-built
-   `ottospace-worker.exe` spawn shells, and allows a local auto-login account. Recommended: ask
+   `ottospace-worker.exe` spawn shells. Recommended: ask
    before slice 4b; code signing if required.
+
+## Later
+
+- **A dedicated account** (hardened mode): the agent as a local non-admin user whose NTFS ACLs,
+  set from an admin account, hold read-only folders; auto-login; the worker's state under a second
+  principal; an 8 h offline limit. Its code is on #1176's branch (`remote-workers-worker-acl`).
+- **Local approvals** (`AskLocal`): the robot asks on the worker.
