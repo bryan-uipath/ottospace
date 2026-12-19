@@ -16,6 +16,9 @@ pub const OFFLINE_LIMIT: u64 = HOUR;
 /// The longest `offline_limit` the editor takes.
 pub const MAX_OFFLINE_LIMIT: u64 = 24 * HOUR;
 
+/// `Policy::lines`' line for `main_approves_shell`: the pairing screen shows it as a box.
+pub const SHELL_BY_MAIN: &str = "Let the Mac approve shell commands. They run as you, with your account's access.";
+
 /// The one permission mode a job may name: `bypassPermissions`.
 pub const BYPASS: &str = "bypass";
 
@@ -329,9 +332,7 @@ impl Policy {
         lines.push(
             match self.shell {
                 Shell::Off => "shell: off",
-                Shell::Ask if self.main_approves_shell => {
-                    "Let the Mac approve shell commands. They run as you, with your account's access."
-                }
+                Shell::Ask if self.main_approves_shell => SHELL_BY_MAIN,
                 Shell::Ask => "shell: each command asked here",
                 Shell::Allowed => "shell: allowed",
             }
