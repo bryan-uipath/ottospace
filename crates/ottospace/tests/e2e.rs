@@ -1814,9 +1814,18 @@ fn a_long_repos_list_keeps_each_name_over_its_checkouts() {
         }
     }
 
-    // List mode (the user's opening gave it the keyboard) starts on the first checkout and walks
-    // the names too: the worktree is the seventh row, and ↵ opens it.
-    let reply = otto.call(json!({"cmd": "key", "keys": "j j j j j"}));
+    // A row outside the clip still has bounds for keyboard reveal. Jump there and back.
+    assert_eq!(reply["state"]["list"], 1);
+    otto.user_key("shift-g");
+    otto.wait_for("last checkout in view", |o| {
+        let state = o.drawn();
+        let (track, _, _) = scrollbar(&state, "repos")?;
+        let row = rect(&state["repos_bar"][39]["rows"][0]["row"]);
+        (row[1] >= track[1] - 1.5 && row[1] + row[3] <= track[1] + track[3] + 1.5).then_some(())
+    });
+    otto.user_key("g g");
+    // The first heading is row zero, the worktree row six.
+    let reply = otto.call(json!({"cmd": "key", "keys": "j j j j j j"}));
     assert_eq!((reply["mode"].as_str(), reply["state"]["list"].as_u64()), (Some("list"), Some(6)));
     let reply = otto.call(json!({"cmd": "key", "keys": "enter"}));
     assert_eq!(reply["state"]["panes"][0]["cwd"], at("zoom"));
@@ -16257,8 +16266,10 @@ fn a_waiting_tasks_cards_are_lines_under_its_row() {
     // A line each, and `+2 more`. Start agent's row closed the section: the user opens it again,
     // and Esc in its list gives the keyboard back to the conversation.
     otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    let task = otto.control("task:1");
     for at in 0..3 {
-        assert!(otto.control_opt(&format!("task-pending:1:{at}")).is_some(), "line {at}");
+        let line = otto.control(&format!("task-pending:1:{at}"));
+        assert!(line[1] >= task[1] && line[1] + line[3] <= task[1] + task[3], "line {at} outside task");
     }
     otto.user_key("escape");
     // ⇥ on the card: the line follows the question on show.
@@ -28844,6 +28855,14 @@ fn list_mode_brings_a_task_heading_back_into_view() {
         otto.wait_for(&format!("row {want}"), |o| (o.drawn()["state"]["list"] == want).then_some(()));
     }
     otto.wait_for("the heading shown", |o| top(o).filter(|y| *y >= track[1] - 1.5).map(|_| ()));
+    // Jump directly to a row outside the clip. Its controls must be built on reveal.
+    otto.user_key("shift-g");
+    let last = otto.wait_for("last task selected", |o| {
+        let state = o.drawn();
+        (state["state"]["list"] == 40).then_some(state["tasks_bar"]["sections"][0]["rows"][39]["id"].as_u64()?)
+    });
+    let row = otto.control(&format!("task:{last}"));
+    assert!(row[3] >= 25. && row[1] + row[3] <= track[1] + track[3] + 1.5, "{row:?}");
 }
 
 #[test]
