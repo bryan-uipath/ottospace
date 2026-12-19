@@ -934,6 +934,10 @@ mod tests {
         m.update(Action::RowMenuChoose { index: Some(1) });
         let task = m.tasks.get(1).cloned().expect("task 1");
         assert_eq!((m.row_menu(), task.snoozed_until()), (None, Some(10_000 + 3 * 3_600_000)));
+        // Done while it is open: it offers nothing, so it closes.
+        m.update(Action::RowMenu { row: MenuOf::RowSnooze(2), dots: None, keys: false });
+        m.update(Action::TaskSetState { id: 2, state: crate::tasks::State::Done }.sent_by(Origin::Socket));
+        assert_eq!(m.row_menu(), None);
     }
 
     /// Idle, waiting on work of its own (a background review): Snooze waits for its next turn's end.

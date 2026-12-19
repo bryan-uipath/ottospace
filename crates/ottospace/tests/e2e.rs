@@ -3632,11 +3632,12 @@ fn the_tasks_section_lists_what_needs_you_then_what_runs_then_what_waits() {
     assert_eq!((&reply["tasks_bar"]["undo"], bar(&reply)[1].clone()), (&json!(null), section("running", &[2])));
     // A click on Snooze opens its times; 1 hour snoozes. Left alone, the offer goes after a few
     // seconds; the move stays.
-    let reply = press("task-snooze:2");
+    let user_press = |id: &str| -> Value { otto.user_click(at(otto.control(id), 0.5, 0.5)) };
+    let reply = user_press("task-snooze:2");
     let items: Vec<&str> =
         reply["row_menu"]["items"].as_array().unwrap().iter().filter_map(|i| i["item"].as_str()).collect();
     assert_eq!(items, ["snooze_hour", "snooze_3_hours", "snooze_tomorrow"]);
-    let reply = press("row-menu:0");
+    let reply = user_press("row-menu:0");
     assert_eq!(reply["tasks_bar"]["undo"], "Snoozed");
     otto.wait_for("the offer to undo to go", |o| {
         o.call(json!({"cmd": "state"}))["tasks_bar"]["undo"].is_null().then_some(())

@@ -284,6 +284,11 @@ pub fn menu_key(key: &str) -> Action {
 }
 
 impl Model {
+    /// Whose menu is open, without building its items.
+    pub fn row_menu_of(&self) -> Option<&MenuOf> {
+        self.row_menu.as_ref().map(|menu| &menu.row)
+    }
+
     /// The open menu and its items.
     pub fn row_menu(&self) -> Option<(&RowMenu, Vec<Item>)> {
         self.row_menu.as_ref().map(|menu| (menu, self.menu_items(&menu.row)))
@@ -346,7 +351,7 @@ impl Model {
                 return SNOOZE_FOR.into_iter().map(Item::Snooze).collect();
             }
             MenuOf::Snooze(_) => &[],
-            MenuOf::RowSnooze(id) if self.tasks.get(*id).is_some() => {
+            MenuOf::RowSnooze(id) if self.tasks.get(*id).is_some_and(|task| task.undone()) => {
                 return ROW_SNOOZE_FOR.into_iter().map(Item::Snooze).collect();
             }
             MenuOf::RowSnooze(_) => &[],

@@ -8818,7 +8818,7 @@ impl Workspace {
         // Over the end of the title line, on the row's own colour: hidden, they take no room from it.
         // No Start or Show: a click on the row opens its conversation. Hold is `h` in list mode.
         // Shown while its Snooze menu is open, under it.
-        let snoozing = self.model.row_menu().is_some_and(|(menu, _)| menu.row == MenuOf::RowSnooze(id));
+        let snoozing = self.model.row_menu_of() == Some(&MenuOf::RowSnooze(id));
         let actions = words::words("task-row", selected || snoozing).top(px(3.5)).right(px(room)).children(
             row.group.row_actions().iter().map(|action| match action {
                 RowAction::Snooze => button("task-snooze", "Snooze ▾", "For a time · S: 1 hour"),
