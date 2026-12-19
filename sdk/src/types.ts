@@ -3425,17 +3425,42 @@ export interface EvidenceRow {
   /** The checkout had uncommitted changes then. */
   dirty: boolean;
   at: number;
+  /** What it is of: a newer of its kind, subject and role replaces it. Null: its file's name. */
+  subject: string | null;
+  role: EvidenceRole | null;
+  /** `tests`: the counts read from its log; null: none read. */
+  verdict: EvidenceVerdict | null;
   /** Listed only: against the checkout's tracked files now. */
   status?: EvidenceStatus;
 }
 
-export type EvidenceKind = "tests" | "screenshot" | "demo";
+export type EvidenceKind = "tests" | "screenshot" | "demo" | "html" | "snippet";
+export type EvidenceRole = "before" | "after";
 export type EvidenceStatus = "current" | "stale" | "missing" | "unknown";
+export type EvidencePlace = "shown" | "held" | "hidden" | "stale" | "missing";
 
-/** `task_evidence`'s reply with `path`: what was kept. */
+export interface EvidenceVerdict {
+  passed: number;
+  failed: number;
+}
+
+/** What the task's brief shows of its evidence, by `n`. */
+export interface EvidenceShelf {
+  /** One `n`, or a pair's before and after. */
+  see: number[];
+  check: number | null;
+  /** The check's verdict has failures. */
+  failing: boolean;
+  understand: number | null;
+  snippet: number | null;
+  /** How many of the newest of their subject are stale. */
+  stale: number;
+}
+
+/** `task_evidence`'s reply with `path` or `text`: what was kept, and where it landed. */
 export interface EvidenceAttachReply {
   ok: true;
-  evidence: EvidenceRow;
+  evidence: EvidenceRow & { shelf: EvidencePlace; replaced: number[] };
 }
 
 /** `task_evidence`'s reply without `path`: the task's, each with its status. */
@@ -3445,6 +3470,7 @@ export interface EvidenceListReply {
   /** The checkout's `HEAD` now; null: none. */
   head: string | null;
   evidence: EvidenceRow[];
+  shelf: EvidenceShelf;
 }
 
 /** `task_new`'s reply. */

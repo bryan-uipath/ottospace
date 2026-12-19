@@ -110,6 +110,7 @@ import type {
   EvidenceAttachReply,
   EvidenceListReply,
   EvidenceKind,
+  EvidenceRole,
   TaskReply,
   TaskState,
   TypeArgs,
@@ -198,6 +199,9 @@ export function taskPass(): string | undefined {
   }
   return /^[0-9a-fA-F]{32}$/.test(text) ? text : "0".repeat(32);
 }
+
+/** What attaching any evidence takes beside its source. */
+type EvidenceAttach = { id?: number; summary: string; subject?: string; role?: EvidenceRole };
 
 export class Client {
   private readonly transport: Transport;
@@ -464,16 +468,18 @@ export class Client {
   }
   /**
    * With `path`: attaches that file (absolute, in the task's checkout or `$TMPDIR`) as the task's
-   * evidence; ottospace keeps a copy and the checkout's commit. Without: lists the task's,
-   * each with its status against the checkout's tracked files now. A task's agent names no `id`.
+   * evidence; a `snippet` is its `text` instead. ottospace keeps a copy and the checkout's commit;
+   * the reply says where it landed on the task's shelf. Without either: lists the task's, each with
+   * its status against the checkout's tracked files now, and the shelf. A task's agent names no `id`.
    */
-  taskEvidence(args: { id?: number; path: string; kind: EvidenceKind; summary: string }): Promise<EvidenceAttachReply>;
-  taskEvidence(args?: { id?: number; path?: never; kind?: never; summary?: never }): Promise<EvidenceListReply>;
+  taskEvidence(args: EvidenceAttach & { path: string; kind: Exclude<EvidenceKind, "snippet">; text?: never }): Promise<EvidenceAttachReply>;
+  taskEvidence(args: EvidenceAttach & { kind: "snippet"; text: string; path?: never }): Promise<EvidenceAttachReply>;
+  taskEvidence(args?: { id?: number; path?: never; text?: never; kind?: never; summary?: never }): Promise<EvidenceListReply>;
   async taskEvidence(
-    args: { id?: number; path?: string; kind?: EvidenceKind; summary?: string } = {},
+    args: Partial<EvidenceAttach> & { path?: string; text?: string; kind?: EvidenceKind } = {},
   ): Promise<EvidenceAttachReply | EvidenceListReply> {
     const reply = await this.send({ cmd: "task_evidence", ...args });
-    return args.path === undefined ? evidenceListReply(reply) : evidenceAttachReply(reply);
+    return args.path === undefined && args.text === undefined ? evidenceListReply(reply) : evidenceAttachReply(reply);
   }
   /** Makes a task of a session listed under Sessions (`sessions_bar.rows`). */
   sessionAdopt(args: { runner: SessionRunner; id: string }): Promise<Snapshot> {

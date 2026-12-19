@@ -454,21 +454,33 @@
     },
     {
       "name": "task_evidence",
-      "description": "Attach a test log, screenshot or demo to your task; no path lists it.",
+      "description": "Attach proof: before/after shots, test log, HTML diagram; none lists.",
       "inputSchema": {
         "type": "object",
         "properties": {
           "path": {
             "type": "string",
-            "description": "absolute, in checkout or $TMPDIR"
+            "description": "checkout or $TMPDIR"
           },
           "kind": {
             "type": "string",
-            "description": "tests, screenshot or demo"
+            "description": "tests|screenshot|demo|html|snippet"
           },
           "summary": {
             "type": "string",
             "description": "one line"
+          },
+          "subject": {
+            "type": "string",
+            "description": "newer replaces"
+          },
+          "role": {
+            "type": "string",
+            "description": "before|after"
+          },
+          "text": {
+            "type": "string",
+            "description": "snippet, ≤6 lines"
           }
         },
         "required": [],

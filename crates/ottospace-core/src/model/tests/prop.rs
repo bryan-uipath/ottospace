@@ -399,7 +399,7 @@ impl Gen<'_> {
     /// of its kind or not.
     fn proof(&mut self) -> crate::evidence::Proof {
         use crate::evidence::Kind;
-        let kind = self.rng.pick(&[Kind::Tests, Kind::Screenshot, Kind::Demo]);
+        let kind = self.rng.pick(&[Kind::Tests, Kind::Screenshot, Kind::Demo, Kind::Html, Kind::Snippet]);
         let summary = if self.rng.coin() { "cargo test: 12 passed".into() } else { self.text() };
         crate::evidence::Proof {
             task: self.task(),
@@ -413,6 +413,15 @@ impl Gen<'_> {
             tree: self.rng.coin().then(|| "4567def".into()),
             at: self.time(),
             created: None,
+            subject: self.rng.coin().then(|| self.rng.pick(&["chart", "", "a\nb"]).to_string()),
+            role: self
+                .rng
+                .coin()
+                .then(|| self.rng.pick(&[crate::evidence::Role::Before, crate::evidence::Role::After])),
+            verdict: self
+                .rng
+                .coin()
+                .then_some(crate::evidence::Verdict { passed: 3, failed: self.rng.below(2) as u32 }),
         }
     }
 

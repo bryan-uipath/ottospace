@@ -3669,7 +3669,47 @@ fn task_evidence_keeps_a_copy_at_its_commit_and_says_when_it_is_stale_or_missing
     let mut dead = attach(&log, "tests");
     dead["pass"] = json!("0123456789abcdef0123456789abcdef");
     assert!(refused(dead).contains("no running agent"));
-    assert_eq!(otto.call(json!({"cmd": "task_evidence", "id": 1}))["evidence"].as_array().map(Vec::len), Some(3));
+
+    // The shelf: a before held until its after, a verdict read from the log (not the summary), a
+    // snippet's text kept as a file, a page; the stale one counted, the missing one not.
+    let shelf_attach = |name: &str, kind: &str, more: Value| {
+        let path = app.join("target").join(name);
+        std::fs::write(&path, if kind == "tests" { "test result: ok. 812 passed; 0 failed\n" } else { "x" }).unwrap();
+        let mut ask = attach(&path, kind);
+        ask.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        otto.call(ask)["evidence"].clone()
+    };
+    let before = shelf_attach("before.png", "screenshot", json!({"subject": "chart", "role": "before"}));
+    assert_eq!((&before["n"], &before["shelf"]), (&json!(4), &json!("held")));
+    let after = shelf_attach("after.png", "screenshot", json!({"subject": "chart", "role": "after"}));
+    assert_eq!(after["shelf"], "shown");
+    let tests = shelf_attach("run.log", "tests", json!({"summary": "all green, trust me"}));
+    assert_eq!(tests["verdict"], json!({"passed": 812, "failed": 0}));
+    let snippet = otto.call(json!({"cmd": "task_evidence", "id": 1, "kind": "snippet", "summary": "the 429 path",
+        "text": "if status == 429 {\n    retry();\n}"}))["evidence"]
+        .clone();
+    assert_eq!((&snippet["name"], &snippet["shelf"]), (&json!("snippet.txt"), &json!("shown")));
+    assert_eq!(
+        std::fs::read_to_string(snippet["path"].as_str().unwrap()).unwrap(),
+        "if status == 429 {\n    retry();\n}"
+    );
+    shelf_attach("retry-path.html", "html", json!({}));
+    let listed = otto.call(json!({"cmd": "task_evidence", "id": 1}));
+    assert_eq!(
+        listed["shelf"],
+        json!({"see": [4, 5], "check": 6, "failing": false, "understand": 8, "snippet": 7, "stale": 1})
+    );
+    // Refused: a snippet with a path, too long a snippet, a role on a log.
+    let snip = |text: &str| json!({"cmd": "task_evidence", "id": 1, "kind": "snippet", "summary": "x", "text": text});
+    assert!(
+        refused(json!({"cmd": "task_evidence", "id": 1, "kind": "snippet", "summary": "x", "path": log}))
+            .contains("no path")
+    );
+    assert!(refused(snip(&"line\n".repeat(7))).contains("at most 6 lines"));
+    let mut role = attach(&log, "tests");
+    role["role"] = json!("before");
+    assert!(refused(role).contains("a role is"));
+    assert_eq!(otto.call(json!({"cmd": "task_evidence", "id": 1}))["evidence"].as_array().map(Vec::len), Some(8));
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&home);
