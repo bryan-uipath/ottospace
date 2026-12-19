@@ -787,7 +787,8 @@
     const link = (cls, text, name, act) => { const a = ctl(el("a", cls, text), "talk:" + name); a.dataset.offer = act; return a; };
     const o = f.offer;
     if (o && o.restart) { d.appendChild(document.createTextNode("Hit a usage limit")); d.appendChild(document.createTextNode("·")); d.appendChild(link("again", "Try another account", "offer-restart", "restart")); }
-    if (o && o.unset) { d.appendChild(document.createTextNode("Hit a usage limit")); d.appendChild(document.createTextNode("·")); d.appendChild(document.createTextNode(UNSET)); }
+    // Spans, not text nodes: adjacent text is one flex item, with no gap between.
+    if (o && o.unset) for (const t of ["Hit a usage limit", "·", UNSET]) d.appendChild(el("span", "", t));
     if (f.unread) {
       const u = ctl(el("span", "unread", "? " + f.unread[0]), "talk:chat-unread"); u.title = f.unread[1]; u.dataset.act = "unread"; d.appendChild(u);
       if (f.unread_open) d.appendChild(el("span", "kinds", f.unread[1]));

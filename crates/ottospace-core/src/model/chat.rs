@@ -469,7 +469,7 @@ impl Model {
 
     /// The limit stopped it, and no `account_switch` names its runner: the line says how to switch.
     pub fn restart_unset(&self, subject: &Subject) -> bool {
-        self.limit_stopped(subject) && !self.restart_offered(subject)
+        self.limit_stopped(subject) && self.runner_of(subject).is_some_and(|r| !self.account_switch.contains_key(&r))
     }
 
     /// Its last turn failed on its account's limit (`Structured::limited`): its agent runs here,
