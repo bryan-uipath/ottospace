@@ -84,7 +84,7 @@ fn token_info(class: i32) -> Result<Vec<u64>, String> {
 ///
 /// # Safety
 /// `sid` points at a valid SID.
-unsafe fn sid_text(sid: PSID) -> Result<String, String> {
+pub(crate) unsafe fn sid_text(sid: PSID) -> Result<String, String> {
     let mut text: *mut u16 = std::ptr::null_mut();
     // SAFETY: as the caller says; the text is ours to free.
     unsafe {

@@ -16,6 +16,10 @@
   give itself write. Write folders: it may change them (Modify). Deny folders (your own working
   trees, say): it reaches nothing in them. Below each folder, the account's own entries are removed,
   except a deny on any entry inheritance can't reach (protected, or with an allow of its own).
+  Administrators own what a read or deny folder holds (SYSTEM may keep what it owns). Above a read
+  or deny folder, nothing may let the account remove or replace it (an owner it is or is in, an
+  allow of delete or permissions, a link): what does is listed and the folder refused. Nor may one
+  be in another user's profile.
   Refused: a drive's root, Windows, Program Files, the Users folder, a profile's root, and any folder holding worker data (an `ottospace` folder under a profile's
   AppData\Local) or inside it.
 
@@ -86,7 +90,8 @@ if ($user) {
 }
 
 # Folders that may never be granted, nor hold worker data.
-$profiles = Get-CimInstance Win32_UserProfile | ForEach-Object { $_.LocalPath.TrimEnd('\') }
+$userProfiles = @(Get-CimInstance Win32_UserProfile | Where-Object { $_.LocalPath })
+$profiles = $userProfiles | ForEach-Object { $_.LocalPath.TrimEnd('\') }
 $never = @($env:SystemRoot, $env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:ProgramData, (Split-Path $env:PUBLIC)) +
   $profiles | Where-Object { $_ } | ForEach-Object { $_.TrimEnd('\') }
 $workerData = $profiles | ForEach-Object { Join-Path $_ 'AppData\Local\ottospace' }
@@ -172,6 +177,53 @@ function SetRules([IO.FileSystemInfo] $i, $rules) {
   $i.SetAccessControl($acl)
 }
 
+# Who the account is to an ACL: itself, the groups every logon of it holds, and its local groups.
+$mine = @('S-1-1-0', 'S-1-2-0', 'S-1-2-1', 'S-1-5-2', 'S-1-5-4', 'S-1-5-11', 'S-1-5-14', 'S-1-5-15', 'S-1-5-113', $Users)
+if ($sid) {
+  $mine += $sid
+  $mine += @(Get-CimInstance Win32_UserAccount -Filter "LocalAccount=True AND SID='$sid'" |
+    Get-CimAssociatedInstance -Association Win32_GroupUser | ForEach-Object { $_.SID })
+}
+function Mine([string] $id) { $id -in $mine -or $id.StartsWith('S-1-5-64-') }
+
+# DELETE, WRITE_DAC, WRITE_OWNER: what removes or replaces a folder; FILE_DELETE_CHILD: what removes
+# any entry of a folder.
+$Remove = 0x10000 -bor 0x40000 -bor 0x80000
+$DeleteChild = 0x40
+
+# What above a read or deny folder would let the account remove or replace it (rename C:\work away,
+# make its own C:\work\docs): up to the volume's root, a link, an unreadable ACL, an owner it is
+# (or is in), or an allow to it (or a group it is in) of $Remove, or on a parent $DeleteChild. Deny
+# entries are not counted. And no other user's profile.
+function Above([string] $full) {
+  foreach ($u in $userProfiles) {
+    if ((Inside $u.LocalPath $full) -and $u.SID -ne $sid) { Refuse "$full is in $($u.LocalPath), another user's profile" }
+  }
+  $bad = @()
+  $dir = [IO.Directory]::GetParent($full)
+  while ($dir) {
+    $path = $dir.FullName
+    if ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint) { $bad += "${path}: a link or junction" }
+    try {
+      $acl = $dir.GetAccessControl('Access, Owner')
+      $owner = $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value
+      if (Mine $owner) { $bad += "${path}: owned by $owner, which $Account is or is in" }
+      foreach ($r in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
+        $id = $r.IdentityReference.Value
+        $rights = [int] $r.FileSystemRights
+        # GENERIC_ALL, as on some roots' own entries, is all.
+        if ($rights -band 0x10000000) { $rights = 0xF01FF }
+        if ($r.AccessControlType -eq 'Allow' -and -not ($r.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly) -and
+          (Mine $id) -and ($rights -band ($Remove -bor $DeleteChild))) {
+          $bad += "${path}: lets $id remove or rewrite it, or what it holds (0x$('{0:X}' -f $rights))"
+        }
+      }
+    } catch { $bad += "${path}: $($_.Exception.Message)" }
+    $dir = $dir.Parent
+  }
+  if ($bad) { Refuse "$full`: these above it would let $Account remove or replace it; fix them first:`n  $($bad -join "`n  ")" }
+}
+
 $seen = @{}
 foreach ($kind in 'read', 'write', 'deny') {
   $list = switch ($kind) { 'read' { $Read } 'write' { $Write } 'deny' { $Deny } }
@@ -179,6 +231,7 @@ foreach ($kind in 'read', 'write', 'deny') {
     $full = Folder $p
     if ($seen.ContainsKey($full.ToLowerInvariant())) { Refuse "$full is named twice" }
     $seen[$full.ToLowerInvariant()] = $kind
+    if ($kind -ne 'write') { Above $full }
     $before = $script:changes
     foreach ($i in (Walk $full)) {
       $path = $i.FullName
@@ -193,9 +246,9 @@ foreach ($kind in 'read', 'write', 'deny') {
         Change "$kind $path`: $Account's own entries: $what" { SetRules $i $rules }
       }
       # Whoever owns an entry may rewrite its DACL: Administrators own what a read folder holds, and
-      # whatever the account owns in a deny folder.
+      # what a deny folder holds unless SYSTEM does.
       $owner = $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value
-      if (($kind -eq 'read' -and $owner -ne $Admins) -or ($kind -eq 'deny' -and $sid -and $owner -eq $sid)) {
+      if (($kind -eq 'read' -and $owner -ne $Admins) -or ($kind -eq 'deny' -and $owner -notin $Admins, 'S-1-5-18')) {
         Change "$kind $path`: owner $owner -> Administrators" { Icacls @($path, '/setowner', "*$Admins", '/L', '/Q') }
       }
     }

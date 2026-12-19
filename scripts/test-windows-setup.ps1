@@ -1,5 +1,6 @@
 # Tests scripts/windows-setup.ps1 on a Windows machine, elevated (CI's runner is an admin): a
-# throwaway account and folders under C:\ (where Authenticated Users may modify, as on a laptop),
+# throwaway account and folders under C:\ (first as there, where Authenticated Users may modify:
+# refused; then under a closed folder),
 # all removed after. The dry run changes nothing; -Apply makes the account and the ACLs; a second
 # -Apply changes nothing; a process run as the account then reads, writes and is denied as granted;
 # refused folders are refused, a link out of one or an unlistable subfolder refusing it unchanged.
@@ -35,6 +36,10 @@ try {
   }
   New-Item -ItemType Directory -Force "$root\read\sub" | Out-Null
   & icacls.exe "$root\read\sub" /grant '*S-1-5-32-545:(OI)(CI)M' | Out-Null
+  # As made under C:\, Authenticated Users may delete the folder holding them: refused, listed.
+  $open = try { Setup @() } catch { "$_" }
+  Check ($open -match 'refused' -and $open -match "$([regex]::Escape($root)): lets S-1-5-11") 'a folder Authenticated Users may delete above is refused'
+  & icacls.exe $root /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' | Out-Null
   $before = @{}; foreach ($d in 'read', 'write', 'deny') { $before[$d] = Sddl "$root\$d" }
 
   # Dry run: says what it would do, does nothing.
@@ -85,6 +90,17 @@ $r | Set-Content C:\ROOT\write\probe.txt
     'read-open-write=denied', 'read-sub-write=denied', 'deny-open-read=denied', 'write-write=allowed', 'deny-list=denied', 'deny-read=denied') {
     Check ($seen -contains $want) "as the account: $want"
   }
+
+  # Refused: a read folder under one the account owns; a deny folder in another user's profile.
+  New-Item -ItemType Directory -Force "$root\owned\ro" | Out-Null
+  & icacls.exe "$root\owned" /setowner "*$($user.SID.Value)" | Out-Null
+  $res = try { & $setup -Account $account -Read "$root\owned\ro" 2>&1 | Out-String } catch { "$_" }
+  Check ($res -match 'refused' -and $res -match 'owned\b.*owned by') 'a read folder under one the account owns is refused'
+  $theirs = Join-Path $env:USERPROFILE "otw-$tag"
+  New-Item -ItemType Directory -Force $theirs | Out-Null
+  $res = try { & $setup -Account $account -Deny $theirs 2>&1 | Out-String } catch { "$_" }
+  Check ($res -match "another user's profile") "a deny folder in another user's profile is refused"
+  Remove-Item -Recurse -Force $theirs
 
   # Refused folders.
   $worker = Join-Path $env:LOCALAPPDATA "ottospace\worker\otw-$tag"

@@ -70,26 +70,44 @@ fn ordinary(groups: &[String], privileges: &[String], level: &str) -> Result<(),
 #[cfg(windows)]
 const MAX_ENTRIES: usize = 200_000;
 
-/// Whether this process may make no change to `folder` or anything in it: write or add, delete,
-/// change attributes, DACL or owner (an owner may always rewrite its DACL), nor delete it through
-/// its parent. Every entry is asked,
-/// files too, as one may have its own ACEs or a protected DACL. A link or junction in it (which the
-/// setup refuses), an unreadable entry, or more than `MAX_ENTRIES`: unverified.
+/// `FILE_WRITE_DATA | FILE_APPEND_DATA | FILE_WRITE_EA | FILE_DELETE_CHILD | FILE_WRITE_ATTRIBUTES`,
+/// `DELETE | WRITE_DAC | WRITE_OWNER`.
+#[cfg(windows)]
+const WRITES: u32 = 0x2 | 0x4 | 0x10 | DELETE_CHILD | 0x100 | REMOVE;
+/// `DELETE | WRITE_DAC | WRITE_OWNER`: what removes or replaces a folder itself.
+#[cfg(windows)]
+const REMOVE: u32 = 0x1_0000 | 0x4_0000 | 0x8_0000;
+/// `FILE_DELETE_CHILD`: what removes any entry of a folder.
+#[cfg(windows)]
+const DELETE_CHILD: u32 = 0x40;
+/// `FILE_ATTRIBUTE_REPARSE_POINT`.
+#[cfg(windows)]
+const REPARSE: u32 = 0x400;
+
+/// Whether this process may make no change to `folder` or anything in it (write or add, delete,
+/// change attributes, DACL or owner: an owner may always rewrite its DACL), nor remove or replace
+/// it from above (`held_up`). Every entry is asked, files too, as one may have its own ACEs or a
+/// protected DACL. A link or junction (which the setup refuses), an unreadable entry, or more than
+/// `MAX_ENTRIES`: unverified.
 #[cfg(windows)]
 fn unwritable(folder: &str) -> Result<(), String> {
+    unwritable_as(folder, &Token::own()?, &crate::win::user_sid()?)
+}
+
+/// `unwritable`, for `token`, whose user is `me`.
+#[cfg(windows)]
+fn unwritable_as(folder: &str, token: &Token, me: &str) -> Result<(), String> {
     use std::os::windows::fs::MetadataExt;
-    /// `FILE_ATTRIBUTE_REPARSE_POINT`.
-    const REPARSE: u32 = 0x400;
-    // Delete-child on its parent would let this account rename the folder away and make its own.
-    let top = std::path::Path::new(folder);
-    let parent = top.parent().ok_or(format!("{folder} has no parent"))?;
-    if granted(parent).is_none_or(|g| g & 0x40 != 0) {
-        return Err(format!("{} lets this account delete what it holds, {folder} too", parent.display()));
+    let real = crate::paths::folder(folder).ok_or(format!("{folder}: not a local folder that exists"))?;
+    if !real.eq_ignore_ascii_case(folder) {
+        return Err(format!("{folder} is not its real path ({real}): a link on the way"));
     }
+    let top = std::path::Path::new(&real);
+    held_up(top, token, me)?;
     let mut stack = vec![top.to_path_buf()];
     let mut seen = 0usize;
     while let Some(dir) = stack.pop() {
-        if !denies_write(&dir) {
+        if !denies_write(&dir, token, me) {
             return Err(format!("{} lets this account write", dir.display()));
         }
         let entries = std::fs::read_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -106,7 +124,7 @@ fn unwritable(folder: &str) -> Result<(), String> {
             }
             if meta.is_dir() {
                 stack.push(path);
-            } else if !denies_write(&path) {
+            } else if !denies_write(&path, token, me) {
                 return Err(format!("{} lets this account write", path.display()));
             }
         }
@@ -114,31 +132,91 @@ fn unwritable(folder: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Whether this process is denied every change to `path`. Unreadable: no.
+/// Whether nothing from `folder` up to its volume's root lets this account remove or replace it:
+/// none is a link, owned by it, unreadable, or grants it `REMOVE`; none above grants it
+/// `DELETE_CHILD`. Else it could rename `C:\work` away and make its own `C:\work\docs`.
 #[cfg(windows)]
-fn denies_write(path: &std::path::Path) -> bool {
-    granted(path).is_some_and(|g| g & WRITES == 0)
+fn held_up(folder: &std::path::Path, token: &Token, me: &str) -> Result<(), String> {
+    use std::os::windows::fs::MetadataExt;
+    for (i, dir) in folder.ancestors().enumerate() {
+        let shown = dir.display();
+        let meta = std::fs::symlink_metadata(dir).map_err(|e| format!("{shown}: {e}"))?;
+        if meta.file_attributes() & REPARSE != 0 {
+            return Err(format!("{shown} is a link or junction"));
+        }
+        let (owner, granted) = security(dir, token).ok_or(format!("{shown}: its ACL is unreadable"))?;
+        if owner == me {
+            return Err(format!("this account owns {shown}"));
+        }
+        let no = if i == 0 { REMOVE } else { REMOVE | DELETE_CHILD };
+        if granted & no != 0 {
+            return Err(format!("{shown} lets this account remove or rewrite it, or what it holds"));
+        }
+    }
+    Ok(())
 }
 
-/// `FILE_WRITE_DATA | FILE_APPEND_DATA | FILE_WRITE_EA | FILE_DELETE_CHILD | FILE_WRITE_ATTRIBUTES`,
-/// `DELETE | WRITE_DAC | WRITE_OWNER`.
+/// Whether `token` is denied every change to `path`, not its owner. Unreadable: no.
 #[cfg(windows)]
-const WRITES: u32 = 0x2 | 0x4 | 0x10 | 0x40 | 0x100 | 0x1_0000 | 0x4_0000 | 0x8_0000;
+fn denies_write(path: &std::path::Path, token: &Token, me: &str) -> bool {
+    security(path, token).is_some_and(|(owner, granted)| owner != me && granted & WRITES == 0)
+}
 
-/// The access this process's token is granted to `path`, as the system decides it (`AccessCheck`,
-/// `MAXIMUM_ALLOWED`).
+/// An impersonation token `AccessCheck` asks as, closed on drop.
 #[cfg(windows)]
-fn granted(path: &std::path::Path) -> Option<u32> {
-    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+struct Token(windows_sys::Win32::Foundation::HANDLE);
+
+#[cfg(windows)]
+impl Token {
+    /// This process's own.
+    fn own() -> Result<Self, String> {
+        use windows_sys::Win32::Foundation::CloseHandle;
+        use windows_sys::Win32::Security::{TOKEN_DUPLICATE, TOKEN_QUERY};
+        use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+        let mut token = std::ptr::null_mut();
+        // SAFETY: our own token, closed once duplicated.
+        unsafe {
+            if OpenProcessToken(GetCurrentProcess(), TOKEN_DUPLICATE | TOKEN_QUERY, &mut token) == 0 {
+                return Err(format!("this process's token: {}", std::io::Error::last_os_error()));
+            }
+            let out = Self::impersonating(token);
+            CloseHandle(token);
+            out
+        }
+    }
+
+    /// # Safety
+    /// `token` is a token handle open for `TOKEN_DUPLICATE`.
+    unsafe fn impersonating(token: windows_sys::Win32::Foundation::HANDLE) -> Result<Self, String> {
+        use windows_sys::Win32::Security::{DuplicateToken, SecurityImpersonation};
+        let mut imp = std::ptr::null_mut();
+        // SAFETY: as the caller says.
+        if unsafe { DuplicateToken(token, SecurityImpersonation, &mut imp) } == 0 {
+            return Err(format!("a token: {}", std::io::Error::last_os_error()));
+        }
+        Ok(Self(imp))
+    }
+}
+
+#[cfg(windows)]
+impl Drop for Token {
+    fn drop(&mut self) {
+        // SAFETY: ours, closed once.
+        unsafe { windows_sys::Win32::Foundation::CloseHandle(self.0) };
+    }
+}
+
+/// `path`'s owner, and the access `token` is granted to it, as the system decides it
+/// (`AccessCheck`, `MAXIMUM_ALLOWED`).
+#[cfg(windows)]
+fn security(path: &std::path::Path, token: &Token) -> Option<(String, u32)> {
     use windows_sys::Win32::Security::{
-        AccessCheck, DACL_SECURITY_INFORMATION, DuplicateToken, GENERIC_MAPPING, GROUP_SECURITY_INFORMATION,
-        GetFileSecurityW, OWNER_SECURITY_INFORMATION, PRIVILEGE_SET, SecurityImpersonation, TOKEN_DUPLICATE,
-        TOKEN_QUERY,
+        AccessCheck, DACL_SECURITY_INFORMATION, GENERIC_MAPPING, GROUP_SECURITY_INFORMATION, GetFileSecurityW,
+        GetSecurityDescriptorOwner, OWNER_SECURITY_INFORMATION, PRIVILEGE_SET,
     };
     use windows_sys::Win32::Storage::FileSystem::{
         FILE_ALL_ACCESS, FILE_GENERIC_EXECUTE, FILE_GENERIC_READ, FILE_GENERIC_WRITE,
     };
-    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
     const MAXIMUM_ALLOWED: u32 = 0x0200_0000;
 
     let name = crate::win::wide(path);
@@ -152,19 +230,14 @@ fn granted(path: &std::path::Path) -> Option<u32> {
     if size == 0 || unsafe { GetFileSecurityW(name.as_ptr(), info, sd.as_mut_ptr().cast(), size, &mut size) } == 0 {
         return None;
     }
-    let (mut token, mut imp): (HANDLE, HANDLE) = (std::ptr::null_mut(), std::ptr::null_mut());
-    // SAFETY: our own token, duplicated for `AccessCheck` (which asks an impersonation token);
-    // both closed below.
-    unsafe {
-        if OpenProcessToken(GetCurrentProcess(), TOKEN_DUPLICATE | TOKEN_QUERY, &mut token) == 0 {
+    let (mut owner, mut defaulted) = (std::ptr::null_mut(), 0);
+    // SAFETY: the descriptor lives for the call; the owner points into it, read before it is dropped.
+    let owner = unsafe {
+        if GetSecurityDescriptorOwner(sd.as_mut_ptr().cast(), &mut owner, &mut defaulted) == 0 || owner.is_null() {
             return None;
         }
-        let dup = DuplicateToken(token, SecurityImpersonation, &mut imp);
-        CloseHandle(token);
-        if dup == 0 {
-            return None;
-        }
-    }
+        crate::win::sid_text(owner).ok()?
+    };
     let mapping = GENERIC_MAPPING {
         GenericRead: FILE_GENERIC_READ,
         GenericWrite: FILE_GENERIC_WRITE,
@@ -177,20 +250,18 @@ fn granted(path: &std::path::Path) -> Option<u32> {
     let (mut granted, mut status) = (0u32, 0);
     // SAFETY: the descriptor, token, mapping and buffers live for the call.
     let ok = unsafe {
-        let ok = AccessCheck(
+        AccessCheck(
             sd.as_mut_ptr().cast(),
-            imp,
+            token.0,
             MAXIMUM_ALLOWED,
             &mapping,
             privileges.as_mut_ptr().cast::<PRIVILEGE_SET>(),
             &mut privileges_len,
             &mut granted,
             &mut status,
-        );
-        CloseHandle(imp);
-        ok
+        )
     };
-    (ok != 0 && status != 0).then_some(granted)
+    (ok != 0 && status != 0).then_some((owner, granted))
 }
 
 #[cfg(test)]
@@ -243,47 +314,116 @@ mod tests {
         std::process::Command::new("icacls").args(args).output().is_ok_and(|o| o.status.success())
     }
 
-    /// A folder this account writes; then owned by SYSTEM, this account denied writes: unwritable;
-    /// then a child with a protected DACL that lets it write: writable again, found by the walk.
-    /// Needs an admin (the runner is) to give the folder away; skipped otherwise.
+    /// This admin's token with Administrators deny-only and no privileges but bypass-traverse: a
+    /// standard user's, to ask as.
+    #[cfg(windows)]
+    fn restricted() -> Token {
+        use windows_sys::Win32::Foundation::{CloseHandle, LocalFree};
+        use windows_sys::Win32::Security::Authorization::ConvertStringSidToSidW;
+        use windows_sys::Win32::Security::{
+            CreateRestrictedToken, DISABLE_MAX_PRIVILEGE, SID_AND_ATTRIBUTES, TOKEN_ASSIGN_PRIMARY, TOKEN_DUPLICATE,
+            TOKEN_QUERY,
+        };
+        use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+        // SAFETY: our own token, restricted and duplicated; every handle and the SID freed.
+        unsafe {
+            let mut admins = std::ptr::null_mut();
+            assert_ne!(ConvertStringSidToSidW(crate::win::wide("S-1-5-32-544").as_ptr(), &mut admins), 0);
+            let mut token = std::ptr::null_mut();
+            let access = TOKEN_DUPLICATE | TOKEN_QUERY | TOKEN_ASSIGN_PRIMARY;
+            assert_ne!(OpenProcessToken(GetCurrentProcess(), access, &mut token), 0);
+            let disable = SID_AND_ATTRIBUTES { Sid: admins, Attributes: 0 };
+            let mut user = std::ptr::null_mut();
+            let ok = CreateRestrictedToken(
+                token,
+                DISABLE_MAX_PRIVILEGE,
+                1,
+                &disable,
+                0,
+                std::ptr::null(),
+                0,
+                std::ptr::null(),
+                &mut user,
+            );
+            CloseHandle(token);
+            LocalFree(admins);
+            assert_ne!(ok, 0, "{}", std::io::Error::last_os_error());
+            let out = Token::impersonating(user).unwrap();
+            CloseHandle(user);
+            out
+        }
+    }
+
+    /// A read-only folder `C:\<root>\anc\ro` (`root` closed: Administrators, SYSTEM, Users read;
+    /// `ro` owned by SYSTEM, this user denied writes), asked as a standard user: held. Each way to
+    /// write in it, or to remove or replace it from above, is refused. Needs an admin (the runner
+    /// is) to set the ACLs; skipped otherwise.
     #[cfg(windows)]
     #[test]
-    fn a_denied_folder_reads_as_unwritable_unless_a_child_is_open() {
-        let base = std::env::temp_dir().join(format!("ottospace-worker-acl-{}", std::process::id()));
-        let dir = base.join("ro");
-        let child = dir.join("sub").join("open.txt");
-        std::fs::create_dir_all(child.parent().unwrap()).unwrap();
-        std::fs::write(&child, "x").unwrap();
-        let path = crate::paths::real(&dir).unwrap();
-        let c = crate::paths::real(&child).unwrap();
-        let me = format!("*{}", crate::win::user_sid().unwrap());
-        let b = crate::paths::real(&base).unwrap();
-        let open = unwritable(&path);
-        let given = icacls(&[&path, "/setowner", "*S-1-5-18", "/T", "/C"])
-            && icacls(&[&path, "/deny", &format!("{me}:(OI)(CI)(W,DE,DC,WDAC,WO)")]);
-        let parent_open = unwritable(&path);
-        // Its parent: no deleting what it holds.
-        let closed = icacls(&[&b, "/deny", &format!("{me}:(DC)")]);
-        let denied = unwritable(&path);
-        // The child's own: inheritance off, this account allowed all.
-        let opened = icacls(&[&c, "/inheritance:r", "/grant:r", &format!("{me}:F")]);
-        let reopened = unwritable(&path);
-        // Back to this account's, so it can be removed.
-        icacls(&[&path, "/remove:d", &me, "/T", "/C"]);
-        icacls(&[&path, "/setowner", &me, "/T", "/C"]);
-        icacls(&[&path, "/reset", "/T", "/C"]);
-        icacls(&[&b, "/remove:d", &me]);
-        let _ = std::fs::remove_dir_all(&base);
-        assert!(open.is_err(), "this account's own folder is writable");
+    fn a_read_only_folder_is_held_only_if_nothing_lets_it_be_written_or_replaced() {
+        let root = format!(r"C:\ottospace-worker-acl-{}", std::process::id());
+        let (anc, ro) = (format!(r"{root}\anc"), format!(r"{root}\anc\ro"));
+        let open = format!(r"{ro}\sub\open.txt");
+        std::fs::create_dir_all(format!(r"{ro}\sub")).unwrap();
+        std::fs::write(&open, "x").unwrap();
+        let me = crate::win::user_sid().unwrap();
+        let star = format!("*{me}");
+        let given = icacls(&[
+            &root,
+            "/inheritance:r",
+            "/grant:r",
+            "*S-1-5-32-544:(OI)(CI)F",
+            "*S-1-5-18:(OI)(CI)F",
+            "*S-1-5-32-545:(OI)(CI)RX",
+        ]) && icacls(&[&root, "/setowner", "*S-1-5-32-544", "/T", "/C"])
+            && icacls(&[&ro, "/setowner", "*S-1-5-18", "/T", "/C"])
+            && icacls(&[&ro, "/deny", &format!("{star}:(OI)(CI)(W,DE,DC,WDAC,WO)")]);
+        let user = restricted();
+        let ask = |folder: &str| unwritable_as(folder, &user, &me);
+        let mut results = vec![("held", ask(&ro))];
+        // Each: a change, the answer, the change undone.
+        let mut case = |name: &'static str, change: &[&[&str]], undo: &[&[&str]], folder: &str| {
+            let made = change.iter().all(|c| icacls(c));
+            results.push((name, if made { ask(folder) } else { Ok(()) }));
+            undo.iter().for_each(|c| _ = icacls(c));
+        };
+        case("an ancestor it owns", &[&[&anc, "/setowner", &star]], &[&[&anc, "/setowner", "*S-1-5-32-544"]], &ro);
+        let wdac = format!("{star}:(WDAC)");
+        case("an ancestor it may rewrite", &[&[&anc, "/grant", &wdac]], &[&[&anc, "/remove:g", &star]], &ro);
+        let dc = format!("{star}:(DC)");
+        case("a grandparent deleting children", &[&[&root, "/grant", &dc]], &[&[&root, "/remove:g", &star]], &ro);
+        let rc = format!("{star}:(RC)");
+        case(
+            "an unreadable ancestor",
+            &[&[&anc, "/setowner", "*S-1-5-18"], &[&anc, "/deny", &rc]],
+            &[&[&anc, "/remove:d", &star], &[&anc, "/setowner", "*S-1-5-32-544"]],
+            &ro,
+        );
+        let full = format!("{star}:F");
+        case("a child open to it", &[&[&open, "/inheritance:r", "/grant:r", &full]], &[&[&open, "/reset"]], &ro);
+        // A junction on the way.
+        let link = format!(r"{root}\j");
+        let linked = std::process::Command::new("cmd")
+            .args(["/c", "mklink", "/J", &link, &anc])
+            .output()
+            .is_ok_and(|o| o.status.success());
+        results.push(("a junction on the way", if linked { ask(&format!(r"{link}\ro")) } else { Ok(()) }));
+        let _ = std::fs::remove_dir(&link);
+        drop(user);
+        icacls(&[&root, "/setowner", "*S-1-5-32-544", "/T", "/C"]);
+        icacls(&[&root, "/reset", "/T", "/C"]);
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(!std::path::Path::new(&root).exists(), "removed");
         if !given {
-            eprintln!("not an admin: the denied half is not tested");
+            eprintln!("not an admin: not tested");
             return;
         }
-        assert!(parent_open.is_err_and(|why| why.contains("delete what it holds")), "its parent may delete it");
-        assert!(closed);
-        assert_eq!(denied, Ok(()), "denied every write, owned by SYSTEM");
-        assert!(opened);
-        assert!(reopened.is_err_and(|why| why.contains("open.txt")), "a child of its own ACL");
-        assert!(unwritable(r"C:\no\such\folder").is_err(), "unreadable: not denied");
+        assert!(linked);
+        let (_, held) = &results[0];
+        assert_eq!(held, &Ok(()), "held");
+        for (name, answer) in &results[1..] {
+            assert!(answer.is_err(), "{name}: refused");
+        }
+        assert!(unwritable(r"C:\no\such\folder").is_err(), "unreadable: not held");
     }
 }
