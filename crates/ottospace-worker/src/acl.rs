@@ -424,9 +424,10 @@ mod tests {
         let given = closed
             && icacls(&[&root, "/setowner", "*S-1-5-32-544", "/T", "/C"])
             && icacls(&[&ro, "/setowner", "*S-1-5-18", "/T", "/C"])
-            // Each write right by name: icacls' `W` also holds SYNCHRONIZE and READ_CONTROL, whose
-            // deny would keep this admin from opening the folder at all.
-            && icacls(&[&ro, "/deny", &format!("{star}:(OI)(CI)(WD,AD,WEA,WA,DE,DC,WDAC,WO)")]);
+            // On `ro` alone (what it holds is closed by the root's), each write right by name:
+            // icacls' `W` also holds SYNCHRONIZE and READ_CONTROL, whose deny would keep this admin
+            // from opening it at all.
+            && icacls(&[&ro, "/deny", &format!("{star}:(WD,AD,WEA,WA,DE,DC,WDAC,WO)")]);
         let user = restricted();
         let ask = |folder: &str| unwritable_as(folder, &user, &me);
         let mut results = vec![("held", ask(&ro))];
@@ -449,13 +450,7 @@ mod tests {
             &ro,
         );
         let full = format!("{star}:F");
-        // Owned by Administrators first: this user is denied WRITE_DAC there, but an owner may.
-        case(
-            "a child open to it",
-            &[&[&open, "/setowner", "*S-1-5-32-544"], &[&open, "/inheritance:r", "/grant:r", &full]],
-            &[&[&open, "/reset"], &[&open, "/setowner", "*S-1-5-18"]],
-            &ro,
-        );
+        case("a child open to it", &[&[&open, "/inheritance:r", "/grant:r", &full]], &[&[&open, "/reset"]], &ro);
         // A junction on the way.
         let link = format!(r"{root}\j");
         let linked = std::process::Command::new("cmd")
