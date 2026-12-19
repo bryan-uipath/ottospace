@@ -1,0 +1,6 @@
+{"version": 1, "selected": 1, "drawer": {"task": 1, "open": true},
+ "tabs": [{"title": "app", "task": 1, "focused": 1,
+   "layout": {"split": {"axis": "right", "ratio": 0.5, "a": {"leaf": 1}, "b": {"leaf": 2}}},
+   "panes": [{"id": 1, "kind": {"type": "empty"}}, {"id": 2, "kind": {"type": "empty"}}], "space": 1}],
+ "spaces": [{"kind": "workspace"},
+   {"kind": "task", "task": 1, "workbook": "00000000000000a1", "name": "app", "worktree": "{ROOT}/repos/app", "tab": 0}]}
