@@ -22,10 +22,11 @@ later"). Two steps: install and open, then pair. No admin prompt, second account
 script. The agent reaches what the user's account reaches: the reach of Orca, herdr and T3, which
 IT allows. A dedicated account is deferred (Later).
 
-**Recommended: run the worker in a sandboxed environment** (the owner, 2026-12-19): a VM, Windows
-Sandbox, or a machine kept for agent work, signed in to accounts made for it. The worker confines
-nothing at the OS level yet (§5), so the environment is the boundary: an approved shell command
-has the account's reach, the worker's own policy and keys included.
+**Recommended: run the worker in a sandboxed environment** (the owner, 2026-12-19): a VM or a
+machine kept for agent work, signed in to accounts made for it. Windows Sandbox is ephemeral: its
+key, pins, sign-in and start at login go when it closes, so it pairs again each session. The worker
+confines nothing at the OS level yet (§5), so the environment is the boundary: an approved shell
+command has the account's reach, the worker's own policy and keys included.
 
 The owner, 2026-12-17: "I have several machines I'd like to interact with ottospace. For example,
 I have a windows laptop - and it'd be ideal if i could kick off tasks here that run on that
@@ -59,6 +60,8 @@ Linux machine."
 7. **Nothing moves by itself.** A task runs on this Mac unless the user picks a worker; a
    suggestion is a chip the user sees before ↵. A started task is never re-routed.
 8. **Frames stay on the worker.** Screenshots and image blocks are stripped before sending.
+9. **Codex is refused on workers** (the owner, 2026-12-19): only a runner the worker can confine
+   (`RunnerSpec::confined`, Claude Code) runs there.
 
 ## Options
 
@@ -94,13 +97,14 @@ session UUID is bound to its job, runner and alias: `Resume{job}` names the job,
 |---|---|
 | `Start{job, runner, model, alias, mode, prompt, policy_rev}` | `Hello{pairing, pin, os, arch, version, runners, aliases, apps, policy_rev}` |
 | `Resume{job}`, `Send{job, op, text}` | `Accepted{job}`, `Rejected{job, reason}` |
-| `Answer{job, ticket, digest, policy_rev, expires, answer}` | `Ev{job, seq, event}`, `Pending{job, tickets}` |
+| `Answer{job, ticket, digest, policy_rev, answer}` | `Ev{job, seq, event}`, `Pending{job, tickets}` |
 | `Interrupt{job}`, `Stop{job}` | `Gap{job, from, to}`, `Snapshot{job, …}` |
 | `Ack{job, seq}`, `Renew{jobs}` | `Exited{job, code, signal}`, `Vitals{cpu, memory, disk, power, locked, jobs}` |
 | `Welcome{paired}`, `Revoke` | `Artifacts{job, verdict, report, notes}` |
 
-An answer is bound to its job, the request's digest, the policy revision and an expiry: one that
-no longer matches is refused. `Start` names the policy revision the main chose under; another
+An answer is bound to its job, its ticket, the request's digest (with the worker's per-run
+nonce) and the policy revision: one that no longer matches is refused. No expiry: the two machines'
+clocks are not compared. `Start` names the policy revision the main chose under; another
 one is `Rejected{stale}`, the alias resolved and bound to the job at that moment. `Send` carries
 an `op` the worker journals: a retry after a reconnect is applied once.
 
@@ -127,8 +131,10 @@ The overlay's toolkit: a spike of the pinned GPUI fork on Windows and Linux firs
 thin native windows if transparency or click-through fails. No egui: a second UI stack.
 
 **Stopping reaches every descendant.** Stop, lease expiry and *Remove* end the job's whole tree:
-a Job Object on Windows, a cgroup on Linux. macOS has neither: a descendant that left the
-process group survives `killpg`, so the worker lists survivors and says so, never "stopped".
+a Job Object on Windows, a cgroup on Linux. macOS has neither: the worker marks every process of a
+job (an inherited descriptor) and ends each it finds; one that shed the mark survives, so the worker
+lists survivors and says so, never "stopped". A worker that crashed sweeps its jobs at its next
+start.
 
 **Porting debt.** Not `cfg`-gated: `std::os::unix` is imported unconditionally
 (`driver.rs:6`, `ottospace-sessions/src/lib.rs:23,431`). `driver.rs` (`setsid`, `killpg`,
@@ -156,8 +162,10 @@ executables.
 - **SSH carrier** (where only SSH is allowed). The worker opens it, so the worker still opens no
   port and the main's shell spawns no `ssh`: `ssh -N -L 127.0.0.1:<p>:127.0.0.1:<q> <fwd>@<main>`.
   On the main: Remote Login, a forward-only account, its `authorized_keys` line
-  `restrict,port-forwarding,permitopen="127.0.0.1:<q>"` (no shell, no subsystem, one destination;
-  `sshd_config` `ForceCommand /usr/bin/false`, `PermitTTY no` for that account). The worker pins the
+  `restrict,port-forwarding,permitopen="127.0.0.1:<q>"` (no shell, no subsystem, one destination).
+  `port-forwarding` turns every forward back on and `permitopen` limits only `-L`, so `sshd_config`
+  has, in `Match User <fwd>`: `AllowTcpForwarding local`, `PermitListen none` (no `-R`),
+  `AllowStreamLocalForwarding no`, `ForceCommand /usr/bin/false`, `PermitTTY no`. The worker pins the
   main's host key. The listener binds loopback only; discovery and direct addresses are off. A
   compromised worker reaches the listener's port, nothing else. Main→worker (`sshd` on the worker)
   is rejected: rule 3. Every tunnelled peer is 127.0.0.1, so §2's per-source limits become one
@@ -211,13 +219,14 @@ two minutes.
 8. Both screens show the peer's name and **6 digits** of
    `BLAKE2s("ottospace-pair-digits" ‖ hash ‖ n_m ‖ n_w)`, `hash` the handshake's. The commitment stops a middleman who knows `S` from grinding its ephemeral key
    until one side's digits match the other's: each side's digits are fixed before it sees the
-   other's nonce. The worker shows what it will allow (grants start at none; pairing asks for one
-   folder).
+   other's nonce. The worker shows what it will allow (folders and apps start at none; the main
+   approving shell commands is on unless unticked there). At *Allow* the policy must still be what
+   it showed, or narrower.
 9. **Two-phase commit** (*amended*). The user presses *Allow* on the worker: `Confirm{hash}`. Only
    then is *Pair* on the main enabled: `Confirm{hash}`. A side that has sent and received one
-   writes its pin, *pending*, and sends `Paired`; on the peer's `Paired`, `S` is erased and the
-   main's pin is *active*. The worker's stays pending until its first reconnection, at once, says
-   paired: neither side keeps an active pin the other may let lapse. Anything else, a wrong hash
+   writes its pin, *pending*, and sends `Paired`; on the peer's `Paired`, `S` is erased and that
+   side's pin is *active*: the peer's `Paired` proves its pin is written. Only a side that never
+   saw it keeps a pending pin, reconciled at the first reconnection. Anything else, a wrong hash
    included, discards both. A static key that is a low-order point is refused on both sides.
 10. **A rejected candidate burns the code** (*amended*). *Reject* on either screen, or the window
     running out, ends the pairing: `S` is spent and a new one is needed.
@@ -251,12 +260,13 @@ only on the worker: the copy holds the same key.
 ## 5. Permissions
 
 Sealed on the worker, edited only in its window; `Policy::decide` refuses every policy action from
-`Main`, and each change bumps `policy_rev`. Grants start at none.
+`Main`, and each change bumps `policy_rev`. Folders and apps start at none; the shell is asked of
+the main unless the worker's user unticks it at pairing.
 
 | Setting | Default |
 |---|---|
 | `folders [{alias, path, write}]` | none |
-| `shell`: off / ask | ask |
+| `shell`: off / ask / allowed | ask |
 | `main_approves_shell`: the main approves each command (else asked here: Later, so refused) | on, shown at pairing: "Let the Mac approve shell commands. They run as you, with your account's access." *Allow* is the grant |
 | `apps`: an allowlist (never password managers or system settings) | none |
 | `network` for the agent's children | on |
@@ -274,7 +284,7 @@ while the worker's user leaves `main_approves_shell` on (rule 5).
 | Capability | macOS | Linux | Windows |
 |---|---|---|---|
 | Folders | Seatbelt (slice 7); until then path checks | Landlock or bubblewrap | Path checks only, *account-wide*. Read and write: `write: false` not offered |
-| Read-only folder | Path checks, with the shell off; Seatbelt later | The sandbox | Not offered |
+| Read-only folder | Path checks, with the shell off; Seatbelt later | The sandbox | Not offered (a policy file's holds by path checks, with the shell off) |
 | Shell `ask` | Each command on the main (`main_approves_shell`); inside Seatbelt from slice 7 | Inside the sandbox | Each command on the main (`main_approves_shell`), *account-wide* |
 | Shell `allowed` (unasked) | Inside Seatbelt | Inside the sandbox | Refused |
 | `bypass` | Inside Seatbelt | Inside the sandbox | Refused |
@@ -396,9 +406,10 @@ Built first on the Mac, on a web pane's acts, before any worker exists (slice 2b
 | Flooding the main's listener | Bounded work; pairing and reconnecting can be denied while it lasts |
 | Interrupted pairing | Pending pins reconcile against the same hash, or both are discarded |
 | A compromised main, or an injected agent | The policy's ceiling, as §5 enforces it. With `main_approves_shell` on (the worker's user's grant), a command the main approves, or an injected one its user is tricked into approving: the user's account's reach, the worker's own files included (no sandbox yet; none on Windows). Off: no command runs |
-| An agent reads the worker's sign-in | Not inherited; an approved command could read the file, as it could the user's own store: an access token, 8 h at most, never the refresh token |
-| A compromised worker | Lies about its own jobs; sees their prompts. Over the SSH carrier: the main's listener port, no shell |
-| A stolen SSH forwarding key | The listener's port on loopback; still needs a pinned Noise key |
+| An agent reads the worker's sign-in | Not inherited. An approved command runs as the user: it reads what the account reads, the user's own sign-in store included (Windows and Linux: `.credentials.json`, the refresh token and MCP servers' tokens in it), the user's `gh` and `git` credentials, and the worker's key and pins (DPAPI user scope hides nothing from the account) |
+| A copied worker key | Is that worker to the main until *Remove* on the main; the worker then pairs again with a new key |
+| A compromised worker | Lies about its own jobs; sees their prompts. Over the SSH carrier: a local forward to the main's listener port, no shell, no remote or socket forward |
+| A stolen SSH forwarding key | A local forward to the listener's port on loopback; no `-R` (`PermitListen none`); still needs a pinned Noise key |
 
 ## Tests
 
@@ -438,7 +449,8 @@ them. Pull requests take no Windows runner; main's run does, from slice 3.
    click-through, non-activation, mixed DPI): it decides 2b's reuse and slice 6's toolkit.
 4a. **Worker over loopback** (macOS): policy, journal, leases, `stop` and `forget`; a minimal local
    window: pairing screen, grants shown, policy editor, Stop, revocation, lock handling. Stop,
-   lease expiry and a worker crash proven to end every descendant before any job runs.
+   lease expiry and a worker crash proven to end every marked descendant before any job runs; one
+   that shed its mark is listed as a survivor, never "stopped".
 4b. **Windows port of the worker, running as you:** Job Objects, Windows paths, DPAPI, start at
    login, the user's Claude sign-in, the same window.
 5. **Main:** listener (and the SSH carrier), pairing, the Workers tool. A first task on the Windows
