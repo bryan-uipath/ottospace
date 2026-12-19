@@ -150,7 +150,7 @@ fn routine(file: &str, front: &str, body: &str, now: u64) -> Result<Routine, Str
         (None, None, Some(_)) => (Trigger::Event { watch: true, every_ms: ms(every(WATCH_EVERY)?) }, (None, None)),
         _ => return Err("trigger needs exactly one of cron, event, watch".into()),
     };
-    let stem = file.rsplit('/').next().unwrap_or(file);
+    let stem = Path::new(file).file_name().and_then(|f| f.to_str()).unwrap_or(file);
     let name = front.name.filter(|name| !name.trim().is_empty());
     let name = name.unwrap_or_else(|| md_stem(stem).unwrap_or(stem).to_string());
     let model = front.model.map(Model::text);
