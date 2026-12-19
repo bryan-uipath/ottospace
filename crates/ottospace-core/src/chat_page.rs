@@ -305,7 +305,9 @@ pub fn around(t: &Transcript, look: &Look, mut rows: Vec<Row>) -> View {
         }
     }
     let (revision, dropped, still) = (t.revision(), t.dropped, look.still);
-    let said = t.said.filter(|_| working.is_none() && look.drilled.is_none() && !rows.is_empty());
+    // A watched session has no turn: a call running says it is busy.
+    let idle = working.is_none() && !t.calling() && look.drilled.is_none() && !rows.is_empty();
+    let said = t.said.filter(|_| idle);
     View { revision, dropped, rows, working, said, still, foot: None, head: None, card: None, ask: None, menu: None }
 }
 
@@ -2184,16 +2186,23 @@ mod tests {
     }
 
     /// While idle, the view says when the last message came, a file's by its record; never while
-    /// a turn runs (its working line says it) or before any message.
+    /// a turn or a call runs, or before any message.
     #[test]
     fn an_idle_view_says_when_the_last_message_came() {
         let never = |_: u64| false;
         assert_eq!(view(&Transcript::default(), &look(&never, &never)).said, None);
         let mut t = transcript();
+        // Its last call still runs (a watched session has no turn): busy.
+        assert_eq!(view(&t, &look(&never, &never)).said, None);
+        t.fold(end("c", false), 1);
         assert_eq!(view(&t, &look(&never, &never)).said, Some(1));
         t.fold(Event::Recorded { at: 7_000 }, 50);
         t.fold(Event::UserText { text: Text::new("made-up"), images: Vec::new() }, 50);
         assert_eq!(view(&t, &look(&never, &never)).said, Some(7_000));
+        // A slash command typed in the session's terminal is a message too.
+        t.fold(Event::Recorded { at: 8_000 }, 60);
+        t.fold(Event::MessageElsewhere, 60);
+        assert_eq!(view(&t, &look(&never, &never)).said, Some(8_000));
         t.send("made-up words", 9_000);
         assert_eq!(view(&t, &look(&never, &never)).said, None);
         t.turn = None;

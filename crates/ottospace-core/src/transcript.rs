@@ -1404,7 +1404,10 @@ impl Transcript {
         if matches!(event, Event::TextDelta { .. } | Event::Text { .. }) {
             self.activity.step(at);
         }
-        if matches!(event, Event::TextDelta { .. } | Event::Text { .. } | Event::UserText { .. }) {
+        if matches!(
+            event,
+            Event::TextDelta { .. } | Event::Text { .. } | Event::UserText { .. } | Event::MessageElsewhere
+        ) {
             self.said = self.time(at);
         }
         match event {

@@ -528,13 +528,16 @@
   }
 
   // As the core's `tasks::age`, by this page's clock: just now, 5m ago, 3h ago, 2d ago.
+  // True if its words changed. A conversation page draws only on a frame asked for: the timer asks.
   function ago() {
-    if (!said || !saidEl) return;
+    if (!said || !saidEl) return false;
     const m = Math.floor(Math.max(0, Date.now() - said) / 60000);
     const words = m < 1 ? "just now" : (m < 60 ? m + "m" : m < 1440 ? Math.floor(m / 60) + "h" : Math.floor(m / 1440) + "d") + " ago";
-    if (saidEl.textContent !== words) saidEl.textContent = words;
+    if (saidEl.textContent === words) return false;
+    saidEl.textContent = words;
+    return true;
   }
-  setInterval(ago, 30000);
+  setInterval(() => { if (ago()) post({ t: "frame" }); }, 30000);
 
   // ---- The composer (mockup §3 to §5) ----
 
