@@ -121,6 +121,7 @@ mod float_panel;
 mod fly;
 mod freeze;
 mod give_back;
+mod go_back;
 mod goto;
 mod highlight;
 mod history;
@@ -654,6 +655,7 @@ impl AssetSource for Assets {
             "icons/fill-expand.svg" => Some(include_bytes!("../assets/icons/fill-expand.svg")),
             "icons/fill-collapse.svg" => Some(include_bytes!("../assets/icons/fill-collapse.svg")),
             "icons/pull-back.svg" => Some(include_bytes!("../assets/icons/pull-back.svg")),
+            "icons/go-back.svg" => Some(include_bytes!("../assets/icons/go-back.svg")),
             "icons/pin.svg" => Some(include_bytes!("../assets/icons/pin.svg")),
             "icons/dismiss.svg" => Some(include_bytes!("../assets/icons/dismiss.svg")),
             "icons/slide-left.svg" => Some(include_bytes!("../assets/icons/slide-left.svg")),
@@ -1394,6 +1396,8 @@ struct Workspace {
     row_menu_spent: bool,
     /// Where the right click that opened a row's menu was: the menu is drawn there.
     row_menu_at: Option<gpui::Point<Pixels>>,
+    /// When ‹ was pressed, while held (`go_back`): released before the hold's time, it goes back.
+    back_held: Option<std::time::Instant>,
     /// What a tick with no window brought (`tick_now`), carried out at the next dispatch: a
     /// closed workspace's panes, its Undo run out.
     held_effects: Vec<Effect>,
@@ -2420,6 +2424,7 @@ impl Workspace {
             kept_marks: marks::Kept::default(),
             row_menu_spent: false,
             row_menu_at: None,
+            back_held: None,
             held_effects: Vec::new(),
             ticks: 0,
             kept_layout: layout_file::Kept::default(),
@@ -10130,6 +10135,7 @@ impl Workspace {
         // As the header: where its work is, repository › worktree, and that checkout's pull request.
         let tail = std::cell::RefCell::new(Vec::<AnyElement>::new());
         let (mut context, mut pr) = header.then(|| self.header_where(cx)).unwrap_or_default();
+        let back = self.render_back(cx);
         let spaces = shown.into_iter().map(|(place, space)| {
             let of = space.of.clone();
             // The pane being heard is in this space, selected or not: a red dot at its corner.
@@ -10505,6 +10511,8 @@ Open the conversation (⌘⇧R)"
                     .h_full()
                     .flex()
                     .overflow_hidden()
+                    // In the title bar's held room: a press held on ‹ never moves the window.
+                    .child(back)
                     .children(spaces)
                     // The carried space's room, at the end: a release where the row was still drops.
                     .when(carried.is_some(), |d| d.child(div().flex_none().w(px(self.reorder_room))))
@@ -12124,7 +12132,7 @@ impl Render for Workspace {
         let whole = self.chip_reserve(window);
         // The comment button and its gap, while shown.
         let comment = if self.on(Feature::CommentAnywhere) { 32. } else { 0. };
-        let free = centre - (TRAFFIC_LIGHTS - left).max(0.) - 140. - comment;
+        let free = centre - (TRAFFIC_LIGHTS - left).max(0.) - 140. - comment - go_back::BACK_ROOM;
         let reserve = if whole <= free - TITLED_SPACE { whole } else { self.chip_badge().min(whole) };
         let room = free - reserve;
         // The city's live layers under this window (`city_live_layer`): the background is painted

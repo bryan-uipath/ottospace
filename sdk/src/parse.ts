@@ -2725,7 +2725,7 @@ function rowMenu(value: unknown, at: string): RowMenu {
       "terminal_here", "open_link", "copy_link", "model", "base", "pr", "skills", "calendar", "marks", "transcript", "history",
       "open_in_browser",
       "snooze_needs_you", "snooze_hour", "snooze_3_hours", "snooze_tomorrow", "awake",
-      "task",
+      "task", "back",
     ] as const;
     const known = kinds.find((k) => k === kind);
     if (known === undefined) throw wrong(`${at}.item`, "a menu item", kind);
@@ -2747,6 +2747,7 @@ function rowMenu(value: unknown, at: string): RowMenu {
     title: orNull(num)(o.title, `${at}.title`),
     rail_tools: bool(o.rail_tools, `${at}.rail_tools`),
     space_tasks: bool(o.space_tasks, `${at}.space_tasks`),
+    back: bool(o.back, `${at}.back`),
     selected: orNull(num)(o.selected, `${at}.selected`),
     items: list(item)(o.items, `${at}.items`),
   };
