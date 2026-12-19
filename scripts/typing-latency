@@ -93,11 +93,11 @@ def visible(folder, keys, stop, bounds, reference):
     frame = shot.read_frames(folder)[0]
     x, y, w, h = map(round, bounds)
     left, right = max(0, x), min(frame["w"], x + w)
-    rows = range(max(0, y), min(frame["h"], y + h))
+    scanlines = range(max(0, y), min(frame["h"], y + h))
 
     def pixels(n):
         data = (folder / f"{n}.bgra").read_bytes()
-        crop = b"".join(data[4*(r*frame["w"]+left):4*(r*frame["w"]+right)] for r in rows)
+        crop = b"".join(data[4*(r*frame["w"]+left):4*(r*frame["w"]+right)] for r in scanlines)
         return int.from_bytes(crop, "little")
 
     before = pixels(max(n for t, n in frames if t <= keys[0]))
@@ -118,7 +118,7 @@ def visible(folder, keys, stop, bounds, reference):
     if pairs >= 5:
         mask = tolerant
     # Reject a blinking caret or an isolated pixel.
-    changed = mask.to_bytes(len(rows) * (right - left) * 4, "little") if pairs else b""
+    changed = mask.to_bytes(len(scanlines) * (right - left) * 4, "little") if pairs else b""
     columns = {i % (right - left) for i, pixel in enumerate(memoryview(changed).cast("I")) if pixel}
     if pairs < 3 or len(columns) < 4:
         raise shot.Failed("no consistent visible echo")
