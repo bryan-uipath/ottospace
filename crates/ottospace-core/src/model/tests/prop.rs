@@ -6389,6 +6389,7 @@ impl Run {
                 | Action::TalkSendNow
                 | Action::QueueSendAll
                 | Action::RemoteSendNow { .. }
+                | Action::RemoteMessage { .. }
                 | Action::AgentStarted { .. }
                 | Action::AgentExited { .. }
         );
@@ -14249,6 +14250,32 @@ fn seed_1962_a_left_transcript_leaves_the_agent_chip() {
         .sent_by(Origin::System),
         Action::ListenFixture.sent_by(Origin::System),
         Action::TalkCycle { delta: 2147483647 }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// A device's message to an idle agent is sent, as the user's: its dial moves (seed 152).
+#[test]
+fn seed_152_a_devices_message_moves_the_dial() {
+    let device = Origin::Remote(crate::model::remote::Grants { read: true, answer: true, start: true, control: false });
+    replay(&[
+        Action::TaskAdd { title: "a".into(), priority: 2, state: State::Triaged, tab: None, assign: Assign::default() }
+            .sent_by(Origin::User),
+        Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign: Assign::default() }
+            .sent_by(Origin::User),
+        Action::TaskTalk { id: 2 }.sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
+        Action::AgentStarted { task: Subject::Task(2), session: None, at: 1 }.sent_by(Origin::System),
+        Action::AgentEvents {
+            task: Subject::Task(2),
+            events: vec![
+                Said::TurnFinished { outcome: Outcome::Interrupted },
+                Said::TextDelta { text: Text::new("xx") },
+            ],
+            at: 0,
+        }
+        .sent_by(Origin::System),
+        Action::RemoteMessage { task: 2, text: "rebase it\nthen test".into() }.sent_by(device),
     ])
     .unwrap();
 }
