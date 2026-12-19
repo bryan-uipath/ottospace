@@ -7,7 +7,8 @@ and takes the amendments the votes required (marked *amended*). Slice 1 is
 
 Scope: work machines, managed, on both ends (the owner, 2026-12-18: "I'm using ottospace on my
 work machine, and this would connect to another work machine"). Unlike
-[remote-devices](../remote-devices/plan.md), the organisation's rules decide what may listen and
+[remote-devices](../remote-devices/plan.md) (personal devices only, until the phone's pairing is
+revisited), the organisation's rules decide what may listen and
 which carrier is allowed. Precedent (the owner, 2026-12-18): IT allows Orca, herdr and T3 Code,
 which reach other machines over SSH, and T3 also by a listener on a LAN or tailnet address with
 pairing. So the carrier is direct TCP on a LAN or tailnet, else an SSH port forward the worker

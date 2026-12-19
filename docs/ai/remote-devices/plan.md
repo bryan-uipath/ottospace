@@ -13,6 +13,11 @@ listen on its machines and which devices may read their content. API only for no
 apps, the Quest's first; the phone's browser page is dropped (Later). Reversed for the dev
 transport on 2026-12-16: [the phone's page](#the-phones-page-2026-12-16).
 
+This scope is the devices' (phone and headset) alone. Workers
+([remote-workers](../remote-workers/plan.md)) are scoped to managed work machines on both ends (the
+owner, 2026-12-18). Devices stay personal-only until the phone's pairing is revisited: the owner's
+phone is work-managed (decision pending).
+
 The owner, 2026-12-06 and 12-07: "mobile access", "being able to work with ottospace from a VR
 headset", "a web UI for mobile, and a REST API for a quest 3 app", exposed "just in the local
 network", with "authentication set up and pairing to avoid accidentally exposing it in a public
