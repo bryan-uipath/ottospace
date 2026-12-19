@@ -262,9 +262,35 @@ impl Model {
         let slug = prs.iter().find_map(base).or_else(|| branch.and_then(|branch| branch.slug.clone()));
         let link = |artifact: &crate::summary::Artifact| match artifact.url.as_deref() {
             Some(url) => Some(url).filter(allowed).map(str::to_string),
-            None => slug.as_deref().and_then(|slug| crate::summary::repo_link(artifact, slug)),
+            None => match slug.as_deref() {
+                Some(slug) => crate::summary::repo_link(artifact, slug),
+                None => self.known_pr(artifact),
+            },
         };
         brief.artifacts.iter().map(link).collect()
+    }
+
+    /// A bare `#N` pull request of a task with no repository (a routine's folder): the one pull
+    /// request of that number gh read in the listed repositories. Two or none: no link.
+    fn known_pr<'a>(&'a self, artifact: &crate::summary::Artifact) -> Option<String> {
+        let number = artifact.label.strip_prefix('#')?;
+        if artifact.kind != crate::summary::Kind::Pr || number.starts_with('0') {
+            return None;
+        }
+        let number: u32 = number.parse().ok()?;
+        let read = |branch: &'a crate::prs::Branch| branch.prs.as_deref().unwrap_or_default();
+        let mut urls: Vec<&str> = (self.prs.iter())
+            .flat_map(|(_, open, branches)| open.iter().chain(branches.iter().flat_map(read)))
+            .filter(|pr| pr.number == number)
+            .filter_map(|pr| pr.url.as_deref().filter(|url| crate::prs::openable(url)))
+            .filter(|url| url.rsplit('/').next() == Some(&number.to_string()))
+            .collect();
+        urls.sort_unstable();
+        urls.dedup();
+        match urls[..] {
+            [url] => Some(url.to_string()),
+            _ => None,
+        }
     }
 
     /// The user's `act` on task `id`'s summary row.
@@ -754,6 +780,34 @@ pub(in crate::model) mod tests {
         let set = Action::SetPrs { repo: "/code/app".into(), prs: Vec::new(), branches: vec![fork] };
         m.update(set.sent_by(Origin::System));
         assert_eq!(m.brief_links(id)[1].as_deref(), Some("https://github.com/org/app/issues/1010"));
+    }
+
+    /// A task with no repository (a routine's folder): a bare `#N` links to the one pull request of
+    /// that number gh read; two of that number, or none: text.
+    #[test]
+    fn a_bare_number_in_a_brief_of_no_repository_links_to_the_one_known_pull_request() {
+        let mut m = crate::model::chat::tests::two_live();
+        let id = m.tasks.list[0].id;
+        said(&mut m, id, "Rebased #1129 and #7.");
+        let (_, item, _) =
+            brief_asked(&m.update(Action::Tick { now: 6 })).into_iter().find(|(t, _, _)| *t == id).unwrap();
+        let answer = r##"{"status":"Rebased","next":"Review","artifacts":[{"kind":"pr","ref":"#1129"},
+            {"kind":"pr","ref":"#7"},{"kind":"issue","ref":"#1129"}]}"##;
+        summarized(&mut m, id, item, answer, &[], Origin::System);
+        assert_eq!(m.brief_links(id), [None, None, None], "no pull request read");
+        let pr = |url: &str, number| crate::prs::Pr { number, url: Some(url.into()), ..Default::default() };
+        let ours = "https://github.com/o/app/pull/1129";
+        let set = |repo: &str, prs| {
+            let branch = crate::prs::Branch { path: repo.into(), name: "main".into(), ..Default::default() };
+            Action::SetPrs { repo: repo.into(), prs, branches: vec![branch] }
+        };
+        m.update(
+            set("/code/app", vec![pr(ours, 1129), pr("https://github.com/o/app/pull/7", 7)]).sent_by(Origin::System),
+        );
+        m.update(set("/code/web", vec![pr("https://github.com/o/web/pull/7", 7)]).sent_by(Origin::System));
+        assert_eq!(m.brief_links(id), [Some(ours.into()), None, None], "#7 is in two repositories; an issue none");
+        let opened = m.update(Action::Brief { id, does: crate::summary::Act::Open(0) }.sent_by(Origin::User));
+        assert_eq!(opened, [Effect::OpenWeb { url: ours.into() }]);
     }
 
     /// The user opens a brief, asks again, copies it and opens its links: only checked ones, on
