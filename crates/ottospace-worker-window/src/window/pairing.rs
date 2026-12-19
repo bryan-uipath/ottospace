@@ -12,7 +12,11 @@ pub(crate) enum Line {
     Done,
 }
 
+/// Each pairing's `id`.
+static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
 pub(crate) struct Pairing {
+    pub(crate) id: u64,
     pub(crate) addr: String,
     pub(crate) code: Option<String>,
     pub(crate) allows: Vec<String>,
@@ -56,6 +60,7 @@ impl Pairing {
 
     fn new(addr: &str) -> Self {
         Self {
+            id: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             addr: addr.into(),
             code: None,
             allows: Vec::new(),

@@ -13,7 +13,7 @@ use gpui::{
     TitlebarOptions, Window, WindowBounds, WindowOptions, div, prelude::*, px, rgb, size,
 };
 use ottospace_worker_core::control::{Reply, Req, State};
-use ottospace_worker_core::policy::{Folder, Policy, Shell, is_alias};
+use ottospace_worker_core::policy::{Folder, Policy, SHELL_BY_MAIN, Shell, is_alias};
 
 use crate::window::pairing::Pairing;
 
@@ -65,9 +65,6 @@ fn alias_for(path: &Path, taken: &[Folder]) -> String {
     (1..).map(|n| if n == 1 { base.clone() } else { format!("{base}-{n}") }).find(|a| free(a)).unwrap_or(base)
 }
 
-/// The pairing screen's line for `Policy::main_approves_shell`, as `Policy::lines` says it.
-const SHELL_BY_MAIN: &str = "Let the Mac approve shell commands. They run as you, with your account's access.";
-
 const LIMITS: [u64; 4] = [15 * 60_000, 60 * 60_000, 4 * 60 * 60_000, 8 * 60 * 60_000];
 
 struct Panel {
@@ -86,6 +83,8 @@ struct Panel {
     /// Start at login, as chosen: `on`, `off`, or `unset` (offered checked: `login_box`).
     login: String,
     login_box: bool,
+    /// The pairing whose Allow waits on a policy save.
+    allowing: Option<u64>,
 }
 
 impl Panel {
@@ -160,23 +159,23 @@ impl Panel {
 
     /// Allow at pairing. The box unchecked: the policy loses `main_approves_shell` first, then
     /// Allow is sent; refused, nothing is allowed.
+    /// The save is checked against the revision shown, and its answer goes to the pairing it was
+    /// for alone (`allowing`): never one started after a Cancel.
     fn allow(&mut self, cx: &mut Context<Self>) {
-        let keep = self.pairing.as_ref().is_none_or(|p| p.shell_by_main);
-        let Some(policy) = self.state.as_ref().map(|s| s.policy.clone()).filter(|p| p.main_approves_shell && !keep)
-        else {
-            if !keep && self.state.is_none() {
-                self.said = Some((false, "start the worker first, to change what it allows".into()));
-                return;
-            }
-            if let Some(p) = &mut self.pairing {
-                p.answer(true);
-            }
+        let Some(pairing) = &mut self.pairing else { return };
+        if pairing.shell_by_main {
+            return pairing.answer(true);
+        }
+        let Some(policy) = self.state.as_ref().map(|s| s.policy.clone()) else {
+            self.said = Some((false, "start the worker first, to change what it allows".into()));
             return;
         };
+        self.allowing = Some(pairing.id);
         let base = Some(policy.rev);
         let narrowed = Policy { main_approves_shell: false, ..policy };
         self.act(Req::Policy { policy: Some(Box::new(narrowed)), base }, cx, |this, ok| {
-            if ok && let Some(p) = &mut this.pairing {
+            let id = this.allowing.take();
+            if let Some(p) = this.pairing.as_mut().filter(|p| ok && Some(p.id) == id) {
                 p.answer(true);
             }
         });
@@ -186,14 +185,18 @@ impl Panel {
         if self.login == "unset" {
             self.set_login(self.login_box);
         }
+        // A failed start-at-login stays said.
+        let failed = self.said.as_ref().is_some_and(|(ok, _)| !ok);
         let spawned = worker().and_then(|w| Self::spawn_worker(&w));
-        self.said = Some(match spawned {
+        match spawned {
             Ok(child) => {
                 self.started = Some(child);
-                (true, "starting the worker…".into())
+                if !failed {
+                    self.said = Some((true, "starting the worker…".into()));
+                }
             }
-            Err(e) => (false, format!("ottospace-worker: {e}")),
-        });
+            Err(e) => self.said = Some((false, format!("ottospace-worker: {e}"))),
+        }
     }
 
     fn spawn_worker(worker: &Path) -> std::io::Result<Child> {
@@ -619,6 +622,7 @@ pub(crate) fn main() {
                     started: None,
                     login: Panel::read_login(),
                     login_box: true,
+                    allowing: None,
                 };
                 // `--pair <host:port>`: a pairing with that main, started at once.
                 let args: Vec<String> = std::env::args().collect();
