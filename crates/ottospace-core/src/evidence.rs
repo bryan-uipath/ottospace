@@ -51,6 +51,10 @@ pub struct Proof {
     pub commit: Option<String>,
     /// The checkout had uncommitted changes to tracked files: verified on more than `commit`.
     pub dirty: bool,
+    /// The tracked files' contents when attached, hashed (`commit` with its changes): committing
+    /// what was verified keeps it current. `None`: no checkout, or git could not say.
+    #[serde(default)]
+    pub tree: Option<String>,
     /// When attached, ms since 1970.
     pub at: u64,
     /// Its task's filing time, set by the core: a task of the same id in another tasks folder is
@@ -63,22 +67,22 @@ pub struct Proof {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Status {
-    /// Its commit is the checkout's `HEAD`.
+    /// The checkout's tracked files are as they were: committed since or not.
     Current,
-    /// The checkout moved on since: verified at another commit.
+    /// The tracked files changed since: verified on other code.
     Stale,
     /// Its copy is gone from the evidence folder.
     Missing,
-    /// No commit to compare: none was known when attached, or none is now.
+    /// Nothing to compare: no tree was known when attached, or none is now.
     Unknown,
 }
 
 impl Proof {
-    /// `head`: the task's checkout's `HEAD` now; `present`: its copy is still there.
-    pub fn status(&self, head: Option<&str>, present: bool) -> Status {
-        match (present, self.commit.as_deref(), head) {
+    /// `tree`: the task's checkout's tracked files hashed now; `present`: its copy is still there.
+    pub fn status(&self, tree: Option<&str>, present: bool) -> Status {
+        match (present, self.tree.as_deref(), tree) {
             (false, ..) => Status::Missing,
-            (true, Some(commit), Some(head)) if commit == head => Status::Current,
+            (true, Some(then), Some(now)) if then == now => Status::Current,
             (true, Some(_), Some(_)) => Status::Stale,
             _ => Status::Unknown,
         }
@@ -166,13 +170,14 @@ pub(crate) mod tests {
             file: "1.log".into(),
             commit: commit.map(Into::into),
             dirty: false,
+            tree: commit.map(Into::into),
             at: 1,
             created: None,
         }
     }
 
     #[test]
-    fn a_proof_is_stale_once_its_checkout_moves_on_and_missing_once_its_copy_is_gone() {
+    fn a_proof_is_stale_once_its_files_change_and_missing_once_its_copy_is_gone() {
         let p = proof(1, Some("aaa"));
         assert_eq!(p.status(Some("aaa"), true), Status::Current);
         assert_eq!(p.status(Some("bbb"), true), Status::Stale);

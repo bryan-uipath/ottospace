@@ -465,7 +465,7 @@ export class Client {
   /**
    * With `path`: attaches that file (absolute, in the task's checkout or `$TMPDIR`) as the task's
    * evidence; ottospace keeps a copy and the checkout's commit. Without: lists the task's,
-   * each with its status against the checkout's `HEAD` now. A task's agent names no `id`.
+   * each with its status against the checkout's tracked files now. A task's agent names no `id`.
    */
   taskEvidence(args: { id?: number; path: string; kind: EvidenceKind; summary: string }): Promise<EvidenceAttachReply>;
   taskEvidence(args?: { id?: number; path?: never; kind?: never; summary?: never }): Promise<EvidenceListReply>;

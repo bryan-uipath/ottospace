@@ -847,8 +847,9 @@ A task's agent attaches what it verified, for your review: `task_evidence` (MCP 
 - **Kept**: a copy in `~/.ottospace/evidence/<task>/` (0600; not the tasks folder, which may be
   shared), with the checkout's commit and whether it had uncommitted changes. Later edits to the
   file change nothing. A task keeps its 16 newest.
-- **Status**, when listed: `current` (its commit is the checkout's `HEAD`), `stale` (the checkout
-  moved on), `missing` (its copy is gone), `unknown` (no commit known).
+- **Status**, when listed: `current` (the checkout's tracked files are as they were when
+  attached: a commit of exactly them keeps it current), `stale` (they changed since), `missing` (its
+  copy is gone), `unknown` (git could not say).
 
 ## Bug reports
 

@@ -407,6 +407,7 @@ impl Gen<'_> {
             file: "1-x".into(),
             commit: self.rng.coin().then(|| "0123abc".into()),
             dirty: self.rng.coin(),
+            tree: self.rng.coin().then(|| "4567def".into()),
             at: self.time(),
             created: None,
         }

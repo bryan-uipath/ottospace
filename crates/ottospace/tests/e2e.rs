@@ -3482,8 +3482,8 @@ fn tasks_are_listed_as_an_inbox_and_pop_opens_the_next() {
 }
 
 /// `task_evidence` keeps a copy of a file of the task's checkout or `$TMPDIR` and the commit it was
-/// verified at; a listing says it is stale once the checkout moves on and missing once its
-/// copy is gone. A path outside (ottospace's own folder, a link out, none at all), a file not of its
+/// verified at; a listing says it is stale once the tracked files change (a commit of the same
+/// files is not a change) and missing once its copy is gone. A path outside (ottospace's own folder, a link out, none at all), a file not of its
 /// kind, no task named and a dead pass are refused.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
@@ -3539,15 +3539,20 @@ fn task_evidence_keeps_a_copy_at_its_commit_and_says_when_it_is_stale_or_missing
         listed["evidence"].as_array().unwrap().iter().map(|row| row["status"].clone()).collect()
     };
     assert_eq!(statuses(&otto), [json!("current"), json!("current")]);
-    // The checkout moves on: verified at another commit.
+    // A commit of the same files: still current.
     commit(&app);
+    assert_eq!(statuses(&otto), [json!("current"), json!("current")]);
+    // A tracked file changed: verified on other code. Attached now, on more than the commit.
+    std::fs::write(app.join("README"), "changed\n").unwrap();
     assert_eq!(statuses(&otto), [json!("stale"), json!("stale")]);
+    assert_eq!(otto.call(attach(&log, "tests"))["evidence"]["dirty"], true);
+    // Verified, then committed: what was verified stays current.
+    git(&app, &["add", "README"]);
+    commit(&app);
+    assert_eq!(statuses(&otto), [json!("stale"), json!("stale"), json!("current")]);
     // Its copy gone: missing.
     std::fs::remove_file(&copy).unwrap();
     assert_eq!(statuses(&otto)[0], json!("missing"));
-    // A tracked file changed: verified on more than the commit.
-    std::fs::write(app.join("README"), "changed\n").unwrap();
-    assert_eq!(otto.call(attach(&log, "tests"))["evidence"]["dirty"], true);
 
     // Refused: ottospace's own folder, a link out of the checkout, no file, a file not of its kind.
     let refused = |request: Value| {

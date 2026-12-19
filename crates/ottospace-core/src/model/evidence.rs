@@ -64,6 +64,7 @@ mod tests {
             file: "1-after.png".into(),
             commit: Some("abc".into()),
             dirty: false,
+            tree: Some("def".into()),
             at: 5,
             created: None,
         })

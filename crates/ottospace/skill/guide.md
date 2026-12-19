@@ -454,8 +454,9 @@ States: `captured` (default), `triaged`, `running`, `needs_you`, `review`, `stal
   `.jpeg`, `.gif`, `.webp`; `demo`: `.mp4`, `.mov`, `.webm`, `.gif`) and `summary` (one line, up to
   280 characters: what it shows). ottospace keeps a copy (later edits to the file change nothing)
   and the checkout's `commit` and `dirty` (uncommitted changes to tracked files) at that moment.
-  Without `path` it lists the task's, each with `status`: `current` (its commit is `HEAD`), `stale`
-  (the checkout moved on: verify again), `missing` (its copy is gone) or `unknown` (no commit).
+  Without `path` it lists the task's, each with `status`: `current` (the tracked files are as they
+  were: committing what you verified keeps it current), `stale` (they changed: verify again),
+  `missing` (its copy is gone) or `unknown` (git could not say).
   A task's agent names no `id`: its pass says which task, and it reaches its own alone; anyone
   else names `id`. A task keeps its 16 newest.
 - `task_new` files a task from one line, the way the user's new-task box (⌘N) reads it. Tags:

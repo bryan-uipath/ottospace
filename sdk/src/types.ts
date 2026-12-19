@@ -3417,7 +3417,7 @@ export interface EvidenceRow {
   /** The checkout had uncommitted changes then. */
   dirty: boolean;
   at: number;
-  /** Listed only: against the checkout's `HEAD` now. */
+  /** Listed only: against the checkout's tracked files now. */
   status?: EvidenceStatus;
 }
 

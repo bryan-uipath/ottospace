@@ -23,12 +23,13 @@ pub(crate) struct Ask {
     pub(crate) summary: Option<String>,
 }
 
-/// What an attach found: the copy's name and the checkout's commit.
+/// What an attach found: the copy's name and the checkout's commit and tree.
 struct Copied {
     name: String,
     file: String,
     commit: Option<String>,
     dirty: bool,
+    tree: Option<String>,
 }
 
 impl Workspace {
@@ -73,7 +74,8 @@ impl Workspace {
         let work = cx.background_executor().spawn(async move {
             let copied = attach(&path, checkout.as_deref(), home.as_deref(), &dir, at)?;
             let (commit, dirty) = checkout.as_deref().map(commit).unwrap_or_default();
-            Ok::<_, String>(Copied { commit, dirty, ..copied })
+            let tree = checkout.as_deref().and_then(tree);
+            Ok::<_, String>(Copied { commit, dirty, tree, ..copied })
         });
         cx.spawn_in(window, async move |this, cx| {
             let copied = match work.await {
@@ -89,6 +91,7 @@ impl Workspace {
                 file: copied.file,
                 commit: copied.commit,
                 dirty: copied.dirty,
+                tree: copied.tree,
                 at,
                 created: None,
             };
@@ -116,22 +119,23 @@ impl Workspace {
     }
 }
 
-/// A task's evidence, each with its status against the checkout's `HEAD` now.
+/// A task's evidence, each with its status against the checkout's tracked files now.
 fn list(task: TaskId, kept: &[Proof], checkout: Option<&Path>, dir: &Path) -> String {
     let head = checkout.and_then(child::git_head);
-    let rows: Vec<Value> = kept.iter().map(|p| row(p, dir, head.as_deref(), false)).collect();
+    let now = checkout.and_then(tree);
+    let rows: Vec<Value> = kept.iter().map(|p| row(p, dir, now.as_deref(), false)).collect();
     json!({ "ok": true, "task": task, "head": head, "evidence": rows }).to_string()
 }
 
 /// A record as a reply gives it: where its copy is and, listed, its status.
-fn row(p: &Proof, dir: &Path, head: Option<&str>, attached: bool) -> Value {
+fn row(p: &Proof, dir: &Path, tree: Option<&str>, attached: bool) -> Value {
     let copy = dir.join(&p.file);
     let mut row = json!({
         "n": p.n, "kind": p.kind, "summary": p.summary, "name": p.name, "path": copy,
         "commit": p.commit, "dirty": p.dirty, "at": p.at,
     });
     if !attached {
-        row["status"] = json!(p.status(head, copy.is_file()));
+        row["status"] = json!(p.status(tree, copy.is_file()));
     }
     row
 }
@@ -165,7 +169,7 @@ fn attach(path: &str, checkout: Option<&Path>, home: Option<&Path>, dir: &Path, 
     let copied = copy(&mut opened.take(evidence::MAX_BYTES + 1), dir, &file);
     match copied.map_err(|err| format!("evidence: could not copy {path}: {err}"))? {
         n if n > evidence::MAX_BYTES => Err(too_big()),
-        _ => Ok(Copied { name, file, commit: None, dirty: false }),
+        _ => Ok(Copied { name, file, commit: None, dirty: false, tree: None }),
     }
 }
 
@@ -200,5 +204,94 @@ fn commit(checkout: &Path) -> (Option<String>, bool) {
         Ok(said) if said.ok => (Some(head), false),
         Ok(said) if said.err.trim().is_empty() => (Some(head), true),
         _ => (None, false),
+    }
+}
+
+/// The tracked files' contents as on disk, hashed: `HEAD`'s with its uncommitted changes. The same
+/// files hash the same, committed or not (verified, then committed: still current). `None`: git
+/// cannot say.
+fn tree(checkout: &Path) -> Option<String> {
+    use sha2::{Digest, Sha256};
+    let git = |args: &[&str]| {
+        let mut git = child::git_read(checkout);
+        git.args(args);
+        let said = child::run(git, std::time::Duration::from_secs(30), 64 << 20).ok().filter(|said| said.ok)?;
+        Some(said.out)
+    };
+    // Path to blob, `HEAD`'s (`-z`: any name), e.g. "100644 blob 3b18e5\tsrc/a.rs".
+    let listed = git(&["ls-tree", "-r", "-z", "HEAD"])?;
+    let mut files = std::collections::BTreeMap::new();
+    for entry in listed.split('\0').filter(|e| !e.is_empty()) {
+        let (meta, path) = entry.split_once('\t')?;
+        files.insert(path.to_string(), meta.rsplit(' ').next()?.to_string());
+    }
+    // Changed since: deleted ones go; the rest hashed as `git add` would (no object written).
+    let changed = git(&["diff", "--no-renames", "--name-only", "-z", "HEAD", "--"])?;
+    let mut on_disk = Vec::new();
+    for path in changed.split('\0').filter(|p| !p.is_empty()) {
+        match std::fs::symlink_metadata(checkout.join(path)) {
+            Ok(meta) if meta.is_dir() => {} // a submodule: its commit, as `HEAD` has it
+            Ok(_) => on_disk.push(path),
+            Err(_) => drop(files.remove(path)),
+        }
+    }
+    for some in on_disk.chunks(200) {
+        let hashed = git(&[&["hash-object", "--"][..], some].concat())?;
+        let blobs: Vec<&str> = hashed.lines().collect();
+        if blobs.len() != some.len() {
+            return None;
+        }
+        files.extend(some.iter().zip(blobs).map(|(path, blob)| (path.to_string(), blob.to_string())));
+    }
+    let mut sum = Sha256::new();
+    for (path, blob) in &files {
+        sum.update(format!("{path}\0{blob}\n"));
+    }
+    Some(format!("{:x}", sum.finalize()))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+    use std::process::Command;
+
+    fn git(dir: &Path, args: &[&str]) {
+        let mut git = Command::new("git");
+        git.arg("-C").arg(dir).args(["-c", "user.name=t", "-c", "user.email=t@t"]).args(args);
+        git.env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1");
+        assert!(git.output().unwrap().status.success(), "git {args:?}");
+    }
+
+    /// The tree hash follows the tracked files' contents: a commit of them keeps it, an edit, a
+    /// deletion or a new tracked file changes it, an untracked file does not.
+    #[test]
+    fn the_tree_is_the_tracked_files_committed_or_not() {
+        let dir = crate::scratch::Scratch::dir(&format!("ottospace-evidence-tree-{}", std::process::id()));
+        let at: &Path = &dir;
+        git(at, &["init", "-q", "-b", "main"]);
+        std::fs::write(at.join("a.rs"), "one\n").unwrap();
+        git(at, &["add", "a.rs"]);
+        git(at, &["commit", "-q", "-m", "x"]);
+        let first = super::tree(at).unwrap();
+        std::fs::write(at.join("untracked.log"), "x").unwrap();
+        assert_eq!(super::tree(at).unwrap(), first, "an untracked file is not verified code");
+        std::fs::write(at.join("a.rs"), "two\n").unwrap();
+        let edited = super::tree(at).unwrap();
+        assert_ne!(edited, first);
+        git(at, &["commit", "-q", "-am", "y"]);
+        assert_eq!(super::tree(at).unwrap(), edited, "committed as verified: the same");
+        std::fs::remove_file(at.join("a.rs")).unwrap();
+        assert_ne!(super::tree(at).unwrap(), edited);
+        git(at, &["checkout", "-q", "--", "a.rs"]);
+        std::fs::write(at.join("b.rs"), "new\n").unwrap();
+        git(at, &["add", "b.rs"]);
+        assert_ne!(super::tree(at).unwrap(), edited);
+    }
+
+    #[test]
+    fn no_tree_without_a_commit() {
+        let dir = crate::scratch::Scratch::dir(&format!("ottospace-evidence-none-{}", std::process::id()));
+        git(&dir, &["init", "-q"]);
+        assert_eq!(super::tree(&dir), None);
     }
 }
