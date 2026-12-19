@@ -1030,6 +1030,17 @@ impl Model {
         Some(crate::activity::Ended { started: records.iter().find_map(|found| found.started), at })
     }
 
+    /// The shown watched session ended: its unclosed calls end with it (no spinner over a file
+    /// nothing writes). Run as it is read and on each tick (its holder may quit unread).
+    pub(super) fn close_ended(&mut self) {
+        let Some(subject) = self.talk.as_ref().filter(|talk| talk.open).map(|talk| talk.task.clone()) else { return };
+        if self.watched_ended(&subject).is_some()
+            && let Some(chat) = self.chat_mut(&subject)
+        {
+            chat.transcript.ended_there();
+        }
+    }
+
     /// True if the session the drawer follows from its file (`watch_target`) is another
     /// program's now: read-only. Else it is a task's past, the user's to go on with.
     fn watched_elsewhere(&self, subject: &Subject) -> bool {
@@ -1235,6 +1246,7 @@ impl Model {
                 for event in events.into_iter().filter(Event::shows_when_watched) {
                     chat.transcript.fold(event, at);
                 }
+                self.close_ended();
             }
             Action::AgentEvents { task: subject, events, at } => {
                 let Some(chat) = self.chat_mut(&subject).filter(|chat| chat.transcript.live) else { return };

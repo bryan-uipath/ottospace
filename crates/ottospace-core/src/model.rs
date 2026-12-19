@@ -8524,6 +8524,7 @@ impl Model {
                 self.retry_moves(effects);
                 self.undo_offer = self.undo_offer.filter(|offer| offer.until > now);
                 self.curtain_tick(now);
+                self.close_ended();
                 self.clip = self.clip.take().filter(|clip| clip.shows(now));
                 self.new_window_late(now, effects);
                 self.listen_meetings(now, effects);

@@ -1719,6 +1719,13 @@ impl Transcript {
         }
     }
 
+    /// A watched session that ended (`Model::watched_ended`): calls and subtasks its file never
+    /// closed ended with it, as a resume ends them (`started`).
+    pub(crate) fn ended_there(&mut self) {
+        self.end_calls(None);
+        self.stop_tasks(None);
+    }
+
     /// Calls still running when their turn ends never finished: shown as failed, ended `when`
     /// (a task's end, already there, stays: its row shows the task).
     fn end_calls(&mut self, when: Option<u64>) {

@@ -400,6 +400,42 @@ mod tests {
         assert_eq!(m.watched_ended(&a), None, "held now");
     }
 
+    /// An ended session's calls its file never closed end with it, as read: no spinner. One
+    /// another process holds keeps its call running.
+    #[test]
+    fn an_ended_sessions_unclosed_calls_end_with_it() {
+        use crate::model::{Action, Model, Origin};
+        use crate::transcript::{Call, Entry, Event};
+        let mut m = Model::default();
+        let held = Found { held: true, ..found("b", Some(9)) };
+        m.update(Action::SetHistory { on: true, listed: vec![found("a", Some(5)), held] });
+        let states = |m: &mut Model, id: &str| {
+            m.update(Action::HistoryOpen { runner: "claude".into(), id: id.into() });
+            let task = crate::talk::Subject::Session { runner: "claude".into(), id: id.into() };
+            let start = Event::ToolStart {
+                id: "t".into(),
+                parent: None,
+                tool: "Bash".into(),
+                station: crate::activity::Station::Shell,
+                label: "cargo test".into(),
+                detail: Default::default(),
+                diff: None,
+                gist: None,
+            };
+            m.update(Action::AgentEvents { task: task.clone(), events: vec![start], at: 100 }.sent_by(Origin::System));
+            m.update(Action::Tick { now: 200 }.sent_by(Origin::System));
+            let t = &m.chat(&task).expect("read").transcript;
+            t.items()
+                .filter_map(|item| match item.entry {
+                    Entry::Tool { state, .. } => Some(state),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(states(&mut m, "a"), [Call::Failed], "ended: never finished");
+        assert_eq!(states(&mut m, "b"), [Call::Running], "held elsewhere: still running");
+    }
+
     /// A task's session, looked at from History: the look stays (a glance at a task's session
     /// otherwise gives way to the space's conversation).
     #[test]
