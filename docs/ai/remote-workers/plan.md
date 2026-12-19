@@ -22,6 +22,11 @@ later"). Two steps: install and open, then pair. No admin prompt, second account
 script. The agent reaches what the user's account reaches: the reach of Orca, herdr and T3, which
 IT allows. A dedicated account is deferred (Later).
 
+**Recommended: run the worker in a sandboxed environment** (the owner, 2026-12-19): a VM, Windows
+Sandbox, or a machine kept for agent work, signed in to accounts made for it. The worker confines
+nothing at the OS level yet (§5), so the environment is the boundary: an approved shell command
+has the account's reach, the worker's own policy and keys included.
+
 The owner, 2026-12-17: "I have several machines I'd like to interact with ottospace. For example,
 I have a windows laptop - and it'd be ideal if i could kick off tasks here that run on that
 machine." "Something that can work without a central server but can be secure even on untrusted
@@ -281,6 +286,8 @@ while the worker's user leaves `main_approves_shell` on (rule 5).
   off) before it advertises a restricted capability (*amended*).
 - Approvals: `Deny` is answered on the worker; `AskMain` is the drawer's card. `AskLocal` (the
   robot asks) is Later: until then nothing is asked locally.
+- With no OS sandbox, the recommended boundary is the environment (Scope): a VM or a machine kept
+  for agent work.
 
 ## 6. The worker's overlay
 
