@@ -191,7 +191,7 @@ pub struct Settings {
     #[serde(default)]
     pub capture_key: Option<String>,
     /// ⌘ tapped twice, alone, does what the return key does, from any app (`double_cmd`).
-    /// Default: true. False: only the return key; for a tool of your own that uses ⌘⌘.
+    /// Default: true. False: no ⌘⌘, return or say (`ask`); for a tool of your own that uses ⌘⌘.
     #[serde(default)]
     pub return_double_cmd: Option<bool>,
     /// Caps Lock is the return key while ottospace runs: one entry added to macOS's key mapping

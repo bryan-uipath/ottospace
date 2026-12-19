@@ -3176,6 +3176,12 @@ pub enum Action {
         id: String,
         at: u64,
     },
+    /// ⌘⌘ (`ask`), say anything: Ask opens and listens hands-free; again, it stops and its words
+    /// are asked. `id` and `at` are the shell's. Only the user's.
+    SayToggle {
+        id: String,
+        at: u64,
+    },
     /// Esc, or another key while Right Option is down: stops, keeping nothing.
     DictateCancel,
     /// The shell's: words heard for `id`. `settled` join those before; `volatile` is the guess after.
@@ -4178,6 +4184,7 @@ impl Action {
             // Words go into the box that already has the keyboard.
             | Action::DictateKey { .. }
             | Action::DictateToggle { .. }
+            | Action::SayToggle { .. }
             | Action::DictateCancel
             | Action::DictateHeard { .. }
             | Action::DictateEnded { .. }
@@ -4226,7 +4233,8 @@ impl Action {
             | Action::AskBarClose
             | Action::AskBarSubmit { .. }
             | Action::AskBarRouted { .. }
-            | Action::AskBarConfirm => Some(Feature::Ask),
+            | Action::AskBarConfirm
+            | Action::SayToggle { .. } => Some(Feature::Ask),
             Action::CurtainDraw { .. }
             | Action::CurtainStir { .. }
             | Action::CurtainPoint { .. }
@@ -6844,6 +6852,7 @@ impl Model {
             // Only the user opens their microphone, ends what they are saying, or takes a command.
             Action::DictateKey { .. }
             | Action::DictateToggle { .. }
+            | Action::SayToggle { .. }
             | Action::DictateCancel
             | Action::DictateCardKey { .. } => Some(crate::dictation::USERS_ALONE),
             // A notice is said to the user: no client takes it off the bar.
@@ -10832,6 +10841,7 @@ impl Model {
             | Action::ListenOpenPast { .. }) => self.listen_act(action, effects),
             action @ (Action::DictateKey { .. }
             | Action::DictateToggle { .. }
+            | Action::SayToggle { .. }
             | Action::DictateCancel
             | Action::DictateHeard { .. }
             | Action::DictateEnded { .. }
@@ -16188,6 +16198,7 @@ mod tests {
         Action::ListenOpenPast { .. },
         Action::DictateKey { .. },
         Action::DictateToggle { .. },
+        Action::SayToggle { .. },
         Action::DictateCancel,
         Action::DictateHeard { .. },
         Action::DictateEnded { .. },
@@ -16775,6 +16786,7 @@ mod tests {
             Action::ListenOpenPast { name: None },
             Action::DictateKey { down: true, id: text(), at: 0, shift: false },
             Action::DictateToggle { id: text(), at: 0 },
+            Action::SayToggle { id: text(), at: 0 },
             Action::DictateCancel,
             Action::DictateHeard { id: text(), settled: text(), volatile: text() },
             Action::DictateEnded { id: text(), why: crate::dictation::Ended::Silence },
@@ -17480,6 +17492,7 @@ mod tests {
                     Action::RestoreKeyUse { .. } if origin == Origin::Socket => Some(key_use::READ_ALONE),
                     Action::DictateKey { .. }
                     | Action::DictateToggle { .. }
+                    | Action::SayToggle { .. }
                     | Action::DictateCancel
                     | Action::DictateCardKey { .. } => Some(crate::dictation::USERS_ALONE),
                     Action::DictateHeard { .. }
@@ -27298,6 +27311,7 @@ mod tests {
                     Action::RestoreKeyUse { .. } if origin == Origin::Socket => Some(key_use::READ_ALONE),
                     Action::DictateKey { .. }
                     | Action::DictateToggle { .. }
+                    | Action::SayToggle { .. }
                     | Action::DictateCancel
                     | Action::DictateCardKey { .. } => Some(crate::dictation::USERS_ALONE),
                     Action::DictateHeard { .. }
