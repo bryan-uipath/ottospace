@@ -5,6 +5,8 @@
 {"cmd":"split","kind":"empty"}
 {"cmd":"section","section":"routines"}
 {"until":"routines_bar.rows","len":2}
+{"settle":300}
+{"shot":"list"}
 {"click":{"rect":"routines_bar.rows.0.row"},"at":[0.3,0.5]}
 {"settle":800}
 {"shot":"clicked"}
