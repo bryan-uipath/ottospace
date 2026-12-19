@@ -4,6 +4,8 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 
 use gpui::{AnyElement, AnyView, Context, MouseDownEvent, Window, actions, div, prelude::*, px, rgb, svg};
@@ -112,16 +114,27 @@ pub(crate) fn sweep_looks() {
 /// when the pane is no longer at See or more, and at the next start.
 /// Also where the open menu's robot was last painted: a frame's render comes before its paint.
 /// Each folder counts its own pictures.
-/// And each task's last read of each app pane: the controls its `ref`s name (`app_press`, `app_set`).
+/// And each task's last read of each app pane: the window read (pid, id) and the controls its
+/// `ref`s name (`app_press`, `app_set`); the next ref; and each pane's act in flight.
 pub(crate) struct Looks {
     folders: HashMap<(PaneId, TaskId), (PathBuf, u32)>,
     robot: Option<[f32; 4]>,
-    refs: HashMap<(PaneId, TaskId), Vec<agent_mode::AppTarget>>,
+    refs: HashMap<(PaneId, TaskId), ((i32, u32), Vec<agent_mode::AppTarget>)>,
+    next_ref: u64,
+    acting: HashMap<PaneId, Acting>,
+}
+
+/// An act in flight on a pane: on that window, while `gate` is open. Closed once the user takes
+/// the pane, the grant goes below Act or the window changes (`gate_app_acts`).
+struct Acting {
+    host: (i32, u32),
+    gate: Arc<AtomicBool>,
 }
 
 impl Default for Looks {
     fn default() -> Self {
-        Self { folders: HashMap::new(), robot: None, refs: HashMap::new() }
+        let (folders, refs, acting) = (HashMap::new(), HashMap::new(), HashMap::new());
+        Self { folders, robot: None, refs, next_ref: 1, acting }
     }
 }
 
@@ -424,8 +437,8 @@ impl Workspace {
     }
 
     /// At See and act on an app pane, for the task whose pass asks: `app_press` (`value` none) or
-    /// `app_set` on a control of its last read, found again and checked off the UI thread. A row in
-    /// the task's conversation.
+    /// `app_set` on a control of its last read of this window, found again and checked off the UI
+    /// thread; one act a pane at a time. A row in the task's conversation once it is done.
     pub(crate) fn serve_app_act(
         &mut self,
         pane: PaneId,
@@ -439,35 +452,73 @@ impl Workspace {
         let at = now_ms();
         let what = if value.is_some() { AppUse::Set } else { AppUse::Press };
         let caller = self.caller(pass.as_ref());
-        let access = self.model.app_access(pane, caller, what, at).and_then(|task| {
-            let last = self.looks.refs.get(&(pane, task)).map(Vec::as_slice);
-            agent_mode::app_target(last, pane, reference, what, value.as_deref()).map(|target| (task, target.clone()))
-        });
         let host = self.hosted.get(&pane).map(|hosted| (hosted.pid, hosted.window_id));
-        let access =
-            access.and_then(|got| host.map(|host| (got, host)).ok_or_else(|| "no window in this pane yet".into()));
-        if let Caller::Task(task) = caller {
-            let refused = access.as_ref().err().cloned();
-            self.dispatch(Action::AppUsed { task, pane, what, refused, at }, Origin::System, window, cx);
-        }
-        let ((task, target), (pid, id)) = match access {
+        let access = self.model.app_access(pane, caller, what, at).and_then(|task| {
+            if self.looks.acting.contains_key(&pane) {
+                return Err(format!("an act on pane {pane} is still running: try again in a moment"));
+            }
+            let host = host.ok_or_else(|| "no window in this pane yet".to_string())?;
+            let last = self.looks.refs.get(&(pane, task));
+            if last.is_some_and(|(read, _)| *read != host) {
+                return Err(format!("the window in pane {pane} changed since your read: app_read it again"));
+            }
+            let target =
+                agent_mode::app_target(last.map(|(_, refs)| refs.as_slice()), pane, reference, what, value.as_deref())?;
+            Ok((task, target.clone(), host))
+        });
+        let (task, target, host) = match access {
             Ok(got) => got,
-            Err(why) => return drop(reply.send(control::error(&why))),
+            Err(why) => {
+                if let Caller::Task(task) = caller {
+                    let refused = Some(why.clone());
+                    self.dispatch(Action::AppUsed { task, pane, what, refused, at }, Origin::System, window, cx);
+                }
+                return drop(reply.send(control::error(&why)));
+            }
         };
-        let done = if value.is_some() { "set" } else { "press" };
+        let gate = Arc::new(AtomicBool::new(true));
+        self.looks.acting.insert(pane, Acting { host, gate: gate.clone() });
         let acted = cx.background_executor().spawn(async move {
             let act = value.as_deref().map_or(ottospace_mac::ax_press::Act::Press, ottospace_mac::ax_press::Act::Set);
-            ottospace_mac::ax_press::act(pid, id, &target.path, &target.role, target.at, act)
+            let (role, at) = (target.role.as_str(), target.at);
+            ottospace_mac::ax_press::act(host.0, host.1, &target.path, (role, at), act, &gate)
         });
-        cx.background_executor()
-            .spawn(async move {
-                let answer = match acted.await {
-                    Ok(()) => serde_json::json!({ "ok": true, "pane": pane, "task": task, "done": done }).to_string(),
-                    Err(why) => control::error(why),
+        cx.spawn_in(window, async move |this, cx| {
+            let acted = acted.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.looks.acting.remove(&pane);
+                let refused = acted.err().map(str::to_string);
+                this.dispatch(
+                    Action::AppUsed { task, pane, what, refused: refused.clone(), at },
+                    Origin::System,
+                    window,
+                    cx,
+                );
+                let done = if what == AppUse::Set { "set" } else { "press" };
+                let answer = match refused {
+                    None => serde_json::json!({ "ok": true, "pane": pane, "task": task, "done": done }).to_string(),
+                    Some(why) => control::error(&why),
                 };
                 let _ = reply.send(answer);
-            })
-            .detach();
+            });
+        })
+        .detach();
+    }
+
+    /// After every step: an act in flight goes no further once the user is in its pane, their
+    /// sneak labels it, its grant is below Act or its window changed.
+    pub(crate) fn gate_app_acts(&self) {
+        for (pane, acting) in &self.looks.acting {
+            let host = self.hosted.get(pane).map(|hosted| (hosted.pid, hosted.window_id));
+            let sneak = self.model.sneak.as_ref().and_then(|sneak| sneak.app).is_some_and(|app| app.pane == *pane);
+            let open = self.model.agent.level(*pane) >= Level::Act
+                && self.model.live != Some(*pane)
+                && !sneak
+                && host == Some(acting.host);
+            if !open {
+                acting.gate.store(false, Ordering::SeqCst);
+            }
+        }
     }
 
     /// As `still_sees`, and the asker's pass still `task`'s: an agent stopped while it waits gets nothing.
@@ -486,16 +537,21 @@ impl Workspace {
         let Some(source) = self.ax_source(Some(pane)) else {
             return drop(reply.send(control::error("no window in this pane yet")));
         };
+        let Some(host) = self.hosted.get(&pane).map(|hosted| (hosted.pid, hosted.window_id)) else {
+            return drop(reply.send(control::error("no window in this pane yet")));
+        };
         let read = cx.background_executor().spawn(async move { crate::ax_debug::read_hosted(source, depth, nodes) });
         cx.spawn(async move |this, cx| {
             let mut read = read.await;
-            // Each control the task may act on gets a `ref`, kept as this task's last read of the pane.
-            let refs = read.as_mut().map(|(window, _, tree)| agent_mode::app_refs(&mut tree.root, *window)).ok();
             let seeing = this
                 .update(cx, |this, _| {
                     let seeing = this.still_answers(pane, (task, pass.as_ref()));
-                    if let Some(refs) = refs.filter(|_| seeing) {
-                        this.looks.refs.insert((pane, task), refs);
+                    // Each control the task may act on gets a `ref`, new for this read, kept as this
+                    // task's last read of this window.
+                    if let (true, Ok((window, _, tree))) = (seeing, read.as_mut()) {
+                        let refs = agent_mode::app_refs(&mut tree.root, *window, this.looks.next_ref);
+                        this.looks.next_ref += refs.len() as u64;
+                        this.looks.refs.insert((pane, task), (host, refs));
                     }
                     seeing
                 })
@@ -684,6 +740,7 @@ impl Workspace {
         }
         let acts = |pane: &PaneId| self.model.agent.panes.get(pane).is_some_and(|grant| grant.level >= Level::Act);
         self.looks.refs.retain(|(pane, _), _| acts(pane));
+        self.gate_app_acts();
         let gone: Vec<(PaneId, TaskId)> =
             self.looks.folders.keys().filter(|(pane, _)| !self.still_sees(*pane)).copied().collect();
         for key in gone {

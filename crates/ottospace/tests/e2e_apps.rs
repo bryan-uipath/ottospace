@@ -2793,15 +2793,16 @@ fn a_task_reads_looks_and_acts_on_the_canary_until_the_user_turns_it_off() {
             otto.call(json!({"cmd": "mouse", "action": action, "x": p[0], "y": p[1], "as": "user"}));
         }
     };
-    // Asked with a pass: the reply, refused or not (`call` asserts it is not).
-    let ask = |cmd: &str, pane: u64, pass: &str| -> Value {
+    // A line sent with a pass: the reply, refused or not (`call` asserts it is not).
+    let act = |line: Value| -> Value {
         let mut stream = UnixStream::connect(&otto.socket).expect("connect");
         stream.set_read_timeout(Some(TIMEOUT)).expect("set timeout");
-        writeln!(stream, "{}", json!({"cmd": cmd, "pane": pane, "pass": pass})).expect("send");
+        writeln!(stream, "{line}").expect("send");
         let mut reply = String::new();
         BufReader::new(stream).read_line(&mut reply).expect("a reply");
         serde_json::from_str(&reply).expect("reply is JSON")
     };
+    let ask = |cmd: &str, pane: u64, pass: &str| act(json!({"cmd": cmd, "pane": pane, "pass": pass}));
 
     // The user starts task 1's agent: its workspace on show, its pass in the stand-in's record.
     otto.call(json!({"cmd": "task_new", "line": "canary >app"}));
@@ -2834,19 +2835,11 @@ fn a_task_reads_looks_and_acts_on_the_canary_until_the_user_turns_it_off() {
         }
         walk(node, hit)
     };
-    let root = &tree["captured"]["tree"];
+    let window = &tree["captured"]["tree"];
     let check =
-        find(root, &|n| n["title"] == "Canary press").unwrap_or_else(|| panic!("a ref on the checkbox: {tree}"));
-    let field = find(root, &|n| n["role"] == "AXTextField").unwrap_or_else(|| panic!("a ref on the field: {tree}"));
-    assert_eq!(find(root, &|n| n["title"] == "Canary disabled"), None, "a disabled control has none");
-    let act = |line: Value| -> Value {
-        let mut stream = UnixStream::connect(&otto.socket).expect("connect");
-        stream.set_read_timeout(Some(TIMEOUT)).expect("set timeout");
-        writeln!(stream, "{line}").expect("send");
-        let mut reply = String::new();
-        BufReader::new(stream).read_line(&mut reply).expect("a reply");
-        serde_json::from_str(&reply).expect("reply is JSON")
-    };
+        find(window, &|n| n["title"] == "Canary press").unwrap_or_else(|| panic!("a ref on the checkbox: {tree}"));
+    let field = find(window, &|n| n["role"] == "AXTextField").unwrap_or_else(|| panic!("a ref on the field: {tree}"));
+    assert_eq!(find(window, &|n| n["title"] == "Canary disabled"), None, "a disabled control has none");
     let pressed = act(json!({"cmd": "app_press", "pane": pane, "ref": check, "pass": pass}));
     assert_eq!(pressed["done"], "press", "{pressed}");
     wait_for("the checkbox on", || canary.call(json!({"cmd": "state"}))["pressed"].as_bool().filter(|on| *on));

@@ -285,33 +285,45 @@ pub struct AppTarget {
     pub field: bool,
 }
 
-/// Gives each control of a read window a task may act on its `ref` (1 up, in tree order), and
-/// returns them: enabled, drawn, and either pressable (`AXPress`) or a text field whose value can
-/// be set. Never a password field or anything under it, nor the window's own buttons.
-pub fn app_refs(root: &mut crate::ax::Node, window: crate::ax::Frame) -> Vec<AppTarget> {
-    fn walk(node: &mut crate::ax::Node, path: &mut Vec<usize>, window: crate::ax::Frame, out: &mut Vec<AppTarget>) {
-        let secure = node.role == "AXSecureTextField" || node.subrole.as_deref() == Some("AXSecureTextField");
-        if secure {
+/// A password field: never acted on, nor anything under it.
+pub fn secure(node: &crate::ax::Node) -> bool {
+    node.role == "AXSecureTextField" || node.subrole.as_deref() == Some("AXSecureTextField")
+}
+
+/// What a task may do to `node` itself (not its ancestors: `secure`): `Some(true)` set its value (a
+/// settable text field), `Some(false)` press it (`AXPress`); none for a disabled control, a
+/// password field or one of the window's own buttons. Asked at the read and again at the act.
+pub fn act_kind(node: &crate::ax::Node) -> Option<bool> {
+    let field = crate::sneak_apps::focuses(&node.role);
+    let press = !field && node.actions.iter().any(|a| a == "AXPress");
+    let button = node.subrole.as_deref().is_some_and(|s| WINDOW_BUTTONS.contains(&s));
+    let usable = node.enabled != Some(false) && !button && !secure(node) && ((field && node.settable) || press);
+    usable.then_some(field)
+}
+
+/// Gives each control of a read window a task may act on (`act_kind`, drawn, under no password
+/// field) its `ref`, `first` up in tree order, and returns them. A ref is never reused by a later
+/// read (`first` goes on), so one from an older read names nothing.
+pub fn app_refs(root: &mut crate::ax::Node, window: crate::ax::Frame, first: u64) -> Vec<AppTarget> {
+    fn walk(node: &mut crate::ax::Node, path: &mut Vec<usize>, at: (crate::ax::Frame, u64), out: &mut Vec<AppTarget>) {
+        if secure(node) {
             return;
         }
-        let field = crate::sneak_apps::focuses(&node.role);
-        let press = !field && node.actions.iter().any(|a| a == "AXPress");
-        let button = node.subrole.as_deref().is_some_and(|s| WINDOW_BUTTONS.contains(&s));
-        let usable = node.enabled != Some(false) && !button && ((field && node.settable) || press);
-        if let Some(f) = node.frame.filter(|_| usable) {
-            let reference = out.len() as u64 + 1;
+        let (window, first) = at;
+        if let (Some(field), Some(f)) = (act_kind(node), node.frame) {
+            let reference = first + out.len() as u64;
             node.reference = Some(reference);
             let at = crate::ax::Frame { x: f.x - window.x, y: f.y - window.y, ..f };
             out.push(AppTarget { reference, path: path.clone(), role: node.role.clone(), at, field });
         }
         for (i, child) in node.children.iter_mut().enumerate() {
             path.push(i);
-            walk(child, path, window, out);
+            walk(child, path, (window, first), out);
             path.pop();
         }
     }
     let mut out = Vec::new();
-    walk(root, &mut Vec::new(), window, &mut out);
+    walk(root, &mut Vec::new(), (window, first), &mut out);
     out
 }
 
@@ -370,12 +382,15 @@ mod tests {
             children: vec![close, group, fixed, off, secret, el("AXStaticText", &[], 340.)],
             ..el("AXWindow", &["AXRaise"], 100.)
         };
-        let refs = app_refs(&mut root, window);
+        let refs = app_refs(&mut root, window, 1);
         let got: Vec<_> =
             refs.iter().map(|t| (t.reference, t.path.clone(), t.role.as_str(), t.field, t.at.x)).collect();
         assert_eq!(got, vec![(1, vec![1, 0], "AXButton", false, 20.), (2, vec![1, 1], "AXTextField", true, 40.)]);
         assert_eq!(root.children[1].children[0].reference, Some(1), "the reply names it");
         assert_eq!(root.children[0].reference, None, "the window's close button never");
+        // The next read's refs go on from the last: an older ref names nothing.
+        let again = app_refs(&mut root.clone(), window, 3);
+        assert_eq!(again.iter().map(|t| t.reference).collect::<Vec<_>>(), vec![3, 4]);
         // A ref is the task's last read's, for what fits it.
         let last = Some(refs.as_slice());
         assert_eq!(app_target(last, 4, 1, AppUse::Press, None).map(|t| t.path.clone()), Ok(vec![1, 0]));

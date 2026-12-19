@@ -3,9 +3,12 @@
 //! element is pressed (`AXPress`) or, a text field, focused. A task's agent (`act`) presses or sets
 //! a text field's value, never focuses. No event posted.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use objc2_application_services::{AXError, AXUIElement};
 use objc2_core_foundation::{CFBoolean, CFRetained, CFString};
-use ottospace_core::ax::Frame;
+use ottospace_core::agent_mode;
+use ottospace_core::ax::{Frame, Node};
 use ottospace_core::sneak_apps::{self, Press};
 
 use crate::ax::Window;
@@ -15,11 +18,13 @@ use crate::ax_tree;
 pub const GONE: &str = "the window is gone: nothing was pressed";
 const BUSY: &str = "the control is gone or the app did not answer: nothing was pressed";
 const REFUSED: &str = "the app refused the press";
+/// An agent's act, when the user took the pane (or its grant went) while it was found.
+const TAKEN: &str = "the user took the pane, or agent mode changed, before the press: nothing was pressed";
 
 /// Finds the element at `path` in the window `id` of `pid` and presses it, if it is still the one
 /// labelled (`role`, `at`). Blocking AX IPC with the tree reader's short timeout: off the UI thread.
 pub fn press(pid: i32, id: u32, path: &[usize], role: &str, at: Frame) -> Result<Press, &'static str> {
-    let (element, press) = found(pid, id, path, role, at)?;
+    let (element, press, ..) = found(pid, id, path, role, at)?;
     // The element just checked, not one found again: nothing between the check and the press
     // but the app's own changes in that instant.
     let err = match press {
@@ -39,10 +44,26 @@ pub enum Act<'a> {
     Set(&'a str),
 }
 
-/// As `press`, for a task's agent: the element found again and checked, then pressed or its value
-/// set; a text field is never focused, so the app never takes the user's keyboard.
-pub fn act(pid: i32, id: u32, path: &[usize], role: &str, at: Frame, what: Act) -> Result<(), &'static str> {
-    let (element, press) = found(pid, id, path, role, at)?;
+/// As `press`, for a task's agent: the element found again and checked, the agent's own rules
+/// asked of it again (`agent_mode::act_kind`, no password field above it), then pressed or its
+/// value set while `gate` still says the act may go (the user took the pane: it closes); a text
+/// field is never focused, so the app never takes the user's keyboard.
+pub fn act(
+    pid: i32,
+    id: u32,
+    path: &[usize],
+    (role, at): (&str, Frame),
+    what: Act,
+    gate: &AtomicBool,
+) -> Result<(), &'static str> {
+    let (element, press, now, secure_above) = found(pid, id, path, role, at)?;
+    let set = matches!(what, Act::Set(_));
+    if secure_above || agent_mode::act_kind(&now) != Some(set) {
+        return Err(sneak_apps::MOVED);
+    }
+    if !gate.load(Ordering::SeqCst) {
+        return Err(TAKEN);
+    }
     let err = match (what, press) {
         (Act::Press, Press::Press) => unsafe { element.perform_action(&CFString::from_static_str("AXPress")) },
         (Act::Set(value), Press::Focus) => unsafe {
@@ -53,31 +74,30 @@ pub fn act(pid: i32, id: u32, path: &[usize], role: &str, at: Frame, what: Act) 
     answer(err)
 }
 
-/// The element at `path`, found again, and what checking it allows (`sneak_apps::check`).
+/// The element at `path`, found again; what checking it allows (`sneak_apps::check`); it as read
+/// now; and whether a password field is above it.
 fn found(
     pid: i32,
     id: u32,
     path: &[usize],
     role: &str,
     at: Frame,
-) -> Result<(CFRetained<AXUIElement>, Press), &'static str> {
+) -> Result<(CFRetained<AXUIElement>, Press, Node, bool), &'static str> {
     let window = Window::find(pid, id).ok_or(GONE)?;
     let f = window.frame().ok_or(GONE)?;
     let frame = Frame { x: f.origin.x, y: f.origin.y, w: f.size.width, h: f.size.height };
     let mut element = window.element();
+    let mut secure_above = false;
     for &i in path {
-        let (_, children) = ax_tree::node_of(&element).ok_or(BUSY)?;
+        let (node, children) = ax_tree::node_of(&element).ok_or(BUSY)?;
+        secure_above |= agent_mode::secure(&node);
         // As the reader counted them: a child it could not read was left out.
         let mut readable = children.into_iter().filter(|child| ax_tree::node_of(child).is_some());
         element = readable.nth(i).ok_or(sneak_apps::MOVED)?;
     }
     let (now, _) = ax_tree::node_of(&element).ok_or(BUSY)?;
     let press = sneak_apps::check(role, at, frame, &now)?;
-    // A password field is never set, whatever its role says.
-    if now.subrole.as_deref() == Some("AXSecureTextField") {
-        return Err(sneak_apps::MOVED);
-    }
-    Ok((element, press))
+    Ok((element, press, now, secure_above))
 }
 
 fn answer(err: AXError) -> Result<(), &'static str> {

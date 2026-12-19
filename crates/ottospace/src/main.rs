@@ -2652,6 +2652,7 @@ impl Workspace {
         let shut = (self.model.sidebar().is_none(), self.model.drawer_collapsed());
         let closed = self.model.compose.is_none();
         let effects = self.model.update(action.sent_by(origin));
+        self.gate_app_acts();
         // The box the core opened at an empty place's foot: what ⌘N's would know (`new_task`).
         if closed && self.model.compose_placed() {
             self.model.update(Action::SetRepos { repos: repos::scan() }.sent_by(Origin::System));

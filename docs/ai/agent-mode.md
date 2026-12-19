@@ -253,18 +253,22 @@ The bug that asked for it: a task read UiPath Studio's ribbon in an app pane (`A
 - **Refs.** `agent_mode::app_refs`: each node of an app's `app_read` a task may act on gets a `ref`
   (1 up, tree order): enabled, with a frame, and pressable (`AXPress`, not a text field's role) or a
   text field (`sneak_apps::focuses`) whose value is settable. Never a password field or anything
-  under it, nor the window's close, minimize, zoom or full-screen button. The shell keeps each
-  task's last read per pane (`Looks.refs`, dropped once the pane is below Act); `app_target` (core)
-  says whether a ref names a control and whether a press or a set fits it.
+  under it, nor the window's close, minimize, zoom or full-screen button (`act_kind`, asked again at
+  the act). A ref is never reused by a later read. The shell keeps each task's last read per pane,
+  with the window it read (`Looks.refs`, dropped once the pane is below Act); a ref of another
+  window is refused. `app_target` (core) says whether a ref names a control and whether a press or
+  a set fits it.
 - **`app_press {pane, ref}` and `app_set {pane, ref, value}`** (socket, MCP, SDK). `AppUse::Press`
   and `Set` in `app_access`: Act, an app pane (a web pane says to use `web_click`, and a page's acts
   are refused on an app pane), not while the pane is live (`Model::live`) nor while the user's sneak
-  labels it. One of each kind every 0.3 s a pane, as a page's acts. A row in the task's
-  conversation, refusals too.
+  labels it. One act in flight a pane, and one of each kind every 0.3 s. A row in the task's
+  conversation once the act is done, with its outcome; refusals too.
 - **The press.** `ax_press::act`: found again by path and checked as sneak's press is
-  (`sneak_apps::check`), then `AXPress`, or `AXValue` set on a field. No focus, no key, no raise: a
-  parked window is acted on in place and the user's keyboard stays theirs. A secure subrole is
-  refused at press time too.
+  (`sneak_apps::check`), `act_kind` asked of it again and no password field above it, then
+  `AXPress`, or `AXValue` set on a field. No focus, no key, no raise: a parked window is acted on
+  in place and the user's keyboard stays theirs. A gate the shell closes after any step that puts
+  the user in the pane, labels it, lowers its grant or changes its window (`gate_app_acts`) is
+  read just before the AX call.
 - **Not yet:** risky presses as ⌘J decisions, the stop key and the ring on the window
   ([desktop-tools.md](desktop-tools.md) stage 3); an `AXPress` an app reports done and ignores is
   reported as pressed.
