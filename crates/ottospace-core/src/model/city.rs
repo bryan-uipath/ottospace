@@ -2516,6 +2516,41 @@ src/main.rs:9:loop
         assert_eq!(kinds(&m), ["conversation"]);
     }
 
+    /// A restart restores a task's conversation and city panes as empty ones: its workspace is not
+    /// new, so it is due no city. Its empty pane draws the one city; a city closed stays closed.
+    #[test]
+    fn a_restored_tasks_workspace_opens_no_second_city() {
+        let restarted = |close_city: bool| {
+            let mut m = Model::default();
+            m.update(Action::SetFeatures { features: Features::all() }.sent_by(Origin::System));
+            let repo = Repo { name: "app".into(), path: "/code/app".into(), branch: None, worktrees: vec![] };
+            m.update(Action::SetRepos { repos: vec![repo.clone()] }.sent_by(Origin::System));
+            for act in [
+                Action::RepoClick { path: "/code/app".into(), axis: Axis::Right },
+                Action::OpenCompose { text: "fix it".into() },
+                Action::ComposeEnter,
+            ] {
+                m.update(act.sent_by(Origin::User));
+            }
+            if close_city {
+                let city = m.panes.iter().find(|p| p.kind == Kind::City).map(|p| p.id);
+                m.update(Action::Close { pane: Some(city.expect("its city pane")) });
+            }
+            let mut r = Model::default();
+            r.update(Action::SetFeatures { features: Features::all() }.sent_by(Origin::System));
+            r.update(Action::SetRepos { repos: vec![repo] }.sent_by(Origin::System));
+            r.update(Action::RestoreTasks { tasks: m.tasks.list.clone(), floor: 9 }.sent_by(Origin::System));
+            let file = Box::new(m.layout_file(&[], &[], 0));
+            r.update(
+                Action::RestoreLayout { layout: file, gone: vec![], home: None, launch: true }.sent_by(Origin::System),
+            );
+            r.update(Action::TaskGo { id: Some(1) }.sent_by(Origin::User));
+            r.leaves_of(r.active).into_iter().map(|id| r.pane(id).unwrap().kind.name()).collect::<Vec<_>>()
+        };
+        assert_eq!(restarted(false), ["conversation", "empty"]);
+        assert_eq!(restarted(true), ["conversation"]);
+    }
+
     /// While a new task's worktree is made, its conversation collapsed and opened again brings no
     /// city back the user closed: the city opens once, as the task starts.
     #[test]
