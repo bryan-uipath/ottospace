@@ -17099,7 +17099,7 @@ fn a_tasks_web_go_reaches_this_mac_in_chromium_never_the_local_network() {
     let extra = [("FAKE_SAY_PASS", "1")];
     let (root, record, mut env) = native_setup("web-go-mac", &[], &extra);
     env.push(("OTTOSPACE_E2E_WEB".into(), "1".into()));
-    let home = PathBuf::from(&env.iter().find(|(k, _)| k == "OTTOSPACE_HOME").unwrap().1);
+    let home = root.join("home");
     let pairs: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
     let otto = launch_web(&bin, "web-go-mac", &pairs);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
