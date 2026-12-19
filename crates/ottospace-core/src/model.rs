@@ -9476,6 +9476,9 @@ impl Model {
                 }
                 Some(ListRow::Agent(key)) => self.agent_fold(&key, None),
                 Some(ListRow::Past(runner, id)) => self.act(Action::HistoryOpen { runner, id }, effects),
+                // ↵ on a file that did not read opens it, to fix it (a folder's clash: nothing to open).
+                Some(ListRow::RoutineFile(path)) if crate::routines::opens(&path) => self
+                    .act(Action::OpenFile { path, axis, beside: None, reuse: false, at: None, owner: None }, effects),
                 Some(ListRow::RoutineFile(_)) | None => {}
             },
             Action::ListSnooze { until } => {

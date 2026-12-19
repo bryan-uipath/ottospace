@@ -152,6 +152,11 @@ pub struct Broken {
     pub repo: Option<String>,
 }
 
+/// True if broken entry `file` is a file to open and fix: a `.md`, not a folder whose name clashes.
+pub fn opens(file: &str) -> bool {
+    crate::projects::md_stem(file).is_some()
+}
+
 /// A repository's own routines folder, inside it: `<repo>/.ottospace/routines`.
 pub const IN_REPO: &str = ".ottospace/routines";
 
@@ -973,20 +978,38 @@ mod tests {
         assert!(!m.sections().contains(&Section::Routines) && m.sidebar().is_none());
         let set =
             |listed, broken| Action::SetRoutines { dir: Some("/r".into()), listed, broken }.sent_by(Origin::System);
-        let broken = vec![Broken { file: "x.md".into(), why: "no trigger".into(), repo: None }];
+        let broken = vec![Broken { file: "/r/x.md".into(), why: "no trigger".into(), repo: None }];
         m.update(set(vec![cron("late", Some(9)), cron("soon", Some(1))], broken));
         m.update(open.clone());
         assert_eq!(m.sidebar(), Some(Section::Routines));
         let rows = [
             ListRow::RoutineGroup(None),
-            ListRow::RoutineFile("x.md".into()),
+            ListRow::RoutineFile("/r/x.md".into()),
             ListRow::Routine("soon".into()),
             ListRow::Routine("late".into()),
         ];
         assert_eq!(m.list_rows(), rows);
         // ↵ on a routine with no run shows nothing.
         m.update(Action::ListMove { delta: 1 });
+        assert_eq!(m.list, Some(2));
         assert_eq!(m.update(Action::ListChoose { axis: crate::Axis::Right }), []);
+        // ↵ on a file that did not read opens it, to fix it.
+        m.update(Action::ListMove { delta: -1 });
+        assert_eq!(m.list, Some(1));
+        m.update(Action::ListChoose { axis: crate::Axis::Right });
+        let shown = |m: &Model, file: &str| {
+            m.panes.iter().any(|p| matches!(&p.kind, crate::model::Kind::File { path } if path == file))
+        };
+        assert!(shown(&m, "/r/x.md"));
+        // A folder whose name clashes (`ottospace_routines::read`): nothing to open.
+        let clash = vec![Broken { file: "/r/-a-my-app".into(), why: "rename one".into(), repo: None }];
+        m.update(set(Vec::new(), clash));
+        if m.sidebar() != Some(Section::Routines) {
+            m.update(open.clone());
+        }
+        assert_eq!(m.list_rows()[m.list.unwrap_or_default()], ListRow::RoutineFile("/r/-a-my-app".into()));
+        m.update(Action::ListChoose { axis: crate::Axis::Right });
+        assert!(!shown(&m, "/r/-a-my-app"));
         // The folder gone: the section closes.
         m.update(Action::SetRoutines { dir: None, listed: Vec::new(), broken: Vec::new() }.sent_by(Origin::System));
         assert!(m.sidebar().is_none() && !m.sections().contains(&Section::Routines));
