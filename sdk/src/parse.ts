@@ -887,6 +887,8 @@ function task(value: unknown, at: string): Task {
     ...(o.made === undefined ? {} : { made: made(o.made, `${at}.made`) }),
     agent: orNull(str)(o.agent, `${at}.agent`),
     ...(o.persona === undefined ? {} : { persona: str(o.persona, `${at}.persona`) }),
+    ...(o.machine === undefined ? {} : { machine: num(o.machine, `${at}.machine`) }),
+    ...(o.alias === undefined ? {} : { alias: str(o.alias, `${at}.alias`) }),
     paths: list(str)(o.paths, `${at}.paths`),
     resolved: list(str)(o.resolved, `${at}.resolved`),
     skills: list(str)(o.skills, `${at}.skills`),

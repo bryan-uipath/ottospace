@@ -18,13 +18,30 @@ impl Model {
                     self.workers.push(worker);
                 }
             }
-            Action::WorkerRemove { worker } => self.workers.retain(|w| w.id != worker),
+            // Its tasks not yet started run here again: none waits for a worker that is gone.
+            Action::WorkerRemove { worker } => {
+                self.workers.retain(|w| w.id != worker);
+                let unstarted: Vec<TaskId> = (self.tasks.list.iter())
+                    .filter(|t| t.machine == Some(worker))
+                    .map(|t| t.id)
+                    .filter(|id| !self.task_started(*id))
+                    .collect();
+                for id in unstarted {
+                    self.tasks.set_machine(id, None);
+                    self.tasks.set_alias(id, None);
+                }
+            }
             Action::WorkerSaid { worker, said } => {
                 let Some(w) = self.workers.iter_mut().find(|w| w.id == worker) else { return };
                 match said {
+                    // A new link: the old vitals are of before. Its aliases as a `>` tag can name them.
                     Said::Hello { os, arch, runners, aliases, policy_rev } => {
+                        let aliases = aliases
+                            .into_iter()
+                            .filter(|a| crate::compose::taggable('>', a) && a.chars().count() <= MAX_TAG);
+                        let aliases = aliases.take(workers::MAX_ALIASES).collect();
                         (w.os, w.arch, w.runners, w.aliases, w.policy_rev) = (os, arch, runners, aliases, policy_rev);
-                        w.link = Link::Up;
+                        (w.link, w.vitals) = (Link::Up, None);
                     }
                     Said::Vitals(vitals) => w.vitals = Some(vitals),
                 }
@@ -44,10 +61,19 @@ impl Model {
         }
     }
 
-    /// Whether a task's agent ever started, or is starting: it is never re-routed.
+    /// Whether a task's agent ever started, or is starting (its worktree being made): it is never
+    /// re-routed.
     pub(crate) fn task_started(&self, id: TaskId) -> bool {
         let ran = |t: &crate::tasks::Task| t.started_at.is_some() || t.session.is_some() || !t.work.is_empty();
-        self.agent_runs(&Subject::Task(id)) || self.tasks.get(id).is_some_and(ran)
+        let making = self.making.iter().any(|m| m.task == id);
+        making || self.agent_runs(&Subject::Task(id)) || self.tasks.get(id).is_some_and(ran)
+    }
+
+    /// The alias a paired worker grants named `name` (flag on): a `>` tag for a repository this
+    /// Mac does not have.
+    pub(crate) fn worker_alias(&self, name: &str) -> bool {
+        let on = self.features.on(crate::features::Feature::Workers);
+        on && self.workers.iter().any(|w| w.aliases.iter().any(|a| a.eq_ignore_ascii_case(name)))
     }
 
     /// The paired worker a `%name` tag names, whatever the case; none with the flag off.
@@ -61,13 +87,15 @@ impl Model {
         let on = self.features.on(crate::features::Feature::Workers);
         let workers = if on { self.workers.as_slice() } else { &[] };
         let path = draft.repo.as_deref().and_then(|name| self.repo_named(name));
+        // A worktree's `>name` asks for its repository: a worker grants a repository by its name.
+        let alias = draft.repo.as_deref().map(|name| self.repo_of(name).unwrap_or(name));
         // The newest task of the repository says where it last ran: this Mac too.
         let newest =
             path.as_deref().and_then(|path| self.tasks.list.iter().rev().find(|t| t.repo.as_deref() == Some(path)));
         let last = newest.and_then(|t| t.machine);
         let ask = Ask {
             runner: self.agent_runner(draft.agent.as_deref()),
-            alias: draft.repo.as_deref(),
+            alias,
             here: path.is_some(),
             tag: draft.machine.as_deref(),
             os: None,
@@ -90,6 +118,7 @@ mod tests {
     use crate::features::{Feature, Features};
     use crate::model::Origin;
     use crate::runner::RunnerId;
+    use crate::tasks::MAX_TAG;
     use crate::workers::{Os, State, Vitals};
 
     fn atlas() -> Worker {
@@ -200,5 +229,95 @@ mod tests {
         );
         assert_eq!(m.draft("build it %atlas").title, "build it %atlas");
         assert_eq!(m.machine_for(&m.draft("build the .exe >app")).machine, None);
+    }
+
+    /// A repository only the worker has (`>winapp`, no such one here): the tag routes it there,
+    /// and the task keeps the alias.
+    #[test]
+    fn a_repository_only_a_worker_has_routes_there_by_its_alias() {
+        let mut m = paired();
+        m.workers[0].aliases = vec!["winapp".into()];
+        let draft = m.draft("build it >winapp");
+        assert_eq!((draft.title.as_str(), draft.repo.as_deref()), ("build it", Some("winapp")));
+        assert_eq!(m.machine_for(&draft).reason, "→ atlas · only it has winapp");
+        m.update(Action::OpenCompose { text: "build it %atlas >winapp".into() });
+        m.update(Action::ComposeSubmit { open: false });
+        let task = m.tasks.list.last().cloned().expect("filed");
+        assert_eq!((task.machine, task.alias.as_deref(), task.repo), (Some(WorkerId(9)), Some("winapp"), None));
+        // A worktree's name asks the worker for its repository.
+        let wt = crate::repos::Worktree {
+            name: "brisk-otter".into(),
+            path: "/code/.wt/brisk-otter".into(),
+            branch: None,
+            locked: false,
+        };
+        let app = crate::repos::Repo {
+            name: "winapp".into(),
+            path: "/code/winapp".into(),
+            branch: None,
+            worktrees: vec![wt],
+        };
+        m.repos.push(app);
+        assert_eq!(m.machine_for(&m.draft("fix it %atlas >brisk-otter")).reason, "→ atlas · tagged");
+    }
+
+    #[test]
+    fn a_windows_variable_and_a_clients_tag_stay_in_the_title() {
+        let mut m = paired();
+        m.workers[0].name = "path".into();
+        assert_eq!(m.draft("inspect %PATH% here").title, "inspect %PATH% here");
+        assert_eq!(m.draft("inspect %path, then").machine.as_deref(), Some("path"));
+        let id = m.file_line("fix it %path", Some(m.known.clone()));
+        let task = id.and_then(|id| m.tasks.get(id)).expect("filed");
+        assert_eq!((task.title.as_str(), task.machine), ("fix it %path", None), "a client's line routes nothing");
+    }
+
+    #[test]
+    fn a_reconnect_drops_old_vitals_and_bad_aliases() {
+        let mut m = paired();
+        let busy = Vitals { cpu: 1, memory: 1, on_battery: false, jobs: 2, at: 5 };
+        let said = |said| Action::WorkerSaid { worker: WorkerId(9), said }.sent_by(Origin::Worker(WorkerId(9)));
+        m.update(said(Said::Vitals(busy)));
+        let aliases = vec!["app".into(), "/etc".into(), "a b".into(), "x".repeat(MAX_TAG + 1)];
+        let hello = Said::Hello { os: Os::Windows, arch: "x".into(), runners: vec![], aliases, policy_rev: 2 };
+        m.update(said(hello));
+        assert_eq!((m.workers[0].vitals, m.workers[0].aliases.clone()), (None, vec!["app".to_string()]));
+        assert_eq!(m.workers[0].state(6), State::Online);
+    }
+
+    #[test]
+    fn removing_a_worker_frees_its_unstarted_tasks() {
+        let mut m = paired();
+        let (waiting, ran) = (
+            m.file("a".into(), 3, crate::tasks::State::Captured),
+            m.file("b".into(), 3, crate::tasks::State::Captured),
+        );
+        for id in [waiting, ran] {
+            m.update(Action::TaskMachine { task: id, machine: Some(WorkerId(9)) }.sent_by(Origin::User));
+        }
+        m.tasks.started(ran, Some(1_000));
+        m.update(Action::WorkerRemove { worker: WorkerId(9) }.sent_by(Origin::User));
+        assert_eq!(m.tasks.get(waiting).and_then(|t| t.machine), None);
+        assert_eq!(m.tasks.get(ran).and_then(|t| t.machine), Some(WorkerId(9)), "a started task is never re-routed");
+    }
+
+    #[test]
+    fn a_task_whose_worktree_is_being_made_is_not_re_routed() {
+        let mut m = paired();
+        let id = m.file("a".into(), 3, crate::tasks::State::Captured);
+        let making = super::super::worktrees::Making {
+            task: id,
+            asked: "1".into(),
+            branch: "b".into(),
+            bug: false,
+            repo: "/code/app".into(),
+            root: "/code".into(),
+            seed: 0,
+            refused: Vec::new(),
+            own: false,
+        };
+        m.making.push(making);
+        m.update(Action::TaskMachine { task: id, machine: Some(WorkerId(9)) }.sent_by(Origin::User));
+        assert_eq!(m.tasks.get(id).and_then(|t| t.machine), None);
     }
 }

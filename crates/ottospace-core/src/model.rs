@@ -11462,7 +11462,11 @@ impl Model {
             // Its worktree is being made: it starts there once it is (`worktree_made`).
             Subject::Task(id) if self.making.iter().any(|making| making.task == *id) => None,
             // A worker's task: this Mac never starts it (plan rule 7).
-            Subject::Task(id) if self.tasks.get(*id).is_some_and(|t| t.machine.is_some()) => None,
+            Subject::Task(id)
+                if self.tasks.get(*id).is_some_and(|t| t.machine.is_some()) && self.features.on(Feature::Workers) =>
+            {
+                None
+            }
             Subject::Task(id) => {
                 let task = self.tasks.get(*id)?;
                 match &task.session {
@@ -12156,8 +12160,9 @@ impl Model {
     /// What `line` would file, given what was read for it. `captures`: the line is the box's
     /// own, and a `^name` may be one it kept. A line from a client is read without them.
     fn draft_knowing(&self, line: &str, known: &compose::Known, captures: bool) -> Draft {
-        let (listed, pointed) =
-            (|mark: char, name: &str| self.tag_listed(mark, name), |name: &str| self.pointed(name, captures).is_some());
+        // A `%worker` routes only the box's own line: in a client's it stays text, never dropped.
+        let listed = |mark: char, name: &str| (mark != '%' || captures) && self.tag_listed(mark, name);
+        let pointed = |name: &str| self.pointed(name, captures).is_some();
         compose::read(line, listed, pointed, &self.loaded(line, known, captures))
     }
 
@@ -12921,6 +12926,8 @@ impl Model {
         let machine = (own && self.by_user && !self.compose_theirs).then(|| self.tagged_machine(&draft)).flatten();
         let id = self.file(draft.title, draft.priority.unwrap_or(3), State::Captured);
         self.tasks.set_machine(id, machine);
+        // A repository only the worker has: kept by its alias, as this Mac has no path for it.
+        self.tasks.set_alias(id, draft.repo.clone().filter(|_| machine.is_some() && path.is_none()));
         // The line as typed, for the first message's bubble; not a title made up for it.
         if !made_up {
             self.tasks.set_line(id, line);
@@ -14689,10 +14696,19 @@ impl Model {
         self.repo_names().find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, path)| path.to_string())
     }
 
-    /// Whether a `>name` names a listed repository, or a `%name` a paired worker.
+    /// The name of the repository a `>name` names: its own, or a worktree's repository's.
+    pub(crate) fn repo_of(&self, name: &str) -> Option<&str> {
+        let named = |r: &&crate::repos::Repo| {
+            r.name.eq_ignore_ascii_case(name) || r.worktrees.iter().any(|w| w.name.eq_ignore_ascii_case(name))
+        };
+        self.repos.iter().find(named).map(|r| r.name.as_str())
+    }
+
+    /// Whether a `>name` names a listed repository (or a folder a paired worker grants), or a
+    /// `%name` a paired worker.
     fn tag_listed(&self, mark: char, name: &str) -> bool {
         match mark {
-            '>' => self.repo_named(name).is_some(),
+            '>' => self.repo_named(name).is_some() || self.worker_alias(name),
             '%' => self.worker_named(name).is_some(),
             _ => false,
         }

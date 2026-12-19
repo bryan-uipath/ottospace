@@ -50,6 +50,9 @@ pub enum State {
 /// A link lost this long ago (ms) is offline, not reconnecting.
 pub const RECONNECTING: u64 = 60_000;
 
+/// The most aliases a worker's `Hello` is taken for.
+pub const MAX_ALIASES: usize = 64;
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Worker {
     pub id: WorkerId,

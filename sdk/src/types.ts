@@ -623,6 +623,10 @@ export interface Task {
   agent: string | null;
   /** The saved agent it was filed for (`@bob`), kept when a model pick rewrites `agent`. Absent: the worker's. */
   persona?: string;
+  /** The paired worker it runs on (`workers` flag). Absent: this Mac. */
+  machine?: number;
+  /** The folder it runs in on its worker, by alias, when this Mac lists no such repository. Absent: `repo`'s. */
+  alias?: string;
   /** Paths the task is about, as typed. */
   paths: string[];
   /** Where each of `paths` was found when the task was filed, in the same order; or empty. */

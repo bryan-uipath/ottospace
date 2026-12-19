@@ -240,7 +240,9 @@ fn tag(word: &str, known: &impl Fn(char, &str) -> bool) -> Option<(char, String)
     };
     let pointed = || references(word).into_iter().find(|name| known('^', name)).map(|name| ('^', name));
     let project = name(word, '#').map(|project| ('#', project.to_string()));
-    let tag = project.or_else(|| named('>')).or_else(|| named('@')).or_else(|| named('%'));
+    // `%PATH%` is a Windows variable, never a worker.
+    let worker = || named('%').filter(|_| !word.trim_end_matches(|c| clause_end(c) && c != '%').ends_with('%'));
+    let tag = project.or_else(|| named('>')).or_else(|| named('@')).or_else(worker);
     let tag = tag.or_else(|| named('$')).or_else(path);
     tag.or_else(pointed).or_else(|| priority.map(|digit| ('p', digit.to_string())))
 }
