@@ -317,10 +317,14 @@ impl Model {
         self.pane(id).is_some_and(|pane| matches!(pane.kind, crate::Kind::Empty | crate::Kind::City))
     }
 
-    /// The tab on show draws a city in a pane: a city pane or an empty one (one kept behind in a
-    /// stack does not count).
-    pub(crate) fn city_shown(&self) -> bool {
-        self.shown_panes().into_iter().any(|id| self.is_empty_pane(id))
+    /// The tab on show shows a city pane (one kept behind in a stack does not count).
+    pub(crate) fn city_pane_shown(&self) -> bool {
+        self.shown_panes().into_iter().any(|id| self.pane(id).is_some_and(|pane| pane.kind == crate::Kind::City))
+    }
+
+    /// The tab on show draws its city in a pane: a city pane, or an empty one not offering a window.
+    fn city_shown(&self) -> bool {
+        self.shown_panes().into_iter().any(|id| self.is_empty_pane(id) && !self.offer_waits(id))
     }
 
     /// The palette's Code City: a city pane of the checkout on show, beside the focused pane.
@@ -2328,6 +2332,17 @@ src/main.rs:9:loop
         // Kept in range.
         settings(&mut m, r#"{"opacity": 0.2}"#);
         assert_eq!(opacities(&m), [0.6, 0.6, 0.6]);
+        assert!(m.city_behind().is_some());
+        // An empty pane offering its app's new window draws the offer, no city: the city stays behind.
+        let zoom = Kind::App { window: 1, title: "Main".into(), bundle: None, name: "zoom.us".into() };
+        m.update(Action::Open { kind: zoom, axis: Axis::Right, beside: None }.sent_by(Origin::Socket));
+        let app = m.focused.unwrap();
+        let (subrole, frame) = ("AXStandardWindow".into(), crate::ax::Frame::new(0., 0., 800., 600.));
+        let seen = crate::slot::Seen { pid: 7, window: 9, title: "x".into(), subrole, frame, ..Default::default() };
+        m.update(Action::WindowOffered { pane: app, seen, why: "no slot".into() }.sent_by(Origin::System));
+        let gone = Action::WindowGone { pane: app, app_running: true, at: 0, was: None };
+        m.update(gone.sent_by(Origin::System));
+        assert!(m.offer_waits(app) && m.pane(app).is_some_and(|p| p.kind == Kind::Empty));
         assert!(m.city_behind().is_some());
     }
 

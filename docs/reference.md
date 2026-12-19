@@ -2176,7 +2176,7 @@ a file or a folder changes no other building's colour. A lit building keeps its 
 - It takes no click and no key, and nothing in it moves: a still picture, made again when the
   files, the lit files or the tab's size change. No path or name is in the socket's state or the logs.
 - It is drawn straight to a layer of its own under the window's content, a new picture each
-  display refresh; an empty pane over its tab's city behind paints it as an image.
+  display refresh.
 - With `opacity` under 1, a tab with panes draws its city behind them, seen through terminals,
   explorers, file viewers and conversation panes (their cards stay raised); none while an empty
   pane or a city pane on show draws it.
