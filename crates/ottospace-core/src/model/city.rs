@@ -2496,13 +2496,22 @@ src/main.rs:9:loop
             // Any pane, not only a terminal: a page, a file.
             (Action::WebNew { axis: Axis::Right }, Origin::User, true),
             (
-                Action::Open { axis: Axis::Right, kind: Kind::File { path: "/a.rs".into() }, beside: None },
+                // The file picker's: it names the focused pane.
+                Action::OpenFile {
+                    path: "/a.rs".into(),
+                    axis: Axis::Right,
+                    beside: None,
+                    reuse: false,
+                    at: None,
+                    owner: None,
+                },
                 Origin::User,
                 true,
             ),
         ] {
             let mut m = start("{}");
-            let (old, city) = (m.leaves_of(m.active), m.leaves_of(m.active)[1]);
+            let old = m.leaves_of(m.active);
+            let city = old[1];
             let before = m.layout.clone();
             m.update(action.sent_by(origin));
             let new = m.leaves_of(m.active).into_iter().find(|id| !old.contains(id)).unwrap();

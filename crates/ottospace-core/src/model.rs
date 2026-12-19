@@ -14509,7 +14509,8 @@ impl Model {
                 self.show_tab_of(id, effects);
                 id
             }
-            None if beside.is_none() => self.split_focused(kind, axis),
+            // Beside the focused pane, named or not (the file picker names it): as a split of it.
+            None if beside.is_none_or(|b| Some(b) == self.focused) => self.split_focused(kind, axis),
             None => self.add(kind, target, axis),
         };
         self.focused = Some(id);
