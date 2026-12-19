@@ -337,8 +337,9 @@ Design note: `docs/ai/attention/plan.md`.
     picture's colours had), `kinds` (how many buildings drawn each kind's roof cap, `code`,
     `test`, `docs`, `config`, `data`; never a path), `changes` (the changes layer: `listed`
     and `lit`, the change's files and the buildings lit, each by `added`, `modified`, `renamed`,
-    `removed`; `dots`, a dot for each changed file too small to see or in a closed folder, at its own place,
-    close ones merged (`kind`, `at`, `files`); `spots`, a kind and a point over each lit
+    `removed`; `glows`, closed boxes glowing for a change (`change_dots` off); `dots`, with it on, a dot for each
+    changed file too small to see or in a closed folder, at its own place, close ones merged (`kind`,
+    `at`, `files`); `spots`, a kind and a point over each lit
     building's top; `cursor`, the review list's cursor's beam; never a path), `first_ms` (the place laid out to its first picture painted),
     `read_us` (the last file list's read), `agents` (each agent's icon drawn: `task` (null: a session no
     task has), `rect`, `cone` (it is over a building: its beam and glowing roof in the picture), `fan` `[k, n]`, `hovered`, `pulsing` (a call of it runs), `subagents` (the sub-agents it runs), `station` (its call's station, `shell`; its glyph drawn at its corner where it fits), `caption` (where its call's line, the sidebar's, was drawn; never the words), `followed` (a terminal session's, followed by its file while its city shows, caught up), `effect` (what its running call draws round it: `beam`, a shell line's, falling to its building or the ground; `antenna`, a network or MCP call's, rising over it), `context` (the share of its context window used, two places, its arc drawn round it) and `context_level` (`calm`, `amber`, `red`, as the dial colours it), `mood` (what it does between calls: `thinking`, dots over it; `talking`, its reply streaming, a bubble beside it; `sent`, a message just sent to it, a ring drawing in once), `subs` (each sub-agent's icon drawn, tied to it: `rect`, `cone` (over its call's building; else in a row under its agent), `station`), `needs` (it needs you: its task under Needs you, or a session's card; over the file it was last at, its radar pinging)), `glimmer` (the reads' flashes, searches' sweeps and

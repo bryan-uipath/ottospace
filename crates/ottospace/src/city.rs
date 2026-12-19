@@ -595,6 +595,9 @@ struct Key {
     walls: Option<u32>,
     /// Roof caps by kind of file (`city_kinds`).
     kinds: bool,
+    /// A change too small to see is a dot, and a changed building's roof lit (`change_dots` flag);
+    /// off, a closed folder glows for the change under it.
+    dots: bool,
     /// Its checkout's change from its base (`review`): changed files lit by kind, the rest glass.
     changes: Changes,
     /// The places its agents are over (place ids) and their colours: each a beam from its roof
@@ -1433,9 +1436,13 @@ fn make(
     let boxes = boxes.unwrap_or_else(|| {
         scene.tints = tints.clone();
         scene.caps = if key.kinds { city_kinds::caps(plan, &scene.blocks) } else { Vec::new() };
-        Arc::new(Boxes::for_city(&scene, key.glass, plan, &key.changes, &layout.blocks))
+        Arc::new(Boxes::for_city(&scene, key.glass, plan, &key.changes, &layout.blocks, key.dots))
     });
-    let tree = tree.unwrap_or_else(|| Arc::new(lod::Tree::new(plan, &layout.blocks)));
+    let tree = tree.unwrap_or_else(|| {
+        let tree = lod::Tree::new(plan, &layout.blocks);
+        // Flag off: a closed folder glows for the change under it, as before dots.
+        Arc::new(if key.dots || scene.changes.is_empty() { tree } else { tree.with_changes(&scene.changes) })
+    });
     // Its levels of detail for this camera: boxes too small on screen stand for their contents.
     let (now, fade) = (crate::loop_ms(), if key.calm { 0 } else { lod::FADE_MS });
     let camera = scene.camera.ok_or("no camera")?;
@@ -1754,11 +1761,14 @@ fn changes(
         })
         .collect();
     let drawn: Vec<Status> = lit.iter().map(|(s, _)| *s).collect();
+    let glows = (0..made.scene.blocks.len())
+        .filter(|i| made.scene.is_shown(*i) && made.scene.glows(*i).is_some_and(ottospace_core::review::change_colour))
+        .count();
     let dots: Vec<serde_json::Value> =
         (painted.iter()).map(|(d, at)| serde_json::json!({ "kind": d.status, "at": at, "files": d.files })).collect();
     let by = |of: &[Status]| serde_json::json!({ "added": count(of, Status::Added), "modified": count(of, Status::Modified), "renamed": count(of, Status::Renamed), "removed": count(of, Status::Removed) });
     serde_json::json!({
-        "listed": by(&listed), "lit": by(&drawn), "dots": dots,
+        "listed": by(&listed), "lit": by(&drawn), "glows": glows, "dots": dots,
         "spots": lit.iter().map(|(s, at)| serde_json::json!({ "kind": s, "at": at })).collect::<Vec<_>>(),
         "cursor": cursor,
     })
@@ -2013,6 +2023,7 @@ impl Workspace {
             changes
         };
         let cursor = city.cursor.map(String::from);
+        let dots = self.on(ottospace_core::features::Feature::ChangeDots);
         let goto: Vec<String> = city.goto.files.iter().map(|file| file.to_string()).collect();
         let goto_selected = city.goto.selected.map(String::from);
         let badges = self.badges.borrow();
@@ -2269,6 +2280,7 @@ impl Workspace {
                     // None behind panes.
                     walls: (!behind).then(|| (scale * 100.).round() as u32),
                     kinds: true,
+                    dots,
                     changes: changes.clone(),
                     perched: perched.clone(),
                 });
@@ -3608,7 +3620,8 @@ fn paint(
     // own place (`lod::Tree::change_dots`); under the agents' beams. Merged ones a little larger.
     // None while the city rises: its boxes grow on the GPU, the dots would float over them.
     let mut change_dots = Vec::new();
-    let dots = if made.key.rise < 1000 { Vec::new() } else { made.tree.change_dots(&made.scene, [w, h]) };
+    let dots =
+        if !made.key.dots || made.key.rise < 1000 { Vec::new() } else { made.tree.change_dots(&made.scene, [w, h]) };
     for dot in dots {
         let at = bounds.origin + point(px(dot.at[0] * w), px(dot.at[1] * h));
         change_dots.push((dot, [f32::from(at.x), f32::from(at.y)]));
@@ -3619,9 +3632,10 @@ fn paint(
     // Each lit building's beam, steady and thin in its task's colour (a hovered one's over it).
     let mut lit_beams = Vec::new();
     for (i, block) in made.scene.blocks.iter().enumerate().filter(|(i, _)| made.scene.is_shown(*i)) {
-        // A lit file's, or a closed folder's standing for one.
+        // A lit file's, or a closed folder's standing for one (not one glowing for a change).
         let colour = match (block.kind, made.scene.glows(i)) {
-            (Kind::Lit(colour), _) | (_, Some(colour)) => colour,
+            (Kind::Lit(colour), _) => colour,
+            (_, Some(colour)) if !ottospace_core::review::change_colour(colour) => colour,
             _ => continue,
         };
         // An agent's place: its beam is in the picture (`city_gpu::perches`).
@@ -4697,6 +4711,7 @@ mod tests {
             live: false,
             walls: None,
             kinds: false,
+            dots: false,
             changes: Changes::default(),
             perched: Vec::new(),
         };
@@ -4808,6 +4823,7 @@ mod tests {
             // As the app draws it: names in the picture, at 2×, and roof caps by kind of file.
             walls: Some(200),
             kinds: true,
+            dots: false,
             changes: Changes::default(),
             perched: Vec::new(),
         };
@@ -4999,6 +5015,7 @@ mod tests {
             live: false,
             walls: Some(200),
             kinds: true,
+            dots: false,
             changes: Changes::default(),
             perched: Vec::new(),
         };
@@ -5040,6 +5057,7 @@ mod tests {
             live: false,
             walls: None,
             kinds: false,
+            dots: false,
             changes: Changes::default(),
             perched: Vec::new(),
         };

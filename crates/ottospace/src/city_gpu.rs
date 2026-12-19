@@ -373,11 +373,13 @@ pub struct Boxes {
     /// Each changed building's roof, lit in its change's colour: seen from above when its
     /// neighbours hide the inset at its foot.
     roofs: Vec<(usize, [f32; 21])>,
+    /// `change_dots` on: insets lit and `MIN_INSET_PX` at the least, and roofs.
+    dots: bool,
 }
 
 impl Boxes {
     pub fn new(scene: &Scene, glass: bool) -> Self {
-        Self::for_city(scene, glass, &Default::default(), &Default::default(), &scene.blocks)
+        Self::for_city(scene, glass, &Default::default(), &Default::default(), &scene.blocks, false)
     }
 
     pub fn for_city(
@@ -386,6 +388,7 @@ impl Boxes {
         plan: &ottospace_core::atlas::Atlas,
         changes: &crate::city::Changes,
         uncut: &[Block],
+        dots: bool,
     ) -> Self {
         let delays = scene.rise_delays();
         let review = !scene.changes.is_empty();
@@ -419,6 +422,7 @@ impl Boxes {
             glass: Vec::new(),
             insets: Vec::new(),
             roofs: Vec::new(),
+            dots,
         };
         // The ground is the grid's (`vs_grid`): no box.
         for (i, b) in scene.blocks.iter().enumerate().filter(|(_, b)| b.kind != Kind::Ground) {
@@ -437,8 +441,9 @@ impl Boxes {
                 // The fitted camera can cut a tower down. Cache its full height and clip on draw.
                 let b = &uncut[i];
                 let (side, height) = file.inset(place.lines, place.strata.len());
-                // Lit: fog never fades it into the dark (the closed folder's glow is lit too).
-                let mut inset = Block { kind: Kind::Lit(file.status.colour()), ..*b };
+                // Lit (dots on): fog never fades it into the dark.
+                let kind = if dots { Kind::Lit(file.status.colour()) } else { Kind::Building };
+                let mut inset = Block { kind, ..*b };
                 for axis in [0, 2] {
                     let gap = (b.max[axis] - b.min[axis]) * (1. - side) / 2.;
                     inset.min[axis] += gap;
@@ -448,8 +453,10 @@ impl Boxes {
                 let colour = file.status.colour();
                 let tint = (colour, ottospace_core::palette::dim(colour, 0xffffff));
                 boxes.insets.push((i, instance(&inset, delays[i], Some(tint), 1., b.min[1], None)));
-                let roof = Block { kind: Kind::Lit(colour), ..*b };
-                boxes.roofs.push((i, instance(&roof, delays[i], Some(tint), 1., b.min[1], None)));
+                if dots {
+                    let roof = Block { kind: Kind::Lit(colour), ..*b };
+                    boxes.roofs.push((i, instance(&roof, delays[i], Some(tint), 1., b.min[1], None)));
+                }
             }
             // Its cap's colour on each part; its height where it stands (`placed`).
             let cap = scene.caps.get(i).copied().flatten().filter(|_| !changed(i)).map(|kind| {
@@ -984,7 +991,9 @@ impl Gpu {
             if !scene.is_shown(i) {
                 return None;
             }
-            legible(&mut inset, block, least_units(block, &camera, height));
+            if boxes.dots {
+                legible(&mut inset, block, least_units(block, &camera, height));
+            }
             (inset[4] > inset[1]).then_some(inset)
         }));
         // A roof on the building as it now stands, as thick as a cap and `MIN_INSET_PX` at the least.
@@ -1283,7 +1292,7 @@ pub(crate) mod tests {
         for b in &mut scene.blocks {
             b.max[1] = (b.min[1] + b.max[1]) / 2.;
         }
-        let boxes = Boxes::for_city(&scene, false, &plan, &changes, &uncut);
+        let boxes = Boxes::for_city(&scene, false, &plan, &changes, &uncut, true);
         assert_eq!((boxes.glass.len(), boxes.insets.len()), (1, 1));
         let (i, inset) = boxes.insets[0];
         let b = &scene.blocks[i];

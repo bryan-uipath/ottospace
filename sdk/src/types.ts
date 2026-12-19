@@ -214,7 +214,8 @@ export type Feature =
   | "say_warm"
   | "cookie_import"
   | "history"
-  | "curtain";
+  | "curtain"
+  | "change_dots";
 /** Pane kinds `split` may create. App panes come from `open_app`. */
 export type SplitKind = "terminal" | "empty";
 /** The clone dialog and the clone on its way, in a test run. */
@@ -2809,7 +2810,9 @@ export interface CityChanges {
   listed: ChangeCounts;
   /** The buildings lit by kind (on show). */
   lit: ChangeCounts;
-  /** A dot for each changed file too small to see or in a closed folder, close ones merged. */
+  /** Closed boxes glowing for a change under them (`change_dots` off). */
+  glows: number;
+  /** A dot for each changed file too small to see or in a closed folder, close ones merged (`change_dots` on). */
   dots: ChangeDot[];
   /** A point over each lit building's top, in window points. */
   spots: ChangeSpot[];
