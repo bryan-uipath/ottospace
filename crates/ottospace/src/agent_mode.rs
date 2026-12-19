@@ -371,6 +371,10 @@ impl Workspace {
             Ok(task) => task,
             Err(why) => return drop(reply.send(control::error(&why))),
         };
+        // A pick that cannot be answered: refused before the read.
+        if let Err(why) = pick.check() {
+            return drop(reply.send(control::error(&why)));
+        }
         let web = matches!(self.model.pane(pane).map(|pane| &pane.kind), Some(ottospace_core::Kind::Web { .. }));
         match (what, web) {
             (AppUse::Read, false) => self.serve_read(pane, (task, pass), (limits, pick), reply, cx),

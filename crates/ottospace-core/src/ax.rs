@@ -120,49 +120,74 @@ impl Pick {
     pub fn is_none(&self) -> bool {
         self.root.is_none() && self.query.is_none()
     }
+
+    /// Refused before any read: both, or an empty query.
+    pub fn check(&self) -> Result<(), String> {
+        match (self.root, self.query.as_deref()) {
+            (Some(_), Some(_)) => Err("root or query, not both".into()),
+            (_, Some("")) => Err("an empty query".into()),
+            _ => Ok(()),
+        }
+    }
+}
+
+/// `text` for a match in any case: lower case, a final sigma as any other (`ΟΣ` in `ΟΣΑ`).
+fn folded(text: &str) -> String {
+    text.to_lowercase().replace('ς', "σ")
 }
 
 /// `tree`'s part `pick`, within `limits` from the node picked (its depth 0). A tree read partly
 /// stays marked so. e.g. a page's properties panel, not the whole page.
 pub fn pick(tree: Tree, pick: &Pick, limits: Limits) -> Result<Tree, String> {
-    let query = pick.query.as_deref().map(str::to_lowercase);
-    let found = match (pick.root, query.as_deref()) {
-        (Some(_), Some(_)) => return Err("root or query, not both".into()),
-        (None, None) => return Ok(tree),
-        (_, Some("")) => return Err("an empty query".into()),
-        (Some(root), None) => flatten(&tree.root).into_iter().find(|f| f.node.reference == Some(root)),
-        (None, Some(query)) => flatten(&tree.root)
-            .into_iter()
-            .find(|f| f.node.title.as_deref().is_some_and(|title| title.to_lowercase().contains(query))),
-    };
-    let Some(found) = found else {
+    pick.check()?;
+    if pick.is_none() {
+        return Ok(tree);
+    }
+    if limits.nodes == 0 {
+        return Err("nodes: at least 1 with root or query".into());
+    }
+    let query = pick.query.as_deref().map(folded);
+    let path = flatten(&tree.root)
+        .into_iter()
+        .find(|f| match (pick.root, query.as_deref()) {
+            (Some(root), _) => f.node.reference == Some(root),
+            (_, query) => f.node.title.as_deref().is_some_and(|title| query.is_some_and(|q| folded(title).contains(q))),
+        })
+        .map(|f| f.path);
+    let Some(path) = path else {
         return Err(match pick.root {
             Some(root) => format!("no node {root} in the tree read"),
             None => "no node's name has the query in it".into(),
         });
     };
-    let mut truncated = tree.truncated;
-    let mut count = 0;
-    let root = trim(found.node, 0, limits, &mut count, &mut truncated);
+    // Moved out, not copied: a large subtree is cut in place.
+    let mut root = tree.root;
+    for i in path {
+        root = std::mem::take(&mut root.children[i]);
+    }
+    let (mut truncated, mut count) = (tree.truncated, 0);
+    trim(&mut root, 0, limits, &mut count, &mut truncated);
     Ok(Tree { root, count, truncated })
 }
 
-/// `node` and its children to `limits`: depth from where the walk began, nodes in reading order.
-fn trim(node: &Node, depth: usize, limits: Limits, count: &mut usize, truncated: &mut Truncated) -> Node {
+/// `node` and its children cut to `limits`: depth from where the walk began, nodes in reading order.
+fn trim(node: &mut Node, depth: usize, limits: Limits, count: &mut usize, truncated: &mut Truncated) {
     *count += 1;
-    let mut kept = Node { children: Vec::new(), ..node.clone() };
     if depth >= limits.depth {
         truncated.depth |= !node.children.is_empty();
-        return kept;
+        node.children.clear();
+        return;
     }
-    for child in &node.children {
+    let mut kept = 0;
+    for child in &mut node.children {
         if *count >= limits.nodes {
             truncated.nodes = true;
             break;
         }
-        kept.children.push(trim(child, depth + 1, limits, count, truncated));
+        trim(child, depth + 1, limits, count, truncated);
+        kept += 1;
     }
-    kept
+    node.children.truncate(kept);
 }
 
 /// Longest string kept per attribute, in characters.
@@ -403,6 +428,11 @@ mod tests {
         assert_eq!(by(None, Some(""), all), Err("an empty query".into()));
         assert_eq!(by(Some(9), None, all), Err("no node 9 in the tree read".into()));
         assert_eq!(by(None, Some("nope"), all), Err("no node's name has the query in it".into()));
+        assert_eq!(by(Some(2), None, Limits { nodes: 0, ..all }), Err("nodes: at least 1 with root or query".into()));
+        // Any case, a final sigma too.
+        let greek = Tree { root: leaf("ΟΣΑ", 7), count: 1, truncated: Truncated::default() };
+        let found = pick(greek, &Pick { root: None, query: Some("ΟΣ".into()) }, all);
+        assert_eq!(found.map(|t| t.root.reference), Ok(Some(7)));
     }
 
     fn node(role: &str, actions: &[&str], frame: [f64; 4], children: Vec<Node>) -> Node {
