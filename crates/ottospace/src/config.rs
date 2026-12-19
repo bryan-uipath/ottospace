@@ -292,6 +292,38 @@ pub fn materials_dir() -> Option<PathBuf> {
     Some(get().home.as_ref()?.join("materials"))
 }
 
+/// Where tasks' evidence is kept: `evidence/<task>/` in the user's folder, private, each a copy
+/// and `index.json`. Not in the tasks folder, which may be shared. `None`: none is kept (a test
+/// run that named no folder), so none is attached.
+pub fn evidence_dir() -> Option<PathBuf> {
+    Some(get().home.as_ref()?.join("evidence"))
+}
+
+/// Every task's kept evidence: each `<task>/index.json`, its records of that task alone.
+pub fn load_evidence() -> Vec<ottospace_core::evidence::Proof> {
+    let Some(entries) = evidence_dir().and_then(|dir| fs::read_dir(dir).ok()) else { return Vec::new() };
+    let read = |task: u32, dir: PathBuf| {
+        let bytes = crate::collect::read_plain(&dir.join("index.json"), 1 << 20)?;
+        let kept: Vec<ottospace_core::evidence::Proof> = serde_json::from_slice(&bytes).ok()?;
+        Some(kept.into_iter().filter(move |p| p.task == task))
+    };
+    let task = |e: &fs::DirEntry| e.file_name().to_str()?.parse::<u32>().ok();
+    entries.flatten().filter_map(|e| read(task(&e)?, e.path())).flatten().collect()
+}
+
+/// Writes a task's `index.json` (0600), then removes the copies of those that went (`gone`): only
+/// theirs, never another attach's still on its way to the index.
+pub fn save_evidence(task: u32, kept: &[ottospace_core::evidence::Proof], gone: &[String]) -> io::Result<()> {
+    let Some(dir) = evidence_dir().map(|dir| dir.join(task.to_string())) else { return Ok(()) };
+    let text = serde_json::to_string_pretty(kept).map_err(io::Error::other)? + "\n";
+    write_mode(&dir, "index.json", text.as_bytes(), Some(0o600))?;
+    // A copy's name is the shell's own (`<at>-<n>.<ext>`): never a path.
+    for file in gone.iter().filter(|file| !file.contains('/') && !file.starts_with('.')) {
+        removed(fs::remove_file(dir.join(file)))?;
+    }
+    Ok(())
+}
+
 /// Where pasted images wait for their message: `images` in the user's folder, private, each
 /// `<id>.<kind>` (`tasks::Pasted`), removed once nothing holds it. `None`: no image is kept, so none
 /// is pasted (a test run that named no folder).

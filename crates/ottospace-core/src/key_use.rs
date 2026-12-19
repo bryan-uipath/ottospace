@@ -62,6 +62,8 @@ pub enum Binding {
     NextSpace,
     NextChat,
     HideSpace,
+    /// ⌃-, ⌃⇧-: back and forward through the spaces visited.
+    GoBack,
     MarkJump,
     MarkNumber,
     Copy,
@@ -78,6 +80,7 @@ pub enum Binding {
     Hide,
     Quit,
     ReturnKey,
+    SayAnything,
     CaptureKey,
     Transcribe,
     AgentMenu,
@@ -117,6 +120,7 @@ pub const ALL: &[Binding] = &[
     Binding::NextSpace,
     Binding::NextChat,
     Binding::HideSpace,
+    Binding::GoBack,
     Binding::MarkJump,
     Binding::MarkNumber,
     Binding::Copy,
@@ -131,6 +135,7 @@ pub const ALL: &[Binding] = &[
     Binding::Hide,
     Binding::Quit,
     Binding::ReturnKey,
+    Binding::SayAnything,
     Binding::CaptureKey,
     Binding::Transcribe,
     Binding::AgentMenu,
@@ -170,6 +175,7 @@ impl Binding {
             Binding::NextSpace => &[C::NextSpace, C::PrevSpace],
             Binding::NextChat => &[C::NextChat, C::PrevChat],
             Binding::HideSpace => &[C::HideSpace],
+            Binding::GoBack => &[C::GoBack, C::GoForward],
             Binding::MarkJump => &[C::MarkJump],
             Binding::VisualMode => &[C::VisualMode],
             Binding::ListMode => &[C::ListMode],
@@ -189,6 +195,7 @@ impl Binding {
             | Binding::Paste
             | Binding::Palette
             | Binding::ReturnKey
+            | Binding::SayAnything
             | Binding::CaptureKey => &[],
         }
     }
@@ -223,6 +230,7 @@ impl Binding {
             | B::NextSpace
             | B::NextChat
             | B::HideSpace
+            | B::GoBack
             | B::NewTab
             | B::TabNumber
             | B::NextTab
@@ -242,9 +250,14 @@ impl Binding {
             | B::AgentMenu => Group::Tasks,
             B::Copy | B::Paste => Group::Text,
             B::VisualMode | B::ListMode | B::SneakMode => Group::Modes,
-            B::Palette | B::ShowKeys | B::EditSettings | B::FillDisplay | B::ReturnKey | B::Hide | B::Quit => {
-                Group::App
-            }
+            B::Palette
+            | B::ShowKeys
+            | B::EditSettings
+            | B::FillDisplay
+            | B::ReturnKey
+            | B::SayAnything
+            | B::Hide
+            | B::Quit => Group::App,
         }
     }
 
@@ -286,6 +299,7 @@ impl Binding {
             B::NextSpace => "Next / previous group",
             B::NextChat => "Next / previous in the drawer's rail",
             B::HideSpace => "Hide tab group",
+            B::GoBack => "Back / forward through workspaces visited",
             B::CaptureKey => "Capture, from any app",
             B::Transcribe => "Transcribe the pane / stop",
             B::AgentMenu => "What the task may do in the app pane",
@@ -299,6 +313,7 @@ impl Binding {
             B::EditSettings => "Settings",
             B::FillDisplay => "Fill the display, over the menu bar and Dock",
             B::ReturnKey => "Back here, from any app",
+            B::SayAnything => "Say anything, from any app",
             B::Hide => "Hide",
             B::Quit => "Quit",
         }

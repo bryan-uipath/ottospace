@@ -146,7 +146,7 @@ impl Workspace {
     /// The Routines section, a heading over each group (global, then each repository's) that
     /// folds as a repository's name does: each routine's arm first, in a column of its own (the
     /// names line up), its name and when it next fires (`bypass` if its file asks for it), or its run at
-    /// work; a file that did not read first, in red, its reason on hover. Its hover says its file.
+    /// work; a file that did not read first, in red, its reason on hover, a click opens it. Its hover says its file.
     /// A click folds its last runs under it (`RUNS_SHOWN`), ⋯ on hover opens its menu (`row_menu`); ▶ runs it now.
     pub(crate) fn render_routines_section(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let now = now_ms();
@@ -195,8 +195,20 @@ impl Workspace {
                 Entry::Broken(broken) => {
                     let file = broken.file.rsplit('/').next().unwrap_or(&broken.file).to_string();
                     let name = div().flex_1().text_color(rgb(theme::ERROR)).child(cut_text(file));
+                    // A click opens its file, to fix it (a folder's clash: nothing to open).
+                    let path = broken.file.clone();
+                    let opens = routines::opens(&path);
+                    let open = cx.listener(move |this, _, window, cx| {
+                        let path = path.clone();
+                        let axis = ottospace_core::Axis::Right;
+                        let open = Action::OpenFile { path, axis, beside: None, reuse: false, at: None, owner: None };
+                        this.dispatch(open, this.input, window, cx);
+                    });
                     (
-                        row.child(slot()).child(name).child(row_meta("can't read")),
+                        row.child(slot())
+                            .child(name)
+                            .child(row_meta("can't read"))
+                            .when(opens, |row| row.on_click(open)),
                         format!("{}\n{}", broken.why, short(&broken.file, &home)),
                         Vec::new(),
                     )

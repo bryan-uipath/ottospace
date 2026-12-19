@@ -228,6 +228,9 @@ import type {
   Later,
   TaskPopReply,
   TaskNewReply,
+  EvidenceRow,
+  EvidenceAttachReply,
+  EvidenceListReply,
   TaskReply,
   TaskRow,
   RunFold,
@@ -1910,6 +1913,7 @@ function chatPage(value: unknown, at: string): ChatPage {
       dividers: num(r.dividers, `${at}.dividers`),
       resumed: num(r.resumed, `${at}.resumed`),
       working: bool(r.working, `${at}.working`),
+      said: bool(r.said, `${at}.said`),
       allowed: num(r.allowed, `${at}.allowed`),
       denied: num(r.denied, `${at}.denied`),
       answered: num(r.answered, `${at}.answered`),
@@ -2041,6 +2045,8 @@ function chatPageFoot(value: unknown, at: string): ChatPageFoot {
     unread_open: bool(o.unread_open, `${at}.unread_open`),
     chips: num(o.chips, `${at}.chips`),
     mic: orNull(bool)(o.mic, `${at}.mic`),
+    comment: bool(o.comment, `${at}.comment`),
+    comments: num(o.comments, `${at}.comments`),
     images: num(o.images, `${at}.images`),
     thumbs: num(o.thumbs, `${at}.thumbs`),
   };
@@ -2733,7 +2739,7 @@ function rowMenu(value: unknown, at: string): RowMenu {
       "terminal_here", "open_link", "copy_link", "model", "base", "pr", "skills", "calendar", "marks", "transcript", "history",
       "open_in_browser",
       "snooze_needs_you", "snooze_hour", "snooze_3_hours", "snooze_tomorrow", "awake",
-      "task",
+      "task", "back",
     ] as const;
     const known = kinds.find((k) => k === kind);
     if (known === undefined) throw wrong(`${at}.item`, "a menu item", kind);
@@ -2755,6 +2761,7 @@ function rowMenu(value: unknown, at: string): RowMenu {
     title: orNull(num)(o.title, `${at}.title`),
     rail_tools: bool(o.rail_tools, `${at}.rail_tools`),
     space_tasks: bool(o.space_tasks, `${at}.space_tasks`),
+    back: bool(o.back, `${at}.back`),
     selected: orNull(num)(o.selected, `${at}.selected`),
     items: list(item)(o.items, `${at}.items`),
   };
@@ -3001,13 +3008,15 @@ function transcripts(value: unknown, at: string): Snapshot["state"]["transcripts
 
 function dictation(value: unknown, at: string): Dictation {
   const o = fields(value, at);
-  const into = o.target === "compose" ? undefined : fields(o.target, `${at}.target`);
   const target =
-    into === undefined
-      ? ("compose" as const)
-      : "terminal" in into
-        ? { terminal: num(into.terminal, `${at}.target.terminal`) }
-        : { reply: subject(into.reply, `${at}.target.reply`) };
+    o.target === "compose" || o.target === "ask"
+      ? o.target
+      : (() => {
+          const into = fields(o.target, `${at}.target`);
+          return "terminal" in into
+            ? { terminal: num(into.terminal, `${at}.target.terminal`) }
+            : { reply: subject(into.reply, `${at}.target.reply`) };
+        })();
   return {
     target,
     press: oneOf(["held", "hands_free", "closing"] as const, "a dictation's press")(o.press, `${at}.press`),
@@ -3888,6 +3897,38 @@ function scrollbar(value: unknown, at: string): Scrollbar {
 export function taskNewReply(value: unknown): TaskNewReply {
   const opened = fields(value, "reply").opened;
   return { ...taskReply(value), ...(opened === undefined ? {} : { opened: bool(opened, "opened") }) };
+}
+
+function evidenceRow(value: unknown, at: string): EvidenceRow {
+  const o = fields(value, at);
+  const row: EvidenceRow = {
+    n: num(o.n, `${at}.n`),
+    kind: oneOf(["tests", "screenshot", "demo"] as const, "an evidence kind")(o.kind, `${at}.kind`),
+    summary: str(o.summary, `${at}.summary`),
+    name: str(o.name, `${at}.name`),
+    path: str(o.path, `${at}.path`),
+    commit: orNull(str)(o.commit, `${at}.commit`),
+    dirty: bool(o.dirty, `${at}.dirty`),
+    at: num(o.at, `${at}.at`),
+  };
+  if (o.status !== undefined) {
+    row.status = oneOf(["current", "stale", "missing", "unknown"] as const, "a status")(o.status, `${at}.status`);
+  }
+  return row;
+}
+
+export function evidenceAttachReply(value: unknown): EvidenceAttachReply {
+  return { ok: true, evidence: evidenceRow(fields(value, "reply").evidence, "evidence") };
+}
+
+export function evidenceListReply(value: unknown): EvidenceListReply {
+  const o = fields(value, "reply");
+  return {
+    ok: true,
+    task: num(o.task, "task"),
+    head: orNull(str)(o.head, "head"),
+    evidence: list(evidenceRow)(o.evidence, "evidence"),
+  };
 }
 
 export function settingsReply(value: unknown): SettingsReply {

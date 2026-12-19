@@ -395,7 +395,8 @@ Design note: `docs/ai/attention/plan.md`.
     test's window. Outside a test run only the user's hand fills the display.
   - `modifier_flags` (`"changes": [{"at", "cmd", "others", "input_at"}]`): modifier changes as ⌘⌘'s
     listener would hear them in another app (`double_cmd`; a test run listens to no keyboard); a
-    double tap returns as the return key, without bringing the window forward. The state's
+    double tap returns as the return key, without bringing the window forward (with `ask` on, it says
+    anything: `SayToggle`). The state's
     `counts.double_cmds` counts them. Outside a test run only the user's own ⌘⌘ returns.
   - `option_key` (`"down"`): Right Option alone, down or up, as the user's: dictation's key.
     Outside a test run only the user opens their microphone; a test run never
@@ -488,6 +489,8 @@ Design note: `docs/ai/attention/plan.md`.
   (`bin/web_helper.rs`). It also proves the mark (`web_scheme::OURS`) still reaches the renderer: an
   unmarked page would draw. The state's `page_stops` lists each page of ours whose renderer ended
   (`pane`, null the drawer's; `stop`: `webrtc` or `crashed`; `reload`; `end`), never its address.
+- `scripts/typing-latency --loaded --no-record` measures New Task script delivery, DOM updates,
+  animation callback and Chromium paint.
 - `scripts/chat-latency --bin <web bundle>` times the conversation page
   (clicks, keys, first show, reopen, frames at rest): `OTTOSPACE_CHAT_TRACE=<file>` makes the app and
   the page append each stage there, and `OTTOSPACE_INJECT_NO_DRAW` draws no frame around a `mouse`

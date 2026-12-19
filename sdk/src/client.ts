@@ -30,6 +30,8 @@ import {
   taskNewReply,
   taskHandoffReply,
   handoffReply,
+  evidenceAttachReply,
+  evidenceListReply,
   taskPopReply,
   taskReply,
   recordReply,
@@ -105,6 +107,9 @@ import type {
   TaskId,
   TaskPopReply,
   TaskNewReply,
+  EvidenceAttachReply,
+  EvidenceListReply,
+  EvidenceKind,
   TaskReply,
   TaskState,
   TypeArgs,
@@ -457,6 +462,19 @@ export class Client {
   async taskNew(args: { line: string; open?: boolean; body?: string }): Promise<TaskNewReply> {
     return taskNewReply(await this.send({ cmd: "task_new", ...args }));
   }
+  /**
+   * With `path`: attaches that file (absolute, in the task's checkout or `$TMPDIR`) as the task's
+   * evidence; ottospace keeps a copy and the checkout's commit. Without: lists the task's,
+   * each with its status against the checkout's tracked files now. A task's agent names no `id`.
+   */
+  taskEvidence(args: { id?: number; path: string; kind: EvidenceKind; summary: string }): Promise<EvidenceAttachReply>;
+  taskEvidence(args?: { id?: number; path?: never; kind?: never; summary?: never }): Promise<EvidenceListReply>;
+  async taskEvidence(
+    args: { id?: number; path?: string; kind?: EvidenceKind; summary?: string } = {},
+  ): Promise<EvidenceAttachReply | EvidenceListReply> {
+    const reply = await this.send({ cmd: "task_evidence", ...args });
+    return args.path === undefined ? evidenceListReply(reply) : evidenceAttachReply(reply);
+  }
   /** Makes a task of a session listed under Sessions (`sessions_bar.rows`). */
   sessionAdopt(args: { runner: SessionRunner; id: string }): Promise<Snapshot> {
     return this.snapshot({ cmd: "session_adopt", ...args });
@@ -563,6 +581,13 @@ export class Client {
    */
   appActivated(): Promise<Snapshot> {
     return this.snapshot({ cmd: "app_activated" });
+  }
+  /**
+   * For tests (`OTTOSPACE_E2E`): the app shown again after a hide (⌘H), the app in front kept in
+   * front. Rejects outside a test run.
+   */
+  unhide(): Promise<Snapshot> {
+    return this.snapshot({ cmd: "unhide" });
   }
   /**
    * For tests (`OTTOSPACE_E2E`): the Developer command's timed typing, as the user: made-up keys

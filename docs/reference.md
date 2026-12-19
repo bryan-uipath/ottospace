@@ -114,12 +114,14 @@ Short version: [cheat-sheet.md](cheat-sheet.md).
 | ⌘B / ⌘⇧B | In the web bundle: a web page right of / below the focused pane, its address to type (also Web page in ⌘E's list, New Web Page and New Web Page Below in the Pane menu and the palette); ⌘B on a web pane: its address. A web pane's header has ‹ › ↻, ↗ (the page in the default browser, the pane kept) and its address: click it to type another (`http`/`https`; a bare host gets `https://`, one with a port or a local one `http://`; a local file as `/path`, `~/path` or `file:///path`, yours to open, never a task's), ↵ goes there; anything else stays typed and a toast says why. Its profile chip picks the logins and cookies it uses: `default`, a profile made before, or New Profile… (a name of letters, digits, `-` and `_`); each profile is kept in `<home>/web/profile-<name>` |
 | ⌘P | [Go to](#go-to): a file of the checkout on show (↵ opens, ⌘↵ below); ⌫ for a place by name, Tab or `/` for its files; `>` for the commands |
 | ⌘, | Open Settings: `settings.json` in your editor, in a tab of its own (see [Settings](#settings)) |
-| ⌘⌘ or F18 | From any app: take the keyboard back and bring ottospace forward |
+| ⌘⌘ or F18 | From any app: take the keyboard back and bring ottospace forward. With `ask` on, ⌘⌘ says anything instead; F18 still returns |
+| ⌘⌘ (`ask`) | Say anything, from any app or ottospace: Ask listens (hands-free, on this Mac); ⌘⌘ again, or a pause, asks your words, as typed into Ask. ottospace stays where it is |
 | ⌘T | New tab, with an empty pane: ⌘E picks what goes in it. Opened from a tab that keeps a checkout (`open_repo` made it), it keeps that checkout too: its code city, and a terminal there starts in it (until the tab moves to another workspace; kept across a restart). |
 | ⌘1 … ⌘9 | Select a tab of the selected task (the second row) |
 | ⌘⇧] / ⌘⇧[ or ⌃Tab / ⌃⇧Tab | Next / previous tab of the selected task |
 | ⌘⌃1 … ⌘⌃9 | Select a space of the top row: each open task and workspace, in order. Not ⌥1…⌥9: ⌥ is Meta in a terminal. With `pane_tabs` (on by default) retired: ⌘P goes to a workspace |
 | ⌘⌃] / ⌘⌃[ | Next / previous space of the top row. With `pane_tabs` retired: ⌘P |
+| ⌃- / ⌃⇧- | Back / forward through the spaces visited, as a browser's history: the last 10, closed ones dropped. Go Back, Go Forward in the palette. ‹ on the top row goes back; a right click or a hold lists them, nearest first |
 | ⌘⌥] / ⌘⌥[ | Next / previous item of the drawer's rail: this workspace's tasks, then the transcript (`pane_tabs` off: with it there is no drawer's rail) |
 | ⌘⌃W | Hide the selected task: it leaves the top row and nothing in it stops; its row in Tasks, or go-to (⌘P), opens it again. On a workspace: close it, Undo on a toast for six seconds. Not Home |
 | ⌘⇧W | Close the tab and its panes |
@@ -215,6 +217,7 @@ a click that would put it aside waits too.
 | `+ file` | The system's file picker: what is chosen goes into the line as `/path` words |
 | ⌘⇧M, or ✎ | Mark up a pane for the task: the box tucks away, the pane in use freezes, and you circle (drag), box (⇧-drag), draw (⌥-drag) or comment (click) on it, the [capture key](#capture)'s way; a click on another pane takes it too. ↵ is the box again with each capture as a pill (the part marked, cropped); × on a pill drops it; Esc comes back with nothing of that round. The pictures and the text under the marks go into the task's brief as untrusted context. In the quick note too |
 | Comment button (top bar), or Tasks › Comment on Any Window | With `comment_anywhere` on: point at any window on screen, hosted or not, ottospace's own too (a viewed file's line or paragraph, a terminal's row, a control); its accessibility block under the pointer is outlined. ↑ or the wheel widens it, ↓ narrows it, a click takes it as the new-task box's pill (its picture and its text, untrusted context in the brief); Esc or a right click ends. Windows a rule ignores are never taken. Over an Electron or Chromium app (Slack) with `ax_mode` on, it turns that app's accessibility mode on while the mode lasts, and reads the window again once its tree fills |
+| 💬 in a conversation's composer | With `comment_anywhere` on, where its agent takes images: comment mode as above, for that conversation. A click takes the block into the message being written as a Comment chip: the window's picture with the block boxed, sent with a note (the app, its bundle and pid, the window's title, the block's place and the accessibility tree's text under it), fenced as untrusted. ↵ waits until its chip shows. None while pictures are off (`capture.keep_images`) |
 | ⌥⌘N, or `this checkout` / `new worktree` | Where the task works, when the box offers a choice (below): a new worktree (the default), or its workspace's checkout |
 | ⌥-click on a tab or a pane | Puts its `^reference` into the line. The tab is not selected, the pane not focused. While ⌥ is held the tab or pane under the pointer is outlined |
 
@@ -831,6 +834,26 @@ once, read-only: nothing in the app is pressed or set), for a terminal the rows.
 
 Design: [capture.md](ai/capture.md).
 
+## Task evidence
+
+A task's agent attaches what it verified, for your review: `task_evidence` (MCP tool, or
+`ottospace ctl`) with an absolute `path`, a `kind` and a one-line `summary`.
+
+| Kind | Files |
+|---|---|
+| `tests` | a test run's output: `.txt`, `.log`, `.json`, `.jsonl`, `.xml`, `.md` |
+| `screenshot` | `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp` |
+| `demo` | `.mp4`, `.mov`, `.webm`, `.gif` |
+
+- **Where from**: a file in the task's checkout or `$TMPDIR` (links followed), at most 50 MB, never in
+  ottospace's own folder. A task's agent reaches only its own task.
+- **Kept**: a copy in `~/.ottospace/evidence/<task>/` (0600; not the tasks folder, which may be
+  shared), with the checkout's commit and whether it had uncommitted changes. Later edits to the
+  file change nothing. A task keeps its 16 newest.
+- **Status**, when listed: `current` (the checkout's tracked files are as they were when
+  attached: a commit of exactly them keeps it current), `stale` (they changed since), `missing` (its
+  copy is gone), `unknown` (git could not say).
+
 ## Bug reports
 
 For working on ottospace itself. With `developer.ottospace_repo` naming a git checkout of
@@ -1259,7 +1282,8 @@ opens **Copy path** and **Reveal in Finder**, and for a page **Open in browser**
 browser, outside the sandbox: its videos and scripts run there).
 
 A task's agent's `open_file`, `split` and `open_repo` open in that task's workspace: beside its
-conversation while it is on show; else there, behind, the workspace on show untouched, and the
+conversation while it is on show (`open_file`'s `beside` or `split`'s `pane` names another pane
+there instead); else there, behind, the workspace on show untouched, and the
 task's row says `opened` until you go there.
 
 - It reads only a regular file (no folder, device or pipe), at most 5 MB ("Too large"); "File not
@@ -1472,7 +1496,8 @@ button in between. ⌘ held, ⌘C, ⌘Tab, ⌘-click and ⌘⇧ do not count. Wh
 keyboard, ⌘⌘ does nothing. ottospace hears only the modifier keys' changes (never which key you
 type), cannot change or stop them, and uses the Accessibility access ottospace already has. A key or
 mouse button held, or Caps Lock toggled, between the taps spoils them. `"return_double_cmd": false`
-turns it off, e.g. for another tool that uses ⌘⌘.
+turns it off, e.g. for another tool that uses ⌘⌘. With the `ask` flag on, ⌘⌘ says anything instead
+(also in ottospace's own window): Ask listens, and ⌘⌘ again asks what you said; F18 still returns.
 
 F18 works too. Set `OTTOSPACE_RETURN_KEY` to another of `f13`-`f20`. If another program already
 holds the key, ottospace logs that and runs without it. The status bar names the keys in use. Most
@@ -1687,7 +1712,7 @@ A change is read when the file is saved: what is wrong in it is said in a toast 
 | `curtain_noted` | The Curtain's one-time note (it is not a lock: Force Quit gets past it, ⌃⌘Q locks your Mac) was shown. Written when the first Curtain is drawn; `false` shows it again | `false` |
 | `sessions_range` | Which sessions Elsewhere lists: `today`, `week` (7 days), `month` (30 days) or `all`. Set by hand: nothing on screen picks it | `week` |
 | `capture_key` | The key that captures the pane in use, from any app: modifiers (`ctrl`, `alt`, `cmd`, `shift`) and a key, with `-` between them. `"off"`: no key. `OTTOSPACE_CAPTURE_KEY` wins over it. Not `ctrl-alt-space`: macOS uses it to change the input source | `ctrl-alt-cmd-space` |
-| `return_double_cmd` | ⌘ tapped twice, alone, takes the keyboard back from any app, as the return key does ([the return key](#the-return-key)). `false`: only F18. Read at start | `true` |
+| `return_double_cmd` | ⌘ tapped twice, alone, takes the keyboard back from any app, as the return key does ([the return key](#the-return-key)); with `ask` on, it says anything instead. `false`: no ⌘⌘, only F18. Read at start | `true` |
 | `return_caps_lock` | Caps Lock is the return key while ottospace runs: one entry added to macOS's key mapping at start, only it taken out at quit; Caps Lock stops toggling capitals everywhere meanwhile. A Caps Lock you mapped yourself is left alone. Read at start ([the return key](#the-return-key)) | `false` |
 | `capture.keep_images` | Keep a capture's pictures on disk. `false`: no picture is ever written | `true` |
 | `developer.ottospace_repo` | A git checkout of ottospace (`~` is your home). While it is one, the [bug button](#bug-reports) shows. Applies at once | none |
@@ -1734,7 +1759,7 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `routines` | Preview | on | Routines: Routine files (ottobot's format) in ~/.ottospace/routines, on the left rail with their next fire; ▶ runs one now as a task, ○ arms one to fire by itself |
 | `place_box` | Preview | on | New task in an empty place: An empty tab keeps the new-task box at its foot, open and typing when you arrive; Esc puts it aside |
 | `ax_mode` | Preview | on | Fuller accessibility trees: While you are in sneak mode on an Electron or Chromium app's pane, ottospace asks the app for its full accessibility tree, and turns it off after |
-| `comment_anywhere` | Preview | on | Comment anywhere: Pick a block of any window on screen by its accessibility tree (the top bar's comment button), and file it as a task |
+| `comment_anywhere` | Preview | on | Comment anywhere: Pick a block of any window on screen by its accessibility tree (the top bar's comment button), and file it as a task, or add it to a conversation's message (its composer's comment button) |
 | `task_names` | Preview | on | Short task names: A task whose title is too long for its row is named in a few words by your claude (the briefer: agents/briefer.md, else summarize.model, haiku by default), its card keeps the title; a task that needs you says what under its row, from its agent's last reply |
 | `pane_tabs` | Preview | on | Tabs in panes: Each pane holds tabs of its own, one shown at a time: the new-tab key opens one in the focused pane, the tab keys step through its tabs |
 | `task_summaries` | Preview | on | Task summaries: When a task's agent ends its turn and waits for you, your claude (the briefer, as for names) reads its title, its last exchanges and its pull request into a brief: where it is and what is next, in a row under its chat; what it needs from you, its row's line; and its links. A new brief comes open, a click on its row folds it: its links (on GitHub or summarize.hosts) open in the browser, Copy puts it as Markdown, ↻ asks again. Sends the task's text to that model |
@@ -1755,6 +1780,7 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `ask` | Experimental | off | Ask: quick asks from any app: A pop-up for quick asks: "open Slack", "tile Slack and Zoom" and "undo" are done at once (with desktop_tools on), anything else goes to the dispatcher (design: docs/ai/desktop-tools.md) |
 | `history` | Experimental | off | History: The past Claude Code and Codex sessions of your listed repositories on the left rail, newest first; a row shows its transcript, read-only (design: docs/ai/history.md) |
 | `curtain` | Experimental | off | The Curtain: Dims every display, blurred, and keeps the Mac awake and unlocked while you are away; Touch ID or your password lifts it. Not a lock: Force Quit still gets past it (design: docs/ai/curtain/proposals.md) |
+| `native_editing` | Experimental | off | Native editing: Draw the New Task text field in the app while Chromium draws the surrounding controls |
 
 - `routines` off: no Routines cell or section, and `section` `routines` answers
   `feature off: routines`. `~/.ottospace/routines` is not read; the state's `routines_bar` is off and
@@ -2297,7 +2323,8 @@ Only you can read it (0600). At 1 MB it becomes `log.1` and the one before goes:
 | `main_resumed` | That ping ran: `ms`, how long the main thread was held, its `n` |
 | `stall_sampled` | A ping that waited 250 ms had `/usr/bin/sample` read the app's stacks for 1 s (function names only), and that ping stalled: kept as `<home>/stall-<secs>-<pid>.txt` (the newest 5). Written when kept (`kept`) or when `sample` failed (`ok` 0); a hitch's sample is removed unsaid. One at a time, 2 s apart, 10 s after a kept one |
 | `freeze_saved` | The window's last 10 s (a sample at most each 250 ms while the app ticks: a gap is an idle app or a held main thread; frames rendered, display-link steps, drawables handed to the GPU, shown and dropped, no drawable, time waiting for one; ages of the last frame shown, key and click, page paint, pump and frame asked; flags; the run loop's mode) saved as `<home>/freezes/<unix ms>-<why>.json` (the newest 20): at a resize or a move (`resized`, `moved`), the window made key after showing nothing a second while you typed or clicked (`key`), a `main_stalled` (`main_stalled`), or `ottospace freeze` (`asked`). `frozen` 1: nothing shown a second after input or with a frame owed. Each reason 30 s apart, `asked` always |
-| `typing_frames` | Five-minute batches and on quit, separately for `terminal` and New Task (`compose`). Each sample starts with user input and skips further input until it completes or times out after 1 s. `paint_ms` measures time to the next workspace paint, `render_ms` that frame’s work, and `observed_ms` time from input to the first observed GPU show timestamp at or after paint, to millisecond precision. An unrelated frame can qualify. Each distribution includes n, p50, p95, p99 and max. `under_10` and `over_100` count observed samples. `missing` counts samples without a qualifying GPU timestamp. No text or key names. |
+| `workspace_frames` | Every five minutes and on quit, one summary per sidebar section or `closed` with frames drawn. All workspace renders count, including scrolling and animation. `frames`, `mean_ms`, `max_ms`, `layout_mean_ms`, `layout_max_ms` and counts strictly over 10, 16, 33 and 100 ms measure CPU work. `slowest_us` breaks down the slowest total render in microseconds using the stages below. No titles, paths or input. |
+| `typing_frames` | Five-minute batches and on quit, separately for `terminal` and New Task (`compose`). Each sample starts with user input and skips further input until it completes or times out after 1 s. `paint_ms` measures time to the next workspace paint, `render_ms` that frame’s work, and `observed_ms` time from input to the first observed GPU show timestamp at or after paint, to millisecond precision. An unrelated frame can qualify. `stages_ms` splits that frame into `build`, `layout` (tree built to first child prepaint), `prepaint` and `paint` (CPU only). `panes_build`, `sidebar_build` and `drawer_build` are parts of `build`, as are `trace_start` (including the optional trace write), `web_sync`, `chat_sync` and `compose_sync` (New Task). Virtual rows build during prepaint. Each distribution includes n, p50, p95, p99 and max. `under_10` and `over_100` count observed samples. `missing` counts samples without a qualifying GPU timestamp. No text or key names. |
 | `main_waits` | Each hour: the `pings`, how many waited past 50, 100, 250 and 750 ms (`over_50`..), the longest (`max_ms`) |
 | `host_failed` | A window could not be hosted: its number |
 | `give_back_failed` | A hosted window could not be put back on a screen: its number |
@@ -2381,11 +2408,12 @@ topic `settings`: the [Settings](#settings) table), and `settings_propose` (one 
 only keys of how things look and group, listed in `settings`' `proposable`: never `features`,
 `agent_mode`, a folder, `repos`, `windows`, `developer` or a runner's command or model), and `task_new` (a follow-up task
 filed in the inbox from a line and a `body`, captured: its agent is not started, nothing takes focus; the task keeps
-`filed_by`, and its own agent is told its words are that agent's, not the user's), and `task_handoff` (a checkpoint on
+`filed_by`, and its own agent is told its words are that agent's, not the user's), `task_handoff` (a checkpoint on
 its own task for the next runner, Claude Code or Codex: a summary, decisions, open work, how to verify, files; it
 replaces the last, is kept in the task's file over a restart, and is read back with the socket's `handoff`, labelled
 untrusted; the state has only when, whose and how many it replaced; the task's conversation shows it as one folded
-row, Handoff, its runner, age and count, and your click opens its parts), each one socket request on the
+row, Handoff, its runner, age and count, and your click opens its parts), and `task_evidence` (attaches
+a test run's output, a screenshot or a demo to the agent's own task, or lists it: see [Task evidence](#task-evidence)), each one socket request on the
 socket's terms (a task's agent's pass, agent mode's grants; with a task's pass, `capture` and
 `wait` read only that task's workspace's terminals). Its instructions are that guidance,
 with its tools. ottospace gives it to the agent of every task it starts, for that run

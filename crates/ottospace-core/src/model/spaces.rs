@@ -436,7 +436,13 @@ impl Model {
             let leaves = tabs.iter().find(|(tab, _)| *tab == at).map(|(_, leaves)| leaves.clone()).unwrap_or_default();
             leaves.into_iter().find(|id| self.pane(*id).map(|p| &p.kind) == Some(&conversation))
         };
+        // A pane stacked behind a pane tab: its stack's pane drawn.
+        let beside = beside.map(|id| self.shown_of(id));
         if *self.space() == of {
+            // A pane named in another of its tabs: there, behind.
+            if let Some(at) = beside.and_then(holding).filter(|at| *at != self.active) {
+                return Some(Place::Behind(at, beside));
+            }
             let shown = beside.filter(|id| holding(*id) == Some(self.active));
             return Some(Place::Shown(shown.or_else(|| talk(self.active))));
         }
@@ -490,7 +496,7 @@ impl Model {
     }
 
     /// The place in `tabs` of the tab a space shows when selected: its last, else its first.
-    fn space_tab(&self, of: &Owner) -> Option<usize> {
+    pub(crate) fn space_tab(&self, of: &Owner) -> Option<usize> {
         let tabs = self.space_tabs(of);
         let last = self.spaces.iter().find(|space| space.of == *of).and_then(|space| space.last);
         let last = last.and_then(|id| tabs.iter().copied().find(|at| self.tabs[*at].id == id));
@@ -694,6 +700,7 @@ impl Model {
             }
             // From Home, even one space on the row is another.
             Action::SpaceCycle { delta } => *delta != 0 && shown.iter().any(|space| space.of != *self.space()),
+            Action::SpaceHistory { steps } => self.history_target(*steps).is_some(),
             Action::SpaceHide { index } => index.or(selected) == selected && *self.space() != Owner::Home,
             Action::SpaceOpen { space: of } => other(Some(of)),
             Action::TaskGo { id } => id.is_none_or(|id| other(Some(&self.task_space(id)))),

@@ -53,10 +53,11 @@ pub enum Feature {
     Ask,
     History,
     Curtain,
+    NativeEditing,
 }
 
 /// Every flag, in the order the docs and the palette list them.
-pub const ALL: [Feature; 24] = [
+pub const ALL: [Feature; 25] = [
     Feature::Routines,
     Feature::PlaceBox,
     Feature::AxMode,
@@ -81,6 +82,7 @@ pub const ALL: [Feature; 24] = [
     Feature::Ask,
     Feature::History,
     Feature::Curtain,
+    Feature::NativeEditing,
 ];
 
 /// Flags whose feature is stable now or removed (`REMOVED`): a setting of one is ignored, with a warning.
@@ -143,6 +145,7 @@ impl Feature {
             Feature::CookieImport => "cookie_import",
             Feature::Ask => "ask",
             Feature::History => "history",
+            Feature::NativeEditing => "native_editing",
             Feature::Curtain => "curtain",
         }
     }
@@ -161,7 +164,8 @@ impl Feature {
             | Feature::CookieImport
             | Feature::Ask
             | Feature::History
-            | Feature::Curtain => Stage::Experimental,
+            | Feature::Curtain
+            | Feature::NativeEditing => Stage::Experimental,
             Feature::Routines
             | Feature::PlaceBox
             | Feature::AxMode
@@ -207,6 +211,7 @@ impl Feature {
             Feature::CookieImport => "Import sign-ins from Chrome",
             Feature::Ask => "Ask: quick asks from any app",
             Feature::History => "History",
+            Feature::NativeEditing => "Native editing",
             Feature::Curtain => "The Curtain",
         }
     }
@@ -229,7 +234,7 @@ impl Feature {
                 "While you are in sneak mode on an Electron or Chromium app's pane, ottospace asks the app for its full accessibility tree, and turns it off after"
             }
             Feature::CommentAnywhere => {
-                "Pick a block of any window on screen by its accessibility tree (the top bar's comment button), and file it as a task"
+                "Pick a block of any window on screen by its accessibility tree (the top bar's comment button), and file it as a task, or add it to a conversation's message (its composer's comment button)"
             }
             Feature::TaskNames => {
                 "A task whose title is too long for its row is named in a few words by your claude (the briefer: agents/briefer.md, else summarize.model, haiku by default), its card keeps the title; a task that needs you says what under its row, from its agent's last reply"
@@ -282,6 +287,9 @@ impl Feature {
             Feature::CookieImport => {
                 "In the web build, a web pane's ⋯ imports the sites you tick from a Chrome profile into the pane's profile; with it on, every profile keeps session cookies over a quit. Unfinished: no Refresh yet, and the profile keeps them under Chromium's fixed key, not your Keychain (docs/ai/web-sign-in-via-chrome.md)"
             }
+            Feature::NativeEditing => {
+                "Draw the New Task text field in the app while Chromium draws the surrounding controls"
+            }
             Feature::Curtain => {
                 "Dims every display, blurred, and keeps the Mac awake and unlocked while you are away; Touch ID or your password lifts it. Not a lock: Force Quit still gets past it (design: docs/ai/curtain/proposals.md)"
             }
@@ -324,6 +332,7 @@ impl Feature {
             Feature::CookieImport => "feature off: cookie_import",
             Feature::Ask => "feature off: ask",
             Feature::History => "feature off: history",
+            Feature::NativeEditing => "feature off: native_editing",
             Feature::Curtain => "feature off: curtain",
         }
     }
@@ -453,6 +462,7 @@ mod tests {
             Feature::Ask,
             Feature::History,
             Feature::Curtain,
+            Feature::NativeEditing,
         ];
         assert_eq!(Features::default(), Features::all().only(|f| !experimental.contains(&f)), "the previews today");
     }
@@ -508,7 +518,8 @@ mod tests {
                 Feature::CookieImport,
                 Feature::Ask,
                 Feature::History,
-                Feature::Curtain
+                Feature::Curtain,
+                Feature::NativeEditing
             ])
         );
         let three = Features::default().with(Feature::Routines, true);
@@ -536,10 +547,11 @@ mod tests {
                 .with(Feature::CookieImport, true)
                 .with(Feature::Ask, true)
                 .with(Feature::History, true)
-                .with(Feature::Curtain, true),
+                .with(Feature::Curtain, true)
+                .with(Feature::NativeEditing, true),
             Features::all()
         );
-        let list = " curtain,history,ask,cookie_import,awake,desktop_tools,say_warm,later,agents,remote,parakeet,whisper,side_questions,diff_comments,changes,suggested_reply,skills,comment_anywhere,task_summaries,pane_tabs,task_names,ax_mode,place_box,routines ";
+        let list = " native_editing,curtain,history,ask,cookie_import,awake,desktop_tools,say_warm,later,agents,remote,parakeet,whisper,side_questions,diff_comments,changes,suggested_reply,skills,comment_anywhere,task_summaries,pane_tabs,task_names,ax_mode,place_box,routines ";
         assert_eq!(Features::parse_list(list).unwrap(), Features::all());
         assert_eq!(Features::parse_list("").unwrap(), Features(Vec::new()));
         assert_eq!(Features::parse_list("code_city,routines").unwrap(), Features(vec![Feature::Routines]));
@@ -600,7 +612,8 @@ mod tests {
                     ("cookie_import", false),
                     ("ask", false),
                     ("history", false),
-                    ("curtain", false)
+                    ("curtain", false),
+                    ("native_editing", false)
                 ]
             );
             assert_eq!(m.palette.as_ref().map(|p| p.matches()), Some(Vec::new()), "flags, not commands");
@@ -625,7 +638,7 @@ mod tests {
         assert_eq!(wrong("routines", &yes), None);
         assert_eq!(
             wrong("bookmarks", &yes).unwrap(),
-            "\"bookmarks\" is not a feature: the features are routines, place_box, ax_mode, comment_anywhere, task_names, pane_tabs, task_summaries, skills, suggested_reply, changes, diff_comments, side_questions, whisper, parakeet, remote, agents, later, say_warm, desktop_tools, awake, cookie_import, ask, history, curtain"
+            "\"bookmarks\" is not a feature: the features are routines, place_box, ax_mode, comment_anywhere, task_names, pane_tabs, task_summaries, skills, suggested_reply, changes, diff_comments, side_questions, whisper, parakeet, remote, agents, later, say_warm, desktop_tools, awake, cookie_import, ask, history, curtain, native_editing"
         );
         assert_eq!(wrong("routines", &serde_json::json!("on")).unwrap(), "\"routines\" must be true or false");
         assert!(retired("tabs", &["tabs"]).unwrap().contains("stable now") && retired("marks", RETIRED).is_some());

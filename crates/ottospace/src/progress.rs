@@ -277,7 +277,7 @@ impl Workspace {
     /// tasks under a caption a state, then "Done · n". `listed`: rows of the list before; each line is a row, as list mode walks them.
     pub(crate) fn render_projects(
         &self,
-        groups: &[ProjectGroup],
+        groups: Vec<ProjectGroup>,
         listed: &mut usize,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
@@ -322,7 +322,7 @@ impl Workspace {
             }
             let mut group_rows = Vec::new();
             let mut state = None;
-            for row in &group.rows {
+            for mut row in group.rows {
                 // A caption where the state changes: `Running · 2` over the running tasks. Not a list row.
                 let heading = Heading::from(row.group);
                 if state != Some(heading) {
@@ -342,11 +342,10 @@ impl Workspace {
                             .into_any_element(),
                     );
                 }
-                if let Some(task) = self.model.tasks.get(row.id) {
-                    group_rows.push(self.task_row(task, row, self.model.list == Some(*listed), cx));
-                }
+                let fold = row.fold.take();
+                group_rows.push(self.task_row(row, *listed, cx));
                 *listed += 1;
-                if let Some(fold) = &row.fold {
+                if let Some(fold) = &fold {
                     group_rows.push(self.run_fold_row(fold, self.model.list == Some(*listed), cx));
                     *listed += 1;
                 }
@@ -380,10 +379,8 @@ impl Workspace {
                         .into_any_element(),
                 );
                 *listed += 1;
-                for row in &group.done_rows {
-                    if let Some(task) = self.model.tasks.get(row.id) {
-                        group_rows.push(self.task_row(task, row, self.model.list == Some(*listed), cx));
-                    }
+                for row in group.done_rows {
+                    group_rows.push(self.task_row(row, *listed, cx));
                     *listed += 1;
                 }
             }

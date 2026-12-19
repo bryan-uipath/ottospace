@@ -26,6 +26,7 @@ use crate::model::desktop::{Region, Window};
 use crate::model::diff_comments::Anchored;
 use crate::model::displays::Display;
 use crate::model::rail::RailItem;
+use crate::model::remote_say::Decision as Routed;
 use crate::model::reorder::{Reorder, ReorderItem};
 use crate::model::web::{PageStop, RendererEnd, WEBRTC_EXIT, WebStep};
 use crate::progress;
@@ -354,6 +355,7 @@ impl Gen<'_> {
             7 => MenuOf::Tab(self.tab_id()),
             6 if self.rng.coin() => MenuOf::SpaceTasks(Owner::Task { id: self.task() }),
             2 if self.rng.coin() => MenuOf::RailTools,
+            6 if self.rng.coin() => MenuOf::Back,
             2 => MenuOf::Transcript,
             4 => ListRow::Repo(self.checkout()).into(),
             5 if self.rng.coin() => MenuOf::Title(self.pane()),
@@ -390,6 +392,27 @@ impl Gen<'_> {
     fn task(&mut self) -> TaskId {
         let real: Vec<TaskId> = self.m.tasks.list.iter().map(|t| t.id).collect();
         self.one_of(&real, Self::stray)
+    }
+
+    /// A piece of evidence: for a task or a stray, its summary words or hostile text, its file
+    /// of its kind or not.
+    fn proof(&mut self) -> crate::evidence::Proof {
+        use crate::evidence::Kind;
+        let kind = self.rng.pick(&[Kind::Tests, Kind::Screenshot, Kind::Demo]);
+        let summary = if self.rng.coin() { "cargo test: 12 passed".into() } else { self.text() };
+        crate::evidence::Proof {
+            task: self.task(),
+            n: self.rng.below(3) as u32,
+            kind,
+            summary,
+            name: self.rng.pick(&["test.log", "after.png", "demo.mp4", "x"]).to_string(),
+            file: "1-x".into(),
+            commit: self.rng.coin().then(|| "0123abc".into()),
+            dirty: self.rng.coin(),
+            tree: self.rng.coin().then(|| "4567def".into()),
+            at: self.time(),
+            created: None,
+        }
     }
 
     /// An item of the drawer's rail: the transcript, or a task (on the rail or not).
@@ -1277,7 +1300,14 @@ type Make = fn(&mut Gen) -> Action;
 const MAKERS: &[Make] = &[
     |g| Action::Split { axis: g.axis(), kind: g.kind() },
     |g| Action::Open { kind: g.kind(), axis: g.axis(), beside: g.rng.coin().then(|| g.pane()) },
-    |g| Action::OpenOwned { kind: g.kind(), axis: g.axis(), cwd: g.rng.coin().then(|| g.name(DIRS)), owner: g.task() },
+    |g| Action::OpenOwned {
+        kind: g.kind(),
+        axis: g.axis(),
+        beside: g.rng.coin().then(|| g.pane()),
+        cwd: g.rng.coin().then(|| g.name(DIRS)),
+        owner: g.task(),
+    },
+    |g| Action::SplitBeside { kind: g.kind(), axis: g.axis(), pane: g.pane() },
     |g| Action::Adopt { kind: g.kind(), beside: g.rng.coin().then(|| g.pane()), seen: None },
     |g| Action::Close { pane: g.rng.coin().then(|| g.pane()) },
     |g| Action::Focus { pane: g.pane() },
@@ -1648,6 +1678,7 @@ const MAKERS: &[Make] = &[
     |g| Action::SpaceSelect { index: g.index(g.m.shown_spaces().len()) },
     |g| Action::SpaceClick { index: g.index(g.m.shown_spaces().len()) },
     |g| Action::SpaceCycle { delta: g.delta() },
+    |g| Action::SpaceHistory { steps: g.delta() },
     |g| Action::TalkFront { task: g.task() },
     |g| Action::TalkCycle { delta: g.delta() },
     |g| Action::RailSelect { item: g.rail_item() },
@@ -2405,6 +2436,13 @@ const MAKERS: &[Make] = &[
         let (source, key) = g.filed_key();
         Action::DecisionWithdraw { source, key, now: g.filed_time() }
     },
+    // Evidence a task's agent attached, against the rules or not; or kept.
+    |g| Action::EvidenceAdd { proof: Box::new(g.proof()) },
+    |g| {
+        let mut kept = g.m.evidence.list.clone();
+        kept.push(g.proof());
+        Action::RestoreEvidence { kept }
+    },
     |g| {
         // What was kept, sometimes changed on disk: twice, a key that is no key, words.
         let mut kept = g.m.filed.list.clone();
@@ -2673,15 +2711,31 @@ const MAKERS: &[Make] = &[
     |g| Action::AskBarSubmit {
         text: g.rng.pick(&["open slack", "tile slack and zoom", "zoom left", "undo", "what is next?", ""]).into(),
     },
-    |g| Action::AskBarRouted {
-        id: g.rng.below(4) as u64,
-        answer: match g.rng.below(5) {
-            0 => Err("it took too long".into()),
-            1 => Ok(r#"{"do":"new_task","title":"What is next","text":"what is next?"}"#.into()),
-            2 => Ok(format!(r#"{{"do":"message","task":{},"text":"hurry up"}}"#, g.rng.below(4))),
-            3 => Ok(r#"{"do":"reply","text":"It waits on you."}"#.into()),
-            _ => Ok("prose".into()),
-        },
+    |g| {
+        // Mostly the ask waiting, so its decision is checked and carried out; mostly of the task
+        // it looked at, so the user's own words are sent at once.
+        let asked = g.m.ask_bar().and_then(|bar| bar.asked.as_ref()).map(|asked| (asked.id, asked.context.task));
+        let id = match asked {
+            Some((id, _)) if g.rng.below(4) > 0 => id,
+            _ => g.rng.below(4) as u64,
+        };
+        let task = match asked.and_then(|(_, task)| task) {
+            Some(task) if g.rng.below(4) > 0 => task,
+            _ => g.task(),
+        };
+        Action::AskBarRouted {
+            id,
+            answer: match g.rng.below(7) {
+                0 => Err("it took too long".into()),
+                1 => Ok(r#"{"do":"new_task","title":"What is next","text":"what is next?"}"#.into()),
+                2 => Ok(format!(r#"{{"do":"message","task":{task},"text":"hurry up"}}"#)),
+                // The user's own words, to the task looked at: sent at once.
+                3 => Ok(format!(r#"{{"do":"message","task":{task},"text":"what is next?"}}"#)),
+                4 => Ok(format!(r#"{{"do":"snooze","task":{task},"minutes":60}}"#)),
+                5 => Ok(r#"{"do":"reply","text":"It waits on you."}"#.into()),
+                _ => Ok("prose".into()),
+            },
+        }
     },
     |_| Action::AskBarConfirm,
     |g| {
@@ -2976,6 +3030,7 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::DictateKey { down: g.rng.coin(), id: g.name(DICTATE_IDS), at: g.time(), shift: g.rng.coin() },
     |g| Action::DictateToggle { id: g.name(DICTATE_IDS), at: g.time() },
+    |g| Action::SayToggle { id: g.name(DICTATE_IDS), at: g.time() },
     |_| Action::DictateCancel,
     |g| Action::DictateHeard { id: g.dictate_id(), settled: g.text(), volatile: g.text() },
     |g| {
@@ -3068,6 +3123,11 @@ const MAKERS: &[Make] = &[
         draft: g.rng.pick(&["d1", "d2"]).into(),
         word: "k3f9a2c41b7d".into(),
         images: g.rng.coin(),
+        chat: g.rng.coin(),
+    },
+    |g| {
+        let image = crate::tasks::Pasted::comment(&format!("{:016x}", g.rng.below(4)), "png");
+        Action::CommentPictured { chat: g.subject(), image: image.filter(|_| g.rng.coin()) }
     },
     |g| {
         let at = [g.rng.pick(&[5.0, 30.0, 150.0, 700.0, 900.0]), g.rng.pick(&[5.0, 25.0, 60.0, 500.0])];
@@ -3238,6 +3298,7 @@ fn selects_tab(action: &Action) -> bool {
             | Action::SpaceSelect { .. }
             | Action::SpaceClick { .. }
             | Action::SpaceCycle { .. }
+            | Action::SpaceHistory { .. }
             | Action::TalkFront { .. }
             | Action::TalkCycle { .. }
             | Action::SpaceHide { .. }
@@ -3767,6 +3828,23 @@ fn check_reorder(m: &Model) -> Result<(), String> {
     Ok(())
 }
 
+/// Back and forward hold spaces on the row (or Home), each once, never the one on show.
+fn check_history(m: &Model) -> Result<(), String> {
+    let (back, forward) = (&m.space_history.back, &m.space_history.forward);
+    let all: Vec<&Owner> = back.iter().chain(forward).collect();
+    for (at, of) in all.iter().enumerate() {
+        ensure!(*of != m.space(), "the space on show {of:?} is in its own history");
+        ensure!(!all[..at].contains(of), "{of:?} is in the history twice");
+        let shown = **of == Owner::Home || m.shown_spaces().iter().any(|space| space.of == **of);
+        ensure!(shown, "{of:?} in the history is not on the row");
+    }
+    ensure!(
+        back.len() <= crate::model::space_history::KEPT && forward.len() <= crate::model::space_history::KEPT,
+        "history over its cap"
+    );
+    Ok(())
+}
+
 fn check(m: &Model) -> Result<(), String> {
     // The Curtain up keeps the display on and unlocked, whatever Stay awake says, but on a low battery.
     ensure!(
@@ -3778,6 +3856,7 @@ fn check(m: &Model) -> Result<(), String> {
         m.awake.held
     );
     check_run_folds(m)?;
+    check_history(m)?;
     check_ax_mode(m)?;
     check_comment(m)?;
     check_briefs(m)?;
@@ -4800,6 +4879,7 @@ fn check(m: &Model) -> Result<(), String> {
             MenuOf::RailTools => m.rail_folded() && !items.is_empty(),
             // A space of the row with two tasks or more to pick.
             MenuOf::SpaceTasks(of) => m.shown_spaces().iter().any(|space| space.of == *of) && items.len() > 1,
+            MenuOf::Back => !items.is_empty(),
             MenuOf::ChangesBase | MenuOf::ChangesPr => {
                 m.sidebar() == Some(Section::Changes) && m.changes_root().is_some()
             }
@@ -5615,6 +5695,9 @@ impl Run {
         let resume_before: Vec<TaskId> = m.finish.resume.clone();
         let done_before: Vec<TaskId> = m.tasks.list.iter().filter(|t| t.state == State::Done).map(|t| t.id).collect();
         let tab_before = m.tabs[m.active].id;
+        // An item of ‹'s list goes back to its space, as ⌃- does.
+        let chose_back = matches!(action, Action::RowMenuChoose { .. })
+            && m.row_menu().is_some_and(|(menu, _)| menu.row == MenuOf::Back);
         let space_before = m.space().clone();
         let tabs_before: Vec<u32> = m.tabs.iter().map(|tab| tab.id).collect();
         // Yes to "Close this workspace?" hides it, as its × would.
@@ -5650,6 +5733,7 @@ impl Run {
                 | Action::SpaceSelect { .. }
                 | Action::SpaceClick { .. }
                 | Action::SpaceCycle { .. }
+                | Action::SpaceHistory { .. }
                 | Action::TalkFront { .. }
                 | Action::TalkCycle { .. }
                 | Action::RailSelect { .. }
@@ -5760,6 +5844,9 @@ impl Run {
         let listen_before = m.listen.on.as_ref().map(|on| on.id.clone());
         let ax_before = m.ax_mode.apps.clone();
         let dictate_before = m.dictation.as_ref().map(|on| (on.id.clone(), on.press));
+        // Words said into Ask are the user's own, kept at the mic's close (⌘⌘).
+        let said_to_ask = matches!(action, Action::DictateClosed { .. })
+            && m.dictation.as_ref().is_some_and(|on| on.target == crate::dictation::Target::Ask);
         let proposal_before = m.focus.pending.clone();
         let setting_before = m.setting_asks.pending.clone();
         let armed_before = m.listen.on.as_ref().is_some_and(|on| on.session.armed.is_some());
@@ -5842,6 +5929,18 @@ impl Run {
         };
         let made_before = made(m);
         let talk_before = m.talk.clone();
+        // Ask's message to task `t`: the dispatcher's answer, or the user's ↵ on its proposal.
+        let ask_proposal_before = m.ask_bar().and_then(|bar| bar.proposal.clone());
+        let ask_messages = |t: TaskId| match &action {
+            Action::AskBarRouted { answer: Ok(answer), .. } if origin == Origin::System => {
+                matches!(Routed::parse(answer), Routed::Message { task, .. } if task == t)
+            }
+            Action::AskBarConfirm if origin == Origin::User => {
+                matches!(&ask_proposal_before, Some(Routed::Message { task, .. }) if *task == t)
+            }
+            _ => false,
+        };
+        let asks = |subject: &Subject| subject.task().is_some_and(ask_messages);
         // A device without `control` messaging a task whose live agent asks nothing: its queue then.
         let unasked_before = match (&action, origin) {
             (Action::RemoteMessage { task, .. }, Origin::Remote(g)) if !g.control => {
@@ -6189,6 +6288,7 @@ impl Run {
                     | Action::SpaceSelect { .. }
                     | Action::SpaceClick { .. }
                     | Action::SpaceCycle { .. }
+                    | Action::SpaceHistory { .. }
                     | Action::TalkFront { .. }
                     | Action::TalkCycle { .. }
                     | Action::RailSelect { .. }
@@ -6279,7 +6379,8 @@ impl Run {
                 | Action::AgentStarted { .. }
                 | Action::AgentExited { .. }
         );
-        for chat in m.chats.iter().filter(|_| !moves) {
+        // Or Ask's message sent to it.
+        for chat in m.chats.iter().filter(|chat| !moves && !asks(&chat.subject)) {
             let was = chats_before.iter().find(|was| was.subject == chat.subject);
             let same = was.is_none_or(|was| was.transcript.activity == chat.transcript.activity);
             ensure!(same, "{origin:?}'s {action:?} moved the dial of {:?}", chat.subject);
@@ -6633,6 +6734,7 @@ impl Run {
             tab_now == tab_before
                 || !m.tabs.iter().any(|tab| tab.id == tab_before)
                 || selects_tab(&action)
+                || chose_back
                 || closes
                 || left_home
                 || new_window_tab,
@@ -6734,6 +6836,7 @@ impl Run {
         let waits_more = m.awaiting.iter().any(|subject| !awaiting.contains(subject));
         let devices = matches!(origin, Origin::Remote(_))
             && matches!(action, Action::RemoteMessage { .. } | Action::RemoteTask { .. });
+        let devices = devices || m.awaiting.iter().filter(|s| !awaiting.contains(s)).all(asks);
         ensure!(origin == Origin::User || devices || !waits_more, "{origin:?}'s {action:?} asked for a resume");
         // An action refused for who sent it changes nothing at all.
         if let Some(before) = &refused {
@@ -7122,6 +7225,10 @@ impl Run {
             let tab = m.tab_of(pane.id).and_then(|id| m.tabs.iter().find(|tab| tab.id == id));
             let own = tab.and_then(|tab| tab.folder.as_deref()).filter(|path| m.repo_listed(path));
             let default = own.or_else(|| tab.and_then(|tab| m.space_worktree(&tab.space)));
+            // Filled, an empty pane keeps the folder the step that made it named (`OpenOwned`).
+            let fill = matches!(action, Action::Fill { .. });
+            let filled = empty_before.iter().find(|(id, _)| fill && *id == pane.id).map(|(_, cwd)| cwd.as_str());
+            let default = filled.or(default);
             ensure!(
                 pane.cwd.as_deref() == default,
                 "{action:?} started terminal {pane:?}, its tab's checkout or space's default {default:?}"
@@ -7496,14 +7603,15 @@ impl Run {
                 Effect::MoveWindows { moves } => {
                     let known = |id: u32| m.desktop().windows.iter().find(|w| w.id == id);
                     ensure!(moves.iter().all(|mv| known(mv.window).is_some()), "{action:?} moved an unknown window");
-                    let agents = origin != Origin::User && !matches!(action, Action::DesktopWindows { .. });
+                    let agents =
+                        origin != Origin::User && !matches!(action, Action::DesktopWindows { .. }) && !said_to_ask;
                     let front = moves.iter().any(|mv| known(mv.window).is_some_and(|w| w.front));
                     ensure!(!agents || (m.desktop().arrange && !front), "{origin:?}'s {action:?} moved {moves:?}");
                 }
                 // Only the user's own words from Ask go to the dispatcher.
                 Effect::AskDispatch { .. } => {
                     let ask = origin == Origin::User && matches!(action, Action::AskBarSubmit { .. });
-                    ensure!(ask, "{origin:?}'s {action:?} dispatched")
+                    ensure!(ask || said_to_ask, "{origin:?}'s {action:?} dispatched")
                 }
                 // A task Ask files: the dispatcher's answer, or the user's ↵ on its proposal.
                 Effect::AskFile { .. } => {
@@ -7514,7 +7622,7 @@ impl Run {
                 Effect::OpenApp { app } => {
                     let asked = matches!(&action, Action::AppOpen { app: asked, .. } if asked == app);
                     let ask = origin == Origin::User && matches!(action, Action::AskBarSubmit { .. });
-                    ensure!(asked || ask, "{action:?} opened {app:?}")
+                    ensure!(asked || ask || said_to_ask, "{action:?} opened {app:?}")
                 }
                 Effect::Activate { id } => {
                     let own = format!("{:?}", Source::Own { id: id.clone() });
@@ -7570,7 +7678,7 @@ impl Run {
                             g.answer && Subject::Task(*task) == *subject
                         }
                         (Action::RemoteTask { .. }, Origin::Remote(g)) => g.start && !resumes && !gone(subject),
-                        _ => false,
+                        _ => asks(subject),
                     };
                     // And ottospace's clock starting a task at its time, armed by the user as it was.
                     let timed = origin == Origin::System
@@ -7634,7 +7742,8 @@ impl Run {
                     // Or a device's message or new task, which starts that task's agent.
                     let asked = user
                         || (matches!(origin, Origin::Remote(_))
-                            && matches!(action, Action::RemoteMessage { .. } | Action::RemoteTask { .. }));
+                            && matches!(action, Action::RemoteMessage { .. } | Action::RemoteTask { .. }))
+                        || matches!(action, Action::AskBarRouted { .. } | Action::AskBarConfirm);
                     ensure!(
                         (asked && waits && !listed) || ticked,
                         "{origin:?} read {runner} {id}: no resume waits on it"
@@ -7691,6 +7800,8 @@ impl Run {
                     // Or its stop of the turn, or its queue sent now.
                     let device = matches!(origin, Origin::Remote(grants) if grants.answer)
                         && matches!(&action, Action::RemoteAnswer { task: t, .. } | Action::RemoteMessage { task: t, .. } | Action::RemoteStop { task: t } | Action::RemoteSendNow { task: t } if Subject::Task(*t) == *task);
+                    // Or Ask's message to it: the user's own words, or ↵ on the dispatcher's proposal.
+                    let device = device || asks(task);
                     // Or its queue's next, a device's that waited for the start, now it has started.
                     // Or the user's message that waited on the start (`Chat::queued`).
                     let held = matches!(&action, Action::AgentStarted { task: t, .. } if t == task)
@@ -7879,6 +7990,11 @@ impl Run {
                         "{action:?} wrote {decision:?}, not what is held"
                     );
                 }
+                // What is written is what is held.
+                Effect::SaveEvidence { task, kept, .. } => {
+                    let held: Vec<_> = m.evidence.of(*task).cloned().collect();
+                    ensure!(*kept == held, "{action:?} wrote {kept:?}, not what is held");
+                }
                 // Only the user's ↵ in the focus editor writes the week's focus; and it is what is held.
                 Effect::SaveFocus { kept } => {
                     // An accept sets the proposal of the revision it names, as it was: no other.
@@ -7979,7 +8095,8 @@ impl Run {
                 Effect::ImagesDrop { images } => {
                     for image in images {
                         ensure!(
-                            crate::tasks::Pasted::new(image.id(), image.kind()).as_ref() == Some(image),
+                            crate::tasks::Pasted::new(image.id(), image.kind())
+                                .is_some_and(|made| made.file() == image.file()),
                             "dropped {image:?}"
                         );
                         ensure!(!m.images_held.contains(image), "{action:?} dropped {image:?}, still held");
@@ -8291,6 +8408,13 @@ impl Run {
                     ensure!(
                         under.is_some_and(|u| u.id == *window && !u.ignored),
                         "{action:?} read {window}, not under"
+                    );
+                }
+                // A conversation's comment: the user's take, for a chat there.
+                Effect::CommentPicture { chat, window, .. } => {
+                    ensure!(
+                        origin == Origin::User && action == Action::CommentTake && m.chat(chat).is_some(),
+                        "{origin:?}'s {action:?} pictured {window} for {chat:?}"
                     );
                 }
                 Effect::CommentShot { draft, material, window, .. } => {
@@ -8951,6 +9075,15 @@ fn code(sent: &Envelope) -> String {
         let filing = serde_json::to_string(filing).unwrap_or_default();
         return format!("decision_file({filing:?}, {now}).sent_by(Origin::{:?})", sent.origin);
     }
+    // Evidence is JSON on disk: given as its JSON.
+    if let Action::EvidenceAdd { proof } = &sent.action {
+        let proof = serde_json::to_string(proof).unwrap_or_default();
+        return format!("evidence_add({proof:?}).sent_by(Origin::{:?})", sent.origin);
+    }
+    if let Action::RestoreEvidence { kept } = &sent.action {
+        let kept = serde_json::to_string(kept).unwrap_or_default();
+        return format!("restore_evidence({kept:?}).sent_by(Origin::{:?})", sent.origin);
+    }
     if let Action::FocusPropose { week, areas, provenance, now } = &sent.action {
         let (areas, provenance) =
             (serde_json::to_string(areas).unwrap_or_default(), serde_json::to_string(provenance).unwrap_or_default());
@@ -9010,6 +9143,16 @@ fn code(sent: &Envelope) -> String {
             format!("Subject::Session {{ runner: {runner:?}.into(), id: {id:?}.into() }}")
         }
     };
+    // A comment's picture: its checked name, as the shell made it.
+    if let Action::CommentPictured { chat, image } = &sent.action {
+        let chat = subject_code(chat);
+        let image = image.as_ref().map(|i| format!("crate::tasks::Pasted::comment({:?}, {:?})", i.id(), i.kind()));
+        let image = image.unwrap_or_else(|| "None".into());
+        return format!(
+            "Action::CommentPictured {{ chat: {chat}, image: {image} }}.sent_by(Origin::{:?})",
+            sent.origin
+        );
+    }
     // A side answer's text, as an agent's: that many `x`.
     if let Action::BtwAnswered { task, id, text, plain, synthetic } = &sent.action {
         let (task, n, p) = (subject_code(task), text.len(), plain.len());
@@ -9297,6 +9440,17 @@ fn decision_file(filing: &str, now: u64) -> Action {
     Action::DecisionFile { filing: Box::new(serde_json::from_str(filing).expect("a filing is JSON")), now }
 }
 
+/// `EvidenceAdd` and `RestoreEvidence` from their JSON, as `code` writes them.
+#[allow(dead_code)] // for a regression `code` writes; none is pasted yet
+fn evidence_add(proof: &str) -> Action {
+    Action::EvidenceAdd { proof: Box::new(serde_json::from_str(proof).expect("evidence is JSON")) }
+}
+
+#[allow(dead_code)] // for a regression `code` writes; none is pasted yet
+fn restore_evidence(kept: &str) -> Action {
+    Action::RestoreEvidence { kept: serde_json::from_str(kept).expect("evidence is JSON") }
+}
+
 #[allow(dead_code)] // for a regression `code` writes; none is pasted yet
 fn focus_propose(week: &str, areas: &str, provenance: &str, now: u64) -> Action {
     let read = "a proposal is JSON";
@@ -9564,6 +9718,21 @@ fn random_actions_keep_the_model_sound_for_long() {
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
 
+/// An item of ‹'s list goes back to its space: a change of the tab on show the check did not allow
+/// (xreview of #1171).
+#[test]
+fn an_item_of_the_back_list_changes_the_tab_on_show() {
+    replay(&[
+        Action::WorkbookNew { uid: "00000000000000e1".into() }.into(),
+        Action::WorkbookNew { uid: "00000000000000e2".into() }.into(),
+        Action::SpaceSelect { index: 0 }.into(),
+        Action::SpaceSelect { index: 1 }.into(),
+        Action::RowMenu { row: MenuOf::Back, dots: None, keys: false }.into(),
+        Action::RowMenuChoose { index: Some(0) }.into(),
+    ])
+    .unwrap();
+}
+
 /// The transcript's mic stopped, as the shell reports it (#1150): said as a refusal of the shell's
 /// step, which the toast never shows (seed 1851, with one more maker). It is a failure now.
 #[test]
@@ -9575,6 +9744,40 @@ fn the_shells_mic_lost_says_the_transcript_hears_the_app_alone() {
         Action::SettingsRead { text: "{\"opacity\": 0.1}".into(), written: false }.into(),
         Action::ListenStart { source: crate::listen::Source::Pane(1), mic: false, id: "t2".into(), at: 0 }.into(),
         Action::ListenMicLost { id: "t2".into(), why: crate::listen::MicLost::Changed, at: 1 }.sent_by(Origin::System),
+    ])
+    .unwrap();
+}
+
+/// A task's `OpenOwned` of an empty pane kept its folder, a terminal's, so the pane filled as a
+/// terminal started there, not in its tab's checkout (seed 1689). Only a terminal takes it.
+#[test]
+fn an_owned_empty_pane_takes_no_folder() {
+    replay(&[
+        Action::TaskAdd { title: "a".into(), priority: 2, state: State::Running, tab: None, assign: Assign::default() }
+            .into(),
+        Action::TaskAdd {
+            title: "b".into(),
+            priority: 1,
+            state: State::NeedsYou,
+            tab: None,
+            assign: Assign::default(),
+        }
+        .into(),
+        Action::TaskFromLine {
+            line: "fix zoom #canvas >app p1".into(),
+            known: Known::default(),
+            open: false,
+            body: None,
+            by: None,
+        }
+        .into(),
+        Action::Split { axis: Axis::Down, kind: Kind::Terminal }.into(),
+        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.into(),
+        Action::EditSettings.into(),
+        Action::TaskFromLine { line: "b".into(), known: Known::default(), open: false, body: None, by: None }.into(),
+        Action::OpenOwned { kind: Kind::Empty, axis: Axis::Down, beside: None, cwd: Some("/w/x".into()), owner: 4 }
+            .into(),
+        Action::Fill { pane: 4, kind: Kind::Terminal }.sent_by(Origin::Socket),
     ])
     .unwrap();
 }
@@ -13898,6 +14101,14 @@ fn seed_39_only_the_user_opens_a_past_session() {
         open().sent_by(Origin::System),
     ])
     .unwrap();
+    // Nor a client's ↵ on its row in History.
+    let mut m = Model::default();
+    m.update(past_session().sent_by(Origin::System));
+    m.update(Action::ToggleSection { section: Section::History }.sent_by(Origin::User));
+    m.list = Some(0);
+    let choose = Action::ListChoose { axis: Axis::Right };
+    assert_eq!(m.refusal(&choose, Origin::Socket), Some(crate::history::USERS_ALONE));
+    assert_eq!(m.refusal(&choose, Origin::User), None);
 }
 
 /// A terminal filled into an empty pane a task's decision made in its own folder kept that folder:
@@ -13905,8 +14116,14 @@ fn seed_39_only_the_user_opens_a_past_session() {
 #[test]
 fn seed_270_a_filled_empty_pane_keeps_its_folder() {
     replay(&[
-        Action::OpenOwned { kind: Kind::Empty, axis: Axis::Down, cwd: Some("/Users/me/My Notes".into()), owner: 1 }
-            .into(),
+        Action::OpenOwned {
+            kind: Kind::Empty,
+            axis: Axis::Down,
+            beside: None,
+            cwd: Some("/Users/me/My Notes".into()),
+            owner: 1,
+        }
+        .into(),
         Action::Fill { pane: 2, kind: Kind::Terminal }.into(),
     ])
     .unwrap();
@@ -13920,9 +14137,54 @@ fn seed_840_an_open_onto_an_owned_empty_pane_keeps_its_folder() {
         Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.into(),
         Action::TaskFromLine { line: "flicker".into(), known: Known::default(), open: false, body: None, by: None }
             .into(),
-        Action::OpenOwned { kind: Kind::Empty, axis: Axis::Down, cwd: Some("/code/canvas".into()), owner: 1 }.into(),
+        Action::OpenOwned {
+            kind: Kind::Empty,
+            axis: Axis::Down,
+            beside: None,
+            cwd: Some("/code/canvas".into()),
+            owner: 1,
+        }
+        .into(),
         Action::Focus { pane: 2 }.into(),
         Action::Open { kind: Kind::Terminal, axis: Axis::Down, beside: None }.into(),
     ])
     .unwrap();
+}
+
+/// Ask's messages to the task shown pass every rule: the user's own words sent at once by the
+/// dispatcher's answer, its own words on the user's ↵, and a snooze.
+#[test]
+fn asks_message_and_snooze_reach_the_task_shown() {
+    let mut run = Run::default();
+    let said = |run: &Run| run.m.ask_bar().and_then(|bar| bar.said.clone());
+    let routed = |id, answer: &str| Action::AskBarRouted { id, answer: Ok(answer.into()) }.sent_by(Origin::System);
+    // Its turn over: a message is sent at once.
+    let idle = || {
+        let events = vec![Said::TurnFinished { outcome: Outcome::Completed }];
+        Action::AgentEvents { task: Subject::Task(1), events, at: 2 }.sent_by(Origin::System)
+    };
+    for step in [
+        Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign: Assign::default() }
+            .into(),
+        Action::TaskTalk { id: 1 }.into(),
+        Action::TalkStart.into(),
+        Action::AgentStarted { task: Subject::Task(1), session: None, at: 1 }.sent_by(Origin::System),
+        idle(),
+        Action::AskBarOpen.into(),
+        Action::AskBarSubmit { text: "what is next?".into() }.into(),
+        routed(1, r#"{"do":"message","task":1,"text":"what is next?"}"#),
+    ] {
+        run.step(step).unwrap();
+    }
+    assert_eq!(said(&run).as_deref(), Some("Sent to b"));
+    run.step(idle()).unwrap();
+    run.step(Action::AskBarSubmit { text: "tell it to hurry".into() }.into()).unwrap();
+    run.step(routed(2, r#"{"do":"message","task":1,"text":"Hurry up."}"#)).unwrap();
+    assert_eq!(said(&run), None);
+    run.step(Action::AskBarConfirm.into()).unwrap();
+    assert_eq!(said(&run).as_deref(), Some("Sent to b"));
+    run.step(Action::AskBarSubmit { text: "snooze it for an hour".into() }.into()).unwrap();
+    run.step(routed(3, r#"{"do":"snooze","task":1,"minutes":60}"#)).unwrap();
+    run.step(Action::AskBarConfirm.into()).unwrap();
+    assert_eq!(said(&run).as_deref(), Some("Snoozed b"));
 }

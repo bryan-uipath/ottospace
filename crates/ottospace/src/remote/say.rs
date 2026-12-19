@@ -218,7 +218,18 @@ impl Workspace {
     /// Ask's words for the dispatcher (`Effect::AskDispatch`): the router, with no tools (the core
     /// carries out its checked decision), answers off the main thread as `AskBarRouted`. Never
     /// `ROUTING`'s: an ask never makes a device's say busy.
-    pub(crate) fn ask_dispatch(&mut self, id: u64, input: String, window: &Window, cx: &mut Context<Self>) {
+    pub(crate) fn ask_dispatch(
+        &mut self,
+        id: u64,
+        words: &str,
+        context: &remote_say::Context,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        // A repository cloned since the last scan is a candidate, as a device's say reads them.
+        self.model.update(Action::SetRepos { repos: crate::repos::scan() }.sent_by(Origin::System));
+        let clean = |row: &str| crate::pass::hide(row).into_owned();
+        let input = self.model.remote_say_input(words, context, ottospace_core::model::ask_bar::USER, &clean);
         let by = self.model.dispatcher(false);
         cx.spawn_in(window, async move |this, cx| {
             let answer = cx.background_executor().spawn(async move { route(&input, by, None, false) }).await;
