@@ -12,7 +12,7 @@ use std::io::{self, Write as _};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use ottospace_core::calendar::reply::rfc3339;
@@ -30,16 +30,33 @@ const LIMIT: u64 = 1 << 20;
 
 /// Writes `{"at":..,"ev":event, ..fields}`. `fields`: names, numbers and ids only.
 pub(crate) fn event(event: &str, fields: Value) {
-    write(event, fields, config::get().home.as_deref());
+    let line = prepare(event, fields);
+    if let Some(home) = config::get().home.as_deref() {
+        // A shortcut must not wait on the directory lock held by a frame batch.
+        FILE.get_or_init(|| writer::Writer::start("event log", 1024, move |line: String| append(home, &line)))
+            .push(line);
+    }
 }
 
-fn write(event: &str, fields: Value, home: Option<&Path>) {
+static FILE: OnceLock<writer::Writer<String>> = OnceLock::new();
+
+pub(crate) fn drain() -> bool {
+    FILE.get().is_none_or(|writer| writer.drain(Duration::from_secs(1)))
+}
+
+fn prepare(event: &str, fields: Value) -> String {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_secs() as i64);
     let line = line(now, ottospace_mac::time::utc_offset(now), event, fields);
     // Unit tests write only their own folder.
     if !cfg!(test) && std::env::var_os("OTTOSPACE_E2E").is_none() {
         ottospace_mac::oslog::write(&line);
     }
+    line
+}
+
+// A panic may end the process before the worker runs.
+fn write(event: &str, fields: Value, home: Option<&Path>) {
+    let line = prepare(event, fields);
     if let Some(home) = home {
         let _ = append(home, &line);
     }

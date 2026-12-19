@@ -7,9 +7,9 @@ use std::io::Write;
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use crate::event_log::writer::Writer;
-
 use serde_json::Value;
+
+use crate::event_log::writer::Writer;
 
 fn file() -> &'static Option<Writer<Value>> {
     static FILE: OnceLock<Option<Writer<Value>>> = OnceLock::new();
@@ -29,9 +29,8 @@ fn file() -> &'static Option<Writer<Value>> {
     })
 }
 
-/// Called by the socket thread before a benchmark reads its trace.
-pub(crate) fn drain() -> bool {
-    file().as_ref().is_none_or(|writer| writer.drain(Duration::from_secs(4)))
+pub(crate) fn drain(timeout: Duration) -> bool {
+    file().as_ref().is_none_or(|writer| writer.drain(timeout))
 }
 
 pub(crate) fn on() -> bool {

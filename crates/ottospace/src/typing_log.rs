@@ -223,8 +223,8 @@ impl Log {
                 report(Report::Typing(surface, std::mem::take(batch)));
             }
         }
-        if quit && let Some(writer) = &self.writer {
-            writer.drain(Duration::from_secs(1));
+        if quit && self.writer.as_ref().is_some_and(|writer| !writer.drain(Duration::from_secs(1))) {
+            eprintln!("frame metrics did not drain on quit");
         }
     }
 }

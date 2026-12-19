@@ -1831,6 +1831,12 @@ impl Workspace {
                 running::remove();
                 caps_return::quit();
                 whisper::quit();
+                if !chat_trace::drain(Duration::from_millis(100)) {
+                    eprintln!("chat trace did not drain on quit");
+                }
+                if !event_log::drain() {
+                    eprintln!("event log did not drain on quit");
+                }
                 async {}
             }),
         ];
