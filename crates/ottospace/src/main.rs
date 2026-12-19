@@ -992,7 +992,7 @@ actions!(
 // The picker for a pane below the focused one.
 actions!(ottospace, [PickPaneDown]);
 // The top row: the next or previous space, and hiding the selected one.
-actions!(ottospace, [NextSpace, PrevSpace, HideSpace, GoHome, NextChat, PrevChat]);
+actions!(ottospace, [NextSpace, PrevSpace, HideSpace, GoHome, GoBack, GoForward, NextChat, PrevChat]);
 // Pane arrangement.
 actions!(
     ottospace,
@@ -1091,6 +1091,9 @@ fn keymap() -> Vec<KeyBinding> {
         // The top row: ⌘⌃1..⌘⌃9 select a space (`key_down`).
         KeyBinding::new("cmd-ctrl-]", NextSpace, None),
         KeyBinding::new("cmd-ctrl-[", PrevSpace, None),
+        KeyBinding::new("ctrl--", GoBack, None),
+        // ⌃⇧-: macOS reports the shifted key, `_`.
+        KeyBinding::new("ctrl-_", GoForward, None),
         KeyBinding::new("cmd-alt-]", NextChat, None),
         KeyBinding::new("cmd-alt-[", PrevChat, None),
         KeyBinding::new("cmd-ctrl-w", HideSpace, None),
@@ -2555,6 +2558,14 @@ impl Workspace {
 
     /// The one path that changes state: updates the model, then carries out its effects.
     /// `origin`: who sent the action. The person's own keys and clicks pass `self.input`.
+    /// ⌃- / ⌃⇧-: back or forward a space. With nowhere to go the key goes on: a terminal's ⌃- is undo.
+    fn go_history(&mut self, steps: i32, window: &Window, cx: &mut Context<Self>) {
+        if self.model.history_target(steps).is_none() {
+            return cx.propagate();
+        }
+        self.dispatch(Action::SpaceHistory { steps }, self.input, window, cx);
+    }
+
     fn dispatch(&mut self, action: Action, origin: Origin, window: &Window, cx: &mut Context<Self>) -> Vec<Effect> {
         self.chat_page_soon(cx);
         self.box_page_soon(cx);
@@ -11764,6 +11775,8 @@ impl Workspace {
                 }
                 this.dispatch(Action::SpaceCycle { delta: -1 }, this.input, window, cx);
             }))
+            .on_action(cx.listener(|this, _: &GoBack, window, cx| this.go_history(-1, window, cx)))
+            .on_action(cx.listener(|this, _: &GoForward, window, cx| this.go_history(1, window, cx)))
             .on_action(cx.listener(|this, _: &NextChat, window, cx| {
                 this.dispatch(Action::TalkCycle { delta: 1 }, this.input, window, cx);
             }))

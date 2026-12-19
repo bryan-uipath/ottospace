@@ -1648,6 +1648,7 @@ const MAKERS: &[Make] = &[
     |g| Action::SpaceSelect { index: g.index(g.m.shown_spaces().len()) },
     |g| Action::SpaceClick { index: g.index(g.m.shown_spaces().len()) },
     |g| Action::SpaceCycle { delta: g.delta() },
+    |g| Action::SpaceHistory { steps: g.delta() },
     |g| Action::TalkFront { task: g.task() },
     |g| Action::TalkCycle { delta: g.delta() },
     |g| Action::RailSelect { item: g.rail_item() },
@@ -3254,6 +3255,7 @@ fn selects_tab(action: &Action) -> bool {
             | Action::SpaceSelect { .. }
             | Action::SpaceClick { .. }
             | Action::SpaceCycle { .. }
+            | Action::SpaceHistory { .. }
             | Action::TalkFront { .. }
             | Action::TalkCycle { .. }
             | Action::SpaceHide { .. }
@@ -3783,6 +3785,23 @@ fn check_reorder(m: &Model) -> Result<(), String> {
     Ok(())
 }
 
+/// Back and forward hold spaces on the row (or Home), each once, never the one on show.
+fn check_history(m: &Model) -> Result<(), String> {
+    let (back, forward) = (&m.space_history.back, &m.space_history.forward);
+    let all: Vec<&Owner> = back.iter().chain(forward).collect();
+    for (at, of) in all.iter().enumerate() {
+        ensure!(*of != m.space(), "the space on show {of:?} is in its own history");
+        ensure!(!all[..at].contains(of), "{of:?} is in the history twice");
+        let shown = **of == Owner::Home || m.shown_spaces().iter().any(|space| space.of == **of);
+        ensure!(shown, "{of:?} in the history is not on the row");
+    }
+    ensure!(
+        back.len() <= crate::model::space_history::KEPT && forward.len() <= crate::model::space_history::KEPT,
+        "history over its cap"
+    );
+    Ok(())
+}
+
 fn check(m: &Model) -> Result<(), String> {
     // The Curtain up keeps the display on and unlocked, whatever Stay awake says, but on a low battery.
     ensure!(
@@ -3794,6 +3813,7 @@ fn check(m: &Model) -> Result<(), String> {
         m.awake.held
     );
     check_run_folds(m)?;
+    check_history(m)?;
     check_ax_mode(m)?;
     check_comment(m)?;
     check_briefs(m)?;
@@ -5666,6 +5686,7 @@ impl Run {
                 | Action::SpaceSelect { .. }
                 | Action::SpaceClick { .. }
                 | Action::SpaceCycle { .. }
+                | Action::SpaceHistory { .. }
                 | Action::TalkFront { .. }
                 | Action::TalkCycle { .. }
                 | Action::RailSelect { .. }
@@ -6217,6 +6238,7 @@ impl Run {
                     | Action::SpaceSelect { .. }
                     | Action::SpaceClick { .. }
                     | Action::SpaceCycle { .. }
+                    | Action::SpaceHistory { .. }
                     | Action::TalkFront { .. }
                     | Action::TalkCycle { .. }
                     | Action::RailSelect { .. }

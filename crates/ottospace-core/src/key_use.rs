@@ -62,6 +62,8 @@ pub enum Binding {
     NextSpace,
     NextChat,
     HideSpace,
+    /// ⌃-, ⌃⇧-: back and forward through the spaces visited.
+    GoBack,
     MarkJump,
     MarkNumber,
     Copy,
@@ -117,6 +119,7 @@ pub const ALL: &[Binding] = &[
     Binding::NextSpace,
     Binding::NextChat,
     Binding::HideSpace,
+    Binding::GoBack,
     Binding::MarkJump,
     Binding::MarkNumber,
     Binding::Copy,
@@ -170,6 +173,7 @@ impl Binding {
             Binding::NextSpace => &[C::NextSpace, C::PrevSpace],
             Binding::NextChat => &[C::NextChat, C::PrevChat],
             Binding::HideSpace => &[C::HideSpace],
+            Binding::GoBack => &[C::GoBack, C::GoForward],
             Binding::MarkJump => &[C::MarkJump],
             Binding::VisualMode => &[C::VisualMode],
             Binding::ListMode => &[C::ListMode],
@@ -223,6 +227,7 @@ impl Binding {
             | B::NextSpace
             | B::NextChat
             | B::HideSpace
+            | B::GoBack
             | B::NewTab
             | B::TabNumber
             | B::NextTab
@@ -286,6 +291,7 @@ impl Binding {
             B::NextSpace => "Next / previous group",
             B::NextChat => "Next / previous in the drawer's rail",
             B::HideSpace => "Hide tab group",
+            B::GoBack => "Back / forward through workspaces visited",
             B::CaptureKey => "Capture, from any app",
             B::Transcribe => "Transcribe the pane / stop",
             B::AgentMenu => "What the task may do in the app pane",

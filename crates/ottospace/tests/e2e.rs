@@ -351,6 +351,24 @@ fn with_tabs_in_panes_the_top_row_is_the_selected_workspaces_header() {
     assert_eq!(drawn(&otto.drawn()), [other]);
 }
 
+/// ⌃- goes back to the workspace visited before, ⌃⇧- forward again, a terminal focused.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn ctrl_minus_goes_back_to_the_workspace_visited_before() {
+    let otto = Otto::launch("go-back");
+    for _ in 0..2 {
+        otto.user_click(at(otto.control("top:new_workspace"), 0.5, 0.5));
+    }
+    otto.call(json!({"cmd": "split", "axis": "right"}));
+    let selected =
+        |reply: &Value| reply["spaces"].as_array().and_then(|s| s.iter().position(|s| s["selected"] == true));
+    let second = selected(&otto.drawn());
+    assert!(second.is_some());
+    let back = selected(&otto.user_key("ctrl--"));
+    assert!(back.is_some() && back != second, "back to the first: {back:?}");
+    assert_eq!(selected(&otto.user_key("ctrl-_")), second, "forward again");
+}
+
 /// Tabs in panes, a narrow window: a workspace of two long-titled tasks says `2 tasks ▾` whole,
 /// between its name (cut) and the header's buttons; its menu, of the same titles, fits the window.
 #[test]
