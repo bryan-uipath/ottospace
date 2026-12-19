@@ -2184,7 +2184,7 @@ a file or a folder changes no other building's colour. A lit building keeps its 
   its hints, centred in the pane. While one is on show its tab draws no city behind its panes. A restored layout brings
   it back as an empty pane. A new task's workspace opens one right of its conversation pane
   (tabs in panes; `city_beside_task: false`: none). With the task focused and the city alone on its right,
-  ⌘D opens the terminal above the city and keeps the task’s width.
+  a new pane (⌘D's terminal, ⌘B's page, the picker's) opens above the city and keeps the task’s width.
   **Follow terminal** frames the focused terminal’s shell directory within that checkout.
   Return to the root to zoom out. Moving the camera or clicking the button again stops following.
   One dedicated city follows at a time.
