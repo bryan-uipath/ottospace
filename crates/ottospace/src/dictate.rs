@@ -474,6 +474,25 @@ impl Workspace {
         })
     }
 
+    /// The real mic's time and level: the meter is what says it hears you. Bars, never moving on
+    /// their own.
+    pub(crate) fn dictate_ears_view(&self) -> Option<Div> {
+        let ears = self.dictate_ears.as_ref()?;
+        let now = Instant::now();
+        let secs = now.saturating_duration_since(ears.since).as_secs();
+        let time =
+            div().flex_none().text_xs().text_color(rgb(theme::MUTED)).child(format!("{}:{:02}", secs / 60, secs % 60));
+        Some(
+            div()
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(time)
+                .child(crate::listen::bars(ears.meter.shown(now))),
+        )
+    }
+
     /// The live strip, in the box's bottom row: ● Listening, the words heard (unsure ones dim and
     /// italic, the latest in view), esc and ✓. Drawn, never put in the field, until kept.
     pub(crate) fn dictate_strip(&self, spot: Spot, cx: &mut Context<Self>) -> Option<Div> {
@@ -482,23 +501,7 @@ impl Workspace {
         let dot = div().flex_none().size(px(8.)).rounded_full().bg(rgb(theme::RECORDING));
         let label = div().flex_none().text_xs().text_color(rgb(theme::RECORDING));
         let label = label.child(if closing { "Finishing" } else { "Listening" });
-        // The real mic's time and level: the meter is what says it hears you. Bars, never moving on their own.
-        let ears = self.dictate_ears.as_ref().filter(|_| !closing).map(|ears| {
-            let now = Instant::now();
-            let secs = now.saturating_duration_since(ears.since).as_secs();
-            let time = div().flex_none().text_xs().text_color(rgb(theme::MUTED)).child(format!(
-                "{}:{:02}",
-                secs / 60,
-                secs % 60
-            ));
-            div()
-                .flex_none()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(time)
-                .child(crate::listen::bars(ears.meter.shown(now)))
-        });
+        let ears = self.dictate_ears_view().filter(|_| !closing);
         let words = div()
             .flex_1()
             .min_w_0()

@@ -5,17 +5,21 @@
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
-/// One flag a key, by its id less 1: the return key (`RETURN`), the capture key (`CAPTURE`), and
-/// comment mode's Esc, ↑ and ↓ (`COMMENT`, while it is on).
-static PRESSED: [AtomicBool; 5] = [const { AtomicBool::new(false) }; 5];
+/// One flag a key, by its id less 1: the return key (`RETURN`), the capture key (`CAPTURE`),
+/// comment mode's Esc, ↑ and ↓ (`COMMENT`, while it is on), and Ask's Esc and ↵ (`ASK`).
+static PRESSED: [AtomicBool; 7] = [const { AtomicBool::new(false) }; 7];
 static INSTALLED: AtomicBool = AtomicBool::new(false);
 /// Comment mode's keys while registered (`EventHotKeyRef`s), to unregister them.
 static COMMENT_REFS: std::sync::Mutex<Vec<usize>> = std::sync::Mutex::new(Vec::new());
+/// Ask's keys while registered: Esc's and ↵'s.
+static ASK_REFS: std::sync::Mutex<[Option<usize>; 2]> = std::sync::Mutex::new([None; 2]);
 
 const RETURN: u32 = 1;
 const CAPTURE: u32 = 2;
 /// Esc, ↑, ↓: ids 3, 4, 5, by their key codes.
 const COMMENT: [(u32, u32); 3] = [(3, 53), (4, 126), (5, 125)];
+/// Esc, ↵: ids 6, 7, by their key codes.
+const ASK: [(u32, u32); 2] = [(6, 53), (7, 36)];
 
 /// A key of comment mode, pressed in any app.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -169,6 +173,32 @@ pub fn comment_keys(on: bool) {
             }
         }
     }
+}
+
+/// Ask's Esc and ↵ from any app while its panel takes them (`[escape, enter]`), each given back
+/// when it no longer does. Not exclusive, as comment mode's. Main thread.
+pub fn ask_keys(wanted: [bool; 2]) {
+    let Ok(mut refs) = ASK_REFS.lock() else { return };
+    for ((id, key_code), (slot, want)) in ASK.into_iter().zip(refs.iter_mut().zip(wanted)) {
+        match (*slot, want) {
+            (Some(hot_key), false) => {
+                unsafe { UnregisterEventHotKey(hot_key as *mut c_void) };
+                *slot = None;
+                PRESSED[id as usize - 1].store(false, Relaxed);
+            }
+            (None, true) => *slot = register_ref(id, key_code, 0, 0).ok().map(|hot_key| hot_key as usize),
+            _ => {}
+        }
+    }
+}
+
+/// Ask's key pressed since the last call: `Some(true)` ↵, `Some(false)` Esc.
+pub fn take_ask_key() -> Option<bool> {
+    let [(escape, _), (enter, _)] = ASK;
+    if PRESSED[escape as usize - 1].swap(false, Relaxed) {
+        return Some(false);
+    }
+    PRESSED[enter as usize - 1].swap(false, Relaxed).then_some(true)
 }
 
 /// The comment key pressed since the last call, if one was.

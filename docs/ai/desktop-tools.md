@@ -201,7 +201,14 @@ come first.
    next door in: `Action::SayToggle` opens Ask listening (dictation's `Target::Ask`, hands-free),
    ⌘⌘ again or a pause stops, and the words heard go through `AskBarSubmit`'s path. With `ask` on,
    ⌘⌘ no longer returns (F18 does); it is heard in ottospace's window too (`right_option`'s local
-   monitor hands its changes to `modifiers`), and never brings the window forward.
+   monitor hands its changes to `modifiers`), and never brings the window forward. Its panel
+   (`ask_panel.rs`): a float panel on the display with the pointer, its card listening (the words
+   and the meter), waiting, the proposal (what, to which task, the exact words) or the line. It
+   never takes the keyboard; Esc and ↵ reach it only while it has something to answer
+   (`Model::ask_keys`, `Action::AskBarKey`): from another app as hot keys held just then, in
+   ottospace's window as its own keys. A line alone takes no key and closes by itself
+   (`ask_bar::shown_ms`, timed by the first tick that sees it). In a test run the window draws the
+   card instead: no panel opens on the user's screen.
 2. **Point**: `window_read` and `window_point` at See, drawn with comment-anywhere's overlay
    (click-through, Esc clears, gone when the window moves or closes).
 3. **Act**: `window_press`, `window_set`, the stop, risky presses to ⌘J.

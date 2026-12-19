@@ -115,7 +115,7 @@ Short version: [cheat-sheet.md](cheat-sheet.md).
 | ⌘P | [Go to](#go-to): a file of the checkout on show (↵ opens, ⌘↵ below); ⌫ for a place by name, Tab or `/` for its files; `>` for the commands |
 | ⌘, | Open Settings: `settings.json` in your editor, in a tab of its own (see [Settings](#settings)) |
 | ⌘⌘ or F18 | From any app: take the keyboard back and bring ottospace forward. With `ask` on, ⌘⌘ says anything instead; F18 still returns |
-| ⌘⌘ (`ask`) | Say anything, from any app or ottospace: Ask listens (hands-free, on this Mac); ⌘⌘ again, or a pause, asks your words, as typed into Ask. ottospace stays where it is |
+| ⌘⌘ (`ask`) | Say anything, from any app or ottospace: Ask's card shows what it hears (hands-free, on this Mac); ⌘⌘ again, ↵, or a pause, asks your words, as typed into Ask. The card says the answer, then closes by itself; a proposal (words the dispatcher wrote) waits for ↵ to send it, Esc to drop it. Esc while it listens drops your words. The card floats on the display with the pointer, over any app: it takes Esc and ↵ only while it has something to answer, and ottospace stays where it is |
 | ⌘T | New tab, with an empty pane: ⌘E picks what goes in it. Opened from a tab that keeps a checkout (`open_repo` made it), it keeps that checkout too: its code city, and a terminal there starts in it (until the tab moves to another workspace; kept across a restart). |
 | ⌘1 … ⌘9 | Select a tab of the selected task (the second row) |
 | ⌘⇧] / ⌘⇧[ or ⌃Tab / ⌃⇧Tab | Next / previous tab of the selected task |
