@@ -1,6 +1,6 @@
 //! `ottospace-worker`: a remote worker (`docs/ai/remote-workers/plan.md`). It dials a paired main
 //! (it opens no port), runs that main's jobs with the runner CLIs here, under a policy only this
-//! machine's user changes. macOS first.
+//! machine's user changes. macOS and Windows.
 //!
 //! ```text
 //! ottospace-worker pair <host:port>   make and show the code, pair with the main there
@@ -13,38 +13,44 @@
 //! ottospace-worker start-at-login [on|off]  start `run` at the user's login (a LaunchAgent), or say whether it does
 //! ```
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 mod autostart;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 mod control;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 mod convert;
 #[cfg(target_os = "macos")]
 mod guard;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 mod home;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 mod journal;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 mod keys;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 mod pair;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 mod paths;
-#[cfg(target_os = "macos")]
+#[cfg(windows)]
+mod pipe;
+#[cfg(any(target_os = "macos", windows))]
 mod run;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
+#[cfg_attr(windows, path = "screen_windows.rs")]
 mod screen;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 mod signin;
 #[cfg(target_os = "macos")]
 mod tree;
+#[cfg(windows)]
+mod win;
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let result = match args.as_slice() {
+        #[cfg(target_os = "macos")]
         ["guard", "--", program, rest @ ..] => guard::guard(program, rest),
         ["pair", addr] => home::Home::find().and_then(|home| pair::pair(&home, addr)),
         ["run"] => home::Home::find().and_then(|home| run::run(&home)),
@@ -65,8 +71,8 @@ fn main() {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 fn main() {
-    eprintln!("ottospace-worker: macOS only for now (Windows: slice 4b)");
+    eprintln!("ottospace-worker: macOS and Windows only for now");
     std::process::exit(2);
 }

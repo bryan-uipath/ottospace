@@ -140,7 +140,7 @@ fn spawn() -> i32 {
     5
 }
 
-fn main() {
+pub(crate) fn main() {
     let code = match var("FAKE_ROLE").as_str() {
         "claude" => claude(),
         "codex" => codex(),
