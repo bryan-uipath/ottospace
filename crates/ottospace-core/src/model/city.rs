@@ -317,9 +317,10 @@ impl Model {
         self.pane(id).is_some_and(|pane| matches!(pane.kind, crate::Kind::Empty | crate::Kind::City))
     }
 
-    /// The tab on show shows a city pane (one kept behind in a stack does not count).
-    pub(crate) fn city_pane_shown(&self) -> bool {
-        self.shown_panes().into_iter().any(|id| self.pane(id).is_some_and(|pane| pane.kind == crate::Kind::City))
+    /// The tab on show draws a city in a pane: a city pane or an empty one (one kept behind in a
+    /// stack does not count).
+    pub(crate) fn city_shown(&self) -> bool {
+        self.shown_panes().into_iter().any(|id| self.is_empty_pane(id))
     }
 
     /// The palette's Code City: a city pane of the checkout on show, beside the focused pane.
@@ -376,8 +377,8 @@ impl Model {
         let tree = self.layout.as_ref()?;
         let tab = self.tabs.get(self.active)?.id;
         self.empty_folder(At::Tab(tab))?;
-        // A city pane on show is the tab's city: none a second time behind.
-        if self.city_pane_shown() {
+        // A city in a pane on show is the tab's city: none a second time behind.
+        if self.city_shown() {
             return None;
         }
         tree.leaves().into_iter().any(|id| self.see_through(id) < 1.).then_some(tab)
@@ -2292,7 +2293,8 @@ src/main.rs:9:loop
     }
 
     /// A tab's city behind its panes (`city_behind`): only while a terminal or an explorer in it
-    /// lets it show; its tab's camera; the other panes, and every pane with none behind, opaque.
+    /// lets it show and no pane draws a city; its tab's camera; the other panes, and every pane with
+    /// none behind, opaque.
     #[test]
     fn a_tabs_city_is_behind_its_panes_only_while_one_lets_it_show() {
         let mut m = task_in_app();
@@ -2308,24 +2310,24 @@ src/main.rs:9:loop
         let settings = |m: &mut Model, text: &str| {
             m.update(Action::SettingsRead { text: text.into(), written: true }.sent_by(Origin::System))
         };
-        let opacities = |m: &Model| [terminal, explorer, viewer, empty].map(|pane| m.pane_opacity(pane));
+        let opacities = |m: &Model| [terminal, explorer, viewer].map(|pane| m.pane_opacity(pane));
         // Opaque, as by default: nothing behind.
         assert!(m.city_behind().is_none());
-        assert_eq!(opacities(&m), [1., 1., 1., 1.]);
+        assert_eq!(opacities(&m), [1., 1., 1.]);
+        // An empty pane draws the tab's city: none a second time behind, every pane opaque.
         settings(&mut m, r#"{"opacity": 0.85}"#);
+        assert!(m.city_behind().is_none());
+        assert_eq!(opacities(&m), [1., 1., 1.]);
+        // Closed, the city is behind.
+        m.update(Action::Close { pane: Some(empty) });
         let (at, city) = m.city_behind().unwrap();
         assert_eq!((at, city.dir), (At::Tab(tab), "/code/app"));
         assert_eq!(city.view, m.city_view(At::Tab(tab)), "the tab's own camera");
-        assert_eq!(opacities(&m), [0.85, 0.85, 0.85, 1.], "an empty pane draws its own city");
+        assert_eq!(opacities(&m), [0.85, 0.85, 0.85]);
         assert_eq!(m.see_through_panes(), [(terminal, 0.85), (explorer, 0.85), (viewer, 0.85)]);
-        // The empty pane's city turns; the one behind stays where it was.
-        let behind = m.city_view(At::Tab(tab));
-        m.update(Action::CityCamera { at: At::Pane(empty), step: CameraStep::Orbit { yaw: 30., pitch: 0. } });
-        assert!(m.city_view(At::Pane(empty)) != behind);
-        assert_eq!(m.city_view(At::Tab(tab)), behind);
         // Kept in range.
         settings(&mut m, r#"{"opacity": 0.2}"#);
-        assert_eq!(opacities(&m), [0.6, 0.6, 0.6, 1.]);
+        assert_eq!(opacities(&m), [0.6, 0.6, 0.6]);
         assert!(m.city_behind().is_some());
     }
 
