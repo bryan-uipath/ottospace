@@ -17125,6 +17125,115 @@ fn a_typed_file_path_loads_in_chromium_and_runs() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// A page server on 127.0.0.1: each request's path kept; each page, once loaded, asks for
+/// `/loaded<its path>` (a sign it is there). A thread a connection: Chromium opens some it sends
+/// nothing on.
+fn dev_server() -> (u16, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    use std::io::{BufRead, BufReader, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let kept = seen.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let kept = kept.clone();
+            std::thread::spawn(move || {
+                let mut reader = BufReader::new(&stream);
+                let (mut path, mut line) = (String::new(), String::new());
+                while reader.read_line(&mut line).is_ok_and(|n| n > 0) && line != "\r\n" {
+                    if let Some(rest) = line.strip_prefix("GET ") {
+                        path = rest.split(' ').next().unwrap_or_default().to_string();
+                    }
+                    line.clear();
+                }
+                if path.is_empty() {
+                    return;
+                }
+                kept.lock().unwrap().push(path.clone());
+                let body = format!("<h1>made-up dev server</h1><script>fetch('/loaded{path}')</script>");
+                let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                let _ = (&stream).write_all((head + &body).as_bytes());
+            });
+        }
+    });
+    (port, seen)
+}
+
+/// In the web bundle (`OTTOSPACE_E2E_WEB_BIN`; without it, skipped) a task's `web_go` loads a dev
+/// server on this Mac (`127.0.0.1`, `localhost`) by default; the local network never; and with
+/// `web_go_loopback` off, this Mac neither: refused before Chromium asks it.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_tasks_web_go_reaches_this_mac_in_chromium_never_the_local_network() {
+    let Some(bin) = web_bin() else { return };
+    let (port, seen) = dev_server();
+    let extra = [("FAKE_SAY_PASS", "1")];
+    let (root, record, mut env) = native_setup("web-go-mac", &[], &extra);
+    env.push(("OTTOSPACE_E2E_WEB".into(), "1".into()));
+    let home = root.join("home");
+    let pairs: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let otto = launch_web(&bin, "web-go-mac", &pairs);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "first >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    let file = record.join("pass");
+    otto.start_task(1);
+    let pass = otto.wait_for("its pass", |_| {
+        std::fs::read_to_string(&file).ok().filter(|t| t.ends_with('\n')).map(|t| t.trim().to_string())
+    });
+    // In its workspace, the user's own page on the dev server, typed a key each, the click at the
+    // pane's left edge (the drawer floats over the rest).
+    let empty = otto.call(json!({"cmd": "split", "kind": "empty"}))["state"]["focused"].as_u64().unwrap();
+    otto.user_click(at(otto.bounds(&[empty])[0], 0.05, 0.5));
+    otto.user_key("cmd-b");
+    let keys: Vec<String> = format!("http://127.0.0.1:{port}/start").chars().map(String::from).collect();
+    let page = otto.user_key(&format!("{} enter", keys.join(" ")))["state"]["focused"].as_u64().unwrap();
+    let title = |o: &Otto| o.call(json!({"cmd": "state"}))["titles"][page.to_string()].as_str().map(str::to_string);
+    let loaded = |path: &str| {
+        let sign = format!("/loaded{path}");
+        otto.wait_for("the page loaded", |_| seen.lock().unwrap().contains(&sign).then_some(()));
+    };
+    loaded("/start");
+    // One act of a kind each 300 ms on a pane: each `web_go` after the last's window.
+    let go = |url: &str| {
+        std::thread::sleep(Duration::from_millis(350));
+        otto.raw(&json!({"cmd": "web_go", "pane": page, "url": url, "pass": pass}).to_string())
+    };
+    // Each loads (its sign), and the pane's title, its host, moves there.
+    for (host, path) in [("localhost", "/name"), ("127.0.0.1", "/mac")] {
+        let reply = go(&format!("http://{host}:{port}{path}"));
+        assert_eq!(reply["ok"], true, "{reply}");
+        loaded(path);
+        let there = format!("{host}:{port}");
+        otto.wait_for("the page there", |o| (title(o).as_deref() == Some(there.as_str())).then_some(()));
+    }
+    let refused = |reply: Value, part: &str| {
+        let error = reply["error"].as_str().unwrap_or_default().to_string();
+        assert!(reply["ok"] == false && error.contains(part), "{reply} has no {part:?}");
+    };
+    let last = format!("127.0.0.1:{port}");
+    refused(go("http://10.0.0.1/"), "not on the internet or this Mac");
+    // The setting off, as the user saves it: this Mac is refused as the local network is.
+    let mut settings: Value =
+        serde_json::from_str(&std::fs::read_to_string(home.join("settings.json")).unwrap()).unwrap();
+    // With `tasks_view`, which the state shows once the save is applied: the two apply together.
+    settings["web_go_loopback"] = json!(false);
+    settings["tasks_view"] = json!("project");
+    std::fs::write(home.join("settings.json"), settings.to_string()).unwrap();
+    otto.wait_for("the setting applied", |o| {
+        (o.call(json!({"cmd": "state"}))["tasks_progress"]["view"] == "project").then_some(())
+    });
+    refused(go(&format!("http://127.0.0.1:{port}/off")), "this Mac or the local network");
+    refused(go(&format!("http://localhost:{port}/off")), "this Mac or the local network");
+    std::thread::sleep(Duration::from_millis(500));
+    let pages: Vec<String> =
+        seen.lock().unwrap().iter().filter(|p| *p != "/favicon.ico" && !p.starts_with("/loaded")).cloned().collect();
+    assert_eq!(pages, ["/start", "/name", "/mac"], "Chromium asked nothing more");
+    assert_eq!(title(&otto).as_deref(), Some(last.as_str()), "the page stays where it was");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// A made-up Chrome folder at `dir` (`OTTOSPACE_CHROME_HOME`): one profile whose cookie file
 /// (the columns the reader reads, values in plain text) holds 127.0.0.1's `sid=fresh`, its session
 /// cookie `tab=s` (no expiry), an expired cookie of it, and one of another site.
