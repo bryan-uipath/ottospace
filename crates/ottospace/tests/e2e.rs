@@ -13022,8 +13022,13 @@ fn nothing_is_drawn_over_the_window_buttons_with_a_section_or_the_drawer_open_or
     strip[3] += 1.0;
     assert_eq!((header[1], strip[1] + strip[3]), (40.0, 40.0), "header {header:?} under the strip {strip:?}");
     // The header's foot on the pane header's line (the owner: "uneven with the headers of the tabs").
-    let pane = otto.control("header:1");
+    let pane = rect(&state["headers"]["1"]);
     assert_eq!(header[1] + header[3], pane[1] + pane[3], "header {header:?} beside the pane's {pane:?}");
+    // A second tab: the tab row over the panes, and the header's foot on its line.
+    let tabbed = otto.call(json!({"cmd": "new_tab"}));
+    let (header, row) = (rect(&tabbed["bar_header"]), rect(&tabbed["tabs"][0]));
+    assert_eq!(header[1] + header[3], row[1] + row[3], "header {header:?} beside the tab row {row:?}");
+    otto.call(json!({"cmd": "close_tab"}));
     otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     let clear = |what: &str| {
         let state = otto.call(json!({"cmd": "state"}));
