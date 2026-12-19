@@ -1652,6 +1652,9 @@ impl Transcript {
             }
             Event::UserText { text, images } => {
                 self.message_there(at);
+                // A comment's notes went to the agent after the words: never shown as the user's.
+                let words = crate::capture::without_comments(text.text());
+                let text = if words.len() == text.text().len() { text } else { Text::new(words) };
                 self.push(Entry::User { text, images });
             }
         }

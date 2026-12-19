@@ -2619,8 +2619,7 @@ impl Workspace {
                 }
                 // Its images read from their files now: the drop after it in this step removes them.
                 Effect::AgentSendWith { task, text, images } => {
-                    let read = self.images_of(images);
-                    let noted = self.with_comment_notes(text, images);
+                    let (noted, read) = self.message_of(text, images);
                     if !self.native_input(task, NativeInput::Send(noted, read)) {
                         let failed =
                             Action::AgentSendFailed { task: task.clone(), text: text.clone(), images: images.clone() };

@@ -2835,7 +2835,7 @@ const MAKERS: &[Make] = &[
     },
     |g| {
         let image = crate::tasks::Pasted::comment(&format!("{:016x}", g.rng.below(4)), "png");
-        Action::CommentPictured { chat: g.subject(), image: image.unwrap_or_else(|| unreachable!()) }
+        Action::CommentPictured { chat: g.subject(), image: image.filter(|_| g.rng.coin()) }
     },
     |g| {
         let at = [g.rng.pick(&[5.0, 30.0, 150.0, 700.0, 900.0]), g.rng.pick(&[5.0, 25.0, 60.0, 500.0])];
@@ -8526,10 +8526,11 @@ fn code(sent: &Envelope) -> String {
     };
     // A comment's picture: its checked name, as the shell made it.
     if let Action::CommentPictured { chat, image } = &sent.action {
-        let (chat, id, kind) = (subject_code(chat), image.id(), image.kind());
+        let chat = subject_code(chat);
+        let image = image.as_ref().map(|i| format!("crate::tasks::Pasted::comment({:?}, {:?})", i.id(), i.kind()));
+        let image = image.unwrap_or_else(|| "None".into());
         return format!(
-            "Action::CommentPictured {{ chat: {chat}, image: crate::tasks::Pasted::comment({id:?}, {kind:?}).expect(\"a name\") }}\
-             .sent_by(Origin::{:?})",
+            "Action::CommentPictured {{ chat: {chat}, image: {image} }}.sent_by(Origin::{:?})",
             sent.origin
         );
     }

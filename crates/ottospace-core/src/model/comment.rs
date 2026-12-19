@@ -15,6 +15,9 @@ use crate::capture::{MAX_MATERIALS, Shape, Source};
 use crate::features::Feature;
 use crate::talk::Subject;
 
+/// Why the composer's 💬 starts nothing: its picture is the comment, and pictures are not kept.
+pub const NO_PICTURES: &str = "Pictures are off (\"capture\": {\"keep_images\": false}): a comment needs one";
+
 /// Why a client's comment action is refused: it would see or take what is on the user's screen.
 pub const USERS_ALONE: &str = "only the user comments: starts, points, sizes, takes or ends one";
 /// Why a client's tree is refused: only ottospace reads a window's tree.
@@ -111,6 +114,10 @@ impl Model {
         }
         match action {
             Action::CommentStart { chat: true, .. } if self.comment.is_some() || self.bar_draft().is_some() => {}
+            // Its picture is the comment: none while pictures are not kept (`capture.keep_images`).
+            Action::CommentStart { images: false, chat: true, .. } => {
+                effects.push(Effect::Notice { text: NO_PICTURES.into() })
+            }
             // The shown conversation's 💬: only a draft that takes one more image.
             Action::CommentStart { draft, word, images, chat: true } => {
                 let Some(subject) = self.shown_draft_chat().map(|chat| chat.subject.clone()) else { return };
@@ -182,34 +189,40 @@ impl Model {
     fn comment_take(&mut self, effects: &mut Vec<Effect>) {
         let Some(comment) = self.comment.take_if(|c| c.outline.is_some()) else { return };
         effects.push(Effect::CommentOverlay { on: false });
-        if let Some(chat) = comment.chat {
-            let (Some(under), Some((root, truncated)), Some(outline)) = (comment.under, comment.tree, comment.outline)
-            else {
-                return;
-            };
-            let (window, pid, size) = (under.id, under.pid, [under.frame.w, under.frame.h]);
-            let taken = crate::capture_model::BlockTaken { under, root, truncated, block: outline.frame };
-            let Some(material) = taken.material(1, self.now) else { return };
-            let Some(&Shape::Box { rect }) = material.marks.shapes.first() else { return };
-            let note = crate::capture::comment_note(&material, pid, &outline.role, &comment.word);
-            return effects.push(Effect::CommentPicture { chat, window, size, rect, note });
+        // A conversation's: only while its draft still takes one more image (it may have gone or filled).
+        if let Some(why) = comment.chat.as_ref().and_then(|chat| self.chat_room(chat).err()) {
+            return effects.push(Effect::Notice { text: why.into() });
         }
         // The box comes forward: what lies over the workspace gives way, as for the capture key.
-        self.clear_overlays();
+        if comment.chat.is_none() {
+            self.clear_overlays();
+        }
         let (Some(under), Some((root, truncated)), Some(outline)) = (comment.under, comment.tree, comment.outline)
         else {
             return;
         };
+        let (window, pid, size) = (under.id, under.pid, [under.frame.w, under.frame.h]);
         let taken = crate::capture_model::BlockTaken { under, root, truncated, block: outline.frame };
-        self.capture_block(taken, (comment.draft, comment.word), comment.images, effects);
+        let Some(chat) = comment.chat else {
+            return self.capture_block(taken, (comment.draft, comment.word), comment.images, effects);
+        };
+        let Some(material) = taken.material(1, self.now) else { return };
+        let Some(&Shape::Box { rect }) = material.marks.shapes.first() else { return };
+        let note = crate::capture::comment_note(&material, pid, &outline.role, &comment.word);
+        // Its draft waits for the picture: ↵ meanwhile would send the message without it.
+        if let Some(chat) = self.chat_mut(&chat) {
+            chat.commenting += 1;
+        }
+        effects.push(Effect::CommentPicture { chat, window, size, rect, note });
     }
 
     /// A comment's picture, kept by the shell: it joins `chat`'s draft if that still takes it; else
     /// its file goes (the shell's news: no notice; the draft filled since the click).
-    fn comment_pictured(&mut self, chat: &Subject, image: crate::tasks::Pasted, effects: &mut Vec<Effect>) {
-        if !image.is_comment() || self.holds_image(&image) {
-            return;
+    fn comment_pictured(&mut self, chat: &Subject, image: Option<crate::tasks::Pasted>, effects: &mut Vec<Effect>) {
+        if let Some(chat) = self.chat_mut(chat) {
+            chat.commenting = chat.commenting.saturating_sub(1);
         }
+        let Some(image) = image.filter(|image| image.is_comment() && !self.holds_image(image)) else { return };
         match self.chat_room(chat) {
             Ok(()) => drop(self.chat_mut(chat).map(|chat| chat.images.push(image))),
             Err(_) => effects.push(Effect::ImagesDrop { images: vec![image] }),

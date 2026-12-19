@@ -518,13 +518,12 @@ impl Workspace {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(dir) = config::images_dir() else { return };
         // The folder is a real one, never a symlink to elsewhere.
-        if std::fs::symlink_metadata(&dir).is_ok_and(|meta| !meta.file_type().is_dir()) {
-            return;
-        }
+        let dir = config::images_dir().filter(|dir| std::fs::symlink_metadata(dir).is_ok_and(|meta| meta.is_dir()));
         let name = crate::talk::new_uuid().map(|uuid| uuid.replace('-', "")[..16].to_string());
-        let Some(image) = name.and_then(|name| Pasted::comment(&name, "png")) else { return };
+        let (Some(dir), Some(image)) = (dir, name.and_then(|name| Pasted::comment(&name, "png"))) else {
+            return self.comment_pictured(chat.clone(), Err("there is no private images folder"), window, cx);
+        };
         let (pw, ph) = (w.round().max(1.0) as usize, h.round().max(1.0) as usize);
         let real = std::env::var_os("OTTOSPACE_E2E").is_none();
         let pre = self.comments.preshot.take().filter(|(of, _)| *of == id).map(|(_, png)| png);
@@ -554,16 +553,20 @@ impl Workspace {
         cx.spawn_in(window, async move |this, cx| {
             let kept = work.await;
             let _ = this.update_in(cx, |this, window, cx| {
-                match kept {
-                    Ok(image) => {
-                        drop(this.dispatch(Action::CommentPictured { chat, image }, Origin::System, window, cx))
-                    }
-                    Err(why) => this.error = Some(format!("comment: {why}")),
-                }
-                cx.notify();
+                this.comment_pictured(chat, kept, window, cx);
             });
         })
         .detach();
+    }
+
+    /// `Effect::CommentPicture`'s answer: the picture kept, or why not; either way its draft stops
+    /// waiting for it.
+    fn comment_pictured(&mut self, chat: Subject, kept: Result<Pasted, &str>, window: &Window, cx: &mut Context<Self>) {
+        if let Err(why) = &kept {
+            self.error = Some(format!("comment: {why}"));
+        }
+        drop(self.dispatch(Action::CommentPictured { chat, image: kept.ok() }, Origin::System, window, cx));
+        cx.notify();
     }
 
     /// The composer's 💬 shows: the flag is on and `subject`'s agent takes images here.

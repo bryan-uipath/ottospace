@@ -3045,10 +3045,10 @@ pub enum Action {
         chat: bool,
     },
     /// The shell kept `Effect::CommentPicture`'s picture as `image` (its note beside it): it joins
-    /// `chat`'s draft. The shell's alone.
+    /// `chat`'s draft. `None`: none could be kept. The shell's alone.
     CommentPictured {
         chat: Subject,
-        image: crate::tasks::Pasted,
+        image: Option<crate::tasks::Pasted>,
     },
     /// The user's pointer is at `at` (global points), over `window` (none: no window there).
     CommentPoint {
@@ -15860,7 +15860,7 @@ mod tests {
             Action::CommentTree { window: 1, read: 1, root: crate::ax::Node::default(), truncated: false },
             Action::CommentPictured {
                 chat: Subject::Task(1),
-                image: crate::tasks::Pasted::comment("0123456789abcdef", "png").unwrap_or_else(|| unreachable!()),
+                image: crate::tasks::Pasted::comment("0123456789abcdef", "png"),
             },
             Action::CommentWiden,
             Action::CommentNarrow,

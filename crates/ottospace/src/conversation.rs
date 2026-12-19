@@ -440,6 +440,8 @@ fn call_time(time: String) -> Div {
 
 /// The largest pasted image, in bytes: what an agent's API takes in one image.
 pub(crate) const MAX_PASTED: u64 = 5 << 20;
+/// The most of a comment's note read: its captured text is capped far below this (`capture::MAX_CAPTURED`).
+const NOTE_MOST: u64 = 64 << 10;
 /// Its largest side, and most pixels: drawn as a thumbnail, it is decoded whole.
 const MAX_SIDE: u32 = 8000;
 const MAX_PIXELS: u64 = 25_000_000;
@@ -503,14 +505,32 @@ impl Workspace {
         pasted.iter().filter_map(|image| ottospace_agents::Image::load(&path(image)?).ok()).collect()
     }
 
-    /// `text` with the notes of `pasted`'s comments (`Pasted::note_file`) after it, as its agent
-    /// reads them; a note not there is left out.
-    pub(crate) fn with_comment_notes(&self, text: &str, pasted: &[ottospace_core::tasks::Pasted]) -> String {
-        let Some(dir) = crate::config::images_dir() else { return text.to_string() };
-        let read = |image: &ottospace_core::tasks::Pasted| std::fs::read_to_string(dir.join(image.note_file()?)).ok();
-        let notes: Vec<(usize, String)> =
-            pasted.iter().enumerate().filter_map(|(n, image)| Some((n + 1, read(image)?))).collect();
-        ottospace_core::capture::with_comments(text, &notes)
+    /// A message as its agent gets it: `pasted`'s images read from their files, and `text` with
+    /// each read comment's note after it, numbered by the images that go (one not read: nor its
+    /// note). A note is read as `image_file` reads a picture: a regular file in the folder itself.
+    pub(crate) fn message_of(
+        &self,
+        text: &str,
+        pasted: &[ottospace_core::tasks::Pasted],
+    ) -> (String, Vec<ottospace_agents::Image>) {
+        let Some(dir) = crate::config::images_dir() else { return (text.to_string(), Vec::new()) };
+        let note = |image: &ottospace_core::tasks::Pasted| {
+            let path = dir.join(image.note_file()?);
+            std::fs::symlink_metadata(&path).ok()?.is_file().then_some(())?;
+            let mut read = String::new();
+            let file = std::fs::File::open(path).ok()?;
+            std::io::Read::read_to_string(&mut std::io::Read::take(file, NOTE_MOST), &mut read).ok()?;
+            Some(read)
+        };
+        let (mut images, mut notes) = (Vec::new(), Vec::new());
+        for image in pasted {
+            let Some(read) = image_file(&dir, image).and_then(|path| ottospace_agents::Image::load(&path).ok()) else {
+                continue;
+            };
+            images.push(read);
+            notes.extend(note(image).map(|note| (images.len(), note)));
+        }
+        (ottospace_core::capture::with_comments(text, &notes), images)
     }
 
     /// The image on the clipboard, for the message being written: saved under a name made here
