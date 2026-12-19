@@ -10,8 +10,11 @@
 //! ottospace-worker forget <main>      remove a main (its name, or `fp:<fingerprint>` from `status`): its pin, jobs, approvals
 //! ottospace-worker login <runner>     sign the runner in on its own (else jobs use the user's sign-in)
 //! ottospace-worker policy [<file>]    show the policy, or replace it from a JSON file
+//! ottospace-worker start-at-login [on|off]  start `run` at the user's login (a LaunchAgent), or say whether it does
 //! ```
 
+#[cfg(target_os = "macos")]
+mod autostart;
 #[cfg(target_os = "macos")]
 mod control;
 #[cfg(target_os = "macos")]
@@ -30,6 +33,8 @@ mod pair;
 mod paths;
 #[cfg(target_os = "macos")]
 mod run;
+#[cfg(target_os = "macos")]
+mod screen;
 #[cfg(target_os = "macos")]
 mod signin;
 #[cfg(target_os = "macos")]
@@ -50,7 +55,9 @@ fn main() {
         ["forget", main] => home::Home::find().and_then(|home| control::forget(&home, main)),
         ["policy"] => home::Home::find().and_then(|home| control::policy(&home, None)),
         ["policy", file] => home::Home::find().and_then(|home| control::policy(&home, Some(file))),
-        _ => Err("usage: ottospace-worker pair <host:port> | run | status | stop <job>|--all | forget <name>|fp:<fingerprint> | login <runner> | policy [<file>]".into()),
+        ["start-at-login"] => home::Home::find().and_then(|home| autostart::command(&home, None)),
+        ["start-at-login", on] => home::Home::find().and_then(|home| autostart::command(&home, Some(on))),
+        _ => Err("usage: ottospace-worker pair <host:port> | run | status | stop <job>|--all | forget <name>|fp:<fingerprint> | login <runner> | policy [<file>] | start-at-login [on|off]".into()),
     };
     if let Err(why) = result {
         eprintln!("ottospace-worker: {why}");

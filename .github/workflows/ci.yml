@@ -50,7 +50,7 @@ jobs:
           save-if: ${{ github.event_name != 'merge_group' }}
       # rustfmt needs no build: the shell is checked here too. ottospace-mac is not rustfmt-clean yet.
       - name: Format
-        run: cargo fmt -p ottospace -p ottospace-core -p ottospace-sessions -p ottospace-agents -p ottospace-routines -p ottospace-remote -p ottospace-link -p ottospace-worker-core -p ottospace-worker --check
+        run: cargo fmt -p ottospace -p ottospace-core -p ottospace-sessions -p ottospace-agents -p ottospace-routines -p ottospace-remote -p ottospace-link -p ottospace-worker-core -p ottospace-worker -p ottospace-worker-window --check
       # Fails on errors and unused code (`-D unused`); other clippy warnings do not fail. A library's
       # `pub` in a private module fails: as `pub(crate)` the dead-code check sees it.
       - name: Clippy

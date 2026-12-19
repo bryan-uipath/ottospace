@@ -153,20 +153,27 @@ impl World {
     /// `pair` at the worker's console; the main types the code it prints, both compare digits,
     /// the worker's user allows, the main's pairs.
     fn pair(&mut self) {
+        let pin = self.pair_as(&self.keys.clone(), "test-main");
+        self.pins.push(pin);
+    }
+
+    /// `pair` with the main of these keys and this name: its pin of the worker.
+    fn pair_as(&self, keys: &Keypair, name: &str) -> Pin {
         let mut child =
             self.command(&["pair", &self.addr()]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
         let mut stdin = child.stdin.take().unwrap();
         let lines = lines(child.stdout.take().unwrap());
         let code = wait_line(&lines, "Pairing code: ");
         let mut window = PairingWindow::open(&PairingCode::parse(&code).unwrap(), now());
+        self.listener.set_nonblocking(false).unwrap();
         let (mut stream, _) = self.listener.accept().unwrap();
         stream.set_read_timeout(Some(Duration::from_millis(50))).unwrap();
-        let mut pairing = window.accept(1, &self.keys, random32(3), random32(4), "test-main", now()).unwrap();
+        let mut pairing = window.accept(1, keys, random32(3), random32(4), name, now()).unwrap();
         let (mut decoder, mut buf) = (Decoder::default(), [0u8; 65_536]);
         let mut main_digits = None;
         let mut said_yes = false;
         let deadline = Instant::now() + Duration::from_secs(20);
-        let mut paired = false;
+        let (mut paired, mut pinned) = (false, None);
         while !paired {
             assert!(Instant::now() < deadline, "pairing timed out");
             if !said_yes && let Some(d) = &main_digits {
@@ -194,7 +201,7 @@ impl World {
                         }
                         Some(Notice::Allowed) => steps.push(pairing.pair(&mut window, now()).unwrap()),
                         Some(Notice::Commit(pin)) => {
-                            self.pins.push(Pin { state: PinState::Active, ..pin });
+                            pinned = Some(Pin { state: PinState::Active, ..pin });
                             steps.push(pairing.committed(&mut window).unwrap());
                         }
                         Some(Notice::Paired) => paired = true,
@@ -205,6 +212,7 @@ impl World {
         }
         assert!(child.wait().unwrap().success(), "pair exits once paired");
         drop(stdin);
+        pinned.unwrap()
     }
 
     /// Replaces the worker's policy as its local user does.
@@ -228,13 +236,29 @@ impl World {
 
     /// The worker's next `IK` connection, reconciled and welcomed.
     fn accept(&mut self) -> Conn {
-        self.listener.set_nonblocking(false).unwrap();
-        let (stream, _) = self.listener.accept().unwrap();
+        let (keys, pins) = (self.keys.clone(), self.pins.clone());
+        self.accept_as(&keys, pins)
+    }
+
+    /// `accept` as the main of these keys and pins; a worker that never dials fails it in 20 s.
+    fn accept_as(&self, keys: &Keypair, pins: Vec<Pin>) -> Conn {
+        self.listener.set_nonblocking(true).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let stream = loop {
+            match self.listener.accept() {
+                Ok((stream, _)) => break stream,
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    assert!(Instant::now() < deadline, "the worker never dialed");
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                Err(e) => panic!("{e}"),
+            }
+        };
+        stream.set_nonblocking(false).unwrap();
         stream.set_read_timeout(Some(Duration::from_millis(50))).unwrap();
         let mut conn = Conn { stream, decoder: Decoder::default(), session: None, inbox: Vec::new() };
         let msg1 = conn.frame(Duration::from_secs(10)).expect("IK message 1");
-        let pins = self.pins.clone();
-        let (greeting, msg2) = Accept::new(&self.keys, random32(5))
+        let (greeting, msg2) = Accept::new(keys, random32(5))
             .unwrap()
             .read(&msg1, now(), |k| pins.iter().find(|p| p.peer == *k).cloned())
             .unwrap();
@@ -705,4 +729,86 @@ fn the_workers_own_sign_in_comes_first() {
     let config = std::fs::read_to_string(w.dir.0.join("fake/config_dir")).unwrap();
     assert_eq!(Path::new(&config), own);
     assert!(!w.home().join("worker/runners/claude-user/.credentials.json").exists());
+}
+
+/// A main paired while the worker runs is dialed then, not at its next start.
+#[test]
+fn a_main_paired_while_running_is_dialed() {
+    let (w, _conn) = World::started("adopt", 3_600_000, false);
+    let other = Keypair::from_private(random32(12));
+    let pin = w.pair_as(&other, "second-main");
+    let _second = w.accept_as(&other, vec![pin]);
+}
+
+/// Not a test: a live worker, paired, with a job waiting on an approval, for the window's
+/// screenshots (`OW_DEMO=<file>`: its home and the main's address are written there). A pairing
+/// code written to `<file>.code` is then paired as a second main, up to its digits. Ends when
+/// `<file>.done` exists, or after 5 minutes.
+#[test]
+#[ignore]
+fn window_demo() {
+    let Some(file) = std::env::var_os("OW_DEMO").map(PathBuf::from) else { return };
+    let (w, mut conn) = World::started("demo", 3_600_000, false);
+    w.start(&mut conn, "j1");
+    conn.until(|m| matches!(m, ToMain::Pending { .. }), 10);
+    std::fs::write(&file, format!("{}\n{}\n", w.home().display(), w.addr())).unwrap();
+    let (code_file, done) = (file.with_extension("code"), file.with_extension("done"));
+    let deadline = Instant::now() + Duration::from_secs(300);
+    while !code_file.exists() && !done.exists() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    if let Ok(code) = std::fs::read_to_string(&code_file) {
+        let other = Keypair::from_private(random32(21));
+        let mut window = PairingWindow::open(&PairingCode::parse(code.trim()).unwrap(), now());
+        w.listener.set_nonblocking(true).unwrap();
+        let mut stream = loop {
+            match w.listener.accept() {
+                Ok((stream, _)) => break stream,
+                Err(_) if !done.exists() && Instant::now() < deadline => std::thread::sleep(Duration::from_millis(100)),
+                Err(e) => panic!("no pairing: {e}"),
+            }
+        };
+        stream.set_nonblocking(false).unwrap();
+        stream.set_read_timeout(Some(Duration::from_millis(100))).unwrap();
+        let mut pairing = window.accept(1, &other, random32(22), random32(23), "studio-mac", now()).unwrap();
+        let (mut decoder, mut buf) = (Decoder::default(), [0u8; 65_536]);
+        while !done.exists() && Instant::now() < deadline {
+            let n = match stream.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => n,
+                Err(_) => continue,
+            };
+            for frame in decoder.push(&buf[..n]).unwrap() {
+                let Ok(step) = pairing.read(&mut window, &frame, now()) else { break };
+                let _ = stream.write_all(&step.send);
+            }
+        }
+    }
+    while !done.exists() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    drop(conn);
+}
+
+/// Start at login: unset until chosen; on writes a LaunchAgent (a test run's in its home) that
+/// runs this worker; off removes it.
+#[test]
+fn start_at_login_on_and_off() {
+    let w = World::new("login");
+    let said = |args: &[&str]| {
+        let out = w.command(args).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8(out.stdout).unwrap().trim().to_string()
+    };
+    assert_eq!(said(&["start-at-login"]), "unset");
+    said(&["start-at-login", "on"]);
+    assert_eq!(said(&["start-at-login"]), "on");
+    let agent = w.home().join("worker/LaunchAgents/com.ottospace.worker.plist");
+    let plist = std::fs::read_to_string(&agent).unwrap();
+    assert!(
+        plist.contains(&format!("<string>{}</string><string>run</string>", env!("CARGO_BIN_EXE_ottospace-worker")))
+    );
+    said(&["start-at-login", "off"]);
+    assert_eq!(said(&["start-at-login"]), "off");
+    assert!(!agent.exists());
 }

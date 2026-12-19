@@ -4775,6 +4775,7 @@ dependencies = [
 name = "ottospace-worker"
 version = "0.1.0"
 dependencies = [
+ "core-foundation 0.10.0",
  "libc",
  "ottospace-agents",
  "ottospace-core",
@@ -4792,6 +4793,15 @@ dependencies = [
  "ottospace-core",
  "ottospace-link",
  "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "ottospace-worker-window"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "ottospace-worker-core",
  "serde_json",
 ]
 
