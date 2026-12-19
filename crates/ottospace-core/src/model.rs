@@ -1289,6 +1289,9 @@ pub enum Action {
     CookieImportTick {
         site: String,
     },
+    /// The dialog's Tick all shown: every site the filter shows ticked, or, all already ticked, none of them.
+    /// Only the user's.
+    CookieImportTickShown,
     /// The dialog's Import: the ticked sites' rows read. Only the user's.
     CookieImportGo,
     /// The ticked sites' rows (without values), read at `now` (Unix seconds). The shell's alone.
@@ -3731,6 +3734,7 @@ impl Action {
             | Action::CookieImportOpen { .. }
             | Action::CookieImportSource { .. }
             | Action::CookieImportTick { .. }
+            | Action::CookieImportTickShown
             | Action::CookieImportGo
             | Action::CookieImportClose
             | Action::DiffCommentsSend => true,
@@ -4311,6 +4315,7 @@ impl Action {
             | Action::CookieImportListed { .. }
             | Action::CookieImportSource { .. }
             | Action::CookieImportTick { .. }
+            | Action::CookieImportTickShown
             | Action::CookieImportGo
             | Action::CookieImportRows { .. }
             | Action::CookieImportWritten { .. }
@@ -7089,6 +7094,9 @@ impl Model {
             Action::FieldEdit { .. } if self.field().is_some_and(|(of, _)| of == "clone") => {
                 Some(crate::clone::USERS_ALONE)
             }
+            Action::FieldEdit { .. } if self.field().is_some_and(|(of, _)| of == "cookie") => {
+                Some(crate::cookie_import::USERS_ALONE)
+            }
             Action::CloneProgress { .. } | Action::CloneDone { .. } if origin == Origin::Socket => {
                 Some(crate::clone::SHELLS_ALONE)
             }
@@ -7276,6 +7284,7 @@ impl Model {
             Action::CookieImportOpen { .. }
             | Action::CookieImportSource { .. }
             | Action::CookieImportTick { .. }
+            | Action::CookieImportTickShown
             | Action::CookieImportGo
             | Action::CookieImportClose => Some(crate::cookie_import::USERS_ALONE),
             Action::CookieImportListed { .. }
@@ -8593,6 +8602,7 @@ impl Model {
             }
             Action::CookieImportSource { index } => self.cookie_import_source(index, effects),
             Action::CookieImportTick { site } => self.cookie_import_tick(site),
+            Action::CookieImportTickShown => self.cookie_import_tick_shown(),
             Action::CookieImportGo => self.cookie_import_go(effects),
             Action::CookieImportRows { id, rows, now } => self.cookie_import_rows(id, rows, now, effects),
             Action::CookieImportWritten { id, written, refused, fatal } => {
@@ -9051,6 +9061,11 @@ impl Model {
                 Some("mark" | "workbook" | "tab" | "task" | "worktree" | "address" | "comment") => {
                     if let Some(text) = self.mark_input.as_mut().and_then(MarkInput::text_mut) {
                         text.apply(edit);
+                    }
+                }
+                Some("cookie") => {
+                    if let Some(dialog) = &mut self.cookie_import {
+                        dialog.filter.apply(edit);
                     }
                 }
                 Some("inspector") => {
@@ -14375,6 +14390,7 @@ impl Model {
         let note = self.note().filter(|_| !self.compose_keys()).map(|field| ("note", field));
         let palette = self.palette.as_ref().map(|palette| ("palette", &palette.query));
         let palette = palette.or(self.clone.as_ref().map(|dialog| ("clone", &dialog.query)));
+        let palette = palette.or(self.cookie_import.as_ref().map(|dialog| ("cookie", &dialog.filter)));
         let palette = palette.or(self.inspector.as_ref().filter(|i| i.filtering).map(|i| ("inspector", &i.filter)));
         picker.or(palette).or(note).or(self.compose.as_ref().map(|field| ("compose", field)))
     }
@@ -14386,6 +14402,7 @@ impl Model {
             "picker" => self.picker.as_ref().map(|picker| &picker.query),
             "palette" => self.palette.as_ref().map(|palette| &palette.query),
             "clone" => self.clone.as_ref().map(|dialog| &dialog.query),
+            "cookie" => self.cookie_import.as_ref().map(|dialog| &dialog.filter),
             "inspector" => self.inspector.as_ref().map(|inspector| &inspector.filter),
             "note" => self.note(),
             "bug" => self.bug.as_ref().and_then(crate::bug::Report::comment),
@@ -14444,6 +14461,10 @@ impl Model {
             Mode::Pick => "picker",
             Mode::Palette => "palette",
             Mode::Clone => "clone",
+            // The import dialog over the rest: its filter has the keys, as the shell sends them.
+            mode if self.cookie_import.is_some() && !matches!(mode, Mode::Sneak | Mode::Confirm | Mode::Annotate) => {
+                "cookie"
+            }
             Mode::Inspect => "inspector",
             // The editor has the box's line: nothing types in it meanwhile.
             Mode::Compose if self.edits_compose() => return None,
@@ -15948,6 +15969,7 @@ mod tests {
         Action::CookieImportListed { .. },
         Action::CookieImportSource { .. },
         Action::CookieImportTick { .. },
+        Action::CookieImportTickShown,
         Action::CookieImportGo,
         Action::CookieImportRows { .. },
         Action::CookieImportWritten { .. },
@@ -16520,6 +16542,7 @@ mod tests {
             Action::CookieImportListed { id: 1, sources: Vec::new(), source: 0, sites: vec![text()], pane_site: None },
             Action::CookieImportSource { index: 0 },
             Action::CookieImportTick { site: text() },
+            Action::CookieImportTickShown,
             Action::CookieImportGo,
             Action::CookieImportRows { id: 1, rows: Vec::new(), now: 0 },
             Action::CookieImportWritten { id: 1, written: 0, refused: 0, fatal: false },
@@ -17725,6 +17748,7 @@ mod tests {
                     Action::CookieImportOpen { .. }
                     | Action::CookieImportSource { .. }
                     | Action::CookieImportTick { .. }
+                    | Action::CookieImportTickShown
                     | Action::CookieImportGo
                     | Action::CookieImportClose => Some(crate::cookie_import::USERS_ALONE),
                     Action::CookieImportListed { .. }
@@ -27783,6 +27807,7 @@ mod tests {
                     Action::CookieImportOpen { .. }
                     | Action::CookieImportSource { .. }
                     | Action::CookieImportTick { .. }
+                    | Action::CookieImportTickShown
                     | Action::CookieImportGo
                     | Action::CookieImportClose => Some(crate::cookie_import::USERS_ALONE),
                     Action::CookieImportListed { .. }
