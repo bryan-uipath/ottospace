@@ -69,7 +69,7 @@ enum Part {
 
 /// A native agent: its process, the requests it waits on by our number, and when it started.
 pub struct Native {
-    driver: Driver,
+    driver: Box<dyn Process>,
     tickets: Vec<(u64, Ticket)>,
     next: u64,
     pub since: Instant,
@@ -626,7 +626,7 @@ impl Workspace {
         let model = model.unwrap_or_else(|| name.into());
         let given = session.clone().map(|id| (runner, id));
         let (tickets, since, cwd) = (Vec::new(), Instant::now(), dir.map(str::to_string));
-        let native = Native { driver, tickets, next: 0, since, model, session: given, cwd, pass };
+        let native = Native { driver: Box::new(driver), tickets, next: 0, since, model, session: given, cwd, pass };
         self.drawer.native.insert(subject.clone(), native);
         Ok(session)
     }
