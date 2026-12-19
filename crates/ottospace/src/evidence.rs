@@ -122,7 +122,7 @@ impl Workspace {
 /// A task's evidence, each with its status against the checkout's tracked files now.
 fn list(task: TaskId, kept: &[Proof], checkout: Option<&Path>, dir: &Path) -> String {
     let head = checkout.and_then(child::git_head);
-    let now = checkout.and_then(tree);
+    let now = kept.iter().any(|p| p.tree.is_some()).then(|| checkout.and_then(tree)).flatten();
     let rows: Vec<Value> = kept.iter().map(|p| row(p, dir, now.as_deref(), false)).collect();
     json!({ "ok": true, "task": task, "head": head, "evidence": rows }).to_string()
 }
@@ -207,47 +207,39 @@ fn commit(checkout: &Path) -> (Option<String>, bool) {
     }
 }
 
-/// The tracked files' contents as on disk, hashed: `HEAD`'s with its uncommitted changes. The same
-/// files hash the same, committed or not (verified, then committed: still current). `None`: git
-/// cannot say.
+/// The tree `git commit -a` would make now: `HEAD`'s tracked files with their changes on disk, as
+/// git stores them (modes, links, submodules, filters). The same files give the same tree,
+/// committed or not (verified, then committed: still current). Built in a copy of the index, so the
+/// user's index and refs are untouched; its blobs are written as `git add` writes them, unreferenced
+/// until a commit, and git's own gc removes them. `None`: no commit, or git cannot say.
 fn tree(checkout: &Path) -> Option<String> {
-    use sha2::{Digest, Sha256};
-    let git = |args: &[&str]| {
-        let mut git = child::git_read(checkout);
-        git.args(args);
-        let said = child::run(git, std::time::Duration::from_secs(30), 64 << 20).ok().filter(|said| said.ok)?;
-        Some(said.out)
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    // The copy goes when this returns, its lock too (a git killed at its deadline leaves one).
+    struct Scratch(std::path::PathBuf);
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+            let _ = std::fs::remove_file(self.0.with_extension("lock"));
+        }
+    }
+    // The user's own config and attributes, as their commit would use: only no fsmonitor started.
+    let git = |args: &[&str], index: Option<&Path>| {
+        let mut git = child::git(checkout);
+        git.args(["-c", "core.fsmonitor=false", "--no-optional-locks"]).args(args);
+        if let Some(index) = index {
+            git.env("GIT_INDEX_FILE", index);
+        }
+        let said = child::run(git, std::time::Duration::from_secs(30), 4096).ok().filter(|said| said.ok)?;
+        Some(said.out.trim().to_string())
     };
-    // Path to blob, `HEAD`'s (`-z`: any name), e.g. "100644 blob 3b18e5\tsrc/a.rs".
-    let listed = git(&["ls-tree", "-r", "-z", "HEAD"])?;
-    let mut files = std::collections::BTreeMap::new();
-    for entry in listed.split('\0').filter(|e| !e.is_empty()) {
-        let (meta, path) = entry.split_once('\t')?;
-        files.insert(path.to_string(), meta.rsplit(' ').next()?.to_string());
-    }
-    // Changed since: deleted ones go; the rest hashed as `git add` would (no object written).
-    let changed = git(&["diff", "--no-renames", "--name-only", "-z", "HEAD", "--"])?;
-    let mut on_disk = Vec::new();
-    for path in changed.split('\0').filter(|p| !p.is_empty()) {
-        match std::fs::symlink_metadata(checkout.join(path)) {
-            Ok(meta) if meta.is_dir() => {} // a submodule: its commit, as `HEAD` has it
-            Ok(_) => on_disk.push(path),
-            Err(_) => drop(files.remove(path)),
-        }
-    }
-    for some in on_disk.chunks(200) {
-        let hashed = git(&[&["hash-object", "--"][..], some].concat())?;
-        let blobs: Vec<&str> = hashed.lines().collect();
-        if blobs.len() != some.len() {
-            return None;
-        }
-        files.extend(some.iter().zip(blobs).map(|(path, blob)| (path.to_string(), blob.to_string())));
-    }
-    let mut sum = Sha256::new();
-    for (path, blob) in &files {
-        sum.update(format!("{path}\0{blob}\n"));
-    }
-    Some(format!("{:x}", sum.finalize()))
+    child::git_head(checkout)?;
+    let index = git(&["rev-parse", "--path-format=absolute", "--git-path", "index"], None)?;
+    let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let copy = Scratch(std::env::temp_dir().join(format!("ottospace-tree-{}-{seq}", std::process::id())));
+    std::fs::copy(&index, &copy.0).ok()?;
+    git(&["add", "--update"], Some(&copy.0))?;
+    let tree = git(&["write-tree"], Some(&copy.0))?;
+    (matches!(tree.len(), 40 | 64) && tree.bytes().all(|b| b.is_ascii_hexdigit())).then_some(tree)
 }
 
 #[cfg(test)]
@@ -286,6 +278,51 @@ mod tests {
         std::fs::write(at.join("b.rs"), "new\n").unwrap();
         git(at, &["add", "b.rs"]);
         assert_ne!(super::tree(at).unwrap(), edited);
+    }
+
+    /// What git stores, not what a file reads: a link's target, a mode, a folder where a file was,
+    /// a file taken out of the index. Each, committed as it is, keeps its tree.
+    #[test]
+    fn the_tree_is_what_git_would_commit() {
+        let dir = crate::scratch::Scratch::dir(&format!("ottospace-evidence-git-{}", std::process::id()));
+        let at: &Path = &dir;
+        git(at, &["init", "-q", "-b", "main"]);
+        for (name, text) in [("a.txt", "same\n"), ("b.txt", "same\n"), ("run.sh", "x\n"), ("gone.rs", "g\n")] {
+            std::fs::write(at.join(name), text).unwrap();
+        }
+        std::os::unix::fs::symlink("a.txt", at.join("link")).unwrap();
+        git(at, &["add", "."]);
+        git(at, &["commit", "-q", "-m", "x"]);
+        let mut seen = vec![super::tree(at).unwrap()];
+        let mut step = |change: &dyn Fn()| {
+            change();
+            let now = super::tree(at).unwrap();
+            assert!(!seen.contains(&now), "a change git stores changes the tree");
+            git(at, &["commit", "-q", "-am", "y"]);
+            assert_eq!(super::tree(at).unwrap(), now, "committed as verified: the same");
+            seen.push(now);
+        };
+        // A link to another file of the same bytes.
+        step(&|| {
+            std::fs::remove_file(at.join("link")).unwrap();
+            std::os::unix::fs::symlink("b.txt", at.join("link")).unwrap();
+        });
+        step(&|| {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(at.join("run.sh"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        });
+        // A folder where a tracked file was: the file is gone.
+        step(&|| {
+            std::fs::remove_file(at.join("gone.rs")).unwrap();
+            std::fs::create_dir(at.join("gone.rs")).unwrap();
+            std::fs::write(at.join("gone.rs/x"), "z").unwrap();
+        });
+        // Out of the index, still on disk: no longer tracked.
+        git(at, &["rm", "-q", "--cached", "b.txt"]);
+        let out = super::tree(at).unwrap();
+        assert!(!seen.contains(&out));
+        git(at, &["commit", "-q", "-m", "z"]);
+        assert_eq!(super::tree(at).unwrap(), out);
     }
 
     #[test]
