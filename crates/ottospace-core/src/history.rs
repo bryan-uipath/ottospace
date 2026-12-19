@@ -400,6 +400,50 @@ mod tests {
         assert_eq!(m.watched_ended(&a), None, "held now");
     }
 
+    /// An ended session's calls its file never closed end with it, once its file is read to its
+    /// end: no spinner. Not before (a result may come in the next read), not past a record newer
+    /// than the listing (resumed since), and not while another process holds it; once its holder
+    /// lets go, they end then.
+    #[test]
+    fn an_ended_sessions_unclosed_calls_end_with_it() {
+        use crate::model::{Action, Model, Origin};
+        use crate::talk::Subject;
+        use crate::transcript::{Call, Entry, Event};
+        let mut m = Model::default();
+        let listed = |held| vec![found("a", Some(5_000)), Found { held, ..found("b", Some(9_000)) }];
+        m.update(Action::SetHistory { on: true, listed: listed(true) });
+        let start = |id: &str| Event::ToolStart {
+            id: id.into(),
+            parent: None,
+            tool: "Bash".into(),
+            station: crate::activity::Station::Shell,
+            label: "cargo test".into(),
+            detail: Default::default(),
+            diff: None,
+            gist: None,
+        };
+        let read = |m: &mut Model, id: &str, events: Vec<Event>| {
+            let task = Subject::Session { runner: "claude".into(), id: id.into() };
+            m.update(Action::AgentEvents { task: task.clone(), events, at: 100 }.sent_by(Origin::System));
+            let t = &m.chat(&task).expect("read").transcript;
+            let states = t.items().filter_map(|item| match item.entry {
+                Entry::Tool { state, .. } => Some(state),
+                _ => None,
+            });
+            states.collect::<Vec<_>>()
+        };
+        m.update(Action::HistoryOpen { runner: "claude".into(), id: "a".into() });
+        assert_eq!(read(&mut m, "a", vec![Event::Recorded { at: 4_000 }, start("t")]), [Call::Running], "read in part");
+        assert_eq!(read(&mut m, "a", vec![Event::CaughtUp]), [Call::Failed], "read whole: never finished");
+        // Resumed since the listing: a newer record's call runs.
+        assert_eq!(read(&mut m, "a", vec![Event::Recorded { at: 6_000 }, start("u")]), [Call::Failed, Call::Running]);
+        // Held elsewhere: runs, until its holder lets go.
+        m.update(Action::HistoryOpen { runner: "claude".into(), id: "b".into() });
+        assert_eq!(read(&mut m, "b", vec![start("t"), Event::CaughtUp]), [Call::Running], "held");
+        m.update(Action::SetHistory { on: true, listed: listed(false) });
+        assert_eq!(read(&mut m, "b", Vec::new()), [Call::Failed], "let go");
+    }
+
     /// A task's session, looked at from History: the look stays (a glance at a task's session
     /// otherwise gives way to the space's conversation).
     #[test]

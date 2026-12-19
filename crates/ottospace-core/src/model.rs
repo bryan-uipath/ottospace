@@ -8542,6 +8542,7 @@ impl Model {
                 self.retry_moves(effects);
                 self.undo_offer = self.undo_offer.filter(|offer| offer.until > now);
                 self.curtain_tick(now);
+                self.close_ended();
                 self.clip = self.clip.take().filter(|clip| clip.shows(now));
                 self.new_window_late(now, effects);
                 self.listen_meetings(now, effects);
@@ -9116,6 +9117,7 @@ impl Model {
                 let seen = self.found.iter().map(|s| (s.runner.clone(), s.id.clone(), s.active, s.last_activity));
                 self.follow_sessions(seen.collect());
                 self.note_cards(effects);
+                self.close_ended();
                 self.list_back(kept);
             }
             Action::SessionQuiet { ms } => self.session_quiet_ms = ms,
@@ -10592,6 +10594,7 @@ impl Model {
                 // A read reorders rows (a session at work goes first): list mode stays on its session.
                 let kept = self.list_row();
                 self.history.set(on, listed);
+                self.close_ended();
                 self.list_back(kept);
                 if !on {
                     self.section_gone(Section::History);

@@ -1719,6 +1719,21 @@ impl Transcript {
         }
     }
 
+    /// A watched session that ended (`Model::watched_ended`): calls and subtasks its file never
+    /// closed ended with it, as a resume ends them (`started`).
+    pub(crate) fn ended_there(&mut self) {
+        self.end_calls(None);
+        self.stop_tasks(None);
+        // Its sub-agents' faces and the dial's running calls with them.
+        self.open.clear();
+        self.activity.settle(None, 0);
+    }
+
+    /// The newest file record's time folded (`Event::Recorded`), if any.
+    pub(crate) fn recorded_at(&self) -> Option<u64> {
+        self.recorded.filter(|at| *at > 0)
+    }
+
     /// Calls still running when their turn ends never finished: shown as failed, ended `when`
     /// (a task's end, already there, stays: its row shows the task).
     fn end_calls(&mut self, when: Option<u64>) {
