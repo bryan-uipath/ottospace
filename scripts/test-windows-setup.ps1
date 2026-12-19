@@ -12,6 +12,7 @@ $tag = -join ((1..6) | ForEach-Object { '{0:x}' -f (Get-Random -Maximum 16) })
 $account = "otw-$tag"
 $root = "C:\otw-$tag"
 $out = "C:\otw-$tag-out"
+$plainRoot = "C:\otw-$tag-plain"
 $plain = 'Ow1!' + [guid]::NewGuid().ToString('N')
 $password = ConvertTo-SecureString $plain -AsPlainText -Force
 $failed = @()
@@ -26,6 +27,14 @@ function Setup([string[]] $more) {
 function Sddl([string] $p) { (Get-Acl -LiteralPath $p).Sddl }
 
 try {
+  # As made under C:\, Authenticated Users may delete the folder holding it: refused, listed.
+  New-Item -ItemType Directory -Force "$plainRoot\read" | Out-Null
+  $open = try { & $setup -Account $account -Create -Password $password -Read "$plainRoot\read" 2>&1 | Out-String } catch { "$_" }
+  Check ($open -match 'refused' -and $open -match "$([regex]::Escape($plainRoot)): lets S-1-5-11") 'a folder Authenticated Users may delete above is refused'
+
+  # The root closed first, so what it holds inherits that as it is made.
+  New-Item -ItemType Directory -Force $root | Out-Null
+  & icacls.exe $root /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' | Out-Null
   foreach ($d in 'read', 'write', 'deny') { New-Item -ItemType Directory -Force "$root\$d" | Out-Null }
   Set-Content "$root\read\a.txt" 'readable'
   Set-Content "$root\deny\secret.txt" 'secret'
@@ -36,10 +45,6 @@ try {
   }
   New-Item -ItemType Directory -Force "$root\read\sub" | Out-Null
   & icacls.exe "$root\read\sub" /grant '*S-1-5-32-545:(OI)(CI)M' | Out-Null
-  # As made under C:\, Authenticated Users may delete the folder holding them: refused, listed.
-  $open = try { Setup @() } catch { "$_" }
-  Check ($open -match 'refused' -and $open -match "$([regex]::Escape($root)): lets S-1-5-11") 'a folder Authenticated Users may delete above is refused'
-  & icacls.exe $root /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' | Out-Null
   $before = @{}; foreach ($d in 'read', 'write', 'deny') { $before[$d] = Sddl "$root\$d" }
 
   # Dry run: says what it would do, does nothing.
@@ -143,12 +148,13 @@ $r | Set-Content C:\ROOT\write\probe.txt
     Remove-LocalUser -Name $account
   }
   if (Test-Path $root) {
+    & takeown.exe /F $root /R /D Y /A | Out-Null
     & icacls.exe $root /setowner "*S-1-5-32-544" /T /C /Q | Out-Null
     & icacls.exe $root /reset /T /C /Q | Out-Null
     Remove-Item -Recurse -Force $root
   }
-  if (Test-Path $out) { Remove-Item -Recurse -Force $out }
+  foreach ($d in $out, $plainRoot) { if (Test-Path $d) { Remove-Item -Recurse -Force $d } }
 }
-Check (-not (Get-LocalUser -Name $account -ErrorAction SilentlyContinue) -and -not (Test-Path $root) -and -not (Test-Path $out)) 'cleaned up'
+Check (-not (Get-LocalUser -Name $account -ErrorAction SilentlyContinue) -and -not (Test-Path $root) -and -not (Test-Path $out) -and -not (Test-Path $plainRoot)) 'cleaned up'
 if ($failed.Count) { throw "$($failed.Count) failed: $($failed -join '; ')" }
 Write-Output 'all passed'

@@ -364,18 +364,22 @@ mod tests {
         let root = format!(r"C:\ottospace-worker-acl-{}", std::process::id());
         let (anc, ro) = (format!(r"{root}\anc"), format!(r"{root}\anc\ro"));
         let open = format!(r"{ro}\sub\open.txt");
-        std::fs::create_dir_all(format!(r"{ro}\sub")).unwrap();
-        std::fs::write(&open, "x").unwrap();
         let me = crate::win::user_sid().unwrap();
         let star = format!("*{me}");
-        let given = icacls(&[
+        // The root closed first, so what it holds inherits that as it is made.
+        std::fs::create_dir(&root).unwrap();
+        let closed = icacls(&[
             &root,
             "/inheritance:r",
             "/grant:r",
             "*S-1-5-32-544:(OI)(CI)F",
             "*S-1-5-18:(OI)(CI)F",
             "*S-1-5-32-545:(OI)(CI)RX",
-        ]) && icacls(&[&root, "/setowner", "*S-1-5-32-544", "/T", "/C"])
+        ]);
+        std::fs::create_dir_all(format!(r"{ro}\sub")).unwrap();
+        std::fs::write(&open, "x").unwrap();
+        let given = closed
+            && icacls(&[&root, "/setowner", "*S-1-5-32-544", "/T", "/C"])
             && icacls(&[&ro, "/setowner", "*S-1-5-18", "/T", "/C"])
             && icacls(&[&ro, "/deny", &format!("{star}:(OI)(CI)(W,DE,DC,WDAC,WO)")]);
         let user = restricted();
@@ -410,6 +414,7 @@ mod tests {
         results.push(("a junction on the way", if linked { ask(&format!(r"{link}\ro")) } else { Ok(()) }));
         let unlinked = std::fs::remove_dir(&link);
         drop(user);
+        let _ = std::process::Command::new("takeown").args(["/F", &root, "/R", "/D", "Y", "/A"]).output();
         for args in [&[&root, "/setowner", "*S-1-5-32-544", "/T", "/C"][..], &[&root, "/reset", "/T", "/C"]] {
             let out = std::process::Command::new("icacls").args(args).output().unwrap();
             eprintln!("icacls {args:?}: {}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
