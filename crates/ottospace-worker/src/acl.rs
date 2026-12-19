@@ -449,7 +449,13 @@ mod tests {
             &ro,
         );
         let full = format!("{star}:F");
-        case("a child open to it", &[&[&open, "/inheritance:r", "/grant:r", &full]], &[&[&open, "/reset"]], &ro);
+        // Owned by Administrators first: this user is denied WRITE_DAC there, but an owner may.
+        case(
+            "a child open to it",
+            &[&[&open, "/setowner", "*S-1-5-32-544"], &[&open, "/inheritance:r", "/grant:r", &full]],
+            &[&[&open, "/reset"], &[&open, "/setowner", "*S-1-5-18"]],
+            &ro,
+        );
         // A junction on the way.
         let link = format!(r"{root}\j");
         let linked = std::process::Command::new("cmd")
