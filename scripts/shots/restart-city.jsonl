@@ -2,5 +2,4 @@
 # empty panes). Before: the conversation takes one and a second city opens beside it, the other
 # still drawing one. After: one city.
 {"settle":3000}
-{"print":"city"}
 {"shot":"restored"}
