@@ -66,9 +66,6 @@ fn label(commands: &[String]) -> String {
 /// name: 1 to 64 of `A-Z a-z 0-9 _ . -`. Anything else gives `file`.
 pub fn path_label(path: &str) -> String {
     const FILE: &str = "file";
-    // Windows' separator is `\`: its paths get their labels too.
-    let path = if cfg!(windows) { path.replace('\\', "/") } else { path.to_string() };
-    let path = path.as_str();
     if path.contains("://") {
         return FILE.to_string();
     }
