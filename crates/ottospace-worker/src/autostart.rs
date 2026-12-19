@@ -44,15 +44,15 @@ fn agent(home: &Home) -> Result<PathBuf, String> {
     Ok(dir.join(format!("{LABEL}.plist")))
 }
 
-/// Runs `<exe> run` at load, its output to `worker.log`; the home it was set from kept.
+/// Runs `<exe> run` at load, its output to `worker.log`; the home and `PATH` it was set from kept
+/// (launchd's own `PATH` lacks where runners install, so none would be found).
 fn plist(home: &Home, exe: &std::path::Path) -> String {
     let x = |p: &std::path::Path| escape(&p.to_string_lossy());
-    let env = std::env::var_os("OTTOSPACE_HOME").map_or(String::new(), |h| {
-        format!(
-            "<key>EnvironmentVariables</key><dict><key>OTTOSPACE_HOME</key><string>{}</string></dict>",
-            x(std::path::Path::new(&h))
-        )
-    });
+    let vars: String = ["OTTOSPACE_HOME", "PATH"]
+        .iter()
+        .filter_map(|k| std::env::var_os(k).map(|v| format!("<key>{k}</key><string>{}</string>", x(v.as_ref()))))
+        .collect();
+    let env = format!("<key>EnvironmentVariables</key><dict>{vars}</dict>");
     let log = x(&home.path("worker.log"));
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -85,5 +85,7 @@ mod tests {
         assert!(p.contains("<string>/Apps/a&amp;b &lt;x&gt;/ottospace-worker</string><string>run</string>"), "{p}");
         assert!(p.contains("<key>RunAtLoad</key><true/>"));
         assert!(p.contains("<string>/h/worker/worker.log</string>"));
+        let path = escape(&std::env::var("PATH").unwrap());
+        assert!(p.contains(&format!("<key>PATH</key><string>{path}</string>")), "runners found as here: {p}");
     }
 }

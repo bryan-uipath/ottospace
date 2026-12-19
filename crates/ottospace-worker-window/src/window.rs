@@ -1,7 +1,6 @@
 //! The window: one view, refreshed from the worker twice a second.
 
-use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::UnixStream;
+use std::io::{BufRead, BufReader};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -12,40 +11,25 @@ use gpui::{
     App, Application, Bounds, Context, Div, FocusHandle, KeyDownEvent, PathPromptOptions, SharedString, Stateful,
     TitlebarOptions, Window, WindowBounds, WindowOptions, div, prelude::*, px, rgb, size,
 };
-use ottospace_worker_core::control::{Reply, Req, State};
+use ottospace_worker_core::control::{Req, State};
 use ottospace_worker_core::policy::{Folder, Policy, SHELL_BY_MAIN, Shell, is_alias};
 
+use crate::window::client::Asked;
 use crate::window::pairing::Pairing;
 
+/// The worker's own: its home and socket, never a copy that drifts.
+#[path = "../../ottospace-worker/src/client.rs"]
+mod client;
 mod pairing;
 
-/// `<OTTOSPACE_HOME or ~/.ottospace>/worker`, as the worker finds it.
+/// The worker's home, as it finds it.
 fn home() -> PathBuf {
-    let root = std::env::var_os("OTTOSPACE_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".ottospace"));
-    root.join("worker")
-}
-
-/// What the worker's socket gave.
-enum Asked {
-    Reply(Reply),
-    NotRunning,
-    /// It runs, but gave no reply in time (busy stopping jobs, say).
-    NoAnswer,
+    client::home_dir().unwrap_or_default()
 }
 
 /// The running worker's reply. Blocking: off the window's thread (`Panel::act`).
 fn ask(req: &Req) -> Asked {
-    let Ok(mut stream) = UnixStream::connect(home().join("control.sock")) else { return Asked::NotRunning };
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(60)));
-    let mut line = String::new();
-    let replied = serde_json::to_string(req)
-        .ok()
-        .and_then(|r| writeln!(stream, "{r}").ok())
-        .and_then(|()| BufReader::new(stream).read_line(&mut line).ok())
-        .and_then(|_| serde_json::from_str(&line).ok());
-    replied.map_or(Asked::NoAnswer, Asked::Reply)
+    client::ask(&home(), req)
 }
 
 /// `ottospace-worker` beside this binary; never one found on `PATH`, which another could plant.
@@ -83,8 +67,6 @@ struct Panel {
     /// Start at login, as chosen: `on`, `off`, or `unset` (offered checked: `login_box`).
     login: String,
     login_box: bool,
-    /// The pairing whose Allow waits on a policy save.
-    allowing: Option<u64>,
 }
 
 impl Panel {
@@ -108,7 +90,7 @@ impl Panel {
     }
 
     /// `req` to the worker off the window's thread; `then` with whether it was done.
-    fn act(&mut self, req: Req, cx: &mut Context<Self>, then: fn(&mut Panel, bool)) {
+    fn act(&mut self, req: Req, cx: &mut Context<Self>, then: impl FnOnce(&mut Panel, bool) + 'static) {
         self.said = Some((true, "…".into()));
         cx.spawn(async move |this, cx| {
             let asked = cx.background_executor().spawn(async move { ask(&req) }).await;
@@ -126,22 +108,28 @@ impl Panel {
         .detach();
     }
 
-    /// The choice `ottospace-worker start-at-login` keeps in the home.
+    /// The choice, as `ottospace-worker start-at-login` says it: `on`, `off` or `unset`.
     fn read_login() -> String {
-        let choice = std::fs::read_to_string(home().join("start-at-login")).unwrap_or_default();
-        if matches!(choice.trim(), "on" | "off") { choice.trim().to_string() } else { "unset".into() }
+        let out = worker().and_then(|w| Command::new(w).arg("start-at-login").stdin(Stdio::null()).output());
+        let said =
+            out.ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
+        said.filter(|s| matches!(s.as_str(), "on" | "off")).unwrap_or_else(|| "unset".into())
     }
 
-    /// Start at login on or off (a LaunchAgent; Windows: a Run value), by the worker.
-    fn set_login(&mut self, on: bool) {
+    /// Start at login on or off (a LaunchAgent; Windows: a Run value), by the worker. Whether it
+    /// was set.
+    fn set_login(&mut self, on: bool) -> bool {
         let arg = if on { "on" } else { "off" };
         let out = worker().and_then(|w| Command::new(w).args(["start-at-login", arg]).stdin(Stdio::null()).output());
-        self.said = Some(match out {
+        let said = match out {
             Ok(o) if o.status.success() => (true, format!("start at login: {arg}")),
             Ok(o) => (false, String::from_utf8_lossy(&o.stderr).trim().to_string()),
             Err(e) => (false, format!("ottospace-worker: {e}")),
-        });
+        };
+        let ok = said.0;
+        self.said = Some(said);
         self.login = Self::read_login();
+        ok
     }
 
     /// The box: checked while on, or while not chosen yet and left checked.
@@ -153,14 +141,16 @@ impl Panel {
         match self.login.as_str() {
             // Not chosen yet, the worker not started: chosen at Start.
             "unset" if self.state.is_none() => self.login_box = !self.login_box,
-            _ => self.set_login(!self.login_checked()),
+            _ => {
+                self.set_login(!self.login_checked());
+            }
         }
     }
 
     /// Allow at pairing. The box unchecked: the policy loses `main_approves_shell` first, then
     /// Allow is sent; refused, nothing is allowed.
     /// The save is checked against the revision shown, and its answer goes to the pairing it was
-    /// for alone (`allowing`): never one started after a Cancel.
+    /// for alone: never one started after a Cancel.
     fn allow(&mut self, cx: &mut Context<Self>) {
         let Some(pairing) = &mut self.pairing else { return };
         if pairing.shell_by_main {
@@ -170,23 +160,23 @@ impl Panel {
             self.said = Some((false, "start the worker first, to change what it allows".into()));
             return;
         };
-        self.allowing = Some(pairing.id);
+        let id = pairing.id;
         let base = Some(policy.rev);
         let narrowed = Policy { main_approves_shell: false, ..policy };
-        self.act(Req::Policy { policy: Some(Box::new(narrowed)), base }, cx, |this, ok| {
-            let id = this.allowing.take();
-            if let Some(p) = this.pairing.as_mut().filter(|p| ok && Some(p.id) == id) {
+        self.act(Req::Policy { policy: Some(Box::new(narrowed)), base }, cx, move |this, ok| {
+            if let Some(p) = this.pairing.as_mut().filter(|p| ok && p.id == id) {
                 p.answer(true);
             }
         });
     }
 
     fn start_worker(&mut self) {
-        if self.login == "unset" {
-            self.set_login(self.login_box);
+        // One at a time: a second would find the first holding the home.
+        if self.started.is_some() {
+            return;
         }
         // A failed start-at-login stays said.
-        let failed = self.said.as_ref().is_some_and(|(ok, _)| !ok);
+        let failed = self.login == "unset" && !self.set_login(self.login_box);
         let spawned = worker().and_then(|w| Self::spawn_worker(&w));
         match spawned {
             Ok(child) => {
@@ -622,7 +612,6 @@ pub(crate) fn main() {
                     started: None,
                     login: Panel::read_login(),
                     login_box: true,
-                    allowing: None,
                 };
                 // `--pair <host:port>`: a pairing with that main, started at once.
                 let args: Vec<String> = std::env::args().collect();

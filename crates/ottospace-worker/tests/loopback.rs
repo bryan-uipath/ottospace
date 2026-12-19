@@ -268,7 +268,6 @@ impl World {
         let mut greeting = greeting;
         loop {
             let frame = conn.frame(Duration::from_secs(10)).expect("hello");
-            let pins = self.pins.clone();
             match greeting.read(&frame, now(), |k| pins.iter().find(|p| p.peer == *k).cloned()).unwrap() {
                 Greeted::More(g) => greeting = g,
                 Greeted::Done { hello, reconciled, send, session } => {
@@ -912,4 +911,17 @@ fn start_at_login_on_and_off() {
     said(&["start-at-login", "off"]);
     assert_eq!(said(&["start-at-login"]), "off");
     assert!(!agent.exists());
+}
+
+/// Forgotten, then paired again while the worker runs: the new pairing is dialed then, and the
+/// old one's refusal never deletes it.
+#[test]
+fn a_main_forgotten_and_paired_again_while_running_is_dialed() {
+    let (w, conn) = World::started("repair", 3_600_000, false);
+    let out = w.command(&["forget", "test-main"]).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    drop(conn);
+    let keys = w.keys.clone();
+    let pin = w.pair_as(&keys, "test-main");
+    let _again = w.accept_as(&keys, vec![pin]);
 }

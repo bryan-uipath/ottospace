@@ -11,10 +11,9 @@ use ottospace_worker_core::Origin;
 pub(crate) use ottospace_worker_core::control::{Reply, Req};
 use ottospace_worker_core::policy::{Host, Policy};
 
+use crate::client::{self, Asked, SOCKET};
 use crate::home::{self, Home};
 use crate::{journal, paths};
-
-const SOCKET: &str = "control.sock";
 
 /// Serves the socket: each request goes to the loop, its reply back.
 pub(crate) fn serve(home: &Home, tx: Sender<crate::run::In>) -> Result<(), String> {
@@ -49,11 +48,11 @@ fn answer(stream: UnixStream, tx: &Sender<crate::run::In>) {
 
 /// The running worker's reply; `None` if none runs.
 fn ask(home: &Home, req: &Req) -> Option<Reply> {
-    let mut stream = UnixStream::connect(home.path(SOCKET)).ok()?;
-    writeln!(stream, "{}", serde_json::to_string(req).ok()?).ok()?;
-    let mut line = String::new();
-    BufReader::new(stream).read_line(&mut line).ok()?;
-    serde_json::from_str(&line).ok()
+    match client::ask(&home.path(""), req) {
+        Asked::Reply(reply) => Some(reply),
+        Asked::NotRunning => None,
+        Asked::NoAnswer => Some(Reply::err("the worker did not answer in time; it may still be doing it")),
+    }
 }
 
 fn print(reply: Reply) -> Result<(), String> {
@@ -105,6 +104,7 @@ pub(crate) fn forget(home: &Home, main: &str) -> Result<(), String> {
     let _held = home.lock()?;
     let mains = home.mains()?;
     let key = home::find_main(&mains, main)?;
+    let pairing = mains.iter().find(|m| m.pin.peer == key).map(|m| m.pin.pairing).unwrap_or_default();
     let (mut journal, jobs) = journal::Journal::open(home).map_err(|e| e.to_string())?;
     let mut survivors = Vec::new();
     for j in jobs.running().filter(|j| j.main == key) {
@@ -112,7 +112,7 @@ pub(crate) fn forget(home: &Home, main: &str) -> Result<(), String> {
     }
     let (_, record) = jobs.forget(key, home::now());
     journal.append(&record).map_err(|e| e.to_string())?;
-    home.update_main(&key, None)?;
+    home.update_main(&key, &pairing, None)?;
     print(Reply::ended(&survivors))
 }
 

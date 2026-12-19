@@ -3,7 +3,7 @@
 //! socket). Every decision is `ottospace-worker-core`'s: the policy, the journal's table, leases,
 //! approvals. Jobs outlive a connection until their lease runs out.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 use std::io::{Read, Write};
 use std::net::{Shutdown, TcpStream};
 use std::os::fd::AsRawFd;
@@ -74,9 +74,10 @@ pub(crate) enum In {
         main: Key,
         link: u64,
     },
-    /// The main has another pairing: discard the pin.
+    /// The main has another pairing than `pairing` (or it lapsed): discard that pin, if still ours.
     RePair {
         main: Key,
+        pairing: Key,
     },
     Control(Req, Sender<Reply>),
 }
@@ -140,8 +141,9 @@ struct Worker<'h> {
     nonce: [u8; 16],
     /// Reads the console's lock now (`screen::locked`; a test's own in tests).
     screen: fn() -> bool,
-    /// Mains forgotten this run: never taken back from `mains.json`, even if it kept them.
-    forgotten: BTreeSet<Key>,
+    /// Pairings forgotten this run, by main: never taken back from `mains.json`, even if it kept
+    /// them. A new pairing with the same main is taken.
+    forgotten: BTreeMap<Key, Key>,
     /// The loop's sender, for dialers of mains paired while it runs.
     tx: Sender<In>,
 }
@@ -221,25 +223,37 @@ impl<'h> Worker<'h> {
             lifeline,
             nonce: home::random(),
             screen,
-            forgotten: BTreeSet::new(),
+            forgotten: BTreeMap::new(),
             tx,
         };
         w.read_lock();
         w
     }
 
-    /// Mains paired (`pair`) since this run began: dialed now, not at the next start.
+    /// Mains paired (`pair`) since this run began: dialed now, not at the next start. A main
+    /// paired again replaces its old pin, its link redialed.
     fn adopt_mains(&mut self, now: u64) {
+        let Ok(mains) = self.home.mains() else { return };
         let mut s = lock(&self.shared);
-        let mut new = Vec::new();
-        for m in self.home.mains() {
+        let (mut new, mut replaced) = (Vec::new(), Vec::new());
+        for m in mains {
             let key = m.pin.peer;
-            if !m.pin.lapsed(now) && !self.forgotten.contains(&key) && !s.mains.contains_key(&key) {
-                s.mains.insert(key, m);
-                new.push(key);
+            if m.pin.lapsed(now) || self.forgotten.get(&key) == Some(&m.pin.pairing) {
+                continue;
             }
+            match s.mains.get(&key) {
+                Some(known) if known.pin.pairing == m.pin.pairing => continue,
+                Some(_) => replaced.push(key),
+                None => new.push(key),
+            }
+            s.mains.insert(key, m);
         }
         drop(s);
+        for main in replaced {
+            if let Some(conn) = self.conns.remove(&main) {
+                let _ = conn.stream.shutdown(Shutdown::Both);
+            }
+        }
         for main in new {
             let (shared, tx) = (self.shared.clone(), self.tx.clone());
             std::thread::spawn(move || dial(main, &shared, &tx));
@@ -294,9 +308,9 @@ fn dial(main: Key, shared: &Mutex<Shared>, tx: &Sender<In>) {
                 read_frames(main, link, reading, decoder, tx);
                 let _ = tx.send(In::Down { main, link });
             }
+            // Discarded by the loop unless paired again meanwhile: then the next try dials that.
             Ok(None) => {
-                let _ = tx.send(In::RePair { main });
-                return;
+                let _ = tx.send(In::RePair { main, pairing: entry.pin.pairing });
             }
             // The pin is kept and dialed still: only the user removes it, or pairs again.
             Err(Failed::Refused) => {
@@ -329,8 +343,11 @@ impl From<String> for Failed {
     }
 }
 
-/// `Ok(None)`: the main has another pairing.
+/// `Ok(None)`: the main has another pairing, or the pin lapsed unconfirmed.
 fn connect(keys: &Keypair, main: &home::Main, hello: &Hello) -> Result<Option<Connected>, Failed> {
+    if main.pin.lapsed(home::now()) {
+        return Ok(None);
+    }
     let mut stream = TcpStream::connect(&main.addr).map_err(|e| e.to_string())?;
     let _ = stream.set_nodelay(true);
     stream.set_read_timeout(Some(Duration::from_secs(10))).map_err(|e| e.to_string())?;
@@ -448,8 +465,11 @@ impl Worker<'_> {
                     eprintln!("main {} disconnected", self.name(&main));
                 }
             }
-            In::RePair { main } => {
-                eprintln!("main {} has another pairing: pair again", self.name(&main));
+            In::RePair { main, pairing } => {
+                if lock(&self.shared).mains.get(&main).is_none_or(|m| m.pin.pairing != pairing) {
+                    return;
+                }
+                eprintln!("main {} has another pairing, or ours lapsed: pair again", self.name(&main));
                 if let Err(e) = self.forget(main) {
                     eprintln!("forgetting it: {e}");
                 }
@@ -474,7 +494,8 @@ impl Worker<'_> {
         };
         if changed {
             let entry = lock(&self.shared).mains.get(&main).cloned();
-            if let Err(e) = self.home.update_main(&main, entry) {
+            let pairing = entry.as_ref().map(|m| m.pin.pairing).unwrap_or_default();
+            if let Err(e) = self.home.update_main(&main, &pairing, entry) {
                 eprintln!("mains.json: {e}");
             }
         }
@@ -1107,12 +1128,12 @@ impl Worker<'_> {
             let _ = conn.stream.shutdown(Shutdown::Both);
         }
         let mut s = lock(&self.shared);
-        s.mains.remove(&main);
+        let pairing = s.mains.remove(&main).map(|m| m.pin.pairing).unwrap_or_default();
         s.refused.remove(&main);
         drop(s);
-        self.forgotten.insert(main);
+        self.forgotten.insert(main, pairing);
         journalled?;
-        self.home.update_main(&main, None)?;
+        self.home.update_main(&main, &pairing, None)?;
         Ok(survivors)
     }
 

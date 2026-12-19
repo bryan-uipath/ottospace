@@ -26,12 +26,7 @@ pub(crate) struct Main {
 
 impl Home {
     pub(crate) fn find() -> Result<Self, String> {
-        let root = match std::env::var_os("OTTOSPACE_HOME") {
-            Some(home) => PathBuf::from(home),
-            None => PathBuf::from(std::env::var_os("HOME").ok_or("no HOME")?).join(".ottospace"),
-        };
-        // Absolute: a job's runner config folder is given from it, and a job runs elsewhere.
-        let dir = std::path::absolute(root.join("worker")).map_err(|e| e.to_string())?;
+        let dir = crate::client::home_dir()?;
         fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
         Ok(Self { dir })
@@ -69,12 +64,15 @@ impl Home {
         read_json(&self.path("mains.json"))
     }
 
-    /// One main's entry in `mains.json` replaced (or, `None`, removed), the rest as on disk: a
-    /// pairing made meanwhile is kept.
-    pub(crate) fn update_main(&self, key: &[u8; 32], main: Option<Main>) -> Result<(), String> {
+    /// One pairing's entry in `mains.json` replaced (or, `None`, removed), the rest as on disk: a
+    /// pairing made meanwhile, even with the same main, is kept.
+    pub(crate) fn update_main(&self, key: &[u8; 32], pairing: &[u8; 32], main: Option<Main>) -> Result<(), String> {
         self.edit_mains(|mains| {
-            mains.retain(|m| m.pin.peer != *key);
-            mains.extend(main);
+            let before = mains.len();
+            mains.retain(|m| m.pin.peer != *key || m.pin.pairing != *pairing);
+            if mains.len() < before {
+                mains.extend(main);
+            }
             Ok(())
         })
     }
@@ -269,7 +267,7 @@ mod tests {
         fs::write(home.path("mains.json"), "").unwrap();
         assert!(home.policy().is_err());
         assert!(home.mains().is_err());
-        assert!(home.update_main(&[1; 32], None).is_err(), "never written over");
+        assert!(home.update_main(&[1; 32], &[0; 32], None).is_err(), "never written over");
         assert_eq!(fs::read_to_string(home.path("mains.json")).unwrap(), "");
     }
 

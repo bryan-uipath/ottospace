@@ -16,6 +16,8 @@
 #[cfg(target_os = "macos")]
 mod autostart;
 #[cfg(target_os = "macos")]
+mod client;
+#[cfg(target_os = "macos")]
 mod control;
 #[cfg(target_os = "macos")]
 mod convert;
