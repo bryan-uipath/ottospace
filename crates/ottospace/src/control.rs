@@ -26,12 +26,15 @@ use crate::pass::Pass;
 #[serde(tag = "cmd", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Request {
     State,
-    /// With a task's pass: in its workspace, never switched to (`Model::owner_place`).
+    /// With a task's pass: in its workspace, never switched to (`Model::owner_place`). `pane`: the
+    /// one split (default: the focused one; a task's: its conversation), with a pass one of its workspace.
     Split {
         #[serde(default)]
         axis: Axis,
         #[serde(default)]
         kind: PaneKind,
+        #[serde(default)]
+        pane: Option<PaneId>,
     },
     /// Sends `text` to a terminal pane (default: the focused one), as if typed.
     Type {

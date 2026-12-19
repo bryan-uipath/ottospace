@@ -3567,6 +3567,8 @@ export interface InspectorFixtureArgs {
 export interface SplitArgs {
   axis?: Axis;
   kind?: SplitKind;
+  /** Default: the focused pane (a task's: its conversation). With a pass, one of its workspace. */
+  pane?: PaneId;
 }
 export interface TypeArgs {
   /** Default: the focused pane. Name it: focus is shared with the user. */

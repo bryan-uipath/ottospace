@@ -1278,7 +1278,13 @@ type Make = fn(&mut Gen) -> Action;
 const MAKERS: &[Make] = &[
     |g| Action::Split { axis: g.axis(), kind: g.kind() },
     |g| Action::Open { kind: g.kind(), axis: g.axis(), beside: g.rng.coin().then(|| g.pane()) },
-    |g| Action::OpenOwned { kind: g.kind(), axis: g.axis(), cwd: g.rng.coin().then(|| g.name(DIRS)), owner: g.task() },
+    |g| Action::OpenOwned {
+        kind: g.kind(),
+        axis: g.axis(),
+        beside: g.rng.coin().then(|| g.pane()),
+        cwd: g.rng.coin().then(|| g.name(DIRS)),
+        owner: g.task(),
+    },
     |g| Action::Adopt { kind: g.kind(), beside: g.rng.coin().then(|| g.pane()), seen: None },
     |g| Action::Close { pane: g.rng.coin().then(|| g.pane()) },
     |g| Action::Focus { pane: g.pane() },
@@ -14005,8 +14011,14 @@ fn seed_39_only_the_user_opens_a_past_session() {
 #[test]
 fn seed_270_a_filled_empty_pane_keeps_its_folder() {
     replay(&[
-        Action::OpenOwned { kind: Kind::Empty, axis: Axis::Down, cwd: Some("/Users/me/My Notes".into()), owner: 1 }
-            .into(),
+        Action::OpenOwned {
+            kind: Kind::Empty,
+            axis: Axis::Down,
+            beside: None,
+            cwd: Some("/Users/me/My Notes".into()),
+            owner: 1,
+        }
+        .into(),
         Action::Fill { pane: 2, kind: Kind::Terminal }.into(),
     ])
     .unwrap();

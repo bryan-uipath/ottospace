@@ -20615,6 +20615,7 @@ fn a_tasks_open_file_opens_in_its_own_workspace_never_switching() {
 
 /// A task's agent's `split` opens its terminal in its own workspace, behind, never beside the
 /// pane the user focused in another; with no pass, here, as before; a made-up pass is refused.
+/// `pane` names the neighbour: one of the caller's workspace, else refused.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_tasks_split_opens_in_its_own_workspace_never_beside_the_users_pane() {
@@ -20634,7 +20635,7 @@ fn a_tasks_split_opens_in_its_own_workspace_never_beside_the_users_pane() {
         })
     };
     let second = pass_of(&otto, 2);
-    pass_of(&otto, 1);
+    let first = pass_of(&otto, 1);
     // The space of each terminal pane, and whether its tab is on show.
     let terminals = |s: &Value| -> Vec<(Value, bool)> {
         let panes = s["state"]["panes"].as_array().unwrap();
@@ -20663,6 +20664,25 @@ fn a_tasks_split_opens_in_its_own_workspace_never_beside_the_users_pane() {
     let made_up = "0123456789abcdef0123456789abcdef";
     let refused = otto.raw(&json!({"cmd": "split", "kind": "terminal", "pass": made_up}).to_string());
     assert!(refused["error"].as_str().is_some_and(|e| e.contains("no running agent")), "{refused}");
+    // `pane`: task 2's agent splits its own terminal again, there behind; task 1's may not.
+    let ids = |s: &Value| -> Vec<u64> {
+        let panes = s["state"]["panes"].as_array().unwrap();
+        panes.iter().filter(|p| p["kind"]["type"] == "terminal").filter_map(|p| p["id"].as_u64()).collect()
+    };
+    let before = otto.call(json!({"cmd": "state"}));
+    let tabs = before["tab_panes"].as_array().unwrap();
+    let in_2 = |id: &u64| {
+        let at = tabs.iter().position(|tab| tab.as_array().unwrap().contains(&json!(id))).unwrap();
+        before["state"]["tabs"][at]["space"]["id"] == 2
+    };
+    let theirs = ids(&before).into_iter().find(in_2).expect("task 2's terminal");
+    let s = otto.call(json!({"cmd": "split", "kind": "terminal", "pane": theirs, "pass": second}));
+    assert_eq!((shown(&s), &s["state"]["focused"]), (shown(&before), &before["state"]["focused"]));
+    assert_eq!(terminals(&s).iter().filter(|t| **t == (json!(2), false)).count(), 2, "{:?}", terminals(&s));
+    let refused = otto.raw(&json!({"cmd": "split", "pane": theirs, "pass": first}).to_string());
+    assert!(refused["error"].as_str().is_some_and(|e| e.contains("not in task 1's workspace")), "{refused}");
+    let missing = otto.raw(&json!({"cmd": "split", "pane": 9999}).to_string());
+    assert!(missing["error"].as_str().is_some_and(|e| e.contains("no pane 9999")), "{missing}");
     drop(otto);
 }
 

@@ -805,9 +805,11 @@ pub enum Action {
     },
     /// `Open` of task `owner`'s agent (its pass): in its workspace (`owner_place`), never another;
     /// off screen, behind, the tab on show and the keyboard left alone. `cwd`: a terminal's folder.
+    /// `beside`: the pane it splits, one of that workspace (else its conversation's).
     OpenOwned {
         kind: Kind,
         axis: Axis,
+        beside: Option<PaneId>,
         cwd: Option<String>,
         owner: TaskId,
     },
@@ -8429,7 +8431,9 @@ impl Model {
                 effects.push(Effect::Opened(id));
             }
             Action::Open { kind, axis, beside } => drop(self.open(kind, axis, beside, effects)),
-            Action::OpenOwned { kind, axis, cwd, owner } => self.open_owned(kind, axis, cwd, owner, effects),
+            Action::OpenOwned { kind, axis, beside, cwd, owner } => {
+                self.open_owned(kind, axis, beside, cwd, owner, effects)
+            }
             Action::SetRepos { repos } => {
                 self.repos = repos::arrange(repos, &self.repo_dirs);
                 // An unlisted repository's routines go at once: none of them runs or fires.
@@ -16268,7 +16272,7 @@ mod tests {
         let samples = vec![
             Action::Split { axis: Right, kind: Kind::Empty },
             Action::Open { kind: app(1), axis: Right, beside: None },
-            Action::OpenOwned { kind: Kind::Terminal, axis: Right, cwd: None, owner: 1 },
+            Action::OpenOwned { kind: Kind::Terminal, axis: Right, beside: None, cwd: None, owner: 1 },
             Action::Adopt { kind: app(1), beside: None, seen: None },
             Action::DropPane { source: 1, target: 1, zone: Zone::Left },
             Action::PaneWants { pane: 1, content: [400., 600.], outer: [406., 638.], window: [520., 600.] },
@@ -18577,6 +18581,7 @@ mod tests {
         let open = |cwd: Option<&str>| Action::OpenOwned {
             kind: Kind::Terminal,
             axis: Right,
+            beside: None,
             cwd: cwd.map(Into::into),
             owner: task,
         };
@@ -18596,15 +18601,54 @@ mod tests {
         let empty = |m: &mut Model| {
             let before = m.panes.len();
             m.update(
-                Action::OpenOwned { kind: Kind::Empty, axis: Right, cwd: None, owner: task }.sent_by(Origin::Socket),
+                Action::OpenOwned { kind: Kind::Empty, axis: Right, beside: None, cwd: None, owner: task }
+                    .sent_by(Origin::Socket),
             );
             m.panes.len() - before
         };
         assert_eq!((empty(&mut m), empty(&mut m)), (1, 1));
         // A gone task's opens nothing.
         let panes = m.panes.len();
-        m.update(Action::OpenOwned { kind: Kind::Terminal, axis: Right, cwd: None, owner: 99 });
+        m.update(Action::OpenOwned { kind: Kind::Terminal, axis: Right, beside: None, cwd: None, owner: 99 });
         assert_eq!(m.panes.len(), panes);
+    }
+
+    /// A task's agent's split names its neighbour (`beside`): on show and off screen, beside that pane.
+    #[test]
+    fn a_tasks_split_goes_beside_the_pane_it_names() {
+        let mut m = Model::default();
+        m.update(Action::SetFeatures { features: Features::all() });
+        term(&mut m);
+        let task = add_task(&mut m, "build on the PR", State::Running);
+        m.update(Action::TaskTalk { id: task });
+        m.update(Action::Split { axis: Right, kind: Kind::Terminal });
+        let shell = m.focused;
+        let split = |beside| {
+            Action::OpenOwned { kind: Kind::Terminal, axis: Down, beside, cwd: None, owner: task }
+                .sent_by(Origin::Socket)
+        };
+        // Pane `at` split along `Down`, the new one `new` under it, in the tab at `tab`.
+        let under = |m: &Model, tab: usize, at: Option<PaneId>, new: Option<PaneId>| {
+            let root = if tab == m.active { m.layout.as_ref() } else { m.tabs[tab].layout.as_ref() };
+            root.zip(at.zip(new)).is_some_and(|(root, (at, new))| root.is_split(at, new, Down, false))
+        };
+        // Named: its shell, though the user focused its conversation.
+        m.update(Action::Focus { pane: m.talk_pane(&Subject::Task(task)).unwrap_or_default() });
+        let before = m.leaves_of(m.active);
+        m.update(split(shell));
+        let new = m.leaves_of(m.active).into_iter().find(|id| !before.contains(id));
+        assert!(under(&m, m.active, shell, new), "on show: under the pane named");
+        // Off screen: under it, in its tab behind; the user's tab and focus stay.
+        let (id, named) = (m.tabs[m.active].id, shell);
+        m.update(Action::WorkbookNew { uid: "00000000000000ee".into() });
+        m.update(Action::Split { axis: Right, kind: Kind::Terminal });
+        let (here, mine) = (m.space().clone(), m.focused);
+        let theirs = m.tabs.iter().position(|tab| tab.id == id).unwrap_or_default();
+        let before: Vec<PaneId> = m.leaves_of(theirs);
+        m.update(split(named));
+        let new = m.leaves_of(theirs).into_iter().find(|id| !before.contains(id));
+        assert!(under(&m, theirs, named, new), "off screen: under the pane named");
+        assert_eq!((m.space(), m.focused), (&here, mine));
     }
 
     /// Off screen, an empty split adds a pane beside an empty one; a terminal fills a lone empty
@@ -18614,7 +18658,9 @@ mod tests {
         let mut m = Model::default();
         let task = add_task(&mut m, "check the mockup", State::Running);
         m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
-        let owned = |kind| Action::OpenOwned { kind, axis: Right, cwd: None, owner: task }.sent_by(Origin::Socket);
+        let owned = |kind| {
+            Action::OpenOwned { kind, axis: Right, beside: None, cwd: None, owner: task }.sent_by(Origin::Socket)
+        };
         let theirs = |m: &Model| -> Vec<Kind> {
             let tabs = m.space_tabs(&task_space(task));
             tabs.into_iter()

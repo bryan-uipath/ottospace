@@ -150,11 +150,12 @@ impl Model {
         &mut self,
         kind: Kind,
         axis: Axis,
+        beside: Option<PaneId>,
         cwd: Option<String>,
         owner: crate::tasks::TaskId,
         effects: &mut Vec<Effect>,
     ) {
-        let id = match self.owner_place(owner, None) {
+        let id = match self.owner_place(owner, beside) {
             None => return,
             Some(super::spaces::Place::Shown(from)) => {
                 let target = from.or(self.focused);

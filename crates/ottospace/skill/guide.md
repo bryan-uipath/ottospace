@@ -207,6 +207,7 @@ Panes:
 ```sh
 ottospace ctl '{"cmd":"split"}'
 ottospace ctl '{"cmd":"split","axis":"down","kind":"terminal"}'
+ottospace ctl '{"cmd":"split","pane":2}'
 ottospace ctl '{"cmd":"pane_focus","panes":[2,3]}'
 ottospace ctl '{"cmd":"focus","pane":2}'
 ottospace ctl '{"cmd":"focus_dir","dir":"left"}'
@@ -215,12 +216,14 @@ ottospace ctl '{"cmd":"close","pane":2}'
 ```
 
 A task's agent (its pass attached) gets its `split` and `open_repo` terminal in its task's
-workspace, never beside the user's pane in another: on show, beside its conversation; off screen,
-there, behind, as `open_file`'s. With no pass: beside the focused pane.
+workspace, never beside the user's pane in another: on show, beside `pane` or else its
+conversation; off screen, there, behind, as `open_file`'s. Its `pane` must be in its own workspace.
+With no pass: beside `pane` or else the focused one.
 
-`split` puts a new pane beside the focused one: `axis` is `right` (default) or `down`; `kind` is
-`terminal` (default) or `empty`. A terminal split of an empty pane alone in its tab (one offering
-no window) fills that pane instead: same id, no new pane. `dir` is `left`, `right`, `up` or `down`.
+`split` puts a new pane beside `pane` (default: the focused one): `axis` is `right` (default) or
+`down`; `kind` is `terminal` (default) or `empty`. A terminal split of an empty pane alone in its tab
+(one offering no window) fills that pane instead: same id, no new pane; with no pass, so does one of
+an empty `pane` named. `dir` is `left`, `right`, `up` or `down`.
 
 Arranging panes:
 

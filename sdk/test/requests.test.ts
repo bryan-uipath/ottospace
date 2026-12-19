@@ -19,7 +19,7 @@ const CONTROL_RS = join(import.meta.dirname, "..", "..", "crates", "ottospace", 
 /** Every method, with every field the request has. */
 const CALLS: Array<(client: Client) => Promise<unknown>> = [
   (c) => c.state(),
-  (c) => c.split({ axis: "down", kind: "empty" }),
+  (c) => c.split({ axis: "down", kind: "empty", pane: 1 }),
   (c) => c.type({ pane: 1, text: "ls\r" }),
   (c) => c.close({ pane: 1 }),
   (c) => c.focus({ pane: 1 }),
