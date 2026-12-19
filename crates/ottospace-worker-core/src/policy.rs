@@ -113,12 +113,13 @@ pub enum Request<'a> {
     /// A job's start, in the folder `alias`, under the main's `policy_rev`. `mode`: the runner's
     /// permission mode: none (it asks), or `BYPASS`. Any other is refused: a mode that edits
     /// unasked would pass a read-only folder.
-    Start { alias: &'a str, mode: Option<&'a str>, policy_rev: u64 },
+    /// `data`: the worker's own folder (canonical), which no granted folder may hold or be in.
+    Start { alias: &'a str, mode: Option<&'a str>, policy_rev: u64, data: &'a str },
     /// A running job's runner asks the user (its permission request), in its folder `alias`,
     /// which was `bound` (a path) when the job was accepted.
     Tool { alias: &'a str, bound: &'a str, tool: Tool<'a> },
-    /// The policy replaced by this one.
-    Change(&'a Policy),
+    /// The policy replaced by this one; `data` as for `Start`.
+    Change { new: &'a Policy, data: &'a str },
 }
 
 /// What a permission request reaches, by its station.
@@ -202,13 +203,13 @@ impl Policy {
 
     pub fn decide(&self, request: &Request, origin: Origin, host: Host) -> Decision {
         let decision = match *request {
-            Request::Change(_) if origin != Origin::Local => Decision::Deny(Why::FromMain),
-            Request::Change(new) => match new.check(host) {
+            Request::Change { .. } if origin != Origin::Local => Decision::Deny(Why::FromMain),
+            Request::Change { new, data } => match new.check(host, data) {
                 Ok(()) => Decision::Allow,
                 Err(why) => Decision::Deny(why),
             },
             Request::Start { policy_rev, .. } if policy_rev != self.rev => Decision::Deny(Why::Stale),
-            Request::Start { alias, mode, .. } => match (self.folder(alias), self.check(host)) {
+            Request::Start { alias, mode, data, .. } => match (self.folder(alias), self.check(host, data)) {
                 (None, _) => Decision::Deny(Why::Alias),
                 // What it restricts can no longer be enforced here (the sandbox went).
                 (_, Err(why)) => Decision::Deny(why),
@@ -255,8 +256,9 @@ impl Policy {
     }
 
     /// The local user's change: decided, then the revision bumped. Returns the new revision.
-    pub fn change(&mut self, new: Policy, origin: Origin, host: Host) -> Result<u64, Why> {
-        match self.decide(&Request::Change(&new), origin, host) {
+    /// `data`: the worker's own folder (canonical).
+    pub fn change(&mut self, new: Policy, origin: Origin, host: Host, data: &str) -> Result<u64, Why> {
+        match self.decide(&Request::Change { new: &new, data }, origin, host) {
             Decision::Allow => {
                 let rev = self.rev + 1;
                 *self = Policy { rev, ..new };
@@ -267,8 +269,12 @@ impl Policy {
         }
     }
 
-    /// Whether this policy may be in force on `host`.
-    fn check(&self, host: Host) -> Result<(), Why> {
+    /// Whether this policy may be in force on `host`, the worker's own files in `data`.
+    fn check(&self, host: Host, data: &str) -> Result<(), Why> {
+        // Unknown, the worker's folder can't be kept out: nothing is granted.
+        if !self.folders.is_empty() && !is_plain_absolute(data) {
+            return Err(Why::Invalid("the worker's own folder is unknown"));
+        }
         for (i, f) in self.folders.iter().enumerate() {
             if !is_alias(&f.alias) {
                 return Err(Why::Invalid("an alias is letters, digits, '.', '_' or '-'"));
@@ -278,6 +284,10 @@ impl Policy {
             }
             if !is_plain_absolute(&f.path) {
                 return Err(Why::Invalid("a folder is a plain absolute path"));
+            }
+            // Its journal, keys, policy and runner config: a job there could rewrite its own rules.
+            if inside(data, &f.path) || inside(&f.path, data) {
+                return Err(Why::Invalid("a folder holds the worker's own files or is in them"));
             }
             if f.bypass && !host.sandbox {
                 return Err(Why::Unenforced);
@@ -353,6 +363,11 @@ mod tests {
 
     const MAIN: Origin = Origin::Main([7; 32]);
     const HERE: Host = Host { sandbox: false, locked: false, local_ui: true };
+    /// The worker's own folder.
+    #[cfg(not(windows))]
+    const DATA: &str = "/u/.ottospace/worker";
+    #[cfg(windows)]
+    const DATA: &str = r"C:\u\.ottospace\worker";
 
     /// `/code/<rest>`, or `C:\code\<rest>` on Windows.
     fn at(rest: &str) -> String {
@@ -372,7 +387,7 @@ mod tests {
         let p = Policy::default();
         assert_eq!((p.folders.len(), p.apps.len(), p.shell, p.mode), (0, 0, Shell::Ask, Mode::Attended));
         assert_eq!(p.offline_limit, OFFLINE_LIMIT);
-        let start = Request::Start { alias: "app", mode: None, policy_rev: 0 };
+        let start = Request::Start { alias: "app", mode: None, policy_rev: 0, data: DATA };
         assert_eq!(p.decide(&start, MAIN, HERE), Decision::Deny(Why::Alias));
     }
 
@@ -380,28 +395,28 @@ mod tests {
     fn every_change_from_a_main_is_refused() {
         let mut p = policy();
         let wider = Policy { shell: Shell::Allowed, ..p.clone() };
-        assert_eq!(p.change(wider.clone(), MAIN, HERE), Err(Why::FromMain));
+        assert_eq!(p.change(wider.clone(), MAIN, HERE, DATA), Err(Why::FromMain));
         assert_eq!(p.rev, 0);
-        assert_eq!(p.change(wider, Origin::Local, HERE), Ok(1));
+        assert_eq!(p.change(wider, Origin::Local, HERE, DATA), Ok(1));
         assert_eq!(p.shell, Shell::Allowed);
     }
 
     #[test]
     fn a_change_bumps_the_revision_whatever_it_names() {
         let mut p = policy();
-        assert_eq!(p.change(Policy { rev: 40, ..policy() }, Origin::Local, HERE), Ok(1));
-        assert_eq!(p.change(policy(), Origin::Local, HERE), Ok(2));
+        assert_eq!(p.change(Policy { rev: 40, ..policy() }, Origin::Local, HERE, DATA), Ok(1));
+        assert_eq!(p.change(policy(), Origin::Local, HERE, DATA), Ok(2));
     }
 
     #[test]
     fn a_start_names_a_granted_alias_and_the_current_revision() {
         let p = Policy { rev: 3, ..policy() };
-        let start = |alias, policy_rev| Request::Start { alias, mode: None, policy_rev };
+        let start = |alias, policy_rev| Request::Start { alias, mode: None, policy_rev, data: DATA };
         assert_eq!(p.decide(&start("app", 3), MAIN, HERE), Decision::Allow);
         assert_eq!(p.decide(&start("app", 2), MAIN, HERE), Decision::Deny(Why::Stale));
         assert_eq!(p.decide(&start("/code/app", 3), MAIN, HERE), Decision::Deny(Why::Alias));
         assert_eq!(p.decide(&start("gone", 2), MAIN, HERE), Decision::Deny(Why::Stale), "the revision first");
-        let edits = Request::Start { alias: "app", mode: Some("acceptEdits"), policy_rev: 3 };
+        let edits = Request::Start { alias: "app", mode: Some("acceptEdits"), policy_rev: 3, data: DATA };
         assert_eq!(p.decide(&edits, MAIN, HERE), Decision::Deny(Why::Mode));
     }
 
@@ -409,11 +424,11 @@ mod tests {
     fn bypass_needs_the_folders_leave_and_a_sandbox() {
         let mut p = policy();
         p.folders[0].bypass = true;
-        let start = Request::Start { alias: "app", mode: Some(BYPASS), policy_rev: 0 };
+        let start = Request::Start { alias: "app", mode: Some(BYPASS), policy_rev: 0, data: DATA };
         assert_eq!(p.decide(&start, MAIN, HERE), Decision::Deny(Why::Unenforced), "no sandbox");
         let sandboxed = Host { sandbox: true, ..HERE };
         assert_eq!(p.decide(&start, MAIN, sandboxed), Decision::Allow);
-        let docs = Request::Start { alias: "docs", mode: Some(BYPASS), policy_rev: 0 };
+        let docs = Request::Start { alias: "docs", mode: Some(BYPASS), policy_rev: 0, data: DATA };
         assert_eq!(p.decide(&docs, MAIN, sandboxed), Decision::Deny(Why::Bypass));
     }
 
@@ -421,8 +436,8 @@ mod tests {
     fn unenforced_restrictions_are_refused_not_shown_as_on() {
         let mut p = policy();
         let no_net = Policy { network: false, ..policy() };
-        assert_eq!(p.change(no_net.clone(), Origin::Local, HERE), Err(Why::Unenforced));
-        assert_eq!(p.change(no_net, Origin::Local, Host { sandbox: true, ..HERE }), Ok(1));
+        assert_eq!(p.change(no_net.clone(), Origin::Local, HERE, DATA), Err(Why::Unenforced));
+        assert_eq!(p.change(no_net, Origin::Local, Host { sandbox: true, ..HERE }, DATA), Ok(1));
     }
 
     #[test]
@@ -483,7 +498,7 @@ mod tests {
         let (old, new) = (at("docs"), at("current"));
         let mut moved = policy();
         moved.folders[1] = Folder { alias: "docs".into(), path: new.clone(), write: true, bypass: false };
-        p.change(moved, Origin::Local, HERE).unwrap();
+        p.change(moved, Origin::Local, HERE, DATA).unwrap();
         let file = at("docs/a.md");
         let req = Request::Tool { alias: "docs", bound: &old, tool: Tool::Files { path: &file, write: true } };
         assert_eq!(p.decide(&req, MAIN, HERE), Decision::Deny(Why::Stale));
@@ -493,10 +508,35 @@ mod tests {
     fn a_start_refuses_what_the_host_can_no_longer_enforce() {
         let mut p = policy();
         let sandboxed = Host { sandbox: true, ..HERE };
-        p.change(Policy { network: false, ..policy() }, Origin::Local, sandboxed).unwrap();
-        let start = Request::Start { alias: "app", mode: None, policy_rev: 1 };
+        p.change(Policy { network: false, ..policy() }, Origin::Local, sandboxed, DATA).unwrap();
+        let start = Request::Start { alias: "app", mode: None, policy_rev: 1, data: DATA };
         assert_eq!(p.decide(&start, MAIN, sandboxed), Decision::Allow);
         assert_eq!(p.decide(&start, MAIN, HERE), Decision::Deny(Why::Unenforced));
+    }
+
+    /// A folder holding the worker's files, or in them, is refused when saved and at a start.
+    #[test]
+    fn no_folder_holds_the_workers_own_files() {
+        let mut p = policy();
+        let with = |path: &str| {
+            let mut new = policy();
+            new.folders[1].path = path.into();
+            new
+        };
+        let parent = &DATA[..DATA.len() - "worker".len() - 1];
+        let keys = format!("{DATA}{}keys", std::path::MAIN_SEPARATOR);
+        for path in [DATA, parent, &keys] {
+            assert!(matches!(p.change(with(path), Origin::Local, HERE, DATA), Err(Why::Invalid(_))), "{path}");
+        }
+        // Part by part: `worker-files` beside it is not in it.
+        p.change(with(&format!("{DATA}-files")), Origin::Local, HERE, DATA).unwrap();
+        assert!(matches!(p.change(policy(), Origin::Local, HERE, ""), Err(Why::Invalid(_))), "home unknown");
+        // At a start too: a folder that came to hold it (or a policy saved before this rule).
+        let start = Request::Start { alias: "app", mode: None, policy_rev: p.rev, data: DATA };
+        assert_eq!(p.decide(&start, MAIN, HERE), Decision::Allow);
+        let inner = format!("{}{}x", p.folders[0].path, std::path::MAIN_SEPARATOR);
+        let moved = Request::Start { alias: "app", mode: None, policy_rev: p.rev, data: &inner };
+        assert!(matches!(p.decide(&moved, MAIN, HERE), Decision::Deny(Why::Invalid(_))));
     }
 
     #[test]
@@ -517,7 +557,7 @@ mod tests {
             |p| p.offline_limit = 0,
         ];
         for case in cases {
-            assert!(matches!(p.change(bad(case), Origin::Local, HERE), Err(Why::Invalid(_))));
+            assert!(matches!(p.change(bad(case), Origin::Local, HERE, DATA), Err(Why::Invalid(_))));
         }
         assert_eq!(p.rev, 0);
     }
@@ -548,7 +588,7 @@ mod tests {
                         new.shell = [Shell::Off, Shell::Ask, Shell::Allowed][r.below(3) as usize];
                         new.network = r.coin();
                         new.folders.iter_mut().for_each(|f| f.bypass = r.coin());
-                        let res = p.change(new, origin, host);
+                        let res = p.change(new, origin, host, DATA);
                         assert!(origin == Origin::Local || res == Err(Why::FromMain), "seed {seed} step {step}");
                         assert_eq!(p.rev, before.rev + u64::from(res.is_ok()), "seed {seed} step {step}");
                         assert!(res.is_ok() || p == before, "seed {seed} step {step}");
@@ -556,7 +596,8 @@ mod tests {
                     }
                     1 => {
                         let mode = [None, Some(BYPASS), Some("acceptEdits")][r.below(3) as usize];
-                        let start = Request::Start { alias, mode, policy_rev: p.rev - r.below(2).min(p.rev) };
+                        let start =
+                            Request::Start { alias, mode, policy_rev: p.rev - r.below(2).min(p.rev), data: DATA };
                         let d = p.decide(&start, origin, host);
                         assert!(mode.is_none() || host.sandbox || d != Decision::Allow, "seed {seed} step {step}");
                         d
