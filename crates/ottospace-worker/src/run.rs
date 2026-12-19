@@ -224,7 +224,7 @@ impl<'h> Worker<'h> {
             shared,
             policy,
             // Locked until read: nothing of app control is open before the first read.
-            host: Host { sandbox: false, locked: true, local_ui: false },
+            host: Host { sandbox: false, locked: true, local_ui: false, read_only: false },
             jobs,
             journal,
             approvals: Approvals::default(),
@@ -237,6 +237,9 @@ impl<'h> Worker<'h> {
             tx,
         };
         w.read_lock();
+        // Read once here and at each policy change, not at each start: a long walk would hold
+        // the loop that keeps leases and Stop. Only an admin changes these ACLs.
+        w.host.read_only = crate::acl::read_only(&w.policy);
         w
     }
 
@@ -1231,12 +1234,14 @@ impl Worker<'_> {
                 }
                 // Saved before it applies: a restart never comes back to the old one.
                 let mut next = self.policy.clone();
-                match next.change(policy, Origin::Local, self.host, &self.home.data()) {
+                let host = Host { read_only: crate::acl::read_only(&policy), ..self.host };
+                match next.change(policy, Origin::Local, host, &self.home.data()) {
                     Ok(rev) => {
                         if let Err(e) = self.home.save_policy(&next) {
                             return Reply::err(format!("not saved, not applied: {e}"));
                         }
                         self.policy = next;
+                        self.host.read_only = host.read_only;
                         self.hello_changed();
                         self.policy_changed();
                         // Connected mains hear the new aliases and revision on their next `Hello`.

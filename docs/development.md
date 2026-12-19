@@ -290,7 +290,8 @@ whether the regression is real and accepted.
   on a clean checkout it selects none: add the label instead).
 - `.github/workflows/windows.yml`, on pushes to `main` and by hand (`gh workflow run windows.yml
   --ref <branch>`): `cargo test` of the pure crates and the worker's (loopback included) on
-  `windows-latest`, and the worker's window launched and pictured. Pull requests take none.
+  `windows-latest`, the worker's window launched and pictured, and `scripts/windows-setup.ps1`
+  tested (`scripts/test-windows-setup.ps1`). Pull requests take none.
 - `.github/workflows/app-windows.yml`, by hand: `cargo e2e-apps`, or one test repeated.
 - `.github/workflows/reliability.yml`, nightly and by hand (`repeat`, `test`): `cargo e2e` and
   `cargo e2e-apps` five times each, tallied. The nightly run keeps the issue "Flaky tests", one it
