@@ -859,6 +859,8 @@ pub struct Foot {
 pub struct TaskBox {
     /// Closed: one line, a click opens it.
     pub idle: bool,
+    /// Height in points reserved for the native field, which keeps its text out of the page.
+    pub native_height: Option<u16>,
     /// Its words over the field: "NEW TASK", a routine's line.
     pub lines: Vec<String>,
     /// Its dropdowns, in order: where, who, and a project once some task has one.
@@ -2323,6 +2325,7 @@ mod tests {
     #[test]
     fn the_new_task_boxs_asks_are_about_what_it_shows() {
         let task = TaskBox {
+            native_height: Some(20),
             picks: vec![BoxPick { mark: '>', label: "app".into() }, BoxPick { mark: '@', label: "claude".into() }],
             worktree: Some(false),
             chips: vec![BoxChip { id: "compose-folder-clear".into(), text: "runs in ~/x".into() }],
@@ -2351,6 +2354,11 @@ mod tests {
         assert_eq!(asked(json!({"t": "start"})), Ok(Ask::Start));
         // Its controls by their native ids; another's refused.
         let rects = |name: &str| asked(json!({"t": "controls", "rects": [[name, 0, 0, 5, 5]]}));
+        // A native field accepts layout from the page, never a second editor.
+        assert!(rects("talk:field").is_ok());
+        assert!(asked(json!({"t":"press","at":0})).is_err());
+        assert!(asked(json!({"t":"drag","at":0})).is_err());
+        assert!(asked(json!({"t":"caret","rect":[1,2,1,20]})).is_err());
         // A pasted image's × with them: one report, all known.
         let both =
             asked(json!({"t": "controls", "rects": [["talk-image:0", 0, 0, 5, 5], ["compose-start", 0, 9, 5, 5]]}));

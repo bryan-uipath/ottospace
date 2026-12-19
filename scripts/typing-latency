@@ -180,7 +180,7 @@ def scheduling(name, keys, stop, frames, events):
     return {at: paints[f["n"]] for at, f in candidates.items()}
 
 
-def measure(inst, name, count, stress, record):
+def measure(inst, name, count, stress, record, native=False):
     def key(k):
         inst.ok({"cmd": "key", "keys": k, "as": "user"})
 
@@ -191,13 +191,17 @@ def measure(inst, name, count, stress, record):
     state = inst.state()
     if state["mode"] != ("normal" if name == "terminal" else "compose"):
         raise shot.Failed("wrong field")
+    if name == "compose":
+        page = state["drawer"]["task_box_page"]
+        if bool(page.get("native_height")) != native or page["foot"]["draft"] == native:
+            raise shot.Failed("wrong New Task renderer")
     city = bool((state.get("city") or {}).get("picture"))
     if stress in ("repos", "changes", "tasks", "agents", "skills") and state["state"].get("sidebar") != stress:
         raise shot.Failed(f"{stress} sidebar closed")
     if stress in ("loaded", "lattice") and not (state["state"].get("sidebar") == "tasks" and city == (stress == "loaded")
                        and state["drawer"]["page"]["rows"]):
         raise shot.Failed("missing tasks, city or web conversation")
-    print(stress or "bare", name, flush=True)
+    print(stress or "bare", "native compose" if native else name, flush=True)
     folder = Path(inst.root) / name
     if record:
         inst.ok({"cmd": "record_start", "dir": str(folder)})
@@ -217,6 +221,8 @@ def measure(inst, name, count, stress, record):
     # Check that the window still responds and paints after the last sample.
     stop = time.time_ns() / 1000
     end = inst.state()
+    if name == "compose" and end["field"]["text"] != "a":
+        raise shot.Failed("New Task draft did not return to its initial text")
     last = end["frame"]["number"]
     for counter, total in end["counts"].items():
         if counter.endswith("_frames") and total != state["counts"][counter]:
@@ -240,7 +246,7 @@ def measure(inst, name, count, stress, record):
     # A delayed reply includes socket work and settling. It can also expose a blocked main thread.
     report("key round trip", replies)
     report("dispatch", [(end - at) / 1000 for at, end in zip(keys, ends)])
-    painted = scheduling(name, keys, stop, frames, events)
+    painted = {} if native else scheduling(name, keys, stop, frames, events)
     report("render", [(e["us"] - renders[e["n"]]) / 1000 for e in events
                       if e["ev"] == "frame_paint" and e["n"] in renders])
     stages = [e["stages_us"] for e in events if e["ev"] == "frame_paint" and e["n"] in renders and "stages_us" in e]
@@ -281,6 +287,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--bin", default="target/web/ottospace.app/Contents/MacOS/ottospace")
     ap.add_argument("--keys", type=int, default=20)
+    ap.add_argument("--native-editing", action="store_true", help="use the native field in web New Task")
     ap.add_argument("--no-record", action="store_true", help="measure frame activity without screen capture")
     ap.add_argument("--reduce-motion", action="store_true", help="use Reduce Motion in the test window")
     layout = ap.add_mutually_exclusive_group()
@@ -314,6 +321,8 @@ def main():
         flags = ["agents", "web_panes", "web_conversation", "pane_tabs", "code_city", "city_behind", "city_live_layer"]
         if stress in ("repos", "changes"):
             env.update(GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1")
+        if args.native_editing:
+            flags.append("native_editing")
         if args.changes:
             flags.append("changes")
         if args.skills:
@@ -351,7 +360,7 @@ def main():
             time.sleep(.5)
             measure(inst, "terminal", args.keys, stress, not args.no_record)
             inst.ok({"cmd": "key", "keys": "cmd-n", "as": "user"})
-            measure(inst, "compose", args.keys, stress, not args.no_record)
+            measure(inst, "compose", args.keys, stress, not args.no_record, args.native_editing)
         finally:
             inst.close()
 
