@@ -48,22 +48,7 @@ impl Workspace {
         let listening = self.model.dictation.as_ref().filter(|on| on.target == Target::Ask);
         let body = if let Some(on) = listening {
             let closing = on.press == Press::Closing;
-            let dot = div().flex_none().size(px(8.)).rounded_full().bg(rgb(theme::RECORDING));
-            let label = div().flex_none().text_xs().text_color(rgb(theme::RECORDING));
-            let label = label.child(if closing { "Finishing" } else { "Listening" });
-            let words = div()
-                .flex_1()
-                .min_w_0()
-                .overflow_hidden()
-                .flex()
-                .justify_end()
-                .gap_1()
-                .whitespace_nowrap()
-                .text_sm()
-                .child(div().flex_none().text_color(rgb(theme::TEXT)).child(on.settled().to_string()))
-                .child(div().flex_none().italic().text_color(rgb(theme::MUTED)).child(on.volatile().to_string()));
-            let ears = self.dictate_ears_view().filter(|_| !closing);
-            let row = div().flex().items_center().gap_2().child(dot).child(label).children(ears).child(words);
+            let row = self.dictate_listening_row(on);
             let hint = if self.ask.away { "⌘⌘ ask" } else { "↵ or ⌘⌘ ask · esc drop" };
             let hint = (!closing).then(|| muted(hint.into()));
             div().flex().flex_col().gap_1().child(row).children(hint)
@@ -171,7 +156,11 @@ impl Workspace {
     }
 
     /// Esc or ↵ in ottospace's window, while Ask's panel takes it: true, and it goes no further.
+    /// A client's key is refused by the core, so it goes on to the terminal.
     pub(crate) fn ask_key(&mut self, key: &str, window: &Window, cx: &mut Context<Self>) -> bool {
+        if self.input != Origin::User {
+            return false;
+        }
         let keys = self.model.ask_keys();
         let enter = match key {
             "enter" if keys.enter => true,

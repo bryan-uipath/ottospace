@@ -8715,7 +8715,7 @@ impl Model {
                 self.curtain_tick(now);
                 self.close_ended();
                 self.clip = self.clip.take().filter(|clip| clip.shows(now));
-                self.ask_bar_tick(now);
+                self.ask_bar_tick(now, effects);
                 self.new_window_late(now, effects);
                 self.listen_meetings(now, effects);
                 let alerts = self.calendar.tick(now);

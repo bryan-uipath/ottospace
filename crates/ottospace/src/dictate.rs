@@ -493,10 +493,9 @@ impl Workspace {
         )
     }
 
-    /// The live strip, in the box's bottom row: ● Listening, the words heard (unsure ones dim and
-    /// italic, the latest in view), esc and ✓. Drawn, never put in the field, until kept.
-    pub(crate) fn dictate_strip(&self, spot: Spot, cx: &mut Context<Self>) -> Option<Div> {
-        let on = self.dictating(spot)?;
+    /// ● Listening (Finishing), the meter, and the words heard, unsure ones dim and italic, the
+    /// latest in view: the strip's and Ask's panel's.
+    pub(crate) fn dictate_listening_row(&self, on: &On) -> Div {
         let closing = on.press == Press::Closing;
         let dot = div().flex_none().size(px(8.)).rounded_full().bg(rgb(theme::RECORDING));
         let label = div().flex_none().text_xs().text_color(rgb(theme::RECORDING));
@@ -513,6 +512,15 @@ impl Workspace {
             .text_sm()
             .child(div().flex_none().text_color(rgb(theme::TEXT)).child(on.settled().to_string()))
             .child(div().flex_none().italic().text_color(rgb(theme::MUTED)).child(on.volatile().to_string()));
+        let row = div().flex_1().min_w_0().flex().items_center().gap_2();
+        row.child(dot).child(label).children(ears).child(words)
+    }
+
+    /// The live strip, in the box's bottom row: ● Listening, the words heard (unsure ones dim and
+    /// italic, the latest in view), esc and ✓. Drawn, never put in the field, until kept.
+    pub(crate) fn dictate_strip(&self, spot: Spot, cx: &mut Context<Self>) -> Option<Div> {
+        let on = self.dictating(spot)?;
+        let closing = on.press == Press::Closing;
         let press = |id: &'static str, kind: ui::Button, tip: &'static str| {
             ui::button(id, kind, ui::State::Rest).child(self.controls.mark(id)).tooltip(self::tip(tip)).on_mouse_down(
                 MouseButton::Left,
@@ -530,10 +538,7 @@ impl Workspace {
         Some(
             strip
                 .child(mark(&self.marks, Mark::DictateStrip))
-                .child(dot)
-                .child(label)
-                .children(ears)
-                .child(words)
+                .child(self.dictate_listening_row(on))
                 .children(cancel)
                 .children(keep),
         )

@@ -24292,6 +24292,9 @@ fn a_double_tap_of_cmd_says_anything_into_ask() {
     double(12_000);
     let proposed = otto.wait_for("the proposal armed", |o| Some(ask(o)).filter(|a| a["keys"]["send"] == true));
     assert_eq!(proposed["keys"], json!({"escape": true, "enter": true, "send": true}), "{proposed}");
+    // A client's ↵ sends nothing: it goes on, as to any terminal.
+    let client = otto.call(json!({"cmd": "key", "keys": "enter"}));
+    assert!(!client["ask_bar"]["proposal"].is_null(), "{}", client["ask_bar"]);
     let sent = otto.call(json!({"cmd": "key", "keys": "enter", "as": "user"}));
     assert_eq!(sent["ask_bar"]["said"], "Filing Repair sign-in…", "{}", sent["ask_bar"]);
     let tasks = |o: &Otto| o.call(json!({"cmd": "state"}))["state"]["tasks"]["list"].as_array().cloned().unwrap();
