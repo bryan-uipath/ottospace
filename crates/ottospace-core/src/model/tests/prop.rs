@@ -5558,6 +5558,8 @@ impl Run {
         let box_no_repo = m.compose_picked.no_repo;
         // Each pane's kind before: a terminal made now with no folder given starts in its space's default.
         let kinds_before: Vec<(PaneId, Kind)> = m.panes.iter().map(|p| (p.id, p.kind.clone())).collect();
+        // The transcript on, while it hears the mic: its id.
+        let mic_before = m.listen.on.as_ref().filter(|on| on.mic).map(|on| on.id.clone());
         // Empty panes made in a folder of their own (`OpenOwned`), and that folder.
         let empty_before: Vec<(PaneId, String)> =
             m.panes.iter().filter(|p| p.kind == Kind::Empty).filter_map(|p| Some((p.id, p.cwd.clone()?))).collect();
@@ -7979,7 +7981,13 @@ impl Run {
                     let late = waited.as_ref().map(|wait| crate::new_window::late(&wait.app));
                     let tick = matches!(action, Action::Tick { .. }) && late.as_ref() == Some(text);
                     let failed = matches!(&action, Action::NewWindowFailed { text: why } if why == text);
-                    ensure!((tick || failed) && waited.is_some() && m.new_window.is_none(), "{action:?} said {text:?}")
+                    // The shell found the transcript's mic stopped, while it heard the mic.
+                    let mic_lost = origin == Origin::System
+                        && matches!(&action, Action::ListenMicLost { id, .. } if mic_before.as_ref() == Some(id));
+                    ensure!(
+                        mic_lost || ((tick || failed) && waited.is_some() && m.new_window.is_none()),
+                        "{action:?} said {text:?}"
+                    )
                 }
                 Effect::NewWindow { app, .. } => {
                     let waits = m.new_window.as_ref().is_some_and(|wait| wait.app == *app);
@@ -9532,6 +9540,21 @@ fn random_actions_keep_the_model_sound_for_long() {
 
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
+
+/// The transcript's mic stopped, as the shell reports it (#1150): said as a refusal of the shell's
+/// step, which the toast never shows (seed 1851, with one more maker). It is a failure now.
+#[test]
+fn the_shells_mic_lost_says_the_transcript_hears_the_app_alone() {
+    let app = Kind::App { window: 3, title: "w3".into(), bundle: None, name: "app".into() };
+    replay(&[
+        Action::Open { kind: app, axis: Axis::Right, beside: None }.into(),
+        Action::ListenAvailable { on: true }.sent_by(Origin::System),
+        Action::SettingsRead { text: "{\"opacity\": 0.1}".into(), written: false }.into(),
+        Action::ListenStart { source: crate::listen::Source::Pane(1), mic: false, id: "t2".into(), at: 0 }.into(),
+        Action::ListenMicLost { id: "t2".into(), why: crate::listen::MicLost::Changed, at: 1 }.sent_by(Origin::System),
+    ])
+    .unwrap();
+}
 
 /// Import Sign-in opened again over its open dialog ends the old import before the new one lists:
 /// the check took that end for one with the dialog left open (seed 525). It is the old one's.

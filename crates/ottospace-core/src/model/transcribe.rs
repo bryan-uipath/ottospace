@@ -248,7 +248,8 @@ impl Model {
                     records.push(Record::MicOff { at, why });
                     effects.push(Effect::ListenWrite { id, records });
                 }
-                effects.push(Effect::Notice { text: format!("Transcript hears the app alone: {}", why.said()) });
+                // Found by the shell, not a move of the user's: a failure, so the toast shows it.
+                effects.push(Effect::Failed { text: format!("Transcript hears the app alone: {}", why.said()) });
             }
             Action::ListenEnded { id, why, at } => {
                 let pane = self.listen.pane().filter(|_| self.listen.on.as_ref().is_some_and(|on| on.id == id));
@@ -1140,7 +1141,7 @@ mod tests {
         let record = Record::MicOff { at: 5_000, why: listen::MicLost::Denied };
         let notice = format!("Transcript hears the app alone: {}", listen::MicLost::Denied.said());
         let write = Effect::ListenWrite { id: "t2".into(), records: vec![kept, record] };
-        assert_eq!(effects, [write, Effect::Notice { text: notice }]);
+        assert_eq!(effects, [write, Effect::Failed { text: notice }]);
         assert_eq!(m.listen.on.as_ref().map(|on| (on.mic, on.status)), Some((false, Status::On)));
         assert_eq!(m.update(lost.sent_by(Origin::System)), [], "said once");
         // A later stop writes the app's words still being heard, never the mic's again.
