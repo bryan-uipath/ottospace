@@ -408,6 +408,7 @@ impl Gen<'_> {
             commit: self.rng.coin().then(|| "0123abc".into()),
             dirty: self.rng.coin(),
             at: self.time(),
+            created: None,
             shared: self.rng.coin(),
         }
     }
@@ -7908,7 +7909,7 @@ impl Run {
                     );
                 }
                 // What is written is what is held; it is shared only by the user's own share.
-                Effect::SaveEvidence { task, kept } => {
+                Effect::SaveEvidence { task, kept, .. } => {
                     let held: Vec<_> = m.evidence.of(*task).cloned().collect();
                     ensure!(*kept == held, "{action:?} wrote {kept:?}, not what is held");
                     let shares = user && matches!(action, Action::EvidenceShare { shared: true, .. });

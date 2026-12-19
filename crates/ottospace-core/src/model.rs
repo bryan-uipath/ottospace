@@ -5000,10 +5000,11 @@ pub enum Effect {
         kept: crate::projects::Kept,
     },
     /// A task's evidence changed: write `<home>/evidence/<task>/index.json` with `kept`, and remove
-    /// the copies it no longer names.
+    /// the copies of those that went (`gone`).
     SaveEvidence {
         task: TaskId,
         kept: Vec<crate::evidence::Proof>,
+        gone: Vec<String>,
     },
     /// A filed decision changed: write `<home>/decisions/<id>.json`.
     SaveDecision {

@@ -468,7 +468,7 @@ export class Client {
    * each with its status against the checkout's `HEAD` now. A task's agent names no `id`.
    */
   taskEvidence(args: { id?: number; path: string; kind: EvidenceKind; summary: string }): Promise<EvidenceAttachReply>;
-  taskEvidence(args?: { id?: number }): Promise<EvidenceListReply>;
+  taskEvidence(args?: { id?: number; path?: never; kind?: never; summary?: never }): Promise<EvidenceListReply>;
   async taskEvidence(
     args: { id?: number; path?: string; kind?: EvidenceKind; summary?: string } = {},
   ): Promise<EvidenceAttachReply | EvidenceListReply> {

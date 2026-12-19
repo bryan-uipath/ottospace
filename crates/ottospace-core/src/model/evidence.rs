@@ -3,29 +3,35 @@
 
 use super::{Action, Effect, Model};
 use crate::evidence::refusal;
-use crate::tasks::TaskId;
+
+/// Past any task's real count: a kept number this high was changed on disk, and the next would overflow.
+const MAX_N: u32 = 1 << 24;
 
 impl Model {
     pub(super) fn evidence_act(&mut self, action: Action, effects: &mut Vec<Effect>) {
-        let task = match action {
-            Action::EvidenceAdd { proof } => {
+        let (task, gone) = match action {
+            Action::EvidenceAdd { mut proof } => {
                 let task = proof.task;
-                if self.tasks.get(task).is_none() || refusal(proof.kind, &proof.name, &proof.summary).is_some() {
+                let Some(created) = self.tasks.get(task).map(|t| t.created) else { return };
+                if refusal(proof.kind, &proof.name, &proof.summary).is_some() {
                     return;
                 }
-                self.evidence.add(*proof);
-                task
+                proof.created = created;
+                (task, self.evidence.add(*proof))
             }
             Action::EvidenceShare { task, n, shared } => {
                 if !self.evidence.share(task, n, shared) {
                     return;
                 }
-                task
+                (task, Vec::new())
             }
             Action::RestoreEvidence { kept } => {
-                // A record of a task not there, or one that breaks the rules (changed on disk), is left out.
+                // A record of a task not there (or another of its id: another tasks folder's), one
+                // that breaks the rules or numbered past any real count (changed on disk), is left out.
                 let ok = |p: &crate::evidence::Proof| {
-                    self.tasks.get(p.task).is_some() && refusal(p.kind, &p.name, &p.summary).is_none()
+                    self.tasks.get(p.task).is_some_and(|t| t.created == p.created)
+                        && refusal(p.kind, &p.name, &p.summary).is_none()
+                        && p.n < MAX_N
                 };
                 let kept: Vec<_> = kept.into_iter().filter(ok).collect();
                 self.evidence.list = kept;
@@ -33,12 +39,7 @@ impl Model {
             }
             _ => return,
         };
-        self.save_evidence(task, effects);
-    }
-
-    fn save_evidence(&self, task: TaskId, effects: &mut Vec<Effect>) {
-        effects.retain(|e| !matches!(e, Effect::SaveEvidence { task: t, .. } if *t == task));
-        effects.push(Effect::SaveEvidence { task, kept: self.evidence.of(task).cloned().collect() });
+        effects.push(Effect::SaveEvidence { task, kept: self.evidence.of(task).cloned().collect(), gone });
     }
 }
 
@@ -70,6 +71,7 @@ mod tests {
             commit: Some("abc".into()),
             dirty: false,
             at: 5,
+            created: None,
             shared: true,
         })
     }
@@ -81,7 +83,8 @@ mod tests {
         let effects = m.update(Action::EvidenceAdd { proof: proof(id, "after: no flicker") }.sent_by(Origin::Socket));
         let kept = m.evidence.list.clone();
         assert_eq!((kept.len(), kept[0].n, kept[0].shared), (1, 1, false));
-        assert_eq!(effects, [Effect::SaveEvidence { task: id, kept }]);
+        assert_eq!(kept[0].created, m.tasks.get(id).and_then(|t| t.created), "its task's, set by the core");
+        assert_eq!(effects, [Effect::SaveEvidence { task: id, kept, gone: Vec::new() }]);
     }
 
     #[test]
@@ -112,11 +115,15 @@ mod tests {
     fn kept_evidence_of_a_task_not_there_is_left_out() {
         let mut m = Model::default();
         let id = task(&mut m);
+        let created = m.tasks.get(id).and_then(|t| t.created);
         let mut theirs = *proof(id + 1, "x");
         theirs.n = 1;
         let mut ours = *proof(id, "after");
-        ours.n = 1;
-        let kept = vec![theirs, ours.clone()];
+        (ours.n, ours.created) = (1, created);
+        // Another tasks folder's task of this id, and a number changed on disk.
+        let other = Proof { created: created.map(|at| at + 1).or(Some(1)), ..ours.clone() };
+        let huge = Proof { n: u32::MAX, ..ours.clone() };
+        let kept = vec![theirs, ours.clone(), other, huge];
         assert!(m.update(Action::RestoreEvidence { kept: kept.clone() }.sent_by(Origin::Socket)).is_empty());
         assert!(m.evidence.list.is_empty(), "a client's is refused");
         m.update(Action::RestoreEvidence { kept }.sent_by(Origin::System));

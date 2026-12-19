@@ -3,7 +3,7 @@
 //! checkout's commit; the core keeps the record (`ottospace_core::evidence`). Nothing leaves this
 //! Mac: sharing is the user's alone, and only marks a record.
 
-use std::io::Write;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::Sender;
@@ -69,11 +69,10 @@ impl Workspace {
         if let Some(why) = evidence::refusal(kind, &name, &summary) {
             return drop(reply.send(control::error(&why)));
         }
-        let roots = checkout.iter().cloned().chain([std::env::temp_dir()]).collect();
-        let denied = config::get().home.iter().cloned().collect();
+        let home = config::get().home.clone();
         let at = now_ms();
         let work = cx.background_executor().spawn(async move {
-            let copied = attach(&path, roots, denied, &dir, at)?;
+            let copied = attach(&path, checkout.as_deref(), home.as_deref(), &dir, at)?;
             let (commit, dirty) = checkout.as_deref().map(commit).unwrap_or_default();
             Ok::<_, String>(Copied { commit, dirty, ..copied })
         });
@@ -92,15 +91,25 @@ impl Workspace {
                 commit: copied.commit,
                 dirty: copied.dirty,
                 at,
+                created: None,
                 shared: false,
             };
+            let file = proof.file.clone();
             let answer = this.update_in(cx, |this, window, cx| {
+                let error = this.error.clone();
                 this.dispatch(Action::EvidenceAdd { proof: Box::new(proof) }, Origin::Socket, window, cx);
-                let kept = this.model.evidence.of(task).filter(|p| p.at == at).last().cloned();
+                let kept = this.model.evidence.of(task).find(|p| p.file == file).cloned();
                 let dir = config::evidence_dir().map(|dir| dir.join(task.to_string())).unwrap_or_default();
-                match kept {
-                    Some(p) => json!({ "ok": true, "evidence": row(&p, &dir, None, true) }).to_string(),
-                    None => control::error("the evidence was not kept: its task is gone"),
+                // Its index not written: kept for now, gone after a restart. Say so.
+                let unsaved = this.error.as_ref().filter(|e| this.error != error && e.starts_with("evidence:"));
+                match (kept, unsaved) {
+                    (Some(_), Some(why)) => control::error(&format!("{why}: kept until ottospace quits, not saved")),
+                    (Some(p), None) => json!({ "ok": true, "evidence": row(&p, &dir, None, true) }).to_string(),
+                    // Refused (its task gone meanwhile): its copy goes.
+                    (None, _) => {
+                        let _ = std::fs::remove_file(dir.join(&file));
+                        control::error("the evidence was not kept: its task is gone")
+                    }
                 }
             });
             let _ = reply.send(answer.unwrap_or_else(|_| control::error("ottospace closed")));
@@ -111,7 +120,7 @@ impl Workspace {
 
 /// A task's evidence, each with its status against the checkout's `HEAD` now.
 fn list(task: TaskId, kept: &[Proof], checkout: Option<&Path>, dir: &Path) -> String {
-    let head = checkout.and_then(|checkout| commit(checkout).0);
+    let head = checkout.and_then(child::git_head);
     let rows: Vec<Value> = kept.iter().map(|p| row(p, dir, head.as_deref(), false)).collect();
     json!({ "ok": true, "task": task, "head": head, "evidence": rows }).to_string()
 }
@@ -130,47 +139,70 @@ fn row(p: &Proof, dir: &Path, head: Option<&str>, attached: bool) -> Value {
 }
 
 /// Checks `path` and copies it into `dir`: absolute, a regular file of at most `MAX_BYTES`,
-/// resolved inside a root and outside what is denied.
-fn attach(path: &str, roots: Vec<PathBuf>, denied: Vec<PathBuf>, dir: &Path, at: u64) -> Result<Copied, String> {
+/// resolved inside the task's checkout (never the evidence folder), or in `$TMPDIR` outside
+/// ottospace's `home` (a test run's is there). A checkout may lie in `home`: its worktrees do.
+fn attach(path: &str, checkout: Option<&Path>, home: Option<&Path>, dir: &Path, at: u64) -> Result<Copied, String> {
     if !path.starts_with('/') {
         return Err(format!("{path}: an absolute path"));
     }
     let resolved = std::fs::canonicalize(path).map_err(|_| format!("no file at {path}"))?;
-    let resolve = |paths: Vec<PathBuf>| -> Vec<String> {
-        paths.iter().filter_map(|p| std::fs::canonicalize(p).ok()).map(|p| p.to_string_lossy().into_owned()).collect()
+    let resolve = |paths: &[Option<&Path>]| -> Vec<String> {
+        let real = paths.iter().flatten().filter_map(|p| std::fs::canonicalize(p).ok());
+        real.map(|p| p.to_string_lossy().into_owned()).collect()
     };
-    if !evidence::allowed(&resolved.to_string_lossy(), &resolve(roots), &resolve(denied)) {
+    let (at_path, evidence_dir) = (resolved.to_string_lossy(), config::evidence_dir());
+    let in_checkout = evidence::allowed(&at_path, &resolve(&[checkout]), &resolve(&[evidence_dir.as_deref()]));
+    if !in_checkout && !evidence::allowed(&at_path, &resolve(&[Some(&std::env::temp_dir())]), &resolve(&[home])) {
         return Err(format!("{path}: evidence is a file in the task's checkout or $TMPDIR"));
     }
-    let (mut opened, len) = collect::open_plain(&resolved).ok_or_else(|| format!("{path}: not a regular file"))?;
+    let (opened, len) = collect::open_plain(&resolved).ok_or_else(|| format!("{path}: not a regular file"))?;
+    let too_big = || format!("{path}: larger than {} MB", evidence::MAX_BYTES >> 20);
     if len > evidence::MAX_BYTES {
-        return Err(format!("{path}: larger than {} MB", evidence::MAX_BYTES >> 20));
+        return Err(too_big());
     }
     let name = path.rsplit('/').next().unwrap_or_default().to_string();
     let ext = name.rsplit_once('.').map(|(_, ext)| ext.to_ascii_lowercase()).unwrap_or_default();
     // Unique in its folder: two attaches in one millisecond get two copies.
     static SEQ: AtomicU32 = AtomicU32::new(0);
     let file = format!("{at}-{}.{ext}", SEQ.fetch_add(1, Ordering::Relaxed));
-    copy(&mut opened, dir, &file).map_err(|err| format!("evidence: could not copy {path}: {err}"))?;
-    Ok(Copied { name, file, commit: None, dirty: false })
+    // A file still growing (a log being written) stops at the cap, refused.
+    let copied = copy(&mut opened.take(evidence::MAX_BYTES + 1), dir, &file);
+    match copied.map_err(|err| format!("evidence: could not copy {path}: {err}"))? {
+        n if n > evidence::MAX_BYTES => Err(too_big()),
+        _ => Ok(Copied { name, file, commit: None, dirty: false }),
+    }
 }
 
-/// Writes `from` into `dir/file` (0600), whole or not at all.
-fn copy(from: &mut std::fs::File, dir: &Path, file: &str) -> std::io::Result<()> {
+/// Writes `from` into `dir/file` (0600), whole or not at all; past `MAX_BYTES`, not at all. The
+/// bytes read.
+fn copy(from: &mut impl std::io::Read, dir: &Path, file: &str) -> std::io::Result<u64> {
     use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
     std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
     let draft = dir.join(format!(".{file}.tmp"));
-    let mut to = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&draft)?;
-    std::io::copy(from, &mut to)?;
-    to.flush()?;
-    std::fs::rename(&draft, dir.join(file))
+    let mut write = || {
+        let mut to = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&draft)?;
+        let n = std::io::copy(from, &mut to)?;
+        to.sync_all()?;
+        if n <= evidence::MAX_BYTES {
+            std::fs::rename(&draft, dir.join(file))?;
+        }
+        Ok(n)
+    };
+    let written = write();
+    let _ = std::fs::remove_file(&draft); // gone already once renamed
+    written
 }
 
-/// The checkout's `HEAD` and whether tracked files changed since. `(None, false)`: git could not say.
+/// The checkout's `HEAD` and whether tracked files changed since. No commit when git cannot say
+/// either: a proof is never `current` on a guess.
 fn commit(checkout: &Path) -> (Option<String>, bool) {
-    let said = |args: &[&str]| child::git_read(checkout).args(args).output().ok().filter(|out| out.status.success());
-    let head = said(&["rev-parse", "HEAD"]).map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string());
-    let head = head.filter(|head| head.len() == 40 && head.bytes().all(|b| b.is_ascii_hexdigit()));
-    let dirty = said(&["status", "--porcelain", "--untracked-files=no"]).is_some_and(|out| !out.stdout.is_empty());
-    (head.clone(), head.is_some() && dirty)
+    let Some(head) = child::git_head(checkout) else { return (None, false) };
+    let mut diff = child::git_read(checkout);
+    diff.args(["diff", "--quiet", "HEAD", "--"]);
+    // `--quiet`: 0 clean, 1 changed (nothing said), else an error on stderr.
+    match child::run(diff, std::time::Duration::from_secs(30), 4096) {
+        Ok(said) if said.ok => (Some(head), false),
+        Ok(said) if said.err.trim().is_empty() => (Some(head), true),
+        _ => (None, false),
+    }
 }

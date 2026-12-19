@@ -311,16 +311,15 @@ pub fn load_evidence() -> Vec<ottospace_core::evidence::Proof> {
     entries.flatten().filter_map(|e| read(task(&e)?, e.path())).flatten().collect()
 }
 
-/// Writes a task's `index.json` (0600) and removes the copies it no longer names.
-pub fn save_evidence(task: u32, kept: &[ottospace_core::evidence::Proof]) -> io::Result<()> {
+/// Writes a task's `index.json` (0600), then removes the copies of those that went (`gone`): only
+/// theirs, never another attach's still on its way to the index.
+pub fn save_evidence(task: u32, kept: &[ottospace_core::evidence::Proof], gone: &[String]) -> io::Result<()> {
     let Some(dir) = evidence_dir().map(|dir| dir.join(task.to_string())) else { return Ok(()) };
     let text = serde_json::to_string_pretty(kept).map_err(io::Error::other)? + "\n";
     write_mode(&dir, "index.json", text.as_bytes(), Some(0o600))?;
-    let named = |name: &str| name == "index.json" || name.starts_with('.') || kept.iter().any(|p| p.file == name);
-    for entry in fs::read_dir(&dir)?.flatten() {
-        if !entry.file_name().to_str().is_some_and(named) {
-            removed(fs::remove_file(entry.path()))?;
-        }
+    // A copy's name is the shell's own (`<at>-<n>.<ext>`): never a path.
+    for file in gone.iter().filter(|file| !file.contains('/') && !file.starts_with('.')) {
+        removed(fs::remove_file(dir.join(file)))?;
     }
     Ok(())
 }

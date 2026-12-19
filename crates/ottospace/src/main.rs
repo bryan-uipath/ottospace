@@ -2945,8 +2945,8 @@ impl Workspace {
                         self.error = Some(format!("projects.json: {err}"));
                     }
                 }
-                Effect::SaveEvidence { task, kept } => {
-                    if let Err(err) = config::save_evidence(*task, kept) {
+                Effect::SaveEvidence { task, kept, gone } => {
+                    if let Err(err) = config::save_evidence(*task, kept, gone) {
                         self.error = Some(format!("evidence: {err}"));
                     }
                 }

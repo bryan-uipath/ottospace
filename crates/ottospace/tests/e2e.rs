@@ -3489,9 +3489,14 @@ fn tasks_are_listed_as_an_inbox_and_pop_opens_the_next() {
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn task_evidence_keeps_a_copy_at_its_commit_and_says_when_it_is_stale_or_missing() {
     let root = support::temp(&format!("ottospace-e2e-evidence-{}", std::process::id()));
-    let app = root.join("app");
+    std::fs::create_dir_all(&root).unwrap();
+    // The checkout lies in ottospace's own folder, as the worktrees it makes do: its files are the task's.
+    let home = user_folder("evidence", "{}");
+    let app = home.join("worktrees/app");
     std::fs::create_dir_all(app.join("target")).unwrap();
     git(&app, &["init", "-q", "-b", "main"]);
+    std::fs::write(app.join("README"), "x\n").unwrap();
+    git(&app, &["add", "README"]);
     let commit = |dir: &Path| {
         git(dir, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x"])
     };
@@ -3501,7 +3506,7 @@ fn task_evidence_keeps_a_copy_at_its_commit_and_says_when_it_is_stale_or_missing
         String::from_utf8_lossy(&out.stdout).trim().to_string()
     };
     let app = app.canonicalize().unwrap();
-    let home = user_folder("evidence", &json!({"repos": [&app], "restore_layout": false}).to_string());
+    std::fs::write(home.join("settings.json"), json!({"repos": [&app], "restore_layout": false}).to_string()).unwrap();
     let otto = Otto::launch_with("evidence", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
     let listed = app.to_string_lossy().into_owned();
     otto.wait_for("the checkout listed", |o| {
@@ -3543,6 +3548,9 @@ fn task_evidence_keeps_a_copy_at_its_commit_and_says_when_it_is_stale_or_missing
     // Its copy gone: missing.
     std::fs::remove_file(&copy).unwrap();
     assert_eq!(statuses(&otto)[0], json!("missing"));
+    // A tracked file changed: verified on more than the commit.
+    std::fs::write(app.join("README"), "changed\n").unwrap();
+    assert_eq!(otto.call(attach(&log, "tests"))["evidence"]["dirty"], true);
 
     // Refused: ottospace's own folder, a link out of the checkout, no file, a file not of its kind.
     let refused = |request: Value| {
@@ -3564,7 +3572,7 @@ fn task_evidence_keeps_a_copy_at_its_commit_and_says_when_it_is_stale_or_missing
     let mut dead = attach(&log, "tests");
     dead["pass"] = json!("0123456789abcdef0123456789abcdef");
     assert!(refused(dead).contains("no running agent"));
-    assert_eq!(otto.call(json!({"cmd": "task_evidence", "id": 1}))["evidence"].as_array().map(Vec::len), Some(2));
+    assert_eq!(otto.call(json!({"cmd": "task_evidence", "id": 1}))["evidence"].as_array().map(Vec::len), Some(3));
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&home);

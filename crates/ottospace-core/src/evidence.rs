@@ -54,6 +54,10 @@ pub struct Proof {
     pub dirty: bool,
     /// When attached, ms since 1970.
     pub at: u64,
+    /// Its task's filing time, set by the core: a task of the same id in another tasks folder is
+    /// another task, and gets none of this.
+    #[serde(default)]
+    pub created: Option<u64>,
     /// The user shared it: only then may it leave this Mac. Only the user sets it.
     #[serde(default)]
     pub shared: bool,
@@ -124,17 +128,18 @@ impl Evidence {
     }
 
     /// Adds `proof` as its task's next, unshared whatever it said; the oldest past
-    /// `MAX_PER_TASK` goes. Returns its number.
-    pub fn add(&mut self, mut proof: Proof) -> u32 {
+    /// `MAX_PER_TASK` goes. Returns the copies of those that went.
+    pub fn add(&mut self, mut proof: Proof) -> Vec<String> {
         proof.n = self.of(proof.task).map(|p| p.n).max().unwrap_or(0) + 1;
         proof.shared = false;
-        let (task, n) = (proof.task, proof.n);
+        let task = proof.task;
         self.list.push(proof);
+        let mut gone = Vec::new();
         while self.of(task).count() > MAX_PER_TASK {
             let Some(at) = self.list.iter().position(|p| p.task == task) else { break };
-            self.list.remove(at);
+            gone.push(self.list.remove(at).file);
         }
-        n
+        gone
     }
 
     /// Sets a proof's `shared`. Whether it changed.
@@ -164,6 +169,7 @@ pub(crate) mod tests {
             commit: commit.map(Into::into),
             dirty: false,
             at: 1,
+            created: None,
             shared: true,
         }
     }
@@ -208,12 +214,16 @@ pub(crate) mod tests {
     #[test]
     fn each_task_numbers_its_own_never_shared_on_arrival_and_keeps_the_newest() {
         let mut e = Evidence::default();
-        assert_eq!((e.add(proof(1, None)), e.add(proof(2, None)), e.add(proof(1, None))), (1, 1, 2));
+        (e.add(proof(1, None)), e.add(proof(2, None)), e.add(proof(1, None)));
+        let ns: Vec<(TaskId, u32)> = e.list.iter().map(|p| (p.task, p.n)).collect();
+        assert_eq!(ns, [(1, 1), (2, 1), (1, 2)]);
         assert!(e.list.iter().all(|p| !p.shared), "an agent cannot share its own");
         assert!(e.share(1, 2, true) && !e.share(1, 2, true) && !e.share(1, 9, true));
-        for _ in 0..MAX_PER_TASK {
-            e.add(proof(1, None));
+        for _ in 0..MAX_PER_TASK - 2 {
+            assert!(e.add(proof(1, None)).is_empty());
         }
+        assert_eq!(e.add(proof(1, None)), ["1.log"], "the oldest's copy goes");
+        e.add(proof(1, None));
         let ns: Vec<u32> = e.of(1).map(|p| p.n).collect();
         assert_eq!((ns.len(), ns[0], *ns.last().unwrap_or(&0)), (MAX_PER_TASK, 3, 18));
         assert_eq!(e.of(2).count(), 1);
