@@ -2,13 +2,14 @@
 //! tabs, each tab's title and ×, the shown one lifted. A click shows a tab, a drag carries it.
 
 use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, MouseButton, ParentElement, StatefulInteractiveElement,
-    Styled, div, prelude::FluentBuilder, px, rgb,
+    AnyElement, AnyView, AppContext, Context, InteractiveElement, IntoElement, MouseButton, ParentElement,
+    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px, rgb,
 };
 use ottospace_core::model::{Action, PaneId};
+use ottospace_core::row_menu::MenuOf;
 use ottospace_core::theme;
 
-use crate::{DraggedPane, Workspace, cut_text, pane_drag};
+use crate::{DraggedPane, Tooltip, Workspace, cut_text, pane_drag};
 
 /// A tab never narrower: its title cut, its × still there.
 const TAB_MIN: f32 = 56.;
@@ -19,6 +20,9 @@ impl Workspace {
         let stack = self.model.stack_shown(id)?;
         let tabs = stack.tabs.iter().filter_map(|tab| self.model.pane(*tab)).map(|pane| {
             let (tab, shown, label) = (pane.id, pane.id == id, self.pane_label(pane));
+            // A file's tab: its full path on hover; shown, a click opens its title's menu.
+            let tip = self.title_tip(tab);
+            let titled = shown && tip.is_some();
             let drag = pane_drag(cx.weak_entity(), tab, label.clone());
             div()
                 .id(("pane-tab", tab))
@@ -49,12 +53,15 @@ impl Workspace {
                         .on_click(cx.listener(move |this, _, window, cx| this.close_pane(tab, window, cx))),
                 )
                 .child(self.controls.mark(format!("pane-tab:{tab}")))
+                .when(titled, |d| d.child(self.controls.mark(format!("title:{tab}"))))
+                .when_some(tip, |d, tip| d.tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone())))))
                 // The press is the tab's, not the header's. Shown on the click, not the press: a
                 // press that showed it would draw the header again under a new id, and a drag
                 // begun with it would be lost.
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    drop(this.dispatch(Action::Focus { pane: tab }, this.input, window, cx));
+                .on_click(cx.listener(move |this, _, window, cx| match titled {
+                    true => this.open_row_menu(MenuOf::Title(tab), false, window, cx),
+                    false => drop(this.dispatch(Action::Focus { pane: tab }, this.input, window, cx)),
                 }))
                 // A tab dragged out goes where it is dropped, as its pane's header would.
                 .on_drag(DraggedPane(tab), drag)

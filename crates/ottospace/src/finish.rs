@@ -3,6 +3,7 @@
 //! dispatched as whoever made it.
 
 use gpui::{AnyView, Context, Div, MouseButton, Stateful, Window, div, prelude::*, rgb};
+use ottospace_core::row_menu::MenuOf;
 use ottospace_core::talk::Subject;
 use ottospace_core::tasks::TaskId;
 use ottospace_core::{Action, theme};
@@ -12,7 +13,9 @@ use crate::{Tooltip, Workspace};
 /// Done's green: never mistaken for Snooze.
 pub(crate) const DONE: u32 = 0x34c38f;
 /// Snooze's tooltip: what it does, and when the task is back.
-pub(crate) const SNOOZE_TIP: &str = "Keep working; back when it needs you";
+pub(crate) const SNOOZE_TIP: &str = "Keep working; back when it needs you, or at a time";
+/// Its label: ▾, it opens a menu of how long.
+pub(crate) const SNOOZE: &str = "Snooze ▾";
 /// Its tooltip: the chat goes on; `account_switch` runs again (`ja` picks the account).
 const RESTART_TIP: &str = "Same chat, new process: your account_switch picks the account";
 
@@ -22,7 +25,7 @@ impl Workspace {
         let (Some(buttons), Some(id)) = (self.model.finish(subject), subject.task()) else { return Vec::new() };
         let mut out = Vec::new();
         if buttons.snooze {
-            let snooze = self.talk_action("talk-snooze", "Snooze", SNOOZE_TIP);
+            let snooze = self.talk_action("talk-snooze", SNOOZE, SNOOZE_TIP);
             out.push(snooze.on_click(cx.listener(move |this, _, window, cx| this.snooze(id, window, cx))));
         }
         if buttons.done {
@@ -84,8 +87,9 @@ impl Workspace {
     }
 
     pub(crate) fn snooze(&mut self, id: TaskId, window: &Window, cx: &mut Context<Self>) {
-        self.dispatch(Action::TaskAwait { id }, self.input, window, cx);
-        cx.notify();
+        // Its times (1 hour, tomorrow) count from now, not from the last tick.
+        self.dispatch(Action::Tick { now: crate::now_ms() }, ottospace_core::Origin::System, window, cx);
+        self.open_row_menu(MenuOf::Snooze(id), false, window, cx);
     }
 
     /// The local day's start, when it turns: what Done today counts from.

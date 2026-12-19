@@ -1,0 +1,21 @@
+# A task's city opens with its new workspace (`city_beside_task`, on by default; `pane_tabs`): its
+# code city in a pane right of its conversation, titled `City · <checkout>`, none behind it at
+# `opacity` 0.85. `started`: a new task from the box (⌘N). `filed`: a task filed and opened, not started.
+# The stand-in `claude` replays task-city/fixtures.
+{"tree":"repos/app","files":1500}
+{"cmd":"repo_add","path":"{ROOT}/repos/app"}
+{"until":"repos_bar.0"}
+{"cmd":"key","keys":"cmd-n","as":"user"}
+{"cmd":"key","keys":"r e c o r d space t h e space t a s k space f i l l space > a p p","as":"user"}
+{"cmd":"key","keys":"escape","as":"user"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"sleep_ms":6500}
+{"shot":"started"}
+{"cmd":"task_new","line":"tidy the parser >app"}
+{"cmd":"section","section":"tasks"}
+{"click":"task:2","at":[0.3,0.3]}
+{"settle":2000}
+{"shot":"filed"}
+{"cmd":"key","keys":"cmd-d","as":"user"}
+{"settle":900}
+{"shot":"terminal"}

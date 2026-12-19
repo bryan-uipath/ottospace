@@ -1,0 +1,21 @@
+# An agent that needs you on the code city: its task's agent reads f0, then asks to run
+# `git push` and waits. It stays over f0's building, its radar pinging on the roof (`radar`),
+# its beam and roof in the picture. The city is a workspace's the user made (`space:0`).
+{"tree": "repos/app", "files": 60}
+{"cmd": "repo_add", "path": "{ROOT}/repos/app"}
+{"until": "repos_bar.0"}
+{"cmd": "task_new", "line": "fix the login loop >app"}
+{"cmd": "section", "section": "tasks"}
+{"click": "task:1", "at": [0.3, 0.3]}
+{"click": "talk:talk-start"}
+{"cmd": "key", "keys": "cmd-shift-r", "as": "user"}
+{"cmd":"open_space","space":{"kind":"home"}}
+{"cmd":"key","keys":"cmd-t","as":"user"}
+{"cmd": "open_repo", "path": "{ROOT}/repos/app"}
+{"cmd": "close"}
+{"until": "city.agents.0.cone", "is": true, "timeout_ms": 30000}
+{"settle": 500}
+{"shot": "working"}
+{"until": "city.agents.0.needs", "is": true, "timeout_ms": 30000}
+{"settle": 600}
+{"shot": "radar"}

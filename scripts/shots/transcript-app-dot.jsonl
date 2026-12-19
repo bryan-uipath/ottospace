@@ -2,7 +2,8 @@
 # collapsed. The Zoom pane's header shows the red dot and Stop; the terminal's does not. A test
 # run hosts no window: `app_fixture` makes the app pane. Made-up apps and lines.
 {"env":{"OTTOSPACE_LISTEN_FIXTURE":"{ROOT}/fixture.jsonl","OTTOSPACE_LISTEN_APPS":"{ROOT}/apps.json"}}
-{"click":"top:new_workspace"}
+{"cmd":"open_space","space":{"kind":"home"}}
+{"cmd":"key","keys":"cmd-t","as":"user"}
 {"cmd":"key","keys":"cmd-d","as":"user"}
 {"cmd":"app_fixture","name":"zoom.us","user":true}
 {"cmd":"key","keys":"cmd-shift-r","as":"user"}

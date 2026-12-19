@@ -264,7 +264,7 @@ mod tests {
     const ROOT: &str = "/code/app";
 
     fn file(path: &str, status: Status, added: u32) -> File {
-        File { path: path.into(), from: None, status, added, removed: 1, binary: false }
+        File { path: path.into(), from: None, status, added, removed: 1, commits: 0, binary: false }
     }
 
     /// A review list of a listed checkout, its change read from `main`.

@@ -1,0 +1,24 @@
+# The transcript over the left rail (`pane_tabs`) as a section: the new-task box leaves it; pinned,
+# the drawer's ⌘⇧R folds the box alone and brings it back.
+# Made-up file and lines (transcript-idle's fixture), made-up tasks.
+{"env":{"OTTOSPACE_LISTEN_FIXTURE":"{REPO}/scripts/shots/transcript-idle/fixture.jsonl","OTTOSPACE_LISTEN_APPS":"{REPO}/scripts/shots/transcript-idle/apps.json"}}
+{"write":"home/transcripts/{DATE}-0930-zoom-us.md","text":"# Transcript: zoom.us, {DATE} 09:30\n\n- Started: {DATE} 09:30 (+00:00)\n- Ended: 10:12, 42 minutes\n- App: zoom.us (us.zoom.xos)\n- Microphone: off\n- Started by: you\n\n> Heard on this Mac.\n\n- 09:30:04 **them**: Morning, let's start with the release.\n"}
+{"click":"top:new_workspace"}
+{"cmd":"key","keys":"cmd-d","as":"user"}
+{"cmd":"type","pane":1,"text":"clear; echo build log\r"}
+{"cmd":"task_add","title":"Tidy the flaky upload test"}
+{"cmd":"key","keys":"cmd-shift-r","as":"user"}
+{"until":"state.transcripts.today.0"}
+{"cmd":"key","keys":"cmd-n","as":"user"}
+{"settle":500}
+{"shot":"box-floating"}
+{"cmd":"key","keys":"escape","as":"user"}
+{"click":"bar:pin"}
+{"cmd":"key","keys":"cmd-n","as":"user"}
+{"keys_typed":"Draft a release note"}
+{"cmd":"key","keys":"cmd-shift-r","as":"user"}
+{"settle":500}
+{"shot":"pinned-fold"}
+{"cmd":"key","keys":"cmd-shift-r","as":"user"}
+{"settle":500}
+{"shot":"pinned-unfold"}

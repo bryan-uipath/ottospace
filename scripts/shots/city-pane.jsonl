@@ -1,0 +1,19 @@
+# The code city as a pane (⌘E's Code city row; the palette's Code City too) beside a terminal at `opacity` 0.8: the city
+# is the pane's, so none is drawn a second time behind the terminal. `behind`: the tab before it.
+{"write":"home/settings.json","text":"{\"opacity\": 0.8}"}
+{"tree":"repos/app","files":1500}
+{"cmd":"repo_add","path":"{ROOT}/repos/app"}
+{"until":"repos_bar.0"}
+{"cmd":"open_repo","path":"{ROOT}/repos/app"}
+{"cmd":"type","pane":1,"text":"clear; for i in 1 2 3 4 5 6; do printf 'made-up line %s\\n' $i; done; printf 'done\\n'\r"}
+{"cmd":"wait","pane":1,"pattern":"^done$"}
+{"until":"city.picture","exists":true}
+{"settle":2000}
+{"shot":"behind"}
+{"cmd":"key","keys":"cmd-e c i t y","as":"user"}
+{"settle":800}
+{"shot":"picker"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"until":"city.picture","exists":true}
+{"settle":2000}
+{"shot":"pane"}

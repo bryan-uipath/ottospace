@@ -116,6 +116,9 @@ impl Workspace {
                     let split = Action::Split { axis: Axis::Right, kind: Kind::Terminal };
                     this.dispatch(split, this.input, window, cx);
                 })),
+                Hint::Web => row.on_click(cx.listener(|this, _, window, cx| {
+                    this.dispatch(Action::WebNew { axis: Axis::Right }, this.input, window, cx);
+                })),
                 // ⌘O's explorer: in the empty pane it is in, else beside the focused one.
                 Hint::Explorer => row.on_click(cx.listener(move |this, _, window, cx| {
                     if let Some(pane) = pane {

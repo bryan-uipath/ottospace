@@ -7,7 +7,9 @@ use std::ffi::c_void;
 use objc2::rc::Retained;
 use objc2::runtime::NSObject;
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
-use objc2_app_kit::{NSAlert, NSAlertFirstButtonReturn, NSControlStateValueOn, NSEvent, NSMenu, NSMenuItem, NSTextField, NSView};
+use objc2_app_kit::{
+    NSAlert, NSAlertFirstButtonReturn, NSControlStateValueOn, NSEvent, NSMenu, NSMenuItem, NSTextField, NSView,
+};
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 
 /// One row of the menu.
@@ -94,7 +96,8 @@ pub fn ask_name(title: &str, info: &str) -> Option<String> {
     alert.setInformativeText(&NSString::from_str(info));
     alert.addButtonWithTitle(&NSString::from_str("OK"));
     alert.addButtonWithTitle(&NSString::from_str("Cancel"));
-    let field = NSTextField::initWithFrame(NSTextField::alloc(mtm), NSRect::new(NSPoint::new(0., 0.), NSSize::new(240., 24.)));
+    let field =
+        NSTextField::initWithFrame(NSTextField::alloc(mtm), NSRect::new(NSPoint::new(0., 0.), NSSize::new(240., 24.)));
     alert.setAccessoryView(Some(&field));
     alert.window().setInitialFirstResponder(Some(&field));
     let answer = alert.runModal();

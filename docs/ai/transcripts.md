@@ -22,7 +22,7 @@ video player. Not built. Nothing here was recorded: see [Feasibility](#feasibili
    meeting ends (§1b); never because a client asked. A client's `close` of the source pane is
    refused while it is on.
 2. **Nothing leaves the Mac.** Audio and text go to no network, no cloud recognizer. No model
-   is fetched but by the user's own start: Apple's by the system, Whisper's (§3a) by ottospace
+   is fetched but by the user's own start: Apple's by the system, Whisper's (§3a) and Parakeet's (§3b) by ottospace
    from a fixed list, its SHA-256 checked (owner, 2026-12-10: "download on user click"). A recognizer that may use a server (`SFSpeechRecognizer` without
    `requiresOnDeviceRecognition`) is never used.
 3. **Always shown while on.** The menu bar's dot always (from slice 2, where real audio
@@ -219,7 +219,7 @@ Permissions:
   if one were asked for.
 
 macOS versions: SCK audio 13.0, `captureMicrophone` 15.0, `SpeechAnalyzer` 26.0. The bundle's
-`LSMinimumSystemVersion` stays 14.0: below 26 the feature is absent (no button, no command), and
+`LSMinimumSystemVersion` is 15.0: below 26 the feature is absent (no button, no command), and
 the Features list says "needs macOS 26".
 
 Rejected:
@@ -253,7 +253,7 @@ setting overrides it. If its assets are not installed, Start says so and offers 
 click, once; that is the OS's own model store, not ottospace sending audio anywhere.
 
 **Fallback: none in v1** (below macOS 26 the feature is absent). If the owner needs a language
-`SpeechTranscriber` lacks, or macOS 14–15: whisper.cpp with a model file the user places
+`SpeechTranscriber` lacks, or macOS 15: whisper.cpp with a model file the user places
 (`transcripts_whisper_model`), never downloaded by ottospace. `SFSpeechRecognizer` is rejected:
 on device it covers fewer languages than `SpeechTranscriber` here (measured), and is dictation,
 not long-form.
@@ -264,12 +264,18 @@ crate already builds its own Swift bridge, behind a C ABI: `listen_new(locale) -
 (`text`, `start`, `end`, `final`). Audio conversion (SCK's 16 kHz Float32 to the analyzer's
 `bestAvailableAudioFormat`, measured as 16 kHz mono Int16) is done in Swift with `AVAudioConverter`.
 The build checks the SDK is 26 or later and builds a stub that says "unavailable" otherwise, so
-CI on an older Xcode still builds. The package targets macOS 14 and guards every Speech call with
-`#available(macOS 26, *)`, so the new symbols are weak-linked and the binary still launches on 14
-(checked in slice 2: `otool -l` shows Speech.framework as `LC_LOAD_WEAK_DYLIB`; it is on 14 too,
+CI on an older Xcode still builds. The package targets macOS 15 and guards every Speech call with
+`#available(macOS 26, *)`, so the new symbols are weak-linked and the binary launches below 26
+(checked on 14 in slice 2: `otool -l` shows Speech.framework as `LC_LOAD_WEAK_DYLIB`; it is on 14 too,
 for `SFSpeechRecognizer`). The shell reads the OS version once and sends `ListenAvailable { on }`
 (`System`): the core, which has no system data, then shows or hides the feature's controls. Rejected: a separate helper executable (the bundle ships only
 the `ottospace` binary); objc2 bindings (there are none for a Swift-only API).
+
+A transcript's recogniser, and the status and install before it, run in a child: the same
+binary, `ottospace speech-helper` (`speech_helper.rs`), Float32 LE on its stdin, JSON lines on its
+stdout. A process up for hours can read the model as not installed while a new one reads it
+installed (2026-12-03 and 12-14, after macOS re-targeted its model catalog); a child per start
+reads it fresh, so no restart is needed. Dictation's recogniser still runs in the app.
 
 ## 3a. Whisper (built, `whisper` flag)
 
@@ -292,6 +298,34 @@ voice and transcribing app windows". Speaker detection waits for a later slice.
   downloads none.
 - Measured 2026-12-10 (M-series, `base.en`, `say`'s sentence at 48 kHz): heard right, its lines
   within 0.4 s of the input's end, model cold; 0.1 s warm.
+
+## 3b. Parakeet (built, `parakeet` flag)
+
+From FluidVoice (fluidvoice.com, GPL-3.0, no API for other apps): its engine, not the app.
+
+- **Choice**: Parakeet while the `parakeet` flag is on and settings say
+  `"speech": {"engine": "parakeet"}`; Apple's otherwise (`speech::engine`).
+- **Runtime**: NVIDIA's Parakeet TDT v3 (25 European languages, punctuation), by FluidAudio 0.18.6
+  (Apache-2.0, CoreML on the Neural Engine) in the Swift shim (`ottospace_mac::parakeet`), ASR only.
+  It loads its folder alone (`AsrModels.loadLocal`): FluidAudio's downloader is never called. It
+  is Whisper's worker with Parakeet's decoder (`parakeet.rs`): the same steps, pauses and cuts, a
+  segment a sentence (FluidAudio's word times), so a line cut at 20 s keeps its last sentence for
+  the rest of its words. Under 300 ms is padded with silence. A build before Swift 6.2 has a stub:
+  choosing Parakeet there says so before any download. Each file's SHA-256 is checked before the
+  first load (once a run): one that differs is removed for the next start to fetch. A cold model
+  loads before the capture or the mic opens: a transcript waits for it and checks it was not
+  stopped meanwhile; a dictation's press that finds it cold starts its load and says so. Its log
+  event (`parakeet_failed`) carries the model's name alone: an error may name a path.
+- **Model**: `speech::PARAKEET`, 20 files (632 MB) at one commit of
+  `FluidInference/parakeet-tdt-0.6b-v3-coreml`, each downloaded and its SHA-256 checked as Whisper's
+  (`model_files.rs`), into `<home>/models/parakeet-tdt-0.6b-v3`. Loaded once, kept. Its encoder is
+  `Encoder_v2` (`.int8V2`): the default `Encoder` corrupts tokens in some contexts (FluidAudio
+  #760); one left from an earlier build is removed before any download.
+- **Build**: Swift 6.2 (`Package@swift-6.2.swift`, for FluidAudio's traits); an older toolchain
+  builds a stub that says so.
+- Measured 2026-12-17 (M-series, `say`'s sentence at 48 kHz): heard right, punctuated, its final
+  0.6 s after the input's end; model load 16 s cold (CoreML compiles), 0.3 s warm; a 6 s clip
+  decodes in 60 ms.
 
 ## 4. Model
 
@@ -586,7 +620,7 @@ Test-only, under `OTTOSPACE_E2E` (`control::test_refusal`, documented in CLAUDE.
    menu-bar status item, the first-use explanation and the start reminder, the asset install
    offer; the e2e-apps test; heard lines on a fixed tick, so `frame.seq` says nothing (§4). Evidence: a recording of a canary's made-up speech, and the file it
    wrote.
-3. **The mic.** `captureMicrophone`, `them`/`me`, the Microphone permission and usage key.
+3. **The mic.** In (2026-12-18): `transcribe_mic` (default on, the owner's call), dictation's `Mic` (AVAudioEngine's input, not SCK's `captureMicrophone`) to a second recogniser, its lines `me`. No toggle in the drawer yet. The mic denied, gone or failed: `ListenMicLost`, a `*microphone off*` line, the header off at the end, a toast; the app's lines go on. Between meetings (a session ended) `me` lines begin no file: only `them` do, so the room is not transcribed.
 4. **App rules and meeting detection.** `transcribe` rules (`button`, `mic`, `meeting`, `start`),
    `identifier` in `rules::Facts`, the built-in Zoom rule, §1b's signals and the stop with its
    notice, the offer with `Always for Zoom`, **auto start**, episodes. Auto belongs here: it is only

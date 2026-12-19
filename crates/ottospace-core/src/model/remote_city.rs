@@ -222,8 +222,15 @@ mod tests {
 
     fn read_change(m: &mut Model) {
         let asked = m.changes_asked().first().map(|(_, bases, _)| bases.to_vec()).unwrap_or_default();
-        let file =
-            |path: &str, status| File { path: path.into(), from: None, status, added: 1, removed: 0, binary: false };
+        let file = |path: &str, status| File {
+            path: path.into(),
+            from: None,
+            status,
+            added: 1,
+            removed: 0,
+            commits: 0,
+            binary: false,
+        };
         let files = vec![file("src/main.rs", Status::Modified), file("README.md", Status::Added)];
         let read = Action::ReviewListed {
             root: "/code/app".into(),

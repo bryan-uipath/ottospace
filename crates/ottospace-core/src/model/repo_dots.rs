@@ -141,7 +141,7 @@ impl Model {
     /// Only listed checkouts keep a read, and only while the Repos section is open: one removed
     /// mid-pulse stops; on its next opening a commit made while it was closed does not pulse.
     pub(crate) fn heads_listed(&mut self) {
-        if self.sidebar != Some(super::Section::Repos) {
+        if self.sidebar() != Some(super::Section::Repos) {
             return self.heads.clear();
         }
         let heads = std::mem::take(&mut self.heads);
@@ -252,7 +252,7 @@ mod tests {
         assert_eq!(dot(&m, WT), (Activity::NeedsYou, Some(4)), "the first that needs you, by priority");
         m.tasks.list[3].state = State::Done;
         assert_eq!(dot(&m, WT), (Activity::NeedsYou, Some(3)));
-        m.tasks.list[2].snoozed_until = Some(10);
+        m.tasks.list[2].later = Some(crate::later::Later::back_at(10));
         assert_eq!(dot(&m, WT), (Activity::Working, Some(2)), "a snoozed task does not need you now");
     }
 

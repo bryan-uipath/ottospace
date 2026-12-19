@@ -12,6 +12,7 @@
 {"settle":500}
 {"shot":"needs-you"}
 {"click":"talk:talk-snooze"}
+{"click":"row-menu:0"}
 {"section":"tasks"}
 {"settle":300}
 {"shot":"snoozed"}

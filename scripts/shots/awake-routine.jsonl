@@ -1,0 +1,11 @@
+# Stay awake's Auto with a routine armed (`awake`, `routines` flags): a made-up cron every 30
+# minutes, armed by the user's click; no agent works. The ☕ and its menu say what it holds for.
+{"cmd":"split","kind":"empty"}
+{"cmd":"section","section":"routines"}
+{"until":"routines_bar.rows","len":1}
+{"click":"routine-arm:0"}
+{"until":"routines_bar.rows.0.armed","is":"on"}
+{"settle":1000}
+{"click":"status:awake"}
+{"until":"row_menu.items","len":6}
+{"shot":"menu"}

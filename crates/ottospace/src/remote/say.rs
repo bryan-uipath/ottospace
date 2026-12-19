@@ -3,9 +3,19 @@
 //! a device as strong as the user, else with no tools; `ottospace_agents::say`) answers off the main thread, and the core checks its decision
 //! (`remote_say_decide`). The transport then carries it out as the device's own request. In a test
 //! run, the stand-in `OTTOSPACE_SAY` names answers, or none. Neither words nor answer are logged.
+//!
+//! With `say_warm` on, a say with no tools goes to one process kept between says (`Kept`), the
+//! dispatcher's model with no tools; one with tools starts its own, to keep its job. Each say a line in,
+//! its answer a line out, the says before it still in its context. Started again after
+//! `KEPT_SAYS` says, `KEPT_IDLE`, or another model, grants or token; a say it fails goes to a
+//! router started for it, as with the flag off. In a test run its stand-in is `OTTOSPACE_SAY_WARM`.
 
-use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
-use std::time::Instant;
+use std::io::{BufRead, BufReader, Write};
+use std::process::{Child, Stdio};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
+use std::sync::mpsc::{Receiver, Sender};
+use std::time::{Duration, Instant};
 
 use gpui::{Context, Window};
 use ottospace_core::model::remote_say;
@@ -14,7 +24,7 @@ use ottospace_remote::server::{Ask, Call, ROUTE_TIMEOUT, Reply};
 use serde_json::json;
 
 use crate::Workspace;
-use crate::dictate_card::{answer, one_shot_answer};
+use crate::dictate_card::{Fresh, Job, answer, dispatcher_answer, in_folder, one_shot_answer, stand_in_answer};
 use ottospace_core::agents::OneShot;
 
 /// A router runs: another `say` is refused at once, never queued.
@@ -29,22 +39,171 @@ impl Drop for Routing {
     }
 }
 
+/// The most says one kept router answers: its context grows with each.
+const KEPT_SAYS: u32 = 20;
+/// A kept router nobody asked for this long is ended.
+const KEPT_IDLE: Duration = Duration::from_secs(600);
+
+/// Counts each time the kept router was unwanted (`sweep`): one started before is never kept on.
+static UNWANTED: AtomicU64 = AtomicU64::new(0);
+
+/// The kept router: its process (a group of its own), and what it was started for.
+struct Kept {
+    child: Child,
+    /// Its stdin, written on a thread of its own: a router that reads nothing holds no say up.
+    asks: Sender<String>,
+    lines: Receiver<String>,
+    unwanted: u64,
+    /// The model, the grants and the token it was started under: another, and its context
+    /// (titles, conversation rows) is no longer this device's to hear from.
+    key: String,
+    says: u32,
+    asked: Instant,
+    /// The empty folder it runs from, removed after it ends (`Drop` runs before the fields').
+    _folder: Option<Fresh>,
+}
+
+static KEPT: Mutex<Option<Kept>> = Mutex::new(None);
+
+impl Drop for Kept {
+    fn drop(&mut self) {
+        // SAFETY: a signal to the group this child leads.
+        unsafe { libc::kill(-(self.child.id() as libc::pid_t), libc::SIGKILL) };
+        let _ = self.child.wait();
+    }
+}
+
+impl Kept {
+    /// Run by the dispatcher `by` (`Model::dispatcher`), as a say's router started for it is.
+    fn start(key: &str, by: &OneShot) -> Result<Kept, String> {
+        use std::os::unix::process::CommandExt;
+        let unwanted = UNWANTED.load(SeqCst);
+        let (mut command, folder) = if std::env::var_os("OTTOSPACE_E2E").is_some() {
+            let stand_in = std::env::var("OTTOSPACE_SAY_WARM").map_err(|_| "no kept router in a test run")?;
+            (crate::task_names::stand_in_for(stand_in, by), None)
+        } else {
+            let argv = ottospace_agents::say::kept(&by.model).ok_or("the dispatcher's model is no model")?;
+            let empty = Fresh::new("ottospace-say")?;
+            (in_folder(&argv, "ottospace-say", &empty.0)?, Some(empty))
+        };
+        command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).process_group(0);
+        let mut child = command.spawn().map_err(|why| format!("the router did not start: {why}"))?;
+        let (stdin, stdout) = (child.stdin.take(), child.stdout.take());
+        let (send, lines) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for line in stdout.into_iter().flat_map(|stdout| BufReader::new(stdout).lines()).map_while(Result::ok) {
+                if send.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        let (asks, asked) = std::sync::mpsc::channel::<String>();
+        std::thread::spawn(move || {
+            let Some(mut stdin) = stdin else { return };
+            for line in asked {
+                if writeln!(stdin, "{line}").and_then(|()| stdin.flush()).is_err() {
+                    break;
+                }
+            }
+        });
+        Ok(Kept { child, asks, lines, unwanted, key: key.into(), says: 0, asked: Instant::now(), _folder: folder })
+    }
+
+    /// Still the router for `key`: alive, not full, not idle too long.
+    fn fits(&self, key: &str) -> bool {
+        // Asked without reaping it: until `Drop` reaps it, its id names no other group.
+        let id = self.child.id() as libc::id_t;
+        // SAFETY: `info` is a zeroed `siginfo_t` that `waitid` writes into; `WNOWAIT` leaves it unreaped.
+        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+        let waited = unsafe { libc::waitid(libc::P_PID, id, &mut info, libc::WEXITED | libc::WNOHANG | libc::WNOWAIT) };
+        let alive = waited == 0 && info.si_pid == 0;
+        let wanted = self.unwanted == UNWANTED.load(SeqCst);
+        alive && wanted && self.key == key && self.says < KEPT_SAYS && self.asked.elapsed() < KEPT_IDLE
+    }
+
+    /// Its answer to `input`, by `gives_up`.
+    fn ask(&mut self, input: &str, gives_up: Instant) -> Result<String, String> {
+        self.asks.send(ottospace_agents::say::turn(input)).map_err(|_| "the router ended")?;
+        loop {
+            // Checked each line: a router that writes without end still gives up on time.
+            if Instant::now() >= gives_up {
+                return Err("the router took too long".into());
+            }
+            let left = gives_up.saturating_duration_since(Instant::now());
+            let line = self.lines.recv_timeout(left).map_err(|_| "the router took too long, or ended")?;
+            if let Some(answer) = ottospace_agents::say::answered(&line) {
+                (self.says, self.asked) = (self.says + 1, Instant::now());
+                return answer;
+            }
+        }
+    }
+}
+
+/// The kept router's answer to `input`, one started if none fits `key`. A failure ends it.
+fn route_kept(input: &str, key: &str, by: &Result<OneShot, String>, gives_up: Instant) -> Result<String, String> {
+    let by = by.as_ref().map_err(Clone::clone)?;
+    // What a router started for the say needs is left over: one this fails still answers in time.
+    let until = gives_up.checked_sub(crate::dictate_card::TIMEOUT).filter(|until| *until > Instant::now());
+    let until = until.ok_or("no time left for the kept router")?;
+    let mut kept = KEPT.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut router = match kept.take().map(|router| (router.fits(key), router)) {
+        Some((true, router)) => router,
+        _ => Kept::start(key, by)?,
+    };
+    let answer = router.ask(input, until);
+    // Unwanted meanwhile (the flag or the listener went): ended, its context with it.
+    if answer.is_ok() && router.unwanted == UNWANTED.load(SeqCst) {
+        *kept = Some(router);
+    }
+    answer
+}
+
+/// Ends the kept router at quit: its process and folder do not outlive the app.
+pub(super) fn quit() {
+    sweep(false);
+}
+
+/// Ends the kept router when it is no longer wanted (`on`: the flags and a listener) or idle.
+pub(super) fn sweep(on: bool) {
+    // One at work now is not kept on either (`route_kept`).
+    if !on {
+        UNWANTED.fetch_add(1, SeqCst);
+    }
+    if let Ok(mut kept) = KEPT.try_lock()
+        && kept.as_ref().is_some_and(|router| !on || router.asked.elapsed() >= KEPT_IDLE)
+    {
+        *kept = None;
+    }
+}
+
 /// The router's raw answer to `input`, from the dispatcher `by` in `mode` (`--permission-mode`).
 /// Waits: off the main thread.
 /// `tools`: the user's rules apply (`as_a_task`), else none (`no_tools`).
-fn route(input: &str, by: Result<OneShot, String>, mode: Option<&str>, tools: bool) -> Result<String, String> {
+/// With tools, its job too when one ran (`dispatcher_answer`).
+fn route(
+    input: &str,
+    by: Result<OneShot, String>,
+    mode: Option<&str>,
+    tools: bool,
+) -> Result<(String, Option<Job>), String> {
     let by = by?;
     if std::env::var_os("OTTOSPACE_E2E").is_some() {
         let stand_in = std::env::var("OTTOSPACE_SAY").map_err(|_| "no router in a test run")?;
-        return answer(crate::task_names::stand_in_for(stand_in, &by), input);
+        let command = crate::task_names::stand_in_for(stand_in, &by);
+        return if tools { stand_in_answer(command, input) } else { answer(command, input).map(|out| (out, None)) };
     }
     let system = ottospace_agents::say::SYSTEM;
-    let argv = match tools {
-        true => ottospace_agents::translate::as_a_task(&by.model, system, mode),
-        false => ottospace_agents::translate::no_tools(&by.model, system),
-    };
-    let argv = argv.ok_or("the dispatcher's model is no model")?;
-    one_shot_answer(argv, input, "ottospace-say")
+    match tools {
+        true => {
+            let argv = ottospace_agents::translate::as_a_task(&by.model, system, mode);
+            dispatcher_answer(argv.ok_or("the dispatcher's model is no model")?, input, "ottospace-say")
+        }
+        false => {
+            let argv = ottospace_agents::translate::no_tools(&by.model, system);
+            one_shot_answer(argv.ok_or("the dispatcher's model is no model")?, input, "ottospace-say")
+                .map(|out| (out, None))
+        }
+    }
 }
 
 /// `reply` with the words beside it, so the device keeps them: added before the gate, never after.
@@ -80,6 +239,8 @@ impl Workspace {
         let input = self.model.remote_say_input(&text, &context, grants, &|row| super::hidden(row, token));
         let reply = call.reply;
         let (by, mode) = (self.model.dispatcher(false), self.model.dispatcher_mode().flag());
+        // The kept router's key: what its context was gathered under.
+        let warm = self.on(ottospace_core::features::Feature::SayWarm).then(|| format!("{by:?} {grants:?} {token}"));
         // Tools only for a device as strong as the user (it may start and steer agents), and never
         // for a preview: a proposal acts on nothing.
         let tools = grants.control && grants.start && !propose;
@@ -91,10 +252,27 @@ impl Workspace {
                     if Instant::now() >= gives_up {
                         return Err("the device stopped waiting".into());
                     }
-                    route(&input, by, mode, tools)
+                    // A say with no tools goes to the kept router; one it fails, to one started for it.
+                    match warm.filter(|_| !tools).map(|key| route_kept(&input, &key, &by, gives_up)) {
+                        Some(Ok(answer)) => Ok((answer, None)),
+                        Some(Err(_)) if Instant::now() >= gives_up => Err("the device stopped waiting".into()),
+                        _ => route(&input, by, mode, tools),
+                    }
                 })
                 .await;
-            let _ = this.update_in(cx, |this, _, _| {
+            let _ = this.update_in(cx, |this, window, cx| {
+                let (answer, job) = match answer {
+                    Ok((answer, job)) => (Ok(answer), job),
+                    Err(why) => (Err(why), None),
+                };
+                // Words or a note holding the device's pass are kept nowhere: neither title nor session.
+                let token = this.remote.running.as_ref().map_or("", |running| running.token.as_str());
+                let said = format!("{text}\n{}", context.note.as_deref().unwrap_or_default());
+                match job {
+                    Some(job) if super::hidden(&said, token) != said => job.dropped(),
+                    Some(job) => drop(this.dispatch(job.filed(&text), Origin::System, window, cx)),
+                    None => {}
+                }
                 // Through the replies' one gate: the words may hold a live pass.
                 let routed = this.remote_routed(answer, &text, &context, propose);
                 this.remote.answer(&reply, with_words(routed, &text));

@@ -88,6 +88,14 @@ const CALLS: Array<(client: Client) => Promise<unknown>> = [
       paths: ["/src/export"],
       skills: ["code-review"],
     }),
+  (c) => c.paneFocus({ panes: [1, 2] }),
+  (c) => c.taskDecision({
+    question: "Ship now?",
+    why: "A check failed",
+    recommend: "Wait",
+    options: ["Wait", "Ship"],
+    critical: true,
+  }),
   (c) => c.taskSetState({ id: 1, state: "running" }),
   (c) => c.taskSnooze({ id: 1, seconds: 3600 }),
   (c) => c.taskHold({ id: 1 }),
@@ -111,6 +119,8 @@ const CALLS: Array<(client: Client) => Promise<unknown>> = [
   (c) => c.captureStart({ pane: 1 }),
   (c) => c.bugStart(),
   (c) => c.citySpin(),
+  (c) => c.authAnswer({ ok: true }),
+  (c) => c.appActivated(),
   (c) => c.typingTime({ full: true, busy: true }),
   (c) => c.cityUnder({ pane: 1, opacity: 0.85 }),
   (c) =>
@@ -206,6 +216,7 @@ const CALLS: Array<(client: Client) => Promise<unknown>> = [
       areas: [{ name: "Login rewrite", projects: ["atlas"] }, { name: "Hiring" }],
       provenance: { path: "~/notes/weekly/2026-w48.md", lines: [5, 9], quote: "- Login rewrite" },
     }),
+  (c) => c.cityFocus({ pane: 3, path: "src", trail: "src/app.rs\nsrc/map.rs" }),
   (c) => c.workspace({ pane: 3 }),
   (c) => c.marks(),
   (c) => c.markAdd({ pane: 1, name: "notes", key: "n" }),
@@ -217,7 +228,7 @@ const CALLS: Array<(client: Client) => Promise<unknown>> = [
 ];
 
 /** Not requests: the connection's own methods. */
-const NOT_REQUESTS = ["constructor", "disconnect", "send", "over", "snapshot"];
+const NOT_REQUESTS = ["constructor", "disconnect", "send", "over", "snapshot", "waitForReply"];
 
 /** Keeps each line the client sends, and refuses it. */
 async function record(): Promise<string[]> {

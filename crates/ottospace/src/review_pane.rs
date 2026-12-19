@@ -48,7 +48,7 @@ impl Reader {
         let (done, reads) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             for job in inbox {
-                let (base, files, cut) = read(&job.root, &job.bases, job.head.as_deref(), &job.roots);
+                let (base, files, cut) = read_change(&job.root, &job.bases, job.head.as_deref(), &job.roots, true);
                 let read = Read { root: job.root, asked: job.bases, head: job.head, base, files, cut };
                 if done.send(read).is_err() {
                     return;
@@ -68,6 +68,16 @@ pub(crate) fn read(
     bases: &[String],
     head: Option<&str>,
     roots: &[String],
+) -> (Option<String>, Option<Vec<File>>, bool) {
+    read_change(root, bases, head, roots, false)
+}
+
+fn read_change(
+    root: &str,
+    bases: &[String],
+    head: Option<&str>,
+    roots: &[String],
+    count_commits: bool,
 ) -> (Option<String>, Option<Vec<File>>, bool) {
     let Some(top) = crate::explorer_pane::listed_top(root, roots) else { return (None, None, false) };
     let has = |base: &str| {
@@ -93,10 +103,41 @@ pub(crate) fn read(
     diff.args(["diff", "--no-color", "--no-ext-diff", "--no-textconv", "-M", "--raw", "--numstat", "-z"]);
     // `--`: a base that is also a folder's name is still the base.
     diff.args(["--merge-base", &from, &head, "--"]);
-    let files = match crate::child::run(diff, DIFF_TIME, DIFF_BYTES) {
+    let mut files = match crate::child::run(diff, DIFF_TIME, DIFF_BYTES) {
         Ok(said) if said.ok && (said.out.len() as u64) < DIFF_BYTES => Some(parse_change(&said.out)),
         _ => None,
     };
+    // One bounded local log per comparison. A missing log still leaves the net diff.
+    if count_commits && let Some((files, _)) = files.as_mut().filter(|(files, _)| !files.is_empty()) {
+        let mut log = crate::child::git_read(&top);
+        log.env("GIT_NO_LAZY_FETCH", "1");
+        log.args([
+            "log",
+            "--no-show-signature",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-merges",
+            "--no-renames",
+            "--format=",
+            "--name-only",
+            "-z",
+        ])
+        .arg(format!("{from}..{head}"))
+        .arg("--");
+        if let Ok(said) = crate::child::run(log, Duration::from_secs(1), DIFF_BYTES)
+            && said.ok
+            && (said.out.len() as u64) < DIFF_BYTES
+        {
+            let mut counts: std::collections::HashMap<_, _> =
+                files.iter_mut().map(|f| (f.path.as_str(), &mut f.commits)).collect();
+            for path in said.out.split_terminator('\0') {
+                if let Some(n) = counts.get_mut(path) {
+                    **n += 1;
+                }
+            }
+        }
+    }
     let cut = files.as_ref().is_some_and(|(_, cut)| *cut);
     (Some(base.clone()), files.map(|(files, _)| files), cut)
 }
@@ -392,6 +433,8 @@ mod tests {
         std::fs::write(top.join("b.rs"), "new\n").expect("a new file");
         git(&["add", "."]);
         git(&["commit", "-q", "-m", "two"]);
+        std::fs::write(top.join("a.rs"), "one\nthree\n").unwrap();
+        git(&["commit", "-qam", "edit again"]);
         // A commit on the base since: not the branch's change.
         git(&["checkout", "-q", "develop"]);
         std::fs::write(top.join("c.rs"), "theirs\n").expect("theirs");
@@ -401,13 +444,14 @@ mod tests {
         let roots = vec![top.to_string_lossy().into_owned()];
         let root = &roots[0];
         let bases: Vec<String> = ["origin/develop", "develop", "main"].map(String::from).to_vec();
-        let (base, files, cut) = read(root, &bases, None, &roots);
+        let (base, files, cut) = read_change(root, &bases, None, &roots, true);
         let said = |files: Option<Vec<File>>| -> Vec<(String, Status, u32)> {
             files.unwrap_or_default().into_iter().map(|f| (f.path, f.status, f.added)).collect()
         };
         let want: [(String, Status, u32); 2] =
             [("a.rs".into(), Status::Modified, 1), ("b.rs".into(), Status::Added, 1)];
         assert_eq!(base.as_deref(), Some("develop"));
+        assert_eq!(files.as_ref().unwrap().iter().map(|f| f.commits).collect::<Vec<_>>(), [2, 1]);
         assert_eq!(said(files), want);
         assert!(!cut);
         assert_eq!(read(root, &bases, None, &[]), (None, None, false), "not listed");
@@ -417,6 +461,7 @@ mod tests {
         let feature = out.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
         git(&["checkout", "-q", "develop"]);
         let (base, files, _) = read(root, &bases, Some(&feature), &roots);
+        assert!(files.as_ref().unwrap().iter().all(|f| f.commits == 0));
         assert_eq!((base.as_deref(), said(files)), (Some("develop"), want.to_vec()));
         let lacking = "0".repeat(40);
         let said = Some("origin/develop".to_string());

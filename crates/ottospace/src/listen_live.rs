@@ -1,6 +1,7 @@
 //! A transcript's real sound: the source pane's app's audio by ScreenCaptureKit
-//! (`ottospace_mac::app_audio`), fed to the recogniser the settings choose (`ear.rs`): Apple's
-//! on-device one (`ottospace_mac::speech`), or Whisper (`whisper.rs`).
+//! (`ottospace_mac::app_audio`), and with `transcribe_mic` the user's microphone
+//! (`ottospace_mac::mic`, its lines `me`), each fed to its own recogniser the settings choose (`ear.rs`):
+//! Apple's on-device one (`ottospace_mac::speech`), Whisper (`whisper.rs`) or Parakeet (`parakeet.rs`).
 //! What the recogniser says and the sound's level wait here, on SCK's and the recogniser's
 //! threads, until the shell's next frame takes them (`listen.rs`): lines in its fixed-tick batch,
 //! the level for the meter alone.
@@ -8,16 +9,18 @@
 //! In a test run only the app `OTTOSPACE_HOST_ONLY` names (the canary) is ever heard, and the
 //! speech model is never downloaded.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use ottospace_core::listen::{Heard, Speaker};
+use ottospace_core::listen::{Heard, MicLost, Speaker};
 use ottospace_mac::app_audio::{self, AppAudio};
+use ottospace_mac::mic::{Mic, NotOpened};
 use ottospace_mac::speech::{self, Status};
 
+use crate::dictate_live::Fed;
 use crate::ear::{Ear, Recogniser};
-use crate::{event_log, listen_meter, whisper};
+use crate::{event_log, listen_meter, speech_helper};
 
 /// How often the log counts what the stream gave; no sound in the first, from an app that was
 /// playing, is a `listen_quiet`.
@@ -33,6 +36,8 @@ pub(crate) struct Taken {
     pub(crate) level: Option<f32>,
     /// Why the sound stopped coming, if it did.
     pub(crate) failed: Option<String>,
+    /// Why the mic stopped being heard, if it did: the app's lines go on.
+    pub(crate) mic_lost: Option<MicLost>,
 }
 
 /// The streams of one run (a start or a resume): its times count from 0.
@@ -41,6 +46,8 @@ pub(crate) struct Live {
     /// Dropped first: no more samples, then the recogniser's input ends.
     audio: Arc<AppAudio>,
     _recogniser: Arc<Recogniser>,
+    /// The user's voice, its own recogniser: closed before it (field order).
+    _mic: Option<(Mic, Arc<Recogniser>)>,
     counts: Arc<Counts>,
     /// When `counts` were last logged, and whether they ever were.
     counted: (Instant, bool),
@@ -97,14 +104,15 @@ pub(crate) fn available() -> Option<bool> {
 
 /// The model is ready, or why not: `Ok(false)` when it must be downloaded first. Off the main thread.
 pub(crate) fn ready(ear: Ear) -> Result<bool, String> {
-    if let Ear::Whisper(model) = ear {
-        let present = whisper::present(model);
+    if let Some(files) = ear.files() {
+        let present = files.present();
         if std::env::var_os("OTTOSPACE_E2E").is_some() && !present {
-            return Err("the whisper model is not here (a test run downloads none)".into());
+            return Err(files.not_here());
         }
         return Ok(present);
     }
-    let status = speech::status(None);
+    // A new process's answer: this one's can go stale (`speech_helper`).
+    let status = speech_helper::status()?;
     event_log::event("speech_ready", process_fields(serde_json::json!({ "status": format!("{status:?}") })));
     match status {
         Status::Installed => Ok(true),
@@ -121,43 +129,33 @@ pub(crate) fn ready(ear: Ear) -> Result<bool, String> {
     }
 }
 
-/// Asks the system to download the model (Whisper's: downloads it), and waits for it. Off the main thread.
+/// Asks the system to download the model (Whisper's or Parakeet's: downloads it), and waits for it. Off the main thread.
 pub(crate) fn install(ear: Ear) -> Result<(), String> {
-    if let Ear::Whisper(model) = ear {
-        return whisper::download(model);
+    if let Some(files) = ear.files() {
+        return crate::model_files::download(&files);
     }
-    let (send, receive) = std::sync::mpsc::channel();
-    speech::install(None, move |done| {
-        let _ = send.send(done);
-    });
-    receive.recv().map_err(|_| "the download did not answer".to_string())?
+    speech_helper::install()
 }
 
 impl Live {
-    /// Hears the app of `pid`: its audio to the recogniser. Off the main thread: both wait on the system.
-    pub(crate) fn start(pid: i32, ear: Ear) -> Result<Live, String> {
+    /// Hears the app of `pid`: its audio to the recogniser; with `mic`, the user's microphone to a
+    /// second one. Off the main thread: both wait on the system.
+    pub(crate) fn start(pid: i32, ear: Ear, mic: bool) -> Result<Live, String> {
         let taken = Arc::new(Mutex::new(Taken::default()));
-        let into = taken.clone();
         let counts = Arc::new(Counts::default());
-        let said_counts = counts.clone();
-        let heard = move |said: speech::Heard| {
-            let Ok(mut taken) = into.lock() else { return };
-            match said {
-                speech::Heard::Line { text, start_ms, is_final, .. } => {
-                    if is_final {
-                        said_counts.lines.fetch_add(1, Ordering::Relaxed);
-                    }
-                    taken.lines.push(Heard { from: Speaker::Them, start_ms, text, is_final })
-                }
-                speech::Heard::Failed(why) => taken.failed = Some(format!("the recogniser: {why}")),
-                speech::Heard::Finished => {}
-            }
-        };
         let rate = f64::from(app_audio::RATE);
-        let log = |why: speech::NotStarted| {
-            event_log::event("listen_failed", process_fields(serde_json::json!({ "why": why.code() })));
+        let log = |why: String| {
+            event_log::event("listen_failed", process_fields(serde_json::json!({ "why": why })));
         };
-        let recogniser = Recogniser::new(ear, rate, heard, log)?;
+        // The mic first: its permission's question waits, and would shift the app's clock.
+        let (mic_began, shift) = (Instant::now(), Arc::new(AtomicU64::new(0)));
+        // The mic failing keeps the app's lines: the core is told, the transcript goes on without `me`.
+        let mic = mic.then(|| hear_mic(ear, taken.clone(), counts.clone(), shift.clone())).and_then(|mic| {
+            let lost = |why: &MicLost| lose_mic(&taken, *why);
+            mic.inspect_err(lost).ok()
+        });
+        let heard = said(Speaker::Them, taken.clone(), counts.clone(), Arc::default());
+        let recogniser = Recogniser::apart(ear, rate, heard, log)?;
         let recogniser = Arc::new(recogniser);
         let (into, fed) = (taken.clone(), recogniser.clone());
         let counted = counts.clone();
@@ -181,7 +179,10 @@ impl Live {
         let audio = AppAudio::start(pid, samples, stopped)?;
         log_start(&audio);
         let (audio, began) = (Arc::new(audio), Instant::now());
-        Ok(Live { taken, audio, _recogniser: recogniser, counts, counted: (began, false), refreshed: began })
+        // `me`'s clock started this much before `them`'s: its lines count from the app's start.
+        shift.store(began.saturating_duration_since(mic_began).as_millis() as u64, Ordering::Relaxed);
+        let counted = (began, false);
+        Ok(Live { taken, audio, _recogniser: recogniser, _mic: mic, counts, counted, refreshed: began })
     }
 
     /// On the transcript's tick: every `COUNTS`, logs what the stream gave, and after the first
@@ -213,9 +214,89 @@ impl Live {
         self.taken.lock().map(|mut taken| std::mem::take(&mut *taken)).unwrap_or_default()
     }
 
-    /// The lines that came since the last look, the rest left for it.
-    pub(crate) fn take_lines(&self) -> Vec<Heard> {
-        self.taken.lock().map(|mut taken| std::mem::take(&mut taken.lines)).unwrap_or_default()
+    /// The lines that came since the last look and the mic's loss, the rest left for it.
+    pub(crate) fn take_lines(&self) -> (Vec<Heard>, Option<MicLost>) {
+        let take = |taken: &mut Taken| (std::mem::take(&mut taken.lines), taken.mic_lost.take());
+        self.taken.lock().map(|mut taken| take(&mut taken)).unwrap_or_default()
+    }
+
+    /// The mic and its recogniser, given up: a lost one hears no more (dropped off the main thread).
+    pub(crate) fn close_mic(&mut self) -> Option<(Mic, Arc<Recogniser>)> {
+        self._mic.take()
+    }
+}
+
+/// What a recogniser says, into `taken` as `from`'s lines, `shift` ms earlier. The mic's failing
+/// is logged: the app's lines go on.
+fn said(
+    from: Speaker,
+    taken: Arc<Mutex<Taken>>,
+    counts: Arc<Counts>,
+    shift: Arc<AtomicU64>,
+) -> impl Fn(speech::Heard) + Send + Sync {
+    move |said| {
+        let Ok(mut taken) = taken.lock() else { return };
+        match said {
+            speech::Heard::Line { text, start_ms, is_final, .. } => {
+                if is_final {
+                    counts.lines.fetch_add(1, Ordering::Relaxed);
+                }
+                let start_ms = start_ms.saturating_sub(shift.load(Ordering::Relaxed));
+                taken.lines.push(Heard { from, start_ms, text, is_final })
+            }
+            // `lose_mic` would lock `taken` again.
+            speech::Heard::Failed(_) if from == Speaker::Me => {
+                event_log::event("listen_mic_failed", serde_json::json!({}));
+                event_log::event("listen_mic_lost", serde_json::json!({ "why": "Failed" }));
+                taken.mic_lost = Some(MicLost::Failed);
+            }
+            speech::Heard::Failed(why) => taken.failed = Some(format!("the recogniser: {why}")),
+            speech::Heard::Finished => {}
+        }
+    }
+}
+
+/// The user's microphone to a recogniser of its own, its lines `me`. Asks the user the first time.
+fn hear_mic(
+    ear: Ear,
+    taken: Arc<Mutex<Taken>>,
+    counts: Arc<Counts>,
+    shift: Arc<AtomicU64>,
+) -> Result<(Mic, Arc<Recogniser>), MicLost> {
+    let waiting = Arc::new(Mutex::new(Fed::Waiting(Vec::new())));
+    let fed = waiting.clone();
+    let samples = move |samples: &[f32], _: f64| match fed.lock().as_deref_mut() {
+        Ok(Fed::To(recogniser)) => recogniser.feed(samples),
+        Ok(Fed::Waiting(kept)) => kept.extend_from_slice(samples),
+        Err(_) => {}
+    };
+    // Another input (a headset plugged in): it hears no more; the app's lines go on.
+    let into = taken.clone();
+    let gone = move || lose_mic(&into, MicLost::Changed);
+    let mic = Mic::open(samples, gone).map_err(|why| match why {
+        NotOpened::Denied => MicLost::Denied,
+        NotOpened::NoInput => MicLost::NoInput,
+        NotOpened::TestRun | NotOpened::Failed => MicLost::Failed,
+    })?;
+    let recogniser = Recogniser::new(ear, mic.rate, said(Speaker::Me, taken, counts, shift), |_| {}).map_err(|_| {
+        event_log::event("listen_mic_failed", serde_json::json!({}));
+        MicLost::Failed
+    })?;
+    let recogniser = Arc::new(recogniser);
+    if let Ok(mut waiting) = waiting.lock() {
+        if let Fed::Waiting(kept) = &*waiting {
+            recogniser.feed(kept);
+        }
+        *waiting = Fed::To(recogniser.clone());
+    }
+    Ok((mic, recogniser))
+}
+
+/// The mic is heard no more: logged, and the core told on the next frame.
+fn lose_mic(taken: &Mutex<Taken>, why: MicLost) {
+    event_log::event("listen_mic_lost", serde_json::json!({ "why": format!("{why:?}") }));
+    if let Ok(mut taken) = taken.lock() {
+        taken.mic_lost = Some(why);
     }
 }
 

@@ -22,7 +22,7 @@ use crate::ear::Ear;
 use crate::listen_live::{self, Live};
 use crate::listen_meter::{Hearing, Meter};
 use crate::overlays::Kept;
-use crate::{Workspace, config, listen_file, now_ms, rect};
+use crate::{Workspace, config, listen_file, now_ms, rect, ui};
 
 // ⌘⌃T: a transcript of the focused pane, or the one on stopped. The palette's Pause or Resume.
 actions!(ottospace, [Transcribe, PauseTranscribing]);
@@ -53,6 +53,9 @@ struct Said {
     level: Option<f32>,
     #[serde(default)]
     windows: Option<Vec<u32>>,
+    /// The mic stops being heard, as the real one's loss would say.
+    #[serde(default)]
+    mic_lost: Option<listen::MicLost>,
     #[serde(flatten)]
     heard: Option<Heard>,
 }
@@ -102,8 +105,10 @@ fn read_fixture(path: &str) -> Result<VecDeque<Said>, String> {
     let said = |line: &str| -> Result<Said, String> {
         let said: Said = serde_json::from_str(line).map_err(|why| format!("the fixture: {why}"))?;
         // A flattened `Option` takes words it cannot read as none: `"from":"Them"` is a mistake, not a pause.
-        match (&said.level, &said.heard, &said.windows) {
-            (None, None, None) => Err(format!("the fixture: neither a level, words nor windows: {line}")),
+        match (&said.level, &said.heard, &said.windows, &said.mic_lost) {
+            (None, None, None, None) => {
+                Err(format!("the fixture: neither a level, words, windows nor mic_lost: {line}"))
+            }
             _ => Ok(said),
         }
     };
@@ -343,18 +348,21 @@ impl Workspace {
     /// Before the user's Pause or Stop: what was heard since the last batch goes to the core now,
     /// so none of it is lost. At the user's act, not when someone spoke.
     pub(crate) fn listen_flush(&mut self, window: &Window, cx: &mut Context<Self>) {
-        if let Some(action) = self.listen_rest() {
+        for action in self.listen_rest() {
             self.dispatch(action, Origin::System, window, cx);
         }
     }
 
-    /// The batch of what was heard and not yet handed over, if one is on.
-    fn listen_rest(&mut self) -> Option<Action> {
-        let feed = self.listen_feed.as_mut()?;
+    /// The batch of what was heard and not yet handed over, if one is on, then the mic's loss.
+    fn listen_rest(&mut self) -> Vec<Action> {
+        let Some(feed) = self.listen_feed.as_mut() else { return Vec::new() };
         let mut lines = std::mem::take(&mut feed.pending);
-        // Its lines only: a failure waits for the next frame, which ends it.
-        lines.extend(feed.live.as_ref().map(Live::take_lines).unwrap_or_default());
-        Some(Action::ListenHeard { id: feed.id.clone(), lines })
+        // Its lines and the mic's loss only: a failure waits for the next frame, which ends it.
+        let (heard, mic_lost) = feed.live.as_ref().map(Live::take_lines).unwrap_or_default();
+        lines.extend(heard);
+        let id = feed.id.clone();
+        let lost = mic_lost.map(|why| Action::ListenMicLost { id: id.clone(), why, at: now_ms() });
+        [Action::ListenHeard { id, lines }].into_iter().chain(lost).collect()
     }
 
     /// ottospace is quitting: the one on ends now, as when its app quits, with what was heard and
@@ -363,7 +371,7 @@ impl Workspace {
         std::mem::take(&mut self.listen_ending).into_iter().for_each(listen_file::Writer::finish);
         let Some(id) = self.model.listen.on.as_ref().map(|on| on.id.clone()) else { return };
         let mut effects: Vec<Effect> =
-            self.listen_rest().map(|rest| self.model.update(rest.sent_by(Origin::System))).unwrap_or_default();
+            self.listen_rest().into_iter().flat_map(|rest| self.model.update(rest.sent_by(Origin::System))).collect();
         let ended = Action::ListenEnded { id, why: listen::Ended::AppQuit, at: now_ms() };
         effects.extend(self.model.update(ended.sent_by(Origin::System)));
         // Each write as usual (a session's next file is made here too); then every file that
@@ -386,7 +394,10 @@ impl Workspace {
                 Ok(Plan::App(pid)) => {
                     let ear = this.update(cx, |this, _| Ear::chosen(&this.model.features));
                     let ear = match ear {
-                        Ok(Ok(ear)) => ear,
+                        Ok(Ok(ear)) => {
+                            let _ = this.update(cx, |this, _| this.listen_starting = Some((id.clone(), ear)));
+                            ear
+                        }
                         Ok(Err(why)) => {
                             let _ = this.update_in(cx, |this, window, cx| this.listen_begin(&id, Err(why), window, cx));
                             return;
@@ -415,11 +426,16 @@ impl Workspace {
                         }
                         Err(why) => Err(why),
                     };
-                    // Stopped while the model came: nothing is captured.
+                    // Loaded before the capture (seconds cold), then stopped while it came: nothing is captured.
+                    let ready = match ready {
+                        Ok(()) => cx.background_executor().spawn(async move { ear.warm() }).await,
+                        Err(why) => Err(why),
+                    };
                     let on = |this: &Workspace| this.model.listen.on.as_ref().is_some_and(|on| on.id == id);
+                    let mic = this.update(cx, |this, _| this.listen_mic()).unwrap_or(false);
                     let live = match ready {
                         Ok(()) if !this.update(cx, |this, _| on(this)).unwrap_or(false) => Err("stopped".into()),
-                        Ok(()) => cx.background_executor().spawn(async move { Live::start(pid, ear) }).await,
+                        Ok(()) => cx.background_executor().spawn(async move { Live::start(pid, ear, mic) }).await,
                         Err(why) => Err(why),
                     };
                     live.map(|live| (VecDeque::new(), Some(live), Some((pid, ear))))
@@ -440,6 +456,11 @@ impl Workspace {
             }
         })
         .detach();
+    }
+
+    /// The one on hears the mic too.
+    fn listen_mic(&self) -> bool {
+        self.model.listen.on.as_ref().is_some_and(|on| on.mic)
     }
 
     /// Where the sound of `id` comes from, or why there is none.
@@ -480,6 +501,9 @@ impl Workspace {
     ) -> bool {
         if self.listen_downloading.as_deref() == Some(id) {
             self.listen_downloading = None;
+        }
+        if self.listen_starting.as_ref().is_some_and(|(starting, _)| starting == id) {
+            self.listen_starting = None;
         }
         if self.model.listen.on.as_ref().is_none_or(|on| on.id != id) {
             stop_off_main(began.ok().and_then(|(_, live, _)| live), cx);
@@ -533,7 +557,8 @@ impl Workspace {
             if !this.update(cx, |this, _| wanted(this)).unwrap_or(false) {
                 return;
             }
-            let live = cx.background_executor().spawn(async move { Live::start(pid, ear) }).await;
+            let mic = this.update(cx, |this, _| this.listen_mic()).unwrap_or(false);
+            let live = cx.background_executor().spawn(async move { Live::start(pid, ear, mic) }).await;
             let _ = this.update_in(cx, |this, window, cx| match (wanted(this), live) {
                 (true, Ok(live)) => {
                     if let Some(feed) = this.listen_feed.as_mut() {
@@ -578,6 +603,7 @@ impl Workspace {
         if let Some(audio) = feed.live.as_mut().filter(|_| batch).and_then(|live| live.tick(now)) {
             cx.background_executor().spawn(async move { listen_live::refresh(&audio) }).detach();
         }
+        let mut mic_lost = None;
         if let Some(taken) = feed.live.as_ref().map(Live::take) {
             if let Some(meter) = self.listen_meter.as_mut() {
                 if let Some(level) = taken.level {
@@ -588,6 +614,11 @@ impl Workspace {
                 }
             }
             feed.pending.extend(taken.lines);
+            mic_lost = taken.mic_lost;
+            // A lost mic records no more: its engine stops off the main thread.
+            if let Some(mic) = mic_lost.and_then(|_| feed.live.as_mut()).and_then(Live::close_mic) {
+                cx.background_executor().spawn(async move { drop(mic) }).detach();
+            }
             if let Some(why) = taken.failed {
                 self.listen_stream_lost(id, why, window, cx);
                 return false;
@@ -623,6 +654,7 @@ impl Workspace {
                 meter.level(level, now);
             }
             looks.extend(said.windows);
+            mic_lost = said.mic_lost.or(mic_lost);
             if let Some(heard) = said.heard {
                 feed.pending.push(Heard { start_ms: feed.run_ms, ..heard });
                 if let Some(meter) = self.listen_meter.as_mut() {
@@ -630,9 +662,19 @@ impl Workspace {
                 }
             }
             feed.due = feed.lines.front().map(|next| due + Duration::from_millis(next.after_ms));
+            // The loss goes after what came before it and before what comes after: the next frame's.
+            if mic_lost.is_some() {
+                break;
+            }
         }
         for windows in looks {
             self.dispatch(Action::ListenWindows { id: id.into(), windows, at: now_ms() }, Origin::System, window, cx);
+        }
+        if let Some(why) = mic_lost {
+            // What was heard before it goes first: the file's line follows the words.
+            let lines = self.listen_feed.as_mut().map(|feed| std::mem::take(&mut feed.pending)).unwrap_or_default();
+            self.dispatch(Action::ListenHeard { id: id.into(), lines }, Origin::System, window, cx);
+            self.dispatch(Action::ListenMicLost { id: id.into(), why, at: now_ms() }, Origin::System, window, cx);
         }
         let Some(feed) = self.listen_feed.as_mut().filter(|feed| feed.id == id) else { return false };
         if batch {
@@ -797,7 +839,7 @@ impl Workspace {
     /// each line one line (`capture::plain` in the core): no markdown, no links. None on: idle.
     pub(crate) fn render_listen_view(&self, width: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
         // Folded, still drawn while it slides back (`overlays::Kept`).
-        if !self.model.listen.shown && self.slides.ghost != Some(Kept::Transcript) {
+        if !self.model.listen_shown() && self.slides.ghost != Some(Kept::Transcript) {
             return None;
         }
         self.slides.kept.set(Some(Kept::Transcript));
@@ -909,31 +951,32 @@ impl Workspace {
             };
             div().text_xs().text_color(rgb(theme::MUTED)).child(waiting)
         });
-        // The file it is written to, a click from read-only in a viewer: the path says it all.
-        // A long folder is cut in its middle (`short_dir`), then clipped in a narrow drawer: the name stays whole.
-        let file = self.listen_path().map(|path| {
-            let home = config::user_home();
-            let folder =
-                path.parent().map(|dir| ottospace_core::talk::short_dir(&dir.to_string_lossy(), Some(&home), None));
-            let name = path.file_name().map(|name| name.to_string_lossy()).unwrap_or_default();
+        // The file it is written to.
+        let file = self.listen_path().map(|path| self.listen_file_row(path, cx));
+        // The recogniser hearing it, at the file row's end: the header has no room to spare.
+        let ear = self.listen_ear(&on.id).map(|ear| {
+            let (label, id) = match ear {
+                Ear::Apple => ("Apple".to_string(), "apple".to_string()),
+                Ear::Whisper(model) => (format!("Whisper {}", model.name), format!("whisper:{}", model.name)),
+                Ear::Parakeet => ("Parakeet v3".to_string(), "parakeet".to_string()),
+            };
+            // Marked only in a test run: a mark is a sneak target, and the chip does nothing.
+            let test_run = std::env::var_os("OTTOSPACE_E2E").is_some();
+            ui::chip(label, Some(theme::MUTED))
+                .pr(px(theme::SPACE_2))
+                .when(test_run, |d| d.child(self.controls.mark(format!("listen-ear:{id}"))))
+        });
+        let file = (file.is_some() || ear.is_some()).then(|| {
             div()
-                .id("listen-file")
                 .flex_none()
                 .flex()
-                .overflow_hidden()
-                .whitespace_nowrap()
+                .items_center()
+                .gap_2()
                 .px_3()
-                .py_1()
                 .border_b_1()
                 .border_color(rgb(theme::BORDER))
-                .text_xs()
-                .text_color(rgb(theme::MUTED))
-                .cursor_pointer()
-                .hover(|s| s.text_color(rgb(theme::TEXT)))
-                .child(div().min_w_0().overflow_hidden().child(format!("{}/", folder.unwrap_or_default())))
-                .child(div().flex_none().child(name.into_owned()))
-                .child(self.controls.mark("listen-file"))
-                .on_click(cx.listener(|this, _, window, cx| this.listen_open_file(window, cx)))
+                .children(file)
+                .children(ear)
         });
         // The last line at the foot: what does not fit goes off the top.
         let body = div()
@@ -960,6 +1003,39 @@ impl Workspace {
         file.writer.as_ref().ok().map(|writer| writer.path.as_path())
     }
 
+    /// The transcript's file, a click from read-only in a viewer: the path says it all. A long
+    /// folder is cut in its middle (`short_dir`), then clipped in a narrow drawer: the name stays whole.
+    fn listen_file_row(&self, path: &std::path::Path, cx: &mut Context<Self>) -> Stateful<Div> {
+        let home = config::user_home();
+        let folder =
+            path.parent().map(|dir| ottospace_core::talk::short_dir(&dir.to_string_lossy(), Some(&home), None));
+        let name = path.file_name().map(|name| name.to_string_lossy()).unwrap_or_default();
+        div()
+            .id("listen-file")
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .py_1()
+            .text_xs()
+            .text_color(rgb(theme::MUTED))
+            .cursor_pointer()
+            .hover(|s| s.text_color(rgb(theme::TEXT)))
+            .child(div().min_w_0().overflow_hidden().child(format!("{}/", folder.unwrap_or_default())))
+            .child(div().flex_none().child(name.into_owned()))
+            .child(self.controls.mark("listen-file"))
+            .on_click(cx.listener(|this, _, window, cx| this.listen_open_file(window, cx)))
+    }
+
+    /// The file of the transcript shown: the one on's, else the finished one open read-only.
+    fn listen_shown_file(&self) -> Option<std::path::PathBuf> {
+        if self.model.listen.on.is_some() {
+            return self.listen_path().map(std::path::Path::to_path_buf);
+        }
+        Some(config::transcripts_dir()?.join(self.model.transcripts.open.as_ref()?))
+    }
+
     /// The user's click on the file's path: it opens read-only in a viewer. Only the user's: the
     /// viewer's pane would put the path on the socket, which never has it (`docs/ai/transcripts.md`).
     fn listen_open_file(&mut self, window: &Window, cx: &mut Context<Self>) {
@@ -968,7 +1044,7 @@ impl Workspace {
             return cx.notify();
         }
         // Absolute: a relative OTTOSPACE_HOME writes to a relative path, and a viewer takes none.
-        let path = self.listen_path().and_then(|path| std::path::absolute(path).ok());
+        let path = self.listen_shown_file().and_then(|path| std::path::absolute(path).ok());
         let Some(path) = path.map(|path| path.to_string_lossy().into_owned()) else { return };
         if let Some(why) = crate::viewer::open_refusal(&path) {
             self.error = Some(why.into());
@@ -995,7 +1071,9 @@ impl Workspace {
                 .on_click(cx.listener(|this, _, window, cx| this.rail_transcript(window, cx))),
             false => self.drawer_collapse("listen-collapse", cx),
         };
-        let header = header.child(collapse.ml_auto());
+        // Over the left rail: the sidebar's pin, beside the panes or over them, as a section.
+        let pin = self.model.tools_left().then(|| self.sidebar_pin_button(cx));
+        let header = header.child(div().ml_auto().flex().items_center().children(pin).child(collapse));
         let header = header.id("drawer-head");
         div()
             .id("listen")
@@ -1122,6 +1200,15 @@ impl Workspace {
             .child(div().flex_1().min_w_0().truncate().child(format!("{} · {when}", past.app)))
             .child(div().flex_none().text_xs().text_color(rgb(theme::MUTED)).child("read-only"))
             .child(self.controls.mark("listen-past-view"));
+        let file = self.listen_shown_file().map(|path| {
+            div()
+                .flex_none()
+                .flex()
+                .px_3()
+                .border_b_1()
+                .border_color(rgb(theme::BORDER))
+                .child(self.listen_file_row(&path, cx))
+        });
         let lines = self.listen_past.lines(name);
         let rows = lines.iter().map(|line| match line {
             PastLine::Heard { time, from, text } => {
@@ -1152,7 +1239,12 @@ impl Workspace {
             .flex_col()
             .gap_1()
             .children(rows);
-        Some(self.listen_panel(width, header, self.bars.area("listen-past", body, theme::RAISED), cx))
+        let body = div().flex_1().min_h_0().flex().flex_col().children(file).child(self.bars.area(
+            "listen-past",
+            body,
+            theme::RAISED,
+        ));
+        Some(self.listen_panel(width, header, body, cx))
     }
 
     /// "Transcribe a window…": the apps that can play sound, read off the main thread (in a test
@@ -1183,7 +1275,7 @@ impl Workspace {
     /// About once a second while the idle view shows: today's files of `transcripts_dir`, to
     /// the core when they changed. The open one's lines are read again with them.
     pub(crate) fn listen_read_past(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let idle = self.model.listen.shown && self.model.listen.on.is_none();
+        let idle = self.model.listen_shown() && self.model.listen.on.is_none();
         let Some(dir) = config::transcripts_dir().filter(|_| idle) else {
             // Shown again, it is all read and sent anew.
             self.listen_past = Past::default();
@@ -1257,6 +1349,14 @@ impl Workspace {
     /// `listen-menu`, `listen-file`, `listen-view`,
     /// `listen-idle`, the tab and space dots `listen-dot:space:<place>` or `listen-dot:tab:<id>`).
     /// Null outside a test run.
+    /// The recogniser hearing transcript `id`: the one its start chose, else (a test run's fixture)
+    /// the one the settings choose now. Shown as the file row's chip.
+    fn listen_ear(&self, id: &str) -> Option<Ear> {
+        let started = self.listen_feed.as_ref().filter(|feed| feed.id == id).and_then(|feed| feed.ear);
+        let starting = self.listen_starting.as_ref().filter(|(starting, _)| starting == id).map(|(_, ear)| *ear);
+        started.or(starting).or_else(|| Ear::chosen(&self.model.features).ok())
+    }
+
     pub(crate) fn listen_rects(&self) -> Option<BTreeMap<String, [f32; 4]>> {
         std::env::var_os("OTTOSPACE_E2E")?;
         Some(self.controls.drawn_with("listen").into_iter().map(|(id, bounds)| (id, rect(bounds))).collect())

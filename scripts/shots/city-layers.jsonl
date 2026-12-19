@@ -1,0 +1,21 @@
+{"write":"home/settings.json","text":"{\"city_layer\":{\"hotspots\":4}}"}
+{"write":"repos/app/src/parser.rs","text":"fn parse() {}\n","repeat":72}
+{"write":"repos/app/src/lexer.rs","text":"fn next() {}\n","repeat":22}
+{"write":"repos/app/tests/check.rs","text":"fn check() {}\n","repeat":50}
+{"commit":"repos/app"}
+{"write":"repos/app/src/parser.rs","text":"fn parse() {}\n","repeat":73}
+{"write":"repos/app/src/lexer.rs","text":"fn next() {}\n","repeat":23}
+{"commit":"repos/app"}
+{"write":"repos/app/src/parser.rs","text":"fn parse() {}\n","repeat":74}
+{"write":"repos/app/src/lexer.rs","text":"fn next() {}\n","repeat":24}
+{"commit":"repos/app"}
+{"write":"repos/app/src/parser.rs","text":"fn parse() {}\n","repeat":75}
+{"write":"repos/app/src/lexer.rs","text":"fn next() {}\n","repeat":25}
+{"commit":"repos/app"}
+{"cmd":"repo_add","path":"{ROOT}/repos/app"}
+{"until":"repos_bar.0"}
+{"cmd":"open_repo","path":"{ROOT}/repos/app"}
+{"cmd":"close"}
+{"until":"city.picture"}
+{"settle":1500}
+{"shot":"hotspots"}

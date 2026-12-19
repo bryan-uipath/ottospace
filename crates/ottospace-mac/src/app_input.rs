@@ -30,7 +30,12 @@ pub fn listen() -> Result<(), String> {
         }
         event.as_ptr()
     });
-    let monitor = unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(NSEventMask::KeyDown | NSEventMask::LeftMouseDown | NSEventMask::RightMouseDown, &block) };
+    let monitor = unsafe {
+        NSEvent::addLocalMonitorForEventsMatchingMask_handler(
+            NSEventMask::KeyDown | NSEventMask::LeftMouseDown | NSEventMask::RightMouseDown,
+            &block,
+        )
+    };
     // Kept for the app's life: the monitor is never removed.
     std::mem::forget(monitor.ok_or("AppKit gave no event monitor")?);
     Ok(())

@@ -1,0 +1,18 @@
+# Stay awake's ☕ at the status bar's right end: lit while an agent works on the adapter, its menu
+# (opening above the bar, each row saying why), a timed On's time left beside it, and Off crossed out.
+{"write":"home/settings.json","text":"{\"features\":{\"awake\":true}}","first":true}
+{"cmd":"task_add","title":"Fix the retry loop","state":"running"}
+{"until":"status_bar.awake.held","is":"unlocked"}
+{"shot":"held"}
+{"click":"status:awake"}
+{"until":"row_menu.items","len":6}
+{"shot":"menu"}
+{"click":"row-menu:3"}
+{"until":"status_bar.awake.mode","is":"on"}
+{"shot":"on"}
+{"click":"status:awake"}
+{"until":"row_menu.items","len":6}
+{"shot":"on-menu"}
+{"click":"row-menu:0"}
+{"until":"status_bar.awake.mode","is":"off"}
+{"shot":"off"}

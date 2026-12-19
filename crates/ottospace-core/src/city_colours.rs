@@ -137,6 +137,9 @@ pub fn tints(atlas: &Atlas, blocks: &[Block], rule: &FolderColours) -> Vec<Optio
         .map(|b| match (b.kind, b.place) {
             (Kind::Building, Some(i)) => {
                 let place = atlas.places.get(i)?;
+                if let Some(top) = place.layer {
+                    return Some((top, crate::palette::dim(top, 0xffffff)));
+                }
                 rule.of(&place.id).map(|tone| if place.quiet { tone.muted() } else { tone.top_and_edge() })
             }
             _ => None,

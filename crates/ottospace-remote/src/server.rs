@@ -30,6 +30,8 @@ pub enum Ask {
     /// Each listed repository's pull requests, as the model holds them.
     Prs,
     Agents,
+    /// The Routines section's rows.
+    Routines,
     Conversation(u32),
     /// One `tools` row's calls.
     ToolCalls {
@@ -449,6 +451,7 @@ fn respond(route: Route, body: &[u8], shared: &Shared) -> Vec<u8> {
         Route::Cards => read(Ask::Cards),
         Route::Prs => read(Ask::Prs),
         Route::Agents => read(Ask::Agents),
+        Route::Routines => read(Ask::Routines),
         Route::Conversation(task) => read(Ask::Conversation(task)),
         Route::ToolCalls { task, group } => read(Ask::ToolCalls { task, group }),
         Route::Workspace(task) => read(Ask::Workspace(task)),
@@ -484,8 +487,15 @@ fn respond(route: Route, body: &[u8], shared: &Shared) -> Vec<u8> {
         // Served by `voice` and `say`, their body maybe not JSON.
         Route::Voice { .. } | Route::Say { .. } => http::error(400),
         Route::Brief(task) => read(Ask::Brief(task)),
+        // Static: no `Ask`, nothing of the model.
+        Route::Page => http::page("text/html", PAGE),
+        Route::Script => http::page("text/javascript", SCRIPT),
     }
 }
+
+/// The phone's page and script, built in.
+const PAGE: &str = include_str!("page/index.html");
+const SCRIPT: &str = include_str!("page/app.js");
 
 /// `{"error": why}` with its status.
 fn said(status: u16, why: &str) -> Vec<u8> {

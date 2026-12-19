@@ -1,6 +1,7 @@
 # Several tasks in one workspace: each ↵ in ⌘N joins it. The drawer's rail has an item a task
 # (the most urgent first, the front one lifted), the top row their badges stacked.
-{"click":"top:new_workspace"}
+{"cmd":"open_space","space":{"kind":"home"}}
+{"cmd":"key","keys":"cmd-t","as":"user"}
 {"cmd":"key","keys":"cmd-d","as":"user"}
 {"cmd":"key","keys":"cmd-n","as":"user"}
 {"cmd":"key","keys":"f i x space t h e space l o g i n space l o o p","as":"user"}

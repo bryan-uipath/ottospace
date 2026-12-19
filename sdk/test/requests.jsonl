@@ -48,6 +48,8 @@
 {"cmd":"open_file","path":"/Users/me/code/app/src/main.rs","line":12,"last":14}
 {"cmd":"repo_add","path":"/Users/me/code/app"}
 {"cmd":"task_add","title":"Fix the zoom flicker","priority":1,"state":"needs_you","tab":2,"agent":"codex","paths":["/src/export"],"skills":["code-review"]}
+{"cmd":"pane_focus","panes":[1,2]}
+{"cmd":"task_decision","question":"Ship now?","why":"A check failed","recommend":"Wait","options":["Wait","Ship"],"critical":true}
 {"cmd":"task_set_state","id":1,"state":"running"}
 {"cmd":"task_snooze","id":1,"seconds":3600}
 {"cmd":"task_hold","id":1}
@@ -71,6 +73,8 @@
 {"cmd":"capture_start","pane":1}
 {"cmd":"bug_start"}
 {"cmd":"city_spin"}
+{"cmd":"auth_answer","ok":true}
+{"cmd":"app_activated"}
 {"cmd":"typing_time","full":true,"busy":true}
 {"cmd":"city_under","pane":1,"opacity":0.85}
 {"cmd":"inspector_fixture","app":"Fixture","tree":{"root":{"role":"AXWindow","children":[{"role":"AXButton","actions":["AXPress"]}]},"count":2,"truncated":{"depth":false,"nodes":false,"timeout":false}}}
@@ -122,6 +126,7 @@
 {"cmd":"decision","id":1763500000000}
 {"cmd":"week_focus"}
 {"cmd":"focus_set","week":"2026-W48","areas":[{"name":"Login rewrite","projects":["atlas"]},{"name":"Hiring"}],"provenance":{"path":"~/notes/weekly/2026-w48.md","lines":[5,9],"quote":"- Login rewrite"}}
+{"cmd":"city_focus","pane":3,"path":"src","trail":"src/app.rs\nsrc/map.rs"}
 {"cmd":"workspace","pane":3}
 {"cmd":"marks"}
 {"cmd":"mark_add","pane":1,"name":"notes","key":"n"}

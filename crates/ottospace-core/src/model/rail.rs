@@ -6,7 +6,8 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{Effect, Model, Owner};
+use super::zones::Target;
+use super::{Effect, Left, Model, Owner, Section};
 use crate::tasks::{State, TaskId};
 
 /// Why a client's choice on the rail is refused.
@@ -80,8 +81,8 @@ impl Model {
         tasks.map(|id| RailItem::Task { id }).chain(transcript).collect()
     }
 
-    /// The item the drawer shows, while there is a rail: the transcript while it is shown, else
-    /// the task in front.
+    /// The item the drawer shows, while there is a rail: the transcript while it is shown there, else
+    /// the task in front. One over the left rail is not the drawer's.
     pub fn rail_selected(&self) -> Option<RailItem> {
         let rail = self.rail_items_of(self.space());
         let shown = match self.listen.shown {
@@ -96,7 +97,7 @@ impl Model {
     pub fn drawer_collapsed(&self) -> bool {
         // A conversation in its pane, the transcript over the left rail (`pane_tabs`): not in the drawer.
         let talk = self.talk.as_ref().is_some_and(|talk| talk.open && self.talk_pane(&talk.task).is_none());
-        let listen = self.listen.shown && !self.transcript_left();
+        let listen = self.listen.shown;
         let boxed = self.compose.is_some() || self.welcome_shown();
         // The inspector in its pane (`tools_left`): not in the drawer.
         let elsewhere = (self.inspector.is_some() && !self.tools_left()) || self.bar_draft().is_some();
@@ -109,9 +110,46 @@ impl Model {
         self.features.on(crate::features::Feature::PaneTabs)
     }
 
+    /// The section open from the left rail, if one is: not the transcript.
+    pub fn sidebar(&self) -> Option<Section> {
+        self.on_left.and_then(Left::section)
+    }
+
+    /// Opens `section` from the left rail, in the transcript's place; `None` closes the open
+    /// section, never the transcript.
+    pub(crate) fn set_sidebar(&mut self, section: Option<Section>) {
+        match section {
+            Some(section) => self.on_left = Some(Left::Section(section)),
+            None if self.sidebar().is_some() => self.on_left = None,
+            None => {}
+        }
+    }
+
     /// The transcript is shown over the panes from the left rail (`tools_left`).
     pub fn transcript_left(&self) -> bool {
-        self.tools_left() && self.listen.shown
+        self.on_left == Some(Left::Transcript)
+    }
+
+    /// The transcript is shown: from the left rail with tabs in panes, else in the drawer.
+    pub fn listen_shown(&self) -> bool {
+        self.transcript_left() || self.listen.shown
+    }
+
+    /// Shows or hides the transcript where it goes: with tabs in panes on the left rail, in an open
+    /// section's place (its list lets the keyboard go), else in the drawer.
+    pub(crate) fn show_listen(&mut self, on: bool) {
+        if !self.tools_left() {
+            self.listen.shown = on;
+        } else if on {
+            if self.sidebar().is_some()
+                && matches!(self.focus_target(), Target::List(_) | Target::Rail(_) | Target::RailMore)
+            {
+                (self.list, self.rail_focus) = (None, None);
+            }
+            self.on_left = Some(Left::Transcript);
+        } else if self.transcript_left() {
+            self.on_left = None;
+        }
     }
 
     /// The selected item while the drawer's place shows it: not while collapsed, nor while the
@@ -157,9 +195,10 @@ impl Model {
             RailItem::Transcript => {
                 // The conversation gives the keyboard back, or the transcript would be taken from under it.
                 self.talk_keys(false, effects);
-                self.listen.shown = true;
+                self.show_listen(true);
             }
             RailItem::Task { id } => {
+                // The drawer's transcript gives way; one over the left rail stays, as a section does.
                 self.listen.shown = false;
                 self.set_front(id);
                 if let Some(talk) = &mut self.talk {
@@ -236,20 +275,40 @@ mod tests {
         m.update(Action::ListenFixture.sent_by(Origin::System));
         assert_eq!((m.rail(), m.tools_left()), (vec![], true));
         m.update(Action::ListenShow { on: true });
-        assert!(m.transcript_left() && m.sidebar.is_none());
+        assert!(m.transcript_left() && m.sidebar().is_none());
         m.update(Action::ToggleSection { section: Section::Tasks });
-        assert_eq!((m.sidebar, m.listen.shown), (Some(Section::Tasks), false));
+        assert_eq!((m.sidebar(), m.listen_shown()), (Some(Section::Tasks), false));
         m.update(Action::ListenShow { on: true });
-        assert_eq!((m.sidebar, m.listen.shown), (None, true));
+        assert_eq!((m.sidebar(), m.listen_shown()), (None, true));
         m.update(Action::OverlayDismiss);
-        assert!(!m.listen.shown);
+        assert!(!m.listen_shown());
         // Pinned, still one at a time.
         m.update(Action::SidebarPin);
         m.update(Action::ToggleSection { section: Section::Tasks });
         m.update(Action::ListenShow { on: true });
-        assert_eq!((m.sidebar, m.listen.shown, m.sidebar_pinned), (None, true, true));
+        assert_eq!((m.sidebar(), m.listen_shown(), m.sidebar_pinned), (None, true, true));
+        // Pinned, a click outside leaves the transcript open, as a section.
+        m.update(Action::OverlayDismiss);
+        assert!(m.transcript_left());
+        // A client's section takes the pinned transcript's place, as another section's: it stays open.
+        m.update(Action::ToggleSection { section: Section::Tasks }.sent_by(Origin::Socket));
+        assert_eq!((m.sidebar(), m.transcript_left()), (Some(Section::Tasks), false));
+        m.update(Action::ListenShow { on: true });
+        // As a section: the new-task box leaves it, and the drawer's toggle folds the box alone; again,
+        // the box is back.
+        m.update(Action::OpenCompose { text: "draft".into() });
+        assert!(m.transcript_left() && !m.drawer_collapsed());
+        m.update(Action::TalkToggle);
+        assert_eq!((m.transcript_left(), m.folded), (true, Some(Folded::Box)));
+        m.update(Action::TalkToggle);
+        assert!(m.transcript_left() && m.compose.is_some());
+        m.update(Action::CloseCompose);
+        // Nor does a client's box close it: the panes would move.
+        m.update(Action::OpenCompose { text: "two".into() }.sent_by(Origin::Socket));
+        assert!(m.transcript_left());
+        m.update(Action::CloseCompose);
         m.update(Action::ToggleSection { section: Section::Tasks });
-        assert_eq!((m.sidebar, m.listen.shown), (Some(Section::Tasks), false));
+        assert_eq!((m.sidebar(), m.listen_shown()), (Some(Section::Tasks), false));
         m.update(Action::SidebarPin);
         m.update(Action::CloseSidebar);
         // ⌘⇧R and ⌘⌥] keep their meaning without the rail drawn: the transcript, the next task.
@@ -257,7 +316,28 @@ mod tests {
         m.update(Action::TalkToggle);
         assert!(m.transcript_left());
         m.update(Action::TalkCycle { delta: 1 });
-        assert_eq!((m.listen.shown, m.rail_selected()), (false, Some(task(1))));
+        // The next task is the drawer's: the transcript stays, as a section would.
+        assert_eq!((m.listen_shown(), m.rail_selected()), (true, Some(task(1))));
+    }
+
+    /// Over the left rail the transcript is a section's peer: the user's new-task box leaves it
+    /// floating, as it leaves a section; a click outside closes either.
+    #[test]
+    fn with_tabs_in_panes_the_new_task_box_leaves_the_transcript_as_a_section() {
+        let mut m = Model::default();
+        m.update(Action::SetFeatures { features: Features::all().with(Feature::PlaceBox, false) });
+        m.update(Action::ListenFixture.sent_by(Origin::System));
+        for left in [None, Some(Section::Tasks)] {
+            match left {
+                None => m.update(Action::ListenShow { on: true }),
+                Some(section) => m.update(Action::ToggleSection { section }),
+            };
+            m.update(Action::OpenCompose { text: "draft".into() });
+            assert_eq!((m.sidebar(), m.transcript_left()), (left, left.is_none()));
+            m.update(Action::CloseCompose);
+            m.update(Action::OverlayDismiss);
+            assert!(m.on_left.is_none());
+        }
     }
 
     #[test]
@@ -298,7 +378,7 @@ mod tests {
         m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
         m.update(Action::ListenFixture.sent_by(Origin::System));
         m.update(Action::TalkToggle.sent_by(Origin::Socket));
-        assert!(!m.listen.shown);
+        assert!(!m.listen_shown());
         m.update(Action::TalkToggle);
         assert_eq!(
             (m.rail(), m.rail_selected(), m.drawer_collapsed()),
@@ -306,12 +386,12 @@ mod tests {
         );
         assert!(m.listen.on.is_none());
         m.update(Action::TalkToggle);
-        assert!(!m.listen.shown && m.drawer_collapsed());
+        assert!(!m.listen_shown() && m.drawer_collapsed());
         // Nothing could be heard: nothing opens.
         let mut m = Model::default();
         m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
         m.update(Action::TalkToggle);
-        assert!(!m.listen.shown);
+        assert!(!m.listen_shown());
     }
 
     /// The owner: with no conversation, ⌘⇧R opens the transcript in this drawer, as a click on
@@ -323,7 +403,7 @@ mod tests {
         m.update(Action::ListenFixture.sent_by(Origin::System));
         listen(&mut m);
         m.update(Action::TalkToggle);
-        assert!(!m.listen.shown && m.listen.on.is_some());
+        assert!(!m.listen_shown() && m.listen.on.is_some());
         // Another workspace, no task in it: the drawer opens on the transcript, the tab stays.
         m.update(Action::NewTab);
         let (tab, space) = (m.active, m.space().clone());
@@ -513,13 +593,13 @@ mod tests {
     #[test]
     fn the_sidebar_toggle_opens_the_section_open_last() {
         let mut m = Model::default();
-        assert_eq!((m.sidebar, m.sidebar_toggled()), (None, Section::Repos));
+        assert_eq!((m.sidebar(), m.sidebar_toggled()), (None, Section::Repos));
         m.update(Action::ToggleSection { section: Section::Tasks });
         assert_eq!(m.sidebar_toggled(), Section::Tasks);
         m.update(Action::ToggleSection { section: m.sidebar_toggled() });
-        assert_eq!((m.sidebar, m.sidebar_toggled()), (None, Section::Tasks));
+        assert_eq!((m.sidebar(), m.sidebar_toggled()), (None, Section::Tasks));
         m.update(Action::ToggleSection { section: m.sidebar_toggled() });
-        assert_eq!(m.sidebar, Some(Section::Tasks));
+        assert_eq!(m.sidebar(), Some(Section::Tasks));
         m.update(Action::CloseSidebar);
         assert_eq!(m.sidebar_toggled(), Section::Tasks);
         // A section no longer on the rail: its first.
@@ -537,7 +617,7 @@ mod tests {
         assert_eq!(m.rail_selected(), Some(RailItem::Transcript));
         // A task: in front, the drawer on its conversation, the transcript put away.
         m.update(Action::RailSelect { item: task(1) });
-        assert_eq!((m.rail_selected(), m.listen.shown), (Some(task(1)), false));
+        assert_eq!((m.rail_selected(), m.listen_shown()), (Some(task(1)), false));
         assert!(m.talk.as_ref().is_some_and(|talk| talk.open && talk.task.task() == Some(1)));
         // The transcript, from any space's drawer: its pane's tab is not brought up.
         let tab = m.active;

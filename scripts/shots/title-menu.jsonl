@@ -1,0 +1,20 @@
+# A file pane's title (a viewer's, a page an agent opened): its full path on hover, and a click
+# opens Copy path, Reveal in Finder, and for a page Open in browser. Before: plain text.
+{"env":{"OTTOSPACE_E2E_WEB":"1"}}
+{"cmd":"open_file","path":"{ROOT}/Screenshot 2026-12-17 at 6.43.15 AM.png"}
+{"until":"state.viewers.1.read.status","is":"picture"}
+{"hover":"header:1","at":[0.06,0.5]}
+{"sleep_ms":1500}
+{"shot":"viewer-hover"}
+{"click":"header:1","at":[0.06,0.5]}
+{"sleep_ms":1200}
+{"shot":"viewer-menu"}
+{"cmd":"key","keys":"escape","as":"user"}
+{"cmd":"open_file","path":"{ROOT}/import-experience.html"}
+{"settle":2500}
+{"hover":"header:2","at":[0.08,0.5]}
+{"sleep_ms":1500}
+{"shot":"page-hover"}
+{"click":"header:2","at":[0.08,0.5]}
+{"sleep_ms":1500}
+{"shot":"page-menu"}

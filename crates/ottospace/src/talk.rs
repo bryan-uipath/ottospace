@@ -600,7 +600,10 @@ impl Workspace {
                 self.done(id, window, cx);
                 return true;
             }
-            ("talk", "talk-snooze", Some(id)) => Action::TaskAwait { id },
+            ("talk", "talk-snooze", Some(id)) => {
+                self.snooze(id, window, cx);
+                return true;
+            }
             ("talk", "offer-restart", _) => Action::TalkRestart,
             ("talk", "chat-btw", _) => Action::BtwOpen,
             ("talk", "btw-close", _) => Action::BtwClose,
@@ -920,11 +923,10 @@ impl Workspace {
         task.or_else(|| self.model.checkout_at(&self.agent_dir(subject)?).map(String::from))
     }
 
-    /// `pane_tabs`: the top row's header shows `subject`'s checkout (`header_where`), its task's
-    /// workspace selected.
+    /// `pane_tabs`: the top row's header shows `subject`'s checkout (`header_where`): it is the
+    /// header's task (`header_task`).
     pub(crate) fn header_says_where(&self, subject: &Subject) -> bool {
-        let task = subject.task().filter(|id| *self.model.space() == ottospace_core::model::Owner::Task { id: *id });
-        task.is_some() && self.header_checkout().is_some()
+        subject.task().is_some_and(|id| self.header_task() == Some(id)) && self.header_checkout().is_some()
     }
 
     /// Under the title: where the agent runs, repository › worktree › folder (`Model::where_at`),
@@ -985,13 +987,18 @@ impl Workspace {
         if let Some(face) = self.model.chat(subject).and_then(|chat| chat.drilled()).cloned() {
             return Some(self.drilled_header(subject, &title, &face, cx));
         }
+        // Its name, as its row says it; the prompt under it when they differ.
+        let (name, prompt) = self.head_name(subject, &title);
         let line = self.agent_line(subject);
         let facts: gpui::SharedString =
             line.facts.iter().map(|(name, value)| format!("{name}: {value}")).collect::<Vec<_>>().join("\n").into();
         // A session's: Adopt makes it a task, its conversation and all.
         let adopt = match subject {
             // Only a listed session can be adopted: not with the Tasks section closed, nor hidden.
-            Subject::Session { runner, id } if self.model.session_listed(runner, id) => {
+            // Not History's look: it resumes nothing.
+            Subject::Session { runner, id }
+                if self.model.session_listed(runner, id) && !self.model.history_inspects(subject) =>
+            {
                 let (runner, id) = (runner.clone(), id.clone());
                 Some(self.talk_action("talk-adopt", "Track", "Track as a task").on_click(cx.listener(
                     move |this, _, window, cx| {
@@ -1061,12 +1068,23 @@ impl Workspace {
                     .min_w_0()
                     .text_sm()
                     .truncate()
-                    // One line, also of a title with line breaks in it.
-                    .child(title.replace('\n', " "))
+                    .child(name)
                     .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone())))),
             )
             .child(self.drawer_pull_button(cx))
             .child(close);
+        let prompt = prompt.map(|prompt| {
+            let line = div().flex_1().min_w_0().truncate().child(prompt);
+            div()
+                .id("talk-prompt")
+                .h(px(18.))
+                .flex()
+                .items_center()
+                .min_w_0()
+                .text_xs()
+                .text_color(rgb(theme::MUTED))
+                .child(line)
+        });
         // Chat · Terminal at the left, the actions at the right.
         let controls = div()
             .h(px(32.))
@@ -1090,11 +1108,23 @@ impl Workspace {
             .border_color(rgb(theme::BORDER))
             .relative()
             .child(title_row)
+            .children(prompt)
             .children(self.talk_where(subject, cx))
             .children(lights)
             .child(controls)
             .children((!covered).then(|| self.context_bar(subject)).flatten());
         Some(header.id("drawer-head"))
+    }
+
+    /// The header's title, one line: a task's name as its row says it (`Task::shown_name`), and
+    /// its prompt (`title`) to go under it when the name is not the prompt; else `title` alone.
+    pub(crate) fn head_name(&self, subject: &Subject, title: &str) -> (String, Option<String>) {
+        let one_line = |text: &str| text.replace('\n', " ");
+        let task = subject.task().and_then(|id| self.model.tasks.get(id));
+        match task.map(|task| task.shown_name(self.on(ottospace_core::features::Feature::TaskNames))) {
+            Some(name) if name != title => (one_line(name), Some(one_line(title))),
+            _ => (one_line(title), None),
+        }
     }
 
     /// The header over a sub-agent's own calls (canvas J7): Back, named for where it goes (the

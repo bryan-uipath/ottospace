@@ -289,7 +289,7 @@ fn record_events(record: &Value, cursor: &mut Cursor, events: &mut Vec<Event>) {
                 let window = info["model_context_window"].as_u64();
                 emit(What::ModelStep {
                     model: cursor.model.clone(),
-                    usage: Some(Usage { input, output, cached }),
+                    usage: Some(Usage { input, output, cached, cache_write: None }),
                     window,
                 });
             }

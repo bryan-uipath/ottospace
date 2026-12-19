@@ -1,0 +1,9 @@
+{"env":{"OTTOSPACE_FEATURES":"cookie_import"}}
+# A web pane's header: ⋯ beside × with `cookie_import` on (Import Sign-in from Chrome…).
+{"cmd":"split"}
+{"cmd":"wait","pattern":"^\\$"}
+{"cmd":"type","text":"clear; echo 'see https://github.com/login (made-up)'\r"}
+{"cmd":"wait","pattern":"\\(made-up\\)$"}
+{"click":{"rect":"bounds.1"},"at":[0.06,0.012],"modifiers":["cmd","shift"]}
+{"settle":300}
+{"shot":"header"}

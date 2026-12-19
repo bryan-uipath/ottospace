@@ -2,6 +2,7 @@
 
 pub mod app_audio;
 pub mod app_input;
+pub mod auth;
 pub mod ax;
 pub mod ax_mode;
 pub mod ax_press;
@@ -21,11 +22,14 @@ pub mod mic;
 pub mod modifiers;
 pub mod on_screen;
 pub mod oslog;
+pub mod parakeet;
 pub mod pasteboard;
+pub mod power;
 pub mod process;
 pub mod quit;
 pub mod recovery;
 pub mod right_option;
+pub mod safe_storage;
 pub mod speech;
 pub mod status_item;
 pub mod thread;

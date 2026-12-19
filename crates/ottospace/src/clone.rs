@@ -4,9 +4,7 @@
 //! means and what is said of it are the core's (`ottospace_core::clone`).
 
 use std::collections::HashMap;
-use std::ffi::CString;
 use std::io::Read;
-use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
@@ -184,14 +182,10 @@ fn make(path: &Path) -> Result<Made, Failure> {
 /// Renames `from` to `to` in one step, never over anything at `to` (`RENAME_EXCL`): `Exists` if
 /// something came there meanwhile.
 fn rename_new(from: &Path, to: &Path) -> Result<(), Failure> {
-    let c = |path: &Path| CString::new(path.as_os_str().as_bytes()).map_err(|err| Failure::Said(err.to_string()));
-    let (from, to) = (c(from)?, c(to)?);
-    if unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL) } == 0 {
-        return Ok(());
-    }
-    match std::io::Error::last_os_error() {
-        err if err.kind() == std::io::ErrorKind::AlreadyExists => Err(Failure::Exists),
-        err => Err(Failure::Said(format!("moving the clone into place: {err}"))),
+    match crate::worktree::rename_new(from, to) {
+        Ok(()) => Ok(()),
+        Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => Err(Failure::Exists),
+        Err(err) => Err(Failure::Said(format!("moving the clone into place: {err}"))),
     }
 }
 

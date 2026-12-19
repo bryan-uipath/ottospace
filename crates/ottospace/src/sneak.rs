@@ -16,6 +16,7 @@ use gpui::{
 };
 use ottospace_core::ax::{Frame, Labelled, Shortcut, Source, Target};
 use ottospace_core::marks::Field;
+use ottospace_core::skills::Scope;
 use ottospace_core::sneak::{Sneak, SneakKey, sneak_key};
 use ottospace_core::sneak_place;
 use ottospace_core::{Action, Axis, Origin, PaneId, theme};
@@ -404,7 +405,7 @@ impl Workspace {
                 None
             }
             ("bar", "add") => {
-                if let Some(section) = self.model.sidebar {
+                if let Some(section) = self.model.sidebar() {
                     self.bar_add(section, window, cx);
                 }
                 None
@@ -467,9 +468,9 @@ impl Workspace {
                 }
                 None
             }
-            // An agent's ✎, by its name: the box for the change, the user's own act.
+            // An agent's ✎, by its row's key (`worker`, `@bob`): its file in a viewer, the user's own act.
             ("agent-edit", _) => {
-                self.agent_draft(Some(name.to_string()), window, cx);
+                self.agent_draft(Action::AgentOpen { name: name.to_string() }, window, cx);
                 None
             }
             // A routine's ▶, by its row's place: Run now, the user's own act.
@@ -531,6 +532,9 @@ impl Workspace {
             ("routine-group", _) => {
                 Some(Action::RoutineGroupFold { repo: Some(name.to_string()).filter(|n| !n.is_empty()) })
             }
+            // A Skills scope's heading: `workspace` or `global`.
+            ("skill-group", "workspace") => Some(Action::SkillGroupFold { scope: Scope::Workspace }),
+            ("skill-group", _) => Some(Action::SkillGroupFold { scope: Scope::Global }),
             ("task-heading", _) => {
                 if let Ok(heading) = serde_json::from_value(serde_json::json!(name)) {
                     self.click_heading(heading, window, cx);
@@ -640,6 +644,10 @@ impl Workspace {
                     ("pane-tab", Some(pane)) => drop(self.dispatch(Action::Focus { pane }, self.input, window, cx)),
                     ("pane-tab-close", Some(pane)) => self.close_pane(pane, window, cx),
                     ("fit", Some(pane)) => self.fit_pane(pane, window, cx),
+                    // A file pane's title: its menu, the keys on its first item.
+                    ("title", Some(pane)) => {
+                        self.open_row_menu(ottospace_core::row_menu::MenuOf::Title(pane), true, window, cx)
+                    }
                     ("mark", Some(mark)) => self.choose_mark(mark, Axis::Right, window, cx),
                     ("mark-key", Some(mark)) => self.edit_mark(mark, Field::Key, window, cx),
                     ("mark-rename", Some(mark)) => self.edit_mark(mark, Field::Name, window, cx),

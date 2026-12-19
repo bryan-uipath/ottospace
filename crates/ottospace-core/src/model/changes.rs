@@ -392,7 +392,7 @@ mod tests {
         m.update(Action::SetRepos { repos: vec![repo] });
         m.update(Action::OpenRepo { path: ROOT.into(), axis: Axis::Right });
         m.update(Action::ToggleSection { section: Section::Changes });
-        assert_eq!(m.sidebar, Some(Section::Changes));
+        assert_eq!(m.sidebar(), Some(Section::Changes));
         let local = |path: &str, area, status| Local { path: path.into(), area, status, from: None, conflict: false };
         let files = vec![
             local("src/b.rs", Area::Unstaged, Status::Modified),
@@ -408,6 +408,7 @@ mod tests {
             status: Status::Modified,
             added: 3,
             removed: 1,
+            commits: 0,
             binary: false,
         };
         let read = Action::ReviewListed {
@@ -538,7 +539,7 @@ mod tests {
         m.update(Action::SetFeatures { features: crate::features::Features::default().with(Feature::Changes, false) });
         assert!(!m.sections().contains(&Section::Changes));
         m.update(Action::ToggleSection { section: Section::Changes });
-        assert_eq!(m.sidebar, None);
+        assert_eq!(m.sidebar(), None);
         let on = crate::features::Features::default().with(Feature::Changes, true);
         m.update(Action::SetFeatures { features: on });
         assert!(m.sections().contains(&Section::Changes) && Section::Changes.tool());
@@ -551,7 +552,7 @@ mod tests {
             m.update(Action::FocusList);
         }
         m.update(Action::ListMove { delta: 1 });
-        assert_eq!((m.sidebar, m.list, m.list_rows().len()), (Some(Section::Changes), Some(1), 5));
+        assert_eq!((m.sidebar(), m.list, m.list_rows().len()), (Some(Section::Changes), Some(1), 5));
         let effects = m.update(Action::ListChoose { axis: Axis::Right });
         assert!(effects.iter().any(|e| matches!(e, Effect::ViewFile { .. })), "{effects:?}");
         assert_eq!(m.changes_rows().iter().filter(|r| r.read).count(), 1);
@@ -563,11 +564,11 @@ mod tests {
         let mut m = opened();
         for row in [0, 3] {
             m.update(Action::ToggleSection { section: Section::Changes }.sent_by(Origin::User));
-            if m.sidebar.is_none() {
+            if m.sidebar().is_none() {
                 m.update(Action::ToggleSection { section: Section::Changes }.sent_by(Origin::User));
             }
             m.update(Action::ChangesOpen { row }.sent_by(Origin::User));
-            assert_eq!(m.sidebar, None, "row {row}");
+            assert_eq!(m.sidebar(), None, "row {row}");
         }
     }
 
@@ -688,6 +689,7 @@ mod tests {
             status: Status::Added,
             added: 1,
             removed: 0,
+            commits: 0,
             binary: false,
         };
         let read = Action::ReviewListed {
@@ -830,7 +832,15 @@ mod tests {
         let own = m.changes_bar.own.clone().unwrap_or_default();
         assert_eq!((own.head.as_deref(), own.asked.first().map(String::as_str)), (Some(OID), Some("origin/store")));
         assert_eq!(m.changes_base_label(), "vs store");
-        let file = File { path: "d.md".into(), from: None, status: Status::Added, added: 1, removed: 0, binary: false };
+        let file = File {
+            path: "d.md".into(),
+            from: None,
+            status: Status::Added,
+            added: 1,
+            removed: 0,
+            commits: 0,
+            binary: false,
+        };
         let read = |head: Option<&str>| Action::ReviewListed {
             root: ROOT.into(),
             asked: own.asked.clone(),

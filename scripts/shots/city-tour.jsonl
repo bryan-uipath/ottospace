@@ -1,0 +1,16 @@
+{"tree":"repos/app","files":900}
+{"cmd":"repo_add","path":"{ROOT}/repos/app"}
+{"until":"repos_bar.0"}
+{"cmd":"open_repo","path":"{ROOT}/repos/app"}
+{"cmd":"key","keys":"cmd-shift-p c o d e space c i t y enter","as":"user"}
+{"until":"city.on.pane","is":2}
+{"until":"city.picture"}
+{"settle":1500}
+{"shot":"overview"}
+{"click":"city:tour:2"}
+{"cmd":"city_focus","pane":2,"path":"m2/core","trail":"m2/core/part0/f8.rs\nm2/core/model/part2/f14.rs\nm2/core/model/part0/f20.rs"}
+{"settle":1800}
+{"shot":"trail"}
+{"click":"city:tour:2"}
+{"settle":1200}
+{"shot":"end"}

@@ -32,6 +32,7 @@ fn answer(shell: &mut Shell, ask: Ask) -> Reply {
         Ask::Cards => Reply::Json(200, json!({ "cards": [] })),
         Ask::Prs => Reply::Json(200, json!({ "repos": [{ "name": "app", "read": false, "prs": [] }] })),
         Ask::Agents => Reply::Json(200, json!({ "agents": [{ "task": 1, "state": "working" }] })),
+        Ask::Routines => Reply::Json(200, json!({ "on": true, "routines": [{ "name": "ci", "armed": "on" }] })),
         Ask::Conversation(1) => Reply::Json(200, json!({ "task": 1, "entries": [] })),
         Ask::ToolCalls { task: 1, group: 4 } => Reply::Json(200, json!({ "task": 1, "group": 4, "calls": [] })),
         Ask::Workspace(1) => Reply::Json(200, json!({ "task": 1, "panes": [] })),
@@ -105,6 +106,7 @@ fn every_route_answers_with_the_shells_json_its_count_and_epoch() {
         ("cards", "cards"),
         ("prs", "repos"),
         ("agents", "agents"),
+        ("routines", "routines"),
         ("tasks/1/conversation", "entries"),
         ("tasks/1/workspace", "panes"),
         ("tasks/1/city", "boxes"),
@@ -651,4 +653,33 @@ fn an_address_dropped_closes_what_it_took_the_kept_ones_stay() {
     );
     kept.send(&json!({ "op": "input", "id": 1, "pane": 5, "text": "q" })).unwrap();
     assert_eq!(next_of(&mut kept, "reply")["status"], 200, "the kept address's socket stays");
+}
+
+/// The whole reply to `GET <path>`, headers and body.
+fn fetched(addr: SocketAddr, path: &str) -> String {
+    let mut stream = TcpStream::connect(addr).unwrap();
+    stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    stream.write_all(format!("GET {path} HTTP/1.1\r\nHost: h\r\n\r\n").as_bytes()).unwrap();
+    let mut reply = String::new();
+    stream.read_to_string(&mut reply).unwrap();
+    reply
+}
+
+#[test]
+fn the_phones_page_and_its_script_are_served_with_its_token_alone() {
+    let (server, _, shell) = start();
+    let addr = server.addrs()[0];
+    let page = fetched(addr, "/v1/s3cret/");
+    assert!(page.starts_with("HTTP/1.1 200"), "{page}");
+    assert!(page.contains("Content-Type: text/html; charset=utf-8\r\n"), "{page}");
+    // No Referer leaks the token; nothing from elsewhere runs; no frame holds it.
+    assert!(page.contains("Referrer-Policy: no-referrer\r\n"), "{page}");
+    assert!(page.contains("script-src 'self'") && page.contains("frame-ancestors 'none'"), "{page}");
+    assert!(page.contains("<script src=\"app.js\"></script>"), "{page}");
+    let script = fetched(addr, "/v1/s3cret/app.js");
+    assert!(script.starts_with("HTTP/1.1 200") && script.contains("Content-Type: text/javascript"), "{script}");
+    assert!(fetched(addr, "/v1/nope/").starts_with("HTTP/1.1 404"));
+    assert!(fetched(addr, "/v1/nope/app.js").starts_with("HTTP/1.1 404"));
+    // Static: the shell was asked nothing.
+    assert!(shell.lock().unwrap().sent.is_empty());
 }

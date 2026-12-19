@@ -12,6 +12,7 @@
 {"until":"drawer.native.chats.1.transcript.turn"}
 {"settle":500}
 {"click":"talk:talk-snooze"}
+{"click":"row-menu:0"}
 {"settle":300}
 {"shot":"snoozed"}
 {"until":"drawer.rail","len":1}

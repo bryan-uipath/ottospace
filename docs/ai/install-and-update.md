@@ -144,6 +144,9 @@ POSIX `sh`, at `scripts/osi`. Needs `curl`, `shasum`, `tar`, `plutil`, `iconv`; 
 | `osi uninstall` | Removes the command, the app it installed, its state and itself. Keeps settings and tasks |
 | `osi self-update` | Replaces itself with `scripts/osi` on `main` |
 
+- **macOS 15 or later.** `install` and `update` refuse an older macOS (`sw_vers -productVersion`;
+  `OSI_MACOS_VERSION` stands for it in tests): the `ottospace` command runs the binary directly,
+  past Finder's `LSMinimumSystemVersion` check.
 - **Verified before changed.** Every file is checked against `SHA256SUMS`; `BUILD` is parsed, never
   sourced. Any failure leaves the installed build as it was.
 - **What the checksum is worth.** It comes from the same release as the file, so it catches a

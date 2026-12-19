@@ -543,6 +543,11 @@ impl Terminal {
         foreground.and_then(process::cwd).or_else(|| process::cwd(self.child as i32))
     }
 
+    /// The process started in the PTY: the root of everything run in it.
+    pub fn pid(&self) -> i32 {
+        self.child as i32
+    }
+
     /// The process in front of the shell, `None` at a prompt: a suspended job behind it is not.
     pub fn front_pid(&self) -> Option<i32> {
         let foreground = self.pty.as_ref().and_then(|pty| process::foreground(pty.as_fd()))?;
@@ -551,7 +556,15 @@ impl Terminal {
 
     /// The shell's own directory, whatever program is in front of it.
     pub fn shell_cwd(&self) -> Option<String> {
-        process::cwd(self.child as i32)
+        let child = self.child as i32;
+        // macOS login may wait for its shell. A foreground build can have its own cwd.
+        if process::name(child).as_deref() == Some("login") {
+            let children = process::children(child);
+            let [shell] = children.as_slice() else { return None };
+            process::cwd(*shell)
+        } else {
+            process::cwd(child)
+        }
     }
 
     /// Sends bytes to the shell, as if typed. Typing while scrolled back returns to the bottom.
@@ -594,6 +607,13 @@ impl Terminal {
         term.scroll_display(scroll);
         self.shared.set_dirty();
         self.shared.scrolls.fetch_add(1, Relaxed);
+    }
+
+    /// ⌘K: the cursor's line moves to the top and everything above it, history too, goes.
+    /// Not on the alternate screen (vim): the program owns the screen, the history is out of reach.
+    pub fn clear(&self) {
+        clear_grid(&mut self.term.lock());
+        self.shared.set_dirty();
     }
 
     pub fn scrolls(&self) -> u32 {
@@ -1500,6 +1520,23 @@ fn window_size(grid: Grid, cell: Size<Pixels>) -> WindowSize {
     }
 }
 
+fn clear_grid<T: EventListener>(term: &mut Term<T>) {
+    use alacritty_terminal::vte::ansi::{ClearMode, Handler};
+    if term.mode().contains(TermMode::ALT_SCREEN) {
+        return;
+    }
+    term.scroll_display(GridScroll::Bottom);
+    term.selection = None;
+    // The whole screen, whatever margins a program set, scrolled into history (cleared next);
+    // the cursor follows its line, a pending wrap kept.
+    let screen = Line(0)..Line(term.screen_lines() as i32);
+    let grid = term.grid_mut();
+    let row = grid.cursor.point.line;
+    grid.scroll_up(&screen, row.0 as usize);
+    grid.cursor.point.line = Line(0);
+    term.clear_screen(ClearMode::Saved);
+}
+
 fn colour(color: Color) -> u32 {
     match color {
         Color::Spec(c) => (c.r as u32) << 16 | (c.g as u32) << 8 | c.b as u32,
@@ -1522,6 +1559,11 @@ pub(crate) fn wheel_dy(moved: gpui::Point<Pixels>, shift: bool) -> f32 {
 /// key scrolls its history, else it is encoded and written. A ⌘ shortcut encodes to nothing.
 pub fn send_key<T: 'static>(terminal: &Terminal, event: &gpui::KeyDownEvent, cx: &mut gpui::Context<T>) {
     let (key, mods) = (&event.keystroke, crate::mods(event.keystroke.modifiers));
+    if ottospace_core::terminal::clear_key(&key.key, mods) {
+        terminal.clear();
+        cx.notify();
+        return cx.stop_propagation();
+    }
     if let Some(scroll) = ottospace_core::terminal::scroll_key(&key.key, mods, terminal.alt_screen()) {
         terminal.scroll(scroll);
         cx.notify();
@@ -1757,6 +1799,22 @@ fn paint_art(pieces: &[cell_art::Piece], origin: gpui::Point<Pixels>, color: Hsl
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    #[ignore = "macOS login shell with an isolated profile"]
+    fn follow_reads_the_login_shell_directory() {
+        let vars = [("ZDOTDIR", "/var/empty".into()), ("HISTFILE", "/dev/null".into())];
+        let terminal = Terminal::start(None, &vars, Some("/"), None).unwrap();
+        terminal.write(b"cd /private/tmp && (cd / && sleep 2)\r".to_vec());
+        let until = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < until {
+            if terminal.shell_cwd().as_deref() == Some("/private/tmp") && terminal.cwd().as_deref() == Some("/") {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        panic!("shell {:?}, foreground {:?}", terminal.shell_cwd(), terminal.cwd());
+    }
+
     /// The profile's own output before the mark is dropped, as are the shell's own variables;
     /// nothing until the end mark.
     #[test]
@@ -1782,6 +1840,28 @@ mod tests {
 
     fn print(term: &mut Term<VoidListener>, text: &str) {
         Processor::<StdSyncHandler>::new().advance(term, text.as_bytes());
+    }
+
+    #[test]
+    fn clearing_keeps_only_the_cursors_line() {
+        let text = |term: &Term<VoidListener>| remote_screen_of(term)["lines"].to_string();
+        let mut shell = term(10, 3, "a\r\nb\r\nc\r\nd\r\n$ ls");
+        clear_grid(&mut shell);
+        assert_eq!(shell.grid().history_size(), 0);
+        assert_eq!(shell.grid().cursor.point, Point::new(Line(0), Column(4)));
+        assert!(text(&shell).contains("$ ls") && !text(&shell).contains("\"d\""), "{}", text(&shell));
+        // Margins a program set are not the screen's: its header goes too.
+        let mut term = term(10, 3, "head\x1b[2;3r\x1b[3;1H0123456789");
+        clear_grid(&mut term);
+        assert_eq!(text(&term), serde_json::json!([[{ "text": "0123456789" }], [], []]).to_string());
+        // A pending wrap is kept: the next character starts the next line.
+        print(&mut term, "X");
+        assert_eq!(term.grid().cursor.point, Point::new(Line(1), Column(1)));
+        // vim's screen is left alone.
+        print(&mut term, "\x1b[?1049h\x1b[2;1Hvim");
+        clear_grid(&mut term);
+        assert_eq!(term.grid().cursor.point.line, Line(1));
+        assert!(text(&term).contains("vim"));
     }
 
     #[test]

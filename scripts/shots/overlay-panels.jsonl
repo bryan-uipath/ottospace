@@ -1,7 +1,8 @@
 # Overlay panels: the sidebar and the drawer over the panes, moving nothing.
 # First with the flag off (today: both take width from the panes), then on, by the settings file.
 # Made-up task and terminal lines.
-{"click":"top:new_workspace"}
+{"cmd":"open_space","space":{"kind":"home"}}
+{"cmd":"key","keys":"cmd-t","as":"user"}
 {"cmd":"key","keys":"cmd-d","as":"user"}
 {"cmd":"type","pane":1,"text":"clear; echo left pane: build log\r"}
 {"cmd":"key","keys":"cmd-d","as":"user"}

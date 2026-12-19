@@ -40,6 +40,7 @@ pub struct Node {
     /// Its levels' colours, the base first (drawn only, as `height`). The code city's: a file's
     /// commits (`strata`).
     pub strata: Vec<u32>,
+    pub lines: u32,
     /// Drawn small (`city_draw`): a group's ground squeezed (`squeeze`), it and all in it muted.
     pub quiet: bool,
     /// In the order they are laid out: one that keeps old things before new ones keeps them
@@ -59,6 +60,8 @@ pub struct Place {
     pub group: bool,
     pub height: Option<f32>,
     pub strata: Vec<u32>,
+    pub lines: u32,
+    pub layer: Option<u32>,
     /// In a folder drawn small (`Node::quiet`).
     pub quiet: bool,
 }
@@ -173,7 +176,18 @@ impl Layout {
             let group = !first.children.is_empty();
             let (id, label) = (first.id.clone(), first.label.clone());
             let (height, strata, quiet) = (first.height, first.strata.clone(), first.quiet);
-            self.atlas.places.push(Place { id, label, depth, rect: area.rect(), group, height, strata, quiet });
+            self.atlas.places.push(Place {
+                id,
+                label,
+                depth,
+                rect: area.rect(),
+                group,
+                height,
+                strata,
+                quiet,
+                lines: first.lines,
+                layer: None,
+            });
             return self.group(first, area, depth + 1);
         }
         let middle = from + (to - from) / 2;
@@ -253,7 +267,15 @@ impl Folder<'_> {
             let strata = strata(&join(name));
             let height = Some(crate::scene::height(strata.len() as u32));
             let footprint = path_weight(&join(name), *lines);
-            Node { id, label: name.to_string(), footprint, height, strata, ..Node::default() }
+            Node {
+                id,
+                label: name.to_string(),
+                footprint,
+                height,
+                strata,
+                lines: (*lines).min(u32::MAX as u64) as u32,
+                ..Node::default()
+            }
         };
         let children = folders.chain(self.files.iter().map(file)).collect();
         Node { id: path.to_string(), label: label.to_string(), children, ..Node::default() }
@@ -284,6 +306,32 @@ pub fn repo_with(files: &[(String, u64)], history: &History) -> Node {
     let (oldest, span) = (history.span.0, history.span.1.saturating_sub(history.span.0).max(1));
     let age = |at: u64| at.saturating_sub(oldest) as f32 / span as f32;
     root.node("", "", &|id| levels(id).iter().take(most).map(|l| strata::colour(l.change, age(l.at))).collect())
+}
+
+impl Atlas {
+    /// Above the geometry budget the tower has no slabs. Keep the colour on its box.
+    pub fn highlight(&mut self, history: &History, layer: strata::Layer) {
+        for place in self.places.iter_mut().filter(|p| !p.group && !p.quiet) {
+            let path = place.id.trim_end_matches('/');
+            let Some(levels) = history.files.get(path) else { continue };
+            let colour = layer.tint(history, path, levels);
+            if place.strata.is_empty() {
+                place.layer = Some(colour);
+            } else {
+                place.strata.fill(colour);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_hotspot_survives_the_box_budget() {
+    assert_eq!(most_levels(&vec![1; 50_001]), 0);
+    let mut plan = atlas(&repo(&[("a".into(), 10)]));
+    let history = strata::history("\x011\tfix: old\0a\0");
+    plan.highlight(&history, strata::Layer::Fixes(1.try_into().unwrap()));
+    assert_eq!(plan.places[0].layer, Some(0xef4444));
+    assert!(plan.places[0].strata.is_empty());
 }
 
 /// The levels drawn in a city at most: boxes for the GPU, one each.
@@ -383,6 +431,7 @@ mod tests {
         let history = crate::strata::History {
             files: [("archives/a.md".to_string(), vec![crate::strata::Level { change: None, at: 0 }])].into(),
             span: (0, 1),
+            ..History::default()
         };
         let plain = atlas(&repo_with(&of, &history));
         let small = atlas(&quieted(repo_with(&of, &history), &|id| id == "archives"));

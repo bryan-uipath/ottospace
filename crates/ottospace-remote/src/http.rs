@@ -82,6 +82,22 @@ pub fn response(status: u16, body: &str) -> Vec<u8> {
     .into_bytes()
 }
 
+/// The phone's page, or its script: never cached, never framed, nothing loaded from elsewhere, and
+/// no `Referer` (the URL holds the token) on a link it opens.
+pub fn page(kind: &str, body: &str) -> Vec<u8> {
+    format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: {kind}; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\n\
+         Referrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: {CSP}\r\n\
+         Connection: close\r\n\r\n{body}",
+        body.len()
+    )
+    .into_bytes()
+}
+
+/// Its own script and fetches alone; styles inline (the one `<style>`); no frame, form or `<base>`.
+const CSP: &str = "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'unsafe-inline'; \
+                   img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
 /// `{"error": "..."}` with its status.
 pub fn error(status: u16) -> Vec<u8> {
     response(status, &serde_json::json!({ "error": reason(status) }).to_string())

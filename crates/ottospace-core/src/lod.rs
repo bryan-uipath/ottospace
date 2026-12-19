@@ -380,6 +380,7 @@ mod tests {
             status,
             added: 1,
             removed: 0,
+            commits: 0,
             binary: false,
         };
         let changes = vec![

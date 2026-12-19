@@ -13,7 +13,8 @@
 {"click": "task:1", "at": [0.3, 0.3]}
 {"click": "talk:talk-start"}
 {"cmd": "key", "keys": "cmd-shift-r", "as": "user"}
-{"click": "top:new_workspace"}
+{"cmd":"open_space","space":{"kind":"home"}}
+{"cmd":"key","keys":"cmd-t","as":"user"}
 {"cmd": "open_repo", "path": "{ROOT}/repos/app"}
 {"cmd": "close"}
 {"until": "city.agents.0.cone", "is": true, "timeout_ms": 30000}

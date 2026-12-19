@@ -2,7 +2,8 @@
 # is on show, the drawer open or collapsed (the usual case); its workspace in the top row and its tab
 # have a dot too, selected or not. With no task, ⌘⇧R opens the drawer on the transcript idle. Made-up lines from the fixture.
 {"env":{"OTTOSPACE_LISTEN_FIXTURE":"{ROOT}/fixture.jsonl"}}
-{"click":"top:new_workspace"}
+{"cmd":"open_space","space":{"kind":"home"}}
+{"cmd":"key","keys":"cmd-t","as":"user"}
 {"cmd":"key","keys":"cmd-d","as":"user"}
 {"cmd":"key","keys":"cmd-shift-r","as":"user"}
 {"settle":500}
@@ -20,6 +21,7 @@
 {"cmd":"key","keys":"cmd-1","as":"user"}
 {"settle":500}
 {"shot":"tab-dot-selected"}
-{"click":"top:new_workspace"}
+{"cmd":"open_space","space":{"kind":"home"}}
+{"cmd":"key","keys":"cmd-t","as":"user"}
 {"settle":500}
 {"shot":"space-dot"}

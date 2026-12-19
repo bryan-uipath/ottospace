@@ -27,12 +27,20 @@ pub struct Dist {
 }
 
 impl Dist {
-    fn of(us: Vec<u64>) -> Self {
+    /// Summarize microsecond samples in milliseconds.
+    pub fn of(us: Vec<u64>) -> Self {
         let mut ms: Vec<f32> = us.into_iter().map(|us| us as f32 / 1e3).collect();
         ms.sort_by(f32::total_cmp);
         let at = |p| crate::stats::rank(&ms, p);
         Dist { n: ms.len(), p50: at(50), p95: at(95), p99: at(99), max: at(100) }
     }
+}
+
+/// Observed frame delays in µs, with counts under 10 ms and over 100 ms.
+pub fn frame_times(us: Vec<u64>) -> (Dist, usize, usize) {
+    let fast = us.iter().filter(|&&t| t < 10_000).count();
+    let slow = us.iter().filter(|&&t| t > 100_000).count();
+    (Dist::of(us), fast, slow)
 }
 
 /// A run's numbers, as the toast, the event log and a test run's state give them: times only.
@@ -116,6 +124,13 @@ mod tests {
         let d = Dist::of((1..=100).map(|ms| ms * 1_000).collect());
         assert_eq!((d.n, d.p50, d.p95, d.p99, d.max), (100, 50., 95., 99., 100.));
         assert_eq!(Dist::of(Vec::new()), Dist::default());
+    }
+
+    #[test]
+    fn frame_targets_exclude_the_exact_boundaries_and_missing_samples() {
+        let (dist, fast, slow) = frame_times(vec![9_999, 10_000, 100_000, 100_001]);
+        assert_eq!((dist.n, dist.p50, fast, slow), (4, 10., 1, 1));
+        assert_eq!(frame_times(vec![]), (Dist::default(), 0, 0));
     }
 
     #[test]

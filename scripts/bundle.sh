@@ -35,12 +35,12 @@ cat > "$app/Contents/Info.plist" <<EOF
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
   <key>CFBundleShortVersionString</key><string>$version</string>
   <key>CFBundleVersion</key><string>$version</string>
-  <key>LSMinimumSystemVersion</key><string>14.0</string>
+  <key>LSMinimumSystemVersion</key><string>15.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSAppleEventsUsageDescription</key><string>A program in an ottospace terminal wants to control another app.</string>
   <key>NSDesktopFolderUsageDescription</key><string>A program in an ottospace terminal wants to use the Desktop folder.</string>
   <key>NSDocumentsFolderUsageDescription</key><string>A program in an ottospace terminal wants to use the Documents folder.</string>
-  <key>NSMicrophoneUsageDescription</key><string>Dictation hears you while you hold Right Option or press the mic, on this Mac only. Programs in ottospace terminals ask through it too.</string>
+  <key>NSMicrophoneUsageDescription</key><string>Dictation hears you while you hold Right Option or press the mic, and a transcript you start hears your voice, on this Mac only. Programs in ottospace terminals ask through it too.</string>
   <key>NSDownloadsFolderUsageDescription</key><string>A program in an ottospace terminal wants to use the Downloads folder.</string>
 </dict>
 </plist>
