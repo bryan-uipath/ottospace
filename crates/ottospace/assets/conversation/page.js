@@ -17,7 +17,7 @@
   const SVG = "http://www.w3.org/2000/svg";
   // Each row's element and the JSON it was drawn from, by id.
   const rows = new Map();
-  let key = "", revision = 0, still = false, working = null, workingEl = null, droppedEl = null, composer = null;
+  let key = "", revision = 0, still = false, working = null, workingEl = null, droppedEl = null, said = null, saidEl = null, composer = null;
   // The permission card waiting first (`card`), drawn over the composer.
   let card = null, ask = null, menu = null;
   // The push whose draft the composer shows: its places are measured on it.
@@ -526,6 +526,18 @@
     const e = workingEl.querySelector(".elapsed");
     if (e.textContent !== said) e.textContent = said;
   }
+
+  // As the core's `tasks::age`, by this page's clock: just now, 5m ago, 3h ago, 2d ago.
+  // True if its words changed. A conversation page draws only on a frame asked for: the timer asks.
+  function ago() {
+    if (!said || !saidEl) return false;
+    const m = Math.floor(Math.max(0, Date.now() - said) / 60000);
+    const words = m < 1 ? "just now" : (m < 60 ? m + "m" : m < 1440 ? Math.floor(m / 60) + "h" : Math.floor(m / 1440) + "d") + " ago";
+    if (saidEl.textContent === words) return false;
+    saidEl.textContent = words;
+    return true;
+  }
+  setInterval(() => { if (ago()) post({ t: "frame" }); }, 30000);
 
   // ---- The composer (mockup §3 to §5) ----
 
@@ -1242,7 +1254,7 @@
     const kept = anchor && rows.get(anchor.id);
     const was = kept ? kept.el.getBoundingClientRect().top : 0;
     const anew = patch.reset || patch.key !== key;
-    if (anew) { rows.clear(); stream.textContent = ""; workingEl = null; droppedEl = null; card = null; ask = null; menu = null; placed = ""; }
+    if (anew) { rows.clear(); stream.textContent = ""; workingEl = null; droppedEl = null; saidEl = null; card = null; ask = null; menu = null; placed = ""; }
     // The app read these clicks: its rows say how the groups are now.
     for (const [id, h] of held) if (h.n <= (patch.clicks || 0) || patch.key !== key) held.delete(id);
     key = patch.key;
@@ -1305,6 +1317,14 @@
       if (g.textContent !== now) g.textContent = now;
     }
     if (workingEl) tick();
+    // While idle, how long ago the last message came (`View::said`), under the last row.
+    said = patch.said ?? null;
+    if (!said && saidEl) { saidEl.remove(); saidEl = null; }
+    if (said) {
+      saidEl = saidEl || el("div", "rule said");
+      ago();
+      if (stream.lastElementChild !== saidEl) stream.appendChild(saidEl);
+    }
     for (const [id, src] of Object.entries(patch.thumbs || {})) thumbs.set(id, src);
     // A removed image's thumbnail forgotten, as the app forgets it.
     if ("foot" in patch) for (const id of thumbs.keys()) if (!(patch.foot && patch.foot.images.includes(id))) thumbs.delete(id);
