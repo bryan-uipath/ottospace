@@ -71,7 +71,9 @@ fn connect(home: &Path) -> Option<std::fs::File> {
     /// `SECURITY_IDENTIFICATION`.
     const IDENTIFY: u32 = 0x0001_0000;
     let name = std::fs::read_to_string(home.join(PIPE_FILE)).ok()?;
-    if !name.starts_with(PIPE_PREFIX) || name.len() != PIPE_PREFIX.len() + 32 {
+    // As the worker writes it (`pipe.rs`): the prefix, 32 hex digits.
+    let hex = name.strip_prefix(PIPE_PREFIX)?;
+    if hex.len() != 32 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
     let mut open = std::fs::OpenOptions::new();

@@ -65,14 +65,20 @@ fn instance(name: &[u16], sd: &Descriptor, first: bool) -> io::Result<OwnedHandl
 impl Iterator for Listener {
     type Item = File;
 
-    /// The next client's connection; `None` once no instance can be made.
+    /// The next client's connection. Never `None`: an instance that can't be made now (all in
+    /// use) is tried again, so the worker stays reachable.
     fn next(&mut self) -> Option<File> {
         loop {
             use std::os::windows::io::AsRawHandle;
             // SAFETY: our waiting instance, blocking until a client connects.
             let ok = unsafe { ConnectNamedPipe(self.next.as_raw_handle(), std::ptr::null_mut()) } != 0
                 || unsafe { GetLastError() } == ERROR_PIPE_CONNECTED;
-            let fresh = instance(&self.name, &self.sd, false).ok()?;
+            let fresh = loop {
+                match instance(&self.name, &self.sd, false) {
+                    Ok(fresh) => break fresh,
+                    Err(_) => std::thread::sleep(std::time::Duration::from_millis(100)),
+                }
+            };
             let connected = std::mem::replace(&mut self.next, fresh);
             if ok {
                 return Some(File::from(connected));
