@@ -998,6 +998,21 @@ mod tests {
         assert_eq!(m.row_menu().map(|(_, items)| items.to_vec()), Some(vec![Item::Rename]));
         m.update(Action::RowMenuChoose { index: None });
         assert!(matches!(m.mark_input, Some(MarkInput::Task { task: 1, .. })));
+
+        m.update(Action::MarkCancel);
+        m.update(Action::SidebarPin);
+        m.update(Action::TaskTalk { id: 1 });
+        m.update(Action::TalkStart);
+        assert_eq!(m.mode(), crate::model::Mode::Talk);
+        assert!(m.task_hover(1));
+        m.update(open(ListRow::Task(1).into(), false));
+        assert!(!m.task_hover(1));
+        m.update(Action::RowMenuChoose { index: Some(0) });
+        assert_eq!(m.field().map(|(name, _)| name), Some("task"));
+        assert!(!m.task_hover(1));
+        m.update(Action::MarkCancel);
+        assert!(m.task_hover(1));
+        assert_eq!(m.mode(), crate::model::Mode::Talk);
     }
 
     /// Review: with the new task open in the drawer, Rename from a menu did nothing (the box held

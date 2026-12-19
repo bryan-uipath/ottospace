@@ -8907,9 +8907,10 @@ impl Workspace {
                         self.model.needs_line(id).map(|line| muted().h(px(18.)).truncate().child(line.to_string())),
                     ),
             )
-            .child(actions)
+            .when(self.model.task_hover(id), |row| {
+                row.child(actions).when_some(progress::card_tip(self, id), |row, tip| row.tooltip(tip))
+            })
             .child(self.controls.mark(format!("task:{id}")))
-            .when_some(progress::card_tip(self, id), |row, tip| row.tooltip(tip))
             // A right click: its menu at the pointer (Rename).
             .on_mouse_down(
                 MouseButton::Right,

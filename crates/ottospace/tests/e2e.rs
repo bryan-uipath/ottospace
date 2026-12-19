@@ -1949,12 +1949,17 @@ fn rename_from_a_menu_beside_the_new_task_types_the_name() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_task_is_renamed_in_its_row_from_its_right_click() {
-    let otto = Otto::launch("task-rename");
+    let home = user_folder("task-rename", r#"{"conversation_view":"terminal"}"#);
+    let bin = home.join("bin");
+    fake_agents(&bin, &home.join("sessions"));
+    let env = [("OTTOSPACE_AGENTS_DIR", bin.to_str().unwrap()), ("OTTOSPACE_HOME", home.to_str().unwrap())];
+    let otto = Otto::launch_with("task-rename", &env);
     otto.call(json!({"cmd": "task_add", "title": "hi, can you look at the made-up thing", "state": "needs_you"}));
     otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     let task = |o: &Otto| o.call(json!({"cmd": "state"}))["state"]["tasks"]["list"][0].clone();
     let rename = |o: &Otto, keys: &str| {
         let p = at(o.control("task:1"), 0.5, 0.3);
+        o.call(json!({"cmd": "mouse", "action": "move", "x": p[0], "y": p[1], "as": "user"}));
         for action in ["down", "up"] {
             o.call(json!({"cmd": "mouse", "action": action, "button": "right", "x": p[0], "y": p[1], "as": "user"}));
         }
@@ -1976,6 +1981,13 @@ fn a_task_is_renamed_in_its_row_from_its_right_click() {
     rename(&otto, "cmd-a backspace enter");
     let t = task(&otto);
     assert_eq!((t["name"].as_str(), t["renamed"].as_bool()), (None, Some(true)), "{t}");
+
+    // Rename also takes the keyboard from a running conversation.
+    otto.user_click(at(otto.control("bar:pin"), 0.5, 0.5));
+    otto.user_click(at(otto.control("task:1"), 0.3, 0.3));
+    assert_eq!(otto.user_start()["mode"], "talk");
+    rename(&otto, "n e w enter");
+    assert_eq!(task(&otto)["name"], "new");
 }
 
 /// An empty tab of a checkout offers its explorer: a File explorer row (⌘O) between Terminal

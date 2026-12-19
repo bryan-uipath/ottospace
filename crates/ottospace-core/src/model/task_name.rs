@@ -1,7 +1,7 @@
 //! A task's own name: typed in its row (Rename on its menu), it wins over its title and the
 //! summarizer's name (`task_names`), with the flag off too; cleared, the title shows again.
 
-use super::Model;
+use super::{Mode, Model};
 use crate::edit::{Edit, Field};
 use crate::features::Feature;
 use crate::list::ListRow;
@@ -9,11 +9,17 @@ use crate::marks::{self, MAX_NAME, MarkInput};
 use crate::tasks::TaskId;
 
 impl Model {
+    /// Keep hover cards and buttons clear of the menu and the inline name field.
+    pub fn task_hover(&self, id: TaskId) -> bool {
+        self.row_menu.is_none() && !matches!(self.mark_input, Some(MarkInput::Task { task, .. }) if task == id)
+    }
+
     /// Starts typing task `id`'s name in its row, as drawn, all selected.
     pub(crate) fn task_rename_edit(&mut self, id: TaskId) {
         let named = self.features.on(Feature::TaskNames);
         let Some(shown) = self.tasks.get(id).map(|task| task.shown_name(named).to_string()) else { return };
-        if !self.mark_input_may_start() {
+        // Mark mode takes precedence while editing, then returns the keys to the conversation.
+        if !self.mark_input_may_start() && (self.mode() != Mode::Talk || self.keys) {
             return;
         }
         let mut text = Field::new(&shown, MAX_NAME);
