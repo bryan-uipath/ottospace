@@ -21,6 +21,8 @@ use serde_json::{Value, json};
 
 use crate::config;
 
+pub(crate) mod writer;
+
 const NAME: &str = "log";
 const OLD: &str = "log.1";
 /// The size at which the file is turned over.

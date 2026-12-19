@@ -231,7 +231,7 @@ def measure(inst, name, count, stress, record, native=False):
     inst.wait("post-run frame", lambda: inst.state()["frame"]["number"] > last)
     if record:
         inst.ok({"cmd": "record_stop"})
-    events = chat["read"](Path(inst.root) / "trace.jsonl")
+    events = chat["read"](Path(inst.root) / "trace.jsonl", inst)
     box = [e for e in events if e["ev"] == "p_box"]
     if box:
         uncertainty = chat["to_app_clock"](box)
