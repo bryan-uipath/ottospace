@@ -44,6 +44,18 @@ pub const ENDED_GRACE_MS: u64 = 2_000;
 /// A listing asked for before our agent ended may still record its process: two rounds.
 pub const ENDED_HELD_MS: u64 = 10_000;
 
+/// A session held by an agent an earlier ottospace started and left running (it ended without
+/// stopping it): no terminal has it, so nobody can quit it there. `group`: its process group.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Stray {
+    pub runner: String,
+    pub id: String,
+    pub group: u32,
+}
+
+/// Only the user's Take over stops an earlier ottospace's agent.
+pub const STRAY_USERS: &str = "only the user stops an agent an earlier ottospace left running";
+
 /// A process may read as started this long after its record was written and still be its
 /// writer: the clock may have been set back in between. Wrongly held is the safe mistake.
 const HOLDER_SLACK_MS: u64 = 60_000;

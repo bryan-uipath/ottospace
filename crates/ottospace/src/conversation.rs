@@ -1639,6 +1639,11 @@ impl Workspace {
         // (Claude Code) is ready once quit there; one that doesn't (Codex), once idle.
         let held = self.model.runner_of(subject).is_some_and(|r| r.spec().disk.held);
         let (line, tip) = match (ready, held) {
+            // No terminal to quit it in: Take over stops it.
+            _ if self.model.stray(subject).is_some() => (
+                "Read-only: an earlier ottospace left its agent running. Take over stops it and goes on here.",
+                "Stop the agent an earlier ottospace left running, and go on with it here",
+            ),
             (true, _) => (
                 "Read-only: from another terminal. Take over to go on here.",
                 "Track it as a task and go on with it here",
@@ -1656,6 +1661,11 @@ impl Workspace {
         let take = self.talk_button("chat-take-over", "Take over", tip).when(!ready, |b| b.opacity(0.4)).on_click(
             cx.listener(move |this, _, window, cx| {
                 if this.model.take_over_ready(&subject) {
+                    // Held by an earlier ottospace's agent: stopped first.
+                    if let Some(stray) = this.model.stray(&subject) {
+                        let (runner, id) = (stray.runner.clone(), stray.id.clone());
+                        this.dispatch(Action::StrayStop { runner, id }, this.input, window, cx);
+                    }
                     // A session no task has becomes one, gone on with here (as its card's Take over);
                     // one that cannot be tracked now (hidden, not listed) is gone on with as before.
                     let action = match &subject {

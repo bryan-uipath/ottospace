@@ -1794,6 +1794,17 @@ const MAKERS: &[Make] = &[
         };
         Action::SessionsInPanes { found: (0..g.rng.below(3)).map(|_| at(g)).collect() }
     },
+    |g| {
+        let stray = |g: &mut Gen| {
+            let (runner, id) = g.session();
+            sessions::Stray { runner, id, group: g.rng.below(3) as u32 + 2 }
+        };
+        Action::SessionStrays { strays: (0..g.rng.below(3)).map(|_| stray(g)).collect() }
+    },
+    |g| {
+        let (runner, id) = g.session();
+        Action::StrayStop { runner, id }
+    },
     |_| Action::TerminalAgentGo,
     |g| {
         let agent = |g: &mut Gen| {
@@ -5615,6 +5626,8 @@ impl Run {
         let kinds_before: Vec<(PaneId, Kind)> = m.panes.iter().map(|p| (p.id, p.kind.clone())).collect();
         // The transcript on, while it hears the mic: its id.
         let mic_before = m.listen.on.as_ref().filter(|on| on.mic).map(|on| on.id.clone());
+        // The strays last read: what a stop may name.
+        let strays_before = m.strays.clone();
         // Empty panes made in a folder of their own (`OpenOwned`), and that folder.
         let empty_before: Vec<(PaneId, String)> =
             m.panes.iter().filter(|p| p.kind == Kind::Empty).filter_map(|p| Some((p.id, p.cwd.clone()?))).collect();
@@ -7864,6 +7877,12 @@ impl Run {
                     let wrote = m.tasks.get(*task).is_some_and(|t| t.routine.is_some() && t.report == Some(*report));
                     ensure!(asked && wrote, "{origin:?}'s {action:?} opened task {task}'s report");
                 }
+                // A process is stopped by the user's Take over alone, of a stray last read, once.
+                Effect::StopStray { group } => {
+                    let asked = origin == Origin::User && matches!(action, Action::StrayStop { .. });
+                    let read = strays_before.iter().any(|s| s.group == *group);
+                    ensure!(asked && read, "{origin:?}'s {action:?} stopped group {group}");
+                }
                 // The hidden sessions' own file: written only for a hide or an unhide.
                 Effect::SaveHiddenSessions { hidden } => {
                     // Or a read that ended a hide (it worked and asked again): the read decides, as
@@ -8896,6 +8915,7 @@ fn code(sent: &Envelope) -> String {
         "Found",
         "Seen",
         "InPane",
+        "Stray",
         "PaneAgent",
         "Hidden",
         "Link",

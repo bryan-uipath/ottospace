@@ -1071,10 +1071,17 @@ impl Model {
     pub fn take_over_ready(&self, subject: &Subject) -> bool {
         let idle =
             self.session_of(subject).and_then(|(r, i)| self.facts(&r, &i).flatten()).is_some_and(|s| !self.in_use(s));
-        // Not listed nor read (the Tasks section closed): the click reads it first.
-        let idle = idle || self.session_unread(subject);
+        // Not listed nor read (the Tasks section closed): the click reads it first. Held by an
+        // earlier ottospace's agent: the click stops it first (`StrayStop`).
+        let idle = idle || self.session_unread(subject) || self.stray(subject).is_some();
         let can = self.runner_of(subject).is_some_and(|r| r.spec().attach.take_over_when_idle == Support::Yes);
         can && idle && !self.agent_runs(subject) && !self.history_inspects(subject)
+    }
+
+    /// True if an agent an earlier ottospace left running holds the session (`sessions::Stray`).
+    pub fn stray(&self, subject: &Subject) -> Option<&crate::sessions::Stray> {
+        let (runner, id) = self.session_of(subject)?;
+        self.strays.iter().find(|s| (&s.runner, &s.id) == (&runner, &id))
     }
 
     /// The views the user picked for tasks' conversations, for the layout file.
