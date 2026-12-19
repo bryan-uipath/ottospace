@@ -85,21 +85,31 @@ def git_list(inst, section, rows):
     chat["click"](inst, x + w / 2, y + h / 2)
 
 
-def visible(folder, keys, stop=float("inf")):
+def visible(folder, keys, stop, bounds, reference):
     """Bits toggling on every settled w/backspace pair isolate the echo from unrelated animation."""
     frames = chat["recorded"](folder)
     spans = [[(t, n) for t, n in frames if a < t < b] for a, b in zip(keys, keys[1:] + [stop])]
 
+    frame = shot.read_frames(folder)[0]
+    x, y, w, h = map(round, bounds)
+    left, right = max(0, x), min(frame["w"], x + w)
+    rows = range(max(0, y), min(frame["h"], y + h))
+
     def pixels(n):
-        return int.from_bytes((folder / f"{n}.bgra").read_bytes(), "little")
+        data = (folder / f"{n}.bgra").read_bytes()
+        crop = b"".join(data[4*(r*frame["w"]+left):4*(r*frame["w"]+right)] for r in rows)
+        return int.from_bytes(crop, "little")
 
     before = pixels(max(n for t, n in frames if t <= keys[0]))
+    # Ignore the caret moving to the next cell. Require ink distinct from a control key.
+    control = pixels(max(n for t, n in frames if t <= reference))
     mask = tolerant = -1
     pairs = 0
     for insert, erase in zip(spans[::2], spans[1::2]):
         if not insert or not erase:
             continue
         diff = (pixels(insert[-1][1]) ^ before) & ~(pixels(erase[-1][1]) ^ before)
+        diff &= pixels(insert[-1][1]) ^ control
         if diff:
             # One delayed pair may still show the previous letter at the next key.
             tolerant = (tolerant & diff) | mask
@@ -107,7 +117,10 @@ def visible(folder, keys, stop=float("inf")):
             pairs += 1
     if pairs >= 5:
         mask = tolerant
-    if pairs < 3 or not mask:
+    # Reject a blinking caret or an isolated pixel.
+    changed = mask.to_bytes(len(rows) * (right - left) * 4, "little") if pairs else b""
+    columns = {i % (right - left) for i, pixel in enumerate(memoryview(changed).cast("I")) if pixel}
+    if pairs < 3 or len(columns) < 4:
         raise shot.Failed("no consistent visible echo")
 
     # Accept antialiasing noise. Require a transition, so a missed insert cannot time its erase.
@@ -189,6 +202,11 @@ def measure(inst, name, count, stress, record):
     if record:
         inst.ok({"cmd": "record_start", "dir": str(folder)})
         inst.wait("first frame", lambda: chat["recorded"](folder), timeout=10)
+        key("space" if name == "terminal" else "m")
+        time.sleep(.35)
+        reference = time.time_ns() / 1000
+        key("backspace")
+        time.sleep(.35)
     start = time.time_ns() / 1000
     replies = []
     for n in range(count):
@@ -245,7 +263,9 @@ def measure(inst, name, count, stress, record):
     # How far the recorder trailed the displayed frame, including writing its pixels to disk.
     report("capture to disk", [max(0, f["ms"] - f["shown_us"] / 1000) for f in shot.read_frames(folder)
                                if f.get("shown_us") and start <= f["shown_us"] < stop])
-    echoes = visible(folder, keys, stop)
+    bounds = (state["field"]["bounds"] if name == "compose"
+              else state["bounds"][str(max(map(int, state["terminals"])))])
+    echoes = visible(folder, keys, stop, bounds, reference)
     rows = [(shown - at) / 1000 for at, shown in echoes.items()]
     report("paint to capture", [(shown - painted[at]) / 1000 for at, shown in echoes.items()
                                 if at in painted and painted[at] <= shown])

@@ -1280,7 +1280,7 @@ struct Workspace {
     /// Replies waiting for that frame: (since when, where the reply goes).
     settling: Vec<(Instant, Sender<String>)>,
     /// Time building the pinned or overlay sidebar this frame.
-    sidebar_us: Cell<u64>,
+    sidebar_build: Cell<(Option<Section>, u64)>,
     /// Frames that stopped coming (`stall`), and how often GPUI was kicked to draw again.
     stall: stall::Stall,
     /// The window as it was before the user resized it (`resized`).
@@ -2262,7 +2262,7 @@ impl Workspace {
             drawn_seq: 0,
             settles: std::env::var_os("OTTOSPACE_E2E").is_some(),
             settling: Vec::new(),
-            sidebar_us: Cell::default(),
+            sidebar_build: Cell::default(),
             stall: stall::Stall::new(),
             resizes: stall::Resizes::default(),
             rendered_at: None,
@@ -8335,7 +8335,7 @@ impl Workspace {
             Section::Agents => self.render_agents_section(cx).into_any_element(),
             Section::Changes => self.render_changes_section(cx).into_any_element(),
         });
-        self.sidebar_us.set(start.elapsed().as_micros() as u64);
+        self.sidebar_build.set((Some(section), start.elapsed().as_micros() as u64));
         let reveal = self.list_reveal();
         let width = self.slides.sidebar;
         div()
@@ -11902,7 +11902,7 @@ impl Workspace {
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let start = Instant::now();
-        self.sidebar_us.set(0);
+        self.sidebar_build.set((None, 0));
         self.renders += 1;
         chat_trace::mark("render", || {
             let f = window.frame_facts().unwrap_or_default();
@@ -12126,7 +12126,7 @@ impl Render for Workspace {
         // round them, so they show through; while opaque, as one fill.
         let around = self.city_background(window);
         let frame = Rc::new(typing_log::Frame {
-            sidebar: self.model.sidebar(),
+            sidebar: self.sidebar_build.get().0,
             start,
             built: Cell::new(start),
             prepaint: Cell::new(start),
@@ -12137,7 +12137,7 @@ impl Render for Workspace {
             compose_us,
             panes_us,
             drawer_us,
-            sidebar_us: self.sidebar_us.get(),
+            sidebar_us: self.sidebar_build.get().1,
         });
         let first = frame.clone();
         let phases = canvas(
