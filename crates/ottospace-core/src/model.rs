@@ -18972,6 +18972,10 @@ mod tests {
         assert_eq!((m.shown_panes().len(), pages.len()), (shown + 1, 1), "one pane split off, no more");
         let stack = m.stack_shown(pages[0]).map(|s| s.tabs.len());
         assert_eq!(stack, Some(3), "the three pages its tabs, the last shown");
+        // Its first page, kept behind, named with no pass: its stack takes the next.
+        let behind = m.stack_shown(pages[0]).map_or(0, |s| s.tabs[0]);
+        m.update(Action::OpenPage { path: "/w/e.html".into(), beside: Some(behind), owner: None, tab: true });
+        assert_eq!(m.stack_shown(m.shown_of(behind)).map(|s| s.tabs.len()), Some(4));
         // Without `tab`, a split as before.
         m.update(page("/w/d.html", task, false));
         assert_eq!(m.shown_panes().len(), shown + 2);

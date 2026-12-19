@@ -429,7 +429,8 @@ impl Model {
                 }
                 from
             }
-            None if beside.is_some_and(|id| !self.shown_panes().contains(&id)) => return,
+            // A pane kept behind a pane tab stands for its stack's place.
+            None if beside.is_some_and(|id| !self.shown_panes().contains(&self.shown_of(id))) => return,
             None => match self.page_pane(&page) {
                 Some(id) => return effects.push(Effect::PageReload { pane: Some(id) }),
                 None => beside,
