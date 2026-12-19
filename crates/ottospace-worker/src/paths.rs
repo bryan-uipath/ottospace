@@ -383,9 +383,16 @@ mod tests {
         link(&outside, &work.join("link"), true);
         let w = real(&work).unwrap();
         let w = w.as_str();
-        let resolved = canonical(w, "link/new.txt").unwrap();
-        assert_eq!(Path::new(&resolved), Path::new(&real(&outside).unwrap()).join("new.txt"));
-        assert!(!ottospace_core::paths::inside(w, &resolved), "a link out is outside");
+        // Unix: resolved to where it leads, which the policy finds outside. Windows: refused, as
+        // what it resolves to is not in the folder as the disk spells it.
+        #[cfg(unix)]
+        {
+            let resolved = canonical(w, "link/new.txt").unwrap();
+            assert_eq!(Path::new(&resolved), Path::new(&real(&outside).unwrap()).join("new.txt"));
+            assert!(!ottospace_core::paths::inside(w, &resolved), "a link out is outside");
+        }
+        #[cfg(windows)]
+        assert_eq!(canonical(w, "link/new.txt"), None, "a link out is refused");
         let inner = canonical(w, "src/a.rs").unwrap();
         assert!(ottospace_core::paths::inside(w, &inner), "a file not yet made, inside");
         assert_eq!(canonical(w, "src/../../x"), None, "a `..` past what exists");
