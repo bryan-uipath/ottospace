@@ -2727,17 +2727,13 @@ impl Workspace {
             .cursor_pointer()
             .text_xs()
             .child(div().flex_none().text_color(rgb(theme::MUTED)).child("Handoff"))
-            .child(div().flex_none().child(format!("· {}", said.join(" · "))))
+            .child(div().flex_none().child(format!("\u{a0}· {}", said.join(" · "))))
             .children(
                 (!card.open).then(|| {
                     div().flex_1().min_w_0().truncate().text_color(rgb(theme::MUTED)).child(format!("· {first}"))
                 }),
             )
-            .child(div().flex_none().ml_auto().text_color(rgb(theme::MUTED)).child(if card.open {
-                "▾"
-            } else {
-                "▴"
-            }))
+            .child(div().flex_none().ml_auto().child(crate::ui::fold_mark(card.open).text_color(rgb(theme::MUTED))))
             .child(self.controls.mark("talk:handoff-toggle"))
             .tooltip(|_, cx| AnyView::from(cx.new(|_| Tooltip("Saved by the task's agent for the next runner".into()))))
             .on_click(cx.listener(move |this, _, window, cx| {
