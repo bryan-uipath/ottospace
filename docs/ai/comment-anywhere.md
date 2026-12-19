@@ -100,5 +100,9 @@ Not built yet: a big text area's paragraph (§2 rule 5 of the pick design: needs
    in the images folder with `<id>.note.txt` beside it and answers `CommentPictured` (System): a
    comment's image (`Pasted::comment`) in the draft, a Comment chip. Sent, the notes follow the
    user's words (`capture::with_comments`), the transcript shows only the words and the picture.
+   The draft counts a comment whose picture is still being kept (`Chat::commenting`): ↵ waits,
+   told why, and a failed picture (`CommentPictured { image: None }`) ends the wait. None starts
+   while `capture.keep_images` is off. Read back from its session file, a message drops its notes
+   (`capture::without_comments`).
 6. **Not built yet**: a key from any app, drag-to-draw, saying a missing permission, e2e-apps
    on the canary.
