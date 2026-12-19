@@ -424,7 +424,7 @@ export class Client {
   taskSetState(args: { id: TaskId; state: TaskState }): Promise<Snapshot> {
     return this.snapshot({ cmd: "task_set_state", ...args });
   }
-  taskSnooze(args: { id: TaskId; seconds: number }): Promise<Snapshot> {
+  taskSnooze(args: { id: TaskId; seconds?: number }): Promise<Snapshot> {
     return this.snapshot({ cmd: "task_snooze", ...args });
   }
   taskHold(args: { id: TaskId }): Promise<Snapshot> {

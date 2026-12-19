@@ -333,9 +333,10 @@ pub enum Request {
         id: TaskId,
         state: State,
     },
-    /// Hides a task from the inbox for `seconds`, or until it needs the user for a new reason.
+    /// Hides a task from the inbox for `seconds` (default an hour), or until it needs the user for a new reason.
     TaskSnooze {
         id: TaskId,
+        #[serde(default = "an_hour")]
         seconds: u64,
     },
     TaskHold {
@@ -1286,9 +1287,20 @@ pub fn send(path: &Path, request: &str) -> io::Result<String> {
     Ok(reply.trim_end().to_string())
 }
 
+/// `task_snooze`'s default: a row's `s` snoozes as long.
+fn an_hour() -> u64 {
+    3600
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn task_snooze_defaults_to_an_hour() {
+        let got: Request = serde_json::from_str(r#"{"cmd":"task_snooze","id":1}"#).unwrap();
+        assert!(matches!(got, Request::TaskSnooze { id: 1, seconds: 3600 }));
+    }
 
     #[test]
     fn a_pass_rides_on_any_request_and_never_reaches_the_request() {

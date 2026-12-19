@@ -111,6 +111,9 @@ pub enum For {
 /// Snooze's menu, in its order.
 pub const SNOOZE_FOR: [For; 4] = [For::NeedsYou, For::Hour, For::Hours3, For::Tomorrow];
 
+/// A row's Snooze menu: times alone (a row's snooze always has one).
+pub const ROW_SNOOZE_FOR: [For; 3] = [For::Hour, For::Hours3, For::Tomorrow];
+
 impl Serialize for Item {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.serialize_str(self.name())
@@ -247,6 +250,8 @@ pub enum MenuOf {
     Title(crate::model::PaneId),
     /// A task's conversation header's Snooze: while it offers Snooze (`Model::finish`).
     Snooze(crate::tasks::TaskId),
+    /// A task row's Snooze: for a time, while its row is listed.
+    RowSnooze(crate::tasks::TaskId),
     /// The status bar's ☕ (`awake` flag).
     Awake,
     /// A space's `· 3 ▾` on the top row: its tasks, to put one in front.
@@ -285,6 +290,11 @@ pub fn menu_key(key: &str) -> Action {
 }
 
 impl Model {
+    /// Whose menu is open, without building its items.
+    pub fn row_menu_of(&self) -> Option<&MenuOf> {
+        self.row_menu.as_ref().map(|menu| &menu.row)
+    }
+
     /// The open menu and its items.
     pub fn row_menu(&self) -> Option<(&RowMenu, Vec<Item>)> {
         self.row_menu.as_ref().map(|menu| (menu, self.menu_items(&menu.row)))
@@ -347,6 +357,10 @@ impl Model {
                 return SNOOZE_FOR.into_iter().map(Item::Snooze).collect();
             }
             MenuOf::Snooze(_) => &[],
+            MenuOf::RowSnooze(id) if self.tasks.get(*id).is_some_and(|task| task.undone()) => {
+                return ROW_SNOOZE_FOR.into_iter().map(Item::Snooze).collect();
+            }
+            MenuOf::RowSnooze(_) => &[],
             MenuOf::Awake => return crate::awake::PICKS.map(Item::Awake).to_vec(),
             MenuOf::SpaceTasks(of) => return self.space_picks(of).into_iter().map(Item::Task).collect(),
             MenuOf::Back => return (0..self.history_back().len().min(u8::MAX.into()) as u8).map(Item::Back).collect(),
@@ -472,6 +486,7 @@ impl Model {
     fn menu_there(&self, of: &MenuOf) -> bool {
         let there = match of {
             MenuOf::Row(row) => self.list_rows().contains(row),
+            MenuOf::RowSnooze(id) => self.list_rows().contains(&ListRow::Task(*id)),
             MenuOf::Space(id) => self.shown_spaces().iter().any(|space| space.of == Owner::Workbook { id: *id }),
             MenuOf::Transcript | MenuOf::Model(_) | MenuOf::Snooze(_) | MenuOf::Back => true,
             // A link is not the model's: it may be open over whatever drew it.
@@ -546,6 +561,16 @@ impl Model {
         }
     }
 
+    /// When a Snooze of `how` ends, from now: none for Until it needs you.
+    fn snooze_at(&self, how: For) -> Option<u64> {
+        match how {
+            For::NeedsYou => None,
+            For::Hour => Some(self.now.saturating_add(crate::filed::HOUR_MS)),
+            For::Hours3 => Some(self.now.saturating_add(3 * crate::filed::HOUR_MS)),
+            For::Tomorrow => crate::later::Clock::Tomorrow.at(self.now, &self.zone),
+        }
+    }
+
     /// What taking an item (default: the one the keys are on) does: the action its key in list
     /// mode sends. The shell asks why that would wait, to say so.
     pub fn row_menu_action(&self, index: Option<usize>) -> Option<Action> {
@@ -567,11 +592,12 @@ impl Model {
             (MenuOf::Snooze(id), Item::Snooze(how)) => {
                 let until = match how {
                     For::NeedsYou => None,
-                    For::Hour => Some(at.saturating_add(crate::filed::HOUR_MS)),
-                    For::Hours3 => Some(at.saturating_add(3 * crate::filed::HOUR_MS)),
-                    For::Tomorrow => Some(crate::later::Clock::Tomorrow.at(at, &self.zone)?),
+                    how => Some(self.snooze_at(*how)?),
                 };
                 return Some(Action::TaskAwait { id: *id, until });
+            }
+            (MenuOf::RowSnooze(id), Item::Snooze(how)) => {
+                return Some(Action::RowSnooze { id: *id, until: self.snooze_at(*how)? });
             }
             (MenuOf::ChangesPr, Item::Pr(number)) => return Some(Action::ChangesPr { number: Some(*number) }),
             (MenuOf::Awake, Item::Awake(pick)) => return Some(self.awake.action(*pick, at)),
@@ -711,7 +737,9 @@ impl Model {
             | Action::SlotResort { .. }) => self.slot_act(action, effects),
             Action::CookieImportOpen { pane } => self.cookie_import_open(pane, effects),
             action @ (Action::Awake { .. } | Action::AwakeUnlocked { .. }) => self.act(action, effects),
-            action @ (Action::RailSelect { .. } | Action::TaskGo { .. }) => self.act(action, effects),
+            action @ (Action::RailSelect { .. } | Action::TaskGo { .. } | Action::RowSnooze { .. }) => {
+                self.act(action, effects)
+            }
             _ => {}
         }
     }

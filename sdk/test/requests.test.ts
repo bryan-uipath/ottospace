@@ -98,6 +98,7 @@ const CALLS: Array<(client: Client) => Promise<unknown>> = [
   }),
   (c) => c.taskSetState({ id: 1, state: "running" }),
   (c) => c.taskSnooze({ id: 1, seconds: 3600 }),
+  (c) => c.taskSnooze({ id: 1 }),
   (c) => c.taskHold({ id: 1 }),
   (c) => c.taskDismiss({ id: 1 }),
   (c) => c.taskUndo(),

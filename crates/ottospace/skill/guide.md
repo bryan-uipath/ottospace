@@ -414,7 +414,7 @@ ottospace ctl '{"cmd":"task_set_state","id":1,"state":"needs_you"}'
 ottospace ctl '{"cmd":"task_list"}'
 ottospace ctl '{"cmd":"task_pop"}'
 ottospace ctl '{"cmd":"task_open","id":1}'
-ottospace ctl '{"cmd":"task_snooze","id":1,"seconds":3600}'
+ottospace ctl '{"cmd":"task_snooze","id":1,"seconds":10800}'  # seconds optional: an hour
 ottospace ctl '{"cmd":"task_hold","id":1}'
 ottospace ctl '{"cmd":"task_dismiss","id":1}'
 ottospace ctl '{"cmd":"task_undo"}'
