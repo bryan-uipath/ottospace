@@ -19,6 +19,7 @@ Median dispatch to submission fell from 26.0 to 7.6 ms. GPU completion to presen
 2. Reduce background chat draws and city pulse requests. Move routine layout sync off the UI thread. Preserve the final save and recovery after display changes.
 3. Build expensive sidebar rows only when visible. Preserve keyboard positions and reveal, including variable-height tasks, Git lists, agents and skills.
 4. Add experimental `native_editing`, off by default. Start with New Task in a web build. Chromium draws the surrounding controls and reserves a field slot. The existing core field remains authoritative. GPUI draws text, caret, selection and marked text. Use one input handler and one pointer owner. Fall back to the existing path when the flag is off or the page is unavailable.
+   Keep draft-only edits local. The page reports slot geometry for the open box. Ignore stale replies after a close or change of renderer. Retain the core draft and marked range across handoffs.
 5. Verify wrapping, scroll, resize, marked text, candidate placement, pointer selection, tags, attachments, dictation, keyboard navigation and accessibility. Let native measurement determine field height. Bound feedback between the page and native layout. Test delayed messages, closing and reopening, and toggling with a draft in progress.
 6. Extend to the conversation composer only after New Task passes. Keep the same ownership rules and test streaming, queued messages and IME.
 
@@ -26,6 +27,6 @@ Median dispatch to submission fell from 26.0 to 7.6 ms. GPU completion to presen
 
 Run `scripts/web-bundle --release`, then `scripts/typing-latency --loaded --no-record` and repeat with recording. Compare flag states on the same build. Alternate order and report matched keys, median, p95, worst case, dropped frames and freezes. The stock benchmark measures render stages and recorded echoes. Per-drawable GPU timings above required the private probe.
 
-Require the unchanged flag-off behavior, lower median and p95 under load, no lost input and no new freezes before expanding. Check live resize, occlusion, display sleep and wake. Disable the flag to roll back. A default change needs a separate decision.
+Require the unchanged flag-off behavior, lower median and p95 under load, no lost input and no new freezes before expanding. Check burst typing against the final draft and caret. Check pointer drags across the field boundary, VoiceOver, live resize, occlusion, display sleep and wake. Disable the flag to roll back. A default change needs a separate decision.
 
 Keep immediate submission, disabled display sync, uncapped Chromium and independent Metal layers out of this stack. Some improved medians but worsened tails or dropped frames. A page's draw acknowledgement precedes paint, so it cannot prove which draft a texture contains.
