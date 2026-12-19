@@ -2877,7 +2877,7 @@ impl Workspace {
                 Effect::LaunchApp { name, path, axis, new_tab } => self.launch_picked(name, path, *axis, *new_tab),
                 // Not wired yet: no shell path sends the desktop's actions (`desktop_tools`: off).
                 Effect::MoveWindows { .. } | Effect::OpenApp { .. } => {}
-                Effect::AskDispatch { id, input } => self.ask_dispatch(*id, input.clone(), window, cx),
+                Effect::AskDispatch { id, words, context } => self.ask_dispatch(*id, words, context, window, cx),
                 Effect::AskFile { line } => self.ask_file(line.clone()),
                 Effect::SaveFeature { feature, on } => self.save_feature(*feature, *on, cx),
                 Effect::KeepAwake { .. } => self.keep_awake(),
@@ -3328,7 +3328,9 @@ impl Workspace {
 
     /// A task Ask's dispatcher filed (`Effect::AskFile`): filed once the reader has read its tags.
     fn ask_file(&mut self, line: String) {
-        let Some(reader) = &self.tags else { return };
+        let Some(reader) = &self.tags else {
+            return self.broke("Ask's task was not filed: tags cannot be read, the reader did not start".into());
+        };
         self.calls += 1;
         let repo = self.model.draft_repo(&line);
         reader.ask(tags::Job { call: self.calls, line, typing: None, repo, names: true });

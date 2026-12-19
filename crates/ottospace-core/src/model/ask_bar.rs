@@ -17,8 +17,11 @@ pub const USERS_ALONE: &str = "only the user asks";
 /// Why no client answers an ask: the dispatcher's answer comes through the shell.
 pub const SHELLS_ALONE: &str = "only the dispatcher answers an ask";
 
+/// What an ask's dispatcher is told while one already waits: no second router.
+pub const STILL_ASKING: &str = "Still asking the dispatcher…";
+
 /// The user, as strong as every grant a device may hold.
-const USER: Grants = Grants { read: true, answer: true, start: true, control: true };
+pub const USER: Grants = Grants { read: true, answer: true, start: true, control: true };
 
 /// The open panel.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -43,7 +46,7 @@ impl AskBar {
 pub(crate) struct Asked {
     pub(crate) id: u64,
     words: String,
-    context: Context,
+    pub(crate) context: Context,
 }
 
 /// What a local match makes of the words.
@@ -151,11 +154,14 @@ impl Model {
         }
     }
 
-    /// What the user looks at as they ask: the conversation shown, else the tab's task; the
-    /// focused pane; the task's repository.
+    /// What the user looks at as they ask: the conversation shown (a session's: no task), else
+    /// the tab's task; the focused pane; the task's repository.
     fn ask_context(&self) -> Context {
-        let shown = self.talk.as_ref().filter(|talk| talk.open).and_then(|talk| talk.task.task());
-        let task = shown.or(self.tab_task());
+        // An open conversation is what the user looks at: a past session's is no task's.
+        let task = match self.talk.as_ref().filter(|talk| talk.open) {
+            Some(talk) => talk.task.task(),
+            None => self.tab_task(),
+        };
         let path = task.and_then(|id| self.tasks.get(id)).and_then(|task| task.repo.clone());
         Context { task, pane: self.focused, repo: path.and_then(|path| self.repo_name(&path)), note: None }
     }
@@ -213,6 +219,8 @@ impl Model {
         if text.trim().is_empty() {
             return;
         }
+        // An ask still waiting: kept, done locally or not at all. One router at a time.
+        let asked = self.ask_bar.as_mut().and_then(|bar| bar.asked.take());
         let local = self.features.on(Feature::DesktopTools).then(|| intent(&text)).flatten();
         let done = local.and_then(|intent| self.ask_bar_action(intent));
         let bar = match done {
@@ -221,13 +229,13 @@ impl Model {
                 self.desktop_act(action, Origin::User, effects);
                 // Nothing moved (no undo left, already there): it says so, never that it did.
                 let said = if effects.len() > before { said } else { "Nothing to move".into() };
-                AskBar { said: Some(said), ..AskBar::default() }
+                AskBar { said: Some(said), asked, ..AskBar::default() }
             }
+            None if asked.is_some() => AskBar { said: Some(STILL_ASKING.into()), asked, ..AskBar::default() },
             None => {
                 self.ask_bar_asks += 1;
                 let (id, context) = (self.ask_bar_asks, self.ask_context());
-                let input = self.remote_say_input(&text, &context, USER, &|row| row.to_string());
-                effects.push(Effect::AskDispatch { id, input });
+                effects.push(Effect::AskDispatch { id, words: text.clone(), context: context.clone() });
                 AskBar { asked: Some(Asked { id, words: text, context }), ..AskBar::default() }
             }
         };
@@ -320,9 +328,9 @@ mod tests {
         m.update(Action::AskBarSubmit { text: text.into() }.sent_by(Origin::User))
     }
 
-    /// The effects are one ask of `words` to the dispatcher, fenced in its input.
+    /// The effects are one ask of `words` to the dispatcher.
     fn dispatched(effects: &[Effect], words: &str) -> bool {
-        matches!(effects, [Effect::AskDispatch { input, .. }] if input.contains(&format!("<words>{words}</words>")))
+        matches!(effects, [Effect::AskDispatch { words: asked, .. }] if asked == words)
     }
 
     fn routed(m: &mut Model, id: u64, answer: &str) -> Vec<Effect> {
@@ -397,14 +405,43 @@ mod tests {
         let failed = Action::AskBarRouted { id: 2, answer: Err("it took too long".into()) };
         m.update(failed.sent_by(Origin::System));
         assert_eq!(said(&m), Some("The dispatcher: it took too long"));
-        // Asked again, the first answer is no longer waited for; closed, none is.
+        // An answer to no ask waiting is dropped; closed, none is waited for.
+        assert_eq!(routed(&mut m, 1, r#"{"do":"new_task","title":"Fix it","text":"fix it"}"#), []);
         submit(&mut m, "fix it");
-        submit(&mut m, "fix it now");
-        assert_eq!(routed(&mut m, 3, r#"{"do":"new_task","title":"Fix it","text":"fix it"}"#), []);
-        assert!(m.ask_bar.as_ref().is_some_and(|bar| bar.asked.as_ref().is_some_and(|asked| asked.id == 4)));
         m.update(Action::AskBarClose.sent_by(Origin::User));
-        assert_eq!(routed(&mut m, 4, r#"{"do":"new_task","title":"Fix it now","text":"fix it now"}"#), []);
+        assert_eq!(routed(&mut m, 3, r#"{"do":"new_task","title":"Fix it","text":"fix it"}"#), []);
         assert_eq!(m.ask_bar, None);
+    }
+
+    #[test]
+    fn an_open_conversation_is_what_an_ask_looks_at_a_past_sessions_no_tasks() {
+        let mut m = with_task();
+        m.update(Action::TaskTalk { id: 1 }.sent_by(Origin::User));
+        assert_eq!(m.ask_context().task, Some(1));
+        // A past session open over the task's space: no task, never the tab's.
+        let session = Subject::Session { runner: "claude".into(), id: "s1".into() };
+        m.talk = Some(crate::talk::Talk { task: session, open: true, keys: false });
+        assert_eq!(m.tab_task(), Some(1));
+        assert_eq!(m.ask_context().task, None);
+        // Folded: the tab's task.
+        m.talk.as_mut().unwrap().open = false;
+        assert_eq!(m.ask_context().task, Some(1));
+    }
+
+    #[test]
+    fn one_ask_waits_at_a_time_and_a_local_one_keeps_it() {
+        let mut m = with_task();
+        assert!(dispatched(&submit(&mut m, "fix it"), "fix it"));
+        // A second while it waits: no router, the first still waited for.
+        assert_eq!(submit(&mut m, "fix it now"), []);
+        assert_eq!(said(&m), Some(STILL_ASKING));
+        // Done here: the first still waited for too.
+        assert!(!submit(&mut m, "tile slack and zoom").is_empty());
+        assert_eq!(said(&m), Some("Tiled Slack and Zoom"));
+        let filed = r#"{"do":"new_task","title":"Fix it","text":"fix it"}"#;
+        assert_eq!(routed(&mut m, 1, filed), [Effect::AskFile { line: "Fix it\nfix it".into() }]);
+        // Answered, the next goes to a router of its own.
+        assert!(dispatched(&submit(&mut m, "fix it now"), "fix it now"));
     }
 
     #[test]
@@ -435,6 +472,7 @@ mod tests {
         let mut m = model();
         let asked = "open the PR Sam sent";
         assert!(dispatched(&submit(&mut m, asked), asked));
+        routed(&mut m, 1, "prose");
         assert!(dispatched(&submit(&mut m, "tile slack and slack"), "tile slack and slack"));
         // Installed and not running: known.
         m.installed.0.push(crate::settings::Installed { name: "Notes".into(), path: "/Applications/Notes.app".into() });
@@ -456,6 +494,7 @@ mod tests {
         assert!(dispatched(&submit(&mut m, asked), asked));
         assert!(m.ask_bar.as_ref().is_some_and(|bar| bar.asked.is_some() && bar.said.is_none()));
         // A window it names that is not there: the dispatcher's too.
+        routed(&mut m, 1, "prose");
         assert!(dispatched(&submit(&mut m, "notes left"), "notes left"));
         assert_eq!(submit(&mut m, "  "), []);
     }
