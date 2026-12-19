@@ -2222,8 +2222,8 @@ a file or a folder changes no other building's colour. A lit building keeps its 
   `app_read`'s older name. Every use and refusal is a row in that task's conversation and a spoke
   of the dial's Apps station. A level stays with its pane wherever it moves. See and act presses
   nothing yet (stage (c)). A web pane has the same robot and grant, for every task:
-  `app_read` answers with the page's accessibility tree from the browser (and its address),
-  `app_look` with a picture of the page. At See and act a task acts on the page: `web_click`,
+  `app_read` answers with the page's accessibility tree from the browser (and its address), or
+  one subtree (`root`: a node's `ref`; `query`: part of a node's name), `app_look` with a picture of the page. At See and act a task acts on the page: `web_click`,
   `web_type` (never a password field), `web_key`, `web_scroll`, `web_go` (also MCP tools; the
   agent's CLI asks you before each, as its permission mode says). Another profile sets the pane Off.
 

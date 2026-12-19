@@ -28,7 +28,7 @@ use gpui::{
 };
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use ottospace_core::agent_mode::AppUse;
-use ottospace_core::ax::Shortcut;
+use ottospace_core::ax::{Pick, Shortcut};
 use ottospace_core::calendar::DayStep;
 use ottospace_core::clip::{self, Verb};
 use ottospace_core::compose;
@@ -4455,8 +4455,8 @@ impl Workspace {
                     continue;
                 }
                 // Only to the task the user let see the pane (agent mode): its pass says who asks.
-                Request::AppRead { pane, depth, nodes } => {
-                    self.serve_app(pane, AppUse::Read, pass, (depth, nodes), reply, window, cx);
+                Request::AppRead { pane, depth, nodes, root, query } => {
+                    self.serve_app(pane, AppUse::Read, pass, (depth, nodes), Pick { root, query }, reply, window, cx);
                     continue;
                 }
                 Request::AxTree { pane, depth, nodes } => {
@@ -4470,12 +4470,14 @@ impl Workspace {
                     // a level: its tree is read as before (`OTTOSPACE_HOST_ONLY`, `e2e_apps.rs`).
                     match canary {
                         Some(_) => self.serve_canary_tree(pane, (depth, nodes), reply, cx),
-                        None => self.serve_app(pane, AppUse::Read, pass, (depth, nodes), reply, window, cx),
+                        None => {
+                            self.serve_app(pane, AppUse::Read, pass, (depth, nodes), Pick::default(), reply, window, cx)
+                        }
                     }
                     continue;
                 }
                 Request::AppLook { pane } => {
-                    self.serve_app(pane, AppUse::Look, pass, (None, None), reply, window, cx);
+                    self.serve_app(pane, AppUse::Look, pass, (None, None), Pick::default(), reply, window, cx);
                     continue;
                 }
                 // At See and act, the page's task acts on it (agent mode): its pass says who asks.

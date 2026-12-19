@@ -883,6 +883,8 @@ turn it on in that pane's header (the robot, or ⌘⌃V); never ask to be given 
 ```sh
 ottospace ctl '{"cmd":"app_read","pane":4}'
 ottospace ctl '{"cmd":"app_read","pane":4,"depth":20,"nodes":500}'
+ottospace ctl '{"cmd":"app_read","pane":4,"query":"properties"}'
+ottospace ctl '{"cmd":"app_read","pane":4,"root":12,"depth":3}'
 ottospace ctl '{"cmd":"app_look","pane":4}'
 ottospace ctl '{"cmd":"ax_tree","pane":4}'
 ottospace ctl '{"cmd":"ax_overlay"}'
@@ -895,6 +897,9 @@ Each node has `role` (e.g. `AXButton`), and when present `subrole`, `title`, `de
 `value` (cut to 120 characters; a password field has none), `frame` (global screen points),
 `enabled`, `actions` and `children`. Limits: `depth` (default and most 40) and `nodes` (default
 and most 3000); a slow app ends the read early. Any `truncated` flag means the tree is partial.
+`query` (part of a name, any case) gives the subtree of the first node, in reading order, whose
+`title` has it; `root` the subtree of a web node's `ref`. Not both. `depth` and `nodes` then count
+from that node. Read one panel, not the whole page.
 Electron and Chrome apps expose little more than their window buttons: `app_look` gives a
 picture instead, `{"ok":true,"pane":4,"task":7,"captured":{"untrusted":true,"warning":"..","path":"/…/look-1.png"}}`
 (a PNG at most 1600 pixels on its long side, readable by the user alone; it goes when agent mode

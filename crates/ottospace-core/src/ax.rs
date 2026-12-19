@@ -108,6 +108,63 @@ pub struct Tree {
     pub truncated: Truncated,
 }
 
+/// The part of a tree a read gives (`app_read`'s `root`, `query`): the subtree of node `root` (a web
+/// page's `ref`), or of the first node, in reading order, whose name has `query` in it (any case).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Pick {
+    pub root: Option<u64>,
+    pub query: Option<String>,
+}
+
+impl Pick {
+    pub fn is_none(&self) -> bool {
+        self.root.is_none() && self.query.is_none()
+    }
+}
+
+/// `tree`'s part `pick`, within `limits` from the node picked (its depth 0). A tree read partly
+/// stays marked so. e.g. a page's properties panel, not the whole page.
+pub fn pick(tree: Tree, pick: &Pick, limits: Limits) -> Result<Tree, String> {
+    let query = pick.query.as_deref().map(str::to_lowercase);
+    let found = match (pick.root, query.as_deref()) {
+        (Some(_), Some(_)) => return Err("root or query, not both".into()),
+        (None, None) => return Ok(tree),
+        (_, Some("")) => return Err("an empty query".into()),
+        (Some(root), None) => flatten(&tree.root).into_iter().find(|f| f.node.reference == Some(root)),
+        (None, Some(query)) => flatten(&tree.root)
+            .into_iter()
+            .find(|f| f.node.title.as_deref().is_some_and(|title| title.to_lowercase().contains(query))),
+    };
+    let Some(found) = found else {
+        return Err(match pick.root {
+            Some(root) => format!("no node {root} in the tree read"),
+            None => "no node's name has the query in it".into(),
+        });
+    };
+    let mut truncated = tree.truncated;
+    let mut count = 0;
+    let root = trim(found.node, 0, limits, &mut count, &mut truncated);
+    Ok(Tree { root, count, truncated })
+}
+
+/// `node` and its children to `limits`: depth from where the walk began, nodes in reading order.
+fn trim(node: &Node, depth: usize, limits: Limits, count: &mut usize, truncated: &mut Truncated) -> Node {
+    *count += 1;
+    let mut kept = Node { children: Vec::new(), ..node.clone() };
+    if depth >= limits.depth {
+        truncated.depth |= !node.children.is_empty();
+        return kept;
+    }
+    for child in &node.children {
+        if *count >= limits.nodes {
+            truncated.nodes = true;
+            break;
+        }
+        kept.children.push(trim(child, depth + 1, limits, count, truncated));
+    }
+    kept
+}
+
 /// Longest string kept per attribute, in characters.
 pub const MAX_TEXT: usize = 120;
 
@@ -296,6 +353,57 @@ pub fn assign(mut targets: Vec<Target>, alphabet: &str) -> Vec<Labelled> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pick_gives_one_subtree_within_its_limits() {
+        let leaf = |title: &str, reference: u64| Node {
+            role: "button".into(),
+            title: Some(title.into()),
+            reference: Some(reference),
+            ..Node::default()
+        };
+        let panel = Node {
+            role: "region".into(),
+            title: Some("Properties".into()),
+            reference: Some(2),
+            children: vec![leaf("Name", 3), leaf("Save", 4)],
+            ..Node::default()
+        };
+        let tree = Tree {
+            root: Node {
+                role: "document".into(),
+                children: vec![leaf("Properties help", 1), panel.clone()],
+                ..Node::default()
+            },
+            count: 6,
+            truncated: Truncated::default(),
+        };
+        let all = Limits::default();
+        let by = |root: Option<u64>, query: Option<&str>, limits: Limits| {
+            pick(tree.clone(), &Pick { root, query: query.map(str::to_string) }, limits)
+        };
+        // None: the tree as read.
+        assert_eq!(by(None, None, all), Ok(tree.clone()));
+        // By ref, and by name (any case): the first in reading order whose name has it, a button's
+        // "Properties help" before the region.
+        assert_eq!(by(Some(2), None, all).map(|t| (t.root, t.count)), Ok((panel.clone(), 3)));
+        assert_eq!(by(None, Some("SAVE"), all).map(|t| t.root.reference), Ok(Some(4)));
+        assert_eq!(by(None, Some("properties"), all).map(|t| t.root.reference), Ok(Some(1)));
+        // Depth and nodes count from the node picked.
+        let shallow = by(Some(2), None, Limits { depth: 0, ..all }).unwrap();
+        assert!(shallow.root.children.is_empty() && shallow.truncated.depth && shallow.count == 1);
+        let few = by(Some(2), None, Limits { nodes: 2, ..all }).unwrap();
+        assert_eq!((few.root.children.len(), few.count, few.truncated.nodes), (1, 2, true));
+        // A read cut short stays so.
+        let cut = Tree { truncated: Truncated { timeout: true, ..Truncated::default() }, ..tree.clone() };
+        let part = pick(cut, &Pick { root: Some(2), query: None }, all).unwrap();
+        assert!(part.truncated.timeout);
+        // Refused: both, an empty query, none found.
+        assert_eq!(by(Some(2), Some("x"), all), Err("root or query, not both".into()));
+        assert_eq!(by(None, Some(""), all), Err("an empty query".into()));
+        assert_eq!(by(Some(9), None, all), Err("no node 9 in the tree read".into()));
+        assert_eq!(by(None, Some("nope"), all), Err("no node's name has the query in it".into()));
+    }
 
     fn node(role: &str, actions: &[&str], frame: [f64; 4], children: Vec<Node>) -> Node {
         Node {

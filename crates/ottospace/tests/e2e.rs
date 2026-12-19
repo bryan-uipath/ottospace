@@ -17497,6 +17497,98 @@ fn a_tasks_web_go_reaches_this_mac_in_chromium_never_the_local_network() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// A page server on 127.0.0.1 answering every path with `body`.
+fn page_server(body: &'static str) -> u16 {
+    use std::io::{BufRead, BufReader, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let mut line = String::new();
+            let mut reader = BufReader::new(&stream);
+            while reader.read_line(&mut line).is_ok_and(|n| n > 0) && line != "\r\n" {
+                line.clear();
+            }
+            let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+            let _ = (&stream).write_all((head + body).as_bytes());
+        }
+    });
+    port
+}
+
+/// In the web bundle (`OTTOSPACE_E2E_WEB_BIN`; without it, skipped) a task's `app_read` with `query`
+/// gives the subtree of the first node whose name has it, with `root` that of a node's `ref`; not both.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_tasks_app_read_gives_one_subtree_in_chromium() {
+    let Some(bin) = web_bin() else { return };
+    let port = page_server(
+        "<button>Made-up outside</button><section aria-label=\"Made-up panel\">\
+         <button>Made-up save</button><button>Made-up undo</button></section>",
+    );
+    let extra = [("FAKE_SAY_PASS", "1")];
+    let (root, record, mut env) = native_setup("app-read-pick", &[], &extra);
+    env.push(("OTTOSPACE_E2E_WEB".into(), "1".into()));
+    let pairs: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let otto = launch_web(&bin, "app-read-pick", &pairs);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "first >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    let file = record.join("pass");
+    otto.start_task(1);
+    let pass = otto.wait_for("its pass", |_| {
+        std::fs::read_to_string(&file).ok().filter(|t| t.ends_with('\n')).map(|t| t.trim().to_string())
+    });
+    let empty = otto.call(json!({"cmd": "split", "kind": "empty"}))["state"]["focused"].as_u64().unwrap();
+    otto.user_click(at(otto.bounds(&[empty])[0], 0.05, 0.5));
+    otto.user_key("cmd-b");
+    let keys: Vec<String> = format!("http://127.0.0.1:{port}/").chars().map(String::from).collect();
+    let page = otto.user_key(&format!("{} enter", keys.join(" ")))["state"]["focused"].as_u64().unwrap();
+    // One read a second per pane: each after the last's.
+    let read = |extra: Value| {
+        std::thread::sleep(Duration::from_millis(1100));
+        let mut line = json!({"cmd": "app_read", "pane": page, "pass": pass});
+        line.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        otto.raw(&line.to_string())
+    };
+    let names = |node: &Value| -> Vec<String> {
+        fn walk(node: &Value, out: &mut Vec<String>) {
+            out.extend(node["title"].as_str().map(str::to_string));
+            node["children"].as_array().into_iter().flatten().for_each(|child| walk(child, out));
+        }
+        let mut out = Vec::new();
+        walk(node, &mut out);
+        out
+    };
+    // The page's whole tree once it has loaded: the panel and what is outside it.
+    let whole = otto.wait_for("the page read", |_| {
+        let reply = read(json!({}));
+        names(&reply["captured"]["tree"]).contains(&"Made-up undo".to_string()).then_some(reply)
+    });
+    assert!(names(&whole["captured"]["tree"]).contains(&"Made-up outside".to_string()), "{whole}");
+    // By name, any case: the panel alone.
+    let panel = read(json!({"query": "MADE-UP PANEL"}));
+    let tree = &panel["captured"]["tree"];
+    assert_eq!(names(tree), ["Made-up panel", "Made-up save", "Made-up undo"], "{panel}");
+    assert_eq!(panel["captured"]["untrusted"], true);
+    // By ref: the save button alone; depth counts from it.
+    let save = tree["children"][0]["ref"].as_u64().unwrap();
+    let button = read(json!({"root": save}));
+    assert_eq!(names(&button["captured"]["tree"]), ["Made-up save"], "{button}");
+    let shallow = read(json!({"query": "made-up panel", "depth": 0}));
+    assert_eq!(names(&shallow["captured"]["tree"]), ["Made-up panel"], "{shallow}");
+    assert_eq!(shallow["captured"]["truncated"]["depth"], true, "{shallow}");
+    // Refused: both, or no node so named.
+    let refused = |reply: Value, part: &str| {
+        let error = reply["error"].as_str().unwrap_or_default().to_string();
+        assert!(reply["ok"] == false && error.contains(part), "{reply} has no {part:?}");
+    };
+    refused(read(json!({"root": save, "query": "made-up"})), "root or query, not both");
+    refused(read(json!({"query": "nowhere"})), "no node's name has the query");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// A made-up Chrome folder at `dir` (`OTTOSPACE_CHROME_HOME`): one profile whose cookie file
 /// (the columns the reader reads, values in plain text) holds 127.0.0.1's `sid=fresh`, its session
 /// cookie `tab=s` (no expiry), an expired cookie of it, and one of another site.
