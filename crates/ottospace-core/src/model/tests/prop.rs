@@ -1731,8 +1731,9 @@ const MAKERS: &[Make] = &[
         Action::Awake { mode: g.rng.pick(&modes) }
     },
     |g| Action::AwakeUnlocked { on: g.rng.coin() },
-    |g| Action::CurtainDraw { now: g.time() },
+    |g| Action::CurtainDraw { now: g.time(), seed: g.time() },
     |g| Action::CurtainStir { now: g.time() },
+    |g| Action::CurtainPoint { now: g.time(), dx: g.delta(), dy: g.delta() },
     |g| Action::CurtainAnswer { since: g.m.curtain.map_or(0, |c| c.since), ok: g.rng.coin() },
     |_| Action::CurtainFrontLost,
     |g| Action::SetPower {
@@ -5472,6 +5473,7 @@ impl Run {
         let discard_asked = m.confirm.as_ref().and_then(|c| c.discard.as_ref()).map(|d| d.task);
         let done_asked = m.confirm.as_ref().and_then(|c| c.done);
         let switching = m.switching.clone();
+        let import_before = m.cookie_import.is_some();
         let chats_before = m.chats.clone();
         let queued_before: Vec<TaskId> = m.tasks.list.iter().filter(|t| !t.queued.is_empty()).map(|t| t.id).collect();
         let webs = |m: &Model| m.panes.iter().filter(|p| matches!(p.kind, Kind::Web { .. })).count();
@@ -7806,7 +7808,14 @@ impl Run {
                 }
                 // Chrome's copy goes whenever an import ends, whoever ended it.
                 Effect::CookieImportEnd => {
-                    ensure!(m.cookie_import.is_none(), "{action:?} dropped Chrome's copy with the dialog open");
+                    // Or opened again: the old import ends, a new one lists.
+                    let again = import_before
+                        && matches!(action, Action::CookieImportOpen { .. })
+                        && m.cookie_import.as_ref().is_some_and(|d| d.stage == crate::cookie_import::Stage::Listing);
+                    ensure!(
+                        m.cookie_import.is_none() || again,
+                        "{action:?} dropped Chrome's copy with the dialog open"
+                    );
                 }
                 Effect::CookieWrite { pane, .. } => {
                     let rows = origin != Origin::Socket && matches!(action, Action::CookieImportRows { .. });
@@ -8053,6 +8062,13 @@ impl Run {
                 Effect::SaveCurtainNoted => ensure!(
                     user && matches!(action, Action::CurtainDraw { .. }) && m.curtain.is_some_and(|c| c.note),
                     "{origin:?}'s {action:?} wrote curtain_noted"
+                ),
+                // Its wink plays only as the system's yes lifts it.
+                Effect::CurtainLift { .. } => ensure!(
+                    origin == Origin::System
+                        && matches!(action, Action::CurtainAnswer { ok: true, .. })
+                        && m.curtain.is_none(),
+                    "{origin:?}'s {action:?} played the Curtain's lift"
                 ),
                 // Brought back in front only by the system: another app came forward, or macOS's no.
                 Effect::CurtainFront => ensure!(
@@ -9485,6 +9501,20 @@ fn random_actions_keep_the_model_sound_for_long() {
 
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
+
+/// Import Sign-in opened again over its open dialog ends the old import before the new one lists:
+/// the check took that end for one with the dialog left open (seed 525). It is the old one's.
+#[test]
+fn cookie_import_opened_again_ends_the_old_import_first() {
+    replay(&[
+        Action::OpenDiff { path: "/w/app/src/main.rs".into(), beside: None }.sent_by(Origin::Socket),
+        Action::EditSettings.into(),
+        Action::WebNew { axis: Axis::Down }.into(),
+        Action::CookieImportOpen { pane: 3 }.into(),
+        Action::CookieImportOpen { pane: 3 }.into(),
+    ])
+    .unwrap();
+}
 
 /// With tabs in panes, the user's click on the rail cell of a conversation in its pane toggled it
 /// closed and opened the box in the collapsed drawer (seed 341). The drawer stays collapsed.

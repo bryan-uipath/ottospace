@@ -260,7 +260,7 @@ pub(crate) fn branch_pair(seed: u64, taken: impl Fn(&str) -> bool) -> String {
 }
 
 /// SplitMix64's step: seeds a millisecond apart give unrelated pairs.
-fn splitmix(seed: u64) -> u64 {
+pub(crate) fn splitmix(seed: u64) -> u64 {
     let mut z = seed.wrapping_add(0x9e37_79b9_7f4a_7c15);
     z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
     z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);

@@ -486,6 +486,8 @@ pub unsafe fn curtain_panel(ns_view: *mut c_void) {
     let Some(window) = view.window() else { return };
     window.setLevel(NSScreenSaverWindowLevel);
     window.setHidesOnDeactivate(false);
+    // The pointer's moves come to it while ottospace is not in front: the eyes follow them.
+    window.setAcceptsMouseMovedEvents(true);
     let _: () = unsafe { msg_send![&*window, setBecomesKeyOnlyIfNeeded: true] };
     window.setCollectionBehavior(
         NSWindowCollectionBehavior::CanJoinAllSpaces
@@ -532,6 +534,19 @@ pub unsafe fn curtain_level(ns_view: *mut c_void, level: i64) {
     let view = unsafe { &*(ns_view as *const NSView) };
     if let Some(window) = view.window() {
         window.setLevel(level as isize);
+    }
+}
+
+/// A Curtain window's whole picture, its blur too, as much as shows (0 to 1); `through`: clicks
+/// pass to what is under it (its lift fading over the workspace).
+///
+/// # Safety
+/// As `curtain_panel`.
+pub unsafe fn curtain_alpha(ns_view: *mut c_void, alpha: f64, through: bool) {
+    let view = unsafe { &*(ns_view as *const NSView) };
+    if let Some(window) = view.window() {
+        window.setAlphaValue(alpha.clamp(0., 1.));
+        window.setIgnoresMouseEvents(through);
     }
 }
 

@@ -2872,6 +2872,7 @@ impl Workspace {
                 Effect::KeepAwake { .. } => self.keep_awake(),
                 Effect::CurtainAsk { since } => self.curtain_ask(*since),
                 Effect::CurtainFront => self.curtain_front(window, cx),
+                Effect::CurtainLift { since } => self.curtain_lift(*since, cx),
                 Effect::SaveAwake { mode, unlocked } => self.save_awake(*mode, *unlocked),
                 Effect::SaveCurtainNoted => {
                     if let Err(why) = config::save_value("curtain_noted", &serde_json::json!(true)) {
@@ -5664,6 +5665,7 @@ impl Workspace {
                 "awake_holds": self.awake_holds,
                 "auth_asks": self.curtain.asks,
                 "curtain_fronts": self.curtain.fronts,
+                "curtain_frames": self.curtain.frames,
                 // Runs of the tick (`cadence`): each frame just after a change, else few at rest.
                 "ticks": self.ticks,
                 "frame_reads": self.hosted.values().map(|h| h.frame_reads).sum::<u64>(),
@@ -5719,6 +5721,7 @@ impl Workspace {
             // Test runs only: what the Curtain draws besides the counts and prompt: its first-use
             // `note`, the `low_battery` line, its words' `drift` from the middle. Null while it is down.
             "curtain_drawn": std::env::var_os("OTTOSPACE_E2E").map(|_| self.curtain_drawn_state()),
+            "curtain_face": std::env::var_os("OTTOSPACE_E2E").map(|_| self.curtain_face_state()),
             "curtain_covers": std::env::var_os("OTTOSPACE_E2E").map(|_| {
                 let blur = curtain::blurred();
                 let covers = self.model.curtain_covers().into_iter();
@@ -12099,6 +12102,7 @@ impl Render for Workspace {
             .children(self.model.confirm.as_ref().map(|confirm| self.render_confirm(confirm, cx)))
             // Over everything: nothing under it takes a click.
             .children(self.model.curtain.as_ref().map(|curtain| self.render_curtain(curtain, cx)))
+            .children(self.render_curtain_lift())
             .children(self.gallery.map(ui::gallery::view))
             .children(seal)
             .children(card_seal)

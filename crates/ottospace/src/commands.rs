@@ -214,7 +214,12 @@ impl Workspace {
                 false => cx.propagate(),
             }))
             .on_action(cx.listener(|this, _: &DrawCurtain, window, cx| match this.on(Feature::Curtain) {
-                true => drop(this.dispatch(Action::CurtainDraw { now: now_ms() }, this.input, window, cx)),
+                true => drop(this.dispatch(
+                    Action::CurtainDraw { now: now_ms(), seed: crate::curtain::seed() },
+                    this.input,
+                    window,
+                    cx,
+                )),
                 false => cx.propagate(),
             }))
             .on_action(
