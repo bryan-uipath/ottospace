@@ -3,7 +3,7 @@
 //! pid in `$FAKE_DIR/kids/<name>`: `child` (a plain child), `detached` (no console, a process group
 //! of its own), `orphan` (its parent exits) and `breakaway` (asks to leave the job; refused, it is
 //! written `refused`). Then, as the script does, it answers `auth status`, records its config
-//! folder and a child's environment, and exits if a folder's settings would be obeyed. Then it is `ottospace-agents`' fake, by `$FAKE_ROLE`.
+//! folder, a new session's file and a child's environment, and exits if a folder's settings would be obeyed. Then it is `ottospace-agents`' fake, by `$FAKE_ROLE`.
 
 #[path = "../../../ottospace-agents/tests/fakes/fake.rs"]
 mod agents;
@@ -76,6 +76,12 @@ fn worker() {
     }
     // The config folder it was given: the worker's own, never the user's.
     std::fs::write(dir.join("config_dir"), var("CLAUDE_CONFIG_DIR")).unwrap();
+    // A new session's file, where the real one keeps it.
+    if let Some(id) = args.windows(2).find(|w| w[0] == "--session-id").map(|w| &w[1]) {
+        let projects = Path::new(&var("CLAUDE_CONFIG_DIR")).join("projects").join("p");
+        std::fs::create_dir_all(&projects).unwrap();
+        std::fs::write(projects.join(format!("{id}.jsonl")), "").unwrap();
+    }
     let mut child = Command::new(&me);
     let child = child.env("FAKE_ROLE", "env").env_remove("FAKE_KIDS").stdin(Stdio::null()).stdout(Stdio::null());
     assert!(child.status().unwrap().success(), "the env child");
