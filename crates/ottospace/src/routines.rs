@@ -257,6 +257,7 @@ impl Workspace {
                             .hover(|s| s.bg(rgb(theme::BACKGROUND)))
                             .child(glyph)
                             .child(self.controls.mark(format!("routine-arm:{at}")))
+                            .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(arm_said(armed, paused).into()))))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 cx.stop_propagation();
                                 // Only ○ arms: a changed file is disarmed first, never armed unread.
@@ -681,6 +682,16 @@ pub(crate) fn short(path: &str, home: &str) -> String {
     }
 }
 
+/// What a cron routine's ○, ● or ◐ means and what a click does: its hover, and its row's.
+fn arm_said(armed: Armed, paused: bool) -> &'static str {
+    match armed {
+        Armed::On if paused => "● armed, but all are paused: fires nothing until Resume. Click to disarm",
+        Armed::On => "● armed: fires by itself while ottospace runs. Click to disarm",
+        Armed::Changed => "◐ file changed since armed: won't fire. Click to disarm, then ○ to arm it as it is now",
+        Armed::Off => "○ not armed: runs only by ▶. Click to arm it to fire by itself",
+    }
+}
+
 /// A routine's hover: whether it fires by itself, its trigger, model, permission and file.
 fn tip(
     routine: &Routine,
@@ -699,13 +710,7 @@ fn tip(
         true => "permissions: asks nothing while armed and unchanged (bypassPermissions), else asks".to_string(),
         false => format!("permissions: {}", routine.permission.as_deref().unwrap_or("asks")),
     };
-    let armed = matches!(routine.trigger, Trigger::Cron { .. }).then_some(match armed {
-        Armed::On if paused => "armed, but all are paused: fires nothing until Resume; ● disarms",
-        Armed::On => "armed: fires by itself while ottospace runs; ● disarms",
-        Armed::Changed => "changed since armed: fires nothing; ◐ disarms, then ○ arms it as it is now",
-        Armed::Off => "runs only by ▶; ○ arms it to fire by itself",
-    });
-    let armed = armed.map(String::from);
+    let armed = matches!(routine.trigger, Trigger::Cron { .. }).then(|| arm_said(armed, paused).to_string());
     // Its last run's state at work, else its verdict, the agent's words as plain text.
     let last = last.map(|run| format!("last run: {}", run_said(run)));
     [last, armed, Some(trigger), model, Some(mode), Some(short(&routine.file, home))]
