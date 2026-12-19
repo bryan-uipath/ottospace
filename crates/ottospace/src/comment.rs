@@ -5,7 +5,8 @@
 //! window is read: `comment_fixture` stands for the screen, `comment_input` for the user's hand.
 
 use gpui::{
-    AnyElement, Bounds, Context, MouseButton, Pixels, ScrollWheelEvent, Window, actions, div, prelude::*, px, rgb, rgba,
+    AnyElement, AnyView, Bounds, Context, MouseButton, Pixels, ScrollWheelEvent, Window, actions, div, prelude::*, px,
+    rgb, rgba,
 };
 use ottospace_core::ax::{Frame, Node};
 use ottospace_core::ax_mode::{self, Family};
@@ -19,7 +20,7 @@ use ottospace_mac::hotkey::{self, CommentKey};
 use ottospace_mac::{ax, on_screen as screen};
 use serde::Deserialize;
 
-use crate::{Mark, Workspace, ax_debug, collect, config, float_panel, ns_view, rect, viewer};
+use crate::{Mark, Tooltip, Workspace, ax_debug, collect, config, float_panel, ns_view, rect, viewer};
 
 actions!(ottospace, [CommentAnywhere]);
 
