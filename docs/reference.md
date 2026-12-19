@@ -121,7 +121,7 @@ Short version: [cheat-sheet.md](cheat-sheet.md).
 | ⌘⇧] / ⌘⇧[ or ⌃Tab / ⌃⇧Tab | Next / previous tab of the selected task |
 | ⌘⌃1 … ⌘⌃9 | Select a space of the top row: each open task and workspace, in order. Not ⌥1…⌥9: ⌥ is Meta in a terminal. With `pane_tabs` (on by default) retired: ⌘P goes to a workspace |
 | ⌘⌃] / ⌘⌃[ | Next / previous space of the top row. With `pane_tabs` retired: ⌘P |
-| ⌃- / ⌃⇧- | Back / forward through the spaces visited, as a browser's history: the last 10, closed ones dropped. Go Back, Go Forward in the palette |
+| ⌃- / ⌃⇧- | Back / forward through the spaces visited, as a browser's history: the last 10, closed ones dropped. Go Back, Go Forward in the palette. ‹ on the top row goes back; a right click or a hold lists them, nearest first |
 | ⌘⌥] / ⌘⌥[ | Next / previous item of the drawer's rail: this workspace's tasks, then the transcript (`pane_tabs` off: with it there is no drawer's rail) |
 | ⌘⌃W | Hide the selected task: it leaves the top row and nothing in it stops; its row in Tasks, or go-to (⌘P), opens it again. On a workspace: close it, Undo on a toast for six seconds. Not Home |
 | ⌘⇧W | Close the tab and its panes |
@@ -832,6 +832,26 @@ once, read-only: nothing in the app is pressed or set), for a terminal the rows.
 - Not built: starting an agent with the brief; removing a task's captures with the task.
 
 Design: [capture.md](ai/capture.md).
+
+## Task evidence
+
+A task's agent attaches what it verified, for your review: `task_evidence` (MCP tool, or
+`ottospace ctl`) with an absolute `path`, a `kind` and a one-line `summary`.
+
+| Kind | Files |
+|---|---|
+| `tests` | a test run's output: `.txt`, `.log`, `.json`, `.jsonl`, `.xml`, `.md` |
+| `screenshot` | `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp` |
+| `demo` | `.mp4`, `.mov`, `.webm`, `.gif` |
+
+- **Where from**: a file in the task's checkout or `$TMPDIR` (links followed), at most 50 MB, never in
+  ottospace's own folder. A task's agent reaches only its own task.
+- **Kept**: a copy in `~/.ottospace/evidence/<task>/` (0600; not the tasks folder, which may be
+  shared), with the checkout's commit and whether it had uncommitted changes. Later edits to the
+  file change nothing. A task keeps its 16 newest.
+- **Status**, when listed: `current` (the checkout's tracked files are as they were when
+  attached: a commit of exactly them keeps it current), `stale` (they changed since), `missing` (its
+  copy is gone), `unknown` (git could not say).
 
 ## Bug reports
 
@@ -2304,7 +2324,8 @@ Only you can read it (0600). At 1 MB it becomes `log.1` and the one before goes:
 | `main_resumed` | That ping ran: `ms`, how long the main thread was held, its `n` |
 | `stall_sampled` | A ping that waited 250 ms had `/usr/bin/sample` read the app's stacks for 1 s (function names only), and that ping stalled: kept as `<home>/stall-<secs>-<pid>.txt` (the newest 5). Written when kept (`kept`) or when `sample` failed (`ok` 0); a hitch's sample is removed unsaid. One at a time, 2 s apart, 10 s after a kept one |
 | `freeze_saved` | The window's last 10 s (a sample at most each 250 ms while the app ticks: a gap is an idle app or a held main thread; frames rendered, display-link steps, drawables handed to the GPU, shown and dropped, no drawable, time waiting for one; ages of the last frame shown, key and click, page paint, pump and frame asked; flags; the run loop's mode) saved as `<home>/freezes/<unix ms>-<why>.json` (the newest 20): at a resize or a move (`resized`, `moved`), the window made key after showing nothing a second while you typed or clicked (`key`), a `main_stalled` (`main_stalled`), or `ottospace freeze` (`asked`). `frozen` 1: nothing shown a second after input or with a frame owed. Each reason 30 s apart, `asked` always |
-| `typing_frames` | Five-minute batches and on quit, separately for `terminal` and New Task (`compose`). Each sample starts with user input and skips further input until it completes or times out after 1 s. `paint_ms` measures time to the next workspace paint, `render_ms` that frame’s work, and `observed_ms` time from input to the first observed GPU show timestamp at or after paint, to millisecond precision. An unrelated frame can qualify. Each distribution includes n, p50, p95, p99 and max. `under_10` and `over_100` count observed samples. `missing` counts samples without a qualifying GPU timestamp. No text or key names. |
+| `workspace_frames` | Every five minutes and on quit, one summary per sidebar section or `closed` with frames drawn. All workspace renders count, including scrolling and animation. `frames`, `mean_ms`, `max_ms`, `layout_mean_ms`, `layout_max_ms` and counts strictly over 10, 16, 33 and 100 ms measure CPU work. `slowest_us` breaks down the slowest total render in microseconds using the stages below. No titles, paths or input. |
+| `typing_frames` | Five-minute batches and on quit, separately for `terminal` and New Task (`compose`). Each sample starts with user input and skips further input until it completes or times out after 1 s. `paint_ms` measures time to the next workspace paint, `render_ms` that frame’s work, and `observed_ms` time from input to the first observed GPU show timestamp at or after paint, to millisecond precision. An unrelated frame can qualify. `stages_ms` splits that frame into `build`, `layout` (tree built to first child prepaint), `prepaint` and `paint` (CPU only). `panes_build`, `sidebar_build` and `drawer_build` are parts of `build`, as are `trace_start` (including the optional trace write), `web_sync`, `chat_sync` and `compose_sync` (New Task). Virtual rows build during prepaint. Each distribution includes n, p50, p95, p99 and max. `under_10` and `over_100` count observed samples. `missing` counts samples without a qualifying GPU timestamp. No text or key names. |
 | `main_waits` | Each hour: the `pings`, how many waited past 50, 100, 250 and 750 ms (`over_50`..), the longest (`max_ms`) |
 | `host_failed` | A window could not be hosted: its number |
 | `give_back_failed` | A hosted window could not be put back on a screen: its number |
@@ -2388,10 +2409,11 @@ topic `settings`: the [Settings](#settings) table), and `settings_propose` (one 
 only keys of how things look and group, listed in `settings`' `proposable`: never `features`,
 `agent_mode`, a folder, `repos`, `windows`, `developer` or a runner's command or model), and `task_new` (a follow-up task
 filed in the inbox from a line and a `body`, captured: its agent is not started, nothing takes focus; the task keeps
-`filed_by`, and its own agent is told its words are that agent's, not the user's), and `task_handoff` (a checkpoint on
+`filed_by`, and its own agent is told its words are that agent's, not the user's), `task_handoff` (a checkpoint on
 its own task for the next runner, Claude Code or Codex: a summary, decisions, open work, how to verify, files; it
 replaces the last, is kept in the task's file over a restart, and is read back with the socket's `handoff`, labelled
-untrusted; the state has only when, whose and how many it replaced), each one socket request on the
+untrusted; the state has only when, whose and how many it replaced), and `task_evidence` (attaches
+a test run's output, a screenshot or a demo to the agent's own task, or lists it: see [Task evidence](#task-evidence)), each one socket request on the
 socket's terms (a task's agent's pass, agent mode's grants; with a task's pass, `capture` and
 `wait` read only that task's workspace's terminals). Its instructions are that guidance,
 with its tools. ottospace gives it to the agent of every task it starts, for that run

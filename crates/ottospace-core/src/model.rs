@@ -2398,6 +2398,15 @@ pub enum Action {
         key: String,
         now: u64,
     },
+    /// A task's agent attached evidence (`task_evidence`), checked and copied by the shell: kept as
+    /// its task's next. Refused as `evidence::refusal` says, or for a task not there.
+    EvidenceAdd {
+        proof: Box<crate::evidence::Proof>,
+    },
+    /// The evidence kept on disk, read at start. The shell's alone.
+    RestoreEvidence {
+        kept: Vec<crate::evidence::Proof>,
+    },
     /// The decisions kept on disk, read at start, and the prefixes the user promoted. The shell's alone.
     RestoreDecisions {
         kept: Vec<crate::filed::Decision>,
@@ -4216,6 +4225,8 @@ impl Action {
             | Action::TaskNeeds { .. }
             | Action::OpenPage { .. }
             | Action::TaskSummarized { .. }
+            | Action::EvidenceAdd { .. }
+            | Action::RestoreEvidence { .. }
             | Action::Brief { .. } => false,
         }
     }
@@ -4346,6 +4357,8 @@ impl Action {
             | Action::QuickOpen { .. }
             | Action::QuickPill { .. }
             | Action::TalkWide
+            | Action::EvidenceAdd { .. }
+            | Action::RestoreEvidence { .. }
             // The facts of a hosted window, kept with the flag off: turned on, it finds them.
             | Action::AxFacts { .. } => None,
             // Shared with workbooks (a name typed, a row's letter), or data a restore reads.
@@ -5006,6 +5019,13 @@ pub enum Effect {
     SaveProjects {
         kept: crate::projects::Kept,
     },
+    /// A task's evidence changed: write `<home>/evidence/<task>/index.json` with `kept`, and remove
+    /// the copies of those that went (`gone`).
+    SaveEvidence {
+        task: TaskId,
+        kept: Vec<crate::evidence::Proof>,
+        gone: Vec<String>,
+    },
     /// A filed decision changed: write `<home>/decisions/<id>.json`.
     SaveDecision {
         decision: Box<crate::filed::Decision>,
@@ -5659,6 +5679,7 @@ pub mod ask_bar;
 pub mod decisions;
 pub mod desktop;
 pub mod displays;
+mod evidence;
 mod filed;
 pub mod focus;
 pub mod inspector_pane;
@@ -6299,6 +6320,10 @@ pub struct Model {
     /// others' (the shell's `filed` gives ids, kinds and counts).
     #[serde(skip)]
     pub filed: crate::filed::Filed,
+    /// Tasks' verification evidence (`task_evidence`). Not in the state: summaries are agents'
+    /// words (the `task_evidence` request gives them).
+    #[serde(skip)]
+    pub evidence: crate::evidence::Evidence,
     /// The week's focus (`decision_sources`). Not in the state: its names are the user's (the
     /// shell's `focus` gives counts; the `focus` request the names).
     #[serde(skip)]
@@ -6629,6 +6654,7 @@ impl Default for Model {
             history: crate::history::History::default(),
             changes_bar: crate::changes::Changes::default(),
             filed: crate::filed::Filed::default(),
+            evidence: crate::evidence::Evidence::default(),
             focus: crate::focus::Focus::default(),
             focus_edit: None,
             setting_asks: Default::default(),
@@ -7301,6 +7327,8 @@ impl Model {
             | Action::SortToggle { .. }
             | Action::SortPromote { .. }
             | Action::SortUndo => Some(decisions::USERS_ALONE),
+            // What is kept, the shell reads.
+            Action::RestoreEvidence { .. } if origin == Origin::Socket => Some(crate::evidence::SHELLS_ALONE),
             // The week's focus is the user's to set; what week it is, the shell's to say.
             Action::FocusEditOpen { .. }
             | Action::FocusAccept { .. }
@@ -7828,7 +7856,7 @@ impl Model {
         let sneak_was = self.sneak.is_some();
         let dictated = matches!(sent.action, Action::DictateClosed { .. });
         let ticked = matches!(sent.action, Action::Tick { .. });
-        let (space_was, travels) = (self.space().clone(), matches!(sent.action, Action::SpaceHistory { .. }));
+        let space_was = self.space().clone();
         let mut effects = self.step(sent);
         self.close_emptied_task_spaces(&task_spaces_held, &mut effects);
         self.settle_verdicts(&states, &mut effects);
@@ -7945,7 +7973,7 @@ impl Model {
         // are the user's own.
         let changed = origin != Origin::User && !dictated && self.compose_line() != line.as_ref();
         self.compose_theirs = (self.compose_theirs || changed) && self.compose_line().is_some_and(|l| !l.is_empty());
-        self.settle_history(space_was, travels);
+        self.settle_history(space_was);
         effects
     }
 
@@ -10367,6 +10395,9 @@ impl Model {
             action @ (Action::DecisionFile { .. }
             | Action::DecisionWithdraw { .. }
             | Action::RestoreDecisions { .. }) => self.filed_act(action, effects),
+            action @ (Action::EvidenceAdd { .. } | Action::RestoreEvidence { .. }) => {
+                self.evidence_act(action, effects)
+            }
             action @ (Action::SortStart
             | Action::SortSkip
             | Action::SortItem { .. }
@@ -15047,10 +15078,8 @@ impl Model {
 
     /// The open pull request of the branch checked out at `path`, by `prs::pick`.
     pub fn checkout_pr(&self, path: &str) -> Option<&crate::prs::Pr> {
-        // The branch read with the pull requests must be the one listed now: none after a switch.
-        let now = self.repos.iter().flat_map(Repo::checkouts).find(|c| c.path == path)?.branch;
-        let (_, prs, branches) = self.prs.iter().find(|(_, _, branches)| branches.iter().any(|b| b.path == path))?;
-        crate::prs::pick(prs, branches.iter().find(|b| b.path == path).filter(|b| b.name == now)?)
+        let (prs, branch) = self.checkout_prs(path)?;
+        crate::prs::pick(prs, branch)
     }
 
     /// The merged pull request of the branch checked out at `path` (`prs::merged`), while it has no open one.
@@ -15070,9 +15099,23 @@ impl Model {
     /// The branch checked out at `path` as last read with its pull requests, if it is the one
     /// listed now.
     pub(crate) fn checkout_branch(&self, path: &str) -> Option<&crate::prs::Branch> {
-        let now = self.repos.iter().flat_map(Repo::checkouts).find(|c| c.path == path)?.branch;
-        let (_, _, branches) = self.prs.iter().find(|(_, _, branches)| branches.iter().any(|b| b.path == path))?;
-        branches.iter().find(|b| b.path == path).filter(|b| b.name == now)
+        self.checkout_prs(path).map(|(_, branch)| branch)
+    }
+
+    /// Reject stale PRs after a branch switch without cloning every checkout for each row.
+    fn checkout_prs(&self, path: &str) -> Option<(&[crate::prs::Pr], &crate::prs::Branch)> {
+        let (prs, branch) = self
+            .prs
+            .iter()
+            .find_map(|(_, prs, branches)| branches.iter().find(|b| b.path == path).map(|b| (prs.as_slice(), b)))?;
+        let current = self.repos.iter().find_map(|repo| {
+            if repo.path == path {
+                Some(&repo.branch)
+            } else {
+                repo.worktrees.iter().find(|w| w.path == path).map(|w| &w.branch)
+            }
+        })?;
+        (branch.name == current.as_deref().unwrap_or("(no branch)")).then_some((prs, branch))
     }
 
     /// The repository whose rows list mode's selection is on: its name or one of its checkouts;
@@ -16158,6 +16201,8 @@ mod tests {
         Action::DecisionsClose,
         Action::DecisionFile { .. },
         Action::DecisionWithdraw { .. },
+        Action::EvidenceAdd { .. },
+        Action::RestoreEvidence { .. },
         Action::RestoreDecisions { .. },
         Action::SortStart,
         Action::SortSkip,
@@ -16888,6 +16933,8 @@ mod tests {
             Action::RemoteTask { line: text(), known: Default::default() },
             Action::RemoteCity { task: 1 },
             Action::RemoteRoutines,
+            Action::EvidenceAdd { proof: Box::new(crate::evidence::tests::proof(1, Some("abc"))) },
+            Action::RestoreEvidence { kept: Vec::new() },
         ];
         let mut places: Vec<usize> = samples.iter().map(index).collect();
         places.sort_unstable();
@@ -17677,6 +17724,7 @@ mod tests {
                     Action::WorktreeRemoved { .. } if origin == Origin::Socket => Some(finish::SHELLS_ALONE),
                     Action::WorktreeDelete { .. } | Action::WorktreesDelete => Some(crate::repos::DELETE_USERS),
                     Action::WorktreeLock { .. } => Some(crate::repos::LOCK_USERS),
+                    Action::RestoreEvidence { .. } if origin == Origin::Socket => Some(crate::evidence::SHELLS_ALONE),
                     Action::LocalDay { .. } if origin == Origin::Socket => Some(finish::DAY_SHELLS),
                     Action::TalkKeys { on: true } if m.talk.as_ref().is_some_and(|t| !t.open) => {
                         Some(rail::DRAWER_USERS)
@@ -27639,6 +27687,7 @@ mod tests {
                     Action::WorktreeRemoved { .. } if origin == Origin::Socket => Some(finish::SHELLS_ALONE),
                     Action::WorktreeDelete { .. } | Action::WorktreesDelete => Some(crate::repos::DELETE_USERS),
                     Action::WorktreeLock { .. } => Some(crate::repos::LOCK_USERS),
+                    Action::RestoreEvidence { .. } if origin == Origin::Socket => Some(crate::evidence::SHELLS_ALONE),
                     Action::LocalDay { .. } if origin == Origin::Socket => Some(finish::DAY_SHELLS),
                     Action::TalkKeys { on: true } if m.talk.as_ref().is_some_and(|t| !t.open) => {
                         Some(rail::DRAWER_USERS)

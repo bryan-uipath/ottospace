@@ -355,6 +355,7 @@ impl Gen<'_> {
             7 => MenuOf::Tab(self.tab_id()),
             6 if self.rng.coin() => MenuOf::SpaceTasks(Owner::Task { id: self.task() }),
             2 if self.rng.coin() => MenuOf::RailTools,
+            6 if self.rng.coin() => MenuOf::Back,
             2 => MenuOf::Transcript,
             4 => ListRow::Repo(self.checkout()).into(),
             5 if self.rng.coin() => MenuOf::Title(self.pane()),
@@ -391,6 +392,27 @@ impl Gen<'_> {
     fn task(&mut self) -> TaskId {
         let real: Vec<TaskId> = self.m.tasks.list.iter().map(|t| t.id).collect();
         self.one_of(&real, Self::stray)
+    }
+
+    /// A piece of evidence: for a task or a stray, its summary words or hostile text, its file
+    /// of its kind or not.
+    fn proof(&mut self) -> crate::evidence::Proof {
+        use crate::evidence::Kind;
+        let kind = self.rng.pick(&[Kind::Tests, Kind::Screenshot, Kind::Demo]);
+        let summary = if self.rng.coin() { "cargo test: 12 passed".into() } else { self.text() };
+        crate::evidence::Proof {
+            task: self.task(),
+            n: self.rng.below(3) as u32,
+            kind,
+            summary,
+            name: self.rng.pick(&["test.log", "after.png", "demo.mp4", "x"]).to_string(),
+            file: "1-x".into(),
+            commit: self.rng.coin().then(|| "0123abc".into()),
+            dirty: self.rng.coin(),
+            tree: self.rng.coin().then(|| "4567def".into()),
+            at: self.time(),
+            created: None,
+        }
     }
 
     /// An item of the drawer's rail: the transcript, or a task (on the rail or not).
@@ -2412,6 +2434,13 @@ const MAKERS: &[Make] = &[
     |g| {
         let (source, key) = g.filed_key();
         Action::DecisionWithdraw { source, key, now: g.filed_time() }
+    },
+    // Evidence a task's agent attached, against the rules or not; or kept.
+    |g| Action::EvidenceAdd { proof: Box::new(g.proof()) },
+    |g| {
+        let mut kept = g.m.evidence.list.clone();
+        kept.push(g.proof());
+        Action::RestoreEvidence { kept }
     },
     |g| {
         // What was kept, sometimes changed on disk: twice, a key that is no key, words.
@@ -4846,6 +4875,7 @@ fn check(m: &Model) -> Result<(), String> {
             MenuOf::RailTools => m.rail_folded() && !items.is_empty(),
             // A space of the row with two tasks or more to pick.
             MenuOf::SpaceTasks(of) => m.shown_spaces().iter().any(|space| space.of == *of) && items.len() > 1,
+            MenuOf::Back => !items.is_empty(),
             MenuOf::ChangesBase | MenuOf::ChangesPr => {
                 m.sidebar() == Some(Section::Changes) && m.changes_root().is_some()
             }
@@ -5661,6 +5691,9 @@ impl Run {
         let resume_before: Vec<TaskId> = m.finish.resume.clone();
         let done_before: Vec<TaskId> = m.tasks.list.iter().filter(|t| t.state == State::Done).map(|t| t.id).collect();
         let tab_before = m.tabs[m.active].id;
+        // An item of ‹'s list goes back to its space, as ⌃- does.
+        let chose_back = matches!(action, Action::RowMenuChoose { .. })
+            && m.row_menu().is_some_and(|(menu, _)| menu.row == MenuOf::Back);
         let space_before = m.space().clone();
         let tabs_before: Vec<u32> = m.tabs.iter().map(|tab| tab.id).collect();
         // Yes to "Close this workspace?" hides it, as its × would.
@@ -6697,6 +6730,7 @@ impl Run {
             tab_now == tab_before
                 || !m.tabs.iter().any(|tab| tab.id == tab_before)
                 || selects_tab(&action)
+                || chose_back
                 || closes
                 || left_home
                 || new_window_tab,
@@ -7952,6 +7986,11 @@ impl Run {
                         "{action:?} wrote {decision:?}, not what is held"
                     );
                 }
+                // What is written is what is held.
+                Effect::SaveEvidence { task, kept, .. } => {
+                    let held: Vec<_> = m.evidence.of(*task).cloned().collect();
+                    ensure!(*kept == held, "{action:?} wrote {kept:?}, not what is held");
+                }
                 // Only the user's ↵ in the focus editor writes the week's focus; and it is what is held.
                 Effect::SaveFocus { kept } => {
                     // An accept sets the proposal of the revision it names, as it was: no other.
@@ -9024,6 +9063,15 @@ fn code(sent: &Envelope) -> String {
         let filing = serde_json::to_string(filing).unwrap_or_default();
         return format!("decision_file({filing:?}, {now}).sent_by(Origin::{:?})", sent.origin);
     }
+    // Evidence is JSON on disk: given as its JSON.
+    if let Action::EvidenceAdd { proof } = &sent.action {
+        let proof = serde_json::to_string(proof).unwrap_or_default();
+        return format!("evidence_add({proof:?}).sent_by(Origin::{:?})", sent.origin);
+    }
+    if let Action::RestoreEvidence { kept } = &sent.action {
+        let kept = serde_json::to_string(kept).unwrap_or_default();
+        return format!("restore_evidence({kept:?}).sent_by(Origin::{:?})", sent.origin);
+    }
     if let Action::FocusPropose { week, areas, provenance, now } = &sent.action {
         let (areas, provenance) =
             (serde_json::to_string(areas).unwrap_or_default(), serde_json::to_string(provenance).unwrap_or_default());
@@ -9370,6 +9418,17 @@ fn decision_file(filing: &str, now: u64) -> Action {
     Action::DecisionFile { filing: Box::new(serde_json::from_str(filing).expect("a filing is JSON")), now }
 }
 
+/// `EvidenceAdd` and `RestoreEvidence` from their JSON, as `code` writes them.
+#[allow(dead_code)] // for a regression `code` writes; none is pasted yet
+fn evidence_add(proof: &str) -> Action {
+    Action::EvidenceAdd { proof: Box::new(serde_json::from_str(proof).expect("evidence is JSON")) }
+}
+
+#[allow(dead_code)] // for a regression `code` writes; none is pasted yet
+fn restore_evidence(kept: &str) -> Action {
+    Action::RestoreEvidence { kept: serde_json::from_str(kept).expect("evidence is JSON") }
+}
+
 #[allow(dead_code)] // for a regression `code` writes; none is pasted yet
 fn focus_propose(week: &str, areas: &str, provenance: &str, now: u64) -> Action {
     let read = "a proposal is JSON";
@@ -9636,6 +9695,21 @@ fn random_actions_keep_the_model_sound_for_long() {
 
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
+
+/// An item of ‹'s list goes back to its space: a change of the tab on show the check did not allow
+/// (xreview of #1171).
+#[test]
+fn an_item_of_the_back_list_changes_the_tab_on_show() {
+    replay(&[
+        Action::WorkbookNew { uid: "00000000000000e1".into() }.into(),
+        Action::WorkbookNew { uid: "00000000000000e2".into() }.into(),
+        Action::SpaceSelect { index: 0 }.into(),
+        Action::SpaceSelect { index: 1 }.into(),
+        Action::RowMenu { row: MenuOf::Back, dots: None, keys: false }.into(),
+        Action::RowMenuChoose { index: Some(0) }.into(),
+    ])
+    .unwrap();
+}
 
 /// The transcript's mic stopped, as the shell reports it (#1150): said as a refusal of the shell's
 /// step, which the toast never shows (seed 1851, with one more maker). It is a failure now.

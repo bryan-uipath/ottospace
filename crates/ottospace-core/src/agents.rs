@@ -716,13 +716,14 @@ fn has_tools(runner: RunnerId, served: bool) -> bool {
 }
 
 /// The tools `ottospace mcp` serves, read-only but `settings_propose` (a card, nothing written),
-/// `open_file` (a pane), `task_decision` (a question), `task_new` (a captured task) and
-/// `task_handoff` (its own task's checkpoint).
-pub const MCP_TOOLS: [&str; 16] = [
+/// `open_file` (a pane), `task_decision` (a question), `task_new` (a captured task),
+/// `task_handoff` (its own task's checkpoint) and `task_evidence` (a file kept for its own task's review).
+pub const MCP_TOOLS: [&str; 17] = [
     "workspace",
     "open_file",
     "task_new",
     "task_handoff",
+    "task_evidence",
     "app_read",
     "app_look",
     "capture",
