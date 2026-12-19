@@ -77,7 +77,7 @@ ottospace            # opens on the Repos list
 |---|---|
 | Open a section | Click its icon on the rail |
 | Collapse the bar, or open it again | ⌘⇧L (the section open last), or a click on the open section's icon; collapsed, a click on an icon opens that section. A short window folds the rail's tools and the transcript into one …: click it for their list |
-| Pin the bar beside the panes, or float it again | the pin in its header, or Pin or Float the Sidebar (⌘K) |
+| Pin the bar beside the panes, or float it again | the pin in its header, or Pin or Float the Sidebar |
 | Use it from the keyboard | ⌘⌃E (the open section, else the first), then `j` `k` move · `gg` `G` first, last · ⌃D ⌃U half a page · `5j` a count · ↵ open · ⇧↵ open below · Tab next section · Esc leave |
 | Read the lists again | Close and open the section, or ⌘⌃E: Repos is read when it opens |
 | Add something | + in the bar's header: a new task in Tasks, a repository in Repos (Local folder…: pick its folder, or one inside it; From GitHub…: clone one; it goes at the end of `repos` in the settings) |
@@ -222,6 +222,7 @@ ottospace ctl '{"cmd":"task_list"}'
 | I want to | Do |
 |---|---|
 | Scroll back | Wheel or trackpad · ⇧PageUp ⇧PageDown · ⇧Home ⇧End |
+| Clear the terminal and its history | ⌘K |
 | Select | Drag · double-click a word · triple-click a line · ⇧-click extends · Esc clears |
 | Copy / paste | ⌘C / ⌘V: the copied cells pulse and the pane says "Copied 3 lines". A paste goes at once, line breaks too |
 | Give a file to the program | Drag it from Finder onto the terminal (or the drawer's message box): its path is typed, quoted, no ↵ |

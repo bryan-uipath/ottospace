@@ -609,6 +609,13 @@ impl Terminal {
         self.shared.scrolls.fetch_add(1, Relaxed);
     }
 
+    /// ⌘K: the cursor's line moves to the top and everything above it, history too, goes.
+    /// Not on the alternate screen (vim): the program owns the screen, the history is out of reach.
+    pub fn clear(&self) {
+        clear_grid(&mut self.term.lock());
+        self.shared.set_dirty();
+    }
+
     pub fn scrolls(&self) -> u32 {
         self.shared.scrolls.load(Relaxed)
     }
@@ -1513,6 +1520,23 @@ fn window_size(grid: Grid, cell: Size<Pixels>) -> WindowSize {
     }
 }
 
+fn clear_grid<T: EventListener>(term: &mut Term<T>) {
+    use alacritty_terminal::vte::ansi::{ClearMode, Handler};
+    if term.mode().contains(TermMode::ALT_SCREEN) {
+        return;
+    }
+    term.scroll_display(GridScroll::Bottom);
+    term.selection = None;
+    // The whole screen, whatever margins a program set, scrolled into history (cleared next);
+    // the cursor follows its line, a pending wrap kept.
+    let screen = Line(0)..Line(term.screen_lines() as i32);
+    let grid = term.grid_mut();
+    let row = grid.cursor.point.line;
+    grid.scroll_up(&screen, row.0 as usize);
+    grid.cursor.point.line = Line(0);
+    term.clear_screen(ClearMode::Saved);
+}
+
 fn colour(color: Color) -> u32 {
     match color {
         Color::Spec(c) => (c.r as u32) << 16 | (c.g as u32) << 8 | c.b as u32,
@@ -1535,6 +1559,11 @@ pub(crate) fn wheel_dy(moved: gpui::Point<Pixels>, shift: bool) -> f32 {
 /// key scrolls its history, else it is encoded and written. A ⌘ shortcut encodes to nothing.
 pub fn send_key<T: 'static>(terminal: &Terminal, event: &gpui::KeyDownEvent, cx: &mut gpui::Context<T>) {
     let (key, mods) = (&event.keystroke, crate::mods(event.keystroke.modifiers));
+    if ottospace_core::terminal::clear_key(&key.key, mods) {
+        terminal.clear();
+        cx.notify();
+        return cx.stop_propagation();
+    }
     if let Some(scroll) = ottospace_core::terminal::scroll_key(&key.key, mods, terminal.alt_screen()) {
         terminal.scroll(scroll);
         cx.notify();
@@ -1811,6 +1840,28 @@ mod tests {
 
     fn print(term: &mut Term<VoidListener>, text: &str) {
         Processor::<StdSyncHandler>::new().advance(term, text.as_bytes());
+    }
+
+    #[test]
+    fn clearing_keeps_only_the_cursors_line() {
+        let text = |term: &Term<VoidListener>| remote_screen_of(term)["lines"].to_string();
+        let mut shell = term(10, 3, "a\r\nb\r\nc\r\nd\r\n$ ls");
+        clear_grid(&mut shell);
+        assert_eq!(shell.grid().history_size(), 0);
+        assert_eq!(shell.grid().cursor.point, Point::new(Line(0), Column(4)));
+        assert!(text(&shell).contains("$ ls") && !text(&shell).contains("\"d\""), "{}", text(&shell));
+        // Margins a program set are not the screen's: its header goes too.
+        let mut term = term(10, 3, "head\x1b[2;3r\x1b[3;1H0123456789");
+        clear_grid(&mut term);
+        assert_eq!(text(&term), serde_json::json!([[{ "text": "0123456789" }], [], []]).to_string());
+        // A pending wrap is kept: the next character starts the next line.
+        print(&mut term, "X");
+        assert_eq!(term.grid().cursor.point, Point::new(Line(1), Column(1)));
+        // vim's screen is left alone.
+        print(&mut term, "\x1b[?1049h\x1b[2;1Hvim");
+        clear_grid(&mut term);
+        assert_eq!(term.grid().cursor.point.line, Line(1));
+        assert!(text(&term).contains("vim"));
     }
 
     #[test]
