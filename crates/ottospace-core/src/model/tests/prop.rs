@@ -5547,6 +5547,8 @@ impl Run {
         let box_no_repo = m.compose_picked.no_repo;
         // Each pane's kind before: a terminal made now with no folder given starts in its space's default.
         let kinds_before: Vec<(PaneId, Kind)> = m.panes.iter().map(|p| (p.id, p.kind.clone())).collect();
+        // A pane opened with a folder (`OpenOwned`'s `cwd`) keeps it when a terminal fills it.
+        let cwds_before: Vec<(PaneId, String)> = m.panes.iter().filter_map(|p| Some((p.id, p.cwd.clone()?))).collect();
         // A draft started now, tabs in panes: it is the box's, never the drawer's.
         let undrafted = m.capture.is_none();
         // Owned app panes and their windows, and the window "New window" waited for.
@@ -7085,6 +7087,9 @@ impl Run {
             if kinds_before.iter().any(|(id, kind)| *id == pane.id && *kind == Kind::Terminal) {
                 continue;
             }
+            if cwds_before.iter().any(|(id, cwd)| *id == pane.id && pane.cwd.as_ref() == Some(cwd)) {
+                continue;
+            }
             let tab = m.tab_of(pane.id).and_then(|id| m.tabs.iter().find(|tab| tab.id == id));
             let own = tab.and_then(|tab| tab.folder.as_deref()).filter(|path| m.repo_listed(path));
             let default = own.or_else(|| tab.and_then(|tab| m.space_worktree(&tab.space)));
@@ -7946,7 +7951,9 @@ impl Run {
                     }
                 }
                 Effect::Notice { text } => {
-                    ensure!((user || answered) && !text.is_empty(), "{origin:?} is told {text:?}")
+                    // The transcript's mic stopped (the shell says so): it hears the app alone.
+                    let mic_lost = origin == Origin::System && matches!(action, Action::ListenMicLost { .. });
+                    ensure!((user || answered || mic_lost) && !text.is_empty(), "{origin:?} is told {text:?}")
                 }
                 // Only a window that did not come in time, by a tick.
                 // Or why the ask itself failed, as the shell said it.
@@ -9507,6 +9514,46 @@ fn random_actions_keep_the_model_sound_for_long() {
 
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
+
+/// An agent's empty pane opened with a folder (#1163), then filled with a terminal: it starts in
+/// that folder, which the check took for a step naming none (seed 429, with one more maker).
+#[test]
+fn a_terminal_filling_an_agents_pane_keeps_its_folder() {
+    let assign = || Assign { agent: None, paths: vec![], resolved: vec![], skills: vec![] };
+    let known = || Known { names: Names { agents: vec![], skills: vec![] }, paths: vec![], entries: vec![] };
+    replay(&[
+        Action::TaskAdd { title: "b".into(), priority: 1, state: State::NeedsYou, tab: None, assign: assign() }.into(),
+        Action::TaskFromLine {
+            line: "fix zoom #canvas >app p1".into(),
+            known: known(),
+            open: false,
+            body: None,
+            by: None,
+        }
+        .into(),
+        Action::Split { axis: Axis::Down, kind: Kind::Terminal }.into(),
+        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.into(),
+        Action::OpenOwned { kind: Kind::Empty, axis: Axis::Down, cwd: Some("/code/app-2".into()), owner: 2 }
+            .sent_by(Origin::Socket),
+        Action::Fill { pane: 3, kind: Kind::Terminal }.sent_by(Origin::Socket),
+    ])
+    .unwrap();
+}
+
+/// The transcript's mic stopped, as the shell reports it (#1150): its notice is the shell's, which
+/// the check took for a client told something (seed 1851, with one more maker).
+#[test]
+fn the_shells_mic_lost_says_the_transcript_hears_the_app_alone() {
+    let app = Kind::App { window: 3, title: "w3".into(), bundle: None, name: "app".into() };
+    replay(&[
+        Action::Open { kind: app, axis: Axis::Right, beside: None }.into(),
+        Action::ListenAvailable { on: true }.sent_by(Origin::System),
+        Action::SettingsRead { text: "{\"opacity\": 0.1}".into(), written: false }.into(),
+        Action::ListenStart { source: crate::listen::Source::Pane(1), mic: false, id: "t2".into(), at: 0 }.into(),
+        Action::ListenMicLost { id: "t2".into(), why: crate::listen::MicLost::Changed, at: 1 }.sent_by(Origin::System),
+    ])
+    .unwrap();
+}
 
 /// Import Sign-in opened again over its open dialog ends the old import before the new one lists:
 /// the check took that end for one with the dialog left open (seed 525). It is the old one's.
