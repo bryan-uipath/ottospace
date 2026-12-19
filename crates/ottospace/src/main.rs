@@ -2470,7 +2470,11 @@ impl Workspace {
                         this.chat_page_heard(window, cx);
                         this.box_page_heard(window, cx);
                         cx.notify();
-                        (this.web.chat_seq(web::ChatHost::Talk), this.chat_page_shown())
+                        // Let the display link coalesce background chat paints while typing elsewhere.
+                        let draw = this.chat_page_shown()
+                            && this.model.compose.is_none()
+                            && this.model.keyboard_terminal().is_none();
+                        (this.web.chat_seq(web::ChatHost::Talk), draw)
                     });
                     let Ok((seq, draw)) = told else { return };
                     // The drawer page's new frame drawn now, presented at the display-link tick: one
@@ -3497,7 +3501,7 @@ impl Workspace {
         let wall = |at: u64| ms + at.saturating_sub(now);
         let soon = |at: Instant| ms + at.saturating_duration_since(instant).as_millis() as u64;
         // A save only while one is written; the told line only until it goes.
-        let layout = self.kept_layout.due.filter(|_| self.kept_layout.writing);
+        let layout = self.kept_layout.next_write();
         let keys = self.kept_keys.due.filter(|_| self.kept_keys.writing);
         let told = self.told.as_ref().map(|(_, at)| *at + TOLD_FOR).filter(|end| *end > instant);
         let instants = [layout, keys, told];
