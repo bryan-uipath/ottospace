@@ -462,8 +462,7 @@ impl Workspace {
         });
         // The filter's sites, the pane's own first, the rest in order: a tick never moves a row under the pointer.
         let own = self.cookie_pane_site();
-        let mut shown: Vec<(usize, &String)> =
-            dialog.sites.iter().enumerate().filter(|(_, site)| dialog.shown().contains(site)).collect();
+        let mut shown = dialog.shown();
         shown.sort_by_key(|(_, site)| own.as_ref() != Some(*site));
         let all_ticked = !shown.is_empty() && shown.iter().all(|(_, site)| dialog.ticked.contains(*site));
         let tick_label = match all_ticked {

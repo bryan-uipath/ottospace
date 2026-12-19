@@ -4456,7 +4456,7 @@ fn check(m: &Model) -> Result<(), String> {
             Mode::Mark => renaming.is_some(),
             Mode::Pick | Mode::Palette | Mode::Clone | Mode::Inspect => true,
             // The import dialog's filter, over the modes under it.
-            mode if m.cookie_import.is_some() => !matches!(mode, Mode::Sneak | Mode::Confirm | Mode::Annotate),
+            mode if m.cookie_import.is_some() && !matches!(mode, Mode::Sneak | Mode::Confirm | Mode::Annotate) => true,
             // The new-task box's line, unless the user's editor has it.
             Mode::Compose => !m.edits_compose(),
             // A bug report's comment, over any capture's note.

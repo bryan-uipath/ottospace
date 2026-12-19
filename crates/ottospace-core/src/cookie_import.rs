@@ -240,12 +240,13 @@ impl Dialog {
 }
 
 impl Dialog {
-    /// The sites the filter shows, in order: all with no words. `git, uipath` shows both's.
-    pub fn shown(&self) -> Vec<&String> {
+    /// The sites the filter shows, with their indexes, in order: all with no words. `git, uipath` shows both's.
+    pub fn shown(&self) -> Vec<(usize, &String)> {
         let filter = self.filter.text().to_lowercase();
         let words: Vec<&str> =
             filter.split(|c: char| c.is_whitespace() || c == ',').filter(|w| !w.is_empty()).collect();
-        self.sites.iter().filter(|site| words.is_empty() || words.iter().any(|w| site.contains(w))).collect()
+        let shows = |site: &String| words.is_empty() || words.iter().any(|w| site.contains(w));
+        self.sites.iter().enumerate().filter(|(_, site)| shows(site)).collect()
     }
 }
 
@@ -355,7 +356,7 @@ mod tests {
         dialog.sites = ["github.com", "login.microsoftonline.com", "uipath.com"].map(String::from).to_vec();
         assert_eq!(dialog.shown().len(), 3, "no words: all");
         dialog.filter = Field::new("Git, uipath", 0);
-        assert_eq!(dialog.shown(), ["github.com", "uipath.com"]);
+        assert_eq!(dialog.shown().into_iter().map(|(i, _)| i).collect::<Vec<_>>(), [0, 2]);
         dialog.filter = Field::new(" , ", 0);
         assert_eq!(dialog.shown().len(), 3);
     }

@@ -328,6 +328,8 @@ impl Model {
             Some(("btw", _)) => true,
             // A repository's name may be a private one's: drawn, never in the state.
             Some(("clone", _)) => true,
+            // The cookie import's filter names the user's sites: drawn, never in the state.
+            Some(("cookie", _)) => true,
             // A slot's title words are a window's title: drawn, never in the state.
             Some(("slot", _)) => true,
             // A web address may carry a token: drawn, never in the state.
