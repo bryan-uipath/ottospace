@@ -6264,8 +6264,9 @@ impl Workspace {
             if let Some(action) = action {
                 self.dispatch(action, self.input, window, cx);
             }
-            // Only ⌘ shortcuts pass: a ⌃C never reaches the terminal under the picture.
-            if !key.modifiers.platform || key.key == "escape" {
+            // Only ⌘ shortcuts pass: a ⌃C (or ⌘K's clear) never reaches the terminal under the picture.
+            let clear = ottospace_core::terminal::clear_key(&key.key, crate::mods(key.modifiers));
+            if !key.modifiers.platform || key.key == "escape" || clear {
                 cx.stop_propagation();
                 return;
             }

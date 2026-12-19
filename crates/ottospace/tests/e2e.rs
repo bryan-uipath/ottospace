@@ -1487,13 +1487,15 @@ fn capture_and_wait_read_one_pane() {
 fn cmd_k_clears_a_terminal_and_its_history() {
     let otto = Otto::launch("cmd-k");
     otto.call(json!({"cmd": "split"}));
-    otto.call(json!({"cmd": "type", "pane": 1, "text": "seq 1 200; echo end-$((6*7))\r"}));
+    // A prompt of its own, waited for: ⌘K keeps the line the cursor is on.
+    otto.call(json!({"cmd": "type", "pane": 1, "text": "PS1='p> '; seq 1 200; echo end-$((6*7))\r"}));
     otto.call(json!({"cmd": "wait", "pane": 1, "pattern": "^end-42$", "timeout_ms": 40000}));
+    otto.call(json!({"cmd": "wait", "pane": 1, "pattern": "^p>", "timeout_ms": 40000}));
     otto.call(json!({"cmd": "key", "keys": "cmd-k"}));
     let text = otto.call(json!({"cmd": "capture", "pane": 1, "history": true}))["text"].as_str().unwrap().to_string();
     // The prompt's line stays, at the top; the output and its history go.
     assert!(!text.lines().any(|l| l == "end-42" || l == "1"), "{text}");
-    assert!(text.lines().next().is_some_and(|l| !l.trim().is_empty()), "{text}");
+    assert_eq!(text.trim_end(), "p>", "{text}");
 }
 
 #[test]

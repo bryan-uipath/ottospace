@@ -597,7 +597,7 @@ impl Terminal {
     }
 
     /// ⌘K: the cursor's line moves to the top and everything above it, history too, goes.
-    /// On the alternate screen (vim) only the history goes: the program owns the screen.
+    /// Not on the alternate screen (vim): the program owns the screen, the history is out of reach.
     pub fn clear(&self) {
         clear_grid(&mut self.term.lock());
         self.shared.set_dirty();
@@ -1509,13 +1509,18 @@ fn window_size(grid: Grid, cell: Size<Pixels>) -> WindowSize {
 
 fn clear_grid<T: EventListener>(term: &mut Term<T>) {
     use alacritty_terminal::vte::ansi::{ClearMode, Handler};
-    term.scroll_display(GridScroll::Bottom);
-    let row = term.grid().cursor.point.line.0;
-    if !term.mode().contains(TermMode::ALT_SCREEN) && row > 0 {
-        // Scrolled into history, which is cleared next; the cursor follows its line.
-        term.scroll_up(row as usize);
-        term.goto_line(0);
+    if term.mode().contains(TermMode::ALT_SCREEN) {
+        return;
     }
+    term.scroll_display(GridScroll::Bottom);
+    term.selection = None;
+    // The whole screen, whatever margins a program set, scrolled into history (cleared next);
+    // the cursor follows its line, a pending wrap kept.
+    let screen = Line(0)..Line(term.screen_lines() as i32);
+    let grid = term.grid_mut();
+    let row = grid.cursor.point.line;
+    grid.scroll_up(&screen, row.0 as usize);
+    grid.cursor.point.line = Line(0);
     term.clear_screen(ClearMode::Saved);
 }
 
@@ -1811,13 +1816,20 @@ mod tests {
     #[test]
     fn clearing_keeps_only_the_cursors_line() {
         let text = |term: &Term<VoidListener>| remote_screen_of(term)["lines"].to_string();
-        let mut term = term(10, 3, "a\r\nb\r\nc\r\nd\r\n$ ls");
+        let mut shell = term(10, 3, "a\r\nb\r\nc\r\nd\r\n$ ls");
+        clear_grid(&mut shell);
+        assert_eq!(shell.grid().history_size(), 0);
+        assert_eq!(shell.grid().cursor.point, Point::new(Line(0), Column(4)));
+        assert!(text(&shell).contains("$ ls") && !text(&shell).contains("\"d\""), "{}", text(&shell));
+        // Margins a program set are not the screen's: its header goes too.
+        let mut term = term(10, 3, "head\x1b[2;3r\x1b[3;1H0123456789");
         clear_grid(&mut term);
-        assert_eq!(term.grid().history_size(), 0);
-        assert_eq!(term.grid().cursor.point, Point::new(Line(0), Column(4)));
-        assert!(text(&term).contains("$ ls") && !text(&term).contains("\"d\""), "{}", text(&term));
-        // vim's screen stays; only history goes.
-        print(&mut term, "\r\n1\r\n2\r\n3\x1b[?1049h\x1b[2;1Hvim");
+        assert_eq!(text(&term), serde_json::json!([[{ "text": "0123456789" }], [], []]).to_string());
+        // A pending wrap is kept: the next character starts the next line.
+        print(&mut term, "X");
+        assert_eq!(term.grid().cursor.point, Point::new(Line(1), Column(1)));
+        // vim's screen is left alone.
+        print(&mut term, "\x1b[?1049h\x1b[2;1Hvim");
         clear_grid(&mut term);
         assert_eq!(term.grid().cursor.point.line, Line(1));
         assert!(text(&term).contains("vim"));
