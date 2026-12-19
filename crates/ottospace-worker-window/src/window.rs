@@ -13,7 +13,7 @@ use gpui::{
     TitlebarOptions, Window, WindowBounds, WindowOptions, div, prelude::*, px, rgb, size,
 };
 use ottospace_worker_core::control::{Reply, Req, State};
-use ottospace_worker_core::policy::{Folder, Mode, Policy, Shell, is_alias};
+use ottospace_worker_core::policy::{Folder, Policy, Shell, is_alias};
 
 use crate::window::pairing::Pairing;
 
@@ -65,6 +65,9 @@ fn alias_for(path: &Path, taken: &[Folder]) -> String {
     (1..).map(|n| if n == 1 { base.clone() } else { format!("{base}-{n}") }).find(|a| free(a)).unwrap_or(base)
 }
 
+/// The pairing screen's line for `Policy::main_approves_shell`, as `Policy::lines` says it.
+const SHELL_BY_MAIN: &str = "Let the Mac approve shell commands. They run as you, with your account's access.";
+
 const LIMITS: [u64; 4] = [15 * 60_000, 60 * 60_000, 4 * 60 * 60_000, 8 * 60 * 60_000];
 
 struct Panel {
@@ -80,6 +83,9 @@ struct Panel {
     pairing: Option<Pairing>,
     /// A worker this window started: reaped, and its early exit told.
     started: Option<Child>,
+    /// Start at login, as chosen: `on`, `off`, or `unset` (offered checked: `login_box`).
+    login: String,
+    login_box: bool,
 }
 
 impl Panel {
@@ -121,7 +127,65 @@ impl Panel {
         .detach();
     }
 
+    /// The choice `ottospace-worker start-at-login` keeps in the home.
+    fn read_login() -> String {
+        let choice = std::fs::read_to_string(home().join("start-at-login")).unwrap_or_default();
+        if matches!(choice.trim(), "on" | "off") { choice.trim().to_string() } else { "unset".into() }
+    }
+
+    /// Start at login on or off (a LaunchAgent; Windows: a Run value), by the worker.
+    fn set_login(&mut self, on: bool) {
+        let arg = if on { "on" } else { "off" };
+        let out = worker().and_then(|w| Command::new(w).args(["start-at-login", arg]).stdin(Stdio::null()).output());
+        self.said = Some(match out {
+            Ok(o) if o.status.success() => (true, format!("start at login: {arg}")),
+            Ok(o) => (false, String::from_utf8_lossy(&o.stderr).trim().to_string()),
+            Err(e) => (false, format!("ottospace-worker: {e}")),
+        });
+        self.login = Self::read_login();
+    }
+
+    /// The box: checked while on, or while not chosen yet and left checked.
+    fn login_checked(&self) -> bool {
+        self.login == "on" || (self.login == "unset" && self.login_box)
+    }
+
+    fn click_login(&mut self) {
+        match self.login.as_str() {
+            // Not chosen yet, the worker not started: chosen at Start.
+            "unset" if self.state.is_none() => self.login_box = !self.login_box,
+            _ => self.set_login(!self.login_checked()),
+        }
+    }
+
+    /// Allow at pairing. The box unchecked: the policy loses `main_approves_shell` first, then
+    /// Allow is sent; refused, nothing is allowed.
+    fn allow(&mut self, cx: &mut Context<Self>) {
+        let keep = self.pairing.as_ref().is_none_or(|p| p.shell_by_main);
+        let Some(policy) = self.state.as_ref().map(|s| s.policy.clone()).filter(|p| p.main_approves_shell && !keep)
+        else {
+            if !keep && self.state.is_none() {
+                self.said = Some((false, "start the worker first, to change what it allows".into()));
+                return;
+            }
+            if let Some(p) = &mut self.pairing {
+                p.answer(true);
+            }
+            return;
+        };
+        let base = Some(policy.rev);
+        let narrowed = Policy { main_approves_shell: false, ..policy };
+        self.act(Req::Policy { policy: Some(Box::new(narrowed)), base }, cx, |this, ok| {
+            if ok && let Some(p) = &mut this.pairing {
+                p.answer(true);
+            }
+        });
+    }
+
     fn start_worker(&mut self) {
+        if self.login == "unset" {
+            self.set_login(self.login_box);
+        }
         let spawned = worker().and_then(|w| Self::spawn_worker(&w));
         self.said = Some(match spawned {
             Ok(child) => {
@@ -189,7 +253,8 @@ impl Panel {
                     this.edit(|p| {
                         let alias = alias_for(&path, &p.folders);
                         let path = path.to_string_lossy().into_owned();
-                        p.folders.push(Folder { alias, path, write: false, bypass: false });
+                        // Read and write: a read-only folder needs the shell off (Windows: not offered).
+                        p.folders.push(Folder { alias, path, write: true, bypass: false });
                     });
                 }
                 cx.notify();
@@ -261,7 +326,21 @@ impl Panel {
                 out = out
                     .child(div().text_xl().child(format!("Code: {code}")))
                     .child("Type it on the main (Add worker). This worker will allow:")
-                    .children(p.allows.iter().map(|l| div().pl_4().child(l.clone())));
+                    .children(p.allows.iter().map(|l| {
+                        // The main approving commands: the worker's user's grant, a box to uncheck.
+                        if *l == SHELL_BY_MAIN {
+                            let mark = if p.shell_by_main { "[x]" } else { "[ ]" };
+                            return div().pl_4().child(button("shell-by-main", format!("{mark} {l}")).on_click(
+                                cx.listener(|this, _, _, cx| {
+                                    if let Some(p) = &mut this.pairing {
+                                        p.shell_by_main = !p.shell_by_main;
+                                    }
+                                    cx.notify();
+                                }),
+                            ));
+                        }
+                        div().pl_4().child(l.clone())
+                    }));
             }
             None => out = out.child("Making the code…"),
         }
@@ -273,9 +352,7 @@ impl Panel {
                 .child(
                     row()
                         .child(button("allow", "Allow").on_click(cx.listener(|this, _, _, cx| {
-                            if let Some(p) = &mut this.pairing {
-                                p.answer(true);
-                            }
+                            this.allow(cx);
                             cx.notify();
                         })))
                         .child(button("reject", "Reject").on_click(cx.listener(|this, _, _, cx| {
@@ -318,10 +395,19 @@ impl Panel {
                 row()
                     .child(div().w(px(90.)).child(f.alias.clone()))
                     .child(div().flex_1().min_w(px(0.)).overflow_hidden().text_sm().child(f.path.clone()))
-                    .child(button(format!("w-{}", f.alias), access).on_click(cx.listener(move |this, _, _, cx| {
-                        this.edit(|p| p.folders.iter_mut().filter(|f| f.alias == w).for_each(|f| f.write = !f.write));
-                        cx.notify();
-                    })))
+                    // Windows: nothing holds a read-only folder, so none is offered.
+                    .child(if cfg!(windows) {
+                        div().child(access)
+                    } else {
+                        div().child(button(format!("w-{}", f.alias), access).on_click(cx.listener(
+                            move |this, _, _, cx| {
+                                this.edit(|p| {
+                                    p.folders.iter_mut().filter(|f| f.alias == w).for_each(|f| f.write = !f.write)
+                                });
+                                cx.notify();
+                            },
+                        )))
+                    })
                     .child(button(format!("rm-{}", f.alias), "Remove").on_click(cx.listener(move |this, _, _, cx| {
                         this.edit(|p| p.folders.retain(|f| f.alias != rm));
                         cx.notify();
@@ -329,30 +415,24 @@ impl Panel {
             );
         }
         let shell = p.shell.label();
-        let mode = match p.mode {
-            Mode::Attended => "attended",
-            Mode::Dedicated => "dedicated",
-        };
+        let by_main = if p.main_approves_shell { "on" } else { "off (asked here: not built, so refused)" };
         out.child(button("add", "Add folder…").on_click(cx.listener(|this, _, window, cx| this.add_folder(window, cx))))
             .child(row().child("Shell:").child(button("shell", shell).on_click(cx.listener(|this, _, _, cx| {
                 this.edit(|p| {
+                    // Unasked needs a sandbox: not offered.
                     p.shell = match p.shell {
                         Shell::Off => Shell::Ask,
-                        Shell::Ask => Shell::Allowed,
-                        Shell::Allowed => Shell::Off,
+                        Shell::Ask | Shell::Allowed => Shell::Off,
                     }
                 });
                 cx.notify();
             }))))
-            .child(row().child("Mode:").child(button("mode", mode).on_click(cx.listener(|this, _, _, cx| {
-                this.edit(|p| {
-                    p.mode = match p.mode {
-                        Mode::Attended => Mode::Dedicated,
-                        Mode::Dedicated => Mode::Attended,
-                    }
-                });
-                cx.notify();
-            }))))
+            .child(row().child("The Mac approves commands (they run as you):").child(
+                button("by-main", by_main).on_click(cx.listener(|this, _, _, cx| {
+                    this.edit(|p| p.main_approves_shell = !p.main_approves_shell);
+                    cx.notify();
+                })),
+            ))
             .child(row().child("Offline limit:").child(button("limit", minutes(p.offline_limit)).on_click(
                 cx.listener(|this, _, _, cx| {
                     this.edit(|p| {
@@ -407,15 +487,19 @@ impl Render for Panel {
                     cx.notify();
                 })),
             )),
-            Some(state) if state.locked => {
-                let rest = match state.policy.mode {
-                    Mode::Dedicated => "shell jobs go on (dedicated)",
-                    Mode::Attended => "nobody is here to answer this screen's questions",
-                };
-                div().text_color(rgb(0xfcd34d)).child(format!("Screen locked: app control paused; {rest}."))
-            }
+            Some(state) if state.locked => div()
+                .text_color(rgb(0xfcd34d))
+                .child("Screen locked: app control paused; jobs go on, their questions on the main."),
             Some(_) => div().text_color(rgb(0x86efac)).child("Running. Screen unlocked."),
         });
+        let mark = if self.login_checked() { "[x]" } else { "[ ]" };
+        root =
+            root.child(row().pt_1().child(button("login", format!("{mark} Start the worker when I log in")).on_click(
+                cx.listener(|this, _, _, cx| {
+                    this.click_login();
+                    cx.notify();
+                }),
+            )));
         if let Some((ok, text)) = &self.said {
             root = root.child(div().text_color(if *ok { rgb(0x86efac) } else { rgb(0xfca5a5) }).child(text.clone()));
         }
@@ -533,6 +617,8 @@ pub(crate) fn main() {
                     focus,
                     pairing: None,
                     started: None,
+                    login: Panel::read_login(),
+                    login_box: true,
                 };
                 // `--pair <host:port>`: a pairing with that main, started at once.
                 let args: Vec<String> = std::env::args().collect();
