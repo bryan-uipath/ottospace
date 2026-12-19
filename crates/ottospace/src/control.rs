@@ -349,6 +349,12 @@ pub enum Request {
     TaskDismiss {
         id: TaskId,
     },
+    /// Names a task, as Rename in its row does: at most 40 characters, one line; empty, its
+    /// title again.
+    TaskRename {
+        id: TaskId,
+        name: String,
+    },
     /// Takes back the last snooze, hold or dismiss.
     TaskUndo,
     /// The inbox, in order: `{"ok":true,"inbox":[{"group":"needs_you","id":1,..}]}`, not the state.

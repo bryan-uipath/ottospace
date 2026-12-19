@@ -424,6 +424,7 @@ ottospace ctl '{"cmd":"task_open","id":1}'
 ottospace ctl '{"cmd":"task_snooze","id":1,"seconds":10800}'  # seconds optional: an hour
 ottospace ctl '{"cmd":"task_hold","id":1}'
 ottospace ctl '{"cmd":"task_dismiss","id":1}'
+ottospace ctl '{"cmd":"task_rename","id":1,"name":"Snooze focus"}'
 ottospace ctl '{"cmd":"task_undo"}'
 ottospace ctl '{"cmd":"task_new","line":"fix zoom flicker #canvas","open":true}'
 ottospace ctl '{"cmd":"task_group","heading":"done"}'
@@ -554,6 +555,9 @@ tab that holds nothing is closed); `task_undo` brings them back to its space.
   A worktree the new-task box made for the task (`made` on the task: `repo`, `branch`, `path`,
   `removed`) is removed by its Done unless dirty or in use; a done task is under the Tasks
   section's `done_today` heading.
+- `task_rename` names a task, as Rename in its row does: one line, at most 40 characters (cut
+  past that); `""` gives its title back. Send it when the user asks ("rename the snooze task to
+  abc"): find the id in `task_list` by its `name` or `title`.
 - `task_snooze`, `task_hold` and `task_dismiss` are the user's moves; send them only when asked.
   A snoozed or dismissed task leaves the inbox; a snoozed one is under the Tasks section's
   `snoozed` heading. A snoozed task returns when its time is up;

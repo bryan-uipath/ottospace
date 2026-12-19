@@ -130,6 +130,19 @@ mod tests {
         }
     }
 
+    /// An agent's rename (`task_rename`, e.g. said by voice): named at once, no field opened;
+    /// cleaned as typed; empty, the title again.
+    #[test]
+    fn an_agents_rename_names_the_task_at_once() {
+        let mut m = model(LONG);
+        m.update(Action::TaskName { id: 1, name: " Snooze\nfocus ".into() }.sent_by(Origin::Socket));
+        assert_eq!((shown(&m, false), m.field().is_none()), ("Snoozefocus".into(), true));
+        m.update(Action::TaskName { id: 1, name: "x".repeat(99) }.sent_by(Origin::Socket));
+        assert_eq!(shown(&m, false).chars().count(), crate::marks::MAX_NAME);
+        m.update(Action::TaskName { id: 1, name: String::new() }.sent_by(Origin::Socket));
+        assert_eq!((shown(&m, true), m.tasks.get(1).map(|t| t.renamed)), (LONG.into(), Some(true)));
+    }
+
     #[test]
     fn the_summarizers_name_is_never_written_over_the_users() {
         let mut m = model(LONG);

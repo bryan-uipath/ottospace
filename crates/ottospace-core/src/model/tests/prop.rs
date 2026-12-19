@@ -1677,6 +1677,7 @@ const MAKERS: &[Make] = &[
     |g| Action::TaskSnooze { id: g.task(), until: g.time() },
     |g| Action::TaskHold { id: g.task() },
     |g| Action::TaskDismiss { id: g.task() },
+    |g| Action::TaskName { id: g.task(), name: g.text() },
     |_| Action::TaskUndo,
     |g| Action::RowSnooze { id: g.task(), until: g.time() },
     |g| Action::RowHold { id: g.task() },
@@ -14300,6 +14301,35 @@ fn seed_1864_an_asks_line_timed_at_the_clocks_end() {
     replay(&[
         Action::AskBarSubmit { text: "undo".into() }.sent_by(Origin::User),
         Action::Tick { now: u64::MAX }.sent_by(Origin::System),
+    ])
+    .unwrap();
+}
+
+/// A window picked at the clock's last tick overflowed its time.
+#[test]
+fn a_window_picked_at_the_last_tick_overflows_nothing() {
+    let windows = ["w1", "w1", "general"].iter().zip([1, 3, 3]).map(|(title, window)| PickWindow {
+        window,
+        title: (*title).into(),
+        frame: Frame { x: 0.0, y: 0.0, w: 0.0, h: 0.0 },
+        subrole: "".into(),
+    });
+    replay(&[
+        Action::OpenPicker {
+            axis: Axis::Right,
+            new_tab: false,
+            items: vec![PickItem::Terminal, PickItem::App { name: "Slack".into() }],
+        }
+        .sent_by(Origin::User),
+        Action::PickerWindows {
+            app: "Slack".into(),
+            bundle: Some("".into()),
+            menu_item: true,
+            windows: windows.collect(),
+        }
+        .sent_by(Origin::User),
+        Action::Tick { now: u64::MAX }.sent_by(Origin::Socket),
+        Action::PickerChoose { index: Some(0) }.sent_by(Origin::User),
     ])
     .unwrap();
 }

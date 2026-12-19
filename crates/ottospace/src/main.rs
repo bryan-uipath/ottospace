@@ -4162,6 +4162,7 @@ impl Workspace {
                 | Request::TaskSnooze { id, .. }
                 | Request::TaskHold { id }
                 | Request::TaskDismiss { id }
+                | Request::TaskRename { id, .. }
                     if self.model.tasks.get(id).is_none() =>
                 {
                     failure = Some(format!("no task {id}"));
@@ -4173,6 +4174,14 @@ impl Workspace {
                 }
                 Request::TaskHold { id } => Some(Action::TaskHold { id }),
                 Request::TaskDismiss { id } => Some(Action::TaskDismiss { id }),
+                // Any task's agent may rename any task (the user's spoken ask names another); a dead pass none.
+                Request::TaskRename { id, name } => match self.caller(pass.as_ref()) {
+                    Caller::Unknown => {
+                        failure = Some("this pass is no running agent's: no task renamed".into());
+                        None
+                    }
+                    Caller::Anyone | Caller::Task(_) => Some(Action::TaskName { id, name }),
+                },
                 Request::TaskList => {
                     self.dispatch(Action::Tick { now: now_ms() }, Origin::Socket, window, cx);
                     let _ = reply.send(serde_json::json!({ "ok": true, "inbox": self.inbox() }).to_string());
@@ -4980,9 +4989,19 @@ impl Workspace {
 
     /// The inbox as JSON rows: each task with the group it is listed under.
     fn inbox(&self) -> Vec<serde_json::Value> {
+        let named = self.on(Feature::TaskNames);
         let row = |(group, task): (Group, &Task)| {
             let mut row = serde_json::json!(task);
             row["group"] = serde_json::json!(group);
+            // `name`: as drawn. A summarizer's name the row does not show (`task_names` off) is left out.
+            let shown = task.shown_name(named);
+            if shown == task.title {
+                if let Some(row) = row.as_object_mut() {
+                    row.remove("name");
+                }
+            } else {
+                row["name"] = serde_json::json!(shown);
+            }
             row
         };
         self.model.task_inbox().into_iter().map(row).collect()
