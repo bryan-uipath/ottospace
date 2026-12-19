@@ -320,8 +320,9 @@ in the pane's header beside `fit`.
   pane, so the switch can be found. See: the control in the see colour (the app's primary), with the
   task's badge beside it. See and act: the act colour (the needs-you amber). At See and at Act the
   pane's 2 pt header line is in the level's colour, on any pane, so act is visible from across the screen. While a read or an action runs: the glyph
-  pulses (the clip's glow, `main.rs:4940-4944`), and at act the control about to be pressed is
-  outlined; reduce motion: filled, no pulse. A tooltip says "Task 7 can see this window" /
+  pulses (the clip's glow, `main.rs:4940-4944`), and at act a ghost cursor goes from
+  the robot to the control (superseded: [remote-workers §6](remote-workers/plan.md)); reduce
+  motion: filled, no pulse. A tooltip says "Task 7 can see this window" /
   "… and press its controls".
 - **Changing it.** A click opens a three-item menu (`row_menu`'s one list of items, `row_items`):
   Off, See, See and act. Not a cycling click or key: one press too many must never grant act.
