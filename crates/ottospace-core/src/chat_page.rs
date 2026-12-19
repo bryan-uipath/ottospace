@@ -974,8 +974,8 @@ pub struct BriefLink {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct HandoffCard {
     pub runner: Option<String>,
-    /// How long ago it was saved: "2h".
-    pub age: String,
+    /// When it was saved: "2h ago", "now".
+    pub when: String,
     pub replaced: u32,
     pub open: bool,
     pub summary: String,
@@ -991,7 +991,10 @@ pub fn handoff(m: &crate::model::Model, id: crate::tasks::TaskId) -> Option<Hand
     let given = &h.given;
     Some(HandoffCard {
         runner: h.runner.clone(),
-        age: crate::tasks::age(h.at, m.now()),
+        when: match crate::tasks::age(h.at, m.now()) {
+            now if now == "now" => now,
+            age => format!("{age} ago"),
+        },
         replaced: h.replaced,
         open: m.handoffs_open.contains(&id),
         summary: given.summary.clone(),

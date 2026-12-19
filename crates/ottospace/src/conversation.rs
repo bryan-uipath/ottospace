@@ -2709,7 +2709,7 @@ impl Workspace {
     /// Another agent's words, drawn as text.
     fn handoff_card(&self, id: ottospace_core::tasks::TaskId, cx: &mut Context<Self>) -> Option<Div> {
         let card = ottospace_core::chat_page::handoff(&self.model, id)?;
-        let mut said = vec![format!("{} ago", card.age)];
+        let mut said = vec![card.when.clone()];
         said.splice(0..0, card.runner.clone());
         if card.replaced > 0 {
             said.push(format!("replaced {}", card.replaced));
@@ -3693,8 +3693,8 @@ impl Workspace {
                     // The summary row (`task_summaries`): pending, ready or failed, its links' kinds.
                     "summary": self.summary_snapshot(&subject),
                     // The handoff card: whose, how many it replaced, open; never its words.
-                    "handoff": subject.task().and_then(|id| ottospace_core::chat_page::handoff(&self.model, id))
-                        .map(|h| serde_json::json!({ "runner": h.runner, "replaced": h.replaced, "open": h.open })),
+                    "handoff": subject.task().and_then(|id| Some((id, self.model.tasks.get(id)?.handoff.as_ref()?)))
+                        .map(|(id, h)| serde_json::json!({ "runner": h.runner, "replaced": h.replaced, "open": self.model.handoffs_open.contains(&id) })),
                     // How much of the transcript is selected, never its text; whether it has the keys.
                     "selection": self.selection_snapshot(&subject),
                     "btw": crate::btw::snapshot(&self.model, &subject),

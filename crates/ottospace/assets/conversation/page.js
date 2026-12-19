@@ -600,7 +600,7 @@
     r.title = "Saved by the task's agent for the next runner";
     r.appendChild(el("span", "led idle"));
     r.appendChild(el("span", "lbl", "Handoff"));
-    const said = [h.runner, h.age + " ago"].concat(h.replaced ? ["replaced " + h.replaced] : []).filter(Boolean);
+    const said = [h.runner, h.when].concat(h.replaced ? ["replaced " + h.replaced] : []).filter(Boolean);
     const txt = el("span", "txt", said.join(" · "));
     if (!h.open) txt.appendChild(el("i", null, " · " + h.summary.split("\n")[0]));
     r.appendChild(txt);
@@ -830,11 +830,13 @@
     composer = f;
     const was = foot.querySelector(".field .text"), top = was ? was.scrollTop : 0;
     const req = foot.querySelector(".c8-req"), reqTop = req ? req.scrollTop : 0;
+    const hand = foot.querySelector(".handoff"), handTop = hand ? hand.scrollTop : 0;
     foot.textContent = "";
     if (!f) return;
     const o = offer(f);
     if (o) foot.appendChild(o);
-    if (f.handoff) foot.appendChild(handoff(f.handoff));
+    // Its scroll kept across redraws: a key in the draft keeps Verify in view.
+    if (f.handoff) { foot.appendChild(handoff(f.handoff)); const h = foot.querySelector(".handoff"); if (h) h.scrollTop = handTop; }
     if (f.brief) foot.appendChild(brief(f.brief));
     // A card docks over the composer, in the queue's and brief's slot: the composer never moves.
     if (card) { foot.appendChild(cardEl(card)); const r = foot.querySelector(".c8-req"); if (r) r.scrollTop = reqTop; }

@@ -378,6 +378,8 @@ impl Model {
         if let Some(task) = self.tasks.list.iter_mut().find(|task| task.id == id) {
             task.handoff = Some(crate::handoff::Handoff::over(task.handoff.as_ref(), given, at, runner));
         }
+        // A new one comes folded, as the first: only the user's click opens it.
+        self.handoffs_open.retain(|open| *open != id);
     }
 
     /// The runner a conversation's agent is or would be: its session's, else its `@agent`'s.
@@ -3017,7 +3019,7 @@ pub(in crate::model) mod tests {
         m.update(Action::TaskHandoff { id: two, given: Box::new(given), at: now }.sent_by(Origin::Socket));
         let card = crate::chat_page::handoff(&m, two).unwrap();
         assert_eq!(
-            (card.open, card.age.as_str(), card.files.as_slice()),
+            (card.open, card.when.as_str(), card.files.as_slice()),
             (false, "now", ["src/a.rs".to_string()].as_slice())
         );
         assert!(crate::chat_page::handoff(&m, one).is_none());
@@ -3028,6 +3030,13 @@ pub(in crate::model) mod tests {
         assert!(crate::chat_page::handoff(&m, two).unwrap().open);
         m.update(Action::HandoffFold { id: two });
         assert!(!crate::chat_page::handoff(&m, two).unwrap().open);
+        // Opened, then replaced: the new one comes folded; an older one says how long ago.
+        m.update(Action::HandoffFold { id: two });
+        let given = Given { summary: "docs left".into(), ..Given::default() };
+        m.update(Action::TaskHandoff { id: two, given: Box::new(given), at: now }.sent_by(Origin::Socket));
+        m.update(Action::Tick { now: now + 2 * 3_600_000 }.sent_by(Origin::System));
+        let card = crate::chat_page::handoff(&m, two).unwrap();
+        assert_eq!((card.open, card.when.as_str(), card.replaced), (false, "2h ago", 1));
     }
 
     #[test]
