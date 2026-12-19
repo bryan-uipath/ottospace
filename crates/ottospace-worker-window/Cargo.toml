@@ -9,6 +9,11 @@ rust-version.workspace = true
 [lints]
 workspace = true
 
+# serde_json is used by the worker's `client.rs`, compiled in by `#[path]`: outside this crate's
+# folder, where machete does not look.
+[package.metadata.cargo-machete]
+ignored = ["serde_json"]
+
 # The remote worker's local window (`docs/ai/remote-workers/plan.md` slice 4a): pairing, the policy,
 # jobs, Remove, the lock. It speaks to `ottospace-worker` over its control socket and runs its
 # `pair`. macOS first: elsewhere it says so and exits.
