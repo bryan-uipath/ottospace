@@ -18,7 +18,7 @@ impl Workspace {
             at += 1;
             let tasks = if persona.folded { Vec::new() } else { persona.tasks };
             for id in tasks {
-                children.push(self.virtual_row(at, Some(Mark::AgentRow(at)), crate::ROW, cx, move |this, cx| {
+                children.push(self.virtual_row(Some(at), Some(Mark::AgentRow(at)), crate::ROW, cx, move |this, cx| {
                     let task = this.model.tasks.get(id).expect("task listed this frame");
                     let dot = div().flex_none().size(px(6.)).rounded_full();
                     let dot = dot.bg(rgb(task.group().map_or(theme::MUTED, theme::task)));

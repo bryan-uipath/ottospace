@@ -28880,6 +28880,10 @@ fn list_mode_brings_a_task_heading_back_into_view() {
     });
     let row = otto.control(&format!("task:{last}"));
     assert!(row[3] >= 25. && row[1] + row[3] <= track[1] + track[3] + 1.5, "{row:?}");
+    let opened = otto.user_click(at(row, 0.3, 0.5));
+    let state = &opened["state"];
+    let active = state["active"].as_u64().unwrap() as usize;
+    assert_eq!(state["tabs"][active]["space"], json!({"kind":"task","id":last}));
 }
 
 #[test]

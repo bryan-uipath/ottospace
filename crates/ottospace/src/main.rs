@@ -8325,17 +8325,17 @@ impl Workspace {
 
     /// Reserve the row's height and keyboard position. Build its sidebar_row only inside the clip.
     /// Capture an ID or index and defer text, controls and lookups to build.
-    fn virtual_row(
+    fn virtual_row<R: gpui::Styled + IntoElement>(
         &self,
-        at: usize,
+        at: Option<usize>,
         mark: Option<Mark>,
         height: f32,
         cx: &Context<Self>,
-        build: impl FnOnce(&Self, &mut Context<Self>) -> Stateful<Div> + 'static,
+        build: impl FnOnce(&Self, &mut Context<Self>) -> R + 'static,
     ) -> AnyElement {
         let view = cx.entity().downgrade();
         let marks = self.marks.clone();
-        let focus = (self.model.list == Some(at)).then(|| self.list_focus.clone());
+        let focus = at.filter(|&i| self.model.list == Some(i)).map(|_| self.list_focus.clone());
         canvas(
             move |bounds, window, cx| {
                 // Match mark() and the focus probe inside list_row's one-point border.
@@ -8789,7 +8789,7 @@ impl Workspace {
         let mut listed = 0; // rows of the list so far: a heading is one, as list mode walks them
         let by_state = self.model.tasks_view == ottospace_core::model::TasksView::State;
         if !by_state {
-            rows = self.render_projects(&self.model.project_groups(now_ms()), &mut listed, cx);
+            rows = self.render_projects(self.model.project_groups(now_ms()), &mut listed, cx);
         }
         for section in self.model.task_sections(now_ms()).into_iter().filter(|_| by_state) {
             let selected = self.model.list == Some(listed);
@@ -8798,10 +8798,11 @@ impl Workspace {
             );
             listed += 1;
             let mut group = Vec::new();
-            for row in &section.rows {
+            for mut row in section.rows {
+                let fold = row.fold.take();
                 group.push(self.task_row(row, listed, cx));
                 listed += 1;
-                if let Some(fold) = &row.fold {
+                if let Some(fold) = &fold {
                     group.push(self.run_fold_row(fold, self.model.list == Some(listed), cx));
                     listed += 1;
                 }
@@ -8845,15 +8846,14 @@ impl Workspace {
     /// A task's row: its badge (where it works, `task_glyph`) with the state dot, title (`P1` before it when urgent) and one fact
     /// at the right (its pull request's mark, else an age); while its agent works, a muted line of what it does. The rest is in its hover
     /// card. Hover (or list mode's selection) shows Snooze and Done; on a done task, Clear.
-    fn task_row(&self, row: &TaskRow, at: usize, cx: &Context<Self>) -> AnyElement {
+    fn task_row(&self, row: TaskRow, at: usize, cx: &Context<Self>) -> AnyElement {
         // Reserve the title and each detail line, including offscreen pending cards.
         let lines = usize::from(row.thinking.is_some() || row.live.is_some())
             + row.pending.len()
             + usize::from(row.more > 0)
             + usize::from(row.opened)
             + usize::from(row.needs);
-        let row = row.clone();
-        self.virtual_row(at, None, ROW + TASK_LINE * lines as f32, cx, move |this, cx| {
+        self.virtual_row(Some(at), None, ROW + TASK_LINE * lines as f32, cx, move |this, cx| {
             let task = this.model.tasks.get(row.id).expect("task listed this frame");
             this.task_row_body(task, &row, this.model.list == Some(at), cx)
         })
@@ -9179,7 +9179,7 @@ impl Workspace {
             for checkout in checkouts {
                 if !folded {
                     let pulsing = pulsing.clone();
-                    group.push(self.virtual_row(at, Some(Mark::Checkout(index)), ROW, cx, move |this, cx| {
+                    group.push(self.virtual_row(Some(at), Some(Mark::Checkout(index)), ROW, cx, move |this, cx| {
                         row(this, index, at, checkout, &pulsing, cx)
                     }));
                     at += 1;

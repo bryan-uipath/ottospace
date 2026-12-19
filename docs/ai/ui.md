@@ -41,11 +41,11 @@ sneak label and its rect in the state), the tooltip and the click.
 ## Long sidebar lists
 
 Use `Workspace::virtual_row` for rows whose height you know before shaping text.
-Pass the keyboard list index (including headings), an optional geometry mark, and the
+Pass the keyboard list index (including headings) or `None` for a nonselectable row, an optional geometry mark, and the
 height in points. Leave scroll tracking, grouping and headings in the parent.
 
 ```rust
-rows.push(self.virtual_row(at, None, crate::ROW, cx, move |this, cx| {
+rows.push(self.virtual_row(Some(at), None, crate::ROW, cx, move |this, cx| {
     sidebar_row(("task", id as usize), this.model.list == Some(at))
         .child(cut_text(title))
         .on_click(open_task(id, cx))
