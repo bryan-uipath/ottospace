@@ -913,6 +913,7 @@ impl Workspace {
         let read = all.filter(|thumb| matches!(thumb, crate::conversation::Thumb::Ready(_)));
         (
             t.dropped,
+            t.said,
             turn,
             verb,
             still,
@@ -1030,6 +1031,7 @@ impl Workspace {
             "order": order,
             "rows": changed,
             "working": view.working,
+            "said": view.said,
             "still": view.still,
             "clear": clear,
             "calm": crate::dial::calm(),
