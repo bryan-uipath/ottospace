@@ -64,8 +64,11 @@ mod tests {
 
     #[test]
     fn a_torn_tail_is_dropped_and_a_bad_line_is_an_error() {
-        let dir = std::env::temp_dir().join(format!("ottospace-worker-journal-{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
+        let scratch = crate::paths::Scratch(
+            std::env::temp_dir().join(format!("ottospace-worker-journal-{}", std::process::id())),
+        );
+        let dir = &scratch.0;
+        fs::create_dir_all(dir).unwrap();
         let path = dir.join("journal.jsonl");
         let good = serde_json::to_string(&Record::Forgot { main: [1; 32], at: 5 }).unwrap();
         // Torn inside a multibyte character: the rest still reads.
@@ -75,7 +78,6 @@ mod tests {
         let read_torn = read(&path).map(|r| r.len());
         fs::write(&path, format!("{good}\nnot json\n{good}\n")).unwrap();
         let read_bad = read(&path).is_err();
-        let _ = fs::remove_dir_all(&dir);
         assert_eq!(read_torn.unwrap(), 1);
         assert!(read_bad, "a bad line is an error");
         assert!(read(&dir.join("none")).unwrap().is_empty());

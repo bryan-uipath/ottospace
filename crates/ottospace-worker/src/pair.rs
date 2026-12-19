@@ -1,7 +1,7 @@
 //! `ottospace-worker pair <host:port>` (plan §3), at the worker's own console: makes the code and
 //! prints it (typed on the main), dials the main until its window takes the handshake, shows the
-//! main's name and the six digits, and asks this console to Allow. The pin is written pending;
-//! the first `run` makes it active.
+//! main's name and the six digits, and asks this console to Allow. The pin is written pending,
+//! and active once the main says paired.
 
 use std::io::{BufRead, Read, Write};
 use std::net::TcpStream;
@@ -10,14 +10,14 @@ use std::time::Duration;
 use ottospace_link::code::PairingCode;
 use ottospace_link::frame::Decoder;
 use ottospace_link::msg::WorkerHello;
-use ottospace_link::pairing::{Notice, Step, WINDOW_MS, WorkerPairing};
+use ottospace_link::pairing::{Notice, PinState, Step, WINDOW_MS, WorkerPairing};
 
 use crate::home::{self, Home, Main};
 use crate::keys::Store;
 
 pub(crate) fn pair(home: &Home, addr: &str) -> Result<(), String> {
     let keys = Store::of(home).load(true)?;
-    let policy = home.policy();
+    let policy = home.policy()?;
     let code = PairingCode::from_random(home::random());
     let made = home::now();
     println!("Pairing code: {code}");
@@ -45,7 +45,7 @@ pub(crate) fn pair(home: &Home, addr: &str) -> Result<(), String> {
         if stream.write_all(&msg1).is_err() {
             continue;
         }
-        match talk(&mut pairing, &mut stream, &mut stdin.lock(), home, addr) {
+        match talk(&mut pairing, &mut stream, &mut stdin.lock(), home, addr, &hello.policy) {
             // The main had no window yet, or closed this try before the handshake passed.
             Ok(false) => std::thread::sleep(Duration::from_millis(300)),
             Ok(true) => return Ok(()),
@@ -62,6 +62,7 @@ fn talk(
     console: &mut impl BufRead,
     home: &Home,
     addr: &str,
+    shown: &[String],
 ) -> Result<bool, String> {
     let mut decoder = Decoder::default();
     let mut buf = vec![0u8; 65_536];
@@ -88,7 +89,7 @@ fn talk(
                                 "the main's name {name:?} could read as a key (`:`, or hex of a key's length): rename it; the code is spent"
                             ));
                         }
-                        if let Some(m) = home.mains().into_iter().find(|m| m.name == name) {
+                        if let Some(m) = home.mains()?.into_iter().find(|m| m.name == name) {
                             let _ = stream.write_all(&pairing.reject());
                             let print = home::fingerprint(&m.pin.peer);
                             return Err(format!(
@@ -104,6 +105,11 @@ fn talk(
                         if !answer.trim().eq_ignore_ascii_case("y") {
                             let _ = stream.write_all(&pairing.reject());
                             return Err("rejected: the code is spent".into());
+                        }
+                        // Allowed under the lines shown: a policy widened since is not what was agreed.
+                        if !home.policy()?.lines().iter().all(|l| shown.contains(l)) {
+                            let _ = stream.write_all(&pairing.reject());
+                            return Err("the policy changed while pairing: pair again; the code is spent".into());
                         }
                         main_name = name;
                         steps.push(pairing.allow(home::now()).map_err(|e| format!("{e:?}"))?);
@@ -126,6 +132,17 @@ fn talk(
                         steps.push(pairing.committed().map_err(|e| format!("{e:?}"))?);
                     }
                     Some(Notice::Paired) => {
+                        // The main's pin is active: so is ours, never lapsing as an unfinished pairing.
+                        let saved = home.edit_mains(|mains| {
+                            mains
+                                .iter_mut()
+                                .filter(|m| m.name == main_name)
+                                .for_each(|m| m.pin.state = PinState::Active);
+                            Ok(())
+                        });
+                        if let Err(e) = saved {
+                            eprintln!("mains.json: {e}: the first run makes it active");
+                        }
                         println!("Paired with {main_name}. Start the worker: ottospace-worker run");
                         return Ok(true);
                     }

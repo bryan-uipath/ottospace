@@ -244,7 +244,8 @@ impl World {
         let mut greeting = greeting;
         loop {
             let frame = conn.frame(Duration::from_secs(10)).expect("hello");
-            match greeting.read(&frame, now()).unwrap() {
+            let pins = self.pins.clone();
+            match greeting.read(&frame, now(), |k| pins.iter().find(|p| p.peer == *k).cloned()).unwrap() {
                 Greeted::More(g) => greeting = g,
                 Greeted::Done { hello, reconciled, send, session } => {
                     assert_ne!(reconciled, Reconciled::RePair);
@@ -449,25 +450,16 @@ fn pairing_a_job_reconnect_and_resume() {
     let Some(ToMain::Pending { pending, .. }) = seen.last() else { unreachable!() };
     let p = pending[0].clone();
     assert_eq!(p.tool, "Edit");
-    conn.send(&ToWorker::Answer(Answer {
-        job: job.clone(),
-        ticket: p.ticket,
-        digest: p.digest,
-        policy_rev: 1,
-        expires: now() + 60_000,
-        answer: Reply::Allow,
-    }));
+    assert!(p.detail.contains("file_path"), "the main sees all it approves: {}", p.detail);
+    // An answer of the wrong kind is refused and leaves the approval for the right one.
+    let answer = |reply| Answer { job: job.clone(), ticket: p.ticket, digest: p.digest, policy_rev: 1, answer: reply };
+    conn.send(&ToWorker::Answer(answer(Reply::Questions { answers: Vec::new() })));
+    conn.until(|m| matches!(m, ToMain::Rejected { reason: Rejection::Stale, .. }), 10);
+    conn.send(&ToWorker::Answer(answer(Reply::Allow)));
     let seen = conn.until(|m| matches!(m, ToMain::Ev { event: Event::TurnFinished { .. }, .. }), 10);
     assert!(seen.iter().any(|m| matches!(m, ToMain::Ev { event: Event::Text { text }, .. } if text == "edited")));
     // A stale answer (a ticket already answered) is refused.
-    conn.send(&ToWorker::Answer(Answer {
-        job: job.clone(),
-        ticket: p.ticket,
-        digest: p.digest,
-        policy_rev: 1,
-        expires: now() + 60_000,
-        answer: Reply::Allow,
-    }));
+    conn.send(&ToWorker::Answer(answer(Reply::Allow)));
     conn.until(|m| matches!(m, ToMain::Rejected { reason: Rejection::Stale, .. }), 10);
     // Turn 2 asks to edit /etc/hosts: outside the folder, denied on the worker, never asked.
     conn.send(&ToWorker::Send { job: job.clone(), op: 0, text: "more".into() });
@@ -545,6 +537,24 @@ fn a_start_outside_the_policy_is_rejected() {
     conn.send(&start("other", 1));
     conn.until(|m| matches!(m, ToMain::Rejected { reason: Rejection::Alias, .. }), 10);
     drop(w);
+}
+
+/// A retried `Start` (its `Accepted` lost) gets the job's status under a newer policy; a policy
+/// that no longer grants the job's folder stops it.
+#[test]
+fn a_policy_change_keeps_retries_and_stops_ungranted_jobs() {
+    let (mut w, mut conn) = World::started("retry", 3_600_000, false);
+    w.start(&mut conn, "j1");
+    w.grant(7_200_000);
+    drop(conn);
+    let mut conn = w.accept();
+    w.start(&mut conn, "j1");
+    let other = w.dir.0.join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    w.policy(&format!(r#"{{"folders":[{{"alias":"app","path":"{}","write":true}}]}}"#, other.display()));
+    drop(conn);
+    let mut conn = w.accept();
+    conn.until(|m| matches!(m, ToMain::Exited { job, .. } if job.0 == "j1"), 10);
 }
 
 #[test]

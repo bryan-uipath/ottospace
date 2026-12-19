@@ -110,6 +110,10 @@ pub(crate) fn files(tool: &str, payload: &str, in_files: bool) -> Files {
             found.push(".".into());
         }
     }
+    // `~/x` or ` x`: the CLI may read another file than the one joined under the folder.
+    if found.iter().any(|p| p.starts_with('~') || p.trim() != p) {
+        return Files::Unchecked;
+    }
     match found.is_empty() {
         true if in_files || known => Files::Unchecked,
         true => Files::None,
@@ -147,18 +151,20 @@ pub(crate) fn runner_config(folder: &str, path: &str) -> bool {
     })
 }
 
+/// A folder under the temp dir, removed on drop: a failed test leaves none behind.
+#[cfg(test)]
+pub(crate) struct Scratch(pub(crate) PathBuf);
+
+#[cfg(test)]
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// A folder under the temp dir, removed on drop.
-    struct Scratch(PathBuf);
-
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
 
     #[test]
     fn a_link_out_of_the_folder_is_outside() {
@@ -190,6 +196,11 @@ mod tests {
         assert!(matches!(files("Read", read, true), Files::Paths(f, false) if f.len() == 2));
         assert_eq!(files("Edit", "input: {\"x\":1}", true), Files::Unchecked, "no file: unchecked, denied");
         assert_eq!(files("Edit", r#"input: {"file_path":["/a"]}"#, true), Files::Unchecked);
+        for odd in ["~/.ssh/id_rsa", " a.rs", "a.rs\t"] {
+            let edit = format!("input: {{\"file_path\":{}}}", serde_json::json!(odd));
+            assert_eq!(files("Edit", &edit, true), Files::Unchecked, "{odd:?}: the CLI may read another");
+        }
+        assert_eq!(files("Bash", "blocked path: ~/x", false), Files::Unchecked);
     }
 
     #[test]

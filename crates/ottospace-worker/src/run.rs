@@ -47,6 +47,8 @@ const VITALS_MS: u64 = 5_000;
 const VERSION: u32 = 1;
 /// How long a write to a main may block before it is dropped.
 const WRITE_TIMEOUT: Duration = Duration::from_secs(2);
+/// The most of a request the main is asked to approve: it sees all it approves.
+const SHOWN_MAX: usize = 32 * 1024;
 
 /// What the threads hand the loop.
 pub(crate) enum In {
@@ -143,7 +145,7 @@ pub(crate) fn run(home: &Home) -> Result<(), String> {
         Ok(all.clone())
     })?;
     let mains: BTreeMap<Key, home::Main> = kept.into_iter().map(|m| (m.pin.peer, m)).collect();
-    let policy = home.policy();
+    let policy = home.policy()?;
     let (journal, jobs) = Journal::open(home).map_err(|e| format!("journal: {e}"))?;
     let (tx, rx) = mpsc::channel();
     let mut fds = [0i32; 2];
@@ -455,7 +457,7 @@ impl Worker<'_> {
                     self.input(main, &job, Input::Send { text, images: Vec::new() });
                 }
             }
-            ToWorker::Answer(answer) => self.answer(main, answer, now),
+            ToWorker::Answer(answer) => self.answer(main, answer),
             ToWorker::Interrupt { job } => self.input(main, &job, Input::Interrupt),
             ToWorker::Stop { job } => {
                 self.stop(main, &job);
@@ -496,6 +498,13 @@ impl Worker<'_> {
     }
 
     fn start(&mut self, main: Key, job: JobId, spec: Spec) {
+        // A retry (its `Accepted` lost) gets the job's status, whatever the policy says now.
+        if let Some(j) = self.jobs.get(&main, &job) {
+            return match (j.spec == spec, j.state) {
+                (true, state) => self.again(main, job, state),
+                (false, _) => self.reject(main, job, Rejection::Conflict),
+            };
+        }
         let request = Request::Start {
             alias: &spec.alias,
             mode: spec.mode.as_deref(),
@@ -517,12 +526,7 @@ impl Worker<'_> {
         let bind = Bind { path, session: home::uuid(), token: home::hex(&home::random::<16>()) };
         match self.jobs.start(main, job.clone(), spec, bind, home::now()) {
             Start::Conflict => self.reject(main, job, Rejection::Conflict),
-            Start::Again(state) => {
-                self.send(main, &ToMain::Accepted { job: job.clone() });
-                if let State::Exited { code, signal } = state {
-                    self.send(main, &ToMain::Exited { job, code, signal });
-                }
-            }
+            Start::Again(state) => self.again(main, job, state),
             Start::New(record) => {
                 // Journalled before it runs: a crash after this finds it and ends what it left.
                 if self.journal.append(&record).is_err() {
@@ -531,6 +535,13 @@ impl Worker<'_> {
                 self.jobs.apply(&record);
                 self.launch(main, job, false);
             }
+        }
+    }
+
+    fn again(&mut self, main: Key, job: JobId, state: State) {
+        self.send(main, &ToMain::Accepted { job: job.clone() });
+        if let State::Exited { code, signal } = state {
+            self.send(main, &ToMain::Exited { job, code, signal });
         }
     }
 
@@ -628,10 +639,14 @@ impl Worker<'_> {
                 if !resume {
                     let _ = driver.send(Input::Send { text: j.spec.prompt.clone(), images: Vec::new() });
                 }
-                // A resumed job's events go on from its old numbers.
+                // A resumed job's events go on from its old numbers. Gone (acked, or a restart):
+                // from above any this job had, its start time ×1000, so the main never takes a
+                // new event for one it has.
                 let mut live = Live::new(Some(driver), now);
-                if let Some(old) = self.live.remove(&(main, job.clone())) {
-                    (live.seq, live.acked, live.ring) = (old.seq, old.acked, old.ring);
+                match self.live.remove(&(main, job.clone())) {
+                    Some(old) => (live.seq, live.acked, live.ring) = (old.seq, old.acked, old.ring),
+                    None if resume => (live.seq, live.acked) = (now.saturating_mul(1000), now.saturating_mul(1000)),
+                    None => {}
                 }
                 self.live.insert((main, job), live);
             }
@@ -727,11 +742,30 @@ impl Worker<'_> {
         let (tool, station, label, detail, questions) = what;
         let Some(j) = self.jobs.get(&main, &job).cloned() else { return };
         let full = ticket.full().text().to_string();
+        // Its station's own decision (a command is the shell's, whatever paths it names), then
+        // each path's: the worst stands.
+        let tool_of = match station {
+            Station::Files => None,
+            Station::Shell => Some(Tool::Shell),
+            Station::Network => Some(Tool::Network),
+            Station::Apps => Some(Tool::App(&label)),
+            _ => Some(Tool::Other),
+        };
+        let mut worst = (Decision::Allow, None);
+        let mut fold = |d: (Decision, Option<&'static str>)| {
+            if worst.0.worst(d.0) != worst.0 {
+                worst = d;
+            }
+        };
+        if let Some(tool) = tool_of {
+            let request = Request::Tool { alias: &j.spec.alias, bound: &j.path, tool };
+            fold((self.policy.decide(&request, Origin::Main(main), self.host), None));
+        }
         // Every request's input is looked at for paths, whatever its station.
-        let (decision, reason) = match paths::files(&tool, &full, station == Station::Files) {
-            paths::Files::Unchecked => (Decision::Deny(Why::OutsideFolder), None),
+        match paths::files(&tool, &full, station == Station::Files) {
+            paths::Files::Unchecked => fold((Decision::Deny(Why::OutsideFolder), None)),
+            paths::Files::None => {}
             paths::Files::Paths(list, write) => {
-                let mut worst = (Decision::Allow, None);
                 for path in list {
                     let d = match paths::canonical(&j.path, &path) {
                         None => (Decision::Deny(Why::OutsideFolder), None),
@@ -749,25 +783,14 @@ impl Worker<'_> {
                             (self.policy.decide(&request, Origin::Main(main), self.host), None)
                         }
                     };
-                    worst = match (worst, d) {
-                        (w @ (Decision::Deny(_), _), _) | (_, w @ (Decision::Deny(_), _)) => w,
-                        (_, (Decision::AskMain, r)) | ((Decision::AskMain, r), _) => (Decision::AskMain, r),
-                        (w, _) => w,
-                    };
+                    fold(d);
                 }
-                worst
             }
-            paths::Files::None => {
-                let tool = match station {
-                    Station::Shell => Tool::Shell,
-                    Station::Network => Tool::Network,
-                    Station::Apps => Tool::App(&label),
-                    _ => Tool::Other,
-                };
-                let request = Request::Tool { alias: &j.spec.alias, bound: &j.path, tool };
-                (self.policy.decide(&request, Origin::Main(main), self.host), None)
-            }
-        };
+        }
+        let (mut decision, mut reason) = worst;
+        if decision == Decision::AskMain && full.len() > SHOWN_MAX {
+            (decision, reason) = (Decision::Deny(Why::Invalid("too long to show the main")), None);
+        }
         match decision {
             Decision::Allow => self.input(main, &job, Input::Answer { ticket, answer: agents::Answer::Allow }),
             Decision::AskMain => {
@@ -776,7 +799,8 @@ impl Worker<'_> {
                 let digest = ottospace_link::digest(&[&self.nonce[..], full.as_bytes()].concat());
                 let pending = Pending { main, job: job.clone(), digest, policy_rev: self.policy.rev, who: Who::Main };
                 let t = self.approvals.raise(pending);
-                let shown = msg::Pending { ticket: t, digest, tool, label, detail, questions };
+                // The whole request, as digested: the main approves what it sees.
+                let shown = msg::Pending { ticket: t, digest, tool, label, detail: full, questions };
                 let Some(live) = self.live.get_mut(&(main, job.clone())) else { return };
                 live.tickets.insert(t, (ticket, shown));
                 let pending = live.tickets.values().map(|(_, p)| p.clone()).collect();
@@ -798,15 +822,16 @@ impl Worker<'_> {
         }
     }
 
-    fn answer(&mut self, main: Key, a: msg::Answer, now: u64) {
-        let bound = approvals::Answer {
-            ticket: a.ticket,
-            job: &a.job,
-            digest: &a.digest,
-            policy_rev: a.policy_rev,
-            expires: a.expires,
-        };
-        if self.approvals.answer(Origin::Main(main), &bound, self.policy.rev, now).is_err() {
+    fn answer(&mut self, main: Key, a: msg::Answer) {
+        // Of its kind (a question's answers, one each), checked before the approval is spent.
+        let shown = self.live.get(&(main, a.job.clone())).and_then(|l| l.tickets.get(&a.ticket)).map(|(_, p)| p);
+        let fits = shown.is_some_and(|p| match &a.answer {
+            msg::Reply::Allow => p.questions.is_empty(),
+            msg::Reply::Deny { .. } => true,
+            msg::Reply::Questions { answers } => !p.questions.is_empty() && answers.len() == p.questions.len(),
+        });
+        let bound = approvals::Answer { ticket: a.ticket, job: &a.job, digest: &a.digest, policy_rev: a.policy_rev };
+        if !fits || self.approvals.answer(Origin::Main(main), &bound, self.policy.rev).is_err() {
             return self.reject(main, a.job, Rejection::Stale);
         }
         let Some((ticket, _)) = self.live.get_mut(&(main, a.job.clone())).and_then(|l| l.tickets.remove(&a.ticket))
@@ -1065,8 +1090,19 @@ impl Worker<'_> {
         }
     }
 
-    /// Answers raised under the old policy are stale: each is denied, and the runner told.
+    /// Answers raised under the old policy are stale: each is denied, and the runner told. A
+    /// running job whose folder is no longer granted as it was bound is stopped.
     fn policy_changed(&mut self) {
+        let unbound: Vec<(Key, JobId)> = self
+            .jobs
+            .running()
+            .filter(|j| self.policy.folder(&j.spec.alias).is_none_or(|f| f.path != j.path))
+            .map(|j| (j.main, j.id.clone()))
+            .collect();
+        for (main, job) in unbound {
+            eprintln!("job {}: its folder is no longer granted: stopped", job.0);
+            self.stop(main, &job);
+        }
         for t in self.approvals.stale(self.policy.rev) {
             let Some(p) = self.approvals.close(t) else { continue };
             let Some((ticket, _)) = self.live.get_mut(&(p.main, p.job.clone())).and_then(|l| l.tickets.remove(&t))

@@ -58,8 +58,9 @@ impl Home {
         }
     }
 
-    pub(crate) fn mains(&self) -> Vec<Main> {
-        read_json(&self.path("mains.json")).unwrap_or_default()
+    /// `Err` if `mains.json` is there but unreadable: never taken for "no mains" and written over.
+    pub(crate) fn mains(&self) -> Result<Vec<Main>, String> {
+        read_json(&self.path("mains.json"))
     }
 
     /// One main's entry in `mains.json` replaced (or, `None`, removed), the rest as on disk: a
@@ -84,7 +85,7 @@ impl Home {
         if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } != 0 {
             return Err("mains.lock".into());
         }
-        let mut mains = self.mains();
+        let mut mains = self.mains()?;
         let out = edit(&mut mains)?;
         write_json(&self.path("mains.json"), &mains)?;
         Ok(out)
@@ -110,8 +111,10 @@ impl Home {
         dir.to_str().is_some_and(|d| ottospace_core::paths::inside(d, path))
     }
 
-    pub(crate) fn policy(&self) -> ottospace_worker_core::policy::Policy {
-        read_json(&self.path("policy.json")).unwrap_or_default()
+    /// `Err` if `policy.json` is there but unreadable: never the default in its place, whose
+    /// revision an old main's approval could match.
+    pub(crate) fn policy(&self) -> Result<ottospace_worker_core::policy::Policy, String> {
+        read_json(&self.path("policy.json"))
     }
 
     pub(crate) fn save_policy(&self, policy: &ottospace_worker_core::policy::Policy) -> Result<(), String> {
@@ -119,9 +122,13 @@ impl Home {
     }
 }
 
-/// `None` if missing or unreadable.
-pub(crate) fn read_json<T: DeserializeOwned>(path: &Path) -> Option<T> {
-    serde_json::from_slice(&fs::read(path).ok()?).ok()
+/// The default if missing; `Err` if unreadable or not `T`.
+pub(crate) fn read_json<T: DeserializeOwned + Default>(path: &Path) -> Result<T, String> {
+    match fs::read(path) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", path.display())),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(T::default()),
+        Err(e) => Err(format!("{}: {e}", path.display())),
+    }
 }
 
 /// Written whole, 0600, then renamed over: never half a file.
@@ -143,11 +150,13 @@ pub(crate) fn fingerprint(key: &[u8; 32]) -> String {
     hex(&key[..8])
 }
 
-/// A name a main may pair with: not empty, no `:` (a selector's), and not hex of a fingerprint's
+/// A name a main may pair with: 1 to 64 characters, no `:` (a selector's) or control characters
+/// (a line break would forge the pairing screen's lines), and not hex of a fingerprint's
 /// or a key's length, so no name reads as another main's key.
 pub(crate) fn name_ok(name: &str) -> bool {
     let hexy = matches!(name.len(), 16 | 64) && name.chars().all(|c| c.is_ascii_hexdigit());
-    !name.trim().is_empty() && !name.contains(':') && !hexy
+    let plain = !name.contains(':') && !name.chars().any(char::is_control) && name.chars().count() <= 64;
+    !name.trim().is_empty() && plain && !hexy
 }
 
 /// The paired main `which` names: `fp:<fingerprint>` (or `fp:<key in hex>`), else a name, when
@@ -225,26 +234,46 @@ mod tests {
     #[test]
     fn a_name_never_reads_as_a_key() {
         assert!(name_ok("bryans-mac"));
-        for bad in ["", " ", "fp:x", "a:b", "0123456789abcdef", &hex(&[7; 32])] {
+        let long = "m".repeat(65);
+        for bad in
+            ["", " ", "fp:x", "a:b", "x\nPaired with y", "x\rDigits: 1", &long, "0123456789abcdef", &hex(&[7; 32])]
+        {
             assert!(!name_ok(bad), "{bad:?}");
         }
         assert!(name_ok("0123456789abcdeg"), "not hex");
     }
 
     #[test]
+    fn a_corrupt_file_is_an_error_and_a_missing_one_the_default() {
+        let scratch =
+            crate::paths::Scratch(std::env::temp_dir().join(format!("ottospace-worker-json-{}", std::process::id())));
+        fs::create_dir_all(&scratch.0).unwrap();
+        let home = Home { dir: scratch.0.clone() };
+        assert_eq!(home.policy().map(|p| p.rev), Ok(ottospace_worker_core::policy::Policy::default().rev));
+        assert!(home.mains().unwrap().is_empty());
+        fs::write(home.path("policy.json"), "{not json").unwrap();
+        fs::write(home.path("mains.json"), "").unwrap();
+        assert!(home.policy().is_err());
+        assert!(home.mains().is_err());
+        assert!(home.update_main(&[1; 32], None).is_err(), "never written over");
+        assert_eq!(fs::read_to_string(home.path("mains.json")).unwrap(), "");
+    }
+
+    #[test]
     fn a_folder_holding_or_in_the_home_is_not_granted() {
-        let root = std::env::temp_dir().join(format!("ottospace-worker-home-{}", std::process::id()));
+        let scratch =
+            crate::paths::Scratch(std::env::temp_dir().join(format!("ottospace-worker-home-{}", std::process::id())));
+        let root = &scratch.0;
         let dir = root.join("worker");
         fs::create_dir_all(&dir).unwrap();
         let home = Home { dir: dir.clone() };
-        let root_c = fs::canonicalize(&root).unwrap();
+        let root_c = fs::canonicalize(root).unwrap();
         let r = root_c.to_str().unwrap().to_string();
         let (holds_root, grant_root) = (home.holds(&r), home.may_grant(&r));
         let inner = format!("{r}/worker/runners/claude");
         let (holds_inner, grant_inner) = (home.holds(&inner), home.may_grant(&inner));
         let sibling = format!("{r}-work");
         let grant_sibling = home.may_grant(&sibling);
-        let _ = fs::remove_dir_all(&root);
         assert!(!holds_root && !grant_root, "holds the home");
         assert!(holds_inner && !grant_inner, "in the home");
         assert!(grant_sibling);

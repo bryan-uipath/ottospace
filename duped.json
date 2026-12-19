@@ -38,7 +38,7 @@
     {
       "a": "ottospace-worker:lock",
       "b": "ottospace:lock",
-      "reason": "A three-line poison-tolerant Mutex lock. The worker is a separate bin that cannot depend on the shell crate, and a shared crate for three lines would add a dependency edge for nothing."
+      "reason": "A three-line poison-tolerant Mutex lock. The worker is a separate bin that cannot depend on the shell crate; ottospace-agents' driver.rs has a private copy too, and exporting a lock helper from agents for three lines would widen its API for nothing."
     }
   ]
 }

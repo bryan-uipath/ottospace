@@ -338,7 +338,9 @@ const CLAUDE: RunnerSpec = RunnerSpec {
             "default",
             "--strict-mcp-config",
             "--settings",
-            r#"{"disableAllHooks":true}"#,
+            // `ask` on Bash: `default` mode otherwise runs a command it judges read-only unasked,
+            // past the worker's shell decision and path checks.
+            r#"{"disableAllHooks":true,"permissions":{"ask":["Bash"]}}"#,
             "--disable-slash-commands",
         ],
         config_env: "CLAUDE_CONFIG_DIR",
@@ -456,7 +458,9 @@ mod tests {
         assert_eq!(after("--setting-sources"), Some(""));
         assert_eq!(after("--permission-mode"), Some("default"));
         assert!(flags.contains(&"--strict-mcp-config") && !flags.contains(&"--mcp-config"));
-        assert!(after("--settings").is_some_and(|s| s.contains(r#""disableAllHooks":true"#)));
+        let settings: serde_json::Value = serde_json::from_str(after("--settings").unwrap()).unwrap();
+        assert_eq!(settings["disableAllHooks"], true);
+        assert_eq!(settings["permissions"]["ask"], serde_json::json!(["Bash"]), "no command unasked");
         assert_eq!(RunnerId::Codex.spec().confined, None, "not known: refused on a worker");
     }
 

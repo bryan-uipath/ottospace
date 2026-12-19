@@ -114,7 +114,7 @@ pub(crate) fn status(home: &Home) -> Result<(), String> {
         return print(reply);
     }
     println!("not running");
-    for m in home.mains() {
+    for m in home.mains()? {
         println!("main {} [fp:{}] ({}): pin {:?}", m.name, home::fingerprint(&m.pin.peer), m.addr, m.pin.state);
     }
     Ok(())
@@ -131,7 +131,7 @@ pub(crate) fn forget(home: &Home, main: &str) -> Result<(), String> {
     }
     // Not running: end what the journal says runs, then forget, then drop the pin.
     let _held = home.lock()?;
-    let mains = home.mains();
+    let mains = home.mains()?;
     let key = home::find_main(&mains, main)?;
     let (mut journal, jobs) = journal::Journal::open(home).map_err(|e| e.to_string())?;
     let mut survivors = Vec::new();
@@ -151,7 +151,7 @@ pub(crate) fn policy(home: &Home, file: Option<&str>) -> Result<(), String> {
         let reply = ask(home, &Req::Policy { policy: None });
         return match reply {
             Some(reply) => print(reply),
-            None => print(Reply::ok(serde_json::to_string_pretty(&home.policy()).unwrap_or_default())),
+            None => print(Reply::ok(serde_json::to_string_pretty(&home.policy()?).unwrap_or_default())),
         };
     };
     let text = std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
@@ -165,7 +165,7 @@ pub(crate) fn policy(home: &Home, file: Option<&str>) -> Result<(), String> {
         return print(reply);
     }
     let _held = home.lock()?;
-    let mut policy = home.policy();
+    let mut policy = home.policy()?;
     let host = Host { sandbox: false, locked: false, local_ui: false };
     let rev = policy.change(new, Origin::Local, host, &home.data()).map_err(|why| why.text().to_string())?;
     home.save_policy(&policy)?;

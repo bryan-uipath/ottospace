@@ -147,6 +147,20 @@ pub enum Decision {
     Deny(Why),
 }
 
+impl Decision {
+    /// The stricter of two, for a request that is several (a command's shell and its paths):
+    /// `Deny` over `AskLocal` over `AskMain` over `Allow`. Two denials: the first's reason.
+    pub fn worst(self, other: Decision) -> Decision {
+        let rank = |d: Decision| match d {
+            Decision::Allow => 0,
+            Decision::AskMain => 1,
+            Decision::AskLocal => 2,
+            Decision::Deny(_) => 3,
+        };
+        if rank(other) > rank(self) { other } else { self }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Why {
     /// Only the worker's user changes its policy.
@@ -370,6 +384,19 @@ fn never(app: &str) -> bool {
 mod tests {
     use super::*;
     use crate::rng::{Rng, seeds};
+
+    #[test]
+    fn the_worst_of_two_decisions_wins() {
+        use Decision::*;
+        let all = [Allow, AskMain, AskLocal, Deny(Why::ReadOnly), Deny(Why::OutsideFolder)];
+        for (i, a) in all.iter().enumerate() {
+            for (j, b) in all.iter().enumerate() {
+                let want = if j > i && !(i == 3 && j == 4) { *b } else { *a };
+                assert_eq!(a.worst(*b), want, "{a:?} {b:?}");
+            }
+        }
+        assert_eq!(Allow.worst(AskLocal), AskLocal, "never Allow over a local question");
+    }
 
     const MAIN: Origin = Origin::Main([7; 32]);
     const HERE: Host = Host { sandbox: false, locked: false, local_ui: true };

@@ -31,9 +31,14 @@ pub(crate) fn config(
     let program = r.spec().terminal.program;
     let own = dir(home, program)?;
     let user = dir(home, &format!("{program}-user"))?;
-    let theirs = session.is_some_and(|id| holds(&user, id) && !holds(&own, id));
+    let ours = session.is_some_and(|id| holds(&own, id));
+    let theirs = session.is_some_and(|id| holds(&user, id)) && !ours;
     if !theirs && signed_in(r, c.config_env, &own) {
         return Ok((c.config_env, own));
+    }
+    // Its session is in the worker's folder: the user's folder would not find it.
+    if ours {
+        return Err(format!("the worker's own sign-in has lapsed: `ottospace-worker login {program}`"));
     }
     let s = c.sign_in;
     let token = stored(&s).and_then(|json| token(&json, &s, now)).ok_or(
@@ -78,11 +83,17 @@ fn signed_in(r: RunnerId, var: &str, dir: &Path) -> bool {
     ok && status.and_then(|v| v.get("loggedIn")?.as_bool()) == Some(true)
 }
 
-/// Its exit and output, if it ends within `PROBE`; else killed. Output past a pipe's buffer
-/// (64 kB) would stall it: these are a few kB.
+/// Its exit and output, if both come within `PROBE`; else killed. Read on a thread: a process it
+/// left holding the pipe never blocks the worker past the deadline.
 fn output_within(mut command: Command) -> Option<(bool, Vec<u8>)> {
     let mut child = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
     let deadline = Instant::now() + PROBE;
+    let mut stdout = child.stdout.take()?;
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut out = Vec::new();
+        let _ = stdout.read_to_end(&mut out).map(|_| tx.send(out));
+    });
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
@@ -94,8 +105,7 @@ fn output_within(mut command: Command) -> Option<(bool, Vec<u8>)> {
             }
         }
     };
-    let mut out = Vec::new();
-    child.stdout.take()?.read_to_end(&mut out).ok()?;
+    let out = rx.recv_timeout(deadline.saturating_duration_since(Instant::now())).ok()?;
     Some((status.success(), out))
 }
 
@@ -135,6 +145,19 @@ fn token(json: &[u8], s: &SignIn, now: u64) -> Option<serde_json::Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_probe_ends_at_its_deadline_though_a_child_holds_its_output() {
+        let mut command = Command::new("/bin/sh");
+        // The shell exits; its background child keeps stdout open past the deadline.
+        command.args(["-c", "echo hi; sleep 30 &"]);
+        let started = Instant::now();
+        assert_eq!(output_within(command), None);
+        assert!(started.elapsed() < PROBE + Duration::from_secs(2), "{:?}", started.elapsed());
+        let mut quick = Command::new("/bin/sh");
+        quick.args(["-c", "echo hi"]);
+        assert_eq!(output_within(quick), Some((true, b"hi\n".to_vec())));
+    }
 
     fn claude() -> SignIn {
         RunnerId::Claude.spec().confined.unwrap().sign_in
