@@ -1948,6 +1948,8 @@ export interface Finish {
   snooze: boolean;
   /** "Hit a usage limit · Try another account" shows: a turn failed on the account's limit and `account_switch` names its runner; the chat goes on in a new process. */
   restart: boolean;
+  /** "Hit a usage limit · Set account_switch …" shows: a turn failed on the account's limit and no `account_switch` names its runner. */
+  unset: boolean;
   /** Done's tip: what Done does with the task's worktree ("… · Removes worktree fix-login, unless it has changes"); null for a session. */
   tip: string | null;
   rects: {

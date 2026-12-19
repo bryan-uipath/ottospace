@@ -2606,6 +2606,7 @@ function finish(value: unknown, at: string): Finish {
     done: bool(o.done, `${at}.done`),
     snooze: bool(o.snooze, `${at}.snooze`),
     restart: bool(o.restart, `${at}.restart`),
+    unset: bool(o.unset, `${at}.unset`),
     tip: orNull(str)(o.tip, `${at}.tip`),
     rects: {
       done: orNull(rect)(r.done, `${at2}.done`),

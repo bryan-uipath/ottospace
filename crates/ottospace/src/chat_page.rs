@@ -822,7 +822,8 @@ impl Workspace {
         let line = self.agent_line(subject);
         let fact = |name: &str| line.facts.iter().find(|(of, _)| *of == name).map(|(_, value)| value.clone());
         let mode = fact("Mode").and_then(|mode| ottospace_core::talk::unasked(&mode)).map(str::to_string);
-        let offer = self.model.restart_offered(subject).then_some(chat_page::Offer { restart: true });
+        let (restart, unset) = (self.model.restart_offered(subject), self.model.restart_unset(subject));
+        let offer = (restart || unset).then_some(chat_page::Offer { restart, unset });
         let unread = (t.unread_lines() > 0).then(|| {
             let kinds: Vec<String> =
                 t.unread.iter().map(|(kind, n)| format!("{} × {n}", ottospace_core::transcript::clean(kind))).collect();

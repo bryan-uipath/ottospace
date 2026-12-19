@@ -460,11 +460,22 @@ impl Model {
         self.drawable(subject) && !busy && !self.is_ending(subject)
     }
 
-    /// "Try another account" under a turn that failed on its account's limit (`Structured::limited`):
-    /// its agent runs here, natively, and idles, with no subtask or side question open; its session
-    /// is known; nothing was said since; and `account_switch` names its runner: only a command of
-    /// the user's (`ja`) picks an account, run again by the new process. None: one account.
+    /// "Try another account" under a turn that failed on its account's limit (`limit_stopped`), while
+    /// `account_switch` names its runner: only a command of the user's (`ja`) picks an account, run
+    /// again by the new process. None: one account.
     pub fn restart_offered(&self, subject: &Subject) -> bool {
+        self.limit_stopped(subject) && self.runner_of(subject).is_some_and(|r| self.account_switch.contains_key(&r))
+    }
+
+    /// The limit stopped it, and no `account_switch` names its runner: the line says how to switch.
+    pub fn restart_unset(&self, subject: &Subject) -> bool {
+        self.limit_stopped(subject) && !self.restart_offered(subject)
+    }
+
+    /// Its last turn failed on its account's limit (`Structured::limited`): its agent runs here,
+    /// natively, and idles, with no subtask or side question open; its session is known; nothing
+    /// was said since.
+    fn limit_stopped(&self, subject: &Subject) -> bool {
         use crate::transcript::{Entry, Notice};
         let Some(chat) = self.chat(subject).filter(|_| self.talk_view(subject) == View::Native) else { return false };
         let Some(runner) = self.runner_of(subject) else { return false };
@@ -488,8 +499,7 @@ impl Model {
         });
         let failed = last.is_some_and(|kind| codes.contains(&kind));
         let free = self.agent_runs(subject) && !self.is_ending(subject) && !self.switching.contains(subject);
-        let picks = self.account_switch.contains_key(&runner);
-        idle && failed && free && picks && self.session_of(subject).is_some()
+        idle && failed && free && self.session_of(subject).is_some()
     }
 
     /// An agent started: drawn natively, its conversation gets a live transcript (kept from
@@ -3544,12 +3554,14 @@ pub(in crate::model) mod tests {
         let fail = |kind: &str| vec![Event::TurnFinished { outcome: Outcome::Failed { kind: kind.into() } }];
         events(&mut m, &one, fail("rate_limit"));
         assert!(!m.restart_offered(&one), "one account: nothing to switch to");
+        assert!(m.restart_unset(&one), "says how to switch");
         m.account_switch.insert(crate::runner::RunnerId::Claude, "ja".into());
         events(&mut m, &one, fail("overloaded"));
         assert!(!m.restart_offered(&one), "not the account's limit");
         assert_eq!(m.update(Action::TalkRestart), []);
         events(&mut m, &one, fail("rate_limit"));
         assert!(m.restart_offered(&one));
+        assert!(!m.restart_unset(&one), "offered, not explained");
         assert!(!m.restart_offered(&Subject::Task(m.tasks.list[1].id)), "only the one that failed");
         assert_eq!(m.update(Action::TalkRestart.sent_by(Origin::Socket)), [], "the user's alone");
         assert_eq!(m.update(Action::TalkRestart), [Effect::StopAgent { task: one.clone() }]);
