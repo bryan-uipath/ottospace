@@ -395,7 +395,8 @@ Design note: `docs/ai/attention/plan.md`.
     test's window. Outside a test run only the user's hand fills the display.
   - `modifier_flags` (`"changes": [{"at", "cmd", "others", "input_at"}]`): modifier changes as ⌘⌘'s
     listener would hear them in another app (`double_cmd`; a test run listens to no keyboard); a
-    double tap returns as the return key, without bringing the window forward. The state's
+    double tap returns as the return key, without bringing the window forward (with `ask` on, it says
+    anything: `SayToggle`). The state's
     `counts.double_cmds` counts them. Outside a test run only the user's own ⌘⌘ returns.
   - `option_key` (`"down"`): Right Option alone, down or up, as the user's: dictation's key.
     Outside a test run only the user opens their microphone; a test run never

@@ -118,7 +118,7 @@ impl Workspace {
                 rows.push(runner_heading(skill.runner, count).into_any_element());
             }
             let home = home.clone();
-            rows.push(self.virtual_row(listed, Some(Mark::Skill(at)), crate::ROW, cx, move |this, cx| {
+            rows.push(self.virtual_row(Some(listed), Some(Mark::Skill(at)), crate::ROW, cx, move |this, cx| {
                 let skill = &this.model.skills.listed[at];
                 let row = sidebar_row(("skill", at), this.model.list == Some(listed));
                 let name = match skill.why {

@@ -117,7 +117,7 @@ impl Workspace {
         let name = self.model.repo_names().find(|(_, path)| *path == root).map(|(name, _)| name.to_string());
         let pr = self.model.changes_pr().map(|pr| pr.number);
         children.push(muted(name.unwrap_or_default()).into_any_element());
-        let files = self.model.changes_files();
+        let files = std::rc::Rc::new(self.model.changes_files());
         let branch = self.model.changes_branch();
         let counts: std::collections::HashMap<&str, (u32, u32)> = branch
             .map(|b| b.files().iter().map(|f| (f.path.as_str(), (f.added, f.removed))).collect())
@@ -134,16 +134,18 @@ impl Workspace {
             for line in lines {
                 let (at, depth) = match line {
                     Tree::Folder { name, depth } => {
-                        children.push(folder_row(name, depth).into_any_element());
+                        children
+                            .push(self.virtual_row(None, None, crate::ROW, cx, move |_, _| folder_row(name, depth)));
                         continue;
                     }
                     Tree::File { at, depth } => (at, depth),
                 };
-                let change = files[at].clone();
-                let count = counts.get(change.0.1.as_str()).copied();
-                children.push(self.virtual_row(at, Some(Mark::Change(at)), crate::ROW, cx, move |this, cx| {
-                    let ((area, path), status) = &change;
-                    let read = this.model.changes_bar.read.contains(&(*area, path.clone()));
+                let files = files.clone();
+                let count = counts.get(files[at].0.1.as_str()).copied();
+                children.push(self.virtual_row(Some(at), Some(Mark::Change(at)), crate::ROW, cx, move |this, cx| {
+                    let change = &files[at];
+                    let ((area, path), status) = change;
+                    let read = this.model.changes_bar.read.contains(&change.0);
                     let file = path.rsplit_once('/').map_or(path.as_str(), |(_, file)| file);
                     let lines = count.as_ref().filter(|_| *area == Area::Branch).map(|(add, del)| {
                         let n = |text: String, colour| div().text_xs().text_color(rgb(colour)).child(text);

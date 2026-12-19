@@ -21,6 +21,9 @@ pub struct View {
     pub rows: Vec<Row>,
     /// The thinking line at the stream's end, while a turn runs.
     pub working: Option<Working>,
+    /// While none runs, when the last message came (`Transcript::said`, ms since 1970): the page
+    /// says how long ago under the last row (`— 2h ago —`).
+    pub said: Option<u64>,
     /// Reduce Motion, or nothing to sweep for (`Model::working_sweeps`): every glyph still.
     pub still: bool,
     /// The composer and what docks on it; `None`: drawn natively (a card waits).
@@ -302,7 +305,10 @@ pub fn around(t: &Transcript, look: &Look, mut rows: Vec<Row>) -> View {
         }
     }
     let (revision, dropped, still) = (t.revision(), t.dropped, look.still);
-    View { revision, dropped, rows, working, still, foot: None, head: None, card: None, ask: None, menu: None }
+    // A watched session has no turn: a call running says it is busy.
+    let idle = working.is_none() && !t.calling() && look.drilled.is_none() && !rows.is_empty();
+    let said = t.said.filter(|_| idle);
+    View { revision, dropped, rows, working, said, still, foot: None, head: None, card: None, ask: None, menu: None }
 }
 
 /// A streaming reply's text less a table row still being written: each half-typed cell
@@ -2179,6 +2185,30 @@ mod tests {
         let view = view(&t, &look(&|id| id == first, &|id| id == shell));
         let Row::Group { calls, .. } = &view.rows[1] else { panic!() };
         assert_eq!((calls[0].input.as_deref(), calls[0].output.as_deref()), (Some("ls"), Some("printed")));
+    }
+
+    /// While idle, the view says when the last message came, a file's by its record; never while
+    /// a turn or a call runs, or before any message.
+    #[test]
+    fn an_idle_view_says_when_the_last_message_came() {
+        let never = |_: u64| false;
+        assert_eq!(view(&Transcript::default(), &look(&never, &never)).said, None);
+        let mut t = transcript();
+        // Its last call still runs (a watched session has no turn): busy.
+        assert_eq!(view(&t, &look(&never, &never)).said, None);
+        t.fold(end("c", false), 1);
+        assert_eq!(view(&t, &look(&never, &never)).said, Some(1));
+        t.fold(Event::Recorded { at: 7_000 }, 50);
+        t.fold(Event::UserText { text: Text::new("made-up"), images: Vec::new() }, 50);
+        assert_eq!(view(&t, &look(&never, &never)).said, Some(7_000));
+        // A slash command typed in the session's terminal is a message too.
+        t.fold(Event::Recorded { at: 8_000 }, 60);
+        t.fold(Event::MessageElsewhere, 60);
+        assert_eq!(view(&t, &look(&never, &never)).said, Some(8_000));
+        t.send("made-up words", 9_000);
+        assert_eq!(view(&t, &look(&never, &never)).said, None);
+        t.turn = None;
+        assert_eq!(view(&t, &look(&never, &never)).said, Some(9_000));
     }
 
     #[test]

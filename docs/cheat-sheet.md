@@ -51,7 +51,7 @@ ottospace            # opens on the Repos list
 | Switch tab (of the task on show) | ⌘1 … ⌘9 · ⌘⇧] ⌘⇧[ · ⌃Tab |
 | Switch task or workspace | ⌘P, or its row in Tasks. With `pane_tabs` off, the top row: ⌘⌃1 … ⌘⌃9 · ⌘⌃] ⌘⌃[ |
 | Go to Welcome (the home screen, off the top row) | Go to Welcome in the palette |
-| Back to the workspace you were on (a new task's or bug report's opened) | ⌃-; ⌃⇧- forward again. The last 10 are kept |
+| Back to the workspace you were on (a new task's or bug report's opened) | ⌃-, or ‹ on the top row; ⌃⇧- forward again. Right-click ‹ (or hold it) for the last 10 |
 | Tabs in panes (on by default; `"features": { "pane_tabs": false }` for the drawer) | A task's conversation and the inspector are panes, each pane with tabs of its own; the top row heads the workspace: repository › worktree, its title, pull request. Tools sit at the foot of the left rail. Where this sheet says the drawer, read the conversation's pane |
 | Conversation as a page (web build) | A native conversation is drawn by a page of ottospace's own: transcript, header, composer, permission and question cards, the model menu; and the new-task box, its where and who as one-click rows. The lite build draws it natively |
 | Switch what the drawer shows (`pane_tabs` off) | The rail at the drawer's right edge: the workspace's tasks by urgency and + on top, the transcript at the foot · ⌘⌥] ⌘⌥[ |
@@ -111,6 +111,7 @@ ottospace            # opens on the Repos list
 | Type in the app | Click its pane. The status bar turns `APP`; ottospace keys stop |
 | Scroll the app | Wheel or trackpad over its pane: it enters the app (`APP`), as a click does, and the scroll reaches it |
 | Come back | Click ottospace itself, ⌘⌘, or F18 |
+| Say anything (`ask`) | ⌘⌘, talk, ⌘⌘: Ask hears it, from any app |
 | Give the window back to macOS | Come back to ottospace first, then ⌘W on its pane: the window returns to where it was |
 | Find a window lost off screen | `ottospace rescue` in a terminal, or Developer ▸ Bring All Windows Back |
 
@@ -282,7 +283,7 @@ setting takes its default.
 
 `features`: [feature flags](reference.md#features), each `true` or `false`; ⌘⇧P ▸ Features… writes them. A flag is temporary and about readiness; a preference is a normal setting.
 
-`capture_key`: the key that captures the pane in use (`"off"` for none). `return_double_cmd`: `false` turns ⌘⌘ off. `return_caps_lock`: `true` makes Caps Lock the return key while ottospace runs. `capture`: `keep_images` `false` writes no picture; `ax` `false` reads no accessibility tree for a capture.
+`capture_key`: the key that captures the pane in use (`"off"` for none). `return_double_cmd`: `false` turns ⌘⌘ off (return, or say anything with `ask`). `return_caps_lock`: `true` makes Caps Lock the return key while ottospace runs. `capture`: `keep_images` `false` writes no picture; `ax` `false` reads no accessibility tree for a capture.
 
 The Calendar section (at the rail's foot under the divider, with Skills and Marks, only while `calendar_ics` is set) draws a day as Outlook's day view: blocks as tall as they last, overlaps side by side, over an hour free pressed into a band (`2 h free`), all-day events in a strip at the top, and now's line across in the accent colour with the time; it opens with now in view, and ⌘⌃E starts on the meeting that runs (else the next); `‹ ›` in its header (← → in list mode) go a day back and on, 7 each way, `Today` (`t`) comes back; ↵ or `Join` opens a meeting's link. Its rail cell has an amber dot near a meeting, a filled badge while its notice stands.
 

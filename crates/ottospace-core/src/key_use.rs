@@ -80,6 +80,7 @@ pub enum Binding {
     Hide,
     Quit,
     ReturnKey,
+    SayAnything,
     CaptureKey,
     Transcribe,
     AgentMenu,
@@ -134,6 +135,7 @@ pub const ALL: &[Binding] = &[
     Binding::Hide,
     Binding::Quit,
     Binding::ReturnKey,
+    Binding::SayAnything,
     Binding::CaptureKey,
     Binding::Transcribe,
     Binding::AgentMenu,
@@ -193,6 +195,7 @@ impl Binding {
             | Binding::Paste
             | Binding::Palette
             | Binding::ReturnKey
+            | Binding::SayAnything
             | Binding::CaptureKey => &[],
         }
     }
@@ -247,9 +250,14 @@ impl Binding {
             | B::AgentMenu => Group::Tasks,
             B::Copy | B::Paste => Group::Text,
             B::VisualMode | B::ListMode | B::SneakMode => Group::Modes,
-            B::Palette | B::ShowKeys | B::EditSettings | B::FillDisplay | B::ReturnKey | B::Hide | B::Quit => {
-                Group::App
-            }
+            B::Palette
+            | B::ShowKeys
+            | B::EditSettings
+            | B::FillDisplay
+            | B::ReturnKey
+            | B::SayAnything
+            | B::Hide
+            | B::Quit => Group::App,
         }
     }
 
@@ -305,6 +313,7 @@ impl Binding {
             B::EditSettings => "Settings",
             B::FillDisplay => "Fill the display, over the menu bar and Dock",
             B::ReturnKey => "Back here, from any app",
+            B::SayAnything => "Say anything, from any app",
             B::Hide => "Hide",
             B::Quit => "Quit",
         }

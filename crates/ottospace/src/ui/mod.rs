@@ -17,7 +17,7 @@ use gpui::{
 use ottospace_core::features::Stage;
 use ottospace_core::{Axis, notice, theme};
 
-use crate::{RAIL_CELL, ROW, cut_text};
+use crate::{PANE_HEADER, RAIL_CELL, ROW, cut_text};
 
 /// A control's state. `Rest` is live: hover and press show as the pointer makes them. `Hover`
 /// and `Pressed` draw that look still (the gallery). `Focus`: the keys are on it (list mode, a
@@ -398,12 +398,13 @@ pub(crate) fn section_heading(
         .child(div().flex_1())
 }
 
-/// A panel's header, as tall as a rail cell: its title in capitals; the caller adds its actions.
+/// A panel's header: its title in capitals; the caller adds its actions. Its foot on the pane
+/// headers' line: their tile's 1pt top border, then the header.
 pub(crate) fn panel_header(title: &str) -> Div {
     div()
         .relative()
         .flex_none()
-        .h(px(RAIL_CELL))
+        .h(px(PANE_HEADER + 1.))
         .pl(px(theme::SPACE_3))
         .pr(px(theme::SPACE_1))
         .flex()

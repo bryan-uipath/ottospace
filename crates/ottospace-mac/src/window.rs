@@ -743,6 +743,12 @@ pub fn bars_hidden() -> bool {
         != NSApplicationPresentationOptions::Default
 }
 
+/// The app's windows shown again after a hide (⌘H), the app in front kept in front. For tests.
+pub fn unhide_without_activation() {
+    let Some(mtm) = MainThreadMarker::new() else { return };
+    NSApplication::sharedApplication(mtm).unhideWithoutActivation();
+}
+
 /// A native checkbox of the canary's: a press (a click or `AXPress`) turns it on or off.
 pub struct Checkbox(Retained<objc2_app_kit::NSButton>);
 

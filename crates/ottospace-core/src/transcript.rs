@@ -899,6 +899,9 @@ pub struct Transcript {
     recorded: Option<u64>,
     /// Its items are a task's first message not yet sent, and Paused (`Transcript::preview`): no process's.
     pub preview: bool,
+    /// When its last message, the user's or the agent's, came (ms since 1970; its file's record
+    /// time when read from one). `None`: none yet, or a time unknown.
+    pub said: Option<u64>,
 }
 
 /// The most sub-agent calls kept.
@@ -1050,6 +1053,7 @@ impl Transcript {
         }
         self.spent.turn(Some(at));
         self.activity.message(at);
+        self.said = Some(at);
     }
 
     /// Its dial at `now` (ms since 1970). A watched one steps a message at a time: no clocks.
@@ -1399,6 +1403,12 @@ impl Transcript {
         // The model writes: one request on the dial.
         if matches!(event, Event::TextDelta { .. } | Event::Text { .. }) {
             self.activity.step(at);
+        }
+        if matches!(
+            event,
+            Event::TextDelta { .. } | Event::Text { .. } | Event::UserText { .. } | Event::MessageElsewhere
+        ) {
+            self.said = self.time(at);
         }
         match event {
             Event::Started { session, model, mode } => {
