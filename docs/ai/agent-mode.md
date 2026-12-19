@@ -278,8 +278,8 @@ default ("keep default the permissions to see + act like we added to agent mode"
   then what has the keys, `document.activeElement`, must be that field and no credential one;
   `Input.insertText`, at most 4000 characters), `web_key` (named keys, `ax_web::key`),
   `web_scroll` (a wheel at the page's middle, at most 5000 points) and `web_go`
-  (`ax_web::agent_address`: the internet only, never this Mac or the local network by host name;
-  then `Page.navigate`). The core decides (`app_access`: See and act, a web pane, one of a kind each
+  (`ax_web::agent_address`: the internet, and this Mac while `web_go_loopback` (on by default), never
+  the local network; a name looked up once first, `ax_web::agent_resolved`; then `Page.navigate`). The core decides (`app_access`: See and act, a web pane, one of a kind each
   300 ms); the shell checks the grant again before each DevTools step. Every act is an
   `AppUsed` row. MCP: the five are served but kept out of the runner's unasked list
   (`MCP_ACTS`), so the CLI asks the user per its own mode; the tool list's cap is 6200 bytes.
