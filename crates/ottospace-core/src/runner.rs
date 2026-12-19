@@ -85,6 +85,9 @@ pub struct Confined {
     /// The environment variable naming its config folder: set to one the caller owns, so the
     /// user's (their settings, plugins, skills, login) is not read. Logged in there on its own.
     pub config_env: &'static str,
+    /// Where the user's own sign-in is kept, so a worker runs it signed in as the user while its
+    /// config folder stays the worker's.
+    pub sign_in: SignIn,
     /// The flag that names the only built-in tools it has (`--tools Read,Edit`): any other (a
     /// sub-agent, a scheduler, one added by a later version) is not there to ask about.
     pub tools_flag: &'static str,
@@ -94,6 +97,22 @@ pub struct Confined {
     pub asks: &'static [&'static str],
     pub web: &'static [&'static str],
     pub shell: &'static [&'static str],
+}
+
+/// A runner's stored sign-in. A worker copies its access token alone into `file` in a config
+/// folder of its own, which the CLI reads itself (no variable a tool's process would inherit):
+/// never the refresh token (a copy that refreshed would sign the user out) nor the store's other
+/// entries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SignIn {
+    /// macOS: the Keychain item (generic password, the user's login name as its account).
+    pub keychain_service: &'static str,
+    /// Elsewhere: this file in its config folder (`config_env`, else `~/<config_dir>`); and, on
+    /// every OS, the one a worker's config folder is given.
+    pub file: &'static str,
+    pub config_dir: &'static str,
+    /// The store's JSON: `{<key>: {"accessToken": "...", "expiresAt": <ms>}}`.
+    pub key: &'static str,
 }
 
 /// How a runner takes an MCP server for one run, and lets its read-only tools run unasked.
@@ -317,6 +336,16 @@ const CLAUDE: RunnerSpec = RunnerSpec {
             "--disable-slash-commands",
         ],
         config_env: "CLAUDE_CONFIG_DIR",
+        // Probed 2026-12-19 (2.1.353, macOS): the Keychain item `Claude Code-credentials`, account
+        // the login name, holds `claudeAiOauth` (and MCP servers' tokens); a config folder holding
+        // only `.credentials.json` with `claudeAiOauth.accessToken`: `auth status` says `loggedIn`,
+        // writes no Keychain item. Not probed on Windows.
+        sign_in: SignIn {
+            keychain_service: "Claude Code-credentials",
+            file: ".credentials.json",
+            config_dir: ".claude",
+            key: "claudeAiOauth",
+        },
         // `--tools <tools...>` "built-in tools to make available" (2.1.353); probed: its `init`
         // then lists those alone.
         tools_flag: "--tools",

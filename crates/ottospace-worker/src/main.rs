@@ -8,7 +8,7 @@
 //! ottospace-worker status             mains and jobs
 //! ottospace-worker stop <job> | --all end a job's every process
 //! ottospace-worker forget <main>      remove a main (its name, or `fp:<fingerprint>` from `status`): its pin, jobs, approvals
-//! ottospace-worker login <runner>     sign the runner in, in the worker's own config folder for it
+//! ottospace-worker login <runner>     sign the runner in on its own (else jobs use the user's sign-in)
 //! ottospace-worker policy [<file>]    show the policy, or replace it from a JSON file
 //! ```
 
@@ -30,6 +30,8 @@ mod pair;
 mod paths;
 #[cfg(target_os = "macos")]
 mod run;
+#[cfg(target_os = "macos")]
+mod signin;
 #[cfg(target_os = "macos")]
 mod tree;
 

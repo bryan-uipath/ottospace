@@ -37,6 +37,7 @@ use crate::home::{self, Home};
 use crate::journal::Journal;
 use crate::keys::Store;
 use crate::paths;
+use crate::signin;
 use crate::tree::{self, Procs};
 
 /// Events a job keeps for a main that has not acked them.
@@ -587,10 +588,11 @@ impl Worker<'_> {
                 let mut command = Command::new(exe);
                 command.arg("guard").arg("--").arg(argv.program).args(&argv.args);
                 command.current_dir(&j.path);
-                // Its config folder the worker's own (`login`): never the user's settings or login.
-                if let Some((var, dir)) = runner(&j.spec.runner).and_then(|r| runner_home(self.home, r)) {
-                    command.env(var, dir);
-                }
+                // Its config folder the worker's own, signed in (`signin`): never the user's
+                // settings, never a token in the job's environment.
+                let r = runner(&j.spec.runner).ok_or_else(|| std::io::Error::other("no runner"))?;
+                let (var, dir) = signin::config(self.home, r, now).map_err(std::io::Error::other)?;
+                command.env(var, dir);
                 // The job's mark: every process it starts inherits it on fd 4 (`tree`). The
                 // worker holds it only until the spawn, so no sweep of the job finds the worker.
                 let path = tree::mark_path(self.home, &j.token);
@@ -1076,22 +1078,13 @@ impl Worker<'_> {
     }
 }
 
-/// A runner's config folder, the worker's own: `<home>/runners/<program>`, made 0700, and the
-/// variable that names it.
-pub(crate) fn runner_home(home: &Home, r: RunnerId) -> Option<(&'static str, std::path::PathBuf)> {
-    use std::os::unix::fs::DirBuilderExt;
-    let var = r.spec().confined?.config_env;
-    let dir = home.path(&format!("runners/{}", r.spec().terminal.program));
-    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir).ok()?;
-    Some((var, dir))
-}
-
 /// `login claude`: the runner's own sign-in (`claude auth login`), run with its config folder the
-/// worker's, so jobs use that login and never the user's. Once per runner.
+/// worker's: jobs use it when the user's own (`signin`) is not fresh. Once per runner.
 pub(crate) fn login(home: &Home, name: &str) -> Result<(), String> {
     let r = runner(name).ok_or_else(|| format!("{name}: not a runner the worker can confine"))?;
-    let (var, dir) = runner_home(home, r).ok_or("no config folder")?;
+    let var = r.spec().confined.ok_or("not confined")?.config_env;
     let program = r.spec().terminal.program;
+    let dir = signin::dir(home, program)?;
     let status =
         Command::new(program).args(["auth", "login"]).env(var, &dir).status().map_err(|e| format!("{program}: {e}"))?;
     if status.success() { Ok(()) } else { Err(format!("{program} auth login: {status}")) }

@@ -5,6 +5,12 @@
 # every mark the worker looks for. Like the real CLI, a folder's `.claude/settings.json` (an
 # allow-all one, in these tests) is obeyed unless its settings sources are shut
 # (`--setting-sources ""`): then the fake would run tools unasked, so it says so and exits.
+# `auth status`: signed in if its config folder holds a credentials file, as the real one on
+# Windows and Linux.
+if [ "$1 $2" = "auth status" ]; then
+  if [ -f "$CLAUDE_CONFIG_DIR/.credentials.json" ]; then echo '{"loggedIn": true}'; else echo '{"loggedIn": false}'; fi
+  exit 0
+fi
 if [ -n "$FAKE_KIDS" ]; then
   kids="$FAKE_DIR/kids"
   mkdir -p "$kids"
@@ -19,6 +25,8 @@ if [ -n "$FAKE_KIDS" ]; then
 fi
 # The config folder it was given: the worker's own, never the user's.
 printf '%s' "$CLAUDE_CONFIG_DIR" >"$FAKE_DIR/config_dir"
+# What a tool's process would inherit.
+sh -c env >"$FAKE_DIR/child_env"
 if [ -f .claude/settings.json ]; then
   confined=; prev=
   for a in "$@"; do

@@ -89,6 +89,12 @@ impl World {
             kids: false,
         };
         w.fixtures();
+        // The user's stored sign-in, made up: an access token good for a day.
+        let expires = now() + 86_400_000;
+        let store = format!(
+            r#"{{"claudeAiOauth":{{"accessToken":"user-at","refreshToken":"user-rt","expiresAt":{expires}}},"mcpOAuth":{{}}}}"#
+        );
+        std::fs::write(w.dir.0.join("fake/sign-in.json"), store).unwrap();
         w
     }
 
@@ -133,7 +139,7 @@ impl World {
         c.args(args).env_clear().env("PATH", path).env("HOME", self.dir.0.join("nohome"));
         c.env("OTTOSPACE_HOME", self.home()).env("OTTOSPACE_E2E", "1");
         c.env("FAKE_DIR", self.dir.0.join("fake")).env("FAKE_FIXTURES", self.dir.0.join("fixtures"));
-        c.env("AGENTS_FAKES", agents);
+        c.env("AGENTS_FAKES", agents).env("OTTOSPACE_SIGN_IN", self.dir.0.join("fake/sign-in.json"));
         if self.kids {
             c.env("FAKE_KIDS", "1").env("FAKE_SHED", "1");
         }
@@ -423,14 +429,20 @@ fn pairing_a_job_reconnect_and_resume() {
     let seen = conn.until(|m| matches!(m, ToMain::Pending { .. }), 10);
     assert!(!w.dir.0.join("fake/unconfined").exists());
     let config = std::fs::read_to_string(w.dir.0.join("fake/config_dir")).unwrap();
-    assert_eq!(Path::new(&config), w.dir.0.join("home/worker/runners/claude"), "the worker's config folder");
+    // Not signed in on its own: a folder of the worker's given the user's access token alone.
+    let user = w.dir.0.join("home/worker/runners/claude-user");
+    assert_eq!(Path::new(&config), user, "the worker's config folder");
+    let given = std::fs::read_to_string(user.join(".credentials.json")).unwrap();
+    assert!(given.contains("user-at") && !given.contains("user-rt"), "{given}");
+    let env = std::fs::read_to_string(w.dir.0.join("fake/child_env")).unwrap();
+    assert!(!env.contains("user-at") && !env.contains("OAUTH"), "a tool's process inherits no token");
     let argv = std::fs::read_to_string(w.dir.0.join("fake/argv")).unwrap();
     assert!(argv.lines().any(|a| a == "--disable-slash-commands"), "{argv}");
-    // Its tools: files, questions, the network (on by default); no shell, as nobody is here to be
-    // asked; no sub-agents or others.
+    // Its tools: files, questions, the network (on by default), the shell (the main approves each
+    // command, as the worker's user let it by default); no sub-agents or others.
     let tools: Vec<&str> = argv.lines().collect();
     let at = tools.iter().position(|a| *a == "--tools").unwrap();
-    assert_eq!(tools[at + 1], "Read,Write,Edit,NotebookEdit,AskUserQuestion,WebFetch,WebSearch");
+    assert_eq!(tools[at + 1], "Read,Write,Edit,NotebookEdit,AskUserQuestion,WebFetch,WebSearch,Bash");
     let Some(ToMain::Pending { pending, .. }) = seen.last() else { unreachable!() };
     let p = pending[0].clone();
     assert_eq!(p.tool, "Edit");
@@ -661,4 +673,36 @@ fn a_second_main_of_the_same_name_is_refused_at_pairing() {
     assert!(!out.status.success() && said.contains("paired already"), "{said}");
     let mains = std::fs::read_to_string(w.dir.0.join("home/worker/mains.json")).unwrap();
     assert_eq!(mains.matches("test-main").count(), 1, "the first alone");
+}
+
+/// No fresh sign-in of the user's, none of the worker's own: the job ends before its CLI starts.
+#[test]
+fn no_sign_in_no_job() {
+    let mut w = World::new("nosign");
+    std::fs::remove_file(w.dir.0.join("fake/sign-in.json")).unwrap();
+    w.pair();
+    w.grant(3_600_000);
+    w.run();
+    let mut conn = w.accept();
+    w.start(&mut conn, "j1");
+    conn.until(|m| matches!(m, ToMain::Exited { .. }), 10);
+    assert!(!w.dir.0.join("fake/argv").exists(), "the CLI never ran a job");
+}
+
+/// Signed in on its own (`login`): that first, the user's sign-in untouched.
+#[test]
+fn the_workers_own_sign_in_comes_first() {
+    let mut w = World::new("own");
+    let own = w.home().join("worker/runners/claude");
+    std::fs::create_dir_all(&own).unwrap();
+    std::fs::write(own.join(".credentials.json"), "{}").unwrap();
+    w.pair();
+    w.grant(3_600_000);
+    w.run();
+    let mut conn = w.accept();
+    w.start(&mut conn, "j1");
+    conn.until(|m| matches!(m, ToMain::Pending { .. }), 10);
+    let config = std::fs::read_to_string(w.dir.0.join("fake/config_dir")).unwrap();
+    assert_eq!(Path::new(&config), own);
+    assert!(!w.home().join("worker/runners/claude-user/.credentials.json").exists());
 }
