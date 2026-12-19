@@ -4257,6 +4257,59 @@ fn a_remote_device_sends_a_queue_now_stops_a_turn_and_snoozes_a_task() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// Ask's words no local match knows go to the dispatcher, and its decision is checked by say's
+/// rule: the user's own words file a task at once; words it wrote wait for ↵; a reply is said.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn ask_sends_words_to_the_dispatcher_which_files_proposes_or_replies() {
+    use std::os::unix::fs::PermissionsExt;
+    let fixtures = [("turn1.jsonl", said("On it.")), ("turn2.jsonl", said("Noted."))];
+    let (root, _record, mut env) = native_setup("ask-dispatch", &fixtures, &[("OTTOSPACE_FEATURES", "ask")]);
+    let router = root.join("router");
+    let script = r#"#!/bin/sh
+in=$(cat)
+case "$in" in
+  *'<words>fix the login</words>'*) echo '{"do":"new_task","title":"Fix the login","text":"fix the login","repo":"app"}' ;;
+  *'<words>tell it to hurry</words>'*) t=$(printf '%s\n' "$in" | sed -n 's/.*"id":\([0-9]*\).*/\1/p' | head -n 1); echo "{\"do\":\"message\",\"task\":$t,\"text\":\"Hurry up.\"}" ;;
+  *'<words>what is next?</words>'*) echo '{"do":"reply","task":null,"text":"The login waits on you."}' ;;
+  *) echo 'I would file that.' ;;
+esac
+"#;
+    std::fs::write(&router, script).unwrap();
+    std::fs::set_permissions(&router, std::fs::Permissions::from_mode(0o755)).unwrap();
+    env.push(("OTTOSPACE_SAY".into(), router.to_str().unwrap().into()));
+    let otto = launch_env("ask-dispatch", &env);
+    let ask = |o: &Otto, request: Value| o.call(request)["ask_bar"].clone();
+    let state_ask = |o: &Otto| o.call(json!({"cmd": "state"}))["ask_bar"].clone();
+    let said = |o: &Otto, what: &str, line: &str| {
+        o.wait_for(what, |o| {
+            let ask = state_ask(o);
+            (ask["said"] == line && ask["waiting"] == false).then_some(ask)
+        })
+    };
+    let tasks = |o: &Otto| o.call(json!({"cmd": "state"}))["state"]["tasks"]["list"].as_array().cloned().unwrap();
+
+    // The user's own words: filed in the repository the dispatcher chose.
+    assert_eq!(ask(&otto, json!({"cmd": "ask_bar", "text": "fix the login"}))["waiting"], true);
+    said(&otto, "the task filing", "Filing Fix the login…");
+    let filed = otto.wait_for("the task filed", |o| tasks(o).into_iter().find(|t| t["title"] == "Fix the login"));
+    assert!(filed["repo"].as_str().is_some_and(|r| r.ends_with("/app")), "{filed}");
+
+    // Words the dispatcher wrote: proposed, sent on ↵.
+    ask(&otto, json!({"cmd": "ask_bar", "text": "tell it to hurry"}));
+    let proposed = otto.wait_for("the proposal", |o| Some(state_ask(o)).filter(|ask| !ask["proposal"].is_null()));
+    assert_eq!((&proposed["proposal"]["do"], &proposed["proposal"]["text"]), (&json!("message"), &json!("Hurry up.")));
+    let confirmed = ask(&otto, json!({"cmd": "ask_bar", "confirm": true}));
+    assert_eq!((&confirmed["said"], &confirmed["proposal"]), (&json!("Sent to Fix the login"), &Value::Null));
+
+    // A reply is said, nothing done; prose is no decision.
+    ask(&otto, json!({"cmd": "ask_bar", "text": "what is next?"}));
+    said(&otto, "the reply", "The login waits on you.");
+    ask(&otto, json!({"cmd": "ask_bar", "text": "something else"}));
+    said(&otto, "no decision", "the router's answer is not a decision");
+    assert_eq!(tasks(&otto).len(), 1);
+}
+
 /// A device's `say`: a stand-in router (`OTTOSPACE_SAY`) decides; a new task is filed and started,
 /// words with a task looked at go to its agent, a proposal carries nothing out, and a decision the
 /// Mac refuses, or no decision at all, is `none` with the words kept.
@@ -23318,7 +23371,9 @@ fn a_transcript_whose_mic_is_lost_says_so_and_goes_on() {
     otto.user_key("cmd-ctrl-t");
     let said = "Transcript hears the app alone: ottospace may not use the microphone \
                 (System Settings, Privacy & Security, Microphone)";
-    otto.wait_for("the mic's toast", |o| Some(o.call(json!({"cmd": "state"}))).filter(|s| s["notice"] == said));
+    // On the user's toast, not only in a reply: the shell found it, no step of a client's.
+    let on_toast = |s: &Value| s["toast"]["cards"].as_array().is_some_and(|c| c.iter().any(|c| c["text"] == said));
+    otto.wait_for("the mic's toast", |o| Some(o.call(json!({"cmd": "state"}))).filter(on_toast));
     otto.listen_finals(2);
     otto.user_key("cmd-ctrl-t");
     let file = otto.wait_for("the transcript's file", |_| files_in(&dir).pop());

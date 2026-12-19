@@ -119,6 +119,12 @@ fn vs(@builtin(vertex_index) i: u32, @location(0) lo: vec3<f32>, @location(1) hi
     return out;
 }
 
+// The streets and buildings share a palette. The grid fades across a wider span.
+fn synthwave(p: vec2<f32>, span: f32) -> vec3<f32> {
+    let hue = smoothstep(-span, span, p.x - 0.32 * p.y);
+    return mix(vec3(0.24, 0.48, 0.62), vec3(0.57, 0.27, 0.47), hue);
+}
+
 @fragment
 fn fs(in: Out) -> @location(0) vec4<f32> {
     // Edges: on the face's two axes, pixels to its nearest edge and its size in pixels. A face
@@ -140,14 +146,34 @@ fn fs(in: Out) -> @location(0) vec4<f32> {
     // A roof cap (`city_kinds`): the box's top `cap.w` in its kind's colour.
     let capped = in.cap.w > 0. && in.world.y >= in.hi.y - in.cap.w;
     var colour = mix(select(in.colour, in.cap.rgb, capped), edge, line);
-    // A narrow rim in the existing pass. Keep agents and review glass clear.
+    // Light pools around the corners of the dark terraces. File hues still identify their folders.
     if frame.fog.w > 0. && in.lit == 0. && in.alpha >= 0.75 {
-        let rim = (1. - smoothstep(0., 4., to_edge)) * smoothstep(6., 22., size);
-        // Only plinths dim their sides. Leave file and commit hues intact.
+        let tint = synthwave(in.world.xz - vec2(0.8, 0.5), 0.50);
+        let rim = 1. - smoothstep(0., 5., to_edge);
+        let roof = in.axis == 1u;
         if in.sides < 1. {
-            colour = mix(colour * vec3(0.72, 0.58, 1.2), vec3(0.29, 0.96, 1.), line);
+            let dist = min(in.world.xz - in.lo.xz, in.hi.xz - in.world.xz) / max(step.xz, vec2(1e-6));
+            let corner = select(min(dist.x + dist.y + to_edge, 100.), max(dist.x, dist.y), roof);
+            let lamp = 1. - smoothstep(1.2, 3.2, corner);
+            let spill = 1. / (1. + 0.024 * corner * corner);
+            let strip = 1. - smoothstep(0.35, 1.7, to_edge);
+            let lit = select(0.45, 1., roof);
+            colour = in.colour * vec3(0.27, 0.18, 0.55)
+                + tint * (strip * 0.65 + rim * 0.24 + 0.48 * spill) * lit
+                + vec3(0.55 * lamp) * lit;
+        } else if roof && capped {
+            // Keep the file kind legible even when the rim spans most of a small roof.
+            let base = in.cap.rgb;
+            let grey = dot(base, vec3(0.2126, 0.7152, 0.0722));
+            let vivid = max(vec3(0.), mix(vec3(grey), base, 1.55));
+            // Scaled so its strongest channel stays at 1: clipped, a test file's pink went magenta.
+            let lit = vivid * (1.12 + 0.22 * rim) + vec3(0.15 * line);
+            colour = lit / max(1., max(lit.r, max(lit.g, lit.b)));
+        } else {
+            let accent = mix(in.edge, tint, 0.55);
+            colour = select(in.colour * 0.78, in.cap.rgb, capped)
+                + accent * (line * 0.85 + 0.20 * rim * smoothstep(5., 20., size));
         }
-        colour += in.edge * (rim * 0.34 + line * 0.22);
     }
     // Fog: from nothing at `fog.x` from the eye to `fog.z` at `fog.y`.
     let far = clamp((distance(in.world, frame.eye.xyz) - frame.fog.x) / (frame.fog.y - frame.fog.x), 0., 1.);
@@ -188,10 +214,9 @@ fn fs_grid(in: GridOut) -> @location(0) vec4<f32> {
     let crowd = 1. - smoothstep(0.15, 0.4, max(step.x, step.y));
     let far = pow(max(1. - distance(in.world, frame.eye.xyz) / (frame.eye.w * 2.5), 0.), 1.6);
     if frame.fog.w > 0. {
-        let hue = smoothstep(-0.65, 0.65, in.world.x + 0.45 * in.world.z);
-        let neon = mix(vec3(1., 0.19, 0.65), vec3(0.16, 0.96, 1.), hue);
-        let glow = 1. - smoothstep(0., 4., min(to.x, to.y));
-        return vec4(neon, (0.86 * line + 0.15 * glow) * crowd * sqrt(far));
+        // Tint only the lattice so the space between buildings stays dark.
+        let tint = synthwave(in.world.xz - vec2(0.8, 0.5), 1.05);
+        return vec4(tint, line * crowd * far * 0.682);
     }
     return vec4(GRID.rgb, GRID.a * line * crowd * far);
 }
@@ -898,7 +923,7 @@ impl Gpu {
         // at most this thick) and the light.
         let d: f32 = (0..3).map(|i| (camera.eye[i] - camera.target[i]).powi(2)).sum::<f32>().sqrt();
         let reach = [d * 0.75, d * 1.6, 0.85, if synthwave { 1. } else { 0. }];
-        let bg = rgb(if synthwave { 0x0b0620 } else { theme::BACKGROUND });
+        let bg = rgb(if synthwave { 0x000000 } else { theme::BACKGROUND });
         let mut frame: Vec<f32> = camera.matrix().iter().flatten().copied().collect();
         frame.extend([camera.eye[0], camera.eye[1], camera.eye[2], d]);
         frame.extend(reach);
@@ -1388,11 +1413,44 @@ pub(crate) mod tests {
         assert_eq!(strongest([r, g, bl]), strongest([cr, cg, cb]), "{kind:?}: {:?}", [r, g, bl]);
         assert_ne!(pixel(&plain, roof), pixel(&capped, roof));
         assert_eq!(pixel(&plain, foot), pixel(&capped, foot), "the walls' foot keeps its folder's colour");
+        let neon = gpu.render_boxes(&scene, &Boxes::new(&scene, true), w, h, 1., true, &[]).unwrap();
+        let hue = pixel(&neon, roof).map(i32::from);
+        assert_eq!(strongest(hue), strongest([cr, cg, cb]), "synthwave roof: {hue:?}");
         // Boxes made while a line of sight cut it to its floor still cap it standing whole.
         let mut cut = scene.clone();
         cut.blocks[i].max[1] = b.min[1];
         let kept = gpu.render_boxes(&scene, &Boxes::new(&cut, false), w, h, 1., false, &[]).unwrap();
         assert_eq!(pixel(&kept, roof), pixel(&capped, roof), "its cap as it stands now");
+    }
+
+    /// An unfogged synthwave roof keeps its kind's hue where its rim covers it (a small roof): a
+    /// test file's pink (red over blue) does not clip to magenta.
+    #[test]
+    fn a_small_synthwave_roof_keeps_its_hue() {
+        let Ok(gpu) = Gpu::new() else { return eprintln!("no GPU: skipped") };
+        let plan = atlas::atlas(&atlas::repo(&[("a/b_test.rs".into(), 40_000), ("a/c.rs".into(), 40_000)]));
+        let mut scene = ottospace_core::scene::scene(&plan, &[], 1.6, &View { pitch: 52., ..View::default() });
+        scene.caps = ottospace_core::city_kinds::caps(&plan, &scene.blocks);
+        // The target twice as far down the same line of sight: the same picture, the roof unfogged
+        // (fog starts at 0.75 of the target's distance), as a front building is.
+        let mut camera = scene.camera.unwrap();
+        camera.target = std::array::from_fn(|k| 2. * camera.target[k] - camera.eye[k]);
+        scene.camera = Some(camera);
+        let i = (scene.blocks.iter().enumerate())
+            .position(|(i, b)| {
+                b.kind == Kind::Building && scene.caps[i] == Some(ottospace_core::city_kinds::FileKind::Test)
+            })
+            .unwrap();
+        let b = scene.blocks[i];
+        let roof = [(b.min[0] + b.max[0]) / 2., b.max[1], (b.min[2] + b.max[2]) / 2.];
+        // Opaque: glass would blend in the grid behind it.
+        for (w, h) in [(320, 200), (64, 40)] {
+            let p = gpu.render_boxes(&scene, &Boxes::new(&scene, false), w, h, 1., true, &[]).unwrap();
+            let (x, y) = camera.project(roof).unwrap();
+            let at = (((y * h as f32) as u32 * w + (x * w as f32) as u32) * 4) as usize;
+            let [r, g, bl] = [p.bgra[at + 2], p.bgra[at + 1], p.bgra[at]];
+            assert!(r > bl && bl > g, "{w}x{h}: {:?}", [r, g, bl]);
+        }
     }
 
     /// Kept targets and boxes draw what fresh ones do: a view, another size and view, then the

@@ -222,6 +222,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
     curtain_drawn: null,
     curtain_face: null,
     clip_lights: null,
+    ask_bar: null,
     heading_rects: null,
     marks: [],
     mark_removed: null,
