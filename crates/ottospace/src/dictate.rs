@@ -474,31 +474,33 @@ impl Workspace {
         })
     }
 
-    /// The live strip, in the box's bottom row: ● Listening, the words heard (unsure ones dim and
-    /// italic, the latest in view), esc and ✓. Drawn, never put in the field, until kept.
-    pub(crate) fn dictate_strip(&self, spot: Spot, cx: &mut Context<Self>) -> Option<Div> {
-        let on = self.dictating(spot)?;
-        let closing = on.press == Press::Closing;
-        let dot = div().flex_none().size(px(8.)).rounded_full().bg(rgb(theme::RECORDING));
-        let label = div().flex_none().text_xs().text_color(rgb(theme::RECORDING));
-        let label = label.child(if closing { "Finishing" } else { "Listening" });
-        // The real mic's time and level: the meter is what says it hears you. Bars, never moving on their own.
-        let ears = self.dictate_ears.as_ref().filter(|_| !closing).map(|ears| {
-            let now = Instant::now();
-            let secs = now.saturating_duration_since(ears.since).as_secs();
-            let time = div().flex_none().text_xs().text_color(rgb(theme::MUTED)).child(format!(
-                "{}:{:02}",
-                secs / 60,
-                secs % 60
-            ));
+    /// The real mic's time and level: the meter is what says it hears you. Bars, never moving on
+    /// their own.
+    pub(crate) fn dictate_ears_view(&self) -> Option<Div> {
+        let ears = self.dictate_ears.as_ref()?;
+        let now = Instant::now();
+        let secs = now.saturating_duration_since(ears.since).as_secs();
+        let time =
+            div().flex_none().text_xs().text_color(rgb(theme::MUTED)).child(format!("{}:{:02}", secs / 60, secs % 60));
+        Some(
             div()
                 .flex_none()
                 .flex()
                 .items_center()
                 .gap_2()
                 .child(time)
-                .child(crate::listen::bars(ears.meter.shown(now)))
-        });
+                .child(crate::listen::bars(ears.meter.shown(now))),
+        )
+    }
+
+    /// ● Listening (Finishing), the meter, and the words heard, unsure ones dim and italic, the
+    /// latest in view: the strip's and Ask's panel's.
+    pub(crate) fn dictate_listening_row(&self, on: &On) -> Div {
+        let closing = on.press == Press::Closing;
+        let dot = div().flex_none().size(px(8.)).rounded_full().bg(rgb(theme::RECORDING));
+        let label = div().flex_none().text_xs().text_color(rgb(theme::RECORDING));
+        let label = label.child(if closing { "Finishing" } else { "Listening" });
+        let ears = self.dictate_ears_view().filter(|_| !closing);
         let words = div()
             .flex_1()
             .min_w_0()
@@ -510,6 +512,15 @@ impl Workspace {
             .text_sm()
             .child(div().flex_none().text_color(rgb(theme::TEXT)).child(on.settled().to_string()))
             .child(div().flex_none().italic().text_color(rgb(theme::MUTED)).child(on.volatile().to_string()));
+        let row = div().flex_1().min_w_0().flex().items_center().gap_2();
+        row.child(dot).child(label).children(ears).child(words)
+    }
+
+    /// The live strip, in the box's bottom row: ● Listening, the words heard (unsure ones dim and
+    /// italic, the latest in view), esc and ✓. Drawn, never put in the field, until kept.
+    pub(crate) fn dictate_strip(&self, spot: Spot, cx: &mut Context<Self>) -> Option<Div> {
+        let on = self.dictating(spot)?;
+        let closing = on.press == Press::Closing;
         let press = |id: &'static str, kind: ui::Button, tip: &'static str| {
             ui::button(id, kind, ui::State::Rest).child(self.controls.mark(id)).tooltip(self::tip(tip)).on_mouse_down(
                 MouseButton::Left,
@@ -527,10 +538,7 @@ impl Workspace {
         Some(
             strip
                 .child(mark(&self.marks, Mark::DictateStrip))
-                .child(dot)
-                .child(label)
-                .children(ears)
-                .child(words)
+                .child(self.dictate_listening_row(on))
                 .children(cancel)
                 .children(keep),
         )
