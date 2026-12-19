@@ -93,6 +93,8 @@ pub enum Item {
     Awake(crate::awake::Pick),
     /// A task of the space's `▾`: its conversation in front, its workspace on show.
     Task(crate::tasks::TaskId),
+    /// The ‹ button's list: the space that many places back, 0 the nearest (`SpaceHistory`).
+    Back(u8),
 }
 
 /// How long Snooze's menu snoozes a task.
@@ -160,6 +162,7 @@ impl Item {
             Item::CookieImport => "cookie_import",
             Item::Awake(_) => "awake",
             Item::Task(_) => "task",
+            Item::Back(_) => "back",
         }
     }
 
@@ -207,6 +210,7 @@ impl Item {
             Item::CookieImport => "Import Sign-in from Chrome…",
             Item::Awake(_) => "Stay awake",
             Item::Task(_) => "Task",
+            Item::Back(_) => "Back",
         }
     }
 }
@@ -247,6 +251,8 @@ pub enum MenuOf {
     Awake,
     /// A space's `· 3 ▾` on the top row: its tasks, to put one in front.
     SpaceTasks(Owner),
+    /// The top row's ‹: the spaces back, nearest first.
+    Back,
 }
 
 impl From<ListRow> for MenuOf {
@@ -343,6 +349,7 @@ impl Model {
             MenuOf::Snooze(_) => &[],
             MenuOf::Awake => return crate::awake::PICKS.map(Item::Awake).to_vec(),
             MenuOf::SpaceTasks(of) => return self.space_picks(of).into_iter().map(Item::Task).collect(),
+            MenuOf::Back => return (0..self.history_back().len().min(u8::MAX.into()) as u8).map(Item::Back).collect(),
             MenuOf::Model(subject) => {
                 let shown = self.talk.as_ref().is_some_and(|talk| talk.open && talk.task == *subject);
                 let count = if shown { self.talk_models(subject).len().min(u8::MAX.into()) } else { 0 };
@@ -453,6 +460,10 @@ impl Model {
                 let place = self.worktree_label(id).map(|name| format!(" · {name}")).unwrap_or_default();
                 format!("{check}{title}{place}")
             }
+            // The space's name: `bug-we-should-consider`.
+            Item::Back(at) => {
+                self.history_back().nth(usize::from(at)).map(|of| self.space_title(of)).unwrap_or_default()
+            }
             item => item.label().into(),
         }
     }
@@ -462,7 +473,7 @@ impl Model {
         let there = match of {
             MenuOf::Row(row) => self.list_rows().contains(row),
             MenuOf::Space(id) => self.shown_spaces().iter().any(|space| space.of == Owner::Workbook { id: *id }),
-            MenuOf::Transcript | MenuOf::Model(_) | MenuOf::Snooze(_) => true,
+            MenuOf::Transcript | MenuOf::Model(_) | MenuOf::Snooze(_) | MenuOf::Back => true,
             // A link is not the model's: it may be open over whatever drew it.
             MenuOf::Link(..) => true,
             // `OTTOSPACE_REPOS` names the list: nothing is added to it.
@@ -569,6 +580,7 @@ impl Model {
                 return Some(Action::RailSelect { item: crate::model::rail::RailItem::Task { id: *id } });
             }
             (MenuOf::SpaceTasks(_), Item::Task(id)) => return Some(Action::TaskGo { id: Some(*id) }),
+            (MenuOf::Back, Item::Back(at)) => return Some(Action::SpaceHistory { steps: -i32::from(*at) - 1 }),
             (_, Item::FromGitHub) => return Some(Action::CloneOpen),
             (_, Item::Tool(section)) => return Some(Action::ToggleSection { section: *section }),
             (_, Item::TranscriptShow) => return Some(Action::ListenShow { on: !self.listen_shown() }),
@@ -682,6 +694,11 @@ impl Model {
             Action::ChangesPr { number } => self.changes_pick_pr(number),
             action @ Action::TalkModel { .. } => self.chat_act(action, effects),
             action @ Action::TaskAwait { .. } => self.finish_act(action, effects),
+            // The keyboard goes to the space chosen, as ⌃-'s does: the list gives it up.
+            Action::SpaceHistory { steps } => {
+                (self.list, self.rail_focus) = (None, None);
+                self.travel(steps, effects);
+            }
             // ↵ on a tool: its list with the keys, as ↵ on its cell; a click toggles, as its click.
             Action::ToggleSection { section } if index.is_none() => self.open_section(section, effects),
             action @ Action::ToggleSection { .. } => self.act(action, effects),

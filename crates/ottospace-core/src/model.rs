@@ -7819,7 +7819,7 @@ impl Model {
         let sneak_was = self.sneak.is_some();
         let dictated = matches!(sent.action, Action::DictateClosed { .. });
         let ticked = matches!(sent.action, Action::Tick { .. });
-        let (space_was, travels) = (self.space().clone(), matches!(sent.action, Action::SpaceHistory { .. }));
+        let space_was = self.space().clone();
         let mut effects = self.step(sent);
         self.close_emptied_task_spaces(&task_spaces_held, &mut effects);
         self.settle_verdicts(&states, &mut effects);
@@ -7936,7 +7936,7 @@ impl Model {
         // are the user's own.
         let changed = origin != Origin::User && !dictated && self.compose_line() != line.as_ref();
         self.compose_theirs = (self.compose_theirs || changed) && self.compose_line().is_some_and(|l| !l.is_empty());
-        self.settle_history(space_was, travels);
+        self.settle_history(space_was);
         effects
     }
 
