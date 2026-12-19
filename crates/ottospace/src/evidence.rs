@@ -213,6 +213,8 @@ fn commit(checkout: &Path) -> (Option<String>, bool) {
 /// user's index and refs are untouched; its blobs are written as `git add` writes them, unreferenced
 /// until a commit, and git's own gc removes them. `None`: no commit, or git cannot say.
 fn tree(checkout: &Path) -> Option<String> {
+    /// Past any real index (a million files is ~100 MB).
+    const MAX_INDEX: u64 = 512 << 20;
     static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     // The copy goes when this returns, its lock too (a git killed at its deadline leaves one).
     struct Scratch(std::path::PathBuf);
@@ -236,7 +238,10 @@ fn tree(checkout: &Path) -> Option<String> {
     let index = git(&["rev-parse", "--path-format=absolute", "--git-path", "index"], None)?;
     let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let copy = Scratch(std::env::temp_dir().join(format!("ottospace-tree-{}-{seq}", std::process::id())));
-    std::fs::copy(&index, &copy.0).ok()?;
+    // A regular file of a sane size (a repository's own index could be a link to anything).
+    let meta = std::fs::symlink_metadata(&index).ok().filter(|m| m.is_file() && m.len() <= MAX_INDEX)?;
+    let mut from = std::fs::File::open(&index).ok()?.take(meta.len());
+    std::io::copy(&mut from, &mut std::fs::File::create(&copy.0).ok()?).ok()?;
     git(&["add", "--update"], Some(&copy.0))?;
     let tree = git(&["write-tree"], Some(&copy.0))?;
     (matches!(tree.len(), 40 | 64) && tree.bytes().all(|b| b.is_ascii_hexdigit())).then_some(tree)
