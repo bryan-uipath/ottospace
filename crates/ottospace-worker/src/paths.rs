@@ -44,51 +44,118 @@ fn local(path: &Path) -> bool {
     disk && path.has_root() && !stream && path.to_str().is_some_and(|t| ottospace_core::paths::inside(t, t))
 }
 
-/// Windows: whether resolving `path` stays on local disks: its drive is a fixed or removable one
-/// (not a mapped share), and every link on the way (read, never followed) leads to such a path,
-/// itself checked so, at most 32 deep. Run before `canonicalize`, which would follow a link to
-/// `\\host\share` and contact that host.
+/// Windows: whether resolving `path` stays on local disks, asked before `canonicalize` (which would
+/// follow a link to `\\host\share` and contact that host). Its drive is a local one (not a mapped
+/// share); each part that exists is no reparse point, or a known local kind (`LOCAL_TAGS`), or a
+/// link or junction whose target, read and never followed, is `target`-checked and itself
+/// `stays_local`, at most 32 deep. Any error but "not found" refuses. Fails closed; what changes
+/// between this check and the open is not seen (the link's owner could swap it).
 #[cfg(windows)]
 fn stays_local(path: &Path, depth: u32) -> bool {
+    use std::os::windows::fs::MetadataExt;
     use windows_sys::Win32::Storage::FileSystem::GetDriveTypeW;
     /// `DRIVE_REMOVABLE`, `DRIVE_FIXED`, `DRIVE_CDROM`, `DRIVE_RAMDISK`; not `DRIVE_REMOTE` (4).
-    const LOCAL: [u32; 4] = [2, 3, 5, 6];
-    let mut parts = path.components();
-    let Some(Component::Prefix(drive)) = parts.next() else { return false };
-    let root = crate::win::wide(format!(r"{}\", drive.as_os_str().to_str().unwrap_or_default()));
-    // SAFETY: a NUL-terminated path.
-    if depth > 32 || !local(path) || !LOCAL.contains(&unsafe { GetDriveTypeW(root.as_ptr()) }) {
+    const LOCAL_DRIVES: [u32; 4] = [2, 3, 5, 6];
+    /// `FILE_ATTRIBUTE_REPARSE_POINT`.
+    const REPARSE: u32 = 0x400;
+    if depth > 32 || !local(path) {
         return false;
     }
+    let mut parts = path.components();
+    let Some(Component::Prefix(drive)) = parts.next() else { return false };
     let mut so_far = PathBuf::from(drive.as_os_str());
     so_far.push(r"\");
+    // SAFETY: a NUL-terminated path.
+    if !LOCAL_DRIVES.contains(&unsafe { GetDriveTypeW(crate::win::wide(&so_far).as_ptr()) }) {
+        return false;
+    }
     let names: Vec<_> = parts.skip(1).collect();
     for (i, name) in names.iter().enumerate() {
         let parent = so_far.clone();
         so_far.push(name);
-        // Not there: nothing past it to follow.
-        let Ok(meta) = std::fs::symlink_metadata(&so_far) else { return true };
-        if !meta.file_type().is_symlink() {
+        let meta = match std::fs::symlink_metadata(&so_far) {
+            Ok(meta) => meta,
+            // Not there: nothing past it to follow.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return true,
+            Err(_) => return false,
+        };
+        if meta.file_attributes() & REPARSE == 0 {
             continue;
         }
-        let Ok(target) = std::fs::read_link(&so_far) else { return false };
-        let Some(target) = target.to_str().map(|t| t.strip_prefix(r"\\?\").unwrap_or(t).to_string()) else {
+        match reparse_tag(&so_far) {
+            Some(tag) if LOCAL_TAGS.contains(&tag) || tag & 0xFFFF_0FFF == CLOUD => continue,
+            Some(SYMLINK | MOUNT_POINT) => {}
+            _ => return false,
+        }
+        let Some(next) = std::fs::read_link(&so_far).ok().and_then(|t| target(&parent, &t, &names[i + 1..])) else {
             return false;
         };
-        // Relative: from the link's folder, `..` taken by its text (what is above is no link).
-        let mut next = if Path::new(&target).has_root() { PathBuf::new() } else { parent };
-        for c in Path::new(&target).components().chain(names[i + 1..].iter().copied()) {
-            match c {
-                Component::ParentDir => {
-                    next.pop();
-                }
-                Component::CurDir => {}
-                c => next.push(c),
-            }
-        }
         return stays_local(&next, depth + 1);
     }
     true
+}
+
+/// `IO_REPARSE_TAG_SYMLINK`, `IO_REPARSE_TAG_MOUNT_POINT` (a junction): followed by their target.
+#[cfg(windows)]
+const SYMLINK: u32 = 0xA000_000C;
+#[cfg(windows)]
+const MOUNT_POINT: u32 = 0xA000_0003;
+/// Reparse points that stay on this disk, read as plain entries: dedup, WOF (compressed),
+/// a Unix socket, OneDrive's, ProjFS (VFS for Git).
+#[cfg(windows)]
+const LOCAL_TAGS: [u32; 5] = [0x8000_0013, 0x8000_0017, 0x8000_0023, 0x8000_0021, 0x9000_001C];
+/// `IO_REPARSE_TAG_CLOUD` and its sixteen variants (`0x9000_X01A`): OneDrive's placeholders.
+#[cfg(windows)]
+const CLOUD: u32 = 0x9000_001A;
+
+/// The reparse tag of `path`'s entry, as its folder lists it (`FindFirstFileW`, no open).
+#[cfg(windows)]
+fn reparse_tag(path: &Path) -> Option<u32> {
+    use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+    use windows_sys::Win32::Storage::FileSystem::{FindClose, FindFirstFileW, WIN32_FIND_DATAW};
+    // SAFETY: a NUL-terminated name and a buffer for one entry; the search closed.
+    unsafe {
+        let mut data: WIN32_FIND_DATAW = std::mem::zeroed();
+        let find = FindFirstFileW(crate::win::wide(path).as_ptr(), &mut data);
+        if find == INVALID_HANDLE_VALUE {
+            return None;
+        }
+        FindClose(find);
+        Some(data.dwReserved0)
+    }
+}
+
+/// Where a link in `parent` to `target` leads, with `rest` after it; `None` unless the target is
+/// a local disk's absolute path (`C:\x`, or verbatim `\\?\C:\x`) or a relative one (`..` taken by
+/// its text: nothing above is a link). A share, `\\?\UNC\`, `\\?\Volume{…}`, `\\?\GLOBALROOT`,
+/// `\\.\` or `\??\` device path, `\x` or `C:x`: `None`.
+#[cfg(windows)]
+fn target(parent: &Path, target: &Path, rest: &[Component]) -> Option<PathBuf> {
+    use std::path::Prefix;
+    let mut parts = target.components().peekable();
+    let mut next = match parts.peek() {
+        Some(Component::Prefix(p)) => match p.kind() {
+            Prefix::Disk(d) | Prefix::VerbatimDisk(d) if target.has_root() => {
+                parts.next();
+                parts.next();
+                PathBuf::from(format!(r"{}:\", d as char))
+            }
+            _ => return None,
+        },
+        Some(Component::RootDir) => return None,
+        _ => parent.to_path_buf(),
+    };
+    for c in parts.chain(rest.iter().copied()) {
+        match c {
+            Component::ParentDir => {
+                next.pop();
+            }
+            Component::CurDir => {}
+            Component::Normal(n) => next.push(n),
+            Component::Prefix(_) | Component::RootDir => return None,
+        }
+    }
+    Some(next)
 }
 
 /// A folder the local user grants, made canonical: it exists. On Windows `local` and
@@ -139,6 +206,10 @@ pub(crate) fn canonical(cwd: &str, path: &str) -> Option<String> {
     let mut out: PathBuf = base;
     out.extend(rest.iter().rev());
     let out = out.to_str()?.to_string();
+    #[cfg(windows)]
+    if !local(Path::new(&out)) {
+        return None;
+    }
     // In `cwd` only as the disk spells it: a case-sensitive folder may hold `App` and `app`, which
     // `inside` (folding case) takes for one.
     #[cfg(windows)]
@@ -261,7 +332,18 @@ pub(crate) fn runner_config(folder: &str, path: &str) -> bool {
     let Ok(rel) = Path::new(path).strip_prefix(folder) else { return false };
     rel.components().any(|c| match c {
         Component::Normal(name) => {
-            let name = name.to_string_lossy().to_ascii_lowercase();
+            // Folded as a case-insensitive disk may: `ſ` is `s` (APFS, NTFS), `ı` is `i` (NTFS),
+            // so `.mcp.jſon` is `.mcp.json`.
+            let name: String = name
+                .to_string_lossy()
+                .chars()
+                .map(|c| match c {
+                    'ſ' => 's',
+                    'ı' => 'i',
+                    '\u{212A}' => 'k',
+                    c => c.to_ascii_lowercase(),
+                })
+                .collect();
             matches!(name.as_str(), ".claude" | ".codex" | ".git" | ".mcp.json" | "agents.md")
                 || name.starts_with("claude.") && name.ends_with(".md")
                 || name == "claude.md"
@@ -336,6 +418,7 @@ mod tests {
         assert!(!w.starts_with(r"\\") && w.as_bytes()[1] == b':', "{w}");
         assert_eq!(canonical(&w, r"src\a.rs"), Some(format!(r"{w}\src\a.rs")));
         for bad in [
+            r"a*b\x",
             r".mcp.json::$DATA",
             r"a.rs:x",
             r"src\..\a.rs",
@@ -367,6 +450,21 @@ mod tests {
         if std::os::windows::fs::symlink_dir(r"\\attacker.invalid\share", &share).is_ok() {
             std::os::windows::fs::symlink_dir(r"sub\..\share", &near).unwrap();
             assert_eq!(canonical(&w, r"share\x"), None, "a link to a share");
+            for (i, to) in [
+                r"\\?\UNC\attacker.invalid\share",
+                r"\\.\pipe\x",
+                r"\\?\Volume{00000000-0000-0000-0000-000000000000}\",
+                r"\\?\GLOBALROOT\Device\Mup\attacker.invalid\share",
+                r"\??\UNC\attacker.invalid\share",
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let l = dir.0.join(format!(r"work\to{i}"));
+                std::os::windows::fs::symlink_dir(to, &l).unwrap();
+                assert_eq!(canonical(&w, &format!(r"to{i}\x")), None, "a link to {to}");
+                std::fs::remove_dir(&l).unwrap();
+            }
             assert_eq!(canonical(&w, r"near\x"), None, "a relative link to a link to a share");
             assert_eq!(folder(&format!(r"{w}\share")), None);
             std::fs::remove_dir(&near).unwrap();
@@ -392,6 +490,33 @@ mod tests {
             assert_eq!(canonical(&app, "y"), Some(format!(r"{app}\y")));
         } else {
             eprintln!("no case-sensitive folders here: not tested");
+        }
+    }
+
+    /// Windows: a link's target, by its text: a local disk's absolute path (plain or verbatim) or a
+    /// relative one leads on; every other form is refused.
+    #[cfg(windows)]
+    #[test]
+    fn a_links_target_leads_on_only_to_a_local_disk() {
+        let parent = Path::new(r"C:\w\a");
+        let rest = [Component::Normal("x".as_ref())];
+        let to = |t: &str| target(parent, Path::new(t), &rest).map(|p| p.to_str().unwrap().to_string());
+        assert_eq!(to(r"C:\other").as_deref(), Some(r"C:\other\x"));
+        assert_eq!(to(r"\\?\D:\other").as_deref(), Some(r"D:\other\x"));
+        assert_eq!(to(r"..\b").as_deref(), Some(r"C:\w\b\x"));
+        assert_eq!(to("b").as_deref(), Some(r"C:\w\a\b\x"));
+        for bad in [
+            r"\\host\share",
+            r"\\?\UNC\host\share",
+            r"\\?\Volume{00000000-0000-0000-0000-000000000000}\",
+            r"\\?\GLOBALROOT\Device\Mup\host",
+            r"\\.\pipe\x",
+            r"\\.\C:\x",
+            r"\??\C:\x",
+            r"\x",
+            "C:x",
+        ] {
+            assert_eq!(to(bad), None, "{bad}");
         }
     }
 
@@ -461,6 +586,7 @@ mod tests {
         ] {
             assert!(runner_config("/w", p), "{p}");
         }
+        assert!(runner_config("/w", "/w/.mcp.jſon") && runner_config("/w", "/w/sub/.gıt/hooks/x"));
         for p in ["/w/src/main.rs", "/w/README.md", "/x/.claude/settings.json"] {
             assert!(!runner_config("/w", p), "{p}");
         }
