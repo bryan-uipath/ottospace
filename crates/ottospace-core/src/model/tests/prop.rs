@@ -1621,6 +1621,7 @@ const MAKERS: &[Make] = &[
         ticket: 12,
         question: Box::new(crate::ask::task_question("What?", "Now", "Wait", vec![], true).unwrap()),
     },
+    |g| Action::HandoffFold { id: g.task() },
     |g| Action::TaskHandoff {
         id: g.task(),
         // Now and then empty: saves nothing.

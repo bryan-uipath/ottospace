@@ -93,6 +93,8 @@ body.still .shimmer { animation: none; color: var(--fg-2); }
 /* The brief's slot, in flow: opened, it takes room from the transcript, never covers it. */
 .briefslot { margin: 0 12px 8px; min-height: 32px; }
 .briefslot > .brief { margin: 0; max-height: 40vh; overflow-y: auto; }
+.handoffslot { min-height: 0; }
+.brief-body .v.pre { white-space: pre-wrap; }
 .brief-row .chev:empty { display: none; }
 .brief-row.still { cursor: default; }
 .brief-row.still:hover { background: none; }

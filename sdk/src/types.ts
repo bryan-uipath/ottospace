@@ -67,6 +67,8 @@ export interface NativeChat {
   working: ChatWorking | null;
   /** The summary row under a task's transcript while it needs you for a reply (`task_summaries`), else null. Never its words. */
   summary: ChatSummary | null;
+  /** The task's handoff card (`task_handoff`), else null. Never its words. */
+  handoff: ChatHandoff | null;
   /** The user's selection in the transcript, never its text. */
   selection: ChatSelection;
   btw: Btw;
@@ -81,6 +83,13 @@ export interface ChatWorking {
   verb: string | null;
   shimmer: boolean;
   tokens: number | null;
+}
+
+/** A handoff card: whose runner saved it, how many it replaced, whether the user opened it. */
+export interface ChatHandoff {
+  runner: string | null;
+  replaced: number;
+  open: boolean;
 }
 
 /** The summary row: on its way, read, or none coming (a failed answer); its checked links' kinds. */
@@ -1229,6 +1238,8 @@ export interface ChatPageFoot {
   send_now: boolean;
   /** `state`: `ready`, `pending`, `stale` or `failed`; `needs`: it needs the user. */
   brief: { state: string; open: boolean; needs: boolean } | null;
+  /** The handoff card; null with none. Never its words. */
+  handoff: ChatHandoff | null;
   ghost: boolean;
   /** Lines no rule reads: how many; null with none. Their kinds open under it (`unread_open`). */
   unread: number | null;

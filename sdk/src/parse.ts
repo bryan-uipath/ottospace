@@ -23,6 +23,7 @@ import type {
   AgentDial,
   ChatSelection,
   ChatSummary,
+  ChatHandoff,
   ChatSuggestion,
   ChatWorking,
   AgentLine,
@@ -1708,6 +1709,7 @@ function nativeChat(value: unknown, at: string): NativeChat {
     dial: agentDial(o.dial, `${at}.dial`),
     working: orNull(chatWorking)(o.working, `${at}.working`),
     summary: orNull(chatSummary)(o.summary, `${at}.summary`),
+    handoff: orNull(chatHandoff)(o.handoff, `${at}.handoff`),
     selection: chatSelection(o.selection, `${at}.selection`),
     btw: btw(o.btw, `${at}.btw`),
     asked_tags: num(o.asked_tags, `${at}.asked_tags`),
@@ -1732,6 +1734,11 @@ function chatWorking(value: unknown, at: string): ChatWorking {
     shimmer: bool(o.shimmer, `${at}.shimmer`),
     tokens: orNull(num)(o.tokens, `${at}.tokens`),
   };
+}
+
+function chatHandoff(value: unknown, at: string): ChatHandoff {
+  const o = fields(value, at);
+  return { runner: orNull(str)(o.runner, `${at}.runner`), replaced: num(o.replaced, `${at}.replaced`), open: bool(o.open, `${at}.open`) };
 }
 
 function chatSummary(value: unknown, at: string): ChatSummary {
@@ -2028,6 +2035,7 @@ function chatPageFoot(value: unknown, at: string): ChatPageFoot {
     queued: num(o.queued, `${at}.queued`),
     send_now: bool(o.send_now, `${at}.send_now`),
     brief: orNull(brief)(o.brief, `${at}.brief`),
+    handoff: orNull(chatHandoff)(o.handoff, `${at}.handoff`),
     ghost: bool(o.ghost, `${at}.ghost`),
     unread: orNull(num)(o.unread, `${at}.unread`),
     unread_open: bool(o.unread_open, `${at}.unread_open`),

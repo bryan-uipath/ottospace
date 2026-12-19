@@ -2384,7 +2384,8 @@ filed in the inbox from a line and a `body`, captured: its agent is not started,
 `filed_by`, and its own agent is told its words are that agent's, not the user's), and `task_handoff` (a checkpoint on
 its own task for the next runner, Claude Code or Codex: a summary, decisions, open work, how to verify, files; it
 replaces the last, is kept in the task's file over a restart, and is read back with the socket's `handoff`, labelled
-untrusted; the state has only when, whose and how many it replaced), each one socket request on the
+untrusted; the state has only when, whose and how many it replaced; the task's conversation shows it as one folded
+row, Handoff, its runner, age and count, and your click opens its parts), each one socket request on the
 socket's terms (a task's agent's pass, agent mode's grants; with a task's pass, `capture` and
 `wait` read only that task's workspace's terminals). Its instructions are that guidance,
 with its tools. ottospace gives it to the agent of every task it starts, for that run

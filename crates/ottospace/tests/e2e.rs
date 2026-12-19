@@ -20773,6 +20773,37 @@ fn a_handoff_is_its_tasks_own_replaces_the_last_and_outlives_a_restart() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// A task's handoff shows as one folded row in its conversation; only the user's click opens it,
+/// and its words are never in the state.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_handoff_card_comes_folded_and_opens_on_the_users_click_alone() {
+    let (root, record, env) = native_setup("handoff-card", &[], &[("FAKE_SAY_PASS", "1")]);
+    let otto = launch_env("handoff-card", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "first >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.start_task(1);
+    let pass = otto.wait_for("its pass", |_| {
+        std::fs::read_to_string(record.join("pass")).ok().filter(|t| t.ends_with('\n')).map(|t| t.trim().to_string())
+    });
+    let card = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"]["handoff"].clone();
+    assert!(card(&otto).is_null(), "no handoff: no card");
+    otto.call(json!({"cmd": "task_handoff", "pass": pass, "summary": "tests pass-7f3a", "open": ["docs-7f3a"]}));
+    otto.wait_for("its card", |o| (card(o)["open"] == false).then_some(()));
+    assert_eq!(card(&otto), json!({"runner": "claude", "replaced": 0, "open": false}));
+    let middle = |r: [f64; 4]| [r[0] + r[2] / 2., r[1] + r[3] / 2.];
+    otto.click(middle(otto.control("talk:handoff-toggle")), 1);
+    assert_eq!(card(&otto)["open"], false, "a client's click");
+    otto.user_click(middle(otto.control("talk:handoff-toggle")));
+    assert_eq!(card(&otto)["open"], true);
+    assert!(!otto.call(json!({"cmd": "state"})).to_string().contains("7f3a"), "its words in the state");
+    otto.user_click(middle(otto.control("talk:handoff-toggle")));
+    assert_eq!(card(&otto)["open"], false);
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// `ottospace mcp`, driven by a stand-in client over its stdio: the task's agent's pass (its
 /// file) makes `workspace` that task's; an app pane at Off answers with the fix (choose See), one
 /// at See or more is read (a test run hosts no window: "no window"); a terminal of another

@@ -832,6 +832,8 @@ pub struct Foot {
     pub chips: Vec<Chip>,
     pub queue: Option<Queue>,
     pub brief: Option<Brief>,
+    /// The task's handoff (`task_handoff`), folded unless the user opened it.
+    pub handoff: Option<HandoffCard>,
     /// The pasted images' ids, each a chip with ×.
     pub images: Vec<String>,
     /// The model's chip; `switch`: a click opens its picker (`talk_models`).
@@ -965,6 +967,39 @@ pub struct BriefLink {
     pub label: String,
     pub kind: crate::summary::Kind,
     pub linked: bool,
+}
+
+/// A task's handoff as its card draws it: whose, how long ago, how many it replaced; opened, its
+/// parts. Its words are an agent's: the page draws them as text, never as markup.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct HandoffCard {
+    pub runner: Option<String>,
+    /// How long ago it was saved: "2h".
+    pub age: String,
+    pub replaced: u32,
+    pub open: bool,
+    pub summary: String,
+    pub decisions: Vec<String>,
+    pub left: Vec<String>,
+    pub verify: Vec<String>,
+    pub files: Vec<String>,
+}
+
+/// Task `id`'s handoff card, while it has one; `open` only by the user's click.
+pub fn handoff(m: &crate::model::Model, id: crate::tasks::TaskId) -> Option<HandoffCard> {
+    let h = m.tasks.get(id)?.handoff.as_ref()?;
+    let given = &h.given;
+    Some(HandoffCard {
+        runner: h.runner.clone(),
+        age: crate::tasks::age(h.at, m.now()),
+        replaced: h.replaced,
+        open: m.handoffs_open.contains(&id),
+        summary: given.summary.clone(),
+        decisions: given.decisions.clone(),
+        left: given.open.clone(),
+        verify: given.verify.clone(),
+        files: given.files.clone(),
+    })
 }
 
 /// When the queue goes, said only when not simply once the agent is done.
@@ -1355,6 +1390,8 @@ pub enum Ask {
     QueueNow,
     /// The brief's readout, a link chip, Copy, ↻; or a suggestion taken (`Act::Take`).
     Brief(crate::summary::Act),
+    /// The handoff card's row: open or fold it.
+    Handoff,
     /// The mic, as its press: dictation starts, or keeps the words.
     Mic,
     /// The model's chip: its picker.
@@ -1514,6 +1551,7 @@ impl Ask {
             | Ask::Queue { .. }
             | Ask::QueueNow
             | Ask::Brief(_)
+            | Ask::Handoff
             | Ask::Mic
             | Ask::Model
             | Ask::Start
@@ -1624,6 +1662,10 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
         Some("queue_now") => {
             let sends = view.foot.as_ref().and_then(|foot| foot.queue.as_ref()).is_some_and(|q| q.now.is_some());
             sends.then_some(Ask::QueueNow).ok_or_else(|| "no Send now".into())
+        }
+        Some("handoff") => {
+            let foot = view.foot.as_ref().ok_or("no composer")?;
+            foot.handoff.as_ref().map(|_| Ask::Handoff).ok_or_else(|| "no handoff".into())
         }
         Some("brief") => {
             use crate::summary::Act;
@@ -1974,6 +2016,7 @@ fn foot_control(foot: &Foot, name: &str) -> bool {
         "chat-unread" => foot.unread.is_some(),
         "queue-now" => queue.is_some_and(|q| q.now.is_some()),
         "brief" => brief.is_some(),
+        "handoff-toggle" => foot.handoff.is_some(),
         "brief-toggle" => brief.is_some_and(|b| matches!(b.state, BriefState::Ready | BriefState::Stale)),
         "brief-refresh" => {
             brief.is_some_and(|b| (b.open && b.state == BriefState::Ready) || b.state == BriefState::Failed)
@@ -2395,6 +2438,7 @@ mod tests {
         assert_eq!(asked(json!({"t": "brief", "do": "take", "n": 0})), Ok(Ask::Brief(Act::Take(Some(0)))));
         assert!(asked(json!({"t": "brief", "do": "take", "n": 1})).is_err());
         assert_eq!(asked(json!({"t": "mic"})), Ok(Ask::Mic));
+        assert!(asked(json!({"t": "handoff"})).is_err(), "no handoff on show");
         assert!(asked(json!({"t": "offer", "do": "done"})).is_err(), "no offer on show");
         assert!(asked(json!({"t": "model"})).is_err(), "no picker: no model ask");
         assert!(asked(json!({"t": "unread"})).is_err(), "no unread count on show");

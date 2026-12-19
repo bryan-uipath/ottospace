@@ -3006,6 +3006,31 @@ pub(in crate::model) mod tests {
     }
 
     #[test]
+    fn a_handoff_card_comes_folded_and_only_the_users_click_opens_it() {
+        use crate::handoff::Given;
+        let mut m = two_live();
+        let (one, two) = (first(&m).task().unwrap(), second(&m).task().unwrap());
+        m.update(Action::HandoffFold { id: two });
+        assert!(m.handoffs_open.is_empty(), "no card: nothing to open");
+        let given = Given { summary: "tests pass".into(), files: vec!["src/a.rs".into()], ..Given::default() };
+        let now = m.now();
+        m.update(Action::TaskHandoff { id: two, given: Box::new(given), at: now }.sent_by(Origin::Socket));
+        let card = crate::chat_page::handoff(&m, two).unwrap();
+        assert_eq!(
+            (card.open, card.age.as_str(), card.files.as_slice()),
+            (false, "now", ["src/a.rs".to_string()].as_slice())
+        );
+        assert!(crate::chat_page::handoff(&m, one).is_none());
+        m.update(Action::HandoffFold { id: two }.sent_by(Origin::Socket));
+        assert_eq!(m.refusal(&Action::HandoffFold { id: two }, Origin::Socket), Some(crate::handoff::USERS_ALONE));
+        assert!(!crate::chat_page::handoff(&m, two).unwrap().open, "a client's click opens nothing");
+        m.update(Action::HandoffFold { id: two });
+        assert!(crate::chat_page::handoff(&m, two).unwrap().open);
+        m.update(Action::HandoffFold { id: two });
+        assert!(!crate::chat_page::handoff(&m, two).unwrap().open);
+    }
+
+    #[test]
     fn task_decision_waits_once_for_the_user_without_switching_chats() {
         use crate::ask::{Act, task_question};
         let mut m = two_live();

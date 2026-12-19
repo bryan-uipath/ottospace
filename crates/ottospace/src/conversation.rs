@@ -1528,6 +1528,7 @@ impl Workspace {
             .children(watching)
             .children(over)
             .child(list)
+            .children(subject.task().and_then(|id| self.handoff_card(id, cx)))
             .children(brief)
             .children(under)
             .children(self.chat_summary(subject, chat, cx))
@@ -2704,6 +2705,85 @@ impl Workspace {
         Some(panel)
     }
 
+    /// Task `id`'s handoff (`task_handoff`): one row, folded; the user's click opens its parts.
+    /// Another agent's words, drawn as text.
+    fn handoff_card(&self, id: ottospace_core::tasks::TaskId, cx: &mut Context<Self>) -> Option<Div> {
+        let card = ottospace_core::chat_page::handoff(&self.model, id)?;
+        let mut said = vec![format!("{} ago", card.age)];
+        said.splice(0..0, card.runner.clone());
+        if card.replaced > 0 {
+            said.push(format!("replaced {}", card.replaced));
+        }
+        let first = card.summary.lines().next().unwrap_or_default().to_string();
+        let row = div()
+            .id("handoff-row")
+            .relative()
+            .h(px(FOOT_ROW))
+            .px_3()
+            .flex()
+            .items_center()
+            .gap_1()
+            .min_w_0()
+            .cursor_pointer()
+            .text_xs()
+            .child(div().flex_none().text_color(rgb(theme::MUTED)).child("Handoff"))
+            .child(div().flex_none().child(format!("· {}", said.join(" · "))))
+            .children(
+                (!card.open).then(|| {
+                    div().flex_1().min_w_0().truncate().text_color(rgb(theme::MUTED)).child(format!("· {first}"))
+                }),
+            )
+            .child(div().flex_none().ml_auto().text_color(rgb(theme::MUTED)).child(if card.open {
+                "▾"
+            } else {
+                "▴"
+            }))
+            .child(self.controls.mark("talk:handoff-toggle"))
+            .tooltip(|_, cx| AnyView::from(cx.new(|_| Tooltip("Saved by the task's agent for the next runner".into()))))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.dispatch(Action::HandoffFold { id }, this.input, window, cx);
+                cx.notify();
+            }));
+        let labelled = |label: &str, items: &[String]| {
+            (!items.is_empty()).then(|| {
+                div()
+                    .flex()
+                    .gap_2()
+                    .child(div().flex_none().w(px(64.)).text_color(rgb(theme::MUTED)).child(label.to_string()))
+                    .child(div().flex_1().min_w_0().flex().flex_col().children(items.iter().map(|item| item.clone())))
+            })
+        };
+        let body = card.open.then(|| {
+            div()
+                .id("handoff-panel")
+                .flex_none()
+                .max_h(gpui::relative(0.5))
+                .overflow_y_scroll()
+                .px_3()
+                .pb_2()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .text_xs()
+                .children(labelled("Summary", std::slice::from_ref(&card.summary)))
+                .children(labelled("Decisions", &card.decisions))
+                .children(labelled("Open", &card.left))
+                .children(labelled("Verify", &card.verify))
+                .children(labelled("Files", &card.files))
+        });
+        Some(
+            div()
+                .flex_none()
+                .border_t_1()
+                .border_color(rgb(theme::BORDER))
+                .bg(rgb(theme::RAISED))
+                .text_color(rgb(theme::TEXT))
+                .occlude()
+                .child(row)
+                .children(body),
+        )
+    }
+
     /// The user's `act` on task `id`'s summary row.
     fn brief(
         &mut self,
@@ -3616,6 +3696,9 @@ impl Workspace {
                     "working": self.working_snapshot(&subject, chat),
                     // The summary row (`task_summaries`): pending, ready or failed, its links' kinds.
                     "summary": self.summary_snapshot(&subject),
+                    // The handoff card: whose, how many it replaced, open; never its words.
+                    "handoff": subject.task().and_then(|id| ottospace_core::chat_page::handoff(&self.model, id))
+                        .map(|h| serde_json::json!({ "runner": h.runner, "replaced": h.replaced, "open": h.open })),
                     // How much of the transcript is selected, never its text; whether it has the keys.
                     "selection": self.selection_snapshot(&subject),
                     "btw": crate::btw::snapshot(&self.model, &subject),
