@@ -374,8 +374,15 @@ impl Codex {
     /// An async question: a question card, its answer a message into the turn. A newer one
     /// replaces it. Codex waits meanwhile (`sleep` items) with its turn open.
     fn async_ask(&mut self, item: &Value, emit: &mut Vec<Event>) {
-        if RunnerId::Codex.spec().structured.asks.is_none() {
+        if RunnerId::Codex.spec().structured.asks.is_none()
+            || item["type"] != "agentMessage"
+            || item["delivery"] != "async"
+        {
             return;
+        }
+        // Codex asks again: the card waiting answers nothing now, even if this one is text alone.
+        if let Some(old) = self.ask.take() {
+            emit.push(Event::PermissionClosed { ticket: old });
         }
         let (Some(asked), Some(id)) = (async_questions(item), item["id"].as_str()) else { return };
         let mut payload = Payload::new();
@@ -400,9 +407,7 @@ impl Codex {
         let mut event = ask.event(ticket.clone());
         let Event::Permission { questions, .. } = &mut event else { return };
         *questions = shown;
-        if let Some(old) = self.ask.replace(ticket) {
-            emit.push(Event::PermissionClosed { ticket: old });
-        }
+        self.ask = Some(ticket);
         emit.push(event);
     }
 
@@ -575,13 +580,18 @@ fn item_completed(item: &Value, ours: bool, emit: &mut Vec<Event>) {
 
 /// An async question's (an `agentMessage` with `delivery: "async"`, codex-cli 0.179) questions:
 /// each `title` and its plain-string `options`. `None`: not one a card can show whole: none or
-/// too many, too many options, a text empty or too long, or two questions alike.
+/// too many, too many options, a text empty, too long or not drawn as it is, or two questions alike.
 fn async_questions(item: &Value) -> Option<Vec<(String, Vec<String>)>> {
     if item["type"] != "agentMessage" || item["delivery"] != "async" {
         return None;
     }
     let all = item["questions"].as_array().filter(|all| (1..=ask::MAX_QUESTIONS).contains(&all.len()))?;
-    let text = |v: &Value| v.as_str().filter(|t| !t.trim().is_empty() && t.len() <= MAX_DETAIL).map(str::to_string);
+    // Sent back as drawn: a text the card would draw otherwise (an escape, a hidden mark) is no card's.
+    let text = |v: &Value| {
+        let shown =
+            |t: &&str| !t.trim().is_empty() && t.len() <= MAX_DETAIL && ottospace_core::transcript::clean(t) == *t;
+        v.as_str().filter(shown).map(str::to_string)
+    };
     let read = |q: &Value| {
         let options: Vec<String> = match &q["options"] {
             Value::Null => Vec::new(),
@@ -720,7 +730,15 @@ impl Wire for Codex {
                     }
                     let text = match answer {
                         Answer::Questions(chosen) => answer_text(asked, &chosen)?,
-                        Answer::Deny { message } => message.unwrap_or_else(|| ask::DECLINED.to_string()),
+                        // The user's Esc. Any other deny is the shell's own (too many cards): no
+                        // words of the user's, so none go; Codex's question stays as its text.
+                        Answer::Deny { message } if message.as_deref() == Some(ask::DECLINED) => {
+                            ask::DECLINED.to_string()
+                        }
+                        Answer::Deny { .. } => {
+                            self.ask = None;
+                            return Ok(Vec::new());
+                        }
                         Answer::Allow => return Err(Refused("a question is answered with picks")),
                     };
                     self.ask = None;
@@ -872,6 +890,29 @@ mod tests {
         assert!(questions[0].options.is_empty(), "no options: Other… alone");
     }
 
+    /// Codex asks again with one no card can show: the card waiting goes, its answer no longer meant.
+    #[test]
+    fn a_newer_question_shown_as_text_closes_the_card_waiting() {
+        let mut codex = codex();
+        let first = ticket_of(&asking(&mut codex, colour()));
+        let item = json!({"type": "agentMessage", "id": "call_f", "text": "Size?", "delivery": "async",
+            "questions": [{"title": "Size?", "options": vec!["x"; ask::MAX_OPTIONS + 1]}]});
+        let out =
+            codex.read(&json!({"method": "item/completed", "params": {"item": item, "threadId": UUID}}).to_string());
+        assert!(matches!(&out.events[..], [Event::Text { .. }, Event::PermissionClosed { .. }]), "{out:?}");
+        let late = Input::Answer { ticket: first, answer: Answer::Questions(vec![pick(vec![0], None)]) };
+        assert!(codex.write(late).is_err());
+    }
+
+    /// The shell's own deny (too many cards at once) says nothing to Codex: no user spoke.
+    #[test]
+    fn a_deny_not_the_users_esc_sends_nothing() {
+        let mut codex = codex();
+        let ticket = ticket_of(&asking(&mut codex, colour()));
+        let shell = Answer::Deny { message: Some("Too many requests at once: ask again.".into()) };
+        assert_eq!(codex.write(Input::Answer { ticket, answer: shell }), Ok(vec![]));
+    }
+
     #[test]
     fn several_answers_go_as_a_line_each() {
         let asked = vec![("Colour?".to_string(), vec!["Blue".to_string(), "Green".into()]), ("Size?".into(), vec![])];
@@ -890,6 +931,7 @@ mod tests {
     fn an_async_question_no_card_can_show_is_text_alone() {
         let q = |title: &str, options: Value| json!({"title": title, "options": options});
         let many = Value::Array(vec![q("a?", json!(null)); ask::MAX_QUESTIONS + 1]);
+        let hidden = json!([q("a?", json!(["Redis", "\u{1b}[31mRedis\u{1b}[0m"]))]);
         let long = json!([q(&"a".repeat(MAX_DETAIL + 1), json!(null))]);
         let options = json!([q("a?", json!(vec!["x"; ask::MAX_OPTIONS + 1]))]);
         for bad in [
@@ -897,6 +939,7 @@ mod tests {
             many,
             long,
             options,
+            hidden,
             json!([q("a?", json!(null)), q("a?", json!(null))]),
             json!([q("", json!(null))]),
             json!([q("a?", json!([7]))]),
