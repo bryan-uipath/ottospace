@@ -1982,7 +1982,7 @@ fn rename_from_a_menu_beside_the_new_task_types_the_name() {
 }
 
 /// `task_rename`: a client names a task at once (an agent asked by voice), cut to 40
-/// characters; empty gives the title back; an unknown id is refused.
+/// characters; empty gives the title back; an unknown id or a dead pass is refused.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_client_renames_a_task() {
@@ -1997,6 +1997,11 @@ fn a_client_renames_a_task() {
     assert_eq!(t["name"], Value::Null, "{t}");
     let refused = otto.raw(&json!({"cmd": "task_rename", "id": 9, "name": "abc"}).to_string());
     assert_eq!((&refused["ok"], &refused["error"]), (&json!(false), &json!("no task 9")), "{refused}");
+    // A dead agent's pass renames nothing.
+    let stale = json!({"cmd": "task_rename", "id": 1, "name": "abc", "pass": "0".repeat(32)});
+    let refused = otto.raw(&stale.to_string());
+    assert_eq!(refused["error"], "this pass is no running agent's: no task renamed", "{refused}");
+    assert_eq!(otto.call(json!({"cmd": "state"}))["state"]["tasks"]["list"][0]["name"], Value::Null);
 }
 
 /// A right click on a task's row: Rename types its name in the row; ↵ keeps it, drawn with

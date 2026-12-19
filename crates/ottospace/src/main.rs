@@ -4174,7 +4174,14 @@ impl Workspace {
                 }
                 Request::TaskHold { id } => Some(Action::TaskHold { id }),
                 Request::TaskDismiss { id } => Some(Action::TaskDismiss { id }),
-                Request::TaskRename { id, name } => Some(Action::TaskName { id, name }),
+                // Any task's agent may rename any task (the user's spoken ask names another); a dead pass none.
+                Request::TaskRename { id, name } => match self.caller(pass.as_ref()) {
+                    Caller::Unknown => {
+                        failure = Some("this pass is no running agent's: no task renamed".into());
+                        None
+                    }
+                    Caller::Anyone | Caller::Task(_) => Some(Action::TaskName { id, name }),
+                },
                 Request::TaskList => {
                     self.dispatch(Action::Tick { now: now_ms() }, Origin::Socket, window, cx);
                     let _ = reply.send(serde_json::json!({ "ok": true, "inbox": self.inbox() }).to_string());
