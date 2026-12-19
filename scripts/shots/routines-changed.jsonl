@@ -1,0 +1,15 @@
+# A routine changed since armed (`routines` flag): the user arms a made-up cron, then its file is
+# edited. Its row shows ◐ and says "changed", not a time it will not fire at.
+{"env":{"OTTOSPACE_FEATURES":"routines"}}
+{"cmd":"split","kind":"empty"}
+{"cmd":"section","section":"routines"}
+{"until":"routines_bar.rows","len":2}
+{"settle":300}
+{"click":"routine-arm:0"}
+{"until":"routines_bar.rows.0.armed","is":"on"}
+{"write":"home/routines/made-up-standup.md","text":"---\nname: made-up-standup\nmodel: claude/opus@high\ntrigger:\n  cron: \"0 9 * * 1-5\"\n---\n\nMade-up standup notes, edited.\n"}
+{"write":"home/routines/made-up-sweep.md","text":"---\nname: made-up-sweep\nmodel: codex\ntrigger:\n  cron: \"0 18 * * *\"\n---\n\nMade-up sweep, edited.\n"}
+{"until":"routines_bar.rows.0.armed","is":"changed"}
+{"hover":"bar:pause"}
+{"settle":300}
+{"shot":"changed"}

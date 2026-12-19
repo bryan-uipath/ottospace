@@ -1916,7 +1916,7 @@ client's click, ↵ or label runs nothing.
 
 A cron routine's ○ arms it: it fires by itself, while ottospace runs, as its file is now. ● says
 armed (a click disarms it); ◐ says its file changed since (a run may edit its own instructions): it
-fires nothing, a click disarms it, and ○ then arms it as it is now. Arming records the whole file's SHA-256 in
+fires nothing (its row says `changed`, not its next time), a click disarms it, and ○ then arms it as it is now. Arming records the whole file's SHA-256 in
 `~/.ottospace/routines.json`, never in the routine file. A fire files its run and starts it as ▶
 does, in place: nothing is shown or focused, and what it needs of you it asks as any task does
 (see above for which runs ask). A fire waits for a read of the folder after its time (up to 30 s), so what runs
