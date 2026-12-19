@@ -370,6 +370,9 @@ pub struct Boxes {
     solid: Vec<u32>,
     glass: Vec<u32>,
     insets: Vec<(usize, [f32; 21])>,
+    /// Each changed building's roof, lit in its change's colour: seen from above when its
+    /// neighbours hide the inset at its foot.
+    roofs: Vec<(usize, [f32; 21])>,
 }
 
 impl Boxes {
@@ -415,6 +418,7 @@ impl Boxes {
             solid: Vec::new(),
             glass: Vec::new(),
             insets: Vec::new(),
+            roofs: Vec::new(),
         };
         // The ground is the grid's (`vs_grid`): no box.
         for (i, b) in scene.blocks.iter().enumerate().filter(|(_, b)| b.kind != Kind::Ground) {
@@ -444,6 +448,8 @@ impl Boxes {
                 let colour = file.status.colour();
                 let tint = (colour, ottospace_core::palette::dim(colour, 0xffffff));
                 boxes.insets.push((i, instance(&inset, delays[i], Some(tint), 1., b.min[1], None)));
+                let roof = Block { kind: Kind::Lit(colour), ..*b };
+                boxes.roofs.push((i, instance(&roof, delays[i], Some(tint), 1., b.min[1], None)));
             }
             // Its cap's colour on each part; its height where it stands (`placed`).
             let cap = scene.caps.get(i).copied().flatten().filter(|_| !changed(i)).map(|kind| {
@@ -983,6 +989,18 @@ impl Gpu {
             let px = height as f32 / (2. * (camera.fov / 2.).tan() * d.max(1e-6));
             legible(&mut inset, block, MIN_INSET_PX / px);
             (inset[4] > inset[1]).then_some(inset)
+        }));
+        // A roof on the building as it now stands, as thick as a cap and `MIN_INSET_PX` at the least.
+        perches.extend(boxes.roofs.iter().filter_map(|&(i, mut roof)| {
+            let block = &scene.blocks[i];
+            if !scene.is_shown(i) {
+                return None;
+            }
+            let d: f32 = (0..3).map(|k| (block.top()[k] - camera.eye[k]).powi(2)).sum::<f32>().sqrt();
+            let px = height as f32 / (2. * (camera.fov / 2.).tan() * d.max(1e-6));
+            let thick = cap(block).max(MIN_INSET_PX / px).min(block.max[1] - block.min[1]);
+            (roof[1], roof[4]) = (block.max[1] - thick, block.max[1]);
+            (roof[4] > roof[1]).then_some(roof)
         }));
         let solid_count = solid_count + perches.len() as u32;
         let data: Vec<f32> =

@@ -1433,10 +1433,7 @@ fn make(
         scene.caps = if key.kinds { city_kinds::caps(plan, &scene.blocks) } else { Vec::new() };
         Arc::new(Boxes::for_city(&scene, key.glass, plan, &key.changes, &layout.blocks))
     });
-    let tree = tree.unwrap_or_else(|| {
-        let tree = lod::Tree::new(plan, &layout.blocks);
-        Arc::new(if scene.changes.is_empty() { tree } else { tree.with_changes(&scene.changes) })
-    });
+    let tree = tree.unwrap_or_else(|| Arc::new(lod::Tree::new(plan, &layout.blocks)));
     // Its levels of detail for this camera: boxes too small on screen stand for their contents.
     let (now, fade) = (crate::loop_ms(), if key.calm { 0 } else { lod::FADE_MS });
     let camera = scene.camera.ok_or("no camera")?;
@@ -1734,7 +1731,7 @@ impl Drawn {
 }
 
 /// The changes layer as drawn (`review`), never a path: the change's files by kind, the buildings
-/// lit by kind, the closed boxes glowing for one, a point over each lit building's top (window
+/// lit by kind, the dots of those too small to see (`lod::Tree::change_dots`), a point over each lit building's top (window
 /// points, for a test's click) and the list's cursor's beam.
 fn changes(made: &Made, [x, y, w, h]: [f32; 4], cursor: Option<[f32; 4]>) -> serde_json::Value {
     use ottospace_core::review::Status;
@@ -1749,12 +1746,12 @@ fn changes(made: &Made, [x, y, w, h]: [f32; 4], cursor: Option<[f32; 4]>) -> ser
         })
         .collect();
     let drawn: Vec<Status> = lit.iter().map(|(s, _)| *s).collect();
-    let glows = (0..made.scene.blocks.len())
-        .filter(|i| made.scene.is_shown(*i) && made.scene.glows(*i).is_some_and(ottospace_core::review::change_colour))
-        .count();
+    let dots: Vec<serde_json::Value> = (made.tree.change_dots(&made.scene, [w, h]).iter())
+        .map(|d| serde_json::json!({ "kind": d.status, "at": [x + d.at[0] * w, y + d.at[1] * h], "files": d.files }))
+        .collect();
     let by = |of: &[Status]| serde_json::json!({ "added": count(of, Status::Added), "modified": count(of, Status::Modified), "renamed": count(of, Status::Renamed), "removed": count(of, Status::Removed) });
     serde_json::json!({
-        "listed": by(&listed), "lit": by(&drawn), "glows": glows,
+        "listed": by(&listed), "lit": by(&drawn), "dots": dots,
         "spots": lit.iter().map(|(s, at)| serde_json::json!({ "kind": s, "at": at })).collect::<Vec<_>>(),
         "cursor": cursor,
     })
@@ -3600,13 +3597,20 @@ fn paint(
         let (foot, end) = made.scene.beam_at(i, *height.get_or_init(|| made.scene.beam_height()))?;
         Some((to_window(foot)?, to_window(end)?))
     };
+    // The changes layer's dots: each changed file too small to see, or in a closed folder, at its
+    // own place (`lod::Tree::change_dots`); under the agents' beams. Merged ones a little larger.
+    for dot in made.tree.change_dots(&made.scene, [w, h]) {
+        let at = bounds.origin + point(px(dot.at[0] * w), px(dot.at[1] * h));
+        let r = 3. + (dot.files.min(4) - 1) as f32 * 0.5;
+        crate::dial::disc(window, at, r + 1., Hsla::from(rgb(theme::BACKGROUND)).opacity(0.8));
+        crate::dial::disc(window, at, r, Hsla::from(rgb(dot.status.colour())));
+    }
     // Each lit building's beam, steady and thin in its task's colour (a hovered one's over it).
     let mut lit_beams = Vec::new();
     for (i, block) in made.scene.blocks.iter().enumerate().filter(|(i, _)| made.scene.is_shown(*i)) {
-        // A lit file's, or a closed folder's standing for one (not one glowing for a change).
+        // A lit file's, or a closed folder's standing for one.
         let colour = match (block.kind, made.scene.glows(i)) {
-            (Kind::Lit(colour), _) => colour,
-            (_, Some(colour)) if !ottospace_core::review::change_colour(colour) => colour,
+            (Kind::Lit(colour), _) | (_, Some(colour)) => colour,
             _ => continue,
         };
         // An agent's place: its beam is in the picture (`city_gpu::perches`).

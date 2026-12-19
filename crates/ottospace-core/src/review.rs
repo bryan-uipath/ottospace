@@ -163,7 +163,7 @@ impl Status {
         }
     }
 
-    /// Which kind a closed folder glows in over others under it: added, then modified, then the rest.
+    /// Which kind a merged dot shows over others in it (`lod::Dot`): added, then modified, then the rest.
     pub fn strength(self) -> u8 {
         match self {
             Status::Added => 3,
@@ -172,11 +172,6 @@ impl Status {
             Status::Removed => 0,
         }
     }
-}
-
-/// Whether `colour` is one of the changes layer's: a closed folder glowing in it is no lit file.
-pub fn change_colour(colour: u32) -> bool {
-    [ADDED, MODIFIED, REMOVED].contains(&colour)
 }
 
 /// The changes layer's colours (`Status::colour`).

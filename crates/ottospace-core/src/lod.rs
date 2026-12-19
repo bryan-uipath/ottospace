@@ -6,7 +6,8 @@
 //! what it hides. Design: `docs/ai/code-city/zoom-detail.md`.
 
 use crate::atlas::Atlas;
-use crate::scene::{Block, Camera, Kind};
+use crate::review::Status;
+use crate::scene::{Block, Camera, Kind, Scene};
 
 /// A box opens when its children's lots would be this many pixels a side on screen, and closes
 /// again below `CLOSE_PX`: between the two it keeps its level (hysteresis).
@@ -17,6 +18,20 @@ pub const HOLD_MS: u64 = 300;
 /// A level change grows children out of (or sinks them into) their box over this long; at once
 /// under Reduce Motion.
 pub const FADE_MS: u64 = 200;
+/// A changed file's own highlight shows once its roof is this many points across on screen:
+/// smaller, or inside a closed box, it is a dot (`Tree::change_dots`).
+pub const DOT_HIDE_PT: f32 = 12.;
+/// Dots closer than this many points merge into one, the strongest change's.
+pub const DOT_MERGE_PT: f32 = 8.;
+
+/// A changed file, or several merged, too small to see: where (shares of the picture), the
+/// strongest change among them (`Status::strength`), and how many files.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Dot {
+    pub at: [f32; 2],
+    pub status: Status,
+    pub files: usize,
+}
 
 /// The ladder of a laid-out city: each box's parent (the box it stands in), and for each box
 /// with children what it needs to open and to stand for them closed.
@@ -30,8 +45,6 @@ pub struct Tree {
     merged: Vec<f32>,
     /// Closed, the colour of a lit leaf in it (the first), if any.
     lit: Vec<Option<u32>>,
-    /// Closed, the strongest change of the leaves in it (`with_changes`), if any.
-    changed: Vec<Option<crate::review::Status>>,
 }
 
 /// Each box's level: open or not, and when it last changed (ms; none: settled long ago).
@@ -87,26 +100,64 @@ impl Tree {
             }
         }
         let merged = (0..n).map(|i| if weight[i] > 0. { weighed[i] / weight[i] } else { 0. }).collect();
-        let changed = vec![None; n];
-        Tree { parent, child_side, centre, merged, lit, changed }
+        Tree { parent, child_side, centre, merged, lit }
     }
 
-    /// The tree with each box that has children glowing, closed, in the strongest change under it
-    /// (`review::Status::strength`), by block (`review::block_changes`); a lit leaf's colour first.
-    pub fn with_changes(mut self, changes: &[Option<crate::review::Status>]) -> Tree {
-        let n = self.parent.len();
-        let mut up: Vec<Option<crate::review::Status>> = vec![None; n];
-        // Children come after their parents: from the last, each hands its own up.
-        for i in (0..n).rev() {
-            let own = if self.child_side[i] > 0. { up[i] } else { changes.get(i).copied().flatten() };
-            if let (Some(p), Some(status)) = (self.parent[i], own)
-                && up[p].is_none_or(|was| was.strength() < status.strength())
+    /// The dots of `scene`'s changes (`Scene::changes`), the picture `size` points: one for each
+    /// changed file inside a closed box, or whose roof is under `DOT_HIDE_PT` across, at its
+    /// footprint's middle on the top of the box drawn for it; open and large enough, its own
+    /// highlight shows and it has none. Dots under `DOT_MERGE_PT` apart merge, strongest first.
+    /// The same file is at the same place open or closed: zooming never moves or drops one. Only
+    /// those in the picture.
+    pub fn change_dots(&self, scene: &Scene, size: [f32; 2]) -> Vec<Dot> {
+        let Some(camera) = scene.camera else { return Vec::new() };
+        let mut wanted: Vec<(Status, [f32; 2])> = Vec::new();
+        for (i, status) in scene.changes.iter().enumerate().filter_map(|(i, s)| Some((i, (*s)?))) {
+            let Some(b) = scene.blocks.get(i) else { continue };
+            let mut on = i;
+            while !scene.is_shown(on) {
+                let Some(p) = self.parent(on) else { break };
+                on = p;
+            }
+            if on == i
+                && let Some(face) = scene.outline(i)
             {
-                up[p] = Some(status);
+                let span = |k: usize, s: f32| {
+                    let (lo, hi) = face
+                        .iter()
+                        .map(|p| if k == 0 { p.0 } else { p.1 })
+                        .fold((1e9f32, -1e9f32), |(a, b), v| (a.min(v), b.max(v)));
+                    (hi - lo) * s
+                };
+                if span(0, size[0]).max(span(1, size[1])) >= DOT_HIDE_PT {
+                    continue;
+                }
+            }
+            let y = scene.blocks.get(on).map_or(b.max[1], |o| o.max[1]).max(b.max[1]);
+            let middle = [(b.min[0] + b.max[0]) / 2., y, (b.min[2] + b.max[2]) / 2.];
+            if let Some((x, y)) =
+                camera.project(middle).filter(|(x, y)| (0. ..=1.).contains(x) && (0. ..=1.).contains(y))
+            {
+                wanted.push((status, [x, y]));
             }
         }
-        self.changed = (0..n).map(|i| up[i].filter(|_| self.child_side[i] > 0.)).collect();
-        self
+        // Strongest first, so a merged dot is in its strongest change's colour.
+        wanted.sort_by_key(|(s, _)| std::cmp::Reverse(s.strength()));
+        let cell = |at: [f32; 2]| {
+            ((at[0] * size[0] / DOT_MERGE_PT).floor() as i64, (at[1] * size[1] / DOT_MERGE_PT).floor() as i64)
+        };
+        let mut cells: std::collections::HashMap<(i64, i64), usize> = Default::default();
+        let mut dots: Vec<Dot> = Vec::new();
+        for (status, at) in wanted {
+            match cells.entry(cell(at)) {
+                std::collections::hash_map::Entry::Occupied(e) => dots[*e.get()].files += 1,
+                std::collections::hash_map::Entry::Vacant(e) => {
+                    e.insert(dots.len());
+                    dots.push(Dot { at, status, files: 1 });
+                }
+            }
+        }
+        dots
     }
 
     /// The box `i` stands in, if any.
@@ -197,7 +248,7 @@ impl Tree {
             }
             blocks[i].max[1] = top;
             if open[i] < 1. {
-                glow[i] = self.lit[i].or(self.changed[i].map(crate::review::Status::colour));
+                glow[i] = self.lit[i];
             }
         }
         (shown, glow)
@@ -366,10 +417,11 @@ mod tests {
         assert!((0..blocks.len()).all(|i| blocks[i].kind == layout.blocks[i].kind));
     }
 
-    /// A closed box glows in the strongest change under it (added over modified); a lit file's
-    /// colour wins; a box with no change under it, none.
+    /// A changed file inside a closed box is a dot at its own place, and so is one too small to
+    /// see open; open and large enough it has none. Close dots merge, the strongest's colour; a
+    /// closed box never glows for a change.
     #[test]
-    fn a_closed_box_glows_in_the_strongest_change_under_it() {
+    fn a_changed_file_too_small_to_see_is_a_dot_at_its_own_place() {
         use crate::review::{Status, block_changes};
         let files: Vec<(String, u64)> = (0..400).map(|i| (format!("a/b{}/f{i}.rs", i % 4), 2000)).collect();
         let plan = atlas::atlas(&atlas::repo(&files));
@@ -388,17 +440,28 @@ mod tests {
             file("a/b1/f9.rs", Status::Added),
             file("a/b2/f6.rs", Status::Modified),
         ];
-        let changed = block_changes(&plan, &layout.blocks, &changes);
-        assert_eq!(changed.iter().flatten().count(), 3, "one building each");
-        let tree = Tree::new(&plan, &layout.blocks).with_changes(&changed);
-        let closed = Detail { open: vec![false; layout.blocks.len()], since: vec![None; layout.blocks.len()] };
-        let (_, glow) = tree.apply(&mut layout.blocks.clone(), &closed, 0, 0);
-        let plate = |id: &str| layout.blocks.iter().position(|b| b.place.is_some_and(|p| plan.places[p].id == id));
-        let glow_of = |id: &str| plate(id).and_then(|i| glow[i]);
-        assert_eq!((glow_of("a/b1"), glow_of("a/b2")), (Some(Status::Added.colour()), Some(Status::Modified.colour())));
-        assert_eq!((glow_of("a/b3"), glow_of("a")), (None, Some(Status::Added.colour())));
-        // Open, nothing glows.
-        let open = Detail { open: vec![true; layout.blocks.len()], since: vec![None; layout.blocks.len()] };
-        assert!(tree.apply(&mut layout.blocks.clone(), &open, 0, 0).1.iter().all(Option::is_none));
+        let tree = Tree::new(&plan, &layout.blocks);
+        let n = layout.blocks.len();
+        let dots = |open: bool, size: f32| {
+            let mut scene = layout.scene(&View::default());
+            scene.changes = block_changes(&plan, &scene.blocks, &changes);
+            let detail = Detail { open: vec![open; n], since: vec![None; n] };
+            let glow;
+            (scene.shown, glow) = tree.apply(&mut scene.blocks, &detail, 0, 0);
+            assert!(glow.iter().all(Option::is_none), "no glow for a change");
+            tree.change_dots(&scene, [size, size])
+        };
+        // Small on screen, open or closed: a dot each, at the same places.
+        let (closed, open) = (dots(false, 100.), dots(true, 100.));
+        let files_of = |d: &[Dot]| d.iter().map(|d| d.files).sum::<usize>();
+        assert_eq!((files_of(&closed), files_of(&open)), (3, 3));
+        for (a, b) in closed.iter().zip(&open) {
+            assert!((a.at[0] - b.at[0]).abs() < 0.02 && a.status == b.status, "{a:?} {b:?}");
+        }
+        // Large enough on screen, open: each file's own highlight, no dot.
+        assert!(dots(true, 100_000.).is_empty());
+        // Tiny: all in one dot, in the strongest change's colour.
+        let one = dots(false, 4.);
+        assert_eq!((one.len(), one[0].files, one[0].status), (1, 3, Status::Added));
     }
 }
