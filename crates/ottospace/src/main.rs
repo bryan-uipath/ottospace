@@ -3850,19 +3850,27 @@ impl Workspace {
                     failure = self.open_app(&name, axis, false, window, cx).err();
                     None
                 }
-                Request::Split { axis, kind } => {
+                Request::Split { pane: Some(pane), .. } if self.model.pane(pane).is_none() => {
+                    failure = Some(format!("no pane {pane}"));
+                    None
+                }
+                Request::Split { axis, kind, pane } => {
                     let kind = match kind {
                         PaneKind::Terminal => Kind::Terminal,
                         PaneKind::Empty => Kind::Empty,
                     };
-                    // A task's agent's opens in its workspace, never beside the user's pane in another.
-                    match self.model.file_owner(self.caller(pass.as_ref()), None) {
+                    // A task's agent's opens in its workspace, never beside the user's pane in another;
+                    // its `pane` must be there.
+                    match self.model.file_owner(self.caller(pass.as_ref()), pane) {
                         Err(why) => {
                             failure = Some(why);
                             None
                         }
-                        Ok(Some(owner)) => Some(Action::OpenOwned { kind, axis, cwd: None, owner }),
-                        Ok(None) => Some(Action::Split { axis, kind }),
+                        Ok(Some(owner)) => Some(Action::OpenOwned { kind, axis, beside: pane, cwd: None, owner }),
+                        Ok(None) => Some(match pane {
+                            Some(pane) => Action::SplitBeside { kind, axis, pane },
+                            None => Action::Split { axis, kind },
+                        }),
                     }
                 }
                 Request::Type { pane, text } => {
@@ -4148,7 +4156,9 @@ impl Workspace {
                         failure = Some(why);
                         None
                     }
-                    Ok(Some(owner)) => Some(Action::OpenOwned { kind: Kind::Terminal, axis, cwd: Some(path), owner }),
+                    Ok(Some(owner)) => {
+                        Some(Action::OpenOwned { kind: Kind::Terminal, axis, beside: None, cwd: Some(path), owner })
+                    }
                     Ok(None) => Some(Action::OpenRepo { path, axis }),
                 },
                 // Judged before the core: one line, absolute, and on disk a regular file (the

@@ -1278,7 +1278,14 @@ type Make = fn(&mut Gen) -> Action;
 const MAKERS: &[Make] = &[
     |g| Action::Split { axis: g.axis(), kind: g.kind() },
     |g| Action::Open { kind: g.kind(), axis: g.axis(), beside: g.rng.coin().then(|| g.pane()) },
-    |g| Action::OpenOwned { kind: g.kind(), axis: g.axis(), cwd: g.rng.coin().then(|| g.name(DIRS)), owner: g.task() },
+    |g| Action::OpenOwned {
+        kind: g.kind(),
+        axis: g.axis(),
+        beside: g.rng.coin().then(|| g.pane()),
+        cwd: g.rng.coin().then(|| g.name(DIRS)),
+        owner: g.task(),
+    },
+    |g| Action::SplitBeside { kind: g.kind(), axis: g.axis(), pane: g.pane() },
     |g| Action::Adopt { kind: g.kind(), beside: g.rng.coin().then(|| g.pane()), seen: None },
     |g| Action::Close { pane: g.rng.coin().then(|| g.pane()) },
     |g| Action::Focus { pane: g.pane() },
@@ -9665,7 +9672,8 @@ fn an_owned_empty_pane_takes_no_folder() {
         Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.into(),
         Action::EditSettings.into(),
         Action::TaskFromLine { line: "b".into(), known: Known::default(), open: false, body: None, by: None }.into(),
-        Action::OpenOwned { kind: Kind::Empty, axis: Axis::Down, cwd: Some("/w/x".into()), owner: 4 }.into(),
+        Action::OpenOwned { kind: Kind::Empty, axis: Axis::Down, beside: None, cwd: Some("/w/x".into()), owner: 4 }
+            .into(),
         Action::Fill { pane: 4, kind: Kind::Terminal }.sent_by(Origin::Socket),
     ])
     .unwrap();
@@ -14005,8 +14013,14 @@ fn seed_39_only_the_user_opens_a_past_session() {
 #[test]
 fn seed_270_a_filled_empty_pane_keeps_its_folder() {
     replay(&[
-        Action::OpenOwned { kind: Kind::Empty, axis: Axis::Down, cwd: Some("/Users/me/My Notes".into()), owner: 1 }
-            .into(),
+        Action::OpenOwned {
+            kind: Kind::Empty,
+            axis: Axis::Down,
+            beside: None,
+            cwd: Some("/Users/me/My Notes".into()),
+            owner: 1,
+        }
+        .into(),
         Action::Fill { pane: 2, kind: Kind::Terminal }.into(),
     ])
     .unwrap();
@@ -14020,7 +14034,14 @@ fn seed_840_an_open_onto_an_owned_empty_pane_keeps_its_folder() {
         Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.into(),
         Action::TaskFromLine { line: "flicker".into(), known: Known::default(), open: false, body: None, by: None }
             .into(),
-        Action::OpenOwned { kind: Kind::Empty, axis: Axis::Down, cwd: Some("/code/canvas".into()), owner: 1 }.into(),
+        Action::OpenOwned {
+            kind: Kind::Empty,
+            axis: Axis::Down,
+            beside: None,
+            cwd: Some("/code/canvas".into()),
+            owner: 1,
+        }
+        .into(),
         Action::Focus { pane: 2 }.into(),
         Action::Open { kind: Kind::Terminal, axis: Axis::Down, beside: None }.into(),
     ])

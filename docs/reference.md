@@ -1260,7 +1260,8 @@ opens **Copy path** and **Reveal in Finder**, and for a page **Open in browser**
 browser, outside the sandbox: its videos and scripts run there).
 
 A task's agent's `open_file`, `split` and `open_repo` open in that task's workspace: beside its
-conversation while it is on show; else there, behind, the workspace on show untouched, and the
+conversation while it is on show (`open_file`'s `beside` or `split`'s `pane` names another pane
+there instead); else there, behind, the workspace on show untouched, and the
 task's row says `opened` until you go there.
 
 - It reads only a regular file (no folder, device or pipe), at most 5 MB ("Too large"); "File not

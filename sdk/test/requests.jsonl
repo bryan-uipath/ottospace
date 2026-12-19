@@ -1,5 +1,5 @@
 {"cmd":"state"}
-{"cmd":"split","axis":"down","kind":"empty"}
+{"cmd":"split","axis":"down","kind":"empty","pane":1}
 {"cmd":"type","pane":1,"text":"ls\r"}
 {"cmd":"close","pane":1}
 {"cmd":"focus","pane":1}
