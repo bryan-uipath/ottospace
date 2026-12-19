@@ -687,7 +687,9 @@ fn arm_said(armed: Armed, paused: bool) -> &'static str {
     match armed {
         Armed::On if paused => "● armed, but all are paused: fires nothing until Resume. Click to disarm",
         Armed::On => "● armed: fires by itself while ottospace runs. Click to disarm",
-        Armed::Changed => "◐ file changed since armed: won't fire. Click to disarm, then ○ to arm it as it is now",
+        Armed::Changed => {
+            "◐ changed, so not armed: its file was edited after you armed it. Click, then ○ to arm it again"
+        }
         Armed::Off => "○ not armed: runs only by ▶. Click to arm it to fire by itself",
     }
 }
