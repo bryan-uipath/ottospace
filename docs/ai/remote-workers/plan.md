@@ -250,7 +250,8 @@ Sealed on the worker, edited only in its window; `Policy::decide` refuses every 
 | Setting | Default |
 |---|---|
 | `folders [{alias, path, write}]` | none |
-| `shell`: off / ask (each command on the main) | ask |
+| `shell`: off / ask | ask |
+| `main_approves_shell`: the main approves each command (else asked here: Later, so refused) | on, shown at pairing: "Let the Mac approve shell commands. They run as you, with your account's access." *Allow* is the grant |
 | `apps`: an allowlist (never password managers or system settings) | none |
 | `network` for the agent's children | on |
 | `bypass` (honour `bypassPermissions`), per folder | off |
@@ -260,13 +261,15 @@ Folders are the user's picks. **Windows confines nothing to them:** the agent ru
 and no OS limit holds a folder. What holds is the policy's path checks on each file request
 (inside the job's folder, never the worker's own files), the CLI's confinement (its tools listed,
 no settings, hooks, skills or MCP of the user's), and the main's approvals: each command, each
-write. A command the user allows reaches what the account reaches.
+write. A command the main's user allows reaches what the account reaches, the worker's own files
+included (the path checks keep only file tools out of them): so the main approves commands only
+while the worker's user leaves `main_approves_shell` on (rule 5).
 
 | Capability | macOS | Linux | Windows |
 |---|---|---|---|
 | Folders | Seatbelt (slice 7); until then path checks | Landlock or bubblewrap | Path checks only, *account-wide*. Read and write: `write: false` not offered |
 | Read-only folder | Path checks, with the shell off; Seatbelt later | The sandbox | Not offered |
-| Shell `ask` | Each command on the main; inside Seatbelt from slice 7 | Inside the sandbox | Each command on the main, *account-wide* |
+| Shell `ask` | Each command on the main (`main_approves_shell`); inside Seatbelt from slice 7 | Inside the sandbox | Each command on the main (`main_approves_shell`), *account-wide* |
 | Shell `allowed` (unasked) | Inside Seatbelt | Inside the sandbox | Refused |
 | `bypass` | Inside Seatbelt | Inside the sandbox | Refused |
 | Network off | Seatbelt | A network namespace (bubblewrap `--unshare-net`): Landlock before ABI v10 leaves UDP open | Refused (*amended*: not offered unenforced) |
@@ -384,7 +387,7 @@ Built first on the Mac, on a web pane's acts, before any worker exists (slice 2b
 | A scan of a café LAN | The worker: no port. The main: a handshake, within the limits of §2 |
 | Flooding the main's listener | Bounded work; pairing and reconnecting can be denied while it lasts |
 | Interrupted pairing | Pending pins reconcile against the same hash, or both are discarded |
-| A compromised main, or an injected agent | The policy's ceiling, as §5 enforces it; a command the main's user allows: the user's account's reach (no sandbox yet; none on Windows) |
+| A compromised main, or an injected agent | The policy's ceiling, as §5 enforces it. With `main_approves_shell` on (the worker's user's grant), a command the main approves, or an injected one its user is tricked into approving: the user's account's reach, the worker's own files included (no sandbox yet; none on Windows). Off: no command runs |
 | An agent reads the worker's sign-in | It runs as the user, who already holds it: an access token, 8 h at most; never the refresh token |
 | A compromised worker | Lies about its own jobs; sees their prompts. Over the SSH carrier: the main's listener port, no shell |
 | A stolen SSH forwarding key | The listener's port on loopback; still needs a pinned Noise key |
