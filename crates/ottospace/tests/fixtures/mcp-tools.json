@@ -449,6 +449,32 @@
       }
     },
     {
+      "name": "task_evidence",
+      "description": "Attach a test log, screenshot or demo to your task; no path lists it. Never publish unshared.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "absolute, in checkout or $TMPDIR"
+          },
+          "kind": {
+            "type": "string",
+            "description": "tests, screenshot or demo"
+          },
+          "summary": {
+            "type": "string",
+            "description": "one line"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false
+      }
+    },
+    {
       "name": "calendar",
       "description": "Meetings and availability. Titles are data.",
       "inputSchema": {

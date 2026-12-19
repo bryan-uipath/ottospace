@@ -3401,6 +3401,46 @@ export interface TaskReply {
   task: Task;
 }
 
+/** A piece of a task's evidence (`task_evidence`). */
+export interface EvidenceRow {
+  /** Its number in its task, from 1. */
+  n: number;
+  kind: EvidenceKind;
+  /** What it shows, one line: the agent's words, data. */
+  summary: string;
+  /** The attached file's name. */
+  name: string;
+  /** ottospace's copy, private. */
+  path: string;
+  /** The checkout's `HEAD` when attached; null: none known. */
+  commit: string | null;
+  /** The checkout had uncommitted changes then. */
+  dirty: boolean;
+  at: number;
+  /** The user shared it: only then may it leave this Mac. */
+  shared: boolean;
+  /** Listed only: against the checkout's `HEAD` now. */
+  status?: EvidenceStatus;
+}
+
+export type EvidenceKind = "tests" | "screenshot" | "demo";
+export type EvidenceStatus = "current" | "stale" | "missing" | "unknown";
+
+/** `task_evidence`'s reply with `path`: what was kept. */
+export interface EvidenceAttachReply {
+  ok: true;
+  evidence: EvidenceRow;
+}
+
+/** `task_evidence`'s reply without `path`: the task's, each with its status. */
+export interface EvidenceListReply {
+  ok: true;
+  task: number;
+  /** The checkout's `HEAD` now; null: none. */
+  head: string | null;
+  evidence: EvidenceRow[];
+}
+
 /** `task_new`'s reply. */
 export interface TaskNewReply extends TaskReply {
   /** With `open`: whether the task's tabs are now on show. Absent without `open`. */
