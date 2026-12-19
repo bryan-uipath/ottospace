@@ -1140,7 +1140,7 @@
     pressed = null;
     // Released on the button pressed, in the conversation pressed in.
     if (!b || !was || b.dataset.head !== was.id || was.of !== key || b.classList.contains("off")) return;
-    post(b.dataset.face ? { t: "head", id: was.id, face: b.dataset.face } : { t: "head", id: was.id });
+    post(b.dataset.face ? { t: "head", id: was.id, face: b.dataset.face } : { t: "head", id: was.id, cmd: e.metaKey });
   });
   headBox.addEventListener("click", e => { if (e.target.closest("[data-head]")) e.preventDefault(); });
 
@@ -1496,7 +1496,7 @@
     }
     if (act) return post({ t: act.dataset.act });
     if (q) return post({ t: "queue", id: +q.dataset.queue, edit: q.dataset.edit === "1" });
-    if (b) { const n = b.dataset.n; return post(n == null ? { t: "brief", do: b.dataset.brief } : { t: "brief", do: b.dataset.brief, n: +n }); }
+    if (b) { const n = b.dataset.n; return post(n == null ? { t: "brief", do: b.dataset.brief } : { t: "brief", do: b.dataset.brief, n: +n, cmd: e.metaKey }); }
     if (o) return post({ t: "offer", do: o.dataset.offer });
     if (img) return post({ t: "image_remove", image: img.dataset.image });
     if (t.closest(".field .text") && composer && composer.draft) {

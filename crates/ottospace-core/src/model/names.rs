@@ -326,9 +326,9 @@ impl Model {
                 let title = self.tasks.get(id).map(|task| task.title.as_str()).unwrap_or_default();
                 effects.push(Effect::CopyText { text: brief.markdown(title) });
             }
-            Act::Open(n) => {
+            Act::Open { n, browser } => {
                 if let Some(url) = self.brief_link(id, n) {
-                    effects.push(Effect::OpenWeb { url });
+                    self.link_open(url, None, browser, effects);
                 }
             }
             Act::Take(which) => self.suggestion_take(id, which),
@@ -771,7 +771,9 @@ pub(in crate::model) mod tests {
         let links = m.brief_links(id);
         let pr = Some("https://github.com/o/app/pull/1001".to_string());
         assert_eq!(links, [pr.clone(), Some("https://github.com/o/app/issues/1010".into()), None]);
-        let opened = m.update(Action::Brief { id, does: crate::summary::Act::Open(0) }.sent_by(Origin::User));
+        let opened = m.update(
+            Action::Brief { id, does: crate::summary::Act::Open { n: 0, browser: true } }.sent_by(Origin::User),
+        );
         assert_eq!(opened, [Effect::OpenWeb { url: pr.unwrap_or_default() }]);
         // Pushed to a fork: its pull request's repository numbers them.
         let upstream = crate::prs::Pr { url: Some("https://github.com/org/app/pull/7".into()), ..Default::default() };
@@ -824,7 +826,9 @@ pub(in crate::model) mod tests {
             [Some(ours.into()), None, None, None],
             "#7 is in two repositories; an issue and `#+1129` none"
         );
-        let opened = m.update(Action::Brief { id, does: crate::summary::Act::Open(0) }.sent_by(Origin::User));
+        let opened = m.update(
+            Action::Brief { id, does: crate::summary::Act::Open { n: 0, browser: true } }.sent_by(Origin::User),
+        );
         assert_eq!(opened, [Effect::OpenWeb { url: ours.into() }]);
         // `web` unlisted: #7 is `app`'s alone.
         m.update(Action::SetRepos { repos: vec![repo("/code/app")] }.sent_by(Origin::System));
@@ -862,7 +866,10 @@ pub(in crate::model) mod tests {
         summarized(&mut m, id, item, &answer, &["made-up.atlassian.net"], Origin::System);
         assert!(m.brief_open(id), "a new brief comes open");
         for origin in [Origin::Socket, Origin::System] {
-            assert!(act(&mut m, Act::Open(1), origin).is_empty() && act(&mut m, Act::Copy, origin).is_empty());
+            assert!(
+                act(&mut m, Act::Open { n: 1, browser: true }, origin).is_empty()
+                    && act(&mut m, Act::Copy, origin).is_empty()
+            );
             act(&mut m, Act::Toggle, origin);
             assert!(m.brief_open(id), "a client folds none");
         }
@@ -870,11 +877,20 @@ pub(in crate::model) mod tests {
         assert!(!m.brief_open(id), "the user folds it");
         act(&mut m, Act::Toggle, Origin::User);
         assert!(m.brief_open(id));
-        assert_eq!(act(&mut m, Act::Open(1), Origin::User), [Effect::OpenWeb { url: JIRA.into() }]);
-        assert!(act(&mut m, Act::Open(7), Origin::User).is_empty());
+        assert_eq!(
+            act(&mut m, Act::Open { n: 1, browser: true }, Origin::User),
+            [Effect::OpenWeb { url: JIRA.into() }]
+        );
+        // A plain click: a web pane on it.
+        let pane = act(&mut m, Act::Open { n: 1, browser: false }, Origin::User);
+        assert!(!pane.contains(&Effect::OpenWeb { url: JIRA.into() }), "{pane:?}");
+        assert!(m.panes.iter().any(|p| matches!(&p.kind, crate::model::Kind::Web { url, .. } if url == JIRA)));
+        assert!(act(&mut m, Act::Open { n: 7, browser: true }, Origin::User).is_empty());
         // The host taken out of the settings: its link is text now, opened or copied.
         hosts(&mut m, "");
-        assert!(act(&mut m, Act::Open(1), Origin::User).is_empty() && m.brief_link(id, 1).is_none());
+        assert!(
+            act(&mut m, Act::Open { n: 1, browser: true }, Origin::User).is_empty() && m.brief_link(id, 1).is_none()
+        );
         let copied = act(&mut m, Act::Copy, Origin::User);
         let [Effect::CopyText { text }] = &copied[..] else { panic!("{copied:?}") };
         assert!(text.contains(&format!(r"[\#12]({PR})")) && text.contains("- APP-4") && !text.contains(JIRA), "{text}");

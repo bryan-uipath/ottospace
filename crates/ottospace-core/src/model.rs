@@ -1257,9 +1257,11 @@ pub enum Action {
         prs: Vec<crate::prs::Pr>,
         branches: Vec<crate::prs::Branch>,
     },
-    /// The user's click on a row's pull request: its link opens in the browser.
+    /// The user's click on a row's pull request: its link opens in a web pane, with `browser` (⌘)
+    /// the browser.
     PrOpen {
         path: String,
+        browser: bool,
     },
     /// The user's choice of web pane `pane`'s profile in its header (none: the default; a new
     /// name makes one). Its page opens again there.
@@ -8578,10 +8580,12 @@ impl Model {
                     self.prs.push((repo, prs, branches));
                 }
             }
-            Action::PrOpen { path } => {
+            Action::PrOpen { path, browser } => {
                 let pr = self.checkout_pr(&path).or_else(|| self.checkout_merged(&path));
-                if let Some(url) = pr.and_then(crate::prs::Pr::link) {
-                    effects.push(Effect::OpenPr { url: url.to_string() });
+                match pr.and_then(crate::prs::Pr::link).map(str::to_string) {
+                    Some(url) if browser => effects.push(Effect::OpenPr { url }),
+                    Some(url) => self.link_open(url, None, false, effects),
+                    None => {}
                 }
             }
             Action::WebNew { axis } => self.web_new(axis, effects),
@@ -16514,7 +16518,7 @@ mod tests {
             Action::SetPrs { repo: text(), prs: Vec::new(), branches: Vec::new() },
             Action::SetHeads { heads: Vec::new(), at: 0, calm: false },
             Action::CitySmall { panes: vec![1] },
-            Action::PrOpen { path: text() },
+            Action::PrOpen { path: text(), browser: false },
             Action::WebProfile { pane: 1, profile: Some(text()) },
             Action::CookieImportOpen { pane: 1 },
             Action::CookieImportListed { id: 1, sources: Vec::new(), source: 0, sites: vec![text()], pane_site: None },
@@ -26165,9 +26169,14 @@ mod tests {
         m.update(set.sent_by(Origin::System));
         assert_eq!(m.checkout_pr("/code/app-2").map(|pr| pr.number), Some(7));
         assert_eq!(m.checkout_pr("/code/elsewhere"), None);
-        let open = |path: &str| Action::PrOpen { path: path.into() };
+        let open = |path: &str| Action::PrOpen { path: path.into(), browser: true };
         assert_eq!(m.refusal(&open("/code/app-2"), Origin::Socket), Some(crate::prs::USERS_ALONE));
         assert_eq!(m.update(open("/code/app-2")), [Effect::OpenPr { url: "https://github.com/o/app/pull/7".into() }]);
+        // A plain click: a web pane on it, not the browser.
+        let pane = m.update(Action::PrOpen { path: "/code/app-2".into(), browser: false });
+        assert!(!pane.iter().any(|e| matches!(e, Effect::OpenPr { .. } | Effect::OpenWeb { .. })), "{pane:?}");
+        let web = Kind::Web { url: "https://github.com/o/app/pull/7".into(), profile: None };
+        assert!(m.panes.iter().any(|p| p.kind == web));
         // A link that is not a plain GitHub pull request's never opens.
         assert_eq!(m.update(open("/code/app")), []);
         // Switched to another branch since the read: not that pull request's row any more.
@@ -26209,7 +26218,7 @@ mod tests {
         // Merged, none open: its row's mark, and the user's click opens it.
         m.update(read(Vec::new(), vec![pr(5, "MERGED")]).sent_by(Origin::System));
         assert_eq!(m.checkout_merged("/code/app-2").map(|pr| pr.number), Some(5));
-        let open = Action::PrOpen { path: "/code/app-2".into() };
+        let open = Action::PrOpen { path: "/code/app-2".into(), browser: true };
         assert_eq!(m.update(open.clone()), [Effect::OpenPr { url: "https://github.com/o/app/pull/5".into() }]);
         // A new one open on the branch: that one is the row's, and none merged.
         m.update(read(vec![pr(9, "OPEN")], vec![pr(5, "MERGED"), pr(9, "OPEN")]).sent_by(Origin::System));

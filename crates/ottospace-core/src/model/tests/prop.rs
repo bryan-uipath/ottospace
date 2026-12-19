@@ -1533,7 +1533,7 @@ const MAKERS: &[Make] = &[
         });
         Action::SetPrs { repo: g.repo_path(), branches: branches.collect(), prs: g.prs() }
     },
-    |g| Action::PrOpen { path: g.repo_path() },
+    |g| Action::PrOpen { path: g.repo_path(), browser: g.rng.coin() },
     |g| {
         let names = [None, Some("work".to_string()), Some("default".to_string()), Some("Not a name!".to_string())];
         Action::WebProfile { pane: g.pane(), profile: g.rng.pick(&names) }
@@ -3093,7 +3093,14 @@ const MAKERS: &[Make] = &[
         use crate::summary::Act;
         let takes = [Act::Take(None), Act::Take(Some(0)), Act::Take(Some(2)), Act::Take(Some(3))];
         let take = g.rng.pick(&takes);
-        let does = g.rng.pick(&[Act::Toggle, Act::Refresh, Act::Copy, Act::Open(0), Act::Open(3), take]);
+        let does = g.rng.pick(&[
+            Act::Toggle,
+            Act::Refresh,
+            Act::Copy,
+            Act::Open { n: 0, browser: true },
+            Act::Open { n: 3, browser: false },
+            take,
+        ]);
         // Mostly the shown composer's task, whose suggestion a take may fill.
         let shown = g.m.shown_draft_chat().and_then(|chat| chat.subject.task());
         let id = shown.filter(|_| g.rng.coin()).unwrap_or_else(|| g.task());
@@ -8370,7 +8377,7 @@ impl Run {
                     let popped = user && matches!(action, Action::WebPopOut { .. });
                     // A brief's link: the user's click on one it kept, checked.
                     let briefed = user
-                        && matches!(&action, Action::Brief { id, does: crate::summary::Act::Open(n) } if m.brief_link(*id, *n).as_ref() == Some(url));
+                        && matches!(&action, Action::Brief { id, does: crate::summary::Act::Open { n, .. } } if m.brief_link(*id, *n).as_ref() == Some(url));
                     ensure!(link || popped || briefed, "{origin:?}'s {action:?} opened {url}");
                     let web = matches!(crate::links::target(url, None), Some(crate::links::Target::Web(_)));
                     ensure!(web, "{url} is opened");
@@ -9650,10 +9657,10 @@ fn every_action_can_be_written_as_code() {
             assert!(!written.contains("UNKNOWN::"), "{written}");
         }
     }
-    let brief = Action::Brief { id: 1, does: crate::summary::Act::Open(2) };
+    let brief = Action::Brief { id: 1, does: crate::summary::Act::Open { n: 2, browser: true } };
     assert_eq!(
         code(&brief.sent_by(Origin::User)),
-        "Action::Brief { id: 1, does: crate::summary::Act::Open(2) }.sent_by(Origin::User)"
+        "Action::Brief { id: 1, does: crate::summary::Act::Open { n: 2, browser: true } }.sent_by(Origin::User)"
     );
     let wants =
         Action::PaneWants { pane: 1, content: [f32::NAN, 600.], outer: [406., f32::NEG_INFINITY], window: [1e9, 0.] };

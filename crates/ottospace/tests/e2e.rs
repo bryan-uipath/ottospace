@@ -3306,17 +3306,19 @@ fn a_worktrees_pull_request_is_marked_from_a_stand_in_gh_and_only_the_users_clic
         (&task["pr"]["number"], &task["pr"]["look"], &task["fact"], &task["glyph"]),
         (&json!(12), &json!("ready"), &Value::Null, &json!("pr"))
     );
-    // Under the pointer the row's words show left of the mark: the user's click opens the pull request.
+    // Under the pointer the row's words show left of the mark: the user's ⌘-click opens the pull request
+    // in the browser.
     let mark = format!("task-pr:1:{}", dir("app-ready"));
     let frame = otto.wait_for("the task row's mark drawn", |o| o.control_opt(&mark));
     let [x, y] = at(frame, 0.5, 0.5);
     otto.call(json!({"cmd": "mouse", "action": "move", "x": x, "y": y, "as": "user"}));
-    assert_eq!(otto.user_click(at(frame, 0.5, 0.5))["counts"]["pr_opens"], 1);
+    let cmd_click = |o: &Otto, frame| click_with(o, at(frame, 0.5, 0.5), &["cmd"], true);
+    assert_eq!(cmd_click(&otto, frame)["counts"]["pr_opens"], 1);
     otto.user_click(at(otto.control("task:1"), 0.3, 0.3));
     let mark = format!("talk-pr:{}", dir("app-ready"));
     let frame = otto.wait_for("the chat's pull request", |o| o.control_opt(&mark));
     assert_eq!(otto.click(at(frame, 0.5, 0.5), 1)["counts"]["pr_opens"], 1);
-    assert_eq!(otto.user_click(at(frame, 0.5, 0.5))["counts"]["pr_opens"], 2);
+    assert_eq!(cmd_click(&otto, frame)["counts"]["pr_opens"], 2);
     otto.call(json!({"cmd": "section", "section": "repos", "as": "user"}));
     let marked = |o: &Otto| {
         let s = o.drawn();
@@ -3353,11 +3355,14 @@ fn a_worktrees_pull_request_is_marked_from_a_stand_in_gh_and_only_the_users_clic
     // Then each linked worktree's branch, all its pull requests: whether a done one has merged.
     let head = "pr list --head ready --state all --limit 30 --json number,state,headRefName,";
     assert!(argv.contains(head), "{argv}");
-    // A client's click on the mark opens nothing; the user's opens its link.
+    // A client's click on the mark opens nothing; the user's ⌘-click the browser, a plain click a web pane.
     let mark = format!("repo-pr:{}", dir("app-ready"));
     let frame = otto.control(&mark);
     assert_eq!(otto.click(at(frame, 0.5, 0.5), 1)["counts"]["pr_opens"], 2);
-    assert_eq!(otto.user_click(at(frame, 0.5, 0.5))["counts"]["pr_opens"], 3);
+    assert_eq!(cmd_click(&otto, frame)["counts"]["pr_opens"], 3);
+    let reply = otto.user_click(at(frame, 0.5, 0.5));
+    let webs = reply["state"]["panes"].as_array().unwrap().iter().filter(|p| p["kind"]["type"] == "web").count();
+    assert_eq!((webs, &reply["counts"]["pr_opens"]), (1, &json!(3)), "a plain click: a web pane");
     drop(otto);
     // Tabs in panes: the top row's header marks it, after the task's title; its pane says it no more.
     let tabs_home = user_folder("prs-tabs", &settings);
@@ -17787,7 +17792,7 @@ fn without_a_browser_the_cookie_import_reads_no_chrome() {
     ];
     let env: Vec<(String, String)> = env.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
     let otto = launch_env("cookie-import-lite", &env);
-    let page = click_with(&otto, printed_link(&otto), &["cmd", "shift"], true)["state"]["focused"].as_u64().unwrap();
+    let page = click_with(&otto, printed_link(&otto), &["cmd"], true)["state"]["focused"].as_u64().unwrap();
     otto.user_click(at(otto.control(&format!("slot-dots:{page}")), 0.5, 0.5));
     otto.user_click(at(otto.control("row-menu:0"), 0.5, 0.5));
     let dialog = otto.wait_for("the refusal", |o| {
@@ -18699,10 +18704,18 @@ fn the_page_brief_comes_open_folds_on_the_users_click_and_its_suggestion_is_take
     let folded_at = otto.wait_for("the row moved", |o| o.control_opt("talk:brief-toggle").filter(|r| *r != open_at));
     otto.user_click(middle(folded_at));
     otto.wait_for("the brief open", |o| (page_foot(o)["brief"]["open"] == true).then_some(()));
-    // Its link opens; Copy puts it on the clipboard.
+    // Its link opens in a web pane; Copy puts it on the clipboard.
     let link = otto.wait_for("its link", |o| o.control_opt("talk:brief-link:0"));
     otto.user_click(middle(link));
-    otto.wait_for("the link opened", |o| (now(o)["counts"]["link_opens"] == 1).then_some(()));
+    let web = |o: &Otto| {
+        o.call(json!({"cmd": "state"}))["state"]["panes"]
+            .as_array()?
+            .iter()
+            .any(|p| p["kind"]["type"] == "web")
+            .then_some(())
+    };
+    otto.wait_for("the link's web pane", web);
+    assert_eq!(now(&otto)["counts"]["link_opens"], 0, "not the browser");
     otto.user_click(middle(otto.control("talk:brief-copy")));
     let copied = otto.wait_for("copied", |o| now(o)["copied"].as_str().map(str::to_string));
     assert!(copied.contains("Made-up fix done"), "{copied}");
@@ -25221,43 +25234,43 @@ fn click_with(otto: &Otto, on: [f64; 2], modifiers: &[&str], user: bool) -> Valu
     otto.call(event("up"))
 }
 
-/// A URL a terminal printed opens on the user's ⌘-click alone: a plain click selects, and a
-/// client's ⌘-click opens nothing. A test run opens no browser; it counts.
+/// A URL a terminal printed opens in the browser on the user's ⌘⇧-click alone: a plain click
+/// selects, and a client's ⌘⇧-click opens nothing. A test run opens no browser; it counts.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
-fn a_cmd_click_on_a_terminal_link_opens_it_for_the_user_alone() {
+fn a_cmd_shift_click_on_a_terminal_link_opens_the_browser_for_the_user_alone() {
     let otto = Otto::launch("term-links");
     let on = printed_link(&otto);
     let click =
         |modifiers: &[&str], user: bool| click_with(&otto, on, modifiers, user)["counts"]["link_opens"].as_u64();
     assert_eq!(click(&[], true), Some(0), "a plain click");
-    assert_eq!(click(&["cmd"], false), Some(0), "a client's ⌘-click");
-    assert_eq!(click(&["cmd"], true), Some(1), "the user's ⌘-click");
+    assert_eq!(click(&["cmd", "shift"], false), Some(0), "a client's ⌘⇧-click");
+    assert_eq!(click(&["cmd", "shift"], true), Some(1), "the user's ⌘⇧-click");
 }
 
-/// The user's ⌘⇧-click on a terminal's link opens it in a web pane beside, and
-/// ⌘-click in the browser; a client's opens nothing. Its URL is not in the state: the title is the
+/// The user's ⌘-click on a terminal's link opens it in a web pane beside, and
+/// ⌘⇧-click in the browser; a client's opens nothing. Its URL is not in the state: the title is the
 /// host. Clicked again, its pane is focused. A test run starts no browser: the pane says so.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
-fn with_web_panes_a_cmd_shift_click_on_a_terminal_link_opens_a_web_pane() {
+fn with_web_panes_a_cmd_click_on_a_terminal_link_opens_a_web_pane() {
     let otto = Otto::launch("web-pane");
     let on = printed_link(&otto);
     let webs = |reply: &Value| -> Vec<Value> {
         let panes = reply["state"]["panes"].as_array().unwrap();
         panes.iter().filter(|p| p["kind"]["type"] == "web").map(|p| p["kind"].clone()).collect()
     };
-    assert_eq!(webs(&click_with(&otto, on, &["cmd", "shift"], false)), Vec::<Value>::new(), "a client's click");
-    // ⌘ alone: the browser, no pane.
-    let reply = click_with(&otto, on, &["cmd"], true);
-    assert_eq!((webs(&reply).len(), reply["counts"]["link_opens"].as_u64()), (0, Some(1)), "⌘: the browser");
+    assert_eq!(webs(&click_with(&otto, on, &["cmd"], false)), Vec::<Value>::new(), "a client's click");
+    // ⌘⇧: the browser, no pane.
     let reply = click_with(&otto, on, &["cmd", "shift"], true);
+    assert_eq!((webs(&reply).len(), reply["counts"]["link_opens"].as_u64()), (0, Some(1)), "⌘⇧: the browser");
+    let reply = click_with(&otto, on, &["cmd"], true);
     assert_eq!(webs(&reply), [json!({"type": "web"})]);
     assert_eq!(reply["counts"]["link_opens"].as_u64(), Some(1), "not in the browser");
     assert_eq!(otto.drawn()["titles"]["2"], "example.com");
     // Again: its pane is focused, not a second opened.
     otto.call(json!({"cmd": "focus", "pane": 1}));
-    let reply = click_with(&otto, on, &["cmd", "shift"], true);
+    let reply = click_with(&otto, on, &["cmd"], true);
     assert_eq!((webs(&reply).len(), reply["state"]["focused"].as_u64()), (1, Some(2)));
 }
 
@@ -31083,10 +31096,10 @@ fn a_task_that_needs_you_is_briefed_once_at_its_chats_foot_and_its_needs_is_its_
     let open = now(&otto);
     assert_eq!(summary(&open)["open"], true, "a client's click");
     assert_eq!(texts(&open), texts(&pending), "the transcript moved");
-    // Its checked link opens in the browser; Copy puts it on the clipboard as Markdown.
+    // Its checked link opens in the browser on ⌘-click; Copy puts it on the clipboard as Markdown.
     otto.click(middle(otto.control("talk:brief-link:0")), 1);
     assert_eq!(now(&otto)["counts"]["link_opens"], 0, "a client's click");
-    otto.user_click(middle(otto.control("talk:brief-link:0")));
+    click_with(&otto, middle(otto.control("talk:brief-link:0")), &["cmd"], true);
     assert_eq!(now(&otto)["counts"]["link_opens"], 1);
     otto.user_click(middle(otto.control("talk:brief-copy")));
     let copied = now(&otto)["copied"].as_str().unwrap_or_default().to_string();
