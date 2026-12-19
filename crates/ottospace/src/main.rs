@@ -4294,6 +4294,47 @@ impl Workspace {
                     }
                     continue;
                 }
+                Request::TaskHandoff { summary, decisions, open, verify, files } => {
+                    let Caller::Task(id) = self.caller(pass.as_ref()) else {
+                        let _ = reply.send(control::error("task_handoff requires a live task pass"));
+                        continue;
+                    };
+                    let given = ottospace_core::handoff::Given { summary, decisions, open, verify, files };
+                    let given = match given.checked() {
+                        Ok(given) => given,
+                        Err(why) => {
+                            let _ = reply.send(control::error(&why));
+                            continue;
+                        }
+                    };
+                    let at = now_ms();
+                    self.dispatch(Action::TaskHandoff { id, given: Box::new(given), at }, Origin::Socket, window, cx);
+                    let saved = self.model.tasks.get(id).and_then(|task| task.handoff.as_ref()).filter(|h| h.at == at);
+                    let _ = reply.send(match saved {
+                        Some(h) => serde_json::json!({ "ok": true, "handoff": h.seen() }).to_string(),
+                        None => control::error(&format!("task {id}: no handoff saved")),
+                    });
+                    continue;
+                }
+                Request::Handoff { id } => {
+                    let message = match self.model.handoff_task(id, self.caller(pass.as_ref())) {
+                        Err(why) => control::error(why),
+                        Ok(id) => match self.model.tasks.get(id) {
+                            None => control::error(&format!("no task {id}")),
+                            Some(task) => {
+                                let handoff = task.handoff.as_ref().map(|h| {
+                                    let mut read = serde_json::json!(h);
+                                    read["untrusted"] = true.into();
+                                    read["warning"] = ottospace_core::handoff::WARNING.into();
+                                    read
+                                });
+                                serde_json::json!({ "ok": true, "task": id, "handoff": handoff }).to_string()
+                            }
+                        },
+                    };
+                    let _ = reply.send(message);
+                    continue;
+                }
                 Request::TaskBrief { id, tab } => {
                     let caller = self.caller(pass.as_ref());
                     let _ = reply.send(self.serve_brief(id, caller, tab));

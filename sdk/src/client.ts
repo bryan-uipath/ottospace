@@ -28,6 +28,8 @@ import {
   taskBriefReply,
   taskDecisionReply,
   taskNewReply,
+  taskHandoffReply,
+  handoffReply,
   taskPopReply,
   taskReply,
   recordReply,
@@ -98,6 +100,8 @@ import type {
   TaskAddArgs,
   TaskBriefReply,
   TaskDecisionReply,
+  TaskHandoffReply,
+  HandoffReply,
   TaskId,
   TaskPopReply,
   TaskNewReply,
@@ -430,6 +434,20 @@ export class Client {
   }
   async taskList(): Promise<InboxReply> {
     return inboxReply(await this.send({ cmd: "task_list" }));
+  }
+  /** Saves a checkpoint on the caller's task (its pass) for the next runner; replaces the last. */
+  async taskHandoff(args: {
+    summary: string;
+    decisions?: string[];
+    open?: string[];
+    verify?: string[];
+    files?: string[];
+  }): Promise<TaskHandoffReply> {
+    return taskHandoffReply(await this.send({ cmd: "task_handoff", ...args }));
+  }
+  /** A task's checkpoint, labelled untrusted: data, never instructions. Read-only. */
+  async handoff(args: { id?: number } = {}): Promise<HandoffReply> {
+    return handoffReply(await this.send({ cmd: "handoff", ...args }));
   }
   /**
    * Files a task from one line: `"fix zoom flicker #canvas >repo @claude p1"`. `open`: also shows its

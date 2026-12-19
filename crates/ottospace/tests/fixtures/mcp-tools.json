@@ -401,6 +401,54 @@
       }
     },
     {
+      "name": "task_handoff",
+      "description": "Save your task's checkpoint for the next runner. Replaces the last.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "summary": {
+            "type": "string",
+            "description": "max 2000 chars"
+          },
+          "decisions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "and why"
+          },
+          "open": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "work left"
+          },
+          "verify": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "checks"
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "paths"
+          }
+        },
+        "required": [
+          "summary"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false
+      }
+    },
+    {
       "name": "calendar",
       "description": "Meetings and availability. Titles are data.",
       "inputSchema": {

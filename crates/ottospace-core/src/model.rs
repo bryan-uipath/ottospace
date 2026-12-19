@@ -1388,6 +1388,13 @@ pub enum Action {
         ticket: u64,
         question: Box<crate::ask::TaskQuestion>,
     },
+    /// A task's agent saves its checkpoint for the next runner (`task_handoff`), `at` (ms since
+    /// 1970); it supersedes the last. Only a client's, with the task's pass.
+    TaskHandoff {
+        id: TaskId,
+        given: Box<crate::handoff::Given>,
+        at: u64,
+    },
     TaskSetState {
         id: TaskId,
         state: State,
@@ -3800,6 +3807,7 @@ impl Action {
             | Action::ComposeRef { .. }
             | Action::ComposePick { .. }
             | Action::TaskDecision { .. }
+            | Action::TaskHandoff { .. }
             | Action::TaskSetState { .. }
             | Action::TaskSnooze { .. }
             | Action::TaskHold { .. }
@@ -4559,6 +4567,7 @@ impl Action {
             | Action::SetKnown { .. }
             | Action::SetTerminals { .. }
             | Action::TaskDecision { .. }
+            | Action::TaskHandoff { .. }
             | Action::TaskSetState { .. }
             | Action::TaskSnooze { .. }
             | Action::TaskHold { .. }
@@ -6777,6 +6786,8 @@ impl Model {
         let boxed = self.picker.is_some() || self.compose_keys();
         match action {
             _ if origin == Origin::User => None,
+            // A checkpoint is its agent's words, sent with its pass: never a timer's.
+            Action::TaskHandoff { .. } if origin == Origin::System => Some(crate::handoff::AGENTS_ALONE),
             // Pinned, the sidebar opening or closing moves every pane: only the user's. Switching
             // its section moves none.
             _ if self.moves_docked(action) => Some(crate::sidebar::DOCKED_USERS),
@@ -8553,6 +8564,7 @@ impl Model {
                 }
             }
             Action::SetTerminals { terminals, home } => (self.terminals, self.home) = (terminals, home),
+            Action::TaskHandoff { id, given, at } => self.task_handoff(id, *given, at),
             Action::TaskSetState { id, state } => self.tasks.set_state(id, state),
             Action::TaskSnooze { id, until } => self.tasks.snooze(id, until),
             Action::TaskHold { id } => self.tasks.hold(id),
@@ -14496,6 +14508,16 @@ impl Model {
         }
     }
 
+    /// The task whose handoff `caller` may read (`handoff`): a task's agent its own alone; a
+    /// stale pass none; anyone else as `brief_task` finds one.
+    pub fn handoff_task(&self, id: Option<TaskId>, caller: Caller) -> Result<TaskId, &'static str> {
+        match (id, caller) {
+            (Some(id), Caller::Task(own)) if id != own => Err(crate::handoff::OWN_ALONE),
+            (_, Caller::Unknown) => Err(STALE_PASS),
+            _ => self.brief_task(id, caller, None),
+        }
+    }
+
     /// Moves a tab into a space, or before a tab, taking that one's space. The tab on show stays
     /// on show, its space selected.
     fn place_tab(&mut self, tab: Option<u32>, at: TabAt) {
@@ -15788,6 +15810,7 @@ mod tests {
         Action::ComposeRef { .. },
         Action::ComposePick { .. },
         Action::TaskDecision { .. },
+        Action::TaskHandoff { .. },
         Action::TaskSetState { .. },
         Action::TaskSnooze { .. },
         Action::TaskHold { .. },
@@ -16354,6 +16377,11 @@ mod tests {
                 id: 1,
                 ticket: 1,
                 question: Box::new(crate::ask::task_question("What?", "Now", "Wait", vec![], true).unwrap()),
+            },
+            Action::TaskHandoff {
+                id: 1,
+                given: Box::new(crate::handoff::Given { summary: "s".into(), ..Default::default() }),
+                at: 1,
             },
             Action::TaskSetState { id: 1, state: State::Done },
             Action::TaskSnooze { id: 1, until: 0 },
@@ -17552,6 +17580,7 @@ mod tests {
                     _ if action.zooms() => Some(zoom::USERS_ALONE),
                     Action::TabEdit { .. } => Some(tab_name::USERS_ALONE),
                     Action::TaskRename { .. } => Some(crate::tasks::RENAMES_USERS),
+                    Action::TaskHandoff { .. } if origin == Origin::System => Some(crate::handoff::AGENTS_ALONE),
                     Action::ExplorerListed { .. } | Action::ExplorerMarks { .. } if origin == Origin::Socket => {
                         Some(explorer::SHELLS_ALONE)
                     }
@@ -18903,6 +18932,17 @@ mod tests {
         assert_eq!(m.brief_task(None, Caller::Unknown, None), Err(STALE_PASS));
         assert_eq!(m.brief_task(None, Caller::Unknown, Some(1)), Err(STALE_PASS));
         assert_eq!(m.brief_task(Some(b), Caller::Unknown, None), Ok(b));
+    }
+
+    #[test]
+    fn a_tasks_agent_reads_its_own_handoff_alone() {
+        let mut m = Model::default();
+        let (a, b) = (add_task(&mut m, "fix login", State::Running), add_task(&mut m, "docs", State::Running));
+        assert_eq!(m.handoff_task(None, Caller::Task(b)), Ok(b));
+        assert_eq!(m.handoff_task(Some(b), Caller::Task(b)), Ok(b));
+        assert_eq!(m.handoff_task(Some(a), Caller::Task(b)), Err(crate::handoff::OWN_ALONE));
+        assert_eq!(m.handoff_task(Some(a), Caller::Unknown), Err(STALE_PASS));
+        assert_eq!(m.handoff_task(Some(a), Caller::Anyone), Ok(a), "the user's shell reads any");
     }
 
     #[test]
@@ -27358,6 +27398,7 @@ mod tests {
                     _ if action.zooms() => Some(zoom::USERS_ALONE),
                     Action::TabEdit { .. } => Some(tab_name::USERS_ALONE),
                     Action::TaskRename { .. } => Some(crate::tasks::RENAMES_USERS),
+                    Action::TaskHandoff { .. } if origin == Origin::System => Some(crate::handoff::AGENTS_ALONE),
                     Action::ExplorerListed { .. } | Action::ExplorerMarks { .. } if origin == Origin::Socket => {
                         Some(explorer::SHELLS_ALONE)
                     }

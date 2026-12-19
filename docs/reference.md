@@ -2381,7 +2381,10 @@ topic `settings`: the [Settings](#settings) table), and `settings_propose` (one 
 only keys of how things look and group, listed in `settings`' `proposable`: never `features`,
 `agent_mode`, a folder, `repos`, `windows`, `developer` or a runner's command or model), and `task_new` (a follow-up task
 filed in the inbox from a line and a `body`, captured: its agent is not started, nothing takes focus; the task keeps
-`filed_by`, and its own agent is told its words are that agent's, not the user's), each one socket request on the
+`filed_by`, and its own agent is told its words are that agent's, not the user's), and `task_handoff` (a checkpoint on
+its own task for the next runner, Claude Code or Codex: a summary, decisions, open work, how to verify, files; it
+replaces the last, is kept in the task's file over a restart, and is read back with the socket's `handoff`, labelled
+untrusted; the state has only when, whose and how many it replaced), each one socket request on the
 socket's terms (a task's agent's pass, agent mode's grants; with a task's pass, `capture` and
 `wait` read only that task's workspace's terminals). Its instructions are that guidance,
 with its tools. ottospace gives it to the agent of every task it starts, for that run

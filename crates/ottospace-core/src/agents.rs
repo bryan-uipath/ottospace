@@ -474,6 +474,8 @@ pub fn mcp_args(runner: RunnerId, server: &McpServer) -> Vec<String> {
                 format!("{}=86400", key("tool_timeout_sec")),
                 format!(r#"{}="approve""#, key("tools.task_decision.approval_mode")),
                 format!(r#"{}="approve""#, key("tools.pane_focus.approval_mode")),
+                // Its own task's checkpoint, saved before a turn ends: never a prompt.
+                format!(r#"{}="approve""#, key("tools.task_handoff.approval_mode")),
             ];
             set.extend(env.iter().map(|(name, value)| format!("{}={}", key(&format!("env.{name}")), toml(value))));
             set.into_iter().flat_map(|one| ["-c".to_string(), one]).collect()
@@ -714,11 +716,13 @@ fn has_tools(runner: RunnerId, served: bool) -> bool {
 }
 
 /// The tools `ottospace mcp` serves, read-only but `settings_propose` (a card, nothing written),
-/// `open_file` (a pane), `task_decision` (a question) and `task_new` (a captured task).
-pub const MCP_TOOLS: [&str; 15] = [
+/// `open_file` (a pane), `task_decision` (a question), `task_new` (a captured task) and
+/// `task_handoff` (its own task's checkpoint).
+pub const MCP_TOOLS: [&str; 16] = [
     "workspace",
     "open_file",
     "task_new",
+    "task_handoff",
     "app_read",
     "app_look",
     "capture",
@@ -1116,6 +1120,7 @@ mod tests {
                 "mcp_servers.ottospace_task.tool_timeout_sec=86400",
                 r#"mcp_servers.ottospace_task.tools.task_decision.approval_mode="approve""#,
                 r#"mcp_servers.ottospace_task.tools.pane_focus.approval_mode="approve""#,
+                r#"mcp_servers.ottospace_task.tools.task_handoff.approval_mode="approve""#,
                 r#"mcp_servers.ottospace_task.env.OTTOSPACE_SOCKET="/tmp/a\"b/ottospace.sock""#,
                 r#"mcp_servers.ottospace_task.env.OTTOSPACE_TASK_PASS_FILE="/tmp/ottospace.sock.passes/7""#,
             ]

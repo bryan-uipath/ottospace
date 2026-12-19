@@ -931,6 +931,7 @@ impl Gen<'_> {
             images: Vec::new(),
             created: self.rng.coin().then(|| self.time()),
             session: self.rng.one_in(4).then(|| self.link()),
+            handoff: None,
             refs: Vec::new(),
             title_generated: self.rng.one_in(4),
             name: self.rng.one_in(4).then(|| self.name(WORDS)),
@@ -1619,6 +1620,16 @@ const MAKERS: &[Make] = &[
         id: g.task(),
         ticket: 12,
         question: Box::new(crate::ask::task_question("What?", "Now", "Wait", vec![], true).unwrap()),
+    },
+    |g| Action::TaskHandoff {
+        id: g.task(),
+        // Now and then empty: saves nothing.
+        given: Box::new(crate::handoff::Given {
+            summary: g.rng.pick(&["", "s", "done\nnext"]).into(),
+            open: g.names(WORDS, 2),
+            ..Default::default()
+        }),
+        at: g.time(),
     },
     |g| Action::TaskSetState { id: g.task(), state: g.state() },
     |g| Action::TaskSnooze { id: g.task(), until: g.time() },
@@ -7101,9 +7112,10 @@ impl Run {
             if kinds_before.iter().any(|(id, kind)| *id == pane.id && *kind == Kind::Terminal) {
                 continue;
             }
-            // Filled, an empty pane keeps the folder the step that made it named (`OpenOwned`).
+            // Filled (by `Fill`, or an `Open` onto it), an empty pane keeps the folder the step
+            // that made it named (`OpenOwned`).
             let kept = empty_before.iter().any(|(id, cwd)| *id == pane.id && pane.cwd.as_ref() == Some(cwd));
-            if matches!(action, Action::Fill { .. }) && kept {
+            if kept {
                 continue;
             }
             let tab = m.tab_of(pane.id).and_then(|id| m.tabs.iter().find(|tab| tab.id == id));
@@ -9002,6 +9014,16 @@ fn code(sent: &Envelope) -> String {
         let (task, n, p) = (subject_code(task), text.len(), plain.len());
         return format!(
             "Action::BtwAnswered {{ task: {task}, id: {id}, text: Text::new(&\"x\".repeat({n})), plain: Text::new(&\"x\".repeat({p})), synthetic: {synthetic} }}.sent_by(Origin::{:?})",
+            sent.origin
+        );
+    }
+    // A handoff as the maker makes it: a summary and open items.
+    if let Action::TaskHandoff { id, given, at } = &sent.action {
+        let open: Vec<String> = given.open.iter().map(|item| format!("{item:?}.into()")).collect();
+        return format!(
+            "Action::TaskHandoff {{ id: {id}, given: Box::new(crate::handoff::Given {{ summary: {:?}.into(), open: vec![{}], ..Default::default() }}), at: {at} }}.sent_by(Origin::{:?})",
+            given.summary,
+            open.join(", "),
             sent.origin
         );
     }
@@ -13885,6 +13907,21 @@ fn seed_270_a_filled_empty_pane_keeps_its_folder() {
         Action::OpenOwned { kind: Kind::Empty, axis: Axis::Down, cwd: Some("/Users/me/My Notes".into()), owner: 1 }
             .into(),
         Action::Fill { pane: 2, kind: Kind::Terminal }.into(),
+    ])
+    .unwrap();
+}
+
+/// An `Open` onto a focused empty pane a task's agent opened in its folder fills it there, as a
+/// `Fill` does: the check knew only `Fill` (seed 840).
+#[test]
+fn seed_840_an_open_onto_an_owned_empty_pane_keeps_its_folder() {
+    replay(&[
+        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.into(),
+        Action::TaskFromLine { line: "flicker".into(), known: Known::default(), open: false, body: None, by: None }
+            .into(),
+        Action::OpenOwned { kind: Kind::Empty, axis: Axis::Down, cwd: Some("/code/canvas".into()), owner: 1 }.into(),
+        Action::Focus { pane: 2 }.into(),
+        Action::Open { kind: Kind::Terminal, axis: Axis::Down, beside: None }.into(),
     ])
     .unwrap();
 }

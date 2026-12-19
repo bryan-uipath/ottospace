@@ -370,6 +370,16 @@ impl Model {
         }
     }
 
+    /// Saves `given` as task `id`'s handoff, superseding its last, with its runner's name. A
+    /// handoff that fails its checks, or a task that is gone, saves nothing.
+    pub(crate) fn task_handoff(&mut self, id: crate::tasks::TaskId, given: crate::handoff::Given, at: u64) {
+        let Ok(given) = given.checked() else { return };
+        let runner = self.runner_of(&Subject::Task(id)).map(|runner| runner.name().to_string());
+        if let Some(task) = self.tasks.list.iter_mut().find(|task| task.id == id) {
+            task.handoff = Some(crate::handoff::Handoff::over(task.handoff.as_ref(), given, at, runner));
+        }
+    }
+
     /// The runner a conversation's agent is or would be: its session's, else its `@agent`'s.
     pub fn runner_of(&self, subject: &Subject) -> Option<RunnerId> {
         match subject {
@@ -2967,6 +2977,32 @@ pub(in crate::model) mod tests {
         let effects = m.update(Action::DecisionsAsk { task: id, ticket: 4, act: Act::Submit });
         assert!(effects.iter().any(|e| matches!(e, Effect::AgentAnswer { allow: false, .. })));
         assert_eq!(m.focused, Some(panes[0]));
+    }
+
+    #[test]
+    fn a_handoff_is_its_tasks_alone_supersedes_the_last_and_survives_its_file() {
+        use crate::handoff::Given;
+        let mut m = two_live();
+        let (one, two) = (first(&m).task().unwrap(), second(&m).task().unwrap());
+        let given = |summary: &str| Given { summary: summary.into(), open: vec!["ship it".into()], ..Given::default() };
+        let save = |id, summary, at| Action::TaskHandoff { id, given: Box::new(given(summary)), at };
+        m.update(save(two, "first", 5).sent_by(Origin::System));
+        assert!(m.tasks.get(two).unwrap().handoff.is_none(), "an agent's words, never a timer's");
+        m.update(save(two, "first", 5).sent_by(Origin::Socket));
+        m.update(save(two, "second", 9).sent_by(Origin::Socket));
+        m.update(save(two, " ", 11).sent_by(Origin::Socket));
+        let task = m.tasks.get(two).unwrap();
+        let handoff = task.handoff.as_ref().unwrap();
+        assert_eq!((handoff.given.summary.as_str(), handoff.at, handoff.replaced), ("second", 9, 1));
+        assert!(handoff.runner.is_some());
+        assert!(m.tasks.get(one).unwrap().handoff.is_none(), "another task's is untouched");
+        // The state has when, whose and how many; never the words. The file has them, and reads back.
+        let state = serde_json::to_string(task).unwrap();
+        assert!(state.contains(r#""handoff":{"at":9,"#) && !state.contains("second") && !state.contains("ship it"));
+        let read: crate::tasks::Task = serde_json::from_value(task.file_json()).unwrap();
+        assert_eq!(&read, task);
+        let from_state: crate::tasks::Task = serde_json::from_str(&state).unwrap();
+        assert!(from_state.handoff.is_none(), "a state's copy brings no words back");
     }
 
     #[test]

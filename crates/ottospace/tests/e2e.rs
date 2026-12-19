@@ -20710,6 +20710,69 @@ fn a_task_decision_answers_only_its_agent_and_only_on_user_input() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// `task_handoff` saves a checkpoint on the task its pass names alone; a second replaces the
+/// first; another task's agent neither reads nor writes it; the words are never in the state; it
+/// outlives a restart.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_handoff_is_its_tasks_own_replaces_the_last_and_outlives_a_restart() {
+    let (root, record, env) = native_setup("handoff", &[], &[("FAKE_SAY_PASS", "1")]);
+    let otto = launch_env("handoff", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "first >app"}));
+    otto.call(json!({"cmd": "task_new", "line": "second >app"}));
+    let file = record.join("pass");
+    let pass_of = |o: &Otto, task: u64| -> String {
+        let _ = std::fs::remove_file(&file);
+        o.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+        o.start_task(task);
+        o.wait_for("its pass", |_| {
+            std::fs::read_to_string(&file).ok().filter(|t| t.ends_with('\n')).map(|t| t.trim().to_string())
+        })
+    };
+    let (one, two) = (pass_of(&otto, 1), pass_of(&otto, 2));
+    let save = |pass: &str, summary: &str| {
+        otto.raw(
+            &json!({"cmd": "task_handoff", "pass": pass, "summary": summary, "open": ["write docs-7f3a"],
+            "verify": ["cargo test"], "files": ["src/a.rs"]})
+            .to_string(),
+        )
+    };
+    assert_eq!(otto.raw(&json!({"cmd": "task_handoff", "summary": "no pass"}).to_string())["ok"], false);
+    assert_eq!(save(&one, " ")["ok"], false, "a summary is needed");
+    assert_eq!(save(&one, "first try")["handoff"]["replaced"], 0);
+    let saved = save(&one, "tests pass-7f3a");
+    assert_eq!((&saved["handoff"]["replaced"], &saved["handoff"]["runner"]), (&json!(1), &json!("claude")));
+    // Task 2's agent reads none of task 1's; its own has none yet.
+    let read = |pass: Option<&str>, id: u64| {
+        let mut line = json!({"cmd": "handoff", "id": id});
+        if let Some(pass) = pass {
+            line["pass"] = json!(pass);
+        }
+        otto.raw(&line.to_string())
+    };
+    assert_eq!(read(Some(&two), 1)["ok"], false);
+    assert_eq!(read(Some(&two), 2)["handoff"], Value::Null);
+    let mine = read(Some(&one), 1);
+    assert_eq!((&mine["handoff"]["summary"], &mine["handoff"]["untrusted"]), (&json!("tests pass-7f3a"), &json!(true)));
+    let state = otto.call(json!({"cmd": "state"})).to_string();
+    assert!(!state.contains("7f3a"), "the words are never in the state");
+    let tasks = otto.call(json!({"cmd": "state"}))["state"]["tasks"]["list"].clone();
+    assert_eq!(tasks[0]["handoff"]["replaced"], 1);
+    assert!(tasks[1]["handoff"].is_null());
+    drop(otto);
+    // Kept in the task's file: read back after a restart, by the user's shell (no pass).
+    let otto = launch_env("handoff-again", &env);
+    let again = otto.call(json!({"cmd": "handoff", "id": 1}));
+    assert_eq!(
+        (&again["handoff"]["summary"], &again["handoff"]["open"]),
+        (&json!("tests pass-7f3a"), &json!(["write docs-7f3a"]))
+    );
+    assert_eq!(again["handoff"]["replaced"], 1);
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// `ottospace mcp`, driven by a stand-in client over its stdio: the task's agent's pass (its
 /// file) makes `workspace` that task's; an app pane at Off answers with the fix (choose See), one
 /// at See or more is read (a test run hosts no window: "no window"); a terminal of another

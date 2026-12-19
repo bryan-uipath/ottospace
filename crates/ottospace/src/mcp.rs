@@ -3,8 +3,9 @@
 //! sent as `ottospace ctl` sends it (the task's pass attached), and its reply is the tool's
 //! result. Every call is the socket's (`Origin::Socket`); nothing the socket refuses becomes
 //! possible. Read-only tools but the web pane's acts, on agent mode's terms, `open_file`, a
-//! pane beside the user's, `task_decision`, a question card, and `task_new`, a captured task
-//! in the inbox (no agent started, no focus taken): no `type` to a terminal, no keys to ottospace, nothing that closes.
+//! pane beside the user's, `task_decision`, a question card, `task_new`, a captured task
+//! in the inbox (no agent started, no focus taken), and `task_handoff`, its own task's checkpoint:
+//! no `type` to a terminal, no keys to ottospace, nothing that closes.
 
 use std::io::{BufRead, Write};
 use std::path::Path;
@@ -28,7 +29,7 @@ struct Tool {
 const PANE: (&str, &str, &str, bool) = ("pane", "integer", "", true);
 const REF: (&str, &str, &str, bool) = ("ref", "integer", "", true);
 
-const TOOLS: [Tool; 21] = [
+const TOOLS: [Tool; 22] = [
     Tool {
         name: "city_focus",
         about: "Frame a city after Allow local tour.",
@@ -145,6 +146,18 @@ const TOOLS: [Tool; 21] = [
         args: &[
             ("line", "string", "title and tags, at most 500 characters", true),
             ("body", "string", "details its agent is asked after the title", false),
+        ],
+    },
+    Tool {
+        name: "task_handoff",
+        about: "Save your task's checkpoint for the next runner. Replaces the last.",
+        cmd: Some("task_handoff"),
+        args: &[
+            ("summary", "string", "max 2000 chars", true),
+            ("decisions", "array", "and why", false),
+            ("open", "array", "work left", false),
+            ("verify", "array", "checks", false),
+            ("files", "array", "paths", false),
         ],
     },
     Tool {
@@ -290,8 +303,8 @@ fn tools() -> Vec<Value> {
             "name": tool.name,
             "description": tool.about,
             "inputSchema": { "type": "object", "properties": properties, "required": required, "additionalProperties": false },
-            // A proposal, a pane opened or a task filed: no read, the user sees it.
-            "annotations": { "readOnlyHint": !tool.cmd.is_some_and(|cmd| matches!(cmd, "settings_propose" | "open_file" | "task_new" | "task_decision" | "pane_focus") || ottospace_core::agents::MCP_ACTS.contains(&cmd)) },
+            // A proposal, a pane opened, a task filed or a handoff saved: no read, the user sees it.
+            "annotations": { "readOnlyHint": !tool.cmd.is_some_and(|cmd| matches!(cmd, "settings_propose" | "open_file" | "task_new" | "task_handoff" | "task_decision" | "pane_focus") || ottospace_core::agents::MCP_ACTS.contains(&cmd)) },
         })
     };
     TOOLS.iter().map(tool).collect()
@@ -583,6 +596,26 @@ mod tests {
         assert_eq!(sent[0], first);
     }
 
+    /// `task_handoff` sends its parts with the task's pass; a list of other than strings, or no
+    /// summary, never reaches the socket.
+    #[test]
+    fn task_handoff_sends_its_parts_with_the_pass() {
+        let (_dir, socket, lines) =
+            fake("handoff", |_| json!({ "ok": true, "handoff": { "at": 5, "runner": "codex", "replaced": 0 } }));
+        let parts = json!({ "summary": "tests pass", "open": ["docs"], "files": ["src/a.rs"] });
+        let calls = [
+            tool(1, "task_handoff", parts.clone()),
+            tool(2, "task_handoff", json!({ "summary": "x", "open": [1] })),
+            tool(3, "task_handoff", json!({ "open": ["docs"] })),
+        ];
+        let replies = talk(&socket, Some(PASS), &calls);
+        let errors: Vec<&Value> = (1..=3).map(|id| &of(&replies, id)["result"]["isError"]).collect();
+        assert_eq!(errors, [&json!(false), &json!(true), &json!(true)]);
+        let sent: Vec<Value> = lines.try_iter().collect();
+        let want = json!({ "cmd": "task_handoff", "summary": "tests pass", "open": ["docs"], "files": ["src/a.rs"], "pass": PASS });
+        assert_eq!(sent, [want]);
+    }
+
     /// An argument a tool does not name never reaches the socket (not `pass`), nor one of another
     /// type (a null pane would be the focused one), nor a call missing one it needs.
     #[test]
@@ -691,6 +724,6 @@ mod tests {
         }
         assert_eq!(std::fs::read_to_string(&path).unwrap_or_default(), list, "UPDATE_FIXTURE=1 cargo test mcp");
         let compact = json!({ "tools": tools() }).to_string();
-        assert!(compact.len() < 7200, "{} bytes of tool definitions", compact.len());
+        assert!(compact.len() < 7800, "{} bytes of tool definitions", compact.len());
     }
 }
