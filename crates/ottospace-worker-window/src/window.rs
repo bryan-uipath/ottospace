@@ -1,7 +1,10 @@
 //! The window: one view, refreshed from the worker twice a second.
 
 use std::io::{BufRead, BufReader};
+#[cfg(unix)]
 use std::os::unix::process::CommandExt;
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{self, Receiver};
@@ -34,7 +37,7 @@ fn ask(req: &Req) -> Asked {
 
 /// `ottospace-worker` beside this binary; never one found on `PATH`, which another could plant.
 fn worker() -> std::io::Result<PathBuf> {
-    Ok(std::env::current_exe()?.with_file_name("ottospace-worker"))
+    Ok(std::env::current_exe()?.with_file_name(format!("ottospace-worker{}", std::env::consts::EXE_SUFFIX)))
 }
 
 /// An alias for a folder: its name as the policy takes one (`is_alias`), unique. `.config` →
@@ -196,8 +199,12 @@ impl Panel {
         if let Ok(log) = log {
             command.stdout(log.try_clone().map_or(Stdio::null(), Stdio::from)).stderr(Stdio::from(log));
         }
-        // Its own group: it outlives this window.
+        // Its own group: it outlives this window. Windows: and no console window
+        // (`CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW`).
+        #[cfg(unix)]
         command.process_group(0);
+        #[cfg(windows)]
+        command.creation_flags(0x0000_0200 | 0x0800_0000);
         command.spawn()
     }
 

@@ -1,27 +1,42 @@
-//! The local control socket, `<worker home>/control.sock` (the folder is 0700): `status`, `stop`,
-//! `forget` and `policy` reach a running worker through it, one JSON line each way. With no worker
-//! running, `forget` and `policy` change the files themselves, and `forget` ends what the journal
-//! says still runs.
+//! The local control socket, `<worker home>/control.sock` (the folder is 0700; on Windows a named
+//! pipe, `pipe.rs`): `status`, `stop`, `forget` and `policy` reach a running worker through it, one
+//! JSON line each way. With no worker running, `forget` and `policy` change the files themselves,
+//! and `forget` ends what the journal says still runs.
 
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::{UnixListener, UnixStream};
+#[cfg(unix)]
+use std::os::unix::net::{UnixListener, UnixStream as Stream};
 use std::sync::mpsc::{self, Sender};
 
 use ottospace_worker_core::Origin;
 pub(crate) use ottospace_worker_core::control::{Reply, Req};
 use ottospace_worker_core::policy::{Host, Policy};
 
-use crate::client::{self, Asked, SOCKET};
+#[cfg(unix)]
+use crate::client::SOCKET;
+use crate::client::{self, Asked};
 use crate::home::{self, Home};
 use crate::{journal, paths};
 
+#[cfg(windows)]
+type Stream = std::fs::File;
+
 /// Serves the socket: each request goes to the loop, its reply back.
 pub(crate) fn serve(home: &Home, tx: Sender<crate::run::In>) -> Result<(), String> {
-    let path = home.path(SOCKET);
-    let _ = std::fs::remove_file(&path);
-    let listener = UnixListener::bind(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    #[cfg(unix)]
+    let listener = {
+        let path = home.path(SOCKET);
+        let _ = std::fs::remove_file(&path);
+        UnixListener::bind(&path).map_err(|e| format!("{}: {e}", path.display()))?
+    };
+    #[cfg(windows)]
+    let listener = crate::pipe::Listener::new(home)?;
     std::thread::spawn(move || {
-        for stream in listener.incoming().flatten() {
+        #[cfg(unix)]
+        let incoming = listener.incoming().flatten();
+        #[cfg(windows)]
+        let incoming = listener;
+        for stream in incoming {
             let tx = tx.clone();
             std::thread::spawn(move || answer(stream, &tx));
         }
@@ -29,7 +44,7 @@ pub(crate) fn serve(home: &Home, tx: Sender<crate::run::In>) -> Result<(), Strin
     Ok(())
 }
 
-fn answer(stream: UnixStream, tx: &Sender<crate::run::In>) {
+fn answer(stream: Stream, tx: &Sender<crate::run::In>) {
     let mut line = String::new();
     let Ok(mut writer) = stream.try_clone() else { return };
     if BufReader::new(stream).read_line(&mut line).is_err() {
@@ -44,6 +59,9 @@ fn answer(stream: UnixStream, tx: &Sender<crate::run::In>) {
         Err(e) => Reply::err(format!("not a request: {e}")),
     };
     let _ = writeln!(writer, "{}", serde_json::to_string(&reply).unwrap_or_default());
+    // A pipe's end closed before its client read would lose the reply: wait until it has.
+    #[cfg(windows)]
+    let _ = writer.sync_all();
 }
 
 /// The running worker's reply; `None` if none runs.
