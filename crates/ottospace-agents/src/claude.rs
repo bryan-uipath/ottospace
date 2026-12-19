@@ -538,7 +538,13 @@ fn payload(tool: &str, input: &Value, blocked: &Value) -> (Payload, String) {
 
 /// When the window that refuses turns resets (ms since 1970): a `unifiedWindows` entry whose
 /// `status` is not `allowed*`, else the whole info's if it is `rejected`. `resetsAt`: seconds.
+/// None while overage pays for turns (`isUsingOverage`, its status allowed).
 fn limit_resets(info: &Value) -> Option<u64> {
+    let overage =
+        info["isUsingOverage"] == true && info["overageStatus"].as_str().is_some_and(|s| s.starts_with("allowed"));
+    if overage {
+        return None;
+    }
     let refused = |w: &Value| w["status"].as_str().is_some_and(|s| !s.starts_with("allowed"));
     let windows = info["unifiedWindows"].as_object().into_iter().flat_map(|w| w.values());
     let window = windows.filter(|w| refused(w)).filter_map(|w| w["resetsAt"].as_u64()).max();
@@ -941,6 +947,9 @@ mod tests {
             [Event::Limit { resets: Some(50_000) }],
             "no windows"
         );
+        let overage =
+            json!({"status": "rejected", "resetsAt": 50, "isUsingOverage": true, "overageStatus": "allowed_warning"});
+        assert_eq!(read(overage), [Event::Limit { resets: None }], "overage pays");
         let allowed = json!({"five_hour": {"status": "allowed", "resetsAt": 100}});
         assert_eq!(
             read(json!({"status": "allowed", "resetsAt": 100, "unifiedWindows": allowed})),

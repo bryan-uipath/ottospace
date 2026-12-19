@@ -7851,8 +7851,12 @@ impl Run {
                     let held = matches!(&action, Action::AgentStarted { task: t, .. } if t == task)
                         && (task.task().is_some_and(|id| queued_before.contains(&id))
                             || chats_before.iter().any(|c| c.subject == *task && c.queued.is_some()));
+                    // Or `continue`, the user's Resume after a limit, come due on ottospace's own clock.
+                    let resumed = origin == Origin::System
+                        && matches!(effect, Effect::AgentSend { text, .. } if text == "continue")
+                        && matches!(action, Action::Tick { now } if chats_before.iter().any(|c| c.subject == *task && c.resume_at.is_some_and(|at| at <= now)));
                     ensure!(
-                        (user && (shown || decided) || device || held) && m.agent_runs(task),
+                        (user && (shown || decided) || device || held || resumed) && m.agent_runs(task),
                         "{origin:?} reached {task:?}: not the user, or not shown"
                     );
                 }

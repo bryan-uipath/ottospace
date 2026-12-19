@@ -8373,6 +8373,7 @@ impl Model {
         if tick && origin == Origin::System {
             self.routine_fires(&mut effects);
             self.later_fires(&mut effects);
+            self.resume_tick(self.now, &mut effects);
         }
         self.settle_placed(&held, placed);
         // A workspace the user took off the row closes; one whose Undo ran out goes.
@@ -8755,7 +8756,6 @@ impl Model {
                 self.clear_done(now);
                 self.workbooks.tick(now);
                 self.finish_tick(now);
-                self.resume_tick(now, effects);
                 self.retry_moves(effects);
                 self.undo_offer = self.undo_offer.filter(|offer| offer.until > now);
                 self.curtain_tick(now);
@@ -13110,6 +13110,7 @@ impl Model {
             || self.awake_ends().is_some_and(|at| at <= now)
             || self.curtain_ends().is_some_and(|at| at <= now)
             || self.ask_bar_due().is_some_and(|at| at <= now)
+            || self.resume_next().is_some_and(|at| at <= now)
     }
 
     /// When the city's file holds end (`HOLD_MS`) and its agents' sent messages stop showing
@@ -13156,6 +13157,7 @@ impl Model {
             awake,
             curtain,
             ask,
+            self.resume_next(),
         ]
         .into_iter()
         .flatten()

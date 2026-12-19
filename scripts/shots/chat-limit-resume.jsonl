@@ -7,7 +7,7 @@
 {"click":"talk:talk-start"}
 {"until":"drawer.finish.restart","is":true}
 {"click":"talk:offer-resume"}
-{"until":"drawer.finish.resume","is":null}
+{"until":"drawer.finish.resuming","exists":true}
 {"click":"talk"}
 {"settle":800}
 {"shot":"resuming"}

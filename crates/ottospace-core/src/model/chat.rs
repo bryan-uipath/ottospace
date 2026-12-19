@@ -487,6 +487,11 @@ impl Model {
         self.chat(subject)?.resume_at.filter(|_| self.limit_stopped(subject))
     }
 
+    /// When the first resume the user chose is due (`resume_tick`).
+    pub(super) fn resume_next(&self) -> Option<u64> {
+        self.chats.iter().filter_map(|chat| chat.resume_at).min()
+    }
+
     /// Each resume whose time came: its agent is sent `continue`, as `System` (the user's click is
     /// its arm, `docs/ai/later.md`), only if the limit still stops it (nothing said since, its
     /// agent still here and idle). Else it is dropped.
@@ -548,6 +553,10 @@ impl Model {
     /// before, if it had one), and the message that waited on it is sent. `resumed`: its
     /// session was gone on with.
     pub(super) fn chat_started(&mut self, subject: &Subject, resumed: bool, effects: &mut Vec<Effect>) {
+        // A new process, perhaps another account (`TalkRestart`): the last one's reading is not its.
+        if let Some(chat) = self.chat_mut(subject) {
+            chat.transcript.limit_resets = None;
+        }
         if self.talk_view(subject) != View::Native {
             // In a terminal now: a message that waited is not typed into its TUI; it goes back.
             if let Some(chat) = self.chat_mut(subject) {
@@ -3772,6 +3781,9 @@ pub(in crate::model) mod tests {
         assert_eq!((m.resuming(&one), m.resume_offered(&one)), (None, Some(1_000_000)), "cancelled");
         m.update(Action::TalkResume { on: true });
         assert_eq!(continued(&tick(&mut m, 1_059_999)), 0, "not yet");
+        assert!(m.due(1_060_000) && m.next_due().is_some_and(|at| at <= 1_060_000), "the shell's clock wakes for it");
+        let read = m.update(Action::Tick { now: 1_060_000 }.sent_by(Origin::Socket));
+        assert_eq!(continued(&read), 0, "a client's tick sends nothing");
         assert_eq!(continued(&tick(&mut m, 1_060_000)), 1);
         assert_eq!(continued(&tick(&mut m, 1_070_000)), 0, "once");
         assert_eq!(m.resuming(&one), None);
@@ -3788,6 +3800,11 @@ pub(in crate::model) mod tests {
         assert!(m.resuming(&one).is_some());
         m.update(Action::TalkRestart);
         assert_eq!(m.resuming(&one), None);
+        // The new process, perhaps another account: the old reading is not its.
+        m.update(Action::AgentExited { task: one.clone() }.sent_by(Origin::System));
+        m.update(Action::AgentStarted { task: one.clone(), session: None, at: 3 }.sent_by(Origin::System));
+        events(&mut m, &one, vec![Event::TurnStarted, fail()]);
+        assert_eq!(m.resume_offered(&one), None);
     }
 
     /// A message written while Restart's process ends is the new process's, sent once.

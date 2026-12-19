@@ -144,6 +144,8 @@ pub struct Codex {
     before: Option<u64>,
     /// The async question waiting for the user's answer: closed when its turn ends.
     ask: Option<Ticket>,
+    /// Each quota's last reading (`limitId`): when its used-up window resets, if one is.
+    limits: BTreeMap<String, Option<u64>>,
 }
 
 impl Codex {
@@ -176,6 +178,7 @@ impl Codex {
             steers: BTreeMap::new(),
             before: None,
             ask: None,
+            limits: BTreeMap::new(),
         })
     }
 
@@ -329,7 +332,13 @@ impl Codex {
                 emit.push(Event::Usage { context, window, cost_micro_usd: None, output });
             }
             "thread/compacted" if ours => emit.push(Event::Compaction),
-            "account/rateLimits/updated" => emit.push(Event::Limit { resets: limit_resets(&params["rateLimits"]) }),
+            // One quota's reading: another quota's healthy one does not clear it.
+            "account/rateLimits/updated" => {
+                let limits = &params["rateLimits"];
+                let id = limits["limitId"].as_str().unwrap_or("").to_string();
+                self.limits.insert(id, limit_resets(limits));
+                emit.push(Event::Limit { resets: self.limits.values().flatten().max().copied() });
+            }
             "error" if ours => emit.push(Event::Error {
                 kind: code(&params["error"]["codexErrorInfo"], "error"),
                 retrying: params["willRetry"] == true,
@@ -990,6 +999,17 @@ mod tests {
         assert_eq!(read(limits), [Event::Limit { resets: Some(100_000) }]);
         let limits = json!({"primary": {"usedPercent": 99, "resetsAt": 100}, "secondary": null, "rateLimitReachedType": "workspace_owner_credits_depleted"});
         assert_eq!(read(limits), [Event::Limit { resets: None }], "no window explains it");
+        // Quotas by `limitId`: another's healthy reading keeps the used-up one's reset.
+        let mut codex = codex();
+        let mut update = |id: &str, used: u64| {
+            let limits = json!({"limitId": id, "primary": {"usedPercent": used, "resetsAt": 100}});
+            codex
+                .read(&json!({"method": "account/rateLimits/updated", "params": {"rateLimits": limits}}).to_string())
+                .events
+        };
+        assert_eq!(update("codex", 100), [Event::Limit { resets: Some(100_000) }]);
+        assert_eq!(update("other", 10), [Event::Limit { resets: Some(100_000) }], "kept");
+        assert_eq!(update("codex", 10), [Event::Limit { resets: None }], "its own reading clears it");
     }
 
     /// A turn's output tokens: the thread's `total` less what came before the turn's first

@@ -621,11 +621,11 @@ Lines no rule reads (`Unknown`), and what becomes of them:
 |---|---|---|
 | Claude | `system.hook_started`, `system.hook_response` (the user's hooks) | stay `Unknown`, quiet (`QUIET`); later the activity view's Hooks station |
 | Claude | `system.status` | stay `Unknown` (turn events say the same) |
-| Claude | `rate_limit_event` | later an event: rate-limit state for the header (stage 2a) |
+| Claude | `rate_limit_event` | `Limit`: when the refusing window resets (Resume after a limit) |
 | Claude | `system.thinking_tokens` | later an event: a "thinking" indicator (stage 2a) |
 | Codex | `thread.status.changed`, `account.updated`, `remoteControl.status.changed` | stay `Unknown` |
 | Codex | `mcpServer.startupStatus.updated` | later an event: MCP servers on the activity view (stage 2c) |
-| Codex | `account.rateLimits.updated` | later an event, with Claude's rate limits |
+| Codex | `account.rateLimits.updated` | `Limit`, by quota (`limitId`), as Claude's |
 
 Still UNVERIFIED:
 

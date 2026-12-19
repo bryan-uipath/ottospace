@@ -2004,6 +2004,8 @@ fn foot_control(foot: &Foot, name: &str) -> bool {
         "field" | "composer" | "caret" | "dock" | "chat-latest" => true,
         "marked" => foot.draft.as_ref().is_some_and(|draft| draft.marked.is_some()),
         "offer-restart" => foot.offer.is_some_and(|o| o.restart),
+        "offer-resume" => foot.offer.is_some_and(|o| o.resume.is_some()),
+        "offer-resume-cancel" => foot.offer.is_some_and(|o| o.resuming.is_some()),
         "chat-unread" => foot.unread.is_some(),
         "queue-now" => queue.is_some_and(|q| q.now.is_some()),
         "brief" => brief.is_some(),
