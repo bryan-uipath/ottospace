@@ -59,7 +59,15 @@ fn main() {
     fs::write(&stamp, &scratch).expect("write the scratch stamp");
     let bin = Command::new("swift").args(&args).arg("--show-bin-path").output().expect("swift --show-bin-path");
     let bin = String::from_utf8_lossy(&bin.stdout).trim().to_string();
-    println!("cargo:rustc-link-search=native={bin}");
+    // Keep only the archive (~9 MB); the scratch folder (~900 MB: FluidAudio's clone, binary
+    // artifacts) stays in every build folder otherwise. Its autolinks are system libraries only.
+    let lib = format!("{out}/listen-lib");
+    fs::create_dir_all(&lib).expect("the archive's folder");
+    fs::copy(format!("{bin}/libOttospaceListen.a"), format!("{lib}/libOttospaceListen.a"))
+        .expect("copy libOttospaceListen.a");
+    let _ = fs::remove_dir_all(&scratch);
+    let _ = fs::remove_file(&stamp);
+    println!("cargo:rustc-link-search=native={lib}");
     println!("cargo:rustc-link-lib=static=OttospaceListen");
     println!("cargo:rustc-link-lib=framework=AVFoundation");
 }
