@@ -3124,6 +3124,11 @@ const MAKERS: &[Make] = &[
         draft: g.rng.pick(&["d1", "d2"]).into(),
         word: "k3f9a2c41b7d".into(),
         images: g.rng.coin(),
+        chat: g.rng.coin(),
+    },
+    |g| {
+        let image = crate::tasks::Pasted::comment(&format!("{:016x}", g.rng.below(4)), "png");
+        Action::CommentPictured { chat: g.subject(), image: image.filter(|_| g.rng.coin()) }
     },
     |g| {
         let at = [g.rng.pick(&[5.0, 30.0, 150.0, 700.0, 900.0]), g.rng.pick(&[5.0, 25.0, 60.0, 500.0])];
@@ -8091,7 +8096,8 @@ impl Run {
                 Effect::ImagesDrop { images } => {
                     for image in images {
                         ensure!(
-                            crate::tasks::Pasted::new(image.id(), image.kind()).as_ref() == Some(image),
+                            crate::tasks::Pasted::new(image.id(), image.kind())
+                                .is_some_and(|made| made.file() == image.file()),
                             "dropped {image:?}"
                         );
                         ensure!(!m.images_held.contains(image), "{action:?} dropped {image:?}, still held");
@@ -8403,6 +8409,13 @@ impl Run {
                     ensure!(
                         under.is_some_and(|u| u.id == *window && !u.ignored),
                         "{action:?} read {window}, not under"
+                    );
+                }
+                // A conversation's comment: the user's take, for a chat there.
+                Effect::CommentPicture { chat, window, .. } => {
+                    ensure!(
+                        origin == Origin::User && action == Action::CommentTake && m.chat(chat).is_some(),
+                        "{origin:?}'s {action:?} pictured {window} for {chat:?}"
                     );
                 }
                 Effect::CommentShot { draft, material, window, .. } => {
@@ -9131,6 +9144,16 @@ fn code(sent: &Envelope) -> String {
             format!("Subject::Session {{ runner: {runner:?}.into(), id: {id:?}.into() }}")
         }
     };
+    // A comment's picture: its checked name, as the shell made it.
+    if let Action::CommentPictured { chat, image } = &sent.action {
+        let chat = subject_code(chat);
+        let image = image.as_ref().map(|i| format!("crate::tasks::Pasted::comment({:?}, {:?})", i.id(), i.kind()));
+        let image = image.unwrap_or_else(|| "None".into());
+        return format!(
+            "Action::CommentPictured {{ chat: {chat}, image: {image} }}.sent_by(Origin::{:?})",
+            sent.origin
+        );
+    }
     // A side answer's text, as an agent's: that many `x`.
     if let Action::BtwAnswered { task, id, text, plain, synthetic } = &sent.action {
         let (task, n, p) = (subject_code(task), text.len(), plain.len());

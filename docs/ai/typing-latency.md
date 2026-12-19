@@ -25,7 +25,7 @@ Median dispatch to submission fell from 26.0 to 7.6 ms. GPU completion to presen
 
 ## Validation and rollout
 
-Run `scripts/web-bundle --release`, then `scripts/typing-latency --loaded --no-record` and repeat with recording. Compare flag states on the same build. Alternate order and report matched keys, median, p95, worst case, dropped frames and freezes. The stock benchmark measures render stages and recorded echoes. Per-drawable GPU timings above required the private probe.
+Run `scripts/web-bundle --release`, then `scripts/typing-latency --loaded --no-record` and repeat with recording. Repeat both with `--native-editing` on the same build. The native run checks that the page has no draft and omits the Chromium scheduling estimate for New Task. Alternate order and report matched keys, median, p95, worst case, dropped frames and freezes. The stock benchmark measures render stages and recorded echoes. Per-drawable GPU timings above required the private probe.
 
 Require the unchanged flag-off behavior, lower median and p95 under load, no lost input and no new freezes before expanding. Check burst typing against the final draft and caret. Check pointer drags across the field boundary, VoiceOver, live resize, occlusion, display sleep and wake. Disable the flag to roll back. A default change needs a separate decision.
 

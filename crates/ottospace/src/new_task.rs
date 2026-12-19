@@ -495,7 +495,9 @@ impl Workspace {
             let thumb = file.filter(|_| image.kind() != "gif").map(|file| gpui::img(file).size(px(16.)).rounded_sm());
             let remove = Action::ImageRemove { id: image.id().into() };
             let x = self.pill_off(format!("{mark}-off:{}", image.id()), Some(format!("{mark}:{n}")), remove, cx);
-            ui::chip(format!("Image {}", n + 1), None).children(thumb).child(x).into_any_element()
+            // A comment's picture (its note goes with it): named so.
+            let name = if image.is_comment() { "Comment" } else { "Image" };
+            ui::chip(format!("{name} {}", n + 1), None).children(thumb).child(x).into_any_element()
         };
         images.iter().enumerate().map(chip).collect()
     }

@@ -18163,18 +18163,47 @@ fn the_page_says_it_crashed_and_the_users_reload_opens_it_again() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_new_task_box_page_types_picks_and_starts() {
+    check_task_box(false);
+}
+
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_new_task_page_with_a_native_field_types_picks_and_starts() {
+    check_task_box(true);
+}
+
+fn check_task_box(native: bool) {
     let Some(bin) = web_bin() else { return };
-    let (root, _record, mut env) = native_setup("task-box-page", &[], &[("OTTOSPACE_E2E_WEB", "1")]);
+    let name = if native { "task-box-native" } else { "task-box-page" };
+    let (root, _record, mut env) = native_setup(name, &[], &[("OTTOSPACE_E2E_WEB", "1")]);
+    if native {
+        env.push(("OTTOSPACE_FEATURES".into(), "native_editing".into()));
+    }
     env.push(("OTTOSPACE_SHELL".into(), "/bin/sh".into()));
     let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
-    let otto = launch_web(&bin, "task-box-page", &env);
+    let otto = launch_web(&bin, name, &env);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
     otto.user_key("cmd-n");
     let page = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["task_box_page"].clone();
     otto.wait_for("the box's page shown", |o| (page(o)["shown"] == true).then_some(()));
     let typed = otto.user_key("f i x space i t");
     assert_eq!((&typed["mode"], &typed["field"]["text"]), (&json!("compose"), &json!("fix it")), "{typed}");
-    assert_eq!(page(&otto)["foot"]["draft"], true);
+    assert_eq!(page(&otto)["foot"]["draft"], !native);
+    if native {
+        let height = |o: &Otto| page(o)["native_height"].as_u64();
+        let one = height(&otto).unwrap();
+        let selected = otto.user_key("shift-left");
+        assert_eq!(selected["field"]["selected"], "t");
+        let ime = otto.call(json!({"cmd":"input_method","mark":"に","selected":[1,1]}));
+        assert_eq!(ime["ok"], true, "{ime}");
+        assert_eq!(otto.drawn()["field"]["marked"], json!([5, 6]));
+        otto.call(json!({"cmd":"input_method","commit":"日\nsecond"}));
+        otto.wait_for("two native lines", |o| height(o).filter(|h| *h > one));
+        assert_eq!(otto.drawn()["field"]["text"], "fix i日\nsecond");
+        otto.user_key("cmd-a f i x space i t");
+        otto.wait_for("one native line", |o| height(o).filter(|h| *h == one));
+        assert_eq!(otto.drawn()["field"]["text"], "fix it");
+    }
     // Where: its list (no repository, app): app, then no repository. A client's click opens nothing.
     let rects = otto.wait_for("the dropdowns drawn", |o| {
         let state = o.call(json!({"cmd": "state"}));
@@ -19814,6 +19843,75 @@ fn a_pasted_image_goes_with_the_message_in_both_boxes() {
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&picture);
+}
+
+/// The composer's 💬 (comment anywhere): the user's click starts comment mode for that
+/// conversation (a client's none); the block clicked joins the draft as a comment's picture, and
+/// sent, the agent gets the picture and its note: the app, its pid, the block's text, fenced.
+/// The block's text and the window's title never reach the state.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_composers_comment_sends_the_block_with_its_picture_and_note() {
+    const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003""#;
+    let text = |words: &str| {
+        format!(
+            r#"{{"type":"assistant",{S},"parent_tool_use_id":null,"message":{{"content":[{{"type":"text","text":"{words}"}}]}}}}"#
+        )
+    };
+    let done = r#"{"type":"result","subtype":"success","is_error":false}"#;
+    let init =
+        format!(r#"{{"type":"system","subtype":"init",{S},"model":"claude-opus-5-5","permissionMode":"default"}}"#);
+    let fixtures: Vec<(&str, String)> = vec![
+        ("turn1.jsonl", [init, text("Planned."), done.into()].join("\n")),
+        ("turn2.jsonl", [text("Seen."), done.into()].join("\n")),
+    ];
+    let (root, record, env) =
+        native_setup("composer-comment", &fixtures, &[("OTTOSPACE_FEATURES", "comment_anywhere")]);
+    let otto = launch_env("composer-comment", &env);
+    let stdin = || std::fs::read_to_string(record.join("stdin")).unwrap_or_default();
+    let chat = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"].clone();
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "plan the week >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.start_task(1);
+    otto.wait_for("the first reply", |o| {
+        (chat(o)["transcript"]["turn"].is_null() && chat(o)["replies"].as_array()?.len() == 1).then_some(())
+    });
+    let message = |y: f64, text: &str| {
+        json!({"role": "AXGroup", "frame": {"x": 100, "y": y, "w": 800, "h": 60}, "children": [
+            {"role": "AXStaticText", "value": text, "frame": {"x": 110, "y": y + 10.0, "w": 300, "h": 20}}]})
+    };
+    let tree = json!({"role": "AXWindow", "title": "Private inbox", "frame": {"x": 100, "y": 100, "w": 800, "h": 600},
+        "children": [{"role": "AXList", "frame": {"x": 100, "y": 140, "w": 800, "h": 400},
+            "children": [message(140.0, "made-up message one"), message(200.0, "made-up message two")]}]});
+    let window = json!({"id": 4242, "frame": {"x": 100, "y": 100, "w": 800, "h": 600}, "app": "Made-up Mail",
+        "title": "Private inbox", "tree": tree});
+    otto.call(json!({"cmd": "comment_fixture", "windows": [window]}));
+    let button = at(otto.control("talk:talk-comment"), 0.5, 0.5);
+    assert_eq!(otto.click(button, 1)["state"]["comment"], Value::Null, "a client's click starts none");
+    assert!(otto.user_click(button)["state"]["comment"].is_object(), "the user's starts it");
+    let input = |input: Value| otto.call(json!({"cmd": "comment_input", "input": input}));
+    input(json!({"at": [150, 210]}));
+    otto.wait_for("the block under the pointer", |o| {
+        o.call(json!({"cmd": "state"}))["state"]["comment"]["outline"].is_object().then_some(())
+    });
+    let taken = input(json!({"click": "left"}));
+    assert_eq!(taken["state"]["comment"], Value::Null, "the mode ended");
+    otto.wait_for("the comment in the draft", |o| (chat(o)["images"] == 1).then_some(()));
+    let state = otto.call(json!({"cmd": "state"})).to_string();
+    assert!(!state.contains("made-up message") && !state.contains("Private inbox"), "another app's text: {state}");
+    otto.user_click(at(otto.control("talk"), 0.5, 0.5));
+    otto.user_key("l o o k enter");
+    let sent = otto.wait_for("sent with its picture and note", |_| {
+        let sent = stdin();
+        sent.contains(r#""type":"image""#).then_some(sent)
+    });
+    for said in ["Comment on image 1", "from the app: Made-up Mail", "pid: ", "made-up message two", "<<<end "] {
+        assert!(sent.contains(said), "{said} in {sent}");
+    }
+    assert!(!sent.contains("made-up message one"), "only the block's text: {sent}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 /// ottospace's shared folder: made at start, private, a new file kept. A reply's

@@ -3321,11 +3321,19 @@ pub enum Action {
         pane: PaneId,
     },
     /// 💬 or its key: comment mode over every display (`model::comment`). `draft`, `word`: made
-    /// up by the shell, for a box with no draft yet; `images`: pictures are kept. The user's alone.
+    /// up by the shell, for a box with no draft yet; `images`: pictures are kept. `chat`: the
+    /// shown conversation's 💬, its take joins that draft. The user's alone.
     CommentStart {
         draft: String,
         word: String,
         images: bool,
+        chat: bool,
+    },
+    /// The shell kept `Effect::CommentPicture`'s picture as `image` (its note beside it): it joins
+    /// `chat`'s draft. `None`: none could be kept. The shell's alone.
+    CommentPictured {
+        chat: Subject,
+        image: Option<crate::tasks::Pasted>,
     },
     /// The user's pointer is at `at` (global points), over `window` (none: no window there).
     CommentPoint {
@@ -4102,6 +4110,7 @@ impl Action {
             | Action::CommentStart { .. }
             | Action::CommentPoint { .. }
             | Action::CommentTree { .. }
+            | Action::CommentPictured { .. }
             | Action::CommentWiden
             | Action::CommentNarrow
             | Action::CommentTake
@@ -4342,6 +4351,7 @@ impl Action {
             Action::CommentStart { .. }
             | Action::CommentPoint { .. }
             | Action::CommentTree { .. }
+            | Action::CommentPictured { .. }
             | Action::CommentWiden
             | Action::CommentNarrow
             | Action::CommentTake
@@ -5487,6 +5497,16 @@ pub enum Effect {
         window: u32,
         pid: i32,
         read: u64,
+    },
+    /// A comment for `chat`'s draft: take a picture of window `window` (`size` in points), box
+    /// `rect` (0..1 of it) on it, keep it in the images folder with `note` beside it; answer with
+    /// `Action::CommentPictured`.
+    CommentPicture {
+        chat: Subject,
+        window: u32,
+        size: [f64; 2],
+        rect: [f64; 4],
+        note: String,
     },
     /// Take a picture of window `window` (`size` in points) as capture `material` of `draft`;
     /// answer with `Action::CaptureTaken`.
@@ -6872,8 +6892,10 @@ impl Model {
             }
             Action::AxModeOff { .. } => Some(crate::ax_mode::USERS_ALONE),
             // What is on the user's screen is theirs: no client points, sees, takes or ends.
-            Action::CommentTree { .. } if origin == Origin::Socket => Some(comment::SHELLS_ALONE),
-            Action::CommentTree { .. } => None,
+            Action::CommentTree { .. } | Action::CommentPictured { .. } if origin == Origin::Socket => {
+                Some(comment::SHELLS_ALONE)
+            }
+            Action::CommentTree { .. } | Action::CommentPictured { .. } => None,
             Action::CommentStart { .. }
             | Action::CommentPoint { .. }
             | Action::CommentWiden
@@ -10935,6 +10957,7 @@ impl Model {
             action @ (Action::CommentStart { .. }
             | Action::CommentPoint { .. }
             | Action::CommentTree { .. }
+            | Action::CommentPictured { .. }
             | Action::CommentWiden
             | Action::CommentNarrow
             | Action::CommentTake
@@ -16308,6 +16331,7 @@ mod tests {
         Action::CommentStart { .. },
         Action::CommentPoint { .. },
         Action::CommentTree { .. },
+        Action::CommentPictured { .. },
         Action::CommentWiden,
         Action::CommentNarrow,
         Action::CommentTake,
@@ -16895,9 +16919,13 @@ mod tests {
             Action::AxModeChecked { pid: 1, check: 1, already: false },
             Action::AxModeFilled { pid: 1, filled: false },
             Action::AxModeOff { pane: 1 },
-            Action::CommentStart { draft: text(), word: text(), images: true },
+            Action::CommentStart { draft: text(), word: text(), images: true, chat: true },
             Action::CommentPoint { at: [0.0, 0.0], window: None },
             Action::CommentTree { window: 1, read: 1, root: crate::ax::Node::default(), truncated: false },
+            Action::CommentPictured {
+                chat: Subject::Task(1),
+                image: crate::tasks::Pasted::comment("0123456789abcdef", "png"),
+            },
             Action::CommentWiden,
             Action::CommentNarrow,
             Action::CommentTake,
@@ -17010,7 +17038,9 @@ mod tests {
                 Some(crate::ax_mode::SHELLS_ALONE)
             }
             Action::AxModeOff { .. } if origin != Origin::User => Some(crate::ax_mode::USERS_ALONE),
-            Action::CommentTree { .. } if origin == Origin::Socket => Some(comment::SHELLS_ALONE),
+            Action::CommentTree { .. } | Action::CommentPictured { .. } if origin == Origin::Socket => {
+                Some(comment::SHELLS_ALONE)
+            }
             Action::CommentStart { .. }
             | Action::CommentPoint { .. }
             | Action::CommentWiden

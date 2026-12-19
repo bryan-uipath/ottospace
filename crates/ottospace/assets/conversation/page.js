@@ -697,7 +697,11 @@
       c.appendChild(row);
     }
     const field = el("div", "field");
-    if (f.draft) field.appendChild(draft(f));
+    if (t.native_height) {
+      const slot = ctl(el("otto-text-field"), "talk:field");
+      slot.style.cssText = `flex:1;height:${t.native_height}px`;
+      field.appendChild(slot);
+    } else if (f.draft) field.appendChild(draft(f));
     c.appendChild(field);
     if (t.note) c.appendChild(el("div", "boxnote", t.note));
     const tools = ctl(el("div", "tools"), "compose-edge");
@@ -766,7 +770,8 @@
         const chip = el("span", "img");
         // Its thumbnail, as the native chip's, once the app sent it (`thumbs`).
         if (thumbs.has(id)) { const t = el("img", "thumb"); t.src = thumbs.get(id); t.alt = ""; chip.appendChild(t); }
-        chip.appendChild(document.createTextNode("Image " + (n + 1)));
+        // A comment's picture (its note goes with it): 💬 marks it.
+        chip.appendChild(document.createTextNode((f.comments.includes(id) ? "💬 Comment " : "Image ") + (n + 1)));
         const x = ctl(el("span", "x", "×"), "talk-image:" + n); x.dataset.image = id; x.title = "Remove it";
         chip.appendChild(x); imgs.appendChild(chip);
       });
@@ -776,6 +781,12 @@
     if (f.draft) field.appendChild(draft(f));
     else field.appendChild(el("span", "text" + (f.editing ? " editing" : " empty"), f.editing || f.placeholder));
     if (f.start) { const b = ctl(el("span", "startbtn", f.start), "talk:talk-start"); b.dataset.act = "start"; field.appendChild(b); }
+    if (f.comment) {
+      const b = ctl(icon("comment", "mic"), "talk:talk-comment");
+      b.dataset.act = "comment";
+      b.appendChild(document.createElementNS(SVG, "title")).textContent = "Comment on any window: its picture and text join the message";
+      field.appendChild(b);
+    }
     if (f.mic != null) {
       const mic = ctl(icon("mic", "mic" + (f.mic ? " on" : "")), "dictate-mic");
       mic.dataset.act = "mic";
@@ -1404,7 +1415,7 @@
         const left = Math.max(r.left, by.left), right = Math.min(r.right, by.right);
         if (bottom - top > 1 && right - left > 1) out.push([e.dataset.control, left, top, right - left, bottom - top]);
       }
-      post({ t: "controls", rects: out });
+      post({ t: "controls", rects: out, seen: key === "box" ? footSerial : undefined });
       caret();
     });
   }

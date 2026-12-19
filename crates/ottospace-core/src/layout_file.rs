@@ -743,6 +743,8 @@ impl Model {
         }
         let mut built: Vec<(u32, Vec<PaneId>)> = Vec::new();
         let mut waits: Vec<(PaneId, &PaneRecord)> = Vec::new();
+        // A task's workspace restored is not made now: due no city (its empty pane draws it).
+        let due = self.city_due.len();
         for (saved, of) in layout.tabs.iter().zip(of_tab) {
             let mut record = saved.tab.clone();
             for pane in record.panes.iter_mut().filter(|pane| pane.kind == RecordKind::Terminal) {
@@ -785,6 +787,7 @@ impl Model {
             }
             built.push((tab, panes));
         }
+        self.city_due.truncate(due);
         self.wait_for_kept(&waits);
         // Each space's last tab, as kept, else it shows its first; and hidden as it was.
         for space in &mut self.spaces {
