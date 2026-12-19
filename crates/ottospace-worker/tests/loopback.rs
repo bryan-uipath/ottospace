@@ -789,3 +789,26 @@ fn window_demo() {
     }
     drop(conn);
 }
+
+/// Start at login: unset until chosen; on writes a LaunchAgent (a test run's in its home) that
+/// runs this worker; off removes it.
+#[test]
+fn start_at_login_on_and_off() {
+    let w = World::new("login");
+    let said = |args: &[&str]| {
+        let out = w.command(args).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8(out.stdout).unwrap().trim().to_string()
+    };
+    assert_eq!(said(&["start-at-login"]), "unset");
+    said(&["start-at-login", "on"]);
+    assert_eq!(said(&["start-at-login"]), "on");
+    let agent = w.home().join("worker/LaunchAgents/com.ottospace.worker.plist");
+    let plist = std::fs::read_to_string(&agent).unwrap();
+    assert!(
+        plist.contains(&format!("<string>{}</string><string>run</string>", env!("CARGO_BIN_EXE_ottospace-worker")))
+    );
+    said(&["start-at-login", "off"]);
+    assert_eq!(said(&["start-at-login"]), "off");
+    assert!(!agent.exists());
+}

@@ -19,6 +19,8 @@ pub(crate) struct Pairing {
     pub(crate) main: Option<String>,
     pub(crate) digits: Option<String>,
     pub(crate) answered: bool,
+    /// The box beside `SHELL_BY_MAIN`: unchecked, Allow first turns it off.
+    pub(crate) shell_by_main: bool,
     /// Paired (`true`), or why not.
     pub(crate) outcome: Option<(bool, String)>,
     child: Option<Child>,
@@ -60,6 +62,7 @@ impl Pairing {
             main: None,
             digits: None,
             answered: false,
+            shell_by_main: true,
             outcome: None,
             child: None,
             stdin: None,
