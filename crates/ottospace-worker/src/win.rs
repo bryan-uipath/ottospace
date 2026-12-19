@@ -12,7 +12,8 @@ use windows_sys::Win32::Security::Authorization::{
 use windows_sys::Win32::Security::Cryptography::{BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom};
 use windows_sys::Win32::Security::{
     ACL, DACL_SECURITY_INFORMATION, GetSecurityDescriptorDacl, GetTokenInformation,
-    PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, TOKEN_QUERY, TOKEN_USER, TokenUser,
+    PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, TOKEN_GROUPS, TOKEN_QUERY, TOKEN_USER,
+    TokenGroups, TokenUser,
 };
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
@@ -23,33 +24,60 @@ pub(crate) fn wide(text: impl AsRef<OsStr>) -> Vec<u16> {
 
 /// This process's user, as an SDDL SID (`S-1-5-21-…`).
 pub(crate) fn user_sid() -> Result<String, String> {
+    let buf = token_info(TokenUser)?;
+    // SAFETY: a `TOKEN_USER` at the buffer's start, its SID inside the buffer.
+    unsafe { sid_text((*buf.as_ptr().cast::<TOKEN_USER>()).User.Sid) }
+}
+
+/// Whether this process's user is in Administrators, enabled or not (an admin's token under UAC
+/// holds the group deny-only, and the user can still elevate). An unreadable token: yes.
+pub(crate) fn in_administrators() -> bool {
+    let Ok(buf) = token_info(TokenGroups) else { return true };
+    // SAFETY: a `TOKEN_GROUPS` at the buffer's start, its `GroupCount` SIDs inside the buffer.
+    unsafe {
+        let groups = &*buf.as_ptr().cast::<TOKEN_GROUPS>();
+        let all = std::slice::from_raw_parts(groups.Groups.as_ptr(), groups.GroupCount as usize);
+        all.iter().any(|g| sid_text(g.Sid).is_ok_and(|sid| sid == "S-1-5-32-544") || sid_text(g.Sid).is_err())
+    }
+}
+
+/// One class of this process's token, in a buffer aligned for the struct it starts with.
+fn token_info(class: i32) -> Result<Vec<u64>, String> {
     let mut token: HANDLE = std::ptr::null_mut();
     // SAFETY: our own process's token, closed below.
     if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
         return Err(format!("the process token: {}", std::io::Error::last_os_error()));
     }
     let mut size = 0u32;
-    // SAFETY: the first call asks the size; the second fills a buffer of it, u64-aligned for the
-    // `TOKEN_USER` read from its start.
-    let sid = unsafe {
-        GetTokenInformation(token, TokenUser, std::ptr::null_mut(), 0, &mut size);
+    // SAFETY: the first call asks the size; the second fills a buffer of it.
+    unsafe {
+        GetTokenInformation(token, class, std::ptr::null_mut(), 0, &mut size);
         let mut buf = vec![0u64; (size as usize).div_ceil(8)];
-        let got = GetTokenInformation(token, TokenUser, buf.as_mut_ptr().cast(), size, &mut size);
+        let got = GetTokenInformation(token, class, buf.as_mut_ptr().cast(), size, &mut size);
         CloseHandle(token);
         if got == 0 {
-            return Err(format!("the token's user: {}", std::io::Error::last_os_error()));
+            return Err(format!("the process token: {}", std::io::Error::last_os_error()));
         }
-        let user = &*buf.as_ptr().cast::<TOKEN_USER>();
-        let mut text: *mut u16 = std::ptr::null_mut();
-        if ConvertSidToStringSidW(user.User.Sid, &mut text) == 0 {
-            return Err(format!("the user's SID: {}", std::io::Error::last_os_error()));
+        Ok(buf)
+    }
+}
+
+/// A SID as SDDL text.
+///
+/// # Safety
+/// `sid` points at a valid SID.
+unsafe fn sid_text(sid: PSID) -> Result<String, String> {
+    let mut text: *mut u16 = std::ptr::null_mut();
+    // SAFETY: as the caller says; the text is ours to free.
+    unsafe {
+        if ConvertSidToStringSidW(sid, &mut text) == 0 {
+            return Err(format!("a SID: {}", std::io::Error::last_os_error()));
         }
         let len = (0..).take_while(|i| *text.add(*i) != 0).count();
-        let sid = String::from_utf16_lossy(std::slice::from_raw_parts(text, len));
+        let out = String::from_utf16_lossy(std::slice::from_raw_parts(text, len));
         LocalFree(text.cast());
-        sid
-    };
-    Ok(sid)
+        Ok(out)
+    }
 }
 
 /// A security descriptor made from SDDL, freed on drop.

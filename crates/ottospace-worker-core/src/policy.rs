@@ -117,6 +117,11 @@ pub struct Host {
     pub locked: bool,
     /// Someone can answer on the worker (its window is up): else a local question is denied.
     pub local_ui: bool,
+    /// A `write: false` folder holds here. macOS: the worker's own checks (its shell is refused).
+    /// Windows: only on the dedicated account, where its ACLs deny it every write to each
+    /// read-only folder (checked by the worker); on the owner's account the agent reaches all the
+    /// account does, so a read-only folder is refused (plan §5).
+    pub read_only: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -182,6 +187,8 @@ pub enum Why {
     NobodyHere,
     /// A restriction this machine cannot enforce is refused, never shown as on.
     Unenforced,
+    /// A read-only folder with no ACL to hold it (`Host::read_only`).
+    ReadOnlyUnenforced,
     Invalid(&'static str),
 }
 
@@ -202,6 +209,9 @@ impl Why {
             Self::Locked => "app control pauses while the screen is locked",
             Self::NobodyHere => "nobody is at this machine to answer",
             Self::Unenforced => "nothing on this machine enforces that yet",
+            Self::ReadOnlyUnenforced => {
+                "a read-only folder needs the dedicated account, its ACLs set (scripts/windows-setup.ps1)"
+            }
             Self::Invalid(why) => why,
         }
     }
@@ -303,6 +313,9 @@ impl Policy {
             if f.bypass && !host.sandbox {
                 return Err(Why::Unenforced);
             }
+            if !f.write && !host.read_only {
+                return Err(Why::ReadOnlyUnenforced);
+            }
         }
         if self.apps.iter().any(|a| never(a)) {
             return Err(Why::Invalid("password managers and system settings are never allowed"));
@@ -368,7 +381,7 @@ mod tests {
     use crate::rng::{Rng, seeds};
 
     const MAIN: Origin = Origin::Main([7; 32]);
-    const HERE: Host = Host { sandbox: false, locked: false, local_ui: true };
+    const HERE: Host = Host { sandbox: false, locked: false, local_ui: true, read_only: true };
     /// The worker's own folder.
     #[cfg(not(windows))]
     const DATA: &str = "/u/.ottospace/worker";
@@ -444,6 +457,24 @@ mod tests {
         let no_net = Policy { network: false, ..policy() };
         assert_eq!(p.change(no_net.clone(), Origin::Local, HERE, DATA), Err(Why::Unenforced));
         assert_eq!(p.change(no_net, Origin::Local, Host { sandbox: true, ..HERE }, DATA), Ok(1));
+    }
+
+    /// Where nothing holds a read-only folder (Windows on the owner's account, or a folder its ACLs
+    /// leave writable), one is refused when saved and at a start; read and write folders are not.
+    #[test]
+    fn a_read_only_folder_needs_something_to_hold_it() {
+        let account_wide = Host { read_only: false, ..HERE };
+        let mut p = policy();
+        assert_eq!(p.change(policy(), Origin::Local, account_wide, DATA), Err(Why::ReadOnlyUnenforced));
+        let mut writable = policy();
+        writable.folders[1].write = true;
+        assert_eq!(p.change(writable, Origin::Local, account_wide, DATA), Ok(1));
+        let mut p = policy();
+        let start = Request::Start { alias: "app", mode: None, policy_rev: 0, data: DATA };
+        assert_eq!(p.decide(&start, MAIN, HERE), Decision::Allow);
+        assert_eq!(p.decide(&start, MAIN, account_wide), Decision::Deny(Why::ReadOnlyUnenforced), "the ACL went");
+        p.folders.clear();
+        assert_eq!(p.change(Policy::default(), Origin::Local, account_wide, DATA), Ok(1), "no folders");
     }
 
     #[test]
@@ -585,7 +616,7 @@ mod tests {
             let mut r = Rng::new(seed);
             let mut p = policy();
             for step in 0..200 {
-                let host = Host { sandbox: r.coin(), locked: r.coin(), local_ui: r.coin() };
+                let host = Host { sandbox: r.coin(), locked: r.coin(), local_ui: r.coin(), read_only: true };
                 let origin = if r.coin() { Origin::Local } else { Origin::Main([r.below(3) as u8; 32]) };
                 let alias = ["app", "docs", "gone"][r.below(3) as usize];
                 let before = p.clone();

@@ -13,6 +13,8 @@
 //! ```
 
 #[cfg(any(target_os = "macos", windows))]
+mod acl;
+#[cfg(any(target_os = "macos", windows))]
 mod control;
 #[cfg(any(target_os = "macos", windows))]
 mod convert;

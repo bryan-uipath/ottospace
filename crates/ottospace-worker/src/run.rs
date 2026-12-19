@@ -224,7 +224,7 @@ impl<'h> Worker<'h> {
             shared,
             policy,
             // Locked until read: nothing of app control is open before the first read.
-            host: Host { sandbox: false, locked: true, local_ui: false },
+            host: Host { sandbox: false, locked: true, local_ui: false, read_only: false },
             jobs,
             journal,
             approvals: Approvals::default(),
@@ -256,6 +256,11 @@ impl<'h> Worker<'h> {
             let (shared, tx) = (self.shared.clone(), self.tx.clone());
             std::thread::spawn(move || dial(main, &shared, &tx));
         }
+    }
+
+    /// The host as a start meets it: its read-only folders' ACLs read now.
+    fn starting(&self) -> Host {
+        Host { read_only: crate::acl::read_only(&self.policy), ..self.host }
     }
 
     /// The lock as it is now, not as last polled; a change applied (`lock_changed`).
@@ -586,7 +591,7 @@ impl Worker<'_> {
             policy_rev: spec.policy_rev,
             data: &self.home.data(),
         };
-        match self.policy.decide(&request, Origin::Main(main), self.host) {
+        match self.policy.decide(&request, Origin::Main(main), self.starting()) {
             Decision::Allow => {}
             Decision::Deny(Why::Alias) => return self.reject(main, job, Rejection::Alias),
             Decision::Deny(Why::Stale) => return self.reject(main, job, Rejection::Stale),
@@ -630,7 +635,7 @@ impl Worker<'_> {
             data: &self.home.data(),
         };
         let bound = self.policy.folder(&j.spec.alias).is_some_and(|f| f.path == j.path);
-        if !bound || self.policy.decide(&request, Origin::Main(main), self.host) != Decision::Allow {
+        if !bound || self.policy.decide(&request, Origin::Main(main), self.starting()) != Decision::Allow {
             return self.reject(main, job, Rejection::Policy);
         }
         if let Some(record) = self.jobs.resume(main, job.clone(), home::now())
@@ -1231,7 +1236,8 @@ impl Worker<'_> {
                 }
                 // Saved before it applies: a restart never comes back to the old one.
                 let mut next = self.policy.clone();
-                match next.change(policy, Origin::Local, self.host, &self.home.data()) {
+                let host = Host { read_only: crate::acl::read_only(&policy), ..self.host };
+                match next.change(policy, Origin::Local, host, &self.home.data()) {
                     Ok(rev) => {
                         if let Err(e) = self.home.save_policy(&next) {
                             return Reply::err(format!("not saved, not applied: {e}"));

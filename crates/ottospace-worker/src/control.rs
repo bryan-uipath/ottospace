@@ -143,7 +143,7 @@ pub(crate) fn policy(home: &Home, file: Option<&str>) -> Result<(), String> {
     }
     let _held = home.lock()?;
     let mut policy = home.policy();
-    let host = Host { sandbox: false, locked: false, local_ui: false };
+    let host = Host { sandbox: false, locked: false, local_ui: false, read_only: crate::acl::read_only(&new) };
     let rev = policy.change(new, Origin::Local, host, &home.data()).map_err(|why| why.text().to_string())?;
     home.save_policy(&policy)?;
     print(Reply::ok(format!("policy revision {rev}")))
