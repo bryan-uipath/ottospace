@@ -1991,6 +1991,9 @@ fn a_client_renames_a_task() {
     let task = |r: &Value| r["state"]["tasks"]["list"][0].clone();
     let t = task(&otto.call(json!({"cmd": "task_rename", "id": 1, "name": "Snooze focus"})));
     assert_eq!((t["name"].as_str(), t["renamed"].as_bool()), (Some("Snooze focus"), Some(true)), "{t}");
+    // The inbox (MCP `tasks`) says the name drawn, to match a spoken one against.
+    let inbox = otto.call(json!({"cmd": "task_list"}))["inbox"][0].clone();
+    assert_eq!(inbox["name"], "Snooze focus", "{inbox}");
     let t = task(&otto.call(json!({"cmd": "task_rename", "id": 1, "name": "x".repeat(60)})));
     assert_eq!(t["name"].as_str().map(|n| n.chars().count()), Some(40), "{t}");
     let t = task(&otto.call(json!({"cmd": "task_rename", "id": 1, "name": ""})));

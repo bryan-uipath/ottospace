@@ -4989,9 +4989,19 @@ impl Workspace {
 
     /// The inbox as JSON rows: each task with the group it is listed under.
     fn inbox(&self) -> Vec<serde_json::Value> {
+        let named = self.on(Feature::TaskNames);
         let row = |(group, task): (Group, &Task)| {
             let mut row = serde_json::json!(task);
             row["group"] = serde_json::json!(group);
+            // `name`: as drawn. A summarizer's name the row does not show (`task_names` off) is left out.
+            let shown = task.shown_name(named);
+            if shown == task.title {
+                if let Some(row) = row.as_object_mut() {
+                    row.remove("name");
+                }
+            } else {
+                row["name"] = serde_json::json!(shown);
+            }
             row
         };
         self.model.task_inbox().into_iter().map(row).collect()
