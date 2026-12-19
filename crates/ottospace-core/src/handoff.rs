@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 pub const MAX_SUMMARY: usize = 2000;
 pub const MAX_ITEM: usize = 500;
 pub const MAX_ITEMS: usize = 20;
+/// The most characters of all its parts together: compact, and far under a task file's 1 MiB.
+pub const MAX_TOTAL: usize = 8000;
 
 /// Why the shell's own handoff is refused: a task's agent saves one.
 pub(crate) const AGENTS_ALONE: &str = "only a task's agent saves its handoff";
@@ -81,6 +83,12 @@ impl Given {
                 return Err(format!("handoff: a {name} item is over {MAX_ITEM} characters or has a control character"));
             }
         }
+        let lists = [&self.decisions, &self.open, &self.verify, &self.files];
+        let total = self.summary.chars().count()
+            + lists.iter().flat_map(|l| l.iter()).map(|i| i.chars().count()).sum::<usize>();
+        if total > MAX_TOTAL {
+            return Err(format!("handoff: over {MAX_TOTAL} characters in all"));
+        }
         Ok(self)
     }
 }
@@ -91,12 +99,16 @@ impl Handoff {
         let replaced = before.map_or(0, |old| old.replaced.saturating_add(1));
         Handoff { at, runner, replaced, given }
     }
+
+    /// As the state and `task_handoff`'s reply show it: never its words.
+    pub fn seen(&self) -> serde_json::Value {
+        serde_json::json!(Seen { at: self.at, runner: &self.runner, replaced: self.replaced })
+    }
 }
 
 /// `Task::handoff` in the state: `Seen`, never the words. Only the task's file has them (`Task::file_json`).
 pub(crate) fn seen<S: serde::Serializer>(handoff: &Option<Handoff>, serializer: S) -> Result<S::Ok, S::Error> {
-    let seen = handoff.as_ref().map(|h| Seen { at: h.at, runner: &h.runner, replaced: h.replaced });
-    seen.serialize(serializer)
+    handoff.as_ref().map(Handoff::seen).serialize(serializer)
 }
 
 /// `Task::handoff` from a task's file; a state's `Seen` (no summary) brings none back.
@@ -131,6 +143,8 @@ mod tests {
         assert!(many.checked().is_err());
         let long = Given { files: vec!["x".repeat(MAX_ITEM + 1)], ..given("s") };
         assert!(long.checked().is_err());
+        let full = Given { open: vec!["x".repeat(MAX_ITEM); MAX_ITEMS], ..given("s") };
+        assert!(full.checked().unwrap_err().contains("in all"));
         let broken = Given { decisions: vec!["a\nb".into()], ..given("s") };
         assert!(broken.checked().is_err());
         let blank = Given { verify: vec![" ".into(), " cargo test ".into()], ..given("s") };

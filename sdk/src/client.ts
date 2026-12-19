@@ -435,11 +435,6 @@ export class Client {
   async taskList(): Promise<InboxReply> {
     return inboxReply(await this.send({ cmd: "task_list" }));
   }
-  /**
-   * Files a task from one line: `"fix zoom flicker #canvas >repo @claude p1"`. `open`: also shows its
-   * tabs; the reply's `opened` is false if something held the keyboard and the task was only added.
-   * `body`: details its agent is asked after the title; no tags read.
-   */
   /** Saves a checkpoint on the caller's task (its pass) for the next runner; replaces the last. */
   async taskHandoff(args: {
     summary: string;
@@ -454,6 +449,11 @@ export class Client {
   async handoff(args: { id?: number } = {}): Promise<HandoffReply> {
     return handoffReply(await this.send({ cmd: "handoff", ...args }));
   }
+  /**
+   * Files a task from one line: `"fix zoom flicker #canvas >repo @claude p1"`. `open`: also shows its
+   * tabs; the reply's `opened` is false if something held the keyboard and the task was only added.
+   * `body`: details its agent is asked after the title; no tags read.
+   */
   async taskNew(args: { line: string; open?: boolean; body?: string }): Promise<TaskNewReply> {
     return taskNewReply(await this.send({ cmd: "task_new", ...args }));
   }

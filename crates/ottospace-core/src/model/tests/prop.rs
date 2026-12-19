@@ -5559,7 +5559,7 @@ impl Run {
         // Each pane's kind before: a terminal made now with no folder given starts in its space's default.
         let kinds_before: Vec<(PaneId, Kind)> = m.panes.iter().map(|p| (p.id, p.kind.clone())).collect();
         // Empty panes already given a folder (`OpenOwned`'s): a fill starts there.
-        let named_before: Vec<PaneId> = m.panes.iter().filter(|p| p.cwd.is_some()).map(|p| p.id).collect();
+        let named_before: Vec<(PaneId, String)> = m.panes.iter().filter_map(|p| Some((p.id, p.cwd.clone()?))).collect();
         // A draft started now, tabs in panes: it is the box's, never the drawer's.
         let undrafted = m.capture.is_none();
         // Owned app panes and their windows, and the window "New window" waited for.
@@ -7098,7 +7098,9 @@ impl Run {
             if kinds_before.iter().any(|(id, kind)| *id == pane.id && *kind == Kind::Terminal) {
                 continue;
             }
-            if matches!(action, Action::Fill { .. }) && named_before.contains(&pane.id) {
+            let named = named_before.iter().find(|(id, _)| *id == pane.id).map(|(_, cwd)| cwd.as_str());
+            if let (Action::Fill { .. }, Some(named)) = (&action, named) {
+                ensure!(pane.cwd.as_deref() == Some(named), "{action:?} moved terminal {pane:?} from {named}");
                 continue;
             }
             let tab = m.tab_of(pane.id).and_then(|id| m.tabs.iter().find(|tab| tab.id == id));

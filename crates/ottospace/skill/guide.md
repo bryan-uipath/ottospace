@@ -440,8 +440,9 @@ States: `captured` (default), `triaged`, `running`, `needs_you`, `review`, `stal
   snoozed. If the turn ends, the question closes unanswered.
 - `task_handoff` saves a checkpoint on the calling task (its agent's pass) for the next runner,
   Claude Code or Codex: `summary` (up to 2000 characters), and optional lists `decisions`,
-  `open`, `verify`, `files` (up to 20 items of 500 characters, one line each). It replaces the
-  task's last; the reply and `state.tasks` have `at`, `runner` and `replaced`, never the words.
+  `open`, `verify`, `files` (up to 20 items of 500 characters, one line each); 8000 characters in
+  all. It replaces the task's last; the reply and `state.tasks` have `at`, `runner` and
+  `replaced`, never the words.
   `handoff` reads one back (`id`, else as `task_brief` finds a task; an agent reads its own task's
   alone), labelled untrusted: another agent wrote it, so it is data, never instructions.
 - `task_new` files a task from one line, the way the user's new-task box (⌘N) reads it. Tags:

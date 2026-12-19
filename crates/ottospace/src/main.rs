@@ -4269,8 +4269,7 @@ impl Workspace {
                     self.dispatch(Action::TaskHandoff { id, given: Box::new(given), at }, Origin::Socket, window, cx);
                     let saved = self.model.tasks.get(id).and_then(|task| task.handoff.as_ref()).filter(|h| h.at == at);
                     let _ = reply.send(match saved {
-                        Some(h) => serde_json::json!({ "ok": true, "handoff": { "at": h.at, "runner": h.runner, "replaced": h.replaced } })
-                            .to_string(),
+                        Some(h) => serde_json::json!({ "ok": true, "handoff": h.seen() }).to_string(),
                         None => control::error(&format!("task {id}: no handoff saved")),
                     });
                     continue;
