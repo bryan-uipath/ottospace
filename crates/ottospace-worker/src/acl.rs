@@ -408,12 +408,15 @@ mod tests {
             .output()
             .is_ok_and(|o| o.status.success());
         results.push(("a junction on the way", if linked { ask(&format!(r"{link}\ro")) } else { Ok(()) }));
-        let _ = std::fs::remove_dir(&link);
+        let unlinked = std::fs::remove_dir(&link);
         drop(user);
-        icacls(&[&root, "/setowner", "*S-1-5-32-544", "/T", "/C"]);
-        icacls(&[&root, "/reset", "/T", "/C"]);
-        let _ = std::fs::remove_dir_all(&root);
-        assert!(!std::path::Path::new(&root).exists(), "removed");
+        for args in [&[&root, "/setowner", "*S-1-5-32-544", "/T", "/C"][..], &[&root, "/reset", "/T", "/C"]] {
+            let out = std::process::Command::new("icacls").args(args).output().unwrap();
+            eprintln!("icacls {args:?}: {}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        }
+        let removed = std::fs::remove_dir_all(&root);
+        eprintln!("results: {results:?}; unlinked: {unlinked:?}; removed: {removed:?}");
+        assert!(!std::path::Path::new(&root).exists(), "removed: {removed:?}");
         if !given {
             eprintln!("not an admin: not tested");
             return;
