@@ -494,7 +494,8 @@ Design note: `docs/ai/attention/plan.md`.
   `.github/workflows/macos.yml`, the one macOS job, on every push to `main` and on a pull request
   that asks.
 - `macos.yml`, one build: clippy `-D unused` over the workspace and `-D unreachable_pub` on
-  `ottospace-mac`, `cargo test --workspace`, `cargo e2e` under cargo-nextest (`.config/nextest.toml`:
+  `ottospace-mac`, `cargo test --workspace`, the remote worker's tests as their own step (worker-core,
+  its unit tests and `tests/loopback.rs`: macOS only, so on `main`, not on a pull request), `cargo e2e` under cargo-nextest (`.config/nextest.toml`:
   up to three tries, a test that passes on a retry is listed as flaky), the SDK's tests against a
   private instance, then `cargo e2e-apps` (after e2e, never beside it: it takes the keyboard). Each
   suite is a step that does not stop the next; the last step fails the job if any failed, and the
