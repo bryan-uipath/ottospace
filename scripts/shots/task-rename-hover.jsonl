@@ -1,5 +1,6 @@
 # Sidebar pinned beside a task's conversation; another row right-clicked while its hover card
-# shows: the menu, then Rename's field, with no card or row buttons over them.
+# shows, the pointer then resting on Rename where it overlaps the row: the menu, then Rename's
+# field, with no card or row buttons over them.
 {"cmd":"task_new","line":"hi, can you look into why the made-up snooze button loses focus"}
 {"cmd":"task_new","line":"made-up second task with a long title to rename"}
 {"section":"tasks"}
@@ -15,7 +16,10 @@
 {"hover":"task:2","at":[0.4,0.4]}
 {"settle":1200}
 {"shot":"menu"}
-{"click":"row-menu:0"}
+{"hover":"row-menu:0","at":[0.1,0.2]}
+{"settle":1200}
+{"shot":"pointing"}
+{"click":"row-menu:0","at":[0.1,0.2]}
 {"settle":300}
 {"shot":"clicked"}
 {"keys_typed":"Snooze focus"}
