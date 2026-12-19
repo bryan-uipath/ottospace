@@ -3539,6 +3539,105 @@ fn tasks_are_listed_as_an_inbox_and_pop_opens_the_next() {
     assert_eq!(otto.raw(&long.to_string())["ok"], false, "line and body of 20000 characters");
 }
 
+/// `task_evidence` keeps a copy of a file of the task's checkout or `$TMPDIR` and the commit it was
+/// verified at; a listing says it is stale once the tracked files change (a commit of the same
+/// files is not a change) and missing once its copy is gone. A path outside (ottospace's own folder, a link out, none at all), a file not of its
+/// kind, no task named and a dead pass are refused.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn task_evidence_keeps_a_copy_at_its_commit_and_says_when_it_is_stale_or_missing() {
+    let root = support::temp(&format!("ottospace-e2e-evidence-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    // The checkout lies in ottospace's own folder, as the worktrees it makes do: its files are the task's.
+    let home = user_folder("evidence", "{}");
+    let app = home.join("worktrees/app");
+    std::fs::create_dir_all(app.join("target")).unwrap();
+    git(&app, &["init", "-q", "-b", "main"]);
+    std::fs::write(app.join("README"), "x\n").unwrap();
+    git(&app, &["add", "README"]);
+    let commit = |dir: &Path| {
+        git(dir, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x"])
+    };
+    commit(&app);
+    let head = |dir: &Path| {
+        let out = Command::new("git").arg("-C").arg(dir).args(["rev-parse", "HEAD"]).output().unwrap();
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    let app = app.canonicalize().unwrap();
+    std::fs::write(home.join("settings.json"), json!({"repos": [&app], "restore_layout": false}).to_string()).unwrap();
+    let otto = Otto::launch_with("evidence", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
+    let listed = app.to_string_lossy().into_owned();
+    otto.wait_for("the checkout listed", |o| {
+        (o.call(json!({"cmd": "state"}))["state"]["repos"][0]["path"] == listed.as_str()).then_some(())
+    });
+    otto.call(json!({"cmd": "task_new", "line": "verify the fix >app"}));
+    let log = app.join("target/test.log");
+    std::fs::write(&log, "test result: ok. 12 passed\n").unwrap();
+    let attach = |path: &Path, kind: &str| json!({"cmd": "task_evidence", "id": 1, "path": path, "kind": kind, "summary": "cargo test: 12 passed"});
+
+    // Kept: a copy, the commit. A later edit of the file changes nothing kept.
+    let kept = otto.call(attach(&log, "tests"))["evidence"].clone();
+    assert_eq!((&kept["n"], &kept["commit"], &kept["dirty"]), (&json!(1), &json!(head(&app)), &json!(false)));
+    std::fs::write(&log, "edited\n").unwrap();
+    let copy = PathBuf::from(kept["path"].as_str().unwrap());
+    assert!(
+        copy.starts_with(home.canonicalize().unwrap().join("evidence/1")) || copy.starts_with(home.join("evidence/1")),
+        "{copy:?}"
+    );
+    assert_eq!(std::fs::read_to_string(&copy).unwrap(), "test result: ok. 12 passed\n");
+    let index = std::fs::read_to_string(home.join("evidence/1/index.json")).unwrap();
+    assert!(index.contains("cargo test: 12 passed"), "{index}");
+    // A file in $TMPDIR, outside the checkout, is taken too.
+    let shot = root.join("after.png");
+    std::fs::write(&shot, b"\x89PNG").unwrap();
+    otto.call(attach(&shot, "screenshot"));
+
+    let statuses = |o: &Otto| -> Vec<Value> {
+        let listed = o.call(json!({"cmd": "task_evidence", "id": 1}));
+        listed["evidence"].as_array().unwrap().iter().map(|row| row["status"].clone()).collect()
+    };
+    assert_eq!(statuses(&otto), [json!("current"), json!("current")]);
+    // A commit of the same files: still current.
+    commit(&app);
+    assert_eq!(statuses(&otto), [json!("current"), json!("current")]);
+    // A tracked file changed: verified on other code. Attached now, on more than the commit.
+    std::fs::write(app.join("README"), "changed\n").unwrap();
+    assert_eq!(statuses(&otto), [json!("stale"), json!("stale")]);
+    assert_eq!(otto.call(attach(&log, "tests"))["evidence"]["dirty"], true);
+    // Verified, then committed: what was verified stays current.
+    git(&app, &["add", "README"]);
+    commit(&app);
+    assert_eq!(statuses(&otto), [json!("stale"), json!("stale"), json!("current")]);
+    // Its copy gone: missing.
+    std::fs::remove_file(&copy).unwrap();
+    assert_eq!(statuses(&otto)[0], json!("missing"));
+
+    // Refused: ottospace's own folder, a link out of the checkout, no file, a file not of its kind.
+    let refused = |request: Value| {
+        let reply = otto.raw(&request.to_string());
+        assert_eq!(reply["ok"], false, "{request}: {reply}");
+        reply["error"].as_str().unwrap_or_default().to_string()
+    };
+    let own = home.join("notes.txt");
+    std::fs::write(&own, "x").unwrap();
+    assert!(refused(attach(&own, "tests")).contains("checkout or $TMPDIR"));
+    let out = app.join("target/hosts.txt");
+    std::os::unix::fs::symlink("/etc/hosts", &out).unwrap();
+    assert!(refused(attach(&out, "tests")).contains("checkout or $TMPDIR"));
+    assert!(refused(attach(&app.join("target/gone.log"), "tests")).starts_with("no file at"));
+    assert!(refused(attach(&log, "screenshot")).starts_with("screenshot takes"));
+    let mut unnamed = attach(&log, "tests");
+    unnamed.as_object_mut().unwrap().remove("id");
+    assert!(refused(unnamed).starts_with("name a task"));
+    let mut dead = attach(&log, "tests");
+    dead["pass"] = json!("0123456789abcdef0123456789abcdef");
+    assert!(refused(dead).contains("no running agent"));
+    assert_eq!(otto.call(json!({"cmd": "task_evidence", "id": 1}))["evidence"].as_array().map(Vec::len), Some(3));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn with_later_on_a_snoozed_task_waits_under_later_saying_when_it_is_back() {

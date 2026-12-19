@@ -833,6 +833,26 @@ once, read-only: nothing in the app is pressed or set), for a terminal the rows.
 
 Design: [capture.md](ai/capture.md).
 
+## Task evidence
+
+A task's agent attaches what it verified, for your review: `task_evidence` (MCP tool, or
+`ottospace ctl`) with an absolute `path`, a `kind` and a one-line `summary`.
+
+| Kind | Files |
+|---|---|
+| `tests` | a test run's output: `.txt`, `.log`, `.json`, `.jsonl`, `.xml`, `.md` |
+| `screenshot` | `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp` |
+| `demo` | `.mp4`, `.mov`, `.webm`, `.gif` |
+
+- **Where from**: a file in the task's checkout or `$TMPDIR` (links followed), at most 50 MB, never in
+  ottospace's own folder. A task's agent reaches only its own task.
+- **Kept**: a copy in `~/.ottospace/evidence/<task>/` (0600; not the tasks folder, which may be
+  shared), with the checkout's commit and whether it had uncommitted changes. Later edits to the
+  file change nothing. A task keeps its 16 newest.
+- **Status**, when listed: `current` (the checkout's tracked files are as they were when
+  attached: a commit of exactly them keeps it current), `stale` (they changed since), `missing` (its
+  copy is gone), `unknown` (git could not say).
+
 ## Bug reports
 
 For working on ottospace itself. With `developer.ottospace_repo` naming a git checkout of
@@ -2386,10 +2406,11 @@ topic `settings`: the [Settings](#settings) table), and `settings_propose` (one 
 only keys of how things look and group, listed in `settings`' `proposable`: never `features`,
 `agent_mode`, a folder, `repos`, `windows`, `developer` or a runner's command or model), and `task_new` (a follow-up task
 filed in the inbox from a line and a `body`, captured: its agent is not started, nothing takes focus; the task keeps
-`filed_by`, and its own agent is told its words are that agent's, not the user's), and `task_handoff` (a checkpoint on
+`filed_by`, and its own agent is told its words are that agent's, not the user's), `task_handoff` (a checkpoint on
 its own task for the next runner, Claude Code or Codex: a summary, decisions, open work, how to verify, files; it
 replaces the last, is kept in the task's file over a restart, and is read back with the socket's `handoff`, labelled
-untrusted; the state has only when, whose and how many it replaced), each one socket request on the
+untrusted; the state has only when, whose and how many it replaced), and `task_evidence` (attaches
+a test run's output, a screenshot or a demo to the agent's own task, or lists it: see [Task evidence](#task-evidence)), each one socket request on the
 socket's terms (a task's agent's pass, agent mode's grants; with a task's pass, `capture` and
 `wait` read only that task's workspace's terminals). Its instructions are that guidance,
 with its tools. ottospace gives it to the agent of every task it starts, for that run
