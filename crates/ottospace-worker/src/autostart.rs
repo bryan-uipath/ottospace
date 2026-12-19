@@ -43,28 +43,29 @@ fn set(home: &Home, on: bool) -> Result<String, String> {
     Ok(entry.display().to_string())
 }
 
-/// The Run value set or deleted; where. A test run's is named by its home, never the user's
-/// value (and its test removes it).
+/// The Run value set or deleted; where. A test run's is a file in its home (`Run`), never the
+/// user's registry.
 #[cfg(windows)]
 fn set(home: &Home, on: bool) -> Result<String, String> {
     use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, REG_SZ, RegDeleteKeyValueW, RegSetKeyValueW};
 
     use crate::win::wide;
     const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
-    let name = if Home::test_run() {
-        // FNV-1a of the home's path.
-        let fnv = |h: u64, b: u8| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
-        let h = home.path("").to_string_lossy().bytes().fold(0xcbf2_9ce4_8422_2325, fnv);
-        format!("ottospace-worker-test-{h:016x}")
-    } else {
-        "ottospace-worker".to_string()
-    };
-    let (key, value) = (wide(RUN), wide(&name));
+    const NAME: &str = "ottospace-worker";
+    // The window beside this binary: no console of its own.
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let line = format!("\"{}\" --start-worker", exe.with_file_name("ottospace-worker-window.exe").display());
+    if Home::test_run() {
+        let file = home.path("Run");
+        let done = if on { home::write_private(&file, line.as_bytes()) } else { std::fs::remove_file(&file) };
+        return match done {
+            Err(e) if on || e.kind() != std::io::ErrorKind::NotFound => Err(format!("{}: {e}", file.display())),
+            _ => Ok(file.display().to_string()),
+        };
+    }
+    let (key, value) = (wide(RUN), wide(NAME));
     let err = if on {
-        // The window beside this binary: no console of its own.
-        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-        let window = exe.with_file_name("ottospace-worker-window.exe");
-        let data = wide(format!("\"{}\" --start-worker", window.display()));
+        let data = wide(&line);
         let len = u32::try_from(data.len() * 2).map_err(|e| e.to_string())?;
         // SAFETY: NUL-terminated strings; `data` and its length in bytes, its NUL included.
         unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, key.as_ptr(), value.as_ptr(), REG_SZ, data.as_ptr().cast(), len) }
@@ -76,9 +77,9 @@ fn set(home: &Home, on: bool) -> Result<String, String> {
         }
     };
     if err != 0 {
-        return Err(format!(r"HKCU\{RUN}\{name}: {}", std::io::Error::from_raw_os_error(err as i32)));
+        return Err(format!(r"HKCU\{RUN}\{NAME}: {}", std::io::Error::from_raw_os_error(err as i32)));
     }
-    Ok(format!(r"HKCU\{RUN}\{name}"))
+    Ok(format!(r"HKCU\{RUN}\{NAME}"))
 }
 
 /// `~/Library/LaunchAgents/<LABEL>.plist`; a test run's in its home, never the user's.

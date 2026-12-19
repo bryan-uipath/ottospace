@@ -993,8 +993,7 @@ fn window_demo() {
 }
 
 /// Start at login: unset until chosen; on writes the entry that starts this worker (macOS: a
-/// LaunchAgent, a test run's in its home; Windows: a Run value of the test's own name); off
-/// removes it.
+/// LaunchAgent; Windows: a Run value; a test run's either in its home); off removes it.
 #[test]
 fn start_at_login_on_and_off() {
     let w = World::new("login");
@@ -1014,25 +1013,16 @@ fn start_at_login_on_and_off() {
         let exe = env!("CARGO_BIN_EXE_ottospace-worker");
         assert!(plist.contains(&format!("<string>{exe}</string><string>run</string>")), "{plist}");
     }
-    // `reg query <key> /v <name>`: the window beside the worker, `--start-worker`.
-    #[cfg(windows)]
-    let query = || {
-        let (key, name) = entry.rsplit_once('\\').unwrap();
-        assert!(name.starts_with("ottospace-worker-test-"), "{name}");
-        Command::new("reg").args(["query", key, "/v", name]).output().unwrap()
-    };
+    // A test run's Run value is a file in its home: the window beside the worker, `--start-worker`.
     #[cfg(windows)]
     {
-        let out = query();
-        let text = String::from_utf8_lossy(&out.stdout);
-        assert!(out.status.success() && text.contains(r#"ottospace-worker-window.exe" --start-worker"#), "{text}");
+        assert_eq!(Path::new(&entry), w.home().join("worker").join("Run"));
+        let line = std::fs::read_to_string(&entry).unwrap();
+        assert!(line.ends_with(r#"ottospace-worker-window.exe" --start-worker"#), "{line}");
     }
     said(&["start-at-login", "off"]);
     assert_eq!(said(&["start-at-login"]), "off");
-    #[cfg(target_os = "macos")]
     assert!(!Path::new(&entry).exists());
-    #[cfg(windows)]
-    assert!(!query().status.success(), "the value is gone");
 }
 
 /// Forgotten, then paired again while the worker runs: the new pairing is dialed then, and the
