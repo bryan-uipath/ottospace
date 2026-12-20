@@ -121,8 +121,24 @@ pub(crate) fn status(home: &Home) -> Result<(), String> {
 }
 
 pub(crate) fn stop(home: &Home, job: Option<&str>) -> Result<(), String> {
-    let reply = ask(home, &Req::Stop { job: job.map(str::to_string) }).ok_or("the worker is not running")?;
-    print(reply)
+    if let Some(reply) = ask(home, &Req::Stop { job: job.map(str::to_string) }) {
+        return print(reply);
+    }
+    // Not running: end what the journal says runs (a worker that died), each exit journalled.
+    let _held = home.lock()?;
+    let (mut journal, jobs) = journal::Journal::open(home).map_err(|e| e.to_string())?;
+    let running: Vec<_> = jobs.running().filter(|j| job.is_none_or(|want| j.id.0 == want)).collect();
+    if running.is_empty() {
+        return Err("the worker is not running, and the journal has no such job running".into());
+    }
+    let mut survivors = Vec::new();
+    for j in running {
+        survivors.extend(crate::run::sweep(home, &j.token, || ()));
+        if let Some(record) = jobs.exited(j.main, j.id.clone(), None, None, home::now()) {
+            journal.append(&record).map_err(|e| e.to_string())?;
+        }
+    }
+    print(Reply::ended(&survivors))
 }
 
 pub(crate) fn forget(home: &Home, main: &str) -> Result<(), String> {
@@ -157,7 +173,10 @@ pub(crate) fn policy(home: &Home, file: Option<&str>) -> Result<(), String> {
     let text = std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
     let mut new: Policy = serde_json::from_str(&text).map_err(|e| format!("{file}: {e}"))?;
     for f in &mut new.folders {
-        f.path = paths::canonical("/", &f.path)
+        // A relative path is no folder: never one read from `/` (`tmp` is not `/tmp`).
+        let absolute = Some(f.path.as_str()).filter(|p| std::path::Path::new(p).is_absolute());
+        f.path = absolute
+            .and_then(|p| paths::canonical("/", p))
             .filter(|p| std::path::Path::new(p).is_dir() && home.may_grant(p))
             .ok_or_else(|| format!("{}: not a folder a job may have (or the worker's home is in it)", f.path))?;
     }

@@ -339,8 +339,9 @@ const CLAUDE: RunnerSpec = RunnerSpec {
             "--strict-mcp-config",
             "--settings",
             // `ask` on Bash: `default` mode otherwise runs a command it judges read-only unasked,
-            // past the worker's shell decision and path checks.
-            r#"{"disableAllHooks":true,"permissions":{"ask":["Bash"]}}"#,
+            // past the worker's shell decision and path checks; on the web tools: a fetch of a
+            // host it preapproves (documentation sites) likewise, past the main's network approval.
+            r#"{"disableAllHooks":true,"permissions":{"ask":["Bash","WebFetch","WebSearch"]}}"#,
             "--disable-slash-commands",
         ],
         config_env: "CLAUDE_CONFIG_DIR",
@@ -460,7 +461,8 @@ mod tests {
         assert!(flags.contains(&"--strict-mcp-config") && !flags.contains(&"--mcp-config"));
         let settings: serde_json::Value = serde_json::from_str(after("--settings").unwrap()).unwrap();
         assert_eq!(settings["disableAllHooks"], true);
-        assert_eq!(settings["permissions"]["ask"], serde_json::json!(["Bash"]), "no command unasked");
+        let asked = serde_json::json!(["Bash", "WebFetch", "WebSearch"]);
+        assert_eq!(settings["permissions"]["ask"], asked, "no command or fetch unasked");
         assert_eq!(RunnerId::Codex.spec().confined, None, "not known: refused on a worker");
     }
 

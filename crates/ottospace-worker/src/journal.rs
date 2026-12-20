@@ -29,12 +29,17 @@ impl Journal {
         Ok((Self { file }, jobs))
     }
 
-    /// Written and synced: then the worker may act on it.
+    /// Written and synced: then the worker may act on it. Failed (a full disk), nothing of it is
+    /// left: the next record would join its part into a line no replay reads.
     pub(crate) fn append(&mut self, record: &Record) -> io::Result<()> {
         let mut line = serde_json::to_vec(record)?;
         line.push(b'\n');
-        self.file.write_all(&line)?;
-        self.file.sync_data()
+        let end = self.file.metadata()?.len();
+        let written = self.file.write_all(&line).and_then(|()| self.file.sync_data());
+        if written.is_err() {
+            let _ = self.file.set_len(end);
+        }
+        written
     }
 }
 

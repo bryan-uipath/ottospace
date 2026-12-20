@@ -55,6 +55,8 @@ pub(crate) enum In {
     Up {
         main: Key,
         link: u64,
+        /// The policy revision its `Hello` said.
+        rev: u64,
         session: Session,
         stream: TcpStream,
         frames: Vec<Vec<u8>>,
@@ -228,7 +230,8 @@ fn dial(main: Key, shared: &Mutex<Shared>, tx: &Sender<In>) {
             Ok(Some((session, stream, frames, decoder))) => {
                 wait = 500;
                 let Ok(reading) = stream.try_clone() else { continue };
-                let _ = tx.send(In::Up { main, link, session, stream, frames });
+                let rev = hello.policy_rev;
+                let _ = tx.send(In::Up { main, link, rev, session, stream, frames });
                 read_frames(main, link, reading, decoder, tx);
                 let _ = tx.send(In::Down { main, link });
             }
@@ -327,9 +330,10 @@ impl Worker<'_> {
 
     fn take(&mut self, msg: In) {
         match msg {
-            In::Up { main, link, session, stream, frames } => {
-                // Forgotten while it dialed: not admitted.
-                if !lock(&self.shared).mains.contains_key(&main) {
+            In::Up { main, link, rev, session, stream, frames } => {
+                // Forgotten while it dialed, or its `Hello` told an older policy: not admitted (it
+                // dials again, with the new one).
+                if !lock(&self.shared).mains.contains_key(&main) || rev != self.policy.rev {
                     let _ = stream.shutdown(Shutdown::Both);
                     return;
                 }
@@ -643,10 +647,13 @@ impl Worker<'_> {
                 // from above any this job had, its start time ×1000, so the main never takes a
                 // new event for one it has.
                 let mut live = Live::new(Some(driver), now);
+                // A run ended by a restart's recovery numbered nothing here: as gone.
                 match self.live.remove(&(main, job.clone())) {
-                    Some(old) => (live.seq, live.acked, live.ring) = (old.seq, old.acked, old.ring),
-                    None if resume => (live.seq, live.acked) = (now.saturating_mul(1000), now.saturating_mul(1000)),
-                    None => {}
+                    Some(old) if old.seq > 0 || !resume => {
+                        (live.seq, live.acked, live.ring) = (old.seq, old.acked, old.ring)
+                    }
+                    _ if resume => (live.seq, live.acked) = (now.saturating_mul(1000), now.saturating_mul(1000)),
+                    _ => {}
                 }
                 self.live.insert((main, job), live);
             }
@@ -828,7 +835,15 @@ impl Worker<'_> {
         let fits = shown.is_some_and(|p| match &a.answer {
             msg::Reply::Allow => p.questions.is_empty(),
             msg::Reply::Deny { .. } => true,
-            msg::Reply::Questions { answers } => !p.questions.is_empty() && answers.len() == p.questions.len(),
+            // Each of its question's options, one alone unless it takes several.
+            msg::Reply::Questions { answers } => {
+                let chosen = |(q, c): (&msg::Question, &msg::Chosen)| {
+                    c.options.iter().all(|o| *o < q.options.len()) && (q.multi || c.options.len() <= 1)
+                };
+                !p.questions.is_empty()
+                    && answers.len() == p.questions.len()
+                    && p.questions.iter().zip(answers).all(chosen)
+            }
         });
         let bound = approvals::Answer { ticket: a.ticket, job: &a.job, digest: &a.digest, policy_rev: a.policy_rev };
         if !fits || self.approvals.answer(Origin::Main(main), &bound, self.policy.rev).is_err() {
@@ -1063,7 +1078,9 @@ impl Worker<'_> {
                 // Each folder canonical and a folder, whoever sent it; never in the worker's home.
                 let mut policy = *policy;
                 for f in &mut policy.folders {
-                    match paths::canonical("/", &f.path).filter(|p| Path::new(p).is_dir()) {
+                    // A relative path is no folder: never one read from `/` (`tmp` is not `/tmp`).
+                    let absolute = Some(f.path.as_str()).filter(|p| Path::new(p).is_absolute());
+                    match absolute.and_then(|p| paths::canonical("/", p)).filter(|p| Path::new(p).is_dir()) {
                         Some(p) if self.home.may_grant(&p) => f.path = p,
                         _ => return Reply::err(format!("{}: not a folder a job may have", f.path)),
                     }

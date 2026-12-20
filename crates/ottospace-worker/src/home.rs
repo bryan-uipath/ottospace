@@ -30,7 +30,8 @@ impl Home {
             Some(home) => PathBuf::from(home),
             None => PathBuf::from(std::env::var_os("HOME").ok_or("no HOME")?).join(".ottospace"),
         };
-        let dir = root.join("worker");
+        // Absolute: a job's runner config folder is given from it, and a job runs elsewhere.
+        let dir = std::path::absolute(root.join("worker")).map_err(|e| e.to_string())?;
         fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
         Ok(Self { dir })
