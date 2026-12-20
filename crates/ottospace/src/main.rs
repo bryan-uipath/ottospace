@@ -4510,6 +4510,10 @@ impl Workspace {
                     }
                     continue;
                 }
+                Request::PaneSnapshot { pane } => {
+                    self.serve_pane_snapshot(pane, pass, reply, window, cx);
+                    continue;
+                }
                 Request::AppLook { pane } => {
                     self.serve_app(pane, AppUse::Look, pass, (None, None), Pick::default(), reply, window, cx);
                     continue;

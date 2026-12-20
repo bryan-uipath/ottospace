@@ -788,6 +788,49 @@ impl Workspace {
         self.keep_look(pane, (task, pass), make, reply, cx);
     }
 
+    /// `pane_snapshot`: a picture of a pane in the asking task's workspace. A terminal's rows drawn as it
+    /// draws them, every live pass hidden, on show or not; an app or web pane is `app_look`.
+    pub(crate) fn serve_pane_snapshot(
+        &mut self,
+        pane: Option<PaneId>,
+        pass: Option<Pass>,
+        reply: Sender<String>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(pane) = pane.or(self.model.focused) else {
+            return drop(reply.send(control::error("no pane to snapshot")));
+        };
+        let Some(terminal) = self.terminals.get(&pane) else {
+            return self.serve_app(pane, AppUse::Look, pass, (None, None), Pick::default(), reply, window, cx);
+        };
+        let caller = self.caller(pass.as_ref());
+        let task = self.model.pane_access(pane, caller).and_then(|()| match caller {
+            Caller::Task(task) => Ok(task),
+            _ => Err("pane_snapshot is for a task's agent: its pass says whose panes it may picture".to_string()),
+        });
+        let task = match task {
+            Ok(task) => task,
+            Err(why) => return drop(reply.send(control::error(&why))),
+        };
+        // From the grid, not the window: nothing drawn over the pane is in it.
+        let screen = terminal.screen_hiding();
+        let (cols, rows) = terminal.grid_size();
+        let cell = [f64::from(f32::from(self.cell.width)), f64::from(f32::from(self.cell.height))];
+        let size = [cols as f64 * cell[0], rows as f64 * cell[1]];
+        let scale = f64::from(window.scale_factor()).min(LOOK_MOST as f64 / size[0].max(size[1]).max(1.));
+        let make = move || screen.picture(size, cell, scale).ok_or("the picture could not be made");
+        self.keep_look(pane, (task, pass), make, reply, cx);
+    }
+
+    /// A look folder's pane may still be pictured for `task`: a terminal of its workspace, else at See or more.
+    fn may_look(&self, pane: PaneId, task: TaskId) -> bool {
+        match self.terminals.contains_key(&pane) {
+            true => self.model.pane_access(pane, Caller::Task(task)).is_ok(),
+            false => self.still_sees(pane),
+        }
+    }
+
     /// A web pane's page: its accessibility tree, as Chromium's DevTools give it, made into an app's
     /// (`ax_web::tree`), within the same limits.
     fn serve_web_read(
@@ -899,7 +942,7 @@ impl Workspace {
                     if !tracked {
                         let _ = std::fs::remove_dir_all(&folder);
                     }
-                    tracked && this.still_answers(pane, (task, pass.as_ref()))
+                    tracked && this.may_look(pane, task) && this.caller(pass.as_ref()) == Caller::Task(task)
                 })
                 .unwrap_or(false);
             let answer = match written {
@@ -910,7 +953,7 @@ impl Workspace {
                 }
                 Ok(path) => {
                     let _ = std::fs::remove_file(path);
-                    control::error("agent mode went off on this pane while it was looked at")
+                    control::error("the pane left your reach while it was pictured (agent mode off, or moved)")
                 }
                 Err(why) => control::error(why),
             };
@@ -944,7 +987,7 @@ impl Workspace {
         self.looks.refs.retain(|(pane, _), _| acts(pane));
         self.gate_app_acts();
         let gone: Vec<(PaneId, TaskId)> =
-            self.looks.folders.keys().filter(|(pane, _)| !self.still_sees(*pane)).copied().collect();
+            self.looks.folders.keys().filter(|(pane, task)| !self.may_look(*pane, *task)).copied().collect();
         for key in gone {
             if let Some((dir, _)) = self.looks.folders.remove(&key) {
                 let _ = std::fs::remove_dir_all(dir);
