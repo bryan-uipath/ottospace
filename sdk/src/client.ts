@@ -11,6 +11,7 @@ import {
   webActReply,
   webConsoleReply,
   webWaitReply,
+  webOpenReply,
   calendarReply,
   noteReply,
   decisionFileReply,
@@ -55,6 +56,7 @@ import type {
   WebConsoleReply,
   WebWaitArgs,
   WebWaitReply,
+  WebOpenReply,
   AppReadArgs,
   AppReadReply,
   CalendarArgs,
@@ -672,6 +674,13 @@ export class Client {
   /** The page sent to `url` (http or https). */
   async webGo(args: { pane: number; url: string }): Promise<WebActReply> {
     return webActReply(await this.send({ cmd: "web_go", ...args }));
+  }
+  /**
+   * A task's agent's (`web_devtools` flag): `url` in a new web pane of its workspace, in a tab
+   * behind, loaded unseen; `profile` one of `workspace`'s `profiles` (default: `default`).
+   */
+  async webOpen(args: { url: string; profile?: string }): Promise<WebOpenReply> {
+    return webOpenReply(await this.send({ cmd: "web_open", ...args }));
   }
   /**
    * At See and act on a web pane (`web_devtools` flag): its console's errors and warnings, at most

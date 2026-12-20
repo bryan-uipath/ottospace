@@ -53,7 +53,7 @@ acts (`agent-mode.md`, "Web panes: See").
 | `app_read` `root`, `query` | See | One subtree: by `ref`, or the first node of a role and name. |
 | `web_console` | See and act | The page's errors and warnings since it loaded (`Runtime.consoleAPICalled`, `Log.entryAdded`, `Runtime.exceptionThrown`), at most 100, each address in them without sign-in, query or fragment. ottospace keeps none: Chromium keeps what a page logged, and a read enables `Runtime` and `Log` (which send it again before answering), then disables them. Refused while the user's DevTools inspect the page: one DevTools session, theirs. |
 | `web_wait` | See | Until a node shows (`query`: its name's part; `root`: a `ref`), or with `gone` none does; the page's tree read every 500 ms, as `app_read`'s; at most 60 s. Its reply is `app_read`'s of that node. The network gone quiet waits for `web_network`'s events. |
-| `web_open` | profile not `off` | A web pane in the task's own workspace, never focused; the address as `web_go` allows; `profile` default `default`. |
+| `web_open` | profile not `off` | A web pane in the task's own workspace, in a tab not on show (another of its tabs, else a new one), so nothing on screen moves; its page loads unseen. The address as `web_go` allows; `profile` default `default`, one there and not `off` (refused alike otherwise); at most 5 a task. |
 | `web_network` | See and act | Requests by URL pattern: method, status, type, timing, size; URLs without query or fragment (as `captured.url`) below Develop. `Authorization`, `Cookie`, `Set-Cookie` always dropped. Bodies (capped) only for a request made while its document was under Develop, dropped on navigation or a grant change. |
 | `web_eval` | Develop | An expression in the page's main world, `returnByValue`, about 32 KB at most; in the execution context checked, its result dropped if the document changed meanwhile. One shot: a recorder is run again after each load. |
 
@@ -100,6 +100,6 @@ Each: the `Action` and its core test, then the shell, behind `web_devtools`; gui
 1. `app_read` `root`/`query` (#1219), `web_console` (#1235), `web_wait`. The MCP tool list has no total cap: each tool at most 800 bytes (#1231).
 2. Profile settings (`agents`, `devtools`, `about`), the `agents` cap on grants, `profiles` in
    `workspace`. Not behind the flag: the cap only takes away.
-3. `web_open`.
+3. `web_open`. Checking a redirect's target follows as 3b, for `web_go` and `web_open` alike.
 4. `web_network`, and `web_wait` until the network is quiet.
 5. Develop and `web_eval`.

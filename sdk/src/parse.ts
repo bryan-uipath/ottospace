@@ -91,6 +91,7 @@ import type {
   WebActReply,
   WebConsoleReply,
   WebWaitReply,
+  WebOpenReply,
   WebProfile,
   ConsoleLine,
   AppReadReply,
@@ -4063,6 +4064,11 @@ export function appReadReply(value: unknown): AppReadReply {
       ...(captured.url !== undefined ? { url: str(captured.url, "captured.url") } : {}),
     },
   };
+}
+
+export function webOpenReply(value: unknown): WebOpenReply {
+  const o = fields(value, "reply");
+  return { ok: true, pane: num(o.pane, "pane"), task: num(o.task, "task") };
 }
 
 export function webActReply(value: unknown): WebActReply {

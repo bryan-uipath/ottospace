@@ -2244,7 +2244,8 @@ a file or a folder changes no other building's colour. A lit building keeps its 
   `web_type` (never a password field), `web_key`, `web_scroll`, `web_go` (also MCP tools; the
   agent's CLI asks you before each, as its permission mode says). With `web_devtools`, also at See and act,
   `web_console` reads the page's errors and warnings (addresses without their query), and at See
-  `web_wait` waits until a node shows or goes. Another profile sets the pane Off.
+  `web_wait` waits until a node shows or goes. A task's agent's `web_open` opens its own page in its
+  workspace, in a tab behind, loaded unseen, in a profile `web_profiles` lets agents use (at most 5). Another profile sets the pane Off.
 
 ### Zoom out
 

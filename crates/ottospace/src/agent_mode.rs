@@ -538,6 +538,69 @@ impl Workspace {
         .detach();
     }
 
+    /// `web_open`: a task's agent's page in its workspace (`Model::web_open_check`), its address as
+    /// `web_go`'s (a name looked up: none on the local network). The reply names the new pane.
+    pub(crate) fn serve_web_open(
+        &mut self,
+        url: String,
+        profile: Option<String>,
+        pass: Option<Pass>,
+        reply: Sender<String>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let task = match self.caller(pass.as_ref()) {
+            Caller::Task(task) => task,
+            Caller::Unknown => return drop(reply.send(control::error("this pass is no running agent's"))),
+            Caller::Anyone => return drop(reply.send(control::error(agent_mode::NO_PASS))),
+        };
+        let checked = self
+            .model
+            .web_open_check(task, profile.as_deref())
+            .and_then(|_| ottospace_core::ax_web::agent_address(&url, loopback()).map_err(str::to_string));
+        let (url, lookup) = match checked {
+            Ok(checked) => checked,
+            Err(why) => return drop(reply.send(control::error(&why))),
+        };
+        cx.spawn_in(window, async move |this, cx| {
+            // A name is looked up first, as for `web_go`: one rebinding to `10.x` is refused.
+            if let Some(host) = lookup {
+                let found = cx
+                    .background_executor()
+                    .spawn(async move {
+                        use std::net::ToSocketAddrs;
+                        (host.as_str(), 0).to_socket_addrs().map(|found| found.map(|a| a.ip()).collect::<Vec<_>>())
+                    })
+                    .await
+                    .unwrap_or_default();
+                if let Err(why) = ottospace_core::ax_web::agent_resolved(&found, loopback()) {
+                    return drop(reply.send(control::error(why)));
+                }
+            }
+            let answer = this.update_in(cx, |this, window, cx| {
+                // The pass may have ended during the lookup.
+                if this.caller(pass.as_ref()) != Caller::Task(task) {
+                    return control::error("your task's agent ended meanwhile: nothing opened");
+                }
+                let before: Vec<PaneId> = this.model.agent.opened.keys().copied().collect();
+                let action = Action::WebOpen { task, url, profile };
+                this.dispatch(action, Origin::Socket, window, cx);
+                let opened = this.model.agent.opened.iter().find(|(pane, by)| **by == task && !before.contains(pane));
+                match opened.map(|(pane, _)| *pane) {
+                    Some(pane) => {
+                        let at = now_ms();
+                        let used = Action::AppUsed { task, pane, what: AppUse::Open, refused: None, at };
+                        this.dispatch(used, Origin::System, window, cx);
+                        serde_json::json!({ "ok": true, "pane": pane, "task": task }).to_string()
+                    }
+                    None => control::error("no page opened: its workspace is gone, or a rule changed"),
+                }
+            });
+            let _ = reply.send(answer.unwrap_or_else(|_| control::error("ottospace is closing")));
+        })
+        .detach();
+    }
+
     /// `web_wait`: the page's tree read again until the pick finds a node (`gone`: none), each read
     /// as `app_read`'s, checked again; then `app_read`'s reply of that node.
     #[allow(clippy::too_many_arguments)]

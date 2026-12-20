@@ -96,6 +96,8 @@ pub enum AppUse {
     Console,
     /// Waited until a node of its page shows or goes (`web_wait`, `web_devtools` flag).
     Wait,
+    /// Opened, by the task's agent (`web_open`, `web_devtools` flag).
+    Open,
 }
 
 impl AppUse {
@@ -110,6 +112,7 @@ impl AppUse {
             AppUse::Go => "sent to an address",
             AppUse::Console => "read the console of",
             AppUse::Wait => "waited on",
+            AppUse::Open => "opened",
         }
     }
 
@@ -175,6 +178,16 @@ pub struct ProfileRule {
     #[serde(default)]
     pub about: Option<String>,
 }
+
+/// Why a `WebOpen` is refused from the system: it is a task's agent's request, on the socket.
+pub const AGENTS_OPEN: &str = "web_open is a task's agent's request";
+
+/// The most web panes a task's agent keeps open by `web_open`: one more is refused.
+pub const OPENED_MOST: usize = 5;
+
+/// Why `web_open` names a profile it may not use: the same for one at `off` and one not there, so
+/// the reply says nothing of a profile kept from agents.
+pub const NO_SUCH_PROFILE: &str = "no profile agents may use by that name: see `profiles` in `workspace`";
 
 /// The profile every web pane is in unless the user picks another.
 pub const DEFAULT_PROFILE: &str = "default";
@@ -297,6 +310,9 @@ pub struct AgentMode {
     /// The settings have `web_profiles` but it could not be read: every profile Off (fails closed).
     #[serde(skip)]
     pub profiles_unread: bool,
+    /// The web panes a task's agent opened (`web_open`), by the task: their pages load unseen.
+    #[serde(skip)]
+    pub opened: BTreeMap<PaneId, TaskId>,
 }
 
 impl Default for AgentMode {
@@ -312,6 +328,7 @@ impl Default for AgentMode {
             restored,
             profiles: BTreeMap::new(),
             profiles_unread: false,
+            opened: BTreeMap::new(),
         }
     }
 }

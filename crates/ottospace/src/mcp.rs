@@ -31,7 +31,7 @@ struct Tool {
 const PANE: (&str, &str, &str, bool) = ("pane", "integer", "", true);
 const REF: (&str, &str, &str, bool) = ("ref", "integer", "", true);
 
-const TOOLS: [Tool; 26] = [
+const TOOLS: [Tool; 27] = [
     Tool {
         name: "city_focus",
         about: "Frame a city after Allow local tour.",
@@ -121,6 +121,12 @@ const TOOLS: [Tool; 26] = [
         about: "Send the page to an address.",
         cmd: Some("web_go"),
         args: &[PANE, ("url", "string", "http or https", true)],
+    },
+    Tool {
+        name: "web_open",
+        about: "Open an address in a new web pane of your workspace, behind; its pane id.",
+        cmd: Some("web_open"),
+        args: &[("url", "string", "http or https", true), ("profile", "string", "a workspace profile", false)],
     },
     Tool {
         name: "open_file",

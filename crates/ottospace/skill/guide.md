@@ -980,6 +980,19 @@ subtree. With `"gone":true` it waits until none shows, and replies
 `{"ok":true,"pane":4,"task":7,"gone":true}`. `timeout_ms` is at most 60000 (default 10000); past it,
 an error.
 
+With the same flag, your task opens its own page rather than borrowing the user's:
+
+```sh
+ottospace ctl '{"cmd":"web_open","url":"https://localhost:5174/"}'
+ottospace ctl '{"cmd":"web_open","url":"https://example.com/","profile":"work"}'
+```
+
+`web_open` replies `{"ok":true,"pane":9,"task":7}`: a new web pane in your workspace, in a tab
+behind (nothing on the user's screen moves), its page loaded at once. The address is as `web_go`
+allows. `profile` is one of `workspace`'s `profiles` (default: `default`): its logins are the ones
+the page uses, and its `agents` caps the pane's level. Another name is refused, and so is a sixth
+page of yours open: close one first.
+
 Your workspace (the one your task works in), without the whole state:
 
 ```sh

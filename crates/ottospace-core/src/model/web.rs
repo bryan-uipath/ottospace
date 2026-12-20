@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use super::{Effect, Kind, Model, PaneId};
 use crate::edit::{Edit, Field};
 use crate::marks::MarkInput;
+use crate::tasks::TaskId;
 
 /// Why a client's address, step or field key is refused: a page goes where the user says.
 pub(crate) const USERS_ALONE: &str = "only the user takes a web page somewhere";
@@ -334,6 +335,57 @@ impl Model {
             Some(Kind::Web { profile, .. }) => profile.clone(),
             _ => None,
         }
+    }
+
+    /// Whether task `task`'s agent may open a page in profile `profile` (none: `default`): the flag on,
+    /// a profile there (`default`, listed, or an open pane's) and not at `off`, and fewer than
+    /// `OPENED_MOST` of its own open. The profile as a pane keeps it (none: the default).
+    pub fn web_open_check(&self, task: TaskId, profile: Option<&str>) -> Result<Option<String>, String> {
+        use crate::agent_mode::{DEFAULT_PROFILE, Level, NO_SUCH_PROFILE, OPENED_MOST};
+        if !self.features.on(crate::features::Feature::WebDevtools) {
+            return Err(crate::features::Feature::WebDevtools.off().into());
+        }
+        let name = match profile.map(str::trim) {
+            None => DEFAULT_PROFILE.to_string(),
+            Some(typed) if typed.eq_ignore_ascii_case(DEFAULT_PROFILE) => DEFAULT_PROFILE.to_string(),
+            Some(typed) => profile_name(typed).ok_or(NO_SUCH_PROFILE)?,
+        };
+        let there = name == DEFAULT_PROFILE
+            || self.agent.profiles.contains_key(&name)
+            || self.panes.iter().any(|pane| self.profile_of(pane.id).as_deref() == Some(name.as_str()));
+        if !there || self.profile_rule(&name).0 == Level::Off {
+            return Err(NO_SUCH_PROFILE.into());
+        }
+        if self.agent.opened.values().filter(|by| **by == task).count() >= OPENED_MOST {
+            return Err(format!("your task has {OPENED_MOST} pages open by web_open: close one first"));
+        }
+        Ok((name != DEFAULT_PROFILE).then_some(name))
+    }
+
+    /// `WebOpen`: the page in a pane of the task's workspace in a tab not on show (another of its
+    /// tabs, else a new one), so nothing on screen moves and the keyboard stays. Checked again: a
+    /// rule changed since the shell asked stops it.
+    pub(crate) fn web_open(&mut self, task: TaskId, url: String, profile: Option<String>, effects: &mut Vec<Effect>) {
+        // The user opens pages with their own keys and clicks: this is an agent's.
+        if self.by_user {
+            return;
+        }
+        let Ok(profile) = self.web_open_check(task, profile.as_deref()) else { return };
+        if web_url(&url).is_none() {
+            return;
+        }
+        let kind = Kind::Web { url, profile };
+        let (at, from) = match self.owner_place(task, None) {
+            None => return,
+            Some(super::spaces::Place::Behind(at, from)) => (at, from),
+            Some(super::spaces::Place::Shown(_)) => {
+                let space = self.task_space(task);
+                let behind = self.space_tabs(&space).into_iter().rev().find(|at| *at != self.active);
+                (behind.unwrap_or_else(|| self.push_tab_behind(space)), None)
+            }
+        };
+        let id = self.open_in_background(at, kind, crate::layout::Axis::Right, from, false, effects);
+        self.agent.opened.insert(id, task);
     }
 
     /// The user's choice of web pane `pane`'s profile (none: the default); a name only as

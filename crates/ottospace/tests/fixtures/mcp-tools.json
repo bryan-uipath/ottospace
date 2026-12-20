@@ -278,6 +278,30 @@
       }
     },
     {
+      "name": "web_open",
+      "description": "Open an address in a new web pane of your workspace, behind; its pane id.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "http or https"
+          },
+          "profile": {
+            "type": "string",
+            "description": "a workspace profile"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false
+      }
+    },
+    {
       "name": "open_file",
       "description": "Shows the user a file in your task's workspace: HTML as a page, keyboard left theirs; else a viewer.",
       "inputSchema": {

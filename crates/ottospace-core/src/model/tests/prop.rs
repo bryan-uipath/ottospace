@@ -1543,6 +1543,11 @@ const MAKERS: &[Make] = &[
         let names = [None, Some("work".to_string()), Some("default".to_string()), Some("Not a name!".to_string())];
         Action::WebProfile { pane: g.pane(), profile: g.rng.pick(&names) }
     },
+    |g| {
+        let names = [None, Some("work".to_string()), Some("Default".to_string()), Some("../x".to_string())];
+        let urls = ["https://example.com/a", "http://127.0.0.1:5174/", "file:///etc/hosts"];
+        Action::WebOpen { task: g.task(), url: g.rng.pick(&urls).to_string(), profile: g.rng.pick(&names) }
+    },
     |g| Action::WebPopOut { pane: g.pane() },
     |g| Action::CookieImportOpen { pane: g.pane() },
     |g| {
@@ -3144,6 +3149,7 @@ const MAKERS: &[Make] = &[
             AppUse::Go,
             AppUse::Console,
             AppUse::Wait,
+            AppUse::Open,
         ]),
         refused: g.rng.coin().then(|| g.text()),
         at: g.time(),
@@ -6942,6 +6948,8 @@ impl Run {
         };
         let picked = matches!(action, Action::WebNew { .. } | Action::PickerChoose { .. });
         let link = user && (opens(Some(&action)) || opens(menu_chose.as_ref()) || picked);
+        // Or a task's agent's `web_open`, on the socket.
+        let link = link || (origin == Origin::Socket && matches!(action, Action::WebOpen { .. }));
         let back = webs(m) <= webs_before + waiting_webs;
         ensure!(webs(m) <= webs_before || link || back, "{origin:?}'s {action:?} opened a web pane");
         // git's answer to the user's delete, as the shell says it.
