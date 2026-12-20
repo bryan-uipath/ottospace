@@ -1877,6 +1877,10 @@ function drawerDrawn(value: unknown, at: string): Snapshot["drawer"] {
     task_box_page: {
       ...chatPage(o.task_box_page, `${at}.task_box_page`),
       shown: bool(fields(o.task_box_page, `${at}.task_box_page`).shown, `${at}.task_box_page.shown`),
+      native_height: orNull(num)(
+        fields(o.task_box_page, `${at}.task_box_page`).native_height,
+        `${at}.task_box_page.native_height`,
+      ),
     },
     line: orNull(agentLine)(o.line, `${at}.line`),
     note: orNull(str)(o.note, `${at}.note`),
