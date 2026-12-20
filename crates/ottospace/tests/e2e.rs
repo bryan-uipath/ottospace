@@ -26744,14 +26744,11 @@ fn frames_so_far(home: &Path) -> Value {
     body["samples"].as_array().and_then(|s| s.last().cloned()).expect("a sample")
 }
 
-/// Whether this Mac says a frame reached the screen: a VM's Metal (CI's runners) gives every
-/// drawable a presented time of 0, all `dropped`, none `shown`. There, frames handed stand in.
-fn says_shown(sample: &Value) -> bool {
-    let says = sample["shown"].as_u64() > Some(0);
-    if !says {
-        eprintln!("no frame shown by this Mac's Metal (a VM): frames handed stand in: {sample}");
-    }
-    says
+/// Whether this Mac says a frame reached the screen. Not on a runner that says so
+/// (`OTTOSPACE_E2E_NO_PRESENT`: CI's VM Metal gives every drawable a presented time of 0, all
+/// `dropped`): there frames handed stand in. Never set elsewhere, so a real freeze still fails.
+fn says_shown() -> bool {
+    std::env::var_os("OTTOSPACE_E2E_NO_PRESENT").is_none()
 }
 
 /// A city pane closed lets go of its live layer and its drawables: the city's painter thread
@@ -26796,7 +26793,7 @@ fn a_spinning_city_among_changing_panes_keeps_its_frames_shown() {
     });
     let count = |s: &Value, k: &str| s[k].as_u64().unwrap_or_else(|| panic!("{k}: {s}"));
     let mut before = frames_so_far(&home);
-    let says = says_shown(&before);
+    let says = says_shown();
     for round in 0..4 {
         otto.call(json!({"cmd": "city_spin"}));
         for dir in ["left", "right", "left", "right"] {
@@ -26850,7 +26847,7 @@ fn a_hidden_window_draws_its_city_again_once_shown() {
     let city = |o: &Otto| o.call(json!({"cmd": "state"}))["city"].clone();
     let shown = frames_so_far(&home);
     assert_eq!((&shown["visible"], &shown["link"]), (&json!(1), &json!(1)), "{shown}");
-    let key = if says_shown(&shown) { "shown" } else { "handed" };
+    let key = if says_shown() { "shown" } else { "handed" };
     otto.user_key("cmd-h");
     let hidden = otto.wait_for("the window occluded", |_| {
         Some(frames_so_far(&home)).filter(|s| s["visible"] == json!(0) && s["link"] == json!(0))
