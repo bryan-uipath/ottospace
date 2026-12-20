@@ -272,6 +272,10 @@ pub struct Viewer {
     /// A routine's viewer: its file and its notes, a tab each (Tab switches).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub routine: Option<RoutineTabs>,
+    /// The editor's caret and selection in the file's text (`editor`, code and text read, no
+    /// diff): in the state `cursor` and `selection`, bytes.
+    #[serde(flatten)]
+    pub caret: Option<crate::caret::Caret>,
 }
 
 /// A routine's viewer's two tabs: its file, or the notes its runs keep (`$OTTO_MEMORY`).

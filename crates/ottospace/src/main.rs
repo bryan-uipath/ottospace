@@ -936,6 +936,8 @@ enum Mark {
     CentredBox,
     /// A viewer's first marked line: a test run's `marked_rect`.
     ViewerMarked(PaneId),
+    /// A viewer's caret (`editor`): a test run's `caret_rect`.
+    ViewerCaret(PaneId),
     /// The comment tray's Send (0), × (1) and Undo (2): a test run's `viewers[n].tray`.
     CommentTray(u8),
     /// An offer chip's words, by pane, their tooltip, and a listed offer's picture by window: a
@@ -2916,7 +2918,13 @@ impl Workspace {
                     self.cells.remove(&pane.id);
                     self.frames.remove(&pane.id);
                     self.marks.borrow_mut().retain(|mark, _| {
-                        ![Mark::Header(pane.id), Mark::Close(pane.id), Mark::ViewerMarked(pane.id)].contains(mark)
+                        ![
+                            Mark::Header(pane.id),
+                            Mark::Close(pane.id),
+                            Mark::ViewerMarked(pane.id),
+                            Mark::ViewerCaret(pane.id),
+                        ]
+                        .contains(mark)
                     });
                     self.terminals.remove(&pane.id); // drop ends its shell
                     self.forget_viewer(pane.id);
@@ -7662,6 +7670,7 @@ impl Workspace {
             || self.web_edit(web::WebEdit::Copy)
             || (!self.field_selected() && self.chat_page_copy())
             || self.field_copy(false, window, cx)
+            || self.viewer_copy(cx)
         {
             return;
         }
@@ -11915,6 +11924,7 @@ impl Workspace {
                     || self.field_selected()
                     || self.chat_page_selected()
                     || self.copy_pane().is_some()
+                    || self.model.viewer_copy().is_some()
                     || self.model.keyboard_web().is_some(),
                 |d| d.on_action(cx.listener(|this, _: &CopySelection, window, cx| this.copy(window, cx))),
             )
@@ -11925,7 +11935,10 @@ impl Workspace {
                 }
             }))
             .on_action(cx.listener(|this, _: &SelectAll, window, cx| {
-                if !this.transcript_select_all(cx) && !this.web_edit(web::WebEdit::SelectAll) {
+                if !this.transcript_select_all(cx)
+                    && !this.web_edit(web::WebEdit::SelectAll)
+                    && !this.viewer_select_all(window, cx)
+                {
                     this.field_menu(edit::Key::Edit(Edit::SelectAll), window, cx)
                 }
             }))

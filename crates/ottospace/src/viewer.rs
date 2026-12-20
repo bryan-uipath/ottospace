@@ -20,7 +20,10 @@ use gpui::{
     SharedString, StyledText, UniformListScrollHandle, Window, canvas, div, img, point, prelude::*, px, rgb,
     uniform_list,
 };
+use ottospace_core::buffer::Buffer;
+use ottospace_core::caret::{Caret, Pointer};
 use ottospace_core::diff::Sign;
+use ottospace_core::features::Feature;
 use ottospace_core::review;
 use ottospace_core::terminal::CellPoint;
 use ottospace_core::viewer::{self, MAX_BYTES, MAX_IMAGE_BYTES, Read, Shows, Viewer};
@@ -75,7 +78,8 @@ enum Loaded {
     /// Markdown parsed, or text split into lines, off the main thread: a large file does not
     /// stall the window.
     Markdown(Vec<Block>),
-    Lines(Vec<String>, Vec<Vec<Mark>>, Option<Colours>),
+    /// And the text whole, for the editor's caret (`editor`).
+    Lines(Vec<String>, Vec<Vec<Mark>>, Option<Colours>, Option<Arc<str>>),
     Picture(Picture),
     Diff(review::Patch, Vec<Vec<Mark>>),
 }
@@ -111,10 +115,14 @@ pub struct FileView {
     dragged: Cell<Option<Point<Pixels>>>,
     /// When its last read began: its spinner fades in after `SPIN_DELAY`.
     asked: Instant,
+    /// Its text goes to the core for the editor's caret (`editor`).
+    keep: bool,
+    /// The pointer was pressed on its lines and not yet let go: its moves drag the selection.
+    pressed: bool,
 }
 
 impl FileView {
-    fn new(path: String, shows: Shows, diff: bool, base: Option<review::Base>, roots: Vec<String>) -> Self {
+    fn new(path: String, shows: Shows, diff: bool, base: Option<review::Base>, roots: Vec<String>, keep: bool) -> Self {
         let mut view = FileView {
             path,
             diff,
@@ -135,6 +143,8 @@ impl FileView {
             frame: Cell::new(0),
             dragged: Cell::new(None),
             asked: Instant::now(),
+            keep,
+            pressed: false,
         };
         view.read(shows);
         view
@@ -158,6 +168,7 @@ impl FileView {
             self.reading = Some(read);
             return;
         }
+        let keep = self.keep;
         std::thread::spawn(move || {
             // Before the read: a write during it changes the stamp, and the next look reads again.
             let at = stamp(&path);
@@ -166,7 +177,7 @@ impl FileView {
                     let dir = name_and_dir(&path).1;
                     (read, Some(Loaded::Markdown(markdown::parse_with(&text, Some(&dir), markdown::FILE))))
                 }
-                (read, Some(Loaded::Text(text))) => (read, Some(lines_of(&path, shows, text))),
+                (read, Some(Loaded::Text(text))) => (read, Some(lines_of(&path, shows, text, keep))),
                 read => read,
             };
             let _ = send.send((read, loaded, at));
@@ -193,16 +204,17 @@ impl FileView {
 }
 
 /// A code file coloured by its grammar (`rs`, `Makefile`), else as a fence of its extension would
-/// be (`jsonl`): the lexer, also for a parse too large or slow.
-fn lines_of(path: &str, shows: Shows, text: String) -> Loaded {
+/// be (`jsonl`): the lexer, also for a parse too large or slow. `keep`: the text too, whole.
+fn lines_of(path: &str, shows: Shows, text: String, keep: bool) -> Loaded {
     let lines = text.lines().map(str::to_string).collect();
+    let kept = keep.then(|| Arc::from(text.as_str()));
     let lang = ottospace_core::viewer::lang_of(path).filter(|_| shows == Shows::Code);
     let tree = lang.and_then(|lang| Some((lang, syntax::parse(lang, &text, syntax::deadline(syntax::BUDGET))?)));
     match tree {
-        Some((lang, tree)) => Loaded::Lines(lines, Vec::new(), Some(Colours::new(lang, tree, text))),
+        Some((lang, tree)) => Loaded::Lines(lines, Vec::new(), Some(Colours::new(lang, tree, text)), kept),
         None => {
             let marks = highlight::by_line(&text, &highlight::marks(extension(path), &text));
-            Loaded::Lines(lines, marks, None)
+            Loaded::Lines(lines, marks, None, kept)
         }
     }
 }
@@ -280,7 +292,7 @@ fn read_diff(path: &str, roots: &[String]) -> (Read, Option<Loaded>) {
 /// No line changed: the file as it is in the working tree, as code. None: gone, empty or not text.
 fn worktree_lines(path: &str) -> Option<Loaded> {
     match read_file(Path::new(path), Shows::Code) {
-        (_, Some(Loaded::Text(text))) if !text.is_empty() => Some(lines_of(path, Shows::Code, text)),
+        (_, Some(Loaded::Text(text))) if !text.is_empty() => Some(lines_of(path, Shows::Code, text, false)),
         _ => None,
     }
 }
@@ -291,7 +303,7 @@ fn right_side(top: &str, base: &review::Base, rel: &str, path: &str) -> Option<L
     if matches!(base.base.as_str(), review::UNSTAGED | review::CONFLICTED) {
         return worktree_lines(path);
     }
-    Some(lines_of(path, Shows::Code, revision_text(top, base, rel)?))
+    Some(lines_of(path, Shows::Code, revision_text(top, base, rel)?, false))
 }
 
 pub(super) fn revision_text(top: &str, base: &review::Base, rel: &str) -> Option<String> {
@@ -520,9 +532,13 @@ impl Workspace {
         let mut actions = Vec::new();
         // The checkouts Repos lists now: a diff read again asks git only of these.
         let roots = if files.values().any(|(_, _, diff, _)| *diff) { self.model.checkout_roots() } else { Vec::new() };
+        let editor = self.model.features.on(Feature::Editor);
         for (id, (path, shows, diff, base)) in &files {
+            // Code and text, not a diff: its text for the editor's caret.
+            let keep = editor && !*diff && matches!(shows, Shows::Code | Shows::Text);
             let view = (self.viewers.entry(*id))
-                .or_insert_with(|| FileView::new(path.clone(), *shows, *diff, base.clone(), roots.clone()));
+                .or_insert_with(|| FileView::new(path.clone(), *shows, *diff, base.clone(), roots.clone(), keep));
+            view.keep = keep;
             if *diff {
                 view.roots.clone_from(&roots);
             }
@@ -532,9 +548,11 @@ impl Workspace {
                 let (_, dir) = name_and_dir(path);
                 // The frames it drew before leave GPUI's atlas, whatever comes in their place.
                 retired.extend(view.frames());
+                let mut text = None;
                 view.body = match loaded {
                     Some(Loaded::Markdown(blocks)) => Body::Markdown(Rc::new(blocks)),
-                    Some(Loaded::Lines(lines, marks, colours)) => {
+                    Some(Loaded::Lines(lines, marks, colours, kept)) => {
+                        text = kept;
                         Body::Lines(Rc::new(lines), Rc::new(marks), colours.map(Rc::new))
                     }
                     Some(Loaded::Picture(picture)) => {
@@ -558,6 +576,9 @@ impl Workspace {
                 }
                 view.place = true;
                 actions.push(Action::ViewerRead { pane: *id, path: path.clone(), read });
+                if let Some(text) = text {
+                    actions.push(Action::ViewerText { pane: *id, path: path.clone(), text });
+                }
                 cx.notify();
             }
             // A change on disk: read again once it has held still for `SETTLE` (an editor's save
@@ -724,7 +745,10 @@ impl Workspace {
     /// A key while the focused viewer has the keyboard. True: it was the viewer's. Esc with
     /// nothing typed and no lines marked is left for the toast, a shortcut for its binding.
     pub(crate) fn viewer_key(&mut self, event: &KeyDownEvent, window: &Window, cx: &mut Context<Self>) -> bool {
-        let Some(key) = key_name(event) else { return false };
+        // With the editor's caret, an arrow keeps its modifiers: ⇧ extends, ⌥ a word, ⌘ the ends.
+        let caret =
+            self.model.keyboard_viewer().and_then(|id| self.model.viewer(id)).is_some_and(|v| v.caret.is_some());
+        let Some(key) = caret.then(|| arrow_name(event)).flatten().or_else(|| key_name(event)) else { return false };
         // Not the viewer's (a shortcut such as ⌃Tab): it goes on to its binding, and drops a count.
         let takes = self.model.viewer_takes(&key);
         if !takes && self.model.viewer_pending().is_none() {
@@ -733,6 +757,48 @@ impl Workspace {
         self.dispatch(Action::ViewerKey { key }, self.input, window, cx);
         cx.notify();
         takes
+    }
+
+    /// The pointer over viewer `id`'s `line` at byte `column` (`editor`): a press, then its moves
+    /// as a drag until it is let go; moves with none pressed are nothing.
+    fn viewer_point(
+        &mut self,
+        id: PaneId,
+        line: usize,
+        column: u32,
+        pointer: Pointer,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(view) = self.viewers.get_mut(&id) else { return };
+        match pointer {
+            Pointer::Down { .. } => view.pressed = true,
+            _ if !view.pressed => return,
+            Pointer::Up => view.pressed = false,
+            Pointer::Drag => {}
+        }
+        let line = line.min(u32::MAX as usize) as u32;
+        self.dispatch(Action::ViewerPoint { pane: id, line, column, pointer }, self.input, window, cx);
+        cx.notify();
+    }
+
+    /// ⌘A in the focused viewer with the editor's caret: its whole text. False: not the viewer's.
+    pub(crate) fn viewer_select_all(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
+        let caret =
+            self.model.keyboard_viewer().and_then(|id| self.model.viewer(id)).is_some_and(|v| v.caret.is_some());
+        if caret {
+            self.dispatch(Action::ViewerKey { key: "cmd-a".into() }, self.input, window, cx);
+            cx.notify();
+        }
+        caret
+    }
+
+    /// ⌘C in the focused viewer: its selection to the clipboard, the user's alone. False: none.
+    pub(crate) fn viewer_copy(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some((id, text)) = self.model.viewer_copy().filter(|_| self.input == Origin::User) else { return false };
+        let text = text.to_string();
+        self.copy_text(text, Some(id), ottospace_core::clip::Verb::Copied, cx);
+        true
     }
 
     /// A read on its way: nothing for `SPIN_DELAY` (most reads are done by then), then a spinner
@@ -831,30 +897,41 @@ impl Workspace {
             }
             Some(Body::Lines(lines, marks, colours)) => {
                 let (lines, marks, colours) = (lines.clone(), marks.clone(), colours.clone());
-                let digits = lines.len().max(1).to_string().len();
+                // The editor's caret (`editor`): rows as its text has them, a last empty one too.
+                let caret = self.model.viewer(id).and_then(|view| view.caret.clone());
+                let rows = self.model.viewer_buffer(id).map_or(lines.len(), |b| b.lines().max(lines.len()));
+                let digits = rows.max(1).to_string().len();
                 // The marked lines, by place in `lines`; a test run notes where the first is drawn.
                 let marked = self.model.viewer(id).and_then(|view| view.marked);
                 let marked = marked.map(|at| at.first.saturating_sub(1) as usize..at.last as usize);
                 let noted = std::env::var_os("OTTOSPACE_E2E").map(|_| self.marks.clone());
                 if let Some(noted) = &noted {
                     noted.borrow_mut().remove(&crate::Mark::ViewerMarked(id));
+                    noted.borrow_mut().remove(&crate::Mark::ViewerCaret(id));
                 }
                 let notes = self.row_notes(id);
                 let spare = if self.comment_foot_shows(id) { FOOT_ROWS } else { 0 };
+                let focused = self.model.keyboard_viewer() == Some(id);
                 let list = uniform_list(
                     ElementId::Name(format!("viewer-lines:{id}").into()),
-                    lines.len() + spare,
-                    move |range, _, _| {
+                    rows + spare,
+                    cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
                         range
                             .map(|at| {
-                                let Some(line) = lines.get(at) else { return div().h(px(LINE)) };
-                                let line: String = line.chars().take(MAX_DRAWN).collect();
+                                if at >= rows {
+                                    return div().h(px(LINE));
+                                }
+                                let line: String =
+                                    lines.get(at).map_or("", String::as_str).chars().take(MAX_DRAWN).collect();
                                 // Runs past what is drawn of a long line are cut with it.
                                 let runs = match &colours {
                                     Some(colours) => colours.line(at),
                                     None => marks.get(at).map_or(Vec::new(), |marks| highlight::within(marks, &line)),
                                 };
-                                let text = source_line(line, runs);
+                                let text = source_line(line.clone(), runs);
+                                let layout = text.layout().clone();
+                                let lit =
+                                    caret.as_ref().zip(this.model.viewer_buffer(id)).map(|(c, b)| lit_row(b, c, at));
                                 let on = marked.as_ref().is_some_and(|marked| marked.contains(&at));
                                 div()
                                     .h(px(LINE))
@@ -872,6 +949,41 @@ impl Workspace {
                                         |row, noted| row.child(crate::shown_mark(noted, crate::Mark::ViewerMarked(id))),
                                     )
                                     .map(|row| notes.on(row, at))
+                                    .when_some(lit, |row, lit| {
+                                        let painted = lit_canvas(lit, layout.clone(), focused, noted.clone(), id);
+                                        let press = layout.clone();
+                                        row.child(painted)
+                                            .on_mouse_down(
+                                                gpui::MouseButton::Left,
+                                                cx.listener(move |this, e: &gpui::MouseDownEvent, window, cx| {
+                                                    if e.modifiers.platform {
+                                                        return;
+                                                    }
+                                                    let column = column_at(&press, &line, e.position);
+                                                    let clicks = e.click_count.clamp(1, 3) as u8;
+                                                    let pointer = Pointer::Down { clicks, shift: e.modifiers.shift };
+                                                    this.viewer_point(id, at, column, pointer, window, cx);
+                                                }),
+                                            )
+                                            .on_mouse_move(cx.listener({
+                                                let (layout, line) = (layout.clone(), lines.get(at).cloned());
+                                                move |this, e: &gpui::MouseMoveEvent, window, cx| {
+                                                    let line = line.as_deref().unwrap_or_default();
+                                                    let pointer = match e.pressed_button {
+                                                        Some(gpui::MouseButton::Left) => Pointer::Drag,
+                                                        _ => Pointer::Up,
+                                                    };
+                                                    let column = column_at(&layout, line, e.position);
+                                                    this.viewer_point(id, at, column, pointer, window, cx);
+                                                }
+                                            }))
+                                            .on_mouse_up(
+                                                gpui::MouseButton::Left,
+                                                cx.listener(move |this, _: &gpui::MouseUpEvent, window, cx| {
+                                                    this.viewer_point(id, at, 0, Pointer::Up, window, cx);
+                                                }),
+                                            )
+                                    })
                                     .flex()
                                     .gap_3()
                                     .whitespace_nowrap()
@@ -886,7 +998,7 @@ impl Workspace {
                                     .child(div().text_color(rgb(theme::TEXT)).child(text))
                             })
                             .collect()
-                    },
+                    }),
                 )
                 .track_scroll(view.map(|view| view.lines.clone()).unwrap_or_default())
                 .size_full()
@@ -1151,19 +1263,33 @@ impl Workspace {
             drawn_panes.contains(&id).then_some(())?;
             self.marks.borrow().get(&crate::Mark::ViewerMarked(id)).copied().map(crate::rect)
         };
-        let drawn = |id: PaneId, view: &FileView| match &view.body {
-            Body::None => serde_json::json!({ "body": null }),
-            Body::Markdown(blocks) => {
-                serde_json::json!({ "body": "markdown", "shape": crate::conversation::shape(blocks) })
-            }
-            // `syntax`: the grammar that coloured it, or null (the lexer, or plain). `marked_rect`, a
-            // test run's: where the first marked line is drawn, if it shows.
+        // `syntax`: the grammar that coloured it, or null (the lexer, or plain). `marked_rect`, a
+        // test run's: where the first marked line is drawn, if it shows.
+        let lines = |id: PaneId, view: &FileView| match &view.body {
             Body::Lines(lines, _, colours) => serde_json::json!({
                 "body": "lines",
                 "lines": lines.len(),
                 "syntax": colours.as_ref().map(|colours| colours.lang().grammar().name),
                 "marked_rect": marked(id),
             }),
+            _ => serde_json::Value::Null,
+        };
+        let drawn = |id: PaneId, view: &FileView| match &view.body {
+            Body::None => serde_json::json!({ "body": null }),
+            Body::Markdown(blocks) => {
+                serde_json::json!({ "body": "markdown", "shape": crate::conversation::shape(blocks) })
+            }
+            // A test run's, with the editor's caret: where the caret and the lines are drawn.
+            Body::Lines(..) => {
+                let mut shape = lines(id, view);
+                let caret = self.model.viewer(id).is_some_and(|v| v.caret.is_some());
+                if caret && std::env::var_os("OTTOSPACE_E2E").is_some() && drawn_panes.contains(&id) {
+                    let caret = self.marks.borrow().get(&crate::Mark::ViewerCaret(id)).copied().map(crate::rect);
+                    shape["caret_rect"] = serde_json::json!(caret);
+                    shape["lines_rect"] = serde_json::json!(crate::rect(view.handle().bounds()));
+                }
+                shape
+            }
             // A diff's rows and hunks, never a line.
             Body::Diff(patch, _) => serde_json::json!({
                 "body": "diff",
@@ -1198,6 +1324,86 @@ impl Workspace {
             .collect();
         serde_json::Value::Object(all)
     }
+}
+
+/// What the editor's caret lights on a row (`editor`): its selected bytes, its line break
+/// selected, the caret's byte. Bytes within the row's line.
+#[derive(Clone)]
+struct Lit {
+    selected: Option<std::ops::Range<usize>>,
+    broken: bool,
+    caret: Option<usize>,
+}
+
+fn lit_row(buffer: &Buffer, caret: &Caret, row: usize) -> Lit {
+    let (start, sel) = (buffer.line_start(row), caret.selection());
+    let end = start + buffer.line(row).len();
+    let (from, to) = (sel.start.max(start), sel.end.min(end));
+    Lit {
+        selected: (from < to).then(|| from - start..to - start),
+        broken: sel.start <= end && sel.end > end,
+        caret: (buffer.line_of(caret.head) == row).then(|| caret.head - start),
+    }
+}
+
+/// The selection under a row's text, its break as a nub past the line's end, and the caret: a
+/// bar at its byte, where the text was shaped (tabs, wide glyphs). The caret only while the viewer
+/// has the keyboard; the selection dimmer without it. A test run notes where the caret is.
+fn lit_canvas(
+    lit: Lit,
+    layout: gpui::TextLayout,
+    focused: bool,
+    noted: Option<crate::Marks>,
+    id: PaneId,
+) -> impl IntoElement {
+    let paint = move |row: Bounds<Pixels>, _: (), window: &mut Window, _: &mut gpui::App| {
+        let len = layout.len();
+        let x = |at: usize| layout.position_for_index(at.min(len)).map(|p| p.x);
+        let colour = rgb(if focused { theme::SELECTION } else { theme::SELECTED });
+        let span = |from: Pixels, to: Pixels| Bounds::from_corners(point(from, row.top()), point(to, row.bottom()));
+        if let Some((from, to)) = lit.selected.as_ref().and_then(|r| Some((x(r.start)?, x(r.end)?))) {
+            window.paint_quad(gpui::fill(span(from, to), colour));
+        }
+        if let Some(end) = x(len).filter(|_| lit.broken) {
+            window.paint_quad(gpui::fill(span(end, end + px(6.)), colour));
+        }
+        if let Some(at) = lit.caret.filter(|_| focused).and_then(x) {
+            let bar = span(at - px(1.), at + px(1.));
+            window.paint_quad(gpui::fill(bar, rgb(theme::PRIMARY)));
+            if let Some(noted) = &noted {
+                noted.borrow_mut().insert(crate::Mark::ViewerCaret(id), bar);
+            }
+        }
+    };
+    canvas(|_, _, _| {}, paint).absolute().top_0().left_0().size_full()
+}
+
+/// The byte of `line` nearest `at` as its row's text was laid out: past a glyph's middle, the
+/// boundary after it. Left of the text, 0; right of it, its end.
+fn column_at(layout: &gpui::TextLayout, line: &str, at: Point<Pixels>) -> u32 {
+    let text = layout.bounds();
+    let at = point(at.x, text.top() + text.size.height / 2.);
+    let found = match layout.index_for_position(at) {
+        Ok(found) | Err(found) => found.min(line.len()),
+    };
+    let next = line.get(found..).and_then(|rest| rest.chars().next()).map(|c| found + c.len_utf8());
+    let edges = next.and_then(|next| Some((layout.position_for_index(found)?.x, layout.position_for_index(next)?.x)));
+    let column = match (next, edges) {
+        (Some(next), Some((from, to))) if at.x > from + (to - from) / 2. => next,
+        _ => found,
+    };
+    column as u32
+}
+
+/// An arrow with its ⌘, ⌥ and ⇧, as the editor's caret takes it (`cmd-shift-left`). `None`: not
+/// an arrow, or with ⌃.
+fn arrow_name(event: &KeyDownEvent) -> Option<String> {
+    let (key, m) = (&event.keystroke.key, event.keystroke.modifiers);
+    if m.control || !matches!(key.as_str(), "left" | "right" | "up" | "down") {
+        return None;
+    }
+    let on = |on: bool, name: &'static str| if on { name } else { "" };
+    Some(format!("{}{}{}{key}", on(m.platform, "cmd-"), on(m.alt, "alt-"), on(m.shift, "shift-")))
 }
 
 /// A button of the comment tray: Send (`primary`), × or Undo; a test run notes where (`tray`).
