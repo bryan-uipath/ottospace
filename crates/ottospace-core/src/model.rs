@@ -4536,9 +4536,6 @@ impl Action {
             | Action::BtwFailed { .. }
             | Action::BtwUse { .. }
             | Action::BtwClose => Some(Feature::SideQuestions),
-            Action::TaskNamed { .. } | Action::TaskNeeds { .. } => Some(Feature::TaskNames),
-            Action::Brief { does: crate::summary::Act::Take(_), .. } => Some(Feature::SuggestedReply),
-            Action::TaskSummarized { .. } | Action::Brief { .. } => Some(Feature::TaskSummaries),
             // Every pane's window going, a slot's or not: of no flag. Nor a new window's offer.
             Action::AgentDraft { .. }
             | Action::CurtainDraw { .. }
@@ -4582,7 +4579,12 @@ impl Action {
             | Action::AxFacts { .. }
             | Action::AxModeChecked { .. }
             | Action::AxModeFilled { .. }
-            | Action::AxModeOff { .. } => None,
+            | Action::AxModeOff { .. }
+            // Behind settings now (`summarize`), not a flag.
+            | Action::TaskNamed { .. }
+            | Action::TaskNeeds { .. }
+            | Action::TaskSummarized { .. }
+            | Action::Brief { .. } => None,
             // Shared with workbooks (a name typed, a row's letter), or data a restore reads.
             Action::MarkType { .. }
             | Action::MarkBackspace
@@ -6318,6 +6320,9 @@ pub struct Model {
     /// `summarize.hosts` as the settings say now: a link off them is no link (`brief_link`).
     #[serde(skip)]
     brief_hosts: Vec<String>,
+    /// `summarize`'s `task_names`, `task_summaries` and `suggested_reply` as the settings say now.
+    #[serde(skip)]
+    briefing: crate::settings::Briefing,
     /// The briefer's and dispatcher's model where their file names none: `summarize.model`, then
     /// `dictation.translate_model` (haiku by default).
     #[serde(skip)]
@@ -6865,6 +6870,7 @@ impl Default for Model {
             handoffs_open: Vec::new(),
             continuing: Vec::new(),
             brief_hosts: Vec::new(),
+            briefing: Default::default(),
             legacy_models: legacy_models(&crate::settings::Settings::default()),
             dispatcher_mode: Default::default(),
             found: Vec::new(),
@@ -11409,10 +11415,17 @@ impl Model {
             | Action::DictateCardKey { .. }
             | Action::DictateCardDrop
             | Action::DictateTranslated { .. }) => self.dictate_act(action, effects),
-            Action::TaskNamed { id, answer } => self.task_named(id, answer),
-            Action::TaskNeeds { id, item, answer } => self.task_needs(id, item, answer),
-            Action::TaskSummarized { id, item, answer } => self.task_summarized(id, item, answer),
-            Action::Brief { id, does } => self.brief_act(id, does, effects),
+            // Their setting off (`summarize`): nothing changes.
+            Action::TaskNamed { id, answer } if self.briefing.names => self.task_named(id, answer),
+            Action::TaskNeeds { id, item, answer } if self.briefing.names => self.task_needs(id, item, answer),
+            Action::TaskSummarized { id, item, answer } if self.briefing.briefs => {
+                self.task_summarized(id, item, answer)
+            }
+            Action::Brief { id, does } if self.briefing.briefs => self.brief_act(id, does, effects),
+            Action::TaskNamed { .. }
+            | Action::TaskNeeds { .. }
+            | Action::TaskSummarized { .. }
+            | Action::Brief { .. } => {}
             action @ (Action::AgentLevel { .. }
             | Action::AgentMenu { .. }
             | Action::AgentMenuMove { .. }
@@ -11897,6 +11910,11 @@ impl Model {
     /// job starts, so a queued one follows an edit.
     pub fn briefer(&self) -> Result<agents::OneShot, String> {
         agents::briefer(&self.saved_agents, &self.legacy_models.0)
+    }
+
+    /// What the briefer is asked for as the settings say now (`summarize`).
+    pub fn briefing(&self) -> crate::settings::Briefing {
+        self.briefing
     }
 
     /// `dispatcher.permission_mode`: the dispatcher's `--permission-mode` (`PermissionMode::flag`).
@@ -14257,7 +14275,7 @@ impl Model {
         Some(Card {
             id,
             title: task.title.clone(),
-            name: Some(task.shown_name(self.features.on(Feature::TaskNames)).to_string()).filter(|n| *n != task.title),
+            name: Some(task.shown_name(self.briefing.names).to_string()).filter(|n| *n != task.title),
             priority: task.priority,
             filed: task.created.map(|at| tasks::age(at, now)),
             // Snoozed, captured and on hold are all Later; a done one is Done.
@@ -15306,6 +15324,7 @@ impl Model {
         if let Some(started) = self.settings_file.started().filter(|_| first && settings.is_none()) {
             (self.agent_commands, self.account_switch) = agent_commands(started);
             self.brief_hosts = brief_hosts(started);
+            self.briefing = briefing(started);
             self.legacy_models = legacy_models(started);
             self.dispatcher_mode = dispatcher_mode(started);
             self.agent_colours = started.agent_colors.as_ref().map(crate::agents::colours).unwrap_or_default();
@@ -15332,6 +15351,7 @@ impl Model {
         let Some(settings) = settings else { return };
         self.window_rules = settings.windows.clone();
         self.brief_hosts = brief_hosts(&settings);
+        self.briefing = briefing(&settings);
         self.legacy_models = legacy_models(&settings);
         self.dispatcher_mode = dispatcher_mode(&settings);
         self.agent_colours = settings.agent_colors.as_ref().map(crate::agents::colours).unwrap_or_default();
@@ -15991,6 +16011,10 @@ fn legacy_models(settings: &crate::settings::Settings) -> (String, String) {
 
 fn dispatcher_mode(settings: &crate::settings::Settings) -> crate::settings::PermissionMode {
     settings.dispatcher.as_ref().and_then(|a| a.permission_mode).unwrap_or_default()
+}
+
+fn briefing(settings: &crate::settings::Settings) -> crate::settings::Briefing {
+    settings.summarize.as_ref().map(crate::settings::Summarize::briefing).unwrap_or_default()
 }
 
 fn brief_hosts(settings: &crate::settings::Settings) -> Vec<String> {

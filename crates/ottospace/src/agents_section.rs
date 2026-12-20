@@ -47,7 +47,7 @@ impl Workspace {
                     sidebar_row(("agent-task", id as usize), this.model.list == Some(at))
                         .pl(px(30.))
                         .child(dot)
-                        .children(task_title_cells(task, this.on(Feature::TaskNames)))
+                        .children(task_title_cells(task, this.model.briefing().names))
                         .on_click(open_task(id, cx))
                 }));
                 at += 1;

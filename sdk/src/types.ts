@@ -215,10 +215,7 @@ export type Dir = "left" | "right" | "up" | "down";
 export type Section = "tasks" | "repos" | "marks" | "calendar" | "projects" | "agents" | "routines" | "skills" | "changes" | "history";
 /** A feature flag (`features` in `settings.json`). Off, its requests answer "feature off: <name>". */
 export type Feature =
-  | "task_names"
   | "pane_tabs"
-  | "task_summaries"
-  | "suggested_reply"
   | "side_questions"
   | "whisper"
   | "cookie_import"
@@ -663,7 +660,7 @@ export interface Task {
   session: { runner: string; id: string } | null;
   /** Nobody typed its title: it was filed from captures alone, in fixed words. */
   title_generated: boolean;
-  /** A few words for a title too long for its row (`task_names`), the summarizer's, or the user's own (`renamed`): the row draws it. Absent: none. */
+  /** A few words for a title too long for its row (`summarize.task_names`), the summarizer's, or the user's own (`renamed`): the row draws it. Absent: none. */
   name?: string;
   /** The user chose its name (Rename on its row's menu; `name` absent: its title): drawn with `task_names` off too, never named over. Absent: not. */
   renamed?: boolean;

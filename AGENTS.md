@@ -451,11 +451,11 @@ Design note: `docs/ai/attention/plan.md`.
   (`{"command","why","risk"}`). A test run that names none translates nothing: never the user's
   `claude`.
 - `OTTOSPACE_SUMMARIZE=<program>` (read only under `OTTOSPACE_E2E`) stands for the summarizer that
-  names tasks (`task_names` flag): given `<title>…</title>` on its stdin, it prints the name; given
+  names tasks (`summarize.task_names`): given `<title>…</title>` on its stdin, it prints the name; given
   `<reply>…</reply>` (a needs line), what the agent needs. A test run that names none names nothing:
   never the user's `claude`. A row's `needs` says a line shows; its words are never in the state.
 - `OTTOSPACE_TASK_SUMMARY=<program>` (read only under `OTTOSPACE_E2E`) stands for the summarizer that
-  briefs a task (`task_summaries` flag): given `<task>…</task>` on its stdin, it prints the brief's one
+  briefs a task (`summarize.task_summaries`): given `<task>…</task>` on its stdin, it prints the brief's one
   line of JSON. A test run that names none briefs nothing: never the user's `claude`.
 - `OTTOSPACE_SAY=<program>` (read only under `OTTOSPACE_E2E`) stands for the router of a remote
   device's `POST say`: given the fenced words, context and candidates on its stdin

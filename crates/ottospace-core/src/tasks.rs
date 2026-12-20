@@ -494,12 +494,12 @@ pub struct Task {
     /// A reader of its brief is told so, and not that the user said it.
     #[serde(default)]
     pub title_generated: bool,
-    /// A few words for a title too long for its row (`task_names` flag), as the summarizer gave
+    /// A few words for a title too long for its row (`summarize.task_names`), as the summarizer gave
     /// them (`name_from`): drawn in place of the title on its row; its card keeps the title.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     /// The user chose its name (Rename on its row's menu; `name` none: its title): drawn with the
-    /// flag off too, never named over.
+    /// setting off too, never named over.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub renamed: bool,
     /// What was captured for it: each capture's file, as a path inside the materials folder,

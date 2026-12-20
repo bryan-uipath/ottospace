@@ -2509,6 +2509,8 @@ const MAKERS: &[Make] = &[
                 r#"{"x": 1}"#,
                 r#"{"opacity": 0.1}"#,
                 r#"{"city_beside_task": true}"#,
+                r#"{"summarize": {"task_names": false, "suggested_reply": false}}"#,
+                r#"{"summarize": {"task_summaries": false}}"#,
                 r#"{"web_profiles": {"Default": {"agents": "see"}, "work": {"agents": "off"}}}"#,
                 r#"{"web_profiles": {"default": {"agents": "nope"}}}"#,
             ])
@@ -3773,7 +3775,7 @@ fn check_ax_mode(m: &Model) -> Result<(), String> {
 /// it has.
 fn check_briefs(m: &Model) -> Result<(), String> {
     for (task, item, brief) in &m.briefs {
-        ensure!(m.features.on(Feature::TaskSummaries), "task {task}'s brief with the flag off");
+        ensure!(m.briefing.briefs, "task {task}'s brief with the setting off");
         if let Some(brief) = brief {
             ensure!(brief.choices.len() <= crate::summary::CHOICES_MAX, "task {task}'s brief has too many choices");
             ensure!(brief.recommended.is_none_or(|n| n < brief.choices.len()), "task {task} recommends no choice");
@@ -7678,7 +7680,7 @@ impl Run {
                     let task = m.tasks.get(*id);
                     let wants =
                         task.is_some_and(|task| task.name.is_none() && &task.title == title && task.needs_name());
-                    ensure!(wants && m.features.on(Feature::TaskNames), "{action:?} asked to name {id} ({title:?})");
+                    ensure!(wants && m.briefing.names, "{action:?} asked to name {id} ({title:?})");
                 }
                 // A needs line is asked for only of a task that needs you for that very reply.
                 Effect::SummarizeNeeds { id, item, .. } => {
@@ -7686,7 +7688,7 @@ impl Run {
                     let asked = m.needs_asked.contains(&(*id, *item));
                     // Its key is the reply the task needs you for now, read apart from what was asked.
                     let last = m.last_reply(*id).is_some_and(|(at, _)| at == *item);
-                    let line = m.features.on(Feature::TaskNames) && !m.features.on(Feature::TaskSummaries);
+                    let line = m.briefing.names && !m.briefing.briefs;
                     ensure!(asked && !wants && last && line, "{action:?} asked what {id} needs");
                 }
                 // A brief likewise, with `task_summaries`, its input's links kept to judge its answer;
@@ -7700,12 +7702,7 @@ impl Run {
                         .iter()
                         .any(|(task, at, urls)| (*task, *at) == (*id, *item) && *urls == crate::summary::urls(input));
                     ensure!(
-                        asked
-                            && !wants
-                            && last
-                            && urls
-                            && m.features.on(Feature::TaskSummaries)
-                            && *suggest == m.features.on(Feature::SuggestedReply),
+                        asked && !wants && last && urls && m.briefing.briefs && *suggest == m.briefing.suggest,
                         "{action:?} asked for {id}'s brief"
                     );
                 }

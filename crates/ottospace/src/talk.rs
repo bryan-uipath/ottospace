@@ -1127,7 +1127,7 @@ impl Workspace {
     pub(crate) fn head_name(&self, subject: &Subject, title: &str) -> (String, Option<String>) {
         let one_line = |text: &str| text.replace('\n', " ");
         let task = subject.task().and_then(|id| self.model.tasks.get(id));
-        match task.map(|task| task.shown_name(self.on(ottospace_core::features::Feature::TaskNames))) {
+        match task.map(|task| task.shown_name(self.model.briefing().names)) {
             Some(name) if name != title => (one_line(name), Some(one_line(title))),
             _ => (one_line(title), None),
         }

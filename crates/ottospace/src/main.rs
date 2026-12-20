@@ -5128,11 +5128,11 @@ impl Workspace {
 
     /// The inbox as JSON rows: each task with the group it is listed under.
     fn inbox(&self) -> Vec<serde_json::Value> {
-        let named = self.on(Feature::TaskNames);
+        let named = self.model.briefing().names;
         let row = |(group, task): (Group, &Task)| {
             let mut row = serde_json::json!(task);
             row["group"] = serde_json::json!(group);
-            // `name`: as drawn. A summarizer's name the row does not show (`task_names` off) is left out.
+            // `name`: as drawn. A summarizer's name the row does not show (`summarize.task_names` off) is left out.
             let shown = task.shown_name(named);
             if shown == task.title {
                 if let Some(row) = row.as_object_mut() {
@@ -9226,7 +9226,7 @@ impl Workspace {
                                 let field = div().flex().flex_1().min_w_0().text_color(rgb(theme::MARK));
                                 d.child(field.child(self.render_field("name", cx)))
                             })
-                            .when(!renaming, |d| d.children(task_title_cells(task, self.on(Feature::TaskNames))))
+                            .when(!renaming, |d| d.children(task_title_cells(task, self.model.briefing().names)))
                             .children(row.worktree.clone().map(|name| muted().flex_none().child(name)))
                             .children(row.fact.clone().map(|fact| muted().flex_none().child(fact)))
                             .children(pr.map(|(marker, _)| marker.flex_none())),
