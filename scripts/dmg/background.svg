@@ -43,7 +43,7 @@
   </g>
   <rect x="40" y="318" width="560" height="94" rx="12" fill="#18181b" fill-opacity=".88" stroke="#3f3f46"/>
   <rect x="40" y="318" width="5" height="94" fill="#00b8db" clip-path="url(#note)"/>
-  <text x="64" y="346" font-size="14" font-weight="600">Ad-hoc signature</text>
+  <text x="64" y="346" font-size="14" font-weight="600">Not notarized</text>
   <g font-size="13"><text x="64" y="372" fill="#53eafd">1</text><text class="muted" x="80" y="372">Open ottospace: macOS shows a dialog.</text>
   <text x="64" y="394" fill="#53eafd">2</text><text class="muted" x="80" y="394">System Settings › Privacy &amp; Security › Open Anyway.</text></g>
 </svg>

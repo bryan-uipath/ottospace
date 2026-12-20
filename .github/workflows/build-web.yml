@@ -27,6 +27,9 @@ jobs:
   web:
     if: github.event_name == 'push' || (contains(github.event.pull_request.labels.*.name, 'pr-build-web') && (github.event.action != 'labeled' || github.event.label.name == 'pr-build-web'))
     runs-on: macos-26
+    # The signing secrets live in this environment, which only main and v* tags may use: a pull
+    # request's run, even one that edits this file, gets none.
+    environment: ${{ github.event_name == 'push' && github.repository == 'bryan-uipath/ottospace' && 'release-signing' || '' }}
     timeout-minutes: 60
     permissions:
       contents: read
@@ -62,6 +65,16 @@ jobs:
         env:
           OTTOSPACE_COMMIT: ${{ env.COMMIT }}
         run: scripts/package.sh --web dist
+      # A push's build only (main, a tag): the packed app signed again with the release
+      # certificate, after the build (no build code runs near the key). A pull request's
+      # build stays ad hoc and never sees the secrets.
+      - name: Sign
+        if: github.event_name == 'push' && github.repository == 'bryan-uipath/ottospace'
+        env:
+          OTTOSPACE_COMMIT: ${{ env.COMMIT }}
+          MACOS_SIGN_P12: ${{ secrets.MACOS_SIGN_P12 }}
+          MACOS_SIGN_PASSWORD: ${{ secrets.MACOS_SIGN_PASSWORD }}
+        run: scripts/ci-sign --web dist
       # Only main writes the cache.
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: github.ref == 'refs/heads/main' && steps.cef-cache.outputs.cache-hit != 'true'

@@ -16,6 +16,8 @@ env:
 jobs:
   release:
     runs-on: macos-26
+    # The signing secrets live in this environment, which only main and v* tags may use.
+    environment: release-signing
     # Two release builds: lite, then with web panes.
     timeout-minutes: 90
     permissions:
@@ -53,6 +55,21 @@ jobs:
           set -euo pipefail
           scripts/package.sh dist
           scripts/package.sh --web web
+      # A push's build only (main, a tag): the packed app signed again with the release
+      # certificate, after the build (no build code runs near the key). A pull request's
+      # build stays ad hoc and never sees the secrets.
+      - name: Sign
+        env:
+          OTTOSPACE_COMMIT: ${{ github.sha }}
+          MACOS_SIGN_P12: ${{ secrets.MACOS_SIGN_P12 }}
+          MACOS_SIGN_PASSWORD: ${{ secrets.MACOS_SIGN_PASSWORD }}
+        run: |
+          set -euo pipefail
+          scripts/ci-sign dist
+          scripts/ci-sign --web web
+      - name: Gather
+        run: |
+          set -euo pipefail
           mv web/BUILD dist/BUILD-web
           sed 's/  BUILD$/  BUILD-web/' web/SHA256SUMS >dist/SHA256SUMS-web
           mv web/ottospace-aarch64-apple-darwin-web.app.zip web/ottospace-aarch64-apple-darwin-web.dmg web/osi dist/
