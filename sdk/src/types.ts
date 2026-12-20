@@ -840,12 +840,32 @@ export interface WorkspaceReply {
   tabs: {
     id: number;
     title: string;
-    panes: { id: PaneId; kind: PaneKind; cwd: string | null; grant: AgentGrant | null }[];
+    panes: WorkspacePane[];
   }[];
   /** The app panes of every other workspace: every task may read them too. */
-  elsewhere: { id: PaneId; kind: PaneKind; cwd: string | null; grant: AgentGrant | null }[];
+  elsewhere: WorkspacePane[];
   /** @deprecated Always true: agent mode was a flag. Absent from builds between. */
   agent_mode?: boolean;
+  /** The web profiles agents may use, none at `off`. Absent from older builds. */
+  profiles?: WebProfile[];
+}
+
+/** A pane of `workspace`; a web pane's `profile` unless that profile is at `off`. */
+export interface WorkspacePane {
+  id: PaneId;
+  kind: PaneKind;
+  cwd: string | null;
+  grant: AgentGrant | null;
+  profile?: string;
+}
+
+/** A web profile as the user set it for agents (`web_profiles`): the most its panes are granted,
+ * whether the Develop tools answer (`local`: pages on this Mac), and the user's words on its logins. */
+export interface WebProfile {
+  name: string;
+  agents: AgentLevel;
+  devtools: "off" | "local" | "on";
+  about?: string;
 }
 
 export interface NoteReply {

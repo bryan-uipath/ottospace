@@ -37,11 +37,42 @@ impl Model {
         self.agent.restored = restored.into_iter().filter(|(pane, _)| self.waits_for_window(*pane)).collect();
         self.agent.chosen.retain(|pane, _| apps.contains(pane));
         self.agent.last.retain(|pane, _| apps.contains(pane));
-        let level = |pane: &PaneId| self.agent.chosen.get(pane).copied().unwrap_or(self.agent.default);
+        // Never above its profile's `agents` (a web pane's): the user's cap on what its logins do.
+        let level = |pane: &PaneId| {
+            let level = self.agent.chosen.get(pane).copied().unwrap_or(self.agent.default);
+            level.min(self.profile_of(*pane).map_or(Level::Act, |name| self.profile_rule(&name).0))
+        };
         self.agent.panes = apps.iter().map(|pane| (*pane, Grant { level: level(pane) })).collect();
         if self.agent.menu.is_some_and(|menu| !self.agent.panes.contains_key(&menu.pane)) {
             self.agent.menu = None;
         }
+    }
+
+    /// A web pane's profile, by name (`default` for none picked); none for another pane.
+    pub fn profile_of(&self, pane: PaneId) -> Option<String> {
+        match &self.pane(pane)?.kind {
+            Kind::Web { profile, .. } => Some(profile.clone().unwrap_or_else(|| agent_mode::DEFAULT_PROFILE.into())),
+            _ => None,
+        }
+    }
+
+    /// A profile's `agents` and `devtools`, as the settings say or by default.
+    pub fn profile_rule(&self, name: &str) -> (Level, agent_mode::Devtools) {
+        agent_mode::profile_rule(&self.agent.profiles, name)
+    }
+
+    /// The profiles agents may use (`workspace`): `default`, those listed and those of open web
+    /// panes; none at `off`, whose name is the user's alone.
+    fn profile_views(&self) -> Vec<agent_mode::ProfileView> {
+        let mut names: std::collections::BTreeSet<String> = self.agent.profiles.keys().cloned().collect();
+        names.insert(agent_mode::DEFAULT_PROFILE.into());
+        names.extend(self.panes.iter().filter_map(|pane| self.profile_of(pane.id)));
+        let views = names.into_iter().map(|name| {
+            let (agents, devtools) = self.profile_rule(&name);
+            let about = self.agent.profiles.get(&name).and_then(|rule| rule.about.clone());
+            agent_mode::ProfileView { name, agents, devtools, about }
+        });
+        views.filter(|view| view.agents > Level::Off).collect()
     }
 
     /// Whether `pane` waits for a window: empty, or a slot.
@@ -219,7 +250,8 @@ impl Model {
         let view = |id: PaneId| {
             let pane = self.pane(id)?;
             let grant = self.agent.panes.get(&id).copied();
-            Some(PaneView { id, kind: pane.kind.clone(), cwd: pane.cwd.clone(), grant })
+            let profile = self.profile_of(id).filter(|name| self.profile_rule(name).0 > Level::Off);
+            Some(PaneView { id, kind: pane.kind.clone(), cwd: pane.cwd.clone(), grant, profile })
         };
         let tabs = self.tabs.iter().zip(self.tab_panes()).filter(|(tab, _)| tab.space == space);
         let tabs = tabs.map(|(tab, panes)| TabView {
@@ -231,7 +263,8 @@ impl Model {
         let others = self.tabs.iter().zip(self.tab_panes()).filter(|(tab, _)| tab.space != space);
         let apps = others.flat_map(|(_, panes)| panes).filter(|id| self.agent.panes.contains_key(id));
         let elsewhere = apps.filter_map(view).collect();
-        Ok(WorkspaceView { task, space, name, tabs, elsewhere, agent_mode: true })
+        let profiles = self.profile_views();
+        Ok(WorkspaceView { task, space, name, tabs, elsewhere, agent_mode: true, profiles })
     }
 
     /// The user sees the real destination, never a label supplied by the requesting agent.
@@ -328,6 +361,12 @@ impl Model {
         };
         self.agent.chosen.insert(pane, level);
         self.mark_level(pane);
+        // Above its profile's cap: it stays at the cap, and the user hears where to change it.
+        if let Some(name) = self.profile_of(pane).filter(|name| level > self.profile_rule(name).0) {
+            let most = self.profile_rule(&name).0.label();
+            let text = format!("Profile {name} lets agents {most} at most: change web_profiles in the settings");
+            effects.push(Effect::Notice { text });
+        }
     }
 
     /// ottospace served (or refused) a task's read of an app pane: its record. A row in the

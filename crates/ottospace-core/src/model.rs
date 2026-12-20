@@ -14971,6 +14971,7 @@ impl Model {
         self.curtain_noted = settings.curtain_noted.unwrap_or(false);
         // For app panes from now: a level set is kept.
         self.agent.default = settings.agent_mode.unwrap_or(crate::agent_mode::Level::Act);
+        self.agent.profiles = settings.web_profiles.clone().unwrap_or_default();
         self.desktop.arrange = settings.desktop_arrange.unwrap_or(true);
         // The models are read only at start (`agent_models`).
         let (claude, codex) = (self.models.claude.clone(), self.models.codex.clone());
@@ -18692,6 +18693,42 @@ mod tests {
         assert_eq!(level(&m, empty), Some(Level::See));
         let unpicked = m.panes.iter().find(|p| p.kind == app(20)).map(|p| p.id).unwrap_or_default();
         assert_eq!(level(&m, unpicked), Some(Level::See), "the new default");
+    }
+
+    /// A web profile's `agents` caps its panes' grants; `workspace` names only the profiles not at
+    /// `off`, and the `settings` request withholds the rules.
+    #[test]
+    fn a_web_profiles_rule_caps_its_panes_and_hides_an_off_one() {
+        use crate::agent_mode::{Devtools, Level};
+        let mut m = Model::default();
+        let task = add_task(&mut m, "book the flight", State::Running);
+        m.update(Action::SpaceOpen { space: task_space(task) });
+        let rules = r#"{"web_profiles": {"default": {"about": "made-up test tenants"},
+            "personal": {"agents": "off"}, "work": {"agents": "see", "devtools": "on"}}}"#;
+        m.update(Action::SettingsRead { text: rules.into(), written: false }.sent_by(Origin::System));
+        m.update(Action::LinkOpen { url: "https://example.com/a".into(), pane: None, browser: false });
+        let page = m.panes.iter().find(|p| matches!(p.kind, Kind::Web { .. })).map(|p| p.id).unwrap_or_default();
+        assert_eq!(m.agent.level(page), Level::Act);
+        // At `see`, a pick of See and act stays at See, and says where the cap is.
+        m.update(Action::WebProfile { pane: page, profile: Some("work".into()) });
+        let effects = m.update(Action::AgentLevel { pane: Some(page), level: Level::Act });
+        assert_eq!(m.agent.level(page), Level::See);
+        assert!(effects.iter().any(|e| matches!(e, Effect::Notice { text } if text.contains("web_profiles"))));
+        let view = m.workspace_view(Caller::Task(task), None).expect("its workspace");
+        let names: Vec<(&str, Level, Devtools)> =
+            view.profiles.iter().map(|p| (p.name.as_str(), p.agents, p.devtools)).collect();
+        assert_eq!(names, [("default", Level::Act, Devtools::Local), ("work", Level::See, Devtools::On)]);
+        assert_eq!(view.profiles[0].about.as_deref(), Some("made-up test tenants"));
+        let pane = view.tabs.iter().flat_map(|t| &t.panes).find(|p| p.id == page).expect("the page");
+        assert_eq!(pane.profile.as_deref(), Some("work"));
+        // At `off`: no grant above Off, and its name is in no reply.
+        m.update(Action::WebProfile { pane: page, profile: Some("personal".into()) });
+        m.update(Action::AgentLevel { pane: Some(page), level: Level::Act });
+        assert_eq!(m.agent.level(page), Level::Off);
+        let view = m.workspace_view(Caller::Task(task), None).expect("its workspace");
+        assert!(!serde_json::to_string(&view).unwrap_or_default().contains("personal"), "{view:?}");
+        let settings = crate::settings::for_clients(rules);
+        assert_eq!(settings["withheld"], serde_json::json!(["web_profiles"]));
     }
 
     /// Agent mode on a web page: it starts at the default for every task, as an app pane.

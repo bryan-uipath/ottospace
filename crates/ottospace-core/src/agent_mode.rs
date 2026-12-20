@@ -152,6 +152,51 @@ pub struct Grant {
     pub level: Level,
 }
 
+/// Whether a web profile's pages take the Develop tools (`web_eval`): `local`, only a page on this
+/// Mac (`ax_web`'s loopback test, by name); `on`, any page.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Devtools {
+    #[default]
+    Off,
+    Local,
+    On,
+}
+
+/// What the user lets agents do in one web profile (`web_profiles` in the settings): the most its
+/// panes are granted, its DevTools, and the user's words on its logins.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProfileRule {
+    #[serde(default)]
+    pub agents: Option<Level>,
+    #[serde(default)]
+    pub devtools: Option<Devtools>,
+    #[serde(default)]
+    pub about: Option<String>,
+}
+
+/// The profile every web pane is in unless the user picks another.
+pub const DEFAULT_PROFILE: &str = "default";
+
+/// A profile as `workspace` lists it: never one at `off`.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ProfileView {
+    pub name: String,
+    pub agents: Level,
+    pub devtools: Devtools,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub about: Option<String>,
+}
+
+/// A profile's rule as it holds: unset, `default` is at `act`, `local`; another at `act`, `off`
+/// (agent mode's default level still decides where a pane starts).
+pub fn profile_rule(rules: &BTreeMap<String, ProfileRule>, name: &str) -> (Level, Devtools) {
+    let rule = rules.get(name);
+    let devtools = if name == DEFAULT_PROFILE { Devtools::Local } else { Devtools::Off };
+    (rule.and_then(|r| r.agents).unwrap_or(Level::Act), rule.and_then(|r| r.devtools).unwrap_or(devtools))
+}
+
 /// What a `workspace` request answers: the space a task works in (or a pane is in), its tabs and
 /// what each pane holds, with its grant. Ids, kinds and names: no terminal's text.
 #[derive(Debug, PartialEq, Serialize)]
@@ -166,6 +211,9 @@ pub struct WorkspaceView {
     pub elsewhere: Vec<PaneView>,
     /// Deprecated: always true. Agent mode was a flag; kept so older readers still parse the reply.
     pub agent_mode: bool,
+    /// The web profiles agents may use: `default`, those the settings list and those of open
+    /// panes, none at `off`.
+    pub profiles: Vec<ProfileView>,
 }
 
 /// A tab of a `WorkspaceView`.
@@ -184,6 +232,9 @@ pub struct PaneView {
     pub cwd: Option<String>,
     /// An app pane's agent mode grant; none for any other pane.
     pub grant: Option<Grant>,
+    /// A web pane's profile; none for another pane, or one at `off` (its name is the user's).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
 }
 
 /// The open menu: whose pane, and the item the keys are on (none when a click opened it).
@@ -209,13 +260,16 @@ pub struct AgentMode {
     /// Restored panes waiting for their window, with the level the user picked in a run before.
     #[serde(skip)]
     pub restored: BTreeMap<PaneId, Waiting>,
+    /// Each web profile's rule, as the settings say (`web_profiles`).
+    #[serde(skip)]
+    pub profiles: BTreeMap<String, ProfileRule>,
 }
 
 impl Default for AgentMode {
     fn default() -> Self {
         // The owner's choice (2026-11-16): Act, changeable in the settings.
         let (panes, last, chosen, restored) = (BTreeMap::new(), BTreeMap::new(), BTreeMap::new(), BTreeMap::new());
-        Self { panes, default: Level::Act, menu: None, last, chosen, restored }
+        Self { panes, default: Level::Act, menu: None, last, chosen, restored, profiles: BTreeMap::new() }
     }
 }
 

@@ -21689,6 +21689,51 @@ fn the_mcp_server_answers_a_tasks_agent_on_the_sockets_terms() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// `web_profiles` in the settings: `workspace` lists the profiles agents may use, with the user's
+/// words, and a web pane's profile; a profile at `off` is named in no reply, `settings` withholds them.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_tasks_workspace_lists_the_web_profiles_it_may_use() {
+    let (root, record, env) = native_setup("web-profiles", &[], &[("FAKE_SAY_PASS", "1")]);
+    let home = root.join("home");
+    let mut settings: Value =
+        serde_json::from_str(&std::fs::read_to_string(home.join("settings.json")).unwrap()).unwrap();
+    settings["web_profiles"] = json!({"default": {"about": "made-up tenants"}, "hidden-x": {"agents": "off"},
+        "work": {"agents": "see"}});
+    std::fs::write(home.join("settings.json"), settings.to_string()).unwrap();
+    let otto = launch_env("web-profiles", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "first >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.start_task(1);
+    let file = record.join("pass");
+    let pass = otto.wait_for("its pass", |_| {
+        std::fs::read_to_string(&file).ok().filter(|t| t.ends_with('\n')).map(|t| t.trim().to_string())
+    });
+    let empty = otto.call(json!({"cmd": "split", "kind": "empty"}))["state"]["focused"].as_u64().unwrap();
+    otto.user_click(at(otto.bounds(&[empty])[0], 0.05, 0.5));
+    otto.user_key("cmd-b");
+    let page = otto.user_key("h t t p : / / 1 2 7 . 0 . 0 . 1 : 9 / enter")["state"]["focused"].as_u64().unwrap();
+    let workspace = otto.raw(&json!({"cmd": "workspace", "pass": pass}).to_string());
+    let profiles = workspace["profiles"].clone();
+    assert_eq!(
+        profiles,
+        json!([{"name": "default", "agents": "act", "devtools": "local", "about": "made-up tenants"},
+            {"name": "work", "agents": "see", "devtools": "off"}]),
+        "{workspace}"
+    );
+    let panes = workspace["tabs"].as_array().unwrap().iter().flat_map(|t| t["panes"].as_array().unwrap().clone());
+    let listed = panes.clone().find(|p| p["id"] == page).expect("the page");
+    assert_eq!(listed["profile"], "default", "{workspace}");
+    let told = otto.raw(&json!({"cmd": "settings"}).to_string());
+    assert!(told["withheld"].as_array().is_some_and(|w| w.contains(&json!("web_profiles"))), "{told}");
+    for reply in [&workspace, &told] {
+        assert!(!reply.to_string().contains("hidden-x"), "{reply}");
+    }
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// A task's agent's `wait` reads only a terminal of its own workspace, the whole time: none named
 /// while the user's focus is elsewhere is refused; a pane moved out of the workspace, or the
 /// agent's end (its pass dead), ends the wait with why, rather than reading on.
