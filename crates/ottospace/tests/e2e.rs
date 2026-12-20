@@ -8717,7 +8717,7 @@ fn a_feature_that_is_off_is_absent_and_features_turns_it_on_live() {
 
     // Features… in the palette turns agents on: the settings say so, and its section opens.
     otto.user_key("cmd-shift-p f e a t u r e s enter");
-    let listed = otto.user_key("a g e n t s");
+    let listed = otto.user_key("w o r k e r");
     // The first row drawn, the best match: `palette.features` keeps the flags' own order.
     let first = &listed["palette_rows"][0];
     assert_eq!((&first["name"], &first["on"]), (&json!("Agents"), &json!(false)), "{listed}");
