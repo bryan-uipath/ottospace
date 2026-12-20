@@ -40,7 +40,6 @@ pub enum Feature {
     Remote,
     Agents,
     Later,
-    SayWarm,
     DesktopTools,
     Awake,
     CookieImport,
@@ -52,7 +51,7 @@ pub enum Feature {
 }
 
 /// Every flag, in the order the docs and the palette list them.
-pub const ALL: [Feature; 20] = [
+pub const ALL: [Feature; 19] = [
     Feature::PlaceBox,
     Feature::TaskNames,
     Feature::PaneTabs,
@@ -64,7 +63,6 @@ pub const ALL: [Feature; 20] = [
     Feature::Remote,
     Feature::Agents,
     Feature::Later,
-    Feature::SayWarm,
     Feature::DesktopTools,
     Feature::Awake,
     Feature::CookieImport,
@@ -106,6 +104,7 @@ pub const RETIRED: &[&str] = &[
     "ax_mode",
     "diff_comments",
     "changes",
+    "say_warm",
 ];
 
 /// Flags of removed features: a setting of one is ignored, never said. e.g. `apps_section`.
@@ -129,7 +128,6 @@ impl Feature {
             Feature::Parakeet => "parakeet",
             Feature::Remote => "remote",
             Feature::Later => "later",
-            Feature::SayWarm => "say_warm",
             Feature::DesktopTools => "desktop_tools",
             Feature::Awake => "awake",
             Feature::CookieImport => "cookie_import",
@@ -160,7 +158,6 @@ impl Feature {
             | Feature::Parakeet
             | Feature::Agents
             | Feature::Later
-            | Feature::SayWarm
             | Feature::History
             | Feature::Curtain => Stage::Preview,
         }
@@ -185,7 +182,6 @@ impl Feature {
             Feature::Parakeet => "Parakeet speech to text",
             Feature::Remote => "Remote devices (dev transport)",
             Feature::Later => "Later, with a When",
-            Feature::SayWarm => "Say's router kept running",
             Feature::DesktopTools => "Desktop tools: agents arrange the desktop's windows",
             Feature::Awake => "Stay awake",
             Feature::CookieImport => "Import sign-ins from Chrome",
@@ -241,9 +237,6 @@ impl Feature {
             Feature::Awake => {
                 "Keeps the Mac from sleeping, and its screen from locking, while an agent works on the adapter (Auto), for a time you pick (On), or never (Off)"
             }
-            Feature::SayWarm => {
-                "With remote on, the router of a say with no tools (a device without control, or a preview) is one Claude Code process kept between says, the dispatcher's model with no tools, not one started for each: about half a second a say in place of four. It remembers the says before it (their words, titles and conversation rows), until it is started again: after 20 says, 10 idle minutes, or a change of the device's grants or token"
-            }
             Feature::DesktopTools => {
                 "Agents open apps and place or tile windows on the desktop, not in panes; each app's windows are read only once you grant it See (design: docs/ai/desktop-tools.md)"
             }
@@ -286,7 +279,6 @@ impl Feature {
             Feature::Parakeet => "feature off: parakeet",
             Feature::Remote => "feature off: remote",
             Feature::Later => "feature off: later",
-            Feature::SayWarm => "feature off: say_warm",
             Feature::DesktopTools => "feature off: desktop_tools",
             Feature::Awake => "feature off: awake",
             Feature::CookieImport => "feature off: cookie_import",
@@ -439,7 +431,6 @@ mod tests {
                 Feature::Parakeet,
                 Feature::Agents,
                 Feature::Later,
-                Feature::SayWarm,
                 Feature::History,
                 Feature::Curtain
             ]
@@ -457,7 +448,6 @@ mod tests {
                 Feature::Remote,
                 Feature::Agents,
                 Feature::Later,
-                Feature::SayWarm,
                 Feature::DesktopTools,
                 Feature::Awake,
                 Feature::CookieImport,
@@ -481,7 +471,6 @@ mod tests {
                 .with(Feature::Remote, true)
                 .with(Feature::Agents, true)
                 .with(Feature::Later, true)
-                .with(Feature::SayWarm, true)
                 .with(Feature::DesktopTools, true)
                 .with(Feature::Awake, true)
                 .with(Feature::CookieImport, true)
@@ -492,7 +481,7 @@ mod tests {
                 .with(Feature::WebDevtools, true),
             Features::all()
         );
-        let list = " web_devtools,native_editing,curtain,history,ask,cookie_import,awake,desktop_tools,say_warm,later,agents,remote,parakeet,whisper,side_questions,suggested_reply,task_summaries,pane_tabs,task_names,place_box ";
+        let list = " web_devtools,native_editing,curtain,history,ask,cookie_import,awake,desktop_tools,later,agents,remote,parakeet,whisper,side_questions,suggested_reply,task_summaries,pane_tabs,task_names,place_box ";
         assert_eq!(Features::parse_list(list).unwrap(), Features::all());
         assert_eq!(Features::parse_list("").unwrap(), Features(Vec::new()));
         assert_eq!(Features::parse_list("code_city,routines,place_box").unwrap(), Features(vec![Feature::PlaceBox]));
@@ -541,7 +530,6 @@ mod tests {
                     ("remote", false),
                     ("agents", true),
                     ("later", true),
-                    ("say_warm", true),
                     ("desktop_tools", false),
                     ("awake", false),
                     ("cookie_import", false),
@@ -574,7 +562,7 @@ mod tests {
         assert_eq!(wrong("place_box", &yes), None);
         assert_eq!(
             wrong("bookmarks", &yes).unwrap(),
-            "\"bookmarks\" is not a feature: the features are place_box, task_names, pane_tabs, task_summaries, suggested_reply, side_questions, whisper, parakeet, remote, agents, later, say_warm, desktop_tools, awake, cookie_import, ask, history, curtain, native_editing, web_devtools"
+            "\"bookmarks\" is not a feature: the features are place_box, task_names, pane_tabs, task_summaries, suggested_reply, side_questions, whisper, parakeet, remote, agents, later, desktop_tools, awake, cookie_import, ask, history, curtain, native_editing, web_devtools"
         );
         assert_eq!(wrong("place_box", &serde_json::json!("on")).unwrap(), "\"place_box\" must be true or false");
         assert!(retired("tabs", &["tabs"]).unwrap().contains("stable now") && retired("routines", RETIRED).is_some());

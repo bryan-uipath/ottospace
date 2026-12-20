@@ -4752,7 +4752,7 @@ echo "$reply"
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// With `say_warm` on, one router answers say after say (a stand-in, `OTTOSPACE_SAY_WARM`: its pid
+/// One router answers say after say (a stand-in, `OTTOSPACE_SAY_WARM`: its pid
 /// and its count in each answer); one that ends is started again, and with none to start a say
 /// goes to a router of its own (`OTTOSPACE_SAY`).
 #[test]
@@ -4764,7 +4764,7 @@ fn a_remote_device_says_to_a_router_kept_between_says() {
     let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
     let settings_file = root.join("home/settings.json");
     let mut settings: Value = serde_json::from_str(&std::fs::read_to_string(&settings_file).unwrap()).unwrap();
-    (settings["features"], settings["remote"]) = (json!({"remote": true, "say_warm": true}), json!({"port": port}));
+    (settings["features"], settings["remote"]) = (json!({"remote": true}), json!({"port": port}));
     std::fs::write(&settings_file, settings.to_string()).unwrap();
     // No dispatcher.md: the dispatcher is the briefer, and the kept router runs its model.
     std::fs::create_dir_all(root.join("home/agents")).unwrap();

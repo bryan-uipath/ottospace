@@ -223,7 +223,6 @@ export type Feature =
   | "parakeet"
   | "agents"
   | "later"
-  | "say_warm"
   | "cookie_import"
   | "history"
   | "curtain";
