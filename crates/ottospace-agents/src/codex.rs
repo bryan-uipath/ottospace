@@ -144,14 +144,16 @@ fn inside(cwd: &str, path: &str) -> bool {
                     if bytes.iter().all(|byte| *byte == b'.') || bytes.ends_with(b".") || bytes.ends_with(b" ") {
                         return None;
                     }
-                    // A device's name, with any extension or stream: `NUL.txt`, `COM1:x`, `CON`.
-                    let stem =
-                        key(name).split(|byte| *byte == b'.' || *byte == b':').next().unwrap_or_default().to_vec();
+                    // A device's name, with any extension or stream: `NUL.txt`, `COM1:x`, `CON`; spaces
+                    // before them are dropped (`NUL .txt`).
+                    let named = key(name);
+                    let stem = named.split(|byte| *byte == b'.' || *byte == b':').next().unwrap_or_default();
+                    let stem = stem.trim_ascii_end();
                     let numbered = |of: &[u8]| {
                         stem.strip_prefix(of).is_some_and(|n| matches!(n, [b'0'..=b'9'] | [0xc2, 0xb9 | 0xb2 | 0xb3]))
                     };
                     let devices: [&[u8]; 6] = [b"con", b"prn", b"aux", b"nul", b"conin$", b"conout$"];
-                    if devices.contains(&stem.as_slice()) || numbered(b"com") || numbered(b"lpt") {
+                    if devices.contains(&stem) || numbered(b"com") || numbered(b"lpt") {
                         return None;
                     }
                     key(name)
@@ -222,8 +224,7 @@ impl Codex {
     /// `None`: `cwd` is not a plain absolute path, the model not a name, or a resumed id not a UUID.
     pub fn new(cwd: &Path, model: Option<&str>, start: &Start) -> Option<Self> {
         // Windows: `C:\work` or `\\server\share`; never `\work` or `C:work`, which hang on the current drive.
-        let absolute = |cwd: &str| if cfg!(windows) { Path::new(cwd).is_absolute() } else { cwd.starts_with('/') };
-        let cwd = cwd.to_str().filter(|cwd| absolute(cwd) && !cwd.chars().any(char::is_control))?;
+        let cwd = cwd.to_str().filter(|cwd| Path::new(cwd).is_absolute() && !cwd.chars().any(char::is_control))?;
         if model.is_some_and(|id| !ottospace_core::agents::is_name(id)) {
             return None;
         }
@@ -1394,6 +1395,8 @@ mod tests {
             (r"C:\Ünï", r"c:\üNÏ\x"),
             (r"\\?\C:\work", r"src\..\x"),
             (r"C:\work", r"NUL.txt"),
+            (r"C:\work", r"NUL .txt"),
+            (r"C:\work", r"COM1 .log"),
             (r"C:\work", r"src\com1"),
             (r"C:\work", r"LPT¹.log"),
             (r"C:\work", r"CONOUT$"),

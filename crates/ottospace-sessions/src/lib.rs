@@ -468,19 +468,9 @@ mod tests {
     /// One file is one identity, opened twice; another file another: what `open`'s restart reads.
     #[test]
     fn a_files_identity_is_its_own() {
-        /// Removes the folder on drop, pass or fail.
-        struct Temp(PathBuf);
-        impl Drop for Temp {
-            fn drop(&mut self) {
-                let _ = std::fs::remove_dir_all(&self.0);
-            }
-        }
-        let temp = Temp(std::env::temp_dir().join(format!("ottospace-sessions-identity-{}", std::process::id())));
-        let dir = &temp.0;
-        std::fs::create_dir_all(dir).unwrap();
-        let (a, b) = (dir.join("a.jsonl"), dir.join("b.jsonl"));
-        std::fs::write(&a, "{}\n").unwrap();
-        std::fs::write(&b, "{}\n").unwrap();
+        let (a, b) = (crate::jsonl::tests::temp("identity-a"), crate::jsonl::tests::temp("identity-b"));
+        std::fs::write(&*a, "{}\n").unwrap();
+        std::fs::write(&*b, "{}\n").unwrap();
         let id = |path: &Path| {
             let file = File::open(path).unwrap();
             identity(&file, &file.metadata().unwrap()).unwrap()
