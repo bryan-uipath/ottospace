@@ -220,11 +220,13 @@ come first.
    `Done here, no dispatcher`. With `say_warm` on, an ask goes to say's kept router, one process
    shared with remote devices: Ask opening or ⌘⌘ listening starts it (`Effect::AskWarm`), so the
    words find it warm. An ask never waits behind a device's say (a start under way at most 500 ms):
-   busy, or failed within 10 s, it goes to a router started for it. Its key is not a device's, so
-   neither hears the other's context; a turn from the other side starts it again. The kept router
-   and Ask's own one-shot read no settings files (`--setting-sources ""`: no tools, so no rules;
-   the user's hooks and plugins cost seconds a start); a one-shot that fails so is asked again under
-   the user's settings (a login or provider set there). Measured on the owner's Mac, haiku, a
+   busy, or failed but for time, it goes to a router started for it; a device's say waits for an
+   ask's turn only until its own deadline. Its key is not a device's, so neither hears the other's
+   context; a turn from the other side starts it again, and a device's ends with its listener. The
+   kept router and Ask's own one-shot read no settings files (`--setting-sources ""`: no tools, so no
+   rules; the user's hooks and plugins cost seconds a start); one that fails so but for time (a
+   login or provider set in the user's settings) is asked again under them, and routers start so
+   from then on (`BARE_FAILED`). Measured on the owner's Mac, haiku, a
    message decision: one-shot under the user's settings 5.4 to 7.6 s, with none 2.2 to 2.4 s; the
    kept router started 3 s before the words 0.7 to 1.0 s. Its first token comes 0.07 s before the
    whole answer, so the card shows no partial "leaning" step: there is nothing to show in between.
