@@ -75,6 +75,11 @@ Gatekeeper refuses to open the app; `osi` uses `curl`, which sets no such flag. 
 replace an `ottospace.app` it did not install (one from `scripts/bundle.sh`, say) without
 `--force`.
 
+By hand: download `ottospace-aarch64-apple-darwin-web.dmg` from
+[`main-latest`](https://github.com/bryan-uipath/ottospace/releases/tag/main-latest), open it and drag
+ottospace to Applications. Its window says the rest: macOS blocks the first open; choose
+System Settings › Privacy & Security › Open Anyway.
+
 ### Without web panes
 
 `--lite` installs the build without Chromium (~18 MB): the bare binary as the command

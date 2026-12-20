@@ -45,7 +45,7 @@ jobs:
       - name: CMake and Ninja
         run: for t in cmake ninja; do command -v $t || HOMEBREW_NO_AUTO_UPDATE=1 brew install $t; done
       # The same files a build of main publishes: binary, app, BUILD, SHA256SUMS; and, as
-      # build-web.yml's publish-main, the web zip, osi, BUILD-web and SHA256SUMS-web.
+      # build-web.yml's publish-main, the web zip and DMG, osi, BUILD-web and SHA256SUMS-web.
       - name: Package
         env:
           OTTOSPACE_COMMIT: ${{ github.sha }}
@@ -55,7 +55,7 @@ jobs:
           scripts/package.sh --web web
           mv web/BUILD dist/BUILD-web
           sed 's/  BUILD$/  BUILD-web/' web/SHA256SUMS >dist/SHA256SUMS-web
-          mv web/ottospace-aarch64-apple-darwin-web.app.zip web/osi dist/
+          mv web/ottospace-aarch64-apple-darwin-web.app.zip web/ottospace-aarch64-apple-darwin-web.dmg web/osi dist/
           (cd dist && shasum -a 256 -c SHA256SUMS-web)
       - name: Publish
         env:

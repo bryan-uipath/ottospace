@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Usage: scripts/dmg/build <app> <out.dmg>
+# Packs <app> into a DMG whose window shows it beside an Applications link, over background.png
+# (drag to install, and the note that the build is signed ad hoc). dmgbuild runs in a throwaway
+# venv, from requirements.txt's pinned hashes; it needs Python 3.11 or later.
+set -euo pipefail
+
+dir="$(cd "$(dirname "$0")" && pwd)"
+app="$1" out="$2"
+[ -d "$app" ] || { echo "dmg: no app at $app" >&2; exit 1; }
+
+python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' || { echo "dmg: dmgbuild needs Python 3.11 or later as python3" >&2; exit 1; }
+
+venv="$(mktemp -d)"
+trap 'rm -rf "$venv"' EXIT
+python3 -m venv "$venv"
+"$venv/bin/pip" install --quiet --disable-pip-version-check --require-hashes --only-binary :all: \
+  -r "$dir/requirements.txt"
+
+rm -f "$out"
+"$venv/bin/dmgbuild" -s "$dir/settings.py" -D app="$app" -D dir="$dir" ottospace "$out"
+hdiutil verify -quiet "$out"

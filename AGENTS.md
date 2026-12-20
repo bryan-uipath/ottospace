@@ -574,7 +574,8 @@ Design note: `docs/ai/attention/plan.md`.
   `main-latest` prerelease and moves its tag. Not a required check.
 - `.github/workflows/build-web.yml`, on pushes to `main` and on pull requests that carry the label
   `pr-build-web`: `scripts/package.sh --web` (the web bundle in release, signed ad hoc: its zip,
-  `osi`, `BUILD`, `SHA256SUMS`), the artifact `ottospace-aarch64-apple-darwin-web`, kept 5 days. On
+  its DMG, `osi`, `BUILD`, `SHA256SUMS`), the artifact `ottospace-aarch64-apple-darwin-web` (the DMG
+  apart, in `-web-dmg`: `osi install pr` downloads the first whole), kept 5 days. On
   `main` a second job, with a write token, adds them to `main-latest` (`BUILD-web`, `SHA256SUMS-web`:
   not build.yml's). A workflow of its own, so its result never touches `build.yml`'s.
   CEF's binaries are cached by the archive's SHA-1 in `scripts/web-bundle`, saved on `main` only.
@@ -617,7 +618,7 @@ Design note: `docs/ai/attention/plan.md`.
   github-actions and `sdk/` npm, weekly, 7-day cooldown, minor and patch grouped, at most 2 open
   pull requests each (each takes macOS runners).
 - `.github/workflows/release.yml`, on a `v*` tag: `scripts/package.sh` and `--web` (the web files
-  named as `main-latest`'s: `BUILD-web`, `SHA256SUMS-web`), GitHub Release.
+  named as `main-latest`'s: the zip, the DMG, `BUILD-web`, `SHA256SUMS-web`), GitHub Release.
 - `.github/workflows/pages.yml`, on pushes to `main` that touch `site/**`: deploys `site/` to GitHub
   Pages. Never on pull requests. Only its deploy job has `pages: write` and `id-token: write`.
 - Workflows use `pull_request`, never `pull_request_target`, and name their `permissions:`. Pin
@@ -768,6 +769,9 @@ separate trust decision: see `docs/ai/1-initial-brainstorm/accessibility.md`.
   and its helper apps (`ottospace-web-helper`) beside the app, `target/web/ottospace.app`. CEF comes from `CEF_PATH`, or
   is downloaded once, checked by SHA-1, into `~/.cache/ottospace/cef-158`. `--release` builds what
   `build-web.yml` and `release.yml` zip.
+- `scripts/dmg/build <app> <out.dmg>` packs the web app into the DMG `package.sh --web` publishes
+  (dmgbuild, pinned by hash). Its window's picture is generated: change `scripts/dmg/background.svg`
+  and run `scripts/dmg/background.sh`.
 - `crates/ottospace/assets/ottospace.icns` is generated: change `assets/icon.svg` (and `icon-small.svg`, the 16 and 32 pixel sizes) and run `scripts/icon.sh`, do not edit it.
 
 ## Docs
