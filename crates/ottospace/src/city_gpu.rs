@@ -993,6 +993,8 @@ impl Gpu {
             }
             if boxes.dots {
                 legible(&mut inset, block, least_units(block, &camera, height));
+            } else {
+                inset[4] = inset[4].min(block.max[1]);
             }
             (inset[4] > inset[1]).then_some(inset)
         }));
