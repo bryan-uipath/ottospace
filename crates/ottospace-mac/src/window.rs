@@ -489,6 +489,42 @@ pub unsafe fn float_panel(ns_view: *mut c_void) {
     }
 }
 
+/// Makes a `float_panel` key without activating ottospace (a non-activating panel, as Spotlight's):
+/// its keys come to it, the main window stays where it is. The app in front before it, to give
+/// the keyboard back to (`give_keys`); none if ottospace was.
+///
+/// # Safety
+/// `ns_view` must point to a live `NSView`, and this must run on the main thread.
+pub unsafe fn take_keys(ns_view: *mut c_void) -> Option<i32> {
+    let front = objc2_app_kit::NSWorkspace::sharedWorkspace().frontmostApplication();
+    let pid = front.map(|app| app.processIdentifier()).filter(|pid| *pid != std::process::id() as i32);
+    let view = unsafe { &*(ns_view as *const NSView) };
+    if let Some(window) = view.window() {
+        window.makeKeyAndOrderFront(None);
+    }
+    pid
+}
+
+/// The keyboard back to `pid`, the app `take_keys` found in front, while it still is: not if the
+/// user went to another app, or to ottospace, meanwhile. The panel (`ns_view`, if still open)
+/// stays on show: out and back, it is key no more.
+///
+/// # Safety
+/// `ns_view`, if given, must point to a live `NSView`, and this must run on the main thread.
+pub unsafe fn give_keys(ns_view: Option<*mut c_void>, pid: i32) {
+    let window = ns_view.and_then(|view| unsafe { &*(view as *const NSView) }.window());
+    if let Some(window) = window.filter(|window| window.isKeyWindow()) {
+        window.orderOut(None);
+        window.orderFrontRegardless();
+    }
+    let front = objc2_app_kit::NSWorkspace::sharedWorkspace().frontmostApplication();
+    if front.is_some_and(|app| app.processIdentifier() == pid)
+        && let Some(app) = objc2_app_kit::NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
+    {
+        app.activateWithOptions(objc2_app_kit::NSApplicationActivationOptions::empty());
+    }
+}
+
 /// A window of the Curtain's (`curtain`): over every app, the menu bar, full-screen apps and
 /// every Space; out of the window cycle; a click never makes it key, so the keys stay with
 /// ottospace's window. Its blur is GPUI's (`WindowBackgroundAppearance::Blurred`).

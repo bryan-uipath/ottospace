@@ -3157,7 +3157,8 @@ export interface Snapshot {
     said: string | null;
     waiting: boolean;
     proposal: Record<string, unknown> | null;
-    keys: { escape: boolean; enter: boolean; send: boolean };
+    /** `hold`: the panel holds the keyboard from any app (say anything listens). */
+    keys: { escape: boolean; enter: boolean; send: boolean; hold: boolean };
     step: {
       name: "listening" | "asking" | "proposal" | "outcome";
       secs?: number;

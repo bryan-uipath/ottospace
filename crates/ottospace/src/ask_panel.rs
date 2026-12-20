@@ -1,7 +1,8 @@
 //! Ask's panel (`ask` flag): what say anything (⌘⌘) hears, the wait for the dispatcher, its line
 //! or proposal. A float panel over any app, on the display with the pointer: it never takes the
-//! keyboard nor brings ottospace forward. Its Esc and ↵ are the window's; from another app only
-//! ⌘↵ sends (`Model::ask_keys`); ⌘⌘ listens anew in its place. In a test run the window draws
+//! brings ottospace forward. Its Esc and ↵ are the window's; from another app it takes the
+//! keyboard while it listens (`AskKeys::hold`), as Spotlight's, and gives it back after; a
+//! proposal sends on ⌘↵ (`Model::ask_keys`); ⌘⌘ listens anew in its place. In a test run the window draws
 //! it: no panel opens on the user's screen. The words are drawn, never in the state.
 
 use gpui::{AnyElement, Context, Div, Window, div, prelude::*, px, rgb};
@@ -36,6 +37,10 @@ pub(crate) struct AskPanel {
     send: bool,
     /// Another app in front: the card says ⌘↵ and ⌘⌘, not ↵ and Esc.
     away: bool,
+    /// The panel holds the keyboard, taken from this app (its pid; none: ottospace's).
+    held: Option<Option<i32>>,
+    /// ↵ (true) or Esc pressed in the panel, for the next tick: dispatched from the main window.
+    pressed: Option<bool>,
 }
 
 fn test_run() -> bool {
@@ -55,8 +60,7 @@ impl Workspace {
                 let on = self.model.dictation.as_ref()?;
                 let closing = on.press == Press::Closing;
                 let row = self.dictate_listening_row(on);
-                let hint = if self.ask.away { "⌘⌘ ask" } else { "↵ or ⌘⌘ ask · esc drop" };
-                let hint = (!closing).then(|| muted(hint.into()));
+                let hint = (!closing).then(|| muted("↵ send · esc cancel".into()));
                 div().flex().flex_col().gap_1().child(row).children(hint)
             }
             // One line, out of the way: what it does, for how long, the words it has.
@@ -184,11 +188,35 @@ impl Workspace {
         self.ask_panel_card(&marks, cx).map_or_else(|| div().into_any_element(), IntoElement::into_any_element)
     }
 
-    /// Each tick: Ask's ⌘↵ from another app, held only while it sends, then the panel opened,
-    /// moved, drawn again or closed.
+    /// Each tick: the keyboard taken while Ask listens from another app, and given back after;
+    /// Ask's ⌘↵ from another app, held only while it sends; then the panel opened, moved, drawn
+    /// again or closed.
     pub(crate) fn ask_tick(&mut self, window: &Window, cx: &mut Context<Self>) {
         // In front the window's own keys reach it (`ask_key`); a test run takes none from the user.
+        // Once the panel is key the window is no more, so away holds while it does.
         self.ask.away = !window.is_window_active() && !test_run();
+        self.ask.panel.keys = Some(Self::ask_panel_key);
+        if let Some(enter) = self.ask.pressed.take() {
+            self.dispatch(Action::AskBarKey { enter, chord: false }, Origin::User, window, cx);
+        }
+        let view =
+            self.ask.panel.handle().and_then(|handle| handle.update(cx, |_, w, _| crate::ns_view(w)).ok()).flatten();
+        match (self.model.ask_keys().hold && self.ask.away, self.ask.held) {
+            // Opened next tick, then taken.
+            (true, None) => {
+                // SAFETY: GPUI's own view of a live window, on the main thread.
+                self.ask.held = view.map(|view| unsafe { ottospace_mac::window::take_keys(view) });
+            }
+            (false, Some(pid)) => {
+                self.ask.held = None;
+                // Under the Curtain no other app is brought forward.
+                if let Some(pid) = pid.filter(|_| self.model.curtain.is_none()) {
+                    // SAFETY: as above.
+                    unsafe { ottospace_mac::window::give_keys(view, pid) };
+                }
+            }
+            _ => {}
+        }
         let want = self.model.ask_keys().send && self.ask.away;
         // Not held (another app's): tried again next tick.
         if want != self.ask.send && hotkey::ask_send(want) {
@@ -231,13 +259,26 @@ impl Workspace {
         if self.input != Origin::User {
             return false;
         }
-        let keys = self.model.ask_keys();
-        let enter = match key {
-            "enter" if keys.enter => true,
-            "escape" if keys.escape => false,
-            _ => return false,
-        };
+        let Some(enter) = self.ask_taken(key) else { return false };
         self.dispatch(Action::AskBarKey { enter, chord: false }, self.input, window, cx);
+        true
+    }
+
+    /// ↵ (true) or Esc, if Ask's panel takes that key now.
+    fn ask_taken(&self, key: &str) -> Option<bool> {
+        let keys = self.model.ask_keys();
+        match key {
+            "enter" if keys.enter => Some(true),
+            "escape" if keys.escape => Some(false),
+            _ => None,
+        }
+    }
+
+    /// Esc or ↵ in the panel while it holds the keyboard: the user's, sent on the next tick.
+    fn ask_panel_key(&mut self, key: &str, _: &mut Window, _: &mut Context<Self>) -> bool {
+        let Some(enter) = self.ask_taken(key) else { return false };
+        self.ask.pressed = Some(enter);
+        ottospace_mac::wake::post();
         true
     }
 

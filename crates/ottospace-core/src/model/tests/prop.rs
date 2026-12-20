@@ -3944,6 +3944,16 @@ fn check(m: &Model) -> Result<(), String> {
     check_focus(m)?;
     check_filed(m)?;
     check_zoom(m)?;
+    // Ask's panel holds the keyboard only while say anything listens: never under the Curtain or with ⌘↵ armed.
+    let keys = m.ask_keys();
+    let listens = m
+        .dictation
+        .as_ref()
+        .is_some_and(|on| on.target == crate::dictation::Target::Ask && on.press == Press::HandsFree);
+    ensure!(
+        !keys.hold || (listens && m.curtain.is_none() && keys.enter && keys.escape && !keys.send),
+        "Ask holds the keyboard: {keys:?}"
+    );
     // A row is marked for what opened behind: never the workspace on show's.
     ensure!(!m.opened_behind.iter().any(|(of, _)| of == m.space()), "the workspace on show is marked opened");
     // A snooze is no start: never missed.

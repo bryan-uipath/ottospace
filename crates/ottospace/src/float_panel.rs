@@ -17,19 +17,34 @@ use crate::{Marks, Workspace, ns_view};
 pub(crate) type Draw = fn(&mut Workspace, usize, &mut Window, &mut Context<Workspace>) -> AnyElement;
 /// The panel `at` of those a workspace keeps for one use.
 pub(crate) type Slot = fn(&mut Workspace, usize) -> &mut Panel;
+/// A key (`"enter"`) pressed while the panel is key: true if the workspace took it.
+pub(crate) type Keys = fn(&mut Workspace, &str, &mut Window, &mut Context<Workspace>) -> bool;
 
 /// The panel's root: the workspace draws it.
 struct View {
     ws: WeakEntity<Workspace>,
     draw: Draw,
     at: usize,
+    /// Its keys, focused once drawn so they reach it while it is key (`Panel::keys`).
+    keys: Option<(Keys, gpui::FocusHandle)>,
 }
 
 impl Render for View {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (draw, at) = (self.draw, self.at);
         let drawn = self.ws.update(cx, |ws, cx| draw(ws, at, window, cx));
-        drawn.unwrap_or_else(|_| div().into_any_element())
+        let drawn = drawn.unwrap_or_else(|_| div().into_any_element());
+        let Some((keys, focus)) = self.keys.clone() else { return drawn };
+        if !focus.is_focused(window) {
+            window.focus(&focus);
+        }
+        let on_key = cx.listener(move |this, event: &gpui::KeyDownEvent, window, cx| {
+            let key = event.keystroke.key.clone();
+            if this.ws.update(cx, |ws, cx| keys(ws, &key, window, cx)).unwrap_or(false) {
+                cx.stop_propagation();
+            }
+        });
+        div().track_focus(&focus).on_key_down(on_key).child(drawn).into_any_element()
     }
 }
 
@@ -44,6 +59,8 @@ pub(crate) struct Panel {
     pub(crate) marks: Marks,
     /// One of the Curtain's (`ottospace_mac::window::curtain_panel`): else over a live app.
     pub(crate) cover: bool,
+    /// Keys it takes while key (Ask's ↵ and Esc), set before it opens.
+    pub(crate) keys: Option<Keys>,
 }
 
 impl Panel {
@@ -134,8 +151,10 @@ fn open(ws: WeakEntity<Workspace>, frame: Frame, at: usize, draw: Draw, slot: Sl
         ..Default::default()
     };
     let view = ws.clone();
-    let cover = ws.update(cx, |ws, _| slot(ws, at).cover).unwrap_or(false);
-    let opened = cx.open_window(options, move |_, cx| cx.new(|_| View { ws: view, draw, at }));
+    let (cover, keys) = ws.update(cx, |ws, _| (slot(ws, at).cover, slot(ws, at).keys)).unwrap_or((false, None));
+    let opened = cx.open_window(options, move |_, cx| {
+        cx.new(|cx| View { ws: view, draw, at, keys: keys.map(|keys| (keys, cx.focus_handle())) })
+    });
     let handle: Option<AnyWindowHandle> = opened.ok().map(Into::into);
     if let Some(handle) = handle {
         let _ = handle.update(cx, |_, window, _| {
