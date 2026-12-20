@@ -7,19 +7,23 @@
 # `--web` instead: ottospace-<target>-web.app.zip (`scripts/web-bundle --release`: web panes,
 # Chromium inside), the same app in ottospace-<target>-web.dmg (`scripts/dmg/build`), `osi`, BUILD
 # and SHA256SUMS.
+# `--app <ottospace.app>`: packs that app (`scripts/ci-sign`'s, signed) instead of bundling one; the
+# binary must be built already.
 # `scripts/osi` reads these names: change them in both places.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
 
-web=0 out=dist
-for arg in "$@"; do
-  case "$arg" in
+web=0 out=dist app=""
+while [ $# -gt 0 ]; do
+  case "$1" in
     --web) web=1 ;;
-    -*) echo "package: unknown option $arg" >&2; exit 1 ;;
-    *) out="$arg" ;;
+    --app) app="${2:?package: --app needs a path}"; shift ;;
+    -*) echo "package: unknown option $1" >&2; exit 1 ;;
+    *) out="$1" ;;
   esac
+  shift
 done
 target_triple="aarch64-apple-darwin"
 
@@ -32,7 +36,9 @@ date="${OTTOSPACE_BUILD_DATE:-$(TZ=UTC git show -s --format=%cd --date=format-lo
 export OTTOSPACE_COMMIT="${commit:0:12}"
 export OTTOSPACE_BUILD_DATE="$date"
 
-if [ $web = 1 ]; then app="$(scripts/web-bundle --release | tail -n 1)"; else scripts/bundle.sh; fi
+if [ -n "$app" ]; then :
+elif [ $web = 1 ]; then app="$(scripts/web-bundle --release | tail -n 1)"
+else scripts/bundle.sh; fi
 
 version="$(cargo pkgid -p ottospace)"
 version="${version##*[#@]}"
@@ -61,7 +67,7 @@ if [ $web = 1 ]; then
 else
   files=("$name.tar.gz" "$name.app.zip")
   tar -czf "$out/$name.tar.gz" -C "$target/release" ottospace -C "$root/scripts" osi
-  ditto -c -k --keepParent "$target/release/bundle/ottospace.app" "$out/$name.app.zip"
+  ditto -c -k --keepParent "${app:-$target/release/bundle/ottospace.app}" "$out/$name.app.zip"
 fi
 printf 'version=%s\ncommit=%s\ndate=%s\ntarget=%s\n' "$version" "$commit" "$date" "$target_triple" > "$out/BUILD"
 (cd "$out" && shasum -a 256 "${files[@]}" BUILD > SHA256SUMS)

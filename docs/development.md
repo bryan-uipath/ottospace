@@ -47,8 +47,7 @@ and its own identity.
 - Permissions attach to the app, not the terminal: macOS asks for Accessibility and Screen
   Recording for ottospace itself.
 - The signature is ad hoc, so each rebuild is a new identity to macOS and you may have to grant
-  both again. `OTTOSPACE_SIGN_IDENTITY` (a code-signing certificate's SHA-1 in your keychain) signs
-  with it instead: one identity, grants kept. CI's publish jobs use the release certificate.
+  both again. A stable identity needs a signing certificate, which the script does not set up.
 - Opened from Finder or the Dock, terminal panes start in `/`, not your home directory.
 
 ### With web panes

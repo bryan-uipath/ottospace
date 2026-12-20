@@ -46,16 +46,6 @@ jobs:
         run: for t in cmake ninja; do command -v $t || HOMEBREW_NO_AUTO_UPDATE=1 brew install $t; done
       # The same files a build of main publishes: binary, app, BUILD, SHA256SUMS; and, as
       # build-web.yml's publish-main, the web zip and DMG, osi, BUILD-web and SHA256SUMS-web.
-      # A push's build only (main, a tag): one certificate for every published build. A pull
-      # request's build stays ad hoc and never sees the secrets.
-      - name: Signing certificate
-        if: github.event_name == 'push'
-        env:
-          MACOS_SIGN_P12: ${{ secrets.MACOS_SIGN_P12 }}
-          MACOS_SIGN_PASSWORD: ${{ secrets.MACOS_SIGN_PASSWORD }}
-        run: |
-          id="$(scripts/ci-signing)"
-          echo "OTTOSPACE_SIGN_IDENTITY=$id" >> "$GITHUB_ENV"
       - name: Package
         env:
           OTTOSPACE_COMMIT: ${{ github.sha }}
@@ -63,6 +53,21 @@ jobs:
           set -euo pipefail
           scripts/package.sh dist
           scripts/package.sh --web web
+      # A push's build only (main, a tag): the packed app signed again with the release
+      # certificate, after the build (no build code runs near the key). A pull request's
+      # build stays ad hoc and never sees the secrets.
+      - name: Sign
+        env:
+          OTTOSPACE_COMMIT: ${{ github.sha }}
+          MACOS_SIGN_P12: ${{ secrets.MACOS_SIGN_P12 }}
+          MACOS_SIGN_PASSWORD: ${{ secrets.MACOS_SIGN_PASSWORD }}
+        run: |
+          set -euo pipefail
+          scripts/ci-sign dist
+          scripts/ci-sign --web web
+      - name: Gather
+        run: |
+          set -euo pipefail
           mv web/BUILD dist/BUILD-web
           sed 's/  BUILD$/  BUILD-web/' web/SHA256SUMS >dist/SHA256SUMS-web
           mv web/ottospace-aarch64-apple-darwin-web.app.zip web/ottospace-aarch64-apple-darwin-web.dmg web/osi dist/
