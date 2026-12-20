@@ -3164,8 +3164,9 @@ export interface Snapshot {
       here?: boolean;
     } | null;
   } | null;
-  /** Test runs only: where Ask's card is drawn (`panel`), while Ask is open. Else null. */
-  ask_rects: { panel: Rect | null } | null;
+  /** Test runs only: where Ask's card is drawn (`panel`), and its pill's × (`close`, while it
+   * asks), while Ask is open. Else null. */
+  ask_rects: { panel: Rect | null; close: Rect | null } | null;
   /** The marks, in the user's order. */
   marks: Mark[];
   /** The name of the mark just taken off, while the Marks section offers to put it back. */

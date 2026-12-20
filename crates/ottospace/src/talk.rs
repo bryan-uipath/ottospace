@@ -1223,6 +1223,12 @@ impl Workspace {
             );
             return div().relative().flex_1().child(record).child(wait).into_any_element();
         }
+        // An ask moved into this task (`ask_bar::Dispatch`): what the dispatcher did, no agent.
+        if let Some(preamble) = subject.task().filter(|_| !self.drawer.agents.contains_key(subject)) {
+            if let Some(view) = self.ask_preamble_view(preamble, cx) {
+                return div().relative().flex_1().child(record).child(view).into_any_element();
+            }
+        }
         let Some(agent) = self.drawer.agents.get(subject) else {
             // The note, if there is one, is the line under the header (`render_talk`): once.
             // Nothing either while its session is read for a resume.

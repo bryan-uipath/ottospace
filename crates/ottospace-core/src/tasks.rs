@@ -1069,6 +1069,13 @@ impl Tasks {
         }
     }
 
+    /// The dispatcher's (an ask moved into it), not yet done: listed under Dispatcher.
+    pub fn mark_dispatched(&mut self, id: TaskId) {
+        if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
+            task.dispatched = true;
+        }
+    }
+
     pub fn set_agent_draft(&mut self, id: TaskId, name: String) {
         if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
             task.agent_draft = Some(name);

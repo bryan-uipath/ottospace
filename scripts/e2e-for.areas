@@ -118,7 +118,7 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 /src/(.*/)?(listen|listen_file|listen_live|listen_meter|speech_helper|transcribe|transcript)(\.rs|/)   transcript|hears|lost_stream|speaks|heard
 ^crates/ottospace-core/src/transcript\.rs$                                   conversation|tool_rows|its_group|closed_group
 /src/(.*/)?(dictation|dictate|dictate_live|dictate_card|mic|right_option|spoken|translate)\.rs   dictat
-/src/(.*/)?ask_(panel|bar)\.rs                                               ask_sends_words|says_anything|ask_steps
+/src/(.*/)?ask_(panel|bar)\.rs                                               ask_sends_words|says_anything|ask_steps|an_ask_closed
 /src/remote/say\.rs                                                          ask_sends_words|ask_steps
 /src/(.*/)?(ear|whisper|speech|parakeet|model_files)\.rs   transcript|hears|lost_stream|speaks|heard|dictat
 /src/(.*/)?(names|task_names|summarize)\.rs                                     task_title_is_named|needs_you_says_what|needs_you_is_briefed

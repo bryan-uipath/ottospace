@@ -231,6 +231,22 @@ come first.
    kept router started 3 s before the words 0.7 to 1.0 s. Its first token comes 0.07 s before the
    whole answer, so the card shows no partial "leaning" step: there is nothing to show in between.
    Each ask's time and router go to the event log (`ask_routed`), never its words.
+
+   **Dismissed, it goes on in a task.** Closing the card while it asks (Esc in ottospace, the
+   pill's ×, ⌘⌘ to say something else) never drops the ask: `Model::ask_bar_park` files a task of
+   the dispatcher's (`dispatched`, Running) titled with the words, a notice saying so, and its
+   answer lands there (`ask_bar::Dispatch`, kept while the app runs; never in the state). The
+   task's conversation shows a Dispatcher preamble in place of an agent (`Model::ask_preamble`):
+   the words, the dispatcher's step and time, its proposal or what it did, and the task it went on
+   in. A reply, a snooze or a message in the user's own words is carried out as on the card, a
+   notice says it, and the task is done under Dispatcher; a new task filed for it is named there
+   once filed (`Action::AskTaskFiled`). The router's own words stay a proposal: the task needs you
+   (⌘J, the status bar's `needs you`), and only the user's Send in its preamble carries it out,
+   checked again (`Action::AskTaskAnswer`); Drop sends nothing. A conversation on the ask goes over
+   to the task it messaged or filed. A failure makes it need you. Its answer can land only in its
+   own task, by its id: a task removed meanwhile takes nothing. "Clear the card" still drops the
+   ask. Left Running with no ask (the app quit before the answer), the task is done at the next
+   tick.
 2. **Point**: `window_read` and `window_point` at See, drawn with comment-anywhere's overlay
    (click-through, Esc clears, gone when the window moves or closes).
 3. **Act**: `window_press`, `window_set`, the stop, risky presses to ⌘J.

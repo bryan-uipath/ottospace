@@ -950,6 +950,8 @@ enum Mark {
     DictateCard,
     /// Ask's card (`ask_panel.rs`).
     AskPanel,
+    /// Its pill's ×.
+    AskPillClose,
 }
 
 type Marks = Rc<RefCell<HashMap<Mark, Bounds<Pixels>>>>;
@@ -1551,8 +1553,9 @@ struct Workspace {
     folder_picks: u32,
     /// Socket calls that file a task and wait for the reader: (the call's number, what to file, where to reply).
     filing: Vec<(u64, Filing, Sender<String>)>,
-    /// Tasks Ask's dispatcher filed, waiting for the reader: each its call's number.
-    ask_filing: Vec<u64>,
+    /// Tasks Ask's dispatcher filed, waiting for the reader: each its call's number, and the task
+    /// the ask moved into, if it did (told the new task's id: `AskTaskFiled`).
+    ask_filing: Vec<(u64, Option<ottospace_core::tasks::TaskId>)>,
     /// How many such calls there were: each has its own number.
     calls: u64,
     /// Reads agent sessions on a thread of its own. `None`: the settings turn it off.
@@ -2954,7 +2957,7 @@ impl Workspace {
                 // Not wired yet: no shell path sends the desktop's actions (`desktop_tools`: off).
                 Effect::MoveWindows { .. } | Effect::OpenApp { .. } => {}
                 Effect::AskDispatch { id, words, context } => self.ask_dispatch(*id, words, context, window, cx),
-                Effect::AskFile { line } => self.ask_file(line.clone()),
+                Effect::AskFile { line, ask } => self.ask_file(line.clone(), *ask),
                 Effect::AskWarm => self.ask_warm(cx),
                 Effect::SaveFeature { feature, on } => self.save_feature(*feature, *on, cx),
                 Effect::KeepAwake { .. } => self.keep_awake(),
@@ -3340,11 +3343,17 @@ impl Workspace {
                 }
                 continue;
             }
-            if let Some(at) = self.ask_filing.iter().position(|number| *number == call) {
-                self.ask_filing.remove(at);
+            if let Some(at) = self.ask_filing.iter().position(|(number, _)| *number == call) {
+                let (_, ask) = self.ask_filing.remove(at);
                 let known = compose::Known { names: names.unwrap_or_default(), paths, entries: Vec::new() };
                 let filed = Action::TaskFromLine { line, known, open: false, body: None, by: None };
+                let before = self.model.tasks.list.len();
                 self.dispatch(filed, Origin::System, window, cx);
+                // The new task, for the ask it came from: its preamble names it.
+                let new = self.model.tasks.list.get(before).map(|task| task.id);
+                if let (Some(ask), Some(task)) = (ask, new) {
+                    self.dispatch(Action::AskTaskFiled { ask, task }, Origin::System, window, cx);
+                }
                 cx.notify();
                 continue;
             }
@@ -3417,14 +3426,14 @@ impl Workspace {
     }
 
     /// A task Ask's dispatcher filed (`Effect::AskFile`): filed once the reader has read its tags.
-    fn ask_file(&mut self, line: String) {
+    fn ask_file(&mut self, line: String, ask: Option<ottospace_core::tasks::TaskId>) {
         let Some(reader) = &self.tags else {
             return self.broke("Ask's task was not filed: tags cannot be read, the reader did not start".into());
         };
         self.calls += 1;
         let repo = self.model.draft_repo(&line);
         reader.ask(tags::Job { call: self.calls, line, typing: None, repo, names: true });
-        self.ask_filing.push(self.calls);
+        self.ask_filing.push((self.calls, ask));
     }
 
     /// The tasks as they are kept on disk.
@@ -12548,7 +12557,7 @@ impl Render for Workspace {
             // A live app's window is above it.
             .children(self.render_toast(toast_right, centre - toast_right - toast_left, cx))
             // Ask's card, in a test run (outside one, its panel).
-            .children(self.render_ask())
+            .children(self.render_ask(cx))
             // Over everything of ottospace's own. It is never on while an app's window is.
             .children(self.render_row_menu(window, cx))
             .children(self.render_agent_menu(window, cx))

@@ -4613,6 +4613,75 @@ done
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// An ask closed while it waits goes on in a task of its own (Esc, or the pill's ×): a reply lands
+/// there, done, a toast saying it; a proposal makes it need you, ⌘J goes to it, and only the user's
+/// Send there carries it out, the conversation then going over to the task it messaged.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn an_ask_closed_while_it_waits_goes_on_in_a_task_of_its_own() {
+    use std::os::unix::fs::PermissionsExt;
+    let fixtures = [("turn1.jsonl", said("On it.")), ("turn2.jsonl", said("Noted."))];
+    let (root, _record, mut env) = native_setup("ask-moved", &fixtures, &[("OTTOSPACE_FEATURES", "ask")]);
+    let router = root.join("router");
+    let script = r#"#!/bin/sh
+in=$(cat)
+case "$in" in
+  *'<words>fix the login</words>'*) echo '{"do":"new_task","title":"Fix the login","text":"fix the login"}' ;;
+  *'<words>tell it to hurry</words>'*) sleep 2; t=$(printf '%s\n' "$in" | sed -n 's/.*"id":\([0-9]*\).*/\1/p' | head -n 1); echo "{\"do\":\"message\",\"task\":$t,\"text\":\"Hurry up.\"}" ;;
+  *) sleep 2; echo '{"do":"reply","task":null,"text":"Nothing waits on you."}' ;;
+esac
+"#;
+    std::fs::write(&router, script).unwrap();
+    std::fs::set_permissions(&router, std::fs::Permissions::from_mode(0o755)).unwrap();
+    env.push(("OTTOSPACE_SAY".into(), router.to_str().unwrap().into()));
+    let otto = launch_env("ask-moved", &env);
+    let state = |o: &Otto| o.call(json!({"cmd": "state"}));
+    let task = |o: &Otto, title: &str| {
+        let list = state(o)["state"]["tasks"]["list"].as_array().cloned().unwrap_or_default();
+        list.into_iter().find(|t| t["title"] == title)
+    };
+    otto.call(json!({"cmd": "ask_bar", "text": "fix the login"}));
+    let login = otto.wait_for("the task filed", |o| task(o, "fix the login").or_else(|| task(o, "Fix the login")));
+
+    // Esc while it waits: the card goes, the ask runs on in a task; its reply lands there, done.
+    otto.call(json!({"cmd": "ask_bar", "text": "what waits on me?"}));
+    let gone = otto.user_key("escape");
+    assert!(gone["ask_bar"].is_null(), "{}", gone["ask_bar"]);
+    let moved = otto.wait_for("the ask's task", |o| task(o, "what waits on me?"));
+    assert_eq!((&moved["state"], &moved["dispatched"]), (&json!("running"), &json!(true)), "{moved}");
+    otto.wait_for("the reply landed", |o| task(o, "what waits on me?").filter(|t| t["state"] == "done"));
+    otto.wait_for("its toast", |o| {
+        let cards = o.drawn()["toast"]["cards"].as_array().cloned().unwrap_or_default();
+        cards.iter().any(|card| card["text"] == "Nothing waits on you.").then_some(())
+    });
+
+    // The pill's ×: the same. The router's words: a proposal; the task needs you.
+    otto.call(json!({"cmd": "ask_bar", "text": "tell it to hurry"}));
+    let close = otto.wait_for("the pill's ×", |o| state(o)["ask_rects"]["close"].as_array().map(|_| ()));
+    let _ = close;
+    let rects = state(&otto)["ask_rects"].clone();
+    let closed = otto.user_click(at(rect(&rects["close"]), 0.5, 0.5));
+    assert!(closed["ask_bar"].is_null(), "{}", closed["ask_bar"]);
+    let hurry =
+        otto.wait_for("the proposal waits", |o| task(o, "tell it to hurry").filter(|t| t["state"] == "needs_you"));
+    // Its row opens its preamble, with Send (⌘J goes there too: a core test). A client's click sends nothing.
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    let row = format!("task:{}", hurry["id"]);
+    otto.user_click(at(otto.wait_for("its row", |o| o.control_opt(&row)), 0.3, 0.3));
+    let send = otto.wait_for("Send drawn", |o| o.control_opt("talk:ask-send"));
+    otto.click(at(send, 0.5, 0.5), 1);
+    assert_eq!(task(&otto, "tell it to hurry").unwrap()["state"], "needs_you");
+    let sent = otto.user_click(at(otto.control("talk:ask-send"), 0.5, 0.5));
+    let _ = sent;
+    otto.wait_for("sent, done", |o| task(o, "tell it to hurry").filter(|t| t["state"] == "done"));
+    let talk = otto.wait_for("the conversation went over", |o| {
+        Some(state(o)["state"]["talk"]["task"].clone()).filter(|t| *t == login["id"])
+    });
+    assert_eq!(talk, login["id"], "{hurry}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// A device's `say`: a stand-in router (`OTTOSPACE_SAY`) decides; a new task is filed and started,
 /// words with a task looked at go to its agent, a proposal carries nothing out, and a decision the
 /// Mac refuses, or no decision at all, is `none` with the words kept.
