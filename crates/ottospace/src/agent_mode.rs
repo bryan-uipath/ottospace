@@ -580,7 +580,6 @@ impl Workspace {
         cx.spawn(async move |this, cx| {
             let started = std::time::Instant::now();
             let until = started + limit;
-            let mut cut = false;
             let answer = loop {
                 // Asked again before each read and after it: the level, the flag, the agent.
                 let seeing = |this: &mut Workspace| {
@@ -600,7 +599,7 @@ impl Workspace {
                 };
                 let millis = started.elapsed().as_secs_f64() * 1000.;
                 // A tree cut short may hold the node past its cut: a miss there proves nothing.
-                cut = tree.truncated.nodes || tree.truncated.depth;
+                let cut = tree.truncated.nodes || tree.truncated.depth;
                 let seen = Tree { root: agent_mode::seen(tree.root), ..tree };
                 match (ottospace_core::ax::pick(seen, &pick, limits), gone) {
                     (Ok(node), false) => break read_answer(pane, Some(task), (window, millis, node), url, None),
