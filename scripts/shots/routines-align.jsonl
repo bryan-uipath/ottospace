@@ -1,7 +1,6 @@
-# Routines' rows line up (`routines` flag): one made-up routine with runs and a report (first: it
+# Routines' rows line up: one made-up routine with runs and a report (first: it
 # fires every minute), one with neither; their times and ▶ share a column. Its runs unfolded, each
 # with its verdict's headline; then a row's hover, notes and ⋯ over its time.
-{"env":{"OTTOSPACE_FEATURES":"routines"}}
 {"cmd":"split","kind":"empty"}
 {"cmd":"section","section":"routines"}
 {"until":"routines_bar.rows","len":2}

@@ -848,7 +848,7 @@ pub struct Foot {
     pub bypass: bool,
     /// The mic: `Some(true)` while dictating into the composer.
     pub mic: Option<bool>,
-    /// 💬: comment mode for this conversation (`comment_anywhere`); a take joins the draft.
+    /// 💬: comment mode for this conversation; a take joins the draft.
     pub comment: bool,
     /// Of `images`, the comments' (a picture with its note): drawn as a comment's chip.
     pub comments: Vec<String>,

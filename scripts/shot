@@ -175,7 +175,7 @@ def registry(ref=None):
                 text = f.read()
     except (OSError, subprocess.CalledProcessError):
         return None
-    # `Feature::name`'s arms alone (`title` has `Feature::Skills => "Skills"`).
+    # `Feature::name`'s arms alone (`title` has `Feature::Agents => "Agents"`).
     body = re.search(r"fn name\(self\)[^{]*\{(.*?)\n    \}", text, re.S)
     names = set(re.findall(r'Feature::\w+ => "(\w+)"', body.group(1))) if body else set()
     lists = re.findall(r"pub const (?:RETIRED|ORPHANED): &\[&str\] = &\[(.*?)\];", text, re.S)

@@ -195,17 +195,11 @@ export type Dir = "left" | "right" | "up" | "down";
 export type Section = "tasks" | "repos" | "marks" | "calendar" | "projects" | "agents" | "routines" | "skills" | "changes" | "history";
 /** A feature flag (`features` in `settings.json`). Off, its requests answer "feature off: <name>". */
 export type Feature =
-  | "ax_mode"
-  | "comment_anywhere"
   | "task_names"
   | "pane_tabs"
   | "task_summaries"
-  | "routines"
   | "place_box"
-  | "skills"
   | "suggested_reply"
-  | "changes"
-  | "diff_comments"
   | "side_questions"
   | "whisper"
   | "parakeet"
@@ -840,12 +834,32 @@ export interface WorkspaceReply {
   tabs: {
     id: number;
     title: string;
-    panes: { id: PaneId; kind: PaneKind; cwd: string | null; grant: AgentGrant | null }[];
+    panes: WorkspacePane[];
   }[];
   /** The app panes of every other workspace: every task may read them too. */
-  elsewhere: { id: PaneId; kind: PaneKind; cwd: string | null; grant: AgentGrant | null }[];
+  elsewhere: WorkspacePane[];
   /** @deprecated Always true: agent mode was a flag. Absent from builds between. */
   agent_mode?: boolean;
+  /** The web profiles agents may use, none at `off`. Absent from older builds. */
+  profiles?: WebProfile[];
+}
+
+/** A pane of `workspace`; a web pane's `profile` unless that profile is at `off`. */
+export interface WorkspacePane {
+  id: PaneId;
+  kind: PaneKind;
+  cwd: string | null;
+  grant: AgentGrant | null;
+  profile?: string;
+}
+
+/** A web profile as the user set it for agents (`web_profiles`): the most its panes are granted,
+ * whether the Develop tools answer (`local`: pages on this Mac), and the user's words on its logins. */
+export interface WebProfile {
+  name: string;
+  agents: AgentLevel;
+  devtools: "off" | "local" | "on";
+  about?: string;
 }
 
 export interface NoteReply {
@@ -1298,9 +1312,9 @@ export interface ProjectsBar {
   rows: ProjectRow[];
 }
 
-/** The Routines section (flag `routines`). Never a routine's name, file or model. */
+/** The Routines section. Never a routine's name, file or model. */
 export interface RoutinesBar {
-  /** There is a routines folder and the flag is on. */
+  /** There is a routines folder. */
   on: boolean;
   /** Pause all: no routine fires; runs at work go on. */
   paused: boolean;
@@ -1410,8 +1424,6 @@ export interface AgentRow {
 }
 
 export interface ChangesBar {
-  /** The `changes` flag is on. */
-  on: boolean;
   /** The workspace on show has a checkout Repos lists. */
   checkout: boolean;
   /** Its branch has a pull request. */
@@ -2162,12 +2174,12 @@ export interface Model {
   /** Agent mode: each app pane's level and the task it is given to. Only the user sets a level. */
   agent_mode: AgentMode;
   /**
-   * Each app's extended accessibility mode ottospace has a reason for (`ax_mode` flag): who has it
+   * Each app's extended accessibility mode ottospace has a reason for: who has it
    * on and why. No text of any app.
    */
   ax_mode: AxMode;
   /**
-   * Comment mode (`comment_anywhere` flag), while on: the block a click would take (its window,
+   * Comment mode, while on: the block a click would take (its window,
    * frame in global points and role, never its text) and whether the window's tree is being read.
    */
   comment: Comment | null;

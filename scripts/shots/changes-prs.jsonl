@@ -1,4 +1,4 @@
-# Changes (`changes` flag): a task whose brief names two pull requests, #5 (checked out) and #6 (the
+# Changes: a task whose brief names two pull requests, #5 (checked out) and #6 (the
 # `docs` branch, not checked out), from a stand-in gh. Its heading's pull request button (`#5 ▾`; main: `Pull request #5`). `changes-prs-switch`: its menu, then #6.
 {"env": {"OTTOSPACE_AGENTS_DIR": "{ROOT}/bin", "OTTOSPACE_TASK_SUMMARY": "{ROOT}/brief", "OTTOSPACE_GH": "{ROOT}/gh"}}
 {"write": "repos/notes/src/lib.rs", "text": "pub mod store;\n"}

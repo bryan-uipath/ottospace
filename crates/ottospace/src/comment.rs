@@ -572,10 +572,9 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The composer's 💬 shows: the flag is on and `subject`'s agent takes images here.
+    /// The composer's 💬 shows: `subject`'s agent takes images here.
     pub(crate) fn composer_comments(&self, subject: &Subject) -> bool {
-        self.on(ottospace_core::features::Feature::CommentAnywhere)
-            && self.model.chat_room(subject) != Err(ottospace_core::model::chat::IMAGES_NOT_HERE)
+        self.model.chat_room(subject) != Err(ottospace_core::model::chat::IMAGES_NOT_HERE)
     }
 
     /// The composer's 💬: comment mode for this conversation, as the user's click; the block

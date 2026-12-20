@@ -92,6 +92,7 @@ import type {
   AppActReply,
   WebConsoleReply,
   WebWaitReply,
+  WebProfile,
   ConsoleLine,
   AppReadReply,
   Untrusted,
@@ -1130,6 +1131,16 @@ export function workspaceReply(value: unknown): WorkspaceReply {
       kind: paneKind(p.kind, `${at}.kind`),
       cwd: orNull(str)(p.cwd, `${at}.cwd`),
       grant: orNull(grant)(p.grant, `${at}.grant`),
+      ...(p.profile === undefined ? {} : { profile: str(p.profile, `${at}.profile`) }),
+    };
+  };
+  const profile = (value: unknown, at: string): WebProfile => {
+    const p = fields(value, at);
+    return {
+      name: str(p.name, `${at}.name`),
+      agents: agentLevel(p.agents, `${at}.agents`),
+      devtools: oneOf(["off", "local", "on"] as const, "a profile's devtools")(p.devtools, `${at}.devtools`),
+      ...(p.about === undefined ? {} : { about: str(p.about, `${at}.about`) }),
     };
   };
   const tab = (value: unknown, at: string) => {
@@ -1144,6 +1155,7 @@ export function workspaceReply(value: unknown): WorkspaceReply {
     tabs: list(tab)(o.tabs, "tabs"),
     elsewhere: list(pane)(o.elsewhere, "elsewhere"),
     ...(o.agent_mode === undefined ? {} : { agent_mode: bool(o.agent_mode, "agent_mode") }),
+    ...(o.profiles === undefined ? {} : { profiles: list(profile)(o.profiles, "profiles") }),
   };
 }
 
@@ -2245,7 +2257,6 @@ function changesBar(value: unknown, at: string): ChangesBar {
   const o = fields(value, at);
   const branch = oneOf(["reading", "read", "no_base", "unread"] as const, "a branch's read");
   return {
-    on: bool(o.on, `${at}.on`),
     checkout: bool(o.checkout, `${at}.checkout`),
     pr: bool(o.pr, `${at}.pr`),
     branch: orNull(branch)(o.branch, `${at}.branch`),
@@ -2430,8 +2441,8 @@ function paletteFeature(value: unknown, at: string): PaletteFeature {
 }
 
 function feature(value: unknown, at: string): Feature {
-  if (value === "ax_mode" || value === "task_names" || value === "pane_tabs" || value === "task_summaries" || value === "comment_anywhere" || value === "skills" || value === "suggested_reply" || value === "changes" || value === "diff_comments") return value;
-  if (value === "routines" || value === "place_box" || value === "side_questions" || value === "whisper" || value === "parakeet" || value === "agents" || value === "later" || value === "say_warm" || value === "cookie_import" || value === "history" || value === "curtain") return value;
+  if (value === "task_names" || value === "pane_tabs" || value === "task_summaries" || value === "suggested_reply") return value;
+  if (value === "place_box" || value === "side_questions" || value === "whisper" || value === "parakeet" || value === "agents" || value === "later" || value === "say_warm" || value === "cookie_import" || value === "history" || value === "curtain") return value;
   throw wrong(at, "a feature", value);
 }
 

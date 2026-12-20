@@ -13,7 +13,6 @@ use std::time::Duration;
 
 use gpui::{AnyElement, AnyView, Context, Window, div, prelude::*, px, rgb, svg};
 use ottospace_core::ax_mode::{self, Attribute, By, Entry};
-use ottospace_core::features::Feature;
 use ottospace_core::{Action, PaneId, theme};
 use ottospace_core::{Effect, Origin};
 use ottospace_mac::ax_mode as mac;
@@ -269,7 +268,7 @@ impl Workspace {
     }
 
     /// The accessibility checks and writes among `effects` (from outside `dispatch`: a flag turned
-    /// on or off).
+    /// on or off, `SetFeatures`).
     pub(crate) fn ax_mode_effects(&mut self, effects: &[Effect]) {
         for effect in effects {
             match *effect {
@@ -377,9 +376,9 @@ impl Workspace {
     }
 
     /// The accessibility icon in an app pane's header, while its app's mode is on: ottospace's
-    /// (a click turns it off) or already someone's (a click does nothing). None with the flag off.
+    /// (a click turns it off) or already someone's (a click does nothing).
     pub(crate) fn ax_header(&self, pane: PaneId, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let app = self.model.ax_mode.of_pane(pane).filter(|_| self.on(Feature::AxMode))?;
+        let app = self.model.ax_mode.of_pane(pane)?;
         if app.by == By::Checking {
             return None;
         }

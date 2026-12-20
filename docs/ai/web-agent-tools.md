@@ -24,11 +24,9 @@ acts (`agent-mode.md`, "Web panes: See").
 `settings.json`, the user's alone: it grants, so `settings_propose` refuses it (`setting_ask.rs`).
 
 ```json
-"web": {
-  "profiles": {
-    "default":  { "agents": "act", "devtools": "local", "about": "alpha + localhost test tenants" },
-    "personal": { "agents": "off", "devtools": "off" }
-  }
+"web_profiles": {
+  "default":  { "agents": "act", "devtools": "local", "about": "alpha + localhost test tenants" },
+  "personal": { "agents": "off", "devtools": "off" }
 }
 ```
 
@@ -46,7 +44,7 @@ acts (`agent-mode.md`, "Web panes: See").
 
 `workspace` adds each web pane's `profile`, and `profiles`: the ones not `off`, each `name`,
 `agents`, `devtools`, `about`. An `off` profile's name is never in a reply: its panes carry no
-`profile`, and `web` joins `settings::WITHHELD`, so the `settings` request does not list it.
+`profile`, and `web_profiles` joins `settings::WITHHELD`, so the `settings` request does not list it.
 
 ## Tools
 
@@ -101,7 +99,7 @@ Each: the `Action` and its core test, then the shell, behind `web_devtools`; gui
 
 1. `app_read` `root`/`query` (#1219), `web_console` (#1235), `web_wait`. The MCP tool list has no total cap: each tool at most 800 bytes (#1231).
 2. Profile settings (`agents`, `devtools`, `about`), the `agents` cap on grants, `profiles` in
-   `workspace`.
+   `workspace`. Not behind the flag: the cap only takes away.
 3. `web_open`.
 4. `web_network`, and `web_wait` until the network is quiet.
 5. Develop and `web_eval`.

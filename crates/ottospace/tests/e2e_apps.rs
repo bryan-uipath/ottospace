@@ -3236,7 +3236,7 @@ fn the_users_sneak_turns_an_apps_accessibility_mode_on_and_off_and_never_one_alr
         let canary = Proc::launch(env!("CARGO_BIN_EXE_ottospace-canary"), &name, "CANARY_SOCKET", &env);
         let manual = || canary.call(json!({"cmd": "state"}))["manual"].clone();
         wait_for("the canary window", || rect(&canary.call(json!({"cmd": "state"}))["windows"][0]["bounds"]));
-        let env = [("OTTOSPACE_FEATURES", "ax_mode"), ("OTTOSPACE_E2E_ELECTRON", "1")];
+        let env = [("OTTOSPACE_E2E_ELECTRON", "1")];
         let otto = otto_for(&canary, &format!("otto-ax-{start}"), &env);
         let state = || otto.call(json!({"cmd": "state"}));
         host_and_park(&otto);
@@ -3285,12 +3285,7 @@ fn a_killed_ottospace_has_its_guardian_turn_off_the_accessibility_mode_it_turned
     let manual = || canary.call(json!({"cmd": "state"}))["manual"].clone();
     wait_for("the canary window", || global_frame(&canary, 0));
     let home_str = home.to_str().expect("a plain path");
-    let env = [
-        ("OTTOSPACE_HOME", home_str),
-        ("OTTOSPACE_GUARD", "1"),
-        ("OTTOSPACE_FEATURES", "ax_mode"),
-        ("OTTOSPACE_E2E_ELECTRON", "1"),
-    ];
+    let env = [("OTTOSPACE_HOME", home_str), ("OTTOSPACE_GUARD", "1"), ("OTTOSPACE_E2E_ELECTRON", "1")];
     let mut otto = otto_for(&canary, "otto-ax-guard", &env);
     host_and_park(&otto);
     otto.call(json!({"cmd": "key", "keys": "cmd-ctrl-g", "as": "user"}));

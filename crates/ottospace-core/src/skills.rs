@@ -1,4 +1,4 @@
-//! The Skills section (`skills` flag): each skill the agents can load, as the shell last read
+//! The Skills section: each skill the agents can load, as the shell last read
 //! it (`ottospace-routines::skills`): the global ones in the user's home and the current
 //! workspace's folder, by scope then runner. Read-only: a row opens its `SKILL.md` in a viewer.
 
@@ -220,8 +220,7 @@ mod tests {
     }
 
     #[test]
-    fn the_section_shows_with_a_home_and_the_flag_and_a_row_opens_its_file() {
-        use crate::features::{Feature, Features};
+    fn the_section_shows_with_a_home_and_a_row_opens_its_file() {
         use crate::list::ListRow;
         use crate::model::{Action, Kind, Model, Origin, Section};
         let mut m = Model::default();
@@ -240,7 +239,7 @@ mod tests {
         m.update(Action::ListChoose { axis: crate::Axis::Right });
         assert!(m.panes.iter().any(|p| matches!(&p.kind, Kind::File { path } if path == "/s/b/SKILL.md")));
         // Folding its heading hides its skills; the selection goes to the heading.
-        m.update(open.clone());
+        m.update(open);
         m.update(Action::ListMove { delta: 1 });
         m.update(Action::SkillGroupFold { scope: Scope::Global });
         assert_eq!((m.list_rows(), m.list), (vec![global.clone()], Some(0)));
@@ -264,12 +263,6 @@ mod tests {
         assert!(m.sidebar().is_none() && !m.sections().contains(&Section::Skills));
         // No listed checkout: no workspace folder.
         assert_eq!(m.workspace_folder(), None);
-        // The flag off: no cell.
-        m.update(set(Vec::new()));
-        let off = Features::all().with(Feature::Skills, false);
-        m.update(Action::SetFeatures { features: off }.sent_by(Origin::System));
-        m.update(open);
-        assert!(!m.sections().contains(&Section::Skills) && m.sidebar().is_none());
     }
 
     #[test]

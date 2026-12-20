@@ -744,11 +744,15 @@ impl Section {
     pub fn feature(self) -> Option<Feature> {
         match self {
             Section::Agents => Some(Feature::Agents),
-            Section::Routines => Some(Feature::Routines),
-            Section::Skills => Some(Feature::Skills),
-            Section::Changes => Some(Feature::Changes),
             Section::History => Some(Feature::History),
-            Section::Projects | Section::Marks | Section::Tasks | Section::Repos | Section::Calendar => None,
+            Section::Projects
+            | Section::Marks
+            | Section::Tasks
+            | Section::Repos
+            | Section::Calendar
+            | Section::Routines
+            | Section::Skills
+            | Section::Changes => None,
         }
     }
 
@@ -4343,44 +4347,14 @@ impl Action {
             | Action::CookieImportWritten { .. }
             | Action::CookieImportFailed { .. }
             | Action::CookieImportClose => Some(Feature::CookieImport),
-            Action::PaneTabNew | Action::PaneTabStep { .. } | Action::PaneTabAt { .. } => {
-                Some(Feature::PaneTabs)
-            }
-            Action::ToggleSection { section: Section::Routines }
-            | Action::RoutineRun { .. }
-            | Action::RoutineRunOpen { .. }
-            | Action::RoutineNew
-            | Action::RoutineReport { .. }
-            | Action::PageOpen { .. }
-            | Action::RoutineFold { .. }
-            | Action::RoutineGroupFold { .. }
-            | Action::RoutineRuns { .. }
-            | Action::RoutineView { .. }
-            | Action::SetRoutineNotes { .. }
-            | Action::ViewerTab { .. }
-            | Action::RoutineArm { .. }
-            | Action::RoutinesPause { .. }
-            | Action::RoutineStop { .. }
-            | Action::RoutineVerdict { .. } => Some(Feature::Routines),
-            Action::ToggleSection { section: Section::Skills } | Action::SkillGroupFold { .. } => Some(Feature::Skills),
+            Action::PaneTabNew | Action::PaneTabStep { .. } | Action::PaneTabAt { .. } => Some(Feature::PaneTabs),
             Action::ToggleSection { section: Section::Agents }
             | Action::AgentDraft { .. }
             | Action::AgentOpen { .. }
-            | Action::AgentFold { .. } => {
-                Some(Feature::Agents)
-            }
-            Action::ToggleSection { section: Section::Changes } => Some(Feature::Changes),
+            | Action::AgentFold { .. } => Some(Feature::Agents),
             Action::ToggleSection { section: Section::History }
             | Action::HistoryOpen { .. }
-            | Action::HistoryUsage { .. } => {
-                Some(Feature::History)
-            }
-            Action::ChangesBase { .. } | Action::ChangesPr { .. } => Some(Feature::Changes),
-            Action::DiffCommentQuote { .. }
-            | Action::DiffCommentsAnchored { .. }
-            | Action::DiffCommentsSend
-            | Action::DiffCommentsDiscard
-            | Action::DiffCommentsUndo => Some(Feature::DiffComments),
+            | Action::HistoryUsage { .. } => Some(Feature::History),
             Action::BtwOpen
             | Action::BtwKeys { .. }
             | Action::BtwAsk
@@ -4391,17 +4365,6 @@ impl Action {
             Action::TaskNamed { .. } | Action::TaskNeeds { .. } => Some(Feature::TaskNames),
             Action::Brief { does: crate::summary::Act::Take(_), .. } => Some(Feature::SuggestedReply),
             Action::TaskSummarized { .. } | Action::Brief { .. } => Some(Feature::TaskSummaries),
-            Action::AxModeChecked { .. } | Action::AxModeFilled { .. } | Action::AxModeOff { .. } => {
-                Some(Feature::AxMode)
-            }
-            Action::CommentStart { .. }
-            | Action::CommentPoint { .. }
-            | Action::CommentTree { .. }
-            | Action::CommentPictured { .. }
-            | Action::CommentWiden
-            | Action::CommentNarrow
-            | Action::CommentTake
-            | Action::CommentEnd => Some(Feature::CommentAnywhere),
             // Every pane's window going, a slot's or not: of no flag. Nor a new window's offer.
             Action::WindowGone { .. }
             | Action::WindowOffered { .. }
@@ -4415,8 +4378,23 @@ impl Action {
             | Action::TalkWide
             | Action::EvidenceAdd { .. }
             | Action::RestoreEvidence { .. }
-            // The facts of a hosted window, kept with the flag off: turned on, it finds them.
-            | Action::AxFacts { .. } => None,
+            | Action::CommentStart { .. }
+            | Action::CommentPoint { .. }
+            | Action::CommentTree { .. }
+            | Action::CommentPictured { .. }
+            | Action::CommentWiden
+            | Action::CommentNarrow
+            | Action::CommentTake
+            | Action::CommentEnd
+            | Action::DiffCommentQuote { .. }
+            | Action::DiffCommentsAnchored { .. }
+            | Action::DiffCommentsSend
+            | Action::DiffCommentsDiscard
+            | Action::DiffCommentsUndo
+            | Action::AxFacts { .. }
+            | Action::AxModeChecked { .. }
+            | Action::AxModeFilled { .. }
+            | Action::AxModeOff { .. } => None,
             // Shared with workbooks (a name typed, a row's letter), or data a restore reads.
             Action::MarkType { .. }
             | Action::MarkBackspace
@@ -4436,8 +4414,14 @@ impl Action {
                     | Section::Marks
                     | Section::Tasks
                     | Section::Repos
-                    | Section::Calendar,
+                    | Section::Calendar
+                    | Section::Routines
+                    | Section::Skills
+                    | Section::Changes,
             }
+            | Action::SkillGroupFold { .. }
+            | Action::ChangesBase { .. }
+            | Action::ChangesPr { .. }
             | Action::ProjectOpen { .. }
             | Action::CityCamera { .. }
             | Action::CityOpen { .. }
@@ -4882,7 +4866,22 @@ impl Action {
             | Action::OpenPage { .. }
             | Action::BugSend { .. }
             | Action::BugRepo { .. }
-            | Action::SetLaterArms { .. } => None,
+            | Action::SetLaterArms { .. }
+            | Action::RoutineRun { .. }
+            | Action::RoutineRunOpen { .. }
+            | Action::RoutineNew
+            | Action::RoutineReport { .. }
+            | Action::PageOpen { .. }
+            | Action::RoutineFold { .. }
+            | Action::RoutineGroupFold { .. }
+            | Action::RoutineRuns { .. }
+            | Action::RoutineView { .. }
+            | Action::SetRoutineNotes { .. }
+            | Action::ViewerTab { .. }
+            | Action::RoutineArm { .. }
+            | Action::RoutinesPause { .. }
+            | Action::RoutineStop { .. }
+            | Action::RoutineVerdict { .. } => None,
         }
     }
 }
@@ -8038,7 +8037,7 @@ impl Model {
         self.settle_compose_to();
         self.settle_agent();
         self.settle_preview();
-        // Comment mode first: its end (the flag off) ends its apps' reasons in the same step.
+        // Comment mode first: its end (a draft in the bar) ends its apps' reasons in the same step.
         self.settle_comment(&mut effects);
         self.settle_ax_mode(origin, sneak_was, &mut effects);
         self.settle_images(&mut effects);
@@ -12729,9 +12728,6 @@ impl Model {
     /// idle with no card waiting, or no agent of it running. A terminal agent's quiet may be a
     /// permission prompt: its verdict is read when it exits.
     fn settle_verdicts(&self, before: &[(TaskId, State)], effects: &mut Vec<Effect>) {
-        if !self.features.on(Feature::Routines) {
-            return;
-        }
         let ran = |id: TaskId| before.contains(&(id, State::Running));
         let ended = |id: TaskId| {
             let run = Subject::Task(id);
@@ -12901,9 +12897,6 @@ impl Model {
     /// never shown: what it needs of the user, it asks as any task does. A run still at work
     /// passes the time over.
     fn routine_fires(&mut self, effects: &mut Vec<Effect>) {
-        if !self.features.on(Feature::Routines) {
-            return;
-        }
         if self.routines.dir.is_none() {
             return;
         }
@@ -12940,7 +12933,7 @@ impl Model {
     /// asks for `bypassPermissions`, still as filed: its title, body, agent, folder its own, nothing
     /// added (skills, images) and no worktree moved into.
     fn routine_bypasses(&self, task: &Task) -> bool {
-        if !self.features.on(Feature::Routines) || !self.routines.filed.contains(&task.id) {
+        if !self.routines.filed.contains(&task.id) {
             return false;
         }
         let Some(name) = task.routine.as_deref() else { return false };
@@ -13147,7 +13140,7 @@ impl Model {
             || self.new_window.as_ref().is_some_and(|wait| wait.since.saturating_add(crate::new_window::WAIT_MS) <= now)
             || self.filed.next_due().is_some_and(|at| at <= now)
             || self.hold_ends().any(|at| at <= now)
-            || (self.features.on(Feature::Routines) && !self.routines.due(now).is_empty())
+            || !self.routines.due(now).is_empty()
             || self.later_due(now)
             || self.names_wanted().next().is_some()
             || self.needs_wanted().next().is_some()
@@ -13175,7 +13168,7 @@ impl Model {
         let window = self.new_window.as_ref().map(|wait| wait.since.saturating_add(crate::new_window::WAIT_MS));
         let filed = self.filed.next_due();
         let hold = self.hold_ends().min();
-        let routine = self.routines.next_due().filter(|_| self.features.on(Feature::Routines));
+        let routine = self.routines.next_due();
         let later = self.later_next();
         let awake = self.awake_ends();
         let curtain = self.curtain_ends();
@@ -13657,12 +13650,9 @@ impl Model {
 
     /// The cap of open runs per routine and group (a heading or project) over tasks in drawn order,
     /// `Some(group)` while open: the runs folded away, and each fold row with the run it follows
-    /// (the last shown, in the same group). None with routines off: every task shows.
+    /// (the last shown, in the same group).
     fn run_folds<'a>(&self, order: impl IntoIterator<Item = (Option<usize>, &'a Task)>) -> RunFolds {
         let mut runs: Vec<((usize, String), &str, Vec<TaskId>)> = Vec::new();
-        if !self.features.on(Feature::Routines) {
-            return RunFolds::default();
-        }
         for (group, task) in order {
             let (Some(group), Some(name)) = (group, task.routine.as_deref()) else { continue };
             let key = (group, name.to_lowercase());
@@ -14952,6 +14942,17 @@ impl Model {
             self.desktop.arrange = started.desktop_arrange.unwrap_or(true);
             self.curtain_noted = started.curtain_noted.unwrap_or(false);
         }
+        // What caps agents' grants applies whatever else is wrong; named but unreadable, all Off.
+        if let Some(started) = self.settings_file.started().filter(|_| first) {
+            // A file that is no JSON object but has the key may name rules: unknown, every profile Off.
+            let body = text.trim_start_matches('\u{feff}').trim();
+            let whole =
+                body.is_empty() || serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(body).is_ok();
+            let named = (!whole && body.contains("\"web_profiles\""))
+                || crate::settings::value_of(text, "web_profiles").is_some_and(|value| value != "null");
+            self.agent.profiles_unread = named && started.web_profiles.is_none();
+            self.agent.profiles = crate::agent_mode::profile_rules(&started.web_profiles.clone().unwrap_or_default());
+        }
         // A dismissed line that is fixed, or says something else now, is dismissed no more.
         let line = self.settings_file.line();
         use crate::notice::Kind::{SettingsProblem, SettingsRestart};
@@ -14971,6 +14972,8 @@ impl Model {
         self.curtain_noted = settings.curtain_noted.unwrap_or(false);
         // For app panes from now: a level set is kept.
         self.agent.default = settings.agent_mode.unwrap_or(crate::agent_mode::Level::Act);
+        self.agent.profiles = crate::agent_mode::profile_rules(&settings.web_profiles.clone().unwrap_or_default());
+        self.agent.profiles_unread = false;
         self.desktop.arrange = settings.desktop_arrange.unwrap_or(true);
         // The models are read only at start (`agent_models`).
         let (claude, codex) = (self.models.claude.clone(), self.models.codex.clone());
@@ -18717,6 +18720,69 @@ mod tests {
         m.sneak = None;
         m.update(Action::AgentLevel { pane: Some(slack), level: Level::See });
         assert!(act(&m, AppUse::Press).is_err_and(|why| why.contains("is at See")));
+    }
+
+    /// A web profile's `agents` caps its panes' grants; `workspace` names only the profiles not at
+    /// `off`, and the `settings` request withholds the rules.
+    #[test]
+    fn a_web_profiles_rule_caps_its_panes_and_hides_an_off_one() {
+        use crate::agent_mode::{Devtools, Level};
+        let mut m = Model::default();
+        let task = add_task(&mut m, "book the flight", State::Running);
+        m.update(Action::SpaceOpen { space: task_space(task) });
+        let rules = r#"{"web_profiles": {"default": {"about": "made-up test tenants"},
+            "personal": {"agents": "off"}, "work": {"agents": "see", "devtools": "on"}}}"#;
+        m.update(Action::SettingsRead { text: rules.into(), written: false }.sent_by(Origin::System));
+        m.update(Action::LinkOpen { url: "https://example.com/a".into(), pane: None, browser: false });
+        let page = m.panes.iter().find(|p| matches!(p.kind, Kind::Web { .. })).map(|p| p.id).unwrap_or_default();
+        assert_eq!(m.agent.level(page), Level::Act);
+        // At `see`, a pick of See and act stays at See, and says where the cap is.
+        m.update(Action::WebProfile { pane: page, profile: Some("work".into()) });
+        let effects = m.update(Action::AgentLevel { pane: Some(page), level: Level::Act });
+        assert_eq!(m.agent.level(page), Level::See);
+        let said = |e: &Effect| matches!(e, Effect::Notice { text } if text.contains("web_profiles") && !text.contains("work"));
+        assert!(effects.iter().any(said), "says where, names no profile: {effects:?}");
+        let view = m.workspace_view(Caller::Task(task), None).expect("its workspace");
+        let names: Vec<(&str, Level, Devtools)> =
+            view.profiles.iter().map(|p| (p.name.as_str(), p.agents, p.devtools)).collect();
+        assert_eq!(names, [("default", Level::Act, Devtools::Local), ("work", Level::See, Devtools::On)]);
+        assert_eq!(view.profiles[0].about.as_deref(), Some("made-up test tenants"));
+        let pane = view.tabs.iter().flat_map(|t| &t.panes).find(|p| p.id == page).expect("the page");
+        assert_eq!(pane.profile.as_deref(), Some("work"));
+        // At `off`: no grant above Off, and its name is in no reply.
+        m.update(Action::WebProfile { pane: page, profile: Some("personal".into()) });
+        m.update(Action::AgentLevel { pane: Some(page), level: Level::Act });
+        assert_eq!(m.agent.level(page), Level::Off);
+        let view = m.workspace_view(Caller::Task(task), None).expect("its workspace");
+        assert!(!serde_json::to_string(&view).unwrap_or_default().contains("personal"), "{view:?}");
+        let settings = crate::settings::for_clients(rules);
+        assert_eq!(settings["withheld"], serde_json::json!(["web_profiles"]));
+        // A key as typed (`Work`) is the profile a pane keeps (`work`); two for one: the stricter.
+        let rules = r#"{"web_profiles": {"Work": {"agents": "act"}, "work ": {"agents": "off"}}}"#;
+        m.update(Action::SettingsRead { text: rules.into(), written: false }.sent_by(Origin::System));
+        m.update(Action::WebProfile { pane: page, profile: Some("work".into()) });
+        m.update(Action::AgentLevel { pane: Some(page), level: Level::Act });
+        assert_eq!(m.agent.level(page), Level::Off);
+    }
+
+    /// Rules the first read cannot take (a wrong value, or another key wrong) still cap: unreadable,
+    /// every profile Off; readable beside a wrong key, they apply.
+    #[test]
+    fn web_profiles_cap_even_when_the_first_read_has_a_wrong_key() {
+        use crate::agent_mode::Level;
+        for (text, level) in [
+            (r#"{"web_profiles": {"default": {"agents": "everything"}}}"#, Level::Off),
+            (r#"{"nope": 1, "web_profiles": {"default": {"agents": "see"}}}"#, Level::See),
+            (r#"{"web_profiles": {"default": {"agents": "off"}},"#, Level::Off),
+            ("", Level::Act),
+            (r#"{"opacity": 1,"#, Level::Act),
+        ] {
+            let mut m = Model::default();
+            m.update(Action::SettingsRead { text: text.into(), written: false }.sent_by(Origin::System));
+            m.update(Action::LinkOpen { url: "https://example.com/a".into(), pane: None, browser: false });
+            let page = m.panes.iter().find(|p| matches!(p.kind, Kind::Web { .. })).map(|p| p.id).unwrap_or_default();
+            assert_eq!(m.agent.level(page), level, "{text}");
+        }
     }
 
     /// Agent mode on a web page: it starts at the default for every task, as an app pane.

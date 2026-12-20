@@ -177,7 +177,6 @@ function replyWith(overlay: unknown): Record<string, unknown> {
     history_usage: null,
     agents_bar: { on: false, rows: [] },
     changes_bar: {
-      on: false,
       checkout: false,
       pr: false,
       branch: null,
@@ -470,9 +469,9 @@ test("the field of each owner parses", () => {
 test("a web pane parses: never a URL", () => {
   const reply = replyWith(null);
   const state = reply.state as Record<string, unknown>;
-  const parsed = snapshot({ ...reply, state: { ...state, features: ["routines", "place_box", "side_questions"], panes: [{ id: 1, kind: { type: "web" } }] } });
+  const parsed = snapshot({ ...reply, state: { ...state, features: ["place_box", "side_questions"], panes: [{ id: 1, kind: { type: "web" } }] } });
   assert.deepEqual(parsed.state.panes[0]?.kind, { type: "web" });
-  assert.deepEqual(parsed.state.features, ["routines", "place_box", "side_questions"]);
+  assert.deepEqual(parsed.state.features, ["place_box", "side_questions"]);
 });
 
 test("an inspector pane parses: the pane it reads", () => {

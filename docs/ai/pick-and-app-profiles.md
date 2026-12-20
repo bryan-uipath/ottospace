@@ -1,7 +1,7 @@
 # Pick on screen, the extended accessibility mode, and app profiles
 
-A design. 2026-11-18, the direction approved by the owner. Slice 1 built 2026-11-29, behind the
-`ax_mode` flag (§6, "Slice 1 as built"); the rest not built.
+A design. 2026-11-18, the direction approved by the owner. Slice 1 built 2026-11-29 (§6, "Slice 1 as built"),
+behind the `ax_mode` flag until it was retired, stable, 2026-12-20; the rest not built.
 
 The user picks things in panes as a task's context. To find "the thing" under a click, ottospace
 reads the app's accessibility tree with the app's fuller mode on, and falls back to the picture.
@@ -261,7 +261,7 @@ Each ships alone, behind a flag.
   one of its panes (`Origin::User`; a socket `sneak` adds none), for as long as sneak mode lasts and
   the pane is there. A new reason asks the shell whether the mode is on already
   (`Effect::AxModeCheck`); off, it writes it on (`Effect::AxModeWrite`); a reason gone writes off
-  only what ottospace wrote on. The flag off: no reason. The property test holds that an entry
+  only what ottospace wrote on. The property test holds that an entry
   exists only while its reason does, that a write on follows only a check that said off, and a
   write off only what was written on, once.
 - **Family** from the bundle's `Contents/Frameworks` (`Electron Framework.framework`, a Chromium

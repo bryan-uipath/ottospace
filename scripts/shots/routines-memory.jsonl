@@ -1,6 +1,5 @@
 # A routine's memory: made-up notes its runs kept (routines-runs' fixtures and a notes file). Its
 # row's hover shows `notes`; a click opens its viewer on Memory, then its File tab.
-{"env":{"OTTOSPACE_FEATURES":"routines"}}
 {"cmd":"split","kind":"empty"}
 {"cmd":"section","section":"routines"}
 {"until":"routines_bar.rows","len":1}

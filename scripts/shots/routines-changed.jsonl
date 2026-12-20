@@ -1,6 +1,5 @@
-# A routine changed since armed (`routines` flag): the user arms a made-up cron (one: no fire
+# A routine changed since armed: the user arms a made-up cron (one: no fire
 # reorders rows), then its file is edited. Its row shows ◐ and says "changed", not its next time; its hover says what ◐ means.
-{"env":{"OTTOSPACE_FEATURES":"routines"}}
 {"cmd":"split","kind":"empty"}
 {"cmd":"section","section":"routines"}
 {"until":"routines_bar.rows","len":1}
