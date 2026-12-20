@@ -69,20 +69,20 @@ check "no settings: no flags, said" says "flags: none of yours ($HOME/.ottospace
 echo "# the user's flags"
 mkdir -p "$HOME/.ottospace"
 cat >"$HOME/.ottospace/settings.json" <<'EOF'
-{"theme": "made-up", "features": {"skills": true, "ax_mode": false, "pane_tabs": false, "no_such_flag": true, "marks": true, "apps_section": true}}
+{"theme": "made-up", "features": {"task_names": true, "ax_mode": false, "pane_tabs": false, "no_such_flag": true, "marks": true, "apps_section": true}}
 EOF
 run "$shot" first-run --bin "$bin" --out "$work/flags"
 check "it runs" [ "$status" = 0 ]
 check "read from the settings" says "flags: from your settings"
 check "one the build lacks, left out; retired and orphaned ones (marks, apps_section), quietly" \
   sh -c 'printf "%s\n" "$1" | grep -qx "flags not in this tree, left out: no_such_flag"' _ "$out"
-check "true ones on; false and unset ones off" says "  flags: skills"
+check "true ones on; false and unset ones off" says "  flags: task_names"
 check "nothing else of the settings copied" sh -c '! printf "%s" "$1" | grep -q made-up' _ "$out"
-run "$shot" comment-own --bin "$bin" --out "$work/flags"
-check "a scenario's env flag on top of them" says "  flags: comment_anywhere, skills"
+run "$shot" changes --bin "$bin" --out "$work/flags"
+check "a scenario's env flag on top of them" says "  flags: changes, task_names"
 check "and it runs with both" [ "$status" = 0 ]
 run "$shot" pane-tabs --bin "$bin" --out "$work/flags"
-check "a scenario's settings flag on top of them, even one set false" says "  flags: pane_tabs, skills"
+check "a scenario's settings flag on top of them, even one set false" says "  flags: pane_tabs, task_names"
 check "and it runs" [ "$status" = 0 ]
 run env OTTOSPACE_FEATURES=agents "$shot" first-run --bin "$bin" --out "$work/flags"
 check "OTTOSPACE_FEATURES wins" says "flags: from OTTOSPACE_FEATURES"

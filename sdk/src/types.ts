@@ -200,7 +200,6 @@ export type Feature =
   | "pane_tabs"
   | "task_summaries"
   | "place_box"
-  | "skills"
   | "suggested_reply"
   | "changes"
   | "diff_comments"

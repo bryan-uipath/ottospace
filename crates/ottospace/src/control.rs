@@ -1491,10 +1491,10 @@ mod tests {
             assert_eq!(test_refusal(&parse(line), false), None);
         }
         // A request of a feature that is off answers so; on, it is not refused here.
-        let off = Features::default().with(Feature::Skills, false);
-        let skills = parse(r#"{"cmd":"section","section":"skills"}"#);
-        assert_eq!(feature_refusal(&skills, &off), Some("feature off: skills"));
-        assert_eq!(feature_refusal(&skills, &Features::all()), None);
+        let off = Features::default().with(Feature::Changes, false);
+        let changes = parse(r#"{"cmd":"section","section":"changes"}"#);
+        assert_eq!(feature_refusal(&changes, &off), Some("feature off: changes"));
+        assert_eq!(feature_refusal(&changes, &Features::all()), None);
         let always = [
             r#"{"cmd":"marks"}"#,
             r#"{"cmd":"section","section":"marks"}"#,

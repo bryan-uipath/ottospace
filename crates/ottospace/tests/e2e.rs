@@ -16,7 +16,6 @@ mod support;
 const TIMEOUT: Duration = Duration::from_secs(40);
 
 /// The flags a test that needs a feature behind one names: off by default, as for the user.
-const SKILLS: (&str, &str) = ("OTTOSPACE_FEATURES", "skills");
 const CHANGES: (&str, &str) = ("OTTOSPACE_FEATURES", "changes");
 const DIFF_COMMENTS: (&str, &str) = ("OTTOSPACE_FEATURES", "diff_comments");
 const SIDE_QUESTIONS: (&str, &str) = ("OTTOSPACE_FEATURES", "side_questions");
@@ -13325,7 +13324,7 @@ fn a_short_window_folds_the_rails_tools_into_a_more_that_lists_them() {
     // Tabs in panes, a transcript to be had: its cell folds too.
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/shots/drawer-rail-many/fixture.jsonl");
     let env = [
-        ("OTTOSPACE_FEATURES", "skills,pane_tabs"),
+        ("OTTOSPACE_FEATURES", "pane_tabs"),
         skills,
         ("OTTOSPACE_LISTEN_FIXTURE", fixture.to_str().unwrap()),
         ("OTTOSPACE_E2E_WINDOW", "1024x240"),
@@ -29856,7 +29855,7 @@ fn list_mode_keeps_its_selected_row_in_view_past_headings() {
             std::fs::write(dir.join("SKILL.md"), format!("---\nname: made-up-{i:02}\n---\n")).unwrap();
         }
     }
-    let otto = Otto::launch_with("reveal", &[("OTTOSPACE_SKILLS_HOME", home.to_str().unwrap()), SKILLS]);
+    let otto = Otto::launch_with("reveal", &[("OTTOSPACE_SKILLS_HOME", home.to_str().unwrap())]);
     otto.call(json!({"cmd": "section", "section": "skills"}));
     otto.wait_for("40 skills", |o| (o.drawn()["skills_bar"]["rows"].as_array()?.len() == 40).then_some(()));
     let (track, _, _) = otto.wait_for("the list overflows", |o| scrollbar(&o.drawn(), "skills"));
@@ -29978,7 +29977,7 @@ fn the_skills_section_lists_made_up_skills_by_runner_links_dimmed_and_a_click_op
     fake_repo(&repo);
     skill(repo.join(".claude/skills/made-up-repo"), "made-up-repo");
     let (home_s, repo_s) = (home.to_str().unwrap(), repo.to_str().unwrap());
-    let env = [("OTTOSPACE_SKILLS_HOME", home_s), ("OTTOSPACE_REPOS", repo_s), SKILLS];
+    let env = [("OTTOSPACE_SKILLS_HOME", home_s), ("OTTOSPACE_REPOS", repo_s)];
     let otto = Otto::launch_with("skills-1", &env);
 
     // On, nothing read before the section opens.
@@ -30039,13 +30038,8 @@ fn the_skills_section_lists_made_up_skills_by_runner_links_dimmed_and_a_click_op
     });
     drop(otto);
 
-    // The flag off: no cell, and the section answers so.
-    let otto = Otto::launch_with("skills-2", &[("OTTOSPACE_SKILLS_HOME", home_s)]);
-    let reply = otto.raw(&json!({"cmd": "section", "section": "skills"}).to_string());
-    assert!(reply.to_string().contains("feature off: skills"), "{reply}");
-    drop(otto);
     // No home named: none read, no cell.
-    let otto = Otto::launch_with("skills-3", &[SKILLS]);
+    let otto = Otto::launch("skills-3");
     assert_eq!(otto.call(json!({"cmd": "state"}))["skills_bar"]["on"], false);
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);

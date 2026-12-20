@@ -1779,7 +1779,6 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `task_names` | Preview | on | Short task names: A task whose title is too long for its row is named in a few words by your claude (the briefer: agents/briefer.md, else summarize.model, haiku by default), its card keeps the title; a task that needs you says what under its row, from its agent's last reply |
 | `pane_tabs` | Preview | on | Tabs in panes: Each pane holds tabs of its own, one shown at a time: the new-tab key opens one in the focused pane, the tab keys step through its tabs |
 | `task_summaries` | Preview | on | Task summaries: When a task's agent ends its turn and waits for you, your claude (the briefer, as for names) reads its title, its last exchanges and its pull request into a brief: where it is and what is next, in a row under its chat; what it needs from you, its row's line; and its links. A new brief comes open, a click on its row folds it: its links (on GitHub or summarize.hosts) open in a web pane, in the browser with Command held, Copy puts it as Markdown, ↻ asks again. Sends the task's text to that model |
-| `skills` | Preview | on | Skills: The skills your agents can load, global and the workspace's, by runner, on the left rail; a row opens its SKILL.md |
 | `suggested_reply` | Preview | on | Suggested reply: With task_summaries on, its brief also drafts your likely answer: ghost text in the empty composer that ⇥ takes, or up to three choices over it that ⌥1–3 or a click takes. Only fills the composer, never sends; typing hides it |
 | `changes` | Preview | on | Changes: The workspace's staged, unstaged and untracked files on the left rail, then what its branch adds to its base; a row opens its diff |
 | `diff_comments` | Preview | on | Diff comments: Comments on a diff's lines: V selects them in a diff or file viewer and moves extend it, c writes a comment, ]n and [n go between them, dc deletes one; the tray sends the workspace's to its agent as one message |
@@ -2005,7 +2004,7 @@ file. Nothing in it is written. The state's `routines_bar` gives each row's kind
 
 ### Skills
 
-With `skills` on, Skills, at the rail's foot under the divider, lists the skills your agents can load: each
+Skills, at the rail's foot under the divider, lists the skills your agents can load: each
 folder with a `SKILL.md` in `~/.agents/skills`, `~/.claude/skills` and `~/.codex/skills` (also
 Codex's own, `.system`), the same folders in the workspace's folder (the tab's checkout, else its
 workspace's default worktree, else its task's), and the skills of Claude Code plugins installed for

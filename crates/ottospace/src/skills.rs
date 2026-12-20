@@ -1,4 +1,4 @@
-//! The Skills section in the shell (`skills` flag): the user's home and the workspace's folder
+//! The Skills section in the shell: the user's home and the workspace's folder
 //! read on a thread of its own while the section is open (`ottospace_routines::skills`), and its
 //! rows drawn under a heading per scope, then per runner. Read-only: a row opens its `SKILL.md` in a viewer.
 
@@ -6,7 +6,6 @@ use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use gpui::{AnyView, Context, IntoElement, ParentElement, Styled, div, prelude::*, px, rgb, svg};
-use ottospace_core::features::Feature;
 use ottospace_core::skills::{Group, Scope, Skill};
 use ottospace_core::{Action, Axis, Origin, Section, projects, theme};
 use ottospace_routines::skills::Globals;
@@ -199,7 +198,7 @@ impl Workspace {
             row["row"] = serde_json::json!(marks.get(&Mark::Skill(at)).copied().map(rect));
             row
         };
-        let on = self.on(Feature::Skills) && self.model.skills.on;
+        let on = self.model.skills.on;
         let rows: Vec<serde_json::Value> =
             self.model.skills.rows().into_iter().enumerate().filter(|_| on).map(row).collect();
         let workspace = on && self.model.skills.dir.is_some();

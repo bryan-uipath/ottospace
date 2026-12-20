@@ -744,7 +744,6 @@ impl Section {
     pub fn feature(self) -> Option<Feature> {
         match self {
             Section::Agents => Some(Feature::Agents),
-            Section::Skills => Some(Feature::Skills),
             Section::Changes => Some(Feature::Changes),
             Section::History => Some(Feature::History),
             Section::Projects
@@ -752,7 +751,8 @@ impl Section {
             | Section::Tasks
             | Section::Repos
             | Section::Calendar
-            | Section::Routines => None,
+            | Section::Routines
+            | Section::Skills => None,
         }
     }
 
@@ -4350,7 +4350,6 @@ impl Action {
             Action::PaneTabNew | Action::PaneTabStep { .. } | Action::PaneTabAt { .. } => {
                 Some(Feature::PaneTabs)
             }
-            Action::ToggleSection { section: Section::Skills } | Action::SkillGroupFold { .. } => Some(Feature::Skills),
             Action::ToggleSection { section: Section::Agents }
             | Action::AgentDraft { .. }
             | Action::AgentOpen { .. }
@@ -4425,8 +4424,10 @@ impl Action {
                     | Section::Tasks
                     | Section::Repos
                     | Section::Calendar
-                    | Section::Routines,
+                    | Section::Routines
+                    | Section::Skills,
             }
+            | Action::SkillGroupFold { .. }
             | Action::ProjectOpen { .. }
             | Action::CityCamera { .. }
             | Action::CityOpen { .. }

@@ -34,7 +34,6 @@ pub enum Feature {
     TaskNames,
     PaneTabs,
     TaskSummaries,
-    Skills,
     SuggestedReply,
     Changes,
     DiffComments,
@@ -56,13 +55,12 @@ pub enum Feature {
 }
 
 /// Every flag, in the order the docs and the palette list them.
-pub const ALL: [Feature; 24] = [
+pub const ALL: [Feature; 23] = [
     Feature::PlaceBox,
     Feature::AxMode,
     Feature::TaskNames,
     Feature::PaneTabs,
     Feature::TaskSummaries,
-    Feature::Skills,
     Feature::SuggestedReply,
     Feature::Changes,
     Feature::DiffComments,
@@ -110,6 +108,7 @@ pub const RETIRED: &[&str] = &[
     "web_conversation",
     "comment_anywhere",
     "routines",
+    "skills",
 ];
 
 /// Flags of removed features: a setting of one is ignored, never said. e.g. `apps_section`.
@@ -127,7 +126,6 @@ impl Feature {
             Feature::TaskNames => "task_names",
             Feature::PaneTabs => "pane_tabs",
             Feature::TaskSummaries => "task_summaries",
-            Feature::Skills => "skills",
             Feature::Agents => "agents",
             Feature::SuggestedReply => "suggested_reply",
             Feature::Changes => "changes",
@@ -165,7 +163,6 @@ impl Feature {
             | Feature::TaskNames
             | Feature::PaneTabs
             | Feature::TaskSummaries
-            | Feature::Skills
             | Feature::SuggestedReply
             | Feature::Changes
             | Feature::DiffComments
@@ -191,7 +188,6 @@ impl Feature {
             Feature::TaskNames => "Short task names",
             Feature::PaneTabs => "Tabs in panes",
             Feature::TaskSummaries => "Task summaries",
-            Feature::Skills => "Skills",
             Feature::Agents => "Agents",
             Feature::SuggestedReply => "Suggested reply",
             Feature::Changes => "Changes",
@@ -238,9 +234,6 @@ impl Feature {
             }
             Feature::Agents => {
                 "Your agents on the left rail: the worker (the default agent), the dispatcher (who routes what you say to ottospace and turns dictation into commands), the briefer (who names and briefs tasks) and each saved agent, with what each runs and the tasks each works; a task opens its conversation"
-            }
-            Feature::Skills => {
-                "The skills your agents can load, global and the workspace's, by runner, on the left rail; a row opens its SKILL.md"
             }
             Feature::SuggestedReply => {
                 "With task_summaries on, its brief also drafts your likely answer: ghost text in the empty composer that ⇥ takes, or up to three choices over it that ⌥1–3 or a click takes. Only fills the composer, never sends; typing hides it"
@@ -308,7 +301,6 @@ impl Feature {
             Feature::TaskNames => "feature off: task_names",
             Feature::PaneTabs => "feature off: pane_tabs",
             Feature::TaskSummaries => "feature off: task_summaries",
-            Feature::Skills => "feature off: skills",
             Feature::Agents => "feature off: agents",
             Feature::SuggestedReply => "feature off: suggested_reply",
             Feature::Changes => "feature off: changes",
@@ -468,7 +460,6 @@ mod tests {
                 Feature::AxMode,
                 Feature::TaskNames,
                 Feature::TaskSummaries,
-                Feature::Skills,
                 Feature::SuggestedReply,
                 Feature::Changes,
                 Feature::DiffComments,
@@ -487,7 +478,6 @@ mod tests {
                 Feature::TaskNames,
                 Feature::PaneTabs,
                 Feature::TaskSummaries,
-                Feature::Skills,
                 Feature::SuggestedReply,
                 Feature::Changes,
                 Feature::DiffComments,
@@ -515,7 +505,6 @@ mod tests {
                 .with(Feature::TaskNames, true)
                 .with(Feature::PaneTabs, true)
                 .with(Feature::TaskSummaries, true)
-                .with(Feature::Skills, true)
                 .with(Feature::SuggestedReply, true)
                 .with(Feature::Changes, true)
                 .with(Feature::DiffComments, true)
@@ -536,7 +525,7 @@ mod tests {
                 .with(Feature::WebDevtools, true),
             Features::all()
         );
-        let list = " web_devtools,native_editing,curtain,history,ask,cookie_import,awake,desktop_tools,say_warm,later,agents,remote,parakeet,whisper,side_questions,diff_comments,changes,suggested_reply,skills,task_summaries,pane_tabs,task_names,ax_mode,place_box ";
+        let list = " web_devtools,native_editing,curtain,history,ask,cookie_import,awake,desktop_tools,say_warm,later,agents,remote,parakeet,whisper,side_questions,diff_comments,changes,suggested_reply,task_summaries,pane_tabs,task_names,ax_mode,place_box ";
         assert_eq!(Features::parse_list(list).unwrap(), Features::all());
         assert_eq!(Features::parse_list("").unwrap(), Features(Vec::new()));
         assert_eq!(Features::parse_list("code_city,routines,place_box").unwrap(), Features(vec![Feature::PlaceBox]));
@@ -579,7 +568,6 @@ mod tests {
                     ("task_names", true),
                     ("pane_tabs", true),
                     ("task_summaries", true),
-                    ("skills", true),
                     ("suggested_reply", true),
                     ("changes", true),
                     ("diff_comments", true),
@@ -622,7 +610,7 @@ mod tests {
         assert_eq!(wrong("place_box", &yes), None);
         assert_eq!(
             wrong("bookmarks", &yes).unwrap(),
-            "\"bookmarks\" is not a feature: the features are place_box, ax_mode, task_names, pane_tabs, task_summaries, skills, suggested_reply, changes, diff_comments, side_questions, whisper, parakeet, remote, agents, later, say_warm, desktop_tools, awake, cookie_import, ask, history, curtain, native_editing, web_devtools"
+            "\"bookmarks\" is not a feature: the features are place_box, ax_mode, task_names, pane_tabs, task_summaries, suggested_reply, changes, diff_comments, side_questions, whisper, parakeet, remote, agents, later, say_warm, desktop_tools, awake, cookie_import, ask, history, curtain, native_editing, web_devtools"
         );
         assert_eq!(wrong("place_box", &serde_json::json!("on")).unwrap(), "\"place_box\" must be true or false");
         assert!(retired("tabs", &["tabs"]).unwrap().contains("stable now") && retired("routines", RETIRED).is_some());
