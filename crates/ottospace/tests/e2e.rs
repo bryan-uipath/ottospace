@@ -21652,7 +21652,7 @@ fn a_handoffs_continue_hands_the_task_to_the_other_runner_on_the_users_click_alo
     let (root, record, env) = native_setup("handoff-continue", &[], &[("FAKE_SAY_PASS", "1")]);
     let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ottospace-agents/tests");
     std::fs::copy(tests.join("fakes/codex"), root.join("bin/codex")).unwrap();
-    for file in ["thread.jsonl", "turn1.jsonl", "turn1-accepted.jsonl"] {
+    for file in ["thread.jsonl", "turn1.jsonl"] {
         std::fs::copy(tests.join("fixtures/codex").join(file), root.join("fixtures").join(file)).unwrap();
     }
     let otto = launch_env("handoff-continue", &env);

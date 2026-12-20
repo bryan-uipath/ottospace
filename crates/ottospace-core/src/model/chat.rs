@@ -391,11 +391,21 @@ impl Model {
     /// `None`: no handoff, the task is not live, or its agent is being stopped.
     pub fn handoff_next(&self, id: crate::tasks::TaskId) -> Option<RunnerId> {
         self.tasks.live(id)?.handoff.as_ref()?;
-        if self.ending.contains(&Subject::Task(id)) {
+        if self.ending.contains(&Subject::Task(id)) || self.session_away(id) {
             return None;
         }
         let now = self.runner_of(&Subject::Task(id));
         RunnerId::ALL.into_iter().find(|runner| Some(*runner) != now)
+    }
+
+    /// True if task `id`'s session is at work or held outside ottospace's drawer: a terminal of
+    /// the user's, one of our panes, a process holding it. One writer at a time.
+    fn session_away(&self, id: crate::tasks::TaskId) -> bool {
+        let Some(link) = self.tasks.get(id).and_then(|task| task.session.as_ref()) else { return false };
+        let ours = self.agent_runs(&Subject::Task(id));
+        let found = self.facts(&link.runner, &link.id).flatten();
+        let away = link.state == Some(State::Running) || found.is_some_and(|s| self.in_use(s));
+        self.pane_runs(&link.runner, &link.id) || (away && !ours)
     }
 
     /// The user's Continue: the task is the next runner's from now on. A running agent ends first,
@@ -407,6 +417,10 @@ impl Model {
         self.continuing.retain(|task| *task != id);
         self.continuing.push(id);
         let subject = Subject::Task(id);
+        // A model picked mid-turn is the outgoing runner's: it must not tag the task back.
+        if let Some(chat) = self.chat_mut(&subject) {
+            chat.model_next = None;
+        }
         if !self.agent_runs(&subject) {
             return self.continue_start(id, effects);
         }
@@ -3210,6 +3224,29 @@ pub(in crate::model) mod tests {
                 Effect::StartAgent { start: agents::Start::New(launch), .. } if launch.runner == RunnerId::Claude)),
             "{effects:?}"
         );
+    }
+
+    #[test]
+    fn a_continue_leaves_a_live_session_alone_and_a_stop_takes_it_back() {
+        use crate::{handoff::Given, sessions::Link, tasks::State};
+        let mut m = two_live();
+        let two = second(&m);
+        let id = two.task().unwrap();
+        let given = Given { summary: "tests pass".into(), ..Given::default() };
+        m.update(Action::TaskHandoff { id, given: Box::new(given), at: 1 }.sent_by(Origin::Socket));
+        // A model picked mid-turn is the outgoing runner's: it never tags the task back.
+        m.chat_mut(&two).unwrap().model_next = Some("claude-haiku-5-5".into());
+        m.update(Action::HandoffContinue { id });
+        assert!(m.chat(&two).unwrap().model_next.is_none());
+        // Stopped before it exited: no switch, and nothing left armed for a later one.
+        m.update(Action::TaskStop { id: two.clone() });
+        assert!(m.continuing.is_empty());
+        let effects = m.update(Action::AgentExited { task: two.clone() }.sent_by(Origin::System));
+        assert!(!effects.iter().any(|effect| matches!(effect, Effect::StartAgent { .. })), "{effects:?}");
+        // Its session at work in a terminal of the user's: no Continue, one writer at a time.
+        m.tasks.link(id, Link { runner: "claude".into(), id: "s1".into(), state: Some(State::Running) });
+        assert_eq!(m.handoff_next(id), None);
+        assert!(m.update(Action::HandoffContinue { id }).is_empty());
     }
 
     #[test]

@@ -10655,7 +10655,9 @@ impl Model {
                     self.tasks.started(task, Some(at).filter(|at| *at > 0));
                     // A runner that names its own session: look for it (`AgentSessions`).
                     if let Some(runner) = runner.filter(|runner| !runner.spec().chooses_session()) {
-                        let cwd = self.tasks.get(task).and_then(|task| task.dir().cloned());
+                        // Where `agent_start` started it: the worktree its agent moved into, else its folder.
+                        let cwd = self.task_moved(task).map(String::from);
+                        let cwd = cwd.or_else(|| self.tasks.get(task).and_then(|task| task.dir().cloned()));
                         self.seeking.push(agents::Seek { task, runner, cwd, since: at });
                     }
                     // Its session gone on with: the task runs, as for a new one, and follows it.
@@ -10797,6 +10799,7 @@ impl Model {
                 self.awaiting.retain(|subject| *subject != id);
                 self.resume_reads.retain(|task| Subject::Task(*task) != id);
                 self.switching.retain(|subject| *subject != id);
+                self.continuing.retain(|task| Subject::Task(*task) != id);
                 if self.agent_runs(&id) {
                     // Its end is the stop asked for, not an error; and it is not over until it exits.
                     if let Some(chat) = self.chats.iter_mut().find(|chat| chat.subject == id) {
