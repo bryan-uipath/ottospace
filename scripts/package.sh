@@ -5,7 +5,8 @@
 #   BUILD                       version, commit and commit date, one key=value per line
 #   SHA256SUMS                  checksums of the three files above
 # `--web` instead: ottospace-<target>-web.app.zip (`scripts/web-bundle --release`: web panes,
-# Chromium inside), `osi`, BUILD and SHA256SUMS.
+# Chromium inside), the same app in ottospace-<target>-web.dmg (`scripts/dmg/build`), `osi`, BUILD
+# and SHA256SUMS.
 # `scripts/osi` reads these names: change them in both places.
 set -euo pipefail
 
@@ -48,11 +49,13 @@ esac
 mkdir -p "$out"
 name="ottospace-$target_triple"
 # One kind of package to a folder: the other kind's files would sit there unchecked.
-rm -f "$out/$name.tar.gz" "$out/$name.app.zip" "$out/$name-web.app.zip" "$out/osi"
+rm -f "$out/$name.tar.gz" "$out/$name.app.zip" "$out/$name-web.app.zip" "$out/$name-web.dmg" "$out/osi"
 # ditto keeps the bundle layout and its signature intact.
 if [ $web = 1 ]; then
-  files=("$name-web.app.zip" osi)
+  files=("$name-web.app.zip" "$name-web.dmg" osi)
   ditto -c -k --keepParent "$app" "$out/$name-web.app.zip"
+  # For a browser download: drag to Applications. osi installs from the zip.
+  scripts/dmg/build "$app" "$out/$name-web.dmg"
   # The zip has no room for osi: beside it, for an install to update osi with.
   cp "$root/scripts/osi" "$out/osi"
 else

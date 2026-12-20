@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 480" width="640" height="480">
+  <!-- The DMG window's background: Finder draws the two icons at (170, 170) and (470, 170) over it
+       (scripts/dmg/settings.py). The bottom 60 points stay empty: a path bar and status bar, if the
+       user shows them, cover them. `scripts/dmg/background.sh` turns it into background.png. -->
+  <style>
+    text { font-family: -apple-system, "SF Pro Text", "Helvetica Neue", sans-serif; fill: #18181b; }
+    .muted { fill: #52525c; }
+  </style>
+  <rect width="640" height="480" fill="#fafafa"/>
+  <text x="320" y="58" font-size="20" font-weight="600" text-anchor="middle">Drag ottospace to Applications</text>
+  <g stroke="#007595" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" fill="none">
+    <path d="M262 170H378"/>
+    <path d="M362 154L380 170L362 186"/>
+  </g>
+  <clipPath id="note"><rect x="40" y="276" width="560" height="112" rx="12"/></clipPath>
+  <rect x="40" y="276" width="560" height="112" rx="12" fill="#ffffff" stroke="#e4e4e7"/>
+  <rect x="40" y="276" width="6" height="112" fill="#ff8904" clip-path="url(#note)"/>
+  <text x="64" y="306" font-size="14" font-weight="600">Signed ad hoc, not notarized</text>
+  <text class="muted" x="64" y="330" font-size="13">macOS blocks the first open. Open ottospace once, then choose</text>
+  <text class="muted" x="64" y="348" font-size="13">System Settings › Privacy &amp; Security › Open Anyway.</text>
+  <text class="muted" x="64" y="372" font-size="13">Each update asks for Accessibility and Screen Recording again.</text>
+</svg>

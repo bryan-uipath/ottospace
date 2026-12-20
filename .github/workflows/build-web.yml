@@ -75,7 +75,7 @@ jobs:
           if-no-files-found: error
           # ~170 MB each: kept briefly.
           retention-days: 5
-          # The zip is compressed already.
+          # The zip and DMG are compressed already.
           compression-level: 0
 
   publish-main:
@@ -123,6 +123,6 @@ jobs:
           (cd dist && shasum -a 256 -c SHA256SUMS-web)
           # The files first, BUILD-web (what a late run compares with) last. A download during the
           # upload fails SHA256SUMS-web's check.
-          gh release upload "$TAG" dist/ottospace-aarch64-apple-darwin-web.app.zip dist/osi --repo "$GITHUB_REPOSITORY" --clobber
+          gh release upload "$TAG" dist/ottospace-aarch64-apple-darwin-web.app.zip dist/ottospace-aarch64-apple-darwin-web.dmg dist/osi --repo "$GITHUB_REPOSITORY" --clobber
           gh release upload "$TAG" dist/SHA256SUMS-web dist/BUILD-web --repo "$GITHUB_REPOSITORY" --clobber
           cat dist/BUILD-web
