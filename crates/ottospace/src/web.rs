@@ -170,11 +170,11 @@ impl Pages {
         false
     }
 
-    pub(crate) fn listen(&mut self, _pane: PaneId) -> bool {
-        false
+    pub(crate) fn listen(&mut self, _pane: PaneId) -> Result<i32, &'static str> {
+        Err("no page open in this pane: it opens once on show")
     }
 
-    pub(crate) fn heard(&self, _pane: PaneId) -> Vec<(String, serde_json::Value)> {
+    pub(crate) fn heard(&self, _browser: i32) -> Vec<(String, serde_json::Value)> {
         Vec::new()
     }
 
@@ -1376,18 +1376,22 @@ mod cef_pages {
             // Kept only while a read listens to this page.
             fn on_dev_tools_event(&self, browser: Option<&mut Browser>, method: Option<&CefString>, params: Option<&[u8]>) {
                 let Some(id) = browser.map(|browser| browser.identifier()) else { return };
+                if !HEARD.with_borrow(|heard| heard.contains_key(&id)) {
+                    return;
+                }
                 let method = method.map(|method| method.to_string()).unwrap_or_default();
-                if !matches!(method.as_str(), "Runtime.consoleAPICalled" | "Runtime.exceptionThrown" | "Log.entryAdded") {
+                let params = params.and_then(|params| serde_json::from_slice(params).ok()).unwrap_or_default();
+                // Only an error or warning is kept; a page logging without end keeps its last ones.
+                let event = (method, params);
+                if ottospace_core::ax_web::console(std::slice::from_ref(&event)).is_empty() {
                     return;
                 }
                 HEARD.with_borrow_mut(|heard| {
                     let Some(events) = heard.get_mut(&id) else { return };
-                    // A page logging without end keeps only its last lines.
                     if events.len() >= 1000 {
                         events.remove(0);
                     }
-                    let params = params.and_then(|params| serde_json::from_slice(params).ok()).unwrap_or_default();
-                    events.push((method, params));
+                    events.push(event);
                 });
             }
         }
@@ -1400,7 +1404,7 @@ mod cef_pages {
     /// paused new frames and workers, the element picker, throttling, blocking, a device's size.
     /// Sent as its pane closes and as it connects again (reloaded: its `enable`s must count again).
     /// Agent mode's asks need none of it on.
-    const LEFT_ON: [(&str, &str); 14] = [
+    const LEFT_ON: [(&str, &str); 15] = [
         ("Debugger.disable", "{}"),
         ("Target.setAutoAttach", r#"{"autoAttach":false,"waitForDebuggerOnStart":false,"flatten":true}"#),
         ("Overlay.setInspectMode", r#"{"mode":"none","highlightConfig":{}}"#),
@@ -1418,6 +1422,7 @@ mod cef_pages {
         ("CSS.disable", "{}"),
         ("DOM.disable", "{}"),
         ("Runtime.disable", "{}"),
+        ("Log.disable", "{}"),
     ];
 
     /// `LEFT_ON` to the page `host` holds.
@@ -2316,23 +2321,27 @@ mod cef_pages {
             pages.values().any(|page| page.inspects == Some(id))
         }
 
-        /// From now, pane `pane`'s DevTools events are kept, for `heard`. False: no page open there.
-        pub(crate) fn listen(&mut self, pane: PaneId) -> bool {
-            let Pages::Running(pages) = self else { return false };
-            let Some(page) = pages.get_mut(&pane).filter(|page| page.inspects.is_none()) else { return false };
-            let Some(host) = page.browser.host() else { return false };
+        /// From now, pane `pane`'s page's console events are kept, for `heard`: its browser's id.
+        pub(crate) fn listen(&mut self, pane: PaneId) -> Result<i32, &'static str> {
+            const NONE: &str = "no page open in this pane: it opens once on show";
+            let Pages::Running(pages) = self else { return Err(NONE) };
+            let Some(page) = pages.get_mut(&pane).filter(|page| page.inspects.is_none()) else { return Err(NONE) };
+            let Some(host) = page.browser.host() else { return Err(NONE) };
+            let id = page.browser.identifier();
+            if HEARD.with_borrow(|heard| heard.contains_key(&id)) {
+                return Err("a read of this page's console is still on: try again in a moment");
+            }
             if page.tools.is_none() {
                 page.tools = host.add_dev_tools_message_observer(Some(&mut Answers::new(Host))).map(Live::new);
             }
-            HEARD.with_borrow_mut(|heard| heard.insert(page.browser.identifier(), Vec::new()));
-            true
+            HEARD.with_borrow_mut(|heard| heard.insert(id, Vec::new()));
+            Ok(id)
         }
 
-        /// The events kept since `listen`, oldest first; none kept after.
-        pub(crate) fn heard(&self, pane: PaneId) -> Vec<(String, serde_json::Value)> {
-            let Pages::Running(pages) = self else { return Vec::new() };
-            let Some(id) = pages.get(&pane).map(|page| page.browser.identifier()) else { return Vec::new() };
-            HEARD.with_borrow_mut(|heard| heard.remove(&id)).unwrap_or_default()
+        /// The events kept since `listen` of browser `browser`, oldest first; none kept after, its page
+        /// open or closed.
+        pub(crate) fn heard(&self, browser: i32) -> Vec<(String, serde_json::Value)> {
+            HEARD.with_borrow_mut(|heard| heard.remove(&browser)).unwrap_or_default()
         }
 
         /// Where each page went since the last look.

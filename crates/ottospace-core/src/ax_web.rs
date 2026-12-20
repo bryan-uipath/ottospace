@@ -391,7 +391,7 @@ fn reach(host: &str) -> (Reach, bool) {
 
 /// `text` with every address in it (`scheme://…`: `https`, `wss`, `ftp`, `blob:https`) cut to its
 /// host and path: no sign-in (`user:pass@`), no query, no fragment (a token may be in any). An
-/// address ends at a space or a quote. e.g. `at f (https://a.b/x.js?key=1:2:3)` is `at f (https://a.b/x.js`.
+/// address ends at a space, `"`, `<`, `>` or a backtick (an apostrophe is a path's). e.g. `at f (https://a.b/x.js?key=1:2:3)` is `at f (https://a.b/x.js`.
 pub fn scrubbed(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
@@ -406,9 +406,8 @@ pub fn scrubbed(text: &str) -> String {
         }
         out.push_str(&rest[..mark + 3]);
         let address = &rest[mark + 3..];
-        let end = address
-            .find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '>' | '`'))
-            .unwrap_or(address.len());
+        let end =
+            address.find(|c: char| c.is_whitespace() || matches!(c, '"' | '<' | '>' | '`')).unwrap_or(address.len());
         let (tail, after) = address.split_at(end);
         let host_end = tail.find(['/', '?', '#']).unwrap_or(tail.len());
         let host = &tail[..host_end];
@@ -443,8 +442,8 @@ pub const CONSOLE_TEXT: usize = 500;
 pub const CONSOLE_LINES: usize = 100;
 
 /// The errors and warnings among DevTools' console events (`Runtime.consoleAPICalled`,
-/// `Runtime.exceptionThrown`, `Log.entryAdded`), as `(method, params)`, oldest first: the last
-/// `CONSOLE_LINES`. e.g. `console.error("boom")` is `{error, console, "boom"}`; a `log` is dropped.
+/// `Runtime.exceptionThrown`, `Log.entryAdded`), as `(method, params)`: the newest `CONSOLE_LINES`,
+/// oldest first by their time (Chromium sends each domain's again in turn, not in order). e.g. `console.error("boom")` is `{error, console, "boom"}`; a `log` is dropped.
 pub fn console(events: &[(String, serde_json::Value)]) -> Vec<ConsoleLine> {
     let bare = |url: &serde_json::Value| {
         let url = scrubbed(url.as_str()?);
@@ -467,24 +466,30 @@ pub fn console(events: &[(String, serde_json::Value)]) -> Vec<ConsoleLine> {
                 })
                 .collect();
             let frame = &params["stackTrace"]["callFrames"][0];
-            Some(ConsoleLine {
-                level,
-                source: "console",
-                text: text(&words.join(" ")),
-                url: bare(&frame["url"]),
-                line: frame["lineNumber"].as_u64().map(|line| line + 1),
-            })
+            Some((
+                params["timestamp"].as_f64().unwrap_or_default(),
+                ConsoleLine {
+                    level,
+                    source: "console",
+                    text: text(&words.join(" ")),
+                    url: bare(&frame["url"]),
+                    line: frame["lineNumber"].as_u64().map(|line| line + 1),
+                },
+            ))
         }
         "Runtime.exceptionThrown" => {
             let details = &params["exceptionDetails"];
             let said = details["exception"]["description"].as_str().or(details["text"].as_str()).unwrap_or_default();
-            Some(ConsoleLine {
-                level: "error",
-                source: "exception",
-                text: text(said),
-                url: bare(&details["url"]),
-                line: details["lineNumber"].as_u64().map(|line| line + 1),
-            })
+            Some((
+                params["timestamp"].as_f64().unwrap_or_default(),
+                ConsoleLine {
+                    level: "error",
+                    source: "exception",
+                    text: text(said),
+                    url: bare(&details["url"]),
+                    line: details["lineNumber"].as_u64().map(|line| line + 1),
+                },
+            ))
         }
         "Log.entryAdded" => {
             let entry = &params["entry"];
@@ -493,18 +498,24 @@ pub fn console(events: &[(String, serde_json::Value)]) -> Vec<ConsoleLine> {
                 "warning" => "warning",
                 _ => return None,
             };
-            Some(ConsoleLine {
-                level,
-                source: "browser",
-                text: text(entry["text"].as_str().unwrap_or_default()),
-                url: bare(&entry["url"]),
-                line: entry["lineNumber"].as_u64().map(|line| line + 1),
-            })
+            Some((
+                entry["timestamp"].as_f64().unwrap_or_default(),
+                ConsoleLine {
+                    level,
+                    source: "browser",
+                    text: text(entry["text"].as_str().unwrap_or_default()),
+                    url: bare(&entry["url"]),
+                    line: entry["lineNumber"].as_u64().map(|line| line + 1),
+                },
+            ))
         }
         _ => None,
     });
-    let lines: Vec<ConsoleLine> = lines.collect();
-    lines[lines.len().saturating_sub(CONSOLE_LINES)..].to_vec()
+    let mut lines: Vec<(f64, ConsoleLine)> = lines.collect();
+    lines.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let old = lines.len().saturating_sub(CONSOLE_LINES);
+    lines.drain(..old);
+    lines.into_iter().map(|(_, line)| line).collect()
 }
 
 #[cfg(test)]
@@ -565,12 +576,24 @@ mod tests {
         );
         // Any scheme; a `)` is a path's, not an end.
         let others = "wss://made.up/s?t=secret blob:https://made.up/(x)?k=secret 'ftp://u:p@made.up/f#secret' a://";
-        assert_eq!(scrubbed(others), "wss://made.up/s blob:https://made.up/(x) 'ftp://made.up/f' a://");
+        assert_eq!(scrubbed(others), "wss://made.up/s blob:https://made.up/(x) 'ftp://made.up/f a://");
         let line = |url: &str| {
             console(&[event("Log.entryAdded", json!({"entry": {"level": "error", "text": "x", "url": url}}))])
         };
         assert_eq!(line("wss://made.up/s?t=secret")[0].url.as_deref(), Some("wss://made.up/s"));
         assert_eq!(line("data:text/plain,a?b")[0].url.as_deref(), Some("data:text/plain,a"));
+        // An apostrophe is a path's: the query after it goes.
+        assert_eq!(scrubbed("at https://o'b:pw@made.up/O'Reilly?t=secret#x"), "at https://made.up/O'Reilly");
+        // In time order, whatever order the domains were sent again in: the newest kept.
+        let at = |method: &str, t: f64, text: &str| match method {
+            "Log.entryAdded" => event(method, json!({"entry": {"level": "error", "text": text, "timestamp": t}})),
+            _ => event(method, json!({"type": "error", "timestamp": t, "args": [{"type": "string", "value": text}]})),
+        };
+        let mut sent: Vec<_> =
+            (0..CONSOLE_LINES).map(|n| at("Runtime.consoleAPICalled", 10. + n as f64, "new")).collect();
+        sent.push(at("Log.entryAdded", 1., "old"));
+        let kept = console(&sent);
+        assert_eq!((kept.len(), kept.iter().any(|l| l.text == "old")), (CONSOLE_LINES, false));
         // The last `CONSOLE_LINES`, each cut to `CONSOLE_TEXT`.
         let many: Vec<_> = (0..CONSOLE_LINES + 5)
             .map(|n| {
