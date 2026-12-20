@@ -2406,6 +2406,8 @@ pub(in crate::model) mod tests {
         m.update(Action::SpaceClick { index: other.unwrap() });
         assert_eq!(open(&m), Some((two.clone(), false, false)));
         // Under the user's keys in the chat a client's click on another space waits, as its select.
+        // The box its empty place opened put aside first.
+        m.update(Action::ComposeEscape);
         m.update(Action::SpaceClick { index: other.unwrap() });
         assert_eq!(open(&m), Some((two, true, true)));
         let theirs = Action::SpaceClick { index: at };

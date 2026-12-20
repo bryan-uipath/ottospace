@@ -534,7 +534,7 @@ Developer group). ↑/↓ or ⌃N/⌃P move, a click or ↵ runs the command as 
 or a click outside closes it. A command that nothing matches keeps the box open.
 
 Features… (App, also ottospace ▸ Features…) turns the box into a list of the [feature
-flags](#features): each row its name, its id (`place_box`) and key, a flask for an Experimental
+flags](#features): each row its name, its id (`whisper`) and key, a flask for an Experimental
 one (its stage on hover), its description below, and On or Off at the right. Typing the name or
 the id filters it. ↵ or a click turns the flag the other way, writes it to `settings.json` and
 applies at once. This list and Move Tab to…'s show no group column: all their rows are of one. A command of a feature
@@ -1269,7 +1269,7 @@ conversation you closed (⌘W) offers it, in New task's place: Reopen conversati
 task's workspace emptied by your close stays on show while its task is pending (not done, snoozed
 or held).
 
-With `place_box`, an empty tab (or ⌘T's empty pane alone in it) keeps the new-task box at its foot
+An empty tab (or ⌘T's empty pane alone in it) keeps the new-task box at its foot
 instead of the New task row, and its city fits above it. Your own arrival there (⌘T, a tab's last
 pane closed, a tab or workspace chosen) opens the box, typing; a client's step opens none. Esc
 puts its line aside: the box stays, blurred, with that line, and a click or ⌘N brings it back.
@@ -1711,7 +1711,7 @@ A change is read when the file is saved: what is wrong in it is said in a toast 
   "wheel_to_apps": true,
   "web_go_loopback": true,
   "windows": [{ "app": "us.zoom.xos", "title": "Zoom Meeting", "do": "ignore" }],
-  "features": { "place_box": false }
+  "features": { "whisper": true }
 }
 ```
 
@@ -1799,7 +1799,6 @@ then does nothing (a toast says so). A preference is a normal setting.
 
 | Feature | Stage | Default | What it is |
 | --- | --- | --- | --- |
-| `place_box` | Preview | on | New task in an empty place: An empty tab keeps the new-task box at its foot, open and typing when you arrive; Esc puts it aside |
 | `task_names` | Preview | on | Short task names: A task whose title is too long for its row is named in a few words by your claude (the briefer: agents/briefer.md, else summarize.model, haiku by default), its card keeps the title; a task that needs you says what under its row, from its agent's last reply |
 | `pane_tabs` | Preview | on | Tabs in panes: Each pane holds tabs of its own, one shown at a time: the new-tab key opens one in the focused pane, the tab keys step through its tabs |
 | `task_summaries` | Preview | on | Task summaries: When a task's agent ends its turn and waits for you, your claude (the briefer, as for names) reads its title, its last exchanges and its pull request into a brief: where it is and what is next, in a row under its chat; what it needs from you, its row's line; and its links. A new brief comes open, a click on its row folds it: its links (on GitHub or summarize.hosts) open in a web pane, in the browser with Command held, Copy puts it as Markdown, ↻ asks again. Sends the task's text to that model |
@@ -1827,8 +1826,6 @@ then does nothing (a toast says so). A preference is a normal setting.
   that agent's file beside, as its source (the dispatcher's or briefer's written first, as it runs now;
   the worker's is a saved default's, else the box): comments on its lines and ⌘↵
   open the box for its change, the comments its line; ⌃G edits it. Deleting a built-in's file restores it.
-- `place_box` off: an empty place's New task row opens the box centred, as ⌘N anywhere. On, see
-  [Empty places](#empty-places).
 - The Curtain: Draw the Curtain (the ottospace menu, the palette; no key) covers ottospace's window
   with the agents' counts, never a title, and holds the display on and unlocked while it is up,
   whatever Stay awake says. Your keys and clicks reach no pane: the first opens its prompt and

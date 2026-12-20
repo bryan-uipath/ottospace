@@ -299,7 +299,7 @@ pub struct Settings {
     /// right (`pane_tabs`). Default: true.
     #[serde(default)]
     pub city_beside_task: Option<bool>,
-    /// Feature flags by name, e.g. `{ "place_box": true }`: see `features`. One not named keeps its default.
+    /// Feature flags by name, e.g. `{ "whisper": true }`: see `features`. One not named keeps its default.
     #[serde(default)]
     pub features: std::collections::BTreeMap<String, bool>,
     /// Retired: ⌘V never asks. Still read, so a file that has it is not refused; a toast says to
@@ -1125,12 +1125,12 @@ pub fn with_dictation_translate(text: &str, on: bool) -> Result<String, String> 
 }
 
 /// `text` with `features.<name>` set to `on`: the other flags, and every other key, as they were.
-/// e.g. `{"features": {"place_box": true}}` and `task_names` on → both named.
+/// e.g. `{"features": {"whisper": true}}` and `remote` on → both named.
 pub fn with_feature(text: &str, name: &str, on: bool) -> Result<String, String> {
     let mut flags = match object(text)?.remove("features") {
         None => serde_json::Map::new(),
         Some(serde_json::Value::Object(flags)) => flags,
-        Some(_) => return Err("`features` is not an object: { \"place_box\": true }".into()),
+        Some(_) => return Err("`features` is not an object: { \"whisper\": true }".into()),
     };
     flags.insert(name.to_string(), on.into());
     with_value(text, "features", &serde_json::Value::Object(flags))
@@ -1803,15 +1803,15 @@ mod tests {
             wrong,
             [
                 "features: \"pane_tabs\" must be true or false",
-                "features: \"tabs\" is not a feature: the features are place_box, task_names, pane_tabs, task_summaries, suggested_reply, side_questions, whisper, remote, desktop_tools, awake, cookie_import, ask, native_editing, web_devtools, editor, workers, ghost_cursor"
+                "features: \"tabs\" is not a feature: the features are task_names, pane_tabs, task_summaries, suggested_reply, side_questions, whisper, remote, desktop_tools, awake, cookie_import, ask, native_editing, web_devtools, editor, workers, ghost_cursor"
             ]
         );
-        assert!(Settings::parse(r#"{"features": {"tabs": true}}"#).unwrap_err().contains("place_box, task_names"));
-        assert!(Settings::parse(r#"{"features": {"place_box": 1}}"#).is_err());
+        assert!(Settings::parse(r#"{"features": {"tabs": true}}"#).unwrap_err().contains("side_questions, whisper"));
+        assert!(Settings::parse(r#"{"features": {"whisper": 1}}"#).is_err());
         assert_eq!(Settings::parse("{}").unwrap().features(), crate::features::Features::default());
         // A test run's: a preview flag the file does not name is off.
-        let named = Settings::read(r#"{"features": {"place_box": true, "task_names": false}}"#).0.features_named();
-        assert_eq!(named, crate::features::Features::parse_list("place_box").unwrap());
+        let named = Settings::read(r#"{"features": {"whisper": true, "task_names": false}}"#).0.features_named();
+        assert_eq!(named, crate::features::Features::parse_list("whisper").unwrap());
         // Features… writes one flag: the others, and the rest of the file, stay.
         let text = "{\n  \"tasks\": \"t\",\n  \"features\": {\"whisper\": true}\n}\n";
         let set = with_feature(text, "remote", true).unwrap();
@@ -1821,12 +1821,12 @@ mod tests {
             .with(crate::features::Feature::Remote, true);
         assert_eq!(Settings::read(&set).0.features(), both);
         assert_eq!(
-            with_feature("", "place_box", false).unwrap(),
-            "{\n  \"features\": {\n    \"place_box\": false\n  }\n}\n"
+            with_feature("", "whisper", false).unwrap(),
+            "{\n  \"features\": {\n    \"whisper\": false\n  }\n}\n"
         );
-        assert!(with_feature(r#"{"features": true}"#, "place_box", true).unwrap_err().contains("not an object"));
+        assert!(with_feature(r#"{"features": true}"#, "whisper", true).unwrap_err().contains("not an object"));
         // A retired flag only warns: the rest of the file still applies.
-        let text = r#"{"features": {"tabs": true, "place_box": true}}"#;
+        let text = r#"{"features": {"tabs": true, "whisper": true}}"#;
         assert_eq!(retired_flags(text, &["tabs"]).len(), 1);
         assert!(retired_flags(text, crate::features::RETIRED).is_empty());
         // A removed feature's flag too.

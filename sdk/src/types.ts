@@ -218,7 +218,6 @@ export type Feature =
   | "task_names"
   | "pane_tabs"
   | "task_summaries"
-  | "place_box"
   | "suggested_reply"
   | "side_questions"
   | "whisper"
@@ -3085,7 +3084,7 @@ export interface Snapshot {
   compose_host: "drawer" | "bar" | null;
   /** The user's box is drawn centred over the dimmed panes, not in the drawer. */
   compose_centred: boolean;
-  /** The user's box is drawn at the foot of the empty tab on show (`place_box`); `compose_centred` too. */
+  /** The user's box is drawn at the foot of the empty tab on show; `compose_centred` too. */
   compose_placed: boolean;
   /** The box's line is a new routine's (the Routines section's +): its task's agent writes the file. */
   compose_routine: boolean;

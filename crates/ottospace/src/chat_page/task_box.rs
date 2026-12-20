@@ -38,7 +38,7 @@ impl Workspace {
 
     /// The box closed at an empty place's foot (`home::place_box`): its one line.
     fn box_page_idle(&self) -> bool {
-        self.model.compose.is_none() && self.model.box_place().is_some()
+        self.model.compose.is_none() && self.model.empty_place().is_some()
     }
 
     /// The page painted the box as last pushed, at its size: it shows in place of the native one.

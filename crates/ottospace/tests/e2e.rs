@@ -331,8 +331,8 @@ fn the_tab_keys_act_on_the_focused_panes_tabs() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn with_both_previews_a_tasks_conversation_fills_its_place_and_no_box_covers_it() {
-    // As a new install (7c): tabs in panes and the box in an empty place, both on.
-    let otto = Otto::launch_with("previews", &[("OTTOSPACE_FEATURES", "place_box,pane_tabs")]);
+    // As a new install (7c): tabs in panes on, and the box in an empty place.
+    let otto = Otto::launch_with("previews", &[("OTTOSPACE_FEATURES", "pane_tabs")]);
     otto.call(json!({"cmd": "task_new", "line": "made-up task"}));
     otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     let r = otto.user_click(at(otto.control("task:1"), 0.3, 0.3));
@@ -574,43 +574,37 @@ fn with_tabs_in_panes_a_conversation_is_a_pane() {
 
 /// Tabs in panes (`pane_tabs`), task 183: ⌘W on a pending task's only conversation keeps its
 /// workspace, empty, offering it in New task's place (⌘⇧R): a click puts it back in a pane. The box at the
-/// empty place's foot (`place_box`) or not; no agent chip beside the header.
+/// empty place's foot; no agent chip beside the header.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn with_tabs_in_panes_a_closed_conversation_is_offered_again() {
-    for (name, features) in [("reopen", "pane_tabs"), ("reopen-box", "pane_tabs,place_box")] {
-        let otto = Otto::launch_with(name, &[("OTTOSPACE_FEATURES", features)]);
-        otto.call(json!({"cmd": "task_new", "line": "Fix the login loop"}));
-        otto.user_click(at(otto.control("rail:tasks"), 0.5, 0.5));
-        otto.user_click(at(otto.control("task:1"), 0.3, 0.3));
-        let conversation = |o: &Otto| {
-            let r = o.drawn();
-            let panes = r["state"]["panes"].as_array()?.clone();
-            let pane = panes.iter().find(|p| p["kind"]["type"] == "conversation")?["id"].clone();
-            (r["state"]["focused"] == pane).then_some(())
-        };
-        otto.wait_for("the conversation in its pane", conversation);
-        // Its arrival's box put away: ⌘W is the conversation's.
-        if features.contains("place_box") {
-            otto.user_key("escape");
-        }
-        let reply = otto.user_key("cmd-w");
-        let task = json!({"kind": "task", "id": 1});
-        let kept = reply["spaces"].as_array().is_some_and(|s| s.iter().any(|g| g["of"] == task));
-        assert!(reply["state"]["layout"].is_null() && kept, "{name}: {reply}");
-        if features.contains("place_box") {
-            // The box opened at its foot: ⌘⇧R is the conversation's, not the box's fold.
-            otto.user_key("cmd-shift-r");
-            otto.wait_for("the conversation back by ⌘⇧R", conversation);
-            otto.user_key("cmd-w");
-            // The box put aside, for the overlays at rest.
-            otto.user_key("escape");
-        }
-        let offer = otto.wait_for("the offer", |o| o.control_opt("home:conversation"));
-        assert!(otto.control_opt("agent-chip").is_none(), "{name}: the header is the chip");
-        otto.user_click(at(offer, 0.5, 0.5));
-        otto.wait_for("the conversation back in a pane", conversation);
-    }
+    let otto = Otto::launch_with("reopen-box", &[("OTTOSPACE_FEATURES", "pane_tabs")]);
+    otto.call(json!({"cmd": "task_new", "line": "Fix the login loop"}));
+    otto.user_click(at(otto.control("rail:tasks"), 0.5, 0.5));
+    otto.user_click(at(otto.control("task:1"), 0.3, 0.3));
+    let conversation = |o: &Otto| {
+        let r = o.drawn();
+        let panes = r["state"]["panes"].as_array()?.clone();
+        let pane = panes.iter().find(|p| p["kind"]["type"] == "conversation")?["id"].clone();
+        (r["state"]["focused"] == pane).then_some(())
+    };
+    otto.wait_for("the conversation in its pane", conversation);
+    // Its arrival's box put away: ⌘W is the conversation's.
+    otto.user_key("escape");
+    let reply = otto.user_key("cmd-w");
+    let task = json!({"kind": "task", "id": 1});
+    let kept = reply["spaces"].as_array().is_some_and(|s| s.iter().any(|g| g["of"] == task));
+    assert!(reply["state"]["layout"].is_null() && kept, "{reply}");
+    // The box opened at its foot: ⌘⇧R is the conversation's, not the box's fold.
+    otto.user_key("cmd-shift-r");
+    otto.wait_for("the conversation back by ⌘⇧R", conversation);
+    otto.user_key("cmd-w");
+    // The box put aside, for the overlays at rest.
+    otto.user_key("escape");
+    let offer = otto.wait_for("the offer", |o| o.control_opt("home:conversation"));
+    assert!(otto.control_opt("agent-chip").is_none(), "the header is the chip");
+    otto.user_click(at(offer, 0.5, 0.5));
+    otto.wait_for("the conversation back in a pane", conversation);
 }
 
 /// Tabs in panes (`pane_tabs`): ⌘N's box, ↵: the new task's conversation is its pane at once, the
@@ -619,22 +613,20 @@ fn with_tabs_in_panes_a_closed_conversation_is_offered_again() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn with_tabs_in_panes_a_new_task_grows_into_its_pane() {
-    for (name, features, calm) in [
-        ("task-fill", "pane_tabs", false),
-        ("task-fill-calm", "pane_tabs", true),
-        ("task-fill-place", "pane_tabs,place_box", false),
-    ] {
-        let mut env = vec![("OTTOSPACE_FEATURES", features)];
+    for (name, place, calm) in
+        [("task-fill", false, false), ("task-fill-calm", false, true), ("task-fill-place", true, false)]
+    {
+        let mut env = vec![("OTTOSPACE_FEATURES", "pane_tabs")];
         env.extend(calm.then_some(("OTTOSPACE_REDUCE_MOTION", "1")));
         let otto = Otto::launch_with(name, &env);
         // An empty tab's box at its foot (⌘T), else ⌘N's centred over a terminal.
-        match features.contains("place_box") {
+        match place {
             true => drop(otto.user_key("cmd-t")),
             false => drop(otto.call(json!({"cmd": "split"}))),
         }
         let counts = |o: &Otto| o.call(json!({"cmd": "state"}))["counts"].clone();
         let frames = |o: &Otto| counts(o)["task_fill_frames"].as_u64().unwrap_or(0);
-        if !features.contains("place_box") {
+        if !place {
             otto.user_key("cmd-n");
         }
         otto.wait_for("the box open", |o| (!o.drawn()["overlays"]["box"].is_null()).then_some(()));
@@ -2151,7 +2143,7 @@ fn the_file_explorer_lists_a_checkout_opens_its_files_and_never_follows_a_link()
     assert_eq!(copied["copied"], app.join("src").to_string_lossy().as_ref());
 }
 
-/// ⌘O in the new-task box placed at an empty tab's foot (`place_box`) is the tab's File explorer
+/// ⌘O in the new-task box placed at an empty tab's foot is the tab's File explorer
 /// row: the explorer fills the tab, the box gives way.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
@@ -2166,12 +2158,7 @@ fn cmd_o_in_a_placed_new_task_box_opens_the_explorer() {
     let home = user_folder("explorer-box", &settings);
     let otto = Otto::launch_with(
         "explorer-box",
-        &[
-            ("OTTOSPACE_HOME", home.to_str().unwrap()),
-            ("OTTOSPACE_FEATURES", "place_box"),
-            ("GIT_CONFIG_GLOBAL", "/dev/null"),
-            ("GIT_CONFIG_NOSYSTEM", "1"),
-        ],
+        &[("OTTOSPACE_HOME", home.to_str().unwrap()), ("GIT_CONFIG_GLOBAL", "/dev/null"), ("GIT_CONFIG_NOSYSTEM", "1")],
     );
     let app_path = app.to_string_lossy().into_owned();
     otto.wait_for("the checkout listed", |o| {
@@ -5603,11 +5590,11 @@ fn an_empty_tab_lists_what_fills_it_and_a_row_does_what_its_key_does() {
 }
 
 /// An empty tab offers a browser: its Browser row and ⌘B fill it with a web page, ⌘⇧B too, past
-/// the new-task box open at its foot (`place_box`).
+/// the new-task box open at its foot.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn an_empty_tab_offers_a_browser_and_cmd_b_or_cmd_shift_b_fills_it() {
-    let otto = Otto::launch_with("empty-tab-web", &[("OTTOSPACE_FEATURES", "place_box")]);
+    let otto = Otto::launch("empty-tab-web");
     // The tab holds one pane, a web page, its address to type.
     let web = |reply: &Value| {
         let state = &reply["state"];
@@ -8972,7 +8959,7 @@ fn features_lists_each_flag_on_two_lines_and_finds_it_by_id_or_name() {
     // A filter typed and cleared: the first row whole again.
     otto.user_key("z z");
     whole(&otto.user_key("backspace backspace"));
-    // Its id's letters or its name finds it, first (the core test types `place_box` itself).
+    // Its id's letters or its name finds it, first (the core test types `side_questions` itself).
     // An Experimental flag, found first, has its flask.
     let side = &otto.user_key("s i d e _ q u e s t i o n s")["palette_rows"][0];
     assert_eq!((&side["stage"], side["stage_rect"].is_array()), (&json!("Experimental"), true), "{side}");
@@ -12346,12 +12333,12 @@ fn overlay_panes(otto: &Otto) -> Value {
 }
 
 /// The owner: "just have new task down here, already showing (and maybe move the code city up)".
-/// With `place_box`, ⌘T's empty tab has the box at its foot, typing; Esc blurs it, keeping its line;
+/// ⌘T's empty tab has the box at its foot, typing; Esc blurs it, keeping its line;
 /// a click brings it back; ⌘D fills the place past it.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn place_box_an_empty_tab_has_the_new_task_box_at_its_foot() {
-    let otto = Otto::launch_with("place-box", &[("OTTOSPACE_FEATURES", "place_box")]);
+    let otto = Otto::launch("place-box");
     otto.user_key("cmd-t");
     let open = otto.wait_for("the box at the foot", |o| {
         let s = o.drawn();

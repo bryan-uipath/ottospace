@@ -579,7 +579,7 @@ mod tests {
     /// Tabs in panes: no drawer, so a client's box, the editor's and the fresh start's are centred.
     #[test]
     fn with_tabs_in_panes_every_box_is_centred() {
-        let features = crate::features::Features::all().with(crate::features::Feature::PlaceBox, false);
+        let features = crate::features::Features::all();
         let mut m = workspace();
         m.update(Action::SetFeatures { features: features.clone() });
         m.update(Action::OpenCompose { text: "theirs".into() }.sent_by(Origin::Socket));
@@ -592,7 +592,7 @@ mod tests {
         m.update(Action::WorkbookNew { uid: "00000000000000a1".into() });
         m.update(Action::ComposeEscape);
         m.update(Action::OpenCompose { text: "theirs".into() }.sent_by(Origin::Socket));
-        assert!(m.box_place().is_some() && m.compose_centred() && !m.compose_placed(), "{:?}", m.box_place());
+        assert!(m.empty_place().is_some() && m.compose_centred() && !m.compose_placed(), "{:?}", m.empty_place());
         let mut m = Model::default();
         m.update(Action::SetFeatures { features });
         assert!(m.welcome() && !m.welcome_shown() && m.drawer_collapsed());
@@ -607,7 +607,7 @@ mod tests {
         use crate::features::{Feature, Features};
         let mut m = Model::default();
         m.update(Action::SetFeatures { features: Features::default() }.sent_by(Origin::System));
-        let off = Features::default().with(Feature::PaneTabs, false).with(Feature::PlaceBox, false);
+        let off = Features::default().with(Feature::PaneTabs, false);
         m.update(Action::SetFeatures { features: off }.sent_by(Origin::System));
         assert!(m.welcome_shown() && !m.drawer_collapsed(), "{:?}", m.folded);
     }
@@ -664,6 +664,8 @@ mod tests {
         let mut m = Model::default();
         // ⌘T as the shell sends it: a tab of one empty pane, focused.
         m.update(Action::NewEmptyTab);
+        // The box at its foot put aside: a client's toggle waits behind it.
+        m.update(Action::ComposeEscape);
         let empty = m.focused;
         assert!(m.focused_empty());
         m.update(Action::ToggleSection { section: Section::Repos }.sent_by(Origin::Socket));
