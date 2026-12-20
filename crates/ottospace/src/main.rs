@@ -2228,10 +2228,15 @@ impl Workspace {
         // ⌃G's editor: the login shell's environment read ahead, so it opens without the profile's wait.
         terminal::warm_env();
         // What `settings.json` says at start: what is wrong in it stays in the toast until mended.
-        apply_display_sync(window, config::get().settings.developer.display_sync());
         let settings_read = config::settings_stamp();
         if let Some(text) = config::get().home.as_ref().map(|_| config::settings_text().unwrap_or_default()) {
-            model.update(Action::SettingsRead { text, written: false }.sent_by(Origin::System));
+            let effects = model.update(Action::SettingsRead { text, written: false }.sent_by(Origin::System));
+            // Use the read matching the stamp, falling back to startup's valid keys on a parse error.
+            let settings = effects.iter().find_map(|effect| match effect {
+                Effect::ApplySettings { settings } => Some(settings.as_ref()),
+                _ => None,
+            });
+            apply_display_sync(window, settings.unwrap_or(&config::get().settings).developer.display_sync());
         }
         // Before the first tick: a job asked at start must follow `briefer.md`.
         let dir = tags::agents_dir().map(|dir| dir.to_string_lossy().into_owned());
