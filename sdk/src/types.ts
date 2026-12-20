@@ -1199,8 +1199,8 @@ export interface ChatPageDispatched {
   open: boolean;
   held: boolean;
   outcome: boolean;
-  /** Each line: `look`, `arrange`, `send`, `held`; `ok`, `held`, `gone`, `undone`; `Undo` or `Redo`. */
-  lines: { trust: string | null; state: string; undo: string | null }[];
+  /** Each line: `look`, `arrange`, `send`, `held`; `ok`, `held`, `gone`. */
+  lines: { trust: string | null; state: string }[];
 }
 
 export interface ChatPageAsk {

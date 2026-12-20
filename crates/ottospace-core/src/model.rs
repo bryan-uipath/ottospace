@@ -2948,9 +2948,11 @@ pub enum Action {
     AskPreFold {
         ask: u64,
     },
-    /// Undo or Redo on what moved ask `ask` arranged (a snooze), from its line. Only the user's.
+    /// Undo (`redo` false) or Redo on what moved ask `ask` arranged (a snooze), from its line: one
+    /// it no longer offers does nothing. Only the user's.
     AskUndo {
         ask: u64,
+        redo: bool,
     },
     /// The task the dispatcher filed for the ask moved into task `ask` (`Effect::AskFile`) was
     /// filed as `task`: its preamble names it, and a conversation on the ask goes over to it. Only
@@ -8071,6 +8073,7 @@ impl Model {
         let ticked = matches!(sent.action, Action::Tick { .. });
         let space_was = self.space().clone();
         let talk_was = self.talk_open_task();
+        let ended = self.asks_ended();
         let mut effects = self.step(sent);
         self.close_emptied_task_spaces(&task_spaces_held, &mut effects);
         self.settle_verdicts(&states, &mut effects);
@@ -8190,8 +8193,9 @@ impl Model {
         self.settle_history(space_was);
         // The conversation left: a dispatcher's preamble shown ended in it folds (`ask_seen`).
         if self.talk_open_task() != talk_was {
-            self.ask_seen(talk_was);
+            self.ask_seen(talk_was, &ended);
         }
+        self.ask_snoozes_watch();
         effects
     }
 
@@ -17073,7 +17077,7 @@ mod tests {
             Action::AskBarKey { enter: true, chord: false },
             Action::AskTaskAnswer { task: 1, send: true },
             Action::AskPreFold { ask: 1 },
-            Action::AskUndo { ask: 1 },
+            Action::AskUndo { ask: 1, redo: false },
             Action::AskTaskFiled { ask: 1, task: 2 },
             Action::TalkStart,
             Action::SetProjects { on: true, listed: Vec::new() },

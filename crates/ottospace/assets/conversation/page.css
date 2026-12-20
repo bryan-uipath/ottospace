@@ -304,7 +304,7 @@ body.box .composer { container-type: inline-size; }
 .slip-lines .call .desc code { white-space: normal; color: var(--muted); }
 .slip-lines .call .dur { display: inline-flex; align-items: center; gap: 6px; }
 .slip-lines .c8-req { margin: 5px 0 2px; font: 13px/1.5 var(--sans); color: var(--fg); border-color: rgba(251,191,36,.35); white-space: pre-wrap; }
-.slip-lines .call.undone .words, .slip-lines .call.gone .words { text-decoration: line-through; color: var(--subtle); }
+.slip-lines .call.gone .words { text-decoration: line-through; color: var(--subtle); }
 .dm.hold { color: var(--warn); text-shadow: 0 0 6px rgba(251,191,36,.6); }
 .dm.gone { color: var(--subtle); }
 /* Trust tags (`.c8-v`'s shape): the core's rule, never the model's. */

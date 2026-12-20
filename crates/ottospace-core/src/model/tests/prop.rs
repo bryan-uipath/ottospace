@@ -2815,7 +2815,8 @@ const MAKERS: &[Make] = &[
     |g| {
         // Mostly a moved ask that snoozed, so its Undo and Redo run.
         let ask = g.m.dispatches.iter().filter(|d| d.snoozed.is_some()).map(|d| d.id).last();
-        Action::AskUndo { ask: ask.filter(|_| g.rng.below(4) > 0).unwrap_or_else(|| g.rng.below(4) as u64) }
+        let ask = ask.filter(|_| g.rng.below(4) > 0).unwrap_or_else(|| g.rng.below(4) as u64);
+        Action::AskUndo { ask, redo: g.rng.below(2) == 0 }
     },
     |g| {
         let moved = g.m.dispatches.iter().map(|d| d.task).last();

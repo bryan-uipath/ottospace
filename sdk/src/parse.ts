@@ -2046,7 +2046,7 @@ function dispatched(value: unknown, at: string): ChatPageDispatched {
   const d = fields(value, at);
   const line = (value: unknown, at: string) => {
     const l = fields(value, at);
-    return { trust: orNull(str)(l.trust, `${at}.trust`), state: str(l.state, `${at}.state`), undo: orNull(str)(l.undo, `${at}.undo`) };
+    return { trust: orNull(str)(l.trust, `${at}.trust`), state: str(l.state, `${at}.state`) };
   };
   return {
     state: str(d.state, `${at}.state`),

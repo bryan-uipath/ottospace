@@ -4723,7 +4723,7 @@ esac
     let slip =
         otto.wait_for("the slip, done", |o| Some(page(o)["dispatched"].clone()).filter(|d| d["state"] == "done"));
     assert_eq!((&slip["open"], &slip["outcome"], &slip["held"]), (&json!(true), &json!(true), &json!(false)), "{slip}");
-    assert_eq!(slip["lines"], json!([{"trust": "send", "state": "ok", "undo": null}]), "{slip}");
+    assert_eq!(slip["lines"], json!([{"trust": "send", "state": "ok"}]), "{slip}");
     // Its row folds it, the user's click alone.
     let fold = otto.wait_for("its row drawn", |o| o.control_opt("chat-dispatch:1:fold"));
     otto.click(at(fold, 0.5, 0.5), 1);

@@ -130,6 +130,8 @@ pub struct Dispatch {
     pub(crate) outcome: Option<String>,
     /// The task it went on in: messaged, snoozed or filed.
     pub(crate) target: Option<TaskId>,
+    /// The task its proposal or decision aimed at, kept when Send is refused: its slip says so.
+    pub(crate) to: Option<TaskId>,
     /// The ask's id (`Asked::id`): the page's clicks name it.
     pub(crate) id: u64,
     /// A local match done while it waited: `Opened Slack`.
@@ -146,7 +148,7 @@ pub struct Dispatch {
 
 /// Whose words a moved ask's decision carried out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum By {
+pub(crate) enum By {
     /// The user's own words: carried out at once.
     Yours,
     /// The dispatcher's, on the user's Send.
@@ -157,11 +159,13 @@ pub enum By {
 
 /// A moved ask's snooze: Undo wakes the task while it is still that snooze; Redo snoozes again.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Snoozed {
+pub(crate) struct Snoozed {
     pub(crate) task: TaskId,
     pub(crate) minutes: u32,
     pub(crate) until: u64,
     pub(crate) undone: bool,
+    /// Snoozed or woken by anything else since: never undone or redone again.
+    pub(crate) lost: bool,
 }
 
 /// What a dispatcher's line may do without asking: the core's rule on what it does, never the
@@ -326,7 +330,7 @@ impl Model {
                     d.fold = Some(!open);
                 }
             }
-            Action::AskUndo { ask } => self.ask_undo(ask),
+            Action::AskUndo { ask, redo } => self.ask_undo(ask, redo),
             Action::AskTaskFiled { ask, task } => {
                 if let Some(at) = self.dispatches.iter().position(|d| d.task == ask && d.target.is_none()) {
                     self.dispatches[at].target = Some(task);
@@ -521,7 +525,7 @@ impl Model {
                 format!("Sent to {}", named(self, task))
             }
             Decision::Snooze { task, minutes } => {
-                let until = self.now + u64::from(minutes) * 60_000;
+                let until = self.snooze_ends(minutes);
                 self.remote_act(Action::RemoteSnooze { task, until }, USER, effects);
                 format!("Snoozed {}", named(self, task))
             }
@@ -545,7 +549,7 @@ impl Model {
     pub(super) fn ask_bar_park(&mut self, effects: &mut Vec<Effect>) {
         let here = self.ask_bar.as_ref().filter(|bar| bar.here).and_then(|bar| bar.said.clone());
         let Some(asked) = self.ask_bar.as_mut().and_then(|bar| bar.asked.take()) else { return };
-        let title: String = crate::spoken::one_line(&asked.words).chars().take(80).collect();
+        let title = ask_quote(&asked.words);
         let task = self.file(title.clone(), 3, State::Running);
         self.tasks.mark_dispatched(task);
         effects.push(Effect::Told { text: format!("Still asking: the answer goes to its task, “{title}”") });
@@ -559,6 +563,7 @@ impl Model {
             proposal: None,
             outcome: None,
             target: None,
+            to: None,
             id,
             here,
             decided: None,
@@ -593,6 +598,7 @@ impl Model {
                 let title = self.named(&Subject::Task(task));
                 effects.push(Effect::Told { text: format!("Ask's proposal waits in “{title}”: ⌘J") });
                 if let Some(d) = self.dispatches.iter_mut().find(|d| d.task == task) {
+                    d.to = decision.task();
                     d.proposal = Some(decision);
                 }
                 self.tasks.set_state(task, State::NeedsYou);
@@ -625,12 +631,9 @@ impl Model {
     /// went on in.
     fn ask_task_carry(&mut self, task: TaskId, decision: Decision, by: By, effects: &mut Vec<Effect>) {
         let follow = by == By::Sent;
-        let target = match decision {
-            Decision::Message { task, .. } | Decision::Snooze { task, .. } => Some(task),
-            _ => None,
-        };
+        let target = decision.task();
         let snooze = match decision {
-            Decision::Snooze { task, minutes } => Some((task, minutes, self.now + u64::from(minutes) * 60_000)),
+            Decision::Snooze { task, minutes } => Some((task, minutes, self.snooze_ends(minutes))),
             _ => None,
         };
         let kept = decision.clone();
@@ -642,9 +645,10 @@ impl Model {
         // Snoozed only if the task now is: a refused snooze leaves nothing to undo.
         let snoozed = snooze
             .filter(|(of, _, until)| self.tasks.get(*of).and_then(crate::tasks::Task::snoozed_until) == Some(*until))
-            .map(|(task, minutes, until)| Snoozed { task, minutes, until, undone: false });
+            .map(|(task, minutes, until)| Snoozed { task, minutes, until, undone: false, lost: false });
         if let Some(d) = self.dispatches.iter_mut().find(|d| d.task == task) {
             (d.target, d.decided, d.snoozed) = (target, Some((kept, by)), snoozed);
+            d.to = d.to.or(target);
         }
         self.ask_task_end(task, said, state);
         if let Some(target) = target.filter(|_| follow) {
@@ -675,9 +679,9 @@ impl Model {
     /// proposal or outcome, the task it went on in. None: no ask's.
     pub fn ask_preamble(&self, task: TaskId) -> Option<Preamble> {
         let d = self.dispatches.iter().find(|d| d.task == task)?;
-        let asking = match d.answered {
+        let asking = match answered_in(d) {
             None => format!("Asking the dispatcher… {}s", self.now.saturating_sub(d.since) / 1_000),
-            Some(at) => format!("The dispatcher answered in {:.1} s", at.saturating_sub(d.since) as f64 / 1_000.),
+            Some(took) => format!("The dispatcher answered in {took}"),
         };
         let proposal = d.proposal.as_ref().map(|decision| {
             let (what, _) = self.ask_proposal_what(decision);
@@ -714,16 +718,21 @@ impl Model {
     }
 
     /// The moved ask whose preamble the conversation of `task` shows first: the latest that went
-    /// on in it, or proposes or proposed to.
+    /// on in it, or proposes or proposed to. Not with Ask off, nor a proposal whose own task was
+    /// dismissed (its Send is gone with it).
     fn dispatch_on(&self, task: TaskId) -> Option<&Dispatch> {
-        let aimed = |decision: &Decision| match decision {
-            Decision::Message { task, .. } | Decision::Snooze { task, .. } => Some(*task),
-            _ => None,
-        };
+        if !self.features.on(Feature::Ask) {
+            return None;
+        }
         self.dispatches.iter().rev().find(|d| {
-            let decided = d.decided.as_ref().and_then(|(decision, _)| aimed(decision));
-            d.target.or(d.proposal.as_ref().and_then(aimed)).or(decided) == Some(task)
+            let lost = d.proposal.is_some() && self.tasks.live(d.task).is_none();
+            d.to.or(d.target) == Some(task) && !lost
         })
+    }
+
+    /// When a snooze of `minutes` from now ends.
+    fn snooze_ends(&self, minutes: u32) -> u64 {
+        self.now + u64::from(minutes) * 60_000
     }
 
     /// Its preamble shows its lines: always while it holds words for Send; else as the user's
@@ -732,21 +741,21 @@ impl Model {
         d.proposal.is_some() || d.fold.unwrap_or(!d.seen)
     }
 
-    /// Undo or Redo on a moved ask's snooze: woken only while it is still that snooze; snoozed
-    /// again only as a device's snooze may (`remote_snooze_check`).
-    fn ask_undo(&mut self, ask: u64) {
+    /// Undo or Redo on a moved ask's snooze, `redo` as offered: woken only while it is still that
+    /// snooze; snoozed again only as a device's snooze may (`remote_snooze_check`).
+    fn ask_undo(&mut self, ask: u64, redo: bool) {
         let Some(s) = self.dispatches.iter().find(|d| d.id == ask).and_then(|d| d.snoozed.clone()) else { return };
         let undone = match s.undone {
-            false if self.snooze_undoable(&s) => {
+            _ if s.undone != redo || self.snooze_undo(&s).is_none() => None,
+            false => {
                 self.tasks.wake_unsaid(s.task, s.until);
                 Some((true, s.until))
             }
-            true if self.remote_snooze_check(s.task).is_ok() => {
-                let until = self.now + u64::from(s.minutes) * 60_000;
+            true => {
+                let until = self.snooze_ends(s.minutes);
                 self.tasks.snooze_unsaid(s.task, until);
                 Some((false, until))
             }
-            _ => None,
         };
         let snoozed = self.dispatches.iter_mut().find(|d| d.id == ask).and_then(|d| d.snoozed.as_mut());
         if let (Some((undone, until)), Some(s)) = (undone, snoozed) {
@@ -761,6 +770,9 @@ impl Model {
 
     /// The snooze's Undo or Redo as it may act now; none when it may not.
     fn snooze_undo(&self, s: &Snoozed) -> Option<&'static str> {
+        if s.lost {
+            return None;
+        }
         match s.undone {
             false => self.snooze_undoable(s).then_some("Undo"),
             true => self.remote_snooze_check(s.task).is_ok().then_some("Redo"),
@@ -776,13 +788,12 @@ impl Model {
         let held = d.proposal.as_ref();
         let by = d.decided.as_ref().map(|(_, by)| *by);
         let shown = held.or(d.decided.as_ref().map(|(decision, _)| decision))?;
-        let time =
-            d.answered.map(|at| format!("{:.1} s", at.saturating_sub(d.since) as f64 / 1_000.)).unwrap_or_default();
+        let time = answered_in(d).unwrap_or_default();
         let (state, status, did) = match (held, by) {
             (Some(_), _) => ("held", "Holding its words for you", "Holding its words"),
             (None, Some(By::Dropped)) => ("dropped", "Dropped", "Dropped its words"),
-            (None, Some(By::Sent)) => ("done", "Done", "You sent its words"),
             (None, _) if matches!(shown, Decision::Nothing { .. }) => ("failed", "Not done", "Nothing done"),
+            (None, Some(By::Sent)) => ("done", "Done", "You sent its words"),
             (None, _) => ("done", "Done", "Done as you said"),
         };
         let here = d.here.clone().map(|words| DispatchLine {
@@ -791,10 +802,9 @@ impl Model {
             code: "matched here · no model".into(),
             trust: Some(Trust::Arrange),
             state: "ok",
-            undo: None,
         });
-        let wills = self.will_line(shown, held.is_some(), by, d).into_iter().collect();
-        let quoted: String = crate::spoken::one_line(&d.words).chars().take(80).collect();
+        let wills = self.will_line(shown, held.is_some(), by).into_iter().collect();
+        let quoted = ask_quote(&d.words);
         Some(Dispatched {
             id: d.id,
             task: d.task,
@@ -812,15 +822,9 @@ impl Model {
         })
     }
 
-    /// The line of what a moved ask did or holds: what it is, whose words, its trust; Undo only
-    /// where it may be taken back (a snooze: a message sent or a task filed cannot).
-    fn will_line(
-        &self,
-        decision: &Decision,
-        held: bool,
-        by: Option<By>,
-        d: &Dispatch,
-    ) -> Option<crate::chat_page::DispatchLine> {
+    /// The line of what a moved ask did or holds: what it is, whose words, its trust. No Undo: a
+    /// message sent or a task filed cannot be taken back, and a snooze is its note's (`dispatch_note`).
+    fn will_line(&self, decision: &Decision, held: bool, by: Option<By>) -> Option<crate::chat_page::DispatchLine> {
         let trust = Trust::of(decision)?;
         let (what, _) = self.ask_proposal_what(decision);
         let words = match decision {
@@ -838,7 +842,6 @@ impl Model {
             _ => code.to_string(),
         };
         let mine = !held && by == Some(By::Yours);
-        let snoozed = d.snoozed.as_ref().filter(|_| !held);
         Some(crate::chat_page::DispatchLine {
             icon: match decision {
                 Decision::Snooze { .. } => "clock",
@@ -848,13 +851,11 @@ impl Model {
             words,
             code,
             trust: Some(if held || by == Some(By::Dropped) { Trust::Held } else { trust }),
-            state: match (held, by, snoozed) {
-                (true, ..) => "held",
-                (_, Some(By::Dropped), _) => "gone",
-                (_, _, Some(s)) if s.undone => "undone",
+            state: match (held, by) {
+                (true, _) => "held",
+                (_, Some(By::Dropped)) => "gone",
                 _ => "ok",
             },
-            undo: snoozed.and_then(|s| self.snooze_undo(s)),
         })
     }
 
@@ -863,7 +864,7 @@ impl Model {
     pub fn dispatch_note(&self, task: TaskId) -> Option<crate::chat_page::DispatchNote> {
         let d = self.dispatch_on(task).filter(|d| d.proposal.is_none())?;
         let s = d.snoozed.as_ref()?;
-        let quoted: String = crate::spoken::one_line(&d.words).chars().take(80).collect();
+        let quoted = ask_quote(&d.words);
         let did = if s.undone { "Snooze undone" } else { d.outcome.as_deref().unwrap_or("Snoozed") };
         Some(crate::chat_page::DispatchNote {
             id: d.id,
@@ -872,12 +873,28 @@ impl Model {
         })
     }
 
-    /// The conversation on `was` is left: a moved ask's preamble shown ended there folds from now on.
-    pub(super) fn ask_seen(&mut self, was: Option<TaskId>) {
+    /// The moved asks already ended, before an action: only those can have been shown ended.
+    pub(super) fn asks_ended(&self) -> Vec<u64> {
+        self.dispatches.iter().filter(|d| d.outcome.is_some()).map(|d| d.id).collect()
+    }
+
+    /// The conversation on `was` is left: a moved ask's preamble shown ended there (of `ended`, so
+    /// not one this very action ended, as Send does as it goes over) folds from now on.
+    pub(super) fn ask_seen(&mut self, was: Option<TaskId>, ended: &[u64]) {
         let Some(was) = was else { return };
-        let shown = self.dispatch_on(was).filter(|d| d.outcome.is_some()).map(|d| d.id);
+        let shown = self.dispatch_on(was).map(|d| d.id);
         for d in self.dispatches.iter_mut().filter(|d| Some(d.id) == shown || d.task == was) {
-            d.seen |= d.outcome.is_some();
+            d.seen |= ended.contains(&d.id);
+        }
+    }
+
+    /// A moved ask's snooze that anything else since snoozed again or woke is lost: its Undo
+    /// would act on a snooze it never made.
+    pub(super) fn ask_snoozes_watch(&mut self) {
+        for d in &mut self.dispatches {
+            let Some(s) = d.snoozed.as_mut().filter(|s| !s.lost) else { continue };
+            let until = self.tasks.get(s.task).and_then(crate::tasks::Task::snoozed_until);
+            s.lost = if s.undone { until.is_some() } else { until != Some(s.until) };
         }
     }
 
@@ -980,6 +997,16 @@ impl Model {
             }
         }
     }
+}
+
+/// An ask's words as its task's title and its slip's quote: one line, 80 characters.
+fn ask_quote(words: &str) -> String {
+    crate::spoken::one_line(words).chars().take(80).collect()
+}
+
+/// How long the dispatcher took to answer a moved ask: `1.8 s`; none while it waits.
+fn answered_in(d: &Dispatch) -> Option<String> {
+    d.answered.map(|at| format!("{:.1} s", at.saturating_sub(d.since) as f64 / 1_000.))
 }
 
 #[cfg(test)]
@@ -1575,7 +1602,7 @@ mod tests {
         assert_eq!((pre.outcome.as_deref(), pre.held, pre.task), (Some("Sent to Rebase it"), None, 2));
         let line = &pre.wills[0];
         assert_eq!((line.words.as_str(), line.code.as_str()), ("Message Rebase it", "your words, as said"));
-        assert_eq!((line.trust, line.state, line.undo, line.icon), (Some(Trust::Send), "ok", None, "you"));
+        assert_eq!((line.trust, line.state, line.icon), (Some(Trust::Send), "ok", "you"));
         assert_eq!(pre.fold, ["Done as you said".to_string(), "1.8 s".into(), "“hurry up”".into()]);
         assert!(m.dispatch_note(1).is_none());
         // Left, it folds; the user's click opens it again, and only the user's.
@@ -1587,6 +1614,39 @@ mod tests {
         assert!(m.dispatched(1).unwrap().open);
         m.update(fold.sent_by(Origin::User));
         assert!(!m.dispatched(1).unwrap().open);
+    }
+
+    #[test]
+    fn a_send_from_the_asks_own_task_opens_its_slip_in_the_task_it_went_on_in() {
+        let mut m = with_task();
+        submit(&mut m, "tell the rebase to hurry");
+        m.update(Action::AskBarClose.sent_by(Origin::User));
+        routed(&mut m, 1, r#"{"do":"message","task":1,"text":"hurry up"}"#);
+        m.update(Action::TaskTalk { id: 2 }.sent_by(Origin::User));
+        m.update(Action::AskTaskAnswer { task: 2, send: true }.sent_by(Origin::User));
+        assert_eq!(m.talk.as_ref().map(|talk| talk.task.clone()), Some(Subject::Task(1)));
+        // Ended as the conversation went over: never shown ended, so open.
+        assert_eq!(m.dispatched(1).map(|pre| (pre.state, pre.open)), Some(("done", true)));
+    }
+
+    #[test]
+    fn a_refused_send_says_so_in_its_slip_and_a_dismissed_proposal_shows_none() {
+        let mut m = with_task();
+        submit(&mut m, "tell the rebase to hurry");
+        m.update(Action::AskBarClose.sent_by(Origin::User));
+        routed(&mut m, 1, r#"{"do":"message","task":1,"text":"hurry up"}"#);
+        // Its own task dismissed: its Send is gone, so is its slip; Ask off: none either.
+        m.tasks.dismiss(2);
+        assert!(m.dispatched(1).is_none());
+        m.tasks.undo();
+        assert!(m.dispatched(1).is_some());
+        // Its target done meanwhile: Send is refused, and the slip stays, saying so.
+        m.tasks.set_state(1, State::Done);
+        m.update(Action::AskTaskAnswer { task: 2, send: true }.sent_by(Origin::User));
+        let pre = m.dispatched(1).unwrap();
+        assert_eq!((pre.state, pre.status.as_str(), pre.held), ("failed", "Not done", None));
+        m.update(Action::SetFeatures { features: Features::all().with(Feature::Ask, false) }.sent_by(Origin::System));
+        assert!(m.dispatched(1).is_none());
     }
 
     #[test]
@@ -1634,8 +1694,10 @@ mod tests {
         assert!(m.dispatched(1).is_none());
         let note = m.dispatch_note(1).unwrap();
         assert_eq!((note.text.as_str(), note.undo), ("Snoozed Rebase it · you said “snooze the rebase”", Some("Undo")));
-        let undo = Action::AskUndo { ask: 1 };
+        let (undo, redo) = (Action::AskUndo { ask: 1, redo: false }, Action::AskUndo { ask: 1, redo: true });
         assert_eq!(m.update(undo.clone().sent_by(Origin::Socket)), []);
+        // A Redo not offered does nothing.
+        m.update(redo.clone().sent_by(Origin::User));
         assert!(m.tasks.get(1).and_then(crate::tasks::Task::snoozed_until).is_some());
         m.update(undo.clone().sent_by(Origin::User));
         assert_eq!(m.tasks.get(1).and_then(crate::tasks::Task::snoozed_until), None);
@@ -1644,13 +1706,19 @@ mod tests {
             Some(("Snooze undone · you said “snooze the rebase”".into(), Some("Redo")))
         );
         tick(&mut m, 10_000);
+        // A second Undo, sent before Redo was drawn, does not redo.
         m.update(undo.clone().sent_by(Origin::User));
+        assert_eq!(m.tasks.get(1).and_then(crate::tasks::Task::snoozed_until), None);
+        m.update(redo.clone().sent_by(Origin::User));
         assert_eq!(m.tasks.get(1).and_then(crate::tasks::Task::snoozed_until), Some(3_610_000));
-        // Snoozed again by the user since: not this snooze, no Undo.
+        // Snoozed again by the user since, even back to the same time: not this snooze, no Undo again.
         m.tasks.snooze(1, 99_000_000);
+        tick(&mut m, 1_000);
+        m.tasks.snooze(1, 3_610_000);
+        tick(&mut m, 1_000);
         assert_eq!(m.dispatch_note(1).unwrap().undo, None);
         m.update(undo.sent_by(Origin::User));
-        assert_eq!(m.tasks.get(1).and_then(crate::tasks::Task::snoozed_until), Some(99_000_000));
+        assert_eq!(m.tasks.get(1).and_then(crate::tasks::Task::snoozed_until), Some(3_610_000));
     }
 
     #[test]

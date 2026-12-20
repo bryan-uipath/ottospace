@@ -79,6 +79,7 @@ pub enum DispatchAct {
     Send,
     Drop,
     Undo,
+    Redo,
 }
 
 /// One line of a dispatcher's ask.
@@ -89,10 +90,8 @@ pub struct DispatchLine {
     pub words: String,
     pub code: String,
     pub trust: Option<crate::model::ask_bar::Trust>,
-    /// `ok`, `held`, `gone` (dropped), `undone`.
+    /// `ok`, `held`, `gone` (dropped).
     pub state: &'static str,
-    /// `Undo` or `Redo` while it may act; none: it cannot be taken back.
-    pub undo: Option<&'static str>,
 }
 
 /// The line a dispatcher's ask that only arranged a task (a snooze) leaves under its conversation.
@@ -100,7 +99,26 @@ pub struct DispatchLine {
 pub struct DispatchNote {
     pub id: u64,
     pub text: String,
+    /// `Undo` or `Redo` while it may act.
     pub undo: Option<&'static str>,
+}
+
+/// What control `act` of a dispatcher's ask does while drawn; none: it is not. `ask`: a click's
+/// id, which must be the one drawn (none: a rect's). Undo and Redo apart: a second click meant for
+/// Undo never redoes.
+fn dispatch_act(view: &View, ask: Option<u64>, act: &str) -> Option<DispatchAct> {
+    let pre = view.dispatched.as_ref().filter(|pre| ask.is_none_or(|ask| pre.id == ask));
+    let note = view.dispatch_note.as_ref().filter(|note| ask.is_none_or(|ask| note.id == ask));
+    let held = pre.is_some_and(|pre| pre.held.is_some());
+    let undo = note.and_then(|note| note.undo);
+    match act {
+        "fold" if pre.is_some() && !held => Some(DispatchAct::Fold),
+        "send" if held => Some(DispatchAct::Send),
+        "drop" if held => Some(DispatchAct::Drop),
+        "undo" if undo == Some("Undo") => Some(DispatchAct::Undo),
+        "redo" if undo == Some("Redo") => Some(DispatchAct::Redo),
+        _ => None,
+    }
 }
 
 /// One row of the stream. `id`: its entry's number (a group's: its first entry's); `born`, on a
@@ -2131,19 +2149,8 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
         }
         Some("dispatch") => {
             let ask = id()?;
-            let pre = view.dispatched.as_ref().filter(|pre| pre.id == ask);
-            let note = view.dispatch_note.as_ref().filter(|note| note.id == ask);
-            let undoes = pre.is_some_and(|pre| pre.open && pre.wills.iter().any(|line| line.undo.is_some()))
-                || note.is_some_and(|note| note.undo.is_some());
-            let held = pre.is_some_and(|pre| pre.held.is_some());
-            let act = match value["do"].as_str() {
-                Some("fold") if pre.is_some() && !held => DispatchAct::Fold,
-                Some("send") if held => DispatchAct::Send,
-                Some("drop") if held => DispatchAct::Drop,
-                Some("undo") if undoes => DispatchAct::Undo,
-                _ => return Err("not a dispatcher control on show".into()),
-            };
-            Ok(Ask::Dispatch { ask, act })
+            let act = value["do"].as_str().and_then(|act| dispatch_act(view, Some(ask), act));
+            act.map(|act| Ask::Dispatch { ask, act }).ok_or_else(|| "not a dispatcher control on show".into())
         }
         Some("image_remove") => {
             let name = value["image"].as_str().ok_or("no image")?;
@@ -2269,20 +2276,10 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                     let (id, n) = place(rest)?;
                     return (n.parse::<usize>().is_ok() && says().any(|(of, _)| of == id)).then_some(());
                 }
-                // A dispatcher's ask's controls: `chat-dispatch:<key>:fold|send|drop|undo`, as it draws them.
+                // A dispatcher's ask's controls: `chat-dispatch:<key>:fold|send|drop|undo|redo`, as it draws them.
                 if let Some(rest) = name.strip_prefix("chat-dispatch:") {
                     let act = rest.strip_prefix(key)?.strip_prefix(':')?;
-                    let pre = view.dispatched.as_ref();
-                    let held = pre.is_some_and(|pre| pre.held.is_some());
-                    let undoes = pre.is_some_and(|pre| pre.open && pre.wills.iter().any(|l| l.undo.is_some()))
-                        || view.dispatch_note.as_ref().is_some_and(|note| note.undo.is_some());
-                    let shown = match act {
-                        "fold" => pre.is_some() && !held,
-                        "send" | "drop" => held,
-                        "undo" => undoes,
-                        _ => false,
-                    };
-                    return shown.then_some(());
+                    return dispatch_act(view, None, act).map(|_| ());
                 }
                 if let Some(rest) = name.strip_prefix("chat-io-copy:") {
                     let (id, part) = place(rest)?;
@@ -2664,15 +2661,9 @@ mod tests {
 
     #[test]
     fn the_page_asks_of_a_dispatchers_ask_only_what_it_shows() {
-        let line = |undo| DispatchLine {
-            icon: "clock",
-            words: "Snooze it".into(),
-            code: String::new(),
-            trust: None,
-            state: "ok",
-            undo,
-        };
-        let pre = |held: Option<&str>, undo| Dispatched {
+        let line =
+            DispatchLine { icon: "agent", words: "Message it".into(), code: String::new(), trust: None, state: "ok" };
+        let pre = |held: Option<&str>| Dispatched {
             id: 7,
             task: 2,
             open: true,
@@ -2683,37 +2674,38 @@ mod tests {
             heard: String::new(),
             here: None,
             looks: Vec::new(),
-            wills: vec![line(undo)],
+            wills: vec![line.clone()],
             held: held.map(str::to_string),
             outcome: None,
         };
         let asked = |view: &View, id: u64, act: &str| {
             ask(&json!({"t": "dispatch", "key": "1", "id": id, "do": act}).to_string(), view, "1")
         };
-        let view = View { dispatched: Some(pre(None, None)), ..View::default() };
+        let view = View { dispatched: Some(pre(None)), ..View::default() };
         assert_eq!(asked(&view, 7, "fold"), Ok(Ask::Dispatch { ask: 7, act: DispatchAct::Fold }));
         // Another ask's, no Send without held words, no Undo without one drawn.
-        for (id, act) in [(8, "fold"), (7, "send"), (7, "drop"), (7, "undo"), (7, "x")] {
+        for (id, act) in [(8, "fold"), (7, "send"), (7, "drop"), (7, "undo"), (7, "redo"), (7, "x")] {
             assert!(asked(&view, id, act).is_err(), "{id} {act}");
         }
-        let view = View { dispatched: Some(pre(Some("hurry up"), None)), ..View::default() };
+        let view = View { dispatched: Some(pre(Some("hurry up"))), ..View::default() };
         assert_eq!(asked(&view, 7, "send"), Ok(Ask::Dispatch { ask: 7, act: DispatchAct::Send }));
         assert_eq!(asked(&view, 7, "drop"), Ok(Ask::Dispatch { ask: 7, act: DispatchAct::Drop }));
         assert!(asked(&view, 7, "fold").is_err(), "held words stay open");
-        let view = View { dispatched: Some(pre(None, Some("Undo"))), ..View::default() };
-        assert_eq!(asked(&view, 7, "undo"), Ok(Ask::Dispatch { ask: 7, act: DispatchAct::Undo }));
-        let note = DispatchNote { id: 9, text: String::new(), undo: Some("Redo") };
-        let view = View { dispatch_note: Some(note), ..View::default() };
+        let note = |undo| DispatchNote { id: 9, text: String::new(), undo: Some(undo) };
+        let view = View { dispatch_note: Some(note("Undo")), ..View::default() };
         assert_eq!(asked(&view, 9, "undo"), Ok(Ask::Dispatch { ask: 9, act: DispatchAct::Undo }));
-        assert!(asked(&view, 9, "fold").is_err());
+        let view = View { dispatch_note: Some(note("Redo")), ..View::default() };
+        assert_eq!(asked(&view, 9, "redo"), Ok(Ask::Dispatch { ask: 9, act: DispatchAct::Redo }));
+        // A second click meant for Undo, sent before the page drew Redo, does nothing.
+        assert!(asked(&view, 9, "undo").is_err() && asked(&view, 9, "fold").is_err());
         // Its controls' rects: only those it draws.
         let rects = |view: &View, id: &str| {
             let m = json!({"t": "controls", "key": "1", "rects": [[id, 0, 0, 10, 10]]});
             ask(&m.to_string(), view, "1").is_ok()
         };
-        assert!(rects(&view, "chat-dispatch:1:undo"));
-        assert!(!rects(&view, "chat-dispatch:1:fold") && !rects(&view, "chat-dispatch:2:undo"));
-        let view = View { dispatched: Some(pre(Some("hurry up"), None)), ..View::default() };
+        assert!(rects(&view, "chat-dispatch:1:redo") && !rects(&view, "chat-dispatch:1:undo"));
+        assert!(!rects(&view, "chat-dispatch:1:fold") && !rects(&view, "chat-dispatch:2:redo"));
+        let view = View { dispatched: Some(pre(Some("hurry up"))), ..View::default() };
         assert!(rects(&view, "chat-dispatch:1:send") && !rects(&view, "chat-dispatch:1:fold"));
     }
 

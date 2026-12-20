@@ -1818,7 +1818,9 @@ impl Workspace {
                 let task = self.sent_at(host).and_then(|sent| Some(sent.view.as_ref()?.dispatched.as_ref()?.task));
                 let action = match act {
                     DispatchAct::Fold => Some(Action::AskPreFold { ask }),
-                    DispatchAct::Undo => Some(Action::AskUndo { ask }),
+                    DispatchAct::Undo | DispatchAct::Redo => {
+                        Some(Action::AskUndo { ask, redo: act == DispatchAct::Redo })
+                    }
                     DispatchAct::Send | DispatchAct::Drop => {
                         task.map(|task| Action::AskTaskAnswer { task, send: act == DispatchAct::Send })
                     }
@@ -1983,7 +1985,7 @@ pub(crate) fn snapshot(on: bool, sent: &Sent, origin: [f32; 2]) -> Value {
     // A dispatcher's ask first in the scroll: its state, open, held, each line's trust and Undo; never its words.
     let dispatched = sent.view.as_ref().and_then(|view| view.dispatched.as_ref()).map(|d| {
         let lines = d.here.iter().chain(&d.looks).chain(&d.wills);
-        let lines: Vec<Value> = lines.map(|l| json!({ "trust": l.trust, "state": l.state, "undo": l.undo })).collect();
+        let lines: Vec<Value> = lines.map(|l| json!({ "trust": l.trust, "state": l.state })).collect();
         json!({ "state": d.state, "open": d.open, "held": d.held.is_some(), "outcome": d.outcome.is_some(), "lines": lines })
     });
     let note = sent.view.as_ref().and_then(|view| view.dispatch_note.as_ref()).map(|n| json!({ "undo": n.undo }));

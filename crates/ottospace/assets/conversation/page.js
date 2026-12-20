@@ -312,7 +312,7 @@
   const sealed = new Set();
   const dispatchCtl = (e, d, act) => { e.dataset.dispatch = act; e.dataset.dask = d; return ctl(e, "chat-dispatch:" + key + ":" + act); };
   function dispatchLine(d, l) {
-    const r = el("div", "call answer" + (l.state === "undone" || l.state === "gone" ? " " + l.state : ""));
+    const r = el("div", "call answer" + (l.state === "gone" ? " gone" : ""));
     r.appendChild(el("span", "dm " + ({ held: "hold", ok: "ok" }[l.state] || "gone"), "⠿"));
     r.appendChild(icon(l.icon, "ic"));
     const desc = el("div", "desc");
@@ -323,9 +323,7 @@
     desc.appendChild(code);
     if (l.state === "held" && d.held != null) desc.appendChild(el("div", "c8-req", d.held));
     r.appendChild(desc);
-    const dur = el("span", "dur");
-    if (l.undo) dur.appendChild(dispatchCtl(el("button", "act undo", l.undo), d.id, "undo"));
-    r.appendChild(dur);
+    r.appendChild(el("span", "dur"));
     return r;
   }
   function dispatchEl(d) {
@@ -378,7 +376,7 @@
       const s = el("span");
       s.appendChild(el("b", null, "↳ "));
       s.appendChild(document.createTextNode(p.note.text));
-      if (p.note.undo) { s.appendChild(document.createTextNode(" ")); s.appendChild(dispatchCtl(el("button", "act undo", p.note.undo), p.note.id, "undo")); }
+      if (p.note.undo) { s.appendChild(document.createTextNode(" ")); s.appendChild(dispatchCtl(el("button", "act undo", p.note.undo), p.note.id, p.note.undo.toLowerCase())); }
       n.appendChild(s);
       noteBox.appendChild(n);
     }
