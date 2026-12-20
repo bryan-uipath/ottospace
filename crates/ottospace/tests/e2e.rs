@@ -9603,7 +9603,7 @@ fn with_tabs_in_panes_the_capture_keys_draft_is_the_boxs() {
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn comment_mode_takes_a_block_of_any_window_as_the_boxs_pill() {
     let home = user_folder("comment", r#"{"repos": []}"#);
-    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_FEATURES", "comment_anywhere")];
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap())];
     let otto = Otto::launch_with("comment", &env);
     // A made-up mail window: a list of two messages, each a group of text.
     let message = |y: f64, text: &str| {
@@ -9668,7 +9668,7 @@ fn comment_mode_takes_a_line_of_a_file_viewed_in_ottospace() {
     let file = home.join("notes.rs");
     let lines: Vec<String> = (1..=80).map(|n| format!("made-up line {n}")).collect();
     std::fs::write(&file, lines.join("\n") + "\n").unwrap();
-    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_FEATURES", "comment_anywhere")];
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap())];
     let otto = Otto::launch_with("comment-own", &env);
     otto.call(json!({"cmd": "split"}));
     otto.call(json!({"cmd": "open_file", "path": file.to_str().unwrap()}));
@@ -9711,7 +9711,7 @@ fn comment_mode_takes_a_line_of_a_file_viewed_in_ottospace() {
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn comment_mode_turns_an_electron_apps_mode_on_and_picks_from_its_filled_tree() {
     let home = user_folder("comment-electron", r#"{"repos": []}"#);
-    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_FEATURES", "comment_anywhere,ax_mode")];
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_FEATURES", "ax_mode")];
     let otto = Otto::launch_with("comment-electron", &env);
     let frame = json!({"x": 100, "y": 100, "w": 800, "h": 600});
     // Before the write: the window and one web area, as Slack shows it.
@@ -20271,8 +20271,7 @@ fn the_composers_comment_sends_the_block_with_its_picture_and_note() {
         ("turn1.jsonl", [init, text("Planned."), done.into()].join("\n")),
         ("turn2.jsonl", [text("Seen."), done.into()].join("\n")),
     ];
-    let (root, record, env) =
-        native_setup("composer-comment", &fixtures, &[("OTTOSPACE_FEATURES", "comment_anywhere")]);
+    let (root, record, env) = native_setup("composer-comment", &fixtures, &[]);
     let otto = launch_env("composer-comment", &env);
     let stdin = || std::fs::read_to_string(record.join("stdin")).unwrap_or_default();
     let chat = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"].clone();

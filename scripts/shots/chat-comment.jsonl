@@ -2,7 +2,7 @@
 # the block under the pointer into the message as a Comment chip (the window's picture, the block boxed),
 # and the message goes with it. A test run reads no window: `comment_fixture` stands for a made-up mail
 # window, `comment_input` for the user's pointer and click. The stand-in `claude` replays chat-comment/fixtures.
-{"env": {"OTTOSPACE_AGENTS_DIR": "{ROOT}/bin", "OTTOSPACE_E2E_WEB": "1", "OTTOSPACE_FEATURES": "comment_anywhere"}}
+{"env": {"OTTOSPACE_AGENTS_DIR": "{ROOT}/bin", "OTTOSPACE_E2E_WEB": "1"}}
 {"cmd": "split", "kind": "empty"}
 {"cmd": "task_new", "line": "fix the inbox's rows >app"}
 {"cmd": "section", "section": "tasks"}
