@@ -1,6 +1,5 @@
 # A routine's runs: six made-up runs kept from before (one needs you, critical). A click on its
 # row folds its last five under it, newest first; ≡ on its hover opens its file.
-{"env":{"OTTOSPACE_FEATURES":"routines"}}
 {"cmd":"split","kind":"empty"}
 {"cmd":"section","section":"routines"}
 {"until":"routines_bar.rows","len":1}

@@ -64,7 +64,6 @@ macro_rules! commands {
             /// The flag it is behind: off, it is not listed, nor is its menu item.
             pub fn feature(self) -> Option<Feature> {
                 match self {
-                    Command::PauseRoutines => Some(Feature::Routines),
                     Command::ShowChanges => Some(Feature::Changes),
                     Command::DrawCurtain => Some(Feature::Curtain),
                     _ => None,

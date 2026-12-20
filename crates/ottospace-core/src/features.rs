@@ -29,7 +29,6 @@ impl Stage {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Feature {
-    Routines,
     PlaceBox,
     AxMode,
     TaskNames,
@@ -57,8 +56,7 @@ pub enum Feature {
 }
 
 /// Every flag, in the order the docs and the palette list them.
-pub const ALL: [Feature; 25] = [
-    Feature::Routines,
+pub const ALL: [Feature; 24] = [
     Feature::PlaceBox,
     Feature::AxMode,
     Feature::TaskNames,
@@ -111,6 +109,7 @@ pub const RETIRED: &[&str] = &[
     "city_goto",
     "web_conversation",
     "comment_anywhere",
+    "routines",
 ];
 
 /// Flags of removed features: a setting of one is ignored, never said. e.g. `apps_section`.
@@ -123,7 +122,6 @@ impl Feature {
     /// Its key under `features` in `settings.json`.
     pub fn name(self) -> &'static str {
         match self {
-            Feature::Routines => "routines",
             Feature::PlaceBox => "place_box",
             Feature::AxMode => "ax_mode",
             Feature::TaskNames => "task_names",
@@ -162,8 +160,7 @@ impl Feature {
             | Feature::Ask
             | Feature::NativeEditing
             | Feature::WebDevtools => Stage::Experimental,
-            Feature::Routines
-            | Feature::PlaceBox
+            Feature::PlaceBox
             | Feature::AxMode
             | Feature::TaskNames
             | Feature::PaneTabs
@@ -189,7 +186,6 @@ impl Feature {
     /// Its name as the palette shows it, e.g. "Fuller accessibility trees" for `ax_mode`.
     pub fn title(self) -> &'static str {
         match self {
-            Feature::Routines => "Routines",
             Feature::PlaceBox => "New task in an empty place",
             Feature::AxMode => "Fuller accessibility trees",
             Feature::TaskNames => "Short task names",
@@ -225,9 +221,6 @@ impl Feature {
     /// What it does, after its title: no name, no key.
     pub fn description(self) -> &'static str {
         match self {
-            Feature::Routines => {
-                "Routine files (ottobot's format) in ~/.ottospace/routines, on the left rail with their next fire; ▶ runs one now as a task, ○ arms one to fire by itself"
-            }
             Feature::PlaceBox => {
                 "An empty tab keeps the new-task box at its foot, open and typing when you arrive; Esc puts it aside"
             }
@@ -310,7 +303,6 @@ impl Feature {
     /// What a socket request of a feature that is off answers.
     pub fn off(self) -> &'static str {
         match self {
-            Feature::Routines => "feature off: routines",
             Feature::PlaceBox => "feature off: place_box",
             Feature::AxMode => "feature off: ax_mode",
             Feature::TaskNames => "feature off: task_names",
@@ -361,7 +353,7 @@ impl Features {
         Self(ALL.into_iter().filter(|f| set.get(f.name()).copied().unwrap_or(f.default_on())).collect())
     }
 
-    /// e.g. `OTTOSPACE_FEATURES=routines,ax_mode`: these on, the others off. A retired name is
+    /// e.g. `OTTOSPACE_FEATURES=place_box,ax_mode`: these on, the others off. A retired name is
     /// skipped (a bench names one for an older build). `Err`: a name no flag has.
     pub fn parse_list(list: &str) -> Result<Self, String> {
         let mut on = Vec::new();
@@ -471,13 +463,7 @@ mod tests {
             Features::default().with(Feature::Whisper, true)
         );
         assert_eq!(
-            Features::from_settings(&set(&[
-                ("routines", false),
-                ("ax_mode", true),
-                ("place_box", false),
-                ("pane_tabs", false)
-            ]))
-            .0,
+            Features::from_settings(&set(&[("ax_mode", true), ("place_box", false), ("pane_tabs", false)])).0,
             [
                 Feature::AxMode,
                 Feature::TaskNames,
@@ -495,9 +481,8 @@ mod tests {
             ]
         );
         assert_eq!(
-            Features::all().with(Feature::Routines, false),
+            Features::all().with(Feature::PlaceBox, false),
             Features(vec![
-                Feature::PlaceBox,
                 Feature::AxMode,
                 Feature::TaskNames,
                 Feature::PaneTabs,
@@ -523,9 +508,8 @@ mod tests {
                 Feature::WebDevtools
             ])
         );
-        let three = Features::default().with(Feature::Routines, true);
         assert_eq!(
-            three
+            Features::default()
                 .with(Feature::PlaceBox, true)
                 .with(Feature::AxMode, true)
                 .with(Feature::TaskNames, true)
@@ -552,11 +536,11 @@ mod tests {
                 .with(Feature::WebDevtools, true),
             Features::all()
         );
-        let list = " web_devtools,native_editing,curtain,history,ask,cookie_import,awake,desktop_tools,say_warm,later,agents,remote,parakeet,whisper,side_questions,diff_comments,changes,suggested_reply,skills,task_summaries,pane_tabs,task_names,ax_mode,place_box,routines ";
+        let list = " web_devtools,native_editing,curtain,history,ask,cookie_import,awake,desktop_tools,say_warm,later,agents,remote,parakeet,whisper,side_questions,diff_comments,changes,suggested_reply,skills,task_summaries,pane_tabs,task_names,ax_mode,place_box ";
         assert_eq!(Features::parse_list(list).unwrap(), Features::all());
         assert_eq!(Features::parse_list("").unwrap(), Features(Vec::new()));
-        assert_eq!(Features::parse_list("code_city,routines").unwrap(), Features(vec![Feature::Routines]));
-        assert!(Features::parse_list("routines,tabs").unwrap_err().contains("routines, place_box, ax_mode"));
+        assert_eq!(Features::parse_list("code_city,routines,place_box").unwrap(), Features(vec![Feature::PlaceBox]));
+        assert!(Features::parse_list("place_box,tabs").unwrap_err().contains("place_box, ax_mode, task_names"));
     }
 
     /// What the model does with a feature off, and on again.
@@ -590,7 +574,6 @@ mod tests {
             assert_eq!(
                 names,
                 [
-                    ("routines", true),
                     ("place_box", true),
                     ("ax_mode", true),
                     ("task_names", true),
@@ -619,11 +602,11 @@ mod tests {
             );
             assert_eq!(m.palette.as_ref().map(|p| p.matches()), Some(Vec::new()), "flags, not commands");
             // Its id or its title finds it, first.
-            for query in ["routines", "rout", "Routines"] {
+            for query in ["place_box", "empty pl", "New task in"] {
                 m.update(Action::FieldEdit { edit: crate::edit::Edit::SelectAll });
                 m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert(query.into()) });
                 let first = m.palette.as_ref().and_then(|p| p.feature_matches().first().map(|c| c.feature));
-                assert_eq!(first, Some(Feature::Routines), "{query}");
+                assert_eq!(first, Some(Feature::PlaceBox), "{query}");
             }
             m.update(Action::FieldEdit { edit: crate::edit::Edit::SelectAll });
             m.update(crate::model::Action::FieldEdit { edit: crate::edit::Edit::Insert("ax_mode".into()) });
@@ -636,13 +619,13 @@ mod tests {
     #[test]
     fn an_unknown_name_lists_the_flags_and_a_retired_one_only_warns() {
         let yes = serde_json::json!(true);
-        assert_eq!(wrong("routines", &yes), None);
+        assert_eq!(wrong("place_box", &yes), None);
         assert_eq!(
             wrong("bookmarks", &yes).unwrap(),
-            "\"bookmarks\" is not a feature: the features are routines, place_box, ax_mode, task_names, pane_tabs, task_summaries, skills, suggested_reply, changes, diff_comments, side_questions, whisper, parakeet, remote, agents, later, say_warm, desktop_tools, awake, cookie_import, ask, history, curtain, native_editing, web_devtools"
+            "\"bookmarks\" is not a feature: the features are place_box, ax_mode, task_names, pane_tabs, task_summaries, skills, suggested_reply, changes, diff_comments, side_questions, whisper, parakeet, remote, agents, later, say_warm, desktop_tools, awake, cookie_import, ask, history, curtain, native_editing, web_devtools"
         );
-        assert_eq!(wrong("routines", &serde_json::json!("on")).unwrap(), "\"routines\" must be true or false");
-        assert!(retired("tabs", &["tabs"]).unwrap().contains("stable now") && retired("marks", RETIRED).is_some());
+        assert_eq!(wrong("place_box", &serde_json::json!("on")).unwrap(), "\"place_box\" must be true or false");
+        assert!(retired("tabs", &["tabs"]).unwrap().contains("stable now") && retired("routines", RETIRED).is_some());
         assert!(retired("multi_monitor", RETIRED).unwrap().contains("was removed"));
     }
 }

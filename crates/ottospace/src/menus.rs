@@ -23,7 +23,6 @@ pub fn app_menus(features: &ottospace_core::features::Features) -> Vec<Menu> {
         item("Agent Mode: See and Act", agent_mode::AgentAct),
     ];
     let mark_tab = [MenuItem::separator(), item("Mark Tab", MarkTab), item("Go to Mark…", MarkJump)];
-    let routines = features.on(ottospace_core::features::Feature::Routines);
     let changes = features.on(ottospace_core::features::Feature::Changes);
     let pane_tabs = features.on(ottospace_core::features::Feature::PaneTabs);
     let curtain = features.on(ottospace_core::features::Feature::Curtain);
@@ -97,7 +96,7 @@ pub fn app_menus(features: &ottospace_core::features::Features) -> Vec<Menu> {
             .into_iter()
             .chain(mark_tab)
             .chain(transcribe)
-            .chain(routines.then(|| item("Pause or Resume Routines", commands::PauseRoutines)))
+            .chain([item("Pause or Resume Routines", commands::PauseRoutines)])
             .chain(changes.then(|| item("Show Changes", commands::ShowChanges)))
             .chain(agent)
             .chain([

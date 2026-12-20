@@ -52,7 +52,7 @@ the shell passes the next fire times in.
 Routines fire only while ottospace runs. Overnight routines stay on ottobot until a later
 headless mode (or hide-on-close, open question 12): that step retires ottobot.
 
-Slices, each behind the `routines` flag, each shippable:
+Slices, each behind the `routines` flag (since retired: routines are stable), each shippable:
 
 | Slice | State | Pull request |
 |---|---|---|
@@ -231,7 +231,7 @@ box says the trigger, skill or task; an agent writes the skill, given extra cont
 
 | Rule | As built |
 |---|---|
-| Opened | + in the Routines header, or the one row `+ New routine` while none is listed: `Action::RoutineNew` (the user's alone, `routines` flag, a routines folder known). The new-task box, `compose_routine` on: `NEW ROUTINE`, a placeholder asking when and what. It waits behind an open box, as ⌘N does |
+| Opened | + in the Routines header, or the one row `+ New routine` while none is listed: `Action::RoutineNew` (the user's alone, a routines folder known). The new-task box, `compose_routine` on: `NEW ROUTINE`, a placeholder asking when and what. It waits behind an open box, as ⌘N does |
 | Filed | ↵ files a task with `routine_draft`, in the routines folder unless its line names a repository or folder; no worktree |
 | Told | `routines::authoring`, in its agent's instructions (a saved agent's after it): one new file `<dir>/<name>.md` per routine asked for (several for a port), a name not taken, asking first past `MAX_ROUTINES`, the frontmatter (`name`, `description`, a cron in local time, `model` and `permission_mode` only if asked), a body for an unattended run, the line's `$skill`s as the routine's (not asked of the draft's agent), ask when unclear, never arm or run it. `ottospace context` lists `Routine` |
 | Safe | Nothing fires until the user's ○: arming is the user's alone (3a) |
