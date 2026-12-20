@@ -272,6 +272,9 @@ isolate list costs. Also try `--changes`, `--tasks`, `--agents` and `--skills`.
 * A fast render can still arrive late. For web fields check DOM to animation callback,
   callback to Chromium paint, then the wait for GPUI. A page acknowledgement alone
   cannot identify the displayed pixels. See the [investigation](ai/typing-latency.md).
+* If captured echoes lag despite fast renders, run the [paired Metal probe](ai/typing-latency.md#comparing-display-sync)
+  in both orders. It isolates presentation with a simple color change. Compare it
+  against its own baseline, separately from the [loaded app results](ai/typing-latency.md#display-sync-under-load).
 
 For a regression in everyday use, compare [log batches](reference.md#the-log) across
 builds. Group `typing_frames` by surface and check sample counts and missing timestamps
