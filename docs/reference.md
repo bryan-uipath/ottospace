@@ -2425,7 +2425,9 @@ filed in the inbox from a line and a `body`, captured: its agent is not started,
 its own task for the next runner, Claude Code or Codex: a summary, decisions, open work, how to verify, files; it
 replaces the last, is kept in the task's file over a restart, and is read back with the socket's `handoff`, labelled
 untrusted; the state has only when, whose and how many it replaced; the task's conversation shows it as one folded
-row, Handoff, its runner, age and count, and your click opens its parts), and `task_evidence` (attaches
+row, Handoff, its runner, age and count, and your click opens its parts; its Continue with Codex (or Claude Code)
+ends the task's agent and starts the other runner on it, a new session told the checkpoint, fenced and labelled
+another agent's), and `task_evidence` (attaches
 a test run's output, a screenshot or a demo to the agent's own task, or lists it: see [Task evidence](#task-evidence)), and `task_rename` (a task's
 name as Rename in its row gives it, when you ask, e.g. by voice; `""` gives its title back; the reply is `ok`, not the
 state), each one socket request on the

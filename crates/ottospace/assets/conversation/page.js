@@ -631,6 +631,13 @@
         field(k, v);
       };
       list("Decisions", h.decisions); list("Open", h.left); list("Verify", h.verify); list("Files", h.files);
+      // The next runner takes the task over, this checkpoint its first message.
+      if (h.next) {
+        const f = el("div", "handoff-foot");
+        const go = ctl(el("span", "act", "Continue with " + h.next), "talk:handoff-continue");
+        go.dataset.act = "handoff_continue"; go.title = "A new session of the other runner, told this checkpoint";
+        f.appendChild(go); body.appendChild(f);
+      }
       box.appendChild(body);
     }
     slot.appendChild(box);

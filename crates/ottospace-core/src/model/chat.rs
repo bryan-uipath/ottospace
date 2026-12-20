@@ -387,15 +387,61 @@ impl Model {
         self.handoffs_open.retain(|open| *open != id);
     }
 
+    /// The runner a Continue on task `id`'s handoff hands it to: the first other than its own.
+    /// `None`: no handoff, the task is not live, or its agent is being stopped.
+    pub fn handoff_next(&self, id: crate::tasks::TaskId) -> Option<RunnerId> {
+        self.tasks.live(id)?.handoff.as_ref()?;
+        if self.ending.contains(&Subject::Task(id)) {
+            return None;
+        }
+        let now = self.runner_of(&Subject::Task(id));
+        RunnerId::ALL.into_iter().find(|runner| Some(*runner) != now)
+    }
+
+    /// The user's Continue: the task is the next runner's from now on. A running agent ends first,
+    /// as for a switch of view (`chat_restart`): one writer at a time.
+    pub(crate) fn handoff_continue(&mut self, id: crate::tasks::TaskId, effects: &mut Vec<Effect>) {
+        let Some(next) = self.handoff_next(id) else { return };
+        self.tasks.set_persona(id, None);
+        self.tasks.set_agent(id, next.spec().name.to_string());
+        self.continuing.retain(|task| *task != id);
+        self.continuing.push(id);
+        let subject = Subject::Task(id);
+        if !self.agent_runs(&subject) {
+            return self.continue_start(id, effects);
+        }
+        if !self.switching.contains(&subject) {
+            self.switching.push(subject.clone());
+            effects.push(Effect::StopAgent { task: subject });
+        }
+    }
+
+    /// A continued task's new session: the last runner's is followed no more.
+    fn continue_start(&mut self, id: crate::tasks::TaskId, effects: &mut Vec<Effect>) {
+        self.tasks.unlink(id);
+        let subject = Subject::Task(id);
+        if let Some(start) = self.agent_start(&subject) {
+            let brief = self.tasks.get(id).and_then(|task| task.materials_dir().map(str::to_string));
+            self.launch(subject, start, brief, effects);
+        }
+        self.continuing.retain(|task| *task != id);
+    }
+
     /// The runner a conversation's agent is or would be: its session's, else its `@agent`'s.
     pub fn runner_of(&self, subject: &Subject) -> Option<RunnerId> {
         match subject {
             Subject::Session { runner, .. } => RunnerId::named(runner),
             Subject::Task(id) => {
                 let task = self.tasks.get(*id)?;
+                // An agent started and not linked yet: its own, though the default changed since.
+                let started = self.starting.iter().filter(|(of, _)| of == subject).find_map(|(_, runner)| *runner);
+                let started =
+                    started.or_else(|| self.seeking.iter().find(|seek| seek.task == *id).map(|seek| seek.runner));
                 match &task.session {
                     Some(link) => RunnerId::named(&link.runner),
-                    None => self.agent(task.agent.as_deref().unwrap_or(self.default_agent())).runner,
+                    None => {
+                        started.or_else(|| self.agent(task.agent.as_deref().unwrap_or(self.default_agent())).runner)
+                    }
                 }
             }
         }
@@ -931,6 +977,9 @@ impl Model {
     pub(super) fn chat_restart(&mut self, subject: Subject, effects: &mut Vec<Effect>) {
         if self.agent_runs(&subject) {
             return;
+        }
+        if let Some(id) = subject.task().filter(|id| self.continuing.contains(id)) {
+            return self.continue_start(id, effects);
         }
         if let Some((start @ agents::Start::Resume { .. }, cwd)) = self.agent_start(&subject) {
             self.starting.push((subject.clone(), None));
@@ -3120,6 +3169,47 @@ pub(in crate::model) mod tests {
         assert_eq!(&read, task);
         let from_state: crate::tasks::Task = serde_json::from_str(&state).unwrap();
         assert!(from_state.handoff.is_none(), "a state's copy brings no words back");
+    }
+
+    #[test]
+    fn a_handoff_continues_with_the_other_runner_on_the_users_word_alone() {
+        use crate::{agents, handoff::Given, runner::RunnerId};
+        let mut m = two_live();
+        let (one, two) = (first(&m), second(&m));
+        let id = two.task().unwrap();
+        assert_eq!(m.handoff_next(id), None, "no handoff: nothing to continue");
+        let given = Given { summary: "tests pass".into(), open: vec!["docs".into()], ..Given::default() };
+        m.update(Action::TaskHandoff { id, given: Box::new(given), at: 1 }.sent_by(Origin::Socket));
+        assert_eq!(m.handoff_next(id), Some(RunnerId::Codex));
+        assert_eq!(m.update(Action::HandoffContinue { id }.sent_by(Origin::Socket)), [], "a client's: refused");
+        // Its agent runs: it ends first, one writer at a time; then the next runner starts.
+        assert_eq!(m.update(Action::HandoffContinue { id }), [Effect::StopAgent { task: two.clone() }]);
+        let effects = m.update(Action::AgentExited { task: two.clone() }.sent_by(Origin::System));
+        let new = effects.iter().find_map(|effect| match effect {
+            Effect::StartAgent { start: agents::Start::New(launch), .. } => Some(launch),
+            _ => None,
+        });
+        let launch = new.unwrap_or_else(|| panic!("{effects:?}"));
+        assert_eq!(launch.runner, RunnerId::Codex);
+        let body = launch.body.as_deref().unwrap();
+        let fenced = "<handoff>\nSummary: tests pass\nOpen:\n- docs\n</handoff>";
+        assert!(body.contains(fenced) && body.contains(crate::handoff::WARNING), "{body}");
+        // Its runner before its session is known, though the default is another.
+        assert_eq!(m.runner_of(&two), Some(RunnerId::Codex));
+        m.update(Action::AgentStarted { task: two.clone(), session: None, at: 2 }.sent_by(Origin::System));
+        assert_eq!(m.runner_of(&two), Some(RunnerId::Codex));
+        assert!(m.continuing.is_empty(), "the next start is its own session's");
+        assert_eq!(m.runner_of(&one), Some(RunnerId::Claude), "another task's is untouched");
+        // Idle: Continue starts the next at once, and back.
+        m.update(Action::TaskStop { id: two.clone() });
+        m.update(Action::AgentExited { task: two.clone() }.sent_by(Origin::System));
+        assert_eq!(m.handoff_next(id), Some(RunnerId::Claude));
+        let effects = m.update(Action::HandoffContinue { id });
+        assert!(
+            effects.iter().any(|effect| matches!(effect,
+                Effect::StartAgent { start: agents::Start::New(launch), .. } if launch.runner == RunnerId::Claude)),
+            "{effects:?}"
+        );
     }
 
     #[test]

@@ -90,6 +90,8 @@ export interface ChatHandoff {
   runner: string | null;
   replaced: number;
   open: boolean;
+  /** Who its Continue hands the task to ("Codex"); null: none offered. */
+  next: string | null;
 }
 
 /** The summary row: on its way, read, or none coming (a failed answer); its checked links' kinds. */

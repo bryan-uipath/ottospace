@@ -2815,6 +2815,18 @@ impl Workspace {
                 .children(labelled("Open", &card.left))
                 .children(labelled("Verify", &card.verify))
                 .children(labelled("Files", &card.files))
+                // The next runner takes the task over, this checkpoint its first message.
+                .children(card.next.as_ref().map(|next| {
+                    let label = format!("Continue with {next}");
+                    let tip = "A new session of the other runner, told this checkpoint";
+                    let button = self.talk_action("handoff-continue", &label, tip).on_click(cx.listener(
+                        move |this, _, window, cx| {
+                            this.dispatch(Action::HandoffContinue { id }, this.input, window, cx);
+                            cx.notify();
+                        },
+                    ));
+                    div().flex().pt_1().child(button)
+                }))
         });
         Some(
             div()
@@ -3744,7 +3756,8 @@ impl Workspace {
                     "summary": self.summary_snapshot(&subject),
                     // The handoff card: whose, how many it replaced, open; never its words.
                     "handoff": subject.task().and_then(|id| Some((id, self.model.tasks.get(id)?.handoff.as_ref()?)))
-                        .map(|(id, h)| serde_json::json!({ "runner": h.runner, "replaced": h.replaced, "open": self.model.handoffs_open.contains(&id) })),
+                        .map(|(id, h)| serde_json::json!({ "runner": h.runner, "replaced": h.replaced, "open": self.model.handoffs_open.contains(&id),
+                            "next": self.model.handoff_next(id).map(|runner| runner.spec().display) })),
                     // How much of the transcript is selected, never its text; whether it has the keys.
                     "selection": self.selection_snapshot(&subject),
                     "btw": crate::btw::snapshot(&self.model, &subject),

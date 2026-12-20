@@ -1669,6 +1669,7 @@ const MAKERS: &[Make] = &[
         question: Box::new(crate::ask::task_question("What?", "Now", "Wait", vec![], true).unwrap()),
     },
     |g| Action::HandoffFold { id: g.task() },
+    |g| Action::HandoffContinue { id: g.task() },
     |g| Action::TaskHandoff {
         id: g.task(),
         // Now and then empty: saves nothing.
@@ -14215,6 +14216,33 @@ fn seed_270_a_filled_empty_pane_keeps_its_folder() {
 
 /// An `Open` onto a focused empty pane a task's agent opened in its folder fills it there, as a
 /// `Fill` does: the check knew only `Fill` (seed 840).
+#[test]
+fn seed_162_a_continue_while_its_agent_ends_switches_nothing() {
+    let none = || Assign { agent: None, paths: vec![], resolved: vec![], skills: vec![] };
+    let add = |title: &str, priority| Action::TaskAdd {
+        title: title.into(),
+        priority,
+        state: State::Triaged,
+        tab: None,
+        assign: none(),
+    };
+    replay(&[
+        add("a", 2).sent_by(Origin::User),
+        add("b", 1).sent_by(Origin::User),
+        Action::TaskTalk { id: 2 }.sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
+        Action::TaskDone { id: 2 }.sent_by(Origin::User),
+        Action::TaskHandoff {
+            id: 2,
+            given: Box::new(crate::handoff::Given { summary: "done".into(), ..Default::default() }),
+            at: 1,
+        }
+        .sent_by(Origin::User),
+        Action::HandoffContinue { id: 2 }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
 #[test]
 fn seed_840_an_open_onto_an_owned_empty_pane_keeps_its_folder() {
     replay(&[

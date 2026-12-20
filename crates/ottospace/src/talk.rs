@@ -455,6 +455,7 @@ impl Workspace {
         let briefed = match (kind, name) {
             ("talk", "brief-toggle") => brief(ottospace_core::summary::Act::Toggle),
             ("talk", "handoff-toggle") => task.map(|id| Action::HandoffFold { id }),
+            ("talk", "handoff-continue") => task.map(|id| Action::HandoffContinue { id }),
             ("talk", "brief-copy") => brief(ottospace_core::summary::Act::Copy),
             ("talk", "brief-refresh") => brief(ottospace_core::summary::Act::Refresh),
             ("talk", link) if let Some(n) = link.strip_prefix("suggest:") => {
