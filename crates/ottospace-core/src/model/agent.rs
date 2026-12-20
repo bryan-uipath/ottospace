@@ -58,7 +58,7 @@ impl Model {
 
     /// A profile's `agents` and `devtools`, as the settings say or by default.
     pub fn profile_rule(&self, name: &str) -> (Level, agent_mode::Devtools) {
-        agent_mode::profile_rule(&self.agent.profiles, name)
+        agent_mode::profile_rule(&self.agent.profiles, self.agent.profiles_unread, name)
     }
 
     /// The profiles agents may use (`workspace`): `default`, those listed and those of open web
@@ -359,12 +359,13 @@ impl Model {
         let Some(pane) = self.agent_pane(pane) else {
             return effects.push(Effect::Notice { text: agent_mode::FOCUS_APP.into() });
         };
-        self.agent.chosen.insert(pane, level);
+        // Above its profile's cap: kept at the cap, and the user hears where to change it. The notice
+        // names no profile: it is in the state, and an `off` one's name is the user's alone.
+        let cap = self.profile_of(pane).map_or(Level::Act, |name| self.profile_rule(&name).0);
+        self.agent.chosen.insert(pane, level.min(cap));
         self.mark_level(pane);
-        // Above its profile's cap: it stays at the cap, and the user hears where to change it.
-        if let Some(name) = self.profile_of(pane).filter(|name| level > self.profile_rule(name).0) {
-            let most = self.profile_rule(&name).0.label();
-            let text = format!("Profile {name} lets agents {most} at most: change web_profiles in the settings");
+        if level > cap {
+            let text = format!("This page's profile lets agents {} at most: web_profiles in the settings", cap.label());
             effects.push(Effect::Notice { text });
         }
     }

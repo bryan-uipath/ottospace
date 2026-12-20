@@ -154,7 +154,7 @@ pub struct Grant {
 
 /// Whether a web profile's pages take the Develop tools (`web_eval`): `local`, only a page on this
 /// Mac (`ax_web`'s loopback test, by name); `on`, any page.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Devtools {
     #[default]
@@ -189,9 +189,40 @@ pub struct ProfileView {
     pub about: Option<String>,
 }
 
+/// The settings' rules by the names panes keep (`model::web::profile_name`: `Work` is `work`); a key
+/// no pane can have is left out. Two keys for one profile: the stricter of each.
+pub fn profile_rules(given: &BTreeMap<String, ProfileRule>) -> BTreeMap<String, ProfileRule> {
+    let mut rules: BTreeMap<String, ProfileRule> = BTreeMap::new();
+    for (key, rule) in given {
+        let name = match key.trim().eq_ignore_ascii_case(DEFAULT_PROFILE) {
+            true => DEFAULT_PROFILE.to_string(),
+            false => match crate::model::web::profile_name(key) {
+                Some(name) => name,
+                None => continue,
+            },
+        };
+        let kept = rules.entry(name).or_insert_with(|| rule.clone());
+        kept.agents = least(kept.agents, rule.agents);
+        kept.devtools = least(kept.devtools, rule.devtools);
+    }
+    rules
+}
+
+/// The stricter of two settings: either one unset, the other.
+fn least<T: Ord>(a: Option<T>, b: Option<T>) -> Option<T> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(std::cmp::min(a, b)),
+        (a, b) => a.or(b),
+    }
+}
+
 /// A profile's rule as it holds: unset, `default` is at `act`, `local`; another at `act`, `off`
-/// (agent mode's default level still decides where a pane starts).
-pub fn profile_rule(rules: &BTreeMap<String, ProfileRule>, name: &str) -> (Level, Devtools) {
+/// (agent mode's default level still decides where a pane starts). `unread`: the settings named
+/// rules none could be read of: every profile Off, until they are.
+pub fn profile_rule(rules: &BTreeMap<String, ProfileRule>, unread: bool, name: &str) -> (Level, Devtools) {
+    if unread {
+        return (Level::Off, Devtools::Off);
+    }
     let rule = rules.get(name);
     let devtools = if name == DEFAULT_PROFILE { Devtools::Local } else { Devtools::Off };
     (rule.and_then(|r| r.agents).unwrap_or(Level::Act), rule.and_then(|r| r.devtools).unwrap_or(devtools))
@@ -263,13 +294,25 @@ pub struct AgentMode {
     /// Each web profile's rule, as the settings say (`web_profiles`).
     #[serde(skip)]
     pub profiles: BTreeMap<String, ProfileRule>,
+    /// The settings have `web_profiles` but it could not be read: every profile Off (fails closed).
+    #[serde(skip)]
+    pub profiles_unread: bool,
 }
 
 impl Default for AgentMode {
     fn default() -> Self {
         // The owner's choice (2026-11-16): Act, changeable in the settings.
         let (panes, last, chosen, restored) = (BTreeMap::new(), BTreeMap::new(), BTreeMap::new(), BTreeMap::new());
-        Self { panes, default: Level::Act, menu: None, last, chosen, restored, profiles: BTreeMap::new() }
+        Self {
+            panes,
+            default: Level::Act,
+            menu: None,
+            last,
+            chosen,
+            restored,
+            profiles: BTreeMap::new(),
+            profiles_unread: false,
+        }
     }
 }
 
