@@ -3208,8 +3208,11 @@ export interface Snapshot {
     page: ChatPage;
     /** The other conversation panes on show (`pane_tabs`): each one's page, with its pane. Never a word. */
     kept_pages: (ChatPage & { pane: number })[];
-    /** The new-task box's page (the web build); `shown`: it draws the box in the native one's place. */
-    task_box_page: ChatPage & { shown: boolean };
+    /**
+     * The new-task box's page (the web build); `shown`: it draws the box in the native one's place;
+     * `native_height`: the native field's height the page leaves room for, null without it.
+     */
+    task_box_page: ChatPage & { shown: boolean; native_height: number | null };
     /**
      * Of the conversation the drawer is on: `foot` (the model in short, a mode that lets the
      * agent act unasked and the folder it runs in, in short: `haiku-5.5 · auto · ~/code/app`; the

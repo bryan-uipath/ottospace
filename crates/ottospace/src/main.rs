@@ -9038,8 +9038,10 @@ impl Workspace {
                             .map(|line| muted().h(px(TASK_LINE)).truncate().child(line.to_string())),
                     ),
             )
+            // Its own Snooze menu anchors on its Snooze ▾: the words stay while it is open.
+            .when(self.model.task_hover() || snoozing, |row| row.child(actions))
             .when(self.model.task_hover(), |row| {
-                row.child(actions).when_some(progress::card_tip(self, id), |row, tip| row.tooltip(tip))
+                row.when_some(progress::card_tip(self, id), |row, tip| row.tooltip(tip))
             })
             .child(self.controls.mark(format!("task:{id}")))
             // A right click: its menu at the pointer (Rename).
