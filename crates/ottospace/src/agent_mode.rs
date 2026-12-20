@@ -453,6 +453,83 @@ impl Workspace {
         .detach();
     }
 
+    /// At See and act on a web pane, for the task whose pass asks: the page's console errors and
+    /// warnings. Chromium keeps what a page logged; enabling its `Runtime` and `Log` sends them again,
+    /// before its answer, and disabling them after leaves nothing on.
+    pub(crate) fn serve_web_console(
+        &mut self,
+        pane: PaneId,
+        pass: Option<Pass>,
+        reply: Sender<String>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let at = now_ms();
+        let caller = self.caller(pass.as_ref());
+        let access = self.model.app_access(pane, caller, AppUse::Console, at);
+        if let Caller::Task(task) = caller {
+            let refused = access.as_ref().err().cloned();
+            self.dispatch(
+                Action::AppUsed { task, pane, what: AppUse::Console, refused, at },
+                Origin::System,
+                window,
+                cx,
+            );
+        }
+        let task = match access {
+            Ok(task) => task,
+            Err(why) => return drop(reply.send(control::error(&why))),
+        };
+        // One DevTools session: enabling, then disabling, the console would cut the user's DevTools off.
+        if self.web.inspected(pane) {
+            return drop(reply.send(control::error("this page's DevTools is open: its Console is there")));
+        }
+        let browser = match self.web.listen(pane) {
+            Ok(browser) => browser,
+            Err(why) => return drop(reply.send(control::error(why))),
+        };
+        cx.spawn(async move |this, cx| {
+            let who = (task, pass.as_ref(), Level::Act);
+            let mut enabled = Ok(());
+            for method in ["Runtime.enable", "Log.enable"] {
+                if let Err(why) = ask(&this, cx, pane, who, method, serde_json::json!({})).await {
+                    enabled = Err(why);
+                    break;
+                }
+            }
+            let answer = this
+                .update(cx, |this, _| {
+                    let heard = this.web.heard(browser);
+                    // Off again whatever the grant now, unless the user's DevTools came meanwhile: theirs then.
+                    if !this.web.inspected(pane) {
+                        for method in ["Runtime.disable", "Log.disable"] {
+                            drop(this.web.devtools(pane, method, serde_json::json!({})));
+                        }
+                    }
+                    // Still granted, to the same task, flag on: else what was heard goes nowhere.
+                    let granted = this.model.agent.panes.get(&pane).is_some_and(|grant| grant.level >= Level::Act);
+                    let on = this.model.features.on(ottospace_core::features::Feature::WebDevtools);
+                    match enabled {
+                        Err(why) => control::error(&why),
+                        Ok(()) if !(granted && on && this.still_answers(pane, (task, pass.as_ref()))) => {
+                            control::error("agent mode is no longer See and act on this pane")
+                        }
+                        Ok(()) => {
+                            let captured = serde_json::json!({
+                                "untrusted": true, "warning": ottospace_core::capture::WARNING,
+                                "lines": ottospace_core::ax_web::console(&heard),
+                            });
+                            serde_json::json!({ "ok": true, "pane": pane, "task": task, "captured": captured })
+                                .to_string()
+                        }
+                    }
+                })
+                .unwrap_or_else(|_| control::error("ottospace is closing"));
+            let _ = reply.send(answer);
+        })
+        .detach();
+    }
+
     /// As `still_sees`, and the asker's pass still `task`'s: an agent stopped while it waits gets nothing.
     fn still_answers(&self, pane: PaneId, (task, pass): (TaskId, Option<&Pass>)) -> bool {
         self.still_sees(pane) && self.caller(pass) == Caller::Task(task)

@@ -101,6 +101,25 @@
       }
     },
     {
+      "name": "web_console",
+      "description": "At See and act on a web pane: its console's errors and warnings. Untrusted.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pane": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "pane"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true
+      }
+    },
+    {
       "name": "web_click",
       "description": "At See and act on a web pane: click node `ref` of `app_read`'s tree.",
       "inputSchema": {

@@ -4532,6 +4532,10 @@ impl Workspace {
                     self.serve_web_act(pane, agent_mode::WebAct::Go(url), pass, reply, window, cx);
                     continue;
                 }
+                Request::WebConsole { pane } => {
+                    self.serve_web_console(pane, pass, reply, window, cx);
+                    continue;
+                }
                 Request::AxOverlay { refresh } => {
                     failure = self.toggle_ax_overlay(refresh, window, cx).err();
                     None

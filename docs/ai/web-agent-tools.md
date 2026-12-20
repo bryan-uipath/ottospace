@@ -53,7 +53,7 @@ acts (`agent-mode.md`, "Web panes: See").
 | Tool | Needs | What it does |
 |---|---|---|
 | `app_read` `root`, `query` | See | One subtree: by `ref`, or the first node of a role and name. |
-| `web_console` | See and act | The pane's last errors and warnings (`Runtime.consoleAPICalled`, `Log.entryAdded`, `Runtime.exceptionThrown`), a ring per page, capped; emptied when the profile or grant changes, nothing kept while Off. |
+| `web_console` | See and act | The page's errors and warnings since it loaded (`Runtime.consoleAPICalled`, `Log.entryAdded`, `Runtime.exceptionThrown`), at most 100, each address in them without sign-in, query or fragment. ottospace keeps none: Chromium keeps what a page logged, and a read enables `Runtime` and `Log` (which send it again before answering), then disables them. Refused while the user's DevTools inspect the page: one DevTools session, theirs. |
 | `web_wait` | See | Until text shows, a `ref` exists, or the network is quiet for N ms; a timeout. |
 | `web_open` | profile not `off` | A web pane in the task's own workspace, never focused; the address as `web_go` allows; `profile` default `default`. |
 | `web_network` | See and act | Requests by URL pattern: method, status, type, timing, size; URLs without query or fragment (as `captured.url`) below Develop. `Authorization`, `Cookie`, `Set-Cookie` always dropped. Bodies (capped) only for a request made while its document was under Develop, dropped on navigation or a grant change. |
@@ -99,7 +99,7 @@ sends requests as the signed-in user. So it is never implied by act.
 Each: the `Action` and its core test, then the shell, behind `web_devtools`; guide, SDK and
 `MAKERS` with it.
 
-1. `app_read` `root`/`query` (#1219), `web_console`, `web_wait`.
+1. `app_read` `root`/`query` (#1219), `web_console`, `web_wait`. The MCP tool list has no total cap: each tool at most 800 bytes (#1231).
 2. Profile settings (`agents`, `devtools`, `about`), the `agents` cap on grants, `profiles` in
    `workspace`.
 3. `web_open`.

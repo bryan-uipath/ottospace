@@ -3635,6 +3635,24 @@ export interface WebActReply {
   done: "click" | "type" | "key" | "scroll" | "go";
 }
 
+/** One line of `webConsole`: an error or warning the page logged, threw, or Chromium reported. */
+export interface ConsoleLine {
+  level: "error" | "warning";
+  source: "console" | "exception" | "browser";
+  text: string;
+  /** Without its query or fragment. */
+  url?: string;
+  line?: number;
+}
+
+/** `webConsole`: the page's console errors and warnings, oldest first. */
+export interface WebConsoleReply {
+  ok: true;
+  pane: PaneId;
+  task: TaskId;
+  captured: Untrusted & { lines: ConsoleLine[] };
+}
+
 /** `appLook`: where the picture of the pane was written. */
 export interface AppLookReply {
   ok: true;

@@ -90,6 +90,8 @@ pub enum AppUse {
     Scroll,
     /// Sent to an address (`web_go`).
     Go,
+    /// Its console's errors and warnings read (`web_console`, `web_devtools` flag).
+    Console,
 }
 
 impl AppUse {
@@ -102,12 +104,18 @@ impl AppUse {
             AppUse::Key => "pressed a key in",
             AppUse::Scroll => "scrolled",
             AppUse::Go => "sent to an address",
+            AppUse::Console => "read the console of",
         }
     }
 
     /// Whether it acts on the pane: only at See and act.
     pub fn acts(self) -> bool {
-        !matches!(self, AppUse::Read | AppUse::Look)
+        !matches!(self, AppUse::Read | AppUse::Look | AppUse::Console)
+    }
+
+    /// Whether it needs See and act, on a web pane: an act, or the console (a page's log may carry a token).
+    pub fn needs_act(self) -> bool {
+        self.acts() || self == AppUse::Console
     }
 
     /// The least time between two of it on one pane.

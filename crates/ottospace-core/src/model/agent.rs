@@ -3,6 +3,7 @@
 
 use super::{Action, Effect, Kind, Model, PaneId, STALE_PASS};
 use crate::agent_mode::{self, AppUse, Grant, Kept, Level, Menu, PaneView, TabView, WorkspaceView};
+use crate::features::Feature;
 use crate::tasks::{Caller, TaskId};
 use crate::transcript::Notice;
 
@@ -147,10 +148,13 @@ impl Model {
                 "agent mode is off on pane {pane}: ask the user to choose See in its header (the robot, or ⌘⌃V)"
             ));
         }
-        if what.acts() && grant.level < Level::Act {
+        if what == AppUse::Console && !self.features.on(Feature::WebDevtools) {
+            return Err(Feature::WebDevtools.off().into());
+        }
+        if what.needs_act() && grant.level < Level::Act {
             return Err(format!("pane {pane} is at See: {}", agent_mode::SEE_ONLY));
         }
-        if what.acts() && !matches!(self.pane(pane).map(|pane| &pane.kind), Some(Kind::Web { .. })) {
+        if what.needs_act() && !matches!(self.pane(pane).map(|pane| &pane.kind), Some(Kind::Web { .. })) {
             return Err(agent_mode::APPS_SEEN_ONLY.into());
         }
         // Going elsewhere leaves the page (`web_go`: a web address alone).
