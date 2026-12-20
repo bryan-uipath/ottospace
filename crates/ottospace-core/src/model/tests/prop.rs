@@ -6837,10 +6837,11 @@ impl Run {
         }
         let user = origin == Origin::User;
         // A web pane opens by the user's ⌘-click on a link alone, or their link menu's Open link.
-        // Or by their ⌘B, or the picker's Web page.
+        // Or by their ⌘B, or the picker's Web page. Or an `OpenPage` (an agent's HTML file), by anyone.
         let opens = |action: Option<&Action>| matches!(action, Some(Action::LinkOpen { .. }));
         let picked = matches!(action, Action::WebNew { .. } | Action::PickerChoose { .. });
-        let link = user && (opens(Some(&action)) || opens(menu_chose.as_ref()) || picked);
+        let page = matches!(action, Action::OpenPage { .. });
+        let link = user && (opens(Some(&action)) || opens(menu_chose.as_ref()) || picked) || page;
         let back = webs(m) <= webs_before + waiting_webs;
         ensure!(webs(m) <= webs_before || link || back, "{origin:?}'s {action:?} opened a web pane");
         // git's answer to the user's delete, as the shell says it.
@@ -8276,19 +8277,22 @@ impl Run {
                     let web = crate::model::web::page_url(url).as_deref() == Some(url.as_str());
                     ensure!(web, "{url} is loaded in pane {pane}");
                 }
-                Effect::WebGo { pane, .. } => {
-                    ensure!(user && matches!(action, Action::WebStep { .. }), "{origin:?}'s {action:?} stepped {pane}");
+                // Or an `OpenPage` of the file it shows, reloaded.
+                Effect::WebGo { pane, step } => {
+                    let again = *step == crate::model::web::WebStep::Reload
+                        && matches!(&action, Action::OpenPage { path, .. } if matches!(m.pane(*pane).map(|p| &p.kind),
+                            Some(Kind::Web { url, .. }) if crate::model::web::address(path).as_ref() == Some(url)));
+                    ensure!(
+                        user && matches!(action, Action::WebStep { .. }) || again,
+                        "{origin:?}'s {action:?} stepped {pane}"
+                    );
                     let web = matches!(m.pane(*pane).map(|p| &p.kind), Some(Kind::Web { .. }));
                     ensure!(web, "pane {pane}, no web pane, stepped");
                 }
-                // A page of ours opens again by the user's Reload alone, never after the WebRTC stop;
-                // or an `OpenPage` of the file it shows, read again.
+                // A page of ours opens again by the user's Reload alone, never after the WebRTC stop.
                 Effect::PageReload { pane } => {
                     let reloads = matches!(action, Action::PageReload { stop, .. } if stop.reloads());
-                    let again = matches!(&action, Action::OpenPage { path, .. } if pane.is_some_and(|id| {
-                        m.pane(id).map(|p| &p.kind) == Some(&Kind::Page { page: crate::model::web::Page::File { path: path.clone() } })
-                    }));
-                    ensure!(user && reloads || again, "{origin:?}'s {action:?} reloaded {pane:?}");
+                    ensure!(user && reloads, "{origin:?}'s {action:?} reloaded {pane:?}");
                     let ours = pane.is_none_or(|id| {
                         matches!(m.pane(id).map(|p| &p.kind), Some(Kind::Page { .. } | Kind::Conversation { .. }))
                     });

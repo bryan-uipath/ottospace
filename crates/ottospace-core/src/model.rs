@@ -2083,8 +2083,8 @@ pub enum Action {
         path: String,
         beside: Option<PaneId>,
     },
-    /// The HTML file at `path` (absolute) as a page of ours (`web::Page::File`), right of `beside`
-    /// (default: the focused pane); the keyboard stays where it was. A pane showing it already stays.
+    /// The HTML file at `path` (absolute) in a web pane on its `file:///` address, right of `beside`
+    /// (default: the focused pane); the keyboard stays where it was. A pane showing it already reloads.
     /// The shell's answer to a client's `open_file` of an `.html` file, in a build that draws pages.
     /// `owner`: as `OpenFile`'s.
     OpenPage {
@@ -5096,11 +5096,12 @@ pub enum Effect {
         url: String,
     },
     /// The page of ours in pane `pane` (None: the drawer's conversation) opens again, its file read
-    /// again: after a crash, or an agent's `OpenPage` of the file it shows.
+    /// again: after a crash.
     PageReload {
         pane: Option<PaneId>,
     },
-    /// Web pane `pane`'s page steps back, forward or reloads (the user's ‹ › ↻).
+    /// Web pane `pane`'s page steps back, forward or reloads (the user's ‹ › ↻; an agent's `OpenPage`
+    /// of the file it shows, reloaded).
     WebGo {
         pane: PaneId,
         step: web::WebStep,
@@ -18569,7 +18570,7 @@ mod tests {
             .filter_map(|id| m.pane(id).map(|p| p.kind.clone()))
             .collect();
         assert!(theirs.contains(&Kind::File { path: "/w/a.md".into() }), "{theirs:?}");
-        assert!(theirs.iter().any(|kind| matches!(kind, Kind::Page { .. })), "{theirs:?}");
+        assert!(theirs.iter().any(|kind| matches!(kind, Kind::Web { .. })), "{theirs:?}");
         assert!(opened(&m, task));
         // A file with no owner opens here, beside the focused pane, as before.
         m.update(file("/w/c.md", None).sent_by(Origin::Socket));
@@ -18801,7 +18802,7 @@ mod tests {
         m.update(page(None).sent_by(Origin::Socket));
         let here = m.space().clone();
         m.update(page(Some(task)).sent_by(Origin::Socket));
-        let pages = |m: &Model| m.panes.iter().filter(|p| matches!(p.kind, Kind::Page { .. })).count();
+        let pages = |m: &Model| m.panes.iter().filter(|p| matches!(p.kind, Kind::Web { .. })).count();
         assert_eq!((m.space(), pages(&m)), (&here, 2), "its own page, in its workspace");
         assert!(opened(&m, task) && !opened(&m, joined), "its row alone");
         let at = |first| Some(crate::viewer::Lines { first, last: first });
@@ -18833,7 +18834,7 @@ mod tests {
         let pages = |m: &Model| {
             m.shown_panes()
                 .into_iter()
-                .filter(|id| matches!(m.pane(*id).map(|p| &p.kind), Some(Kind::Page { .. })))
+                .filter(|id| matches!(m.pane(*id).map(|p| &p.kind), Some(Kind::Web { .. })))
                 .count()
         };
         m.update(

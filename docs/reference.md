@@ -1249,15 +1249,13 @@ before. A terminal's ⌘-clicks reuse the one viewer they opened beside it, and 
 in the terminal.
 
 An agent's `open_file` (its MCP tool, or the request) of an `.html` file, in the web build, opens
-it as a page right of the focused pane instead, as a routine's report is drawn: its own file,
-`data:`, images and videos (`.webm`, `.mp4`, `.m4v`, `.mov`, streamed from the file) in its folder
-or under it, and `https:` images, fonts, stylesheets and media from public hosts, nothing else.
-Chromium's open build decodes VP9 and AV1, not H.264 or HEVC: such a video stays blank (Open in
-browser plays it). The keyboard stays where it was; opened again, it reads its file again.
+it in a web pane right of the focused pane instead, its address the file's full path
+(`file:///…`), as a click on an HTML file's path in a chat does. Chromium's open build decodes VP9
+and AV1, not H.264 or HEVC: such a video stays blank. The keyboard stays where it was; opened
+again, it reloads.
 
-A file pane's title (a viewer's, or such a page's) shows its full path on hover; your click on it
-opens **Copy path** and **Reveal in Finder**, and for a page **Open in browser** (the default
-browser, outside the sandbox: its videos and scripts run there).
+A file pane's title (a viewer's) shows its full path on hover; your click on it opens **Copy path**
+and **Reveal in Finder**.
 
 A task's agent's `open_file`, `split` and `open_repo` open in that task's workspace: beside its
 conversation while it is on show (`open_file`'s `beside` or `split`'s `pane` names another pane

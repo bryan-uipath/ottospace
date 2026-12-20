@@ -16996,11 +16996,11 @@ fn the_page_sticks_to_the_bottom_while_streaming_and_an_opened_group_stays_put()
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// A client's `open_file` of an HTML file: in the web bundle a page right of the focused pane,
-/// the keyboard left there, its pane's kind the file's page; asked again, the one page. In the lite build (none named): its source in a viewer.
+/// A client's `open_file` of an HTML file: in the web bundle a web pane right of the focused pane,
+/// the keyboard left there; asked again, the one pane. In the lite build (none named): its source in a viewer.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
-fn a_clients_html_file_opens_as_a_page_beside_and_leaves_the_keyboard() {
+fn a_clients_html_file_opens_in_a_web_pane_beside_and_leaves_the_keyboard() {
     let root = support::temp(&format!("ottospace-e2e-html-page-{}", std::process::id()));
     std::fs::create_dir_all(root.join("home")).unwrap();
     let file = root.join("brief.html");
@@ -17029,7 +17029,8 @@ fn a_clients_html_file_opens_as_a_page_beside_and_leaves_the_keyboard() {
         assert_eq!(opened[0]["kind"], json!({"type": "file", "path": path}));
         return;
     }
-    assert_eq!(opened[0]["kind"], json!({"type": "page", "page": {"source": "file", "path": path}}));
+    // A plain web pane, its address the file's full path.
+    assert_eq!(opened[0]["kind"], json!({"type": "web"}));
     assert_eq!(state["focused"], typing, "the keyboard stays");
     let ids = [opened[0]["id"].as_u64().unwrap_or_default(), typing.as_u64().unwrap_or_default()];
     let b = otto.bounds(&ids);
@@ -17037,17 +17038,15 @@ fn a_clients_html_file_opens_as_a_page_beside_and_leaves_the_keyboard() {
 }
 
 /// A file pane's title is a button: the user's click opens its menu, a second click shuts it, Copy
-/// path copies the full path. A viewer's offers Copy path and Reveal in Finder; in the web bundle a page an agent opened
-/// also Open in browser, which a test run counts and never opens.
+/// path copies the full path. A viewer's offers Copy path and Reveal in Finder.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
-fn a_file_panes_title_copies_its_full_path_and_an_html_files_opens_in_the_browser() {
+fn a_file_panes_title_copies_its_full_path() {
     let root = support::temp(&format!("ottospace-e2e-title-menu-{}", std::process::id()));
     std::fs::create_dir_all(root.join("home")).unwrap();
     let root = root.canonicalize().unwrap();
-    let (md, html) = (root.join("made up notes.md"), root.join("brief.html"));
+    let md = root.join("made up notes.md");
     std::fs::write(&md, "# Made-up notes\n").unwrap();
-    std::fs::write(&html, "<!doctype html><h1>Made-up brief</h1>").unwrap();
     let home = root.join("home");
     let bin = std::env::var_os("OTTOSPACE_E2E_WEB_BIN").map(PathBuf::from).filter(|bin| bin.exists());
     let otto = match &bin {
@@ -17082,12 +17081,6 @@ fn a_file_panes_title_copies_its_full_path_and_an_html_files_opens_in_the_browse
     let copied = otto.user_click(at(rect(&menu["items"][0]["rect"]), 0.5, 0.5));
     assert_eq!(copied["copied"], md.to_str().unwrap(), "the full path");
     assert_eq!(otto.drawn()["row_menu"], Value::Null, "closed");
-    let Some(_) = bin else { return };
-    otto.call(json!({"cmd": "open_file", "path": html}));
-    let menu = open(&json!({"type": "page", "page": {"source": "file", "path": html}}));
-    assert_eq!(items(&menu), ["copy_path", "reveal", "open_in_browser"]);
-    let opened = otto.user_click(at(rect(&menu["items"][2]["rect"]), 0.5, 0.5));
-    assert_eq!(opened["counts"]["browser_opens"], 1, "{}", opened["counts"]);
 }
 
 /// The web bundle's binary (`OTTOSPACE_E2E_WEB_BIN`, `scripts/web-bundle`'s); none: the test is skipped.

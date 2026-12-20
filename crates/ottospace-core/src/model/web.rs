@@ -383,10 +383,11 @@ impl Model {
         }
     }
 
-    /// `OpenPage`: a new page pane right of `beside` (default: the focused pane), taking no keyboard:
-    /// an agent shows the person a page, it never takes their typing. One showing it already reads its
-    /// file again (the agent rewrote it). A `beside` not on show: nothing, no tab switched. Task
-    /// `owner`'s: in its workspace (`owner_place`); off screen, in its tab behind.
+    /// `OpenPage`: a web pane on the file's address (`file:///…`, its full path) right of `beside`
+    /// (default: the focused pane), taking no keyboard: an agent shows the person a page, it never
+    /// takes their typing. One showing it already reloads (the agent rewrote it). A `beside` not on
+    /// show: nothing, no tab switched. Task `owner`'s: in its workspace (`owner_place`); off screen,
+    /// in its tab behind.
     pub(crate) fn page_file_open(
         &mut self,
         path: String,
@@ -397,41 +398,51 @@ impl Model {
         if !crate::viewer::sound(&path) {
             return;
         }
-        let page = Page::File { path };
-        // An owner's: where its workspace takes it, and a pane there showing it already reads it again.
+        let Some(url) = address(&path) else { return };
+        let reload = |pane| Effect::WebGo { pane, step: WebStep::Reload };
+        // An owner's: where its workspace takes it, and a pane there showing it already reloads.
         let beside = match owner.map(|owner| self.owner_place(owner, beside)) {
             Some(None) => return,
             Some(Some(super::spaces::Place::Behind(tab, from))) => {
-                let showing = self.with_stacked(self.leaves_of(tab)).into_iter().find(|id| self.shows_page(*id, &page));
+                let showing = self.with_stacked(self.leaves_of(tab)).into_iter().find(|id| self.shows_url(*id, &url));
                 if let Some(id) = showing {
-                    return effects.push(Effect::PageReload { pane: Some(id) });
+                    return effects.push(reload(id));
                 }
-                self.open_in_background(tab, Kind::Page { page }, crate::layout::Axis::Right, from, true, effects);
+                let kind = Kind::Web { url, profile: None };
+                self.open_in_background(tab, kind, crate::layout::Axis::Right, from, true, effects);
                 return;
             }
             Some(Some(super::spaces::Place::Shown(from))) => {
                 let held = self.with_stacked(self.leaves_of(self.active));
-                let showing = held.into_iter().find(|id| self.shows_page(*id, &page));
-                if let Some(id) = showing {
-                    return effects.push(Effect::PageReload { pane: Some(id) });
+                if let Some(id) = held.into_iter().find(|id| self.shows_url(*id, &url)) {
+                    return effects.push(reload(id));
                 }
                 from
             }
             None if beside.is_some_and(|id| !self.shown_panes().contains(&id)) => return,
-            None => match self.page_pane(&page) {
-                Some(id) => return effects.push(Effect::PageReload { pane: Some(id) }),
-                None => beside,
-            },
+            None => {
+                let shown = self.shown_panes();
+                match self
+                    .panes
+                    .iter()
+                    .map(|p| p.id)
+                    .filter(|id| self.shows_url(*id, &url))
+                    .max_by_key(|id| shown.contains(id))
+                {
+                    Some(id) => return effects.push(reload(id)),
+                    None => beside,
+                }
+            }
         };
         let keyboard = self.focused;
-        let id = self.add(Kind::Page { page }, beside.or(keyboard), crate::layout::Axis::Right);
+        let id = self.add(Kind::Web { url, profile: None }, beside.or(keyboard), crate::layout::Axis::Right);
         self.focused = keyboard.or(Some(id));
         effects.push(Effect::Opened(id));
     }
 
-    /// Pane `id` shows `page`, and is not in a closing workspace.
-    fn shows_page(&self, id: PaneId, page: &Page) -> bool {
-        self.pane(id).is_some_and(|p| matches!(&p.kind, Kind::Page { page: of } if of == page)) && !self.in_closing(id)
+    /// Pane `id` is a web pane on `url`, and is not in a closing workspace.
+    fn shows_url(&self, id: PaneId, url: &str) -> bool {
+        self.pane(id).is_some_and(|p| matches!(&p.kind, Kind::Web { url: of, .. } if of == url)) && !self.in_closing(id)
     }
 
     /// What a page's header says in place of an address: `report · made-up-ci`, `brief.html`.
@@ -791,22 +802,22 @@ mod tests {
     }
 
     #[test]
-    fn a_clients_page_opens_right_of_the_focused_pane_and_leaves_it_the_keyboard() {
+    fn a_clients_page_opens_in_a_web_pane_on_its_full_path_and_leaves_the_keyboard() {
         let mut m = Model::default();
         m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
         let typing = m.focused;
         let open = Action::OpenPage { path: "/tmp/brief/index.html".into(), beside: None, owner: None };
         assert_eq!(m.refusal(&open, Origin::Socket), None);
         m.update(open.clone().sent_by(Origin::Socket));
-        let page = Page::File { path: "/tmp/brief/index.html".into() };
-        let id = m.page_pane(&page).expect("a page pane");
+        // A plain web pane, its address the file's full path.
+        let web = Kind::Web { url: "file:///tmp/brief/index.html".into(), profile: None };
+        let id = m.panes.iter().find(|p| p.kind == web).map(|p| p.id).expect("a web pane");
         assert_eq!(m.focused, typing, "the keyboard stays");
-        assert_eq!(m.page_title(&page), "index.html");
         // Right of the focused pane: the last leaf.
         assert_eq!(m.layout.as_ref().map(|l| l.leaves().last().copied()), Some(Some(id)));
-        // Again: the one pane, read again, no second.
-        assert_eq!(m.update(open.sent_by(Origin::Socket)), [Effect::PageReload { pane: Some(id) }]);
-        assert_eq!(m.panes.iter().filter(|p| p.kind == Kind::Page { page: page.clone() }).count(), 1);
+        // Again: the one pane, reloaded, no second.
+        assert_eq!(m.update(open.sent_by(Origin::Socket)), [Effect::WebGo { pane: id, step: WebStep::Reload }]);
+        assert_eq!(m.panes.iter().filter(|p| p.kind == web).count(), 1);
         // A relative path, beside a pane that is not there, or one in a tab not on show: nothing.
         let hidden = m.focused;
         m.update(Action::NewTab);
