@@ -6,9 +6,10 @@ body { color: var(--fg); font: 14px/1.5 var(--sans); background: var(--surface);
 .drawer { position: fixed; inset: 0; border: 0; border-radius: 0; }
 .drawer { display: flex; flex-direction: column; }
 .scroll { position: relative; flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; }
-.scroll::-webkit-scrollbar { width: 8px; }
-.scroll::-webkit-scrollbar-thumb { background: var(--border-2); border-radius: 4px; }
-.scroll::-webkit-scrollbar-track { background: transparent; }
+/* Every scroller's bar dark and thin: Chromium's default is bright (the composer's field, #468). */
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-thumb { background: var(--border-2); border-radius: 4px; }
+::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
 .stream > * { min-width: 0; }
 /* Rows out of view are not laid out or painted (a long transcript's key costs what a short one's
    does); each keeps its last drawn height. The margin is the stream's padding: what overflows a row
