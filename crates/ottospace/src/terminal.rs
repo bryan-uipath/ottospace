@@ -1012,7 +1012,9 @@ impl Terminal {
     /// `screen` for a client's picture (`pane_snapshot`): a row that hides a live pass (`lines`) is its
     /// hidden text, plain.
     pub fn screen_hiding(&self) -> Screen {
-        hiding(self.screen(), &self.lines())
+        // One lock: rows and lines of one instant.
+        let term = self.term.lock();
+        hiding(screen_of(&term, self.grid.rows), &lines_of(&term))
     }
 }
 

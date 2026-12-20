@@ -721,9 +721,9 @@ impl Workspace {
         .detach();
     }
 
-    /// As `still_sees`, and the asker's pass still `task`'s: an agent stopped while it waits gets nothing.
+    /// As `may_look`, and the asker's pass still `task`'s: an agent stopped while it waits gets nothing.
     fn still_answers(&self, pane: PaneId, (task, pass): (TaskId, Option<&Pass>)) -> bool {
-        self.still_sees(pane) && self.caller(pass) == Caller::Task(task)
+        self.may_look(pane, task) && self.caller(pass) == Caller::Task(task)
     }
 
     fn serve_read(
@@ -801,9 +801,7 @@ impl Workspace {
         let Some(pane) = pane.or(self.model.focused) else {
             return drop(reply.send(control::error("no pane to snapshot")));
         };
-        let Some(terminal) = self.terminals.get(&pane) else {
-            return self.serve_app(pane, AppUse::Look, pass, (None, None), Pick::default(), reply, window, cx);
-        };
+        // Its own workspace's panes only, also an app's or a page's (`app_look` lets any task look).
         let caller = self.caller(pass.as_ref());
         let task = self.model.pane_access(pane, caller).and_then(|()| match caller {
             Caller::Task(task) => Ok(task),
@@ -812,6 +810,9 @@ impl Workspace {
         let task = match task {
             Ok(task) => task,
             Err(why) => return drop(reply.send(control::error(&why))),
+        };
+        let Some(terminal) = self.terminals.get(&pane) else {
+            return self.serve_app(pane, AppUse::Look, pass, (None, None), Pick::default(), reply, window, cx);
         };
         // From the grid, not the window: nothing drawn over the pane is in it.
         let screen = terminal.screen_hiding();
@@ -922,10 +923,6 @@ impl Workspace {
             return drop(reply.send(control::error("no folder to keep the picture in")));
         };
         let name = format!("look-{count}.png");
-        // At most `LOOKS_KEPT` a folder: the one that many before goes.
-        if let Some(old) = count.checked_sub(LOOKS_KEPT) {
-            let _ = std::fs::remove_file(dir.join(format!("look-{old}.png")));
-        }
         let folder = dir.clone();
         let work = cx.background_executor().spawn(async move {
             let png = make()?;
@@ -938,11 +935,14 @@ impl Workspace {
             // See again) is no longer tracked, so it goes, picture and all.
             let seeing = this
                 .update(cx, |this, _| {
-                    let tracked = this.looks.folders.get(&(pane, task)).is_some_and(|(at, _)| *at == folder);
-                    if !tracked {
-                        let _ = std::fs::remove_dir_all(&folder);
+                    let latest = this.looks.folders.get(&(pane, task)).filter(|(at, _)| *at == folder).map(|(_, n)| *n);
+                    match latest {
+                        None => drop(std::fs::remove_dir_all(&folder)),
+                        // At most `LOOKS_KEPT` a folder, once written: one finished late goes too.
+                        Some(latest) => evict_looks(&folder, latest),
                     }
-                    tracked && this.may_look(pane, task) && this.caller(pass.as_ref()) == Caller::Task(task)
+                    let tracked = latest.is_some();
+                    tracked && this.still_answers(pane, (task, pass.as_ref()))
                 })
                 .unwrap_or(false);
             let answer = match written {
@@ -992,6 +992,18 @@ impl Workspace {
             if let Some((dir, _)) = self.looks.folders.remove(&key) {
                 let _ = std::fs::remove_dir_all(dir);
             }
+        }
+    }
+}
+
+/// Removes the pictures in `folder` numbered `LOOKS_KEPT` or more before `latest`.
+fn evict_looks(folder: &std::path::Path, latest: u32) {
+    let Ok(entries) = std::fs::read_dir(folder) else { return };
+    for path in entries.flatten().map(|entry| entry.path()) {
+        let n =
+            path.file_name().and_then(|n| n.to_str()?.strip_prefix("look-")?.strip_suffix(".png")?.parse::<u32>().ok());
+        if n.is_some_and(|n| n + LOOKS_KEPT <= latest) {
+            let _ = std::fs::remove_file(path);
         }
     }
 }

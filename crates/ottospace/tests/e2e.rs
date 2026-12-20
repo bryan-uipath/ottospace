@@ -21377,7 +21377,8 @@ fn a_tasks_split_opens_in_its_own_workspace_never_beside_the_users_pane() {
 }
 
 /// `pane_snapshot`: a task's agent pictures a terminal of its own workspace, behind and not on show
-/// (from its rows, not the window): a PNG only the user reads. Another task's, or no pass, is refused.
+/// (from its rows, not the window): a PNG only the user reads. Another task's pane (an app's too), or
+/// no pass, is refused.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_tasks_snapshot_pictures_only_its_own_terminal() {
@@ -21426,6 +21427,16 @@ fn a_tasks_snapshot_pictures_only_its_own_terminal() {
     assert!(refused["error"].as_str().is_some_and(|e| e.contains("not in task 1's workspace")), "{refused}");
     let none = otto.raw(&json!({"cmd": "pane_snapshot", "pane": theirs}).to_string());
     assert!(none["error"].as_str().is_some_and(|e| e.contains("for a task's agent")), "{none}");
+    // An app pane of task 1's workspace, on show and focused, at the default grant (`app_look` lets
+    // any task look): task 2's snapshot is refused, by id or by default.
+    otto.call(json!({"cmd": "app_fixture", "name": "Mail", "user": true}));
+    let app = otto.call(json!({"cmd": "state"}))["state"]["focused"].as_u64().expect("the app pane");
+    for line in
+        [json!({"cmd": "pane_snapshot", "pane": app, "pass": second}), json!({"cmd": "pane_snapshot", "pass": second})]
+    {
+        let refused = otto.raw(&line.to_string());
+        assert!(refused["error"].as_str().is_some_and(|e| e.contains("not in task 2's workspace")), "{refused}");
+    }
     // Its terminal closed: the picture goes with the task's reach of it.
     otto.call(json!({"cmd": "close", "pane": theirs}));
     otto.wait_for("the picture gone", |_| (!path.exists()).then_some(()));
