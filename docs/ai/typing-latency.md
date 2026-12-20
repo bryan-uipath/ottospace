@@ -33,16 +33,33 @@ Keep immediate submission, disabled display sync, uncapped Chromium and independ
 
 ## Guarded macOS scheduling experiment
 
-The GPUI fork keeps CVDisplayLink, display sync and three drawables. Both switches default off. Unset them to restore the original path. Run each mode on the same web release build, then repeat in reverse order.
+The GPUI fork keeps CVDisplayLink, display sync and three drawables. All three environment switches default off. Presence enables a switch, even a value of 0. Unset them to restore the original path. Run each mode on the same web release build, then repeat in reverse order.
 
 ```sh
 scripts/typing-latency --loaded --native-editing --keys 24 --no-record
+GPUI_MAC_SKIP_CLEAN=1 scripts/typing-latency --loaded --native-editing --keys 24 --no-record
 GPUI_MAC_PREFETCH=1 scripts/typing-latency --loaded --native-editing --keys 24 --no-record
 GPUI_MAC_PREFETCH=1 GPUI_MAC_EARLY_DRAW=1 scripts/typing-latency --loaded --native-editing --keys 24 --no-record
 ```
+
+Set `GPUI_MAC_SKIP_CLEAN=1` before launch to skip the one-second active-window keepalive independently. Dirty frames and required presents still run. Both suppression modes retry a dropped latest drawable during the active keepalive interval. This may let a variable-refresh display slow down. The background typing harness does not normally exercise the active keepalive. Compare the flag in a focused window too.
 
 Prefetch moves normal drawable acquisition to a per-window worker. A cold draw waits up to 2 ms. A late result leaves the scene pending for a subsequent tick. Startup before the link and live resize still acquire synchronously. Drawable wait now measures time on the UI thread. A smaller wait alone cannot establish a faster echo.
 
 Early drawing requires prefetch. It skips clean repeats during the one-second input keepalive. After key handling or visible output from the terminal just typed into, a dirty scene can use an interval with no presentation yet. Only the first matching output within 50 ms qualifies. This is a scheduling hint, since output can be unrelated to the key. Socket keys in tests bypass AppKit and request the same guarded draw after dispatch. Animation callbacks still run on the display link.
 
 The port adapts [GPUI's acquisition worker](https://github.com/zed-industries/gpui/pull/728) and [Zed's input guard](https://github.com/zed-industries/zed/pull/67486). Compare visible echoes separately and check recovery from a stalled worker before considering a default change.
+
+## Standalone Metal timing
+
+On macOS 14 or later, run `scripts/metal-latency --csv /tmp/metal-a.csv`, then `scripts/metal-latency --reverse --csv /tmp/metal-b.csv` with fresh filenames. A failed run keeps partial CSV data. A 12×12 point nonactivating window sits on the first display. The probe requests a 1400×900 point drawable at that display’s scale. A synthetic change alternates a clear color. The next change waits for presentation and varies its phase. Each mode discards four warmups and measures 64 updates.
+
+| Mode | How the probe gets a drawable |
+| --- | --- |
+| direct | Immediately after a change |
+| display | At the next NSScreen CADisplayLink callback |
+| 1, 2 | From CAMetalDisplayLink with the requested frame latency |
+
+Times use the Core Animation clock. The CSV records seconds. The summary reports milliseconds for shown frames. The shown fraction exposes drops. Late counts calls to present at or after targetTimestamp. Miss counts presentations more than 1 ms past targetPresentationTimestamp. A frame can hit its target and still have high latency. See [Apple’s frame latency notes](https://developer.apple.com/documentation/quartzcore/cametaldisplaylink/preferredframelatency).
+
+This measures sparse updates without GPUI, hardware input or panel scanout. Display selection, occlusion and refresh rate matter. The app still uses CVDisplayLink.
