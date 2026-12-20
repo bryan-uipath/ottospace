@@ -1440,7 +1440,7 @@ fn make(
         Arc::new(Boxes::for_city(&scene, key.glass, plan, &key.changes, &layout.blocks, key.dots))
     });
     let tree = tree.unwrap_or_else(|| {
-        let tree = lod::Tree::new(plan, &layout.blocks);
+        let tree = lod::Tree::new(plan, &layout.blocks).with_removed(plan, &layout.blocks, &key.changes.files);
         // Flag off: a closed folder glows for the change under it, as before dots.
         Arc::new(if key.dots || scene.changes.is_empty() { tree } else { tree.with_changes(&scene.changes) })
     });

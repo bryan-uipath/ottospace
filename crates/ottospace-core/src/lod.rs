@@ -47,6 +47,9 @@ pub struct Tree {
     lit: Vec<Option<u32>>,
     /// Closed, the strongest change of the leaves in it (`with_changes`), if any.
     changed: Vec<Option<Status>>,
+    /// Each removed file's nearest folder still there, by block (`with_removed`): it has no
+    /// building of its own, so its dot stands at that folder's middle.
+    removed: Vec<usize>,
 }
 
 /// Each box's level: open or not, and when it last changed (ms; none: settled long ago).
@@ -132,12 +135,31 @@ impl Tree {
         }
         let merged = (0..n).map(|i| if weight[i] > 0. { weighed[i] / weight[i] } else { 0. }).collect();
         let changed = vec![None; n];
-        Tree { parent, child_side, centre, merged, lit, changed }
+        Tree { parent, child_side, centre, merged, lit, changed, removed: Vec::new() }
     }
 
     /// The tree with each box that has children glowing, closed, in the strongest change under it
     /// (`review::Status::strength`), by block (`review::block_changes`); a lit leaf's colour first.
     /// Only with `change_dots` off: on, a change is a dot (`change_dots`), never a glow.
+    /// `files`' removed ones, each at its nearest folder `atlas` still has (none at the top).
+    pub fn with_removed(mut self, atlas: &Atlas, blocks: &[Block], files: &[crate::review::File]) -> Tree {
+        let folders: std::collections::HashMap<&str, usize> = (blocks.iter().enumerate())
+            .filter_map(|(i, b)| Some((atlas.places.get(b.place?).filter(|p| p.group)?.id.trim_end_matches('/'), i)))
+            .collect();
+        self.removed = (files.iter().filter(|f| f.status == Status::Removed))
+            .filter_map(|f| {
+                let mut path = f.path.as_str();
+                loop {
+                    path = path.rsplit_once('/')?.0;
+                    if let Some(&i) = folders.get(path) {
+                        return Some(i);
+                    }
+                }
+            })
+            .collect();
+        self
+    }
+
     pub fn with_changes(mut self, changes: &[Option<Status>]) -> Tree {
         let n = self.parent.len();
         let mut up: Vec<Option<Status>> = vec![None; n];
@@ -192,6 +214,14 @@ impl Tree {
             let middle = [(b.min[0] + b.max[0]) / 2., y, (b.min[2] + b.max[2]) / 2.];
             if let Some(at) = project(middle).filter(|(x, y)| (0. ..=1.).contains(x) && (0. ..=1.).contains(y)) {
                 wanted.push((status, [at.0, at.1]));
+            }
+        }
+        // A removed file: at its folder's middle on the ground, however near.
+        for &i in &self.removed {
+            let Some(b) = scene.blocks.get(i) else { continue };
+            let middle = [(b.min[0] + b.max[0]) / 2., b.min[1], (b.min[2] + b.max[2]) / 2.];
+            if let Some(at) = project(middle).filter(|(x, y)| (0. ..=1.).contains(x) && (0. ..=1.).contains(y)) {
+                wanted.push((Status::Removed, [at.0, at.1]));
             }
         }
         merge_dots(wanted, size)
@@ -547,6 +577,39 @@ mod tests {
         // Tiny: all in one dot, in the strongest change's colour.
         let one = dots(false, 4.);
         assert_eq!((one.len(), one[0].files, one[0].status), (1, 3, Status::Added));
+    }
+
+    /// A removed file has no building: its dot is red, at its nearest folder still there's middle,
+    /// at any zoom; one at the top has none.
+    #[test]
+    fn a_removed_file_is_a_dot_at_its_folder() {
+        use crate::review::{File, Status};
+        let files: Vec<(String, u64)> = (0..400).map(|i| (format!("a/b{}/f{i}.rs", i % 4), 2000)).collect();
+        let plan = atlas::atlas(&atlas::repo(&files));
+        let layout = scene::layout(&plan, &[], 1.6, scene::LOWER);
+        let gone = |path: &str| File {
+            path: path.into(),
+            from: None,
+            status: Status::Removed,
+            added: 0,
+            removed: 9,
+            commits: 0,
+            binary: false,
+        };
+        let changes = [gone("a/b1/old.rs"), gone("a/b9/x/old.rs"), gone("top.rs")];
+        let tree = Tree::new(&plan, &layout.blocks).with_removed(&plan, &layout.blocks, &changes);
+        let folder = |id: &str| {
+            layout.blocks.iter().position(|b| b.place.is_some_and(|p| plan.places[p].id.trim_end_matches('/') == id))
+        };
+        assert_eq!(tree.removed, [folder("a/b1"), folder("a")].map(Option::unwrap_or_default));
+        let n = layout.blocks.len();
+        for open in [false, true] {
+            let mut scene = layout.scene(&View::default());
+            (scene.shown, _) =
+                tree.apply(&mut scene.blocks, &Detail { open: vec![open; n], since: vec![None; n] }, 0, 0);
+            let dots = tree.change_dots(&scene, [100_000., 100_000.]);
+            assert_eq!(dots.iter().filter(|d| d.status == Status::Removed).count(), 2, "open {open}");
+        }
     }
 
     /// Dots merge by distance on screen, never by a grid's lines: 0.2 pt apart across a line

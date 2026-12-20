@@ -1,5 +1,5 @@
 # The changes layer while zooming in fine steps over a big made-up city (12,000 files) in a tall pane:
-# a one-line change to each of 14 files, 4 added. Every changed file shows at every step: a dot while small. (`change_dots` flag)
+# a one-line change to each of 14 files, 4 added, 4 removed. Every changed file shows at every step: a dot while small. (`change_dots` flag)
 {"env":{"OTTOSPACE_FEATURES":"change_dots"}}
 {"tree": "repos/app", "files": 12000}
 {"write": "repos/app/m1/part1/f37.rs", "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\ny\ny\ny\ny\ny\ny\ny\ny\ny\ny\ny\ny\ny\ny\ny\ny\ny\ny\ny\ny\ny\ny\ny\ny\nmade up\n"}
@@ -20,6 +20,10 @@
 {"write": "repos/app/m3/core/part3/new1.rs", "text": "fn x() {}\n", "repeat": 40}
 {"write": "repos/app/m1/ui/views/panes/part1/new2.rs", "text": "fn x() {}\n", "repeat": 40}
 {"write": "repos/app/m5/core/part3/new3.rs", "text": "fn x() {}\n", "repeat": 40}
+{"remove": "repos/app/m4/ui/views/panes/part0/f100.rs"}
+{"remove": "repos/app/m3/ui/views/panes/part1/f5001.rs"}
+{"remove": "repos/app/m2/core/part2/f9002.rs"}
+{"remove": "repos/app/m3/core/part3/f9003.rs"}
 {"commit": "repos/app", "branch": "feature"}
 {"cmd": "repo_add", "path": "{ROOT}/repos/app"}
 {"until": "repos_bar.0", "timeout_ms": 60000}
