@@ -124,7 +124,7 @@ const TOOLS: [Tool; 27] = [
     },
     Tool {
         name: "web_open",
-        about: "Open an address in a new web pane of your workspace, behind; its pane id.",
+        about: "Open an address in a new web pane of your workspace; its pane id.",
         cmd: Some("web_open"),
         args: &[("url", "string", "http or https", true), ("profile", "string", "a workspace profile", false)],
     },

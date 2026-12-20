@@ -18765,17 +18765,19 @@ mod tests {
         assert_eq!(m.agent.level(page), Level::Off);
     }
 
-    /// A task's agent's `web_open`: a page in its own workspace, in a tab behind, the keyboard where
-    /// it was; never in a profile at `off` (refused as one not there), at most `OPENED_MOST` open.
+    /// A task's agent's `web_open`: a page in its own workspace, split beside on show, the keyboard
+    /// where it was; never in a profile at `off` (refused as one not there), at most `OPENED_MOST` open.
     #[test]
-    fn a_tasks_web_open_puts_a_page_behind_in_its_own_workspace() {
+    fn a_tasks_web_open_splits_a_page_into_its_own_workspace() {
         use crate::agent_mode::{Level, NO_SUCH_PROFILE, OPENED_MOST};
         let mut m = Model::default();
         let task = add_task(&mut m, "book the flight", State::Running);
         m.update(Action::SpaceOpen { space: task_space(task) });
         let rules = r#"{"web_profiles": {"personal": {"agents": "off"}, "work": {"agents": "see"}}}"#;
         m.update(Action::SettingsRead { text: rules.into(), written: false }.sent_by(Origin::System));
+        m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
         let (focused, active) = (m.focused, m.active);
+        assert!(focused.is_some());
         let open = |m: &mut Model, profile: Option<&str>| {
             let action =
                 Action::WebOpen { task, url: "https://example.com/a".into(), profile: profile.map(Into::into) };
@@ -18785,7 +18787,8 @@ mod tests {
         let webs =
             |m: &Model| m.panes.iter().filter(|p| matches!(p.kind, Kind::Web { .. })).map(|p| p.id).collect::<Vec<_>>();
         let page = webs(&m)[0];
-        assert_eq!((m.focused, m.active), (focused, active), "nothing on screen moved");
+        assert_eq!((m.focused, m.active), (focused, active), "the keyboard and the tab stay");
+        assert!(m.layout.as_ref().is_some_and(|l| l.leaves().contains(&page)), "split beside, on show");
         assert_eq!(
             m.tab_of(page).and_then(|id| m.tabs.iter().find(|t| t.id == id)).map(|t| t.space.clone()),
             Some(task_space(task))

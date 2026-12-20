@@ -279,7 +279,7 @@
     },
     {
       "name": "web_open",
-      "description": "Open an address in a new web pane of your workspace, behind; its pane id.",
+      "description": "Open an address in a new web pane of your workspace; its pane id.",
       "inputSchema": {
         "type": "object",
         "properties": {

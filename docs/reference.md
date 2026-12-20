@@ -2245,7 +2245,7 @@ a file or a folder changes no other building's colour. A lit building keeps its 
   agent's CLI asks you before each, as its permission mode says). With `web_devtools`, also at See and act,
   `web_console` reads the page's errors and warnings (addresses without their query), and at See
   `web_wait` waits until a node shows or goes. A task's agent's `web_open` opens its own page in its
-  workspace, in a tab behind, loaded unseen, in a profile `web_profiles` lets agents use (at most 5). Another profile sets the pane Off.
+  workspace (on show, a split beside its conversation, the keyboard where it was; else behind, loaded unseen), in a profile `web_profiles` lets agents use (at most 5). Another profile sets the pane Off.
 
 ### Zoom out
 

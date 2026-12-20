@@ -362,9 +362,9 @@ impl Model {
         Ok((name != DEFAULT_PROFILE).then_some(name))
     }
 
-    /// `WebOpen`: the page in a pane of the task's workspace in a tab not on show (another of its
-    /// tabs, else a new one), so nothing on screen moves and the keyboard stays. Checked again: a
-    /// rule changed since the shell asked stops it.
+    /// `WebOpen`: the page in a pane of the task's workspace: on show, a split beside its
+    /// conversation (as `open_file`'s), the keyboard where it was; else in its tab behind. Checked
+    /// again: a rule changed since the shell asked stops it.
     pub(crate) fn web_open(&mut self, task: TaskId, url: String, profile: Option<String>, effects: &mut Vec<Effect>) {
         // The user opens pages with their own keys and clicks: this is an agent's.
         if self.by_user {
@@ -375,16 +375,22 @@ impl Model {
             return;
         }
         let kind = Kind::Web { url, profile };
-        let (at, from) = match self.owner_place(task, None) {
+        let right = crate::layout::Axis::Right;
+        let id = match self.owner_place(task, None) {
             None => return,
-            Some(super::spaces::Place::Behind(at, from)) => (at, from),
-            Some(super::spaces::Place::Shown(_)) => {
-                let space = self.task_space(task);
-                let behind = self.space_tabs(&space).into_iter().rev().find(|at| *at != self.active);
-                (behind.unwrap_or_else(|| self.push_tab_behind(space)), None)
+            Some(super::spaces::Place::Behind(at, from)) => {
+                self.open_in_background(at, kind, right, from, false, effects)
+            }
+            // On show: a split beside its conversation, as `open_file`'s; the keyboard stays where it was.
+            Some(super::spaces::Place::Shown(from)) => {
+                let was = self.focused;
+                let id = self.open(kind, right, from, effects);
+                if let Some(was) = was.filter(|was| *was != id && self.pane(*was).is_some()) {
+                    self.focus(was, effects);
+                }
+                id
             }
         };
-        let id = self.open_in_background(at, kind, crate::layout::Axis::Right, from, false, effects);
         self.agent.opened.insert(id, task);
     }
 

@@ -676,8 +676,8 @@ export class Client {
     return webActReply(await this.send({ cmd: "web_go", ...args }));
   }
   /**
-   * A task's agent's (`web_devtools` flag): `url` in a new web pane of its workspace, in a tab
-   * behind, loaded unseen; `profile` one of `workspace`'s `profiles` (default: `default`).
+   * A task's agent's (`web_devtools` flag): `url` in a new web pane of its workspace (on show, a
+   * split beside its conversation), loaded seen or not; `profile` one of `workspace`'s `profiles` (default: `default`).
    */
   async webOpen(args: { url: string; profile?: string }): Promise<WebOpenReply> {
     return webOpenReply(await this.send({ cmd: "web_open", ...args }));

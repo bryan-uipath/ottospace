@@ -987,8 +987,8 @@ ottospace ctl '{"cmd":"web_open","url":"https://localhost:5174/"}'
 ottospace ctl '{"cmd":"web_open","url":"https://example.com/","profile":"work"}'
 ```
 
-`web_open` replies `{"ok":true,"pane":9,"task":7}`: a new web pane in your workspace, in a tab
-behind (nothing on the user's screen moves), its page loaded at once. The address is as `web_go`
+`web_open` replies `{"ok":true,"pane":9,"task":7}`: a new web pane in your workspace (on show, a
+split beside your conversation, the user's keyboard where it was), its page loaded at once, seen or not. The address is as `web_go`
 allows. `profile` is one of `workspace`'s `profiles` (default: `default`): its logins are the ones
 the page uses, and its `agents` caps the pane's level. Another name is refused, and so is a sixth
 page of yours open: close one first.

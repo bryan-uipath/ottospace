@@ -17786,12 +17786,11 @@ fn a_tasks_web_wait_waits_for_a_node_in_chromium() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// In the web bundle, with `web_devtools`: a task's agent's `web_open` puts its page in its own
-/// workspace in a tab behind, the user's focus where it was, and the page loads unseen: `app_read`
-/// reads it. A profile kept from agents, the local network and a file are refused.
+/// In the web bundle, with `web_devtools`: a task's agent's `web_open` splits its page into its own
+/// workspace on show, the user's focus where it was, and `app_read` reads it. A profile kept from agents, the local network and a file are refused.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
-fn a_tasks_web_open_loads_its_page_behind_in_chromium() {
+fn a_tasks_web_open_splits_its_page_in_chromium() {
     let Some(bin) = web_bin() else { return };
     let port = page_server("<h1>made-up opened page</h1>");
     let (root, record, mut env) = native_setup("web-open", &[], &[("FAKE_SAY_PASS", "1")]);
@@ -17822,9 +17821,9 @@ fn a_tasks_web_open_loads_its_page_behind_in_chromium() {
     let page = opened["pane"].as_u64().unwrap_or_else(|| panic!("{opened}"));
     assert_eq!(opened["task"], 1, "{opened}");
     let after = otto.call(json!({"cmd": "state"}))["state"].clone();
-    assert_eq!((&after["focused"], &after["layout"]), (&before["focused"], &before["layout"]), "nothing moved");
-    // Never on show, its page loaded: read by its task.
-    let read = otto.wait_for("the page read unseen", |o| {
+    assert_eq!(after["focused"], before["focused"], "the keyboard stays");
+    assert!(after["layout"].to_string().contains(&format!("\"leaf\":{page}")), "split beside: {}", after["layout"]);
+    let read = otto.wait_for("the page read", |o| {
         let reply =
             o.raw(&json!({"cmd": "app_read", "pane": page, "pass": pass, "query": "made-up opened"}).to_string());
         std::thread::sleep(Duration::from_millis(1100));

@@ -621,7 +621,8 @@ pub enum Request {
         pane: PaneId,
     },
     /// A task's agent's (its pass; `web_devtools` flag): `url` (`http`, `https`, as `web_go` allows)
-    /// in a new web pane of its workspace, in a tab behind, its page loaded unseen; `profile` one of
+    /// in a new web pane of its workspace (on show, a split beside its conversation, the keyboard
+    /// where it was; else in its tab behind), its page loaded even unseen; `profile` one of
     /// `workspace`'s `profiles` (default: `default`). The reply is `{"ok":true,"pane":5,"task":2}`.
     WebOpen {
         url: String,
