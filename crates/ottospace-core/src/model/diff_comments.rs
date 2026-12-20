@@ -198,7 +198,7 @@ impl Model {
         self.tabs.iter().find(|open| open.id == tab).map(|open| &open.space)
     }
 
-    /// A key of the focused viewer `id` while comments are on: `V`, a move of its selection, Esc,
+    /// A key of the focused viewer `id`: `V`, a move of its selection, Esc,
     /// `c`, `d` `c`. `None`: not a comment's key.
     pub(super) fn viewer_comment_key(&mut self, id: PaneId, key: &str) -> Option<Vec<Effect>> {
         let view = self.viewers.get_mut(&id).filter(|view| view.selectable())?;
@@ -249,7 +249,7 @@ impl Model {
     }
 
     /// True if `key` is a comment's in `view`, as `viewer_comment_key` takes it.
-    pub(super) fn viewer_comment_takes(&self, view: &Viewer, key: &str) -> bool {
+    pub(super) fn viewer_comment_takes(view: &Viewer, key: &str) -> bool {
         view.selectable()
             && match view.select {
                 None => key == "V",

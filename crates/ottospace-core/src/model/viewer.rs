@@ -41,7 +41,7 @@ impl Model {
                 // A diff's hunk steps: `]c`, `[c`; a review's file steps, `]f`, `[f`.
                 || (view.diff && (matches!(key, "]" | "[") || (matches!(key, "c" | "f") && view.bracket.is_some())))
                 // Comments': `V`, a selection's keys, `]n`, `[n`.
-                || self.viewer_comment_takes(view, key)
+                || Self::viewer_comment_takes(view, key)
                 || (view.selectable() && (matches!(key, "]" | "[") || (key == "n" && view.bracket.is_some())))
         })
     }
