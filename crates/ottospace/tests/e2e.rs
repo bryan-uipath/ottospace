@@ -21376,6 +21376,62 @@ fn a_tasks_split_opens_in_its_own_workspace_never_beside_the_users_pane() {
     drop(otto);
 }
 
+/// `pane_snapshot`: a task's agent pictures a terminal of its own workspace, behind and not on show
+/// (from its rows, not the window): a PNG only the user reads. Another task's, or no pass, is refused.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_tasks_snapshot_pictures_only_its_own_terminal() {
+    use std::os::unix::fs::PermissionsExt;
+    let extra = [("FAKE_SAY_PASS", "1")];
+    let (_root, record, env) = native_setup("snapshot", &[], &extra);
+    let otto = launch_env("snapshot", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "first >app"}));
+    otto.call(json!({"cmd": "task_new", "line": "second >app"}));
+    let file = record.join("pass");
+    let pass_of = |o: &Otto, task: u64| -> String {
+        let _ = std::fs::remove_file(&file);
+        o.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+        o.start_task(task);
+        o.wait_for("its pass", |_| {
+            std::fs::read_to_string(&file).ok().filter(|t| t.ends_with('\n')).map(|t| t.trim().to_string())
+        })
+    };
+    let second = pass_of(&otto, 2);
+    let first = pass_of(&otto, 1);
+    // Task 2's terminal, in its workspace behind task 1's.
+    let before = otto.call(json!({"cmd": "state"}));
+    let terminals = |s: &Value| -> Vec<u64> {
+        let panes = s["state"]["panes"].as_array().unwrap();
+        panes.iter().filter(|p| p["kind"]["type"] == "terminal").filter_map(|p| p["id"].as_u64()).collect()
+    };
+    let s = otto.call(json!({"cmd": "split", "kind": "terminal", "pass": second}));
+    let theirs = terminals(&s).into_iter().find(|id| !terminals(&before).contains(id)).expect("task 2's terminal");
+    otto.call(json!({"cmd": "type", "pane": theirs, "text": "echo snap-$((6*7))\r"}));
+    otto.call(json!({"cmd": "wait", "pane": theirs, "pattern": "^snap-42$", "timeout_ms": 20000}));
+    let shot = otto.call(json!({"cmd": "pane_snapshot", "pane": theirs, "pass": second}));
+    assert_eq!(
+        (&shot["pane"], &shot["task"], &shot["captured"]["untrusted"]),
+        (&json!(theirs), &json!(2), &json!(true))
+    );
+    let path = Path::new(shot["captured"]["path"].as_str().expect("a path"));
+    let png = std::fs::read(path).unwrap();
+    assert!(png.starts_with(b"\x89PNG"), "a PNG");
+    let (w, h) =
+        (u32::from_be_bytes(png[16..20].try_into().unwrap()), u32::from_be_bytes(png[20..24].try_into().unwrap()));
+    assert!(w > 0 && h > 0 && w.max(h) <= 1600, "{w}x{h}");
+    assert_eq!(std::fs::metadata(path).unwrap().permissions().mode() & 0o777, 0o600);
+    // Task 1's agent, and a client with no pass: refused.
+    let refused = otto.raw(&json!({"cmd": "pane_snapshot", "pane": theirs, "pass": first}).to_string());
+    assert!(refused["error"].as_str().is_some_and(|e| e.contains("not in task 1's workspace")), "{refused}");
+    let none = otto.raw(&json!({"cmd": "pane_snapshot", "pane": theirs}).to_string());
+    assert!(none["error"].as_str().is_some_and(|e| e.contains("for a task's agent")), "{none}");
+    // Its terminal closed: the picture goes with the task's reach of it.
+    otto.call(json!({"cmd": "close", "pane": theirs}));
+    otto.wait_for("the picture gone", |_| (!path.exists()).then_some(()));
+    drop(otto);
+}
+
 /// Agent mode: every app pane is at the default (Act) for every task, whoever
 /// opened it and in whatever workspace. `app_read`, `app_look` and `ax_tree` answer any task's
 /// agent (its pass) at See or more, each one a row in its conversation; refused with no pass, a
