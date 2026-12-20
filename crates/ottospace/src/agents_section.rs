@@ -99,7 +99,7 @@ impl Workspace {
             .group("agent-row")
             .child(fold)
             .child(colour)
-            .child(cut_text(persona.name.clone()).flex_shrink_0())
+            .child(cut_text(persona.name.clone()).flex_shrink())
             .children(count)
             .child(div().flex_1())
             .child(detail)

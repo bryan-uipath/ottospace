@@ -14755,6 +14755,7 @@ impl Model {
             self.brief_hosts = brief_hosts(started);
             self.legacy_models = legacy_models(started);
             self.dispatcher_mode = dispatcher_mode(started);
+            self.agent_colours = started.agent_colors.as_ref().map(crate::agents::colours).unwrap_or_default();
             self.listen.mic = started.transcribe_mic.unwrap_or(true);
             self.desktop.arrange = started.desktop_arrange.unwrap_or(true);
             self.curtain_noted = started.curtain_noted.unwrap_or(false);
@@ -14769,8 +14770,7 @@ impl Model {
         self.brief_hosts = brief_hosts(&settings);
         self.legacy_models = legacy_models(&settings);
         self.dispatcher_mode = dispatcher_mode(&settings);
-        let colours = settings.agent_colors.as_ref().map(crate::agents::colours);
-        self.agent_colours = colours.and_then(Result::ok).unwrap_or_default();
+        self.agent_colours = settings.agent_colors.as_ref().map(crate::agents::colours).unwrap_or_default();
         self.act(Action::TasksView { view: settings.tasks_view.unwrap_or_default() }, effects);
         self.act(Action::SessionsRange { range: settings.sessions_range.unwrap_or_default() }, effects);
         self.act(Action::SessionQuiet { ms: settings.quiet_ms() }, effects);

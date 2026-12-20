@@ -576,8 +576,8 @@ impl Settings {
         if let Some(colours) = settings.city_folder_colors.as_ref() {
             crate::city_colours::FolderColours::new(colours)?;
         }
-        if let Some(colours) = settings.agent_colors.as_ref() {
-            crate::agents::colours(colours)?;
+        if let Some(why) = settings.agent_colors.as_ref().and_then(crate::agents::colours_wrong) {
+            return Err(why);
         }
         // A flag no feature has is a mistake; one retired is ignored (`read` warns of it).
         let retired = |name: &String| crate::features::RETIRED.contains(&name.as_str());
@@ -1590,6 +1590,9 @@ mod tests {
         assert_eq!((ok.agent_colors.map(|c| c.len()), wrong.len()), (Some(2), 0));
         let (_, wrong) = Settings::read(r#"{"agent_colors": {"worker": "mauve"}}"#);
         assert!(wrong.len() == 1 && wrong[0].contains("a color is one of red, indigo"), "{wrong:?}");
+        // Read for the rows, a wrong one loses no other; a name kept as written, in lower case.
+        let named = [("@Bob ".to_string(), "red".to_string()), ("worker".into(), "mauve".into())].into();
+        assert_eq!(crate::agents::colours(&named), [("@bob ".to_string(), 0)].into());
     }
 
     /// `city_folder_colors` names a folder and a palette colour; one wrong is left out, said.

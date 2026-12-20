@@ -171,10 +171,13 @@ impl Model {
     /// The user's pick of agent `key`'s colour in its row's ⋯: kept, and written to `agent_colors`.
     pub(crate) fn agent_colour(&mut self, key: &str, colour: u8, effects: &mut Vec<Effect>) {
         let names = crate::theme::IDENTITY_NAMES;
-        if usize::from(colour) >= names.len() || !self.personas().iter().any(|p| p.key() == key) {
+        let keys: Vec<String> = self.personas().iter().map(Persona::key).collect();
+        if usize::from(colour) >= names.len() || !keys.iter().any(|k| k == key) {
             return;
         }
         self.agent_colours.insert(key.to_string(), colour);
+        // Only the agents there are: a gone agent's pick is let go, so the map never outgrows the rows.
+        self.agent_colours.retain(|key, _| keys.contains(key));
         let named = self
             .agent_colours
             .iter()
@@ -549,8 +552,10 @@ mod tests {
         let colours = |m: &Model| m.personas().iter().map(|p| p.colour).collect::<Vec<_>>();
         // None picked: the first free, each apart.
         assert_eq!(colours(&m), [0, 1, 2, 3]);
-        // A pick from `agent_colors` keeps its colour; the others skip it.
-        m.update(Action::SettingsRead { text: r#"{"agent_colors": {"@bob": "red"}}"#.into(), written: false });
+        // A pick from `agent_colors` keeps its colour; the others skip it. Read at start, also
+        // while another key is wrong: a later pick must not write over it.
+        let text = r#"{"agent_colors": {"@bob": "red"}, "calendar_refresh_minutes": 0}"#;
+        m.update(Action::SettingsRead { text: text.into(), written: false });
         assert_eq!(colours(&m), [1, 2, 3, 0]);
 
         // The row's ⋯ offers each colour, its own checked; a pick writes them all.
