@@ -1108,7 +1108,7 @@ pub fn with_dictation_translate(text: &str, on: bool) -> Result<String, String> 
 }
 
 /// `text` with `features.<name>` set to `on`: the other flags, and every other key, as they were.
-/// e.g. `{"features": {"place_box": true}}` and `ax_mode` on → both named.
+/// e.g. `{"features": {"place_box": true}}` and `task_names` on → both named.
 pub fn with_feature(text: &str, name: &str, on: bool) -> Result<String, String> {
     let mut flags = match object(text)?.remove("features") {
         None => serde_json::Map::new(),
@@ -1762,7 +1762,7 @@ mod tests {
 
     #[test]
     fn a_feature_flag_is_a_known_name_and_a_bool_and_a_wrong_one_costs_only_itself() {
-        let (settings, wrong) = Settings::read(r#"{"features": {"whisper": true, "tabs": true, "ax_mode": "yes"}}"#);
+        let (settings, wrong) = Settings::read(r#"{"features": {"whisper": true, "tabs": true, "pane_tabs": "yes"}}"#);
         assert_eq!(
             settings.features(),
             crate::features::Features::default().with(crate::features::Feature::Whisper, true)
@@ -1773,15 +1773,15 @@ mod tests {
         assert_eq!(
             wrong,
             [
-                "features: \"ax_mode\" must be true or false",
-                "features: \"tabs\" is not a feature: the features are place_box, ax_mode, task_names, pane_tabs, task_summaries, suggested_reply, changes, diff_comments, side_questions, whisper, parakeet, remote, agents, later, say_warm, desktop_tools, awake, cookie_import, ask, history, curtain, native_editing, web_devtools"
+                "features: \"pane_tabs\" must be true or false",
+                "features: \"tabs\" is not a feature: the features are place_box, task_names, pane_tabs, task_summaries, suggested_reply, changes, diff_comments, side_questions, whisper, parakeet, remote, agents, later, say_warm, desktop_tools, awake, cookie_import, ask, history, curtain, native_editing, web_devtools"
             ]
         );
-        assert!(Settings::parse(r#"{"features": {"tabs": true}}"#).unwrap_err().contains("place_box, ax_mode"));
+        assert!(Settings::parse(r#"{"features": {"tabs": true}}"#).unwrap_err().contains("place_box, task_names"));
         assert!(Settings::parse(r#"{"features": {"place_box": 1}}"#).is_err());
         assert_eq!(Settings::parse("{}").unwrap().features(), crate::features::Features::default());
         // A test run's: a preview flag the file does not name is off.
-        let named = Settings::read(r#"{"features": {"place_box": true, "ax_mode": false}}"#).0.features_named();
+        let named = Settings::read(r#"{"features": {"place_box": true, "task_names": false}}"#).0.features_named();
         assert_eq!(named, crate::features::Features::parse_list("place_box").unwrap());
         // Features… writes one flag: the others, and the rest of the file, stay.
         let text = "{\n  \"tasks\": \"t\",\n  \"features\": {\"whisper\": true}\n}\n";

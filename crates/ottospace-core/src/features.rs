@@ -30,7 +30,6 @@ impl Stage {
 #[serde(rename_all = "snake_case")]
 pub enum Feature {
     PlaceBox,
-    AxMode,
     TaskNames,
     PaneTabs,
     TaskSummaries,
@@ -55,9 +54,8 @@ pub enum Feature {
 }
 
 /// Every flag, in the order the docs and the palette list them.
-pub const ALL: [Feature; 23] = [
+pub const ALL: [Feature; 22] = [
     Feature::PlaceBox,
-    Feature::AxMode,
     Feature::TaskNames,
     Feature::PaneTabs,
     Feature::TaskSummaries,
@@ -109,6 +107,7 @@ pub const RETIRED: &[&str] = &[
     "comment_anywhere",
     "routines",
     "skills",
+    "ax_mode",
 ];
 
 /// Flags of removed features: a setting of one is ignored, never said. e.g. `apps_section`.
@@ -122,7 +121,6 @@ impl Feature {
     pub fn name(self) -> &'static str {
         match self {
             Feature::PlaceBox => "place_box",
-            Feature::AxMode => "ax_mode",
             Feature::TaskNames => "task_names",
             Feature::PaneTabs => "pane_tabs",
             Feature::TaskSummaries => "task_summaries",
@@ -159,7 +157,6 @@ impl Feature {
             | Feature::NativeEditing
             | Feature::WebDevtools => Stage::Experimental,
             Feature::PlaceBox
-            | Feature::AxMode
             | Feature::TaskNames
             | Feature::PaneTabs
             | Feature::TaskSummaries
@@ -180,11 +177,10 @@ impl Feature {
         self.stage() == Stage::Preview
     }
 
-    /// Its name as the palette shows it, e.g. "Fuller accessibility trees" for `ax_mode`.
+    /// Its name as the palette shows it, e.g. "Short task names" for `task_names`.
     pub fn title(self) -> &'static str {
         match self {
             Feature::PlaceBox => "New task in an empty place",
-            Feature::AxMode => "Fuller accessibility trees",
             Feature::TaskNames => "Short task names",
             Feature::PaneTabs => "Tabs in panes",
             Feature::TaskSummaries => "Task summaries",
@@ -219,9 +215,6 @@ impl Feature {
         match self {
             Feature::PlaceBox => {
                 "An empty tab keeps the new-task box at its foot, open and typing when you arrive; Esc puts it aside"
-            }
-            Feature::AxMode => {
-                "While you are in sneak mode on an Electron or Chromium app's pane, ottospace asks the app for its full accessibility tree, and turns it off after"
             }
             Feature::TaskNames => {
                 "A task whose title is too long for its row is named in a few words by your claude (the briefer: agents/briefer.md, else summarize.model, haiku by default), its card keeps the title; a task that needs you says what under its row, from its agent's last reply"
@@ -297,7 +290,6 @@ impl Feature {
     pub fn off(self) -> &'static str {
         match self {
             Feature::PlaceBox => "feature off: place_box",
-            Feature::AxMode => "feature off: ax_mode",
             Feature::TaskNames => "feature off: task_names",
             Feature::PaneTabs => "feature off: pane_tabs",
             Feature::TaskSummaries => "feature off: task_summaries",
@@ -345,7 +337,7 @@ impl Features {
         Self(ALL.into_iter().filter(|f| set.get(f.name()).copied().unwrap_or(f.default_on())).collect())
     }
 
-    /// e.g. `OTTOSPACE_FEATURES=place_box,ax_mode`: these on, the others off. A retired name is
+    /// e.g. `OTTOSPACE_FEATURES=place_box,task_names`: these on, the others off. A retired name is
     /// skipped (a bench names one for an older build). `Err`: a name no flag has.
     pub fn parse_list(list: &str) -> Result<Self, String> {
         let mut on = Vec::new();
@@ -455,9 +447,8 @@ mod tests {
             Features::default().with(Feature::Whisper, true)
         );
         assert_eq!(
-            Features::from_settings(&set(&[("ax_mode", true), ("place_box", false), ("pane_tabs", false)])).0,
+            Features::from_settings(&set(&[("place_box", false), ("pane_tabs", false)])).0,
             [
-                Feature::AxMode,
                 Feature::TaskNames,
                 Feature::TaskSummaries,
                 Feature::SuggestedReply,
@@ -474,7 +465,6 @@ mod tests {
         assert_eq!(
             Features::all().with(Feature::PlaceBox, false),
             Features(vec![
-                Feature::AxMode,
                 Feature::TaskNames,
                 Feature::PaneTabs,
                 Feature::TaskSummaries,
@@ -501,7 +491,6 @@ mod tests {
         assert_eq!(
             Features::default()
                 .with(Feature::PlaceBox, true)
-                .with(Feature::AxMode, true)
                 .with(Feature::TaskNames, true)
                 .with(Feature::PaneTabs, true)
                 .with(Feature::TaskSummaries, true)
@@ -525,11 +514,11 @@ mod tests {
                 .with(Feature::WebDevtools, true),
             Features::all()
         );
-        let list = " web_devtools,native_editing,curtain,history,ask,cookie_import,awake,desktop_tools,say_warm,later,agents,remote,parakeet,whisper,side_questions,diff_comments,changes,suggested_reply,task_summaries,pane_tabs,task_names,ax_mode,place_box ";
+        let list = " web_devtools,native_editing,curtain,history,ask,cookie_import,awake,desktop_tools,say_warm,later,agents,remote,parakeet,whisper,side_questions,diff_comments,changes,suggested_reply,task_summaries,pane_tabs,task_names,place_box ";
         assert_eq!(Features::parse_list(list).unwrap(), Features::all());
         assert_eq!(Features::parse_list("").unwrap(), Features(Vec::new()));
         assert_eq!(Features::parse_list("code_city,routines,place_box").unwrap(), Features(vec![Feature::PlaceBox]));
-        assert!(Features::parse_list("place_box,tabs").unwrap_err().contains("place_box, ax_mode, task_names"));
+        assert!(Features::parse_list("place_box,tabs").unwrap_err().contains("place_box, task_names"));
     }
 
     /// What the model does with a feature off, and on again.
@@ -564,7 +553,6 @@ mod tests {
                 names,
                 [
                     ("place_box", true),
-                    ("ax_mode", true),
                     ("task_names", true),
                     ("pane_tabs", true),
                     ("task_summaries", true),
@@ -597,9 +585,9 @@ mod tests {
                 assert_eq!(first, Some(Feature::PlaceBox), "{query}");
             }
             m.update(Action::FieldEdit { edit: crate::edit::Edit::SelectAll });
-            m.update(crate::model::Action::FieldEdit { edit: crate::edit::Edit::Insert("ax_mode".into()) });
+            m.update(crate::model::Action::FieldEdit { edit: crate::edit::Edit::Insert("task_names".into()) });
             let effects = m.update(Action::PaletteChoose { index: None });
-            assert_eq!(effects, [Effect::SaveFeature { feature: Feature::AxMode, on: false }]);
+            assert_eq!(effects, [Effect::SaveFeature { feature: Feature::TaskNames, on: false }]);
             assert!(m.palette.is_none());
         }
     }
@@ -610,7 +598,7 @@ mod tests {
         assert_eq!(wrong("place_box", &yes), None);
         assert_eq!(
             wrong("bookmarks", &yes).unwrap(),
-            "\"bookmarks\" is not a feature: the features are place_box, ax_mode, task_names, pane_tabs, task_summaries, suggested_reply, changes, diff_comments, side_questions, whisper, parakeet, remote, agents, later, say_warm, desktop_tools, awake, cookie_import, ask, history, curtain, native_editing, web_devtools"
+            "\"bookmarks\" is not a feature: the features are place_box, task_names, pane_tabs, task_summaries, suggested_reply, changes, diff_comments, side_questions, whisper, parakeet, remote, agents, later, say_warm, desktop_tools, awake, cookie_import, ask, history, curtain, native_editing, web_devtools"
         );
         assert_eq!(wrong("place_box", &serde_json::json!("on")).unwrap(), "\"place_box\" must be true or false");
         assert!(retired("tabs", &["tabs"]).unwrap().contains("stable now") && retired("routines", RETIRED).is_some());

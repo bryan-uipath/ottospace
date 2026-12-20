@@ -4347,21 +4347,15 @@ impl Action {
             | Action::CookieImportWritten { .. }
             | Action::CookieImportFailed { .. }
             | Action::CookieImportClose => Some(Feature::CookieImport),
-            Action::PaneTabNew | Action::PaneTabStep { .. } | Action::PaneTabAt { .. } => {
-                Some(Feature::PaneTabs)
-            }
+            Action::PaneTabNew | Action::PaneTabStep { .. } | Action::PaneTabAt { .. } => Some(Feature::PaneTabs),
             Action::ToggleSection { section: Section::Agents }
             | Action::AgentDraft { .. }
             | Action::AgentOpen { .. }
-            | Action::AgentFold { .. } => {
-                Some(Feature::Agents)
-            }
+            | Action::AgentFold { .. } => Some(Feature::Agents),
             Action::ToggleSection { section: Section::Changes } => Some(Feature::Changes),
             Action::ToggleSection { section: Section::History }
             | Action::HistoryOpen { .. }
-            | Action::HistoryUsage { .. } => {
-                Some(Feature::History)
-            }
+            | Action::HistoryUsage { .. } => Some(Feature::History),
             Action::ChangesBase { .. } | Action::ChangesPr { .. } => Some(Feature::Changes),
             Action::DiffCommentQuote { .. }
             | Action::DiffCommentsAnchored { .. }
@@ -4378,9 +4372,6 @@ impl Action {
             Action::TaskNamed { .. } | Action::TaskNeeds { .. } => Some(Feature::TaskNames),
             Action::Brief { does: crate::summary::Act::Take(_), .. } => Some(Feature::SuggestedReply),
             Action::TaskSummarized { .. } | Action::Brief { .. } => Some(Feature::TaskSummaries),
-            Action::AxModeChecked { .. } | Action::AxModeFilled { .. } | Action::AxModeOff { .. } => {
-                Some(Feature::AxMode)
-            }
             // Every pane's window going, a slot's or not: of no flag. Nor a new window's offer.
             Action::WindowGone { .. }
             | Action::WindowOffered { .. }
@@ -4402,8 +4393,10 @@ impl Action {
             | Action::CommentNarrow
             | Action::CommentTake
             | Action::CommentEnd
-            // The facts of a hosted window, kept with the flag off: turned on, it finds them.
-            | Action::AxFacts { .. } => None,
+            | Action::AxFacts { .. }
+            | Action::AxModeChecked { .. }
+            | Action::AxModeFilled { .. }
+            | Action::AxModeOff { .. } => None,
             // Shared with workbooks (a name typed, a row's letter), or data a restore reads.
             Action::MarkType { .. }
             | Action::MarkBackspace

@@ -8768,8 +8768,8 @@ fn features_lists_each_flag_on_two_lines_and_finds_it_by_id_or_name() {
         assert!(!row["name"].as_str().unwrap_or("").contains('_'), "{row}");
     }
     // By name: its place in `ALL` moves as flags are retired.
-    let ax = rows.iter().find(|row| row["name"] == "Fuller accessibility trees").expect("listed");
-    assert_eq!(ax["on"], json!(false), "{ax}");
+    let names = rows.iter().find(|row| row["name"] == "Short task names").expect("listed");
+    assert_eq!(names["on"], json!(false), "{names}");
     // A filter typed and cleared: the first row whole again.
     otto.user_key("z z");
     whole(&otto.user_key("backspace backspace"));
@@ -8777,14 +8777,14 @@ fn features_lists_each_flag_on_two_lines_and_finds_it_by_id_or_name() {
     // An Experimental flag, found first, has its flask.
     let side = &otto.user_key("s i d e _ q u e s t i o n s")["palette_rows"][0];
     assert_eq!((&side["stage"], side["stage_rect"].is_array()), (&json!("Experimental"), true), "{side}");
-    for query in ["a x m o d e", "a c c e s s"] {
+    for query in ["t a s k _ n a m e s", "s h o r t t a s k"] {
         let found = otto.user_key(&format!("cmd-a backspace {query}"));
         let first = &found["palette_rows"][0]["name"];
-        assert_eq!(first, "Fuller accessibility trees", "{query}: {}", found["palette_rows"]);
+        assert_eq!(first, "Short task names", "{query}: {}", found["palette_rows"]);
     }
     // ↵ turns it on: the state's features change.
     let on = otto.user_key("enter");
-    assert_eq!(on["state"]["features"], json!(["ax_mode"]));
+    assert_eq!(on["state"]["features"], json!(["task_names"]));
 }
 
 /// The mark called `name`, as the state has it.
@@ -9702,14 +9702,14 @@ fn comment_mode_takes_a_line_of_a_file_viewed_in_ottospace() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
-/// Comment mode over an Electron app's window (Slack's), with `ax_mode`: its tree is one web area
+/// Comment mode over an Electron app's window (Slack's): its tree is one web area
 /// until its accessibility mode is on; the mode goes on (not listed in the state), the window is
 /// read again once it fills, and a message is outlined; the mode ends and it goes off.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn comment_mode_turns_an_electron_apps_mode_on_and_picks_from_its_filled_tree() {
     let home = user_folder("comment-electron", r#"{"repos": []}"#);
-    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_FEATURES", "ax_mode")];
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap())];
     let otto = Otto::launch_with("comment-electron", &env);
     let frame = json!({"x": 100, "y": 100, "w": 800, "h": 600});
     // Before the write: the window and one web area, as Slack shows it.
@@ -29386,59 +29386,47 @@ fn a_proposed_week_focus_waits_for_the_users_enter() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The extended accessibility mode (flag `ax_mode`): the user's sneak mode on an Electron app's
+/// The extended accessibility mode: the user's sneak mode on an Electron app's
 /// pane asks whether its mode is on; off, ottospace writes it on, shows the icon in the pane's
 /// header, and writes it off when sneak mode ends. One already on is never written, and its icon
-/// says so. A client's sneak asks nothing, nor does anything with the flag off. Made-up apps:
+/// says so. A client's sneak asks nothing. Made-up apps:
 /// the pane holds no window and nothing is written to any app (`ax_mode_fixture`).
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_users_sneak_turns_an_apps_accessibility_mode_on_shows_its_icon_and_turns_it_off() {
-    for flag in ["ax_mode", ""] {
-        let otto = Otto::launch_with("ax-mode", &[("OTTOSPACE_FEATURES", flag)]);
-        otto.call(json!({"cmd": "app_fixture", "name": "Slack", "user": true}));
-        let pane = otto.call(json!({"cmd": "state"}))["state"]["focused"].as_u64().expect("the app pane");
-        otto.call(json!({"cmd": "ax_mode_fixture", "pane": pane, "filled": true}));
-        let state = |o: &Otto| o.call(json!({"cmd": "state"}));
-        let writes = |s: &Value| (s["counts"]["ax_mode_ons"].clone(), s["counts"]["ax_mode_offs"].clone());
-        // A client's sneak: no reason.
-        otto.call(json!({"cmd": "sneak"}));
-        assert_eq!(state(&otto)["state"]["ax_mode"]["apps"], json!([]));
-        otto.call(json!({"cmd": "key", "keys": "escape"}));
-        // The user's: on, its icon drawn while it lasts.
-        otto.call(json!({"cmd": "key", "keys": "cmd-ctrl-g", "as": "user"}));
-        if flag.is_empty() {
-            assert_eq!(
-                (state(&otto)["state"]["ax_mode"]["apps"].clone(), writes(&state(&otto))),
-                (json!([]), (json!(0), json!(0)))
-            );
-            continue;
-        }
-        let on = otto.wait_for("the mode on, its tree filled", |o| {
-            Some(state(o)).filter(|s| s["state"]["ax_mode"]["apps"][0]["filled"] == true)
-        });
-        let app = &on["state"]["ax_mode"]["apps"][0];
-        assert_eq!(
-            (&app["app"], &app["by"], &app["reasons"]),
-            (&json!("Slack"), &json!("ottospace"), &json!(["sneak"]))
-        );
-        assert_eq!(writes(&on), (json!(1), json!(0)));
-        otto.wait_for("its icon", |o| state(o)["ax_mode_rects"][pane.to_string()].is_array().then_some(()));
-        // The mode ends: written off, the icon gone.
-        otto.call(json!({"cmd": "key", "keys": "escape", "as": "user"}));
-        let off = state(&otto);
-        assert_eq!((off["state"]["ax_mode"]["apps"].clone(), writes(&off)), (json!([]), (json!(1), json!(1))));
-        assert_eq!(off["ax_mode_rects"], json!({}));
-        // Already on: never written; the icon says it is not ottospace's.
-        otto.call(json!({"cmd": "ax_mode_fixture", "pane": pane, "already": true}));
-        otto.call(json!({"cmd": "key", "keys": "cmd-ctrl-g", "as": "user"}));
-        let already = otto
-            .wait_for("the check", |o| Some(state(o)).filter(|s| s["state"]["ax_mode"]["apps"][0]["by"] == "already"));
-        assert_eq!(writes(&already), (json!(1), json!(1)));
-        otto.wait_for("its icon", |o| state(o)["ax_mode_rects"][pane.to_string()].is_array().then_some(()));
-        otto.call(json!({"cmd": "key", "keys": "escape", "as": "user"}));
-        assert_eq!(writes(&state(&otto)), (json!(1), json!(1)));
-    }
+    let otto = Otto::launch("ax-mode");
+    otto.call(json!({"cmd": "app_fixture", "name": "Slack", "user": true}));
+    let pane = otto.call(json!({"cmd": "state"}))["state"]["focused"].as_u64().expect("the app pane");
+    otto.call(json!({"cmd": "ax_mode_fixture", "pane": pane, "filled": true}));
+    let state = |o: &Otto| o.call(json!({"cmd": "state"}));
+    let writes = |s: &Value| (s["counts"]["ax_mode_ons"].clone(), s["counts"]["ax_mode_offs"].clone());
+    // A client's sneak: no reason.
+    otto.call(json!({"cmd": "sneak"}));
+    assert_eq!(state(&otto)["state"]["ax_mode"]["apps"], json!([]));
+    otto.call(json!({"cmd": "key", "keys": "escape"}));
+    // The user's: on, its icon drawn while it lasts.
+    otto.call(json!({"cmd": "key", "keys": "cmd-ctrl-g", "as": "user"}));
+    let on = otto.wait_for("the mode on, its tree filled", |o| {
+        Some(state(o)).filter(|s| s["state"]["ax_mode"]["apps"][0]["filled"] == true)
+    });
+    let app = &on["state"]["ax_mode"]["apps"][0];
+    assert_eq!((&app["app"], &app["by"], &app["reasons"]), (&json!("Slack"), &json!("ottospace"), &json!(["sneak"])));
+    assert_eq!(writes(&on), (json!(1), json!(0)));
+    otto.wait_for("its icon", |o| state(o)["ax_mode_rects"][pane.to_string()].is_array().then_some(()));
+    // The mode ends: written off, the icon gone.
+    otto.call(json!({"cmd": "key", "keys": "escape", "as": "user"}));
+    let off = state(&otto);
+    assert_eq!((off["state"]["ax_mode"]["apps"].clone(), writes(&off)), (json!([]), (json!(1), json!(1))));
+    assert_eq!(off["ax_mode_rects"], json!({}));
+    // Already on: never written; the icon says it is not ottospace's.
+    otto.call(json!({"cmd": "ax_mode_fixture", "pane": pane, "already": true}));
+    otto.call(json!({"cmd": "key", "keys": "cmd-ctrl-g", "as": "user"}));
+    let already =
+        otto.wait_for("the check", |o| Some(state(o)).filter(|s| s["state"]["ax_mode"]["apps"][0]["by"] == "already"));
+    assert_eq!(writes(&already), (json!(1), json!(1)));
+    otto.wait_for("its icon", |o| state(o)["ax_mode_rects"][pane.to_string()].is_array().then_some(()));
+    otto.call(json!({"cmd": "key", "keys": "escape", "as": "user"}));
+    assert_eq!(writes(&state(&otto)), (json!(1), json!(1)));
 }
 
 /// A proposed setting (`settings_propose`) writes nothing: Decisions shows it as one card; a

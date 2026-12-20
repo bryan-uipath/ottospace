@@ -190,7 +190,7 @@ Design note: `docs/ai/attention/plan.md`.
   (`Effect::OpenFileInBrowser`); a test run opens none.
 - Feature flags (`ottospace-core/src/features.rs`) are off in an E2E run, a preview one too, unless its
   `settings.json` turns one on. A test
-  of a feature behind one names it: `OTTOSPACE_FEATURES=place_box,ax_mode` (read only under
+  of a feature behind one names it: `OTTOSPACE_FEATURES=place_box,task_names` (read only under
   `OTTOSPACE_E2E`; it wins over `settings.json`), `SKILLS` in `e2e.rs`. In
   the core's unit tests every flag is on (`Model::default`); a test of one off sends
   `SetFeatures`. A new action names its feature in `Action::feature`.
@@ -470,7 +470,7 @@ Design note: `docs/ai/attention/plan.md`.
   once granted, finds no window. In an app-window run (`OTTOSPACE_HOST_ONLY`, no user to grant a
   level) `ax_tree` reads the canary's pane as before. See `docs/ai/agent-mode.md`.
 - `ax_mode_fixture` (`"pane"`, `"already"`, `"filled"`): an `app_fixture` pane as an Electron app's,
-  of a made-up process, for the extended accessibility mode (`ax_mode` flag): its mode on already or
+  of a made-up process, for the extended accessibility mode: its mode on already or
   not, its tree filling after a write or not; nothing is written to any app. The state's
   `counts.ax_mode_ons` and `counts.ax_mode_offs` count the writes asked for, and `ax_mode_rects`
   (null outside a test run) where each pane's accessibility icon was drawn. In an app-window run

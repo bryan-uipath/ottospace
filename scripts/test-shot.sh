@@ -69,7 +69,7 @@ check "no settings: no flags, said" says "flags: none of yours ($HOME/.ottospace
 echo "# the user's flags"
 mkdir -p "$HOME/.ottospace"
 cat >"$HOME/.ottospace/settings.json" <<'EOF'
-{"theme": "made-up", "features": {"task_names": true, "ax_mode": false, "pane_tabs": false, "no_such_flag": true, "marks": true, "apps_section": true}}
+{"theme": "made-up", "features": {"task_names": true, "pane_tabs": false, "no_such_flag": true, "marks": true, "apps_section": true}}
 EOF
 run "$shot" first-run --bin "$bin" --out "$work/flags"
 check "it runs" [ "$status" = 0 ]

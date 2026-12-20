@@ -17,7 +17,7 @@ pub fn startup() -> Features {
 }
 
 /// The features on as `settings` say, or in a test run as `OTTOSPACE_FEATURES` lists them
-/// (`place_box,ax_mode`), which no other run reads, and which wins over the file. A test run
+/// (`place_box,task_names`), which no other run reads, and which wins over the file. A test run
 /// that names none has only those its file turns on: a preview flag is off there too.
 fn of(settings: &Settings) -> Features {
     match listed().map(|list| Features::parse_list(&list)) {
@@ -56,7 +56,7 @@ impl Workspace {
 
     fn set_features(&mut self, features: Features, cx: &mut App) {
         let effects = self.model.update(Action::SetFeatures { features }.sent_by(Origin::System));
-        // The flag on or off: each accessibility mode ottospace has a reason for is checked, or goes off.
+        // A flag's change may end a mode: its accessibility writes go off.
         self.ax_mode_effects(&effects);
         cx.set_menus(menus::app_menus(&self.model.features));
     }
