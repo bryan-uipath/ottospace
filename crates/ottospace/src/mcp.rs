@@ -799,7 +799,10 @@ mod tests {
             std::fs::write(&path, &list).unwrap();
         }
         assert_eq!(std::fs::read_to_string(&path).unwrap_or_default(), list, "UPDATE_FIXTURE=1 cargo test mcp");
-        let compact = json!({ "tools": tools() }).to_string();
-        assert!(compact.len() < 9100, "{} bytes of tool definitions", compact.len());
+        // Each tool stays short; the list's growth shows in the fixture's diff, so no total cap.
+        for tool in tools() {
+            let compact = tool.to_string();
+            assert!(compact.len() <= 800, "{} bytes of {}", compact.len(), tool["name"]);
+        }
     }
 }
