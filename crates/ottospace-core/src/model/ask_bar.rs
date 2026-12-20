@@ -473,7 +473,7 @@ impl Model {
         let title: String = crate::spoken::one_line(&asked.words).chars().take(80).collect();
         let task = self.file(title.clone(), 3, State::Running);
         self.tasks.mark_dispatched(task);
-        effects.push(Effect::Notice { text: format!("Still asking: the answer goes to its task, “{title}”") });
+        effects.push(Effect::Told { text: format!("Still asking: the answer goes to its task, “{title}”") });
         let (words, since) = (asked.words.clone(), asked.since);
         let dispatch = Dispatch {
             task,
@@ -502,7 +502,7 @@ impl Model {
         let decision = match answer {
             Err(why) => {
                 let why = format!("The dispatcher: {why}");
-                effects.push(Effect::Notice { text: why.clone() });
+                effects.push(Effect::Told { text: why.clone() });
                 return self.ask_task_end(task, why, State::NeedsYou);
             }
             Ok(answer) => self.remote_say_decide(&answer, &asked.words, &asked.context, USER),
@@ -510,7 +510,7 @@ impl Model {
         match decision {
             (decision @ (Decision::Message { .. } | Decision::NewTask { .. } | Decision::Snooze { .. }), false) => {
                 let title = self.named(&Subject::Task(task));
-                effects.push(Effect::Notice { text: format!("Ask's proposal waits in “{title}”: ⌘J") });
+                effects.push(Effect::Told { text: format!("Ask's proposal waits in “{title}”: ⌘J") });
                 if let Some(d) = self.dispatches.iter_mut().find(|d| d.task == task) {
                     d.proposal = Some(decision);
                 }
@@ -539,7 +539,7 @@ impl Model {
         };
         let said = self.ask_bar_carry(decision, Some(task), effects);
         let cut: String = said.chars().take(160).collect();
-        effects.push(Effect::Notice { text: if cut == said { said.clone() } else { format!("{cut}…") } });
+        effects.push(Effect::Told { text: if cut == said { said.clone() } else { format!("{cut}…") } });
         if let Some(d) = self.dispatches.iter_mut().find(|d| d.task == task) {
             d.target = target;
         }
@@ -932,7 +932,7 @@ mod tests {
         key(&mut m, false);
         assert_eq!((m.ask_bar.is_none(), m.dispatches.len()), (true, 1));
         let reply = routed(&mut m, 1, r#"{"do":"reply","task":null,"text":"Nothing."}"#);
-        assert_eq!(reply, [Effect::Notice { text: "Nothing.".into() }]);
+        assert_eq!(reply, [Effect::Told { text: "Nothing.".into() }]);
         // A proposal: dropped, nothing sent.
         let mut m = with_task();
         submit(&mut m, "tell the rebase to hurry");
@@ -1029,7 +1029,7 @@ mod tests {
         // A wait: it goes on in a task of its own, a notice saying where; its answer lands there.
         let mut m = with_task();
         submit(&mut m, "what is next?");
-        let notice = Effect::Notice { text: "Still asking: the answer goes to its task, “what is next?”".into() };
+        let notice = Effect::Told { text: "Still asking: the answer goes to its task, “what is next?”".into() };
         assert!(toggle(&mut m).contains(&notice));
         assert!(listens(&m) && m.ask_bar.as_ref().is_some_and(|bar| !bar.waiting()));
         let filed = routed(&mut m, 1, r#"{"do":"new_task","title":"What is next","text":"what is next?"}"#);
@@ -1090,7 +1090,7 @@ mod tests {
         submit(&mut m, "tell the rebase to hurry");
         let moved = m.update(Action::AskBarClose.sent_by(Origin::User));
         let notice =
-            Effect::Notice { text: "Still asking: the answer goes to its task, “tell the rebase to hurry”".into() };
+            Effect::Told { text: "Still asking: the answer goes to its task, “tell the rebase to hurry”".into() };
         assert!(moved.contains(&notice), "{moved:?}");
         assert_eq!((m.ask_bar.is_none(), state(&m, 2)), (true, Some((State::Running, true))));
         let preamble = m.ask_preamble(2).unwrap();
@@ -1100,10 +1100,7 @@ mod tests {
         assert_eq!(m.ask_bar_due(), Some(3_000));
         // The router's words: a proposal in the task, which needs you; nothing sent.
         let proposed = routed(&mut m, 1, r#"{"do":"message","task":1,"text":"hurry up"}"#);
-        assert_eq!(
-            proposed,
-            [Effect::Notice { text: "Ask's proposal waits in “tell the rebase to hurry”: ⌘J".into() }]
-        );
+        assert_eq!(proposed, [Effect::Told { text: "Ask's proposal waits in “tell the rebase to hurry”: ⌘J".into() }]);
         assert_eq!(state(&m, 2), Some((State::NeedsYou, true)));
         let preamble = m.ask_preamble(2).unwrap();
         assert_eq!(preamble.proposal.as_deref(), Some("Send to Rebase it: “hurry up”"));
@@ -1116,7 +1113,7 @@ mod tests {
         assert_eq!(m.update(send.clone().sent_by(Origin::Socket)), []);
         // The user's Send: carried out, the task done under Dispatcher, the conversation goes over.
         let sent = m.update(send.clone().sent_by(Origin::User));
-        assert!(sent.contains(&Effect::Notice { text: "Sent to Rebase it".into() }), "{sent:?}");
+        assert!(sent.contains(&Effect::Told { text: "Sent to Rebase it".into() }), "{sent:?}");
         let preamble = m.ask_preamble(2).unwrap();
         assert_eq!(
             (preamble.outcome.as_deref(), preamble.target),
@@ -1155,7 +1152,7 @@ mod tests {
         let failed = Action::AskBarRouted { id: 3, answer: Err("it took too long".into()) };
         assert_eq!(
             m.update(failed.sent_by(Origin::System)),
-            [Effect::Notice { text: "The dispatcher: it took too long".into() }]
+            [Effect::Told { text: "The dispatcher: it took too long".into() }]
         );
         assert_eq!(state(&m, 4), Some((State::NeedsYou, true)));
         // Its task gone meanwhile: the answer lands nowhere, does nothing.

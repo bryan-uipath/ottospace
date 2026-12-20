@@ -1199,6 +1199,12 @@ impl Workspace {
         let at = self.drawer.body.clone();
         let record = canvas(move |bounds, _, _| at.set(bounds), |_, _, _, _| {}).absolute().size_full();
         let muted = |text: String| div().p_3().text_sm().text_color(rgb(theme::MUTED)).child(text);
+        // An ask moved into this task (`ask_bar::Dispatch`): what the dispatcher did, no agent, native or not.
+        if let Some(preamble) = subject.task().filter(|_| !self.drawer.agents.contains_key(subject)) {
+            if let Some(view) = self.ask_preamble_view(preamble, cx) {
+                return div().relative().flex_1().child(record).child(view).into_any_element();
+            }
+        }
         // Drawn natively, or watched read-only: the transcript.
         if self.is_native(subject) {
             return div()
@@ -1222,12 +1228,6 @@ impl Workspace {
                 .into(),
             );
             return div().relative().flex_1().child(record).child(wait).into_any_element();
-        }
-        // An ask moved into this task (`ask_bar::Dispatch`): what the dispatcher did, no agent.
-        if let Some(preamble) = subject.task().filter(|_| !self.drawer.agents.contains_key(subject)) {
-            if let Some(view) = self.ask_preamble_view(preamble, cx) {
-                return div().relative().flex_1().child(record).child(view).into_any_element();
-            }
         }
         let Some(agent) = self.drawer.agents.get(subject) else {
             // The note, if there is one, is the line under the header (`render_talk`): once.

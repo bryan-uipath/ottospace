@@ -8330,6 +8330,16 @@ impl Run {
                 }
                 Effect::Told { text } => {
                     let cloned = origin != Origin::Socket && matches!(action, Action::CloneDone { .. });
+                    // Where an ask moved, and what its answer did there.
+                    let asked = (user
+                        && matches!(
+                            action,
+                            Action::AskBarClose
+                                | Action::AskBarKey { .. }
+                                | Action::SayToggle { .. }
+                                | Action::AskTaskAnswer { .. }
+                        ))
+                        || (origin == Origin::System && matches!(action, Action::AskBarRouted { .. }));
                     ensure!(
                         (user
                             && matches!(
@@ -8340,7 +8350,8 @@ impl Run {
                                     | Action::RowMenuChoose { .. }
                             ))
                             || answered
-                            || cloned,
+                            || cloned
+                            || asked,
                         "{origin:?} is told {text:?}"
                     )
                 }

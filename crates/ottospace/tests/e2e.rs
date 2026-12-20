@@ -4590,10 +4590,10 @@ done
     // Opened, nothing asked yet: the kept router is started already.
     otto.call(json!({"cmd": "ask_bar", "text": ""}));
     otto.wait_for("the router warmed as Ask opened", |_| (started() == 1).then_some(()));
-    // Asking: a pill, narrower than the card, taking no key; its seconds counted.
+    // Asking: a pill, narrower than the card, Esc its only key; its seconds counted.
     let asked = otto.call(json!({"cmd": "ask_bar", "text": "a slow question"}));
     assert_eq!(asked["ask_bar"]["step"]["name"], "asking", "{}", asked["ask_bar"]);
-    assert_eq!(asked["ask_bar"]["keys"], json!({"escape": false, "enter": false, "send": false}));
+    assert_eq!(asked["ask_bar"]["keys"], json!({"escape": true, "enter": false, "send": false}));
     let pill = otto.wait_for("the pill drawn", |o| {
         let s = state(o);
         let width = s["ask_rects"]["panel"].as_array().and_then(|r| r.get(2)?.as_f64())?;
