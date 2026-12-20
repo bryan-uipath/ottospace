@@ -82,8 +82,8 @@ frame goes.
   a run by hand writes its body to the summary only. Each `cargo e2e` run (23 to 35 min) is a job
   of its own on a fresh VM: about 2 h into one VM its GPU was lost for good (wgpu "Parent device
   is lost"), and every later city test failed. Each uploads its folder; a `tally` job runs
-  `scripts/e2e-report` over them all. A pass's limit is 90 min, its run step's 75, so a hang still
-  uploads what ran. `cargo e2e-apps`' five runs (~30 min) stay on one VM.
+  `scripts/e2e-report` over them all. A pass's limit is 100 min, its run step's 80, so a hang still
+  uploads what ran; at most five passes run at once. `cargo e2e-apps`' five runs (~30 min) stay on one VM.
 
 ## CI's window, and which tests to run
 
