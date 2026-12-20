@@ -4724,8 +4724,7 @@ fn check(m: &Model) -> Result<(), String> {
     let twice = gone.iter().enumerate().any(|(i, one)| gone[..i].iter().any(|other| other.space == one.space));
     ensure!(!twice, "two Undos for one workspace");
     for c in &m.diff_comments {
-        let on = m.features.on(crate::features::Feature::DiffComments);
-        ensure!(on && m.spaces.iter().any(|space| space.of == c.space), "comment {} of a gone space, or off", c.id);
+        ensure!(m.spaces.iter().any(|space| space.of == c.space), "comment {} of a gone space", c.id);
         ensure!(c.rows[0] <= c.rows[1] && !c.text.trim().is_empty(), "comment {} on {:?}: {:?}", c.id, c.rows, c.text);
     }
     if m.mark_input.is_some() {
@@ -5139,12 +5138,7 @@ fn check_viewers(m: &Model) -> Result<(), String> {
         ensure!(typing || view.pending.pending().is_none(), "viewer {id} keeps a count it has no keys for");
         ensure!(typing || !view.delete, "viewer {id} waits for dc's c with no keys");
         if let Some([a, b]) = view.select {
-            let on = m.features.on(crate::features::Feature::DiffComments);
-            ensure!(
-                on && view.selectable() && a.max(b) < view.rows(),
-                "viewer {id} selects {a}..{b} of {}",
-                view.rows()
-            );
+            ensure!(view.selectable() && a.max(b) < view.rows(), "viewer {id} selects {a}..{b} of {}", view.rows());
         }
         // A zoom only of a picture, within its bounds; a pan only of a zoomed one, finite and bounded.
         use crate::viewer::{MAX_PAN, MAX_ZOOM, MIN_ZOOM};
@@ -14024,8 +14018,7 @@ fn seed_1522_the_box_filed_reopens_with_the_line_put_aside() {
             shows: View::Terminal,
         }
         .sent_by(Origin::System),
-        set_features(&["place_box", "task_summaries", "skills", "changes", "diff_comments", "remote", "agents"])
-            .sent_by(Origin::System),
+        set_features(&["place_box", "task_summaries", "skills", "changes", "remote", "agents"]).sent_by(Origin::System),
         Action::ComposeSubmit { open: true }.sent_by(Origin::User),
     ])
     .unwrap();
@@ -14269,7 +14262,6 @@ fn seed_1962_a_left_transcript_leaves_the_agent_chip() {
             "routines",
             "place_box",
             "pane_tabs",
-            "diff_comments",
             "parakeet",
             "remote",
             "agents",

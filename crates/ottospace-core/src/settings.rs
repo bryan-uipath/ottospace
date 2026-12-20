@@ -1774,7 +1774,7 @@ mod tests {
             wrong,
             [
                 "features: \"pane_tabs\" must be true or false",
-                "features: \"tabs\" is not a feature: the features are place_box, task_names, pane_tabs, task_summaries, suggested_reply, changes, diff_comments, side_questions, whisper, parakeet, remote, agents, later, say_warm, desktop_tools, awake, cookie_import, ask, history, curtain, native_editing, web_devtools"
+                "features: \"tabs\" is not a feature: the features are place_box, task_names, pane_tabs, task_summaries, suggested_reply, changes, side_questions, whisper, parakeet, remote, agents, later, say_warm, desktop_tools, awake, cookie_import, ask, history, curtain, native_editing, web_devtools"
             ]
         );
         assert!(Settings::parse(r#"{"features": {"tabs": true}}"#).unwrap_err().contains("place_box, task_names"));

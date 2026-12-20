@@ -35,7 +35,6 @@ pub enum Feature {
     TaskSummaries,
     SuggestedReply,
     Changes,
-    DiffComments,
     SideQuestions,
     Whisper,
     Parakeet,
@@ -54,14 +53,13 @@ pub enum Feature {
 }
 
 /// Every flag, in the order the docs and the palette list them.
-pub const ALL: [Feature; 22] = [
+pub const ALL: [Feature; 21] = [
     Feature::PlaceBox,
     Feature::TaskNames,
     Feature::PaneTabs,
     Feature::TaskSummaries,
     Feature::SuggestedReply,
     Feature::Changes,
-    Feature::DiffComments,
     Feature::SideQuestions,
     Feature::Whisper,
     Feature::Parakeet,
@@ -108,6 +106,7 @@ pub const RETIRED: &[&str] = &[
     "routines",
     "skills",
     "ax_mode",
+    "diff_comments",
 ];
 
 /// Flags of removed features: a setting of one is ignored, never said. e.g. `apps_section`.
@@ -127,7 +126,6 @@ impl Feature {
             Feature::Agents => "agents",
             Feature::SuggestedReply => "suggested_reply",
             Feature::Changes => "changes",
-            Feature::DiffComments => "diff_comments",
             Feature::SideQuestions => "side_questions",
             Feature::Whisper => "whisper",
             Feature::Parakeet => "parakeet",
@@ -162,7 +160,6 @@ impl Feature {
             | Feature::TaskSummaries
             | Feature::SuggestedReply
             | Feature::Changes
-            | Feature::DiffComments
             | Feature::Parakeet
             | Feature::Agents
             | Feature::Later
@@ -187,7 +184,6 @@ impl Feature {
             Feature::Agents => "Agents",
             Feature::SuggestedReply => "Suggested reply",
             Feature::Changes => "Changes",
-            Feature::DiffComments => "Diff comments",
             Feature::SideQuestions => "Side questions (btw)",
             Feature::Whisper => "Whisper speech to text",
             Feature::Parakeet => "Parakeet speech to text",
@@ -233,9 +229,6 @@ impl Feature {
             }
             Feature::Changes => {
                 "The workspace's staged, unstaged and untracked files on the left rail, then what its branch adds to its base; a row opens its diff"
-            }
-            Feature::DiffComments => {
-                "Comments on a diff's lines: V selects them in a diff or file viewer and moves extend it, c writes a comment, ]n and [n go between them, dc deletes one; the tray sends the workspace's to its agent as one message"
             }
             Feature::SideQuestions => {
                 "In a Claude Code conversation, \"btw\" at the composer's foot opens a column beside it: a side question to the running agent, answered from its context without entering the conversation; \"Use as my answer\" fills the card's Other… or the composer, unsent"
@@ -296,7 +289,6 @@ impl Feature {
             Feature::Agents => "feature off: agents",
             Feature::SuggestedReply => "feature off: suggested_reply",
             Feature::Changes => "feature off: changes",
-            Feature::DiffComments => "feature off: diff_comments",
             Feature::SideQuestions => "feature off: side_questions",
             Feature::Whisper => "feature off: whisper",
             Feature::Parakeet => "feature off: parakeet",
@@ -453,7 +445,6 @@ mod tests {
                 Feature::TaskSummaries,
                 Feature::SuggestedReply,
                 Feature::Changes,
-                Feature::DiffComments,
                 Feature::Parakeet,
                 Feature::Agents,
                 Feature::Later,
@@ -470,7 +461,6 @@ mod tests {
                 Feature::TaskSummaries,
                 Feature::SuggestedReply,
                 Feature::Changes,
-                Feature::DiffComments,
                 Feature::SideQuestions,
                 Feature::Whisper,
                 Feature::Parakeet,
@@ -496,7 +486,6 @@ mod tests {
                 .with(Feature::TaskSummaries, true)
                 .with(Feature::SuggestedReply, true)
                 .with(Feature::Changes, true)
-                .with(Feature::DiffComments, true)
                 .with(Feature::SideQuestions, true)
                 .with(Feature::Whisper, true)
                 .with(Feature::Parakeet, true)
@@ -514,7 +503,7 @@ mod tests {
                 .with(Feature::WebDevtools, true),
             Features::all()
         );
-        let list = " web_devtools,native_editing,curtain,history,ask,cookie_import,awake,desktop_tools,say_warm,later,agents,remote,parakeet,whisper,side_questions,diff_comments,changes,suggested_reply,task_summaries,pane_tabs,task_names,place_box ";
+        let list = " web_devtools,native_editing,curtain,history,ask,cookie_import,awake,desktop_tools,say_warm,later,agents,remote,parakeet,whisper,side_questions,changes,suggested_reply,task_summaries,pane_tabs,task_names,place_box ";
         assert_eq!(Features::parse_list(list).unwrap(), Features::all());
         assert_eq!(Features::parse_list("").unwrap(), Features(Vec::new()));
         assert_eq!(Features::parse_list("code_city,routines,place_box").unwrap(), Features(vec![Feature::PlaceBox]));
@@ -558,7 +547,6 @@ mod tests {
                     ("task_summaries", true),
                     ("suggested_reply", true),
                     ("changes", true),
-                    ("diff_comments", true),
                     ("side_questions", false),
                     ("whisper", false),
                     ("parakeet", true),
@@ -598,7 +586,7 @@ mod tests {
         assert_eq!(wrong("place_box", &yes), None);
         assert_eq!(
             wrong("bookmarks", &yes).unwrap(),
-            "\"bookmarks\" is not a feature: the features are place_box, task_names, pane_tabs, task_summaries, suggested_reply, changes, diff_comments, side_questions, whisper, parakeet, remote, agents, later, say_warm, desktop_tools, awake, cookie_import, ask, history, curtain, native_editing, web_devtools"
+            "\"bookmarks\" is not a feature: the features are place_box, task_names, pane_tabs, task_summaries, suggested_reply, changes, side_questions, whisper, parakeet, remote, agents, later, say_warm, desktop_tools, awake, cookie_import, ask, history, curtain, native_editing, web_devtools"
         );
         assert_eq!(wrong("place_box", &serde_json::json!("on")).unwrap(), "\"place_box\" must be true or false");
         assert!(retired("tabs", &["tabs"]).unwrap().contains("stable now") && retired("routines", RETIRED).is_some());

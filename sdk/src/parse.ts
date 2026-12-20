@@ -2441,7 +2441,7 @@ function paletteFeature(value: unknown, at: string): PaletteFeature {
 }
 
 function feature(value: unknown, at: string): Feature {
-  if (value === "task_names" || value === "pane_tabs" || value === "task_summaries" || value === "suggested_reply" || value === "changes" || value === "diff_comments") return value;
+  if (value === "task_names" || value === "pane_tabs" || value === "task_summaries" || value === "suggested_reply" || value === "changes") return value;
   if (value === "place_box" || value === "side_questions" || value === "whisper" || value === "parakeet" || value === "agents" || value === "later" || value === "say_warm" || value === "cookie_import" || value === "history" || value === "curtain") return value;
   throw wrong(at, "a feature", value);
 }

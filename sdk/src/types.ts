@@ -201,7 +201,6 @@ export type Feature =
   | "place_box"
   | "suggested_reply"
   | "changes"
-  | "diff_comments"
   | "side_questions"
   | "whisper"
   | "parakeet"

@@ -4357,11 +4357,6 @@ impl Action {
             | Action::HistoryOpen { .. }
             | Action::HistoryUsage { .. } => Some(Feature::History),
             Action::ChangesBase { .. } | Action::ChangesPr { .. } => Some(Feature::Changes),
-            Action::DiffCommentQuote { .. }
-            | Action::DiffCommentsAnchored { .. }
-            | Action::DiffCommentsSend
-            | Action::DiffCommentsDiscard
-            | Action::DiffCommentsUndo => Some(Feature::DiffComments),
             Action::BtwOpen
             | Action::BtwKeys { .. }
             | Action::BtwAsk
@@ -4393,6 +4388,11 @@ impl Action {
             | Action::CommentNarrow
             | Action::CommentTake
             | Action::CommentEnd
+            | Action::DiffCommentQuote { .. }
+            | Action::DiffCommentsAnchored { .. }
+            | Action::DiffCommentsSend
+            | Action::DiffCommentsDiscard
+            | Action::DiffCommentsUndo
             | Action::AxFacts { .. }
             | Action::AxModeChecked { .. }
             | Action::AxModeFilled { .. }

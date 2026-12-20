@@ -1361,7 +1361,7 @@ says so.
   file changes. `git diff HEAD` with a fixed argv, hardened as the explorer's, in a checkout Repos
   lists; at most 10,000 rows. D on an unchanged file is a letter. ↵ on it
   shows the file again. The state has the rows and hunks, never a line.
-- **Diff comments** (`diff_comments` flag) in a diff or a file's viewer (not markdown drawn):
+- **Diff comments** in a diff or a file's viewer (not markdown drawn):
   **V** selects the top line, moves (`j`, `5k`, `G`, ⌃D) extend it, Esc ends it. **c** writes a
   comment on it in a field over the viewer's foot (↵ keeps it, no words deletes it; on a comment,
   it writes that one again); commented rows have a bar at their left. `]n` / `[n` select the next
@@ -1780,7 +1780,6 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `task_summaries` | Preview | on | Task summaries: When a task's agent ends its turn and waits for you, your claude (the briefer, as for names) reads its title, its last exchanges and its pull request into a brief: where it is and what is next, in a row under its chat; what it needs from you, its row's line; and its links. A new brief comes open, a click on its row folds it: its links (on GitHub or summarize.hosts) open in a web pane, in the browser with Command held, Copy puts it as Markdown, ↻ asks again. Sends the task's text to that model |
 | `suggested_reply` | Preview | on | Suggested reply: With task_summaries on, its brief also drafts your likely answer: ghost text in the empty composer that ⇥ takes, or up to three choices over it that ⌥1–3 or a click takes. Only fills the composer, never sends; typing hides it |
 | `changes` | Preview | on | Changes: The workspace's staged, unstaged and untracked files on the left rail, then what its branch adds to its base; a row opens its diff |
-| `diff_comments` | Preview | on | Diff comments: Comments on a diff's lines: V selects them in a diff or file viewer and moves extend it, c writes a comment, ]n and [n go between them, dc deletes one; the tray sends the workspace's to its agent as one message |
 | `side_questions` | Experimental | off | Side questions (btw) (⌘⇧K): In a Claude Code conversation, "btw" at the composer's foot opens a column beside it: a side question to the running agent, answered from its context without entering the conversation; "Use as my answer" fills the card's Other… or the composer, unsent |
 | `whisper` | Experimental | off | Whisper speech to text: Transcripts and dictation heard by Whisper on this Mac when settings say speech.engine "whisper"; its model downloaded once, on your first start |
 | `parakeet` | Preview | on | Parakeet speech to text: Transcripts and dictation heard by NVIDIA's Parakeet TDT v3 (25 languages) on this Mac's Neural Engine when settings say speech.engine "parakeet"; its model downloaded once, on your first start |
@@ -1806,7 +1805,7 @@ then does nothing (a toast says so). A preference is a normal setting.
   The header's + (New agent) opens the new-task box: what you type files a task in `~/.ottospace/agents`
   whose agent writes a new agent's file and changes nothing else. A row's ✎ (on hover: Customize) opens
   that agent's file beside, as its source (the dispatcher's or briefer's written first, as it runs now;
-  the worker's is a saved default's, else the box): comments on its lines (`diff_comments`) and ⌘↵
+  the worker's is a saved default's, else the box): comments on its lines and ⌘↵
   open the box for its change, the comments its line; ⌃G edits it. Deleting a built-in's file restores it.
 - `place_box` off: an empty place's New task row opens the box centred, as ⌘N anywhere. On, see
   [Empty places](#empty-places).
