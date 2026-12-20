@@ -13,7 +13,7 @@ A private GPUI build sampled pixels from test drawables and matched alternating 
 
 Median dispatch to submission fell from 26.0 to 7.6 ms. GPU completion to presentation still took about 18 ms. Both windows were inactive. Machine load varied, sampling adds work, and one native echo took 112 ms. This excludes hardware delivery and scanout. Treat the numbers as experimental.
 
-## Where the 22 ms went
+## Display sync under load
 
 On 20 December 2026, display sync accounted for most of the wait after GPU completion
 in a loaded background window. Even with sync off, neither field met the 10 ms median
@@ -21,9 +21,11 @@ target. Keep sync on by default. Check for tearing and dropped frames before tra
 smoothness for a lower median.
 
 The private probe matched each echo to the first Metal presentation containing it.
+The app runs did not log display identity or refresh rate. Compare settings within
+these runs separately from the 60 Hz results above and the standalone probe below.
 Both runs used Tasks, city, web conversation, native New Task and
 `GPUI_MAC_SKIP_CLEAN=1`. Each field received 48 synthetic keys per run, 253 ms apart.
-Sync ran on/off/off/on in blocks of 12 keys, then in reverse order in the second run.
+In blocks of 12 keys, sync ran on/off/off/on in run A and off/on/on/off in run B.
 Each row pools 48 keys. Times are median / p95 in ms, excluding hardware input and scanout.
 
 | Field | Sync | Dispatch → submission | GPU completion → presentation | Dispatch → presentation | Under 10 ms |
@@ -33,10 +35,10 @@ Each row pools 48 keys. Times are median / p95 in ms, excluding hardware input a
 | New Task | On | 3.58 / 5.92 | 21.96 / 23.72 | 27.58 / 31.09 | 0/48 |
 | New Task | Off | 2.87 / 7.18 | 3.90 / 21.73 | 11.32 / 26.44 | 17/48 |
 
-- **The wait persisted without older frames pending.** With sync on, 36 of 96 keys had no
+- **Older presentations did not explain the full wait.** With sync on, 36 of 96 keys had no
   older frame observed presenting after GPU completion. Their median remaining wait
   was 21.79 ms, versus 23.33 ms for the other 60. The probe cannot see inside WindowServer.
-- **Fixed settings reproduced the difference.** With 32 keys per field per setting,
+- **Fixed settings reproduced the difference.** In two more runs (32 keys per field, one run per setting),
   median GPU-to-presentation fell from 23.23 to 4.59 ms in Terminal and from 23.34 to
   3.36 ms in New Task. Switching sync mid-run was unnecessary to see the effect.
 - **Early drawing left much of the tail.** Repeating both orders with prefetch and
@@ -50,11 +52,11 @@ Each row pools 48 keys. Times are median / p95 in ms, excluding hardware input a
 The [standalone comparison](#comparing-display-sync) also showed a long wait without GPUI.
 Across four runs on the built-in display (120 Hz maximum), median GPU-to-presentation
 ranged from 19.65 to 20.53 ms with sync on and 4.42 to 15.90 ms with sync off.
-Keep both orders and the raw samples. A single run can overstate the gain.
+Save the standalone CSVs for both orders. A single run can overstate the gain.
 
 Next, repeat both settings in a focused ProMotion window on the same display and power
 source. Inspect scrolling for tearing and record actual presentation intervals.
-The background probe simulated only the active keepalive rule. Separately, split the
+Separately, split the
 terminal's roughly 8 ms before submission into PTY echo, scheduling and rendering.
 
 ## Landing order
