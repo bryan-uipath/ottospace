@@ -32,7 +32,6 @@ pub enum Feature {
     Routines,
     PlaceBox,
     AxMode,
-    CommentAnywhere,
     TaskNames,
     PaneTabs,
     TaskSummaries,
@@ -57,11 +56,10 @@ pub enum Feature {
 }
 
 /// Every flag, in the order the docs and the palette list them.
-pub const ALL: [Feature; 25] = [
+pub const ALL: [Feature; 24] = [
     Feature::Routines,
     Feature::PlaceBox,
     Feature::AxMode,
-    Feature::CommentAnywhere,
     Feature::TaskNames,
     Feature::PaneTabs,
     Feature::TaskSummaries,
@@ -110,6 +108,7 @@ pub const RETIRED: &[&str] = &[
     "city_kinds",
     "city_goto",
     "web_conversation",
+    "comment_anywhere",
     "skills",
 ];
 
@@ -126,7 +125,6 @@ impl Feature {
             Feature::Routines => "routines",
             Feature::PlaceBox => "place_box",
             Feature::AxMode => "ax_mode",
-            Feature::CommentAnywhere => "comment_anywhere",
             Feature::TaskNames => "task_names",
             Feature::PaneTabs => "pane_tabs",
             Feature::TaskSummaries => "task_summaries",
@@ -165,7 +163,6 @@ impl Feature {
             Feature::Routines
             | Feature::PlaceBox
             | Feature::AxMode
-            | Feature::CommentAnywhere
             | Feature::TaskNames
             | Feature::PaneTabs
             | Feature::TaskSummaries
@@ -192,7 +189,6 @@ impl Feature {
             Feature::Routines => "Routines",
             Feature::PlaceBox => "New task in an empty place",
             Feature::AxMode => "Fuller accessibility trees",
-            Feature::CommentAnywhere => "Comment anywhere",
             Feature::TaskNames => "Short task names",
             Feature::PaneTabs => "Tabs in panes",
             Feature::TaskSummaries => "Task summaries",
@@ -233,9 +229,6 @@ impl Feature {
             }
             Feature::AxMode => {
                 "While you are in sneak mode on an Electron or Chromium app's pane, ottospace asks the app for its full accessibility tree, and turns it off after"
-            }
-            Feature::CommentAnywhere => {
-                "Pick a block of any window on screen by its accessibility tree (the top bar's comment button), and file it as a task, or add it to a conversation's message (its composer's comment button)"
             }
             Feature::TaskNames => {
                 "A task whose title is too long for its row is named in a few words by your claude (the briefer: agents/briefer.md, else summarize.model, haiku by default), its card keeps the title; a task that needs you says what under its row, from its agent's last reply"
@@ -313,7 +306,6 @@ impl Feature {
             Feature::Routines => "feature off: routines",
             Feature::PlaceBox => "feature off: place_box",
             Feature::AxMode => "feature off: ax_mode",
-            Feature::CommentAnywhere => "feature off: comment_anywhere",
             Feature::TaskNames => "feature off: task_names",
             Feature::PaneTabs => "feature off: pane_tabs",
             Feature::TaskSummaries => "feature off: task_summaries",
@@ -480,7 +472,6 @@ mod tests {
             .0,
             [
                 Feature::AxMode,
-                Feature::CommentAnywhere,
                 Feature::TaskNames,
                 Feature::TaskSummaries,
                 Feature::SuggestedReply,
@@ -499,7 +490,6 @@ mod tests {
             Features(vec![
                 Feature::PlaceBox,
                 Feature::AxMode,
-                Feature::CommentAnywhere,
                 Feature::TaskNames,
                 Feature::PaneTabs,
                 Feature::TaskSummaries,
@@ -531,7 +521,6 @@ mod tests {
                 .with(Feature::TaskNames, true)
                 .with(Feature::PaneTabs, true)
                 .with(Feature::TaskSummaries, true)
-                .with(Feature::CommentAnywhere, true)
                 .with(Feature::SuggestedReply, true)
                 .with(Feature::Changes, true)
                 .with(Feature::DiffComments, true)
@@ -552,7 +541,7 @@ mod tests {
                 .with(Feature::WebDevtools, true),
             Features::all()
         );
-        let list = " web_devtools,native_editing,curtain,history,ask,cookie_import,awake,desktop_tools,say_warm,later,agents,remote,parakeet,whisper,side_questions,diff_comments,changes,suggested_reply,comment_anywhere,task_summaries,pane_tabs,task_names,ax_mode,place_box,routines ";
+        let list = " web_devtools,native_editing,curtain,history,ask,cookie_import,awake,desktop_tools,say_warm,later,agents,remote,parakeet,whisper,side_questions,diff_comments,changes,suggested_reply,task_summaries,pane_tabs,task_names,ax_mode,place_box,routines ";
         assert_eq!(Features::parse_list(list).unwrap(), Features::all());
         assert_eq!(Features::parse_list("").unwrap(), Features(Vec::new()));
         assert_eq!(Features::parse_list("code_city,routines").unwrap(), Features(vec![Feature::Routines]));
@@ -593,7 +582,6 @@ mod tests {
                     ("routines", true),
                     ("place_box", true),
                     ("ax_mode", true),
-                    ("comment_anywhere", true),
                     ("task_names", true),
                     ("pane_tabs", true),
                     ("task_summaries", true),
@@ -639,7 +627,7 @@ mod tests {
         assert_eq!(wrong("routines", &yes), None);
         assert_eq!(
             wrong("bookmarks", &yes).unwrap(),
-            "\"bookmarks\" is not a feature: the features are routines, place_box, ax_mode, comment_anywhere, task_names, pane_tabs, task_summaries, suggested_reply, changes, diff_comments, side_questions, whisper, parakeet, remote, agents, later, say_warm, desktop_tools, awake, cookie_import, ask, history, curtain, native_editing, web_devtools"
+            "\"bookmarks\" is not a feature: the features are routines, place_box, ax_mode, task_names, pane_tabs, task_summaries, suggested_reply, changes, diff_comments, side_questions, whisper, parakeet, remote, agents, later, say_warm, desktop_tools, awake, cookie_import, ask, history, curtain, native_editing, web_devtools"
         );
         assert_eq!(wrong("routines", &serde_json::json!("on")).unwrap(), "\"routines\" must be true or false");
         assert!(retired("tabs", &["tabs"]).unwrap().contains("stable now") && retired("marks", RETIRED).is_some());

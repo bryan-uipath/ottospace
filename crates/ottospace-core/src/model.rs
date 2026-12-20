@@ -4397,14 +4397,6 @@ impl Action {
             Action::AxModeChecked { .. } | Action::AxModeFilled { .. } | Action::AxModeOff { .. } => {
                 Some(Feature::AxMode)
             }
-            Action::CommentStart { .. }
-            | Action::CommentPoint { .. }
-            | Action::CommentTree { .. }
-            | Action::CommentPictured { .. }
-            | Action::CommentWiden
-            | Action::CommentNarrow
-            | Action::CommentTake
-            | Action::CommentEnd => Some(Feature::CommentAnywhere),
             // Every pane's window going, a slot's or not: of no flag. Nor a new window's offer.
             Action::WindowGone { .. }
             | Action::WindowOffered { .. }
@@ -4418,6 +4410,14 @@ impl Action {
             | Action::TalkWide
             | Action::EvidenceAdd { .. }
             | Action::RestoreEvidence { .. }
+            | Action::CommentStart { .. }
+            | Action::CommentPoint { .. }
+            | Action::CommentTree { .. }
+            | Action::CommentPictured { .. }
+            | Action::CommentWiden
+            | Action::CommentNarrow
+            | Action::CommentTake
+            | Action::CommentEnd
             // The facts of a hosted window, kept with the flag off: turned on, it finds them.
             | Action::AxFacts { .. } => None,
             // Shared with workbooks (a name typed, a row's letter), or data a restore reads.
@@ -8043,7 +8043,7 @@ impl Model {
         self.settle_compose_to();
         self.settle_agent();
         self.settle_preview();
-        // Comment mode first: its end (the flag off) ends its apps' reasons in the same step.
+        // Comment mode first: its end (a draft in the bar) ends its apps' reasons in the same step.
         self.settle_comment(&mut effects);
         self.settle_ax_mode(origin, sneak_was, &mut effects);
         self.settle_images(&mut effects);

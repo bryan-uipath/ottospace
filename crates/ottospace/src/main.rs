@@ -10842,17 +10842,15 @@ Open the conversation (⌘⇧R)"
                 .child(self.controls.mark_key(format!("top:{name}"), key))
                 .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.into()))))
         };
-        // Comment mode, while its flag is on: lit while on.
-        let comment = self.on(Feature::CommentAnywhere).then(|| {
-            let tip = "Comment on any window: pick a block, file a task";
-            let lit = self.model.comment.is_some();
-            button("top-comment".into(), "icons/comment.svg", "comment".into(), tip, None, lit).on_click(cx.listener(
-                |this, _, window, cx| {
-                    this.error = this.comment_start(this.input, false, window, cx).err();
-                    cx.notify();
-                },
-            ))
-        });
+        // Comment mode: lit while on.
+        let tip = "Comment on any window: pick a block, file a task";
+        let lit = self.model.comment.is_some();
+        let comment = button("top-comment".into(), "icons/comment.svg", "comment".into(), tip, None, lit).on_click(
+            cx.listener(|this, _, window, cx| {
+                this.error = this.comment_start(this.input, false, window, cx).err();
+                cx.notify();
+            }),
+        );
         let splits = SPLITS.iter().enumerate().map(|(i, (name, icon, tip, axis))| {
             let axis = *axis;
             let pick: &dyn gpui::Action = if axis == Axis::Right { &PickPane } else { &PickPaneDown };
@@ -10883,7 +10881,7 @@ Open the conversation (⌘⇧R)"
             .flex()
             .items_center()
             .gap_1()
-            .children(comment)
+            .child(comment)
             .children(splits)
             .child(fill)
             .children(report)
@@ -12357,9 +12355,8 @@ impl Render for Workspace {
         let centre = f32::from(window.viewport_size().width) - left;
         // The chip whole only while the selected space keeps its room; else its badge alone.
         let whole = self.chip_reserve(window);
-        // The comment button and its gap, while shown.
-        let comment = if self.on(Feature::CommentAnywhere) { 32. } else { 0. };
-        let free = centre - (TRAFFIC_LIGHTS - left).max(0.) - 140. - comment - go_back::BACK_ROOM;
+        // The comment button and its gap: 32.
+        let free = centre - (TRAFFIC_LIGHTS - left).max(0.) - 140. - 32. - go_back::BACK_ROOM;
         let reserve = if whole <= free - TITLED_SPACE { whole } else { self.chip_badge().min(whole) };
         let room = free - reserve;
         // The city's live layers under this window (`city_live_layer`): the background is painted

@@ -196,7 +196,6 @@ export type Section = "tasks" | "repos" | "marks" | "calendar" | "projects" | "a
 /** A feature flag (`features` in `settings.json`). Off, its requests answer "feature off: <name>". */
 export type Feature =
   | "ax_mode"
-  | "comment_anywhere"
   | "task_names"
   | "pane_tabs"
   | "task_summaries"
@@ -2186,7 +2185,7 @@ export interface Model {
    */
   ax_mode: AxMode;
   /**
-   * Comment mode (`comment_anywhere` flag), while on: the block a click would take (its window,
+   * Comment mode, while on: the block a click would take (its window,
    * frame in global points and role, never its text) and whether the window's tree is being read.
    */
   comment: Comment | null;
