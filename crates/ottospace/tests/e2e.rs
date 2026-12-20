@@ -17826,7 +17826,10 @@ fn a_tasks_web_open_splits_its_page_in_chromium() {
     if !before["focused"].is_null() {
         assert_eq!(after["focused"], before["focused"], "the focus stays");
     }
-    assert!(after["layout"].to_string().contains(&format!("\"leaf\":{page}")), "split beside: {}", after["layout"]);
+    // Split beside, unless it would be the first pane with no one's keys anywhere: then in a tab behind.
+    let split = after["layout"].to_string().contains(&format!("\"leaf\":{page}"));
+    assert!(split || before["focused"].is_null(), "split beside: {}", after["layout"]);
+    assert_eq!(after["active"], before["active"], "the tab on show stays");
     let read = otto.wait_for("the page read", |o| {
         let reply =
             o.raw(&json!({"cmd": "app_read", "pane": page, "pass": pass, "query": "made-up opened"}).to_string());

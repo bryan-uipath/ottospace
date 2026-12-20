@@ -6901,14 +6901,18 @@ impl Model {
     /// The focused web pane (or DevTools pane), while ottospace has the keyboard and nothing over it does (a box,
     /// a menu, a text field, the week's focus editor): its page takes the keys and shows its caret.
     pub fn keyboard_web(&self) -> Option<PaneId> {
+        let id = self.focused.filter(|_| self.keys_to_pane())?;
+        matches!(self.pane(id)?.kind, Kind::Web { .. } | Kind::WebTools { .. } | Kind::Page { .. }).then_some(id)
+    }
+
+    /// Nothing but the focused pane would take a key: no mode, field, box or menu holds it.
+    pub(crate) fn keys_to_pane(&self) -> bool {
         // An open text field (the slot dialog's title words, a mark's name) has the keys.
         let free = self.mode() == Mode::Normal
             && !self.holds_keyboard()
             && self.focus_edit.is_none()
             && self.field().is_none();
-        let menu = self.row_menu().is_some() || self.agent.menu.is_some();
-        let id = self.focused.filter(|_| free && !menu)?;
-        matches!(self.pane(id)?.kind, Kind::Web { .. } | Kind::WebTools { .. } | Kind::Page { .. }).then_some(id)
+        free && self.row_menu().is_none() && self.agent.menu.is_none()
     }
 
     /// The new-task box, the picker, the key reference, visual mode, sneak mode or the quit
@@ -18817,7 +18821,18 @@ mod tests {
         let action = Action::WebOpen { task: other, url: "https://example.com/".into(), profile: None };
         m.update(action.sent_by(Origin::Socket));
         let page = m.agent.opened.iter().find(|(_, t)| **t == other).map(|(p, _)| *p);
-        assert_eq!((m.focused, m.talk.as_ref().map(|t| t.keys)), (page, keys));
+        assert_eq!(m.talk.as_ref().map(|t| t.keys), keys);
+        assert!(page.is_some() && m.keyboard_web().is_none());
+        // No one's keys anywhere (its conversation collapsed, no pane): behind, the keyboard to no page.
+        let third = add_task(&mut m, "pay", State::Triaged);
+        m.update(Action::SpaceOpen { space: task_space(third) });
+        m.talk = None;
+        let active = m.active;
+        let action = Action::WebOpen { task: third, url: "https://example.com/".into(), profile: None };
+        m.update(action.sent_by(Origin::Socket));
+        let page = m.agent.opened.iter().find(|(_, t)| **t == third).map(|(p, _)| *p);
+        assert!(page.is_some());
+        assert_eq!((m.keyboard_web(), m.focused, m.active), (None, None, active));
     }
 
     /// Rules the first read cannot take (a wrong value, or another key wrong) still cap: unreadable,

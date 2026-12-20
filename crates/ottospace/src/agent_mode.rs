@@ -599,6 +599,10 @@ impl Workspace {
                 if this.caller(pass.as_ref()) != Caller::Task(task) {
                     return control::error("your task's agent ended meanwhile: nothing opened");
                 }
+                // `web_go_loopback` may have changed during the lookup.
+                if let Err(why) = ottospace_core::ax_web::agent_address(&url, loopback()) {
+                    return control::error(why);
+                }
                 let before: Vec<PaneId> = this.model.agent.opened.keys().copied().collect();
                 let action = Action::WebOpen { task, url, profile };
                 this.dispatch(action, Origin::Socket, window, cx);

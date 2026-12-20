@@ -383,9 +383,15 @@ impl Model {
             }
             // On show: a split beside its conversation, as `open_file`'s; the keyboard stays where it was.
             // Not `open`: it would take the keyboard, end a mode or fill an empty pane.
+            // A first pane no one's keys are in would take them: in a tab behind instead.
+            Some(super::spaces::Place::Shown(None)) if self.focused.is_none() && self.keys_to_pane() => {
+                let at = self.push_tab_behind(self.task_space(task));
+                self.open_in_background(at, kind, right, None, false, effects)
+            }
             Some(super::spaces::Place::Shown(from)) => {
                 let was = self.focused;
-                let id = self.add(kind, from, right);
+                // Beside its conversation, else the focused pane (as `open_page`): never the whole tab.
+                let id = self.add(kind, from.or(was), right);
                 // A tab's first pane must be focused; the conversation keeps the keyboard (`talk.keys`).
                 self.focused = was.or(Some(id));
                 effects.push(Effect::Opened(id));
