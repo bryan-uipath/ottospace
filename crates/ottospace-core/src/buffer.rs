@@ -5,10 +5,14 @@
 
 use std::ops::Range;
 
-use unicode_segmentation::UnicodeSegmentation;
+use crate::edit;
 
-/// Bytes of undo kept, removed and inserted text both counted. The oldest steps go first.
+/// Bytes of undo kept, removed and inserted text both counted. The oldest steps go first. Small
+/// in tests, so the property test drops steps.
+#[cfg(not(test))]
 const HISTORY: usize = 8 << 20;
+#[cfg(test)]
+const HISTORY: usize = 300;
 
 /// One change: at `at`, `removed` gave way to `inserted`.
 #[derive(Clone, Debug, PartialEq)]
@@ -42,8 +46,12 @@ pub struct Buffer {
     /// Changes join the last step until `seal`.
     open: bool,
     next_id: u64,
-    /// The top undo step's id when saved; 0 before any step.
+    /// The top undo step's id when saved; the history's floor before any step.
     saved: u64,
+    /// The last step dropped past `HISTORY`: with none above it, the text is as that step left it.
+    floor: u64,
+    /// `undo`'s bytes, as `trim` counts them.
+    kept: usize,
 }
 
 impl Buffer {
@@ -57,6 +65,8 @@ impl Buffer {
             open: false,
             next_id: 1,
             saved: 0,
+            floor: 0,
+            kept: 0,
         };
         buffer.starts = starts(&buffer.text);
         buffer
@@ -94,30 +104,43 @@ impl Buffer {
         if byte >= self.text.len() {
             return self.text.len();
         }
-        // Only the cursor's line is walked: a line break always ends a cluster.
+        // Walked from the line's start, not the text's: a line break always ends a cluster.
         let start = self.line_start(self.line_of(byte));
-        let line = &self.text[start..];
-        start + line.grapheme_indices(true).map(|(i, _)| i).take_while(|i| start + i <= byte).last().unwrap_or(0)
+        start + edit::snap(&self.text[start..], byte - start)
     }
 
     /// The nearest grapheme boundary at or after `byte`.
     fn snap_up(&self, byte: usize) -> usize {
-        let before = self.snap(byte);
-        if before >= byte.min(self.text.len()) {
-            return before;
+        if byte >= self.text.len() {
+            return self.text.len();
         }
-        self.text[before..].graphemes(true).next().map_or(self.text.len(), |g| before + g.len())
+        let start = self.line_start(self.line_of(byte));
+        start + edit::snap_up(&self.text[start..], byte - start)
     }
 
-    /// Puts `text` in place of `range` (widened to whole graphemes, cut to the text) and returns
-    /// where it now is. Joins the open undo step, or starts one.
+    /// `len` bytes from `at`, widened to whole graphemes: a change may join a cluster (an accent
+    /// after a letter, `\n` after `\r`). Empty stays empty, at the cluster's start.
+    fn landed(&self, at: usize, len: usize) -> Range<usize> {
+        let start = self.snap(at);
+        start..if len == 0 { start } else { self.snap_up(at + len) }
+    }
+
+    fn top(&self) -> u64 {
+        self.undo.last().map_or(self.floor, |step| step.id)
+    }
+
+    /// Puts `text` in place of `range` (widened to whole graphemes, cut to the text; an empty
+    /// one inserts at its cluster's start) and returns where it now is. Joins the open undo step,
+    /// or starts one.
     pub fn replace(&mut self, range: Range<usize>, text: &str) -> Range<usize> {
         let start = self.snap(range.start.min(range.end));
-        let end = self.snap_up(range.start.max(range.end));
+        let end = if range.start == range.end { start } else { self.snap_up(range.start.max(range.end)) };
         if start == end && text.is_empty() {
             return start..start;
         }
-        let removed = self.put(start, end, text);
+        let removed = self.text[start..end].to_string();
+        self.put(start, end, text);
+        self.kept += removed.len() + text.len();
         if !self.open || self.undo.is_empty() {
             let id = self.next_id;
             self.next_id += 1;
@@ -129,7 +152,7 @@ impl Buffer {
         }
         self.redo.clear();
         self.trim();
-        start..start + text.len()
+        self.landed(start, text.len())
     }
 
     /// Ends the open undo step: the next change starts another.
@@ -142,65 +165,61 @@ impl Buffer {
     pub fn undo(&mut self) -> Option<Range<usize>> {
         let step = self.undo.pop()?;
         self.open = false;
-        let mut at = 0..0;
+        self.kept -= step.bytes();
+        let mut at = (0, 0);
         for c in step.changes.iter().rev() {
             self.put(c.at, c.at + c.inserted.len(), &c.removed);
-            at = c.at..c.at + c.removed.len();
+            at = (c.at, c.removed.len());
         }
         self.redo.push(step);
-        Some(at)
+        Some(self.landed(at.0, at.1))
     }
 
     /// Does again the last step undone; returns where its last change now is, for the cursor.
     pub fn redo(&mut self) -> Option<Range<usize>> {
         let step = self.redo.pop()?;
         self.open = false;
-        let mut at = 0..0;
+        self.kept += step.bytes();
+        let mut at = (0, 0);
         for c in &step.changes {
             self.put(c.at, c.at + c.removed.len(), &c.inserted);
-            at = c.at..c.at + c.inserted.len();
+            at = (c.at, c.inserted.len());
         }
         self.undo.push(step);
-        Some(at)
+        Some(self.landed(at.0, at.1))
     }
 
     /// The text as it is now was written to the file.
     pub fn mark_saved(&mut self) {
         self.open = false;
-        self.saved = self.undo.last().map_or(0, |step| step.id);
+        self.saved = self.top();
     }
 
     /// Differs from what was last read or saved, as far as undo knows: typing a letter and
     /// deleting it is two steps, and dirty.
     pub fn dirty(&self) -> bool {
-        self.saved != self.undo.last().map_or(0, |step| step.id)
+        self.saved != self.top()
     }
 
-    /// Swaps `start..end` for `text`, keeps `starts`, and returns what was there.
-    fn put(&mut self, start: usize, end: usize, text: &str) -> String {
-        let removed = self.text[start..end].to_string();
+    /// Swaps `start..end` for `text` and keeps `starts`: lines that started inside the old span
+    /// go, the new text's are added, those after shift.
+    fn put(&mut self, start: usize, end: usize, text: &str) {
         self.text.replace_range(start..end, text);
-        // Lines from the one `start` is on are found again; those after shift.
         let first = self.line_of(start);
         let after = self.starts.partition_point(|s| *s <= end);
-        let shift = |s: usize| s + text.len() - (end - start);
-        let found = self.text[self.starts[first]..start + text.len()]
-            .match_indices('\n')
-            .map(|(i, _)| self.starts[first] + i + 1);
-        let tail: Vec<usize> = self.starts[after..].iter().map(|s| shift(*s)).collect();
-        let new: Vec<usize> = found.collect();
+        let tail: Vec<usize> = self.starts[after..].iter().map(|s| s + text.len() - (end - start)).collect();
         self.starts.truncate(first + 1);
-        self.starts.extend(new);
+        self.starts.extend(text.match_indices('\n').map(|(i, _)| start + i + 1));
         self.starts.extend(tail);
-        removed
     }
 
-    /// Drops the oldest steps past `HISTORY`. The newest stays, however large.
+    /// Drops the oldest steps past `HISTORY`. The newest stays, however large: a whole 5 MB
+    /// file replaced is one step of 10 MB.
     fn trim(&mut self) {
-        let mut total: usize = self.undo.iter().chain(&self.redo).map(Step::bytes).sum();
         let mut drop = 0;
-        while total > HISTORY && drop + 1 < self.undo.len() {
-            total -= self.undo[drop].bytes();
+        while self.kept > HISTORY && drop + 1 < self.undo.len() {
+            self.kept -= self.undo[drop].bytes();
+            self.floor = self.undo[drop].id;
             drop += 1;
         }
         self.undo.drain(..drop);
@@ -235,6 +254,15 @@ mod tests {
         assert_eq!(b.replace(2..3, "x"), 1..2);
         assert_eq!(b.text(), "axb");
         assert_eq!(b.snap(99), 3);
+        // Inside a cluster, an empty range inserts before it and deletes nothing.
+        let mut b = Buffer::new("a\r\nb");
+        assert_eq!(b.replace(2..2, "x"), 1..2);
+        assert_eq!(b.text(), "ax\r\nb");
+        // What lands joins a cluster: the range covers all of it, the caret never inside.
+        let mut b = Buffer::new("\rx\n");
+        assert_eq!((b.replace(1..2, ""), b.text()), (0..0, "\r\n"));
+        let mut b = Buffer::new("ab");
+        assert_eq!(b.replace(1..1, "\u{301}"), 0..3);
     }
 
     #[test]
@@ -290,6 +318,8 @@ mod tests {
         assert_eq!(b.undo().map(|r| r.len()), Some(0));
         assert_eq!(b.text(), "a");
         assert_eq!(b.undo(), None);
+        // "a" was never saved: the step that typed it is gone, but the text still differs.
+        assert!(b.dirty());
     }
 
     #[derive(Clone, Debug)]
@@ -320,8 +350,11 @@ mod tests {
                     if b.redo.is_empty() {
                         undone.clear();
                     }
-                    if b.text().get(at.clone()) != Some(text.as_str()) {
-                        return Err(format!("step {n}: {text:?} not at {at:?}"));
+                    if !b.text().get(at.clone()).is_some_and(|got| got.contains(text.as_str())) {
+                        return Err(format!("step {n}: {text:?} not in {at:?}"));
+                    }
+                    if b.snap(at.start) != at.start || b.snap(at.end) != at.end {
+                        return Err(format!("step {n}: {at:?} splits a cluster of {:?}", b.text()));
                     }
                 }
                 Op::Seal => b.seal(),
@@ -348,6 +381,12 @@ mod tests {
                     saved = b.text().to_string();
                 }
             }
+            // Steps dropped past the cap can no longer be undone.
+            let dropped = before.len().saturating_sub(b.undo.len());
+            before.drain(..dropped);
+            if b.kept != b.undo.iter().map(Step::bytes).sum::<usize>() {
+                return Err(format!("step {n}: kept {} bytes", b.kept));
+            }
             if b.starts != starts(b.text()) {
                 return Err(format!("step {n}: line starts {:?} for {:?}", b.starts, b.text()));
             }
@@ -355,9 +394,9 @@ mod tests {
                 return Err(format!("step {n}: clean, but {:?} is not the saved {saved:?}", b.text()));
             }
         }
-        // Everything undone: the text as read.
+        // Everything undone: the text as read, unless steps were dropped.
         while b.undo().is_some() {}
-        if b.text() != start {
+        if b.floor == 0 && b.text() != start {
             return Err(format!("all undone: {:?}, not {start:?}", b.text()));
         }
         Ok(())
