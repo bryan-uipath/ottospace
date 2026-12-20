@@ -198,15 +198,27 @@ impl Workspace {
                         self.dictate_later(Action::DictateHeard { id: id.clone(), settled, volatile }, window, cx);
                     }
                 }
+                // Nothing kept (a cancel): closed at once, not after a model's load.
+                let dropped = self.model.dictation.as_ref().is_some_and(|on| on.id == *id && !on.keep);
                 // Still opening: nothing heard from now is kept, and its end closes it (`dictate_opened`).
                 if let Some(Sound::Starting(starting, stop)) = &self.dictate_sound
                     && starting == id
                 {
                     stop.store(true, Ordering::Relaxed);
-                    self.dictate_open_late(id.clone(), window, cx);
-                    return;
+                    if !dropped {
+                        self.dictate_open_late(id.clone(), window, cx);
+                        return;
+                    }
                 }
                 match self.dictate_sound.take() {
+                    Some(Sound::Open(live)) if live.id == *id && dropped => {
+                        drop(live.close(cx));
+                        self.dictate_ears = None;
+                        self.dictate_later(Action::DictateClosed { id: id.clone() }, window, cx);
+                    }
+                    Some(Sound::Starting(starting, _)) if starting == *id => {
+                        self.dictate_later(Action::DictateClosed { id: id.clone() }, window, cx);
+                    }
                     // The recogniser's last words, then the close (`dictate_take`).
                     Some(Sound::Open(live)) if live.id == *id => self.dictate_closing(live, window, cx),
                     other => {
@@ -299,14 +311,13 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Stopped while the mic opens: still opening after `OPEN_WAIT`, closed, saying so. Its open,
-    /// if it ever ends, finds it let go of (`dictate_opened`).
+    /// Stopped while the mic opens: still opening after `OPEN_WAIT` (macOS's permission question),
+    /// closed, nothing heard. Its open, if it ever ends, finds it let go of (`dictate_opened`).
     fn dictate_open_late(&mut self, id: String, window: &Window, cx: &mut Context<Self>) {
         cx.spawn_in(window, async move |this, cx| {
             cx.background_executor().timer(OPEN_WAIT).await;
             let _ = this.update_in(cx, |this, window, cx| {
                 if this.dictate_sound.take_if(|sound| matches!(sound, Sound::Starting(s, _) if *s == id)).is_some() {
-                    this.error = Some("the microphone did not open in time: dictate again".into());
                     this.dispatch(Action::DictateClosed { id }, Origin::System, window, cx);
                     cx.notify();
                 }
@@ -315,18 +326,20 @@ impl Workspace {
         .detach();
     }
 
-    /// Closes `live`; its words wait for the recogniser's last, at most `CLOSE_WAIT` once it is
-    /// made (a cold model's load is bounded, `dictate_live::hear`).
+    /// Closes `live`; its words wait for the recogniser's last: at most `CLOSE_WAIT` after it is
+    /// made (a cold model's load, at most `LOAD_WAIT`), and as long again as what it heard meanwhile.
     fn dictate_closing(&mut self, live: LiveMic, window: &Window, cx: &mut Context<Self>) {
         let closing = live.close(cx);
         let id = closing.id.clone();
-        let making = closing.making.on.clone();
+        let making = closing.making.clone();
         self.dictate_sound = Some(Sound::Closing(closing));
         cx.spawn_in(window, async move |this, cx| {
-            while making.load(Ordering::Relaxed) {
+            let until = Instant::now() + dictate_live::LOAD_WAIT;
+            while making.on.load(Ordering::Relaxed) && Instant::now() < until {
                 cx.background_executor().timer(Duration::from_millis(100)).await;
             }
-            cx.background_executor().timer(CLOSE_WAIT).await;
+            // A backlog fed after the close is decoded whole: its time too.
+            cx.background_executor().timer(CLOSE_WAIT + making.backlog()).await;
             let _ = this.update_in(cx, |this, window, cx| {
                 // Still waiting on that one: closed now, the words heard so far kept.
                 if let Some(Sound::Closing(closing)) =

@@ -17,7 +17,7 @@ const LEVEL_EVERY_MS: u64 = 50;
 /// How long a start waits for the system's answer about the model.
 const INSTALL_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
 /// How long a cold Whisper or Parakeet model may load, the mic open and heard meanwhile.
-const LOAD_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
+pub(crate) const LOAD_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 /// Why an open let go of before it finished says nothing: the user's own stop.
 pub(crate) const STOPPED: &str = "stopped while opening";
 
@@ -54,9 +54,16 @@ impl Closing {
 pub(crate) struct Making {
     pub(crate) on: Arc<AtomicBool>,
     model: Option<&'static str>,
+    /// What the mic heard before a recogniser made after the close, in ms (`hear`).
+    backlog_ms: Arc<AtomicU64>,
 }
 
 impl Making {
+    /// The sound a recogniser made after the close was fed at once, at most `LOAD_WAIT`'s worth.
+    pub(crate) fn backlog(&self) -> std::time::Duration {
+        std::time::Duration::from_millis(self.backlog_ms.load(Ordering::Relaxed)).min(LOAD_WAIT)
+    }
+
     /// The model loading, while it does: `Parakeet`.
     pub(crate) fn loading(&self) -> Option<&'static str> {
         self.model.filter(|_| self.on.load(Ordering::Relaxed))
@@ -172,21 +179,21 @@ impl LiveMic {
         };
         // A cold model loads for seconds: the mic hears meanwhile, its samples kept for the recogniser.
         let model = ear.files().filter(|_| ear.cold()).map(|files| files.name);
-        let making = Making { on: Arc::new(AtomicBool::new(true)), model };
+        let making = Making { on: Arc::new(AtomicBool::new(true)), model, backlog_ms: Arc::default() };
         let closed = Arc::new(AtomicBool::new(false));
         let (rate, fed_to, closed_to, made, failed) =
-            (mic.rate, fed.clone(), closed.clone(), making.on.clone(), taken.clone());
+            (mic.rate, fed.clone(), closed.clone(), making.clone(), taken.clone());
         std::thread::Builder::new()
             .name("dictate-ear".into())
             .spawn(move || {
-                if let Err(why) = hear(ear, rate, heard, &fed_to, &closed_to)
+                if let Err(why) = hear(ear, rate, heard, &fed_to, &closed_to, &made.backlog_ms)
                     && let Ok(mut taken) = failed.lock()
                 {
                     // No recogniser: nothing more comes.
                     taken.failed = Some(why);
                     taken.finished = true;
                 }
-                made.store(false, Ordering::Relaxed);
+                made.on.store(false, Ordering::Relaxed);
                 ottospace_mac::wake::post();
             })
             .map_err(|why| format!("the recogniser's thread did not start: {why}"))?;
@@ -230,6 +237,7 @@ fn hear(
     heard: impl Fn(speech::Heard) + Send + Sync + 'static,
     fed: &Mutex<Fed>,
     closed: &AtomicBool,
+    backlog_ms: &AtomicU64,
 ) -> Result<(), String> {
     if let Some(files) = ear.files().filter(|_| ear.cold()) {
         let late = format!("the {} model took too long to load: dictate again in a moment", files.name);
@@ -239,6 +247,9 @@ fn hear(
     let mut fed = fed.lock().map_err(|_| "the microphone's lock is poisoned".to_string())?;
     if let Fed::Waiting(waiting) = std::mem::replace(&mut *fed, Fed::Waiting(Vec::new())) {
         recogniser.feed(&waiting);
+        if closed.load(Ordering::Relaxed) {
+            backlog_ms.store((waiting.len() as f64 * 1000. / rate) as u64, Ordering::Relaxed);
+        }
     }
     if !closed.load(Ordering::Relaxed) {
         *fed = Fed::To(recogniser);
@@ -253,7 +264,10 @@ fn within(
     late: String,
 ) -> Result<(), String> {
     let (send, answer) = std::sync::mpsc::channel();
-    std::thread::spawn(move || drop(send.send(load())));
+    std::thread::Builder::new()
+        .name("dictate-load".into())
+        .spawn(move || drop(send.send(load())))
+        .map_err(|why| format!("the model's thread did not start: {why}"))?;
     answer.recv_timeout(wait).unwrap_or(Err(late))
 }
 

@@ -144,13 +144,21 @@ pub(crate) fn loaded(model: Model) -> bool {
 
 /// Loads `model` and keeps it. Waits: off the main thread.
 pub(crate) fn warm(model: Model) -> Result<(), String> {
-    context(model).map(drop)
+    // Counted: a quit meanwhile waits for it, at most its deadline.
+    WORKERS.fetch_add(1, Ordering::SeqCst);
+    let warmed = context(model).map(drop);
+    WORKERS.fetch_sub(1, Ordering::SeqCst);
+    warmed
 }
 
 fn context(model: Model) -> Result<Arc<WhisperContext>, String> {
     let mut loaded = LOADED.lock().map_err(|_| "the whisper model's lock is poisoned".to_string())?;
     if let Some((_, context)) = loaded.as_ref().filter(|(name, _)| *name == model.name) {
         return Ok(context.clone());
+    }
+    // Quitting: no load after `quit` freed the model (ggml's Metal device aborts at exit while one holds it).
+    if CLOSING.load(Ordering::SeqCst) {
+        return Err("ottospace is quitting".into());
     }
     // whisper.cpp's own lines go nowhere: not the terminal, not the unified log.
     whisper_rs::install_logging_hooks();
