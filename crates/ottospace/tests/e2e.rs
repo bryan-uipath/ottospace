@@ -4799,6 +4799,7 @@ esac
     assert_eq!((&filed["text"], &filed["decision"]["repo"]), (&json!("fix the login"), &json!("app")), "{filed}");
     let task = filed["task"].as_u64().unwrap();
     assert_eq!((&filed["show"]["action"], &filed["show"]["title"]), (&json!("new_task"), &json!("Fix the login")));
+    assert_eq!(filed["show"]["trust"], "send", "the core's trust, for the phone's tag: {filed}");
     // As said, not as the router wrote it back.
     otto.wait_for("the agent asked the task", |_| {
         (stdin().contains("fix the login") && !stdin().contains("Fix the login.")).then_some(())
@@ -4880,7 +4881,11 @@ esac
     // Put off: the task looked at, snoozed at once.
     let (status, put) = device.post("say", &json!({"text": "snooze this for an hour", "context": looking})).unwrap();
     assert_eq!((status, &put["did"], &put["task"]), (200, &json!("snooze"), &json!(task)), "{put}");
-    assert_eq!(put["show"]["text"], "snooze for 1 hour", "{put}");
+    assert_eq!(
+        (&put["show"]["text"], &put["show"]["trust"]),
+        (&json!("snooze for 1 hour"), &json!("arrange")),
+        "{put}"
+    );
     println!("POST say (go on with it)\n{asked}\nPOST say (snooze this for an hour)\n{put}");
     let list = otto.call(json!({"cmd": "state"}))["state"]["tasks"]["list"].clone();
     let row = list.as_array().unwrap().iter().find(|t| t["id"] == task).cloned().unwrap_or_default();

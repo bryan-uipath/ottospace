@@ -607,7 +607,8 @@ custom headers.
   `context.task`, or a new task titled in their words, whose text says what they said:
   `same_words`, `of_words`). Words the router wrote, and a
   message to any other task, are a proposal (`did: "none"`): the reply's `show` says the action,
-  the task and its title, the exact text, and the request (`route`, `body`) that carries it out;
+  the task and its title, the exact text, the request (`route`, `body`) that carries it out, and its
+  `trust` (`send`, `arrange`, or null for words shown alone: the core's `Trust::of`, never the router's);
   the device shows it, holds it (its own cancel window), and sends it itself. A `reply` is words
   to show (a summary), nothing done, for a device with `read`. A title with a tag in it is
   refused (the line's last tag would outrank the checked field). The reply's `text` passes the
@@ -950,6 +951,14 @@ paired channel it would weaken.
   Changes (`changes`, a file's diff) and its Terminal (`workspace`, pushed screens; typing only with
   `control`); a new task with a repository (`POST tasks`). Controls a grant does not cover are not
   drawn.
+- **The dispatcher** (`#/say`, Home's dock: tap for words, hold to talk where the browser gives a
+  microphone): the slip is the whole screen. **Heard** shows once the Mac has written the clip down
+  (the page hears nothing itself), then the open tasks as chips (three and `+N`, the one it went to
+  lit; a device without `read` sees how many, never titles), **Will do** or **Did** with the trust
+  tag (`arrange` says `on the Mac`), a held proposal's exact words with Send (its `route` and
+  `body`), Edit (the words into that task's composer) and Drop under the thumb, a reply's words, an
+  ask's choices (a pick says it again, that task looked at), and the **Outcome**, sealed. No Undo:
+  the transport has no route to take a message, task or snooze back.
 - **Live.** The WebSocket (`events`) from the snapshot's `seq` and `epoch`; a view reads again the
   topics it shows (a terminal's `terminal/<pane>` too, for long polls). A socket that never
   upgrades (no hello in 5 s) falls back to long polls of `changes`; one that dropped after its
@@ -961,7 +970,7 @@ paired channel it would weaken.
 
 **Not possible on plain `http://` from another device** (not a secure context): the microphone
 (`getUserMedia`, so no clip for `voice` or `say`: the phone keyboard's own dictation types into
-the box instead), a service worker (no offline page) and Web Push (no notification while the page
+the box instead; the hold-to-talk button shows only in a secure context: loopback, or HTTPS), a service worker (no offline page) and Web Push (no notification while the page
 is closed). A tailnet's HTTPS (`tailscale serve`) would make it a secure context; later.
 
 **Tests.** `route.rs` (the page's paths, its token, its methods); the loopback test
