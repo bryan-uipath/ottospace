@@ -414,8 +414,8 @@ pub fn scrubbed(text: &str) -> String {
         out.push_str(host.rsplit_once('@').map_or(host, |(_, host)| host));
         let path = tail[host_end..].split(['?', '#']).next().unwrap_or_default();
         // Another address in its path (`'https://a/x','https://b/y'`): scrubbed from its scheme on.
-        // A `://` with no scheme before it (`/a/://x?k=v`) is path, not an address.
-        let next = path.find("://").and_then(|mark| {
+        // The first `://` with a scheme before it; one without (`/a/://x`) is path, not an address.
+        let next = path.match_indices("://").find_map(|(mark, _)| {
             let scheme = path[..mark].rfind(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.')));
             Some(scheme.map_or(0, |i| i + 1)).filter(|&at| at < mark)
         });
@@ -603,6 +603,8 @@ mod tests {
         let two = "'https://made.up/x','https://u:secret@made.up/y?k=secret'";
         assert_eq!(scrubbed(two), "'https://made.up/x','https://made.up/y");
         assert_eq!(scrubbed("https://made.up/a/://x?k=secret"), "https://made.up/a/://x");
+        let both = "https://made.up/a/://b,'https://u:secret@made.up/y?k=secret'";
+        assert_eq!(scrubbed(both), "https://made.up/a/://b,'https://made.up/y");
         // In time order, whatever order the domains were sent again in: the newest kept.
         let at = |method: &str, t: f64, text: &str| match method {
             "Log.entryAdded" => event(method, json!({"entry": {"level": "error", "text": text, "timestamp": t}})),
