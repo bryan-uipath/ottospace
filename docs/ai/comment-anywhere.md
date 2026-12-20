@@ -59,7 +59,7 @@ Not built yet: a big text area's paragraph (§2 rule 5 of the pick design: needs
 - Only the user starts, hovers, takes and ends. A client cannot see what is under the pointer:
   the hovered block's text is never in the state, only its frame and role.
 - Read-only: no accessibility action, no mode write except the existing `ax_mode` reason rules.
-  Comment mode is one (`ax_mode::Reason::Comment`, with `ax_mode` on): an Electron or Chromium app
+  Comment mode is one (`ax_mode::Reason::Comment`): an Electron or Chromium app
   (Slack) shows one web area until asked, so each such app whose window the pointer goes over has
   its mode turned on while comment mode lasts, and off when it ends (a take or Esc); a mode already
   on is never written. Such an app is not in the state's `ax_mode` (which windows the pointer

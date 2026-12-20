@@ -195,7 +195,6 @@ export type Dir = "left" | "right" | "up" | "down";
 export type Section = "tasks" | "repos" | "marks" | "calendar" | "projects" | "agents" | "routines" | "skills" | "changes" | "history";
 /** A feature flag (`features` in `settings.json`). Off, its requests answer "feature off: <name>". */
 export type Feature =
-  | "ax_mode"
   | "task_names"
   | "pane_tabs"
   | "task_summaries"
@@ -2179,7 +2178,7 @@ export interface Model {
   /** Agent mode: each app pane's level and the task it is given to. Only the user sets a level. */
   agent_mode: AgentMode;
   /**
-   * Each app's extended accessibility mode ottospace has a reason for (`ax_mode` flag): who has it
+   * Each app's extended accessibility mode ottospace has a reason for: who has it
    * on and why. No text of any app.
    */
   ax_mode: AxMode;
