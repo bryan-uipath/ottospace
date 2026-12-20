@@ -3,17 +3,15 @@
 import argparse
 import csv
 from pathlib import Path
-import statistics
+import runpy
 import subprocess
 import tempfile
 
+pct = runpy.run_path(str(Path(__file__).with_name("chat-latency")))["pct"]
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("--csv", type=argparse.FileType("x"))
+parser.add_argument("--csv", type=Path)
 parser.add_argument("--reverse", action="store_true", help="run the four modes in reverse order")
 args = parser.parse_args()
-if args.csv:
-    writer = csv.writer(args.csv)
-    writer.writerow("mode index input callback submit present gpu shown deadline target".split())
 
 
 def report(mode, rows):
@@ -23,8 +21,8 @@ def report(mode, rows):
         raise SystemExit(f"{mode}: no visible samples")
 
     def duration(start, end):
-        values = sorted(1000 * (r[end] - r[start]) for r in shown)
-        return f"{statistics.median(values):5.2f}/{values[int(.95 * len(values))]:5.2f}"
+        values = [1000 * (r[end] - r[start]) for r in shown]
+        return f"{pct(values, .5):5.2f}/{pct(values, .95):5.2f}"
 
     late = sum(r[4] >= r[7] for r in samples)
     missed = sum(r[6] > r[8] + .001 for r in shown)
@@ -38,12 +36,22 @@ with tempfile.TemporaryDirectory() as work:
     subprocess.run(["xcrun", "clang", "-fobjc-arc", "-O2", "-Wall", "-mmacosx-version-min=14",
                     "-framework", "AppKit", "-framework", "Metal", "-framework", "QuartzCore",
                     str(Path(__file__).with_suffix(".m")), "-o", binary], check=True)
+    if args.csv:
+        output_file = args.csv.open("x")
+        writer = csv.writer(output_file)
+        writer.writerow("mode index input callback submit present gpu shown deadline target".split())
     print("mode     shown    input→shown  GPU→shown    input→draw   late  miss  (p50/p95 ms)")
     modes = ("direct", "display", "1", "2")
     for mode in reversed(modes) if args.reverse else modes:
-        result = subprocess.run([binary, mode], check=True, stdout=subprocess.PIPE,
-                                text=True, timeout=25)
-        rows = [list(map(float, line.split(","))) for line in result.stdout.splitlines()]
+        try:
+            result = subprocess.run([binary, mode], stdout=subprocess.PIPE, timeout=25)
+            output, status = result.stdout, result.returncode
+        except subprocess.TimeoutExpired as error:
+            output, status = error.stdout or b"", "timeout"
+        rows = [list(map(float, line.split(b","))) for line in output.splitlines() if line.count(b",") == 8]
         if args.csv:
             writer.writerows([[mode, *r] for r in rows])
+            output_file.flush()
+        if status or len(rows) != 68:
+            raise SystemExit(f"{mode} stopped after {len(rows)} submissions ({status})")
         report(mode, rows)

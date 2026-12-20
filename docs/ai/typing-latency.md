@@ -42,7 +42,7 @@ GPUI_MAC_PREFETCH=1 scripts/typing-latency --loaded --native-editing --keys 24 -
 GPUI_MAC_PREFETCH=1 GPUI_MAC_EARLY_DRAW=1 scripts/typing-latency --loaded --native-editing --keys 24 --no-record
 ```
 
-Set `GPUI_MAC_SKIP_CLEAN=1` before launch to skip the one-second active-window keepalive independently. Dirty frames, required presents and retries still run. This may let a variable-refresh display slow down. The background typing harness does not normally exercise the active keepalive. Compare the flag in a focused window too.
+Set `GPUI_MAC_SKIP_CLEAN=1` before launch to skip the one-second active-window keepalive independently. Dirty frames and required presents still run. Both suppression modes retry a dropped latest drawable during the active keepalive interval. This may let a variable-refresh display slow down. The background typing harness does not normally exercise the active keepalive. Compare the flag in a focused window too.
 
 Prefetch moves normal drawable acquisition to a per-window worker. A cold draw waits up to 2 ms. A late result leaves the scene pending for a subsequent tick. Startup before the link and live resize still acquire synchronously. Drawable wait now measures time on the UI thread. A smaller wait alone cannot establish a faster echo.
 
@@ -52,7 +52,7 @@ The port adapts [GPUI's acquisition worker](https://github.com/zed-industries/gp
 
 ## Standalone Metal timing
 
-On macOS 14 or later, run `scripts/metal-latency --csv /tmp/metal-a.csv`, then `scripts/metal-latency --reverse --csv /tmp/metal-b.csv` with fresh filenames. The nonactivating window shows a small corner. A synthetic change alternates a clear color. The next change waits for presentation and varies its phase. Each mode discards four warmups and measures 64 updates.
+On macOS 14 or later, run `scripts/metal-latency --csv /tmp/metal-a.csv`, then `scripts/metal-latency --reverse --csv /tmp/metal-b.csv` with fresh filenames. A failed run keeps partial CSV data. A 12×12 point nonactivating window sits on the first display. The probe requests a 1400×900 point drawable at that display’s scale. A synthetic change alternates a clear color. The next change waits for presentation and varies its phase. Each mode discards four warmups and measures 64 updates.
 
 | Mode | How the probe gets a drawable |
 | --- | --- |

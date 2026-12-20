@@ -16,7 +16,10 @@
     if (!self.input) return;
     double input = self.input, callback = CACurrentMediaTime();
     id<CAMetalDrawable> drawable = update ? update.drawable : self.layer.nextDrawable;
-    if (!drawable) return;
+    if (!drawable) {
+        fprintf(stderr, "No drawable for update %d\n", self.count + 1);
+        exit(1);
+    }
     self.input = 0;
     int index = ++self.count;
     double deadline = update.targetTimestamp, target = update.targetPresentationTimestamp;
@@ -51,6 +54,7 @@
     dispatch_group_notify(done, dispatch_get_main_queue(), ^{
         printf("%d,%.9f,%.9f,%.9f,%.9f,%.9f,%.9f,%.9f,%.9f\n",
                index, input, callback, submit, present, gpu, shown, deadline, target);
+        fflush(stdout);
         if (index == 68) exit(0);
         // Vary phase across a 60 Hz interval. Only one change in flight.
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (20 + index * 7 % 17) * NSEC_PER_MSEC),
@@ -77,15 +81,12 @@ int main(int argc, const char *argv[]) {
         if (argc != 2 || (strcmp(argv[1], "1") && strcmp(argv[1], "2") &&
                           strcmp(argv[1], "display") && strcmp(argv[1], "direct"))) return 2;
         [NSApplication sharedApplication];
-        [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
+        [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
         NSScreen *screen = NSScreen.screens.firstObject;
         if (!screen) return 1;
-        // Only a narrow strip at the top of the desktop can overlap a screen.
-        for (NSScreen *other in NSScreen.screens) {
-            if (NSMaxY(other.frame) > NSMaxY(screen.frame)) screen = other;
-        }
-        NSRect bounds = screen.frame;
-        NSRect rect = NSMakeRect(NSMaxX(bounds) - 12, NSMaxY(bounds) - 12, 1400, 900);
+        // Keep the window on one display even when adjacent screens share an edge.
+        NSRect bounds = screen.visibleFrame;
+        NSRect rect = NSMakeRect(NSMaxX(bounds) - 12, NSMaxY(bounds) - 12, 12, 12);
         __attribute__((objc_precise_lifetime)) NSWindow *window = [[NSWindow alloc] initWithContentRect:rect styleMask:NSWindowStyleMaskBorderless
                                                       backing:NSBackingStoreBuffered defer:NO];
         window.ignoresMouseEvents = YES;
@@ -98,9 +99,9 @@ int main(int argc, const char *argv[]) {
         if (!probe.queue) return 1;
         window.contentView.layer = probe.layer;
         window.contentView.wantsLayer = YES;
+        [window orderFrontRegardless];
         probe.layer.contentsScale = screen.backingScaleFactor;
         probe.layer.drawableSize = CGSizeMake(1400 * screen.backingScaleFactor, 900 * screen.backingScaleFactor);
-        [window orderFrontRegardless];
 
         // Keep the delegate and link alive for the run.
         __attribute__((objc_precise_lifetime)) CAMetalDisplayLink *metal = nil;
