@@ -230,6 +230,7 @@ impl Workspace {
                     let armed = self.model.routines.armed(routine);
                     // Paused and armed: said first, also over its run's state.
                     let paused = self.model.routines.paused && armed == Armed::On;
+                    let cron = matches!(routine.trigger, Trigger::Cron { .. });
                     // Its latest run at work or needing you: its icon (the word on hover), `paused` before it.
                     let meta = match state {
                         Some(State::Running | State::NeedsYou) => {
@@ -239,15 +240,12 @@ impl Workspace {
                         }
                         _ if paused => row_meta("paused"),
                         // ◐ said in words: its next time would not fire.
-                        _ if armed == Armed::Changed && matches!(routine.trigger, Trigger::Cron { .. }) => {
-                            row_meta("changed").text_color(rgb(theme::SNEAK))
-                        }
+                        _ if armed == Armed::Changed && cron => row_meta("changed").text_color(rgb(theme::SNEAK)),
                         _ if self.model.routines.missed(routine) => {
                             row_meta(format!("missed · {}", routine.when(now))).text_color(rgb(theme::SNEAK))
                         }
                         _ => row_meta(routine.when(now)),
                     };
-                    let cron = matches!(routine.trigger, Trigger::Cron { .. });
                     // ● fires by itself, ◐ its file changed since armed (fires nothing), ○ only by ▶.
                     let (glyph, color) = match armed {
                         Armed::On => ("●", theme::ARMED),
