@@ -1643,7 +1643,7 @@ impl Model {
             Action::TalkResume { on } => {
                 let Some(subject) = shown else { return };
                 let at = match on {
-                    true => self.resume_offered(&subject).map(|resets| resets + RESUME_MARGIN_MS),
+                    true => self.resume_offered(&subject).map(|resets| resets.saturating_add(RESUME_MARGIN_MS)),
                     false if self.resuming(&subject).is_some() => None,
                     false => return,
                 };
@@ -3787,14 +3787,18 @@ pub(in crate::model) mod tests {
         assert_eq!(continued(&tick(&mut m, 1_060_000)), 1);
         assert_eq!(continued(&tick(&mut m, 1_070_000)), 0, "once");
         assert_eq!(m.resuming(&one), None);
-        // Limited again; the user writes before the reset: their message goes, the resume does not.
+        // Limited again with no reading of its own: the old one's reset is not offered.
         events(&mut m, &one, vec![Event::TurnStarted, fail()]);
+        assert_eq!(m.resume_offered(&one), None, "the last limit's reading");
+        // Limited again; the user writes before the reset: their message goes, the resume does not.
+        events(&mut m, &one, vec![Event::TurnStarted, Event::Limit { resets: Some(2_000_000) }, fail()]);
         m.update(Action::TalkResume { on: true });
+        assert!(m.resuming(&one).is_some());
         typed(&mut m, "go on");
         m.update(Action::TalkSend);
-        assert_eq!(continued(&tick(&mut m, 2_000_000)), 0, "said since");
+        assert_eq!(continued(&tick(&mut m, 2_100_000)), 0, "said since");
         // Limited again; another account: no resume on this one's reset.
-        events(&mut m, &one, vec![Event::TurnStarted, fail()]);
+        events(&mut m, &one, vec![Event::TurnStarted, Event::Limit { resets: Some(3_000_000) }, fail()]);
         m.account_switch.insert(crate::runner::RunnerId::Claude, "ja".into());
         m.update(Action::TalkResume { on: true });
         assert!(m.resuming(&one).is_some());

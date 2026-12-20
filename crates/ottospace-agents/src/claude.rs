@@ -549,7 +549,7 @@ fn limit_resets(info: &Value) -> Option<u64> {
     let windows = info["unifiedWindows"].as_object().into_iter().flat_map(|w| w.values());
     let window = windows.filter(|w| refused(w)).filter_map(|w| w["resetsAt"].as_u64()).max();
     let whole = info["resetsAt"].as_u64().filter(|_| info["status"] == "rejected");
-    window.or(whole).map(|s| s.saturating_mul(1000))
+    window.or(whole)?.checked_mul(1000)
 }
 
 /// A record no rule reads: an `Error` if it looks like one (`is_error`, an `error` field, or
@@ -947,6 +947,8 @@ mod tests {
             [Event::Limit { resets: Some(50_000) }],
             "no windows"
         );
+        let huge = json!({"status": "rejected", "resetsAt": u64::MAX / 10});
+        assert_eq!(read(huge), [Event::Limit { resets: None }], "a time no clock can hold");
         let overage =
             json!({"status": "rejected", "resetsAt": 50, "isUsingOverage": true, "overageStatus": "allowed_warning"});
         assert_eq!(read(overage), [Event::Limit { resets: None }], "overage pays");

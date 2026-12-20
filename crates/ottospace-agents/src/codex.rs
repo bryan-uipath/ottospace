@@ -337,7 +337,11 @@ impl Codex {
                 let limits = &params["rateLimits"];
                 let id = limits["limitId"].as_str().unwrap_or("").to_string();
                 self.limits.insert(id, limit_resets(limits));
-                emit.push(Event::Limit { resets: self.limits.values().flatten().max().copied() });
+                // Quotas used up with different resets: which refused the turn is not known, so none.
+                let mut refused = self.limits.values().flatten();
+                let first = refused.next().copied();
+                let resets = first.filter(|at| refused.all(|other| other == at));
+                emit.push(Event::Limit { resets });
             }
             "error" if ours => emit.push(Event::Error {
                 kind: code(&params["error"]["codexErrorInfo"], "error"),
@@ -636,11 +640,14 @@ fn answer_text(asked: &[(String, Vec<String>)], chosen: &[Chosen]) -> Result<Str
 
 /// A method as a label: `item/tool/call` → `item.tool.call`, if that is a name.
 /// When the window that refuses turns resets (ms since 1970): one used up (`usedPercent` 100), the
-/// later if both. A limit no window explains (credits) gives none. `resetsAt`: seconds.
+/// later if both. Credits used up give none: a window's reset brings no credits. `resetsAt`: seconds.
 fn limit_resets(limits: &Value) -> Option<u64> {
-    let full = |w: &&&Value| w["usedPercent"].as_u64().is_some_and(|p| p >= 100);
+    if limits["rateLimitReachedType"].as_str().is_some_and(|t| t.contains("credits")) {
+        return None;
+    }
+    let full = |w: &&&Value| w["usedPercent"].as_f64().is_some_and(|p| p >= 100.0);
     let windows = [&limits["primary"], &limits["secondary"]];
-    windows.iter().filter(full).filter_map(|w| w["resetsAt"].as_u64()).max().map(|s| s.saturating_mul(1000))
+    windows.iter().filter(full).filter_map(|w| w["resetsAt"].as_u64()).max()?.checked_mul(1000)
 }
 
 fn method_kind(method: &str) -> String {
@@ -1000,16 +1007,26 @@ mod tests {
         let limits = json!({"primary": {"usedPercent": 99, "resetsAt": 100}, "secondary": null, "rateLimitReachedType": "workspace_owner_credits_depleted"});
         assert_eq!(read(limits), [Event::Limit { resets: None }], "no window explains it");
         // Quotas by `limitId`: another's healthy reading keeps the used-up one's reset.
-        let mut codex = codex();
+        let mut one = codex();
         let mut update = |id: &str, used: u64| {
             let limits = json!({"limitId": id, "primary": {"usedPercent": used, "resetsAt": 100}});
-            codex
-                .read(&json!({"method": "account/rateLimits/updated", "params": {"rateLimits": limits}}).to_string())
+            one.read(&json!({"method": "account/rateLimits/updated", "params": {"rateLimits": limits}}).to_string())
                 .events
         };
         assert_eq!(update("codex", 100), [Event::Limit { resets: Some(100_000) }]);
         assert_eq!(update("other", 10), [Event::Limit { resets: Some(100_000) }], "kept");
         assert_eq!(update("codex", 10), [Event::Limit { resets: None }], "its own reading clears it");
+        let mut two = codex();
+        let mut read = |limits: Value| {
+            two.read(&json!({"method": "account/rateLimits/updated", "params": {"rateLimits": limits}}).to_string())
+                .events
+        };
+        read(json!({"limitId": "a", "primary": {"usedPercent": 100.0, "resetsAt": 100}}));
+        let b = json!({"limitId": "b", "primary": {"usedPercent": 100, "resetsAt": 900}});
+        assert_eq!(read(b), [Event::Limit { resets: None }], "two quotas used up: which refused is not known");
+        let credits = json!({"limitId": "a", "rateLimitReachedType": "workspace_owner_credits_depleted", "primary": {"usedPercent": 100, "resetsAt": 100}});
+        read(json!({"limitId": "b", "primary": {"usedPercent": 1, "resetsAt": 900}}));
+        assert_eq!(read(credits), [Event::Limit { resets: None }], "credits: no window brings them back");
     }
 
     /// A turn's output tokens: the thread's `total` less what came before the turn's first

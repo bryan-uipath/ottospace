@@ -1054,6 +1054,8 @@ impl Transcript {
             // Into the running turn: its reply streams on (`Hel`, the message, `Hello` is one) and its call stays.
             self.aside(entry);
         } else {
+            // A new turn: the last limit's reading is not this one's.
+            self.limit_resets = None;
             self.settle();
             self.push(entry);
             self.turn = Some(Turn { since: at, from: self.next, tool: None, tokens: None });
@@ -1425,6 +1427,8 @@ impl Transcript {
             }
             Event::TurnStarted => {
                 if self.turn.is_none() {
+                    // A reading before this turn is an earlier limit's: only this turn's says when it may go on.
+                    self.limit_resets = None;
                     self.activity.turn(at);
                     self.spent.turn(self.time(at));
                     self.glances.clear();

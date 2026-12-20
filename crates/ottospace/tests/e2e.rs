@@ -22157,9 +22157,13 @@ fn a_turn_refused_by_its_limit_resumes_after_the_reset() {
     assert!(!stdin().contains("continue"), "nothing sent before the user's click");
     otto.user_click(at(otto.control("talk:offer-resume"), 0.5, 0.5));
     otto.wait_for("continue sent", |_| stdin().contains(r#""continue""#).then_some(()));
-    otto.wait_for("the turn went on", |o| {
-        let f = finish(o);
-        (f["resume"].is_null() && f["resuming"].is_null() && f["unset"] == false).then_some(())
+    otto.wait_for("the turn went on and answered", |o| {
+        let state = o.call(json!({"cmd": "state"}));
+        let chat = &state["drawer"]["native"]["chats"]["1"]["transcript"];
+        let replies = chat["entries"].as_array()?.iter().filter(|e| e["kind"] == "assistant").count();
+        let f = &state["drawer"]["finish"];
+        let quiet = f["resume"].is_null() && f["resuming"].is_null() && f["unset"] == false;
+        (replies == 2 && chat["turn"].is_null() && quiet).then_some(())
     });
     assert_eq!(stdin().matches(r#""continue""#).count(), 1, "once");
     drop(otto);
