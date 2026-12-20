@@ -23,6 +23,7 @@
   const cells = n => { let out = ""; for (; n > 0; n -= 8) out += String.fromCharCode(0x2800 + BITS.slice(0, Math.min(n, 8)).reduce((a, b) => a | b, 0)); return out; };
   const scroll = document.getElementById("scroll"), stream = document.getElementById("stream"), foot = document.getElementById("foot");
   const headBox = document.getElementById("head");
+  const preBox = document.getElementById("pre"), noteBox = document.getElementById("dnote");
   const SVG = "http://www.w3.org/2000/svg";
   // Each row's element and the JSON it was drawn from, by id.
   const rows = new Map();
@@ -303,6 +304,91 @@
     }
     return el("div");
   }
+
+  // ---- A dispatcher's ask (`dispatched`, `note`): first in the scroll, or one line under it ----
+
+  const TRUST = { look: "Look", arrange: "Arrange", send: "Send", held: "Held" };
+  // The ask whose outcome was last drawn, by id: its seal plays once, as it lands.
+  const sealed = new Set();
+  const dispatchCtl = (e, d, act) => { e.dataset.dispatch = act; e.dataset.dask = d; return ctl(e, "chat-dispatch:" + key + ":" + act); };
+  function dispatchLine(d, l) {
+    const r = el("div", "call answer" + (l.state === "undone" || l.state === "gone" ? " " + l.state : ""));
+    r.appendChild(el("span", "dm " + ({ held: "hold", ok: "ok" }[l.state] || "gone"), "⠿"));
+    r.appendChild(icon(l.icon, "ic"));
+    const desc = el("div", "desc");
+    desc.appendChild(el("span", "words", l.words));
+    const code = el("code");
+    if (l.trust) code.appendChild(el("span", "c8-v trust " + l.trust, TRUST[l.trust]));
+    code.appendChild(document.createTextNode(l.code));
+    desc.appendChild(code);
+    if (l.state === "held" && d.held != null) desc.appendChild(el("div", "c8-req", d.held));
+    r.appendChild(desc);
+    const dur = el("span", "dur");
+    if (l.undo) dur.appendChild(dispatchCtl(el("button", "act undo", l.undo), d.id, "undo"));
+    r.appendChild(dur);
+    return r;
+  }
+  function dispatchEl(d) {
+    const held = d.held != null;
+    const box = el("div", "brief pre" + (d.open ? " open" : ""));
+    const r = el("div", "brief-row" + (held ? " still" : ""));
+    if (!held) dispatchCtl(r, d.id, "fold");
+    r.appendChild(el("span", "led " + (held ? "warn" : d.state === "done" ? "" : "idle")));
+    r.appendChild(el("span", "lbl", "Dispatcher"));
+    const txt = el("span", "txt");
+    if (d.open) { txt.appendChild(el("b", null, d.status)); if (d.time) txt.appendChild(el("i", null, " · " + d.time)); }
+    else { txt.appendChild(el("b", null, d.fold[0])); txt.appendChild(el("i", null, (d.fold[1] ? " · " + d.fold[1] : "") + " · ")); txt.appendChild(document.createTextNode(d.fold[2])); }
+    r.appendChild(txt);
+    r.appendChild(el("span", "chev", held ? "" : d.open ? "▾" : "▸"));
+    box.appendChild(r);
+    if (!d.open) return box;
+    const lines = el("div", "c8-says slip-lines");
+    const field = (k, v) => { lines.appendChild(el("span", "k", k)); lines.appendChild(v); };
+    field("Heard", el("span", "v heard", d.heard));
+    const group = list => { const v = el("span", "v"); for (const l of list) v.appendChild(dispatchLine(d, l)); return v; };
+    if (d.here) field("Done here", group([d.here]));
+    if (d.looks.length) field("Looked up", group(d.looks));
+    if (d.wills.length) field("Will do", group(d.wills));
+    if (d.outcome != null) {
+      const v = el("span", "v");
+      const no = d.state !== "done";
+      // The one reward: on an outcome that did something, the first time it is drawn.
+      const fresh = !no && !sealed.has(d.id) && !reduced();
+      sealed.add(d.id);
+      v.appendChild(el("span", "seal" + (no ? " no" : "") + (fresh ? " in" : ""), no ? "×" : "✓"));
+      v.appendChild(document.createTextNode(d.outcome));
+      field("Outcome", v);
+    } else if (held) sealed.delete(d.id);
+    box.appendChild(lines);
+    if (held) {
+      const acts = el("div", "c8-acts");
+      acts.appendChild(dispatchCtl(el("button", "c8-btn prim", "Send"), d.id, "send"));
+      acts.appendChild(dispatchCtl(el("button", "c8-btn deny", "Drop"), d.id, "drop"));
+      acts.appendChild(el("span", "hint", "the dispatcher's words: nothing is sent until you do"));
+      box.appendChild(acts);
+    }
+    return box;
+  }
+  function drawPre(p) {
+    preBox.textContent = "";
+    noteBox.textContent = "";
+    if (p && p.dispatched) preBox.appendChild(dispatchEl(p.dispatched));
+    if (p && p.note) {
+      const n = el("div", "rule said");
+      const s = el("span");
+      s.appendChild(el("b", null, "↳ "));
+      s.appendChild(document.createTextNode(p.note.text));
+      if (p.note.undo) { s.appendChild(document.createTextNode(" ")); s.appendChild(dispatchCtl(el("button", "act undo", p.note.undo), p.note.id, "undo")); }
+      n.appendChild(s);
+      noteBox.appendChild(n);
+    }
+  }
+  for (const box of [preBox, noteBox]) box.addEventListener("mousedown", e => {
+    const t = e.button === 0 && e.target.closest("[data-dispatch]");
+    if (!t) return;
+    e.preventDefault();
+    post({ t: "dispatch", id: +t.dataset.dask, do: t.dataset.dispatch });
+  });
 
   // ---- Cards (mockup §8) ----
 
@@ -1394,7 +1480,7 @@
     const kept = anchor && rows.get(anchor.id);
     const was = kept ? kept.el.getBoundingClientRect().top : 0;
     const anew = patch.reset || patch.key !== key;
-    if (anew) { rows.clear(); stream.textContent = ""; workingEl = null; droppedEl = null; saidEl = null; card = null; ask = null; menu = null; placed = ""; }
+    if (anew) { rows.clear(); stream.textContent = ""; preBox.textContent = ""; noteBox.textContent = ""; workingEl = null; droppedEl = null; saidEl = null; card = null; ask = null; menu = null; placed = ""; }
     // The app read these clicks: its rows say how the groups are now.
     for (const [id, h] of held) if (h.n <= (patch.clicks || 0) || patch.key !== key) held.delete(id);
     key = patch.key;
@@ -1476,6 +1562,7 @@
     if ("foot" in patch) drawFoot(patch.foot);
     else if ("card" in patch || patch.proof_thumbs) drawFoot(composer);
     if ("head" in patch) drawHead(patch.head);
+    if ("pre" in patch) drawPre(patch.pre);
     const anchored = kept && rows.get(anchor.id);
     if (anchored) scroll.scrollTop += anchored.el.getBoundingClientRect().top - was;
     else if (follow) scroll.scrollTop = scroll.scrollHeight;
@@ -1532,7 +1619,7 @@
       placeTip();
       const clip = scroll.getBoundingClientRect();
       // In the page's order: the head's, the stream's near the view, the dock's, Jump to latest.
-      const all = [...headBox.querySelectorAll("[data-control]"), ...streamControls(clip), ...foot.querySelectorAll("[data-control]"), latestEl];
+      const all = [...headBox.querySelectorAll("[data-control]"), ...preBox.querySelectorAll("[data-control]"), ...streamControls(clip), ...noteBox.querySelectorAll("[data-control]"), ...foot.querySelectorAll("[data-control]"), latestEl];
       for (const e of all) {
         // A closed group's calls are laid out, not drawn; one opened before the app read the click
         // is not on show to it yet.
@@ -1541,7 +1628,7 @@
         const r = e.getBoundingClientRect();
         // The transcript's own are cut by its scroll; the dock's by the page.
         const list = e.closest(".fswitch .rows, .c8-menu");
-        const by = stream.contains(e) ? clip : list ? list.getBoundingClientRect() : view;
+        const by = scroll.contains(e) ? clip : list ? list.getBoundingClientRect() : view;
         const top = Math.max(r.top, by.top), bottom = Math.min(r.bottom, by.bottom);
         const left = Math.max(r.left, by.left), right = Math.min(r.right, by.right);
         if (bottom - top > 1 && right - left > 1) out.push([e.dataset.control, left, top, right - left, bottom - top]);

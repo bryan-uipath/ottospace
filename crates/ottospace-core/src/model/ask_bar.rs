@@ -130,6 +130,61 @@ pub struct Dispatch {
     pub(crate) outcome: Option<String>,
     /// The task it went on in: messaged, snoozed or filed.
     pub(crate) target: Option<TaskId>,
+    /// The ask's id (`Asked::id`): the page's clicks name it.
+    pub(crate) id: u64,
+    /// A local match done while it waited: `Opened Slack`.
+    pub(crate) here: Option<String>,
+    /// What it carried out or dropped, and whose words they were.
+    pub(crate) decided: Option<(Decision, By)>,
+    /// The snooze it made, for Undo.
+    pub(crate) snoozed: Option<Snoozed>,
+    /// Its preamble opened (`true`) or folded by the user's click; else open until seen ended.
+    pub(crate) fold: Option<bool>,
+    /// Shown ended in the conversation it went on in, which the user then left: it folds.
+    pub(crate) seen: bool,
+}
+
+/// Whose words a moved ask's decision carried out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum By {
+    /// The user's own words: carried out at once.
+    Yours,
+    /// The dispatcher's, on the user's Send.
+    Sent,
+    /// The dispatcher's, dropped: nothing done.
+    Dropped,
+}
+
+/// A moved ask's snooze: Undo wakes the task while it is still that snooze; Redo snoozes again.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Snoozed {
+    pub(crate) task: TaskId,
+    pub(crate) minutes: u32,
+    pub(crate) until: u64,
+    pub(crate) undone: bool,
+}
+
+/// What a dispatcher's line may do without asking: the core's rule on what it does, never the
+/// model's say. A read is `Look`; a move on screen or in the list, undoable, `Arrange`; words to an
+/// agent or a task filed, `Send`; any of them the dispatcher wrote, until the user sends it, `Held`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Trust {
+    Look,
+    Arrange,
+    Send,
+    Held,
+}
+
+impl Trust {
+    /// What carrying out `decision` is; none for words alone (a reply, a question, nothing).
+    pub fn of(decision: &Decision) -> Option<Trust> {
+        match decision {
+            Decision::Message { .. } | Decision::NewTask { .. } => Some(Trust::Send),
+            Decision::Snooze { .. } => Some(Trust::Arrange),
+            Decision::Reply { .. } | Decision::Ask { .. } | Decision::Nothing { .. } => None,
+        }
+    }
 }
 
 /// What a moved ask's task shows before its conversation, top to bottom. Drawn, never in the state.
@@ -238,6 +293,8 @@ impl Model {
             | Action::AskBarConfirm
             | Action::AskBarKey { .. }
             | Action::AskTaskAnswer { .. }
+            | Action::AskPreFold { .. }
+            | Action::AskUndo { .. }
                 if origin != Origin::User =>
             {
                 Some(USERS_ALONE)
@@ -263,6 +320,13 @@ impl Model {
             Action::AskBarConfirm => self.ask_bar_confirm(effects),
             Action::AskBarKey { enter, chord } => self.ask_bar_key(enter, chord, effects),
             Action::AskTaskAnswer { task, send } => self.ask_task_answer(task, send, effects),
+            Action::AskPreFold { ask } => {
+                let open = self.dispatches.iter().find(|d| d.id == ask).map(|d| self.pre_open(d));
+                if let (Some(open), Some(d)) = (open, self.dispatches.iter_mut().find(|d| d.id == ask)) {
+                    d.fold = Some(!open);
+                }
+            }
+            Action::AskUndo { ask } => self.ask_undo(ask),
             Action::AskTaskFiled { ask, task } => {
                 if let Some(at) = self.dispatches.iter().position(|d| d.task == ask && d.target.is_none()) {
                     self.dispatches[at].target = Some(task);
@@ -479,12 +543,13 @@ impl Model {
     /// The ask waiting, moved into a task of its own as its card goes (closed, Esc, ⌘⌘ again): its
     /// answer lands there (`Dispatch`), a notice says where. Under Running, the dispatcher's.
     pub(super) fn ask_bar_park(&mut self, effects: &mut Vec<Effect>) {
+        let here = self.ask_bar.as_ref().filter(|bar| bar.here).and_then(|bar| bar.said.clone());
         let Some(asked) = self.ask_bar.as_mut().and_then(|bar| bar.asked.take()) else { return };
         let title: String = crate::spoken::one_line(&asked.words).chars().take(80).collect();
         let task = self.file(title.clone(), 3, State::Running);
         self.tasks.mark_dispatched(task);
         effects.push(Effect::Told { text: format!("Still asking: the answer goes to its task, “{title}”") });
-        let (words, since) = (asked.words.clone(), asked.since);
+        let (words, since, id) = (asked.words.clone(), asked.since, asked.id);
         let dispatch = Dispatch {
             task,
             words,
@@ -494,6 +559,12 @@ impl Model {
             proposal: None,
             outcome: None,
             target: None,
+            id,
+            here,
+            decided: None,
+            snoozed: None,
+            fold: None,
+            seen: false,
         };
         self.dispatches.push(dispatch);
     }
@@ -526,7 +597,7 @@ impl Model {
                 }
                 self.tasks.set_state(task, State::NeedsYou);
             }
-            (decision, _) => self.ask_task_carry(task, decision, false, effects),
+            (decision, _) => self.ask_task_carry(task, decision, By::Yours, effects),
         }
     }
 
@@ -539,25 +610,41 @@ impl Model {
             return;
         };
         match send {
-            true => self.ask_task_carry(task, self.remote_say_check(decision, USER), true, effects),
-            false => self.ask_task_end(task, "Dropped: nothing sent".into(), State::Done),
+            true => self.ask_task_carry(task, self.remote_say_check(decision, USER), By::Sent, effects),
+            false => {
+                if let Some(d) = self.dispatches.iter_mut().find(|d| d.task == task) {
+                    d.decided = Some((decision, By::Dropped));
+                }
+                self.ask_task_end(task, "Dropped: nothing sent".into(), State::Done)
+            }
         }
     }
 
-    /// Carries out a moved ask's checked `decision`: said in a notice and its preamble, its task
-    /// done; a conversation on it goes over to the task it went on in.
-    fn ask_task_carry(&mut self, task: TaskId, decision: Decision, follow: bool, effects: &mut Vec<Effect>) {
+    /// Carries out a moved ask's checked `decision`, `by` whose words: said in a notice and its
+    /// preamble, its task done; after the user's Send a conversation on it goes over to the task it
+    /// went on in.
+    fn ask_task_carry(&mut self, task: TaskId, decision: Decision, by: By, effects: &mut Vec<Effect>) {
+        let follow = by == By::Sent;
         let target = match decision {
             Decision::Message { task, .. } | Decision::Snooze { task, .. } => Some(task),
             _ => None,
         };
+        let snooze = match decision {
+            Decision::Snooze { task, minutes } => Some((task, minutes, self.now + u64::from(minutes) * 60_000)),
+            _ => None,
+        };
+        let kept = decision.clone();
         // Refused (no decision read, or one the model no longer allows): the person's to see.
         let state = if matches!(decision, Decision::Nothing { .. }) { State::NeedsYou } else { State::Done };
         let said = self.ask_bar_carry(decision, Some(task), effects);
         let cut: String = said.chars().take(160).collect();
         effects.push(Effect::Told { text: if cut == said { said.clone() } else { format!("{cut}…") } });
+        // Snoozed only if the task now is: a refused snooze leaves nothing to undo.
+        let snoozed = snooze
+            .filter(|(of, _, until)| self.tasks.get(*of).and_then(crate::tasks::Task::snoozed_until) == Some(*until))
+            .map(|(task, minutes, until)| Snoozed { task, minutes, until, undone: false });
         if let Some(d) = self.dispatches.iter_mut().find(|d| d.task == task) {
-            d.target = target;
+            (d.target, d.decided, d.snoozed) = (target, Some((kept, by)), snoozed);
         }
         self.ask_task_end(task, said, state);
         if let Some(target) = target.filter(|_| follow) {
@@ -624,6 +711,174 @@ impl Model {
             other => other.to_string(),
         };
         (what, shown.action)
+    }
+
+    /// The moved ask whose preamble the conversation of `task` shows first: the latest that went
+    /// on in it, or proposes or proposed to.
+    fn dispatch_on(&self, task: TaskId) -> Option<&Dispatch> {
+        let aimed = |decision: &Decision| match decision {
+            Decision::Message { task, .. } | Decision::Snooze { task, .. } => Some(*task),
+            _ => None,
+        };
+        self.dispatches.iter().rev().find(|d| {
+            let decided = d.decided.as_ref().and_then(|(decision, _)| aimed(decision));
+            d.target.or(d.proposal.as_ref().and_then(aimed)).or(decided) == Some(task)
+        })
+    }
+
+    /// Its preamble shows its lines: always while it holds words for Send; else as the user's
+    /// click left it, else until seen ended.
+    fn pre_open(&self, d: &Dispatch) -> bool {
+        d.proposal.is_some() || d.fold.unwrap_or(!d.seen)
+    }
+
+    /// Undo or Redo on a moved ask's snooze: woken only while it is still that snooze; snoozed
+    /// again only as a device's snooze may (`remote_snooze_check`).
+    fn ask_undo(&mut self, ask: u64) {
+        let Some(s) = self.dispatches.iter().find(|d| d.id == ask).and_then(|d| d.snoozed.clone()) else { return };
+        let undone = match s.undone {
+            false if self.snooze_undoable(&s) => {
+                self.tasks.wake_unsaid(s.task, s.until);
+                Some((true, s.until))
+            }
+            true if self.remote_snooze_check(s.task).is_ok() => {
+                let until = self.now + u64::from(s.minutes) * 60_000;
+                self.tasks.snooze_unsaid(s.task, until);
+                Some((false, until))
+            }
+            _ => None,
+        };
+        let snoozed = self.dispatches.iter_mut().find(|d| d.id == ask).and_then(|d| d.snoozed.as_mut());
+        if let (Some((undone, until)), Some(s)) = (undone, snoozed) {
+            (s.undone, s.until) = (undone, until);
+        }
+    }
+
+    /// The task is still asleep from this snooze: nothing woke or snoozed it since.
+    fn snooze_undoable(&self, s: &Snoozed) -> bool {
+        self.tasks.live(s.task).and_then(crate::tasks::Task::snoozed_until) == Some(s.until)
+    }
+
+    /// The snooze's Undo or Redo as it may act now; none when it may not.
+    fn snooze_undo(&self, s: &Snoozed) -> Option<&'static str> {
+        match s.undone {
+            false => self.snooze_undoable(s).then_some("Undo"),
+            true => self.remote_snooze_check(s.task).is_ok().then_some("Redo"),
+        }
+    }
+
+    /// A moved ask's preamble in the conversation of `task`, the page's (`chat_page::Dispatched`):
+    /// heard, done here, looked up, what it did or holds, each tagged by `Trust`, and its outcome.
+    /// None: no ask went on in it, or it only arranged (`dispatch_note`).
+    pub fn dispatched(&self, task: TaskId) -> Option<crate::chat_page::Dispatched> {
+        use crate::chat_page::{DispatchLine, Dispatched};
+        let d = self.dispatch_on(task).filter(|d| d.snoozed.is_none() || d.proposal.is_some())?;
+        let held = d.proposal.as_ref();
+        let by = d.decided.as_ref().map(|(_, by)| *by);
+        let shown = held.or(d.decided.as_ref().map(|(decision, _)| decision))?;
+        let time =
+            d.answered.map(|at| format!("{:.1} s", at.saturating_sub(d.since) as f64 / 1_000.)).unwrap_or_default();
+        let (state, status, did) = match (held, by) {
+            (Some(_), _) => ("held", "Holding its words for you", "Holding its words"),
+            (None, Some(By::Dropped)) => ("dropped", "Dropped", "Dropped its words"),
+            (None, Some(By::Sent)) => ("done", "Done", "You sent its words"),
+            (None, _) if matches!(shown, Decision::Nothing { .. }) => ("failed", "Not done", "Nothing done"),
+            (None, _) => ("done", "Done", "Done as you said"),
+        };
+        let here = d.here.clone().map(|words| DispatchLine {
+            icon: "editor",
+            words,
+            code: "matched here · no model".into(),
+            trust: Some(Trust::Arrange),
+            state: "ok",
+            undo: None,
+        });
+        let wills = self.will_line(shown, held.is_some(), by, d).into_iter().collect();
+        let quoted: String = crate::spoken::one_line(&d.words).chars().take(80).collect();
+        Some(Dispatched {
+            id: d.id,
+            task: d.task,
+            open: self.pre_open(d),
+            state,
+            status: status.into(),
+            fold: [did.into(), time.clone(), format!("“{quoted}”")],
+            time,
+            heard: d.words.clone(),
+            here,
+            looks: Vec::new(),
+            wills,
+            held: held.map(|decision| self.remote_say_shown(decision, USER).text),
+            outcome: d.outcome.clone(),
+        })
+    }
+
+    /// The line of what a moved ask did or holds: what it is, whose words, its trust; Undo only
+    /// where it may be taken back (a snooze: a message sent or a task filed cannot).
+    fn will_line(
+        &self,
+        decision: &Decision,
+        held: bool,
+        by: Option<By>,
+        d: &Dispatch,
+    ) -> Option<crate::chat_page::DispatchLine> {
+        let trust = Trust::of(decision)?;
+        let (what, _) = self.ask_proposal_what(decision);
+        let words = match decision {
+            Decision::Message { .. } => what.replacen("Send to ", "Message ", 1),
+            _ => what,
+        };
+        let code = match (held, by) {
+            (true, _) => "the dispatcher's words",
+            (false, Some(By::Sent)) => "the dispatcher's words · you sent them",
+            (false, Some(By::Dropped)) => "the dispatcher's words · dropped",
+            (false, _) => "your words, as said",
+        };
+        let code = match decision {
+            Decision::Snooze { .. } => format!("{} · {code}", self.remote_say_shown(decision, USER).text),
+            _ => code.to_string(),
+        };
+        let mine = !held && by == Some(By::Yours);
+        let snoozed = d.snoozed.as_ref().filter(|_| !held);
+        Some(crate::chat_page::DispatchLine {
+            icon: match decision {
+                Decision::Snooze { .. } => "clock",
+                _ if mine => "you",
+                _ => "agent",
+            },
+            words,
+            code,
+            trust: Some(if held || by == Some(By::Dropped) { Trust::Held } else { trust }),
+            state: match (held, by, snoozed) {
+                (true, ..) => "held",
+                (_, Some(By::Dropped), _) => "gone",
+                (_, _, Some(s)) if s.undone => "undone",
+                _ => "ok",
+            },
+            undo: snoozed.and_then(|s| self.snooze_undo(s)),
+        })
+    }
+
+    /// The one line a moved ask that only arranged (a snooze) leaves under the conversation of the
+    /// task it touched, with its Undo: no preamble that pretends a conversation happened.
+    pub fn dispatch_note(&self, task: TaskId) -> Option<crate::chat_page::DispatchNote> {
+        let d = self.dispatch_on(task).filter(|d| d.proposal.is_none())?;
+        let s = d.snoozed.as_ref()?;
+        let quoted: String = crate::spoken::one_line(&d.words).chars().take(80).collect();
+        let did = if s.undone { "Snooze undone" } else { d.outcome.as_deref().unwrap_or("Snoozed") };
+        Some(crate::chat_page::DispatchNote {
+            id: d.id,
+            text: format!("{did} · you said “{quoted}”"),
+            undo: self.snooze_undo(s),
+        })
+    }
+
+    /// The conversation on `was` is left: a moved ask's preamble shown ended there folds from now on.
+    pub(super) fn ask_seen(&mut self, was: Option<TaskId>) {
+        let Some(was) = was else { return };
+        let shown = self.dispatch_on(was).filter(|d| d.outcome.is_some()).map(|d| d.id);
+        for d in self.dispatches.iter_mut().filter(|d| Some(d.id) == shown || d.task == was) {
+            d.seen |= d.outcome.is_some();
+        }
     }
 
     /// Ask turned off: no answer comes to a moved ask still waiting, and no proposal is sent (its
@@ -1295,6 +1550,107 @@ mod tests {
         m.dispatches.clear();
         tick(&mut m, 5_000);
         assert_eq!(state(&m, 4), Some((State::Done, true)));
+    }
+
+    #[test]
+    fn trust_is_the_cores_rule_on_what_a_decision_does() {
+        let message = Decision::Message { task: 1, text: "hi".into() };
+        assert_eq!(Trust::of(&message), Some(Trust::Send));
+        assert_eq!(Trust::of(&Decision::Snooze { task: 1, minutes: 60 }), Some(Trust::Arrange));
+        assert_eq!(Trust::of(&Decision::Reply { task: None, text: "x".into() }), None);
+    }
+
+    #[test]
+    fn a_moved_asks_own_words_open_its_targets_preamble_which_folds_once_left() {
+        let mut m = with_task();
+        m.update(Action::TaskTalk { id: 1 }.sent_by(Origin::User));
+        m.update(Action::AskBarOpen.sent_by(Origin::User));
+        submit(&mut m, "hurry up");
+        m.update(Action::AskBarClose.sent_by(Origin::User));
+        assert!(m.dispatched(1).is_none(), "nothing went on in it yet");
+        tick(&mut m, 1_800);
+        routed(&mut m, 1, r#"{"do":"message","task":1,"text":"hurry up"}"#);
+        let pre = m.dispatched(1).unwrap();
+        assert_eq!((pre.state, pre.open, pre.heard.as_str(), pre.time.as_str()), ("done", true, "hurry up", "1.8 s"));
+        assert_eq!((pre.outcome.as_deref(), pre.held, pre.task), (Some("Sent to Rebase it"), None, 2));
+        let line = &pre.wills[0];
+        assert_eq!((line.words.as_str(), line.code.as_str()), ("Message Rebase it", "your words, as said"));
+        assert_eq!((line.trust, line.state, line.undo, line.icon), (Some(Trust::Send), "ok", None, "you"));
+        assert_eq!(pre.fold, ["Done as you said".to_string(), "1.8 s".into(), "“hurry up”".into()]);
+        assert!(m.dispatch_note(1).is_none());
+        // Left, it folds; the user's click opens it again, and only the user's.
+        m.update(Action::TaskTalk { id: 2 }.sent_by(Origin::User));
+        assert!(!m.dispatched(1).unwrap().open);
+        let fold = Action::AskPreFold { ask: 1 };
+        assert_eq!(m.refusal(&fold, Origin::Socket), Some(USERS_ALONE));
+        m.update(fold.clone().sent_by(Origin::User));
+        assert!(m.dispatched(1).unwrap().open);
+        m.update(fold.sent_by(Origin::User));
+        assert!(!m.dispatched(1).unwrap().open);
+    }
+
+    #[test]
+    fn a_held_proposal_shows_open_with_its_words_then_says_whose_they_were() {
+        let mut m = with_task();
+        submit(&mut m, "tell the rebase to hurry");
+        m.update(Action::AskBarClose.sent_by(Origin::User));
+        routed(&mut m, 1, r#"{"do":"message","task":1,"text":"hurry up"}"#);
+        let pre = m.dispatched(1).unwrap();
+        assert_eq!((pre.state, pre.open, pre.held.as_deref()), ("held", true, Some("hurry up")));
+        assert_eq!((pre.wills[0].trust, pre.wills[0].state), (Some(Trust::Held), "held"));
+        assert_eq!(pre.wills[0].code, "the dispatcher's words");
+        // Held, it cannot fold: its words are the point.
+        m.update(Action::AskPreFold { ask: 1 }.sent_by(Origin::User));
+        assert!(m.dispatched(1).unwrap().open);
+        m.update(Action::AskTaskAnswer { task: 2, send: true }.sent_by(Origin::User));
+        let pre = m.dispatched(1).unwrap();
+        assert_eq!((pre.state, pre.held, pre.wills[0].trust), ("done", None, Some(Trust::Send)));
+        assert_eq!(
+            (pre.wills[0].code.as_str(), pre.wills[0].icon),
+            ("the dispatcher's words · you sent them", "agent")
+        );
+        // Dropped: said so, its line gone dim, still Held.
+        submit_open(&mut m, "tell it to stop");
+        m.update(Action::AskBarClose.sent_by(Origin::User));
+        routed(&mut m, 2, r#"{"do":"message","task":1,"text":"stop"}"#);
+        m.update(Action::AskTaskAnswer { task: 3, send: false }.sent_by(Origin::User));
+        let pre = m.dispatched(1).unwrap();
+        assert_eq!((pre.id, pre.state, pre.outcome.as_deref()), (2, "dropped", Some("Dropped: nothing sent")));
+        assert_eq!((pre.wills[0].trust, pre.wills[0].state), (Some(Trust::Held), "gone"));
+    }
+
+    #[test]
+    fn a_moved_asks_snooze_leaves_one_line_with_undo_and_redo() {
+        let mut m = with_task();
+        submit(&mut m, "snooze the rebase");
+        m.update(Action::AskBarClose.sent_by(Origin::User));
+        routed(&mut m, 1, r#"{"do":"snooze","task":1,"minutes":60}"#);
+        // Held: the slip, open, with its words.
+        assert_eq!(m.dispatched(1).unwrap().held.as_deref(), Some("snooze for 1 hour"));
+        m.update(Action::AskTaskAnswer { task: 2, send: true }.sent_by(Origin::User));
+        let until = m.tasks.get(1).and_then(crate::tasks::Task::snoozed_until);
+        assert_eq!(until, Some(3_600_000));
+        // Arranged only: no preamble, one line with its Undo.
+        assert!(m.dispatched(1).is_none());
+        let note = m.dispatch_note(1).unwrap();
+        assert_eq!((note.text.as_str(), note.undo), ("Snoozed Rebase it · you said “snooze the rebase”", Some("Undo")));
+        let undo = Action::AskUndo { ask: 1 };
+        assert_eq!(m.update(undo.clone().sent_by(Origin::Socket)), []);
+        assert!(m.tasks.get(1).and_then(crate::tasks::Task::snoozed_until).is_some());
+        m.update(undo.clone().sent_by(Origin::User));
+        assert_eq!(m.tasks.get(1).and_then(crate::tasks::Task::snoozed_until), None);
+        assert_eq!(
+            m.dispatch_note(1).map(|note| (note.text, note.undo)),
+            Some(("Snooze undone · you said “snooze the rebase”".into(), Some("Redo")))
+        );
+        tick(&mut m, 10_000);
+        m.update(undo.clone().sent_by(Origin::User));
+        assert_eq!(m.tasks.get(1).and_then(crate::tasks::Task::snoozed_until), Some(3_610_000));
+        // Snoozed again by the user since: not this snooze, no Undo.
+        m.tasks.snooze(1, 99_000_000);
+        assert_eq!(m.dispatch_note(1).unwrap().undo, None);
+        m.update(undo.sent_by(Origin::User));
+        assert_eq!(m.tasks.get(1).and_then(crate::tasks::Task::snoozed_until), Some(99_000_000));
     }
 
     #[test]

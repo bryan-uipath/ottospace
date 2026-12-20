@@ -13,7 +13,7 @@ use gpui::{
     MouseDownEvent, MouseMoveEvent, ParentElement, ScrollWheelEvent, SharedString, Stateful,
     StatefulInteractiveElement, Styled, Window, canvas, div, prelude::FluentBuilder as _, px, rgb,
 };
-use ottospace_core::chat_page::{self, Ask, CardAct, CopyOf, Reach, Row, View};
+use ottospace_core::chat_page::{self, Ask, CardAct, CopyOf, DispatchAct, Reach, Row, View};
 use ottospace_core::edit::Edit;
 use ottospace_core::features::Feature;
 use ottospace_core::links::Target;
@@ -97,6 +97,8 @@ pub(crate) struct Sent {
     head: String,
     /// The permission card's JSON as sent (`CardView`).
     card: String,
+    /// The dispatcher's ask's JSON as sent (`Dispatched`, `DispatchNote`).
+    pre: String,
     view: Option<View>,
     /// Each reply's links, in the order its page lists them, as of each of the last pushes (by
     /// revision): a click reads the ones the page drew, though the reply grew since.
@@ -998,8 +1000,14 @@ impl Workspace {
         let menu = foot.as_ref().and_then(|_| chat_page::model_menu(&self.model, subject));
         let menu_json = serde_json::to_value(&menu).unwrap_or(Value::Null);
         let card_text = format!("{card_json}{ask_json}{menu_json}");
+        // A dispatcher's ask that went on in this task: first in its scroll, or a line under it.
+        let dispatched = subject.task().and_then(|task| self.model.dispatched(task));
+        let note = subject.task().and_then(|task| self.model.dispatch_note(task));
+        let pre_json = json!({ "dispatched": dispatched, "note": note });
+        let pre_text = pre_json.to_string();
         let clear = self.chat_clear(host, subject);
-        let signature = self.signature(subject, still, &format!("{foot_text}{head_text}{card_text}{clear}{quiet}"));
+        let signature =
+            self.signature(subject, still, &format!("{foot_text}{head_text}{card_text}{pre_text}{clear}{quiet}"));
         let rows_signature = self.signature(subject, still, "");
         let Some(mut sent) = self.sent_at(host) else { return };
         if !sent.ready || signature.is_none() || sent.signature == signature {
@@ -1045,6 +1053,7 @@ impl Workspace {
         view.card = card;
         view.ask = ask;
         view.menu = menu;
+        (view.dispatched, view.dispatch_note) = (dispatched, note);
         crate::chat_trace::mark("push_view", || json!({ "rows": view.rows.len() }));
         if reset {
             sent.rows.clear();
@@ -1052,6 +1061,7 @@ impl Workspace {
             sent.foot.clear();
             sent.head.clear();
             sent.card.clear();
+            sent.pre.clear();
             sent.pictures.clear();
             sent.thumbs.clear();
         }
@@ -1125,6 +1135,10 @@ impl Workspace {
         if sent.head != head_text {
             patch["head"] = head_json;
             sent.head = head_text;
+        }
+        if sent.pre != pre_text {
+            patch["pre"] = pre_json;
+            sent.pre = pre_text;
         }
         if sent.card != card_text {
             patch["card"] = card_json;
@@ -1800,6 +1814,19 @@ impl Workspace {
                     self.dispatch(Action::PrOpen { path, browser }, Origin::User, window, cx);
                 }
             }
+            Ask::Dispatch { ask, act } => {
+                let task = self.sent_at(host).and_then(|sent| Some(sent.view.as_ref()?.dispatched.as_ref()?.task));
+                let action = match act {
+                    DispatchAct::Fold => Some(Action::AskPreFold { ask }),
+                    DispatchAct::Undo => Some(Action::AskUndo { ask }),
+                    DispatchAct::Send | DispatchAct::Drop => {
+                        task.map(|task| Action::AskTaskAnswer { task, send: act == DispatchAct::Send })
+                    }
+                };
+                if let Some(action) = action {
+                    self.dispatch(action, Origin::User, window, cx);
+                }
+            }
             Ask::Head(id) => match id.as_str() {
                 "talk-wide" => self.drawer_pull(window, cx),
                 "talk-close" => self.drawer_toggle(window, cx),
@@ -1953,8 +1980,17 @@ pub(crate) fn snapshot(on: bool, sent: &Sent, origin: [f32; 2]) -> Value {
             "turn": menu.foot == "From the next turn",
         })
     });
+    // A dispatcher's ask first in the scroll: its state, open, held, each line's trust and Undo; never its words.
+    let dispatched = sent.view.as_ref().and_then(|view| view.dispatched.as_ref()).map(|d| {
+        let lines = d.here.iter().chain(&d.looks).chain(&d.wills);
+        let lines: Vec<Value> = lines.map(|l| json!({ "trust": l.trust, "state": l.state, "undo": l.undo })).collect();
+        json!({ "state": d.state, "open": d.open, "held": d.held.is_some(), "outcome": d.outcome.is_some(), "lines": lines })
+    });
+    let note = sent.view.as_ref().and_then(|view| view.dispatch_note.as_ref()).map(|n| json!({ "undo": n.undo }));
     let frames = sent.frames.map(|(n, p50, p95, max)| json!({ "n": n, "p50": p50, "p95": p95, "max": max }));
     json!({
+        "dispatched": dispatched,
+        "dispatch_note": note,
         "on": on,
         "ready": sent.ready,
         "rows": rows,

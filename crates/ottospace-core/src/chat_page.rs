@@ -36,6 +36,71 @@ pub struct View {
     pub card: Option<CardView>,
     /// The model chip's menu while open (mockup §8.4), over the transcript.
     pub menu: Option<MenuView>,
+    /// A dispatcher's ask that went on in this task, first in the scroll (`Model::dispatched`).
+    pub dispatched: Option<Dispatched>,
+    /// One that only arranged it, a line under the conversation (`Model::dispatch_note`).
+    pub dispatch_note: Option<DispatchNote>,
+}
+
+/// A dispatcher's ask, first in the conversation of the task it went on in: what it heard, did
+/// and holds, each line tagged by the core's rule (`ask_bar::Trust`), then its outcome.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Dispatched {
+    /// The ask's id: a click names it.
+    pub id: u64,
+    /// The task the ask moved into: Send and Drop are its (`AskTaskAnswer`).
+    pub task: crate::tasks::TaskId,
+    /// Its lines on show; else one row (`fold`).
+    pub open: bool,
+    /// `held` (its words wait for Send), `done`, `dropped`, `failed`.
+    pub state: &'static str,
+    /// The open row's words: `Holding its words for you`, `Done`.
+    pub status: String,
+    /// How long the dispatcher took: `1.8 s`.
+    pub time: String,
+    /// The folded row: what it did, how long, what it heard.
+    pub fold: [String; 3],
+    pub heard: String,
+    /// A local match done while it waited.
+    pub here: Option<DispatchLine>,
+    /// Its reads, each with its answer; none until the dispatcher runs tools.
+    pub looks: Vec<DispatchLine>,
+    pub wills: Vec<DispatchLine>,
+    /// The exact words it holds for Send.
+    pub held: Option<String>,
+    pub outcome: Option<String>,
+}
+
+/// What a click on a dispatcher's ask does: its row folds or opens; Send or Drop its held words;
+/// Undo or Redo what it arranged.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DispatchAct {
+    Fold,
+    Send,
+    Drop,
+    Undo,
+}
+
+/// One line of a dispatcher's ask.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct DispatchLine {
+    /// The page's icon: `you`, `agent`, `clock`, `editor`.
+    pub icon: &'static str,
+    pub words: String,
+    pub code: String,
+    pub trust: Option<crate::model::ask_bar::Trust>,
+    /// `ok`, `held`, `gone` (dropped), `undone`.
+    pub state: &'static str,
+    /// `Undo` or `Redo` while it may act; none: it cannot be taken back.
+    pub undo: Option<&'static str>,
+}
+
+/// The line a dispatcher's ask that only arranged a task (a snooze) leaves under its conversation.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct DispatchNote {
+    pub id: u64,
+    pub text: String,
+    pub undo: Option<&'static str>,
 }
 
 /// One row of the stream. `id`: its entry's number (a group's: its first entry's); `born`, on a
@@ -337,7 +402,21 @@ pub fn around(t: &Transcript, look: &Look, mut rows: Vec<Row>) -> View {
     // A watched session has no turn: a call running says it is busy.
     let idle = working.is_none() && !t.calling() && look.drilled.is_none() && !rows.is_empty();
     let said = t.said.filter(|_| idle);
-    View { revision, dropped, rows, working, said, still, foot: None, head: None, card: None, ask: None, menu: None }
+    View {
+        revision,
+        dropped,
+        rows,
+        working,
+        said,
+        still,
+        foot: None,
+        head: None,
+        card: None,
+        ask: None,
+        menu: None,
+        dispatched: None,
+        dispatch_note: None,
+    }
 }
 
 /// A streaming reply's text less a table row still being written: each half-typed cell
@@ -1657,6 +1736,11 @@ pub enum Ask {
     Unread,
     /// A header button's click, by its native id (`talk-done`, `view-terminal`).
     Head(String),
+    /// A control of dispatcher's ask `ask` as drawn (`View::dispatched`, `View::dispatch_note`).
+    Dispatch {
+        ask: u64,
+        act: DispatchAct,
+    },
     /// The header's pull request clicked: a web pane on it, with `browser` (⌘) the browser.
     Pr {
         browser: bool,
@@ -1809,6 +1893,7 @@ impl Ask {
             | Ask::ImageRemove(_)
             | Ask::Unread
             | Ask::Head(_)
+            | Ask::Dispatch { .. }
             | Ask::Pr { .. }
             | Ask::Card { .. }
             | Ask::Question { .. }
@@ -2044,6 +2129,22 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                 })
                 .ok_or_else(|| "not a header control on show".into())
         }
+        Some("dispatch") => {
+            let ask = id()?;
+            let pre = view.dispatched.as_ref().filter(|pre| pre.id == ask);
+            let note = view.dispatch_note.as_ref().filter(|note| note.id == ask);
+            let undoes = pre.is_some_and(|pre| pre.open && pre.wills.iter().any(|line| line.undo.is_some()))
+                || note.is_some_and(|note| note.undo.is_some());
+            let held = pre.is_some_and(|pre| pre.held.is_some());
+            let act = match value["do"].as_str() {
+                Some("fold") if pre.is_some() && !held => DispatchAct::Fold,
+                Some("send") if held => DispatchAct::Send,
+                Some("drop") if held => DispatchAct::Drop,
+                Some("undo") if undoes => DispatchAct::Undo,
+                _ => return Err("not a dispatcher control on show".into()),
+            };
+            Ok(Ask::Dispatch { ask, act })
+        }
         Some("image_remove") => {
             let name = value["image"].as_str().ok_or("no image")?;
             let on = view.foot.as_ref().is_some_and(|foot| foot.images.iter().any(|image| image == name));
@@ -2167,6 +2268,21 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                 if let Some(rest) = name.strip_prefix("chat-code-copy:") {
                     let (id, n) = place(rest)?;
                     return (n.parse::<usize>().is_ok() && says().any(|(of, _)| of == id)).then_some(());
+                }
+                // A dispatcher's ask's controls: `chat-dispatch:<key>:fold|send|drop|undo`, as it draws them.
+                if let Some(rest) = name.strip_prefix("chat-dispatch:") {
+                    let act = rest.strip_prefix(key)?.strip_prefix(':')?;
+                    let pre = view.dispatched.as_ref();
+                    let held = pre.is_some_and(|pre| pre.held.is_some());
+                    let undoes = pre.is_some_and(|pre| pre.open && pre.wills.iter().any(|l| l.undo.is_some()))
+                        || view.dispatch_note.as_ref().is_some_and(|note| note.undo.is_some());
+                    let shown = match act {
+                        "fold" => pre.is_some() && !held,
+                        "send" | "drop" => held,
+                        "undo" => undoes,
+                        _ => false,
+                    };
+                    return shown.then_some(());
                 }
                 if let Some(rest) = name.strip_prefix("chat-io-copy:") {
                     let (id, part) = place(rest)?;
@@ -2544,6 +2660,61 @@ mod tests {
         let Row::Call(call) = &view.rows[0] else { panic!() };
         assert_eq!((view.rows.len(), call.sub, call.icon), (2, true, Icon::Read));
         assert!(matches!(view.rows[1], Row::Call(_)), "rows, no group");
+    }
+
+    #[test]
+    fn the_page_asks_of_a_dispatchers_ask_only_what_it_shows() {
+        let line = |undo| DispatchLine {
+            icon: "clock",
+            words: "Snooze it".into(),
+            code: String::new(),
+            trust: None,
+            state: "ok",
+            undo,
+        };
+        let pre = |held: Option<&str>, undo| Dispatched {
+            id: 7,
+            task: 2,
+            open: true,
+            state: "done",
+            status: String::new(),
+            time: String::new(),
+            fold: Default::default(),
+            heard: String::new(),
+            here: None,
+            looks: Vec::new(),
+            wills: vec![line(undo)],
+            held: held.map(str::to_string),
+            outcome: None,
+        };
+        let asked = |view: &View, id: u64, act: &str| {
+            ask(&json!({"t": "dispatch", "key": "1", "id": id, "do": act}).to_string(), view, "1")
+        };
+        let view = View { dispatched: Some(pre(None, None)), ..View::default() };
+        assert_eq!(asked(&view, 7, "fold"), Ok(Ask::Dispatch { ask: 7, act: DispatchAct::Fold }));
+        // Another ask's, no Send without held words, no Undo without one drawn.
+        for (id, act) in [(8, "fold"), (7, "send"), (7, "drop"), (7, "undo"), (7, "x")] {
+            assert!(asked(&view, id, act).is_err(), "{id} {act}");
+        }
+        let view = View { dispatched: Some(pre(Some("hurry up"), None)), ..View::default() };
+        assert_eq!(asked(&view, 7, "send"), Ok(Ask::Dispatch { ask: 7, act: DispatchAct::Send }));
+        assert_eq!(asked(&view, 7, "drop"), Ok(Ask::Dispatch { ask: 7, act: DispatchAct::Drop }));
+        assert!(asked(&view, 7, "fold").is_err(), "held words stay open");
+        let view = View { dispatched: Some(pre(None, Some("Undo"))), ..View::default() };
+        assert_eq!(asked(&view, 7, "undo"), Ok(Ask::Dispatch { ask: 7, act: DispatchAct::Undo }));
+        let note = DispatchNote { id: 9, text: String::new(), undo: Some("Redo") };
+        let view = View { dispatch_note: Some(note), ..View::default() };
+        assert_eq!(asked(&view, 9, "undo"), Ok(Ask::Dispatch { ask: 9, act: DispatchAct::Undo }));
+        assert!(asked(&view, 9, "fold").is_err());
+        // Its controls' rects: only those it draws.
+        let rects = |view: &View, id: &str| {
+            let m = json!({"t": "controls", "key": "1", "rects": [[id, 0, 0, 10, 10]]});
+            ask(&m.to_string(), view, "1").is_ok()
+        };
+        assert!(rects(&view, "chat-dispatch:1:undo"));
+        assert!(!rects(&view, "chat-dispatch:1:fold") && !rects(&view, "chat-dispatch:2:undo"));
+        let view = View { dispatched: Some(pre(Some("hurry up"), None)), ..View::default() };
+        assert!(rects(&view, "chat-dispatch:1:send") && !rects(&view, "chat-dispatch:1:fold"));
     }
 
     #[test]
