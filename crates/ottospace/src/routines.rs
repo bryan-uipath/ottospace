@@ -682,15 +682,13 @@ pub(crate) fn short(path: &str, home: &str) -> String {
     }
 }
 
-/// What a cron routine's ○, ● or ◐ means and what a click does: its hover, and its row's.
+/// What a cron routine's ○, ● or ◐ means and what a click on it does: its hover.
 fn arm_said(armed: Armed, paused: bool) -> &'static str {
     match armed {
-        Armed::On if paused => "● armed, but all are paused: fires nothing until Resume. Click to disarm",
-        Armed::On => "● armed: fires by itself while ottospace runs. Click to disarm",
-        Armed::Changed => {
-            "◐ changed, so not armed: its file was edited after you armed it. Click, then ○ to arm it again"
-        }
-        Armed::Off => "○ not armed: runs only by ▶. Click to arm it to fire by itself",
+        Armed::On if paused => "Armed, but paused. Click to disarm",
+        Armed::On => "Armed: fires by itself. Click to disarm",
+        Armed::Changed => "Changed, so not armed. Click, then ○ to arm again",
+        Armed::Off => "Not armed: runs only by ▶. Click to arm",
     }
 }
 
@@ -712,7 +710,13 @@ fn tip(
         true => "permissions: asks nothing while armed and unchanged (bypassPermissions), else asks".to_string(),
         false => format!("permissions: {}", routine.permission.as_deref().unwrap_or("asks")),
     };
-    let armed = matches!(routine.trigger, Trigger::Cron { .. }).then(|| arm_said(armed, paused).to_string());
+    let armed = matches!(routine.trigger, Trigger::Cron { .. }).then_some(match armed {
+        Armed::On if paused => "armed, but all are paused: fires nothing until Resume; ● disarms",
+        Armed::On => "armed: fires by itself while ottospace runs; ● disarms",
+        Armed::Changed => "changed since armed: fires nothing; ◐ disarms, then ○ arms it as it is now",
+        Armed::Off => "runs only by ▶; ○ arms it to fire by itself",
+    });
+    let armed = armed.map(String::from);
     // Its last run's state at work, else its verdict, the agent's words as plain text.
     let last = last.map(|run| format!("last run: {}", run_said(run)));
     [last, armed, Some(trigger), model, Some(mode), Some(short(&routine.file, home))]
