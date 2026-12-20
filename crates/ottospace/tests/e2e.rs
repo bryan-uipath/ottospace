@@ -24968,7 +24968,8 @@ fn display_sync_applies_at_launch_and_resets_live() {
     let wait = |enabled: bool| {
         otto.wait_for("Metal display sync", |_| {
             let log = std::fs::read_to_string(home.join("log")).ok()?;
-            log.lines().filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            log.lines()
+                .filter_map(|line| serde_json::from_str::<Value>(line).ok())
                 .find(|e| e["ev"] == "display_sync" && e["enabled"] == enabled)
         });
     };
