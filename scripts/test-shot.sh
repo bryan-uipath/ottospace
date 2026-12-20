@@ -78,8 +78,8 @@ check "one the build lacks, left out; retired and orphaned ones (marks, apps_sec
   sh -c 'printf "%s\n" "$1" | grep -qx "flags not in this tree, left out: no_such_flag"' _ "$out"
 check "true ones on; false and unset ones off" says "  flags: task_names"
 check "nothing else of the settings copied" sh -c '! printf "%s" "$1" | grep -q made-up' _ "$out"
-run "$shot" changes --bin "$bin" --out "$work/flags"
-check "a scenario's env flag on top of them" says "  flags: changes, task_names"
+run "$shot" rail-tools --bin "$bin" --out "$work/flags"
+check "a scenario's env flag on top of them, even one set false" says "  flags: pane_tabs, task_names"
 check "and it runs with both" [ "$status" = 0 ]
 run "$shot" pane-tabs --bin "$bin" --out "$work/flags"
 check "a scenario's settings flag on top of them, even one set false" says "  flags: pane_tabs, task_names"

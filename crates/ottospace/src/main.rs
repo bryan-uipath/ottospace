@@ -5785,7 +5785,7 @@ impl Workspace {
             "history_bar": self.history_bar(),
             "history_usage": self.history_usage(),
             "agents_bar": self.agents_bar(),
-            // The Changes section (`changes`): `on`, `checkout` while the workspace has one Repos
+            // The Changes section (`changes`): `checkout` while the workspace has one Repos
             // lists, `pr`, the branch's read, and each row's area, status, `read` and rect. Never a path.
             "changes_bar": self.changes_bar(),
             // Decisions filed from any source: `open`, `to_sort`, and each one's id, source, `via`,

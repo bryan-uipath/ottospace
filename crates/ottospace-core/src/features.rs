@@ -223,7 +223,6 @@ impl Feature {
             Feature::SuggestedReply => {
                 "With task_summaries on, its brief also drafts your likely answer: ghost text in the empty composer that ⇥ takes, or up to three choices over it that ⌥1–3 or a click takes. Only fills the composer, never sends; typing hides it"
             }
-            }
             Feature::SideQuestions => {
                 "In a Claude Code conversation, \"btw\" at the composer's foot opens a column beside it: a side question to the running agent, answered from its context without entering the conversation; \"Use as my answer\" fills the card's Other… or the composer, unsent"
             }
