@@ -538,6 +538,8 @@ impl Render for Panel {
         for m in &state.mains {
             let up = if m.connected {
                 "connected"
+            } else if m.refused {
+                "refused by the main: pair again"
             } else if m.pending {
                 "paired, not yet confirmed"
             } else {

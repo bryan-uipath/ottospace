@@ -19,7 +19,14 @@ use ottospace_link::msg::{Answer, Event, JobId, Rejection, Reply, ToMain, ToWork
 use ottospace_link::pairing::{Notice, PairingWindow, Pin, PinState};
 use ottospace_link::reconnect::{Accept, Greeted, Reconciled};
 use ottospace_link::{Error, Keypair, Session};
+use ottospace_worker_core::control::Req;
 use ottospace_worker_core::lease::GRACE;
+
+// The window's client, as the window compiles it.
+#[path = "../src/client.rs"]
+#[allow(dead_code)]
+mod client;
+use client::Asked;
 
 const SESSION: &str = "8f14e45f-ceea-467f-a8d3-0242ac130003";
 
@@ -301,6 +308,12 @@ impl World {
         let out = self.command(&["status"]).output().unwrap();
         assert!(out.status.success(), "{out:?}");
         String::from_utf8_lossy(&out.stdout).into()
+    }
+
+    /// Whether the window is told the main refuses (`State`), asked as the window asks.
+    fn window_refused(&self) -> bool {
+        let Asked::Reply(reply) = client::ask(&self.home().join("worker"), &Req::State) else { panic!("no state") };
+        reply.state.expect("a state").mains[0].refused
     }
 
     /// A paired, running worker with the folder granted, and its connection.
@@ -641,6 +654,7 @@ fn a_main_refusing_the_key_says_pair_again() {
         let said = w.status();
         if said.contains("refused by the main: pair again") {
             assert!(said.contains("pin Active"), "the pin is kept: {said}");
+            assert!(w.window_refused(), "the window says it too");
             break;
         }
         assert!(Instant::now() < deadline, "{said}");
@@ -654,6 +668,7 @@ fn a_main_refusing_the_key_says_pair_again() {
         assert!(Instant::now() < deadline, "{}", w.status());
         std::thread::sleep(Duration::from_millis(50));
     }
+    assert!(!w.window_refused());
 }
 
 /// Refusals broken by another failure (a reply begun, then ended) are not in a row: no "pair again".

@@ -89,8 +89,9 @@ struct Shared {
     keys: Keypair,
     mains: BTreeMap<Key, home::Main>,
     hello: Hello,
-    /// Mains that refused `REFUSALS` dials in a row (`Failed::Refused`): shown "pair again".
-    refused: BTreeSet<Key>,
+    /// Mains that refused `REFUSALS` dials in a row (`Failed::Refused`), with the pairing they
+    /// refused: shown "pair again" while it is still theirs.
+    refused: BTreeMap<Key, Key>,
     /// The mains a `dial` thread is for: one each, so a main paired again is never dialed twice.
     dialing: BTreeSet<Key>,
 }
@@ -189,7 +190,7 @@ pub(crate) fn run(home: &Home) -> Result<(), String> {
         policy_rev: 0,
     };
     let dialing = mains.keys().copied().collect();
-    let shared = Arc::new(Mutex::new(Shared { keys, mains, hello, refused: BTreeSet::new(), dialing }));
+    let shared = Arc::new(Mutex::new(Shared { keys, mains, hello, refused: BTreeMap::new(), dialing }));
     let mut w = Worker::new(home, shared.clone(), policy, (journal, jobs), fds[0], crate::screen::locked, tx.clone());
     w.hello_changed();
     w.recover();
@@ -296,7 +297,8 @@ fn dial(main: Key, shared: &Mutex<Shared>, tx: &Sender<In>) {
     // One count for every dialer: a link's number is never another's.
     static LINKS: AtomicU64 = AtomicU64::new(0);
     let mut wait = 500;
-    let mut refusals = 0;
+    // The pairing dialed, and how many dials in a row its main refused: a new pairing counts anew.
+    let mut refusals = (Key::default(), 0);
     loop {
         let Some((keys, entry, hello)) = ({
             let mut s = lock(shared);
@@ -313,7 +315,7 @@ fn dial(main: Key, shared: &Mutex<Shared>, tx: &Sender<In>) {
         match connect(&keys, &entry, &hello) {
             Ok(Some((session, stream, frames, decoder))) => {
                 wait = 500;
-                refusals = 0;
+                refusals.1 = 0;
                 lock(shared).refused.remove(&main);
                 let Ok(reading) = stream.try_clone() else { continue };
                 let rev = hello.policy_rev;
@@ -328,13 +330,15 @@ fn dial(main: Key, shared: &Mutex<Shared>, tx: &Sender<In>) {
             }
             // The pin is kept and dialed still: only the user removes it, or pairs again.
             Err(Failed::Refused) => {
-                refusals += 1;
-                if refusals == REFUSALS && lock(shared).refused.insert(main) {
+                let pairing = entry.pin.pairing;
+                refusals = (pairing, if refusals.0 == pairing { refusals.1 + 1 } else { 1 });
+                if refusals.1 == REFUSALS {
+                    lock(shared).refused.insert(main, pairing);
                     eprintln!("main {} refuses this worker: pair again", entry.name);
                 }
             }
             // Unreachable, or ended later: dialed again, as it was; refusals no longer in a row.
-            Err(Failed::Other) => refusals = 0,
+            Err(Failed::Other) => refusals.1 = 0,
         }
         std::thread::sleep(Duration::from_millis(wait));
         wait = (wait * 2).min(30_000);
@@ -1201,7 +1205,7 @@ impl Worker<'_> {
                     .map(|(k, m)| {
                         let up = if self.conns.contains_key(k) {
                             "connected"
-                        } else if s.refused.contains(k) {
+                        } else if s.refused.get(k) == Some(&m.pin.pairing) {
                             "refused by the main: pair again"
                         } else {
                             "offline"
@@ -1237,6 +1241,7 @@ impl Worker<'_> {
                         key: home::hex(k),
                         addr: m.addr.clone(),
                         connected: self.conns.contains_key(k),
+                        refused: s.refused.get(k) == Some(&m.pin.pairing),
                         pending: m.pin.state == PinState::Pending,
                     })
                     .collect();
@@ -1485,7 +1490,7 @@ mod tests {
             keys: Keypair::from_private([7; 32]),
             mains: BTreeMap::new(),
             hello,
-            refused: BTreeSet::new(),
+            refused: BTreeMap::new(),
             dialing: BTreeSet::new(),
         }));
         let opened = Journal::open(&home);

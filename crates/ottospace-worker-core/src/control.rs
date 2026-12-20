@@ -57,6 +57,9 @@ pub struct MainRow {
     pub key: String,
     pub addr: String,
     pub connected: bool,
+    /// The main ends every dial: it no longer knows this worker's key. Pair again.
+    #[serde(default)]
+    pub refused: bool,
     /// Paired here, not yet confirmed by the main.
     pub pending: bool,
 }
