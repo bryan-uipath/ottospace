@@ -199,8 +199,9 @@ impl Why {
 }
 
 impl Policy {
+    /// The folder granted as `alias`, whatever its case: as the main matches it (`>App` is `app`).
     pub fn folder(&self, alias: &str) -> Option<&Folder> {
-        self.folders.iter().find(|f| f.alias == alias)
+        self.folders.iter().find(|f| f.alias.eq_ignore_ascii_case(alias))
     }
 
     pub fn decide(&self, request: &Request, origin: Origin, host: Host) -> Decision {
@@ -283,7 +284,7 @@ impl Policy {
             if !is_alias(&f.alias) {
                 return Err(Why::Invalid("an alias is letters, digits, '.', '_' or '-'"));
             }
-            if self.folders[..i].iter().any(|g| g.alias == f.alias) {
+            if self.folders[..i].iter().any(|g| g.alias.eq_ignore_ascii_case(&f.alias)) {
                 return Err(Why::Invalid("two folders have the same alias"));
             }
             if !is_plain_absolute(&f.path) {
@@ -340,9 +341,10 @@ impl Policy {
         );
         lines.push(if self.apps.is_empty() { "apps: none".into() } else { format!("apps: {}", self.apps.join(", ")) });
         lines.push(format!("network: {}", if self.network { "on" } else { "off" }));
+        // Rounded up: never shown as less than it allows (119.9 s is 2 min).
         lines.push(match self.offline_limit {
-            ms if ms < MINUTE => format!("offline limit: {} s", ms / 1_000),
-            ms => format!("offline limit: {} min", ms / MINUTE),
+            ms if ms < MINUTE => format!("offline limit: {} s", ms.div_ceil(1_000)),
+            ms => format!("offline limit: {} min", ms.div_ceil(MINUTE)),
         });
         lines
     }
@@ -427,6 +429,7 @@ mod tests {
         let p = Policy { rev: 3, ..policy() };
         let start = |alias, policy_rev| Request::Start { alias, mode: None, policy_rev, data: DATA };
         assert_eq!(p.decide(&start("app", 3), MAIN, HERE), Decision::Allow);
+        assert_eq!(p.decide(&start("App", 3), MAIN, HERE), Decision::Allow, "as the main matches it");
         assert_eq!(p.decide(&start("app", 2), MAIN, HERE), Decision::Deny(Why::Stale));
         assert_eq!(p.decide(&start("/code/app", 3), MAIN, HERE), Decision::Deny(Why::Alias));
         assert_eq!(p.decide(&start("gone", 2), MAIN, HERE), Decision::Deny(Why::Stale), "the revision first");
@@ -595,10 +598,11 @@ mod tests {
             f(&mut new);
             new
         };
-        let cases: [fn(&mut Policy); 7] = [
+        let cases: [fn(&mut Policy); 8] = [
             |p| p.apps.push("com.1password.1password".into()),
             |p| p.apps.push("com.apple.systempreferences".into()),
             |p| p.folders[1].alias = "app".into(),
+            |p| p.folders[1].alias = "APP".into(),
             |p| p.folders[1].alias = "../x".into(),
             |p| p.folders[1].path = at("../etc"),
             |p| p.folders[1].path = "code".into(),
@@ -621,6 +625,9 @@ mod tests {
         assert!(!saved.main_approves_shell, "a policy saved before it does not grant it");
         let here = Policy { main_approves_shell: false, ..Policy::default() };
         assert_eq!(here.lines()[1], "shell: each command asked here");
+        let limit = |offline_limit| Policy { offline_limit, ..Policy::default() }.lines().pop();
+        assert_eq!(limit(119_999).as_deref(), Some("offline limit: 2 min"), "never less than allowed");
+        assert_eq!(limit(1_500).as_deref(), Some("offline limit: 2 s"));
     }
 
     /// Random policies, requests and origins: a main never changes the policy, nobody is asked

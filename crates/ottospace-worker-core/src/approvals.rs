@@ -7,7 +7,8 @@ use std::collections::BTreeMap;
 
 use ottospace_link::msg::{JobId, Ticket};
 
-use crate::{Key, Origin};
+use crate::Origin;
+use ottospace_link::Key;
 
 /// Who answers it: `Policy::decide`'s `AskLocal` or `AskMain`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

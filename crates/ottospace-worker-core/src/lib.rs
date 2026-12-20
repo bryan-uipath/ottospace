@@ -9,7 +9,7 @@ pub mod policy;
 #[cfg(test)]
 mod rng;
 
-pub use ottospace_link::Key;
+use ottospace_link::Key;
 
 /// Who asks: the worker's own user, at its screen or console, or a paired main, by its pinned key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

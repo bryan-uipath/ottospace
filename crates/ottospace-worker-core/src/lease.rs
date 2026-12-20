@@ -50,9 +50,12 @@ impl Lease {
         }
     }
 
-    /// Milliseconds until the interrupt: the worker's row shows it.
+    /// Milliseconds until the interrupt: the worker's row shows it. None left once interrupted.
     pub fn left(&self, now: u64, limit: u64) -> u64 {
-        self.renewed.saturating_add(limit).saturating_sub(now)
+        match self.interrupted {
+            Some(_) => 0,
+            None => self.renewed.saturating_add(limit).saturating_sub(now),
+        }
     }
 }
 
@@ -67,6 +70,7 @@ mod tests {
         assert_eq!(lease.due(999, 1000), None);
         assert_eq!(lease.left(400, 1000), 600);
         assert_eq!(lease.due(1000, 1000), Some(Due::Interrupt));
+        assert_eq!(lease.left(2000, 3_600_000), 0, "interrupted: a longer limit since gives no time back");
         assert_eq!(lease.due(1000 + GRACE - 1, 1000), None);
         assert_eq!(lease.due(1000 + GRACE, 1000), Some(Due::Kill));
         assert_eq!(lease.due(u64::MAX, 1000), None);

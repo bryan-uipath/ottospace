@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use ottospace_link::msg::JobId;
 use serde::{Deserialize, Serialize};
 
-use crate::Key;
+use ottospace_link::Key;
 
 /// What a `Start` asked: the same job again must ask the same.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
