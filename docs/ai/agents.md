@@ -115,9 +115,15 @@ mediates them to one refined answer. Each agent's conversation is visible in the
       recommendation.
     - The task view: the mediator's conversation as now, a lane per member (its own conversation,
       in its colour) and the board, each readable; the members are read-only from there.
+    - The board drawn as itself, never as a tool call: a `board_post` is a message in its author's
+      colour (name, to whom, the text), as a chat's; a `board_read` a quiet line ("read 3 from Ana,
+      Bob"). The same in each lane, the mediator's conversation and the board's own view.
     - Core: `Task.call` (mediator, members, round, the board's posts); `Action::CallPost`,
       `Action::CallRound`; `Effect`s start or message each member. A post is agent-written:
       quoted and labelled untrusted to every other agent, never a reason for a tool.
-    - Open: may members write to the checkout (proposal: read-only until the mediator's synthesis;
-      only the mediator writes); a cap on members (proposal: 4) and on turns per round, for cost;
-      whether the board outlives the call (proposal: kept in the task, read with `board_read`).
+    - Members write and run code: each in a worktree of its own, branched from the task's, so it
+      may prototype and test without touching another's. The mediator's is the task's checkout; its
+      synthesis takes what it chooses from theirs (a member's branch, named on the board). The
+      member worktrees go when the call ends, as the task's do; their branches stay until then.
+    - At most 4 members a call (decided). Open: a cap on turns per round, for cost; whether the
+      board outlives the call (proposal: kept in the task, read with `board_read`).
