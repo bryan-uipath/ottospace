@@ -13,6 +13,9 @@ listen on its machines and which devices may read their content. API only for no
 apps, the Quest's first; the phone's browser page is dropped (Later). Reversed for the dev
 transport on 2026-12-16: [the phone's page](#the-phones-page-2026-12-16).
 
+Devices only: [workers](../remote-workers/plan.md) are managed work machines (2026-12-18). Devices
+stay personal until the phone (work-managed) is revisited.
+
 The owner, 2026-12-06 and 12-07: "mobile access", "being able to work with ottospace from a VR
 headset", "a web UI for mobile, and a REST API for a quest 3 app", exposed "just in the local
 network", with "authentication set up and pairing to avoid accidentally exposing it in a public
@@ -47,7 +50,7 @@ device turned into text.
 
 | Option | Verdict |
 |---|---|
-| SSH from the phone to a machine running a TUI (herdr's way) | Not for this: there is no TUI, and a headset wants an API. Still the plan for worker machines. |
+| SSH from the phone to a machine running a TUI (herdr's way) | Not for this: there is no TUI, and a headset wants an API. Worker machines: no longer SSH, a Noise link of their own ([remote-workers/plan.md](../remote-workers/plan.md)). |
 | A Cloudflare tunnel with Cloudflare Access | The away-from-home path, later, under the owner's own account: real TLS and a sign-in, but a third party reads the content. It would carry the same routes (§6). |
 | LAN, TLS with a pinned certificate | Would do for installed apps. Not chosen: the device proving itself needs client certificates on top, where Noise does both sides in one handshake; and the owner chose no TLS. |
 | LAN, plain HTTP, signed requests | Stops replay and forgery; anything on the Wi-Fi reads every reply. |
