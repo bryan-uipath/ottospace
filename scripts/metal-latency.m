@@ -78,8 +78,10 @@
 
 int main(int argc, const char *argv[]) {
     @autoreleasepool {
-        if (argc != 2 || (strcmp(argv[1], "1") && strcmp(argv[1], "2") &&
-                          strcmp(argv[1], "display") && strcmp(argv[1], "direct"))) return 2;
+        if (argc != 2) return 2;
+        BOOL unsynced = !strcmp(argv[1], "unsynced");
+        if (!unsynced && strcmp(argv[1], "1") && strcmp(argv[1], "2") &&
+            strcmp(argv[1], "display") && strcmp(argv[1], "direct")) return 2;
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
         NSScreen *screen = NSScreen.screens.firstObject;
@@ -95,6 +97,7 @@ int main(int argc, const char *argv[]) {
         Probe *probe = [Probe new];
         probe.layer = [CAMetalLayer layer];
         probe.layer.device = MTLCreateSystemDefaultDevice();
+        probe.layer.displaySyncEnabled = !unsynced;
         probe.queue = [probe.layer.device newCommandQueue];
         if (!probe.queue) return 1;
         window.contentView.layer = probe.layer;
@@ -105,7 +108,11 @@ int main(int argc, const char *argv[]) {
 
         // Keep the delegate and link alive for the run.
         __attribute__((objc_precise_lifetime)) CAMetalDisplayLink *metal = nil;
-        if (!strcmp(argv[1], "direct")) {
+        if (probe.layer.displaySyncEnabled != !unsynced) return 1;
+        fprintf(stderr, "%s on %s, max %ld Hz, display sync %s\n", argv[1],
+                screen.localizedName.UTF8String, (long)screen.maximumFramesPerSecond,
+                probe.layer.displaySyncEnabled ? "on" : "off");
+        if (unsynced || !strcmp(argv[1], "direct")) {
             probe.immediate = YES;
         } else if (!strcmp(argv[1], "display")) {
             CADisplayLink *link = [screen displayLinkWithTarget:probe selector:@selector(tick:)];

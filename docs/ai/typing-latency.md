@@ -63,3 +63,18 @@ On macOS 14 or later, run `scripts/metal-latency --csv /tmp/metal-a.csv`, then `
 Times use the Core Animation clock. The CSV records seconds. The summary reports milliseconds for shown frames. The shown fraction exposes drops. Late counts calls to present at or after targetTimestamp. Miss counts presentations more than 1 ms past targetPresentationTimestamp. A frame can hit its target and still have high latency. See [Apple’s frame latency notes](https://developer.apple.com/documentation/quartzcore/cametaldisplaylink/preferredframelatency).
 
 This measures sparse updates without GPUI, hardware input or panel scanout. Display selection, occlusion and refresh rate matter. The app still uses CVDisplayLink.
+
+### Comparing display sync
+
+Keep the same main display, refresh settings, power source and workload for both runs. Use a new directory per revision to preserve the raw samples.
+
+```sh
+set -o pipefail
+out=$(mktemp -d)
+echo "$out"
+git rev-parse HEAD > "$out/revision"
+scripts/metal-latency --compare-sync --csv "$out/forward.csv" 2>&1 | tee "$out/forward.log"
+scripts/metal-latency --compare-sync --reverse --csv "$out/reverse.csv" 2>&1 | tee "$out/reverse.log"
+```
+
+Both modes draw immediately. Only `unsynced` disables [CAMetalLayer display synchronization](https://developer.apple.com/documentation/quartzcore/cametallayer/displaysyncenabled). Compare GPU→shown and input→shown p50 and p95, plus drops, within each order. Check the display name and maximum refresh rate in the logs. Maximum Hz describes the display's capability. Metal's reported presentation time excludes physical scanout. Check for tearing and verify foreground typing separately. This switch affects only the probe.
