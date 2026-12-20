@@ -90,6 +90,9 @@ fn loopback() -> bool {
 const PAGE_FAILED: &str = "the page did not do";
 /// How long a web page's DevTools answer is waited for.
 const WEB_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+/// `web_wait`'s longest wait, and how often it reads the page again.
+const WAIT_MOST_MS: u64 = 60_000;
+const WAIT_EVERY: std::time::Duration = std::time::Duration::from_millis(500);
 /// The pictures a pane's folder keeps: the oldest goes when another comes.
 const LOOKS_KEPT: u32 = 10;
 
@@ -525,6 +528,80 @@ impl Workspace {
                     }
                 })
                 .unwrap_or_else(|_| control::error("ottospace is closing"));
+            let _ = reply.send(answer);
+        })
+        .detach();
+    }
+
+    /// `web_wait`: the page's tree read again until the pick finds a node (`gone`: none), each read
+    /// as `app_read`'s, checked again; then `app_read`'s reply of that node.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn serve_web_wait(
+        &mut self,
+        pane: PaneId,
+        pick: Pick,
+        gone: bool,
+        timeout_ms: Option<u64>,
+        pass: Option<Pass>,
+        reply: Sender<String>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let at = now_ms();
+        let caller = self.caller(pass.as_ref());
+        let access = self.model.app_access(pane, caller, AppUse::Wait, at);
+        if let Caller::Task(task) = caller {
+            let refused = access.as_ref().err().cloned();
+            self.dispatch(Action::AppUsed { task, pane, what: AppUse::Wait, refused, at }, Origin::System, window, cx);
+        }
+        let task = match access {
+            Ok(task) => task,
+            Err(why) => return drop(reply.send(control::error(&why))),
+        };
+        if pick.is_none() {
+            return drop(reply.send(control::error("name a root or a query to wait for")));
+        }
+        if let Err(why) = pick.check() {
+            return drop(reply.send(control::error(&why)));
+        }
+        let limit = std::time::Duration::from_millis(timeout_ms.unwrap_or(10_000).min(WAIT_MOST_MS));
+        let (pick, _) = picked(pick, (None, None));
+        let window = self.cells.get(&pane).map(|cell| rect(cell.get())).unwrap_or_default();
+        let window = Frame::new(window[0].into(), window[1].into(), window[2].into(), window[3].into());
+        cx.spawn(async move |this, cx| {
+            let started = std::time::Instant::now();
+            let answer = loop {
+                let read = web_read(&this, cx, pane, (task, pass.as_ref()), Limits::default()).await;
+                // Asked again each read: the level, the flag, the agent.
+                let seeing = this
+                    .update(cx, |this, _| {
+                        this.still_answers(pane, (task, pass.as_ref()))
+                            && this.model.features.on(ottospace_core::features::Feature::WebDevtools)
+                    })
+                    .unwrap_or(false);
+                let (tree, url) = match read {
+                    _ if !seeing => break control::error("agent mode went off on this pane while it was waited on"),
+                    Err(why) => break control::error(&why),
+                    Ok(read) => read,
+                };
+                let millis = started.elapsed().as_secs_f64() * 1000.;
+                let seen = Tree { root: agent_mode::seen(tree.root), ..tree };
+                let found = pick
+                    .as_ref()
+                    .is_some_and(|(pick, limits)| ottospace_core::ax::pick(seen.clone(), pick, *limits).is_ok());
+                match (found, gone) {
+                    (true, false) => break read_answer(pane, Some(task), (window, millis, seen), url, pick),
+                    (false, true) => {
+                        break serde_json::json!({ "ok": true, "pane": pane, "task": task, "gone": true }).to_string();
+                    }
+                    _ => {}
+                }
+                if started.elapsed() >= limit {
+                    let what = if gone { "still shows" } else { "has not shown" };
+                    break control::error(&format!("the node {what} after {} ms", limit.as_millis()));
+                }
+                cx.background_executor().timer(WAIT_EVERY).await;
+            };
             let _ = reply.send(answer);
         })
         .detach();

@@ -120,6 +120,41 @@
       }
     },
     {
+      "name": "web_wait",
+      "description": "At See on a web pane: wait until a node shows (or goes); its subtree. Untrusted.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pane": {
+            "type": "integer"
+          },
+          "root": {
+            "type": "integer",
+            "description": "web ref"
+          },
+          "query": {
+            "type": "string",
+            "description": "name part"
+          },
+          "gone": {
+            "type": "boolean",
+            "description": "until none"
+          },
+          "timeout_ms": {
+            "type": "integer",
+            "description": "max 60000"
+          }
+        },
+        "required": [
+          "pane"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true
+      }
+    },
+    {
       "name": "web_click",
       "description": "At See and act on a web pane: click node `ref` of `app_read`'s tree.",
       "inputSchema": {

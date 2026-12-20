@@ -90,6 +90,7 @@ import type {
   AppLookReply,
   WebActReply,
   WebConsoleReply,
+  WebWaitReply,
   ConsoleLine,
   AppReadReply,
   Untrusted,
@@ -4092,6 +4093,12 @@ export function webConsoleReply(value: unknown): WebConsoleReply {
       lines: lines.map((line, i) => consoleLine(line, `captured.lines[${i}]`)),
     },
   };
+}
+
+export function webWaitReply(value: unknown): WebWaitReply {
+  const o = fields(value, "reply");
+  if (o.gone === true) return { ok: true, pane: num(o.pane, "pane"), task: num(o.task, "task"), gone: true };
+  return appReadReply(value);
 }
 
 export function appLookReply(value: unknown): AppLookReply {

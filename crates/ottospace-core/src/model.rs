@@ -18733,7 +18733,17 @@ mod tests {
         m.update(Action::SetFeatures { features: m.features.clone().with(Feature::WebDevtools, false) });
         let off = m.app_access(page, Caller::Task(task), AppUse::Console, 9_000);
         assert_eq!(off, Err("feature off: web_devtools".into()));
+        // A wait is a read: at See, a page's alone, behind the flag too.
+        let wait = m.app_access(page, Caller::Task(task), AppUse::Wait, 9_000);
+        assert_eq!(wait, Err("feature off: web_devtools".into()));
         m.update(Action::SetFeatures { features: m.features.clone().with(Feature::WebDevtools, true) });
+        m.update(Action::AgentLevel { pane: Some(page), level: Level::See });
+        assert_eq!(m.app_access(page, Caller::Task(task), AppUse::Wait, 9_000), Ok(task));
+        assert_eq!(
+            m.app_access(mail, Caller::Task(task), AppUse::Wait, 9_000),
+            Err(crate::agent_mode::WAITS_ON_PAGES.into())
+        );
+        m.update(Action::AgentLevel { pane: Some(page), level: Level::Act });
         // Another profile is other logins: Off, until the user picks a level again.
         m.update(Action::WebProfile { pane: page, profile: Some("work".into()) });
         assert_eq!(m.agent.panes.get(&page).map(|g| g.level), Some(Level::Off));

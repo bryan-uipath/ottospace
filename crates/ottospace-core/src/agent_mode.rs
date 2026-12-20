@@ -33,6 +33,8 @@ pub const ACT_EVERY_MS: u64 = 300;
 pub const SEE_ONLY: &str = "it lets your task see it, not act on it";
 /// Why an act on an app pane is refused: only a web page is acted on yet.
 pub const APPS_SEEN_ONLY: &str = "an app pane is only read and looked at for now; acting is on web panes";
+/// `web_wait` on an app pane.
+pub const WAITS_ON_PAGES: &str = "web_wait waits on a web pane's page; read an app pane with app_read";
 
 /// How much the task of a pane's workspace may do in it. Ordered: `Act` grants all `See` does.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -92,6 +94,8 @@ pub enum AppUse {
     Go,
     /// Its console's errors and warnings read (`web_console`, `web_devtools` flag).
     Console,
+    /// Waited until a node of its page shows or goes (`web_wait`, `web_devtools` flag).
+    Wait,
 }
 
 impl AppUse {
@@ -105,12 +109,13 @@ impl AppUse {
             AppUse::Scroll => "scrolled",
             AppUse::Go => "sent to an address",
             AppUse::Console => "read the console of",
+            AppUse::Wait => "waited on",
         }
     }
 
     /// Whether it acts on the pane: only at See and act.
     pub fn acts(self) -> bool {
-        !matches!(self, AppUse::Read | AppUse::Look | AppUse::Console)
+        !matches!(self, AppUse::Read | AppUse::Look | AppUse::Console | AppUse::Wait)
     }
 
     /// Whether it needs See and act, on a web pane: an act, or the console (a page's log may carry a token).
