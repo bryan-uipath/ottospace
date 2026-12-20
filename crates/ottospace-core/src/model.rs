@@ -2642,6 +2642,12 @@ pub enum Action {
     /// picks the account).
     /// Only while offered (`restart_offered`). Only the user's.
     TalkRestart,
+    /// "Resume at 4:01 PM" (`on`) under a turn its account's limit refused, or its Cancel: once the
+    /// window resets (a minute after), its agent is sent `continue`. Only while offered
+    /// (`resume_offered`, `resuming`). Only the user's.
+    TalkResume {
+        on: bool,
+    },
     /// ⌘⇧K or the composer's "btw": the shown conversation's btw column opens (if its runner
     /// takes side questions and its agent runs here), its input with the keyboard. Only the user's.
     BtwOpen,
@@ -4123,6 +4129,7 @@ impl Action {
             | Action::TalkModel { .. }
             | Action::TalkView { .. }
             | Action::TalkRestart
+            | Action::TalkResume { .. }
             | Action::BtwKeys { on: false }
             | Action::BtwAsk
             | Action::BtwAnswered { .. }
@@ -4782,6 +4789,7 @@ impl Action {
             | Action::TalkModel { .. }
             | Action::TalkView { .. }
             | Action::TalkRestart
+            | Action::TalkResume { .. }
             | Action::TaskTalk { .. }
             | Action::TaskCard { .. }
             | Action::ComposeEnter
@@ -7542,7 +7550,8 @@ impl Model {
             | Action::TalkInterrupt
             | Action::TalkModel { .. }
             | Action::TalkView { .. }
-            | Action::TalkRestart => Some(chat::USERS_ALONE),
+            | Action::TalkRestart
+            | Action::TalkResume { .. } => Some(chat::USERS_ALONE),
             // A side question is the user's words to their agent, and what it fills theirs.
             Action::BtwOpen | Action::BtwKeys { .. } | Action::BtwAsk | Action::BtwUse { .. } | Action::BtwClose => {
                 Some(btw::USERS_ALONE)
@@ -8401,6 +8410,7 @@ impl Model {
         if tick && origin == Origin::System {
             self.routine_fires(&mut effects);
             self.later_fires(&mut effects);
+            self.resume_tick(self.now, &mut effects);
         }
         self.settle_placed(&held, placed);
         // A workspace the user took off the row closes; one whose Undo ran out goes.
@@ -10545,7 +10555,8 @@ impl Model {
             | Action::TalkBack
             | Action::TalkFaces { .. }
             | Action::TalkView { .. }
-            | Action::TalkRestart) => self.chat_act(action, effects),
+            | Action::TalkRestart
+            | Action::TalkResume { .. }) => self.chat_act(action, effects),
             action @ (Action::DecisionsOpen
             | Action::DecisionsAsk { .. }
             | Action::DecisionsSkip { .. }
@@ -13163,6 +13174,7 @@ impl Model {
             || self.awake_ends().is_some_and(|at| at <= now)
             || self.curtain_ends().is_some_and(|at| at <= now)
             || self.ask_bar_due().is_some_and(|at| at <= now)
+            || self.resume_next().is_some_and(|at| at <= now)
     }
 
     /// When the city's file holds end (`HOLD_MS`) and its agents' sent messages stop showing
@@ -13209,6 +13221,7 @@ impl Model {
             awake,
             curtain,
             ask,
+            self.resume_next(),
         ]
         .into_iter()
         .flatten()
@@ -16428,6 +16441,7 @@ mod tests {
         Action::TalkModel { .. },
         Action::TalkView { .. },
         Action::TalkRestart,
+        Action::TalkResume { .. },
         Action::BtwOpen,
         Action::BtwKeys { .. },
         Action::BtwAsk,
@@ -17023,6 +17037,7 @@ mod tests {
             Action::TalkModel { model: "claude-haiku-5-5".into() },
             Action::TalkView { shows: View::Terminal },
             Action::TalkRestart,
+            Action::TalkResume { on: true },
             Action::BtwOpen,
             Action::BtwKeys { on: true },
             Action::BtwAsk,
@@ -17156,6 +17171,7 @@ mod tests {
                 | Action::TalkModel { .. }
                 | Action::TalkView { .. }
                 | Action::TalkRestart
+                | Action::TalkResume { .. }
         )
     }
 

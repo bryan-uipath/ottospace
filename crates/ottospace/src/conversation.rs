@@ -3874,6 +3874,7 @@ pub(crate) fn event_of(said: Said, details: bool) -> Option<Event> {
             Event::Usage { context, window, cost_micro_usd, output }
         }
         Said::Compaction => Event::Compaction,
+        Said::Limit { resets } => Event::Limit { resets },
         Said::TurnFinished { outcome } => Event::TurnFinished { outcome },
         Said::Error { kind, retrying } => Event::Error { kind, retrying },
         // A side question's: `sync_native` takes them aside; one started is nothing to show.

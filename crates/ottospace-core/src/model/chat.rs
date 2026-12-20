@@ -75,6 +75,8 @@ pub struct Chat {
     pub unasked: bool,
     /// Comments taken for its draft whose picture the shell is still keeping: ↵ waits for them.
     pub commenting: u32,
+    /// The user's Resume after a limit: at this time (ms since 1970) its agent is sent `continue`.
+    pub resume_at: Option<u64>,
 }
 
 impl Chat {
@@ -158,6 +160,7 @@ impl Chat {
             run: 0,
             unasked: false,
             commenting: 0,
+            resume_at: None,
         }
     }
 }
@@ -474,6 +477,45 @@ impl Model {
         self.limit_stopped(subject) && self.runner_of(subject).is_some_and(|r| self.account_switch.contains_key(&r))
     }
 
+    /// "Resume at …" under a turn its account's limit refused (`limit_stopped`): when the refusing
+    /// window resets, by the last reading. Not while a resume waits.
+    pub fn resume_offered(&self, subject: &Subject) -> Option<u64> {
+        let chat = self.chat(subject).filter(|chat| chat.resume_at.is_none())?;
+        chat.transcript.limit_resets.filter(|_| self.limit_stopped(subject))
+    }
+
+    /// The time a resume the user chose sends `continue`, while it still waits.
+    pub fn resuming(&self, subject: &Subject) -> Option<u64> {
+        self.chat(subject)?.resume_at.filter(|_| self.limit_stopped(subject))
+    }
+
+    /// When the first resume the user chose is due (`resume_tick`).
+    pub(super) fn resume_next(&self) -> Option<u64> {
+        self.chats.iter().filter_map(|chat| chat.resume_at).min()
+    }
+
+    /// Each resume whose time came: its agent is sent `continue`, as `System` (the user's click is
+    /// its arm, `docs/ai/later.md`), only if the limit still stops it (nothing said since, its
+    /// agent still here and idle). Else it is dropped.
+    pub(super) fn resume_tick(&mut self, now: u64, effects: &mut Vec<Effect>) {
+        let due: Vec<Subject> = self
+            .chats
+            .iter()
+            .filter(|chat| chat.resume_at.is_some_and(|at| at <= now))
+            .map(|chat| chat.subject.clone())
+            .collect();
+        for subject in due {
+            let stopped = self.limit_stopped(&subject);
+            let Some(chat) = self.chat_mut(&subject) else { continue };
+            chat.resume_at = None;
+            if stopped {
+                chat.transcript.send_with(RESUME, Vec::new(), now);
+                effects.push(sent(&subject, RESUME.into(), Vec::new()));
+                self.chat_state(&subject);
+            }
+        }
+    }
+
     /// The limit stopped it, and no `account_switch` names its runner: the line says how to switch.
     pub fn restart_unset(&self, subject: &Subject) -> bool {
         self.limit_stopped(subject) && self.runner_of(subject).is_some_and(|r| !self.account_switch.contains_key(&r))
@@ -513,6 +555,10 @@ impl Model {
     /// before, if it had one), and the message that waited on it is sent. `resumed`: its
     /// session was gone on with.
     pub(super) fn chat_started(&mut self, subject: &Subject, resumed: bool, effects: &mut Vec<Effect>) {
+        // A new process, perhaps another account (`TalkRestart`): the last one's reading is not its.
+        if let Some(chat) = self.chat_mut(subject) {
+            chat.transcript.limit_resets = None;
+        }
         if self.talk_view(subject) != View::Native {
             // In a terminal now: a message that waited is not typed into its TUI; it goes back.
             if let Some(chat) = self.chat_mut(subject) {
@@ -1303,6 +1349,10 @@ impl Model {
                     )
                 });
                 let front = chat.transcript.cards.front().map(|card| card.ticket);
+                // A turn started (the user's, a queue's): a resume chosen before it is spent.
+                if events.iter().any(|event| matches!(event, Event::TurnStarted)) {
+                    chat.resume_at = None;
+                }
                 // A turn's end switches a model picked mid-turn, also with the next turn's start in the batch.
                 let ended = events.iter().any(|event| matches!(event, Event::TurnFinished { .. }));
                 for event in events {
@@ -1599,10 +1649,23 @@ impl Model {
             }
             // The view's switch, to the same view: its process ends, then its session goes on.
             // Marked stopping as `TaskStop` is: a message written meanwhile goes to the new one.
+            Action::TalkResume { on } => {
+                let Some(subject) = shown else { return };
+                let at = match on {
+                    true => self.resume_offered(&subject).map(|resets| resets.saturating_add(RESUME_MARGIN_MS)),
+                    false if self.resuming(&subject).is_some() => None,
+                    false => return,
+                };
+                if let Some(chat) = self.chat_mut(&subject).filter(|_| !on || at.is_some()) {
+                    chat.resume_at = at;
+                }
+            }
             Action::TalkRestart => {
                 let Some(subject) = shown.filter(|subject| self.restart_offered(subject)) else { return };
                 if let Some(chat) = self.chat_mut(&subject) {
                     chat.transcript.stopping = true;
+                    // Another account now: no resume on this one's reset.
+                    chat.resume_at = None;
                 }
                 self.ending.push(subject.clone());
                 self.switching.push(subject.clone());
@@ -1796,6 +1859,11 @@ impl Model {
 }
 
 /// The send effect for `text` and its images: `AgentSendWith` only when there are some.
+/// What a resume after a limit sends: the CLI goes on where it stopped.
+const RESUME: &str = "continue";
+/// A resume waits this long past the window's reset: the server's clock may trail.
+pub const RESUME_MARGIN_MS: u64 = 60_000;
+
 fn sent(task: &Subject, text: String, images: Vec<Pasted>) -> Effect {
     match images.is_empty() {
         true => Effect::AgentSend { task: task.clone(), text },
@@ -3722,6 +3790,66 @@ pub(in crate::model) mod tests {
         typed(&mut m, "go on");
         m.update(Action::TalkSend);
         assert!(!m.restart_offered(&one), "said since");
+    }
+
+    /// A turn its limit refused, the reset known: Resume, the user's alone, sends `continue` a minute
+    /// after the reset, once, as the system. Cancel, a message of the user's or another account
+    /// drops it; with no reading, none is offered.
+    #[test]
+    fn a_turn_failed_on_its_limit_resumes_after_the_reset() {
+        let mut m = two_live();
+        let one = first(&m);
+        let link = crate::sessions::Link {
+            runner: "claude".into(),
+            id: "8f14e45f-ceea-467f-a8d3-0242ac130003".into(),
+            state: None,
+        };
+        m.tasks.link(one.task().unwrap_or_default(), link);
+        let fail = || Event::TurnFinished { outcome: Outcome::Failed { kind: "rate_limit".into() } };
+        let tick = |m: &mut Model, now: u64| m.update(Action::Tick { now }.sent_by(Origin::System));
+        let continued = |effects: &[Effect]| {
+            effects.iter().filter(|e| matches!(e, Effect::AgentSend { text, .. } if text == "continue")).count()
+        };
+        events(&mut m, &one, vec![fail()]);
+        assert_eq!(m.resume_offered(&one), None, "no reading: no time to resume at");
+        events(&mut m, &one, vec![Event::Limit { resets: Some(1_000_000) }, fail()]);
+        assert_eq!(m.resume_offered(&one), Some(1_000_000));
+        m.update(Action::TalkResume { on: true }.sent_by(Origin::Socket));
+        assert_eq!(m.resuming(&one), None, "the user's alone");
+        m.update(Action::TalkResume { on: true });
+        assert_eq!((m.resuming(&one), m.resume_offered(&one)), (Some(1_060_000), None));
+        m.update(Action::TalkResume { on: false });
+        assert_eq!((m.resuming(&one), m.resume_offered(&one)), (None, Some(1_000_000)), "cancelled");
+        m.update(Action::TalkResume { on: true });
+        assert_eq!(continued(&tick(&mut m, 1_059_999)), 0, "not yet");
+        assert!(m.due(1_060_000) && m.next_due().is_some_and(|at| at <= 1_060_000), "the shell's clock wakes for it");
+        let read = m.update(Action::Tick { now: 1_060_000 }.sent_by(Origin::Socket));
+        assert_eq!(continued(&read), 0, "a client's tick sends nothing");
+        assert_eq!(continued(&tick(&mut m, 1_060_000)), 1);
+        assert_eq!(continued(&tick(&mut m, 1_070_000)), 0, "once");
+        assert_eq!(m.resuming(&one), None);
+        // Limited again with no reading of its own: the old one's reset is not offered.
+        events(&mut m, &one, vec![Event::TurnStarted, fail()]);
+        assert_eq!(m.resume_offered(&one), None, "the last limit's reading");
+        // Limited again; the user writes before the reset: their message goes, the resume does not.
+        events(&mut m, &one, vec![Event::TurnStarted, Event::Limit { resets: Some(2_000_000) }, fail()]);
+        m.update(Action::TalkResume { on: true });
+        assert!(m.resuming(&one).is_some());
+        typed(&mut m, "go on");
+        m.update(Action::TalkSend);
+        assert_eq!(continued(&tick(&mut m, 2_100_000)), 0, "said since");
+        // Limited again; another account: no resume on this one's reset.
+        events(&mut m, &one, vec![Event::TurnStarted, Event::Limit { resets: Some(3_000_000) }, fail()]);
+        m.account_switch.insert(crate::runner::RunnerId::Claude, "ja".into());
+        m.update(Action::TalkResume { on: true });
+        assert!(m.resuming(&one).is_some());
+        m.update(Action::TalkRestart);
+        assert_eq!(m.resuming(&one), None);
+        // The new process, perhaps another account: the old reading is not its.
+        m.update(Action::AgentExited { task: one.clone() }.sent_by(Origin::System));
+        m.update(Action::AgentStarted { task: one.clone(), session: None, at: 3 }.sent_by(Origin::System));
+        events(&mut m, &one, vec![Event::TurnStarted, fail()]);
+        assert_eq!(m.resume_offered(&one), None);
     }
 
     /// A message written while Restart's process ends is the new process's, sent once.

@@ -504,6 +504,7 @@ impl Gen<'_> {
                     Outcome::Completed,
                     Outcome::Interrupted,
                     Outcome::Failed { kind: "error".into() },
+                    Outcome::Failed { kind: "rate_limit".into() },
                 ]),
             },
             10 => Said::Usage {
@@ -513,6 +514,7 @@ impl Gen<'_> {
                 output: Some(self.rng.below(5000) as u64),
             },
             11 if self.rng.coin() => Said::Unknown { kind: self.name(WORDS) },
+            11 => Said::Limit { resets: self.rng.coin().then(|| self.rng.below(100_000) as u64) },
             _ => Said::Exited { code: None, signal: None, details: self.rng.coin() },
         }
     }
@@ -2597,6 +2599,7 @@ const MAKERS: &[Make] = &[
     |g| Action::TalkModel { model: g.rng.pick(&["claude-haiku-5-5", "gpt-6-astra", "--x"]).into() },
     |g| Action::TalkView { shows: g.rng.pick(&[View::Native, View::Terminal]) },
     |_| Action::TalkRestart,
+    |g| Action::TalkResume { on: g.rng.coin() },
     |_| Action::BtwOpen,
     |g| Action::BtwKeys { on: g.rng.coin() },
     |_| Action::BtwAsk,
@@ -7855,8 +7858,12 @@ impl Run {
                     let held = matches!(&action, Action::AgentStarted { task: t, .. } if t == task)
                         && (task.task().is_some_and(|id| queued_before.contains(&id))
                             || chats_before.iter().any(|c| c.subject == *task && c.queued.is_some()));
+                    // Or `continue`, the user's Resume after a limit, come due on ottospace's own clock.
+                    let resumed = origin == Origin::System
+                        && matches!(effect, Effect::AgentSend { text, .. } if text == "continue")
+                        && matches!(action, Action::Tick { now } if chats_before.iter().any(|c| c.subject == *task && c.resume_at.is_some_and(|at| at <= now)));
                     ensure!(
-                        (user && (shown || decided) || device || held) && m.agent_runs(task),
+                        (user && (shown || decided) || device || held || resumed) && m.agent_runs(task),
                         "{origin:?} reached {task:?}: not the user, or not shown"
                     );
                 }
@@ -9455,6 +9462,7 @@ fn event_code(event: &Said) -> String {
             "Said::Usage {{ context: {context:?}, window: {window:?}, cost_micro_usd: {cost_micro_usd:?}, output: {output:?} }}"
         ),
         Said::Compaction => "Said::Compaction".into(),
+        Said::Limit { resets } => format!("Said::Limit {{ resets: {resets:?} }}"),
         Said::TurnFinished { outcome } => {
             let outcome = match outcome {
                 Outcome::Completed => "Outcome::Completed".into(),
@@ -9823,6 +9831,45 @@ fn an_item_of_the_back_list_changes_the_tab_on_show() {
         Action::SpaceSelect { index: 1 }.into(),
         Action::RowMenu { row: MenuOf::Back, dots: None, keys: false }.into(),
         Action::RowMenuChoose { index: Some(0) }.into(),
+    ])
+    .unwrap();
+}
+
+/// The user's click on a pull request's mark opens it in a web pane (#1208): the check allowed a
+/// web pane only from a link (seed 704, with the limit's makers).
+#[test]
+fn a_users_pr_click_opens_a_web_pane() {
+    use crate::prs::{Branch, Login, Named, Pr};
+    let repo = Repo { name: "app".into(), path: "/code/app-2".into(), branch: Some("main".into()), worktrees: vec![] };
+    let pr = Pr {
+        number: 178,
+        title: Some("/".into()),
+        is_draft: true,
+        head_ref_name: Some("main".into()),
+        base_ref_name: None,
+        mergeable: None,
+        merge_state_status: None,
+        review_decision: None,
+        status_check_rollup: None,
+        url: Some("https://github.com/o/r/pull/1".into()),
+        head_repository_owner: Some(Login { login: "o".into() }),
+        head_repository: Some(Named { name: "r".into() }),
+        is_cross_repository: false,
+        head_ref_oid: None,
+        state: None,
+    };
+    let branch = Branch {
+        path: "/code/app-2".into(),
+        name: "main".into(),
+        slug: Some("o/r".into()),
+        tracked: false,
+        oid: None,
+        prs: None,
+    };
+    replay(&[
+        Action::RepoAdd { dir: "/code/app-2".into(), found: vec![repo] }.into(),
+        Action::SetPrs { repo: "/code/app-2".into(), prs: vec![pr], branches: vec![branch] }.sent_by(Origin::System),
+        Action::PrOpen { path: "/code/app-2".into(), browser: false }.into(),
     ])
     .unwrap();
 }

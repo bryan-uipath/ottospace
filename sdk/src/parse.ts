@@ -2641,11 +2641,15 @@ function finish(value: unknown, at: string): Finish {
     snooze: bool(o.snooze, `${at}.snooze`),
     restart: bool(o.restart, `${at}.restart`),
     unset: bool(o.unset, `${at}.unset`),
+    resume: orNull(num)(o.resume, `${at}.resume`),
+    resuming: orNull(num)(o.resuming, `${at}.resuming`),
     tip: orNull(str)(o.tip, `${at}.tip`),
     rects: {
       done: orNull(rect)(r.done, `${at2}.done`),
       snooze: orNull(rect)(r.snooze, `${at2}.snooze`),
       offer_restart: orNull(rect)(r.offer_restart, `${at2}.offer_restart`),
+      offer_resume: orNull(rect)(r.offer_resume, `${at2}.offer_resume`),
+      offer_resume_cancel: orNull(rect)(r.offer_resume_cancel, `${at2}.offer_resume_cancel`),
     },
   };
 }
