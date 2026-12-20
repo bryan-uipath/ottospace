@@ -157,17 +157,9 @@ impl Feature {
         match self {
             Feature::SideQuestions
             | Feature::Whisper
-            | Feature::Parakeet
             | Feature::Remote
-            | Feature::Agents
-            | Feature::Later
-            | Feature::SayWarm
-            | Feature::DesktopTools
             | Feature::Awake
             | Feature::CookieImport
-            | Feature::Ask
-            | Feature::History
-            | Feature::Curtain
             | Feature::NativeEditing
             | Feature::WebDevtools => Stage::Experimental,
             Feature::Routines
@@ -180,7 +172,15 @@ impl Feature {
             | Feature::Skills
             | Feature::SuggestedReply
             | Feature::Changes
-            | Feature::DiffComments => Stage::Preview,
+            | Feature::DiffComments
+            | Feature::Parakeet
+            | Feature::Agents
+            | Feature::Later
+            | Feature::SayWarm
+            | Feature::DesktopTools
+            | Feature::Ask
+            | Feature::History
+            | Feature::Curtain => Stage::Preview,
         }
     }
 
@@ -460,17 +460,9 @@ mod tests {
         let experimental = [
             Feature::SideQuestions,
             Feature::Whisper,
-            Feature::Parakeet,
             Feature::Remote,
-            Feature::Agents,
-            Feature::Later,
-            Feature::SayWarm,
-            Feature::DesktopTools,
             Feature::Awake,
             Feature::CookieImport,
-            Feature::Ask,
-            Feature::History,
-            Feature::Curtain,
             Feature::NativeEditing,
             Feature::WebDevtools,
         ];
@@ -500,7 +492,15 @@ mod tests {
                 Feature::Skills,
                 Feature::SuggestedReply,
                 Feature::Changes,
-                Feature::DiffComments
+                Feature::DiffComments,
+                Feature::Parakeet,
+                Feature::Agents,
+                Feature::Later,
+                Feature::SayWarm,
+                Feature::DesktopTools,
+                Feature::Ask,
+                Feature::History,
+                Feature::Curtain
             ]
         );
         assert_eq!(
@@ -614,17 +614,17 @@ mod tests {
                     ("diff_comments", true),
                     ("side_questions", false),
                     ("whisper", false),
-                    ("parakeet", false),
+                    ("parakeet", true),
                     ("remote", false),
-                    ("agents", false),
-                    ("later", false),
-                    ("say_warm", false),
-                    ("desktop_tools", false),
+                    ("agents", true),
+                    ("later", true),
+                    ("say_warm", true),
+                    ("desktop_tools", true),
                     ("awake", false),
                     ("cookie_import", false),
-                    ("ask", false),
-                    ("history", false),
-                    ("curtain", false),
+                    ("ask", true),
+                    ("history", true),
+                    ("curtain", true),
                     ("native_editing", false),
                     ("web_devtools", false)
                 ]
