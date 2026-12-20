@@ -957,7 +957,9 @@ paired channel it would weaken.
   lit; a device without `read` sees how many, never titles), **Will do** or **Did** with the trust
   tag (`arrange` says `on the Mac`), a held proposal's exact words with Send (its `route` and
   `body`), Edit (the words into that task's composer) and Drop under the thumb, a reply's words, an
-  ask's choices (a pick says it again, that task looked at), and the **Outcome**, sealed. No Undo:
+  ask's choices (a pick says it again, that task looked at), and the **Outcome**, sealed. Each say
+  is a session: leaving the slip drops its recording and any reply still on its way; while Send's
+  request is out, Send, Edit and Drop wait. A held new task shows its line with its tags and where. No Undo:
   the transport has no route to take a message, task or snooze back.
 - **Live.** The WebSocket (`events`) from the snapshot's `seq` and `epoch`; a view reads again the
   topics it shows (a terminal's `terminal/<pane>` too, for long polls). A socket that never

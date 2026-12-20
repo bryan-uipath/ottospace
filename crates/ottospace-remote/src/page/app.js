@@ -168,7 +168,7 @@ function loads() {
     case 'agents': return ['agents', 'tasks', 'status'];
     case 'routines': return ['routines', 'status'];
     case 'new': return ['tasks'];
-    case 'say': return ['tasks', 'status'];
+    case 'say': return ['tasks'];
     case 'chat': return ['tasks', 'cards', `conversation/${t}`, `brief/${t}`, ...Object.keys(S.open).filter((k) => k.startsWith(`${t}/`)).map((k) => `tools/${k}`)];
     case 'changes': return ['tasks', `changes/${t}`];
     case 'diff': return ['tasks', `changes/${t}`, `diff/${t}`];
@@ -879,30 +879,43 @@ async function record() {
   return { stop: async () => { const rate = ctx.sampleRate; await end(); return wav(chunks, rate); }, cancel: end };
 }
 
-// Pressed: the slip opens recording; let go to send, off the button to cancel. A minute at most.
+// Pressed: the slip opens recording; let go on the button to send, off it to cancel. A minute at
+// most. Each press is a session (`S.say`): leaving the slip, or a release before the mic opened
+// (its permission asked), cancels it, and a stream that opens late is stopped at once.
 async function talkDown(ev) {
   ev.preventDefault();
   if (S.say?.phase === 'recording' || S.say?.phase === 'hearing') return;
-  const [x0, y0] = [ev.clientX, ev.clientY];
+  const session = S.say = { phase: 'recording', t0: Date.now() };
+  const pressed = ev.currentTarget.getBoundingClientRect();
   let up = null;
-  // The button goes with its view: where the finger lifts says send (near) or cancel (slid off).
   const release = (e) => {
+    if (e.pointerId !== ev.pointerId) return;
     window.removeEventListener('pointerup', release);
     window.removeEventListener('pointercancel', release);
-    up = e.type === 'pointerup' && Math.hypot(e.clientX - x0, e.clientY - y0) < 120;
-    if (held) talkUp(up);
+    // On the button pressed, or the slip's as drawn now, with a little slack.
+    const on = (r) => !!r && e.clientX >= r.left - 16 && e.clientX <= r.right + 16 && e.clientY >= r.top - 16 && e.clientY <= r.bottom + 16;
+    up = e.type === 'pointerup' && (on(pressed) || on(document.querySelector('.talk')?.getBoundingClientRect()));
+    if (held && S.say === session) talkUp(up);
   };
   window.addEventListener('pointerup', release);
   window.addEventListener('pointercancel', release);
-  S.say = { phase: 'recording', t0: Date.now() };
   if (route.view !== 'say') go('#/say'); else paint();
-  try { held = await record(); } catch (err) { S.say = { phase: 'typing', error: `No microphone: ${err.message}` }; return paint(); }
-  if (up !== null) return talkUp(up);
+  let clip;
+  try { clip = await record(); } catch (err) {
+    if (S.say === session) { S.say = { phase: 'typing', error: `No microphone: ${err.message}` }; paint(); }
+    return;
+  }
+  if (S.say !== session || up !== null) {
+    await clip.cancel();
+    if (S.say === session) { sayReset(); paint(); }
+    return;
+  }
+  held = clip;
   const tick = setInterval(() => {
-    if (S.say?.phase !== 'recording') return clearInterval(tick);
-    if (Date.now() - S.say.t0 > 59000) return talkUp(true);
+    if (S.say !== session) return clearInterval(tick);
+    if (Date.now() - session.t0 > 59000) return talkUp(true);
     const t = ui?.main.querySelector('.rec-t');
-    if (t) t.textContent = clock(Date.now() - S.say.t0);
+    if (t) t.textContent = clock(Date.now() - session.t0);
   }, 250);
 }
 
@@ -918,10 +931,12 @@ async function talkUp(send) {
 
 function clock(ms) { const s = Math.floor(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; }
 
-// `POST say`: typed words (JSON) or a clip (WAV). Its reply, refused or not, is the slip.
+// `POST say`: typed words (JSON) or a clip (WAV). Its reply, refused or not, is the slip of the
+// session that asked: a reply to one left or replaced is dropped.
 async function say(what, context) {
   const t0 = Date.now();
   if (typeof what === 'string') S.say = { phase: 'routing', said: what, t0 };
+  const session = S.say;
   paint();
   const init = typeof what === 'string'
     ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: what, context: context || {} }) }
@@ -932,12 +947,12 @@ async function say(what, context) {
     status = res.status;
     reply = await res.json().catch(() => null);
   } catch (err) { reply = { error: err.message }; }
-  if (route.view !== 'say') return;
+  if (S.say !== session) return;
   // No words back (a clip not heard, the router silent): the composer again, saying why.
   if (!reply?.text) { S.say = { phase: 'typing', error: reply?.error || `HTTP ${status}`, said: typeof what === 'string' ? what : '' }; return paint(); }
   S.say = { phase: 'done', heard: reply.text, reply, status, ms: Date.now() - t0 };
   paint();
-  refresh(['tasks', 'status']);
+  refresh(['tasks']);
 }
 
 // Open tasks as chips, at most three and "+N", the one it went to lit; a device that may not read
@@ -996,10 +1011,16 @@ function sayView() {
   const done = reply.did && !['none', 'reply', 'ask'].includes(reply.did);
   const heldNow = !done && status === 200 && !!show.route && !s.sent && !s.dropped;
   body.push(h('div', { class: 'you' }, h('span', { class: 'lbl' }, 'Heard', h('span', { class: 't' }, `${(s.ms / 1000).toFixed(1)} s`)), s.heard));
-  body.push(openChips(show.task ?? reply.task ?? null));
-  if (SAY_ICONS[show.action]) {
+  const target = reply.task ?? show.task ?? s.made ?? null;
+  body.push(openChips(target));
+  // Refused by the Mac: no line says it will be done; the outcome says why.
+  if (SAY_ICONS[show.action] && status === 200) {
     body.push(h('h2', null, done || s.sent ? 'Did' : 'Will do'), willLine(show, heldNow, s));
-    if (heldNow) body.push(h('div', { class: 'card held' }, h('p', { class: 'hd' }, `Held \u00b7 to ${show.title || `task ${show.task}`}`), h('p', { class: 'q' }, show.text),
+    // A new task shows what Send files: its line with its tags, and where.
+    const words = show.action === 'new_task' ? show.body?.text || show.text : show.text;
+    const where = show.action === 'new_task' && show.body?.repo ? `in ${show.body.repo}` : null;
+    if (heldNow) body.push(h('div', { class: 'card held' }, h('p', { class: 'hd' }, `Held \u00b7 ${show.action === 'new_task' ? 'a new task' : `to ${show.title || `task ${show.task}`}`}`),
+      h('p', { class: 'q' }, words), where ? h('p', { class: 'quiet' }, where) : null,
       h('p', { class: 'quiet' }, 'The dispatcher\u2019s words: nothing is sent until you do.')));
   }
   if (show.action === 'reply') body.push(h('h2', null, 'Reply'), h('div', { class: 'say' }, prose(show.text)));
@@ -1015,20 +1036,24 @@ function sayView() {
         : [reply.did, s.sent && show.action].includes('new_task') ? [true, `Filed ${name}`]
           : [reply.did, s.sent && show.action].includes('snooze') ? [true, `Snoozed ${name} on the Mac`]
             : reply.did === 'none' && !heldNow ? [false, `Nothing done${show.text ? `: ${show.text}` : ''}`] : null;
-  // The seal plays once, as the outcome lands: a repaint draws it still.
-  const seal = out?.[0] ? (s.sealed ? 'seal' : 'seal in') : 'seal no';
-  if (out?.[0]) s.sealed = true;
+  // The seal plays once, as the outcome lands: a repaint in its first 600 ms plays it on, later ones draw it still.
+  if (out?.[0]) s.sealed ??= Date.now();
+  const seal = out?.[0] ? (Date.now() - s.sealed < 600 ? 'seal in' : 'seal') : 'seal no';
   if (out) body.push(h('h2', null, 'Outcome'), h('p', { class: 'out' }, h('span', { class: seal }, out[0] ? '\u2713' : '\u00d7'), out[1]));
   // Under the thumb: Send, then Edit and Drop; else Done (and the task it went to).
-  const target = reply.task ?? show.task;
+  // While Send's request is out, none of the three acts again (a repaint draws them anew).
   const foot = heldNow ? h('div', { class: 'thumb' },
-    h('button', { class: 'pill', onclick: async (ev) => {
-      ev.currentTarget.disabled = true;
-      if (await act(show.route, show.body)) { s.sent = true; refresh(['tasks', 'status']); }
+    h('button', { class: 'pill', disabled: !!s.sending, onclick: async () => {
+      if (s.sending) return;
+      s.sending = true;
+      paint();
+      const made = await act(show.route, show.body);
+      s.sending = false;
+      if (made) { s.sent = true; s.made = made.task ?? null; refresh(['tasks']); }
       paint();
     } }, 'Send'),
-    show.action === 'message' ? h('button', { class: 'pill ghost', onclick: () => { S.draft[show.task] = show.text; go(`#/t/${show.task}/chat`); } }, 'Edit') : null,
-    h('button', { class: 'pill ghost drop', onclick: () => { s.dropped = true; paint(); } }, 'Drop'))
+    show.action === 'message' ? h('button', { class: 'pill ghost', disabled: !!s.sending, onclick: () => { if (!s.sending) { S.draft[show.task] = show.text; go(`#/t/${show.task}/chat`); } } }, 'Edit') : null,
+    h('button', { class: 'pill ghost drop', disabled: !!s.sending, onclick: () => { if (!s.sending) { s.dropped = true; paint(); } } }, 'Drop'))
     : h('div', { class: 'thumb' }, target != null && S.grants.read && out?.[0] ? h('button', { class: 'pill ghost', onclick: () => go(`#/t/${target}/chat`) }, 'Open task') : null,
       h('button', { class: 'pill ghost', onclick: () => { sayReset(); go('#/'); } }, 'Done'));
   return { led: heldNow ? 'warn' : out?.[0] ? 'ok' : out ? 'err' : 'run', body, foot };
@@ -1128,6 +1153,7 @@ function paintSay() {
   const foot = [talk, view.foot].filter(Boolean);
   const key = `${S.say.phase}:${S.say.error || ''}`;
   // Typing: only the open tasks change under the composer.
+  if (key === ui.sayKey && S.say.phase === 'recording') return;
   if (key === ui.sayKey && S.say.phase === 'typing') {
     const open = ui.main.querySelector('.say-open');
     return open && fill(open, openChips(null));
@@ -1145,7 +1171,8 @@ setInterval(() => { if (route.view === 'routines' && !document.hidden) load('rou
 
 window.addEventListener('hashchange', () => {
   route = parse();
-  if (route.view !== 'say' && held) talkUp(false);
+  // Leaving the slip ends its session: a recording is dropped, a reply on its way finds none.
+  if (route.view !== 'say' && S.say && S.say.phase !== 'typing') { if (held) talkUp(false); else sayReset(); }
   menu(false);
   window.scrollTo(0, 0);
   paint();
