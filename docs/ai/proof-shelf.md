@@ -3,7 +3,7 @@
 Status: design note; direction chosen by the owner 2026-12-19 from three independent designs
 (Claude Opus, Claude Fable, Codex Astra; their mockups not kept). Builds on `task_evidence`
 (#1178) and the task brief (`docs/ai/task-summaries.md`). In: the API, `evidence::shelf` and the
-instruction (PR 2). To do: the brief's row (PR 3) and the transcript's proof row (PR 4).
+instruction (PR 2); the brief's row (PR 3). To do: the transcript's proof row (PR 4).
 
 The owner: "as the agent is working, it can provide artifacts / attachments (visuals, html pages,
 before after screenshots, logs snippets, etc) that can be helpful context as part of ottospace's

@@ -2998,6 +2998,8 @@ impl Workspace {
                         self.error = Some(format!("evidence: {err}"));
                     }
                 }
+                Effect::CheckEvidence { task, check } => self.check_evidence(*task, *check, window, cx),
+                Effect::OpenEvidence { task, n } => self.open_evidence(*task, *n, window, cx),
                 Effect::SaveDecision { decision } => {
                     if let Err(err) = config::save_decision(decision) {
                         self.error = Some(format!("decisions: {err}"));

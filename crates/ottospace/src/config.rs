@@ -302,10 +302,19 @@ pub fn evidence_dir() -> Option<PathBuf> {
 /// Every task's kept evidence: each `<task>/index.json`, its records of that task alone.
 pub fn load_evidence() -> Vec<ottospace_core::evidence::Proof> {
     let Some(entries) = evidence_dir().and_then(|dir| fs::read_dir(dir).ok()) else { return Vec::new() };
+    use ottospace_core::evidence::{Kind, MAX_SNIPPET_BYTES};
     let read = |task: u32, dir: PathBuf| {
         let bytes = crate::collect::read_plain(&dir.join("index.json"), 1 << 20)?;
         let kept: Vec<ottospace_core::evidence::Proof> = serde_json::from_slice(&bytes).ok()?;
-        Some(kept.into_iter().filter(move |p| p.task == task))
+        // A snippet kept before its record held its lines: read from its copy.
+        let lines = move |mut p: ottospace_core::evidence::Proof| {
+            if p.kind == Kind::Snippet && p.text.is_none() && !p.file.contains('/') {
+                let bytes = crate::collect::read_plain(&dir.join(&p.file), MAX_SNIPPET_BYTES as u64);
+                p.text = bytes.map(|b| String::from_utf8_lossy(&b).into_owned());
+            }
+            p
+        };
+        Some(kept.into_iter().filter(move |p| p.task == task).map(lines))
     };
     let task = |e: &fs::DirEntry| e.file_name().to_str()?.parse::<u32>().ok();
     entries.flatten().filter_map(|e| read(task(&e)?, e.path())).flatten().collect()

@@ -267,3 +267,20 @@ body.box .composer { container-type: inline-size; }
 .collapsed .text { flex: 1; min-width: 0; color: var(--subtle); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .collapsed .text.kept { color: var(--fg-2); }
 .collapsed kbd { font: 10px var(--mono); color: var(--muted); border: 1px solid var(--border-2); border-radius: 3px; padding: 0 5px; }
+
+/* The brief's proof shelf (docs/ai/proof-shelf.md). */
+.brief-row .glyphs { flex: none; font: 11px var(--mono); color: var(--muted); }
+.brief-body .shelf { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 6px; }
+.shelf .tiles { display: flex; flex-wrap: wrap; gap: 6px; }
+.shelf .tile { border: 1px solid var(--border-2); border-radius: 6px; padding: 6px; display: flex; flex-direction: column; gap: 4px; max-width: 220px; background: var(--overlay); }
+.shelf .tile.failing { border-color: var(--err); }
+.shelf .faces { display: flex; gap: 6px; }
+.shelf .face { display: flex; flex-direction: column; align-items: center; gap: 2px; cursor: pointer; }
+.shelf .face img { width: 96px; height: 56px; object-fit: contain; border-radius: 3px; }
+.shelf .face .glyph { height: 56px; display: flex; align-items: center; font: 16px var(--mono); color: var(--fg-2); }
+.shelf .face .glyph.pass { color: var(--ok); }
+.shelf .face .glyph.fail { color: var(--err); }
+.shelf .face .cap { font: 10px var(--mono); color: var(--subtle); }
+.shelf .label { font-size: 11px; color: var(--fg-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.shelf .snippet { margin: 0; padding: 6px 8px; border-radius: 6px; background: var(--overlay); font: 11px var(--mono); white-space: pre-wrap; color: var(--fg-2); }
+.shelf .stale { font-size: 11px; color: var(--muted); }

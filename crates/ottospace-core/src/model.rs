@@ -2446,6 +2446,15 @@ pub enum Action {
     RestoreEvidence {
         kept: Vec<crate::evidence::Proof>,
     },
+    /// What the shell found of task `task`'s evidence (`Effect::CheckEvidence`): its checkout's
+    /// tracked files hashed now, and the pieces whose copy is gone. The shell's alone.
+    EvidenceChecked {
+        task: TaskId,
+        /// The check's number (`Effect::CheckEvidence`): an older check's answer is dropped.
+        check: u64,
+        tree: Option<String>,
+        gone: Vec<u32>,
+    },
     /// The decisions kept on disk, read at start, and the prefixes the user promoted. The shell's alone.
     RestoreDecisions {
         kept: Vec<crate::filed::Decision>,
@@ -4296,6 +4305,7 @@ impl Action {
             | Action::TaskSummarized { .. }
             | Action::EvidenceAdd { .. }
             | Action::RestoreEvidence { .. }
+            | Action::EvidenceChecked { .. }
             | Action::Brief { .. } => false,
         }
     }
@@ -4403,6 +4413,7 @@ impl Action {
             | Action::DiffCommentsSend
             | Action::DiffCommentsDiscard
             | Action::DiffCommentsUndo
+            | Action::EvidenceChecked { .. }
             | Action::AxFacts { .. }
             | Action::AxModeChecked { .. }
             | Action::AxModeFilled { .. }
@@ -5098,6 +5109,18 @@ pub enum Effect {
         task: TaskId,
         kept: Vec<crate::evidence::Proof>,
         gone: Vec<String>,
+    },
+    /// Look at task `task`'s evidence again: its checkout's tree now and which copies are gone,
+    /// told back as `Action::EvidenceChecked`.
+    CheckEvidence {
+        task: TaskId,
+        check: u64,
+    },
+    /// The user's click on piece `n` of task `task`'s shelf: its kept copy in a pane beside, as
+    /// `Action::OpenFile` (an HTML page as `Action::OpenPage`).
+    OpenEvidence {
+        task: TaskId,
+        n: u32,
     },
     /// A filed decision changed: write `<home>/decisions/<id>.json`.
     SaveDecision {
@@ -7437,7 +7460,9 @@ impl Model {
             | Action::SortPromote { .. }
             | Action::SortUndo => Some(decisions::USERS_ALONE),
             // What is kept, the shell reads.
-            Action::RestoreEvidence { .. } if origin == Origin::Socket => Some(crate::evidence::SHELLS_ALONE),
+            Action::RestoreEvidence { .. } | Action::EvidenceChecked { .. } if origin == Origin::Socket => {
+                Some(crate::evidence::SHELLS_ALONE)
+            }
             // The week's focus is the user's to set; what week it is, the shell's to say.
             Action::FocusEditOpen { .. }
             | Action::FocusAccept { .. }
@@ -8798,6 +8823,7 @@ impl Model {
                 self.clear_done(now);
                 self.workbooks.tick(now);
                 self.finish_tick(now);
+                self.evidence_tick(effects);
                 self.retry_moves(effects);
                 self.undo_offer = self.undo_offer.filter(|offer| offer.until > now);
                 self.curtain_tick(now);
@@ -10565,7 +10591,7 @@ impl Model {
             action @ (Action::DecisionFile { .. }
             | Action::DecisionWithdraw { .. }
             | Action::RestoreDecisions { .. }) => self.filed_act(action, effects),
-            action @ (Action::EvidenceAdd { .. } | Action::RestoreEvidence { .. }) => {
+            action @ (Action::EvidenceAdd { .. } | Action::RestoreEvidence { .. } | Action::EvidenceChecked { .. }) => {
                 self.evidence_act(action, effects)
             }
             action @ (Action::SortStart
@@ -16397,6 +16423,7 @@ mod tests {
         Action::DecisionWithdraw { .. },
         Action::EvidenceAdd { .. },
         Action::RestoreEvidence { .. },
+        Action::EvidenceChecked { .. },
         Action::RestoreDecisions { .. },
         Action::SortStart,
         Action::SortSkip,
@@ -17144,6 +17171,7 @@ mod tests {
             Action::RemoteRoutines,
             Action::EvidenceAdd { proof: Box::new(crate::evidence::tests::proof(1, Some("abc"))) },
             Action::RestoreEvidence { kept: Vec::new() },
+            Action::EvidenceChecked { task: 1, check: 1, tree: None, gone: Vec::new() },
         ];
         let mut places: Vec<usize> = samples.iter().map(index).collect();
         places.sort_unstable();
@@ -17942,6 +17970,7 @@ mod tests {
                     Action::WorktreeRemoved { .. } if origin == Origin::Socket => Some(finish::SHELLS_ALONE),
                     Action::WorktreeDelete { .. } | Action::WorktreesDelete => Some(crate::repos::DELETE_USERS),
                     Action::WorktreeLock { .. } => Some(crate::repos::LOCK_USERS),
+                    Action::EvidenceChecked { .. } if origin == Origin::Socket => Some(crate::evidence::SHELLS_ALONE),
                     Action::RestoreEvidence { .. } if origin == Origin::Socket => Some(crate::evidence::SHELLS_ALONE),
                     Action::LocalDay { .. } if origin == Origin::Socket => Some(finish::DAY_SHELLS),
                     Action::TalkKeys { on: true } if m.talk.as_ref().is_some_and(|t| !t.open) => {
@@ -19277,6 +19306,31 @@ mod tests {
         let panes = m.shown_panes().len();
         m.update(open("/w/d.md", None).sent_by(Origin::Socket));
         assert_eq!(m.shown_panes().len(), panes + 1);
+    }
+
+    /// With `reuse`, a viewer named `beside` takes the file itself, keeping its opener: a proof
+    /// viewer that filled an empty tab is found again.
+    #[test]
+    fn a_viewer_named_with_reuse_takes_the_file_itself() {
+        let open = |path: &str, beside, reuse| Action::OpenFile {
+            path: path.into(),
+            axis: Right,
+            beside,
+            reuse,
+            at: None,
+            owner: None,
+            tab: false,
+        };
+        let mut m = Model::default();
+        m.update(open("/w/a.png", None, true));
+        let a = m.focused.unwrap_or_default();
+        assert_eq!(m.shown_panes(), [a], "the empty tab's place");
+        m.update(open("/w/b.log", Some(a), true));
+        assert_eq!(m.shown_panes(), [a], "the same viewer");
+        assert_eq!(m.pane(a).map(|p| p.kind.clone()), Some(Kind::File { path: "/w/b.log".into() }));
+        assert_eq!(m.viewers.get(&a).map(|v| v.opener), Some(None));
+        m.update(open("/w/c.md", Some(a), false));
+        assert_eq!(m.shown_panes().len(), 2, "without reuse: beside it");
     }
 
     /// `workspace`: the caller's task's space, its tabs and what each pane holds, each app pane's
@@ -28149,6 +28203,7 @@ mod tests {
                     Action::WorktreeRemoved { .. } if origin == Origin::Socket => Some(finish::SHELLS_ALONE),
                     Action::WorktreeDelete { .. } | Action::WorktreesDelete => Some(crate::repos::DELETE_USERS),
                     Action::WorktreeLock { .. } => Some(crate::repos::LOCK_USERS),
+                    Action::EvidenceChecked { .. } if origin == Origin::Socket => Some(crate::evidence::SHELLS_ALONE),
                     Action::RestoreEvidence { .. } if origin == Origin::Socket => Some(crate::evidence::SHELLS_ALONE),
                     Action::LocalDay { .. } if origin == Origin::Socket => Some(finish::DAY_SHELLS),
                     Action::TalkKeys { on: true } if m.talk.as_ref().is_some_and(|t| !t.open) => {

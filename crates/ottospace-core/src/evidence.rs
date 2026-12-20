@@ -96,6 +96,9 @@ pub struct Proof {
     /// `tests` only: the counts its log ends with. `None`: none read.
     #[serde(default)]
     pub verdict: Option<Verdict>,
+    /// `snippet` only: its lines, drawn under the shelf's tiles.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
 }
 
 /// Whether a proof still speaks for the checkout as it is.
@@ -188,7 +191,7 @@ pub struct Shelf {
 }
 
 impl Shelf {
-    fn shows(&self, n: u32) -> bool {
+    pub(crate) fn shows(&self, n: u32) -> bool {
         self.see.contains(&n) || [self.check, self.understand, self.snippet].contains(&Some(n))
     }
 }
@@ -286,15 +289,35 @@ pub fn place(pieces: &[(&Proof, Status)], shelf: &Shelf, n: u32) -> Place {
     }
 }
 
+/// What the shell found of a task's evidence last it looked: its checkout's tree, and the
+/// pieces whose copy is gone.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Checked {
+    pub tree: Option<String>,
+    pub gone: Vec<u32>,
+}
+
 /// Every task's evidence.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Evidence {
     pub list: Vec<Proof>,
+    /// Each task's last check (`Action::EvidenceChecked`): no shelf before its first.
+    pub checked: Vec<(TaskId, Checked)>,
+    /// Each task's last check asked (`Effect::CheckEvidence`), by number: only its answer is taken.
+    pub asked: Vec<(TaskId, u64)>,
+    /// The last check's number, all tasks'.
+    pub checks: u64,
 }
 
 impl Evidence {
     pub fn of(&self, task: TaskId) -> impl Iterator<Item = &Proof> {
         self.list.iter().filter(move |p| p.task == task)
+    }
+
+    /// Task `task`'s pieces, each with its status as last checked; `None` before a check.
+    pub fn statuses(&self, task: TaskId) -> Option<Vec<(&Proof, Status)>> {
+        let (_, c) = self.checked.iter().find(|(t, _)| *t == task)?;
+        Some(self.of(task).map(|p| (p, p.status(c.tree.as_deref(), !c.gone.contains(&p.n)))).collect())
     }
 
     /// Adds `proof` as its task's next; the oldest past
@@ -332,6 +355,7 @@ pub(crate) mod tests {
             subject: None,
             role: None,
             verdict: None,
+            text: None,
         }
     }
 

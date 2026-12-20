@@ -124,6 +124,8 @@ pub(crate) struct Sent {
     copy: Option<u64>,
     /// The pasted images on show whose thumbnails were looked for, by id: true, sent.
     thumbs: HashMap<String, bool>,
+    /// The shelf's pictures looked for, by task and piece. Kept: a piece never changes.
+    proof_thumbs: std::collections::HashSet<(ottospace_core::tasks::TaskId, u32)>,
     /// The parts of that copy heard so far (`Ask::Copied`), in order.
     copying: Vec<String>,
     /// How many parts that copy's first said it has.
@@ -288,6 +290,37 @@ fn new_thumbs(thumbs: &mut HashMap<String, bool>, images: &[ottospace_core::task
         thumbs.insert(image.id().to_string(), thumb.is_some());
         if let Some(thumb) = thumb {
             new.insert(image.id().to_string(), json!(thumb));
+        }
+    }
+    (!new.is_empty()).then_some(Value::Object(new))
+}
+
+/// The shelf's pictures (a screenshot, a pair's two) not sent yet, each a `data:` URL by
+/// `<task>:<n>`; one not a picture, or past `MAX_PICTURE`, is drawn as its glyph. None: nothing new.
+fn new_proof_thumbs(
+    sent: &mut std::collections::HashSet<(ottospace_core::tasks::TaskId, u32)>,
+    model: &ottospace_core::Model,
+    task: ottospace_core::tasks::TaskId,
+    shelf: &ottospace_core::chat_page::BriefShelf,
+) -> Option<Value> {
+    use ottospace_core::evidence::Kind;
+    let dir = crate::config::evidence_dir()?.join(task.to_string());
+    let pictures = shelf.tiles.iter().filter(|t| t.kind == Kind::Screenshot);
+    let mut new = serde_json::Map::new();
+    for n in pictures.flat_map(|t| t.before.into_iter().chain([t.n])) {
+        if !sent.insert((task, n)) {
+            continue;
+        }
+        // Its bytes say what it is, as a paste's do: a name is no proof.
+        let thumb = model.evidence.of(task).find(|p| p.n == n).and_then(|p| {
+            let file = dir.join(&p.file);
+            (std::fs::metadata(&file).ok()?.len() <= MAX_PICTURE as u64).then_some(())?;
+            let bytes = std::fs::read(&file).ok()?;
+            let media = crate::conversation::fitting(&bytes, MAX_PICTURE as u64)?;
+            Some(data_url(media.mime(), &bytes))
+        });
+        if let Some(thumb) = thumb {
+            new.insert(format!("{task}:{n}"), json!(thumb));
         }
     }
     (!new.is_empty()).then_some(Value::Object(new))
@@ -1062,6 +1095,12 @@ impl Workspace {
         if let Some(thumbs) = new_thumbs(&mut sent.thumbs, images) {
             patch["thumbs"] = thumbs;
         }
+        let shelf = view.foot.as_ref().and_then(|foot| foot.brief.as_ref()).and_then(|b| b.shelf.as_ref());
+        if let (Some(task), Some(shelf)) = (subject.task(), shelf)
+            && let Some(thumbs) = new_proof_thumbs(&mut sent.proof_thumbs, &self.model, task, shelf)
+        {
+            patch["proof_thumbs"] = thumbs;
+        }
         if sent.head != head_text {
             patch["head"] = head_json;
             sent.head = head_text;
@@ -1779,7 +1818,10 @@ pub(crate) fn snapshot(on: bool, sent: &Sent, origin: [f32; 2]) -> Value {
             "editing": foot.editing.is_some(),
             "queued": foot.queue.as_ref().map_or(0, |queue| queue.rows.len()),
             "send_now": foot.queue.as_ref().is_some_and(|queue| queue.now.is_some()),
-            "brief": foot.brief.as_ref().map(|brief| json!({ "state": brief.state, "open": brief.open, "needs": brief.needs })),
+            "brief": foot.brief.as_ref().map(|brief| json!({
+                "state": brief.state, "open": brief.open, "needs": brief.needs,
+                "shelf": brief.shelf.as_ref().map(crate::conversation::shelf_json),
+            })),
             // Never its words: whose, how many it replaced, open.
             "handoff": foot.handoff.as_ref().map(|h| json!({ "runner": h.runner, "replaced": h.replaced, "open": h.open })),
             "ghost": foot.ghost,

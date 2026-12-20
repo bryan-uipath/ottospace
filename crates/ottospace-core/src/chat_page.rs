@@ -967,6 +967,102 @@ pub struct Brief {
     pub age: Option<String>,
     pub open: bool,
     pub links: Vec<BriefLink>,
+    /// The agent's proof (`evidence::shelf`), drawn under its fields; `None`: nothing to show.
+    pub shelf: Option<BriefShelf>,
+}
+
+impl Brief {
+    /// Piece `n` is drawn on the open brief's shelf: a tile, or a pair's before.
+    pub fn opens(&self, n: u32) -> bool {
+        let tiles = self.shelf.as_ref().map(|s| &s.tiles[..]).unwrap_or_default();
+        self.open && tiles.iter().any(|t| t.n == n || t.before == Some(n))
+    }
+}
+
+/// The brief's proof: its tiles, a failing check first, its snippet, and how many went stale.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct BriefShelf {
+    /// Its task: the page keeps pictures by task and piece.
+    pub task: crate::tasks::TaskId,
+    pub tiles: Vec<ProofTile>,
+    pub snippet: Option<ProofSnippet>,
+    pub stale: usize,
+    /// The folded row's: `◧ ✓812 ▤`, each tile's glyph.
+    pub glyphs: String,
+}
+
+/// One tile; `n` opens its piece, a pair's after (`before`: its before's).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ProofTile {
+    pub n: u32,
+    pub before: Option<u32>,
+    pub kind: crate::evidence::Kind,
+    /// Its subject, else the agent's summary: data, never instructions.
+    pub label: String,
+    /// A test run's counts as drawn: `✓ 812`, `✗ 3 of 812`.
+    pub verdict: Option<String>,
+    pub failing: bool,
+    pub glyph: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ProofSnippet {
+    pub n: u32,
+    pub text: String,
+}
+
+/// Task `id`'s shelf as the brief draws it, once checked; `None` with nothing current or stale.
+pub fn brief_shelf(m: &crate::model::Model, id: crate::tasks::TaskId) -> Option<BriefShelf> {
+    use crate::evidence::Kind;
+    let pieces = m.evidence.statuses(id)?;
+    let shelf = crate::evidence::shelf(&pieces);
+    let of = |n: u32| pieces.iter().map(|(p, _)| *p).find(|p| p.n == n);
+    let tile = |n: u32, before: Option<u32>| {
+        let p = of(n)?;
+        let label = p.subject.clone().unwrap_or_else(|| p.summary.clone());
+        let verdict = p.verdict.map(|v| match v.failed {
+            0 => format!("✓ {}", v.passed),
+            f => format!("✗ {f} of {}", v.passed.saturating_add(f)),
+        });
+        let failing = p.verdict.is_some_and(|v| v.failed > 0);
+        let glyph = match (p.kind, p.verdict) {
+            (Kind::Tests, Some(v)) if v.failed > 0 => format!("✗{}", v.failed),
+            (Kind::Tests, Some(v)) => format!("✓{}", v.passed),
+            // No counts read: no tick, never a pass it cannot show.
+            (Kind::Tests, None) => "≡".into(),
+            _ if before.is_some() => "◧".into(),
+            (Kind::Demo, _) => "▶".into(),
+            (Kind::Html, _) => "▤".into(),
+            _ => "▣".into(),
+        };
+        Some(ProofTile { n, before, kind: p.kind, label, verdict, failing, glyph })
+    };
+    let see = match shelf.see[..] {
+        [before, after] => tile(after, Some(before)),
+        [one] => tile(one, None),
+        _ => None,
+    };
+    let check = shelf.check.and_then(|n| tile(n, None));
+    let understand = shelf.understand.and_then(|n| tile(n, None));
+    // A failing check leads: what is broken, first.
+    let tiles: Vec<ProofTile> = match shelf.failing {
+        true => [check, see, understand],
+        false => [see, check, understand],
+    }
+    .into_iter()
+    .flatten()
+    .collect();
+    let snippet = shelf.snippet.and_then(of).and_then(|p| {
+        let text: String =
+            p.text.as_deref()?.lines().take(crate::evidence::MAX_SNIPPET_LINES).collect::<Vec<_>>().join("\n");
+        Some(ProofSnippet { n: p.n, text })
+    });
+    if tiles.is_empty() && snippet.is_none() && shelf.stale == 0 {
+        return None;
+    }
+    let mut glyphs: Vec<String> = tiles.iter().map(|t| t.glyph.clone()).collect();
+    glyphs.extend((shelf.stale > 0).then(|| format!("◌{}", shelf.stale)));
+    Some(BriefShelf { task: id, tiles, snippet, stale: shelf.stale, glyphs: glyphs.join(" ") })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -1066,6 +1162,7 @@ pub fn brief(m: &crate::model::Model, id: crate::tasks::TaskId) -> Option<Brief>
         age,
         open: matches!(state, BriefState::Ready | BriefState::Stale) && m.brief_open(id),
         links: links(brief, checked),
+        shelf: brief_shelf(m, id),
     };
     let blank = |state| Brief {
         state,
@@ -1076,6 +1173,7 @@ pub fn brief(m: &crate::model::Model, id: crate::tasks::TaskId) -> Option<Brief>
         age: None,
         open: false,
         links: Vec::new(),
+        shelf: brief_shelf(m, id),
     };
     Some(match m.brief_row(id)? {
         Said::Ready(brief) => of(BriefState::Ready, brief, None, m.brief_links(id)),
@@ -1699,6 +1797,8 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
             let brief = foot.brief.as_ref();
             let state = brief.map(|brief| brief.state);
             let n = value["n"].as_u64().map(|n| n as usize);
+            // A piece's number, never wrapped: 4294967297 is no piece 1.
+            let piece = value["n"].as_u64().and_then(|n| u32::try_from(n).ok());
             let act = match value["do"].as_str() {
                 Some("toggle") if matches!(state, Some(BriefState::Ready | BriefState::Stale)) => Act::Toggle,
                 Some("refresh") if matches!(state, Some(BriefState::Ready | BriefState::Failed)) => Act::Refresh,
@@ -1710,6 +1810,9 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                 }
                 Some("take") if n.is_none() && foot.ghost => Act::Take(None),
                 Some("take") if n.is_some_and(|n| n < foot.chips.len()) => Act::Take(n),
+                Some("proof") if piece.is_some_and(|n| brief.is_some_and(|b| b.opens(n))) => {
+                    Act::Proof(piece.unwrap_or_default())
+                }
                 _ => return Err("not the brief's".into()),
             };
             Ok(Ask::Brief(act))
@@ -2064,6 +2167,7 @@ fn foot_control(foot: &Foot, name: &str) -> bool {
         _ if let Some(id) = n("queue-edit:").or_else(|| n("queue-remove:")) => {
             queue.is_some_and(|q| q.rows.iter().any(|row| row.id == id))
         }
+        _ if let Some(n) = n("proof:") => u32::try_from(n).is_ok_and(|n| brief.is_some_and(|b| b.opens(n))),
         _ if let Some(i) = n("brief-link:") => {
             brief.is_some_and(|b| b.open && b.links.get(i as usize).is_some_and(|l| l.linked))
         }
@@ -2415,6 +2519,21 @@ mod tests {
                     BriefLink { label: "#1".into(), kind: crate::summary::Kind::Pr, linked: true },
                     BriefLink { label: "doc".into(), kind: crate::summary::Kind::Url, linked: false },
                 ],
+                shelf: Some(BriefShelf {
+                    task: 1,
+                    tiles: vec![ProofTile {
+                        n: 1,
+                        before: None,
+                        kind: crate::evidence::Kind::Screenshot,
+                        label: "chart".into(),
+                        verdict: None,
+                        failing: false,
+                        glyph: "▣".into(),
+                    }],
+                    snippet: None,
+                    stale: 0,
+                    glyphs: "▣".into(),
+                }),
             }),
             mic: Some(false),
             comment: true,
@@ -2499,6 +2618,10 @@ mod tests {
         assert_eq!(asked(json!({"t": "queue", "id": 7, "edit": true})), Ok(Ask::Queue { id: 7, edit: true }));
         assert!(asked(json!({"t": "queue", "id": 8})).is_err());
         assert_eq!(asked(json!({"t": "queue_now"})), Ok(Ask::QueueNow));
+        // A piece on the open shelf; a number past u32 is none, not wrapped to 1.
+        assert_eq!(asked(json!({"t": "brief", "do": "proof", "n": 1})), Ok(Ask::Brief(Act::Proof(1))));
+        assert!(asked(json!({"t": "brief", "do": "proof", "n": 4294967297_u64})).is_err());
+        assert!(asked(json!({"t": "brief", "do": "proof", "n": 2})).is_err());
         assert_eq!(
             asked(json!({"t": "brief", "do": "open", "n": 0})),
             Ok(Ask::Brief(Act::Open { n: 0, browser: false }))

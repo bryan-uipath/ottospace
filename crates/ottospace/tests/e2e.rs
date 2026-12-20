@@ -31395,6 +31395,79 @@ fn a_briefs_suggested_reply_is_taken_into_the_composer_by_the_users_tab_or_optio
 }
 
 #[test]
+#[ignore = "e2e"]
+fn the_brief_shows_the_agents_proof_and_the_users_click_opens_a_piece_beside() {
+    use std::os::unix::fs::PermissionsExt;
+    const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130005""#;
+    let said = format!(
+        r#"{{"type":"assistant",{S},"parent_tool_use_id":null,"message":{{"content":[{{"type":"text","text":"Made-up fix done."}}]}}}}"#
+    );
+    let done = r#"{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.01}"#;
+    let (root, _, mut env) = native_setup("shelf", &[("turn1.jsonl", format!("{said}\n{done}"))], &[]);
+    let brief = root.join("brief");
+    let answer = r#"{"status":"Made-up fix done","next":"Review","needs_you":null,"artifacts":[]}"#;
+    std::fs::write(&brief, format!("#!/bin/sh\ncat > /dev/null\necho '{answer}'\n")).unwrap();
+    std::fs::set_permissions(&brief, std::fs::Permissions::from_mode(0o755)).unwrap();
+    env.push(("OTTOSPACE_FEATURES".into(), "task_summaries".into()));
+    env.push(("OTTOSPACE_TASK_SUMMARY".into(), brief.to_str().unwrap().into()));
+    let otto = launch_env("shelf", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "fix the chart >app"}));
+    // The agent's proof, in $TMPDIR: a before and an after of one subject, a failing run, a snippet.
+    let picture = |name: &str, shade: u8| {
+        let path = root.join(name);
+        image::RgbaImage::from_pixel(64, 40, image::Rgba([shade, 120, 200, 255])).save(&path).unwrap();
+        path
+    };
+    let (before, after) = (picture("before.png", 40), picture("after.png", 220));
+    let log = root.join("test.log");
+    std::fs::write(&log, "test result: FAILED. 809 passed; 3 failed; 0 ignored\n").unwrap();
+    let attach = |extra: Value| {
+        let mut ask = json!({"cmd": "task_evidence", "id": 1, "summary": "made-up words of the agent"});
+        ask.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        otto.call(ask)
+    };
+    attach(json!({"path": before, "kind": "screenshot", "subject": "chart", "role": "before"}));
+    attach(json!({"path": after, "kind": "screenshot", "subject": "chart", "role": "after"}));
+    attach(json!({"path": log, "kind": "tests"}));
+    attach(json!({"kind": "snippet", "text": "if retries > 3 {\n    give_up()\n}"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.start_task(1);
+    // The brief's shelf: the failing run first, the pair as one tile, the snippet; numbers, never words.
+    let summary = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"]["summary"].clone();
+    let shown = otto
+        .wait_for("the brief's shelf", |o| Some(summary(o)).filter(|s| s["state"] == "ready" && !s["shelf"].is_null()));
+    assert_eq!(
+        shown["shelf"],
+        json!({"tiles": [
+            {"n": 3, "before": null, "kind": "tests", "failing": true},
+            {"n": 2, "before": 1, "kind": "screenshot", "failing": false},
+        ], "snippet": 4, "stale": 0}),
+        "{shown}"
+    );
+    let state = otto.call(json!({"cmd": "state"}));
+    assert!(!state.to_string().contains("made-up words of the agent"), "the agent's words in the state");
+    assert!(!state.to_string().contains("give_up"), "the snippet in the state");
+    // A client's click opens nothing; the user's opens the after beside, in a viewer.
+    let middle = |r: [f64; 4]| [r[0] + r[2] / 2., r[1] + r[3] / 2.];
+    // What each viewer shows, by pane.
+    let viewers = |o: &Otto| -> Vec<Value> {
+        let state = o.call(json!({"cmd": "state"}));
+        state["state"]["viewers"]
+            .as_object()
+            .map(|v| v.values().map(|v| v["shows"].clone()).collect())
+            .unwrap_or_default()
+    };
+    otto.click(middle(otto.control("talk:proof:2")), 1);
+    assert!(viewers(&otto).is_empty(), "a client's click");
+    otto.user_click(middle(otto.control("talk:proof:2")));
+    otto.wait_for("the after beside", |o| Some(viewers(o)).filter(|v| v[..] == [json!("image")]));
+    // The run's log, in the same viewer: one pane, not one a click.
+    otto.user_click(middle(otto.control("talk:proof:3")));
+    otto.wait_for("the log beside", |o| Some(viewers(o)).filter(|v| v[..] == [json!("text")]));
+}
+
+#[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_task_that_needs_you_is_briefed_once_at_its_chats_foot_and_its_needs_is_its_line() {
     use std::os::unix::fs::PermissionsExt;
@@ -31445,7 +31518,7 @@ fn a_task_that_needs_you_is_briefed_once_at_its_chats_foot_and_its_needs_is_its_
     assert_eq!(shown["group"], "needs_you", "{shown}");
     assert_eq!(
         summary(&state),
-        json!({"state": "ready", "artifacts": ["pr"], "open": true, "links": 1, "suggestion": null}),
+        json!({"state": "ready", "artifacts": ["pr"], "open": true, "links": 1, "suggestion": null, "shelf": null}),
         "{state}"
     );
     assert!(!state.to_string().contains("merge #12 or keep"), "the brief's words in the state");

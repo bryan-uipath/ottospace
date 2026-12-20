@@ -102,6 +102,15 @@ export interface ChatSummary {
   links: number;
   /** Its suggested reply while the composer is empty (`suggested_reply`), else null. Never its words. */
   suggestion: ChatSuggestion | null;
+  /** The agent's proof drawn on it (`task_evidence`), once checked; null with none. Never its words. */
+  shelf: ProofShelf | null;
+}
+
+/** A brief's proof shelf: its tiles (a failing run first; a pair's after, `before` its before), its snippet, the stale count. */
+export interface ProofShelf {
+  tiles: { n: number; before: number | null; kind: EvidenceKind; failing: boolean }[];
+  snippet: number | null;
+  stale: number;
 }
 
 /** Ghost text ⇥ takes, or chips ⌥1–3 take: how many, and which is recommended. */
@@ -1255,7 +1264,7 @@ export interface ChatPageFoot {
   queued: number;
   send_now: boolean;
   /** `state`: `ready`, `pending`, `stale` or `failed`; `needs`: it needs the user. */
-  brief: { state: string; open: boolean; needs: boolean } | null;
+  brief: { state: string; open: boolean; needs: boolean; shelf: ProofShelf | null } | null;
   /** The handoff card; null with none. Never its words. */
   handoff: ChatHandoff | null;
   ghost: boolean;

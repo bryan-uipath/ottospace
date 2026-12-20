@@ -427,6 +427,7 @@ impl Gen<'_> {
                 .rng
                 .coin()
                 .then_some(crate::evidence::Verdict { passed: 3, failed: self.rng.below(2) as u32 }),
+            text: self.rng.coin().then(|| self.text()),
         }
     }
 
@@ -2477,6 +2478,16 @@ const MAKERS: &[Make] = &[
         let mut kept = g.m.evidence.list.clone();
         kept.push(g.proof());
         Action::RestoreEvidence { kept }
+    },
+    // What the shell found: a tree as kept, another, none; some copies gone.
+    |g| {
+        let tree = g.rng.pick(&[Some("4567def"), Some("other"), None]).map(Into::into);
+        let gone = (0..g.rng.below(3)).map(|_| g.rng.below(4) as u32).collect();
+        // The last check asked, or another.
+        let task = g.task();
+        let asked = g.m.evidence.asked.iter().find(|(t, _)| *t == task).map_or(0, |(_, c)| *c);
+        let check = if g.rng.coin() { asked } else { asked.wrapping_sub(1) };
+        Action::EvidenceChecked { task, check, tree, gone }
     },
     |g| {
         // What was kept, sometimes changed on disk: twice, a key that is no key, words.
@@ -8055,6 +8066,14 @@ impl Run {
                 Effect::SaveEvidence { task, kept, .. } => {
                     let held: Vec<_> = m.evidence.of(*task).cloned().collect();
                     ensure!(*kept == held, "{action:?} wrote {kept:?}, not what is held");
+                }
+                // A task with evidence is checked; a piece opens on the user's click, if on its shelf.
+                Effect::CheckEvidence { task, .. } => {
+                    ensure!(m.evidence.of(*task).next().is_some(), "{action:?} checked {task}, which has no evidence");
+                }
+                Effect::OpenEvidence { task, n } => {
+                    let shown = m.evidence.statuses(*task).is_some_and(|p| crate::evidence::shelf(&p).shows(*n));
+                    ensure!(user && shown, "{origin:?}'s {action:?} opened {task}'s {n}, not on its shelf");
                 }
                 // Only the user's ↵ in the focus editor writes the week's focus; and it is what is held.
                 Effect::SaveFocus { kept } => {
