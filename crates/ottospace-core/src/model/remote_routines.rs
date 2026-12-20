@@ -9,7 +9,7 @@ use crate::routines::{Entry, Row, Trigger};
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct RemoteRoutines {
-    /// The `routines` flag is on and its folder read: else `routines` is empty.
+    /// Its folder read: else `routines` is empty.
     pub on: bool,
     /// Pause all: none fires by itself.
     pub paused: bool,
@@ -36,7 +36,7 @@ pub struct RoutineRow {
 
 impl Model {
     pub fn remote_routines(&self) -> RemoteRoutines {
-        let on = self.features.on(Feature::Routines) && self.routines.on();
+        let on = self.routines.on();
         if !on {
             return RemoteRoutines { on, paused: self.routines.paused, routines: Vec::new(), broken: 0 };
         }
@@ -59,10 +59,9 @@ impl Model {
     }
 
     /// A device read the routines within `FOLLOW_MS`: their folder is read as with the section
-    /// open. Never with `remote` or `routines` off.
+    /// open. Never with `remote` off.
     pub fn remote_routines_followed(&self) -> bool {
         self.features.on(Feature::Remote)
-            && self.features.on(Feature::Routines)
             && self.remote_routines_at.is_some_and(|at| self.now.saturating_sub(at) < super::remote_city::FOLLOW_MS)
     }
 }
@@ -148,17 +147,12 @@ mod tests {
         // Past `FOLLOW_MS` with no read: let go.
         m.now += FOLLOW_MS;
         assert!(!m.remote_routines_followed());
-        // `remote` or `routines` off: nothing is read for a device.
+        // `remote` off: nothing is read for a device.
         m.update(follow.sent_by(Origin::Remote(READ)));
-        let off = |m: &mut Model, f| {
-            m.update(
-                Action::SetFeatures { features: crate::features::Features::all().with(f, false) }
-                    .sent_by(Origin::System),
-            )
-        };
-        off(&mut m, Feature::Routines);
-        assert!(!m.remote_routines_followed());
-        off(&mut m, Feature::Remote);
+        m.update(
+            Action::SetFeatures { features: crate::features::Features::all().with(Feature::Remote, false) }
+                .sent_by(Origin::System),
+        );
         assert!(!m.remote_routines_followed());
     }
 
@@ -177,14 +171,7 @@ mod tests {
     }
 
     #[test]
-    fn with_the_flag_off_or_no_folder_a_device_reads_none() {
-        let mut m = listed();
-        m.update(
-            Action::SetFeatures { features: crate::features::Features::all().with(Feature::Routines, false) }
-                .sent_by(Origin::System),
-        );
-        let view = m.remote_routines();
-        assert!(!view.on && view.routines.is_empty() && view.broken == 0);
+    fn with_no_folder_a_device_reads_none() {
         let mut m = listed();
         m.update(Action::SetRoutines { dir: None, listed: Vec::new(), broken: Vec::new() }.sent_by(Origin::System));
         assert!(!m.remote_routines().on);

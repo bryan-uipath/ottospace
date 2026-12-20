@@ -199,7 +199,6 @@ export type Feature =
   | "task_names"
   | "pane_tabs"
   | "task_summaries"
-  | "routines"
   | "place_box"
   | "suggested_reply"
   | "changes"
@@ -1316,9 +1315,9 @@ export interface ProjectsBar {
   rows: ProjectRow[];
 }
 
-/** The Routines section (flag `routines`). Never a routine's name, file or model. */
+/** The Routines section. Never a routine's name, file or model. */
 export interface RoutinesBar {
-  /** There is a routines folder and the flag is on. */
+  /** There is a routines folder. */
   on: boolean;
   /** Pause all: no routine fires; runs at work go on. */
   paused: boolean;

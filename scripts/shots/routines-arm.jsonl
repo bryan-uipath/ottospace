@@ -1,6 +1,5 @@
-# Routines' arming (`routines` flag): two made-up crons; the user's click on the first one's ○
+# Routines' arming: two made-up crons; the user's click on the first one's ○
 # arms it (●), the second stays off (○). Its hover says it fires by itself.
-{"env":{"OTTOSPACE_FEATURES":"routines"}}
 {"cmd":"split","kind":"empty"}
 {"cmd":"section","section":"routines"}
 {"until":"routines_bar.rows","len":2}
