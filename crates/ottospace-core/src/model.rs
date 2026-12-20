@@ -1529,7 +1529,8 @@ pub enum Action {
     WorkerPaired {
         worker: crate::workers::Worker,
     },
-    /// The user removed a worker: it leaves the list. Its tasks keep their machine.
+    /// The user removed a worker: it leaves the list. Its unstarted tasks run here again; started
+    /// ones keep their machine.
     WorkerRemove {
         worker: crate::workers::WorkerId,
     },
@@ -10856,6 +10857,11 @@ impl Model {
                     // A session's conversation is gone on with: nothing of a task to change.
                     let Some(task) = subject.task() else { return };
                     self.tasks.started(task, Some(at).filter(|at| *at > 0));
+                    // Started here with the flag off: this Mac's now, never a worker's to resume.
+                    if !self.features.on(Feature::Workers) {
+                        self.tasks.set_machine(task, None);
+                        self.tasks.set_alias(task, None);
+                    }
                     // A runner that names its own session: look for it (`AgentSessions`).
                     if let Some(runner) = runner.filter(|runner| !runner.spec().chooses_session()) {
                         // Where `agent_start` started it: the worktree its agent moved into, else its folder.
@@ -12926,8 +12932,9 @@ impl Model {
         let machine = (own && self.by_user && !self.compose_theirs).then(|| self.tagged_machine(&draft)).flatten();
         let id = self.file(draft.title, draft.priority.unwrap_or(3), State::Captured);
         self.tasks.set_machine(id, machine);
-        // A repository only the worker has: kept by its alias, as this Mac has no path for it.
-        self.tasks.set_alias(id, draft.repo.clone().filter(|_| machine.is_some() && path.is_none()));
+        // A repository only a worker has: kept by its alias, as this Mac has no path for it. Kept
+        // with no worker picked too, so the line loses nothing.
+        self.tasks.set_alias(id, draft.repo.clone().filter(|_| path.is_none()));
         // The line as typed, for the first message's bubble; not a title made up for it.
         if !made_up {
             self.tasks.set_line(id, line);

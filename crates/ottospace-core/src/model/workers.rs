@@ -18,7 +18,8 @@ impl Model {
                     self.workers.push(worker);
                 }
             }
-            // Its tasks not yet started run here again: none waits for a worker that is gone.
+            // Its tasks not yet started run here again: none waits for a worker that is gone. Their
+            // alias stays: the repository the user named.
             Action::WorkerRemove { worker } => {
                 self.workers.retain(|w| w.id != worker);
                 let unstarted: Vec<TaskId> = (self.tasks.list.iter())
@@ -28,7 +29,6 @@ impl Model {
                     .collect();
                 for id in unstarted {
                     self.tasks.set_machine(id, None);
-                    self.tasks.set_alias(id, None);
                 }
             }
             Action::WorkerSaid { worker, said } => {
@@ -89,9 +89,13 @@ impl Model {
         let path = draft.repo.as_deref().and_then(|name| self.repo_named(name));
         // A worktree's `>name` asks for its repository: a worker grants a repository by its name.
         let alias = draft.repo.as_deref().map(|name| self.repo_of(name).unwrap_or(name));
-        // The newest task of the repository says where it last ran: this Mac too.
-        let newest =
-            path.as_deref().and_then(|path| self.tasks.list.iter().rev().find(|t| t.repo.as_deref() == Some(path)));
+        // The newest task of the repository (a worker's: of its alias) says where it last ran: this Mac too.
+        let of_repo = |t: &&crate::tasks::Task| match (&path, alias) {
+            (Some(path), _) => t.repo.as_deref() == Some(path.as_str()),
+            (None, Some(alias)) => t.alias.as_deref().is_some_and(|a| a.eq_ignore_ascii_case(alias)),
+            (None, None) => false,
+        };
+        let newest = self.tasks.list.iter().rev().find(of_repo);
         let last = newest.and_then(|t| t.machine);
         let ask = Ask {
             runner: self.agent_runner(draft.agent.as_deref()),
@@ -196,6 +200,21 @@ mod tests {
     }
 
     #[test]
+    fn a_workers_task_started_here_with_the_flag_off_is_this_macs() {
+        let mut m = paired();
+        let id = m.file("fix it".into(), 3, crate::tasks::State::Captured);
+        m.update(Action::TaskMachine { task: id, machine: Some(WorkerId(9)) }.sent_by(Origin::User));
+        let armed = crate::later::Runs::of(m.tasks.get(id).expect("filed"));
+        assert_eq!(armed.machine, Some(WorkerId(9)), "an arm names the worker: moved, it no longer holds");
+        m.update(
+            Action::SetFeatures { features: Features::all().with(Feature::Workers, false) }.sent_by(Origin::System),
+        );
+        m.starting.push((Subject::Task(id), None));
+        m.update(Action::AgentStarted { task: Subject::Task(id), session: None, at: 1 }.sent_by(Origin::System));
+        assert_eq!(m.tasks.get(id).and_then(|t| t.machine), None);
+    }
+
+    #[test]
     fn a_tag_in_the_users_line_picks_the_worker_and_is_kept() {
         let mut m = paired();
         let app =
@@ -244,6 +263,19 @@ mod tests {
         m.update(Action::ComposeSubmit { open: false });
         let task = m.tasks.list.last().cloned().expect("filed");
         assert_eq!((task.machine, task.alias.as_deref(), task.repo), (Some(WorkerId(9)), Some("winapp"), None));
+        // No worker picked, or the worker removed: the repository named stays.
+        m.update(Action::OpenCompose { text: "build it >winapp".into() });
+        m.update(Action::ComposeSubmit { open: false });
+        let alone = m.tasks.list.last().cloned().expect("filed");
+        assert_eq!((alone.machine, alone.alias.as_deref()), (None, Some("winapp")));
+        m.workers.push(Worker { id: WorkerId(10), name: "zeus".into(), ..m.workers[0].clone() });
+        assert_eq!(m.machine_for(&m.draft("test it >winapp")).machine, None, "two have it; none chosen last");
+        m.tasks.set_machine(alone.id, Some(WorkerId(10)));
+        assert_eq!(
+            m.machine_for(&m.draft("test it >winapp")).reason,
+            "→ zeus · last chosen for it",
+            "the alias's last"
+        );
         // A worktree's name asks the worker for its repository.
         let wt = crate::repos::Worktree {
             name: "brisk-otter".into(),
@@ -259,6 +291,9 @@ mod tests {
         };
         m.repos.push(app);
         assert_eq!(m.machine_for(&m.draft("fix it %atlas >brisk-otter")).reason, "→ atlas · tagged");
+        m.update(Action::WorkerRemove { worker: WorkerId(9) }.sent_by(Origin::User));
+        let task = m.tasks.get(task.id).cloned().expect("kept");
+        assert_eq!((task.machine, task.alias.as_deref()), (None, Some("winapp")));
     }
 
     #[test]

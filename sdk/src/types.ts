@@ -226,7 +226,8 @@ export type Feature =
   | "cookie_import"
   | "history"
   | "curtain"
-  | "desktop_tools";
+  | "desktop_tools"
+  | "workers";
 /** Pane kinds `split` may create. App panes come from `open_app`. */
 export type SplitKind = "terminal" | "empty";
 /** The clone dialog and the clone on its way, in a test run. */
