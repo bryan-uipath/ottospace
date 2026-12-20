@@ -46,8 +46,9 @@ cat > "$app/Contents/Info.plist" <<EOF
 </plist>
 EOF
 
-# Ad hoc: runs on this Mac, but each build is a new identity, so macOS may ask for permissions again.
-codesign --force --sign - "$app"
+# OTTOSPACE_SIGN_IDENTITY: the release certificate (CI's publish jobs, `scripts/ci-signing`), one
+# identity for every build, so macOS keeps grants across updates. Unset: ad hoc, each build a new one.
+codesign --force --sign "${OTTOSPACE_SIGN_IDENTITY:--}" "$app"
 codesign --verify --deep --strict "$app"
 
 echo "$app"

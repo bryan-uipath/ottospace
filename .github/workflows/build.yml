@@ -69,6 +69,16 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      # A push's build only (main, a tag): one certificate for every published build. A pull
+      # request's build stays ad hoc and never sees the secrets.
+      - name: Signing certificate
+        if: github.event_name == 'push'
+        env:
+          MACOS_SIGN_P12: ${{ secrets.MACOS_SIGN_P12 }}
+          MACOS_SIGN_PASSWORD: ${{ secrets.MACOS_SIGN_PASSWORD }}
+        run: |
+          id="$(scripts/ci-signing)"
+          echo "OTTOSPACE_SIGN_IDENTITY=$id" >> "$GITHUB_ENV"
       - name: Package
         env:
           OTTOSPACE_COMMIT: ${{ env.COMMIT }}

@@ -573,7 +573,7 @@ Design note: `docs/ai/attention/plan.md`.
   artifact. On `main` a third job, the only one with a write token, replaces the assets of the
   `main-latest` prerelease and moves its tag. Not a required check.
 - `.github/workflows/build-web.yml`, on pushes to `main` and on pull requests that carry the label
-  `pr-build-web`: `scripts/package.sh --web` (the web bundle in release, signed ad hoc: its zip,
+  `pr-build-web`: `scripts/package.sh --web` (the web bundle in release, signed ad hoc, or on `main` with the release certificate: its zip,
   its DMG, `osi`, `BUILD`, `SHA256SUMS`), the artifact `ottospace-aarch64-apple-darwin-web` (the DMG
   apart, in `-web-dmg`: `osi install pr` downloads the first whole), kept 5 days. On
   `main` a second job, with a write token, adds them to `main-latest` (`BUILD-web`, `SHA256SUMS-web`:

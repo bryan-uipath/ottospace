@@ -27,7 +27,7 @@ webzip="ottospace-$target-web.app.zip"
 marker="# ottospace-installer"
 # Bump on every change to this file: an install replaces an older installed osi with the one
 # its build carries, never with an older or equal one.
-OSI_VERSION=7
+OSI_VERSION=8
 # The oldest macOS the app runs on (LSMinimumSystemVersion).
 min_macos=15
 
@@ -750,7 +750,11 @@ install_build() {
   if [ "$channel" = main ]; then note_new_commits "$was_commit" "$b_commit"; fi
   if [ "$kind" = lite ] && [ "$want_app" = 1 ]; then
     if [ "$owned" != 1 ]; then
-      say "The app is a new identity to macOS with every build: grant it Accessibility and Screen Recording after each install."
+      if [ "$channel" = pr ]; then
+        say "A pull request build is signed ad hoc, a new identity to macOS: grant it Accessibility and Screen Recording after each install."
+      else
+        say "Grant the app Accessibility and Screen Recording once: later builds of main and releases share its signature and keep them."
+      fi
     fi
   elif [ "$kind" = lite ] && [ "$owned" = 1 ] && [ -e "$app" ]; then
     say "$app is build $(short "$(get commit "$state_dir/app")") and was left as it is (add --app to update it)."

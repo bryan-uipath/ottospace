@@ -79,6 +79,8 @@ $([ "$2" = 1 ] || main_keys)
 PLIST
 }
 
+# As scripts/bundle.sh: the release certificate if set, else ad hoc.
+sign="${OTTOSPACE_SIGN_IDENTITY:--}"
 cp "$target/$profile/ottospace" "$app/Contents/MacOS/"
 mkdir -p "$app/Contents/Resources"
 cp crates/ottospace/assets/ottospace.icns "$app/Contents/Resources/"
@@ -89,10 +91,10 @@ for kind in "" " (GPU)" " (Renderer)" " (Plugin)" " (Alerts)"; do
   mkdir -p "$helper/Contents/MacOS"
   cp "$target/$profile/ottospace-web-helper" "$helper/Contents/MacOS/ottospace Helper$kind"
   plist "ottospace Helper$kind" 1 >"$helper/Contents/Info.plist"
-  codesign --force --sign - "$helper"
+  codesign --force --sign "$sign" "$helper"
 done
-# Ad hoc, inside out: a copied or downloaded bundle then verifies (osi checks it).
-codesign --force --sign - "$app/Contents/Frameworks/Chromium Embedded Framework.framework"
-codesign --force --sign - "$app"
+# Inside out: a copied or downloaded bundle then verifies (osi checks it).
+codesign --force --sign "$sign" "$app/Contents/Frameworks/Chromium Embedded Framework.framework"
+codesign --force --sign "$sign" "$app"
 codesign --verify --deep --strict "$app"
 echo "$app"

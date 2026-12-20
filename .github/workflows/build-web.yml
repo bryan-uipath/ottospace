@@ -58,6 +58,16 @@ jobs:
         with:
           path: ~/.cache/ottospace/cef-158
           key: ${{ steps.cef.outputs.key }}
+      # A push's build only (main, a tag): one certificate for every published build. A pull
+      # request's build stays ad hoc and never sees the secrets.
+      - name: Signing certificate
+        if: github.event_name == 'push'
+        env:
+          MACOS_SIGN_P12: ${{ secrets.MACOS_SIGN_P12 }}
+          MACOS_SIGN_PASSWORD: ${{ secrets.MACOS_SIGN_PASSWORD }}
+        run: |
+          id="$(scripts/ci-signing)"
+          echo "OTTOSPACE_SIGN_IDENTITY=$id" >> "$GITHUB_ENV"
       - name: Package
         env:
           OTTOSPACE_COMMIT: ${{ env.COMMIT }}
