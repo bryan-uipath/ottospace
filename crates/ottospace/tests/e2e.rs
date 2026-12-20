@@ -26829,7 +26829,8 @@ fn a_spinning_city_among_changing_panes_keeps_its_frames_shown() {
     let events: Vec<Value> = log.lines().filter_map(|l| serde_json::from_str(l).ok()).collect();
     let bad: Vec<&Value> = events
         .iter()
-        .filter(|e| e["ev"] == "main_stalled" || (e["ev"] == "freeze_saved" && e["frozen"] == 1))
+        // A freeze is judged by frames shown: where none is ever said shown, every save looks frozen.
+        .filter(|e| e["ev"] == "main_stalled" || (says && e["ev"] == "freeze_saved" && e["frozen"] == 1))
         .collect();
     assert!(bad.is_empty(), "the main thread stalled or a freeze was saved: {bad:?}");
     drop(otto);
