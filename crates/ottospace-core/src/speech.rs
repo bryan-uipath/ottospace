@@ -272,7 +272,7 @@ mod tests {
         assert_eq!(engine(Some(&asks(Engine::Parakeet)), &on), Engine::Parakeet);
         assert_eq!(engine(Some(&asks(Engine::Parakeet)), &on.with(Feature::Parakeet, false)), Engine::Apple);
         // Whisper's flag alone is not Parakeet's.
-        let whisper = Features::default().with(Feature::Whisper, true);
+        let whisper = Features::default().with(Feature::Whisper, true).with(Feature::Parakeet, false);
         assert_eq!(engine(Some(&asks(Engine::Parakeet)), &whisper), Engine::Apple);
     }
 
