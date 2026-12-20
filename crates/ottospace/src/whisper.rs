@@ -137,9 +137,9 @@ pub(crate) fn quit() {
     }
 }
 
-/// `model` is loaded: a start does not wait on it.
+/// `model` is loaded: a start does not wait on it. Never waits: a load under way holds the lock.
 pub(crate) fn loaded(model: Model) -> bool {
-    LOADED.lock().is_ok_and(|loaded| loaded.as_ref().is_some_and(|(name, _)| *name == model.name))
+    LOADED.try_lock().is_ok_and(|loaded| loaded.as_ref().is_some_and(|(name, _)| *name == model.name))
 }
 
 /// Loads `model` and keeps it. Waits: off the main thread.

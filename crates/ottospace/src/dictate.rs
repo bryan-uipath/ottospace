@@ -30,6 +30,8 @@ const NO_FIXTURE: &str = "no microphone in a test run";
 const SILENCE: Duration = Duration::from_secs(8);
 /// Stopped, the recogniser's last word this late: closed anyway, the words heard kept.
 const CLOSE_WAIT: Duration = Duration::from_secs(3);
+/// Stopped while the mic still opens, this long: closed anyway, saying so.
+const OPEN_WAIT: Duration = Duration::from_secs(5);
 
 /// The real mic of a dictation, from its open to the recogniser's last word.
 pub(crate) enum Sound {
@@ -201,6 +203,7 @@ impl Workspace {
                     && starting == id
                 {
                     stop.store(true, Ordering::Relaxed);
+                    self.dictate_open_late(id.clone(), window, cx);
                     return;
                 }
                 match self.dictate_sound.take() {
@@ -296,12 +299,33 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Closes `live`; its words wait for the recogniser's last, at most `CLOSE_WAIT`.
+    /// Stopped while the mic opens: still opening after `OPEN_WAIT`, closed, saying so. Its open,
+    /// if it ever ends, finds it let go of (`dictate_opened`).
+    fn dictate_open_late(&mut self, id: String, window: &Window, cx: &mut Context<Self>) {
+        cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(OPEN_WAIT).await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                if this.dictate_sound.take_if(|sound| matches!(sound, Sound::Starting(s, _) if *s == id)).is_some() {
+                    this.error = Some("the microphone did not open in time: dictate again".into());
+                    this.dispatch(Action::DictateClosed { id }, Origin::System, window, cx);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Closes `live`; its words wait for the recogniser's last, at most `CLOSE_WAIT` once it is
+    /// made (a cold model's load is bounded, `dictate_live::hear`).
     fn dictate_closing(&mut self, live: LiveMic, window: &Window, cx: &mut Context<Self>) {
         let closing = live.close(cx);
         let id = closing.id.clone();
+        let making = closing.making.on.clone();
         self.dictate_sound = Some(Sound::Closing(closing));
         cx.spawn_in(window, async move |this, cx| {
+            while making.load(Ordering::Relaxed) {
+                cx.background_executor().timer(Duration::from_millis(100)).await;
+            }
             cx.background_executor().timer(CLOSE_WAIT).await;
             let _ = this.update_in(cx, |this, window, cx| {
                 // Still waiting on that one: closed now, the words heard so far kept.
@@ -349,6 +373,10 @@ impl Workspace {
         let quiet = self.dictate_ears.as_ref().is_some_and(|ears| now.saturating_duration_since(ears.sound) >= SILENCE);
         let hands_free = self.model.dictation.as_ref().is_some_and(|on| on.id == id && on.press == Press::HandsFree);
         if taken.finished && !open {
+            // A recogniser that never came (a model that did not load) says why.
+            if let Some(why) = taken.failed {
+                self.error = Some(why);
+            }
             self.dictate_sound = None;
             self.dictate_ears = None;
             self.dispatch(Action::DictateClosed { id }, Origin::System, window, cx);
@@ -499,7 +527,17 @@ impl Workspace {
         let closing = on.press == Press::Closing;
         let dot = div().flex_none().size(px(8.)).rounded_full().bg(rgb(theme::RECORDING));
         let label = div().flex_none().text_xs().text_color(rgb(theme::RECORDING));
-        let label = label.child(if closing { "Finishing" } else { "Listening" });
+        let state = if closing { "Finishing" } else { "Listening" };
+        // A cold model loading: the meter moves, the words come once it is in.
+        let loading = match &self.dictate_sound {
+            Some(Sound::Open(live)) if live.id == on.id => live.making.loading(),
+            Some(Sound::Closing(closing)) if closing.id == on.id => closing.making.loading(),
+            _ => None,
+        };
+        let label = label.child(match loading {
+            Some(model) => format!("{state} · loading {model}"),
+            None => state.to_string(),
+        });
         let ears = self.dictate_ears_view().filter(|_| !closing);
         let words = div()
             .flex_1()

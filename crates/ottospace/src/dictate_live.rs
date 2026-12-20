@@ -16,6 +16,8 @@ use crate::{listen_live, listen_meter};
 const LEVEL_EVERY_MS: u64 = 50;
 /// How long a start waits for the system's answer about the model.
 const INSTALL_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
+/// How long a cold Whisper or Parakeet model may load, the mic open and heard meanwhile.
+const LOAD_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 /// Why an open let go of before it finished says nothing: the user's own stop.
 pub(crate) const STOPPED: &str = "stopped while opening";
 
@@ -38,6 +40,7 @@ type Shared = Arc<Mutex<Taken>>;
 pub(crate) struct Closing {
     pub(crate) id: String,
     taken: Shared,
+    pub(crate) making: Making,
 }
 
 impl Closing {
@@ -46,12 +49,29 @@ impl Closing {
     }
 }
 
-/// The mic open for dictation `id`.
+/// The recogniser still being made (a cold model loading), and that model's name.
+#[derive(Clone)]
+pub(crate) struct Making {
+    pub(crate) on: Arc<AtomicBool>,
+    model: Option<&'static str>,
+}
+
+impl Making {
+    /// The model loading, while it does: `Parakeet`.
+    pub(crate) fn loading(&self) -> Option<&'static str> {
+        self.model.filter(|_| self.on.load(Ordering::Relaxed))
+    }
+}
+
+/// The mic open for dictation `id`; its recogniser fed once made (`hear`).
 pub(crate) struct LiveMic {
     pub(crate) id: String,
     taken: Shared,
     mic: Mic,
-    recogniser: Arc<Recogniser>,
+    fed: Arc<Mutex<Fed>>,
+    /// Set, under `fed`'s lock, when the mic closes: a recogniser made after it ends at once.
+    closed: Arc<AtomicBool>,
+    pub(crate) making: Making,
 }
 
 fn take(taken: &Shared) -> Taken {
@@ -95,10 +115,10 @@ pub(crate) enum Fed {
 }
 
 impl LiveMic {
-    /// Opens the mic and the recogniser for dictation `id`, or says why not. The model missing:
-    /// the system is asked to download it, and this start fails saying so. `stop` set meanwhile
-    /// (the key let go): nothing heard after it is kept. Off the main thread: the permission's
-    /// question and the recogniser wait on the system.
+    /// Opens the mic for dictation `id`, or says why not, and starts its recogniser (`hear`). The
+    /// model missing: the system is asked to download it, and this start fails saying so. `stop`
+    /// set meanwhile (the key let go): nothing heard after it is kept. Off the main thread: the
+    /// permission's question waits on the system.
     pub(crate) fn open(id: String, stop: Arc<AtomicBool>, ear: Ear) -> Result<LiveMic, String> {
         let taken = Shared::default();
         let fed = Arc::new(Mutex::new(Fed::Waiting(Vec::new())));
@@ -107,11 +127,6 @@ impl LiveMic {
         let gone = taken.clone();
         if stop.load(Ordering::Relaxed) {
             return Err(STOPPED.into());
-        }
-        // A cold model loads for seconds, never with the mic open: this press starts it and says so.
-        if let Some(files) = ear.files().filter(|files| ear.cold() && files.present()) {
-            std::thread::spawn(move || drop(ear.warm()));
-            return Err(format!("the {} model is loading: dictate again in a moment", files.name));
         }
         let stopped = stop.clone();
         let mic = Mic::open(
@@ -155,15 +170,27 @@ impl LiveMic {
             }
             ottospace_mac::wake::post();
         };
-        let recogniser = Recogniser::new(ear, mic.rate, heard, |_| {})?;
-        let recogniser = Arc::new(recogniser);
-        if let Ok(mut fed) = fed.lock() {
-            if let Fed::Waiting(waiting) = &*fed {
-                recogniser.feed(waiting);
-            }
-            *fed = Fed::To(recogniser.clone());
-        }
-        Ok(LiveMic { id, taken, mic, recogniser })
+        // A cold model loads for seconds: the mic hears meanwhile, its samples kept for the recogniser.
+        let model = ear.files().filter(|_| ear.cold()).map(|files| files.name);
+        let making = Making { on: Arc::new(AtomicBool::new(true)), model };
+        let closed = Arc::new(AtomicBool::new(false));
+        let (rate, fed_to, closed_to, made, failed) =
+            (mic.rate, fed.clone(), closed.clone(), making.on.clone(), taken.clone());
+        std::thread::Builder::new()
+            .name("dictate-ear".into())
+            .spawn(move || {
+                if let Err(why) = hear(ear, rate, heard, &fed_to, &closed_to)
+                    && let Ok(mut taken) = failed.lock()
+                {
+                    // No recogniser: nothing more comes.
+                    taken.failed = Some(why);
+                    taken.finished = true;
+                }
+                made.store(false, Ordering::Relaxed);
+                ottospace_mac::wake::post();
+            })
+            .map_err(|why| format!("the recogniser's thread did not start: {why}"))?;
+        Ok(LiveMic { id, taken, mic, fed, closed, making })
     }
 
     pub(crate) fn take(&self) -> Taken {
@@ -173,13 +200,82 @@ impl LiveMic {
     /// The mic closes, then the recogniser's input ends: its last words come, then `finished`.
     /// Off the main thread: both wait on the system.
     pub(crate) fn close(self, cx: &gpui::App) -> Closing {
-        let LiveMic { id, taken, mic, recogniser } = self;
+        let LiveMic { id, taken, mic, fed, closed, making } = self;
         cx.background_executor()
             .spawn(async move {
                 drop(mic);
+                // The recogniser let go: its input ends.
+                let recogniser = fed.lock().ok().and_then(|mut fed| {
+                    closed.store(true, Ordering::Relaxed);
+                    match std::mem::replace(&mut *fed, Fed::Waiting(Vec::new())) {
+                        Fed::To(recogniser) => Some(recogniser),
+                        waiting => {
+                            *fed = waiting;
+                            None
+                        }
+                    }
+                });
                 drop(recogniser);
             })
             .detach();
-        Closing { id, taken }
+        Closing { id, taken, making }
+    }
+}
+
+/// Makes the recogniser, a cold model's load waited on at most `LOAD_WAIT`, and feeds it what the
+/// mic heard meanwhile. The mic closed already: it ends at once, its last words still to come.
+fn hear(
+    ear: Ear,
+    rate: f64,
+    heard: impl Fn(speech::Heard) + Send + Sync + 'static,
+    fed: &Mutex<Fed>,
+    closed: &AtomicBool,
+) -> Result<(), String> {
+    if let Some(files) = ear.files().filter(|_| ear.cold()) {
+        let late = format!("the {} model took too long to load: dictate again in a moment", files.name);
+        within(move || ear.warm(), LOAD_WAIT, late)?;
+    }
+    let recogniser = Arc::new(Recogniser::new(ear, rate, heard, |_| {})?);
+    let mut fed = fed.lock().map_err(|_| "the microphone's lock is poisoned".to_string())?;
+    if let Fed::Waiting(waiting) = std::mem::replace(&mut *fed, Fed::Waiting(Vec::new())) {
+        recogniser.feed(&waiting);
+    }
+    if !closed.load(Ordering::Relaxed) {
+        *fed = Fed::To(recogniser);
+    }
+    Ok(())
+}
+
+/// `load` on a thread of its own, waited on at most `wait`; past it, `late` (the load goes on).
+fn within(
+    load: impl FnOnce() -> Result<(), String> + Send + 'static,
+    wait: std::time::Duration,
+    late: String,
+) -> Result<(), String> {
+    let (send, answer) = std::sync::mpsc::channel();
+    std::thread::spawn(move || drop(send.send(load())));
+    answer.recv_timeout(wait).unwrap_or(Err(late))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn a_load_is_waited_on_until_it_ends() {
+        let loaded = within(|| Ok(()), Duration::from_secs(5), "late".into());
+        assert_eq!(loaded, Ok(()));
+        let failed = within(|| Err("damaged".into()), Duration::from_secs(5), "late".into());
+        assert_eq!(failed, Err("damaged".into()));
+    }
+
+    #[test]
+    fn a_load_past_its_wait_says_so() {
+        let slow = || {
+            std::thread::sleep(Duration::from_millis(500));
+            Ok(())
+        };
+        assert_eq!(within(slow, Duration::from_millis(20), "late".into()), Err("late".into()));
     }
 }
