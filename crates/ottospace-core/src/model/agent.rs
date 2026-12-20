@@ -3,6 +3,7 @@
 
 use super::{Action, Effect, Kind, Model, PaneId, STALE_PASS};
 use crate::agent_mode::{self, AppUse, Grant, Kept, Level, Menu, PaneView, TabView, WorkspaceView};
+use crate::features::Feature;
 use crate::tasks::{Caller, TaskId};
 use crate::transcript::Notice;
 
@@ -147,13 +148,20 @@ impl Model {
                 "agent mode is off on pane {pane}: ask the user to choose See in its header (the robot, or ⌘⌃V)"
             ));
         }
-        if what.acts() && grant.level < Level::Act {
+        if matches!(what, AppUse::Console | AppUse::Wait) && !self.features.on(Feature::WebDevtools) {
+            return Err(Feature::WebDevtools.off().into());
+        }
+        // A wait reads a page's tree until a node shows: an app's window is read once, by `app_read`.
+        if what == AppUse::Wait && !matches!(self.pane(pane).map(|pane| &pane.kind), Some(Kind::Web { .. })) {
+            return Err(agent_mode::WAITS_ON_PAGES.into());
+        }
+        if what.needs_act() && grant.level < Level::Act {
             return Err(format!("pane {pane} is at See: {}", agent_mode::SEE_ONLY));
         }
         let web = matches!(self.pane(pane).map(|pane| &pane.kind), Some(Kind::Web { .. }));
         match () {
             _ if what.on_app() && web => return Err(agent_mode::NOT_AN_APP.into()),
-            _ if what.acts() && !what.on_app() && !web => return Err(agent_mode::NOT_A_PAGE.into()),
+            _ if what.needs_act() && !what.on_app() && !web => return Err(agent_mode::NOT_A_PAGE.into()),
             _ => {}
         }
         // Nothing presses under the user's hands: not while they type in it, nor while their sneak labels it.

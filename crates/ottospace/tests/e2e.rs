@@ -17568,7 +17568,7 @@ fn a_tasks_web_go_reaches_this_mac_in_chromium_never_the_local_network() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// A page server on 127.0.0.1 answering every path with `body`.
+/// A page server on 127.0.0.1 answering `/` with `body`, any other path 404.
 fn page_server(body: &'static str) -> u16 {
     use std::io::{BufRead, BufReader, Write};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -17577,12 +17577,14 @@ fn page_server(body: &'static str) -> u16 {
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
             std::thread::spawn(move || {
-                let mut line = String::new();
+                let (mut line, mut root) = (String::new(), false);
                 let mut reader = BufReader::new(&stream);
                 while reader.read_line(&mut line).is_ok_and(|n| n > 0) && line != "\r\n" {
+                    root |= line.starts_with("GET / ");
                     line.clear();
                 }
-                let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                let (status, body) = if root { ("200 OK", body) } else { ("404 Not Found", "") };
+                let head = format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
                 let _ = (&stream).write_all((head + body).as_bytes());
             });
         }
@@ -17659,6 +17661,127 @@ fn a_tasks_app_read_gives_one_subtree_in_chromium() {
     };
     refused(read(json!({"root": save, "query": "made-up"})), "root or query, not both");
     refused(read(json!({"query": "nowhere"})), "no node's name has the query");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// In the web bundle (`OTTOSPACE_E2E_WEB_BIN`; without it, skipped), with `web_devtools`, a task's
+/// `web_console` gives the page's errors and warnings since it loaded: logged, thrown, a failed
+/// load; never a log line, never an address's query.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_tasks_web_console_reads_errors_in_chromium() {
+    let Some(bin) = web_bin() else { return };
+    let port = page_server(
+        "<h1>made-up page</h1><img src=\"/missing.png?key=secret\"><script>\
+         console.error('made-up boom', 'https://made.up/x?token=secret'); console.log('made-up chatter');\
+         console.warn('made-up slow'); setTimeout(() => { throw new Error('made-up throw') }, 0);</script>",
+    );
+    let extra = [("FAKE_SAY_PASS", "1")];
+    let (root, record, mut env) = native_setup("web-console", &[], &extra);
+    env.push(("OTTOSPACE_E2E_WEB".into(), "1".into()));
+    env.push(("OTTOSPACE_FEATURES".into(), "web_devtools".into()));
+    let pairs: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let otto = launch_web(&bin, "web-console", &pairs);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "first >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    let file = record.join("pass");
+    otto.start_task(1);
+    let pass = otto.wait_for("its pass", |_| {
+        std::fs::read_to_string(&file).ok().filter(|t| t.ends_with('\n')).map(|t| t.trim().to_string())
+    });
+    let empty = otto.call(json!({"cmd": "split", "kind": "empty"}))["state"]["focused"].as_u64().unwrap();
+    otto.user_click(at(otto.bounds(&[empty])[0], 0.05, 0.5));
+    otto.user_key("cmd-b");
+    let keys: Vec<String> = format!("http://127.0.0.1:{port}/").chars().map(String::from).collect();
+    let page = otto.user_key(&format!("{} enter", keys.join(" ")))["state"]["focused"].as_u64().unwrap();
+    // One read a second per pane: each after the last's.
+    let read = || {
+        std::thread::sleep(Duration::from_millis(1100));
+        otto.raw(&json!({"cmd": "web_console", "pane": page, "pass": pass}).to_string())
+    };
+    let texts = |reply: &Value| -> Vec<String> {
+        let lines = reply["captured"]["lines"].as_array().cloned().unwrap_or_default();
+        lines
+            .iter()
+            .map(|l| format!("{} {} {}", l["level"], l["source"], l["text"].as_str().unwrap_or_default()))
+            .collect()
+    };
+    let reply = otto.wait_for("the page's errors", |_| {
+        let reply = read();
+        (texts(&reply).iter().any(|t| t.contains("made-up throw")) && texts(&reply).iter().any(|t| t.contains("404")))
+            .then_some(reply)
+    });
+    let lines = texts(&reply);
+    assert_eq!(reply["captured"]["untrusted"], true, "{reply}");
+    assert!(lines.contains(&r#""error" "console" made-up boom https://made.up/x"#.to_string()), "{lines:?}");
+    assert!(lines.contains(&r#""warning" "console" made-up slow"#.to_string()), "{lines:?}");
+    assert!(lines.iter().any(|t| t.starts_with(r#""error" "exception""#) && t.contains("made-up throw")), "{lines:?}");
+    assert!(lines.iter().any(|t| t.starts_with(r#""error" "browser""#) && t.contains("404")), "{lines:?}");
+    assert!(!lines.iter().any(|t| t.contains("chatter")), "no log line: {lines:?}");
+    assert!(!reply.to_string().contains("secret"), "no query: {reply}");
+    // Read again: the same lines, nothing left on to double them.
+    assert_eq!(texts(&read()), lines);
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// In the web bundle, with `web_devtools`: `web_wait` answers once a node shows (its subtree), or
+/// with `gone` once none does, reading the page again until then; past its time, an error.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_tasks_web_wait_waits_for_a_node_in_chromium() {
+    let Some(bin) = web_bin() else { return };
+    // A spinner, replaced after a while by what it waited for.
+    let port = page_server(
+        "<h1>made-up page</h1><p id=s>made-up spinner</p><script>setTimeout(() => {\
+         document.getElementById('s').remove(); document.body.insertAdjacentHTML('beforeend',\
+         '<h2>made-up saved</h2>'); }, 10000);</script>",
+    );
+    let extra = [("FAKE_SAY_PASS", "1")];
+    let (root, record, mut env) = native_setup("web-wait", &[], &extra);
+    env.push(("OTTOSPACE_E2E_WEB".into(), "1".into()));
+    env.push(("OTTOSPACE_FEATURES".into(), "web_devtools".into()));
+    let pairs: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let otto = launch_web(&bin, "web-wait", &pairs);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "first >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    let file = record.join("pass");
+    otto.start_task(1);
+    let pass = otto.wait_for("its pass", |_| {
+        std::fs::read_to_string(&file).ok().filter(|t| t.ends_with('\n')).map(|t| t.trim().to_string())
+    });
+    let empty = otto.call(json!({"cmd": "split", "kind": "empty"}))["state"]["focused"].as_u64().unwrap();
+    otto.user_click(at(otto.bounds(&[empty])[0], 0.05, 0.5));
+    otto.user_key("cmd-b");
+    let keys: Vec<String> = format!("http://127.0.0.1:{port}/").chars().map(String::from).collect();
+    let page = otto.user_key(&format!("{} enter", keys.join(" ")))["state"]["focused"].as_u64().unwrap();
+    let wait = |args: Value| {
+        let mut request = json!({"cmd": "web_wait", "pane": page, "pass": pass});
+        request.as_object_mut().unwrap().extend(args.as_object().cloned().unwrap_or_default());
+        std::thread::sleep(Duration::from_millis(1100));
+        otto.raw(&request.to_string())
+    };
+    // The page loads; the spinner still shows, so its `gone` waits for the page's timer.
+    otto.wait_for("the page", |_| (wait(json!({"query": "made-up page"}))["ok"] == true).then_some(()));
+    let still = wait(json!({"query": "made-up page", "gone": true, "timeout_ms": 1000}));
+    assert!(still["error"].as_str().is_some_and(|e| e.contains("still shows")), "{still}");
+    std::thread::sleep(Duration::from_millis(1100));
+    let asked = Instant::now();
+    let gone = otto.raw(
+        &json!({"cmd": "web_wait", "pane": page, "pass": pass, "query": "made-up spinner", "gone": true, "timeout_ms": 30000})
+            .to_string(),
+    );
+    assert_eq!(gone["gone"], true, "{gone}");
+    assert!(asked.elapsed() > Duration::from_millis(1000), "it read again until then: {:?}", asked.elapsed());
+    let saved = wait(json!({"query": "MADE-UP SAVED", "timeout_ms": 20000}));
+    assert_eq!(saved["captured"]["untrusted"], true, "{saved}");
+    assert!(saved["captured"]["tree"].to_string().contains("made-up saved"), "{saved}");
+    // Nothing shows: an error once its time is up.
+    let never = wait(json!({"query": "made-up never", "timeout_ms": 1000}));
+    assert!(never["error"].as_str().is_some_and(|e| e.contains("has not shown after 1000 ms")), "{never}");
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -22691,6 +22814,99 @@ fn a_watched_session_says_so_and_shows_its_edits_as_they_land() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// Bug: "why can't i continue this convo?" An earlier ottospace was killed and left its agent
+/// running: it holds the session, with no terminal to quit it in. Take over stops it (recorded in
+/// `<home>/agents`, launchd's now, its own session's leader) and goes on with the session here.
+/// Both ways an agent runs: under its shell (a command of `agent_commands`), and `exec`ed by it.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn take_over_stops_an_agent_an_earlier_ottospace_left_running() {
+    stray_taken_over(false);
+    stray_taken_over(true);
+}
+
+fn stray_taken_over(exec: bool) {
+    use std::os::unix::fs::PermissionsExt;
+    let root = support::temp(&format!("ottospace-e2e-stray-{exec}-{}", std::process::id()));
+    let (repos, claude, bin) = (root.join("repos"), root.join("sessions/claude"), root.join("bin"));
+    fake_repo(&repos.join("app"));
+    let repo = repos.join("app").canonicalize().unwrap();
+    let id = "44444444-4444-4444-8444-444444444444";
+    let file = claude.join("projects").join(ottospace_sessions::claude::slug(&repo)).join(format!("{id}.jsonl"));
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let user = json!({"type": "user", "message": {"role": "user", "content": "made-up prompt"},
+        "timestamp": "2026-11-13T09:00:00.000Z", "cwd": repo, "sessionId": id});
+    std::fs::write(&file, format!("{user}\n")).unwrap();
+    // The stray: its own session's leader, recorded by its ottospace, its parent gone (launchd's
+    // now), and a `sleep` the process Claude Code records for the session: the shell's child, or
+    // the leader itself.
+    let settings =
+        json!({"repos": repos_in(&repos), "session_dirs": {"claude": [claude]}, "conversation_view": "native"});
+    let home = user_folder(&format!("stray-{exec}"), &settings.to_string());
+    let pid_file = root.join("pid");
+    let pid_path = pid_file.to_str().unwrap();
+    let record =
+        "fork and exit; POSIX::setsid(); open(A, '>>', shift); print A \"$$ \" . time() * 1000 . \"\\n\"; close A;";
+    let (orphan, run) = match exec {
+        false => (format!("{record} exec '/bin/sh', '-c', @ARGV"), format!("sleep 600 & echo $! > '{pid_path}'; wait")),
+        true => {
+            (format!("{record} open(F, '>', shift); print F $$; close F; exec 'sleep', '600'"), pid_path.to_string())
+        }
+    };
+    let agents = home.join("agents");
+    Command::new("/usr/bin/perl").args(["-MPOSIX", "-e", &orphan, agents.to_str().unwrap(), &run]).status().unwrap();
+    let holder: i32 = loop {
+        if let Some(pid) = std::fs::read_to_string(&pid_file).ok().and_then(|s| s.trim().parse().ok()) {
+            break pid;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let shell = if exec { holder } else { ottospace_mac::process::parent(holder).expect("the stray's shell") };
+    // The stray goes with the test, pass or fail.
+    struct Kill(i32);
+    impl Drop for Kill {
+        fn drop(&mut self) {
+            // SAFETY: plain integers.
+            unsafe { libc::killpg(self.0, libc::SIGKILL) };
+        }
+    }
+    let _kill = Kill(shell);
+    std::fs::create_dir_all(claude.join("sessions")).unwrap();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+    let live = json!({"pid": holder, "sessionId": id, "status": "busy", "updatedAt": now});
+    std::fs::write(claude.join(format!("sessions/{holder}.json")), live.to_string()).unwrap();
+    // The stand-in `claude` a resume runs: it writes its arguments, then waits.
+    std::fs::create_dir_all(&bin).unwrap();
+    let record = root.join("argv");
+    let stand_in =
+        format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > '{0}.part' && mv '{0}.part' '{0}'\nexec cat\n", record.display());
+    std::fs::write(bin.join("claude"), stand_in).unwrap();
+    std::fs::set_permissions(bin.join("claude"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_AGENTS_DIR", bin.to_str().unwrap())];
+    let otto = Otto::launch_with(&format!("stray-{exec}"), &env);
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.call(json!({"cmd": "task_group", "heading": "sessions"}));
+    otto.call(json!({"cmd": "sessions_range", "range": "all"}));
+    let row = format!("session:claude:{id}");
+    otto.wait_for("the session's card", |o| o.controls().iter().any(|(control, _)| *control == row).then_some(()));
+    otto.user_click(at(otto.control(&row), 0.3, 0.3));
+    let key = format!("claude:{id}");
+    let chat = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"][&key].clone();
+    otto.wait_for("the watched transcript", |o| (chat(o)["transcript"]["watched"] == true).then_some(()));
+    // Take over, once the stray is found: it is stopped, and the session goes on here.
+    otto.wait_for("the stray stopped", |o| {
+        o.user_click(at(o.control("talk:chat-take-over"), 0.5, 0.5));
+        std::thread::sleep(Duration::from_millis(300));
+        (!ottospace_mac::process::alive(holder)).then_some(())
+    });
+    assert!(!ottospace_mac::process::alive(shell), "its shell stopped with it");
+    let argv = otto.wait_for("the resume", |_| std::fs::read_to_string(&record).ok());
+    assert!(argv.lines().any(|line| line == id) && argv.contains("--resume"), "{argv}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 /// The page over a watched session draws no composer: nothing can be written there (before: an empty
 /// box with the model's chip).
 #[test]
@@ -26747,6 +26963,13 @@ fn frames_so_far(home: &Path) -> Value {
     body["samples"].as_array().and_then(|s| s.last().cloned()).expect("a sample")
 }
 
+/// Whether this Mac says a frame reached the screen. Not on a runner that says so
+/// (`OTTOSPACE_E2E_NO_PRESENT`: CI's VM Metal gives every drawable a presented time of 0, all
+/// `dropped`): there frames handed stand in. Never set elsewhere, so a real freeze still fails.
+fn says_shown() -> bool {
+    std::env::var_os("OTTOSPACE_E2E_NO_PRESENT").is_none()
+}
+
 /// A city pane closed lets go of its live layer and its drawables: the city's painter thread
 /// commits its Core Animation transaction, which otherwise held each layer (~16 MB) for good.
 #[test]
@@ -26789,6 +27012,7 @@ fn a_spinning_city_among_changing_panes_keeps_its_frames_shown() {
     });
     let count = |s: &Value, k: &str| s[k].as_u64().unwrap_or_else(|| panic!("{k}: {s}"));
     let mut before = frames_so_far(&home);
+    let says = says_shown();
     for round in 0..4 {
         otto.call(json!({"cmd": "city_spin"}));
         for dir in ["left", "right", "left", "right"] {
@@ -26814,7 +27038,7 @@ fn a_spinning_city_among_changing_panes_keeps_its_frames_shown() {
             (count(&now, "shown") - count(&before, "shown"), count(&now, "dropped") - count(&before, "dropped"));
         // A spin is 240 frames; all but a few of a round's frames shown.
         assert!(
-            shown >= 150 && dropped * 10 <= handed,
+            if says { shown >= 150 && dropped * 10 <= handed } else { handed >= 150 },
             "round {round}: handed {handed}, shown {shown}, dropped {dropped}"
         );
         assert_eq!(now["link"], json!(1), "round {round}: no display link: {now}");
@@ -26824,7 +27048,8 @@ fn a_spinning_city_among_changing_panes_keeps_its_frames_shown() {
     let events: Vec<Value> = log.lines().filter_map(|l| serde_json::from_str(l).ok()).collect();
     let bad: Vec<&Value> = events
         .iter()
-        .filter(|e| e["ev"] == "main_stalled" || (e["ev"] == "freeze_saved" && e["frozen"] == 1))
+        // A freeze is judged by frames shown: where none is ever said shown, every save looks frozen.
+        .filter(|e| e["ev"] == "main_stalled" || (says && e["ev"] == "freeze_saved" && e["frozen"] == 1))
         .collect();
     assert!(bad.is_empty(), "the main thread stalled or a freeze was saved: {bad:?}");
     drop(otto);
@@ -26842,6 +27067,7 @@ fn a_hidden_window_draws_its_city_again_once_shown() {
     let city = |o: &Otto| o.call(json!({"cmd": "state"}))["city"].clone();
     let shown = frames_so_far(&home);
     assert_eq!((&shown["visible"], &shown["link"]), (&json!(1), &json!(1)), "{shown}");
+    let key = if says_shown() { "shown" } else { "handed" };
     otto.user_key("cmd-h");
     let hidden = otto.wait_for("the window occluded", |_| {
         Some(frames_so_far(&home)).filter(|s| s["visible"] == json!(0) && s["link"] == json!(0))
@@ -26860,7 +27086,7 @@ fn a_hidden_window_draws_its_city_again_once_shown() {
     every_frame_new_or_repeated(&spun);
     let after = frames_so_far(&home);
     let count = |s: &Value, k: &str| s[k].as_u64().unwrap_or_else(|| panic!("{k}: {s}"));
-    let shown_since = count(&after, "shown") - count(&hidden, "shown");
+    let shown_since = count(&after, key) - count(&hidden, key);
     assert!(shown_since >= 150, "frames shown after the window came back: {shown_since}: {after}");
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);

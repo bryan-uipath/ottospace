@@ -32,13 +32,15 @@ pub const ACT_EVERY_MS: u64 = 300;
 /// Why an act is refused at See.
 pub const SEE_ONLY: &str = "it lets your task see it, not act on it";
 /// Why a page's act (`web_click`, …) is refused on an app pane.
-pub const NOT_A_PAGE: &str = "an app pane is acted on with app_press and app_set";
+pub const NOT_A_PAGE: &str = "an app pane is acted on with app_press and app_set; the web_ tools are for web panes";
 /// Why `app_press` or `app_set` is refused on a web pane.
 pub const NOT_AN_APP: &str = "a web pane is acted on with web_click, web_type, web_key, web_scroll and web_go";
 /// Most characters `app_set` writes at once.
 pub const MAX_SET: usize = 4000;
 /// Window buttons an agent never presses: close would give the window back, the rest move it.
 const WINDOW_BUTTONS: &[&str] = &["AXCloseButton", "AXMinimizeButton", "AXZoomButton", "AXFullScreenButton"];
+/// `web_wait` on an app pane.
+pub const WAITS_ON_PAGES: &str = "web_wait waits on a web pane's page; read an app pane with app_read";
 
 /// How much the task of a pane's workspace may do in it. Ordered: `Act` grants all `See` does.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -100,6 +102,10 @@ pub enum AppUse {
     Press,
     /// A text field's value set (`app_set`).
     Set,
+    /// Its console's errors and warnings read (`web_console`, `web_devtools` flag).
+    Console,
+    /// Waited until a node of its page shows or goes (`web_wait`, `web_devtools` flag).
+    Wait,
 }
 
 impl AppUse {
@@ -114,12 +120,19 @@ impl AppUse {
             AppUse::Go => "sent to an address",
             AppUse::Press => "pressed a control in",
             AppUse::Set => "set a field in",
+            AppUse::Console => "read the console of",
+            AppUse::Wait => "waited on",
         }
     }
 
     /// Whether it acts on the pane: only at See and act.
     pub fn acts(self) -> bool {
-        !matches!(self, AppUse::Read | AppUse::Look)
+        !matches!(self, AppUse::Read | AppUse::Look | AppUse::Console | AppUse::Wait)
+    }
+
+    /// Whether it needs See and act, on a web pane: an act, or the console (a page's log may carry a token).
+    pub fn needs_act(self) -> bool {
+        self.acts() || self == AppUse::Console
     }
 
     /// Whether it acts on an app's window, not a web page.

@@ -176,6 +176,7 @@ mod sneak_apps;
 mod speech_helper;
 mod stall;
 mod status_bar;
+mod strays;
 mod syntax;
 mod tags;
 mod talk;
@@ -1316,6 +1317,8 @@ struct Workspace {
     stall_log: event_log::Streak,
     /// A ⌘ shortcut on its way through GPUI, logged once it is taken (`key_arrived`).
     key_pending: Option<serde_json::Value>,
+    /// Only the terminal we typed into may spend this key's early draw.
+    echo_draw: Option<(PaneId, Instant)>,
     /// The display the window was last on, by number, for the log.
     on_display: Option<u32>,
     /// Whether macOS last said the window shows, and whether it had the keyboard, for the log.
@@ -1560,6 +1563,8 @@ struct Workspace {
     pane_agents: Vec<ottospace_core::sessions::PaneAgent>,
     /// When the panes' processes were last read for it: at most once a second.
     pane_agents_read: Option<Instant>,
+    /// Agents an earlier ottospace left running, looked for while a watched conversation shows.
+    strays: strays::Scan,
     /// The last read was for the Tasks section or a session's space (else for Repos or a city).
     sessions_tasks: bool,
     /// The core was told the `session_quiet_minutes` setting.
@@ -1871,11 +1876,15 @@ impl Workspace {
         // A terminal's output: taken and its frame asked for at once, not at the tick's next run
         // (up to a frame later, out of step with the display: a key's echo waited for it).
         // Only the output: what else follows it (an exit, a copy asked for) is the tick's.
+        let output_window = Window::window_handle(window);
         cx.spawn(async move |this, cx| {
             loop {
                 ottospace_mac::wake::DRAW.rung().await;
-                if this.update(cx, |this, cx| this.take_output(cx)).is_err() {
+                let Ok(echo) = this.update(cx, |this, cx| this.take_output(cx)) else {
                     return;
+                };
+                if echo {
+                    let _ = output_window.update(cx, |_, window, cx| window.draw_after_input(cx));
                 }
                 // A flood rings again at once: other work on this thread runs between.
                 let mut yielded = false;
@@ -2298,6 +2307,7 @@ impl Workspace {
             curtain: Default::default(),
             stall_log: event_log::Streak::default(),
             key_pending: None,
+            echo_draw: None,
             on_display: None,
             window_seen: None,
             hidden_log: event_log::Streak::default(),
@@ -2412,6 +2422,7 @@ impl Workspace {
             sessions_listed: false,
             pane_agents: Vec::new(),
             pane_agents_read: None,
+            strays: Default::default(),
             sessions_tasks: false,
             sessions_stopped: false,
             sessions_quiet_told: false,
@@ -3040,6 +3051,7 @@ impl Workspace {
                     worktree::start(repo.clone(), branch.clone(), path.clone(), root, *fresh, *restore, done);
                 }
                 Effect::SaveHiddenSessions { hidden } => sessions::hidden_write(hidden),
+                Effect::StopStray { group, started } => self.strays.stop(*group, *started),
                 Effect::RoutineVerdictRead { task } => {
                     let run = self.model.tasks.get(*task);
                     let (text, report) = (run.and_then(routines::read_verdict), run.and_then(routines::report_found));
@@ -4530,6 +4542,14 @@ impl Workspace {
                     self.serve_web_act(pane, agent_mode::WebAct::Go(url), pass, reply, window, cx);
                     continue;
                 }
+                Request::WebConsole { pane } => {
+                    self.serve_web_console(pane, pass, reply, window, cx);
+                    continue;
+                }
+                Request::WebWait { pane, root, query, gone, timeout_ms } => {
+                    self.serve_web_wait(pane, Pick { root, query }, gone, timeout_ms, pass, reply, window, cx);
+                    continue;
+                }
                 Request::AxOverlay { refresh } => {
                     failure = self.toggle_ax_overlay(refresh, window, cx).err();
                     None
@@ -5104,6 +5124,14 @@ impl Workspace {
             self.dispatch(Action::PaneAgents { found: in_panes }, Origin::System, window, cx);
             cx.notify();
         }
+        // A watched conversation on show: is its holder an agent an earlier ottospace left?
+        let watched = self.model.talk.as_ref().filter(|talk| talk.open).and_then(|talk| self.model.chat(&talk.task));
+        let watched = watched.is_some_and(|chat| chat.transcript.watched && !chat.transcript.live);
+        self.strays.note(self.drawer.native.values().map(|native| native.pid()));
+        if let Some(strays) = self.strays.poll(watched) {
+            self.dispatch(Action::SessionStrays { strays }, Origin::System, window, cx);
+            cx.notify();
+        }
         if tasks != self.sessions_tasks && open {
             // Tasks opened or closed into Repos: read again now.
             self.sessions_tasks = tasks;
@@ -5315,6 +5343,10 @@ impl Workspace {
                 if client && was && !labelled(cx) {
                     break;
                 }
+            }
+            // Socket keys bypass AppKit's post-key draw. Test the final state of the batch.
+            if refused.is_none() && gpui::early_draw_enabled() && std::env::var_os("OTTOSPACE_E2E").is_some() {
+                window.defer(cx, |window, cx| window.draw_after_input(cx));
             }
             // Gone: the reply is dropped with the closure, and the client is told the app is closing.
             let _ = this.update(cx, |this, cx| {
@@ -6572,11 +6604,15 @@ impl Workspace {
 
     fn sync_terminals(&mut self, window: &Window, cx: &mut Context<Self>) {
         let (mut redraw, mut exited, mut asks) = (false, Vec::new(), Vec::new());
+        let mut early = false;
         for (id, terminal) in &mut self.terminals {
             if let Some(bounds) = self.cells.get(id) {
                 terminal.fit(bounds.get().size, self.cell);
             }
-            redraw |= terminal.take_shown();
+            if terminal.take_shown() {
+                redraw = true;
+                early |= Self::take_echo(&mut self.echo_draw, *id);
+            }
             if let Some(text) = terminal.take_copy_ask() {
                 asks.push((*id, text));
             }
@@ -6607,18 +6643,35 @@ impl Workspace {
         if redraw {
             self.output = true;
             cx.notify();
+            if early {
+                window.defer(cx, |window, cx| window.draw_after_input(cx));
+            }
         }
+    }
+
+    fn take_echo(pending: &mut Option<(PaneId, Instant)>, pane: PaneId) -> bool {
+        pending.take_if(|(id, _)| *id == pane).is_some_and(|(_, at)| at.elapsed() < Duration::from_millis(50))
     }
 
     /// New output of a terminal on show (a pane's, the drawer agent's, the editor's): a frame asked
     /// for; a hidden tab's draws nothing. Not while one is asked for already: that frame reads every
     /// grid as it is then.
-    fn take_output(&mut self, cx: &mut Context<Self>) {
+    fn take_output(&mut self, cx: &mut Context<Self>) -> bool {
         if self.output {
             self.terminals.values().for_each(Terminal::frame_asked);
-            return;
+            // Another pane can already have asked for this frame.
+            return self.echo_draw.is_some_and(|(id, _)| {
+                self.terminals.get(&id).is_some_and(Terminal::take_shown) && Self::take_echo(&mut self.echo_draw, id)
+            });
         }
-        let panes = self.terminals.values().map(|t| t.take_shown());
+        let mut echo = false;
+        let panes = self.terminals.iter().map(|(id, t)| {
+            let dirty = t.take_shown();
+            if dirty {
+                echo |= Self::take_echo(&mut self.echo_draw, *id);
+            }
+            dirty
+        });
         let drawer = self.drawer.agents.values().map(|a| a.terminal.take_shown());
         let editor = self.drawer.editor.iter().map(|e| e.terminal.take_shown());
         // Every one taken (no short cut): each is drawn by the one frame.
@@ -6626,6 +6679,7 @@ impl Workspace {
             self.output = true;
             cx.notify();
         }
+        echo
     }
 
     /// A ⌘ shortcut reached GPUI: kept with the mode and focus it met, logged when taken. Plain
@@ -6937,6 +6991,9 @@ impl Workspace {
             && key.key_char.as_ref().is_some_and(|text| text.chars().any(|c| !c.is_control()))
         {
             self.typing_log.borrow_mut().terminal.input(Instant::now());
+        }
+        if !m.platform && (key.key_char.is_some() || key.key == "backspace") && gpui::early_draw_enabled() {
+            self.echo_draw = self.model.focused.map(|id| (id, Instant::now()));
         }
         terminal::send_key(terminal, event, cx);
     }
@@ -9048,8 +9105,10 @@ impl Workspace {
                             .map(|line| muted().h(px(TASK_LINE)).truncate().child(line.to_string())),
                     ),
             )
+            // Its own Snooze menu anchors on its Snooze ▾: the words stay while it is open.
+            .when(self.model.task_hover() || snoozing, |row| row.child(actions))
             .when(self.model.task_hover(), |row| {
-                row.child(actions).when_some(progress::card_tip(self, id), |row, tip| row.tooltip(tip))
+                row.when_some(progress::card_tip(self, id), |row, tip| row.tooltip(tip))
             })
             .child(self.controls.mark(format!("task:{id}")))
             // A right click: its menu at the pointer (Rename).
@@ -12780,6 +12839,17 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_typed_pane_can_spend_an_early_draw_once() {
+        let mut pending = Some((7, Instant::now()));
+        assert!(!Workspace::take_echo(&mut pending, 8));
+        assert!(Workspace::take_echo(&mut pending, 7));
+        assert!(!Workspace::take_echo(&mut pending, 7));
+        let mut stale = Some((7, Instant::now() - Duration::from_secs(1)));
+        assert!(!Workspace::take_echo(&mut stale, 7));
+        assert!(stale.is_none());
+    }
 
     #[test]
     fn a_terminal_title_is_its_directory_then_its_program() {

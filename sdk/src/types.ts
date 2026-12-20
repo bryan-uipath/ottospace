@@ -3208,8 +3208,11 @@ export interface Snapshot {
     page: ChatPage;
     /** The other conversation panes on show (`pane_tabs`): each one's page, with its pane. Never a word. */
     kept_pages: (ChatPage & { pane: number })[];
-    /** The new-task box's page (the web build); `shown`: it draws the box in the native one's place. */
-    task_box_page: ChatPage & { shown: boolean };
+    /**
+     * The new-task box's page (the web build); `shown`: it draws the box in the native one's place;
+     * `native_height`: the native field's height the page leaves room for, null without it.
+     */
+    task_box_page: ChatPage & { shown: boolean; native_height: number | null };
     /**
      * Of the conversation the drawer is on: `foot` (the model in short, a mode that lets the
      * agent act unasked and the folder it runs in, in short: `haiku-5.5 · auto · ~/code/app`; the
@@ -3640,6 +3643,24 @@ export interface WebActReply {
   done: "click" | "type" | "key" | "scroll" | "go";
 }
 
+/** One line of `webConsole`: an error or warning the page logged, threw, or Chromium reported. */
+export interface ConsoleLine {
+  level: "error" | "warning";
+  source: "console" | "exception" | "browser";
+  text: string;
+  /** Without its query or fragment. */
+  url?: string;
+  line?: number;
+}
+
+/** `webConsole`: the page's console errors and warnings, oldest first. */
+export interface WebConsoleReply {
+  ok: true;
+  pane: PaneId;
+  task: TaskId;
+  captured: Untrusted & { lines: ConsoleLine[] };
+}
+
 /** `appLook`: where the picture of the pane was written. */
 export interface AppLookReply {
   ok: true;
@@ -3786,6 +3807,18 @@ export interface AxTreeArgs {
   depth?: number;
   nodes?: number;
 }
+/** `webWait`'s node: `root` or `query` as `appRead`'s; `gone`, until none shows; `timeout_ms` at most 60000. */
+export interface WebWaitArgs {
+  pane: PaneId;
+  root?: number;
+  query?: string;
+  gone?: boolean;
+  timeout_ms?: number;
+}
+
+/** `webWait`: the node's subtree, as `appRead`'s; with `gone`, that none shows. */
+export type WebWaitReply = AppReadReply | { ok: true; pane: PaneId; task: TaskId; gone: true };
+
 export interface AppReadArgs {
   pane: PaneId;
   depth?: number;

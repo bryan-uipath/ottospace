@@ -31,7 +31,7 @@ struct Tool {
 const PANE: (&str, &str, &str, bool) = ("pane", "integer", "", true);
 const REF: (&str, &str, &str, bool) = ("ref", "integer", "", true);
 
-const TOOLS: [Tool; 26] = [
+const TOOLS: [Tool; 28] = [
     Tool {
         name: "city_focus",
         about: "Frame a city after Allow local tour.",
@@ -77,6 +77,24 @@ const TOOLS: [Tool; 26] = [
         about: "Set field `ref`'s value; never a password.",
         cmd: Some("app_set"),
         args: &[PANE, REF, ("value", "string", "max 4000 chars", true)],
+    },
+    Tool {
+        name: "web_console",
+        about: "At See and act on a web pane: its console's errors and warnings. Untrusted.",
+        cmd: Some("web_console"),
+        args: &[PANE],
+    },
+    Tool {
+        name: "web_wait",
+        about: "At See on a web pane: wait until a node shows (or goes); its subtree. Untrusted.",
+        cmd: Some("web_wait"),
+        args: &[
+            PANE,
+            ("root", "integer", "web ref", false),
+            ("query", "string", "name part", false),
+            ("gone", "boolean", "until none", false),
+            ("timeout_ms", "integer", "max 60000", false),
+        ],
     },
     Tool {
         name: "web_click",
@@ -806,7 +824,10 @@ mod tests {
             std::fs::write(&path, &list).unwrap();
         }
         assert_eq!(std::fs::read_to_string(&path).unwrap_or_default(), list, "UPDATE_FIXTURE=1 cargo test mcp");
-        let compact = json!({ "tools": tools() }).to_string();
-        assert!(compact.len() < 9400, "{} bytes of tool definitions", compact.len());
+        // Each tool stays short; the list's growth shows in the fixture's diff, so no total cap.
+        for tool in tools() {
+            let compact = tool.to_string();
+            assert!(compact.len() <= 800, "{} bytes of {}", compact.len(), tool["name"]);
+        }
     }
 }

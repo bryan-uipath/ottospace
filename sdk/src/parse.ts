@@ -90,6 +90,9 @@ import type {
   AppLookReply,
   WebActReply,
   AppActReply,
+  WebConsoleReply,
+  WebWaitReply,
+  ConsoleLine,
   AppReadReply,
   Untrusted,
   Axis,
@@ -1878,6 +1881,10 @@ function drawerDrawn(value: unknown, at: string): Snapshot["drawer"] {
     task_box_page: {
       ...chatPage(o.task_box_page, `${at}.task_box_page`),
       shown: bool(fields(o.task_box_page, `${at}.task_box_page`).shown, `${at}.task_box_page.shown`),
+      native_height: orNull(num)(
+        fields(o.task_box_page, `${at}.task_box_page`).native_height,
+        `${at}.task_box_page.native_height`,
+      ),
     },
     line: orNull(agentLine)(o.line, `${at}.line`),
     note: orNull(str)(o.note, `${at}.note`),
@@ -4063,6 +4070,45 @@ export function webActReply(value: unknown): WebActReply {
     throw wrong("done", "an act", done);
   }
   return { ok: true, pane: num(o.pane, "pane"), task: num(o.task, "task"), done };
+}
+
+function consoleLine(value: unknown, at: string): ConsoleLine {
+  const o = fields(value, at);
+  const level = str(o.level, `${at}.level`);
+  if (level !== "error" && level !== "warning") throw wrong(`${at}.level`, "error or warning", level);
+  const source = str(o.source, `${at}.source`);
+  if (source !== "console" && source !== "exception" && source !== "browser") {
+    throw wrong(`${at}.source`, "console, exception or browser", source);
+  }
+  return {
+    level,
+    source,
+    text: str(o.text, `${at}.text`),
+    ...(o.url !== undefined ? { url: str(o.url, `${at}.url`) } : {}),
+    ...(o.line !== undefined ? { line: num(o.line, `${at}.line`) } : {}),
+  };
+}
+
+export function webConsoleReply(value: unknown): WebConsoleReply {
+  const o = fields(value, "reply");
+  const captured = fields(o.captured, "captured");
+  const lines: unknown = captured.lines;
+  if (!Array.isArray(lines)) throw wrong("captured.lines", "an array", lines);
+  return {
+    ok: true,
+    pane: num(o.pane, "pane"),
+    task: num(o.task, "task"),
+    captured: {
+      ...untrusted(captured, "captured"),
+      lines: lines.map((line, i) => consoleLine(line, `captured.lines[${i}]`)),
+    },
+  };
+}
+
+export function webWaitReply(value: unknown): WebWaitReply {
+  const o = fields(value, "reply");
+  if (o.gone === true) return { ok: true, pane: num(o.pane, "pane"), task: num(o.task, "task"), gone: true };
+  return appReadReply(value);
 }
 
 export function appLookReply(value: unknown): AppLookReply {
