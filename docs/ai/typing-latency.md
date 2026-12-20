@@ -30,3 +30,19 @@ Run `scripts/web-bundle --release`, then `scripts/typing-latency --loaded --no-r
 Require the unchanged flag-off behavior, lower median and p95 under load, no lost input and no new freezes before expanding. Check burst typing against the final draft and caret. Check pointer drags across the field boundary, VoiceOver, live resize, occlusion, display sleep and wake. Disable the flag to roll back. A default change needs a separate decision.
 
 Keep immediate submission, disabled display sync, uncapped Chromium and independent Metal layers out of this stack. Some improved medians but worsened tails or dropped frames. A page's draw acknowledgement precedes paint, so it cannot prove which draft a texture contains.
+
+## Guarded macOS scheduling experiment
+
+The GPUI fork keeps CVDisplayLink, display sync and three drawables. Both switches default off. Unset them to restore the original path. Run each mode on the same web release build, then repeat in reverse order.
+
+```sh
+scripts/typing-latency --loaded --native-editing --keys 24 --no-record
+GPUI_MAC_PREFETCH=1 scripts/typing-latency --loaded --native-editing --keys 24 --no-record
+GPUI_MAC_PREFETCH=1 GPUI_MAC_EARLY_DRAW=1 scripts/typing-latency --loaded --native-editing --keys 24 --no-record
+```
+
+Prefetch moves normal drawable acquisition to a per-window worker. A cold draw waits up to 2 ms. A late result leaves the scene pending for a subsequent tick. Startup before the link and live resize still acquire synchronously. Drawable wait now measures time on the UI thread. A smaller wait alone cannot establish a faster echo.
+
+Early drawing requires prefetch. After key handling or visible output from the terminal just typed into, a dirty scene can use an interval with no presentation yet. Only the first matching output within 50 ms qualifies. This is a scheduling hint, since output can be unrelated to the key. Socket keys in tests bypass AppKit and request the same guarded draw after dispatch. Animation callbacks still run on the display link.
+
+The port adapts [GPUI's acquisition worker](https://github.com/zed-industries/gpui/pull/728) and [Zed's input guard](https://github.com/zed-industries/zed/pull/67486). Compare visible echoes separately and check recovery from a stalled worker before considering a default change.
