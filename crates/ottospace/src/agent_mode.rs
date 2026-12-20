@@ -1195,15 +1195,15 @@ fn reached<T>(asked: &Result<T, String>) -> bool {
     asked.as_ref().err().is_none_or(|why| why.starts_with(PAGE_FAILED) || why.ends_with("could not be read"))
 }
 
+/// The act's number and time, taken just before its first event: two acts on a pane are numbered
+/// in the order they were sent, whichever answer comes back first.
+fn stamp(this: &gpui::WeakEntity<Workspace>, cx: &mut gpui::AsyncApp) -> Option<(u64, u64)> {
+    this.update(cx, |this, _| (this.ghosts.next_act(), now_ms())).ok()
+}
+
 /// The act's number and time, once its first event `asked` reached the page.
-fn mark_sent<T>(
-    this: &gpui::WeakEntity<Workspace>,
-    cx: &mut gpui::AsyncApp,
-    asked: &Result<T, String>,
-    at: u64,
-    aim: Aim,
-) -> Option<Sent> {
-    let act = this.update(cx, |this, _| this.ghosts.next_act()).ok()?;
+fn mark_sent<T>(asked: &Result<T, String>, at: Option<(u64, u64)>, aim: Aim) -> Option<Sent> {
+    let (act, at) = at?;
     reached(asked).then_some(Sent { act, at, aim })
 }
 
@@ -1231,6 +1231,11 @@ async fn aimed(
         .or_else(|| page_box(this, cx, pane)),
         Aim::Nothing => None,
     };
+    // Off the page (a field moved out of sight): the header, never a mark no one sees.
+    let shown = |[x, y, w, h]: &[f64; 4]| {
+        page_box(this, cx, pane).is_none_or(|[_, _, pw, ph]| x + w > 0. && y + h > 0. && *x < pw && *y < ph)
+    };
+    let css = css.filter(shown);
     css.map(|[x, y, w, h]| ottospace_core::Rect { x: x as f32, y: y as f32, w: w as f32, h: h as f32 })
 }
 
@@ -1286,9 +1291,9 @@ async fn web_act(
             }
             let mouse =
                 |kind: &str, button: &str| json!({ "type": kind, "x": x, "y": y, "button": button, "clickCount": 1 });
-            let at = now_ms();
+            let at = stamp(this, cx);
             let moved = ask(this, cx, pane, who, "Input.dispatchMouseEvent", mouse("mouseMoved", "none")).await;
-            *sent = mark_sent(this, cx, &moved, at, Aim::After(node, quad_box(&quad)));
+            *sent = mark_sent(&moved, at, Aim::After(node, quad_box(&quad)));
             moved?;
             ask(this, cx, pane, who, "Input.dispatchMouseEvent", mouse("mousePressed", "left")).await?;
             // Pressed, it is let go whatever happens: an Off meanwhile must not leave the button down.
@@ -1317,9 +1322,9 @@ async fn web_act(
             if id != Some(node) || !ottospace_core::ax_web::typable(&name, &attributes) {
                 return Err(format!("node {node} did not take the keys as itself: nothing typed"));
             }
-            let at = now_ms();
+            let at = stamp(this, cx);
             let typed = ask(this, cx, pane, who, "Input.insertText", json!({ "text": text })).await;
-            *sent = mark_sent(this, cx, &typed, at, Aim::After(node, None));
+            *sent = mark_sent(&typed, at, Aim::After(node, None));
             typed?;
         }
         WebAct::Key(name) => {
@@ -1333,7 +1338,7 @@ async fn web_act(
                 }
             }
             let down = if key.text.is_some() { "keyDown" } else { "rawKeyDown" };
-            let at = now_ms();
+            let at = stamp(this, cx);
             for kind in [down, "keyUp"] {
                 let mut event =
                     json!({ "type": kind, "key": key.key, "code": key.code, "windowsVirtualKeyCode": key.windows });
@@ -1343,7 +1348,7 @@ async fn web_act(
                 let pressed = ask(this, cx, pane, who, "Input.dispatchKeyEvent", event).await;
                 // What has the keys once pressed (asked after the reply, never before the act).
                 if sent.is_none() {
-                    *sent = mark_sent(this, cx, &pressed, at, Aim::Focused);
+                    *sent = mark_sent(&pressed, at, Aim::Focused);
                 }
                 pressed?;
             }
@@ -1353,9 +1358,9 @@ async fn web_act(
             let view = &metrics["cssVisualViewport"];
             let (w, h) = (view["clientWidth"].as_f64().unwrap_or(800.), view["clientHeight"].as_f64().unwrap_or(600.));
             let event = json!({ "type": "mouseWheel", "x": w / 2., "y": h / 2., "deltaX": 0, "deltaY": dy });
-            let at = now_ms();
+            let at = stamp(this, cx);
             let wheeled = ask(this, cx, pane, who, "Input.dispatchMouseEvent", event).await;
-            *sent = mark_sent(this, cx, &wheeled, at, Aim::Css([0., 0., w, h]));
+            *sent = mark_sent(&wheeled, at, Aim::Css([0., 0., w, h]));
             wheeled?;
         }
         WebAct::Go(url) => {
@@ -1386,9 +1391,14 @@ async fn web_act(
             }
             // Where it was sent: a dev server's own certificate there passes (`ax_web::certificate_passes`).
             this.update(cx, |this, _| this.web.asked(pane, &url)).map_err(|_| "ottospace is closing".to_string())?;
-            let at = now_ms();
+            let at = stamp(this, cx);
             let went = ask(this, cx, pane, who, "Page.navigate", json!({ "url": url })).await;
-            *sent = mark_sent(this, cx, &went, at, Aim::Nothing);
+            // A page that could not load answers with `errorText` (`net::ERR_NAME_NOT_RESOLVED`): failed.
+            let went = went.and_then(|r| match r["errorText"].as_str().filter(|e| !e.is_empty()) {
+                Some(why) => Err(format!("{PAGE_FAILED} {url}: {why}")),
+                None => Ok(r),
+            });
+            *sent = mark_sent(&went, at, Aim::Nothing);
             went?;
         }
     }
