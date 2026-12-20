@@ -200,7 +200,6 @@ export type Feature =
   | "task_summaries"
   | "place_box"
   | "suggested_reply"
-  | "changes"
   | "side_questions"
   | "whisper"
   | "parakeet"
@@ -1425,8 +1424,6 @@ export interface AgentRow {
 }
 
 export interface ChangesBar {
-  /** The `changes` flag is on. */
-  on: boolean;
   /** The workspace on show has a checkout Repos lists. */
   checkout: boolean;
   /** Its branch has a pull request. */

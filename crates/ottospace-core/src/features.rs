@@ -34,7 +34,6 @@ pub enum Feature {
     PaneTabs,
     TaskSummaries,
     SuggestedReply,
-    Changes,
     SideQuestions,
     Whisper,
     Parakeet,
@@ -53,13 +52,12 @@ pub enum Feature {
 }
 
 /// Every flag, in the order the docs and the palette list them.
-pub const ALL: [Feature; 21] = [
+pub const ALL: [Feature; 20] = [
     Feature::PlaceBox,
     Feature::TaskNames,
     Feature::PaneTabs,
     Feature::TaskSummaries,
     Feature::SuggestedReply,
-    Feature::Changes,
     Feature::SideQuestions,
     Feature::Whisper,
     Feature::Parakeet,
@@ -107,6 +105,7 @@ pub const RETIRED: &[&str] = &[
     "skills",
     "ax_mode",
     "diff_comments",
+    "changes",
 ];
 
 /// Flags of removed features: a setting of one is ignored, never said. e.g. `apps_section`.
@@ -125,7 +124,6 @@ impl Feature {
             Feature::TaskSummaries => "task_summaries",
             Feature::Agents => "agents",
             Feature::SuggestedReply => "suggested_reply",
-            Feature::Changes => "changes",
             Feature::SideQuestions => "side_questions",
             Feature::Whisper => "whisper",
             Feature::Parakeet => "parakeet",
@@ -159,7 +157,6 @@ impl Feature {
             | Feature::PaneTabs
             | Feature::TaskSummaries
             | Feature::SuggestedReply
-            | Feature::Changes
             | Feature::Parakeet
             | Feature::Agents
             | Feature::Later
@@ -183,7 +180,6 @@ impl Feature {
             Feature::TaskSummaries => "Task summaries",
             Feature::Agents => "Agents",
             Feature::SuggestedReply => "Suggested reply",
-            Feature::Changes => "Changes",
             Feature::SideQuestions => "Side questions (btw)",
             Feature::Whisper => "Whisper speech to text",
             Feature::Parakeet => "Parakeet speech to text",
@@ -227,8 +223,6 @@ impl Feature {
             Feature::SuggestedReply => {
                 "With task_summaries on, its brief also drafts your likely answer: ghost text in the empty composer that ⇥ takes, or up to three choices over it that ⌥1–3 or a click takes. Only fills the composer, never sends; typing hides it"
             }
-            Feature::Changes => {
-                "The workspace's staged, unstaged and untracked files on the left rail, then what its branch adds to its base; a row opens its diff"
             }
             Feature::SideQuestions => {
                 "In a Claude Code conversation, \"btw\" at the composer's foot opens a column beside it: a side question to the running agent, answered from its context without entering the conversation; \"Use as my answer\" fills the card's Other… or the composer, unsent"
@@ -288,7 +282,6 @@ impl Feature {
             Feature::TaskSummaries => "feature off: task_summaries",
             Feature::Agents => "feature off: agents",
             Feature::SuggestedReply => "feature off: suggested_reply",
-            Feature::Changes => "feature off: changes",
             Feature::SideQuestions => "feature off: side_questions",
             Feature::Whisper => "feature off: whisper",
             Feature::Parakeet => "feature off: parakeet",
@@ -444,7 +437,6 @@ mod tests {
                 Feature::TaskNames,
                 Feature::TaskSummaries,
                 Feature::SuggestedReply,
-                Feature::Changes,
                 Feature::Parakeet,
                 Feature::Agents,
                 Feature::Later,
@@ -460,7 +452,6 @@ mod tests {
                 Feature::PaneTabs,
                 Feature::TaskSummaries,
                 Feature::SuggestedReply,
-                Feature::Changes,
                 Feature::SideQuestions,
                 Feature::Whisper,
                 Feature::Parakeet,
@@ -485,7 +476,6 @@ mod tests {
                 .with(Feature::PaneTabs, true)
                 .with(Feature::TaskSummaries, true)
                 .with(Feature::SuggestedReply, true)
-                .with(Feature::Changes, true)
                 .with(Feature::SideQuestions, true)
                 .with(Feature::Whisper, true)
                 .with(Feature::Parakeet, true)
@@ -503,7 +493,7 @@ mod tests {
                 .with(Feature::WebDevtools, true),
             Features::all()
         );
-        let list = " web_devtools,native_editing,curtain,history,ask,cookie_import,awake,desktop_tools,say_warm,later,agents,remote,parakeet,whisper,side_questions,changes,suggested_reply,task_summaries,pane_tabs,task_names,place_box ";
+        let list = " web_devtools,native_editing,curtain,history,ask,cookie_import,awake,desktop_tools,say_warm,later,agents,remote,parakeet,whisper,side_questions,suggested_reply,task_summaries,pane_tabs,task_names,place_box ";
         assert_eq!(Features::parse_list(list).unwrap(), Features::all());
         assert_eq!(Features::parse_list("").unwrap(), Features(Vec::new()));
         assert_eq!(Features::parse_list("code_city,routines,place_box").unwrap(), Features(vec![Feature::PlaceBox]));
@@ -546,7 +536,6 @@ mod tests {
                     ("pane_tabs", true),
                     ("task_summaries", true),
                     ("suggested_reply", true),
-                    ("changes", true),
                     ("side_questions", false),
                     ("whisper", false),
                     ("parakeet", true),
@@ -586,7 +575,7 @@ mod tests {
         assert_eq!(wrong("place_box", &yes), None);
         assert_eq!(
             wrong("bookmarks", &yes).unwrap(),
-            "\"bookmarks\" is not a feature: the features are place_box, task_names, pane_tabs, task_summaries, suggested_reply, changes, side_questions, whisper, parakeet, remote, agents, later, say_warm, desktop_tools, awake, cookie_import, ask, history, curtain, native_editing, web_devtools"
+            "\"bookmarks\" is not a feature: the features are place_box, task_names, pane_tabs, task_summaries, suggested_reply, side_questions, whisper, parakeet, remote, agents, later, say_warm, desktop_tools, awake, cookie_import, ask, history, curtain, native_editing, web_devtools"
         );
         assert_eq!(wrong("place_box", &serde_json::json!("on")).unwrap(), "\"place_box\" must be true or false");
         assert!(retired("tabs", &["tabs"]).unwrap().contains("stable now") && retired("routines", RETIRED).is_some());

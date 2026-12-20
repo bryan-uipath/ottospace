@@ -8,7 +8,6 @@ use std::time::Duration;
 
 use gpui::{Context, IntoElement, ParentElement, Styled, div, prelude::*, px, rgb};
 use ottospace_core::changes::{Area, Local, Locals, Row, Tree, parse_status, short_path, trees};
-use ottospace_core::features::Feature;
 use ottospace_core::review::{Listing, Status};
 use ottospace_core::{Action, Origin, Section, projects, theme};
 
@@ -69,9 +68,9 @@ fn status(root: &str, roots: &[String]) -> Option<Vec<Local>> {
 
 impl Workspace {
     /// The section's checkout read: on its opening, when the workspace's checkout changes, then
-    /// every 10 s while the flag is on (the rail's count is of it too).
+    /// every 10 s (the rail's count is of it too).
     pub(crate) fn tick_changes(&mut self, window: &gpui::Window, cx: &mut Context<Self>) {
-        let of = self.model.changes_root().map(str::to_string).filter(|_| self.on(Feature::Changes));
+        let of = self.model.changes_root().map(str::to_string);
         let open = self.model.sidebar() == Some(Section::Changes);
         let opened = open && !self.changes.open;
         self.changes.open = open;
@@ -309,12 +308,11 @@ impl Workspace {
         self.bars.tracked("changes", list, &self.list_scroll, theme::RAISED).min_h(px(0.))
     }
 
-    /// The section as the state gives it: `on`, whether the workspace has a checkout, its pull
+    /// The section as the state gives it: whether the workspace has a checkout, its pull
     /// request's, the branch's read (`reading`, `read`, `no_base`, `unread`), and each row's area,
     /// status, tick and rect. Never a path or a name.
     pub(crate) fn changes_bar(&self) -> serde_json::Value {
-        let on = self.on(Feature::Changes);
-        let root = self.model.changes_root().filter(|_| on);
+        let root = self.model.changes_root();
         let marks = self.marks.borrow();
         let rows: Vec<serde_json::Value> = (self.model.changes_rows().into_iter().enumerate())
             .filter(|_| root.is_some())
@@ -350,7 +348,7 @@ impl Workspace {
             "button": self.controls.bounds("changes:base").map(rect).filter(|_| root.is_some()),
         });
         serde_json::json!({
-            "on": on, "checkout": root.is_some(), "pr": pr, "branch": branch, "rows": rows, "base": base, "stack": stack,
+            "checkout": root.is_some(), "pr": pr, "branch": branch, "rows": rows, "base": base, "stack": stack,
             "prs": prs, "pr_button": pr_button,
         })
     }
