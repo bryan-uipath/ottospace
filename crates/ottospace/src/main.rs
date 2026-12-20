@@ -7200,12 +7200,12 @@ impl Workspace {
             return;
         }
         let Some(at) = self.cell_under(id, event.position) else { return };
-        // ⌘-click on a link: the browser, if the core says so (the user's click, a web page).
-        // ⌘⇧-click: a pane beside.
+        // ⌘-click on a link: a pane beside, if the core says so (the user's click, a web page).
+        // ⌘⇧-click: the browser.
         if event.modifiers.platform
             && let Some(link) = self.terminals.get(&id).and_then(|terminal| terminal.link_at(at))
         {
-            let browser = !event.modifiers.shift;
+            let browser = event.modifiers.shift;
             self.dispatch(Action::LinkOpen { url: link.url, pane: Some(id), browser }, self.input, window, cx);
             // A page's pane took focus: the pane's own click would take it back.
             if self.model.focused != Some(id) {
@@ -9449,9 +9449,10 @@ impl Workspace {
             .children(sign.map(|sign| div().text_size(px(9.)).text_color(rgb(color)).child(sign)))
             .child(self.controls.mark(format!("{of}:{path}")))
             .tooltip(move |_, cx| AnyView::from(cx.new(|_| progress::PrCard(card.clone(), color))))
-            .on_click(cx.listener(move |this, _, window, cx| {
+            .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
                 cx.stop_propagation(); // not a click on the row
-                this.dispatch(Action::PrOpen { path: path.clone() }, this.input, window, cx);
+                let browser = e.modifiers().platform;
+                this.dispatch(Action::PrOpen { path: path.clone(), browser }, this.input, window, cx);
             }));
         Some((marker, width))
     }
@@ -9479,9 +9480,10 @@ impl Workspace {
             .child(number)
             .child(self.controls.mark(format!("{of}:{path}")))
             .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone().into()))))
-            .on_click(cx.listener(move |this, _, window, cx| {
+            .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
                 cx.stop_propagation(); // not a click on the row
-                this.dispatch(Action::PrOpen { path: path.clone() }, this.input, window, cx);
+                let browser = e.modifiers().platform;
+                this.dispatch(Action::PrOpen { path: path.clone(), browser }, this.input, window, cx);
             }));
         Some((marker, width))
     }
