@@ -6926,8 +6926,10 @@ impl Run {
         }
         let user = origin == Origin::User;
         // A web pane opens by the user's ⌘-click on a link alone, or their link menu's Open link.
-        // Or by their ⌘B, or the picker's Web page.
-        let opens = |action: Option<&Action>| matches!(action, Some(Action::LinkOpen { .. }));
+        // Or by their ⌘B, the picker's Web page, or their click on a pull request (#1208).
+        let opens = |action: Option<&Action>| {
+            matches!(action, Some(Action::LinkOpen { .. } | Action::PrOpen { browser: false, .. }))
+        };
         let picked = matches!(action, Action::WebNew { .. } | Action::PickerChoose { .. });
         let link = user && (opens(Some(&action)) || opens(menu_chose.as_ref()) || picked);
         let back = webs(m) <= webs_before + waiting_webs;
@@ -14357,6 +14359,45 @@ fn a_window_picked_at_the_last_tick_overflows_nothing() {
         .sent_by(Origin::User),
         Action::Tick { now: u64::MAX }.sent_by(Origin::Socket),
         Action::PickerChoose { index: Some(0) }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// #1208: the user's click on a pull request opens it in a web pane, as a link's does.
+#[test]
+fn a_users_pr_click_may_open_a_web_pane() {
+    use crate::prs::{Branch, Login, Named, Pr};
+    let pr = Pr {
+        number: 58,
+        title: Some("#x".into()),
+        is_draft: true,
+        head_ref_name: Some("(no branch)".into()),
+        base_ref_name: None,
+        mergeable: None,
+        merge_state_status: None,
+        review_decision: None,
+        status_check_rollup: None,
+        url: Some("https://github.com/o/r/pull/1".into()),
+        head_repository_owner: Some(Login { login: "o".into() }),
+        head_repository: Some(Named { name: "r".into() }),
+        is_cross_repository: false,
+        head_ref_oid: None,
+        state: None,
+    };
+    let branch = Branch {
+        path: "relative".into(),
+        name: "(no branch)".into(),
+        slug: Some("o/r".into()),
+        tracked: false,
+        oid: None,
+        prs: None,
+    };
+    let repo = Repo { name: "app".into(), path: "relative".into(), branch: None, worktrees: vec![] };
+    replay(&[
+        Action::WorktreeFailed { asked: "/code/canvas".into(), fresh: true, taken: true, repos: vec![repo] }
+            .sent_by(Origin::System),
+        Action::SetPrs { repo: "relative".into(), prs: vec![pr], branches: vec![branch] }.sent_by(Origin::User),
+        Action::PrOpen { path: "relative".into(), browser: false }.sent_by(Origin::User),
     ])
     .unwrap();
 }
