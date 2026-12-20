@@ -1,4 +1,4 @@
-//! The Changes section in the model (`changes` flag): which checkout it is of, its rows in order,
+//! The Changes section in the model: which checkout it is of, its rows in order,
 //! and a row opened. Pure parts in `crate::changes`.
 
 use super::{Action, Effect, Model, PaneId};

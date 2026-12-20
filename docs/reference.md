@@ -2062,7 +2062,7 @@ is. A file staged and changed again is in both, each with its own diff; a merge'
 its diff from the last commit, markers and all. An opened row is ticked and dimmed. The rail's cell
 counts the rows, in grey: never the needs-you dot. Read-only: nothing is staged or written.
 `git status` is read on opening, when the workspace's checkout changes, then every 10 s, hardened
-as the explorer's, local objects only. The state's `changes_bar` gives `on`, `checkout`, `pr`, the
+as the explorer's, local objects only. The state's `changes_bar` gives `checkout`, `pr`, the
 branch's read (`reading`, `read`, `no_base`, `unread`), each row's `area`, `status`, `read` and
 rect, the base's `picked`, `gone`, `choices` and `button` rect, the stack's `place`s
 (`root`, `parent`, `me`, `child`), the pull request menu's rows' `shown` and `task`, and the

@@ -1,4 +1,4 @@
-//! The Changes section in the shell (`changes` flag): the workspace checkout's `git status` read on
+//! The Changes section in the shell: the workspace checkout's `git status` read on
 //! a thread of its own (hardened, only in a checkout Repos lists), and the rows drawn under a
 //! heading per area. Read-only: a row opens its diff in the viewer beside. Never a path in the
 //! state.
