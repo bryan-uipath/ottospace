@@ -476,7 +476,7 @@ pub const SHELLS_ALONE: &str = "only ottospace reads its files";
 pub(crate) const BYPASS: &str = "bypassPermissions";
 
 impl Routines {
-    /// There is a routines folder: the section shows (flag on).
+    /// There is a routines folder: the section shows.
     pub fn on(&self) -> bool {
         self.dir.is_some()
     }
