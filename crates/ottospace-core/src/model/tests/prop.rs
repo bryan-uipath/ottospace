@@ -354,7 +354,12 @@ impl Gen<'_> {
             9 => MenuOf::Model(Subject::Task(self.task())),
             7 if self.rng.coin() => MenuOf::Awake,
             7 => MenuOf::Tab(self.tab_id()),
-            6 if self.rng.coin() => MenuOf::SpaceTasks(Owner::Task { id: self.task() }),
+            // Mostly the selected space's: the only one that opens.
+            6 if self.rng.coin() => MenuOf::SpaceTasks(if self.rng.one_in(4) {
+                Owner::Task { id: self.task() }
+            } else {
+                self.m.space().clone()
+            }),
             2 if self.rng.coin() => MenuOf::RailTools,
             6 if self.rng.coin() => MenuOf::Back,
             2 => MenuOf::Transcript,
@@ -4908,8 +4913,8 @@ fn check(m: &Model) -> Result<(), String> {
             MenuOf::Link(..) => !items.is_empty(),
             MenuOf::ReposAdd => m.sidebar() == Some(Section::Repos) && !m.repo_dirs.fixed,
             MenuOf::RailTools => m.rail_folded() && !items.is_empty(),
-            // A space of the row with two tasks or more to pick.
-            MenuOf::SpaceTasks(of) => m.shown_spaces().iter().any(|space| space.of == *of) && items.len() > 1,
+            // The selected space, with two tasks or more to pick.
+            MenuOf::SpaceTasks(of) => of == m.space() && items.len() > 1,
             MenuOf::Back => !items.is_empty(),
             MenuOf::ChangesBase | MenuOf::ChangesPr => {
                 m.sidebar() == Some(Section::Changes) && m.changes_root().is_some()
