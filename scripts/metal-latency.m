@@ -9,6 +9,8 @@
 @property double input;
 @property int count;
 @property BOOL immediate;
+@property BOOL fixedSchedule;
+@property BOOL pending;
 @end
 
 @implementation Probe
@@ -56,6 +58,10 @@
                index, input, callback, submit, present, gpu, shown, deadline, target);
         fflush(stdout);
         if (index == 68) exit(0);
+        if (self.fixedSchedule) {
+            self.pending = NO;
+            return;
+        }
         // Vary phase across a 60 Hz interval. Only one change in flight.
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (20 + index * 7 % 17) * NSEC_PER_MSEC),
                        dispatch_get_main_queue(), ^{ [self change]; });
@@ -80,7 +86,8 @@ int main(int argc, const char *argv[]) {
     @autoreleasepool {
         if (argc != 2) return 2;
         BOOL unsynced = !strcmp(argv[1], "unsynced");
-        if (!unsynced && strcmp(argv[1], "1") && strcmp(argv[1], "2") &&
+        BOOL compare = unsynced || !strcmp(argv[1], "synced");
+        if (!compare && strcmp(argv[1], "1") && strcmp(argv[1], "2") &&
             strcmp(argv[1], "display") && strcmp(argv[1], "direct")) return 2;
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
@@ -97,7 +104,7 @@ int main(int argc, const char *argv[]) {
         Probe *probe = [Probe new];
         probe.layer = [CAMetalLayer layer];
         probe.layer.device = MTLCreateSystemDefaultDevice();
-        probe.layer.displaySyncEnabled = !unsynced;
+        if (unsynced) probe.layer.displaySyncEnabled = NO;
         probe.queue = [probe.layer.device newCommandQueue];
         if (!probe.queue) return 1;
         window.contentView.layer = probe.layer;
@@ -108,11 +115,11 @@ int main(int argc, const char *argv[]) {
 
         // Keep the delegate and link alive for the run.
         __attribute__((objc_precise_lifetime)) CAMetalDisplayLink *metal = nil;
-        if (probe.layer.displaySyncEnabled != !unsynced) return 1;
+        if (compare && probe.layer.displaySyncEnabled == unsynced) return 1;
         fprintf(stderr, "%s on %s, max %ld Hz, display sync %s\n", argv[1],
                 screen.localizedName.UTF8String, (long)screen.maximumFramesPerSecond,
                 probe.layer.displaySyncEnabled ? "on" : "off");
-        if (unsynced || !strcmp(argv[1], "direct")) {
+        if (compare || !strcmp(argv[1], "direct")) {
             probe.immediate = YES;
         } else if (!strcmp(argv[1], "display")) {
             CADisplayLink *link = [screen displayLinkWithTarget:probe selector:@selector(tick:)];
@@ -127,7 +134,27 @@ int main(int argc, const char *argv[]) {
             fprintf(stderr, "Timed out after %d submissions\n", probe.count);
             exit(1);
         });
-        [probe change];
+        __attribute__((objc_precise_lifetime)) dispatch_source_t timer = nil;
+        if (compare) {
+            // Sweep refresh phases without feeding presentation latency into the input schedule.
+            probe.fixedSchedule = YES;
+            dispatch_time_t start = dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC);
+            timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, DISPATCH_TIMER_STRICT,
+                                           dispatch_get_main_queue());
+            dispatch_source_set_timer(timer, start, 79 * NSEC_PER_MSEC, 0);
+            dispatch_source_set_event_handler(timer, ^{
+                if (probe.count >= 68) return;
+                if (probe.pending) {
+                    fprintf(stderr, "Update %d overlapped its predecessor. Discard this run.\n", probe.count + 1);
+                    exit(1);
+                }
+                probe.pending = YES;
+                [probe change];
+            });
+            dispatch_activate(timer);
+        } else {
+            [probe change];
+        }
         [NSApp run];
     }
 }

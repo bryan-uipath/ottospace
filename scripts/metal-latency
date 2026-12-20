@@ -43,7 +43,7 @@ with tempfile.TemporaryDirectory() as work:
         writer = csv.writer(output_file)
         writer.writerow("mode index input callback submit present gpu shown deadline target".split())
     print("mode     shown    input→shown  GPU→shown    input→draw   late  miss  (p50/p95 ms)")
-    modes = ("direct", "unsynced") if args.compare_sync else ("direct", "display", "1", "2")
+    modes = ("synced", "unsynced") if args.compare_sync else ("direct", "display", "1", "2")
     for mode in reversed(modes) if args.reverse else modes:
         try:
             result = subprocess.run([binary, mode], stdout=subprocess.PIPE, timeout=25)
