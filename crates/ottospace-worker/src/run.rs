@@ -744,7 +744,8 @@ impl Worker<'_> {
         let found = paths::folder(&j.path);
         #[cfg(unix)]
         let found = paths::real(Path::new(&j.path));
-        if found.as_deref() != Some(&j.path) {
+        // Nor one that now holds, or is in, the user's runner config (moved since it was granted).
+        if found.as_deref() != Some(&j.path) || !self.home.may_grant(&j.path) {
             eprintln!("job {}: {} is no longer the granted folder", job.0, j.path);
             self.send(main, &ToMain::Accepted { job: job.clone() });
             return self.exited(main, job, None, None);
@@ -1496,7 +1497,9 @@ fn disk(home: &Home) -> (u64, u64) {
 #[cfg(windows)]
 fn cpu() -> u8 {
     use windows_sys::Win32::Foundation::FILETIME;
-    static LAST: Mutex<(u64, u64)> = Mutex::new((0, 0));
+    // The last times, and its reading then: asked again within a second (once per main each
+    // round), the same reading, never the sliver between two calls.
+    static LAST: Mutex<(u64, u64, u8, Option<std::time::Instant>)> = Mutex::new((0, 0, 0, None));
     let t = |f: FILETIME| (u64::from(f.dwHighDateTime) << 32) | u64::from(f.dwLowDateTime);
     let zero = FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
     let (mut idle, mut kernel, mut user) = (zero, zero, zero);
@@ -1507,9 +1510,13 @@ fn cpu() -> u8 {
     // Kernel time includes idle time.
     let (idle, total) = (t(idle), t(kernel) + t(user));
     let mut last = lock(&LAST);
+    if last.3.is_some_and(|at| at.elapsed() < Duration::from_secs(1)) {
+        return last.2;
+    }
     let (d_idle, d_total) = (idle.saturating_sub(last.0), total.saturating_sub(last.1));
-    *last = (idle, total);
-    (d_idle * 100).checked_div(d_total).map_or(0, |idle| (100 - idle.min(100)) as u8)
+    let busy = (d_idle * 100).checked_div(d_total).map_or(0, |idle| (100 - idle.min(100)) as u8);
+    *last = (idle, total, busy, Some(std::time::Instant::now()));
+    busy
 }
 
 /// Percent of physical memory in use.

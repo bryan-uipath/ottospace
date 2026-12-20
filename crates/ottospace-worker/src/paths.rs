@@ -162,7 +162,7 @@ fn target(parent: &Path, target: &Path, rest: &[Component]) -> Option<PathBuf> {
 /// `stays_local` first, before anything is resolved; and what it resolves to is local too.
 pub(crate) fn folder(path: &str) -> Option<String> {
     #[cfg(windows)]
-    return (local(Path::new(path)) && stays_local(Path::new(path), 0))
+    return stays_local(Path::new(path), 0)
         .then(|| real(Path::new(path)))
         .flatten()
         .filter(|real| local(Path::new(real)));

@@ -55,8 +55,10 @@ fn set(home: &Home, on: bool) -> Result<String, String> {
     // The window beside this binary: no console of its own.
     let window = std::env::current_exe().map_err(|e| e.to_string())?.with_file_name("ottospace-worker-window.exe");
     // The home it was set from, as `OTTOSPACE_HOME` named it: the Run value has no environment.
-    let home_arg = std::env::var_os("OTTOSPACE_HOME")
-        .map_or(String::new(), |h| format!(" --home \"{}\"", std::path::Path::new(&h).display()));
+    let home_arg = match std::env::var_os("OTTOSPACE_HOME") {
+        Some(h) => format!(" --home {}", quoted(&std::path::absolute(&h).map_err(|e| e.to_string())?)),
+        None => String::new(),
+    };
     let line = format!("\"{}\" --start-worker{home_arg}", window.display());
     if Home::test_run() {
         let file = home.path("Run");
@@ -146,5 +148,23 @@ mod tests {
         assert!(p.contains("<string>/h/worker/worker.log</string>"));
         let path = escape(&std::env::var("PATH").unwrap());
         assert!(p.contains(&format!("<key>PATH</key><string>{path}</string>")), "runners found as here: {p}");
+    }
+}
+
+/// `path` as one argument of a command line: quoted, a trailing `\` doubled so it does not escape
+/// the closing quote (`"D:\ow\\"` is `D:\ow\`). Absolute: login starts in another folder.
+#[cfg(windows)]
+fn quoted(path: &std::path::Path) -> String {
+    let text = path.display().to_string();
+    let tail = if text.ends_with('\\') { "\\" } else { "" };
+    format!("\"{text}{tail}\"")
+}
+
+#[cfg(all(test, windows))]
+mod quoted_tests {
+    #[test]
+    fn a_trailing_backslash_does_not_escape_the_quote() {
+        assert_eq!(super::quoted(std::path::Path::new(r"D:\ow\")), r#""D:\ow\\""#);
+        assert_eq!(super::quoted(std::path::Path::new(r"C:\Worker Data")), r#""C:\Worker Data""#);
     }
 }
