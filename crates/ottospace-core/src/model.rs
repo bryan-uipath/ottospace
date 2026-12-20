@@ -8193,6 +8193,10 @@ impl Model {
         if self.disabled(&sent.action).is_some() || sent.action.makes_slot_kind() || sent.action.makes_unsound_file() {
             return Vec::new();
         }
+        // Nor do the briefer's while their setting is off (`summarize`).
+        if !self.briefing_allows(&sent.action) {
+            return Vec::new();
+        }
         let (origin, line) = (sent.origin, self.compose_line().cloned());
         let answer = decisions::answers(&sent.action);
         let overlays = self.overlay_before(&sent);
@@ -11415,17 +11419,10 @@ impl Model {
             | Action::DictateCardKey { .. }
             | Action::DictateCardDrop
             | Action::DictateTranslated { .. }) => self.dictate_act(action, effects),
-            // Their setting off (`summarize`): nothing changes.
-            Action::TaskNamed { id, answer } if self.briefing.names => self.task_named(id, answer),
-            Action::TaskNeeds { id, item, answer } if self.briefing.names => self.task_needs(id, item, answer),
-            Action::TaskSummarized { id, item, answer } if self.briefing.briefs => {
-                self.task_summarized(id, item, answer)
-            }
-            Action::Brief { id, does } if self.briefing.briefs => self.brief_act(id, does, effects),
-            Action::TaskNamed { .. }
-            | Action::TaskNeeds { .. }
-            | Action::TaskSummarized { .. }
-            | Action::Brief { .. } => {}
+            Action::TaskNamed { id, answer } => self.task_named(id, answer),
+            Action::TaskNeeds { id, item, answer } => self.task_needs(id, item, answer),
+            Action::TaskSummarized { id, item, answer } => self.task_summarized(id, item, answer),
+            Action::Brief { id, does } => self.brief_act(id, does, effects),
             action @ (Action::AgentLevel { .. }
             | Action::AgentMenu { .. }
             | Action::AgentMenuMove { .. }
@@ -11915,6 +11912,17 @@ impl Model {
     /// What the briefer is asked for as the settings say now (`summarize`).
     pub fn briefing(&self) -> crate::settings::Briefing {
         self.briefing
+    }
+
+    /// Whether `action`, the briefer's or its brief's, may run: its setting is on.
+    fn briefing_allows(&self, action: &Action) -> bool {
+        let b = self.briefing;
+        match action {
+            Action::TaskNamed { .. } | Action::TaskNeeds { .. } => b.names,
+            Action::Brief { does: crate::summary::Act::Take(_), .. } => b.briefs && b.suggest,
+            Action::TaskSummarized { .. } | Action::Brief { .. } => b.briefs,
+            _ => true,
+        }
     }
 
     /// `dispatcher.permission_mode`: the dispatcher's `--permission-mode` (`PermissionMode::flag`).
@@ -15324,7 +15332,7 @@ impl Model {
         if let Some(started) = self.settings_file.started().filter(|_| first && settings.is_none()) {
             (self.agent_commands, self.account_switch) = agent_commands(started);
             self.brief_hosts = brief_hosts(started);
-            self.briefing = briefing(started);
+            self.briefing = crate::settings::Briefing::of(text);
             self.legacy_models = legacy_models(started);
             self.dispatcher_mode = dispatcher_mode(started);
             self.agent_colours = started.agent_colors.as_ref().map(crate::agents::colours).unwrap_or_default();
@@ -15351,7 +15359,7 @@ impl Model {
         let Some(settings) = settings else { return };
         self.window_rules = settings.windows.clone();
         self.brief_hosts = brief_hosts(&settings);
-        self.briefing = briefing(&settings);
+        self.briefing = crate::settings::Briefing::of(text);
         self.legacy_models = legacy_models(&settings);
         self.dispatcher_mode = dispatcher_mode(&settings);
         self.agent_colours = settings.agent_colors.as_ref().map(crate::agents::colours).unwrap_or_default();
@@ -16011,10 +16019,6 @@ fn legacy_models(settings: &crate::settings::Settings) -> (String, String) {
 
 fn dispatcher_mode(settings: &crate::settings::Settings) -> crate::settings::PermissionMode {
     settings.dispatcher.as_ref().and_then(|a| a.permission_mode).unwrap_or_default()
-}
-
-fn briefing(settings: &crate::settings::Settings) -> crate::settings::Briefing {
-    settings.summarize.as_ref().map(crate::settings::Summarize::briefing).unwrap_or_default()
 }
 
 fn brief_hosts(settings: &crate::settings::Settings) -> Vec<String> {

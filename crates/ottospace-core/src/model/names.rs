@@ -550,6 +550,22 @@ pub(in crate::model) mod tests {
         assert_eq!(tick(&mut m), [3]);
     }
 
+    /// An opt-out holds: the retired flag's `false`, and one beside a wrong `summarize.hosts` at start.
+    #[test]
+    fn an_old_flags_opt_out_holds_and_a_wrong_sibling_turns_none_back_on() {
+        use crate::settings::Briefing;
+        assert!(!Briefing::of(r#"{"features": {"task_summaries": false}}"#).briefs);
+        let both = r#"{"features": {"task_summaries": false}, "summarize": {"task_summaries": true}}"#;
+        assert!(Briefing::of(both).briefs, "the setting wins");
+        let mut m = Model::default();
+        let text = r#"{"summarize": {"task_names": false, "hosts": ["not a host"]}}"#;
+        m.update(Action::SettingsRead { text: text.into(), written: false }.sent_by(Origin::System));
+        assert!(m.settings_line().is_some(), "the file is wrong");
+        add(&mut m, LONG, State::NeedsYou);
+        assert!(tick(&mut m).is_empty());
+        assert!(m.briefing.briefs);
+    }
+
     #[test]
     fn asked_then_off_and_on_again_is_asked_again() {
         let mut m = Model::default();
