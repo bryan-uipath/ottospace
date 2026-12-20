@@ -154,7 +154,8 @@ pub(crate) fn read(hs: &mut HandshakeState, msg: &[u8]) -> Result<(), Error> {
 }
 
 /// A finished handshake: messages both ways, each split into frames and checked in order.
-/// Any error ends it: a replayed, reordered or altered frame, or a message too large.
+/// Any error ends it: a replayed, reordered or altered frame, or a message too large. Except
+/// `seal`'s `TooLarge` or `Malformed`: refused before any frame, the session goes on.
 pub struct Session {
     transport: TransportState,
     hash: Key,

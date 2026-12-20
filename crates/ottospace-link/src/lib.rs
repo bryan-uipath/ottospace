@@ -15,7 +15,8 @@ pub use noise::{Keypair, PROLOGUE, Session};
 /// A Curve25519 public key, or a handshake hash: 32 bytes.
 pub type Key = [u8; 32];
 
-/// Why a frame, handshake or session failed. Every error but `NotYet` ends its connection.
+/// Why a frame, handshake or session failed. Every error but `NotYet` ends its connection, and
+/// an outgoing message `Session::seal` refused before any frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
     /// Not a frame, not a message of this protocol, or one out of turn.

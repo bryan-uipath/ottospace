@@ -81,16 +81,15 @@ impl Accept {
     ) -> Result<(Greeting, Vec<u8>), Error> {
         noise::read(&mut self.hs, frame)?;
         let remote: Key = self.hs.get_remote_static().and_then(|k| k.try_into().ok()).ok_or(Error::Noise)?;
-        let pin = pins(&remote).filter(|p| !p.lapsed(now)).ok_or(Error::UnknownPeer)?;
+        pins(&remote).filter(|p| !p.lapsed(now)).ok_or(Error::UnknownPeer)?;
         let msg2 = noise::write(&mut self.hs)?;
-        Ok((Greeting { session: Session::new(self.hs)?, pin }, msg2))
+        Ok((Greeting { session: Session::new(self.hs)? }, msg2))
     }
 }
 
 /// The main waits for the worker's `Hello`.
 pub struct Greeting {
     session: Session,
-    pin: Pin,
 }
 
 pub enum Greeted {
@@ -108,9 +107,8 @@ impl Greeting {
             Some(ToMain::Hello(hello)) => hello,
             Some(_) => return Err(self.session.fail(Error::Malformed)),
         };
-        self.pin = pins(&self.session.remote()).ok_or_else(|| self.session.fail(Error::UnknownPeer))?;
-        let reconciled =
-            if self.pin.lapsed(now) { Reconciled::RePair } else { reconcile(&self.pin, &hello.pairing, hello.pin) };
+        let pin = pins(&self.session.remote()).ok_or_else(|| self.session.fail(Error::UnknownPeer))?;
+        let reconciled = if pin.lapsed(now) { Reconciled::RePair } else { reconcile(&pin, &hello.pairing, hello.pin) };
         let paired = reconciled != Reconciled::RePair;
         let send = self.session.seal(&ToWorker::Welcome { paired })?;
         Ok(Greeted::Done { hello, reconciled, send, session: paired.then_some(self.session) })
