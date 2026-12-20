@@ -1733,6 +1733,15 @@ fn keep_on_top(window: &Window) {
     }
 }
 
+fn apply_display_sync(window: &Window, enabled: bool) {
+    if let Some(view) = ns_view(window) {
+        // SAFETY: GPUI's own view, on the main thread.
+        if let Some(actual) = unsafe { ottospace_mac::window::set_display_sync(view, enabled) } {
+            event_log::event("display_sync", serde_json::json!({ "enabled": actual }));
+        }
+    }
+}
+
 /// The window's `NSView`, for the test requests that hand it an event.
 fn ns_view(window: &Window) -> Option<*mut std::ffi::c_void> {
     match HasWindowHandle::window_handle(window).ok()?.as_raw() {
@@ -2219,6 +2228,7 @@ impl Workspace {
         // ⌃G's editor: the login shell's environment read ahead, so it opens without the profile's wait.
         terminal::warm_env();
         // What `settings.json` says at start: what is wrong in it stays in the toast until mended.
+        apply_display_sync(window, config::get().settings.developer.display_sync());
         let settings_read = config::settings_stamp();
         if let Some(text) = config::get().home.as_ref().map(|_| config::settings_text().unwrap_or_default()) {
             model.update(Action::SettingsRead { text, written: false }.sent_by(Origin::System));
@@ -3197,6 +3207,7 @@ impl Workspace {
                 Effect::Clip { text } => self.copy_text(text.clone(), None, Verb::Copied, cx),
                 Effect::ApplySettings { settings } => {
                     self.apply_features(settings, cx);
+                    apply_display_sync(window, settings.developer.display_sync());
                     agents.push(Action::BugRepo { facts: bug::repo_facts(settings) });
                     agents.extend(awake::from_settings(settings, &self.model.awake));
                     config::set_live(settings.as_ref().clone())

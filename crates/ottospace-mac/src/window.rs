@@ -57,6 +57,20 @@ pub enum MouseKind {
     Enter,
 }
 
+/// Set GPUI's backing layer only. Return the actual setting if it changed.
+///
+/// # Safety
+/// `ns_view` must point to a live GPUI `NSView`, on the main thread.
+pub unsafe fn set_display_sync(ns_view: *mut c_void, enabled: bool) -> Option<bool> {
+    let view = unsafe { &*(ns_view as *const NSView) };
+    let layer = view.layer()?.downcast::<objc2_quartz_core::CAMetalLayer>().ok()?;
+    if layer.displaySyncEnabled() == enabled {
+        return None;
+    }
+    layer.setDisplaySyncEnabled(enabled);
+    Some(layer.displaySyncEnabled())
+}
+
 /// The window server's number for the view's window (a `CGWindowID`), or 0 if it has none.
 ///
 /// # Safety

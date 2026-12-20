@@ -24957,6 +24957,26 @@ fn at_rest_the_tick_sleeps_and_wakes_for_output() {
     assert!(lines.iter().any(|l| l.as_str().is_some_and(|l| l.contains("late-42"))), "{lines:?}");
 }
 
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn display_sync_applies_at_launch_and_resets_live() {
+    let home = support::temp(&format!("ottospace-e2e-display-sync-{}", std::process::id()));
+    std::fs::create_dir_all(&home).unwrap();
+    let file = home.join("settings.json");
+    std::fs::write(&file, r#"{"developer":{"display_sync":false}}"#).unwrap();
+    let otto = Otto::launch_with("display-sync", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
+    let wait = |enabled: bool| {
+        otto.wait_for("Metal display sync", |_| {
+            let log = std::fs::read_to_string(home.join("log")).ok()?;
+            log.lines().filter_map(|line| serde_json::from_str::<Value>(line).ok())
+                .find(|e| e["ev"] == "display_sync" && e["enabled"] == enabled)
+        });
+    };
+    wait(false);
+    std::fs::write(file, "{}").unwrap();
+    wait(true);
+}
+
 /// `<home>/log`: the start, the display the window is on, a change of the displays and the quit,
 /// private, in the folder the test named. Counts and sizes only.
 #[test]
