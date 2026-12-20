@@ -115,10 +115,6 @@ pub fn input(words: &str, folder: &str, shell: &str) -> String {
 mod tests {
     use super::*;
 
-    fn at_flag(args: &[String]) -> usize {
-        args.iter().position(|arg| arg == "--setting-sources").unwrap()
-    }
-
     #[test]
     fn the_translator_runs_under_the_users_rules_and_the_words_stay_inside_their_fence() {
         let argv = claude("haiku", None).unwrap();
@@ -138,7 +134,8 @@ mod tests {
         assert_eq!(none.args[3..], argv.args[1..]);
         // The router's: no settings read either; the rest as `no_tools`.
         let router = bare("haiku", SYSTEM).unwrap();
-        assert_eq!(router.args[at_flag(&router.args) + 1], "");
+        let sources = router.args.iter().position(|arg| arg == "--setting-sources").unwrap();
+        assert_eq!(router.args[sources + 1], "");
         assert_eq!((router.args.len(), bare("haiku; rm", SYSTEM)), (none.args.len(), None));
         // A dispatcher job's: its session kept, its events streamed; the rest as it was.
         let kept = kept(argv.clone(), "1b4e28ba-2fa1-11d2-883f-0016d3cca427");

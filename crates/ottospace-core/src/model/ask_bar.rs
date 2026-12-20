@@ -74,11 +74,6 @@ impl AskBar {
         self.asked.is_some()
     }
 
-    /// The words of the ask waiting, for the panel.
-    pub fn asked_words(&self) -> Option<&str> {
-        self.asked.as_ref().map(|asked| asked.words.as_str())
-    }
-
     /// Nothing in it yet: opened, nothing asked, said or proposed.
     pub(super) fn empty(&self) -> bool {
         self.said.is_none() && self.proposal.is_none() && self.asked.is_none()

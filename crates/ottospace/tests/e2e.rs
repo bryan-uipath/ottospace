@@ -4587,6 +4587,9 @@ done
     let state = |o: &Otto| o.call(json!({"cmd": "state"}));
     let started = || std::fs::read_to_string(&starts).unwrap_or_default().lines().count();
 
+    // Opened, nothing asked yet: the kept router is started already.
+    otto.call(json!({"cmd": "ask_bar", "text": ""}));
+    otto.wait_for("the router warmed as Ask opened", |_| (started() == 1).then_some(()));
     // Asking: a pill, narrower than the card, taking no key; its seconds counted.
     let asked = otto.call(json!({"cmd": "ask_bar", "text": "a slow question"}));
     assert_eq!(asked["ask_bar"]["step"]["name"], "asking", "{}", asked["ask_bar"]);
@@ -4605,7 +4608,7 @@ done
     // The next ask: the same process, its second turn; warmed once.
     otto.call(json!({"cmd": "ask_bar", "text": "a quick one"}));
     otto.wait_for("the second reply", |o| (state(o)["ask_bar"]["said"] == "Warm reply 2").then_some(()));
-    assert_eq!(started(), 1, "one kept router, started as Ask opened");
+    assert_eq!(started(), 1, "one kept router, the one started as Ask opened");
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }

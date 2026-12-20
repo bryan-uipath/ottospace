@@ -345,7 +345,7 @@ impl Workspace {
         let wanted = settings.remote.clone().unwrap_or_default();
         self.remote.keep_to(self.on(Feature::Remote).then_some(&wanted));
         // Wanted by a listener's says, or by Ask's (`ask_warm`).
-        say::sweep(self.remote.running.is_some() || self.on(Feature::Ask));
+        say::sweep(self.remote.running.is_some() || self.on(Feature::Ask), self.remote.running.is_some());
         let calls: Vec<Call> = self.remote.running.iter().flat_map(|running| running.calls.try_iter()).collect();
         // One the device gave up on is not carried out late (`Call::expired`).
         for call in calls.into_iter().filter(|call| !call.expired()) {

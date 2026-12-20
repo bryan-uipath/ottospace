@@ -52,6 +52,15 @@ const KEPT_IDLE: Duration = Duration::from_secs(600);
 /// Counts each time the kept router was unwanted (`sweep`): one started before is never kept on.
 static UNWANTED: AtomicU64 = AtomicU64::new(0);
 
+/// A router run with no settings files failed other than by time (a login or provider set in the
+/// user's settings): routers start under the user's settings from then on.
+static BARE_FAILED: AtomicBool = AtomicBool::new(false);
+
+/// An error that is only the deadline: no sign the settings were wanted.
+fn timed_out(why: &str) -> bool {
+    why.contains("took too long")
+}
+
 /// The kept router: its process (a group of its own), and what it was started for.
 struct Kept {
     child: Child,
@@ -64,6 +73,8 @@ struct Kept {
     key: String,
     says: u32,
     asked: Instant,
+    /// Run with no settings files (`BARE_FAILED`).
+    bare: bool,
     /// The empty folder it runs from, removed after it ends (`Drop` runs before the fields').
     _folder: Option<Fresh>,
 }
@@ -87,7 +98,8 @@ impl Kept {
             let stand_in = std::env::var("OTTOSPACE_SAY_WARM").map_err(|_| "no kept router in a test run")?;
             (crate::task_names::stand_in_for(stand_in, by), None)
         } else {
-            let argv = ottospace_agents::say::kept(&by.model).ok_or("the dispatcher's model is no model")?;
+            let argv = ottospace_agents::say::kept(&by.model, !BARE_FAILED.load(SeqCst));
+            let argv = argv.ok_or("the dispatcher's model is no model")?;
             let empty = Fresh::new("ottospace-say")?;
             (in_folder(&argv, "ottospace-say", &empty.0)?, Some(empty))
         };
@@ -111,7 +123,8 @@ impl Kept {
                 }
             }
         });
-        Ok(Kept { child, asks, lines, unwanted, key: key.into(), says: 0, asked: Instant::now(), _folder: folder })
+        let (key, asked, bare) = (key.into(), Instant::now(), !BARE_FAILED.load(SeqCst));
+        Ok(Kept { child, asks, lines, unwanted, key, says: 0, asked, bare, _folder: folder })
     }
 
     /// Still the router for `key`: alive, not full, not idle too long.
@@ -135,7 +148,10 @@ impl Kept {
                 return Err("the router took too long".into());
             }
             let left = gives_up.saturating_duration_since(Instant::now());
-            let line = self.lines.recv_timeout(left).map_err(|_| "the router took too long, or ended")?;
+            let line = self.lines.recv_timeout(left).map_err(|why| match why {
+                std::sync::mpsc::RecvTimeoutError::Timeout => "the router took too long",
+                std::sync::mpsc::RecvTimeoutError::Disconnected => "the router ended",
+            })?;
             if let Some(answer) = ottospace_agents::say::answered(&line) {
                 (self.says, self.asked) = (self.says + 1, Instant::now());
                 return answer;
@@ -146,17 +162,17 @@ impl Kept {
 
 /// How long an ask waits for the kept router: a start under way (`warm`) takes less, a say more.
 const BUSY: Duration = Duration::from_millis(500);
-/// How long an ask may take the kept router to fail and still go to a router started for it.
-const ASK_FALLBACK: Duration = Duration::from_secs(10);
 
-/// Ask's key for the kept router: the user's, never a device's (its grants and token are in its).
+/// The end of Ask's key for the kept router: the user's, never a device's (its grants and token are in its).
+const ASK: &str = " ask";
+
 fn ask_key(by: &Result<OneShot, String>) -> String {
-    format!("{by:?} ask")
+    format!("{by:?}{ASK}")
 }
 
 /// The kept router's answer to `input` by `until`, one started if none fits `key`. A failure ends
-/// it. `wait`: for a say before it (a device's); else for a start under way alone (`BUSY`), never
-/// a say (an ask's).
+/// it. `wait`: for a turn before it, up to `until` (a device's); else for a start under way alone
+/// (`BUSY`), never a say (an ask's).
 fn route_kept(
     input: &str,
     key: &str,
@@ -165,24 +181,30 @@ fn route_kept(
     wait: bool,
 ) -> Result<String, String> {
     let by = by.as_ref().map_err(Clone::clone)?;
-    let mut kept = match wait {
-        true => KEPT.lock().unwrap_or_else(|poisoned| poisoned.into_inner()),
-        false => {
-            let until = Instant::now() + BUSY;
-            loop {
-                match KEPT.try_lock() {
-                    Ok(kept) => break kept,
-                    Err(_) if Instant::now() < until => std::thread::sleep(Duration::from_millis(10)),
-                    Err(_) => return Err("the kept router is busy".into()),
-                }
-            }
+    let waits = if wait { until } else { Instant::now() + BUSY };
+    let mut kept = loop {
+        match KEPT.try_lock() {
+            Ok(kept) => break kept,
+            Err(std::sync::TryLockError::Poisoned(poisoned)) => break poisoned.into_inner(),
+            Err(_) if Instant::now() < waits => std::thread::sleep(Duration::from_millis(10)),
+            Err(_) => return Err("the kept router is busy".into()),
         }
     };
+    // Its time gone while it waited: nothing started for an answer nobody waits for.
+    if Instant::now() >= until {
+        return Err("no time left for the kept router".into());
+    }
     let mut router = match kept.take().map(|router| (router.fits(key), router)) {
         Some((true, router)) => router,
         _ => Kept::start(key, by)?,
     };
     let answer = router.ask(input, until);
+    if let Err(why) = &answer
+        && router.bare
+        && !timed_out(why)
+    {
+        BARE_FAILED.store(true, SeqCst);
+    }
     // Unwanted meanwhile (the flag or the listener went): ended, its context with it.
     if answer.is_ok() && router.unwanted == UNWANTED.load(SeqCst) {
         *kept = Some(router);
@@ -200,39 +222,38 @@ fn warm(key: &str, by: &Result<OneShot, String>) {
     }
 }
 
-/// Ask's one-shot router: no settings read (seconds faster), then, if that failed, the user's
-/// settings (a login or provider set there).
+/// Ask's one-shot router: no settings read (seconds faster), then, if that failed but for time,
+/// under the user's settings (a login or provider set there), as `route` asks.
 fn route_ask(input: &str, by: Result<OneShot, String>) -> Result<String, String> {
-    let by = by?;
-    if std::env::var_os("OTTOSPACE_E2E").is_some() {
-        let stand_in = std::env::var("OTTOSPACE_SAY").map_err(|_| "no router in a test run")?;
-        return answer(crate::task_names::stand_in_for(stand_in, &by), input);
-    }
-    let system = ottospace_agents::say::SYSTEM;
-    let bare = ottospace_agents::translate::bare(&by.model, system).ok_or("the dispatcher's model is no model")?;
-    let started = Instant::now();
-    match one_shot_answer(bare, input, "ottospace-say") {
-        Err(_) if started.elapsed() < ASK_FALLBACK => {
-            let argv = ottospace_agents::translate::no_tools(&by.model, system);
-            one_shot_answer(argv.ok_or("the dispatcher's model is no model")?, input, "ottospace-say")
+    let bare = by.as_ref().ok().filter(|_| std::env::var_os("OTTOSPACE_E2E").is_none() && !BARE_FAILED.load(SeqCst));
+    let bare = bare.and_then(|by| ottospace_agents::translate::bare(&by.model, ottospace_agents::say::SYSTEM));
+    match bare.map(|argv| one_shot_answer(argv, input, "ottospace-say")) {
+        Some(Ok(answer)) => Ok(answer),
+        Some(Err(why)) if timed_out(&why) => Err(why),
+        failed => {
+            if failed.is_some() {
+                BARE_FAILED.store(true, SeqCst);
+            }
+            route(input, by, None, false).map(|(answer, _)| answer)
         }
-        answered => answered,
     }
 }
 
 /// Ends the kept router at quit: its process and folder do not outlive the app.
 pub(super) fn quit() {
-    sweep(false);
+    sweep(false, false);
 }
 
-/// Ends the kept router when it is no longer wanted (`on`: a listener) or idle.
-pub(super) fn sweep(on: bool) {
+/// Ends the kept router when it is no longer wanted (`on`: Ask or a listener) or
+/// idle; a device's, once no listener runs (`devices`): its context is no one's to hear again.
+pub(super) fn sweep(on: bool, devices: bool) {
     // One at work now is not kept on either (`route_kept`).
     if !on {
         UNWANTED.fetch_add(1, SeqCst);
     }
+    let gone = |router: &Kept| !on || router.asked.elapsed() >= KEPT_IDLE || (!devices && !router.key.ends_with(ASK));
     if let Ok(mut kept) = KEPT.try_lock()
-        && kept.as_ref().is_some_and(|router| !on || router.asked.elapsed() >= KEPT_IDLE)
+        && kept.as_ref().is_some_and(gone)
     {
         *kept = None;
     }
@@ -300,10 +321,11 @@ impl Workspace {
                 .spawn(async move {
                     let started = Instant::now();
                     let until = started + crate::dictate_card::TIMEOUT;
-                    // The kept router; busy with a say, or failed soon, one started for this ask.
+                    // The kept router; busy with a say, or failed but for time, one started for this ask.
                     let (answer, how) = match route_kept(&input, &warm, &by, until, false) {
                         Ok(answer) => (Ok(answer), "kept"),
-                        Err(why) if started.elapsed() >= ASK_FALLBACK => (Err(why), "kept"),
+                        // Its whole time gone: no time for another.
+                        Err(why) if timed_out(&why) => (Err(why), "kept"),
                         Err(_) => (route_ask(&input, by), "one_shot"),
                     };
                     let ms = started.elapsed().as_millis() as u64;
