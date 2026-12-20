@@ -1395,6 +1395,8 @@ export interface AgentRow {
   tasks: number[];
   /** Its tasks are folded under its heading: no row drawn for them. */
   folded: boolean;
+  /** Its colour, a place in the tasks' palette (`agent_colors`, else the first no other agent has). */
+  colour: number;
   /** Where its row was drawn, while the section shows it. */
   row: Rect | null;
   /** Where each task's row was drawn, in `tasks`' order; none while folded. */

@@ -157,6 +157,10 @@ pub struct Settings {
     /// The agent a task with no `@agent` starts with: a name `@` takes. Default: `claude`.
     #[serde(default)]
     pub default_agent: Option<String>,
+    /// Each agent's colour in the Agents section, by its row's name (a saved agent's as tagged):
+    /// `{"worker": "teal", "@bob": "pink"}`. Written when one is picked in its row's ⋯.
+    #[serde(default)]
+    pub agent_colors: Option<std::collections::BTreeMap<String, String>>,
     /// How the drawer shows a Claude Code or Codex conversation: `native` (default: drawn by ottospace) or
     /// `terminal` (the CLI's own TUI).
     #[serde(default)]
@@ -572,6 +576,9 @@ impl Settings {
         if let Some(colours) = settings.city_folder_colors.as_ref() {
             crate::city_colours::FolderColours::new(colours)?;
         }
+        if let Some(colours) = settings.agent_colors.as_ref() {
+            crate::agents::colours(colours)?;
+        }
         // A flag no feature has is a mistake; one retired is ignored (`read` warns of it).
         let retired = |name: &String| crate::features::RETIRED.contains(&name.as_str());
         let unknown = settings.features.keys().filter(|name| !retired(name));
@@ -944,6 +951,7 @@ fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
         agent_commands: _,
         account_switch: _,
         default_agent: _,
+        agent_colors: _,
         conversation_view: _,
         // Read each time a card translates.
         dictation: _,
@@ -1573,6 +1581,15 @@ mod tests {
         assert!(!Settings::read("{}").0.city_synthwave);
         let (settings, errors) = Settings::read(r#"{"city_synthwave":true}"#);
         assert!(settings.city_synthwave && errors.is_empty());
+    }
+
+    /// `agent_colors` names a palette colour per agent; one wrong is said.
+    #[test]
+    fn agent_colors_name_a_palette_colour() {
+        let (ok, wrong) = Settings::read(r#"{"agent_colors": {"worker": "Teal", "@bob": "red"}}"#);
+        assert_eq!((ok.agent_colors.map(|c| c.len()), wrong.len()), (Some(2), 0));
+        let (_, wrong) = Settings::read(r#"{"agent_colors": {"worker": "mauve"}}"#);
+        assert!(wrong.len() == 1 && wrong[0].contains("a color is one of red, indigo"), "{wrong:?}");
     }
 
     /// `city_folder_colors` names a folder and a palette colour; one wrong is left out, said.

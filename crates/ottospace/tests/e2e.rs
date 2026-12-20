@@ -6799,6 +6799,22 @@ fn the_agents_section_lists_each_agent_what_it_runs_and_its_tasks() {
     assert_eq!(folded["task_rows"], json!([]));
     otto.user_click(at(rect(&rows[3]["row"]), 0.3, 0.5));
     otto.wait_for("bob open", |o| (bob(o)["task_rows"].as_array()?.len() == 1).then_some(()));
+    // Each its own colour; Bob's ⋯ on hover picks teal, written to the settings.
+    let colours: Vec<&Value> = rows.iter().map(|r| &r["colour"]).collect();
+    assert_eq!(colours, [&json!(0), &json!(1), &json!(2), &json!(3)]);
+    let row = at(rect(&rows[3]["row"]), 0.3, 0.5);
+    otto.call(json!({"cmd": "mouse", "action": "move", "x": row[0], "y": row[1], "as": "user"}));
+    otto.user_click(at(otto.control("agent-menu:@bob"), 0.5, 0.5));
+    let item = otto.wait_for("its colours", |o| {
+        let item = o.call(json!({"cmd": "state"}))["row_menu"]["items"][7].clone();
+        item["rect"].is_array().then_some(item)
+    });
+    assert_eq!(item["label"], "teal", "{item}");
+    otto.user_click(at(rect(&item["rect"]), 0.5, 0.5));
+    otto.wait_for("bob teal", |o| (bob(o)["colour"] == 7).then_some(()));
+    let written = std::fs::read_to_string(home.join("settings.json")).unwrap();
+    let written: Value = serde_json::from_str(&written).unwrap();
+    assert_eq!(written["agent_colors"], json!({"@bob": "teal"}), "{written}");
     // Bob's task: its conversation, as a click in Tasks.
     let reply = otto.user_click(at(rect(&rows[3]["task_rows"][0]), 0.5, 0.5));
     assert_eq!(reply["state"]["talk"]["task"], 1, "{}", reply["state"]["talk"]);

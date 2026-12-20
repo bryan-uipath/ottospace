@@ -2220,6 +2220,7 @@ function agentRow(value: unknown, at: string): AgentRow {
     broken: bool(o.broken, `${at}.broken`),
     tasks: list(num)(o.tasks, `${at}.tasks`),
     folded: bool(o.folded, `${at}.folded`),
+    colour: num(o.colour, `${at}.colour`),
     row: orNull(rect)(o.row, `${at}.row`),
     task_rows: list(orNull(rect))(o.task_rows, `${at}.task_rows`),
   };

@@ -93,6 +93,8 @@ pub enum Item {
     Awake(crate::awake::Pick),
     /// A task of the space's `▾`: its conversation in front, its workspace on show.
     Task(crate::tasks::TaskId),
+    /// An agent's ⋯ in the Agents section: its colour, a place in `theme::IDENTITY`.
+    AgentColour(u8),
 }
 
 /// How long Snooze's menu snoozes a task.
@@ -160,6 +162,7 @@ impl Item {
             Item::CookieImport => "cookie_import",
             Item::Awake(_) => "awake",
             Item::Task(_) => "task",
+            Item::AgentColour(_) => "agent_colour",
         }
     }
 
@@ -207,6 +210,7 @@ impl Item {
             Item::CookieImport => "Import Sign-in from Chrome…",
             Item::Awake(_) => "Stay awake",
             Item::Task(_) => "Task",
+            Item::AgentColour(_) => "Colour",
         }
     }
 }
@@ -321,6 +325,7 @@ impl Model {
                 &[Item::RoutineFile, Item::DeleteRoutine]
             }
             MenuOf::Row(ListRow::Task(id)) if self.tasks.get(*id).is_some() => &[Item::Rename],
+            MenuOf::Row(ListRow::Agent(_)) => return (0..crate::tasks::COLOURS).map(Item::AgentColour).collect(),
             MenuOf::Row(_) => &[],
             // On the top row: Rename.
             MenuOf::Space(_) => &[Item::Rename],
@@ -452,6 +457,13 @@ impl Model {
                 let title = crate::ax::truncate(&task.title, MENU_TITLE);
                 let place = self.worktree_label(id).map(|name| format!(" · {name}")).unwrap_or_default();
                 format!("{check}{title}{place}")
+            }
+            // Its colour's name, the agent's own checked: `✓ teal`.
+            Item::AgentColour(colour) => {
+                let MenuOf::Row(ListRow::Agent(key)) = &menu.row else { return String::new() };
+                let name = crate::theme::IDENTITY_NAMES.get(usize::from(colour)).copied().unwrap_or_default();
+                let on = self.personas().iter().any(|p| p.key() == *key && p.colour == colour);
+                if on { format!("✓ {name}") } else { name.to_string() }
             }
             item => item.label().into(),
         }
@@ -614,6 +626,8 @@ impl Model {
             (MenuOf::Row(ListRow::Routine(_)), Item::RoutineFile | Item::DeleteRoutine) => {
                 return Some(Action::RowMenuClose);
             }
+            // Taken as the menu closes (`agent_colour`).
+            (MenuOf::Row(ListRow::Agent(_)), Item::AgentColour(_)) => return Some(Action::RowMenuClose),
             (MenuOf::Space(id), Item::Rename) => *id,
             _ => return None,
         };
@@ -645,6 +659,11 @@ impl Model {
             && let Some(Item::DeleteRoutine) = index.or(*selected).and_then(|at| items.get(at))
         {
             return self.routine_delete_ask(name.clone(), effects);
+        }
+        if let Some(RowMenu { row: MenuOf::Row(ListRow::Agent(key)), selected, items, .. }) = &menu
+            && let Some(Item::AgentColour(colour)) = index.or(*selected).and_then(|at| items.get(at))
+        {
+            return self.agent_colour(key, *colour, effects);
         }
         if let Some(RowMenu { row: MenuOf::Link(target, _), selected, items, .. }) = &menu
             && let Some(Item::CopyLink | Item::CopyPath) = index.or(*selected).and_then(|at| items.get(at))

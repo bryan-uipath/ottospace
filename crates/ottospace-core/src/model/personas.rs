@@ -39,6 +39,9 @@ pub struct Persona {
     pub tasks: Vec<TaskId>,
     /// Its tasks are folded under its heading (`AgentFold`).
     pub folded: bool,
+    /// Its colour, a place in `theme::IDENTITY`: the user's pick (`agent_colors`), else the first
+    /// no other agent has, so each looks different.
+    pub colour: u8,
 }
 
 impl Persona {
@@ -70,14 +73,21 @@ impl Model {
         let (detail, broken) = what(self.agent(default));
         // The default a saved agent: its name first (`bob · codex gpt-6-astra`).
         let detail = if self.is_saved(default) { format!("{default} · {detail}") } else { detail };
-        let worker =
-            Persona { name: WORKER.into(), kind: Kind::Worker, detail, broken, tasks: Vec::new(), folded: false };
+        let worker = Persona {
+            name: WORKER.into(),
+            kind: Kind::Worker,
+            detail,
+            broken,
+            tasks: Vec::new(),
+            folded: false,
+            colour: 0,
+        };
         let one_shot = |name: &str, kind, one: Result<agents::OneShot, String>| {
             let (detail, broken) = match one {
                 Ok(one) => (format!("{} {}", one.runner.name(), one.model), false),
                 Err(why) => (why, true),
             };
-            Persona { name: name.into(), kind, detail, broken, tasks: Vec::new(), folded: false }
+            Persona { name: name.into(), kind, detail, broken, tasks: Vec::new(), folded: false, colour: 0 }
         };
         let mut dispatcher = one_shot(DISPATCHER, Kind::Dispatcher, self.dispatcher(false));
         // Dictation's model, where its own setting makes it another: `claude sonnet · dictation haiku`.
@@ -109,7 +119,15 @@ impl Model {
                 runner: start.as_ref().map(|start| start.runner),
                 model: start.and_then(|start| start.model),
             });
-            Persona { name: saved.name.clone(), kind: Kind::Saved, detail, broken, tasks: Vec::new(), folded: false }
+            Persona {
+                name: saved.name.clone(),
+                kind: Kind::Saved,
+                detail,
+                broken,
+                tasks: Vec::new(),
+                folded: false,
+                colour: 0,
+            }
         });
         let mut personas: Vec<Persona> = [worker, dispatcher, briefer].into_iter().chain(saved).collect();
         for task in self.tasks.list.iter().filter(|task| task.undone() && !task.dispatched) {
@@ -131,7 +149,38 @@ impl Model {
         for persona in &mut personas {
             persona.folded = self.agents_folded.contains(&persona.key());
         }
+        self.colour_personas(&mut personas);
         personas
+    }
+
+    /// Picked colours first; then each other agent, in order, the first colour none has yet
+    /// (all taken: by its place).
+    fn colour_personas(&self, personas: &mut [Persona]) {
+        let picked: Vec<Option<u8>> = personas.iter().map(|p| self.agent_colours.get(&p.key()).copied()).collect();
+        let mut taken: Vec<u8> = picked.iter().flatten().copied().collect();
+        for (at, (persona, picked)) in personas.iter_mut().zip(picked).enumerate() {
+            persona.colour = picked.unwrap_or_else(|| {
+                let free = (0..crate::tasks::COLOURS).find(|c| !taken.contains(c));
+                let colour = free.unwrap_or((at % usize::from(crate::tasks::COLOURS)) as u8);
+                taken.push(colour);
+                colour
+            });
+        }
+    }
+
+    /// The user's pick of agent `key`'s colour in its row's ⋯: kept, and written to `agent_colors`.
+    pub(crate) fn agent_colour(&mut self, key: &str, colour: u8, effects: &mut Vec<Effect>) {
+        let names = crate::theme::IDENTITY_NAMES;
+        if usize::from(colour) >= names.len() || !self.personas().iter().any(|p| p.key() == key) {
+            return;
+        }
+        self.agent_colours.insert(key.to_string(), colour);
+        let named = self
+            .agent_colours
+            .iter()
+            .filter_map(|(key, c)| names.get(usize::from(*c)).map(|name| (key.clone(), serde_json::json!(name))));
+        let value = serde_json::Value::Object(named.collect()).to_string();
+        effects.push(Effect::WriteSetting { key: "agent_colors".into(), value });
     }
 
     /// Folds or unfolds the agent `key`'s tasks under its heading: `None` toggles. List mode's selection
@@ -490,6 +539,31 @@ mod tests {
         let off = crate::features::Features::all().with(Feature::Agents, false);
         m.update(Action::SetFeatures { features: off }.sent_by(Origin::System));
         assert!(!m.sections().contains(&Section::Agents) && m.sidebar().is_none());
+    }
+
+    #[test]
+    fn each_agent_has_its_own_colour_and_the_users_pick_in_its_menu_is_written() {
+        let mut m = Model::default();
+        let saved = vec![Saved::new("bob".into(), Some("codex"), None, "")];
+        m.update(Action::SetSavedAgents { saved, dir: None }.sent_by(Origin::System));
+        let colours = |m: &Model| m.personas().iter().map(|p| p.colour).collect::<Vec<_>>();
+        // None picked: the first free, each apart.
+        assert_eq!(colours(&m), [0, 1, 2, 3]);
+        // A pick from `agent_colors` keeps its colour; the others skip it.
+        m.update(Action::SettingsRead { text: r#"{"agent_colors": {"@bob": "red"}}"#.into(), written: false });
+        assert_eq!(colours(&m), [1, 2, 3, 0]);
+
+        // The row's ⋯ offers each colour, its own checked; a pick writes them all.
+        m.update(Action::ToggleSection { section: Section::Agents });
+        let row = crate::row_menu::MenuOf::Row(ListRow::Agent("worker".into()));
+        m.update(Action::RowMenu { row, dots: None, keys: false });
+        let items = m.row_menu().map(|(_, items)| items).unwrap_or_default();
+        assert_eq!(items.len(), 8);
+        assert_eq!(m.menu_label(items[1]), "✓ indigo");
+        let effects = m.update(Action::RowMenuChoose { index: Some(7) });
+        let value = r#"{"@bob":"red","worker":"teal"}"#.into();
+        assert_eq!(effects, [Effect::WriteSetting { key: "agent_colors".into(), value }]);
+        assert_eq!(colours(&m), [7, 1, 2, 0]);
     }
 
     #[test]

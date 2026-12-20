@@ -127,6 +127,25 @@ impl Saved {
     }
 }
 
+/// The most agents `agent_colors` names.
+pub const MAX_COLOURS: usize = 200;
+
+/// `agent_colors` as each row's name (lower case) and its place in `theme::IDENTITY`, or why not.
+pub fn colours(
+    named: &std::collections::BTreeMap<String, String>,
+) -> Result<std::collections::BTreeMap<String, u8>, String> {
+    if named.len() > MAX_COLOURS {
+        return Err(format!("agent_colors names at most {MAX_COLOURS} agents"));
+    }
+    let names = crate::theme::IDENTITY_NAMES;
+    let colour = |(name, colour): (&String, &String)| {
+        let at = names.iter().position(|n| n.eq_ignore_ascii_case(colour.trim()));
+        let at = at.ok_or_else(|| format!("agent_colors: a color is one of {}", names.join(", ")))?;
+        Ok((name.trim().to_lowercase(), at as u8))
+    };
+    named.iter().map(colour).collect()
+}
+
 /// The persona that runs ottospace's own unattended jobs (names, needs lines, briefs).
 pub const BRIEFER: &str = "briefer";
 
