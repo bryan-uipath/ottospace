@@ -745,10 +745,14 @@ impl Section {
         match self {
             Section::Agents => Some(Feature::Agents),
             Section::Routines => Some(Feature::Routines),
-            Section::Skills => Some(Feature::Skills),
             Section::Changes => Some(Feature::Changes),
             Section::History => Some(Feature::History),
-            Section::Projects | Section::Marks | Section::Tasks | Section::Repos | Section::Calendar => None,
+            Section::Projects
+            | Section::Marks
+            | Section::Tasks
+            | Section::Repos
+            | Section::Calendar
+            | Section::Skills => None,
         }
     }
 
@@ -4362,7 +4366,6 @@ impl Action {
             | Action::RoutinesPause { .. }
             | Action::RoutineStop { .. }
             | Action::RoutineVerdict { .. } => Some(Feature::Routines),
-            Action::ToggleSection { section: Section::Skills } | Action::SkillGroupFold { .. } => Some(Feature::Skills),
             Action::ToggleSection { section: Section::Agents }
             | Action::AgentDraft { .. }
             | Action::AgentOpen { .. }
@@ -4436,8 +4439,10 @@ impl Action {
                     | Section::Marks
                     | Section::Tasks
                     | Section::Repos
-                    | Section::Calendar,
+                    | Section::Calendar
+                    | Section::Skills,
             }
+            | Action::SkillGroupFold { .. }
             | Action::ProjectOpen { .. }
             | Action::CityCamera { .. }
             | Action::CityOpen { .. }

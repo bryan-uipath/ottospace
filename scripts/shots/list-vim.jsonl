@@ -1,6 +1,6 @@
-# Vim's motions in list mode (`skills` flag), over list-reveal's 40 made-up skills: `G` the last
+# Vim's motions in list mode, over list-reveal's 40 made-up skills: `G` the last
 # row, `gg` the first, `⌃d` half a page down; each selected row scrolled into view.
-{"env": {"OTTOSPACE_FEATURES": "skills", "OTTOSPACE_SKILLS_HOME": "{ROOT}/user"}}
+{"env": {"OTTOSPACE_SKILLS_HOME": "{ROOT}/user"}}
 {"write": "user/.agents/skills/made-up-00/SKILL.md", "text": "---\nname: made-up-00\ndescription: Made up.\n---\n"}
 {"write": "user/.agents/skills/made-up-01/SKILL.md", "text": "---\nname: made-up-01\ndescription: Made up.\n---\n"}
 {"write": "user/.agents/skills/made-up-02/SKILL.md", "text": "---\nname: made-up-02\ndescription: Made up.\n---\n"}

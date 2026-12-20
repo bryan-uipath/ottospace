@@ -202,7 +202,6 @@ export type Feature =
   | "task_summaries"
   | "routines"
   | "place_box"
-  | "skills"
   | "suggested_reply"
   | "changes"
   | "diff_comments"
