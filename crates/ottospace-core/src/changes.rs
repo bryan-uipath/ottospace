@@ -1,4 +1,4 @@
-//! The Changes section (`changes` flag): the workspace's checkout, its uncommitted files as `git
+//! The Changes section: the workspace's checkout, its uncommitted files as `git
 //! status` splits them (staged, unstaged, untracked), above its branch's change from its base
 //! (`review::Change`, the review list's read). Read-only. Pure: the shell runs git; the state has
 //! counts, never a path. Design: `docs/ai/review/plan.md`.

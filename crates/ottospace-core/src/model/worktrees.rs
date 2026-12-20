@@ -206,12 +206,35 @@ impl Model {
             let Some(task) = self.tasks.get(moving.task) else { continue };
             // The worktree it moved into last, though no longer listed: what its workspace may still name.
             let stored = task.worktree.clone();
+            // A task of no checkout of its own (a routine's folder) follows its agent into any
+            // listed one: e.g. into a PR's worktree, then another repository's. Others, their own repository's.
+            let own = task.dir().is_some_and(|dir| self.checkout_at(dir).is_some());
+            let home = task.dir().is_some_and(|dir| sessions::below(&moving.cwd, dir));
             let Some(current) = self.task_worktree(moving.task).map(String::from) else {
-                self.moving.push(moving);
+                match self.checkout_at(&moving.cwd).map(String::from) {
+                    Some(new) => {
+                        // Below a listed one: a worktree in it may not be listed yet, so it waits too.
+                        let exact = new == moving.cwd;
+                        self.moved(moving.task, "", new);
+                        if !exact {
+                            waits = true;
+                            self.moving.push(moving)
+                        }
+                    }
+                    None if home => {}
+                    None => {
+                        waits = true;
+                        self.moving.push(moving)
+                    }
+                }
                 continue;
             };
-            let siblings = self.sibling_checkouts(&current);
-            let at = siblings.into_iter().filter(|path| sessions::below(&moving.cwd, path)).max_by_key(|p| p.len());
+            let at = if own {
+                let siblings = self.sibling_checkouts(&current);
+                siblings.into_iter().filter(|path| sessions::below(&moving.cwd, path)).max_by_key(|p| p.len())
+            } else {
+                self.checkout_at(&moving.cwd)
+            };
             let at = at.map(String::from);
             let gone = stored.as_ref().filter(|stored| **stored != current);
             match at {
@@ -223,6 +246,8 @@ impl Model {
                 }
                 // In its own checkout: a `cd`, unless it is a new worktree there not listed yet.
                 Some(same) if same == moving.cwd => {}
+                // Back in its own folder of no checkout: it stays where it last worked.
+                None if home => {}
                 _ => {
                     waits = true;
                     self.moving.push(moving)

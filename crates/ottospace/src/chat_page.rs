@@ -823,7 +823,8 @@ impl Workspace {
         let line = self.agent_line(subject);
         let fact = |name: &str| line.facts.iter().find(|(of, _)| *of == name).map(|(_, value)| value.clone());
         let mode = fact("Mode").and_then(|mode| ottospace_core::talk::unasked(&mode)).map(str::to_string);
-        let offer = self.model.restart_offered(subject).then_some(chat_page::Offer { restart: true });
+        let (restart, unset) = (self.model.restart_offered(subject), self.model.restart_unset(subject));
+        let offer = (restart || unset).then_some(chat_page::Offer { restart, unset });
         let unread = (t.unread_lines() > 0).then(|| {
             let kinds: Vec<String> =
                 t.unread.iter().map(|(kind, n)| format!("{} × {n}", ottospace_core::transcript::clean(kind))).collect();
@@ -1716,14 +1717,14 @@ impl Workspace {
             Ask::Menu(n) => self.row_menu_choose(Some(n), window, cx),
             // The new-task box's (`task_box`): a conversation's view has none.
             Ask::Open | Ask::More(_) | Ask::Worktree | Ask::Tool(_) | Ask::Chip(_) => {}
+            Ask::Pr { browser } => {
+                if let Some(path) = self.chat_checkout(subject) {
+                    self.dispatch(Action::PrOpen { path, browser }, Origin::User, window, cx);
+                }
+            }
             Ask::Head(id) => match id.as_str() {
                 "talk-wide" => self.drawer_pull(window, cx),
                 "talk-close" => self.drawer_toggle(window, cx),
-                "talk-pr" => {
-                    if let Some(path) = self.chat_checkout(subject) {
-                        self.dispatch(Action::PrOpen { path }, Origin::User, window, cx);
-                    }
-                }
                 name => {
                     // A face, `+n` or a list row: the keyboard to the drawer first (Esc goes back), as natively.
                     if name == "faces-more" || name.starts_with("face:") || name.starts_with("switch:") {

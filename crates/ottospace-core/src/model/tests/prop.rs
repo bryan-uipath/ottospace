@@ -344,6 +344,7 @@ impl Gen<'_> {
     /// A row for `RowMenu`: mostly a workspace's item on the top row, there or not; or another's.
     fn menu_row(&mut self) -> MenuOf {
         match self.rng.below(10) {
+            0 if self.rng.coin() => MenuOf::RowSnooze(self.task()),
             0 => ListRow::Task(self.task()).into(),
             8 => MenuOf::Link(
                 crate::links::Target::Web("https://example.com/a".into()),
@@ -353,7 +354,12 @@ impl Gen<'_> {
             9 => MenuOf::Model(Subject::Task(self.task())),
             7 if self.rng.coin() => MenuOf::Awake,
             7 => MenuOf::Tab(self.tab_id()),
-            6 if self.rng.coin() => MenuOf::SpaceTasks(Owner::Task { id: self.task() }),
+            // Mostly the selected space's: the only one that opens.
+            6 if self.rng.coin() => MenuOf::SpaceTasks(if self.rng.one_in(4) {
+                Owner::Task { id: self.task() }
+            } else {
+                self.m.space().clone()
+            }),
             2 if self.rng.coin() => MenuOf::RailTools,
             6 if self.rng.coin() => MenuOf::Back,
             2 => MenuOf::Transcript,
@@ -398,7 +404,7 @@ impl Gen<'_> {
     /// of its kind or not.
     fn proof(&mut self) -> crate::evidence::Proof {
         use crate::evidence::Kind;
-        let kind = self.rng.pick(&[Kind::Tests, Kind::Screenshot, Kind::Demo]);
+        let kind = self.rng.pick(&[Kind::Tests, Kind::Screenshot, Kind::Demo, Kind::Html, Kind::Snippet]);
         let summary = if self.rng.coin() { "cargo test: 12 passed".into() } else { self.text() };
         crate::evidence::Proof {
             task: self.task(),
@@ -412,6 +418,15 @@ impl Gen<'_> {
             tree: self.rng.coin().then(|| "4567def".into()),
             at: self.time(),
             created: None,
+            subject: self.rng.coin().then(|| self.rng.pick(&["chart", "", "a\nb"]).to_string()),
+            role: self
+                .rng
+                .coin()
+                .then(|| self.rng.pick(&[crate::evidence::Role::Before, crate::evidence::Role::After])),
+            verdict: self
+                .rng
+                .coin()
+                .then_some(crate::evidence::Verdict { passed: 3, failed: self.rng.below(2) as u32 }),
         }
     }
 
@@ -1523,7 +1538,7 @@ const MAKERS: &[Make] = &[
         });
         Action::SetPrs { repo: g.repo_path(), branches: branches.collect(), prs: g.prs() }
     },
-    |g| Action::PrOpen { path: g.repo_path() },
+    |g| Action::PrOpen { path: g.repo_path(), browser: g.rng.coin() },
     |g| {
         let names = [None, Some("work".to_string()), Some("default".to_string()), Some("Not a name!".to_string())];
         Action::WebProfile { pane: g.pane(), profile: g.rng.pick(&names) }
@@ -1540,6 +1555,7 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::CookieImportSource { index: g.index(3) },
     |g| Action::CookieImportTick { site: g.rng.pick(&["github.com", "example.com", "evil.com"]).to_string() },
+    |_| Action::CookieImportTickShown,
     |_| Action::CookieImportGo,
     |g| {
         use crate::cookie_import::{Row, SameSite};
@@ -1604,6 +1620,7 @@ const MAKERS: &[Make] = &[
         let url = if g.rng.coin() { g.rng.pick(&urls).to_string() } else { g.text() };
         Action::LinkOpen { url, pane: g.rng.coin().then(|| g.pane()), browser: g.rng.coin() }
     },
+    |g| Action::CitySmall { panes: (0..g.rng.below(3)).map(|_| g.pane()).collect() },
     |g| {
         let heads = (0..g.rng.below(3)).map(|_| (g.repo_path(), g.rng.below(4) as u64 * 80)).collect();
         Action::SetHeads { heads, at: g.rng.below(2_000) as u64, calm: g.rng.coin() }
@@ -1666,6 +1683,7 @@ const MAKERS: &[Make] = &[
     |g| Action::TaskSnooze { id: g.task(), until: g.time() },
     |g| Action::TaskHold { id: g.task() },
     |g| Action::TaskDismiss { id: g.task() },
+    |g| Action::TaskName { id: g.task(), name: g.text() },
     |_| Action::TaskUndo,
     |g| Action::RowSnooze { id: g.task(), until: g.time() },
     |g| Action::RowHold { id: g.task() },
@@ -1816,6 +1834,17 @@ const MAKERS: &[Make] = &[
             InPane { pane, runner, id, len, last_activity, waits_for, cwd, busy: false }
         };
         Action::SessionsInPanes { found: (0..g.rng.below(3)).map(|_| at(g)).collect() }
+    },
+    |g| {
+        let stray = |g: &mut Gen| {
+            let (runner, id) = g.session();
+            sessions::Stray { runner, id, group: g.rng.below(3) as u32 + 2, started: g.time() }
+        };
+        Action::SessionStrays { strays: (0..g.rng.below(3)).map(|_| stray(g)).collect() }
+    },
+    |g| {
+        let (runner, id) = g.session();
+        Action::StrayStop { runner, id }
     },
     |_| Action::TerminalAgentGo,
     |g| {
@@ -2128,12 +2157,14 @@ const MAKERS: &[Make] = &[
             .coin()
             .then(|| crate::viewer::Lines { first: g.rng.below(400) as u32, last: g.rng.below(400) as u32 }),
         owner: g.rng.coin().then(|| g.task()),
+        tab: g.rng.coin(),
     },
     |g| Action::OpenDiff { path: g.file_path(), beside: g.rng.coin().then(|| g.pane()) },
     |g| Action::OpenPage {
         path: g.file_path(),
         beside: g.rng.coin().then(|| g.pane()),
         owner: g.rng.coin().then(|| g.task()),
+        tab: g.rng.coin(),
     },
     |g| Action::ViewerKey { key: g.name(VIEWER_KEYS) },
     |g| {
@@ -2335,6 +2366,8 @@ const MAKERS: &[Make] = &[
                 r#"{"x": 1}"#,
                 r#"{"opacity": 0.1}"#,
                 r#"{"city_beside_task": true}"#,
+                r#"{"web_profiles": {"Default": {"agents": "see"}, "work": {"agents": "off"}}}"#,
+                r#"{"web_profiles": {"default": {"agents": "nope"}}}"#,
             ])
             .into(),
         written: g.rng.coin(),
@@ -2738,6 +2771,7 @@ const MAKERS: &[Make] = &[
         }
     },
     |_| Action::AskBarConfirm,
+    |g| Action::AskBarKey { enter: g.rng.coin(), chord: g.rng.coin() },
     |g| {
         // A few made-up projects, a path sometimes twice.
         let project = |g: &mut Gen| Project {
@@ -3080,7 +3114,14 @@ const MAKERS: &[Make] = &[
         use crate::summary::Act;
         let takes = [Act::Take(None), Act::Take(Some(0)), Act::Take(Some(2)), Act::Take(Some(3))];
         let take = g.rng.pick(&takes);
-        let does = g.rng.pick(&[Act::Toggle, Act::Refresh, Act::Copy, Act::Open(0), Act::Open(3), take]);
+        let does = g.rng.pick(&[
+            Act::Toggle,
+            Act::Refresh,
+            Act::Copy,
+            Act::Open { n: 0, browser: true },
+            Act::Open { n: 3, browser: false },
+            take,
+        ]);
         // Mostly the shown composer's task, whose suggestion a take may fill.
         let shown = g.m.shown_draft_chat().and_then(|chat| chat.subject.task());
         let id = shown.filter(|_| g.rng.coin()).unwrap_or_else(|| g.task());
@@ -3102,6 +3143,8 @@ const MAKERS: &[Make] = &[
             AppUse::Key,
             AppUse::Scroll,
             AppUse::Go,
+            AppUse::Console,
+            AppUse::Wait,
         ]),
         refused: g.rng.coin().then(|| g.text()),
         at: g.time(),
@@ -3365,17 +3408,11 @@ fn selects_tab(action: &Action) -> bool {
     )
 }
 
-/// Comment mode is on only with its flag and no draft in the bar; its outline is of the window
+/// Comment mode is on only with no draft in the bar; its outline is of the window
 /// under the pointer, and only once that window's tree is read.
 /// Within a heading (or project) a routine lists at most `OPEN_CAP` open runs unless unfolded; a run
 /// folded away has its routine's fold row there, and ⌘J never lands on one in the view on show.
-/// Routines off: none folded.
 fn check_run_folds(m: &Model) -> Result<(), String> {
-    if !m.features.on(Feature::Routines) {
-        let none = |view| m.task_list_rows(view, false).iter().all(|row| !matches!(row, ListRow::RunFold(_)));
-        ensure!(none(TasksView::State) && none(TasksView::Project), "a fold row with routines off");
-        return Ok(());
-    }
     let open = |id: TaskId| {
         let task = m.tasks.get(id);
         let group = task.and_then(|t| t.group()).filter(|g| *g <= tasks::Group::Running);
@@ -3427,7 +3464,6 @@ fn check_run_folds(m: &Model) -> Result<(), String> {
 
 fn check_comment(m: &Model) -> Result<(), String> {
     let Some(comment) = &m.comment else { return Ok(()) };
-    ensure!(m.features.on(Feature::CommentAnywhere), "comment mode with the flag off");
     ensure!(m.bar_draft().is_none(), "comment mode with a draft in the bar");
     let under = comment.under.as_ref();
     if let Some(outline) = &comment.outline {
@@ -3463,14 +3499,13 @@ fn screen_tree() -> crate::ax::Node {
     node("AXWindow", [0.0, 0.0, 800.0, 600.0], vec![list, node("AXButton", [680.0, 480.0, 80.0, 30.0], vec![])])
 }
 
-/// An app's accessibility mode has an entry only while a reason holds, with the flag on: the
+/// An app's accessibility mode has an entry only while a reason holds: the
 /// user's own sneak mode, on, on one of that app's panes, or comment mode, on, having gone over one
 /// of its windows; one entry a process.
 fn check_ax_mode(m: &Model) -> Result<(), String> {
     let pids: std::collections::BTreeSet<i32> = m.ax_mode.apps.iter().map(|app| app.pid).collect();
     ensure!(pids.len() == m.ax_mode.apps.len(), "two entries of one process: {:?}", m.ax_mode.apps);
     for app in &m.ax_mode.apps {
-        ensure!(m.features.on(Feature::AxMode), "{app:?}: on with the flag off");
         let pane = m.ax_mode.sneak.filter(|_| m.sneak.is_some());
         let facts = pane.and_then(|pane| m.ax_mode.facts.get(&pane));
         let sneak = facts.is_some_and(|facts| facts.pid == app.pid);
@@ -4019,9 +4054,10 @@ fn check(m: &Model) -> Result<(), String> {
             apps.iter().all(|id| known.contains(id)) && known.len() == apps.len(),
             "grants {known:?} for app panes {apps:?}"
         );
-        // Every app pane is at the user's pick, else the default, for every task.
+        // Every app pane is at the user's pick, else the default, for every task; never above its profile's cap.
         for (pane, grant) in &m.agent.panes {
-            let want = m.agent.chosen.get(pane).copied().unwrap_or(m.agent.default);
+            let cap = m.profile_of(*pane).map_or(crate::agent_mode::Level::Act, |name| m.profile_rule(&name).0);
+            let want = m.agent.chosen.get(pane).copied().unwrap_or(m.agent.default).min(cap);
             ensure!(grant.level == want, "pane {pane} at {grant:?}, its pick or the default is {want:?}");
         }
         ensure!(m.agent.menu.is_none_or(|menu| known.contains(&menu.pane)), "the agent menu on no app pane");
@@ -4242,9 +4278,10 @@ fn check(m: &Model) -> Result<(), String> {
     );
     // The agent chip is there exactly while the selected space has a conversation and nothing
     // is in the drawer's place: no conversation open, new task, draft, inspector or
-    // transcript. It is that conversation's, and names its space's place on the row.
+    // transcript (the drawer's: one over the left rail is not in its place, #1115). It is that
+    // conversation's, and names its space's place on the row.
     let busy = m.talk.as_ref().is_some_and(|talk| talk.open) || m.compose.is_some() || m.capture.is_some();
-    let busy = busy || m.inspector.is_some() || m.listen_shown();
+    let busy = busy || m.inspector.is_some() || m.listen.shown;
     let chip = m.agent_chip();
     ensure!(
         chip.is_some() == (m.space_subject(m.space()).is_some() && !busy),
@@ -4434,6 +4471,11 @@ fn check(m: &Model) -> Result<(), String> {
         (Some(("clone", field)), None, None, ..) => {
             m.palette.is_none() && m.clone.as_ref().is_some_and(|d| std::ptr::eq(field, &d.query))
         }
+        (Some(("cookie", field)), None, None, ..) => {
+            m.palette.is_none()
+                && m.clone.is_none()
+                && m.cookie_import.as_ref().is_some_and(|d| std::ptr::eq(field, &d.filter))
+        }
         (Some(("inspector", field)), None, None, ..) => {
             m.inspector.as_ref().is_some_and(|i| i.filtering && std::ptr::eq(field, &i.filter))
         }
@@ -4449,6 +4491,8 @@ fn check(m: &Model) -> Result<(), String> {
             _ if m.slot_words().is_some() => true,
             Mode::Mark => renaming.is_some(),
             Mode::Pick | Mode::Palette | Mode::Clone | Mode::Inspect => true,
+            // The import dialog's filter, over the modes under it.
+            mode if m.cookie_import.is_some() && !matches!(mode, Mode::Sneak | Mode::Confirm | Mode::Annotate) => true,
             // The new-task box's line, unless the user's editor has it.
             Mode::Compose => !m.edits_compose(),
             // A bug report's comment, over any capture's note.
@@ -4681,8 +4725,7 @@ fn check(m: &Model) -> Result<(), String> {
     let twice = gone.iter().enumerate().any(|(i, one)| gone[..i].iter().any(|other| other.space == one.space));
     ensure!(!twice, "two Undos for one workspace");
     for c in &m.diff_comments {
-        let on = m.features.on(crate::features::Feature::DiffComments);
-        ensure!(on && m.spaces.iter().any(|space| space.of == c.space), "comment {} of a gone space, or off", c.id);
+        ensure!(m.spaces.iter().any(|space| space.of == c.space), "comment {} of a gone space", c.id);
         ensure!(c.rows[0] <= c.rows[1] && !c.text.trim().is_empty(), "comment {} on {:?}: {:?}", c.id, c.rows, c.text);
     }
     if m.mark_input.is_some() {
@@ -4866,6 +4909,7 @@ fn check(m: &Model) -> Result<(), String> {
     if let Some((menu, items)) = m.row_menu() {
         let listed = match &menu.row {
             MenuOf::Row(row) => m.list_rows().contains(row),
+            MenuOf::RowSnooze(id) => m.list_rows().contains(&ListRow::Task(*id)),
             // A workspace's item on the top row: on the row.
             MenuOf::Space(id) => m.shown_spaces().iter().any(|space| space.of == Owner::Workbook { id: *id }),
             // A tab of the row on show.
@@ -4877,8 +4921,8 @@ fn check(m: &Model) -> Result<(), String> {
             MenuOf::Link(..) => !items.is_empty(),
             MenuOf::ReposAdd => m.sidebar() == Some(Section::Repos) && !m.repo_dirs.fixed,
             MenuOf::RailTools => m.rail_folded() && !items.is_empty(),
-            // A space of the row with two tasks or more to pick.
-            MenuOf::SpaceTasks(of) => m.shown_spaces().iter().any(|space| space.of == *of) && items.len() > 1,
+            // The selected space, with two tasks or more to pick.
+            MenuOf::SpaceTasks(of) => of == m.space() && items.len() > 1,
             MenuOf::Back => !items.is_empty(),
             MenuOf::ChangesBase | MenuOf::ChangesPr => {
                 m.sidebar() == Some(Section::Changes) && m.changes_root().is_some()
@@ -5095,12 +5139,7 @@ fn check_viewers(m: &Model) -> Result<(), String> {
         ensure!(typing || view.pending.pending().is_none(), "viewer {id} keeps a count it has no keys for");
         ensure!(typing || !view.delete, "viewer {id} waits for dc's c with no keys");
         if let Some([a, b]) = view.select {
-            let on = m.features.on(crate::features::Feature::DiffComments);
-            ensure!(
-                on && view.selectable() && a.max(b) < view.rows(),
-                "viewer {id} selects {a}..{b} of {}",
-                view.rows()
-            );
+            ensure!(view.selectable() && a.max(b) < view.rows(), "viewer {id} selects {a}..{b} of {}", view.rows());
         }
         // A zoom only of a picture, within its bounds; a pan only of a zoomed one, finite and bounded.
         use crate::viewer::{MAX_PAN, MAX_ZOOM, MIN_ZOOM};
@@ -5652,6 +5691,8 @@ impl Run {
         let kinds_before: Vec<(PaneId, Kind)> = m.panes.iter().map(|p| (p.id, p.kind.clone())).collect();
         // The transcript on, while it hears the mic: its id.
         let mic_before = m.listen.on.as_ref().filter(|on| on.mic).map(|on| on.id.clone());
+        // The strays last read: what a stop may name.
+        let strays_before = m.strays.clone();
         // Empty panes made in a folder of their own (`OpenOwned`), and that folder.
         let empty_before: Vec<(PaneId, String)> =
             m.panes.iter().filter(|p| p.kind == Kind::Empty).filter_map(|p| Some((p.id, p.cwd.clone()?))).collect();
@@ -5935,7 +5976,7 @@ impl Run {
             Action::AskBarRouted { answer: Ok(answer), .. } if origin == Origin::System => {
                 matches!(Routed::parse(answer), Routed::Message { task, .. } if task == t)
             }
-            Action::AskBarConfirm if origin == Origin::User => {
+            Action::AskBarConfirm | Action::AskBarKey { enter: true, .. } if origin == Origin::User => {
                 matches!(&ask_proposal_before, Some(Routed::Message { task, .. }) if *task == t)
             }
             _ => false,
@@ -6376,6 +6417,7 @@ impl Run {
                 | Action::TalkSendNow
                 | Action::QueueSendAll
                 | Action::RemoteSendNow { .. }
+                | Action::RemoteMessage { .. }
                 | Action::AgentStarted { .. }
                 | Action::AgentExited { .. }
         );
@@ -6881,8 +6923,10 @@ impl Run {
         }
         let user = origin == Origin::User;
         // A web pane opens by the user's ⌘-click on a link alone, or their link menu's Open link.
-        // Or by their ⌘B, or the picker's Web page.
-        let opens = |action: Option<&Action>| matches!(action, Some(Action::LinkOpen { .. }));
+        // Or by their ⌘B, the picker's Web page, or their click on a pull request (#1208).
+        let opens = |action: Option<&Action>| {
+            matches!(action, Some(Action::LinkOpen { .. } | Action::PrOpen { browser: false, .. }))
+        };
         let picked = matches!(action, Action::WebNew { .. } | Action::PickerChoose { .. });
         let link = user && (opens(Some(&action)) || opens(menu_chose.as_ref()) || picked);
         let back = webs(m) <= webs_before + waiting_webs;
@@ -7616,7 +7660,8 @@ impl Run {
                 // A task Ask files: the dispatcher's answer, or the user's ↵ on its proposal.
                 Effect::AskFile { .. } => {
                     let answered = origin != Origin::Socket && matches!(action, Action::AskBarRouted { .. });
-                    let confirmed = origin == Origin::User && matches!(action, Action::AskBarConfirm);
+                    let confirmed = origin == Origin::User
+                        && matches!(action, Action::AskBarConfirm | Action::AskBarKey { enter: true, .. });
                     ensure!(answered || confirmed, "{origin:?}'s {action:?} filed a task from Ask")
                 }
                 Effect::OpenApp { app } => {
@@ -7743,7 +7788,10 @@ impl Run {
                     let asked = user
                         || (matches!(origin, Origin::Remote(_))
                             && matches!(action, Action::RemoteMessage { .. } | Action::RemoteTask { .. }))
-                        || matches!(action, Action::AskBarRouted { .. } | Action::AskBarConfirm);
+                        || matches!(
+                            action,
+                            Action::AskBarRouted { .. } | Action::AskBarConfirm | Action::AskBarKey { enter: true, .. }
+                        );
                     ensure!(
                         (asked && waits && !listed) || ticked,
                         "{origin:?} read {runner} {id}: no resume waits on it"
@@ -7900,7 +7948,7 @@ impl Run {
                 // A verdict is read for a routine run whose turn just ended, needing the user.
                 Effect::RoutineVerdictRead { task } => {
                     let waits = m.tasks.get(*task).is_some_and(|t| t.routine.is_some() && t.state == State::NeedsYou);
-                    ensure!(waits && m.features.on(Feature::Routines), "{action:?} read task {task}'s verdict");
+                    ensure!(waits, "{action:?} read task {task}'s verdict");
                 }
                 // A report is opened by the user's ask alone, the one its run wrote.
                 Effect::OpenReport { task, report } => {
@@ -7908,6 +7956,12 @@ impl Run {
                         && matches!(action, Action::RoutineReport { .. } | Action::RoutineRunOpen { .. });
                     let wrote = m.tasks.get(*task).is_some_and(|t| t.routine.is_some() && t.report == Some(*report));
                     ensure!(asked && wrote, "{origin:?}'s {action:?} opened task {task}'s report");
+                }
+                // A process is stopped by the user's Take over alone, of a stray last read, once.
+                Effect::StopStray { group, started } => {
+                    let asked = origin == Origin::User && matches!(action, Action::StrayStop { .. });
+                    let read = strays_before.iter().any(|s| (s.group, s.started) == (*group, *started));
+                    ensure!(asked && read, "{origin:?}'s {action:?} stopped group {group}");
                 }
                 // The hidden sessions' own file: written only for a hide or an unhide.
                 Effect::SaveHiddenSessions { hidden } => {
@@ -8350,7 +8404,7 @@ impl Run {
                     let popped = user && matches!(action, Action::WebPopOut { .. });
                     // A brief's link: the user's click on one it kept, checked.
                     let briefed = user
-                        && matches!(&action, Action::Brief { id, does: crate::summary::Act::Open(n) } if m.brief_link(*id, *n).as_ref() == Some(url));
+                        && matches!(&action, Action::Brief { id, does: crate::summary::Act::Open { n, .. } } if m.brief_link(*id, *n).as_ref() == Some(url));
                     ensure!(link || popped || briefed, "{origin:?}'s {action:?} opened {url}");
                     let web = matches!(crate::links::target(url, None), Some(crate::links::Target::Web(_)));
                     ensure!(web, "{url} is opened");
@@ -8954,6 +9008,7 @@ fn code(sent: &Envelope) -> String {
         "Found",
         "Seen",
         "InPane",
+        "Stray",
         "PaneAgent",
         "Hidden",
         "Link",
@@ -9630,10 +9685,10 @@ fn every_action_can_be_written_as_code() {
             assert!(!written.contains("UNKNOWN::"), "{written}");
         }
     }
-    let brief = Action::Brief { id: 1, does: crate::summary::Act::Open(2) };
+    let brief = Action::Brief { id: 1, does: crate::summary::Act::Open { n: 2, browser: true } };
     assert_eq!(
         code(&brief.sent_by(Origin::User)),
-        "Action::Brief { id: 1, does: crate::summary::Act::Open(2) }.sent_by(Origin::User)"
+        "Action::Brief { id: 1, does: crate::summary::Act::Open { n: 2, browser: true } }.sent_by(Origin::User)"
     );
     let wants =
         Action::PaneWants { pane: 1, content: [f32::NAN, 600.], outer: [406., f32::NEG_INFINITY], window: [1e9, 0.] };
@@ -9661,11 +9716,12 @@ fn every_action_can_be_written_as_code() {
         reuse: false,
         at: Some(lines),
         owner: None,
+        tab: false,
     };
     assert_eq!(
         code(&file.sent_by(Origin::User)),
         "Action::OpenFile { path: \"/a\".into(), axis: Axis::Right, beside: None, reuse: false, \
-         at: Some(crate::viewer::Lines { first: 3, last: 9 }), owner: None }.sent_by(Origin::User)"
+         at: Some(crate::viewer::Lines { first: 3, last: 9 }), owner: None, tab: false }.sent_by(Origin::User)"
     );
     // The helpers its output calls for actions read from files build them again.
     let work = serde_json::to_string(&progress::Work::default()).expect("work is JSON");
@@ -9922,8 +9978,7 @@ fn a_conversation_pane_in_decisions_leaves_visual_modes_focus() {
         Action::DecisionsOpen.into(),
         Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.into(),
         Action::ToggleVisual.into(),
-        set_features(&["routines", "ax_mode", "pane_tabs", "task_summaries", "suggested_reply"])
-            .sent_by(Origin::System),
+        set_features(&["routines", "pane_tabs", "task_summaries", "suggested_reply"]).sent_by(Origin::System),
     ])
     .unwrap();
 }
@@ -9953,7 +10008,7 @@ fn a_conversation_pane_dropped_in_decisions_closes_its_emptied_space() {
         Action::AgentEvents { task: Subject::Task(2), events: vec![Said::TurnStarted, ask], at: 5 }
             .sent_by(Origin::System),
         Action::DecisionsOpen.into(),
-        set_features(&["routines", "ax_mode", "task_names", "pane_tabs", "task_summaries", "changes"]).into(),
+        set_features(&["routines", "task_names", "pane_tabs", "task_summaries", "changes"]).into(),
         Action::TaskTalk { id: 1 }.into(),
         Action::RowSnooze { id: 1, until: 0 }.into(),
         Action::DropPane { source: 3, target: 2, zone: Zone::Left }.into(),
@@ -10155,7 +10210,6 @@ fn seed_1_pane_tabs_on_parks_a_live_app_folded_away() {
             "city_goto",
             "routines",
             "place_box",
-            "comment_anywhere",
             "task_names",
             "pane_tabs",
             "task_summaries",
@@ -10332,6 +10386,7 @@ fn seed_1010_a_picture_zoomed_from_no_size_stays_fitted() {
             reuse: true,
             at: None,
             owner: None,
+            tab: false,
         }
         .sent_by(Origin::User),
         Action::ViewerRead { pane: 4, path: "/w/notes.txt".into(), read: picture }.sent_by(Origin::System),
@@ -12045,6 +12100,7 @@ fn seed_835_nothing_opens_in_a_closing_workspace() {
                 reuse: true,
                 at: None,
                 owner: None,
+                tab: false,
             },
         ),
     ])
@@ -12400,6 +12456,7 @@ fn seed_26930_a_viewers_count_goes_when_the_sidebar_overlay_takes_the_keyboard()
                 reuse: false,
                 at: Some(crate::viewer::Lines { first: 351, last: 111 }),
                 owner: None,
+                tab: false,
             },
         ),
         by(Origin::Socket, Action::ViewerKey { key: "g".into() }),
@@ -13083,7 +13140,7 @@ fn seed_1752_decisions_ending_goes_back_to_no_closing_workspace() {
         .sent_by(Origin::User),
         Action::DecisionsOpen.sent_by(Origin::User),
         Action::SpaceHideAsked { index: Some(0), running: vec![] }.sent_by(Origin::User),
-        set_features(&["ax_mode"]).sent_by(Origin::User),
+        set_features(&[]).sent_by(Origin::User),
     ])
     .unwrap();
 }
@@ -13277,6 +13334,7 @@ fn seed_13_a_file_opened_beside_a_tab_kept_behind_shows_that_tab_first() {
             reuse: true,
             at: None,
             owner: None,
+            tab: false,
         }
         .sent_by(Origin::User),
     ])
@@ -13328,7 +13386,7 @@ fn seed_398_a_tab_folded_into_view_lets_its_slot_offer() {
         Action::SlotGiveBack { pane: 2 }.sent_by(Origin::User),
         Action::NewTab.sent_by(Origin::Socket),
         slot_windows("{\"bundle\":null,\"name\":\"app\",\"running\":true,\"windows\":[{\"pid\":2,\"window\":2,\"title\":\"SLOTSEEN general\",\"identifier\":\"slotseen.other\",\"subrole\":\"AXStandardWindow\",\"frame\":{\"x\":2000.0,\"y\":0.0,\"w\":400.0,\"h\":300.0},\"sheet\":false},{\"pid\":0,\"window\":10,\"title\":\"SLOTSEEN general\",\"identifier\":\"slotseen.main\",\"subrole\":\"AXDialog\",\"frame\":{\"x\":0.0,\"y\":0.0,\"w\":800.0,\"h\":600.0},\"sheet\":true},{\"pid\":1,\"window\":2,\"title\":\"SLOTSEEN w1\",\"identifier\":\"slotseen.other\",\"subrole\":\"AXStandardWindow\",\"frame\":{\"x\":0.0,\"y\":0.0,\"w\":60.0,\"h\":40.0},\"sheet\":true}],\"displays\":[{\"x\":0.0,\"y\":0.0,\"w\":1920.0,\"h\":1080.0},{\"x\":1920.0,\"y\":0.0,\"w\":1920.0,\"h\":1080.0}],\"frontmost\":null}").sent_by(Origin::System),
-        set_features(&["place_box", "comment_anywhere", "task_names", "pane_tabs"]).sent_by(Origin::User),
+        set_features(&["place_box", "task_names", "pane_tabs"]).sent_by(Origin::User),
     ])
     .unwrap();
 }
@@ -13344,7 +13402,7 @@ fn seed_1104_a_later_line_put_aside_and_taken_back_in_one_step() {
             beside: None,
         }
         .sent_by(Origin::User),
-        set_features(&["routines", "place_box", "ax_mode"]).sent_by(Origin::User),
+        set_features(&["routines", "place_box"]).sent_by(Origin::User),
         Action::OpenCompose { text: ">app\t$deploy\tzoom\t@claude".into() }.sent_by(Origin::User),
         Action::TabEdit { tab: None }.sent_by(Origin::User),
         Action::OpenCompose { text: "##x#".into() }.sent_by(Origin::User),
@@ -13488,7 +13546,7 @@ fn seed_124_the_inspector_hidden_behind_a_conversation_gives_the_keys_back() {
         Action::DecisionsOpen.sent_by(Origin::User),
         Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
         Action::InspectorOpen { pane: 2, app: "Fixture".into() }.sent_by(Origin::User),
-        set_features(&["place_box", "ax_mode", "comment_anywhere", "pane_tabs", "skills"]).sent_by(Origin::User),
+        set_features(&["place_box", "pane_tabs", "skills"]).sent_by(Origin::User),
         Action::MovePane { pane: None, tab: 1 }.sent_by(Origin::User),
     ])
     .unwrap();
@@ -13690,7 +13748,7 @@ fn seed_1977_a_window_gone_closes_no_conversation() {
 #[test]
 fn seed_1253_with_tabs_in_panes_a_clients_step_at_the_fresh_start_folds_nothing() {
     replay(&[
-        set_features(&["ax_mode", "comment_anywhere", "pane_tabs", "task_summaries"]).sent_by(Origin::User),
+        set_features(&["pane_tabs", "task_summaries"]).sent_by(Origin::User),
         Action::DictateCardKey { enter: true }.sent_by(Origin::Socket),
     ])
     .unwrap();
@@ -13701,7 +13759,7 @@ fn seed_1253_with_tabs_in_panes_a_clients_step_at_the_fresh_start_folds_nothing(
 #[test]
 fn seed_1421_tabs_in_panes_turned_off_puts_the_welcome_back_in_the_drawer() {
     replay(&[
-        set_features(&["ax_mode", "task_names", "pane_tabs", "skills"]).sent_by(Origin::System),
+        set_features(&["task_names", "pane_tabs", "skills"]).sent_by(Origin::System),
         set_features(&["place_box", "task_names", "suggested_reply"]).sent_by(Origin::System),
     ])
     .unwrap();
@@ -13766,7 +13824,7 @@ fn seed_1839_a_hidden_slot_offers_nothing() {
         slot_make(2, 1, "{\"select\":{},\"pick\":\"any\",\"matching\":\"manual\",\"absent\":\"wait\",\"closed\":\"keep\"}").sent_by(Origin::User),
         Action::SpaceOpen { space: Owner::Home }.sent_by(Origin::User),
         slot_windows("{\"bundle\":null,\"name\":\"app\",\"running\":true,\"windows\":[{\"pid\":0,\"window\":12,\"title\":\"SLOTSEEN general\",\"identifier\":null,\"subrole\":\"AXStandardWindow\",\"frame\":{\"x\":0.0,\"y\":0.0,\"w\":60.0,\"h\":40.0},\"sheet\":false},{\"pid\":0,\"window\":1,\"title\":\"SLOTSEEN general\",\"identifier\":\"slotseen.main\",\"subrole\":\"AXStandardWindow\",\"frame\":{\"x\":0.0,\"y\":0.0,\"w\":60.0,\"h\":40.0},\"sheet\":false},{\"pid\":1,\"window\":10,\"title\":\"SLOTSEEN w1\",\"identifier\":\"slotseen.main\",\"subrole\":\"AXStandardWindow\",\"frame\":{\"x\":2000.0,\"y\":0.0,\"w\":400.0,\"h\":300.0},\"sheet\":false}],\"displays\":[{\"x\":0.0,\"y\":0.0,\"w\":1920.0,\"h\":1080.0},{\"x\":1920.0,\"y\":0.0,\"w\":1920.0,\"h\":1080.0}],\"frontmost\":12}").sent_by(Origin::System),
-        set_features(&["place_box", "ax_mode", "task_names", "pane_tabs", "suggested_reply"]).sent_by(Origin::User),
+        set_features(&["place_box", "task_names", "pane_tabs", "suggested_reply"]).sent_by(Origin::User),
         Action::Adopt { kind: Kind::File { path: "/w/app/README.md".into() }, beside: None, seen: None }.sent_by(Origin::User),
         Action::SetSessions { found: vec![Found { runner: "claude".into(), id: "s3".into(), cwd: "relative".into(), repo: "/code/app".into(), started: Some(18446744073709551615), last_activity: Some(1), len: None, active: true, station: None, label: None, title: Some("\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}".into()), model: None, held: true, subagents: 1, sub_files: vec![",$s".into()] }, Found { runner: "codex".into(), id: "8f14e45f-ceea-467f-a8d3-0242ac130004".into(), cwd: "relative".into(), repo: "../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..".into(), started: Some(60000), last_activity: Some(1), len: Some(2), active: true, station: None, label: Some("#x\u{200b}".into()), title: Some("#tag >repo @agent p0\nnext line\u{202e}".into()), model: Some("not a model".into()), held: false, subagents: 0, sub_files: vec![",~/İ".into()] }, Found { runner: "codex".into(), id: "s3".into(), cwd: "مرحبا".into(), repo: "relative".into(), started: None, last_activity: None, len: None, active: false, station: None, label: Some("cargo test".into()), title: Some("p1".into()), model: None, held: true, subagents: 2, sub_files: vec!["docs/a.md".into(), "$".into()] }, Found { runner: "claude".into(), id: "s2".into(), cwd: "/tmp".into(), repo: "/code/canvas".into(), started: Some(0), last_activity: Some(0), len: None, active: true, station: None, label: None, title: None, model: None, held: false, subagents: 1, sub_files: vec!["docs/a.md".into()] }], day: 1 }.sent_by(Origin::Socket),
         Action::SlotGiveBack { pane: 2 }.sent_by(Origin::User),
@@ -13940,10 +13998,8 @@ fn tabs_in_panes_off_folds_the_transcript_over_the_left_rail() {
         Action::ListenAvailable { on: true }.sent_by(Origin::System),
         Action::Adopt { kind: Kind::Terminal, beside: None, seen: None }.sent_by(Origin::User),
         Action::ListenShow { on: true }.sent_by(Origin::User),
-        set_features(&["place_box", "comment_anywhere", "pane_tabs", "task_summaries", "skills", "changes"])
-            .sent_by(Origin::System),
-        set_features(&["place_box", "ax_mode", "comment_anywhere", "task_summaries", "web_conversation", "changes"])
-            .sent_by(Origin::System),
+        set_features(&["place_box", "pane_tabs", "task_summaries", "skills", "changes"]).sent_by(Origin::System),
+        set_features(&["place_box", "task_summaries", "web_conversation", "changes"]).sent_by(Origin::System),
     ])
     .unwrap();
 }
@@ -13963,17 +14019,7 @@ fn seed_1522_the_box_filed_reopens_with_the_line_put_aside() {
             shows: View::Terminal,
         }
         .sent_by(Origin::System),
-        set_features(&[
-            "place_box",
-            "comment_anywhere",
-            "task_summaries",
-            "skills",
-            "changes",
-            "diff_comments",
-            "remote",
-            "agents",
-        ])
-        .sent_by(Origin::System),
+        set_features(&["place_box", "task_summaries", "skills", "changes", "remote", "agents"]).sent_by(Origin::System),
         Action::ComposeSubmit { open: true }.sent_by(Origin::User),
     ])
     .unwrap();
@@ -14187,4 +14233,152 @@ fn asks_message_and_snooze_reach_the_task_shown() {
     run.step(routed(3, r#"{"do":"snooze","task":1,"minutes":60}"#)).unwrap();
     run.step(Action::AskBarConfirm.into()).unwrap();
     assert_eq!(said(&run).as_deref(), Some("Snoozed b"));
+}
+
+/// With tabs in panes, a transcript over the left rail leaves the agent chip: only the drawer's
+/// hides it (#1115). The check counted the left one too.
+#[test]
+fn seed_1962_a_left_transcript_leaves_the_agent_chip() {
+    replay(&[
+        Action::TaskAdd { title: "a".into(), priority: 2, state: State::Running, tab: None, assign: Assign::default() }
+            .sent_by(Origin::User),
+        Action::TaskAdd {
+            title: "b".into(),
+            priority: 1,
+            state: State::NeedsYou,
+            tab: None,
+            assign: Assign::default(),
+        }
+        .sent_by(Origin::User),
+        Action::TaskFromLine {
+            line: "fix zoom #canvas >app p1".into(),
+            known: Known::default(),
+            open: false,
+            body: None,
+            by: None,
+        }
+        .sent_by(Origin::User),
+        Action::SpaceOpen { space: Owner::Task { id: 3 } }.sent_by(Origin::User),
+        set_features(&[
+            "routines",
+            "place_box",
+            "pane_tabs",
+            "parakeet",
+            "remote",
+            "agents",
+            "later",
+            "desktop_tools",
+            "awake",
+            "cookie_import",
+            "history",
+        ])
+        .sent_by(Origin::System),
+        Action::ListenFixture.sent_by(Origin::System),
+        Action::TalkCycle { delta: 2147483647 }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// A device's message to an idle agent is sent, as the user's: its dial moves (seed 152).
+#[test]
+fn seed_152_a_devices_message_moves_the_dial() {
+    let device = Origin::Remote(crate::model::remote::Grants { read: true, answer: true, start: true, control: false });
+    replay(&[
+        Action::TaskAdd { title: "a".into(), priority: 2, state: State::Triaged, tab: None, assign: Assign::default() }
+            .sent_by(Origin::User),
+        Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign: Assign::default() }
+            .sent_by(Origin::User),
+        Action::TaskTalk { id: 2 }.sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
+        Action::AgentStarted { task: Subject::Task(2), session: None, at: 1 }.sent_by(Origin::System),
+        Action::AgentEvents {
+            task: Subject::Task(2),
+            events: vec![
+                Said::TurnFinished { outcome: Outcome::Interrupted },
+                Said::TextDelta { text: Text::new("xx") },
+            ],
+            at: 0,
+        }
+        .sent_by(Origin::System),
+        Action::RemoteMessage { task: 2, text: "rebase it\nthen test".into() }.sent_by(device),
+    ])
+    .unwrap();
+}
+
+/// Ask's line timed at the clock's end: its close time saturates (seed 1864).
+#[test]
+fn seed_1864_an_asks_line_timed_at_the_clocks_end() {
+    replay(&[
+        Action::AskBarSubmit { text: "undo".into() }.sent_by(Origin::User),
+        Action::Tick { now: u64::MAX }.sent_by(Origin::System),
+    ])
+    .unwrap();
+}
+
+/// A window picked at the clock's last tick overflowed its time.
+#[test]
+fn a_window_picked_at_the_last_tick_overflows_nothing() {
+    let windows = ["w1", "w1", "general"].iter().zip([1, 3, 3]).map(|(title, window)| PickWindow {
+        window,
+        title: (*title).into(),
+        frame: Frame { x: 0.0, y: 0.0, w: 0.0, h: 0.0 },
+        subrole: "".into(),
+    });
+    replay(&[
+        Action::OpenPicker {
+            axis: Axis::Right,
+            new_tab: false,
+            items: vec![PickItem::Terminal, PickItem::App { name: "Slack".into() }],
+        }
+        .sent_by(Origin::User),
+        Action::PickerWindows {
+            app: "Slack".into(),
+            bundle: Some("".into()),
+            menu_item: true,
+            windows: windows.collect(),
+        }
+        .sent_by(Origin::User),
+        Action::Tick { now: u64::MAX }.sent_by(Origin::Socket),
+        Action::PickerChoose { index: Some(0) }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// #1208: the user's click on a pull request opens it in a web pane, as a link's does.
+#[test]
+fn a_users_pr_click_may_open_a_web_pane() {
+    use crate::prs::{Branch, Login, Named, Pr};
+    let pr = Pr {
+        number: 58,
+        title: Some("#x".into()),
+        is_draft: true,
+        head_ref_name: Some("(no branch)".into()),
+        base_ref_name: None,
+        mergeable: None,
+        merge_state_status: None,
+        review_decision: None,
+        status_check_rollup: None,
+        url: Some("https://github.com/o/r/pull/1".into()),
+        head_repository_owner: Some(Login { login: "o".into() }),
+        head_repository: Some(Named { name: "r".into() }),
+        is_cross_repository: false,
+        head_ref_oid: None,
+        state: None,
+    };
+    let branch = Branch {
+        path: "relative".into(),
+        name: "(no branch)".into(),
+        slug: Some("o/r".into()),
+        tracked: false,
+        oid: None,
+        prs: None,
+    };
+    let repo = Repo { name: "app".into(), path: "relative".into(), branch: None, worktrees: vec![] };
+    replay(&[
+        Action::WorktreeFailed { asked: "/code/canvas".into(), fresh: true, taken: true, repos: vec![repo] }
+            .sent_by(Origin::System),
+        Action::SetPrs { repo: "relative".into(), prs: vec![pr], branches: vec![branch] }.sent_by(Origin::User),
+        Action::PrOpen { path: "relative".into(), browser: false }.sent_by(Origin::User),
+    ])
+    .unwrap();
 }

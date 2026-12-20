@@ -13,7 +13,7 @@ impl Model {
             Action::EvidenceAdd { mut proof } => {
                 let task = proof.task;
                 let Some(created) = self.tasks.get(task).map(|t| t.created) else { return };
-                if refusal(proof.kind, &proof.name, &proof.summary).is_some() {
+                if refusal(proof.kind, &proof.name, &proof.summary, proof.subject.as_deref(), proof.role).is_some() {
                     return;
                 }
                 proof.created = created;
@@ -24,7 +24,7 @@ impl Model {
                 // that breaks the rules or numbered past any real count (changed on disk), is left out.
                 let ok = |p: &crate::evidence::Proof| {
                     self.tasks.get(p.task).is_some_and(|t| t.created == p.created)
-                        && refusal(p.kind, &p.name, &p.summary).is_none()
+                        && refusal(p.kind, &p.name, &p.summary, p.subject.as_deref(), p.role).is_none()
                         && p.n < MAX_N
                 };
                 let kept: Vec<_> = kept.into_iter().filter(ok).collect();
@@ -67,6 +67,9 @@ mod tests {
             tree: Some("def".into()),
             at: 5,
             created: None,
+            subject: None,
+            role: None,
+            verdict: None,
         })
     }
 

@@ -1,4 +1,4 @@
-//! The Changes section in the model (`changes` flag): which checkout it is of, its rows in order,
+//! The Changes section in the model: which checkout it is of, its rows in order,
 //! and a row opened. Pure parts in `crate::changes`.
 
 use super::{Action, Effect, Model, PaneId};
@@ -212,7 +212,7 @@ impl Model {
         if self.changes_bar.pr.is_some() && self.changes_picked_pr().is_none() && read {
             (self.changes_bar.pr, self.changes_bar.pick) = (None, None);
         }
-        let on = self.features.on(crate::features::Feature::Changes) && root == self.changes_bar.root;
+        let on = root == self.changes_bar.root;
         let head = self.changes_head();
         // Another pull request's from its own base alone (none there: no base), unless one is picked.
         let base = self.changes_pr().and_then(|pr| pr.base_ref_name.as_deref()).filter(|b| crate::review::ref_name(b));
@@ -338,6 +338,7 @@ impl Model {
                     reuse: true,
                     at: None,
                     owner: None,
+                    tab: false,
                 };
                 self.act(open, effects);
                 // The viewer it shows in takes the keyboard, as a diff's does.
@@ -375,7 +376,6 @@ impl Model {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::features::Feature;
     use crate::layout::Axis;
     use crate::model::{Kind, Origin, Repo, Section};
     use crate::review::File;
@@ -531,18 +531,6 @@ mod tests {
         m.update(Action::SetChanges { root: "/code/other".into(), locals: Some(vec![]) }.sent_by(Origin::System));
         assert!(m.changes_bar.read.is_empty());
         assert_eq!(m.changes_rows().len(), 2, "the other checkout is not on show: only the branch's");
-    }
-
-    #[test]
-    fn the_section_is_behind_its_flag() {
-        let mut m = Model::default();
-        m.update(Action::SetFeatures { features: crate::features::Features::default().with(Feature::Changes, false) });
-        assert!(!m.sections().contains(&Section::Changes));
-        m.update(Action::ToggleSection { section: Section::Changes });
-        assert_eq!(m.sidebar(), None);
-        let on = crate::features::Features::default().with(Feature::Changes, true);
-        m.update(Action::SetFeatures { features: on });
-        assert!(m.sections().contains(&Section::Changes) && Section::Changes.tool());
     }
 
     #[test]

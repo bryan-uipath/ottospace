@@ -1113,6 +1113,7 @@ impl Workspace {
                             reuse,
                             at: None,
                             owner: None,
+                            tab: false,
                         };
                         self.dispatch(open, Origin::User, window, cx);
                     }
@@ -1155,6 +1156,7 @@ impl Workspace {
             reuse: false,
             at: None,
             owner: None,
+            tab: false,
         };
         self.dispatch(open, Origin::User, window, cx);
         cx.notify();
@@ -1673,6 +1675,11 @@ impl Workspace {
         // (Claude Code) is ready once quit there; one that doesn't (Codex), once idle.
         let held = self.model.runner_of(subject).is_some_and(|r| r.spec().disk.held);
         let (line, tip) = match (ready, held) {
+            // No terminal to quit it in: Take over stops it.
+            _ if self.model.stray(subject).is_some() => (
+                "Read-only: an earlier ottospace left its agent running. Take over stops it and goes on here.",
+                "Stop the agent an earlier ottospace left running, and go on with it here",
+            ),
             (true, _) => (
                 "Read-only: from another terminal. Take over to go on here.",
                 "Track it as a task and go on with it here",
@@ -1689,6 +1696,12 @@ impl Workspace {
         let subject = subject.clone();
         let take = self.talk_button("chat-take-over", "Take over", tip).when(!ready, |b| b.opacity(0.4)).on_click(
             cx.listener(move |this, _, window, cx| {
+                // Held by an earlier ottospace's agent: stopped, and gone on with once read free.
+                if let Some(stray) = this.model.stray(&subject) {
+                    let (runner, id) = (stray.runner.clone(), stray.id.clone());
+                    this.dispatch(Action::StrayStop { runner, id }, this.input, window, cx);
+                    return;
+                }
                 if this.model.take_over_ready(&subject) {
                     // A session no task has becomes one, gone on with here (as its card's Take over);
                     // one that cannot be tracked now (hidden, not listed) is gone on with as before.
@@ -2694,7 +2707,10 @@ impl Workspace {
             );
             if linked {
                 chip.child(self.controls.mark(format!("talk:brief-link:{n}")))
-                    .on_click(cx.listener(move |this, _, window, cx| this.brief(id, summary::Act::Open(n), window, cx)))
+                    .on_click(cx.listener(move |this, e: &gpui::ClickEvent, window, cx| {
+                        let browser = e.modifiers().platform;
+                        this.brief(id, summary::Act::Open { n, browser }, window, cx)
+                    }))
                     .into_any_element()
             } else {
                 div().px_1().text_color(rgb(theme::MUTED)).child(artifact.label.clone()).into_any_element()
@@ -4150,6 +4166,7 @@ impl Workspace {
                 reuse: false,
                 at: None,
                 owner: None,
+                tab: false,
             }
         } else {
             let pictures = checked.into_iter().map(|(_, real)| real).collect();
