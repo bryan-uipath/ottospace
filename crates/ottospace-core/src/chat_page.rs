@@ -1005,10 +1005,7 @@ pub fn handoff(m: &crate::model::Model, id: crate::tasks::TaskId) -> Option<Hand
     let given = &h.given;
     Some(HandoffCard {
         runner: h.runner.clone(),
-        when: match crate::tasks::age(h.at, m.now()) {
-            now if now == "now" => now,
-            age => format!("{age} ago"),
-        },
+        when: crate::tasks::ago(crate::tasks::age(h.at, m.now())),
         replaced: h.replaced,
         open: m.handoffs_open.contains(&id),
         summary: given.summary.clone(),
