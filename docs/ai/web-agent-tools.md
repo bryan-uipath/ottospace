@@ -99,8 +99,7 @@ sends requests as the signed-in user. So it is never implied by act.
 Each: the `Action` and its core test, then the shell, behind `web_devtools`; guide, SDK and
 `MAKERS` with it.
 
-1. `app_read` `root`/`query`, `web_console`, `web_wait`. MCP's tool list is near its cap (8300
-   bytes, `mcp.rs`): the slice makes room first.
+1. `app_read` `root`/`query` (#1219), `web_console`, `web_wait`.
 2. Profile settings (`agents`, `devtools`, `about`), the `agents` cap on grants, `profiles` in
    `workspace`.
 3. `web_open`.
