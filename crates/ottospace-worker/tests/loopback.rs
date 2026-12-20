@@ -258,8 +258,9 @@ impl World {
         }
     }
 
-    /// The worker's next `IK` dial, ended at message 1 as a main that has no pin of it does.
-    fn refuse(&mut self) {
+    /// The worker's next `IK` dial, ended at message 1 as a main that has no pin of it does;
+    /// `partial`: after a byte of a reply, as a main that knows it and failed meanwhile.
+    fn refuse(&mut self, partial: bool) {
         self.listener.set_nonblocking(false).unwrap();
         let (stream, _) = self.listener.accept().unwrap();
         stream.set_read_timeout(Some(Duration::from_millis(50))).unwrap();
@@ -267,6 +268,9 @@ impl World {
         let msg1 = conn.frame(Duration::from_secs(10)).expect("IK message 1");
         let read = Accept::new(&self.keys, random32(5)).unwrap().read(&msg1, now(), |_| None);
         assert_eq!(read.err(), Some(Error::UnknownPeer));
+        if partial {
+            conn.stream.write_all(&[0]).unwrap();
+        }
     }
 
     /// `status`'s lines.
@@ -604,11 +608,11 @@ fn a_main_refusing_the_key_says_pair_again() {
     w.pair();
     w.run();
     for _ in 0..4 {
-        w.refuse();
+        w.refuse(false);
     }
     let said = w.status();
     assert!(said.contains("offline") && !said.contains("pair again"), "{said}");
-    w.refuse();
+    w.refuse(false);
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         let said = w.status();
@@ -621,8 +625,26 @@ fn a_main_refusing_the_key_says_pair_again() {
     }
     // It dials still: a main that knows it again is taken back.
     let _conn = w.accept();
+    // Taken once the worker's loop has the link, a moment after `Welcome`.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !w.status().contains(": connected") {
+        assert!(Instant::now() < deadline, "{}", w.status());
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Refusals broken by another failure (a reply begun, then ended) are not in a row: no "pair again".
+#[test]
+fn refusals_not_in_a_row_stay_offline() {
+    let mut w = World::new("broken");
+    w.pair();
+    w.run();
+    for partial in [false, false, false, false, true, false] {
+        w.refuse(partial);
+    }
+    std::thread::sleep(Duration::from_millis(500));
     let said = w.status();
-    assert!(said.contains(": connected"), "{said}");
+    assert!(said.contains("offline") && !said.contains("pair again"), "{said}");
 }
 
 /// A main that cannot be reached is offline however long: never "pair again".

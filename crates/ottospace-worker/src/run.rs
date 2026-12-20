@@ -254,8 +254,8 @@ fn dial(main: Key, shared: &Mutex<Shared>, tx: &Sender<In>) {
                     eprintln!("main {} refuses this worker: pair again", entry.name);
                 }
             }
-            // Unreachable, or ended later: dialed again, as it was.
-            Err(Failed::Other) => {}
+            // Unreachable, or ended later: dialed again, as it was; refusals no longer in a row.
+            Err(Failed::Other) => refusals = 0,
         }
         std::thread::sleep(Duration::from_millis(wait));
         wait = (wait * 2).min(30_000);
@@ -287,16 +287,19 @@ fn connect(keys: &Keypair, main: &home::Main, hello: &Hello) -> Result<Option<Co
     stream.write_all(&msg1).map_err(|e| e.to_string())?;
     let mut decoder = Decoder::default();
     let mut frames = VecDeque::new();
+    let mut replied = false;
     let mut next = |stream: &mut TcpStream, frames: &mut VecDeque<Vec<u8>>| -> std::io::Result<Vec<u8>> {
         let mut buf = [0u8; 65_536];
         loop {
             if let Some(f) = frames.pop_front() {
                 return Ok(f);
             }
-            let n = stream.read(&mut buf)?;
-            if n == 0 {
-                return Err(std::io::ErrorKind::UnexpectedEof.into());
-            }
+            let n = stream
+                .read(&mut buf)
+                .and_then(|n| if n == 0 { Err(std::io::ErrorKind::UnexpectedEof.into()) } else { Ok(n) })
+                // Ended after the main began a reply: not a refusal.
+                .map_err(|e| if replied { std::io::Error::other(e) } else { e })?;
+            replied = true;
             frames.extend(decoder.push(&buf[..n]).map_err(|e| std::io::Error::other(format!("{e:?}")))?);
         }
     };
