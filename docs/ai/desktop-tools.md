@@ -1,6 +1,6 @@
 # Desktop tools: agents reach windows without hosting them
 
-A design. 2026-12-14. Nothing here is built.
+A design. 2026-12-14. Built so far: stage 1's core, and its `windows` and `displays` (2026-12-20).
 
 The owner, after OpenAI's Skydive (2026-12-14): "i'm actually thinking of deprecating our 'app
 windows' and just having ottospace have tools to manage windows, like (can you please tile zoom on

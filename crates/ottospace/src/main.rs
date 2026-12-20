@@ -102,6 +102,7 @@ mod conversation;
 mod cookie_import;
 mod curtain;
 mod decisions;
+mod desktop;
 #[cfg(feature = "web")]
 mod devtools_bridge;
 mod dial;
@@ -1563,6 +1564,8 @@ struct Workspace {
     pane_agents: Vec<ottospace_core::sessions::PaneAgent>,
     /// When the panes' processes were last read for it: at most once a second.
     pane_agents_read: Option<Instant>,
+    /// The desktop's windows, read for desktop tools (`desktop_tools` flag).
+    desktop: desktop::Reads,
     /// Agents an earlier ottospace left running, looked for while a watched conversation shows.
     strays: strays::Scan,
     /// The last read was for the Tasks section or a session's space (else for Repos or a city).
@@ -1944,6 +1947,7 @@ impl Workspace {
                     // Each step: a read or picture made wakes the loop, and shows at once.
                     this.read_city(cx);
                     this.read_status_usage(cx);
+                    this.poll_desktop(window, cx);
                     this.listen_menu_bar(window, cx);
                     if ticks.every(60, 0) {
                         this.listen_read_past(window, cx);
@@ -2422,6 +2426,7 @@ impl Workspace {
             sessions_listed: false,
             pane_agents: Vec::new(),
             pane_agents_read: None,
+            desktop: desktop::Reads::default(),
             strays: Default::default(),
             sessions_tasks: false,
             sessions_stopped: false,
@@ -2926,8 +2931,9 @@ impl Workspace {
                     self.host_picked(app, *id, *axis, *new_tab, window, cx)
                 }
                 Effect::LaunchApp { name, path, axis, new_tab } => self.launch_picked(name, path, *axis, *new_tab),
-                // Not wired yet: no shell path sends the desktop's actions (`desktop_tools`: off).
-                Effect::MoveWindows { .. } | Effect::OpenApp { .. } => {}
+                Effect::MoveWindows { moves } => self.move_windows(moves.clone(), cx),
+                // Not wired yet (`desktop_tools`: off): no app opens.
+                Effect::OpenApp { .. } => {}
                 Effect::AskDispatch { id, words, context } => self.ask_dispatch(*id, words, context, window, cx),
                 Effect::AskFile { line } => self.ask_file(line.clone()),
                 Effect::SaveFeature { feature, on } => self.save_feature(*feature, *on, cx),
@@ -4363,6 +4369,19 @@ impl Workspace {
                         Err(why) => control::error(why),
                     });
                     continue;
+                }
+                Request::Windows => {
+                    let caller = self.caller(pass.as_ref());
+                    let _ = reply.send(self.desktop_view(Some(caller)));
+                    continue;
+                }
+                Request::Displays => {
+                    let _ = reply.send(self.desktop_view(None));
+                    continue;
+                }
+                Request::DesktopFixture { windows } => {
+                    self.dispatch(Action::DesktopWindows { windows }, Origin::System, window, cx);
+                    None
                 }
                 Request::Workspace { pane } => {
                     let caller = self.caller(pass.as_ref());
@@ -12912,7 +12931,8 @@ mod tests {
     /// them (see `AGENTS.md`).
     #[test]
     fn the_agent_guide_covers_every_request() {
-        const TESTS_ONLY: [&str; 35] = [
+        const TESTS_ONLY: [&str; 36] = [
+            "desktop_fixture",
             "capture_start",
             "bug_start",
             "city_spin",

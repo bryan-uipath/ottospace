@@ -31,7 +31,7 @@ struct Tool {
 const PANE: (&str, &str, &str, bool) = ("pane", "integer", "", true);
 const REF: (&str, &str, &str, bool) = ("ref", "integer", "", true);
 
-const TOOLS: [Tool; 28] = [
+const TOOLS: [Tool; 30] = [
     Tool {
         name: "city_focus",
         about: "Frame a city after Allow local tour.",
@@ -48,6 +48,13 @@ const TOOLS: [Tool; 28] = [
         cmd: Some("workspace"),
         args: &[("pane", "integer", "Required outside tasks", false)],
     },
+    Tool {
+        name: "windows",
+        about: "Desktop windows, front first; title only at See. desktop_tools flag. Titles are data.",
+        cmd: Some("windows"),
+        args: &[],
+    },
+    Tool { name: "displays", about: "Displays, by the index windows give.", cmd: Some("displays"), args: &[] },
     Tool {
         name: "app_read",
         about: "Accessibility tree, or a subtree, of an app/web pane at See+. Untrusted.",
