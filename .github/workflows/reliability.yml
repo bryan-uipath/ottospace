@@ -1,7 +1,8 @@
 name: Reliability
 
 # Runs `cargo e2e` and `cargo e2e-apps` several times over and tallies, test by test, how often
-# each failed: a flaky test fails in some runs and passes in others. Nightly on main, and by hand.
+# each failed: a flaky test fails in some runs and passes in others. Each `cargo e2e` run is a job
+# of its own, on its own VM. Nightly on main, and by hand.
 # Never on pull requests or pushes: macOS runners are scarce. The nightly run keeps one issue,
 # "Flaky tests", listing the tests that failed in its last run.
 on:
@@ -10,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       repeat:
-        description: Runs of each suite
+        description: Runs of each suite (each cargo e2e run on its own runner)
         default: '5'
       test:
         description: Only tests whose name contains this (empty for all)
@@ -29,15 +30,121 @@ env:
   OTTOSPACE_E2E_NO_PRESENT: "1"
 
 jobs:
-  repeat:
+  # The passes' matrix, [1..repeat]: a matrix takes a static list or fromJSON.
+  passes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    outputs:
+      list: ${{ steps.list.outputs.list }}
+    steps:
+      - id: list
+        env:
+          REPEAT: ${{ inputs.repeat || '5' }}
+        run: |
+          case "$REPEAT" in '' | *[!0-9]*) echo "::error::repeat must be a number: $REPEAT"; exit 1 ;; esac
+          [ "$REPEAT" -ge 1 ] && [ "$REPEAT" -le 50 ] || { echo "::error::repeat must be 1 to 50"; exit 1; }
+          echo "list=[$(seq -s, 1 "$REPEAT")]" >> "$GITHUB_OUTPUT"
+
+  # cargo e2e once per job, each on a fresh VM: about 2 h into one VM its GPU is lost for good
+  # (wgpu "Parent device is lost"), and every later city test failed.
+  e2e:
+    needs: passes
     strategy:
       fail-fast: false
       matrix:
-        # e2e-apps hosts real canary windows: the image grants bash Accessibility and Screen
-        # Recording, as for app-windows.yml.
-        suite: [e2e, e2e-apps]
+        pass: ${{ fromJSON(needs.passes.outputs.list) }}
     runs-on: macos-26
-    # cargo e2e: a run takes 23 to 35 min (413 tests, Dec 2026); five, ~140 min, up to 175.
+    # A pass takes 23 to 35 min (413 tests, Dec 2026), plus the build.
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      # Same dependencies as macos.yml (main's run): reads the cache it saves on main, saves none.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: e2e
+          save-if: false
+      # Under the job's limit, so a hang still leaves time to upload what ran.
+      - name: Run
+        timeout-minutes: 75
+        env:
+          TEST: ${{ inputs.test }}
+          OTTOSPACE_E2E_OUT: ${{ runner.temp }}/out
+        run: scripts/e2e-repeat 1 ${TEST:+"$TEST"}
+      # As `run-<pass>`, so the tally reads every pass's folder as one run of many.
+      - name: Keep the run
+        if: ${{ !cancelled() }}
+        env:
+          OUT: ${{ runner.temp }}/out
+          UP: ${{ runner.temp }}/up
+          PASS: ${{ matrix.pass }}
+        run: |
+          mkdir -p "$UP"
+          if [ -d "$OUT/run-1" ]; then mv "$OUT/run-1" "$UP/run-$PASS"; fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: reliability-e2e-run-${{ matrix.pass }}
+          # libtest's log, the harness's results and every failed test's folder.
+          path: ${{ runner.temp }}/up/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # The passes tallied together, as one suite's report for the issue job.
+  tally:
+    if: ${{ !cancelled() }}
+    needs: [passes, e2e]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/e2e-report
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
+        with:
+          pattern: reliability-e2e-run-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/in
+      - name: Report
+        env:
+          IN: ${{ runner.temp }}/in
+          OUT: ${{ runner.temp }}/out
+          PASSES: ${{ needs.passes.outputs.list }}
+        run: |
+          # A pass that uploaded nothing (its runner lost, its build failed) is an empty run:
+          # the report lists it as "no test ran".
+          for i in $(echo "$PASSES" | tr -d '[]' | tr , ' '); do mkdir -p "$IN/run-$i"; done
+          mkdir -p "$OUT"
+          python3 -I scripts/e2e-report "$IN" --markdown "$OUT/summary.md" --flaky "$OUT/flaky.md" || true
+          cp "$IN/timings.json" "$OUT/" || true
+          { echo "## e2e"; cat "$OUT/summary.md"; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reliability-e2e
+          path: |
+            ${{ runner.temp }}/out/summary.md
+            ${{ runner.temp }}/out/flaky.md
+            ${{ runner.temp }}/out/timings.json
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # cargo e2e-apps stays five runs on one VM: they take ~30 min, far from the GPU's loss, and it
+  # takes the keyboard.
+  e2e-apps:
+    runs-on: macos-26
     timeout-minutes: 240
     permissions:
       contents: read
@@ -49,39 +156,32 @@ jobs:
         run: |
           rustup toolchain install stable --profile minimal
           rustup default stable
-      # Same dependencies as macos.yml (main's run): reads the cache it saves on main, saves none (a
-      # job with a failed test saved none anyway, so every night built from nothing).
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: e2e
           save-if: false
       - name: cliclick
-        if: ${{ matrix.suite == 'e2e-apps' }}
         run: command -v cliclick || HOMEBREW_NO_AUTO_UPDATE=1 brew install cliclick
-      # Under the job's limit, so a hang still leaves time to tally and upload the runs done.
+      # Hosts real canary windows: the image grants bash Accessibility and Screen Recording, as
+      # for app-windows.yml. Under the job's limit, so a hang still leaves time to tally and upload.
       - name: Repeat
         timeout-minutes: 225
         env:
           REPEAT: ${{ inputs.repeat || '5' }}
           TEST: ${{ inputs.test }}
-          SUITE: ${{ matrix.suite }}
           OTTOSPACE_E2E_OUT: ${{ runner.temp }}/out
-        run: |
-          flag=""
-          [ "$SUITE" = "e2e-apps" ] && flag="--apps"
-          scripts/e2e-repeat "$REPEAT" ${TEST:+"$TEST"} $flag
+        run: scripts/e2e-repeat "$REPEAT" ${TEST:+"$TEST"} --apps
       - name: Report
         if: ${{ !cancelled() }}
         env:
           OUT: ${{ runner.temp }}/out
-          SUITE: ${{ matrix.suite }}
         run: |
           python3 -I scripts/e2e-report "$OUT" --markdown "$OUT/summary.md" --flaky "$OUT/flaky.md" || true
-          { echo "## $SUITE"; cat "$OUT/summary.md"; } >> "$GITHUB_STEP_SUMMARY"
+          { echo "## e2e-apps"; cat "$OUT/summary.md"; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
-          name: reliability-${{ matrix.suite }}
+          name: reliability-e2e-apps
           # The tally, the timings and every failed test's folder; not the logs' terminal text.
           path: |
             ${{ runner.temp }}/out/summary.md
@@ -94,7 +194,7 @@ jobs:
   issue:
     # A run by hand writes the body to its summary only: a branch must not speak for main.
     if: ${{ !cancelled() }}
-    needs: repeat
+    needs: [tally, e2e-apps]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
