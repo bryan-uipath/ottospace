@@ -6921,8 +6921,10 @@ impl Run {
         }
         let user = origin == Origin::User;
         // A web pane opens by the user's ⌘-click on a link alone, or their link menu's Open link.
-        // Or by their ⌘B, or the picker's Web page.
-        let opens = |action: Option<&Action>| matches!(action, Some(Action::LinkOpen { .. }));
+        // Or by their ⌘B, or the picker's Web page, or a click on a pull request's mark (#1208).
+        let opens = |action: Option<&Action>| {
+            matches!(action, Some(Action::LinkOpen { .. } | Action::PrOpen { browser: false, .. }))
+        };
         let picked = matches!(action, Action::WebNew { .. } | Action::PickerChoose { .. });
         let link = user && (opens(Some(&action)) || opens(menu_chose.as_ref()) || picked);
         let back = webs(m) <= webs_before + waiting_webs;
@@ -9817,6 +9819,45 @@ fn an_item_of_the_back_list_changes_the_tab_on_show() {
         Action::SpaceSelect { index: 1 }.into(),
         Action::RowMenu { row: MenuOf::Back, dots: None, keys: false }.into(),
         Action::RowMenuChoose { index: Some(0) }.into(),
+    ])
+    .unwrap();
+}
+
+/// The user's click on a pull request's mark opens it in a web pane (#1208): the check allowed a
+/// web pane only from a link (seed 704, with the limit's makers).
+#[test]
+fn a_users_pr_click_opens_a_web_pane() {
+    use crate::prs::{Branch, Login, Named, Pr};
+    let repo = Repo { name: "app".into(), path: "/code/app-2".into(), branch: Some("main".into()), worktrees: vec![] };
+    let pr = Pr {
+        number: 178,
+        title: Some("/".into()),
+        is_draft: true,
+        head_ref_name: Some("main".into()),
+        base_ref_name: None,
+        mergeable: None,
+        merge_state_status: None,
+        review_decision: None,
+        status_check_rollup: None,
+        url: Some("https://github.com/o/r/pull/1".into()),
+        head_repository_owner: Some(Login { login: "o".into() }),
+        head_repository: Some(Named { name: "r".into() }),
+        is_cross_repository: false,
+        head_ref_oid: None,
+        state: None,
+    };
+    let branch = Branch {
+        path: "/code/app-2".into(),
+        name: "main".into(),
+        slug: Some("o/r".into()),
+        tracked: false,
+        oid: None,
+        prs: None,
+    };
+    replay(&[
+        Action::RepoAdd { dir: "/code/app-2".into(), found: vec![repo] }.into(),
+        Action::SetPrs { repo: "/code/app-2".into(), prs: vec![pr], branches: vec![branch] }.sent_by(Origin::System),
+        Action::PrOpen { path: "/code/app-2".into(), browser: false }.into(),
     ])
     .unwrap();
 }
