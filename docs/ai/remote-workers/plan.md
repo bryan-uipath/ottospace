@@ -137,8 +137,9 @@ pin lapses 10 minutes after it was written.
 - The worker dials with `IK`. The main ends a handshake from an unpinned key and acts on nothing
   in message 1; it checks the pin again at `Hello`.
 - **Revocation.** On the worker (*Remove*, or `ottospace-worker forget`): the pin deleted, that
-  main's jobs killed, its approvals void. On the main: `Revoke`, kept until the worker connects. A
-  copied main key is revoked on the worker only.
+  main's jobs killed, its approvals void. On the main: `Revoke`, kept until the worker connects
+  (its pin kept for that alone, the listener open for it). A copied main key is revoked on the
+  worker only.
 
 ## 5. Permissions
 
@@ -164,7 +165,7 @@ write while `main_approves_shell` is on.
 |---|---|---|---|
 | Folders | Path checks; Seatbelt (slice 7) | Landlock or bubblewrap | Path checks |
 | Read-only folder | Path checks, with the shell off | The sandbox | Not offered |
-| Shell `ask` | Each command on the main | The sandbox | Each command on the main |
+| Shell `ask` | Each command on the main | Each command on the main, in the sandbox | Each command on the main |
 | Shell `allowed`, `bypass`, network off | Seatbelt | The sandbox | Refused |
 | App control | The allowed app | Same | Same |
 
@@ -203,7 +204,7 @@ One way to show an agent acting, on the Mac and on a worker (the owner, 2026-12-
 | A network attacker, or a middleman at pairing | Needs `S` (100 bits) at pairing, a pinned private key after |
 | `S` leaked and raced | One held candidate; committed digits differ; no pin without both confirms |
 | A compromised main, or an injected agent | The policy's ceiling; with `main_approves_shell` on, an approved command has the account's reach |
-| An approved command | Reads what the account reads: the user's own sign-in (Windows: `.credentials.json` with its refresh token), `gh`/`git` credentials, the worker's key and pins. A copied worker key lasts until *Remove* on the main |
+| An approved command | Reads and changes what the account can: the user's own sign-in (Windows: `.credentials.json` with its refresh token), `gh`/`git` credentials, the worker's key, pins and policy. A copied worker key lasts until *Remove* on the main; a pin it adds, until *Remove* on the worker |
 | A stolen SSH forwarding key | A local forward to the listener's port only; still needs a pinned Noise key |
 
 ## Tests
