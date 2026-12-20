@@ -176,6 +176,7 @@ mod sneak_apps;
 mod speech_helper;
 mod stall;
 mod status_bar;
+mod strays;
 mod syntax;
 mod tags;
 mod talk;
@@ -1562,6 +1563,8 @@ struct Workspace {
     pane_agents: Vec<ottospace_core::sessions::PaneAgent>,
     /// When the panes' processes were last read for it: at most once a second.
     pane_agents_read: Option<Instant>,
+    /// Agents an earlier ottospace left running, looked for while a watched conversation shows.
+    strays: strays::Scan,
     /// The last read was for the Tasks section or a session's space (else for Repos or a city).
     sessions_tasks: bool,
     /// The core was told the `session_quiet_minutes` setting.
@@ -2419,6 +2422,7 @@ impl Workspace {
             sessions_listed: false,
             pane_agents: Vec::new(),
             pane_agents_read: None,
+            strays: Default::default(),
             sessions_tasks: false,
             sessions_stopped: false,
             sessions_quiet_told: false,
@@ -3046,6 +3050,7 @@ impl Workspace {
                     worktree::start(repo.clone(), branch.clone(), path.clone(), root, *fresh, *restore, done);
                 }
                 Effect::SaveHiddenSessions { hidden } => sessions::hidden_write(hidden),
+                Effect::StopStray { group, started } => self.strays.stop(*group, *started),
                 Effect::RoutineVerdictRead { task } => {
                     let run = self.model.tasks.get(*task);
                     let (text, report) = (run.and_then(routines::read_verdict), run.and_then(routines::report_found));
@@ -5099,6 +5104,14 @@ impl Workspace {
         if (due || !city) && in_panes != self.pane_agents {
             self.pane_agents = in_panes.clone();
             self.dispatch(Action::PaneAgents { found: in_panes }, Origin::System, window, cx);
+            cx.notify();
+        }
+        // A watched conversation on show: is its holder an agent an earlier ottospace left?
+        let watched = self.model.talk.as_ref().filter(|talk| talk.open).and_then(|talk| self.model.chat(&talk.task));
+        let watched = watched.is_some_and(|chat| chat.transcript.watched && !chat.transcript.live);
+        self.strays.note(self.drawer.native.values().map(|native| native.pid()));
+        if let Some(strays) = self.strays.poll(watched) {
+            self.dispatch(Action::SessionStrays { strays }, Origin::System, window, cx);
             cx.notify();
         }
         if tasks != self.sessions_tasks && open {

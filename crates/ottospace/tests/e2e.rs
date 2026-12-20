@@ -22688,6 +22688,99 @@ fn a_watched_session_says_so_and_shows_its_edits_as_they_land() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// Bug: "why can't i continue this convo?" An earlier ottospace was killed and left its agent
+/// running: it holds the session, with no terminal to quit it in. Take over stops it (recorded in
+/// `<home>/agents`, launchd's now, its own session's leader) and goes on with the session here.
+/// Both ways an agent runs: under its shell (a command of `agent_commands`), and `exec`ed by it.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn take_over_stops_an_agent_an_earlier_ottospace_left_running() {
+    stray_taken_over(false);
+    stray_taken_over(true);
+}
+
+fn stray_taken_over(exec: bool) {
+    use std::os::unix::fs::PermissionsExt;
+    let root = support::temp(&format!("ottospace-e2e-stray-{exec}-{}", std::process::id()));
+    let (repos, claude, bin) = (root.join("repos"), root.join("sessions/claude"), root.join("bin"));
+    fake_repo(&repos.join("app"));
+    let repo = repos.join("app").canonicalize().unwrap();
+    let id = "44444444-4444-4444-8444-444444444444";
+    let file = claude.join("projects").join(ottospace_sessions::claude::slug(&repo)).join(format!("{id}.jsonl"));
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let user = json!({"type": "user", "message": {"role": "user", "content": "made-up prompt"},
+        "timestamp": "2026-11-13T09:00:00.000Z", "cwd": repo, "sessionId": id});
+    std::fs::write(&file, format!("{user}\n")).unwrap();
+    // The stray: its own session's leader, recorded by its ottospace, its parent gone (launchd's
+    // now), and a `sleep` the process Claude Code records for the session: the shell's child, or
+    // the leader itself.
+    let settings =
+        json!({"repos": repos_in(&repos), "session_dirs": {"claude": [claude]}, "conversation_view": "native"});
+    let home = user_folder(&format!("stray-{exec}"), &settings.to_string());
+    let pid_file = root.join("pid");
+    let pid_path = pid_file.to_str().unwrap();
+    let record =
+        "fork and exit; POSIX::setsid(); open(A, '>>', shift); print A \"$$ \" . time() * 1000 . \"\\n\"; close A;";
+    let (orphan, run) = match exec {
+        false => (format!("{record} exec '/bin/sh', '-c', @ARGV"), format!("sleep 600 & echo $! > '{pid_path}'; wait")),
+        true => {
+            (format!("{record} open(F, '>', shift); print F $$; close F; exec 'sleep', '600'"), pid_path.to_string())
+        }
+    };
+    let agents = home.join("agents");
+    Command::new("/usr/bin/perl").args(["-MPOSIX", "-e", &orphan, agents.to_str().unwrap(), &run]).status().unwrap();
+    let holder: i32 = loop {
+        if let Some(pid) = std::fs::read_to_string(&pid_file).ok().and_then(|s| s.trim().parse().ok()) {
+            break pid;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let shell = if exec { holder } else { ottospace_mac::process::parent(holder).expect("the stray's shell") };
+    // The stray goes with the test, pass or fail.
+    struct Kill(i32);
+    impl Drop for Kill {
+        fn drop(&mut self) {
+            // SAFETY: plain integers.
+            unsafe { libc::killpg(self.0, libc::SIGKILL) };
+        }
+    }
+    let _kill = Kill(shell);
+    std::fs::create_dir_all(claude.join("sessions")).unwrap();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+    let live = json!({"pid": holder, "sessionId": id, "status": "busy", "updatedAt": now});
+    std::fs::write(claude.join(format!("sessions/{holder}.json")), live.to_string()).unwrap();
+    // The stand-in `claude` a resume runs: it writes its arguments, then waits.
+    std::fs::create_dir_all(&bin).unwrap();
+    let record = root.join("argv");
+    let stand_in =
+        format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > '{0}.part' && mv '{0}.part' '{0}'\nexec cat\n", record.display());
+    std::fs::write(bin.join("claude"), stand_in).unwrap();
+    std::fs::set_permissions(bin.join("claude"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_AGENTS_DIR", bin.to_str().unwrap())];
+    let otto = Otto::launch_with(&format!("stray-{exec}"), &env);
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.call(json!({"cmd": "task_group", "heading": "sessions"}));
+    otto.call(json!({"cmd": "sessions_range", "range": "all"}));
+    let row = format!("session:claude:{id}");
+    otto.wait_for("the session's card", |o| o.controls().iter().any(|(control, _)| *control == row).then_some(()));
+    otto.user_click(at(otto.control(&row), 0.3, 0.3));
+    let key = format!("claude:{id}");
+    let chat = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"][&key].clone();
+    otto.wait_for("the watched transcript", |o| (chat(o)["transcript"]["watched"] == true).then_some(()));
+    // Take over, once the stray is found: it is stopped, and the session goes on here.
+    otto.wait_for("the stray stopped", |o| {
+        o.user_click(at(o.control("talk:chat-take-over"), 0.5, 0.5));
+        std::thread::sleep(Duration::from_millis(300));
+        (!ottospace_mac::process::alive(holder)).then_some(())
+    });
+    assert!(!ottospace_mac::process::alive(shell), "its shell stopped with it");
+    let argv = otto.wait_for("the resume", |_| std::fs::read_to_string(&record).ok());
+    assert!(argv.lines().any(|line| line == id) && argv.contains("--resume"), "{argv}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 /// The page over a watched session draws no composer: nothing can be written there (before: an empty
 /// box with the model's chip).
 #[test]

@@ -1834,6 +1834,17 @@ const MAKERS: &[Make] = &[
         };
         Action::SessionsInPanes { found: (0..g.rng.below(3)).map(|_| at(g)).collect() }
     },
+    |g| {
+        let stray = |g: &mut Gen| {
+            let (runner, id) = g.session();
+            sessions::Stray { runner, id, group: g.rng.below(3) as u32 + 2, started: g.time() }
+        };
+        Action::SessionStrays { strays: (0..g.rng.below(3)).map(|_| stray(g)).collect() }
+    },
+    |g| {
+        let (runner, id) = g.session();
+        Action::StrayStop { runner, id }
+    },
     |_| Action::TerminalAgentGo,
     |g| {
         let agent = |g: &mut Gen| {
@@ -5688,6 +5699,8 @@ impl Run {
         let kinds_before: Vec<(PaneId, Kind)> = m.panes.iter().map(|p| (p.id, p.kind.clone())).collect();
         // The transcript on, while it hears the mic: its id.
         let mic_before = m.listen.on.as_ref().filter(|on| on.mic).map(|on| on.id.clone());
+        // The strays last read: what a stop may name.
+        let strays_before = m.strays.clone();
         // Empty panes made in a folder of their own (`OpenOwned`), and that folder.
         let empty_before: Vec<(PaneId, String)> =
             m.panes.iter().filter(|p| p.kind == Kind::Empty).filter_map(|p| Some((p.id, p.cwd.clone()?))).collect();
@@ -6918,8 +6931,10 @@ impl Run {
         }
         let user = origin == Origin::User;
         // A web pane opens by the user's ⌘-click on a link alone, or their link menu's Open link.
-        // Or by their ⌘B, or the picker's Web page.
-        let opens = |action: Option<&Action>| matches!(action, Some(Action::LinkOpen { .. }));
+        // Or by their ⌘B, the picker's Web page, or their click on a pull request (#1208).
+        let opens = |action: Option<&Action>| {
+            matches!(action, Some(Action::LinkOpen { .. } | Action::PrOpen { browser: false, .. }))
+        };
         let picked = matches!(action, Action::WebNew { .. } | Action::PickerChoose { .. });
         let link = user && (opens(Some(&action)) || opens(menu_chose.as_ref()) || picked);
         let back = webs(m) <= webs_before + waiting_webs;
@@ -7949,6 +7964,12 @@ impl Run {
                         && matches!(action, Action::RoutineReport { .. } | Action::RoutineRunOpen { .. });
                     let wrote = m.tasks.get(*task).is_some_and(|t| t.routine.is_some() && t.report == Some(*report));
                     ensure!(asked && wrote, "{origin:?}'s {action:?} opened task {task}'s report");
+                }
+                // A process is stopped by the user's Take over alone, of a stray last read, once.
+                Effect::StopStray { group, started } => {
+                    let asked = origin == Origin::User && matches!(action, Action::StrayStop { .. });
+                    let read = strays_before.iter().any(|s| (s.group, s.started) == (*group, *started));
+                    ensure!(asked && read, "{origin:?}'s {action:?} stopped group {group}");
                 }
                 // The hidden sessions' own file: written only for a hide or an unhide.
                 Effect::SaveHiddenSessions { hidden } => {
@@ -8995,6 +9016,7 @@ fn code(sent: &Envelope) -> String {
         "Found",
         "Seen",
         "InPane",
+        "Stray",
         "PaneAgent",
         "Hidden",
         "Link",
@@ -14342,6 +14364,45 @@ fn a_window_picked_at_the_last_tick_overflows_nothing() {
         .sent_by(Origin::User),
         Action::Tick { now: u64::MAX }.sent_by(Origin::Socket),
         Action::PickerChoose { index: Some(0) }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// #1208: the user's click on a pull request opens it in a web pane, as a link's does.
+#[test]
+fn a_users_pr_click_may_open_a_web_pane() {
+    use crate::prs::{Branch, Login, Named, Pr};
+    let pr = Pr {
+        number: 58,
+        title: Some("#x".into()),
+        is_draft: true,
+        head_ref_name: Some("(no branch)".into()),
+        base_ref_name: None,
+        mergeable: None,
+        merge_state_status: None,
+        review_decision: None,
+        status_check_rollup: None,
+        url: Some("https://github.com/o/r/pull/1".into()),
+        head_repository_owner: Some(Login { login: "o".into() }),
+        head_repository: Some(Named { name: "r".into() }),
+        is_cross_repository: false,
+        head_ref_oid: None,
+        state: None,
+    };
+    let branch = Branch {
+        path: "relative".into(),
+        name: "(no branch)".into(),
+        slug: Some("o/r".into()),
+        tracked: false,
+        oid: None,
+        prs: None,
+    };
+    let repo = Repo { name: "app".into(), path: "relative".into(), branch: None, worktrees: vec![] };
+    replay(&[
+        Action::WorktreeFailed { asked: "/code/canvas".into(), fresh: true, taken: true, repos: vec![repo] }
+            .sent_by(Origin::System),
+        Action::SetPrs { repo: "relative".into(), prs: vec![pr], branches: vec![branch] }.sent_by(Origin::User),
+        Action::PrOpen { path: "relative".into(), browser: false }.sent_by(Origin::User),
     ])
     .unwrap();
 }
