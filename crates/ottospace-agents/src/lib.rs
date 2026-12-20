@@ -477,7 +477,7 @@ pub trait Wire: Send + 'static {
 
 /// A running agent CLI: what the shell talks to. `driver::Driver` runs one here; a worker's job
 /// will be another (`docs/ai/remote-workers/plan.md` §1). Dropped, it ends its CLI: the shell's
-/// quit relies on that.
+/// quit relies on that. A worker's asks it to stop if the link is up, else its lease ends it.
 pub trait Process {
     fn send(&self, input: Input) -> io::Result<()>;
     /// Events, in order, ending with `Exited`.
