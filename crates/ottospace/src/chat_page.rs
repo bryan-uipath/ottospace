@@ -124,6 +124,8 @@ pub(crate) struct Sent {
     copy: Option<u64>,
     /// The pasted images on show whose thumbnails were looked for, by id: true, sent.
     thumbs: HashMap<String, bool>,
+    /// The shelf's pictures looked for, by task and piece. Kept: a piece never changes.
+    proof_thumbs: std::collections::HashSet<(ottospace_core::tasks::TaskId, u32)>,
     /// The parts of that copy heard so far (`Ask::Copied`), in order.
     copying: Vec<String>,
     /// How many parts that copy's first said it has.
@@ -288,6 +290,37 @@ fn new_thumbs(thumbs: &mut HashMap<String, bool>, images: &[ottospace_core::task
         thumbs.insert(image.id().to_string(), thumb.is_some());
         if let Some(thumb) = thumb {
             new.insert(image.id().to_string(), json!(thumb));
+        }
+    }
+    (!new.is_empty()).then_some(Value::Object(new))
+}
+
+/// The shelf's pictures (a screenshot, a pair's two) not sent yet, each a `data:` URL by
+/// `<task>:<n>`; one not a picture, or past `MAX_PICTURE`, is drawn as its glyph. None: nothing new.
+fn new_proof_thumbs(
+    sent: &mut std::collections::HashSet<(ottospace_core::tasks::TaskId, u32)>,
+    model: &ottospace_core::Model,
+    task: ottospace_core::tasks::TaskId,
+    shelf: &ottospace_core::chat_page::BriefShelf,
+) -> Option<Value> {
+    use ottospace_core::evidence::Kind;
+    let dir = crate::config::evidence_dir()?.join(task.to_string());
+    let pictures = shelf.tiles.iter().filter(|t| t.kind == Kind::Screenshot);
+    let mut new = serde_json::Map::new();
+    for n in pictures.flat_map(|t| t.before.into_iter().chain([t.n])) {
+        if !sent.insert((task, n)) {
+            continue;
+        }
+        // Its bytes say what it is, as a paste's do: a name is no proof.
+        let thumb = model.evidence.of(task).find(|p| p.n == n).and_then(|p| {
+            let file = dir.join(&p.file);
+            (std::fs::metadata(&file).ok()?.len() <= MAX_PICTURE as u64).then_some(())?;
+            let bytes = std::fs::read(&file).ok()?;
+            let media = crate::conversation::fitting(&bytes, MAX_PICTURE as u64)?;
+            Some(data_url(media.mime(), &bytes))
+        });
+        if let Some(thumb) = thumb {
+            new.insert(format!("{task}:{n}"), json!(thumb));
         }
     }
     (!new.is_empty()).then_some(Value::Object(new))
@@ -819,11 +852,13 @@ impl Workspace {
         // As the native row (`chat_summary`): only while no turn runs, the queue's slot.
         let briefed = self.on(Feature::TaskSummaries) && t.turn.is_none() && t.items().next().is_some();
         let brief = task.filter(|_| briefed).and_then(|id| chat_page::brief(&self.model, id));
+        let handoff = task.and_then(|id| chat_page::handoff(&self.model, id));
         let line = self.agent_line(subject);
         let fact = |name: &str| line.facts.iter().find(|(of, _)| *of == name).map(|(_, value)| value.clone());
         let mode = fact("Mode").and_then(|mode| ottospace_core::talk::unasked(&mode)).map(str::to_string);
         let (restart, unset) = (self.model.restart_offered(subject), self.model.restart_unset(subject));
-        let offer = (restart || unset).then_some(chat_page::Offer { restart, unset });
+        let (resume, resuming) = (self.model.resume_offered(subject), self.model.resuming(subject));
+        let offer = (restart || unset).then_some(chat_page::Offer { restart, unset, resume, resuming });
         let unread = (t.unread_lines() > 0).then(|| {
             let kinds: Vec<String> =
                 t.unread.iter().map(|(kind, n)| format!("{} × {n}", ottospace_core::transcript::clean(kind))).collect();
@@ -846,6 +881,7 @@ impl Workspace {
             chips,
             queue: chat_page::queue(&self.model, chat),
             brief,
+            handoff,
             images: chat.images.iter().map(|image| image.id().to_string()).collect(),
             model: fact("Model").map(|on| self.model.model_chip(subject, &on)),
             switch: !self.model.talk_models(subject).is_empty(),
@@ -1058,6 +1094,12 @@ impl Workspace {
         };
         if let Some(thumbs) = new_thumbs(&mut sent.thumbs, images) {
             patch["thumbs"] = thumbs;
+        }
+        let shelf = view.foot.as_ref().and_then(|foot| foot.brief.as_ref()).and_then(|b| b.shelf.as_ref());
+        if let (Some(task), Some(shelf)) = (subject.task(), shelf)
+            && let Some(thumbs) = new_proof_thumbs(&mut sent.proof_thumbs, &self.model, task, shelf)
+        {
+            patch["proof_thumbs"] = thumbs;
         }
         if sent.head != head_text {
             patch["head"] = head_json;
@@ -1565,11 +1607,22 @@ impl Workspace {
                     self.dispatch(Action::Brief { id, does }, Origin::User, window, cx);
                 }
             }
+            Ask::Handoff => {
+                if let Some(id) = task {
+                    self.dispatch(Action::HandoffFold { id }, Origin::User, window, cx);
+                }
+            }
             Ask::Mic => self.dictate_toggle(window, cx),
             Ask::Comment => self.error = self.comment_start(Origin::User, true, window, cx).err(),
             Ask::Model => self.open_row_menu(MenuOf::Model(subject.clone()), false, window, cx),
             Ask::Start => drop(self.dispatch(Action::TalkStart, Origin::User, window, cx)),
             Ask::Offer("offer-restart") => drop(self.dispatch(Action::TalkRestart, Origin::User, window, cx)),
+            Ask::Offer("offer-resume") => {
+                drop(self.dispatch(Action::TalkResume { on: true }, Origin::User, window, cx))
+            }
+            Ask::Offer("offer-resume-cancel") => {
+                drop(self.dispatch(Action::TalkResume { on: false }, Origin::User, window, cx))
+            }
             Ask::Offer(_) => {}
             Ask::Keys => drop(self.dispatch(Action::TalkKeys { on: true }, Origin::User, window, cx)),
             Ask::ImageRemove(id) => drop(self.dispatch(Action::ImageRemove { id }, Origin::User, window, cx)),
@@ -1765,7 +1818,12 @@ pub(crate) fn snapshot(on: bool, sent: &Sent, origin: [f32; 2]) -> Value {
             "editing": foot.editing.is_some(),
             "queued": foot.queue.as_ref().map_or(0, |queue| queue.rows.len()),
             "send_now": foot.queue.as_ref().is_some_and(|queue| queue.now.is_some()),
-            "brief": foot.brief.as_ref().map(|brief| json!({ "state": brief.state, "open": brief.open, "needs": brief.needs })),
+            "brief": foot.brief.as_ref().map(|brief| json!({
+                "state": brief.state, "open": brief.open, "needs": brief.needs,
+                "shelf": brief.shelf.as_ref().map(crate::conversation::shelf_json),
+            })),
+            // Never its words: whose, how many it replaced, open.
+            "handoff": foot.handoff.as_ref().map(|h| json!({ "runner": h.runner, "replaced": h.replaced, "open": h.open })),
             "ghost": foot.ghost,
             "unread": foot.unread.as_ref().map(|(n, _)| *n),
             "unread_open": foot.unread_open,

@@ -373,6 +373,11 @@ pub fn age(then: u64, now: u64) -> String {
     }
 }
 
+/// An age as a card says it: `3h ago`, but `now`.
+pub fn ago(age: String) -> String {
+    if age == "now" { age } else { format!("{age} ago") }
+}
+
 /// A worktree made for a task (`Task::made`): of the repository at `repo`, on `branch`, at `path`
 /// (as git listed it), asked for at `asked`. `removed`: its Done removed it; the branch stays.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

@@ -177,7 +177,6 @@ function replyWith(overlay: unknown): Record<string, unknown> {
     history_usage: null,
     agents_bar: { on: false, rows: [] },
     changes_bar: {
-      on: false,
       checkout: false,
       pr: false,
       branch: null,
@@ -301,7 +300,13 @@ function replyWith(overlay: unknown): Record<string, unknown> {
           editing: false,
           queued: 2,
           send_now: true,
-          brief: { state: "ready", open: false, needs: true },
+          brief: {
+            state: "ready",
+            open: false,
+            needs: true,
+            shelf: { tiles: [{ n: 2, before: 1, kind: "screenshot", failing: false }], snippet: null, stale: 1 },
+          },
+          handoff: null,
           ghost: false,
           unread: null,
           unread_open: false,
@@ -392,6 +397,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
             },
             working: { verb: "Pondering…", shimmer: false, tokens: 4200 },
             summary: null,
+            handoff: null,
             btw: { offered: true, open: true, keys: false, asked: 2, answered: 1, synthetic: 0, failed: 0, waiting: true },
             asked_tags: 1,
             context: { items: 3, via: "server", tools: 7, briefed: false, folder: true, open: false },
@@ -406,8 +412,10 @@ function replyWith(overlay: unknown): Record<string, unknown> {
         snooze: true,
         restart: false,
         unset: false,
+        resume: null,
+        resuming: null,
         tip: "I'm done: stop the agent, finish the task (⌘↵)",
-        rects: { done: [44, 0, 50, 20], snooze: [0, 0, 40, 20], offer_restart: null },
+        rects: { done: [44, 0, 50, 20], snooze: [0, 0, 40, 20], offer_restart: null, offer_resume: null, offer_resume_cancel: null },
       },
     },
     frame: { number: 3, seq: 2, drawn: 2, waited_ms: 0, window: 41 },
@@ -470,9 +478,9 @@ test("the field of each owner parses", () => {
 test("a web pane parses: never a URL", () => {
   const reply = replyWith(null);
   const state = reply.state as Record<string, unknown>;
-  const parsed = snapshot({ ...reply, state: { ...state, features: ["routines", "place_box", "side_questions"], panes: [{ id: 1, kind: { type: "web" } }] } });
+  const parsed = snapshot({ ...reply, state: { ...state, features: ["place_box", "side_questions"], panes: [{ id: 1, kind: { type: "web" } }] } });
   assert.deepEqual(parsed.state.panes[0]?.kind, { type: "web" });
-  assert.deepEqual(parsed.state.features, ["routines", "place_box", "side_questions"]);
+  assert.deepEqual(parsed.state.features, ["place_box", "side_questions"]);
 });
 
 test("an inspector pane parses: the pane it reads", () => {

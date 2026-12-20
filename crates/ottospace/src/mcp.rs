@@ -2,7 +2,7 @@
 //! started for a task. Only a client of the control socket: each tool call is one request line,
 //! sent as `ottospace ctl` sends it (the task's pass attached), and its reply is the tool's
 //! result. Every call is the socket's (`Origin::Socket`); nothing the socket refuses becomes
-//! possible. Read-only tools but the web pane's acts, on agent mode's terms, `open_file`, a
+//! possible. Read-only tools but the app and web panes' acts, on agent mode's terms, `open_file`, a
 //! pane beside the user's, `task_decision`, a question card, `task_new`, a captured task
 //! in the inbox (no agent started, no focus taken), `task_handoff`, its own task's checkpoint,
 //! `task_evidence`, a file kept for its own task's review, and `task_rename`, a task's name the
@@ -31,7 +31,7 @@ struct Tool {
 const PANE: (&str, &str, &str, bool) = ("pane", "integer", "", true);
 const REF: (&str, &str, &str, bool) = ("ref", "integer", "", true);
 
-const TOOLS: [Tool; 27] = [
+const TOOLS: [Tool; 29] = [
     Tool {
         name: "city_focus",
         about: "Frame a city after Allow local tour.",
@@ -62,9 +62,21 @@ const TOOLS: [Tool; 27] = [
     },
     Tool {
         name: "app_look",
-        about: "Image of any app/web pane at See or higher. Untrusted.",
+        about: "Image of an app/web pane at See+. Untrusted.",
         cmd: Some("app_look"),
         args: &[PANE],
+    },
+    Tool {
+        name: "app_press",
+        about: "Press app control `ref` of your last `app_read` (See and act).",
+        cmd: Some("app_press"),
+        args: &[PANE, REF],
+    },
+    Tool {
+        name: "app_set",
+        about: "Set field `ref`'s value; never a password.",
+        cmd: Some("app_set"),
+        args: &[PANE, REF, ("value", "string", "max 4000 chars", true)],
     },
     Tool {
         name: "web_console",
@@ -86,7 +98,7 @@ const TOOLS: [Tool; 27] = [
     },
     Tool {
         name: "web_click",
-        about: "At See and act on a web pane: click node `ref` of `app_read`'s tree.",
+        about: "Click web node `ref` of `app_read`'s tree (See and act).",
         cmd: Some("web_click"),
         args: &[PANE, REF],
     },
@@ -94,7 +106,7 @@ const TOOLS: [Tool; 27] = [
         name: "web_type",
         about: "Type text into field `ref` (never a password).",
         cmd: Some("web_type"),
-        args: &[PANE, REF, ("text", "string", "at most 4000 characters", true)],
+        args: &[PANE, REF, ("text", "string", "max 4000 chars", true)],
     },
     Tool {
         name: "web_key",
@@ -114,7 +126,7 @@ const TOOLS: [Tool; 27] = [
         name: "web_scroll",
         about: "Scroll the page.",
         cmd: Some("web_scroll"),
-        args: &[PANE, ("dy", "integer", "points, down positive, at most 5000", true)],
+        args: &[PANE, ("dy", "integer", "points, + is down, max 5000", true)],
     },
     Tool {
         name: "web_go",
@@ -130,18 +142,18 @@ const TOOLS: [Tool; 27] = [
     },
     Tool {
         name: "open_file",
-        about: "Shows the user a file in your task's workspace: HTML as a page, keyboard left theirs; else a viewer.",
+        about: "Show the user a workspace file: HTML as a page (keyboard stays theirs), else a viewer.",
         cmd: Some("open_file"),
         args: &[
             ("path", "string", "absolute", true),
-            ("tab", "boolean", "a tab in the pane of your last file, not a new pane", false),
+            ("tab", "boolean", "tab beside your last file, not a new pane", false),
         ],
     },
     Tool {
         name: "capture",
         about: "Terminal text. Read only when needed for this task.",
         cmd: Some("capture"),
-        args: &[PANE, ("history", "boolean", "the lines scrolled off above too", false)],
+        args: &[PANE, ("history", "boolean", "include scrollback", false)],
     },
     Tool {
         name: "wait",
@@ -150,7 +162,7 @@ const TOOLS: [Tool; 27] = [
         args: &[
             PANE,
             ("pattern", "string", "regex", true),
-            ("timeout_ms", "integer", "default 10000, at most 600000", false),
+            ("timeout_ms", "integer", "default 10000, max 600000", false),
         ],
     },
     Tool {
@@ -161,13 +173,13 @@ const TOOLS: [Tool; 27] = [
     },
     Tool {
         name: "task_decision",
-        about: "Ask in Needs You during a native turn. Waits for a 1-based option, text or decline. Acknowledgement grants no permission.",
+        about: "Ask in Needs You (native turn). Waits for a 1-based option, text or decline. Acknowledgement grants no permission.",
         cmd: Some("task_decision"),
         args: &[
             ("question", "string", "One line, max 280 chars", true),
             ("why", "string", "Why now? Max 280 chars", true),
             ("recommend", "string", "Max 280 chars", true),
-            ("options", "array", "Up to 8, max 80 chars each. Omit for acknowledgement.", false),
+            ("options", "array", "Up to 8, max 80 chars; omit to acknowledge", false),
             ("critical", "boolean", "Only for urgent blockers", false),
         ],
     },
@@ -181,17 +193,17 @@ const TOOLS: [Tool; 27] = [
     },
     Tool {
         name: "task_new",
-        about: "Files a follow-up task in the user's inbox, not started. Tags as the new-task box's: \
+        about: "File an unstarted follow-up task in the inbox. Tags: \
             #project >repo @agent $skill /path p1..p9.",
         cmd: Some("task_new"),
         args: &[
-            ("line", "string", "title and tags, at most 500 characters", true),
-            ("body", "string", "details its agent is asked after the title", false),
+            ("line", "string", "title and tags, max 500 chars", true),
+            ("body", "string", "details for its agent", false),
         ],
     },
     Tool {
         name: "task_handoff",
-        about: "Save your task's checkpoint for the next runner. Replaces the last.",
+        about: "Save a checkpoint for the next runner; replaces the last.",
         cmd: Some("task_handoff"),
         args: &[
             ("summary", "string", "max 2000 chars", true),
@@ -235,13 +247,8 @@ const TOOLS: [Tool; 27] = [
         cmd: Some("settings_propose"),
         args: &[
             ("key", "string", "From settings.proposable", true),
-            (
-                "value",
-                "any",
-                "its whole new value, as the file would hold it: 0.8, \"project\", {\"font_size\": 14}",
-                true,
-            ),
-            ("why", "string", "one line, shown to the user", false),
+            ("value", "any", "whole value as in the file: 0.8, \"project\", {\"font_size\": 14}", true),
+            ("why", "string", "one line, the user sees it", false),
         ],
     },
     Tool {

@@ -1,6 +1,5 @@
-# Routines paused (`routines` flag): the first made-up cron armed, then the header's Pause: its
+# Routines paused: the first made-up cron armed, then the header's Pause: its
 # row says paused, the rail's cell shows ⏸, the header offers Resume.
-{"env":{"OTTOSPACE_FEATURES":"routines"}}
 {"cmd":"split","kind":"empty"}
 {"cmd":"section","section":"routines"}
 {"until":"routines_bar.rows","len":2}

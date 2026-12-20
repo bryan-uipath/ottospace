@@ -454,6 +454,7 @@ impl Workspace {
         let brief = |does| task.map(|id| Action::Brief { id, does });
         let briefed = match (kind, name) {
             ("talk", "brief-toggle") => brief(ottospace_core::summary::Act::Toggle),
+            ("talk", "handoff-toggle") => task.map(|id| Action::HandoffFold { id }),
             ("talk", "brief-copy") => brief(ottospace_core::summary::Act::Copy),
             ("talk", "brief-refresh") => brief(ottospace_core::summary::Act::Refresh),
             ("talk", link) if let Some(n) = link.strip_prefix("suggest:") => {
@@ -607,6 +608,8 @@ impl Workspace {
                 return true;
             }
             ("talk", "offer-restart", _) => Action::TalkRestart,
+            ("talk", "offer-resume", _) => Action::TalkResume { on: true },
+            ("talk", "offer-resume-cancel", _) => Action::TalkResume { on: false },
             ("talk", "chat-btw", _) => Action::BtwOpen,
             ("talk", "btw-close", _) => Action::BtwClose,
             ("talk", "btw-input", _) => Action::BtwKeys { on: true },

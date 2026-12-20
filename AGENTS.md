@@ -190,8 +190,8 @@ Design note: `docs/ai/attention/plan.md`.
   (`Effect::OpenFileInBrowser`); a test run opens none.
 - Feature flags (`ottospace-core/src/features.rs`) are off in an E2E run, a preview one too, unless its
   `settings.json` turns one on. A test
-  of a feature behind one names it: `OTTOSPACE_FEATURES=routines,ax_mode` (read only under
-  `OTTOSPACE_E2E`; it wins over `settings.json`), `ROUTINES` in `e2e.rs`. In
+  of a feature behind one names it: `OTTOSPACE_FEATURES=place_box,task_names` (read only under
+  `OTTOSPACE_E2E`; it wins over `settings.json`), `SKILLS` in `e2e.rs`. In
   the core's unit tests every flag is on (`Model::default`); a test of one off sends
   `SetFeatures`. A new action names its feature in `Action::feature`.
 - Requests and fields that answer only under `OTTOSPACE_E2E`, by one gate (`control::test_refusal`).
@@ -270,7 +270,7 @@ Design note: `docs/ai/attention/plan.md`.
     `city-under` shot: text over the city); `"pane": null` ends it. Outside a test run the city
     behind panes is not built.
   - `comment_fixture` (`"windows"`: each `id`, `frame`, `app`, `title`, `tree`, frontmost first): the
-    windows on screen comment mode (`comment_anywhere`) finds, as if listed and read (a test run reads
+    windows on screen comment mode finds, as if listed and read (a test run reads
     none), and `comment_input` (`"input"`: `{"at": [x, y]}`, `{"key": "up"}`, `{"click": "left"}`) the
     user's pointer, keys and clicks over its overlay (a test run opens none). Outside a test run only
     the user points at a window.
@@ -450,7 +450,7 @@ Design note: `docs/ai/attention/plan.md`.
   device's `POST say`: given the fenced words, context and candidates on its stdin
   (`Model::remote_say_input`), it prints one decision's line of JSON. A test run that names none
   routes nothing: never the user's `claude`. `OTTOSPACE_SAY_WARM=<program>` stands for the router
-  kept between says (`say_warm` flag): each line it reads (a say, as JSON) it answers with a
+  kept between says: each line it reads (a say, as JSON) it answers with a
   `{"type":"result","result":"<the decision>"}` line; `OTTOSPACE_BRIEFER_MODEL` names the dispatcher's model. With none, a test run keeps no router.
 - `OTTOSPACE_LISTEN_FIXTURE=<file.jsonl>` (read only under `OTTOSPACE_E2E`) is a transcript's sound:
   timed lines (`{"after_ms":300,"from":"them","text":"made-up words","final":true}`) replayed as
@@ -470,7 +470,7 @@ Design note: `docs/ai/attention/plan.md`.
   once granted, finds no window. In an app-window run (`OTTOSPACE_HOST_ONLY`, no user to grant a
   level) `ax_tree` reads the canary's pane as before. See `docs/ai/agent-mode.md`.
 - `ax_mode_fixture` (`"pane"`, `"already"`, `"filled"`): an `app_fixture` pane as an Electron app's,
-  of a made-up process, for the extended accessibility mode (`ax_mode` flag): its mode on already or
+  of a made-up process, for the extended accessibility mode: its mode on already or
   not, its tree filling after a write or not; nothing is written to any app. The state's
   `counts.ax_mode_ons` and `counts.ax_mode_offs` count the writes asked for, and `ax_mode_rects`
   (null outside a test run) where each pane's accessibility icon was drawn. In an app-window run
@@ -550,7 +550,8 @@ Design note: `docs/ai/attention/plan.md`.
   is not caught: make `pub(crate)` what only its own crate uses. `#[allow(dead_code)]` only with a one-line
   reason; a machete false positive goes in `[package.metadata.cargo-machete] ignored`, with one.
 - `.github/workflows/reliability.yml`, nightly and by hand: `cargo e2e` and `cargo e2e-apps` five
-  times each, tallied; the nightly run keeps the issue "Flaky tests", one of its own (never one a
+  times each, tallied; each `cargo e2e` run a job on its own runner (a VM loses its GPU about 2 h
+  in), their folders tallied together; `cargo e2e-apps`' runs on one. The nightly run keeps the issue "Flaky tests", one of its own (never one a
   person opened; `issues: write` on that job only); a run by hand writes its body to the summary
   only. Never on pull requests.
 - A change that touches only `docs/`, `site/`, `README.md`, `AGENTS.md` or `LICENSE` runs no

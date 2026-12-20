@@ -67,6 +67,8 @@ export interface NativeChat {
   working: ChatWorking | null;
   /** The summary row under a task's transcript while it needs you for a reply (`task_summaries`), else null. Never its words. */
   summary: ChatSummary | null;
+  /** The task's handoff card (`task_handoff`), else null. Never its words. */
+  handoff: ChatHandoff | null;
   /** The user's selection in the transcript, never its text. */
   selection: ChatSelection;
   btw: Btw;
@@ -83,6 +85,13 @@ export interface ChatWorking {
   tokens: number | null;
 }
 
+/** A handoff card: whose runner saved it, how many it replaced, whether the user opened it. */
+export interface ChatHandoff {
+  runner: string | null;
+  replaced: number;
+  open: boolean;
+}
+
 /** The summary row: on its way, read, or none coming (a failed answer); its checked links' kinds. */
 export interface ChatSummary {
   state: "pending" | "ready" | "failed";
@@ -93,6 +102,15 @@ export interface ChatSummary {
   links: number;
   /** Its suggested reply while the composer is empty (`suggested_reply`), else null. Never its words. */
   suggestion: ChatSuggestion | null;
+  /** The agent's proof drawn on it (`task_evidence`), once checked; null with none. Never its words. */
+  shelf: ProofShelf | null;
+}
+
+/** A brief's proof shelf: its tiles (a failing run first; a pair's after, `before` its before), its snippet, the stale count. */
+export interface ProofShelf {
+  tiles: { n: number; before: number | null; kind: EvidenceKind; failing: boolean }[];
+  snippet: number | null;
+  stale: number;
 }
 
 /** Ghost text ⇥ takes, or chips ⌥1–3 take: how many, and which is recommended. */
@@ -195,23 +213,16 @@ export type Dir = "left" | "right" | "up" | "down";
 export type Section = "tasks" | "repos" | "marks" | "calendar" | "projects" | "agents" | "routines" | "skills" | "changes" | "history";
 /** A feature flag (`features` in `settings.json`). Off, its requests answer "feature off: <name>". */
 export type Feature =
-  | "ax_mode"
-  | "comment_anywhere"
   | "task_names"
   | "pane_tabs"
   | "task_summaries"
-  | "routines"
   | "place_box"
-  | "skills"
   | "suggested_reply"
-  | "changes"
-  | "diff_comments"
   | "side_questions"
   | "whisper"
   | "parakeet"
   | "agents"
   | "later"
-  | "say_warm"
   | "cookie_import"
   | "history"
   | "curtain";
@@ -1252,7 +1263,9 @@ export interface ChatPageFoot {
   queued: number;
   send_now: boolean;
   /** `state`: `ready`, `pending`, `stale` or `failed`; `needs`: it needs the user. */
-  brief: { state: string; open: boolean; needs: boolean } | null;
+  brief: { state: string; open: boolean; needs: boolean; shelf: ProofShelf | null } | null;
+  /** The handoff card; null with none. Never its words. */
+  handoff: ChatHandoff | null;
   ghost: boolean;
   /** Lines no rule reads: how many; null with none. Their kinds open under it (`unread_open`). */
   unread: number | null;
@@ -1318,9 +1331,9 @@ export interface ProjectsBar {
   rows: ProjectRow[];
 }
 
-/** The Routines section (flag `routines`). Never a routine's name, file or model. */
+/** The Routines section. Never a routine's name, file or model. */
 export interface RoutinesBar {
-  /** There is a routines folder and the flag is on. */
+  /** There is a routines folder. */
   on: boolean;
   /** Pause all: no routine fires; runs at work go on. */
   paused: boolean;
@@ -1430,8 +1443,6 @@ export interface AgentRow {
 }
 
 export interface ChangesBar {
-  /** The `changes` flag is on. */
-  on: boolean;
   /** The workspace on show has a checkout Repos lists. */
   checkout: boolean;
   /** Its branch has a pull request. */
@@ -1978,12 +1989,18 @@ export interface Finish {
   restart: boolean;
   /** "Hit a usage limit · Set account_switch …" shows: a turn failed on the account's limit and no `account_switch` names its runner. */
   unset: boolean;
+  /** "Resume at …" shows: when the refusing window resets (ms since 1970), by the agent's last usage reading. */
+  resume: number | null;
+  /** The user chose Resume: when `continue` is sent (the reset and a minute), until then or a Cancel. */
+  resuming: number | null;
   /** Done's tip: what Done does with the task's worktree ("… · Removes worktree fix-login, unless it has changes"); null for a session. */
   tip: string | null;
   rects: {
     done: Rect | null;
     snooze: Rect | null;
     offer_restart: Rect | null;
+    offer_resume: Rect | null;
+    offer_resume_cancel: Rect | null;
   };
 }
 
@@ -2182,12 +2199,12 @@ export interface Model {
   /** Agent mode: each app pane's level and the task it is given to. Only the user sets a level. */
   agent_mode: AgentMode;
   /**
-   * Each app's extended accessibility mode ottospace has a reason for (`ax_mode` flag): who has it
+   * Each app's extended accessibility mode ottospace has a reason for: who has it
    * on and why. No text of any app.
    */
   ax_mode: AxMode;
   /**
-   * Comment mode (`comment_anywhere` flag), while on: the block a click would take (its window,
+   * Comment mode, while on: the block a click would take (its window,
    * frame in global points and role, never its text) and whether the window's tree is being read.
    */
   comment: Comment | null;
@@ -3621,7 +3638,7 @@ export interface AxNode {
   frame?: Frame;
   enabled?: boolean;
   actions?: string[];
-  /** A web page's node: what `webClick` and `webType` name it by. */
+  /** What an act names the node by: a web page's (`webClick`, `webType`), or an app's control (`appPress`, `appSet`). */
   ref?: number;
   children?: AxNode[];
   /** A test fixture's only (`inspectorFixture`): `ax_tree` never returns these. */
@@ -3645,6 +3662,14 @@ export interface AppReadReply {
   window: Frame;
   millis: number;
   captured: Untrusted & { count: number; truncated: Truncated; tree: AxNode; url?: string };
+}
+
+/** `appPress`, `appSet`: what was done. */
+export interface AppActReply {
+  ok: true;
+  pane: PaneId;
+  task: TaskId;
+  done: "press" | "set";
 }
 
 /** `webClick`, `webType`, `webKey`, `webScroll`, `webGo`: what was done. */

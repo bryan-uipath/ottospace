@@ -9,6 +9,7 @@ import {
   appLookReply,
   appReadReply,
   webActReply,
+  appActReply,
   webConsoleReply,
   webWaitReply,
   webOpenReply,
@@ -53,6 +54,7 @@ import type {
   InspectorFixtureArgs,
   AppLookReply,
   WebActReply,
+  AppActReply,
   WebConsoleReply,
   WebWaitArgs,
   WebWaitReply,
@@ -654,6 +656,14 @@ export class Client {
   /** A picture of an app pane, on `appRead`'s terms: the path of a PNG only the user can read. */
   async appLook(args: { pane: number }): Promise<AppLookReply> {
     return appLookReply(await this.send({ cmd: "app_look", ...args }));
+  }
+  /** At See and act on an app pane, for any task's pass: `AXPress` on control `ref` of its last `appRead`. */
+  async appPress(args: { pane: number; ref: number }): Promise<AppActReply> {
+    return appActReply(await this.send({ cmd: "app_press", ...args }));
+  }
+  /** Text field `ref`'s value set (at most 4000 characters; never a password field), no focus or key. */
+  async appSet(args: { pane: number; ref: number; value: string }): Promise<AppActReply> {
+    return appActReply(await this.send({ cmd: "app_set", ...args }));
   }
   /** At See and act on a web pane, for any task's pass: a click on the node `ref` of `appRead`'s tree. */
   async webClick(args: { pane: number; ref: number }): Promise<WebActReply> {

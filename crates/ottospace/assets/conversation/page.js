@@ -11,6 +11,13 @@
   const SPIN = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏";
   // No account_switch: how to get Try another account (`finish::UNSET`).
   const UNSET = "Set account_switch in settings.json to try another account";
+  // A resume's local time, as the native line's (`finish::resume_time`): 16:41, or Mon 16 Nov 16:41.
+  const when = ms => {
+    const d = new Date(ms), pad = n => String(n).padStart(2, "0"), hm = pad(d.getHours()) + ":" + pad(d.getMinutes());
+    if (d.toDateString() === new Date().toDateString()) return hm;
+    const day = d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" }).replace(",", "");
+    return day + " " + hm;
+  };
   // Braille cell with n dots lit, filled column by column (1,2,3,7 then 4,5,6,8): the mockup's.
   const BITS = [0x01, 0x02, 0x04, 0x40, 0x08, 0x10, 0x20, 0x80];
   const cells = n => { let out = ""; for (; n > 0; n -= 8) out += String.fromCharCode(0x2800 + BITS.slice(0, Math.min(n, 8)).reduce((a, b) => a | b, 0)); return out; };
@@ -26,6 +33,8 @@
   let footSerial = 0;
   // Each pasted image's thumbnail (a `data:` URL), by id: sent once.
   const thumbs = new Map();
+  // The shelf's pictures (a `data:` URL), by `<task>:<n>`: sent once, never changed.
+  const proofThumbs = new Map();
   // The row the user's click opened or closed, and where it was: kept in place after the redraw.
   let anchor = null;
   // Groups the user opened or closed, drawn so at once (each closed group's calls are here), by
@@ -545,6 +554,40 @@
 
   const KIND_ICON = { pr: "pr", issue: "ticket", ticket: "ticket", url: "web" };
 
+  // The brief's proof: its tiles (a pair's two pictures, a run's counts), its snippet, how many
+  // went stale. A click opens a piece beside, as the native drawer's.
+  function shelf(s) {
+    const w = el("div", "shelf");
+    const tiles = el("div", "tiles");
+    const face = (n, cap, glyph, cls) => {
+      const f = ctl(el("span", "face"), "talk:proof:" + n);
+      f.dataset.brief = "proof"; f.dataset.n = n;
+      if (glyph) f.appendChild(el("span", "glyph" + (cls ? " " + cls : ""), glyph));
+      else if (proofThumbs.has(s.task + ":" + n)) { const i = el("img"); i.src = proofThumbs.get(s.task + ":" + n); i.alt = ""; f.appendChild(i); }
+      else f.appendChild(el("span", "glyph", "▣"));
+      f.appendChild(el("span", "cap", cap));
+      return f;
+    };
+    s.tiles.forEach(t => {
+      const tile = el("div", "tile" + (t.failing ? " failing" : ""));
+      const faces = el("div", "faces");
+      // A video has no picture here: its glyph, a pair's too.
+      const play = t.kind === "demo" ? "▶" : null;
+      if (t.before != null) { faces.appendChild(face(t.before, "before", play)); faces.appendChild(face(t.n, "after", play)); }
+      else if (t.kind === "tests") faces.appendChild(face(t.n, "tests", t.verdict || t.glyph, !t.verdict ? null : t.failing ? "fail" : "pass"));
+      else if (t.kind === "demo") faces.appendChild(face(t.n, "demo", "▶"));
+      else if (t.kind === "html") faces.appendChild(face(t.n, "page", "▤"));
+      else faces.appendChild(face(t.n, "screenshot"));
+      tile.appendChild(faces);
+      tile.appendChild(el("div", "label", t.label));
+      tiles.appendChild(tile);
+    });
+    w.appendChild(tiles);
+    if (s.snippet) w.appendChild(el("pre", "snippet", s.snippet.text));
+    if (s.stale) w.appendChild(el("div", "stale", "◌ " + (s.stale === 1 ? "1 piece of proof is" : s.stale + " pieces of proof are") + " of older code"));
+    return w;
+  }
+
   // The brief's readout: one LED, its words; open unless the user folded it, its fields and links.
   function brief(b) {
     const slot = el("div", "briefslot");
@@ -575,6 +618,8 @@
       r.classList.add("still");
     }
     r.appendChild(txt);
+    // Folded, its proof as glyphs after its words: `◧ ✓812 ▤`.
+    if (!b.open && b.shelf && b.shelf.glyphs) r.appendChild(el("span", "glyphs", b.shelf.glyphs));
     r.appendChild(el("span", "chev", chev));
     box.appendChild(r);
     if (b.open) {
@@ -582,6 +627,7 @@
       const field = (k, v, cls) => { body.appendChild(el("span", "k", k)); body.appendChild(el("span", "v" + (cls ? " " + cls : ""), v)); };
       if (b.next) field("Next", b.next);
       if (b.needs_you) field("Needs you", b.needs_you, "need");
+      if (b.shelf) body.appendChild(shelf(b.shelf));
       const f = el("div", "brief-foot");
       b.links.forEach((l, n) => {
         if (!l.linked) { const a = el("span", "art plain", l.label); a.title = "Not a checked link: drawn as text"; f.appendChild(a); return; }
@@ -598,6 +644,39 @@
         f.appendChild(copy); f.appendChild(again);
       }
       body.appendChild(f);
+      box.appendChild(body);
+    }
+    slot.appendChild(box);
+    return slot;
+  }
+
+  // The task's handoff (`task_handoff`): folded to one row unless the user opened it. Another
+  // agent's words: text nodes only, never markup.
+  function handoff(h) {
+    const slot = el("div", "briefslot handoffslot");
+    const box = el("div", "brief handoff" + (h.open ? " open" : ""));
+    const r = el("div", "brief-row");
+    ctl(r, "talk:handoff-toggle"); r.dataset.act = "handoff";
+    r.title = "Saved by the task's agent for the next runner";
+    r.appendChild(el("span", "led idle"));
+    r.appendChild(el("span", "lbl", "Handoff"));
+    const said = [h.runner, h.when].concat(h.replaced ? ["replaced " + h.replaced] : []).filter(Boolean);
+    const txt = el("span", "txt", said.join(" · "));
+    if (!h.open) txt.appendChild(el("i", null, " · " + h.summary.split("\n")[0]));
+    r.appendChild(txt);
+    r.appendChild(el("span", "chev", h.open ? "▾" : "▴"));
+    box.appendChild(r);
+    if (h.open) {
+      const body = el("div", "brief-body");
+      const field = (k, v) => { body.appendChild(el("span", "k", k)); body.appendChild(v); };
+      field("Summary", el("span", "v pre", h.summary));
+      const list = (k, items) => {
+        if (!items.length) return;
+        const v = el("span", "v");
+        items.forEach((item) => v.appendChild(el("div", null, item)));
+        field(k, v);
+      };
+      list("Decisions", h.decisions); list("Open", h.left); list("Verify", h.verify); list("Files", h.files);
       box.appendChild(body);
     }
     slot.appendChild(box);
@@ -809,9 +888,16 @@
     const d = el("div", "offerline");
     const link = (cls, text, name, act) => { const a = ctl(el("a", cls, text), "talk:" + name); a.dataset.offer = act; return a; };
     const o = f.offer;
-    if (o && o.restart) { d.appendChild(document.createTextNode("Hit a usage limit")); d.appendChild(document.createTextNode("·")); d.appendChild(link("again", "Try another account", "offer-restart", "restart")); }
     // Spans, not text nodes: adjacent text is one flex item, with no gap between.
-    if (o && o.unset) for (const t of ["Hit a usage limit", "·", UNSET]) d.appendChild(el("span", "", t));
+    const say = t => d.appendChild(el("span", "", t));
+    if (o) {
+      say("Hit a usage limit");
+      if (o.resume != null) { say("·"); d.appendChild(link("again", "Resume at " + when(o.resume), "offer-resume", "resume")); }
+      if (o.resuming != null) { say("·"); say("Resumes at " + when(o.resuming)); d.appendChild(link("again", "Cancel", "offer-resume-cancel", "resume-cancel")); }
+      say("·");
+      if (o.restart) d.appendChild(link("again", "Try another account", "offer-restart", "restart"));
+      else say(UNSET);
+    }
     if (f.unread) {
       const u = ctl(el("span", "unread", "? " + f.unread[0]), "talk:chat-unread"); u.title = f.unread[1]; u.dataset.act = "unread"; d.appendChild(u);
       if (f.unread_open) d.appendChild(el("span", "kinds", f.unread[1]));
@@ -824,10 +910,13 @@
     composer = f;
     const was = foot.querySelector(".field .text"), top = was ? was.scrollTop : 0;
     const req = foot.querySelector(".c8-req"), reqTop = req ? req.scrollTop : 0;
+    const hand = foot.querySelector(".handoff"), handTop = hand ? hand.scrollTop : 0;
     foot.textContent = "";
     if (!f) return;
     const o = offer(f);
     if (o) foot.appendChild(o);
+    // Its scroll kept across redraws: a key in the draft keeps Verify in view.
+    if (f.handoff) { foot.appendChild(handoff(f.handoff)); const h = foot.querySelector(".handoff"); if (h) h.scrollTop = handTop; }
     if (f.brief) foot.appendChild(brief(f.brief));
     // A card docks over the composer, in the queue's and brief's slot: the composer never moves.
     if (card) { foot.appendChild(cardEl(card)); const r = foot.querySelector(".c8-req"); if (r) r.scrollTop = reqTop; }
@@ -1341,13 +1430,14 @@
       if (stream.lastElementChild !== saidEl) stream.appendChild(saidEl);
     }
     for (const [id, src] of Object.entries(patch.thumbs || {})) thumbs.set(id, src);
+    for (const [id, src] of Object.entries(patch.proof_thumbs || {})) proofThumbs.set(id, src);
     // A removed image's thumbnail forgotten, as the app forgets it.
     if ("foot" in patch) for (const id of thumbs.keys()) if (!(patch.foot && patch.foot.images.includes(id))) thumbs.delete(id);
     if ("card" in patch) card = patch.card;
     if ("ask" in patch) ask = patch.ask;
     if ("menu" in patch) menu = patch.menu;
     if ("foot" in patch) drawFoot(patch.foot);
-    else if ("card" in patch) drawFoot(composer);
+    else if ("card" in patch || patch.proof_thumbs) drawFoot(composer);
     if ("head" in patch) drawHead(patch.head);
     const anchored = kept && rows.get(anchor.id);
     if (anchored) scroll.scrollTop += anchored.el.getBoundingClientRect().top - was;

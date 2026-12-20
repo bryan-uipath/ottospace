@@ -427,6 +427,7 @@ impl Gen<'_> {
                 .rng
                 .coin()
                 .then_some(crate::evidence::Verdict { passed: 3, failed: self.rng.below(2) as u32 }),
+            text: self.rng.coin().then(|| self.text()),
         }
     }
 
@@ -504,6 +505,7 @@ impl Gen<'_> {
                     Outcome::Completed,
                     Outcome::Interrupted,
                     Outcome::Failed { kind: "error".into() },
+                    Outcome::Failed { kind: "rate_limit".into() },
                 ]),
             },
             10 => Said::Usage {
@@ -513,6 +515,7 @@ impl Gen<'_> {
                 output: Some(self.rng.below(5000) as u64),
             },
             11 if self.rng.coin() => Said::Unknown { kind: self.name(WORDS) },
+            11 => Said::Limit { resets: self.rng.coin().then(|| self.rng.below(100_000) as u64) },
             _ => Said::Exited { code: None, signal: None, details: self.rng.coin() },
         }
     }
@@ -1673,6 +1676,7 @@ const MAKERS: &[Make] = &[
         ticket: 12,
         question: Box::new(crate::ask::task_question("What?", "Now", "Wait", vec![], true).unwrap()),
     },
+    |g| Action::HandoffFold { id: g.task() },
     |g| Action::TaskHandoff {
         id: g.task(),
         // Now and then empty: saves nothing.
@@ -2480,6 +2484,16 @@ const MAKERS: &[Make] = &[
         kept.push(g.proof());
         Action::RestoreEvidence { kept }
     },
+    // What the shell found: a tree as kept, another, none; some copies gone.
+    |g| {
+        let tree = g.rng.pick(&[Some("4567def"), Some("other"), None]).map(Into::into);
+        let gone = (0..g.rng.below(3)).map(|_| g.rng.below(4) as u32).collect();
+        // The last check asked, or another.
+        let task = g.task();
+        let asked = g.m.evidence.asked.iter().find(|(t, _)| *t == task).map_or(0, |(_, c)| *c);
+        let check = if g.rng.coin() { asked } else { asked.wrapping_sub(1) };
+        Action::EvidenceChecked { task, check, tree, gone }
+    },
     |g| {
         // What was kept, sometimes changed on disk: twice, a key that is no key, words.
         let mut kept = g.m.filed.list.clone();
@@ -2601,6 +2615,7 @@ const MAKERS: &[Make] = &[
     |g| Action::TalkModel { model: g.rng.pick(&["claude-haiku-5-5", "gpt-6-astra", "--x"]).into() },
     |g| Action::TalkView { shows: g.rng.pick(&[View::Native, View::Terminal]) },
     |_| Action::TalkRestart,
+    |g| Action::TalkResume { on: g.rng.coin() },
     |_| Action::BtwOpen,
     |g| Action::BtwKeys { on: g.rng.coin() },
     |_| Action::BtwAsk,
@@ -3147,6 +3162,8 @@ const MAKERS: &[Make] = &[
             AppUse::Key,
             AppUse::Scroll,
             AppUse::Go,
+            AppUse::Press,
+            AppUse::Set,
             AppUse::Console,
             AppUse::Wait,
             AppUse::Open,
@@ -3413,17 +3430,11 @@ fn selects_tab(action: &Action) -> bool {
     )
 }
 
-/// Comment mode is on only with its flag and no draft in the bar; its outline is of the window
+/// Comment mode is on only with no draft in the bar; its outline is of the window
 /// under the pointer, and only once that window's tree is read.
 /// Within a heading (or project) a routine lists at most `OPEN_CAP` open runs unless unfolded; a run
 /// folded away has its routine's fold row there, and ⌘J never lands on one in the view on show.
-/// Routines off: none folded.
 fn check_run_folds(m: &Model) -> Result<(), String> {
-    if !m.features.on(Feature::Routines) {
-        let none = |view| m.task_list_rows(view, false).iter().all(|row| !matches!(row, ListRow::RunFold(_)));
-        ensure!(none(TasksView::State) && none(TasksView::Project), "a fold row with routines off");
-        return Ok(());
-    }
     let open = |id: TaskId| {
         let task = m.tasks.get(id);
         let group = task.and_then(|t| t.group()).filter(|g| *g <= tasks::Group::Running);
@@ -3475,7 +3486,6 @@ fn check_run_folds(m: &Model) -> Result<(), String> {
 
 fn check_comment(m: &Model) -> Result<(), String> {
     let Some(comment) = &m.comment else { return Ok(()) };
-    ensure!(m.features.on(Feature::CommentAnywhere), "comment mode with the flag off");
     ensure!(m.bar_draft().is_none(), "comment mode with a draft in the bar");
     let under = comment.under.as_ref();
     if let Some(outline) = &comment.outline {
@@ -3511,14 +3521,13 @@ fn screen_tree() -> crate::ax::Node {
     node("AXWindow", [0.0, 0.0, 800.0, 600.0], vec![list, node("AXButton", [680.0, 480.0, 80.0, 30.0], vec![])])
 }
 
-/// An app's accessibility mode has an entry only while a reason holds, with the flag on: the
+/// An app's accessibility mode has an entry only while a reason holds: the
 /// user's own sneak mode, on, on one of that app's panes, or comment mode, on, having gone over one
 /// of its windows; one entry a process.
 fn check_ax_mode(m: &Model) -> Result<(), String> {
     let pids: std::collections::BTreeSet<i32> = m.ax_mode.apps.iter().map(|app| app.pid).collect();
     ensure!(pids.len() == m.ax_mode.apps.len(), "two entries of one process: {:?}", m.ax_mode.apps);
     for app in &m.ax_mode.apps {
-        ensure!(m.features.on(Feature::AxMode), "{app:?}: on with the flag off");
         let pane = m.ax_mode.sneak.filter(|_| m.sneak.is_some());
         let facts = pane.and_then(|pane| m.ax_mode.facts.get(&pane));
         let sneak = facts.is_some_and(|facts| facts.pid == app.pid);
@@ -4738,8 +4747,7 @@ fn check(m: &Model) -> Result<(), String> {
     let twice = gone.iter().enumerate().any(|(i, one)| gone[..i].iter().any(|other| other.space == one.space));
     ensure!(!twice, "two Undos for one workspace");
     for c in &m.diff_comments {
-        let on = m.features.on(crate::features::Feature::DiffComments);
-        ensure!(on && m.spaces.iter().any(|space| space.of == c.space), "comment {} of a gone space, or off", c.id);
+        ensure!(m.spaces.iter().any(|space| space.of == c.space), "comment {} of a gone space", c.id);
         ensure!(c.rows[0] <= c.rows[1] && !c.text.trim().is_empty(), "comment {} on {:?}: {:?}", c.id, c.rows, c.text);
     }
     if m.mark_input.is_some() {
@@ -5153,12 +5161,7 @@ fn check_viewers(m: &Model) -> Result<(), String> {
         ensure!(typing || view.pending.pending().is_none(), "viewer {id} keeps a count it has no keys for");
         ensure!(typing || !view.delete, "viewer {id} waits for dc's c with no keys");
         if let Some([a, b]) = view.select {
-            let on = m.features.on(crate::features::Feature::DiffComments);
-            ensure!(
-                on && view.selectable() && a.max(b) < view.rows(),
-                "viewer {id} selects {a}..{b} of {}",
-                view.rows()
-            );
+            ensure!(view.selectable() && a.max(b) < view.rows(), "viewer {id} selects {a}..{b} of {}", view.rows());
         }
         // A zoom only of a picture, within its bounds; a pan only of a zoomed one, finite and bounded.
         use crate::viewer::{MAX_PAN, MAX_ZOOM, MIN_ZOOM};
@@ -7876,8 +7879,12 @@ impl Run {
                     let held = matches!(&action, Action::AgentStarted { task: t, .. } if t == task)
                         && (task.task().is_some_and(|id| queued_before.contains(&id))
                             || chats_before.iter().any(|c| c.subject == *task && c.queued.is_some()));
+                    // Or `continue`, the user's Resume after a limit, come due on ottospace's own clock.
+                    let resumed = origin == Origin::System
+                        && matches!(effect, Effect::AgentSend { text, .. } if text == "continue")
+                        && matches!(action, Action::Tick { now } if chats_before.iter().any(|c| c.subject == *task && c.resume_at.is_some_and(|at| at <= now)));
                     ensure!(
-                        (user && (shown || decided) || device || held) && m.agent_runs(task),
+                        (user && (shown || decided) || device || held || resumed) && m.agent_runs(task),
                         "{origin:?} reached {task:?}: not the user, or not shown"
                     );
                 }
@@ -7969,7 +7976,7 @@ impl Run {
                 // A verdict is read for a routine run whose turn just ended, needing the user.
                 Effect::RoutineVerdictRead { task } => {
                     let waits = m.tasks.get(*task).is_some_and(|t| t.routine.is_some() && t.state == State::NeedsYou);
-                    ensure!(waits && m.features.on(Feature::Routines), "{action:?} read task {task}'s verdict");
+                    ensure!(waits, "{action:?} read task {task}'s verdict");
                 }
                 // A report is opened by the user's ask alone, the one its run wrote.
                 Effect::OpenReport { task, report } => {
@@ -8069,6 +8076,14 @@ impl Run {
                 Effect::SaveEvidence { task, kept, .. } => {
                     let held: Vec<_> = m.evidence.of(*task).cloned().collect();
                     ensure!(*kept == held, "{action:?} wrote {kept:?}, not what is held");
+                }
+                // A task with evidence is checked; a piece opens on the user's click, if on its shelf.
+                Effect::CheckEvidence { task, .. } => {
+                    ensure!(m.evidence.of(*task).next().is_some(), "{action:?} checked {task}, which has no evidence");
+                }
+                Effect::OpenEvidence { task, n } => {
+                    let shown = m.evidence.statuses(*task).is_some_and(|p| crate::evidence::shelf(&p).shows(*n));
+                    ensure!(user && shown, "{origin:?}'s {action:?} opened {task}'s {n}, not on its shelf");
                 }
                 // Only the user's ↵ in the focus editor writes the week's focus; and it is what is held.
                 Effect::SaveFocus { kept } => {
@@ -9476,6 +9491,7 @@ fn event_code(event: &Said) -> String {
             "Said::Usage {{ context: {context:?}, window: {window:?}, cost_micro_usd: {cost_micro_usd:?}, output: {output:?} }}"
         ),
         Said::Compaction => "Said::Compaction".into(),
+        Said::Limit { resets } => format!("Said::Limit {{ resets: {resets:?} }}"),
         Said::TurnFinished { outcome } => {
             let outcome = match outcome {
                 Outcome::Completed => "Outcome::Completed".into(),
@@ -9795,6 +9811,44 @@ fn random_actions_keep_the_model_sound_for_long() {
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
 
+/// TalkCycle in Decisions, a new empty tab kept in front of the card: the card's pane, stacked
+/// behind, took the focus, a pane in no layout (seed 179, with a limit maker). Its tab in front does.
+#[test]
+fn talk_cycle_from_a_new_tab_focuses_a_pane_its_tab_holds() {
+    let add = |title: &str, priority| Action::TaskAdd {
+        title: title.into(),
+        priority,
+        state: State::Triaged,
+        tab: None,
+        assign: Assign::default(),
+    };
+    let card = Said::Permission {
+        ticket: 1,
+        tool: "AskUserQuestion".into(),
+        label: "AskUserQuestion".into(),
+        detail: Text::default(),
+        len: 0,
+        cut: false,
+        claim: Text::default(),
+        questions: vec![crate::ask::tests::question(2, false)],
+    };
+    replay(&[
+        add("a", 2).into(),
+        add("b", 1).into(),
+        Action::TaskTalk { id: 2 }.into(),
+        Action::TalkStart.into(),
+        Action::AgentStarted { task: Subject::Task(2), session: None, at: 1 }.sent_by(Origin::System),
+        Action::AgentEvents { task: Subject::Task(2), events: vec![Said::TurnStarted, card], at: 5 }
+            .sent_by(Origin::System),
+        Action::DecisionsOpen.into(),
+        Action::OverlayDismiss.into(),
+        set_features(&["pane_tabs"]).sent_by(Origin::System),
+        Action::NewEmptyTab.into(),
+        Action::TalkCycle { delta: 1 }.into(),
+    ])
+    .unwrap();
+}
+
 /// An item of ‹'s list goes back to its space: a change of the tab on show the check did not allow
 /// (xreview of #1171).
 #[test]
@@ -9806,6 +9860,45 @@ fn an_item_of_the_back_list_changes_the_tab_on_show() {
         Action::SpaceSelect { index: 1 }.into(),
         Action::RowMenu { row: MenuOf::Back, dots: None, keys: false }.into(),
         Action::RowMenuChoose { index: Some(0) }.into(),
+    ])
+    .unwrap();
+}
+
+/// The user's click on a pull request's mark opens it in a web pane (#1208): the check allowed a
+/// web pane only from a link (seed 704, with the limit's makers).
+#[test]
+fn a_users_pr_click_opens_a_web_pane() {
+    use crate::prs::{Branch, Login, Named, Pr};
+    let repo = Repo { name: "app".into(), path: "/code/app-2".into(), branch: Some("main".into()), worktrees: vec![] };
+    let pr = Pr {
+        number: 178,
+        title: Some("/".into()),
+        is_draft: true,
+        head_ref_name: Some("main".into()),
+        base_ref_name: None,
+        mergeable: None,
+        merge_state_status: None,
+        review_decision: None,
+        status_check_rollup: None,
+        url: Some("https://github.com/o/r/pull/1".into()),
+        head_repository_owner: Some(Login { login: "o".into() }),
+        head_repository: Some(Named { name: "r".into() }),
+        is_cross_repository: false,
+        head_ref_oid: None,
+        state: None,
+    };
+    let branch = Branch {
+        path: "/code/app-2".into(),
+        name: "main".into(),
+        slug: Some("o/r".into()),
+        tracked: false,
+        oid: None,
+        prs: None,
+    };
+    replay(&[
+        Action::RepoAdd { dir: "/code/app-2".into(), found: vec![repo] }.into(),
+        Action::SetPrs { repo: "/code/app-2".into(), prs: vec![pr], branches: vec![branch] }.sent_by(Origin::System),
+        Action::PrOpen { path: "/code/app-2".into(), browser: false }.into(),
     ])
     .unwrap();
 }
@@ -9999,8 +10092,7 @@ fn a_conversation_pane_in_decisions_leaves_visual_modes_focus() {
         Action::DecisionsOpen.into(),
         Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.into(),
         Action::ToggleVisual.into(),
-        set_features(&["routines", "ax_mode", "pane_tabs", "task_summaries", "suggested_reply"])
-            .sent_by(Origin::System),
+        set_features(&["routines", "pane_tabs", "task_summaries", "suggested_reply"]).sent_by(Origin::System),
     ])
     .unwrap();
 }
@@ -10030,7 +10122,7 @@ fn a_conversation_pane_dropped_in_decisions_closes_its_emptied_space() {
         Action::AgentEvents { task: Subject::Task(2), events: vec![Said::TurnStarted, ask], at: 5 }
             .sent_by(Origin::System),
         Action::DecisionsOpen.into(),
-        set_features(&["routines", "ax_mode", "task_names", "pane_tabs", "task_summaries", "changes"]).into(),
+        set_features(&["routines", "task_names", "pane_tabs", "task_summaries", "changes"]).into(),
         Action::TaskTalk { id: 1 }.into(),
         Action::RowSnooze { id: 1, until: 0 }.into(),
         Action::DropPane { source: 3, target: 2, zone: Zone::Left }.into(),
@@ -10232,7 +10324,6 @@ fn seed_1_pane_tabs_on_parks_a_live_app_folded_away() {
             "city_goto",
             "routines",
             "place_box",
-            "comment_anywhere",
             "task_names",
             "pane_tabs",
             "task_summaries",
@@ -13163,7 +13254,7 @@ fn seed_1752_decisions_ending_goes_back_to_no_closing_workspace() {
         .sent_by(Origin::User),
         Action::DecisionsOpen.sent_by(Origin::User),
         Action::SpaceHideAsked { index: Some(0), running: vec![] }.sent_by(Origin::User),
-        set_features(&["ax_mode"]).sent_by(Origin::User),
+        set_features(&[]).sent_by(Origin::User),
     ])
     .unwrap();
 }
@@ -13409,7 +13500,7 @@ fn seed_398_a_tab_folded_into_view_lets_its_slot_offer() {
         Action::SlotGiveBack { pane: 2 }.sent_by(Origin::User),
         Action::NewTab.sent_by(Origin::Socket),
         slot_windows("{\"bundle\":null,\"name\":\"app\",\"running\":true,\"windows\":[{\"pid\":2,\"window\":2,\"title\":\"SLOTSEEN general\",\"identifier\":\"slotseen.other\",\"subrole\":\"AXStandardWindow\",\"frame\":{\"x\":2000.0,\"y\":0.0,\"w\":400.0,\"h\":300.0},\"sheet\":false},{\"pid\":0,\"window\":10,\"title\":\"SLOTSEEN general\",\"identifier\":\"slotseen.main\",\"subrole\":\"AXDialog\",\"frame\":{\"x\":0.0,\"y\":0.0,\"w\":800.0,\"h\":600.0},\"sheet\":true},{\"pid\":1,\"window\":2,\"title\":\"SLOTSEEN w1\",\"identifier\":\"slotseen.other\",\"subrole\":\"AXStandardWindow\",\"frame\":{\"x\":0.0,\"y\":0.0,\"w\":60.0,\"h\":40.0},\"sheet\":true}],\"displays\":[{\"x\":0.0,\"y\":0.0,\"w\":1920.0,\"h\":1080.0},{\"x\":1920.0,\"y\":0.0,\"w\":1920.0,\"h\":1080.0}],\"frontmost\":null}").sent_by(Origin::System),
-        set_features(&["place_box", "comment_anywhere", "task_names", "pane_tabs"]).sent_by(Origin::User),
+        set_features(&["place_box", "task_names", "pane_tabs"]).sent_by(Origin::User),
     ])
     .unwrap();
 }
@@ -13425,7 +13516,7 @@ fn seed_1104_a_later_line_put_aside_and_taken_back_in_one_step() {
             beside: None,
         }
         .sent_by(Origin::User),
-        set_features(&["routines", "place_box", "ax_mode"]).sent_by(Origin::User),
+        set_features(&["routines", "place_box"]).sent_by(Origin::User),
         Action::OpenCompose { text: ">app\t$deploy\tzoom\t@claude".into() }.sent_by(Origin::User),
         Action::TabEdit { tab: None }.sent_by(Origin::User),
         Action::OpenCompose { text: "##x#".into() }.sent_by(Origin::User),
@@ -13569,7 +13660,7 @@ fn seed_124_the_inspector_hidden_behind_a_conversation_gives_the_keys_back() {
         Action::DecisionsOpen.sent_by(Origin::User),
         Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
         Action::InspectorOpen { pane: 2, app: "Fixture".into() }.sent_by(Origin::User),
-        set_features(&["place_box", "ax_mode", "comment_anywhere", "pane_tabs", "skills"]).sent_by(Origin::User),
+        set_features(&["place_box", "pane_tabs", "skills"]).sent_by(Origin::User),
         Action::MovePane { pane: None, tab: 1 }.sent_by(Origin::User),
     ])
     .unwrap();
@@ -13771,7 +13862,7 @@ fn seed_1977_a_window_gone_closes_no_conversation() {
 #[test]
 fn seed_1253_with_tabs_in_panes_a_clients_step_at_the_fresh_start_folds_nothing() {
     replay(&[
-        set_features(&["ax_mode", "comment_anywhere", "pane_tabs", "task_summaries"]).sent_by(Origin::User),
+        set_features(&["pane_tabs", "task_summaries"]).sent_by(Origin::User),
         Action::DictateCardKey { enter: true }.sent_by(Origin::Socket),
     ])
     .unwrap();
@@ -13782,7 +13873,7 @@ fn seed_1253_with_tabs_in_panes_a_clients_step_at_the_fresh_start_folds_nothing(
 #[test]
 fn seed_1421_tabs_in_panes_turned_off_puts_the_welcome_back_in_the_drawer() {
     replay(&[
-        set_features(&["ax_mode", "task_names", "pane_tabs", "skills"]).sent_by(Origin::System),
+        set_features(&["task_names", "pane_tabs", "skills"]).sent_by(Origin::System),
         set_features(&["place_box", "task_names", "suggested_reply"]).sent_by(Origin::System),
     ])
     .unwrap();
@@ -13847,7 +13938,7 @@ fn seed_1839_a_hidden_slot_offers_nothing() {
         slot_make(2, 1, "{\"select\":{},\"pick\":\"any\",\"matching\":\"manual\",\"absent\":\"wait\",\"closed\":\"keep\"}").sent_by(Origin::User),
         Action::SpaceOpen { space: Owner::Home }.sent_by(Origin::User),
         slot_windows("{\"bundle\":null,\"name\":\"app\",\"running\":true,\"windows\":[{\"pid\":0,\"window\":12,\"title\":\"SLOTSEEN general\",\"identifier\":null,\"subrole\":\"AXStandardWindow\",\"frame\":{\"x\":0.0,\"y\":0.0,\"w\":60.0,\"h\":40.0},\"sheet\":false},{\"pid\":0,\"window\":1,\"title\":\"SLOTSEEN general\",\"identifier\":\"slotseen.main\",\"subrole\":\"AXStandardWindow\",\"frame\":{\"x\":0.0,\"y\":0.0,\"w\":60.0,\"h\":40.0},\"sheet\":false},{\"pid\":1,\"window\":10,\"title\":\"SLOTSEEN w1\",\"identifier\":\"slotseen.main\",\"subrole\":\"AXStandardWindow\",\"frame\":{\"x\":2000.0,\"y\":0.0,\"w\":400.0,\"h\":300.0},\"sheet\":false}],\"displays\":[{\"x\":0.0,\"y\":0.0,\"w\":1920.0,\"h\":1080.0},{\"x\":1920.0,\"y\":0.0,\"w\":1920.0,\"h\":1080.0}],\"frontmost\":12}").sent_by(Origin::System),
-        set_features(&["place_box", "ax_mode", "task_names", "pane_tabs", "suggested_reply"]).sent_by(Origin::User),
+        set_features(&["place_box", "task_names", "pane_tabs", "suggested_reply"]).sent_by(Origin::User),
         Action::Adopt { kind: Kind::File { path: "/w/app/README.md".into() }, beside: None, seen: None }.sent_by(Origin::User),
         Action::SetSessions { found: vec![Found { runner: "claude".into(), id: "s3".into(), cwd: "relative".into(), repo: "/code/app".into(), started: Some(18446744073709551615), last_activity: Some(1), len: None, active: true, station: None, label: None, title: Some("\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}".into()), model: None, held: true, subagents: 1, sub_files: vec![",$s".into()] }, Found { runner: "codex".into(), id: "8f14e45f-ceea-467f-a8d3-0242ac130004".into(), cwd: "relative".into(), repo: "../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..".into(), started: Some(60000), last_activity: Some(1), len: Some(2), active: true, station: None, label: Some("#x\u{200b}".into()), title: Some("#tag >repo @agent p0\nnext line\u{202e}".into()), model: Some("not a model".into()), held: false, subagents: 0, sub_files: vec![",~/İ".into()] }, Found { runner: "codex".into(), id: "s3".into(), cwd: "مرحبا".into(), repo: "relative".into(), started: None, last_activity: None, len: None, active: false, station: None, label: Some("cargo test".into()), title: Some("p1".into()), model: None, held: true, subagents: 2, sub_files: vec!["docs/a.md".into(), "$".into()] }, Found { runner: "claude".into(), id: "s2".into(), cwd: "/tmp".into(), repo: "/code/canvas".into(), started: Some(0), last_activity: Some(0), len: None, active: true, station: None, label: None, title: None, model: None, held: false, subagents: 1, sub_files: vec!["docs/a.md".into()] }], day: 1 }.sent_by(Origin::Socket),
         Action::SlotGiveBack { pane: 2 }.sent_by(Origin::User),
@@ -14021,10 +14112,8 @@ fn tabs_in_panes_off_folds_the_transcript_over_the_left_rail() {
         Action::ListenAvailable { on: true }.sent_by(Origin::System),
         Action::Adopt { kind: Kind::Terminal, beside: None, seen: None }.sent_by(Origin::User),
         Action::ListenShow { on: true }.sent_by(Origin::User),
-        set_features(&["place_box", "comment_anywhere", "pane_tabs", "task_summaries", "skills", "changes"])
-            .sent_by(Origin::System),
-        set_features(&["place_box", "ax_mode", "comment_anywhere", "task_summaries", "web_conversation", "changes"])
-            .sent_by(Origin::System),
+        set_features(&["place_box", "pane_tabs", "task_summaries", "skills", "changes"]).sent_by(Origin::System),
+        set_features(&["place_box", "task_summaries", "web_conversation", "changes"]).sent_by(Origin::System),
     ])
     .unwrap();
 }
@@ -14044,17 +14133,7 @@ fn seed_1522_the_box_filed_reopens_with_the_line_put_aside() {
             shows: View::Terminal,
         }
         .sent_by(Origin::System),
-        set_features(&[
-            "place_box",
-            "comment_anywhere",
-            "task_summaries",
-            "skills",
-            "changes",
-            "diff_comments",
-            "remote",
-            "agents",
-        ])
-        .sent_by(Origin::System),
+        set_features(&["place_box", "task_summaries", "skills", "changes", "remote", "agents"]).sent_by(Origin::System),
         Action::ComposeSubmit { open: true }.sent_by(Origin::User),
     ])
     .unwrap();
@@ -14297,9 +14376,7 @@ fn seed_1962_a_left_transcript_leaves_the_agent_chip() {
         set_features(&[
             "routines",
             "place_box",
-            "comment_anywhere",
             "pane_tabs",
-            "diff_comments",
             "parakeet",
             "remote",
             "agents",

@@ -23,9 +23,6 @@ pub fn app_menus(features: &ottospace_core::features::Features) -> Vec<Menu> {
         item("Agent Mode: See and Act", agent_mode::AgentAct),
     ];
     let mark_tab = [MenuItem::separator(), item("Mark Tab", MarkTab), item("Go to Mark…", MarkJump)];
-    let comment = features.on(ottospace_core::features::Feature::CommentAnywhere);
-    let routines = features.on(ottospace_core::features::Feature::Routines);
-    let changes = features.on(ottospace_core::features::Feature::Changes);
     let pane_tabs = features.on(ottospace_core::features::Feature::PaneTabs);
     let curtain = features.on(ottospace_core::features::Feature::Curtain);
     vec![
@@ -98,8 +95,8 @@ pub fn app_menus(features: &ottospace_core::features::Features) -> Vec<Menu> {
             .into_iter()
             .chain(mark_tab)
             .chain(transcribe)
-            .chain(routines.then(|| item("Pause or Resume Routines", commands::PauseRoutines)))
-            .chain(changes.then(|| item("Show Changes", commands::ShowChanges)))
+            .chain([item("Pause or Resume Routines", commands::PauseRoutines)])
+            .chain([item("Show Changes", commands::ShowChanges)])
             .chain(agent)
             .chain([
                 MenuItem::separator(),
@@ -171,8 +168,8 @@ pub fn app_menus(features: &ottospace_core::features::Features) -> Vec<Menu> {
                     item("Decisions", OpenDecisions),
                     item("This Week's Focus…", crate::week_focus::WeekFocus),
                     item("Capture the Pane", CapturePane),
+                    item("Comment on Any Window", crate::comment::CommentAnywhere),
                 ])
-                .chain(comment.then(|| item("Comment on Any Window", crate::comment::CommentAnywhere)))
                 .chain([
                     MenuItem::separator(),
                     // The conversation in the drawer.

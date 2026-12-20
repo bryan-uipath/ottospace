@@ -14,6 +14,9 @@ pub const MAX_TOTAL: usize = 8000;
 /// Why the shell's own handoff is refused: a task's agent saves one.
 pub(crate) const AGENTS_ALONE: &str = "only a task's agent saves its handoff";
 
+/// Why a client's click on a handoff card is refused: only the user opens or folds one.
+pub(crate) const USERS_ALONE: &str = "only the user opens or folds a handoff card";
+
 /// Why a task's agent may not read another task's handoff.
 pub(crate) const OWN_ALONE: &str = "a task's agent reads its own task's handoff alone";
 

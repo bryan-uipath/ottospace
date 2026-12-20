@@ -1,7 +1,7 @@
-# The conversation's composer with `comment_anywhere` on: its comment button beside the mic (before: none).
+# The conversation's composer: its comment button beside the mic (before: none).
 # Native, or the page in the web bundle (`--bin target/web/ottospace.app/Contents/MacOS/ottospace`).
 # The stand-in `claude` replays chat-comment-button/fixtures.
-{"env": {"OTTOSPACE_AGENTS_DIR": "{ROOT}/bin", "OTTOSPACE_E2E_WEB": "1", "OTTOSPACE_FEATURES": "comment_anywhere"}}
+{"env": {"OTTOSPACE_AGENTS_DIR": "{ROOT}/bin", "OTTOSPACE_E2E_WEB": "1"}}
 {"cmd": "split", "kind": "empty"}
 {"cmd": "task_new", "line": "fix the inbox's rows >app"}
 {"cmd": "section", "section": "tasks"}

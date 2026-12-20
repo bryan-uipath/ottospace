@@ -774,6 +774,29 @@ pub unsafe fn add_checkbox(ns_view: *mut c_void, title: &str, at: [f64; 4], enab
     Some(Checkbox(checkbox))
 }
 
+/// A text field the canary added (`add_field`).
+pub struct Field(Retained<objc2_app_kit::NSTextField>);
+
+impl Field {
+    pub fn value(&self) -> String {
+        self.0.stringValue().to_string()
+    }
+}
+
+/// Adds an editable text field to the view, `at` points from its top left: a field a task's
+/// `app_set` can write and a test then read. For the canary.
+///
+/// # Safety
+/// As `add_button`.
+pub unsafe fn add_field(ns_view: *mut c_void, at: [f64; 4]) -> Option<Field> {
+    let mtm = MainThreadMarker::new()?;
+    let view = unsafe { &*(ns_view as *const NSView) };
+    let field = objc2_app_kit::NSTextField::textFieldWithString(&objc2_foundation::NSString::from_str(""), mtm);
+    field.setFrame(frame_in(view, at));
+    view.addSubview(&field);
+    Some(Field(field))
+}
+
 /// Makes this process a background app: no Dock icon, no place in the app switcher, and it does
 /// not come to the front when it starts. For test runs, which must not take the user's keyboard.
 pub fn stay_in_background() {

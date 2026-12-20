@@ -2687,6 +2687,7 @@ impl Workspace {
         let shut = (self.model.sidebar().is_none(), self.model.drawer_collapsed());
         let closed = self.model.compose.is_none();
         let effects = self.model.update(action.sent_by(origin));
+        self.gate_app_acts();
         // The box the core opened at an empty place's foot: what ⌘N's would know (`new_task`).
         if closed && self.model.compose_placed() {
             self.model.update(Action::SetRepos { repos: repos::scan() }.sent_by(Origin::System));
@@ -2998,6 +2999,8 @@ impl Workspace {
                         self.error = Some(format!("evidence: {err}"));
                     }
                 }
+                Effect::CheckEvidence { task, check } => self.check_evidence(*task, *check, window, cx),
+                Effect::OpenEvidence { task, n } => self.open_evidence(*task, *n, window, cx),
                 Effect::SaveDecision { decision } => {
                     if let Err(err) = config::save_decision(decision) {
                         self.error = Some(format!("decisions: {err}"));
@@ -4511,6 +4514,15 @@ impl Workspace {
                     self.serve_app(pane, AppUse::Look, pass, (None, None), Pick::default(), reply, window, cx);
                     continue;
                 }
+                // At See and act, a task acts on an app pane (agent mode): its pass says who asks.
+                Request::AppPress { pane, node } => {
+                    self.serve_app_act(pane, node, None, pass, reply, window, cx);
+                    continue;
+                }
+                Request::AppSet { pane, node, value } => {
+                    self.serve_app_act(pane, node, Some(value), pass, reply, window, cx);
+                    continue;
+                }
                 // At See and act, the page's task acts on it (agent mode): its pass says who asks.
                 Request::WebClick { pane, node } => {
                     self.serve_web_act(pane, agent_mode::WebAct::Click(node), pass, reply, window, cx);
@@ -5789,7 +5801,7 @@ impl Workspace {
             "history_bar": self.history_bar(),
             "history_usage": self.history_usage(),
             "agents_bar": self.agents_bar(),
-            // The Changes section (`changes`): `on`, `checkout` while the workspace has one Repos
+            // The Changes section (`changes`): `checkout` while the workspace has one Repos
             // lists, `pr`, the branch's read, and each row's area, status, `read` and rect. Never a path.
             "changes_bar": self.changes_bar(),
             // Decisions filed from any source: `open`, `to_sort`, and each one's id, source, `via`,
@@ -10846,17 +10858,15 @@ Open the conversation (⌘⇧R)"
                 .child(self.controls.mark_key(format!("top:{name}"), key))
                 .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.into()))))
         };
-        // Comment mode, while its flag is on: lit while on.
-        let comment = self.on(Feature::CommentAnywhere).then(|| {
-            let tip = "Comment on any window: pick a block, file a task";
-            let lit = self.model.comment.is_some();
-            button("top-comment".into(), "icons/comment.svg", "comment".into(), tip, None, lit).on_click(cx.listener(
-                |this, _, window, cx| {
-                    this.error = this.comment_start(this.input, false, window, cx).err();
-                    cx.notify();
-                },
-            ))
-        });
+        // Comment mode: lit while on.
+        let tip = "Comment on any window: pick a block, file a task";
+        let lit = self.model.comment.is_some();
+        let comment = button("top-comment".into(), "icons/comment.svg", "comment".into(), tip, None, lit).on_click(
+            cx.listener(|this, _, window, cx| {
+                this.error = this.comment_start(this.input, false, window, cx).err();
+                cx.notify();
+            }),
+        );
         let splits = SPLITS.iter().enumerate().map(|(i, (name, icon, tip, axis))| {
             let axis = *axis;
             let pick: &dyn gpui::Action = if axis == Axis::Right { &PickPane } else { &PickPaneDown };
@@ -10887,7 +10897,7 @@ Open the conversation (⌘⇧R)"
             .flex()
             .items_center()
             .gap_1()
-            .children(comment)
+            .child(comment)
             .children(splits)
             .child(fill)
             .children(report)
@@ -12362,9 +12372,8 @@ impl Render for Workspace {
         let centre = f32::from(window.viewport_size().width) - left;
         // The chip whole only while the selected space keeps its room; else its badge alone.
         let whole = self.chip_reserve(window);
-        // The comment button and its gap, while shown.
-        let comment = if self.on(Feature::CommentAnywhere) { 32. } else { 0. };
-        let free = centre - (TRAFFIC_LIGHTS - left).max(0.) - 140. - comment - go_back::BACK_ROOM;
+        // The comment button and its gap: 32.
+        let free = centre - (TRAFFIC_LIGHTS - left).max(0.) - 140. - 32. - go_back::BACK_ROOM;
         let reserve = if whole <= free - TITLED_SPACE { whole } else { self.chip_badge().min(whole) };
         let room = free - reserve;
         // The city's live layers under this window (`city_live_layer`): the background is painted

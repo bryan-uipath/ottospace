@@ -580,8 +580,8 @@ custom headers.
 - **Say** (2026-12-11): a device sends what the user said (JSON words, or a clip heard as
   `voice` hears one) with what they looked at, and a router on the Mac decides: a message to a
   task, a new task, or nothing. The router is the summarizer's path: `claude -p` with no tools
-  (since agents step 3b, the user's Claude permission rules: `translate::as_a_task`) and no MCP servers, the `summarize.model`, from an empty folder (`ottospace_agents::say`). With the `say_warm` flag
-  (2026-12-12) a say with no tools (a device without control, or a preview) goes to one process
+  (since agents step 3b, the user's Claude permission rules: `translate::as_a_task`) and no MCP servers, the `summarize.model`, from an empty folder (`ottospace_agents::say`). Since
+  2026-12-12 (the `say_warm` flag until 2026-12-20) a say with no tools (a device without control, or a preview) goes to one process
   kept between says, the dispatcher's model with no tools, a line of JSON in and out (measured,
   haiku: a router started for a say 4.4 to 4.8 s through the login shell, the kept one 0.5 s after
   its first); a say with tools still starts its own, so its job stays its own session. The kept one
@@ -735,7 +735,7 @@ GET agents
   "station":null,"file":null,"mood":null,"subagents":{"count":0,"stations":[]},
   "context":null,"context_level":null}],"seq":4,"epoch":"..."}
 
-GET routines   (`on: false`: the flag off or no routines folder; `routines` is then empty)
+GET routines   (`on: false`: no routines folder; `routines` is then empty)
 {"on":true,"paused":false,"broken":0,"routines":[
   {"name":"digest","repo":null,"group":0,"schedule":null,"kind":"event","next_fire":null,
    "bypass":false,"armed":"off","missed":false,"run":null},

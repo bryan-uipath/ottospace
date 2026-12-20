@@ -3,7 +3,6 @@
 //! read (`ViewerRead`) and drew (`ViewerScrolled`); never its text. See `docs/ai/file-viewer.md`.
 
 use super::{Effect, Kind, Mode, Model, PaneId};
-use crate::features::Feature;
 use crate::layout::Axis;
 use crate::viewer::{self, Lines, Read, RoutineTabs, Shows, Viewer};
 use crate::vim::{self, Press};
@@ -42,10 +41,8 @@ impl Model {
                 // A diff's hunk steps: `]c`, `[c`; a review's file steps, `]f`, `[f`.
                 || (view.diff && (matches!(key, "]" | "[") || (matches!(key, "c" | "f") && view.bracket.is_some())))
                 // Comments': `V`, a selection's keys, `]n`, `[n`.
-                || self.viewer_comment_takes(view, key)
-                || (self.features.on(Feature::DiffComments)
-                    && view.selectable()
-                    && (matches!(key, "]" | "[") || (key == "n" && view.bracket.is_some())))
+                || Self::viewer_comment_takes(view, key)
+                || (view.selectable() && (matches!(key, "]" | "[") || (key == "n" && view.bracket.is_some())))
         })
     }
 
@@ -140,7 +137,10 @@ impl Model {
             }
             return;
         }
-        if let Some(id) = from.filter(|_| reuse).and_then(|from| self.reusable(from)) {
+        // With `reuse`, a viewer named `beside` takes the file itself: e.g. a proof viewer that
+        // filled an empty tab, so has no opener to be found by.
+        let named = beside.filter(|id| reuse && self.viewers.get(id).is_some_and(|view| !view.diff));
+        if let Some(id) = named.or_else(|| from.filter(|_| reuse).and_then(|from| self.reusable(from))) {
             // A diff of the file is not the file: it shows the file instead.
             let diff = self.viewers.get(&id).is_some_and(|view| view.diff);
             let same = !diff && self.pane(id).is_some_and(|pane| pane.kind == Kind::File { path: path.clone() });
@@ -150,7 +150,8 @@ impl Model {
                 }
                 // A mark of the file it showed stands for it no more.
                 self.marks.forget_pane(id);
-                self.viewers.insert(id, Viewer::at(&path, at, from));
+                let opener = if named == Some(id) { self.viewers.get(&id).and_then(|view| view.opener) } else { from };
+                self.viewers.insert(id, Viewer::at(&path, at, opener));
                 effects.push(Effect::ViewFile { pane: id });
             }
             return;
@@ -332,7 +333,6 @@ impl Model {
     /// A key in the focused viewer: a count, a move (`10j`, `3G`), a diff's `]c` or `[c`, or ⌃G.
     pub(super) fn viewer_key(&mut self, key: &str, effects: &mut Vec<Effect>) {
         let Some(id) = self.keyboard_viewer() else { return };
-        let comments = self.features.on(Feature::DiffComments);
         let Some(view) = self.viewers.get_mut(&id) else { return };
         // A routine's viewer: Tab, its other tab.
         if key == "tab" && view.routine.is_some() {
@@ -340,14 +340,14 @@ impl Model {
         }
         // `d` waits for `c` alone: any other key drops it.
         view.delete &= key == "c";
-        if view.diff || (comments && view.selectable()) {
+        if view.diff || view.selectable() {
             match (view.bracket.take(), key) {
                 (None, "]" | "[") => {
                     (view.bracket, view.pending) = (Some(key == "]"), vim::Keys::default());
                     return;
                 }
                 // The next or previous comment, selected.
-                (Some(forward), "n") if comments => {
+                (Some(forward), "n") => {
                     effects.extend(self.comment_step(id, forward));
                     return;
                 }
@@ -390,7 +390,7 @@ impl Model {
                 _ => {}
             }
         }
-        if comments && let Some(more) = self.viewer_comment_key(id, key) {
+        if let Some(more) = self.viewer_comment_key(id, key) {
             effects.extend(more);
             return;
         }

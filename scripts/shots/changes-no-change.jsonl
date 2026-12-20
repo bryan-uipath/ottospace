@@ -1,6 +1,5 @@
-# Changes (`changes` flag): a file whose mode alone changed, opened from its row: no line changed, so
+# Changes: a file whose mode alone changed, opened from its row: no line changed, so
 # the diff view shows the file itself, its title `store.rs · no change`.
-{"env":{"OTTOSPACE_FEATURES":"changes"}}
 {"write": "repos/notes/src/store.rs", "text": "//! A made-up store of notes.\n\npub struct Store {\n    next: u32,\n}\n\nimpl Store {\n    pub fn new() -> Self {\n        Store { next: 1 }\n    }\n}\n"}
 {"commit": "repos/notes"}
 {"write": "repos/notes/src/store.rs", "text": "//! A made-up store of notes.\n\npub struct Store {\n    next: u32,\n}\n\nimpl Store {\n    pub fn new() -> Self {\n        Store { next: 1 }\n    }\n}\n", "executable": true}

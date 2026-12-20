@@ -23,6 +23,8 @@ import type {
   AgentDial,
   ChatSelection,
   ChatSummary,
+  ChatHandoff,
+  ProofShelf,
   ChatSuggestion,
   ChatWorking,
   AgentLine,
@@ -89,6 +91,7 @@ import type {
   Comment,
   AppLookReply,
   WebActReply,
+  AppActReply,
   WebConsoleReply,
   WebWaitReply,
   WebOpenReply,
@@ -1729,6 +1732,7 @@ function nativeChat(value: unknown, at: string): NativeChat {
     dial: agentDial(o.dial, `${at}.dial`),
     working: orNull(chatWorking)(o.working, `${at}.working`),
     summary: orNull(chatSummary)(o.summary, `${at}.summary`),
+    handoff: orNull(chatHandoff)(o.handoff, `${at}.handoff`),
     selection: chatSelection(o.selection, `${at}.selection`),
     btw: btw(o.btw, `${at}.btw`),
     asked_tags: num(o.asked_tags, `${at}.asked_tags`),
@@ -1755,6 +1759,11 @@ function chatWorking(value: unknown, at: string): ChatWorking {
   };
 }
 
+function chatHandoff(value: unknown, at: string): ChatHandoff {
+  const o = fields(value, at);
+  return { runner: orNull(str)(o.runner, `${at}.runner`), replaced: num(o.replaced, `${at}.replaced`), open: bool(o.open, `${at}.open`) };
+}
+
 function chatSummary(value: unknown, at: string): ChatSummary {
   const o = fields(value, at);
   return {
@@ -1768,7 +1777,24 @@ function chatSummary(value: unknown, at: string): ChatSummary {
       if (kind === "reply") return { kind };
       return { kind, count: num(s.count, `${at}.count`), recommended: orNull(num)(s.recommended, `${at}.recommended`) };
     })(o.suggestion, `${at}.suggestion`),
+    shelf: orNull(proofShelf)(o.shelf, `${at}.shelf`),
   };
+}
+
+const evidenceKind = oneOf(["tests", "screenshot", "demo", "html", "snippet"] as const, "an evidence kind");
+
+function proofShelf(value: unknown, at: string): ProofShelf {
+  const o = fields(value, at);
+  const tile = (value: unknown, at: string) => {
+    const t = fields(value, at);
+    return {
+      n: num(t.n, `${at}.n`),
+      before: orNull(num)(t.before, `${at}.before`),
+      kind: evidenceKind(t.kind, `${at}.kind`),
+      failing: bool(t.failing, `${at}.failing`),
+    };
+  };
+  return { tiles: list(tile)(o.tiles, `${at}.tiles`), snippet: orNull(num)(o.snippet, `${at}.snippet`), stale: num(o.stale, `${at}.stale`) };
 }
 
 function btw(value: unknown, at: string): Btw {
@@ -2045,7 +2071,12 @@ function chatPageFoot(value: unknown, at: string): ChatPageFoot {
   const o = fields(value, at);
   const brief = (value: unknown, at: string) => {
     const b = fields(value, at);
-    return { state: str(b.state, `${at}.state`), open: bool(b.open, `${at}.open`), needs: bool(b.needs, `${at}.needs`) };
+    return {
+      state: str(b.state, `${at}.state`),
+      open: bool(b.open, `${at}.open`),
+      needs: bool(b.needs, `${at}.needs`),
+      shelf: orNull(proofShelf)(b.shelf, `${at}.shelf`),
+    };
   };
   return {
     draft: bool(o.draft, `${at}.draft`),
@@ -2054,6 +2085,7 @@ function chatPageFoot(value: unknown, at: string): ChatPageFoot {
     queued: num(o.queued, `${at}.queued`),
     send_now: bool(o.send_now, `${at}.send_now`),
     brief: orNull(brief)(o.brief, `${at}.brief`),
+    handoff: orNull(chatHandoff)(o.handoff, `${at}.handoff`),
     ghost: bool(o.ghost, `${at}.ghost`),
     unread: orNull(num)(o.unread, `${at}.unread`),
     unread_open: bool(o.unread_open, `${at}.unread_open`),
@@ -2257,7 +2289,6 @@ function changesBar(value: unknown, at: string): ChangesBar {
   const o = fields(value, at);
   const branch = oneOf(["reading", "read", "no_base", "unread"] as const, "a branch's read");
   return {
-    on: bool(o.on, `${at}.on`),
     checkout: bool(o.checkout, `${at}.checkout`),
     pr: bool(o.pr, `${at}.pr`),
     branch: orNull(branch)(o.branch, `${at}.branch`),
@@ -2442,8 +2473,8 @@ function paletteFeature(value: unknown, at: string): PaletteFeature {
 }
 
 function feature(value: unknown, at: string): Feature {
-  if (value === "ax_mode" || value === "task_names" || value === "pane_tabs" || value === "task_summaries" || value === "comment_anywhere" || value === "skills" || value === "suggested_reply" || value === "changes" || value === "diff_comments") return value;
-  if (value === "routines" || value === "place_box" || value === "side_questions" || value === "whisper" || value === "parakeet" || value === "agents" || value === "later" || value === "say_warm" || value === "cookie_import" || value === "history" || value === "curtain") return value;
+  if (value === "task_names" || value === "pane_tabs" || value === "task_summaries" || value === "suggested_reply") return value;
+  if (value === "place_box" || value === "side_questions" || value === "whisper" || value === "parakeet" || value === "agents" || value === "later" || value === "cookie_import" || value === "history" || value === "curtain") return value;
   throw wrong(at, "a feature", value);
 }
 
@@ -2635,11 +2666,15 @@ function finish(value: unknown, at: string): Finish {
     snooze: bool(o.snooze, `${at}.snooze`),
     restart: bool(o.restart, `${at}.restart`),
     unset: bool(o.unset, `${at}.unset`),
+    resume: orNull(num)(o.resume, `${at}.resume`),
+    resuming: orNull(num)(o.resuming, `${at}.resuming`),
     tip: orNull(str)(o.tip, `${at}.tip`),
     rects: {
       done: orNull(rect)(r.done, `${at2}.done`),
       snooze: orNull(rect)(r.snooze, `${at2}.snooze`),
       offer_restart: orNull(rect)(r.offer_restart, `${at2}.offer_restart`),
+      offer_resume: orNull(rect)(r.offer_resume, `${at2}.offer_resume`),
+      offer_resume_cancel: orNull(rect)(r.offer_resume_cancel, `${at2}.offer_resume_cancel`),
     },
   };
 }
@@ -3928,7 +3963,7 @@ function evidenceRow(value: unknown, at: string): EvidenceRow {
   const o = fields(value, at);
   const row: EvidenceRow = {
     n: num(o.n, `${at}.n`),
-    kind: oneOf(["tests", "screenshot", "demo", "html", "snippet"] as const, "an evidence kind")(o.kind, `${at}.kind`),
+    kind: evidenceKind(o.kind, `${at}.kind`),
     summary: str(o.summary, `${at}.summary`),
     name: str(o.name, `${at}.name`),
     path: str(o.path, `${at}.path`),
@@ -4069,6 +4104,15 @@ export function appReadReply(value: unknown): AppReadReply {
 export function webOpenReply(value: unknown): WebOpenReply {
   const o = fields(value, "reply");
   return { ok: true, pane: num(o.pane, "pane"), task: num(o.task, "task") };
+}
+
+export function appActReply(value: unknown): AppActReply {
+  const o = fields(value, "reply");
+  const done = str(o.done, "done");
+  if (done !== "press" && done !== "set") {
+    throw wrong("done", "an act", done);
+  }
+  return { ok: true, pane: num(o.pane, "pane"), task: num(o.task, "task"), done };
 }
 
 export function webActReply(value: unknown): WebActReply {

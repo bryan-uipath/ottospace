@@ -744,11 +744,15 @@ impl Section {
     pub fn feature(self) -> Option<Feature> {
         match self {
             Section::Agents => Some(Feature::Agents),
-            Section::Routines => Some(Feature::Routines),
-            Section::Skills => Some(Feature::Skills),
-            Section::Changes => Some(Feature::Changes),
             Section::History => Some(Feature::History),
-            Section::Projects | Section::Marks | Section::Tasks | Section::Repos | Section::Calendar => None,
+            Section::Projects
+            | Section::Marks
+            | Section::Tasks
+            | Section::Repos
+            | Section::Calendar
+            | Section::Routines
+            | Section::Skills
+            | Section::Changes => None,
         }
     }
 
@@ -1420,6 +1424,10 @@ pub enum Action {
         id: TaskId,
         given: Box<crate::handoff::Given>,
         at: u64,
+    },
+    /// The user's click on task `id`'s handoff card: open or fold it. Only the user's.
+    HandoffFold {
+        id: TaskId,
     },
     TaskSetState {
         id: TaskId,
@@ -2446,6 +2454,15 @@ pub enum Action {
     RestoreEvidence {
         kept: Vec<crate::evidence::Proof>,
     },
+    /// What the shell found of task `task`'s evidence (`Effect::CheckEvidence`): its checkout's
+    /// tracked files hashed now, and the pieces whose copy is gone. The shell's alone.
+    EvidenceChecked {
+        task: TaskId,
+        /// The check's number (`Effect::CheckEvidence`): an older check's answer is dropped.
+        check: u64,
+        tree: Option<String>,
+        gone: Vec<u32>,
+    },
     /// The decisions kept on disk, read at start, and the prefixes the user promoted. The shell's alone.
     RestoreDecisions {
         kept: Vec<crate::filed::Decision>,
@@ -2642,6 +2659,12 @@ pub enum Action {
     /// picks the account).
     /// Only while offered (`restart_offered`). Only the user's.
     TalkRestart,
+    /// "Resume at 4:01 PM" (`on`) under a turn its account's limit refused, or its Cancel: once the
+    /// window resets (a minute after), its agent is sent `continue`. Only while offered
+    /// (`resume_offered`, `resuming`). Only the user's.
+    TalkResume {
+        on: bool,
+    },
     /// ⌘⇧K or the composer's "btw": the shown conversation's btw column opens (if its runner
     /// takes side questions and its agent runs here), its input with the keyboard. Only the user's.
     BtwOpen,
@@ -3898,6 +3921,7 @@ impl Action {
             | Action::ComposePick { .. }
             | Action::TaskDecision { .. }
             | Action::TaskHandoff { .. }
+            | Action::HandoffFold { .. }
             | Action::TaskSetState { .. }
             | Action::TaskSnooze { .. }
             | Action::TaskHold { .. }
@@ -4123,6 +4147,7 @@ impl Action {
             | Action::TalkModel { .. }
             | Action::TalkView { .. }
             | Action::TalkRestart
+            | Action::TalkResume { .. }
             | Action::BtwKeys { on: false }
             | Action::BtwAsk
             | Action::BtwAnswered { .. }
@@ -4289,6 +4314,7 @@ impl Action {
             | Action::TaskSummarized { .. }
             | Action::EvidenceAdd { .. }
             | Action::RestoreEvidence { .. }
+            | Action::EvidenceChecked { .. }
             | Action::Brief { .. } => false,
         }
     }
@@ -4353,44 +4379,14 @@ impl Action {
             | Action::CookieImportWritten { .. }
             | Action::CookieImportFailed { .. }
             | Action::CookieImportClose => Some(Feature::CookieImport),
-            Action::PaneTabNew | Action::PaneTabStep { .. } | Action::PaneTabAt { .. } => {
-                Some(Feature::PaneTabs)
-            }
-            Action::ToggleSection { section: Section::Routines }
-            | Action::RoutineRun { .. }
-            | Action::RoutineRunOpen { .. }
-            | Action::RoutineNew
-            | Action::RoutineReport { .. }
-            | Action::PageOpen { .. }
-            | Action::RoutineFold { .. }
-            | Action::RoutineGroupFold { .. }
-            | Action::RoutineRuns { .. }
-            | Action::RoutineView { .. }
-            | Action::SetRoutineNotes { .. }
-            | Action::ViewerTab { .. }
-            | Action::RoutineArm { .. }
-            | Action::RoutinesPause { .. }
-            | Action::RoutineStop { .. }
-            | Action::RoutineVerdict { .. } => Some(Feature::Routines),
-            Action::ToggleSection { section: Section::Skills } | Action::SkillGroupFold { .. } => Some(Feature::Skills),
+            Action::PaneTabNew | Action::PaneTabStep { .. } | Action::PaneTabAt { .. } => Some(Feature::PaneTabs),
             Action::ToggleSection { section: Section::Agents }
             | Action::AgentDraft { .. }
             | Action::AgentOpen { .. }
-            | Action::AgentFold { .. } => {
-                Some(Feature::Agents)
-            }
-            Action::ToggleSection { section: Section::Changes } => Some(Feature::Changes),
+            | Action::AgentFold { .. } => Some(Feature::Agents),
             Action::ToggleSection { section: Section::History }
             | Action::HistoryOpen { .. }
-            | Action::HistoryUsage { .. } => {
-                Some(Feature::History)
-            }
-            Action::ChangesBase { .. } | Action::ChangesPr { .. } => Some(Feature::Changes),
-            Action::DiffCommentQuote { .. }
-            | Action::DiffCommentsAnchored { .. }
-            | Action::DiffCommentsSend
-            | Action::DiffCommentsDiscard
-            | Action::DiffCommentsUndo => Some(Feature::DiffComments),
+            | Action::HistoryUsage { .. } => Some(Feature::History),
             Action::BtwOpen
             | Action::BtwKeys { .. }
             | Action::BtwAsk
@@ -4401,17 +4397,6 @@ impl Action {
             Action::TaskNamed { .. } | Action::TaskNeeds { .. } => Some(Feature::TaskNames),
             Action::Brief { does: crate::summary::Act::Take(_), .. } => Some(Feature::SuggestedReply),
             Action::TaskSummarized { .. } | Action::Brief { .. } => Some(Feature::TaskSummaries),
-            Action::AxModeChecked { .. } | Action::AxModeFilled { .. } | Action::AxModeOff { .. } => {
-                Some(Feature::AxMode)
-            }
-            Action::CommentStart { .. }
-            | Action::CommentPoint { .. }
-            | Action::CommentTree { .. }
-            | Action::CommentPictured { .. }
-            | Action::CommentWiden
-            | Action::CommentNarrow
-            | Action::CommentTake
-            | Action::CommentEnd => Some(Feature::CommentAnywhere),
             // Every pane's window going, a slot's or not: of no flag. Nor a new window's offer.
             Action::WindowGone { .. }
             | Action::WindowOffered { .. }
@@ -4425,8 +4410,24 @@ impl Action {
             | Action::TalkWide
             | Action::EvidenceAdd { .. }
             | Action::RestoreEvidence { .. }
-            // The facts of a hosted window, kept with the flag off: turned on, it finds them.
-            | Action::AxFacts { .. } => None,
+            | Action::CommentStart { .. }
+            | Action::CommentPoint { .. }
+            | Action::CommentTree { .. }
+            | Action::CommentPictured { .. }
+            | Action::CommentWiden
+            | Action::CommentNarrow
+            | Action::CommentTake
+            | Action::CommentEnd
+            | Action::DiffCommentQuote { .. }
+            | Action::DiffCommentsAnchored { .. }
+            | Action::DiffCommentsSend
+            | Action::DiffCommentsDiscard
+            | Action::DiffCommentsUndo
+            | Action::EvidenceChecked { .. }
+            | Action::AxFacts { .. }
+            | Action::AxModeChecked { .. }
+            | Action::AxModeFilled { .. }
+            | Action::AxModeOff { .. } => None,
             // Shared with workbooks (a name typed, a row's letter), or data a restore reads.
             Action::MarkType { .. }
             | Action::MarkBackspace
@@ -4446,8 +4447,14 @@ impl Action {
                     | Section::Marks
                     | Section::Tasks
                     | Section::Repos
-                    | Section::Calendar,
+                    | Section::Calendar
+                    | Section::Routines
+                    | Section::Skills
+                    | Section::Changes,
             }
+            | Action::SkillGroupFold { .. }
+            | Action::ChangesBase { .. }
+            | Action::ChangesPr { .. }
             | Action::ProjectOpen { .. }
             | Action::CityCamera { .. }
             | Action::CityOpen { .. }
@@ -4677,6 +4684,7 @@ impl Action {
             | Action::SetTerminals { .. }
             | Action::TaskDecision { .. }
             | Action::TaskHandoff { .. }
+            | Action::HandoffFold { .. }
             | Action::TaskSetState { .. }
             | Action::TaskSnooze { .. }
             | Action::TaskHold { .. }
@@ -4802,6 +4810,7 @@ impl Action {
             | Action::TalkModel { .. }
             | Action::TalkView { .. }
             | Action::TalkRestart
+            | Action::TalkResume { .. }
             | Action::TaskTalk { .. }
             | Action::TaskCard { .. }
             | Action::ComposeEnter
@@ -4892,7 +4901,22 @@ impl Action {
             | Action::OpenPage { .. }
             | Action::BugSend { .. }
             | Action::BugRepo { .. }
-            | Action::SetLaterArms { .. } => None,
+            | Action::SetLaterArms { .. }
+            | Action::RoutineRun { .. }
+            | Action::RoutineRunOpen { .. }
+            | Action::RoutineNew
+            | Action::RoutineReport { .. }
+            | Action::PageOpen { .. }
+            | Action::RoutineFold { .. }
+            | Action::RoutineGroupFold { .. }
+            | Action::RoutineRuns { .. }
+            | Action::RoutineView { .. }
+            | Action::SetRoutineNotes { .. }
+            | Action::ViewerTab { .. }
+            | Action::RoutineArm { .. }
+            | Action::RoutinesPause { .. }
+            | Action::RoutineStop { .. }
+            | Action::RoutineVerdict { .. } => None,
         }
     }
 }
@@ -5095,6 +5119,18 @@ pub enum Effect {
         task: TaskId,
         kept: Vec<crate::evidence::Proof>,
         gone: Vec<String>,
+    },
+    /// Look at task `task`'s evidence again: its checkout's tree now and which copies are gone,
+    /// told back as `Action::EvidenceChecked`.
+    CheckEvidence {
+        task: TaskId,
+        check: u64,
+    },
+    /// The user's click on piece `n` of task `task`'s shelf: its kept copy in a pane beside, as
+    /// `Action::OpenFile` (an HTML page as `Action::OpenPage`).
+    OpenEvidence {
+        task: TaskId,
+        n: u32,
     },
     /// A filed decision changed: write `<home>/decisions/<id>.json`.
     SaveDecision {
@@ -6087,6 +6123,9 @@ pub struct Model {
     /// Tasks whose summary row the user folded, until their next brief is read.
     #[serde(skip)]
     briefs_folded: Vec<TaskId>,
+    /// Tasks whose handoff card the user opened: it comes folded.
+    #[serde(skip)]
+    pub handoffs_open: Vec<TaskId>,
     /// `summarize.hosts` as the settings say now: a link off them is no link (`brief_link`).
     #[serde(skip)]
     brief_hosts: Vec<String>,
@@ -6620,6 +6659,7 @@ impl Default for Model {
             briefs_before: Vec::new(),
             brief_read: Vec::new(),
             briefs_folded: Vec::new(),
+            handoffs_open: Vec::new(),
             brief_hosts: Vec::new(),
             legacy_models: legacy_models(&crate::settings::Settings::default()),
             dispatcher_mode: Default::default(),
@@ -7002,6 +7042,7 @@ impl Model {
             }
             // A brief's link opens, and its words go to the clipboard, only by the user's hand.
             Action::Brief { .. } => Some(crate::summary::USERS_ALONE),
+            Action::HandoffFold { .. } => Some(crate::handoff::USERS_ALONE),
             // Only the user opens their microphone, ends what they are saying, or takes a command.
             Action::DictateKey { .. }
             | Action::DictateToggle { .. }
@@ -7434,7 +7475,9 @@ impl Model {
             | Action::SortPromote { .. }
             | Action::SortUndo => Some(decisions::USERS_ALONE),
             // What is kept, the shell reads.
-            Action::RestoreEvidence { .. } if origin == Origin::Socket => Some(crate::evidence::SHELLS_ALONE),
+            Action::RestoreEvidence { .. } | Action::EvidenceChecked { .. } if origin == Origin::Socket => {
+                Some(crate::evidence::SHELLS_ALONE)
+            }
             // The week's focus is the user's to set; what week it is, the shell's to say.
             Action::FocusEditOpen { .. }
             | Action::FocusAccept { .. }
@@ -7547,7 +7590,8 @@ impl Model {
             | Action::TalkInterrupt
             | Action::TalkModel { .. }
             | Action::TalkView { .. }
-            | Action::TalkRestart => Some(chat::USERS_ALONE),
+            | Action::TalkRestart
+            | Action::TalkResume { .. } => Some(chat::USERS_ALONE),
             // A side question is the user's words to their agent, and what it fills theirs.
             Action::BtwOpen | Action::BtwKeys { .. } | Action::BtwAsk | Action::BtwUse { .. } | Action::BtwClose => {
                 Some(btw::USERS_ALONE)
@@ -8053,7 +8097,7 @@ impl Model {
         self.settle_compose_to();
         self.settle_agent();
         self.settle_preview();
-        // Comment mode first: its end (the flag off) ends its apps' reasons in the same step.
+        // Comment mode first: its end (a draft in the bar) ends its apps' reasons in the same step.
         self.settle_comment(&mut effects);
         self.settle_ax_mode(origin, sneak_was, &mut effects);
         self.settle_images(&mut effects);
@@ -8406,6 +8450,7 @@ impl Model {
         if tick && origin == Origin::System {
             self.routine_fires(&mut effects);
             self.later_fires(&mut effects);
+            self.resume_tick(self.now, &mut effects);
         }
         self.settle_placed(&held, placed);
         // A workspace the user took off the row closes; one whose Undo ran out goes.
@@ -8763,6 +8808,11 @@ impl Model {
             }
             Action::SetTerminals { terminals, home } => (self.terminals, self.home) = (terminals, home),
             Action::TaskHandoff { id, given, at } => self.task_handoff(id, *given, at),
+            Action::HandoffFold { id } => match self.handoffs_open.iter().position(|open| *open == id) {
+                Some(at) => drop(self.handoffs_open.remove(at)),
+                None if self.tasks.get(id).is_some_and(|task| task.handoff.is_some()) => self.handoffs_open.push(id),
+                None => {}
+            },
             Action::TaskSetState { id, state } => self.tasks.set_state(id, state),
             Action::TaskSnooze { id, until } => self.tasks.snooze(id, until),
             Action::TaskHold { id } => self.tasks.hold(id),
@@ -8789,6 +8839,7 @@ impl Model {
                 self.clear_done(now);
                 self.workbooks.tick(now);
                 self.finish_tick(now);
+                self.evidence_tick(effects);
                 self.retry_moves(effects);
                 self.undo_offer = self.undo_offer.filter(|offer| offer.until > now);
                 self.curtain_tick(now);
@@ -10546,7 +10597,8 @@ impl Model {
             | Action::TalkBack
             | Action::TalkFaces { .. }
             | Action::TalkView { .. }
-            | Action::TalkRestart) => self.chat_act(action, effects),
+            | Action::TalkRestart
+            | Action::TalkResume { .. }) => self.chat_act(action, effects),
             action @ (Action::DecisionsOpen
             | Action::DecisionsAsk { .. }
             | Action::DecisionsSkip { .. }
@@ -10555,7 +10607,7 @@ impl Model {
             action @ (Action::DecisionFile { .. }
             | Action::DecisionWithdraw { .. }
             | Action::RestoreDecisions { .. }) => self.filed_act(action, effects),
-            action @ (Action::EvidenceAdd { .. } | Action::RestoreEvidence { .. }) => {
+            action @ (Action::EvidenceAdd { .. } | Action::RestoreEvidence { .. } | Action::EvidenceChecked { .. }) => {
                 self.evidence_act(action, effects)
             }
             action @ (Action::SortStart
@@ -12745,9 +12797,6 @@ impl Model {
     /// idle with no card waiting, or no agent of it running. A terminal agent's quiet may be a
     /// permission prompt: its verdict is read when it exits.
     fn settle_verdicts(&self, before: &[(TaskId, State)], effects: &mut Vec<Effect>) {
-        if !self.features.on(Feature::Routines) {
-            return;
-        }
         let ran = |id: TaskId| before.contains(&(id, State::Running));
         let ended = |id: TaskId| {
             let run = Subject::Task(id);
@@ -12917,9 +12966,6 @@ impl Model {
     /// never shown: what it needs of the user, it asks as any task does. A run still at work
     /// passes the time over.
     fn routine_fires(&mut self, effects: &mut Vec<Effect>) {
-        if !self.features.on(Feature::Routines) {
-            return;
-        }
         if self.routines.dir.is_none() {
             return;
         }
@@ -12956,7 +13002,7 @@ impl Model {
     /// asks for `bypassPermissions`, still as filed: its title, body, agent, folder its own, nothing
     /// added (skills, images) and no worktree moved into.
     fn routine_bypasses(&self, task: &Task) -> bool {
-        if !self.features.on(Feature::Routines) || !self.routines.filed.contains(&task.id) {
+        if !self.routines.filed.contains(&task.id) {
             return false;
         }
         let Some(name) = task.routine.as_deref() else { return false };
@@ -13163,13 +13209,14 @@ impl Model {
             || self.new_window.as_ref().is_some_and(|wait| wait.since.saturating_add(crate::new_window::WAIT_MS) <= now)
             || self.filed.next_due().is_some_and(|at| at <= now)
             || self.hold_ends().any(|at| at <= now)
-            || (self.features.on(Feature::Routines) && !self.routines.due(now).is_empty())
+            || !self.routines.due(now).is_empty()
             || self.later_due(now)
             || self.names_wanted().next().is_some()
             || self.needs_wanted().next().is_some()
             || self.awake_ends().is_some_and(|at| at <= now)
             || self.curtain_ends().is_some_and(|at| at <= now)
             || self.ask_bar_due().is_some_and(|at| at <= now)
+            || self.resume_next().is_some_and(|at| at <= now)
     }
 
     /// When the city's file holds end (`HOLD_MS`) and its agents' sent messages stop showing
@@ -13191,7 +13238,7 @@ impl Model {
         let window = self.new_window.as_ref().map(|wait| wait.since.saturating_add(crate::new_window::WAIT_MS));
         let filed = self.filed.next_due();
         let hold = self.hold_ends().min();
-        let routine = self.routines.next_due().filter(|_| self.features.on(Feature::Routines));
+        let routine = self.routines.next_due();
         let later = self.later_next();
         let awake = self.awake_ends();
         let curtain = self.curtain_ends();
@@ -13216,6 +13263,7 @@ impl Model {
             awake,
             curtain,
             ask,
+            self.resume_next(),
         ]
         .into_iter()
         .flatten()
@@ -13673,12 +13721,9 @@ impl Model {
 
     /// The cap of open runs per routine and group (a heading or project) over tasks in drawn order,
     /// `Some(group)` while open: the runs folded away, and each fold row with the run it follows
-    /// (the last shown, in the same group). None with routines off: every task shows.
+    /// (the last shown, in the same group).
     fn run_folds<'a>(&self, order: impl IntoIterator<Item = (Option<usize>, &'a Task)>) -> RunFolds {
         let mut runs: Vec<((usize, String), &str, Vec<TaskId>)> = Vec::new();
-        if !self.features.on(Feature::Routines) {
-            return RunFolds::default();
-        }
         for (group, task) in order {
             let (Some(group), Some(name)) = (group, task.routine.as_deref()) else { continue };
             let key = (group, name.to_lowercase());
@@ -16104,6 +16149,7 @@ mod tests {
         Action::ComposePick { .. },
         Action::TaskDecision { .. },
         Action::TaskHandoff { .. },
+        Action::HandoffFold { .. },
         Action::TaskSetState { .. },
         Action::TaskSnooze { .. },
         Action::TaskHold { .. },
@@ -16394,6 +16440,7 @@ mod tests {
         Action::DecisionWithdraw { .. },
         Action::EvidenceAdd { .. },
         Action::RestoreEvidence { .. },
+        Action::EvidenceChecked { .. },
         Action::RestoreDecisions { .. },
         Action::SortStart,
         Action::SortSkip,
@@ -16438,6 +16485,7 @@ mod tests {
         Action::TalkModel { .. },
         Action::TalkView { .. },
         Action::TalkRestart,
+        Action::TalkResume { .. },
         Action::BtwOpen,
         Action::BtwKeys { .. },
         Action::BtwAsk,
@@ -16689,6 +16737,7 @@ mod tests {
                 given: Box::new(crate::handoff::Given { summary: "s".into(), ..Default::default() }),
                 at: 1,
             },
+            Action::HandoffFold { id: 1 },
             Action::TaskSetState { id: 1, state: State::Done },
             Action::TaskSnooze { id: 1, until: 0 },
             Action::TaskHold { id: 1 },
@@ -17033,6 +17082,7 @@ mod tests {
             Action::TalkModel { model: "claude-haiku-5-5".into() },
             Action::TalkView { shows: View::Terminal },
             Action::TalkRestart,
+            Action::TalkResume { on: true },
             Action::BtwOpen,
             Action::BtwKeys { on: true },
             Action::BtwAsk,
@@ -17139,6 +17189,7 @@ mod tests {
             Action::RemoteRoutines,
             Action::EvidenceAdd { proof: Box::new(crate::evidence::tests::proof(1, Some("abc"))) },
             Action::RestoreEvidence { kept: Vec::new() },
+            Action::EvidenceChecked { task: 1, check: 1, tree: None, gone: Vec::new() },
         ];
         let mut places: Vec<usize> = samples.iter().map(index).collect();
         places.sort_unstable();
@@ -17166,6 +17217,7 @@ mod tests {
                 | Action::TalkModel { .. }
                 | Action::TalkView { .. }
                 | Action::TalkRestart
+                | Action::TalkResume { .. }
         )
     }
 
@@ -17705,6 +17757,7 @@ mod tests {
                         Some(tasks::NAMES_SHELLS)
                     }
                     Action::Brief { .. } if origin != Origin::User => Some(crate::summary::USERS_ALONE),
+                    Action::HandoffFold { .. } if origin != Origin::User => Some(crate::handoff::USERS_ALONE),
                     _ if origin == Origin::User => None,
                     Action::OpenCompose { .. } if origin == Origin::System && m.drawer_collapsed() => {
                         Some(rail::DRAWER_USERS)
@@ -17935,6 +17988,7 @@ mod tests {
                     Action::WorktreeRemoved { .. } if origin == Origin::Socket => Some(finish::SHELLS_ALONE),
                     Action::WorktreeDelete { .. } | Action::WorktreesDelete => Some(crate::repos::DELETE_USERS),
                     Action::WorktreeLock { .. } => Some(crate::repos::LOCK_USERS),
+                    Action::EvidenceChecked { .. } if origin == Origin::Socket => Some(crate::evidence::SHELLS_ALONE),
                     Action::RestoreEvidence { .. } if origin == Origin::Socket => Some(crate::evidence::SHELLS_ALONE),
                     Action::LocalDay { .. } if origin == Origin::Socket => Some(finish::DAY_SHELLS),
                     Action::WebOpen { .. } if origin == Origin::System => Some(crate::agent_mode::AGENTS_OPEN),
@@ -18726,6 +18780,31 @@ mod tests {
         assert_eq!(level(&m, unpicked), Some(Level::See), "the new default");
     }
 
+    /// At See and act a task presses an app pane's controls and sets its fields, never under the
+    /// user's hands: not while they are in the pane, nor while their sneak labels it.
+    #[test]
+    fn agent_mode_acts_on_an_app_pane_only_at_act_and_never_under_the_users_hands() {
+        use crate::agent_mode::{AppUse, Level, NOT_A_PAGE};
+        let mut m = Model::default();
+        m.update(Action::Open { kind: app(1), axis: Right, beside: None });
+        let slack = m.focused.unwrap_or_default();
+        let task = add_task(&mut m, "reply to Sam", State::Running);
+        let act = |m: &Model, what| m.app_access(slack, Caller::Task(task), what, 0);
+        assert_eq!((act(&m, AppUse::Press), act(&m, AppUse::Set)), (Ok(task), Ok(task)));
+        assert_eq!(act(&m, AppUse::Click), Err(NOT_A_PAGE.into()), "a page's act is not an app's");
+        m.update(Action::Enter { pane: slack });
+        assert!(act(&m, AppUse::Press).is_err_and(|why| why.contains("the user is in pane")));
+        assert_eq!(act(&m, AppUse::Read), Ok(task), "a read still is");
+        m.live = None;
+        let labels = crate::sneak_apps::AppLabels { pane: slack, controls: 1, found: 1 };
+        m.sneak =
+            Some(crate::sneak::Sneak { targets: vec![], typed: String::new(), hid_overlay: false, app: Some(labels) });
+        assert!(act(&m, AppUse::Set).is_err_and(|why| why.contains("sneak labels")));
+        m.sneak = None;
+        m.update(Action::AgentLevel { pane: Some(slack), level: Level::See });
+        assert!(act(&m, AppUse::Press).is_err_and(|why| why.contains("is at See")));
+    }
+
     /// A web profile's `agents` caps its panes' grants; `workspace` names only the profiles not at
     /// `off`, and the `settings` request withholds the rules.
     #[test]
@@ -18884,11 +18963,11 @@ mod tests {
         let mail = m.focused.unwrap_or_default();
         assert_eq!(
             m.app_access(mail, Caller::Task(task), AppUse::Click, 9_000),
-            Err(crate::agent_mode::APPS_SEEN_ONLY.into())
+            Err(crate::agent_mode::NOT_A_PAGE.into())
         );
         m.update(Action::AgentLevel { pane: Some(mail), level: Level::Act });
         let console = m.app_access(mail, Caller::Task(task), AppUse::Console, 9_000);
-        assert_eq!(console, Err(crate::agent_mode::APPS_SEEN_ONLY.into()), "an app has no console");
+        assert_eq!(console, Err(crate::agent_mode::NOT_A_PAGE.into()), "an app has no console");
         m.update(Action::AgentLevel { pane: Some(page), level: Level::Act });
         assert_eq!(m.app_access(page, Caller::Task(task), AppUse::Console, 9_000), Ok(task));
         m.update(Action::SetFeatures { features: m.features.clone().with(Feature::WebDevtools, false) });
@@ -18905,6 +18984,10 @@ mod tests {
             Err(crate::agent_mode::WAITS_ON_PAGES.into())
         );
         m.update(Action::AgentLevel { pane: Some(page), level: Level::Act });
+        assert_eq!(
+            m.app_access(page, Caller::Task(task), AppUse::Press, 9_000),
+            Err(crate::agent_mode::NOT_AN_APP.into())
+        );
         // Another profile is other logins: Off, until the user picks a level again.
         m.update(Action::WebProfile { pane: page, profile: Some("work".into()) });
         assert_eq!(m.agent.panes.get(&page).map(|g| g.level), Some(Level::Off));
@@ -19337,6 +19420,31 @@ mod tests {
         let panes = m.shown_panes().len();
         m.update(open("/w/d.md", None).sent_by(Origin::Socket));
         assert_eq!(m.shown_panes().len(), panes + 1);
+    }
+
+    /// With `reuse`, a viewer named `beside` takes the file itself, keeping its opener: a proof
+    /// viewer that filled an empty tab is found again.
+    #[test]
+    fn a_viewer_named_with_reuse_takes_the_file_itself() {
+        let open = |path: &str, beside, reuse| Action::OpenFile {
+            path: path.into(),
+            axis: Right,
+            beside,
+            reuse,
+            at: None,
+            owner: None,
+            tab: false,
+        };
+        let mut m = Model::default();
+        m.update(open("/w/a.png", None, true));
+        let a = m.focused.unwrap_or_default();
+        assert_eq!(m.shown_panes(), [a], "the empty tab's place");
+        m.update(open("/w/b.log", Some(a), true));
+        assert_eq!(m.shown_panes(), [a], "the same viewer");
+        assert_eq!(m.pane(a).map(|p| p.kind.clone()), Some(Kind::File { path: "/w/b.log".into() }));
+        assert_eq!(m.viewers.get(&a).map(|v| v.opener), Some(None));
+        m.update(open("/w/c.md", Some(a), false));
+        assert_eq!(m.shown_panes().len(), 2, "without reuse: beside it");
     }
 
     /// `workspace`: the caller's task's space, its tabs and what each pane holds, each app pane's
@@ -27978,6 +28086,7 @@ mod tests {
                         Some(tasks::NAMES_SHELLS)
                     }
                     Action::Brief { .. } if origin != Origin::User => Some(crate::summary::USERS_ALONE),
+                    Action::HandoffFold { .. } if origin != Origin::User => Some(crate::handoff::USERS_ALONE),
                     _ if user => None,
                     Action::OpenCompose { .. } if origin == Origin::System && m.drawer_collapsed() => {
                         Some(rail::DRAWER_USERS)
@@ -28208,6 +28317,7 @@ mod tests {
                     Action::WorktreeRemoved { .. } if origin == Origin::Socket => Some(finish::SHELLS_ALONE),
                     Action::WorktreeDelete { .. } | Action::WorktreesDelete => Some(crate::repos::DELETE_USERS),
                     Action::WorktreeLock { .. } => Some(crate::repos::LOCK_USERS),
+                    Action::EvidenceChecked { .. } if origin == Origin::Socket => Some(crate::evidence::SHELLS_ALONE),
                     Action::RestoreEvidence { .. } if origin == Origin::Socket => Some(crate::evidence::SHELLS_ALONE),
                     Action::LocalDay { .. } if origin == Origin::Socket => Some(finish::DAY_SHELLS),
                     Action::WebOpen { .. } if origin == Origin::System => Some(crate::agent_mode::AGENTS_OPEN),
