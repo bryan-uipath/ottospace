@@ -1873,7 +1873,7 @@ impl Workspace {
         // A terminal's output: taken and its frame asked for at once, not at the tick's next run
         // (up to a frame later, out of step with the display: a key's echo waited for it).
         // Only the output: what else follows it (an exit, a copy asked for) is the tick's.
-        let output_window = window.window_handle();
+        let output_window = Window::window_handle(window);
         cx.spawn(async move |this, cx| {
             loop {
                 ottospace_mac::wake::DRAW.rung().await;
@@ -5308,14 +5308,14 @@ impl Workspace {
                 chat_trace::mark("dispatch_key", || serde_json::json!({}));
                 window.dispatch_keystroke(keystroke, cx);
                 chat_trace::mark("dispatched", || serde_json::json!({}));
-                // Socket keys bypass AppKit’s post-key draw. Match it in the latency benchmark.
-                if gpui::early_draw_enabled() && std::env::var_os("OTTOSPACE_E2E").is_some() {
-                    window.defer(cx, |window, cx| window.draw_after_input(cx));
-                }
                 // The keys after the one that ended sneak mode were for labels, not a terminal.
                 if client && was && !labelled(cx) {
                     break;
                 }
+            }
+            // Socket keys bypass AppKit's post-key draw. Test the final state of the batch.
+            if refused.is_none() && gpui::early_draw_enabled() && std::env::var_os("OTTOSPACE_E2E").is_some() {
+                window.defer(cx, |window, cx| window.draw_after_input(cx));
             }
             // Gone: the reply is dropped with the closure, and the client is told the app is closing.
             let _ = this.update(cx, |this, cx| {
@@ -6573,11 +6573,15 @@ impl Workspace {
 
     fn sync_terminals(&mut self, window: &Window, cx: &mut Context<Self>) {
         let (mut redraw, mut exited, mut asks) = (false, Vec::new(), Vec::new());
+        let mut early = false;
         for (id, terminal) in &mut self.terminals {
             if let Some(bounds) = self.cells.get(id) {
                 terminal.fit(bounds.get().size, self.cell);
             }
-            redraw |= terminal.take_shown();
+            if terminal.take_shown() {
+                redraw = true;
+                early |= Self::take_echo(&mut self.echo_draw, *id);
+            }
             if let Some(text) = terminal.take_copy_ask() {
                 asks.push((*id, text));
             }
@@ -6608,7 +6612,14 @@ impl Workspace {
         if redraw {
             self.output = true;
             cx.notify();
+            if early {
+                window.defer(cx, |window, cx| window.draw_after_input(cx));
+            }
         }
+    }
+
+    fn take_echo(pending: &mut Option<(PaneId, Instant)>, pane: PaneId) -> bool {
+        pending.take_if(|(id, _)| *id == pane).is_some_and(|(_, at)| at.elapsed() < Duration::from_millis(50))
     }
 
     /// New output of a terminal on show (a pane's, the drawer agent's, the editor's): a frame asked
@@ -6617,13 +6628,16 @@ impl Workspace {
     fn take_output(&mut self, cx: &mut Context<Self>) -> bool {
         if self.output {
             self.terminals.values().for_each(Terminal::frame_asked);
-            return false;
+            // Another pane can already have asked for this frame.
+            return self.echo_draw.is_some_and(|(id, _)| {
+                self.terminals.get(&id).is_some_and(Terminal::take_shown) && Self::take_echo(&mut self.echo_draw, id)
+            });
         }
         let mut echo = false;
         let panes = self.terminals.iter().map(|(id, t)| {
             let dirty = t.take_shown();
-            if dirty && self.echo_draw.is_some_and(|(pane, _)| pane == *id) {
-                echo = true;
+            if dirty {
+                echo |= Self::take_echo(&mut self.echo_draw, *id);
             }
             dirty
         });
@@ -6634,7 +6648,7 @@ impl Workspace {
             self.output = true;
             cx.notify();
         }
-        echo && self.echo_draw.take().is_some_and(|(_, at)| at.elapsed() < Duration::from_millis(50))
+        echo
     }
 
     /// A ⌘ shortcut reached GPUI: kept with the mode and focus it met, logged when taken. Plain
@@ -12794,6 +12808,17 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_typed_pane_can_spend_an_early_draw_once() {
+        let mut pending = Some((7, Instant::now()));
+        assert!(!Workspace::take_echo(&mut pending, 8));
+        assert!(Workspace::take_echo(&mut pending, 7));
+        assert!(!Workspace::take_echo(&mut pending, 7));
+        let mut stale = Some((7, Instant::now() - Duration::from_secs(1)));
+        assert!(!Workspace::take_echo(&mut stale, 7));
+        assert!(stale.is_none());
+    }
 
     #[test]
     fn a_terminal_title_is_its_directory_then_its_program() {
