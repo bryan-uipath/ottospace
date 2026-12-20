@@ -16,7 +16,6 @@ mod support;
 const TIMEOUT: Duration = Duration::from_secs(40);
 
 /// The flags a test that needs a feature behind one names: off by default, as for the user.
-const CHANGES: (&str, &str) = ("OTTOSPACE_FEATURES", "changes");
 const SIDE_QUESTIONS: (&str, &str) = ("OTTOSPACE_FEATURES", "side_questions");
 const LATER: (&str, &str) = ("OTTOSPACE_FEATURES", "later");
 const AWAKE: (&str, &str) = ("OTTOSPACE_FEATURES", "awake");
@@ -8708,7 +8707,7 @@ fn a_feature_that_is_off_is_absent_and_features_turns_it_on_live() {
     // No rail cell of it (Routines has no flag: its cell shows with a home).
     let (_, labels) = sneak(&otto);
     let rails: Vec<&String> = labels.keys().filter(|id| id.starts_with("rail:")).collect();
-    assert_eq!(rails, ["rail:marks", "rail:repos", "rail:routines", "rail:tasks"], "{labels:?}");
+    assert_eq!(rails, ["rail:changes", "rail:marks", "rail:repos", "rail:routines", "rail:tasks"], "{labels:?}");
     otto.call(json!({"cmd": "key", "keys": "escape"}));
     // Esc in the section's list closes it: the keyboard is the pane's again.
     otto.user_key("escape");
@@ -13311,7 +13310,7 @@ fn nothing_is_drawn_over_the_window_buttons_with_a_section_or_the_drawer_open_or
     clear("the drawer, no section");
 }
 
-/// A short window folds the left rail's tools (Skills, Marks, the transcript here) into one …: Repos and Tasks
+/// A short window folds the left rail's tools (Skills, Marks, Changes, the transcript here) into one …: Repos and Tasks
 /// keep their cells. The user's click lists the tools beside it, a line each, and one opens its
 /// section; the keys stop on the … once, ⌘⌥→ lists them, ↵ opens one's list. At CI's size nothing folds.
 #[test]
@@ -13344,7 +13343,11 @@ fn a_short_window_folds_the_rails_tools_into_a_more_that_lists_them() {
     user_click(at(more, 0.5, 0.5));
     let menu = otto.drawn()["row_menu"].clone();
     let names: Vec<&str> = menu["items"].as_array().unwrap().iter().filter_map(|i| i["item"].as_str()).collect();
-    assert_eq!((menu["rail_tools"].as_bool(), names), (Some(true), vec!["skills", "marks", "transcript"]), "{menu}");
+    assert_eq!(
+        (menu["rail_tools"].as_bool(), names),
+        (Some(true), vec!["skills", "marks", "changes", "transcript"]),
+        "{menu}"
+    );
     // The transcript's line does its cell's click: shown over the panes, again hidden.
     for shown in [true, false] {
         let menu = otto.drawn()["row_menu"].clone();
@@ -13354,7 +13357,7 @@ fn a_short_window_folds_the_rails_tools_into_a_more_that_lists_them() {
         } else {
             menu
         };
-        user_click(at(rect(&menu["items"][2]["rect"]), 0.5, 0.5));
+        user_click(at(rect(&menu["items"][3]["rect"]), 0.5, 0.5));
         let state = otto.drawn();
         assert_eq!(
             (&state["drawer"]["transcript_left"], &state["row_menu"]),
@@ -30134,7 +30137,7 @@ fn the_changes_section_lists_local_then_branch_changes_and_a_click_opens_a_diff(
     std::fs::write(app.join("notes.md"), "made-up SECRET-NOTE\n").unwrap();
     let app = app.canonicalize().unwrap();
     let app_s = app.to_str().unwrap();
-    let env = [("OTTOSPACE_REPOS", app_s), ("GIT_CONFIG_GLOBAL", "/dev/null"), ("GIT_CONFIG_NOSYSTEM", "1"), CHANGES];
+    let env = [("OTTOSPACE_REPOS", app_s), ("GIT_CONFIG_GLOBAL", "/dev/null"), ("GIT_CONFIG_NOSYSTEM", "1")];
     let otto = Otto::launch_with("changes-1", &env);
     let bar = |o: &Otto| o.call(json!({"cmd": "state"}))["changes_bar"].clone();
     assert_eq!(bar(&otto)["checkout"], false, "no tab in a checkout yet");
@@ -30202,12 +30205,6 @@ fn the_changes_section_lists_local_then_branch_changes_and_a_click_opens_a_diff(
     reopen(&otto);
     otto.user_key("cmd-shift-g");
     assert!(otto.call(json!({"cmd": "state"}))["state"]["sidebar"].is_null());
-    drop(otto);
-    // The flag off: the section answers so.
-    let otto = Otto::launch_with("changes-2", &[("OTTOSPACE_REPOS", app_s)]);
-    let reply = otto.raw(&json!({"cmd": "section", "section": "changes"}).to_string());
-    assert!(reply.to_string().contains("feature off: changes"), "{reply}");
-    assert_eq!(otto.call(json!({"cmd": "state"}))["changes_bar"]["on"], false);
 }
 
 #[test]
@@ -30252,7 +30249,6 @@ fn the_changes_base_picker_reads_a_stacked_pull_request_alone_with_a_parent_or_w
         ("OTTOSPACE_GH", gh.to_str().unwrap()),
         ("GIT_CONFIG_GLOBAL", "/dev/null"),
         ("GIT_CONFIG_NOSYSTEM", "1"),
-        CHANGES,
     ];
     let otto = Otto::launch_with("changes-stack", &env);
     otto.call(json!({"cmd": "open_repo", "path": app_s}));
@@ -30343,7 +30339,7 @@ fn the_changes_section_switches_between_a_tasks_pull_requests() {
     );
     script(format!("#!/bin/sh\ncat > /dev/null\necho '{answer}'\n"), &brief);
     for (key, value) in [
-        ("OTTOSPACE_FEATURES", "changes,task_summaries"),
+        ("OTTOSPACE_FEATURES", "task_summaries"),
         ("OTTOSPACE_TASK_SUMMARY", brief.to_str().unwrap()),
         ("OTTOSPACE_GH", gh.to_str().unwrap()),
         ("GIT_CONFIG_GLOBAL", "/dev/null"),

@@ -433,15 +433,10 @@ mod tests {
         m.features = m.features.with(crate::features::Feature::PaneTabs, true);
         m.listen.available = true;
         assert!(m.rail_folded());
-        // Marks alone never folds: the … would save nothing.
+        // Marks and Changes alone are two: they fold together.
         let mut m = rail_of(0);
         m.skills.on = false;
         m.calendar.on = false;
-        m.features = m.features.with(crate::features::Feature::Changes, false);
-        assert!(!m.rail_folded());
-        // With the transcript's cell it is two: they fold together.
-        m.features = m.features.with(crate::features::Feature::PaneTabs, true);
-        m.listen.available = true;
         assert!(m.rail_folded());
     }
 

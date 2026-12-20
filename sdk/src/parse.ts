@@ -2256,7 +2256,6 @@ function changesBar(value: unknown, at: string): ChangesBar {
   const o = fields(value, at);
   const branch = oneOf(["reading", "read", "no_base", "unread"] as const, "a branch's read");
   return {
-    on: bool(o.on, `${at}.on`),
     checkout: bool(o.checkout, `${at}.checkout`),
     pr: bool(o.pr, `${at}.pr`),
     branch: orNull(branch)(o.branch, `${at}.branch`),
@@ -2441,7 +2440,7 @@ function paletteFeature(value: unknown, at: string): PaletteFeature {
 }
 
 function feature(value: unknown, at: string): Feature {
-  if (value === "task_names" || value === "pane_tabs" || value === "task_summaries" || value === "suggested_reply" || value === "changes") return value;
+  if (value === "task_names" || value === "pane_tabs" || value === "task_summaries" || value === "suggested_reply") return value;
   if (value === "place_box" || value === "side_questions" || value === "whisper" || value === "parakeet" || value === "agents" || value === "later" || value === "say_warm" || value === "cookie_import" || value === "history" || value === "curtain") return value;
   throw wrong(at, "a feature", value);
 }

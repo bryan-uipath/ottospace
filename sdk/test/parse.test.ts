@@ -177,7 +177,6 @@ function replyWith(overlay: unknown): Record<string, unknown> {
     history_usage: null,
     agents_bar: { on: false, rows: [] },
     changes_bar: {
-      on: false,
       checkout: false,
       pr: false,
       branch: null,
