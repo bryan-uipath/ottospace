@@ -734,9 +734,7 @@ impl Model {
             | Action::SlotResort { .. }) => self.slot_act(action, effects),
             Action::CookieImportOpen { pane } => self.cookie_import_open(pane, effects),
             action @ (Action::Awake { .. } | Action::AwakeUnlocked { .. }) => self.act(action, effects),
-            action @ (Action::RailSelect { .. } | Action::TaskGo { .. } | Action::RowSnooze { .. }) => {
-                self.act(action, effects)
-            }
+            action @ (Action::RailSelect { .. } | Action::RowSnooze { .. }) => self.act(action, effects),
             _ => {}
         }
     }
@@ -829,9 +827,12 @@ mod tests {
         let of = m.space().clone();
         m.update(Action::RowMenu { row: MenuOf::SpaceTasks(of.clone()), dots: DOTS, keys: true });
         assert!(m.row_menu.is_some());
-        m.update(Action::WorkbookNew { uid: UID.into() });
+        // Not `WorkbookNew`: the user's action closes every menu first.
+        m.workbook_make(UID.into(), &mut Vec::new());
         assert_ne!(m.space(), &of);
         assert!(m.shown_spaces().iter().any(|space| space.of == of), "still on the row");
+        assert!(m.row_menu.is_some());
+        m.settle_row_menu();
         assert!(m.row_menu.is_none(), "its space left the front: closed");
         m.update(Action::RowMenu { row: MenuOf::SpaceTasks(of), dots: DOTS, keys: true });
         assert!(m.row_menu.is_none(), "not the selected space: no picker");

@@ -354,7 +354,12 @@ impl Gen<'_> {
             9 => MenuOf::Model(Subject::Task(self.task())),
             7 if self.rng.coin() => MenuOf::Awake,
             7 => MenuOf::Tab(self.tab_id()),
-            6 if self.rng.coin() => MenuOf::SpaceTasks(Owner::Task { id: self.task() }),
+            // Mostly the selected space's: the only one that opens.
+            6 if self.rng.coin() => MenuOf::SpaceTasks(if self.rng.one_in(4) {
+                Owner::Task { id: self.task() }
+            } else {
+                self.m.space().clone()
+            }),
             2 if self.rng.coin() => MenuOf::RailTools,
             6 if self.rng.coin() => MenuOf::Back,
             2 => MenuOf::Transcript,
