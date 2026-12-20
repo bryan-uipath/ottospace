@@ -17821,7 +17821,11 @@ fn a_tasks_web_open_splits_its_page_in_chromium() {
     let page = opened["pane"].as_u64().unwrap_or_else(|| panic!("{opened}"));
     assert_eq!(opened["task"], 1, "{opened}");
     let after = otto.call(json!({"cmd": "state"}))["state"].clone();
-    assert_eq!(after["focused"], before["focused"], "the keyboard stays");
+    // The keyboard stays: its field, and a focused pane (a tab's first takes focus, not the keyboard).
+    assert_eq!(after["field"]["of"], before["field"]["of"], "the keyboard stays");
+    if !before["focused"].is_null() {
+        assert_eq!(after["focused"], before["focused"], "the focus stays");
+    }
     assert!(after["layout"].to_string().contains(&format!("\"leaf\":{page}")), "split beside: {}", after["layout"]);
     let read = otto.wait_for("the page read", |o| {
         let reply =

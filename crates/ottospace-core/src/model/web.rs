@@ -386,7 +386,8 @@ impl Model {
             Some(super::spaces::Place::Shown(from)) => {
                 let was = self.focused;
                 let id = self.add(kind, from, right);
-                self.focused = was;
+                // A tab's first pane must be focused; the conversation keeps the keyboard (`talk.keys`).
+                self.focused = was.or(Some(id));
                 effects.push(Effect::Opened(id));
                 id
             }

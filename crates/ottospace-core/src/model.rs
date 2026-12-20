@@ -18810,13 +18810,14 @@ mod tests {
             open(&mut m, None);
         }
         assert!(m.web_open_check(task, None).is_err_and(|why| why.contains("close one first")));
-        // No pane has the keyboard (its conversation has it): the page takes none.
-        let other = add_task(&mut m, "pack", State::Running);
-        m.update(Action::SpaceOpen { space: task_space(other) });
-        m.focused = None;
+        // Its tab's first pane, the conversation in the drawer: focused, the keyboard still the conversation's.
+        let other = add_task(&mut m, "pack", State::Triaged);
+        m.update(Action::TaskTalk { id: other });
+        let keys = m.talk.as_ref().map(|t| t.keys);
         let action = Action::WebOpen { task: other, url: "https://example.com/".into(), profile: None };
         m.update(action.sent_by(Origin::Socket));
-        assert_eq!((m.focused, m.agent.opened.values().filter(|t| **t == other).count()), (None, 1));
+        let page = m.agent.opened.iter().find(|(_, t)| **t == other).map(|(p, _)| *p);
+        assert_eq!((m.focused, m.talk.as_ref().map(|t| t.keys)), (page, keys));
     }
 
     /// Rules the first read cannot take (a wrong value, or another key wrong) still cap: unreadable,
