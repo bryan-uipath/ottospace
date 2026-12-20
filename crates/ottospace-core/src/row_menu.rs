@@ -93,6 +93,8 @@ pub enum Item {
     Awake(crate::awake::Pick),
     /// A task of the space's `▾`: its conversation in front, its workspace on show.
     Task(crate::tasks::TaskId),
+    /// The ‹ button's list: the space that many places back, 0 the nearest (`SpaceHistory`).
+    Back(u8),
 }
 
 /// How long Snooze's menu snoozes a task.
@@ -108,6 +110,9 @@ pub enum For {
 
 /// Snooze's menu, in its order.
 pub const SNOOZE_FOR: [For; 4] = [For::NeedsYou, For::Hour, For::Hours3, For::Tomorrow];
+
+/// A row's Snooze menu: times alone (a row's snooze always has one).
+pub const ROW_SNOOZE_FOR: [For; 3] = [For::Hour, For::Hours3, For::Tomorrow];
 
 impl Serialize for Item {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
@@ -160,6 +165,7 @@ impl Item {
             Item::CookieImport => "cookie_import",
             Item::Awake(_) => "awake",
             Item::Task(_) => "task",
+            Item::Back(_) => "back",
         }
     }
 
@@ -207,6 +213,7 @@ impl Item {
             Item::CookieImport => "Import Sign-in from Chrome…",
             Item::Awake(_) => "Stay awake",
             Item::Task(_) => "Task",
+            Item::Back(_) => "Back",
         }
     }
 }
@@ -243,10 +250,14 @@ pub enum MenuOf {
     Title(crate::model::PaneId),
     /// A task's conversation header's Snooze: while it offers Snooze (`Model::finish`).
     Snooze(crate::tasks::TaskId),
+    /// A task row's Snooze: for a time, while its row is listed.
+    RowSnooze(crate::tasks::TaskId),
     /// The status bar's ☕ (`awake` flag).
     Awake,
     /// A space's `· 3 ▾` on the top row: its tasks, to put one in front.
     SpaceTasks(Owner),
+    /// The top row's ‹: the spaces back, nearest first.
+    Back,
 }
 
 impl From<ListRow> for MenuOf {
@@ -279,6 +290,11 @@ pub fn menu_key(key: &str) -> Action {
 }
 
 impl Model {
+    /// Whose menu is open, without building its items.
+    pub fn row_menu_of(&self) -> Option<&MenuOf> {
+        self.row_menu.as_ref().map(|menu| &menu.row)
+    }
+
     /// The open menu and its items.
     pub fn row_menu(&self) -> Option<(&RowMenu, Vec<Item>)> {
         self.row_menu.as_ref().map(|menu| (menu, self.menu_items(&menu.row)))
@@ -341,8 +357,13 @@ impl Model {
                 return SNOOZE_FOR.into_iter().map(Item::Snooze).collect();
             }
             MenuOf::Snooze(_) => &[],
+            MenuOf::RowSnooze(id) if self.tasks.get(*id).is_some_and(|task| task.undone()) => {
+                return ROW_SNOOZE_FOR.into_iter().map(Item::Snooze).collect();
+            }
+            MenuOf::RowSnooze(_) => &[],
             MenuOf::Awake => return crate::awake::PICKS.map(Item::Awake).to_vec(),
             MenuOf::SpaceTasks(of) => return self.space_picks(of).into_iter().map(Item::Task).collect(),
+            MenuOf::Back => return (0..self.history_back().len().min(u8::MAX.into()) as u8).map(Item::Back).collect(),
             MenuOf::Model(subject) => {
                 let shown = self.talk.as_ref().is_some_and(|talk| talk.open && talk.task == *subject);
                 let count = if shown { self.talk_models(subject).len().min(u8::MAX.into()) } else { 0 };
@@ -453,6 +474,10 @@ impl Model {
                 let place = self.worktree_label(id).map(|name| format!(" · {name}")).unwrap_or_default();
                 format!("{check}{title}{place}")
             }
+            // The space's name: `bug-we-should-consider`.
+            Item::Back(at) => {
+                self.history_back().nth(usize::from(at)).map(|of| self.space_title(of)).unwrap_or_default()
+            }
             item => item.label().into(),
         }
     }
@@ -461,18 +486,17 @@ impl Model {
     fn menu_there(&self, of: &MenuOf) -> bool {
         let there = match of {
             MenuOf::Row(row) => self.list_rows().contains(row),
+            MenuOf::RowSnooze(id) => self.list_rows().contains(&ListRow::Task(*id)),
             MenuOf::Space(id) => self.shown_spaces().iter().any(|space| space.of == Owner::Workbook { id: *id }),
-            MenuOf::Transcript | MenuOf::Model(_) | MenuOf::Snooze(_) => true,
+            MenuOf::Transcript | MenuOf::Model(_) | MenuOf::Snooze(_) | MenuOf::Back => true,
             // A link is not the model's: it may be open over whatever drew it.
             MenuOf::Link(..) => true,
             // `OTTOSPACE_REPOS` names the list: nothing is added to it.
             MenuOf::ReposAdd => self.sidebar() == Some(crate::model::Section::Repos) && !self.repo_dirs.fixed,
             MenuOf::RailTools => self.rail_folded(),
             MenuOf::Awake => self.features.on(crate::features::Feature::Awake),
-            // Two tasks or more: one has nothing to pick.
-            MenuOf::SpaceTasks(of) => {
-                self.shown_spaces().iter().any(|space| space.of == *of) && self.space_picks(of).len() > 1
-            }
+            // The selected space's, as the shell draws it; two tasks or more: one has nothing to pick.
+            MenuOf::SpaceTasks(of) => of == self.space() && self.space_picks(of).len() > 1,
             MenuOf::ChangesBase | MenuOf::ChangesPr => {
                 self.sidebar() == Some(Section::Changes) && self.changes_root().is_some()
             }
@@ -535,6 +559,16 @@ impl Model {
         }
     }
 
+    /// When a Snooze of `how` ends, from now: none for Until it needs you.
+    fn snooze_at(&self, how: For) -> Option<u64> {
+        match how {
+            For::NeedsYou => None,
+            For::Hour => Some(self.now.saturating_add(crate::filed::HOUR_MS)),
+            For::Hours3 => Some(self.now.saturating_add(3 * crate::filed::HOUR_MS)),
+            For::Tomorrow => crate::later::Clock::Tomorrow.at(self.now, &self.zone),
+        }
+    }
+
     /// What taking an item (default: the one the keys are on) does: the action its key in list
     /// mode sends. The shell asks why that would wait, to say so.
     pub fn row_menu_action(&self, index: Option<usize>) -> Option<Action> {
@@ -556,19 +590,20 @@ impl Model {
             (MenuOf::Snooze(id), Item::Snooze(how)) => {
                 let until = match how {
                     For::NeedsYou => None,
-                    For::Hour => Some(at.saturating_add(crate::filed::HOUR_MS)),
-                    For::Hours3 => Some(at.saturating_add(3 * crate::filed::HOUR_MS)),
-                    For::Tomorrow => Some(crate::later::Clock::Tomorrow.at(at, &self.zone)?),
+                    how => Some(self.snooze_at(*how)?),
                 };
                 return Some(Action::TaskAwait { id: *id, until });
             }
+            (MenuOf::RowSnooze(id), Item::Snooze(how)) => {
+                return Some(Action::RowSnooze { id: *id, until: self.snooze_at(*how)? });
+            }
             (MenuOf::ChangesPr, Item::Pr(number)) => return Some(Action::ChangesPr { number: Some(*number) }),
             (MenuOf::Awake, Item::Awake(pick)) => return Some(self.awake.action(*pick, at)),
-            // In front, as the rail's click; another space's: it is shown too, as a task's row.
-            (MenuOf::SpaceTasks(of), Item::Task(id)) if of == self.space() => {
+            // In front, as the rail's click: the picker is the selected space's only (`menu_there`).
+            (MenuOf::SpaceTasks(_), Item::Task(id)) => {
                 return Some(Action::RailSelect { item: crate::model::rail::RailItem::Task { id: *id } });
             }
-            (MenuOf::SpaceTasks(_), Item::Task(id)) => return Some(Action::TaskGo { id: Some(*id) }),
+            (MenuOf::Back, Item::Back(at)) => return Some(Action::SpaceHistory { steps: -i32::from(*at) - 1 }),
             (_, Item::FromGitHub) => return Some(Action::CloneOpen),
             (_, Item::Tool(section)) => return Some(Action::ToggleSection { section: *section }),
             (_, Item::TranscriptShow) => return Some(Action::ListenShow { on: !self.listen_shown() }),
@@ -682,6 +717,11 @@ impl Model {
             Action::ChangesPr { number } => self.changes_pick_pr(number),
             action @ Action::TalkModel { .. } => self.chat_act(action, effects),
             action @ Action::TaskAwait { .. } => self.finish_act(action, effects),
+            // The keyboard goes to the space chosen, as ⌃-'s does: the list gives it up.
+            Action::SpaceHistory { steps } => {
+                (self.list, self.rail_focus) = (None, None);
+                self.travel(steps, effects);
+            }
             // ↵ on a tool: its list with the keys, as ↵ on its cell; a click toggles, as its click.
             Action::ToggleSection { section } if index.is_none() => self.open_section(section, effects),
             action @ Action::ToggleSection { .. } => self.act(action, effects),
@@ -694,7 +734,7 @@ impl Model {
             | Action::SlotResort { .. }) => self.slot_act(action, effects),
             Action::CookieImportOpen { pane } => self.cookie_import_open(pane, effects),
             action @ (Action::Awake { .. } | Action::AwakeUnlocked { .. }) => self.act(action, effects),
-            action @ (Action::RailSelect { .. } | Action::TaskGo { .. }) => self.act(action, effects),
+            action @ (Action::RailSelect { .. } | Action::RowSnooze { .. }) => self.act(action, effects),
             _ => {}
         }
     }
@@ -772,6 +812,30 @@ mod tests {
         m.update(Action::TaskDone { id: 3 });
         m.update(Action::RowMenu { row: MenuOf::SpaceTasks(of), dots: DOTS, keys: true });
         assert!(m.row_menu.is_none(), "one task: nothing to pick");
+    }
+
+    /// The `▾` is drawn on the selected space only (#1154): another space's picker never opens,
+    /// and one open closes when its space leaves the front.
+    #[test]
+    fn a_spaces_tasks_menu_is_the_selected_spaces_only() {
+        let mut m = Model::default();
+        m.update(Action::Split { axis: Right, kind: Kind::Terminal });
+        for title in ["one", "two"] {
+            m.update(Action::OpenCompose { text: title.into() });
+            m.update(Action::ComposeSubmit { open: true });
+        }
+        let of = m.space().clone();
+        m.update(Action::RowMenu { row: MenuOf::SpaceTasks(of.clone()), dots: DOTS, keys: true });
+        assert!(m.row_menu.is_some());
+        // Not `WorkbookNew`: the user's action closes every menu first.
+        m.workbook_make(UID.into(), &mut Vec::new());
+        assert_ne!(m.space(), &of);
+        assert!(m.shown_spaces().iter().any(|space| space.of == of), "still on the row");
+        assert!(m.row_menu.is_some());
+        m.settle_row_menu();
+        assert!(m.row_menu.is_none(), "its space left the front: closed");
+        m.update(Action::RowMenu { row: MenuOf::SpaceTasks(of), dots: DOTS, keys: true });
+        assert!(m.row_menu.is_none(), "not the selected space: no picker");
     }
 
     /// One workspace, "Workspace 2", on the top row.
@@ -981,6 +1045,13 @@ mod tests {
         assert_eq!(m.row_menu().map(|(_, items)| items.to_vec()), Some(vec![Item::Rename]));
         m.update(Action::RowMenuChoose { index: None });
         assert!(matches!(m.mark_input, Some(MarkInput::Task { task: 1, .. })));
+
+        // Hover cards stay off while the menu or the name field is open.
+        assert!(!m.task_hover());
+        m.update(Action::MarkCancel);
+        assert!(m.task_hover());
+        m.update(open(ListRow::Task(1).into(), false));
+        assert!(!m.task_hover());
     }
 
     /// Review: with the new task open in the drawer, Rename from a menu did nothing (the box held
@@ -1134,7 +1205,7 @@ mod tests {
         use crate::model::Effect;
         let mut m = Model::default();
         let path = "/tmp/brief/index.html";
-        m.update(Action::OpenPage { path: path.into(), beside: None, owner: None }.sent_by(Origin::Socket));
+        m.update(Action::OpenPage { path: path.into(), beside: None, owner: None, tab: false }.sent_by(Origin::Socket));
         let page = m.page_pane(&crate::model::web::Page::File { path: path.into() }).expect("a page pane");
         let open =
             |m: &mut Model, pane| m.update(Action::RowMenu { row: MenuOf::Title(pane), dots: DOTS, keys: false });
@@ -1153,8 +1224,15 @@ mod tests {
         assert!(m.update(Action::RowMenuChoose { index: Some(2) }).contains(&browser));
         // A viewer: copy and reveal, no browser.
         let shot = "/tmp/brief/shot.png";
-        let file =
-            Action::OpenFile { path: shot.into(), axis: Right, beside: None, reuse: false, at: None, owner: None };
+        let file = Action::OpenFile {
+            path: shot.into(),
+            axis: Right,
+            beside: None,
+            reuse: false,
+            at: None,
+            owner: None,
+            tab: false,
+        };
         m.update(file);
         let viewer =
             m.panes.iter().find(|p| p.kind == Kind::File { path: shot.into() }).map(|p| p.id).expect("a viewer");

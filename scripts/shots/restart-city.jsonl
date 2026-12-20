@@ -1,0 +1,5 @@
+# After a restart: a task's workspace, saved as its conversation beside its city (both kept as
+# empty panes). Before: the conversation takes one and a second city opens beside it, the other
+# still drawing one. After: one city.
+{"settle":3000}
+{"shot":"restored"}

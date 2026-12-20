@@ -77,6 +77,18 @@ impl Model {
         dialog.said = None;
     }
 
+    /// Tick all shown: every site the filter shows ticked; all already ticked, none of them.
+    pub(super) fn cookie_import_tick_shown(&mut self) {
+        let Some(dialog) = self.cookie_import.as_mut().filter(|d| d.stage == Stage::Picking) else { return };
+        let shown: Vec<String> = dialog.shown().into_iter().map(|(_, site)| site.clone()).collect();
+        if shown.iter().all(|site| dialog.ticked.contains(site)) {
+            shown.iter().for_each(|site| _ = dialog.ticked.remove(site));
+        } else {
+            dialog.ticked.extend(shown);
+        }
+        dialog.said = None;
+    }
+
     /// Import: the ticked sites' rows read (the Keychain asked for Chrome's key).
     pub(super) fn cookie_import_go(&mut self, effects: &mut Vec<Effect>) {
         let Some(dialog) = self.cookie_import.as_mut().filter(|d| d.stage == Stage::Picking) else { return };
@@ -312,6 +324,36 @@ mod tests {
     }
 
     #[test]
+    fn tick_all_shown_ticks_the_filtered_sites_then_unticks_them_and_keeps_hidden_ticks() {
+        use crate::edit::Edit;
+        let (mut m, ..) = listed();
+        m.update(Action::FieldEdit { edit: Edit::Insert("example".into()) });
+        assert_eq!(m.cookie_import.as_ref().unwrap().shown(), [(0, &"example.com".to_string())]);
+        m.update(Action::CookieImportTickShown);
+        let ticked = |m: &Model| m.cookie_import.as_ref().unwrap().ticked.iter().cloned().collect::<Vec<_>>();
+        assert_eq!(ticked(&m), ["example.com", "github.com"], "the hidden github.com stays ticked");
+        m.update(Action::CookieImportTickShown);
+        assert_eq!(ticked(&m), ["github.com"]);
+        m.update(Action::FieldEdit { edit: Edit::SelectAll });
+        m.update(Action::FieldEdit { edit: Edit::Insert("nothing".into()) });
+        m.update(Action::CookieImportTickShown);
+        assert_eq!(ticked(&m), ["github.com"], "none shown: nothing changes");
+    }
+
+    #[test]
+    fn the_filter_has_the_keys_over_the_editor_and_its_words_are_never_in_the_state() {
+        let mut m = Model::default();
+        let pane = web(&mut m);
+        m.update(Action::OpenCompose { text: "fix".into() });
+        m.update(Action::EditorOpen);
+        assert!(m.editor_keys());
+        m.update(Action::CookieImportOpen { pane });
+        assert!(!m.editor_keys(), "the editor keeps no keys under the dialog");
+        assert_eq!(m.field().map(|(of, _)| of), Some("cookie"));
+        assert!(m.field_hidden(), "a site typed in the filter is the user's data");
+    }
+
+    #[test]
     fn a_failed_read_says_why_and_the_dialog_stays_to_try_again() {
         let (mut m, _, id) = listed();
         m.update(Action::CookieImportGo);
@@ -422,8 +464,10 @@ mod tests {
             Action::CookieImportOpen { pane },
             Action::CookieImportSource { index: 0 },
             Action::CookieImportTick { site: "github.com".into() },
+            Action::CookieImportTickShown,
             Action::CookieImportGo,
             Action::CookieImportClose,
+            Action::FieldEdit { edit: crate::edit::Edit::Insert("git".into()) },
         ] {
             for origin in [Origin::Socket, Origin::System] {
                 assert_eq!(m.refusal(&action, origin), Some(cookie_import::USERS_ALONE), "{action:?} {origin:?}");

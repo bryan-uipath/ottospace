@@ -216,7 +216,7 @@ The table, written by a test from the specs (`runner::tests`): every capability 
 | structured mode | Verified | Verified |
 | permission answers | [AllowOnce, Deny] | [AllowOnce, Deny] |
 | interrupt | true | true |
-| asks the user | Some("AskUserQuestion") | None |
+| asks the user | Some("AskUserQuestion") | Some("async questions") |
 | side question (btw) | true | false |
 | model set mid-flight | true | false |
 | held (live holder on disk) | true | false |
@@ -254,7 +254,16 @@ What is verified, and how:
   result reads "Your questions have been answered: …". Allowed unchanged it reads "The user did
   not answer the questions." A question left out of `answers` is no answer: the CLI lists only
   the others (its tool result skips a question with no entry), and with none says the user did
-  not answer. Codex's `item/tool/requestUserInput` is not read yet.
+  not answer. Codex: codex-cli 0.179.0-alpha.3 (2026-12-18, `gpt-6.2-sol`, a `codex app-server`
+  told to ask before acting, with no collaboration mode, `default` and `plan`) never sent
+  `item/tool/requestUserInput`. It asked with an `agentMessage` of `delivery: "async"` and
+  `questions` (each a `title` and plain-string `options`), then held its turn open with `sleep`
+  items of 60 s, past 4 minutes. A `turn/steer` with the answer as text ended the sleep, and it
+  replied and completed the turn. So the wire reads that message as a question card
+  (`Ticket` `CodexAsk`) and sends the user's pick into the turn: one question's label or words
+  alone, several a `title: answer` line each, Esc `ask::DECLINED`. Its turn ending (Codex gave
+  up, or a stop) closes the card. A message typed meanwhile is queued, as with Claude's card.
+  `requestUserInput` is still refused.
 
 Where the UI asks the spec today: a new session's id (`chooses_session`: the task is linked at
 once, or its session is sought), the sessions sought and read (`reader`), the held check

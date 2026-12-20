@@ -822,7 +822,8 @@ impl Workspace {
         let line = self.agent_line(subject);
         let fact = |name: &str| line.facts.iter().find(|(of, _)| *of == name).map(|(_, value)| value.clone());
         let mode = fact("Mode").and_then(|mode| ottospace_core::talk::unasked(&mode)).map(str::to_string);
-        let offer = self.model.restart_offered(subject).then_some(chat_page::Offer { restart: true });
+        let (restart, unset) = (self.model.restart_offered(subject), self.model.restart_unset(subject));
+        let offer = (restart || unset).then_some(chat_page::Offer { restart, unset });
         let unread = (t.unread_lines() > 0).then(|| {
             let kinds: Vec<String> =
                 t.unread.iter().map(|(kind, n)| format!("{} × {n}", ottospace_core::transcript::clean(kind))).collect();
@@ -851,6 +852,13 @@ impl Workspace {
             mode,
             bypass: line.bypass,
             mic: self.dictate_mic_state(crate::dictate::Spot::Reply),
+            comment: self.composer_comments(subject),
+            comments: chat
+                .images
+                .iter()
+                .filter(|image| image.is_comment())
+                .map(|image| image.id().to_string())
+                .collect(),
             start: start.map(str::to_string),
             offer: offer.filter(|_| chat.drilled().is_none()),
             unread,
@@ -913,6 +921,7 @@ impl Workspace {
         let read = all.filter(|thumb| matches!(thumb, crate::conversation::Thumb::Ready(_)));
         (
             t.dropped,
+            t.said,
             turn,
             verb,
             still,
@@ -931,6 +940,9 @@ impl Workspace {
             self.chat_talk_follows();
         }
         let still = self.working_still(subject);
+        // Quiet the drawer's spinner and shimmer without hiding running calls' elapsed times.
+        let quiet =
+            host == ChatHost::Talk && (self.model.compose.is_some() || self.model.keyboard_terminal().is_some());
         let foot = self.chat_page_foot(subject);
         let foot_json = serde_json::to_value(&foot).unwrap_or(Value::Null);
         let foot_text = foot_json.to_string();
@@ -949,7 +961,7 @@ impl Workspace {
         let menu_json = serde_json::to_value(&menu).unwrap_or(Value::Null);
         let card_text = format!("{card_json}{ask_json}{menu_json}");
         let clear = self.chat_clear(host, subject);
-        let signature = self.signature(subject, still, &format!("{foot_text}{head_text}{card_text}{clear}"));
+        let signature = self.signature(subject, still, &format!("{foot_text}{head_text}{card_text}{clear}{quiet}"));
         let rows_signature = self.signature(subject, still, "");
         let Some(mut sent) = self.sent_at(host) else { return };
         if !sent.ready || signature.is_none() || sent.signature == signature {
@@ -1030,7 +1042,8 @@ impl Workspace {
             "order": order,
             "rows": changed,
             "working": view.working,
-            "still": view.still,
+            "said": view.said,
+            "still": view.still || quiet,
             "clear": clear,
             "calm": crate::dial::calm(),
             "dropped": view.dropped,
@@ -1553,6 +1566,7 @@ impl Workspace {
                 }
             }
             Ask::Mic => self.dictate_toggle(window, cx),
+            Ask::Comment => self.error = self.comment_start(Origin::User, true, window, cx).err(),
             Ask::Model => self.open_row_menu(MenuOf::Model(subject.clone()), false, window, cx),
             Ask::Start => drop(self.dispatch(Action::TalkStart, Origin::User, window, cx)),
             Ask::Offer("offer-restart") => drop(self.dispatch(Action::TalkRestart, Origin::User, window, cx)),
@@ -1696,14 +1710,14 @@ impl Workspace {
             Ask::Menu(n) => self.row_menu_choose(Some(n), window, cx),
             // The new-task box's (`task_box`): a conversation's view has none.
             Ask::Open | Ask::More(_) | Ask::Worktree | Ask::Tool(_) | Ask::Chip(_) => {}
+            Ask::Pr { browser } => {
+                if let Some(path) = self.chat_checkout(subject) {
+                    self.dispatch(Action::PrOpen { path, browser }, Origin::User, window, cx);
+                }
+            }
             Ask::Head(id) => match id.as_str() {
                 "talk-wide" => self.drawer_pull(window, cx),
                 "talk-close" => self.drawer_toggle(window, cx),
-                "talk-pr" => {
-                    if let Some(path) = self.chat_checkout(subject) {
-                        self.dispatch(Action::PrOpen { path }, Origin::User, window, cx);
-                    }
-                }
                 name => {
                     // A face, `+n` or a list row: the keyboard to the drawer first (Esc goes back), as natively.
                     if name == "faces-more" || name.starts_with("face:") || name.starts_with("switch:") {
@@ -1731,6 +1745,8 @@ pub(crate) fn snapshot(on: bool, sent: &Sent, origin: [f32; 2]) -> Value {
             "dividers": count(|row| matches!(row, Row::Notice { notice, .. } if divider(notice).is_some())),
             "resumed": count(|row| matches!(row, Row::Notice { notice: ottospace_core::transcript::Notice::Resumed { .. }, .. })),
             "working": view.working.is_some(),
+            // The idle line saying how long ago the last message came; never when.
+            "said": view.said.is_some(),
             // Answered cards' rows by verdict, a stale one apart; never what they asked.
             "allowed": count(|row| matches!(row, Row::Answer { verdict: chat_page::Verdict::Allowed, .. })),
             "denied": count(|row| matches!(row, Row::Answer { verdict: chat_page::Verdict::Denied, .. })),
@@ -1755,6 +1771,8 @@ pub(crate) fn snapshot(on: bool, sent: &Sent, origin: [f32; 2]) -> Value {
             "unread_open": foot.unread_open,
             "chips": foot.chips.len(),
             "mic": foot.mic,
+            "comment": foot.comment,
+            "comments": foot.comments.len(),
             "images": foot.images.len(),
             "thumbs": foot.images.iter().filter(|id| sent.thumbs.get(*id) == Some(&true)).count(),
         })

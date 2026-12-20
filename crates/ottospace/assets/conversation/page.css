@@ -36,6 +36,7 @@ body { color: var(--fg); font: 14px/1.5 var(--sans); background: var(--surface);
 .denied { font: 12px var(--sans); color: var(--err); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rule { display: flex; align-items: center; gap: 10px; font: 10px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--subtle); }
 .rule::before, .rule::after { content: ""; flex: 1; height: 1px; background: var(--border); }
+.rule.said { text-transform: none; letter-spacing: .04em; }
 .dropped { font: 11px var(--mono); color: var(--subtle); }
 /* Prose: the native drawer's markdown blocks. */
 .say > :first-child { margin-top: 0; }

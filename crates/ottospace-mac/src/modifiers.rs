@@ -1,6 +1,7 @@
 //! The modifier keys' changes in other apps, for ⌘⌘ (`ottospace_core::double_cmd`). A global
 //! NSEvent monitor of `flagsChanged` only: it cannot change or stop an event, sees no key code or
-//! character, and gets nothing while ottospace is in front. It needs Accessibility.
+//! character, and gets nothing while ottospace is in front. It needs Accessibility. In front,
+//! `right_option`'s local monitor hands its changes here (`listen_here`).
 
 use std::ptr::NonNull;
 use std::sync::Mutex;
@@ -13,6 +14,8 @@ use ottospace_core::double_cmd::Flags;
 static CHANGES: Mutex<Vec<Flags>> = Mutex::new(Vec::new());
 /// Caps Lock's state at the last change: a toggle between taps is a key pressed.
 static CAPS: AtomicBool = AtomicBool::new(false);
+/// ⌘⌘ is heard in ottospace's own windows too.
+static HERE: AtomicBool = AtomicBool::new(false);
 
 #[link(name = "CoreGraphics", kind = "framework")]
 unsafe extern "C" {
@@ -34,6 +37,19 @@ pub fn listen() -> Result<(), String> {
     // Kept for the app's life: the monitor is never removed.
     std::mem::forget(monitor.ok_or("AppKit gave no event monitor")?);
     Ok(())
+}
+
+/// Hears ⌘⌘ in ottospace's own windows too, through `right_option`'s local monitor. No
+/// Accessibility needed.
+pub fn listen_here() {
+    HERE.store(true, Relaxed);
+}
+
+/// A `flagsChanged` in ottospace's own window, while `listen_here` is on.
+pub(crate) fn here(event: &NSEvent) {
+    if HERE.load(Relaxed) {
+        on_flags(event.modifierFlags(), event.timestamp());
+    }
 }
 
 /// The changes seen since the last call, oldest first.

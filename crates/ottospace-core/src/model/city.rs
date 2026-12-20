@@ -322,6 +322,22 @@ impl Model {
         self.shown_panes().into_iter().any(|id| self.pane(id).is_some_and(|pane| pane.kind == crate::Kind::City))
     }
 
+    /// The tab on show draws its city in a pane: a city pane, or an empty one not offering a window
+    /// nor too small for a city (`CitySmall`).
+    fn city_shown(&self) -> bool {
+        let draws = |id: PaneId| match self.pane(id).map(|pane| &pane.kind) {
+            Some(crate::Kind::City) => true,
+            Some(crate::Kind::Empty) => !self.offer_waits(id) && !self.city_small.contains(&id),
+            _ => false,
+        };
+        self.shown_panes().into_iter().any(draws)
+    }
+
+    /// The empty panes the shell last said are too small for a city.
+    pub fn city_small(&self) -> &[PaneId] {
+        &self.city_small
+    }
+
     /// The palette's Code City: a city pane of the checkout on show, beside the focused pane.
     pub(super) fn city_pane(&mut self, axis: Axis, effects: &mut Vec<Effect>) {
         if self
@@ -376,8 +392,8 @@ impl Model {
         let tree = self.layout.as_ref()?;
         let tab = self.tabs.get(self.active)?.id;
         self.empty_folder(At::Tab(tab))?;
-        // A city pane on show is the tab's city: none a second time behind.
-        if self.city_pane_shown() {
+        // A city in a pane on show is the tab's city: none a second time behind.
+        if self.city_shown() {
             return None;
         }
         tree.leaves().into_iter().any(|id| self.see_through(id) < 1.).then_some(tab)
@@ -1022,7 +1038,7 @@ impl Model {
             }
             self.open_terminal_at(Axis::Right, Some(path), effects);
         } else {
-            self.open_file(path, Axis::Right, pane, false, lines, effects);
+            self.open_file(path, Axis::Right, pane, false, lines, false, effects);
         }
     }
 
@@ -2292,7 +2308,8 @@ src/main.rs:9:loop
     }
 
     /// A tab's city behind its panes (`city_behind`): only while a terminal or an explorer in it
-    /// lets it show; its tab's camera; the other panes, and every pane with none behind, opaque.
+    /// lets it show and no pane draws a city; its tab's camera; the other panes, and every pane with
+    /// none behind, opaque.
     #[test]
     fn a_tabs_city_is_behind_its_panes_only_while_one_lets_it_show() {
         let mut m = task_in_app();
@@ -2308,25 +2325,49 @@ src/main.rs:9:loop
         let settings = |m: &mut Model, text: &str| {
             m.update(Action::SettingsRead { text: text.into(), written: true }.sent_by(Origin::System))
         };
-        let opacities = |m: &Model| [terminal, explorer, viewer, empty].map(|pane| m.pane_opacity(pane));
+        let opacities = |m: &Model| [terminal, explorer, viewer].map(|pane| m.pane_opacity(pane));
         // Opaque, as by default: nothing behind.
         assert!(m.city_behind().is_none());
-        assert_eq!(opacities(&m), [1., 1., 1., 1.]);
+        assert_eq!(opacities(&m), [1., 1., 1.]);
+        // An empty pane draws the tab's city: none a second time behind, every pane opaque.
         settings(&mut m, r#"{"opacity": 0.85}"#);
+        assert!(m.city_behind().is_none());
+        assert_eq!(opacities(&m), [1., 1., 1.]);
+        // Closed, the city is behind.
+        m.update(Action::Close { pane: Some(empty) });
         let (at, city) = m.city_behind().unwrap();
         assert_eq!((at, city.dir), (At::Tab(tab), "/code/app"));
         assert_eq!(city.view, m.city_view(At::Tab(tab)), "the tab's own camera");
-        assert_eq!(opacities(&m), [0.85, 0.85, 0.85, 1.], "an empty pane draws its own city");
+        assert_eq!(opacities(&m), [0.85, 0.85, 0.85]);
         assert_eq!(m.see_through_panes(), [(terminal, 0.85), (explorer, 0.85), (viewer, 0.85)]);
-        // The empty pane's city turns; the one behind stays where it was.
-        let behind = m.city_view(At::Tab(tab));
-        m.update(Action::CityCamera { at: At::Pane(empty), step: CameraStep::Orbit { yaw: 30., pitch: 0. } });
-        assert!(m.city_view(At::Pane(empty)) != behind);
-        assert_eq!(m.city_view(At::Tab(tab)), behind);
         // Kept in range.
         settings(&mut m, r#"{"opacity": 0.2}"#);
-        assert_eq!(opacities(&m), [0.6, 0.6, 0.6, 1.]);
+        assert_eq!(opacities(&m), [0.6, 0.6, 0.6]);
         assert!(m.city_behind().is_some());
+        // An empty pane offering its app's new window draws the offer, no city: the city stays behind.
+        let zoom = Kind::App { window: 1, title: "Main".into(), bundle: None, name: "zoom.us".into() };
+        m.update(Action::Open { kind: zoom, axis: Axis::Right, beside: None }.sent_by(Origin::Socket));
+        let app = m.focused.unwrap();
+        let (subrole, frame) = ("AXStandardWindow".into(), crate::ax::Frame::new(0., 0., 800., 600.));
+        let seen = crate::slot::Seen { pid: 7, window: 9, title: "x".into(), subrole, frame, ..Default::default() };
+        m.update(Action::WindowOffered { pane: app, seen, why: "no slot".into() }.sent_by(Origin::System));
+        let gone = Action::WindowGone { pane: app, app_running: true, at: 0, was: None };
+        m.update(gone.sent_by(Origin::System));
+        assert!(m.offer_waits(app) && m.pane(app).is_some_and(|p| p.kind == Kind::Empty));
+        assert!(m.city_behind().is_some());
+        // An empty pane too small for a city draws its lattice: the city stays behind (`CitySmall`).
+        m.update(Action::Split { axis: Axis::Down, kind: Kind::Empty });
+        let small = m.focused.unwrap();
+        assert!(m.city_behind().is_none());
+        m.update(Action::CitySmall { panes: vec![small] }.sent_by(Origin::System));
+        assert!(m.city_behind().is_some());
+        // Only the shell measures: a client's is refused.
+        assert!(m.refusal(&Action::CitySmall { panes: vec![] }, Origin::Socket).is_some());
+        // A city pane, however small, is the tab's city: none behind.
+        m.update(Action::CityPane { axis: Axis::Right });
+        let city = m.focused.unwrap();
+        m.update(Action::CitySmall { panes: vec![small, city] }.sent_by(Origin::System));
+        assert!(m.city_behind().is_none());
     }
 
     /// A conversation pane (`pane_tabs`) lets its tab's city show as a terminal does: at the
@@ -2493,18 +2534,34 @@ src/main.rs:9:loop
             (Action::Open { axis: Axis::Right, kind: Kind::Terminal, beside: None }, Origin::User, true),
             (Action::Split { axis: Axis::Right, kind: Kind::Terminal }, Origin::Socket, false),
             (Action::Split { axis: Axis::Down, kind: Kind::Terminal }, Origin::User, false),
+            // Any pane, not only a terminal: a page, a file.
+            (Action::WebNew { axis: Axis::Right }, Origin::User, true),
+            (
+                // The file picker's: it names the focused pane.
+                Action::OpenFile {
+                    path: "/a.rs".into(),
+                    axis: Axis::Right,
+                    beside: None,
+                    reuse: false,
+                    at: None,
+                    owner: None,
+                    tab: false,
+                },
+                Origin::User,
+                true,
+            ),
         ] {
             let mut m = start("{}");
-            let city = m.leaves_of(m.active)[1];
+            let old = m.leaves_of(m.active);
+            let city = old[1];
             let before = m.layout.clone();
             m.update(action.sent_by(origin));
-            let terminal =
-                m.leaves_of(m.active).into_iter().find(|id| m.pane(*id).unwrap().kind == Kind::Terminal).unwrap();
+            let new = m.leaves_of(m.active).into_iter().find(|id| !old.contains(id)).unwrap();
             if origin == Origin::User {
-                assert_eq!(m.focused, Some(terminal));
+                assert_eq!(m.focused, Some(new));
             }
-            assert_eq!(m.layout.as_ref().unwrap().is_split(city, terminal, Axis::Down, true), above);
-            assert_eq!(m.layout.unwrap().remove(terminal), before);
+            assert_eq!(m.layout.as_ref().unwrap().is_split(city, new, Axis::Down, true), above);
+            assert_eq!(m.layout.unwrap().remove(new), before);
         }
         let mut m = start("{}");
         let (task, city) = (m.focused.unwrap(), m.leaves_of(m.active)[1]);
@@ -2514,6 +2571,41 @@ src/main.rs:9:loop
         assert!(m.layout.unwrap().is_split(city, m.focused.unwrap(), Axis::Down, true));
         let m = start(r#"{"city_beside_task": false}"#);
         assert_eq!(kinds(&m), ["conversation"]);
+    }
+
+    /// A restart restores a task's conversation and city panes as empty ones: its workspace is not
+    /// new, so it is due no city. Its empty pane draws the one city; a city closed stays closed.
+    #[test]
+    fn a_restored_tasks_workspace_opens_no_second_city() {
+        let restarted = |close_city: bool| {
+            let mut m = Model::default();
+            m.update(Action::SetFeatures { features: Features::all() }.sent_by(Origin::System));
+            let repo = Repo { name: "app".into(), path: "/code/app".into(), branch: None, worktrees: vec![] };
+            m.update(Action::SetRepos { repos: vec![repo.clone()] }.sent_by(Origin::System));
+            for act in [
+                Action::RepoClick { path: "/code/app".into(), axis: Axis::Right },
+                Action::OpenCompose { text: "fix it".into() },
+                Action::ComposeEnter,
+            ] {
+                m.update(act.sent_by(Origin::User));
+            }
+            if close_city {
+                let city = m.panes.iter().find(|p| p.kind == Kind::City).map(|p| p.id);
+                m.update(Action::Close { pane: Some(city.expect("its city pane")) });
+            }
+            let mut r = Model::default();
+            r.update(Action::SetFeatures { features: Features::all() }.sent_by(Origin::System));
+            r.update(Action::SetRepos { repos: vec![repo] }.sent_by(Origin::System));
+            r.update(Action::RestoreTasks { tasks: m.tasks.list.clone(), floor: 9 }.sent_by(Origin::System));
+            let file = Box::new(m.layout_file(&[], &[], 0));
+            r.update(
+                Action::RestoreLayout { layout: file, gone: vec![], home: None, launch: true }.sent_by(Origin::System),
+            );
+            r.update(Action::TaskGo { id: Some(1) }.sent_by(Origin::User));
+            r.leaves_of(r.active).into_iter().map(|id| r.pane(id).unwrap().kind.name()).collect::<Vec<_>>()
+        };
+        assert_eq!(restarted(false), ["conversation", "empty"]);
+        assert_eq!(restarted(true), ["conversation"]);
     }
 
     /// While a new task's worktree is made, its conversation collapsed and opened again brings no

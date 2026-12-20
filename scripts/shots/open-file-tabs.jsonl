@@ -1,0 +1,19 @@
+# A task's agent opens three summaries with `open_file` and `"tab":true` (flag `pane_tabs`): the
+# first splits off its conversation, the next two join that pane as its tabs. Before: open-file-splits.
+{"env":{"FAKE_SAY_PASS":"1"}}
+{"write":"repos/app/README.md","text":"# app\n"}
+{"commit":"repos/app"}
+{"write":"docs/opus.md","text":"# Opus: evidence review\n\nMade-up summary: a proof block at the foot of the drawer.\n"}
+{"write":"docs/fable.md","text":"# Fable: evidence review\n\nMade-up summary: a Verified group in Changes.\n"}
+{"write":"docs/codex.md","text":"# Codex: evidence review\n\nMade-up summary: evidence beside the diff.\n"}
+{"cmd":"task_new","line":"compare three designs >app"}
+{"section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"keep_file":"agent-record/pass","as":"PASS"}
+{"cmd":"open_file","path":"{ROOT}/docs/opus.md","pass":"{PASS}","tab":true}
+{"cmd":"open_file","path":"{ROOT}/docs/fable.md","pass":"{PASS}","tab":true}
+{"cmd":"open_file","path":"{ROOT}/docs/codex.md","pass":"{PASS}","tab":true}
+{"cmd":"key","keys":"escape","as":"user"}
+{"settle":500}
+{"shot":"opened"}

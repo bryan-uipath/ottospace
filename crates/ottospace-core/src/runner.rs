@@ -142,8 +142,8 @@ pub struct Structured {
     /// A running turn can be stopped with the session kept.
     pub interrupt: bool,
     pub deny_note: bool,
-    /// The tool by which the agent asks the user questions with choices: its request is a
-    /// question card, answered with the user's picks (`ask`). `None`: none known.
+    /// How the agent asks the user questions with choices: Claude's tool, Codex's async
+    /// message. Each is a question card, answered with the user's picks (`ask`). `None`: none known.
     pub asks: Option<&'static str>,
     /// A side question ("btw") to the running agent: answered from its context, with no tools,
     /// never written to the session and never in the main conversation.
@@ -310,13 +310,14 @@ const CODEX: RunnerSpec = RunnerSpec {
         // Config overrides: the TUI and `app-server` both take them.
         bypass: &["-c", r#"approval_policy="never""#, "-c", r#"sandbox_mode="danger-full-access""#],
     },
-    // Its `item/tool/requestUserInput` is not read yet.
+    // Its `item/tool/requestUserInput` is not read: 0.179 never sent it (probe, 2026-12-18).
     structured: Structured {
         status: Status::Verified,
         answers: &[Reply::AllowOnce, Reply::Deny],
         interrupt: true,
         deny_note: false,
-        asks: None,
+        // An `agentMessage` with `delivery: "async"` and `questions` (0.179), answered by `turn/steer`.
+        asks: Some("async questions"),
         // None yet: `thread/fork`, read-only and ephemeral, is the possible route.
         side_question: false,
         // `turn/steer` (`threadId`, `input`, `expectedTurnId`) in the app-server's protocol.

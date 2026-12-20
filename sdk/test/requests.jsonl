@@ -46,20 +46,26 @@
 {"cmd":"open_repo","path":"/Users/me/code/app","axis":"down"}
 {"cmd":"open_file","path":"/Users/me/code/app/README.md","beside":3}
 {"cmd":"open_file","path":"/Users/me/code/app/src/main.rs","line":12,"last":14}
+{"cmd":"open_file","path":"/Users/me/code/app/notes.md","tab":true}
 {"cmd":"repo_add","path":"/Users/me/code/app"}
 {"cmd":"task_add","title":"Fix the zoom flicker","priority":1,"state":"needs_you","tab":2,"agent":"codex","paths":["/src/export"],"skills":["code-review"]}
 {"cmd":"pane_focus","panes":[1,2]}
 {"cmd":"task_decision","question":"Ship now?","why":"A check failed","recommend":"Wait","options":["Wait","Ship"],"critical":true}
 {"cmd":"task_set_state","id":1,"state":"running"}
 {"cmd":"task_snooze","id":1,"seconds":3600}
+{"cmd":"task_snooze","id":1}
 {"cmd":"task_hold","id":1}
 {"cmd":"task_dismiss","id":1}
+{"cmd":"task_rename","id":1,"name":"Snooze focus"}
 {"cmd":"task_undo"}
 {"cmd":"task_list"}
 {"cmd":"task_new","line":"fix zoom flicker #canvas >app @claude p1"}
 {"cmd":"task_new","line":"fix the retry #api","body":"It retries at once on 429."}
 {"cmd":"task_handoff","summary":"Tests pass","open":["docs"],"verify":["cargo test"],"files":["src/a.rs"]}
 {"cmd":"handoff","id":1}
+{"cmd":"task_evidence","id":1,"path":"/w/app/target/after.png","kind":"screenshot","summary":"after: no flicker","subject":"chart","role":"after"}
+{"cmd":"task_evidence","id":1,"kind":"snippet","summary":"the 429 path","text":"if status == 429 {\n  retry();\n}","subject":"429"}
+{"cmd":"task_evidence","id":1}
 {"cmd":"task_group","heading":"later"}
 {"cmd":"session_adopt","runner":"claude","id":"11111111-1111-4111-8111-111111111111"}
 {"cmd":"session_hide","runner":"codex","id":"c0de0001-0000-4000-8000-000000000001"}
@@ -79,12 +85,15 @@
 {"cmd":"ask_bar","confirm":true}
 {"cmd":"auth_answer","ok":true}
 {"cmd":"app_activated"}
+{"cmd":"unhide"}
 {"cmd":"typing_time","full":true,"busy":true}
 {"cmd":"city_under","pane":1,"opacity":0.85}
 {"cmd":"inspector_fixture","app":"Fixture","tree":{"root":{"role":"AXWindow","children":[{"role":"AXButton","actions":["AXPress"]}]},"count":2,"truncated":{"depth":false,"nodes":false,"timeout":false}}}
 {"cmd":"task_brief","id":1}
 {"cmd":"ax_tree","pane":1,"depth":20,"nodes":500}
 {"cmd":"app_read","pane":1,"depth":20,"nodes":500}
+{"cmd":"app_read","pane":1,"query":"properties"}
+{"cmd":"app_read","pane":1,"root":12,"depth":3}
 {"cmd":"app_look","pane":1}
 {"cmd":"web_click","pane":1,"ref":12}
 {"cmd":"web_type","pane":1,"ref":12,"text":"made-up words"}

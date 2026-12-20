@@ -257,7 +257,10 @@ impl Model {
         }
         let path = format!("{}/{}", root.trim_end_matches('/'), row.path);
         let reuse = axis == Axis::Right;
-        self.act(Action::OpenFile { path, axis, beside: Some(pane), reuse, at: None, owner: None }, effects);
+        self.act(
+            Action::OpenFile { path, axis, beside: Some(pane), reuse, at: None, owner: None, tab: false },
+            effects,
+        );
     }
 
     /// An item of a row's menu (`row_menu`): open, open below, reveal in Finder, copy its path,

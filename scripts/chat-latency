@@ -64,7 +64,9 @@ def long_turn(n):
 KEYS = "the quick brown fox jumps over the lazy dog "
 
 
-def read(path):
+def read(path, inst):
+    # In a test run the trace reply waits for queued records on the socket thread.
+    inst.ok({"cmd": "trace"})
     out = []
     with open(path) as f:
         for line in f:
@@ -92,7 +94,7 @@ def to_app_clock(events):
     lows = [e["us"] - e["heard"] for e in events if "heard" in e]
     highs = [e["us"] - e["r"] for e in events if e["ev"] == "pong"]
     # Each push carries the app's time as it was sent (`window.__sent`).
-    highs += [e["in"] - e["sent"] for e in events if e["ev"] == "p_chat" and e.get("sent")]
+    highs += [e["in"] - e["sent"] for e in events if e["ev"] in ("p_chat", "p_box") and e.get("sent")]
     if not lows or not highs:
         return float("nan")
     low, high = max(lows), min(highs)
@@ -388,7 +390,7 @@ def session(args, result):
             time.sleep(args.idle_s)
             mark(trace, "x_rest_end")
         time.sleep(0.3)
-        events = read(trace)
+        events = read(trace, inst)
         result.update(analyze(events, args))
         if record:
             w = lambda a, b: window(events, a, b)
@@ -475,7 +477,7 @@ def first_open(args, result):
             click(inst, *start)
             inst.wait("the page", lambda: shot.path_get(inst.state(), "drawer.page.ready") is True, timeout=20)
             time.sleep(1.0)
-            events = read(trace)
+            events = read(trace, inst)
             # The conversation shows (its drawer's page made, or shown again): the app's part from there.
             shows = [e for e in events if e["us"] >= at and (e["ev"] == "page_open" or (e["ev"] == "was_hidden" and e["hidden"] is False))]
             if not shows:

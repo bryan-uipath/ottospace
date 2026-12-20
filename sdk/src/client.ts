@@ -30,6 +30,8 @@ import {
   taskNewReply,
   taskHandoffReply,
   handoffReply,
+  evidenceAttachReply,
+  evidenceListReply,
   taskPopReply,
   taskReply,
   recordReply,
@@ -105,6 +107,10 @@ import type {
   TaskId,
   TaskPopReply,
   TaskNewReply,
+  EvidenceAttachReply,
+  EvidenceListReply,
+  EvidenceKind,
+  EvidenceRole,
   TaskReply,
   TaskState,
   TypeArgs,
@@ -193,6 +199,9 @@ export function taskPass(): string | undefined {
   }
   return /^[0-9a-fA-F]{32}$/.test(text) ? text : "0".repeat(32);
 }
+
+/** What attaching any evidence takes beside its source. */
+type EvidenceAttach = { id?: number; summary: string; subject?: string };
 
 export class Client {
   private readonly transport: Transport;
@@ -396,7 +405,7 @@ export class Client {
    * A file, read only, in a viewer pane beside `beside` (default: the focused pane). `path` is absolute.
    * `line` (from 1), to `last`: those lines marked and in view; a viewer of the file in that tab goes there.
    */
-  openFile(args: { path: string; beside?: number; line?: number; last?: number }): Promise<Snapshot> {
+  openFile(args: { path: string; beside?: number; line?: number; last?: number; tab?: boolean }): Promise<Snapshot> {
     return this.snapshot({ cmd: "open_file", ...args });
   }
   async taskAdd(args: TaskAddArgs): Promise<TaskReply> {
@@ -419,7 +428,7 @@ export class Client {
   taskSetState(args: { id: TaskId; state: TaskState }): Promise<Snapshot> {
     return this.snapshot({ cmd: "task_set_state", ...args });
   }
-  taskSnooze(args: { id: TaskId; seconds: number }): Promise<Snapshot> {
+  taskSnooze(args: { id: TaskId; seconds?: number }): Promise<Snapshot> {
     return this.snapshot({ cmd: "task_snooze", ...args });
   }
   taskHold(args: { id: TaskId }): Promise<Snapshot> {
@@ -427,6 +436,10 @@ export class Client {
   }
   taskDismiss(args: { id: TaskId }): Promise<Snapshot> {
     return this.snapshot({ cmd: "task_dismiss", ...args });
+  }
+  /** Names a task as Rename in its row does; `""` gives its title back. */
+  taskRename(args: { id: TaskId; name: string }): Promise<Snapshot> {
+    return this.snapshot({ cmd: "task_rename", ...args });
   }
   /** Takes back the last snooze, hold or dismiss. */
   taskUndo(): Promise<Snapshot> {
@@ -456,6 +469,22 @@ export class Client {
    */
   async taskNew(args: { line: string; open?: boolean; body?: string }): Promise<TaskNewReply> {
     return taskNewReply(await this.send({ cmd: "task_new", ...args }));
+  }
+  /**
+   * With `path`: attaches that file (absolute, in the task's checkout or `$TMPDIR`) as the task's
+   * evidence; a `snippet` is its `text` instead. ottospace keeps a copy and the checkout's commit;
+   * the reply says where it landed on the task's shelf. Without either: lists the task's, each with
+   * its status against the checkout's tracked files now, and the shelf. A task's agent names no `id`.
+   */
+  taskEvidence(args: EvidenceAttach & { path: string; kind: "screenshot" | "demo"; role?: EvidenceRole; text?: never }): Promise<EvidenceAttachReply>;
+  taskEvidence(args: EvidenceAttach & { path: string; kind: "tests" | "html"; role?: never; text?: never }): Promise<EvidenceAttachReply>;
+  taskEvidence(args: EvidenceAttach & { kind: "snippet"; text: string; path?: never; role?: never }): Promise<EvidenceAttachReply>;
+  taskEvidence(args?: { id?: number; path?: never; text?: never; kind?: never; summary?: never }): Promise<EvidenceListReply>;
+  async taskEvidence(
+    args: Partial<EvidenceAttach> & { path?: string; text?: string; kind?: EvidenceKind; role?: EvidenceRole } = {},
+  ): Promise<EvidenceAttachReply | EvidenceListReply> {
+    const reply = await this.send({ cmd: "task_evidence", ...args });
+    return args.path === undefined && args.text === undefined ? evidenceListReply(reply) : evidenceAttachReply(reply);
   }
   /** Makes a task of a session listed under Sessions (`sessions_bar.rows`). */
   sessionAdopt(args: { runner: SessionRunner; id: string }): Promise<Snapshot> {
@@ -563,6 +592,13 @@ export class Client {
    */
   appActivated(): Promise<Snapshot> {
     return this.snapshot({ cmd: "app_activated" });
+  }
+  /**
+   * For tests (`OTTOSPACE_E2E`): the app shown again after a hide (⌘H), the app in front kept in
+   * front. Rejects outside a test run.
+   */
+  unhide(): Promise<Snapshot> {
+    return this.snapshot({ cmd: "unhide" });
   }
   /**
    * For tests (`OTTOSPACE_E2E`): the Developer command's timed typing, as the user: made-up keys

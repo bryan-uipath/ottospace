@@ -1,0 +1,4 @@
+#!/bin/sh
+# repos-prs's stand-in gh, reading that scenario's fixtures.
+[ "$1" = auth ] && exit 0
+cat "{REPO}/scripts/shots/repos-prs/prs/$(basename "$PWD").json"
