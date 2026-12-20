@@ -1417,6 +1417,10 @@ pub enum Action {
         given: Box<crate::handoff::Given>,
         at: u64,
     },
+    /// The user's click on task `id`'s handoff card: open or fold it. Only the user's.
+    HandoffFold {
+        id: TaskId,
+    },
     TaskSetState {
         id: TaskId,
         state: State,
@@ -3893,6 +3897,7 @@ impl Action {
             | Action::ComposePick { .. }
             | Action::TaskDecision { .. }
             | Action::TaskHandoff { .. }
+            | Action::HandoffFold { .. }
             | Action::TaskSetState { .. }
             | Action::TaskSnooze { .. }
             | Action::TaskHold { .. }
@@ -4651,6 +4656,7 @@ impl Action {
             | Action::SetTerminals { .. }
             | Action::TaskDecision { .. }
             | Action::TaskHandoff { .. }
+            | Action::HandoffFold { .. }
             | Action::TaskSetState { .. }
             | Action::TaskSnooze { .. }
             | Action::TaskHold { .. }
@@ -6076,6 +6082,9 @@ pub struct Model {
     /// Tasks whose summary row the user folded, until their next brief is read.
     #[serde(skip)]
     briefs_folded: Vec<TaskId>,
+    /// Tasks whose handoff card the user opened: it comes folded.
+    #[serde(skip)]
+    pub handoffs_open: Vec<TaskId>,
     /// `summarize.hosts` as the settings say now: a link off them is no link (`brief_link`).
     #[serde(skip)]
     brief_hosts: Vec<String>,
@@ -6609,6 +6618,7 @@ impl Default for Model {
             briefs_before: Vec::new(),
             brief_read: Vec::new(),
             briefs_folded: Vec::new(),
+            handoffs_open: Vec::new(),
             brief_hosts: Vec::new(),
             legacy_models: legacy_models(&crate::settings::Settings::default()),
             dispatcher_mode: Default::default(),
@@ -6986,6 +6996,7 @@ impl Model {
             }
             // A brief's link opens, and its words go to the clipboard, only by the user's hand.
             Action::Brief { .. } => Some(crate::summary::USERS_ALONE),
+            Action::HandoffFold { .. } => Some(crate::handoff::USERS_ALONE),
             // Only the user opens their microphone, ends what they are saying, or takes a command.
             Action::DictateKey { .. }
             | Action::DictateToggle { .. }
@@ -8746,6 +8757,11 @@ impl Model {
             }
             Action::SetTerminals { terminals, home } => (self.terminals, self.home) = (terminals, home),
             Action::TaskHandoff { id, given, at } => self.task_handoff(id, *given, at),
+            Action::HandoffFold { id } => match self.handoffs_open.iter().position(|open| *open == id) {
+                Some(at) => drop(self.handoffs_open.remove(at)),
+                None if self.tasks.get(id).is_some_and(|task| task.handoff.is_some()) => self.handoffs_open.push(id),
+                None => {}
+            },
             Action::TaskSetState { id, state } => self.tasks.set_state(id, state),
             Action::TaskSnooze { id, until } => self.tasks.snooze(id, until),
             Action::TaskHold { id } => self.tasks.hold(id),
@@ -16077,6 +16093,7 @@ mod tests {
         Action::ComposePick { .. },
         Action::TaskDecision { .. },
         Action::TaskHandoff { .. },
+        Action::HandoffFold { .. },
         Action::TaskSetState { .. },
         Action::TaskSnooze { .. },
         Action::TaskHold { .. },
@@ -16661,6 +16678,7 @@ mod tests {
                 given: Box::new(crate::handoff::Given { summary: "s".into(), ..Default::default() }),
                 at: 1,
             },
+            Action::HandoffFold { id: 1 },
             Action::TaskSetState { id: 1, state: State::Done },
             Action::TaskSnooze { id: 1, until: 0 },
             Action::TaskHold { id: 1 },
@@ -17677,6 +17695,7 @@ mod tests {
                         Some(tasks::NAMES_SHELLS)
                     }
                     Action::Brief { .. } if origin != Origin::User => Some(crate::summary::USERS_ALONE),
+                    Action::HandoffFold { .. } if origin != Origin::User => Some(crate::handoff::USERS_ALONE),
                     _ if origin == Origin::User => None,
                     Action::OpenCompose { .. } if origin == Origin::System && m.drawer_collapsed() => {
                         Some(rail::DRAWER_USERS)
@@ -27883,6 +27902,7 @@ mod tests {
                         Some(tasks::NAMES_SHELLS)
                     }
                     Action::Brief { .. } if origin != Origin::User => Some(crate::summary::USERS_ALONE),
+                    Action::HandoffFold { .. } if origin != Origin::User => Some(crate::handoff::USERS_ALONE),
                     _ if user => None,
                     Action::OpenCompose { .. } if origin == Origin::System && m.drawer_collapsed() => {
                         Some(rail::DRAWER_USERS)

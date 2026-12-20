@@ -819,6 +819,7 @@ impl Workspace {
         // As the native row (`chat_summary`): only while no turn runs, the queue's slot.
         let briefed = self.on(Feature::TaskSummaries) && t.turn.is_none() && t.items().next().is_some();
         let brief = task.filter(|_| briefed).and_then(|id| chat_page::brief(&self.model, id));
+        let handoff = task.and_then(|id| chat_page::handoff(&self.model, id));
         let line = self.agent_line(subject);
         let fact = |name: &str| line.facts.iter().find(|(of, _)| *of == name).map(|(_, value)| value.clone());
         let mode = fact("Mode").and_then(|mode| ottospace_core::talk::unasked(&mode)).map(str::to_string);
@@ -846,6 +847,7 @@ impl Workspace {
             chips,
             queue: chat_page::queue(&self.model, chat),
             brief,
+            handoff,
             images: chat.images.iter().map(|image| image.id().to_string()).collect(),
             model: fact("Model").map(|on| self.model.model_chip(subject, &on)),
             switch: !self.model.talk_models(subject).is_empty(),
@@ -1565,6 +1567,11 @@ impl Workspace {
                     self.dispatch(Action::Brief { id, does }, Origin::User, window, cx);
                 }
             }
+            Ask::Handoff => {
+                if let Some(id) = task {
+                    self.dispatch(Action::HandoffFold { id }, Origin::User, window, cx);
+                }
+            }
             Ask::Mic => self.dictate_toggle(window, cx),
             Ask::Comment => self.error = self.comment_start(Origin::User, true, window, cx).err(),
             Ask::Model => self.open_row_menu(MenuOf::Model(subject.clone()), false, window, cx),
@@ -1766,6 +1773,8 @@ pub(crate) fn snapshot(on: bool, sent: &Sent, origin: [f32; 2]) -> Value {
             "queued": foot.queue.as_ref().map_or(0, |queue| queue.rows.len()),
             "send_now": foot.queue.as_ref().is_some_and(|queue| queue.now.is_some()),
             "brief": foot.brief.as_ref().map(|brief| json!({ "state": brief.state, "open": brief.open, "needs": brief.needs })),
+            // Never its words: whose, how many it replaced, open.
+            "handoff": foot.handoff.as_ref().map(|h| json!({ "runner": h.runner, "replaced": h.replaced, "open": h.open })),
             "ghost": foot.ghost,
             "unread": foot.unread.as_ref().map(|(n, _)| *n),
             "unread_open": foot.unread_open,

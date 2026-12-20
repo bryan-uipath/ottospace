@@ -383,6 +383,8 @@ impl Model {
         if let Some(task) = self.tasks.list.iter_mut().find(|task| task.id == id) {
             task.handoff = Some(crate::handoff::Handoff::over(task.handoff.as_ref(), given, at, runner));
         }
+        // A new one comes folded, as the first: only the user's click opens it.
+        self.handoffs_open.retain(|open| *open != id);
     }
 
     /// The runner a conversation's agent is or would be: its session's, else its `@agent`'s.
@@ -3118,6 +3120,38 @@ pub(in crate::model) mod tests {
         assert_eq!(&read, task);
         let from_state: crate::tasks::Task = serde_json::from_str(&state).unwrap();
         assert!(from_state.handoff.is_none(), "a state's copy brings no words back");
+    }
+
+    #[test]
+    fn a_handoff_card_comes_folded_and_only_the_users_click_opens_it() {
+        use crate::handoff::Given;
+        let mut m = two_live();
+        let (one, two) = (first(&m).task().unwrap(), second(&m).task().unwrap());
+        m.update(Action::HandoffFold { id: two });
+        assert!(m.handoffs_open.is_empty(), "no card: nothing to open");
+        let given = Given { summary: "tests pass".into(), files: vec!["src/a.rs".into()], ..Given::default() };
+        let now = m.now();
+        m.update(Action::TaskHandoff { id: two, given: Box::new(given), at: now }.sent_by(Origin::Socket));
+        let card = crate::chat_page::handoff(&m, two).unwrap();
+        assert_eq!(
+            (card.open, card.when.as_str(), card.files.as_slice()),
+            (false, "now", ["src/a.rs".to_string()].as_slice())
+        );
+        assert!(crate::chat_page::handoff(&m, one).is_none());
+        m.update(Action::HandoffFold { id: two }.sent_by(Origin::Socket));
+        assert_eq!(m.refusal(&Action::HandoffFold { id: two }, Origin::Socket), Some(crate::handoff::USERS_ALONE));
+        assert!(!crate::chat_page::handoff(&m, two).unwrap().open, "a client's click opens nothing");
+        m.update(Action::HandoffFold { id: two });
+        assert!(crate::chat_page::handoff(&m, two).unwrap().open);
+        m.update(Action::HandoffFold { id: two });
+        assert!(!crate::chat_page::handoff(&m, two).unwrap().open);
+        // Opened, then replaced: the new one comes folded; an older one says how long ago.
+        m.update(Action::HandoffFold { id: two });
+        let given = Given { summary: "docs left".into(), ..Given::default() };
+        m.update(Action::TaskHandoff { id: two, given: Box::new(given), at: now }.sent_by(Origin::Socket));
+        m.update(Action::Tick { now: now + 2 * 3_600_000 }.sent_by(Origin::System));
+        let card = crate::chat_page::handoff(&m, two).unwrap();
+        assert_eq!((card.open, card.when.as_str(), card.replaced), (false, "2h ago", 1));
     }
 
     #[test]

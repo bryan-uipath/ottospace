@@ -18802,6 +18802,36 @@ fn the_page_composer_takes_the_input_method_cmd_keys_ctrl_g_and_esc() {
     let _ = std::fs::remove_dir_all(&scratch);
 }
 
+/// The page's handoff card: folded over the composer; only the user's click opens it; its words
+/// are never in the state.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_page_handoff_card_comes_folded_and_opens_on_the_users_click_alone() {
+    let Some(bin) = web_bin() else { return };
+    let fixtures = vec![("turn1.jsonl", said("Done for now."))];
+    let extra = [("FAKE_SAY_PASS".to_string(), "1".to_string())];
+    let (otto, root, record) = web_chat("page-handoff", &bin, &fixtures, "", &extra);
+    let pass = otto.wait_for("its pass", |_| {
+        std::fs::read_to_string(record.join("pass")).ok().filter(|t| t.ends_with('\n')).map(|t| t.trim().to_string())
+    });
+    assert!(page_foot(&otto)["handoff"].is_null(), "no handoff: no card");
+    otto.call(
+        json!({"cmd": "task_handoff", "pass": pass, "summary": "tests pass-7f3a", "verify": ["cargo test-7f3a"]}),
+    );
+    let foot = otto.wait_for("its card", |o| Some(page_foot(o)).filter(|f| !f["handoff"].is_null()));
+    assert_eq!(foot["handoff"], json!({"runner": "claude", "replaced": 0, "open": false}), "{foot}");
+    let middle = |r: [f64; 4]| [r[0] + r[2] / 2., r[1] + r[3] / 2.];
+    // The page reports its row's rect after it draws it.
+    let row = otto.wait_for("its row", |o| o.control_opt("talk:handoff-toggle"));
+    otto.click(middle(row), 1);
+    assert_eq!(page_foot(&otto)["handoff"]["open"], false, "a client's click");
+    otto.user_click(middle(row));
+    otto.wait_for("it opened", |o| (page_foot(o)["handoff"]["open"] == true).then_some(()));
+    assert!(!otto.call(json!({"cmd": "state"})).to_string().contains("7f3a"), "its words in the state");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// The brief's readout in the page's composer (mockup §4) and its suggestion (§5): ⇥ takes the
 /// ghost text, the brief comes open under the transcript and the user's click folds it, its link opens, Copy copies,
 /// ↻ asks again; then choices, ⌥2 or a click takes one. A client's click does nothing.
@@ -21576,6 +21606,37 @@ fn a_handoff_is_its_tasks_own_replaces_the_last_and_outlives_a_restart() {
         (&json!("tests pass-7f3a"), &json!(["write docs-7f3a"]))
     );
     assert_eq!(again["handoff"]["replaced"], 1);
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A task's handoff shows as one folded row in its conversation; only the user's click opens it,
+/// and its words are never in the state.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_handoff_card_comes_folded_and_opens_on_the_users_click_alone() {
+    let (root, record, env) = native_setup("handoff-card", &[], &[("FAKE_SAY_PASS", "1")]);
+    let otto = launch_env("handoff-card", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "first >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.start_task(1);
+    let pass = otto.wait_for("its pass", |_| {
+        std::fs::read_to_string(record.join("pass")).ok().filter(|t| t.ends_with('\n')).map(|t| t.trim().to_string())
+    });
+    let card = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"]["handoff"].clone();
+    assert!(card(&otto).is_null(), "no handoff: no card");
+    otto.call(json!({"cmd": "task_handoff", "pass": pass, "summary": "tests pass-7f3a", "open": ["docs-7f3a"]}));
+    otto.wait_for("its card", |o| (card(o)["open"] == false).then_some(()));
+    assert_eq!(card(&otto), json!({"runner": "claude", "replaced": 0, "open": false}));
+    let middle = |r: [f64; 4]| [r[0] + r[2] / 2., r[1] + r[3] / 2.];
+    otto.click(middle(otto.control("talk:handoff-toggle")), 1);
+    assert_eq!(card(&otto)["open"], false, "a client's click");
+    otto.user_click(middle(otto.control("talk:handoff-toggle")));
+    assert_eq!(card(&otto)["open"], true);
+    assert!(!otto.call(json!({"cmd": "state"})).to_string().contains("7f3a"), "its words in the state");
+    otto.user_click(middle(otto.control("talk:handoff-toggle")));
+    assert_eq!(card(&otto)["open"], false);
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }

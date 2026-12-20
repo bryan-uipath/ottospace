@@ -604,6 +604,39 @@
     return slot;
   }
 
+  // The task's handoff (`task_handoff`): folded to one row unless the user opened it. Another
+  // agent's words: text nodes only, never markup.
+  function handoff(h) {
+    const slot = el("div", "briefslot handoffslot");
+    const box = el("div", "brief handoff" + (h.open ? " open" : ""));
+    const r = el("div", "brief-row");
+    ctl(r, "talk:handoff-toggle"); r.dataset.act = "handoff";
+    r.title = "Saved by the task's agent for the next runner";
+    r.appendChild(el("span", "led idle"));
+    r.appendChild(el("span", "lbl", "Handoff"));
+    const said = [h.runner, h.when].concat(h.replaced ? ["replaced " + h.replaced] : []).filter(Boolean);
+    const txt = el("span", "txt", said.join(" · "));
+    if (!h.open) txt.appendChild(el("i", null, " · " + h.summary.split("\n")[0]));
+    r.appendChild(txt);
+    r.appendChild(el("span", "chev", h.open ? "▾" : "▴"));
+    box.appendChild(r);
+    if (h.open) {
+      const body = el("div", "brief-body");
+      const field = (k, v) => { body.appendChild(el("span", "k", k)); body.appendChild(v); };
+      field("Summary", el("span", "v pre", h.summary));
+      const list = (k, items) => {
+        if (!items.length) return;
+        const v = el("span", "v");
+        items.forEach((item) => v.appendChild(el("div", null, item)));
+        field(k, v);
+      };
+      list("Decisions", h.decisions); list("Open", h.left); list("Verify", h.verify); list("Files", h.files);
+      box.appendChild(body);
+    }
+    slot.appendChild(box);
+    return slot;
+  }
+
   function queue(q) {
     const d = el("div", "queue");
     const head = el("div", "qhead", "Queued");
@@ -824,10 +857,13 @@
     composer = f;
     const was = foot.querySelector(".field .text"), top = was ? was.scrollTop : 0;
     const req = foot.querySelector(".c8-req"), reqTop = req ? req.scrollTop : 0;
+    const hand = foot.querySelector(".handoff"), handTop = hand ? hand.scrollTop : 0;
     foot.textContent = "";
     if (!f) return;
     const o = offer(f);
     if (o) foot.appendChild(o);
+    // Its scroll kept across redraws: a key in the draft keeps Verify in view.
+    if (f.handoff) { foot.appendChild(handoff(f.handoff)); const h = foot.querySelector(".handoff"); if (h) h.scrollTop = handTop; }
     if (f.brief) foot.appendChild(brief(f.brief));
     // A card docks over the composer, in the queue's and brief's slot: the composer never moves.
     if (card) { foot.appendChild(cardEl(card)); const r = foot.querySelector(".c8-req"); if (r) r.scrollTop = reqTop; }

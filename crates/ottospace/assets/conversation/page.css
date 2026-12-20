@@ -94,6 +94,10 @@ body.still .shimmer { animation: none; color: var(--fg-2); }
 /* The brief's slot, in flow: opened, it takes room from the transcript, never covers it. */
 .briefslot { margin: 0 12px 8px; min-height: 32px; }
 .briefslot > .brief { margin: 0; max-height: 40vh; overflow-y: auto; }
+/* Under the brief's 40vh: both open still leave the composer room. */
+.handoffslot { min-height: 0; }
+.handoffslot > .brief { max-height: 25vh; }
+.brief-body .v.pre { white-space: pre-wrap; }
 .brief-row .chev:empty { display: none; }
 .brief-row.still { cursor: default; }
 .brief-row.still:hover { background: none; }
