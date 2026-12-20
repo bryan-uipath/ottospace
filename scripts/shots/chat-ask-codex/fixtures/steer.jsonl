@@ -1,0 +1,4 @@
+{"method":"_fixture","params":{"note":"Shapes from a codex-cli 0.179.0-alpha.3 probe, 2026-12-18; made-up words."}}
+{"id":3,"result":{"turnId":"turn-fixture-1"}}
+{"method":"item/completed","params":{"threadId":"019a2b3c-4d5e-7f60-8a9b-0c1d2e3f4a5b","turnId":"turn-fixture-1","item":{"type":"agentMessage","id":"msg-fixture-2","text":"In-process LRU it is. Adding it now.","phase":"final_answer"}}}
+{"method":"turn/completed","params":{"threadId":"019a2b3c-4d5e-7f60-8a9b-0c1d2e3f4a5b","turn":{"id":"turn-fixture-1","status":"completed","items":[]}}}

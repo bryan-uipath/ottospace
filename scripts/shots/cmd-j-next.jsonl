@@ -1,0 +1,10 @@
+# ⌘J twice with three tasks under Needs you: the second goes on to the next task, not the same one.
+{"cmd":"task_add","title":"Review the made-up retry fix","state":"needs_you"}
+{"cmd":"task_add","title":"Approve the made-up login plan","state":"needs_you"}
+{"cmd":"task_add","title":"Answer the made-up cache question","state":"needs_you"}
+{"cmd":"key","keys":"cmd-j","as":"user"}
+{"settle":500}
+{"shot":"first"}
+{"cmd":"key","keys":"cmd-j","as":"user"}
+{"settle":500}
+{"shot":"second"}

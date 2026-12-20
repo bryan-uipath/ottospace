@@ -201,7 +201,15 @@ impl Workspace {
                     let open = cx.listener(move |this, _, window, cx| {
                         let path = path.clone();
                         let axis = ottospace_core::Axis::Right;
-                        let open = Action::OpenFile { path, axis, beside: None, reuse: false, at: None, owner: None };
+                        let open = Action::OpenFile {
+                            path,
+                            axis,
+                            beside: None,
+                            reuse: false,
+                            at: None,
+                            owner: None,
+                            tab: false,
+                        };
                         this.dispatch(open, this.input, window, cx);
                     });
                     (

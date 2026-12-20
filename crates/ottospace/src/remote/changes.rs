@@ -42,8 +42,7 @@ fn own(root: &str) -> bool {
 
 /// The commit `root` is at: the same list from another commit is another change.
 fn head(root: &str) -> Option<String> {
-    let out = crate::child::git_read(Path::new(root)).args(["rev-parse", "HEAD"]).output().ok()?;
-    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+    crate::child::git_head(Path::new(root))
 }
 
 /// Task `task`'s changed files. No base git has: none, `base` null.

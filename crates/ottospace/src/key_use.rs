@@ -8,10 +8,11 @@ use std::collections::HashMap;
 
 use gpui::{App, Context, Div, Keymap, Keystroke, ParentElement, Styled, Window, div, px, rgb, rgba};
 use ottospace_core::commands::{ALL, Command};
+use ottospace_core::features::Feature;
 use ottospace_core::key_use::{self, Binding, KeyUse, Line, Reference, Unread};
 use ottospace_core::{Action, Origin, theme};
 
-use crate::{CopySelection, PasteText, Workspace, collect, commands, config, now_ms, return_keys};
+use crate::{CopySelection, PasteText, Workspace, collect, commands, config, now_ms, return_keys, say_keys};
 
 /// A burst of keys makes one write.
 const SETTLE: Duration = Duration::from_secs(5);
@@ -54,13 +55,14 @@ pub fn first_stroke(keymap: &Keymap, action: &dyn gpui::Action) -> Option<Keystr
 }
 
 /// A binding's keys as the key reference shows them, from the keymap: `⌘⌥←→↑↓`, `⌘] ⌘[`.
-/// `None`: it has no key in this run (an unset return key).
-pub fn keys_text(keymap: &Keymap, binding: Binding) -> Option<String> {
+/// `None`: it has no key in this run (an unset return key). `ask`: ⌘⌘ says anything.
+pub fn keys_text(keymap: &Keymap, binding: Binding, ask: bool) -> Option<String> {
     if let Some(keys) = binding.keys() {
         return Some(keys.into());
     }
     match binding {
-        Binding::ReturnKey => return return_keys(),
+        Binding::ReturnKey => return return_keys(ask),
+        Binding::SayAnything => return say_keys(ask),
         Binding::CaptureKey => return collect::KEY.get().map(|key| collect::key_label(key)),
         _ => {}
     }
@@ -170,7 +172,7 @@ impl Workspace {
         let keymap = cx.key_bindings();
         let keymap = keymap.borrow();
         let texts: HashMap<Binding, String> =
-            key_use::ALL.iter().filter_map(|b| Some((*b, keys_text(&keymap, *b)?))).collect();
+            key_use::ALL.iter().filter_map(|b| Some((*b, keys_text(&keymap, *b, self.on(Feature::Ask))?))).collect();
         (self.model.key_reference(|binding| texts.contains_key(&binding)), texts)
     }
 
@@ -221,7 +223,7 @@ mod tests {
     #[test]
     fn a_bindings_keys_come_from_the_keymap() {
         let keymap = gpui::Keymap::new(crate::keymap());
-        let keys = |binding| keys_text(&keymap, binding);
+        let keys = |binding| keys_text(&keymap, binding, false);
         assert_eq!(keys(Binding::FocusWay).as_deref(), Some("⌘⌥←→↑↓"));
         assert_eq!(keys(Binding::ResizeWay).as_deref(), Some("⌘⌥⇧←→↑↓"));
         assert_eq!(keys(Binding::SwapWay).as_deref(), Some("⌘⌃←→↑↓"));
@@ -230,7 +232,8 @@ mod tests {
         assert_eq!(keys(Binding::Copy).as_deref(), Some("⌘C"));
         assert_eq!(keys(Binding::TabNumber).as_deref(), Some("⌘1–9"));
         // Every other binding has a key; the return and capture keys only once set.
-        for binding in key_use::ALL.iter().filter(|b| ![Binding::ReturnKey, Binding::CaptureKey].contains(b)) {
+        let unset = [Binding::ReturnKey, Binding::SayAnything, Binding::CaptureKey];
+        for binding in key_use::ALL.iter().filter(|b| !unset.contains(b)) {
             assert!(keys(*binding).is_some(), "{binding:?}");
         }
     }

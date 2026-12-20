@@ -84,6 +84,8 @@ pub struct Drawer {
     pub kept: std::cell::RefCell<HashMap<ottospace_core::model::PaneId, crate::chat_page::Sent>>,
     /// The same for the new-task box's page (`chat_page::task_box`).
     pub task_box: std::cell::RefCell<crate::chat_page::Sent>,
+    /// The native field's measured height for the next page layout.
+    pub task_field_height: std::cell::Cell<u16>,
     /// ⌘N's key as bound, for the box's closed line.
     pub task_box_key: std::cell::RefCell<String>,
 }
@@ -460,7 +462,7 @@ impl Workspace {
             ("talk", link) => link
                 .strip_prefix("brief-link:")
                 .and_then(|n| n.parse().ok())
-                .and_then(|n| brief(ottospace_core::summary::Act::Open(n))),
+                .and_then(|n| brief(ottospace_core::summary::Act::Open { n, browser: false })),
             _ => None,
         };
         if let Some(action) = briefed {
@@ -493,7 +495,7 @@ impl Workspace {
             ("talk", "dial" | "dial-marker", _) => Action::DialToggle,
             // The page header's pull request (`chat_page`): the native one's id names its checkout.
             ("talk", "talk-pr", _) => match shown.as_ref().and_then(|subject| self.chat_checkout(subject)) {
-                Some(path) => Action::PrOpen { path },
+                Some(path) => Action::PrOpen { path, browser: false },
                 None => return true,
             },
             ("talk", "talk-wide", _) => Action::TalkWide,

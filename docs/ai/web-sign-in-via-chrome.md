@@ -58,7 +58,9 @@ sites, and only their values are decrypted.
    cookie file (`Network/Cookies`, else `Cookies`) and its `-wal` into a 0700 folder of its own
    (never opening Chrome's live file, which Chrome holds and SQLite would write a `-shm` beside),
    and lists the sites the snapshot holds (`host_key`s, unencrypted). The dialog: the profile, and
-   the sites, the pane's site (its registrable domain) ticked, the others not. The sites are never
+   the sites, the pane's site (its registrable domain) ticked, the others not. A filter over them
+   (words by spaces or commas, a site any is in shows; its keys the user's alone) and Tick N, which
+   ticks every site shown (Untick N once all are), ticks many at once. The sites are never
    in the state or the event log (a toast's text is in every reply).
 3. Import is the consent; ottospace then asks the Keychain for `Chrome Safe Storage` (macOS
    prompts unless the user chose Always Allow before; an ad hoc signed build is a new app to the

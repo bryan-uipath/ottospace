@@ -1,0 +1,5 @@
+{"method":"_fixture","params":{"note":"Shapes from a codex-cli 0.179.0-alpha.3 probe, 2026-12-18; made-up words."}}
+{"id":2,"result":{"turn":{"id":"turn-fixture-1","status":"inProgress","items":[]}}}
+{"method":"turn/started","params":{"threadId":"019a2b3c-4d5e-7f60-8a9b-0c1d2e3f4a5b","turn":{"id":"turn-fixture-1","status":"inProgress","items":[]}}}
+{"method":"item/completed","params":{"threadId":"019a2b3c-4d5e-7f60-8a9b-0c1d2e3f4a5b","turnId":"turn-fixture-1","item":{"type":"agentMessage","id":"call-fixture-ask","text":"Before I add the cache, which store should it use?\n- Redis\n- In-process LRU\n- SQLite","phase":"final_answer","delivery":"async","questions":[{"title":"Which store should the cache use?","options":["Redis","In-process LRU","SQLite"]}]}}}
+{"method":"item/started","params":{"threadId":"019a2b3c-4d5e-7f60-8a9b-0c1d2e3f4a5b","turnId":"turn-fixture-1","item":{"type":"sleep","id":"call-fixture-sleep","durationMs":60000}}}

@@ -97,6 +97,9 @@ enum TicketKind {
     Claude { input: Value },
     /// Codex's command and file-change approvals: the decision is all the answer says.
     Codex,
+    /// Codex's async question (an `agentMessage` with `questions`): each question's title and
+    /// options, as it asked them. Answered as a message into its turn (`turn/steer`).
+    CodexAsk { asked: Vec<(String, Vec<String>)> },
     /// A request the CLI withdrew: equal to the one it closes, answered by nothing.
     Closed,
 }

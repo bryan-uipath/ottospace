@@ -1038,6 +1038,7 @@ pub struct Drawn {
     agent_frames: u64,
     /// Frames a busy agent's pulse asked for: none once its calls end, none under Reduce Motion.
     pulse_frames: u64,
+    pulse_wake: Option<Instant>,
     /// Frames a running call's beam or antenna asked for: none once it ends, none under Reduce Motion.
     station_frames: u64,
     /// Frames a read's flash, a search's sweep or its result's light asked for: none once they
@@ -1271,66 +1272,66 @@ impl Painter {
         let (targets, counted) = (live.clone(), stats.clone());
         // Each place's surface over its live layer, made on this thread: its layer and size.
         let mut surfaces: HashMap<Floor, (usize, (u32, u32), wgpu::Surface<'static>)> = HashMap::new();
+        let mut paint = move |(floor, key, plan, asked): &PaintJob| {
+            let mut gpu = lock(&held);
+            let (fresh, opened) = reopen(&mut gpu, &backoff_held, &lost_held);
+            // A new GPU makes its own surfaces.
+            if fresh {
+                surfaces.clear();
+            }
+            // A panic in the GPU's code fails this picture, and the GPU is opened again next time.
+            let picture = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                opened.as_ref().map_err(Clone::clone).and_then(|gpu| {
+                    let detail = details.remove(&(*floor, key.plan));
+                    let target = (targets.lock().ok())
+                        .and_then(|t| {
+                            // A surface whose layer is gone or replaced goes: each holds its layer.
+                            surfaces.retain(|of, (at, ..)| t.get(of).is_some_and(|(l, _)| l.as_ptr() as usize == *at));
+                            t.get(floor).cloned()
+                        })
+                        .filter(|_| key.live);
+                    let surface = match &target {
+                        Some((layer, size)) => {
+                            if !surfaces.contains_key(floor) {
+                                // SAFETY: `target` holds the layer until the surface holds it.
+                                let made = unsafe { gpu.live_surface(layer.as_ptr()) }?;
+                                surfaces.insert(*floor, (layer.as_ptr() as usize, (0, 0), made));
+                            }
+                            let entry = surfaces.get_mut(floor).ok_or("no surface")?;
+                            let size = *size;
+                            if entry.1 != size {
+                                gpu.configure(&entry.2, size.0, size.1);
+                                entry.1 = size;
+                            }
+                            Some(&entry.2)
+                        }
+                        None => None,
+                    };
+                    let spun = counted.spinning.lock().is_ok_and(|of| *of == Some(*floor));
+                    let picked = picks.entry((*floor, key.plan)).or_default();
+                    let counted = spun.then_some(&*counted);
+                    let made = make(gpu, key, plan, &mut last, detail, surface, *asked, counted, picked);
+                    // A layer that gave no drawable (resized, lost) gets a new surface next time.
+                    if made.is_err() && target.is_some() {
+                        surfaces.remove(floor);
+                    }
+                    made.map(|(mut made, detail)| {
+                        made.layer = target.as_ref().map_or(0, |(layer, _)| layer.as_ptr() as usize);
+                        details.retain(|(of, _), _| of != floor);
+                        details.insert((*floor, key.plan), detail);
+                        made
+                    })
+                })
+            }));
+            picture.unwrap_or_else(|_| {
+                // The next GPU makes its own surfaces.
+                (*gpu, surfaces) = (None, HashMap::new());
+                Err("the render panicked".into())
+            })
+        };
         let (jobs, made) = latest_each(
             |job: &PaintJob| job.0,
-            move |(floor, key, plan, asked): &PaintJob| {
-                let mut gpu = lock(&held);
-                let (fresh, opened) = reopen(&mut gpu, &backoff_held, &lost_held);
-                // A new GPU makes its own surfaces.
-                if fresh {
-                    surfaces.clear();
-                }
-                // A panic in the GPU's code fails this picture, and the GPU is opened again next time.
-                let picture = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    opened.as_ref().map_err(Clone::clone).and_then(|gpu| {
-                        let detail = details.remove(&(*floor, key.plan));
-                        let target = (targets.lock().ok())
-                            .and_then(|t| {
-                                // A surface whose layer is gone or replaced goes: each holds its layer.
-                                surfaces
-                                    .retain(|of, (at, ..)| t.get(of).is_some_and(|(l, _)| l.as_ptr() as usize == *at));
-                                t.get(floor).cloned()
-                            })
-                            .filter(|_| key.live);
-                        let surface = match &target {
-                            Some((layer, size)) => {
-                                if !surfaces.contains_key(floor) {
-                                    // SAFETY: `target` holds the layer until the surface holds it.
-                                    let made = unsafe { gpu.live_surface(layer.as_ptr()) }?;
-                                    surfaces.insert(*floor, (layer.as_ptr() as usize, (0, 0), made));
-                                }
-                                let entry = surfaces.get_mut(floor).ok_or("no surface")?;
-                                let size = *size;
-                                if entry.1 != size {
-                                    gpu.configure(&entry.2, size.0, size.1);
-                                    entry.1 = size;
-                                }
-                                Some(&entry.2)
-                            }
-                            None => None,
-                        };
-                        let spun = counted.spinning.lock().is_ok_and(|of| *of == Some(*floor));
-                        let picked = picks.entry((*floor, key.plan)).or_default();
-                        let counted = spun.then_some(&*counted);
-                        let made = make(gpu, key, plan, &mut last, detail, surface, *asked, counted, picked);
-                        // A layer that gave no drawable (resized, lost) gets a new surface next time.
-                        if made.is_err() && target.is_some() {
-                            surfaces.remove(floor);
-                        }
-                        made.map(|(mut made, detail)| {
-                            made.layer = target.as_ref().map_or(0, |(layer, _)| layer.as_ptr() as usize);
-                            details.retain(|(of, _), _| of != floor);
-                            details.insert((*floor, key.plan), detail);
-                            made
-                        })
-                    })
-                }));
-                picture.unwrap_or_else(|_| {
-                    // The next GPU makes its own surfaces.
-                    (*gpu, surfaces) = (None, HashMap::new());
-                    Err("the render panicked".into())
-                })
-            },
+            move |job: &PaintJob| ottospace_mac::live_layer::committed(|| paint(job)),
             move || {
                 ottospace_mac::wake::post();
                 ring.ring();
@@ -2969,6 +2970,22 @@ impl Workspace {
         snapshot
     }
 
+    /// Tells the core which empty panes a frame measured too small for a city (they draw its
+    /// lattice): none of them hides the city behind its tab's panes. Every tick; sent on a change.
+    pub(crate) fn sync_city_small(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let mut panes: Vec<ottospace_core::PaneId> = (self.city_drawn.borrow().places.iter())
+            .filter(|(_, place)| place.measured && place.small)
+            .filter_map(|(floor, _)| match floor {
+                Floor::Pane(id) => Some(*id),
+                Floor::Main => None,
+            })
+            .collect();
+        panes.sort_unstable();
+        if panes != self.model.city_small() {
+            self.dispatch(Action::CitySmall { panes }, Origin::System, window, cx);
+        }
+    }
+
     /// File lists read so far, a city on show or not: for the counts of a test run.
     pub(crate) fn city_reads(&self) -> usize {
         self.city.came
@@ -3710,10 +3727,8 @@ fn paint(
         beacon(made, i, beam, pointer, alpha, bounds, clear, window, cx, &shape)
     });
     let fades = beacon.is_some() && alpha < 1.;
-    if fades {
-        window.request_animation_frame();
-    }
-    if gliding || pulsing || glimmering || stationing || radar.pinging {
+    let animating = fades || gliding || glimmering || stationing || radar.pinging;
+    if animating {
         window.request_animation_frame();
     }
     drawn.paints += 1;
@@ -3726,7 +3741,18 @@ fn paint(
     drawn.fade_frames += u64::from(fading_in);
     drawn.rise_frames += u64::from(rising);
     drawn.agent_frames += u64::from(gliding);
-    drawn.pulse_frames += u64::from(pulsing);
+    // A 1.6 s pulse needs no full-window redraw every refresh. Other frames still sample its clock.
+    if pulsing && !animating && !rising && !fading_in && drawn.pulse_wake.is_none_or(|due| due <= Instant::now()) {
+        let delay = Duration::from_millis(66);
+        drawn.pulse_wake = Some(Instant::now() + delay);
+        drawn.pulse_frames += 1;
+        let handle = window.window_handle();
+        cx.spawn(async move |cx| {
+            cx.background_executor().timer(delay).await;
+            let _ = handle.update(cx, |_, window, _| window.refresh());
+        })
+        .detach();
+    }
     drawn.radar_frames += u64::from(radar.pinging);
     // A radar resting: the window drawn again when the next ping starts, no frames meanwhile.
     if let Some(rest) = radar.rest.filter(|_| drawn.radar_wake.is_none_or(|due| due <= Instant::now())) {

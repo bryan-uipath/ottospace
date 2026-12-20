@@ -229,6 +229,8 @@ export interface CookieImportDrawn {
   sources: number;
   source: number;
   sites: number;
+  /** Sites the filter shows. */
+  shown: number;
   ticked: number;
   said: string | null;
 }
@@ -1126,6 +1128,8 @@ export interface ChatPage {
     /** Of them, a resume's. */
     resumed: number;
     working: boolean;
+    /** The idle line saying how long ago the last message came shows. */
+    said: boolean;
     allowed: number;
     denied: number;
     answered: number;
@@ -1237,6 +1241,10 @@ export interface ChatPageFoot {
   chips: number;
   /** The mic, on or off; null: none shows. */
   mic: boolean | null;
+  /** 💬 shows: comment mode for this conversation. */
+  comment: boolean;
+  /** Of the images, the comments' (a picture with its note). */
+  comments: number;
   /** Pasted images, and how many have their thumbnail sent. */
   images: number;
   thumbs: number;
@@ -1712,7 +1720,7 @@ export type PickItem =
 /** The text field that has the keyboard. Offsets are UTF-16 units: JavaScript string indexes. */
 export interface Field {
   /** Whose it is: the new-task line, the picker's filter, a mark's name, a note on a capture, or a native conversation's composer (`talk`). */
-  of: "compose" | "picker" | "palette" | "clone" | "inspector" | "mark" | "workbook" | "tab" | "task" | "worktree" | "note" | "talk" | "btw" | "bug" | "slot" | "comment";
+  of: "compose" | "picker" | "palette" | "clone" | "cookie" | "inspector" | "mark" | "workbook" | "tab" | "task" | "worktree" | "note" | "talk" | "btw" | "bug" | "slot" | "comment";
   text: string;
   cursor: number;
   /** Start and end, in text order. Equal: only a cursor. */
@@ -1949,6 +1957,8 @@ export interface Finish {
   snooze: boolean;
   /** "Hit a usage limit · Try another account" shows: a turn failed on the account's limit and `account_switch` names its runner; the chat goes on in a new process. */
   restart: boolean;
+  /** "Hit a usage limit · Set account_switch …" shows: a turn failed on the account's limit and no `account_switch` names its runner. */
+  unset: boolean;
   /** Done's tip: what Done does with the task's worktree ("… · Removes worktree fix-login, unless it has changes"); null for a session. */
   tip: string | null;
   rects: {
@@ -1997,6 +2007,8 @@ export interface RowMenu {
   rail_tools: boolean;
   /** The selected space's `N tasks ▾` (two tasks or more): a task each, to put it in front. */
   space_tasks: boolean;
+  /** The top row's ‹: the spaces back. */
+  back: boolean;
   /** The item the keys are on; null: none (a click opened it). */
   selected: number | null;
   /** `why`: the item does nothing now, and why (drawn dimmed, why in its tooltip). */
@@ -2006,7 +2018,7 @@ export interface RowMenu {
       | "close" | "explorer_here" | "review" | "open" | "open_diff" | "open_below" | "reveal" | "copy_path"
       | "terminal_here" | "open_link" | "copy_link" | "model" | "base" | "pr" | "skills" | "calendar" | "marks" | "transcript" | "history"
       | "open_in_browser"
-      | "snooze_needs_you" | "snooze_hour" | "snooze_3_hours" | "snooze_tomorrow" | "awake" | "task";
+      | "snooze_needs_you" | "snooze_hour" | "snooze_3_hours" | "snooze_tomorrow" | "awake" | "task" | "back";
     label: string;
     why: string | null;
     rect: Rect | null;
@@ -2355,8 +2367,8 @@ export interface DictateCard {
 }
 
 export interface Dictation {
-  /** Where the words go: the new-task box, or the reply of a conversation on show. */
-  target: "compose" | { reply: Subject } | { terminal: number };
+  /** Where the words go: the new-task box, the reply of a conversation on show, a terminal, or Ask (⌘⌘). */
+  target: "compose" | "ask" | { reply: Subject } | { terminal: number };
   /** Right Option held, hands-free after a tap or the mic button, or closing (its last words to come). */
   press: "held" | "hands_free" | "closing";
   /** When it started, ms (the key's clock). */
@@ -3107,8 +3119,16 @@ export interface Snapshot {
    * 600 ms): cells (row, first column, last column) or the pane's border (`ring`). Else null. */
   clip_lights: { cells: Array<[number, number, number]>; ring: boolean } | null;
   /** Test runs only: Ask's panel while open: its line (`said`), whether it waits for the
-   * dispatcher, and its proposal (the dispatcher's decision, carried out on ↵). Else null. */
-  ask_bar: { said: string | null; waiting: boolean; proposal: Record<string, unknown> | null } | null;
+   * dispatcher, its proposal (the dispatcher's decision, carried out on ↵), and the keys it takes
+   * now. Else null. */
+  ask_bar: {
+    said: string | null;
+    waiting: boolean;
+    proposal: Record<string, unknown> | null;
+    keys: { escape: boolean; enter: boolean; send: boolean };
+  } | null;
+  /** Test runs only: where Ask's card is drawn (`panel`), while Ask is open. Else null. */
+  ask_rects: { panel: Rect | null } | null;
   /** The marks, in the user's order. */
   marks: Mark[];
   /** The name of the mark just taken off, while the Marks section offers to put it back. */
@@ -3196,8 +3216,11 @@ export interface Snapshot {
     page: ChatPage;
     /** The other conversation panes on show (`pane_tabs`): each one's page, with its pane. Never a word. */
     kept_pages: (ChatPage & { pane: number })[];
-    /** The new-task box's page (the web build); `shown`: it draws the box in the native one's place. */
-    task_box_page: ChatPage & { shown: boolean };
+    /**
+     * The new-task box's page (the web build); `shown`: it draws the box in the native one's place;
+     * `native_height`: the native field's height the page leaves room for, null without it.
+     */
+    task_box_page: ChatPage & { shown: boolean; native_height: number | null };
     /**
      * Of the conversation the drawer is on: `foot` (the model in short, a mode that lets the
      * agent act unasked and the folder it runs in, in short: `haiku-5.5 · auto · ~/code/app`; the
@@ -3407,6 +3430,70 @@ export interface MarkReply {
 export interface TaskReply {
   ok: true;
   task: Task;
+}
+
+/** A piece of a task's evidence (`task_evidence`). */
+export interface EvidenceRow {
+  /** Its number in its task, from 1. */
+  n: number;
+  kind: EvidenceKind;
+  /** What it shows, one line: the agent's words, data. */
+  summary: string;
+  /** The attached file's name. */
+  name: string;
+  /** ottospace's copy, private. */
+  path: string;
+  /** The checkout's `HEAD` when attached; null: none known. */
+  commit: string | null;
+  /** The checkout had uncommitted changes then. */
+  dirty: boolean;
+  at: number;
+  /** What it is of: a newer of its kind, subject and role replaces it. Null: its file's name. */
+  subject: string | null;
+  role: EvidenceRole | null;
+  /** `tests`: the counts read from its log; null: none read. */
+  verdict: EvidenceVerdict | null;
+  /** Listed only: against the checkout's tracked files now. */
+  status?: EvidenceStatus;
+}
+
+export type EvidenceKind = "tests" | "screenshot" | "demo" | "html" | "snippet";
+export type EvidenceRole = "before" | "after";
+export type EvidenceStatus = "current" | "stale" | "missing" | "unknown";
+export type EvidencePlace = "shown" | "held" | "hidden" | "stale" | "missing";
+
+export interface EvidenceVerdict {
+  passed: number;
+  failed: number;
+}
+
+/** What the task's brief shows of its evidence, by `n`. */
+export interface EvidenceShelf {
+  /** One `n`, or a pair's before and after. */
+  see: number[];
+  check: number | null;
+  /** The check's verdict has failures. */
+  failing: boolean;
+  understand: number | null;
+  snippet: number | null;
+  /** How many of the newest of their subject are stale. */
+  stale: number;
+}
+
+/** `task_evidence`'s reply with `path` or `text`: what was kept, and where it landed. */
+export interface EvidenceAttachReply {
+  ok: true;
+  evidence: EvidenceRow & { shelf: EvidencePlace; replaced: number[] };
+}
+
+/** `task_evidence`'s reply without `path`: the task's, each with its status. */
+export interface EvidenceListReply {
+  ok: true;
+  task: number;
+  /** The checkout's `HEAD` now; null: none. */
+  head: string | null;
+  evidence: EvidenceRow[];
+  shelf: EvidenceShelf;
 }
 
 /** `task_new`'s reply. */
@@ -3706,6 +3793,10 @@ export interface AppReadArgs {
   pane: PaneId;
   depth?: number;
   nodes?: number;
+  /** A web node's `ref`: its subtree alone. Not with `query`. */
+  root?: number;
+  /** Part of a node's name, any case: the first such node's subtree. */
+  query?: string;
 }
 /** Which mark: by its `name` or by its `key`, one of them. */
 export interface MarkRefArgs {
