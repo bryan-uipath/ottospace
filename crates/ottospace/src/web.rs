@@ -1376,9 +1376,16 @@ mod cef_pages {
             // Kept only while a read listens to this page.
             fn on_dev_tools_event(&self, browser: Option<&mut Browser>, method: Option<&CefString>, params: Option<&[u8]>) {
                 let Some(id) = browser.map(|browser| browser.identifier()) else { return };
+                let method = method.map(|method| method.to_string()).unwrap_or_default();
+                if !matches!(method.as_str(), "Runtime.consoleAPICalled" | "Runtime.exceptionThrown" | "Log.entryAdded") {
+                    return;
+                }
                 HEARD.with_borrow_mut(|heard| {
                     let Some(events) = heard.get_mut(&id) else { return };
-                    let method = method.map(|method| method.to_string()).unwrap_or_default();
+                    // A page logging without end keeps only its last lines.
+                    if events.len() >= 1000 {
+                        events.remove(0);
+                    }
                     let params = params.and_then(|params| serde_json::from_slice(params).ok()).unwrap_or_default();
                     events.push((method, params));
                 });
