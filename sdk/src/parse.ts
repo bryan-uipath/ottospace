@@ -1877,6 +1877,10 @@ function drawerDrawn(value: unknown, at: string): Snapshot["drawer"] {
     task_box_page: {
       ...chatPage(o.task_box_page, `${at}.task_box_page`),
       shown: bool(fields(o.task_box_page, `${at}.task_box_page`).shown, `${at}.task_box_page.shown`),
+      native_height: orNull(num)(
+        fields(o.task_box_page, `${at}.task_box_page`).native_height,
+        `${at}.task_box_page.native_height`,
+      ),
     },
     line: orNull(agentLine)(o.line, `${at}.line`),
     note: orNull(str)(o.note, `${at}.note`),
@@ -2372,7 +2376,7 @@ function pickItem(value: unknown, at: string): PickItem {
 
 function field(value: unknown, at: string): Field {
   const o = fields(value, at);
-  const owners = ["compose", "picker", "palette", "clone", "inspector", "mark", "workbook", "tab", "task", "worktree", "note", "talk", "btw", "bug", "slot", "comment"];
+  const owners = ["compose", "picker", "palette", "clone", "cookie", "inspector", "mark", "workbook", "tab", "task", "worktree", "note", "talk", "btw", "bug", "slot", "comment"];
   if (typeof o.of !== "string" || !owners.includes(o.of)) {
     throw wrong(`${at}.of`, "compose, picker, mark, workbook, note or talk", o.of);
   }
@@ -2614,6 +2618,7 @@ function finish(value: unknown, at: string): Finish {
     done: bool(o.done, `${at}.done`),
     snooze: bool(o.snooze, `${at}.snooze`),
     restart: bool(o.restart, `${at}.restart`),
+    unset: bool(o.unset, `${at}.unset`),
     tip: orNull(str)(o.tip, `${at}.tip`),
     rects: {
       done: orNull(rect)(r.done, `${at2}.done`),
@@ -2693,6 +2698,7 @@ function cookieImportDrawn(value: unknown, at: string): CookieImportDrawn {
     sources: num(o.sources, `${at}.sources`),
     source: num(o.source, `${at}.source`),
     sites: num(o.sites, `${at}.sites`),
+    shown: num(o.shown, `${at}.shown`),
     ticked: num(o.ticked, `${at}.ticked`),
     said: orNull(str)(o.said, `${at}.said`),
   };
@@ -3653,8 +3659,17 @@ export function snapshot(value: unknown): Snapshot {
         said: orNull(str)(bar.said, `${at}.said`),
         waiting: bool(bar.waiting, `${at}.waiting`),
         proposal: orNull(fields)(bar.proposal, `${at}.proposal`),
+        keys: ((keys) => ({
+          escape: bool(keys.escape, `${at}.keys.escape`),
+          enter: bool(keys.enter, `${at}.keys.enter`),
+          send: bool(keys.send, `${at}.keys.send`),
+        }))(fields(bar.keys, `${at}.keys`)),
       };
     })(o.ask_bar, "ask_bar"),
+    ask_rects: orNull((value, at) => ({ panel: orNull(rect)(fields(value, at).panel, `${at}.panel`) }))(
+      o.ask_rects,
+      "ask_rects",
+    ),
     marks: list(mark)(o.marks, "marks"),
     mark_removed: orNull(str)(o.mark_removed, "mark_removed"),
     unfilled: list((value, at) => {

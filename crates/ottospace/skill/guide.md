@@ -106,7 +106,7 @@ below. Its rules hold for both.
 | `mode` | `normal`, `app` (a hosted app has the keyboard), `pick` (the picker is open), `palette` (the user's command palette is open: wait for them to close it), `inspect` (the user types in the accessibility inspector's filter), `visual` (selecting terminal text with the keyboard), `list` (the secondary bar has the keyboard), `compose` (the new-task box is open), `confirm` (the quit question is up), `sneak` (labels are on ottospace's controls; a typed label activates one) `mark` (a mark waits for a letter or a name: `state.mark_input`), `annotate` (a frozen picture of a pane is drawn on: `state.capture`) or `talk` (the user's keys go to a task's agent in the right drawer; yours do not) |
 | `focus` | Where the keyboard is: `{"pane": id}`, `{"list": row}`, `{"rail": section}` (a left-rail cell, in `list` mode; `state.rail_focus`), `"rail_more"` (the left rail's …, its tools folded in a short window; `state.rail_focus` is `"more"`), `{"drawer_rail": item}` (an item of the drawer's rail, in `list` mode; `state.rail_focus` is `{"right": item}`), `"drawer"`, `"inspector"` (the accessibility inspector's rows, in the drawer's place) or `"nothing"`. Only the user's focus keys move past the panes: yours stop at them, and your list keys do nothing while a rail has the keyboard |
 | `state.list` | Null, or the index of the selected row of the open section: the secondary bar has the keyboard (`mode` is `list`, or `pick` while the picker is open over it) |
-| `state.panes` | Every pane of every tab: `id`, `kind`, `cwd` for a terminal that started in a folder (`open_repo`, a Repos click, or its workspace's default worktree), and `fit` for an app pane whose window kept another size than the pane's: `wants` (`[width, height]` in points, the size the window kept) `hint` (what the pane header says, e.g. `needs 120 pt more width` or `fixed size 232×320`) and, only when a `fit` request would move nothing, `stuck`: `no_split` (the pane spans the tab on that axis) or `at_limit` (the splits are at their 10%). No `fit`: the window has the pane's size, or is less than 24 pt smaller (an app that snaps its size), or the layout changed and the pane has not been measured since (within a second). `kind` is an object: `{"type":"terminal"}`, `{"type":"empty"}` or `{"type":"app","window":N,"title":"...","bundle":"com.apple.Safari","name":"Safari"}` (`bundle` is left out for an app that has none), or `{"type":"slot","name":"zoom.us","bundle":"us.zoom.xos"}`: a slot waiting for a window of that app, or `{"type":"file","path":"/Users/me/code/app/README.md"}`: a file viewer (`open_file`; its view is `state.viewers`), or `{"type":"web"}`: a web page the user opened (⌘⇧-click on a terminal's link, click on a chat's) (never its URL, and no request opens one), or `{"type":"web_tools","of":N}`: web pane N's DevTools, the user's ⌥⌘I (no request opens one), or `{"type":"city"}`: the code city of its tab's checkout, the user's Code City (no request opens one). `owned: true` (left out otherwise) on an app pane whose window the picker's "New window" opened: closing the pane closes the window |
+| `state.panes` | Every pane of every tab: `id`, `kind`, `cwd` for a terminal that started in a folder (`open_repo`, a Repos click, or its workspace's default worktree), and `fit` for an app pane whose window kept another size than the pane's: `wants` (`[width, height]` in points, the size the window kept) `hint` (what the pane header says, e.g. `needs 120 pt more width` or `fixed size 232×320`) and, only when a `fit` request would move nothing, `stuck`: `no_split` (the pane spans the tab on that axis) or `at_limit` (the splits are at their 10%). No `fit`: the window has the pane's size, or is less than 24 pt smaller (an app that snaps its size), or the layout changed and the pane has not been measured since (within a second). `kind` is an object: `{"type":"terminal"}`, `{"type":"empty"}` or `{"type":"app","window":N,"title":"...","bundle":"com.apple.Safari","name":"Safari"}` (`bundle` is left out for an app that has none), or `{"type":"slot","name":"zoom.us","bundle":"us.zoom.xos"}`: a slot waiting for a window of that app, or `{"type":"file","path":"/Users/me/code/app/README.md"}`: a file viewer (`open_file`; its view is `state.viewers`), or `{"type":"web"}`: a web page the user opened (⌘-click on a terminal's link, click on a chat's link, a brief's or a pull request's) (never its URL, and no request opens one), or `{"type":"web_tools","of":N}`: web pane N's DevTools, the user's ⌥⌘I (no request opens one), or `{"type":"city"}`: the code city of its tab's checkout, the user's Code City (no request opens one). `owned: true` (left out otherwise) on an app pane whose window the picker's "New window" opened: closing the pane closes the window |
 | `state.page_stops` | Each page of ottospace's own (a report, the conversation) whose renderer ended: `pane` (null: the drawer's conversation), `stop` (`webrtc`: WebRTC could not be taken out of it, so it never ran, and it offers no Reload; `crashed`: any other end, which the user may Reload), `reload` and `end` (`how`, `code`). Never its address |
 | `state.new_window`, `state.edited` | Null, or the app "New window" waits for (`app`, `since` in ms; null again once its window is in a pane or about 3 s passed, which a toast says); and the owned app panes whose app says they have unsaved changes: the user's close of one asks first (`state.confirm.edited`) |
 | `state.tabs`, `state.active` | Every tab (`id`, `title`, and `space`: whose it is, as in `spaces`) and the index of the one showing; `active` is null while Home is on show (Home has no tab: a fresh start has none). Requests take the index, not the `id` |
@@ -424,6 +424,7 @@ ottospace ctl '{"cmd":"task_open","id":1}'
 ottospace ctl '{"cmd":"task_snooze","id":1,"seconds":10800}'  # seconds optional: an hour
 ottospace ctl '{"cmd":"task_hold","id":1}'
 ottospace ctl '{"cmd":"task_dismiss","id":1}'
+ottospace ctl '{"cmd":"task_rename","id":1,"name":"Snooze focus"}'
 ottospace ctl '{"cmd":"task_undo"}'
 ottospace ctl '{"cmd":"task_new","line":"fix zoom flicker #canvas","open":true}'
 ottospace ctl '{"cmd":"task_group","heading":"done"}'
@@ -554,6 +555,9 @@ tab that holds nothing is closed); `task_undo` brings them back to its space.
   A worktree the new-task box made for the task (`made` on the task: `repo`, `branch`, `path`,
   `removed`) is removed by its Done unless dirty or in use; a done task is under the Tasks
   section's `done_today` heading.
+- `task_rename` names a task, as Rename in its row does: one line, at most 40 characters (cut
+  past that); `""` gives its title back. Send it when the user asks ("rename the snooze task to
+  abc"): find the id in `task_list` by its `name` or `title`.
 - `task_snooze`, `task_hold` and `task_dismiss` are the user's moves; send them only when asked.
   A snoozed or dismissed task leaves the inbox; a snoozed one is under the Tasks section's
   `snoozed` heading. A snoozed task returns when its time is up;
@@ -896,6 +900,8 @@ turn it on in that pane's header (the robot, or ⌘⌃V); never ask to be given 
 ```sh
 ottospace ctl '{"cmd":"app_read","pane":4}'
 ottospace ctl '{"cmd":"app_read","pane":4,"depth":20,"nodes":500}'
+ottospace ctl '{"cmd":"app_read","pane":4,"query":"properties"}'
+ottospace ctl '{"cmd":"app_read","pane":4,"root":12,"depth":3}'
 ottospace ctl '{"cmd":"app_look","pane":4}'
 ottospace ctl '{"cmd":"ax_tree","pane":4}'
 ottospace ctl '{"cmd":"ax_overlay"}'
@@ -908,6 +914,9 @@ Each node has `role` (e.g. `AXButton`), and when present `subrole`, `title`, `de
 `value` (cut to 120 characters; a password field has none), `frame` (global screen points),
 `enabled`, `actions` and `children`. Limits: `depth` (default and most 40) and `nodes` (default
 and most 3000); a slow app ends the read early. Any `truncated` flag means the tree is partial.
+`query` (part of a name, any case) gives the subtree of the first node, in reading order, whose
+`title` has it; `root` the subtree of a web node's `ref`. Not both. `depth` and `nodes` then count
+from that node. Read one panel, not the whole page.
 Electron and Chrome apps expose little more than their window buttons: `app_look` gives a
 picture instead, `{"ok":true,"pane":4,"task":7,"captured":{"untrusted":true,"warning":"..","path":"/…/look-1.png"}}`
 (a PNG at most 1600 pixels on its long side, readable by the user alone; it goes when agent mode

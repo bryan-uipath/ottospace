@@ -228,6 +228,8 @@ export interface CookieImportDrawn {
   sources: number;
   source: number;
   sites: number;
+  /** Sites the filter shows. */
+  shown: number;
   ticked: number;
   said: string | null;
 }
@@ -1717,7 +1719,7 @@ export type PickItem =
 /** The text field that has the keyboard. Offsets are UTF-16 units: JavaScript string indexes. */
 export interface Field {
   /** Whose it is: the new-task line, the picker's filter, a mark's name, a note on a capture, or a native conversation's composer (`talk`). */
-  of: "compose" | "picker" | "palette" | "clone" | "inspector" | "mark" | "workbook" | "tab" | "task" | "worktree" | "note" | "talk" | "btw" | "bug" | "slot" | "comment";
+  of: "compose" | "picker" | "palette" | "clone" | "cookie" | "inspector" | "mark" | "workbook" | "tab" | "task" | "worktree" | "note" | "talk" | "btw" | "bug" | "slot" | "comment";
   text: string;
   cursor: number;
   /** Start and end, in text order. Equal: only a cursor. */
@@ -1954,6 +1956,8 @@ export interface Finish {
   snooze: boolean;
   /** "Hit a usage limit · Try another account" shows: a turn failed on the account's limit and `account_switch` names its runner; the chat goes on in a new process. */
   restart: boolean;
+  /** "Hit a usage limit · Set account_switch …" shows: a turn failed on the account's limit and no `account_switch` names its runner. */
+  unset: boolean;
   /** Done's tip: what Done does with the task's worktree ("… · Removes worktree fix-login, unless it has changes"); null for a session. */
   tip: string | null;
   rects: {
@@ -3107,8 +3111,16 @@ export interface Snapshot {
    * 600 ms): cells (row, first column, last column) or the pane's border (`ring`). Else null. */
   clip_lights: { cells: Array<[number, number, number]>; ring: boolean } | null;
   /** Test runs only: Ask's panel while open: its line (`said`), whether it waits for the
-   * dispatcher, and its proposal (the dispatcher's decision, carried out on ↵). Else null. */
-  ask_bar: { said: string | null; waiting: boolean; proposal: Record<string, unknown> | null } | null;
+   * dispatcher, its proposal (the dispatcher's decision, carried out on ↵), and the keys it takes
+   * now. Else null. */
+  ask_bar: {
+    said: string | null;
+    waiting: boolean;
+    proposal: Record<string, unknown> | null;
+    keys: { escape: boolean; enter: boolean; send: boolean };
+  } | null;
+  /** Test runs only: where Ask's card is drawn (`panel`), while Ask is open. Else null. */
+  ask_rects: { panel: Rect | null } | null;
   /** The marks, in the user's order. */
   marks: Mark[];
   /** The name of the mark just taken off, while the Marks section offers to put it back. */
@@ -3196,8 +3208,11 @@ export interface Snapshot {
     page: ChatPage;
     /** The other conversation panes on show (`pane_tabs`): each one's page, with its pane. Never a word. */
     kept_pages: (ChatPage & { pane: number })[];
-    /** The new-task box's page (the web build); `shown`: it draws the box in the native one's place. */
-    task_box_page: ChatPage & { shown: boolean };
+    /**
+     * The new-task box's page (the web build); `shown`: it draws the box in the native one's place;
+     * `native_height`: the native field's height the page leaves room for, null without it.
+     */
+    task_box_page: ChatPage & { shown: boolean; native_height: number | null };
     /**
      * Of the conversation the drawer is on: `foot` (the model in short, a mode that lets the
      * agent act unasked and the folder it runs in, in short: `haiku-5.5 · auto · ~/code/app`; the
@@ -3770,6 +3785,10 @@ export interface AppReadArgs {
   pane: PaneId;
   depth?: number;
   nodes?: number;
+  /** A web node's `ref`: its subtree alone. Not with `query`. */
+  root?: number;
+  /** Part of a node's name, any case: the first such node's subtree. */
+  query?: string;
 }
 /** Which mark: by its `name` or by its `key`, one of them. */
 export interface MarkRefArgs {

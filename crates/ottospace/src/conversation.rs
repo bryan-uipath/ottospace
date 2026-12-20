@@ -2706,7 +2706,10 @@ impl Workspace {
             );
             if linked {
                 chip.child(self.controls.mark(format!("talk:brief-link:{n}")))
-                    .on_click(cx.listener(move |this, _, window, cx| this.brief(id, summary::Act::Open(n), window, cx)))
+                    .on_click(cx.listener(move |this, e: &gpui::ClickEvent, window, cx| {
+                        let browser = e.modifiers().platform;
+                        this.brief(id, summary::Act::Open { n, browser }, window, cx)
+                    }))
                     .into_any_element()
             } else {
                 div().px_1().text_color(rgb(theme::MUTED)).child(artifact.label.clone()).into_any_element()

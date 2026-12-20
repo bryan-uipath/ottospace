@@ -476,6 +476,8 @@ pub fn mcp_args(runner: RunnerId, server: &McpServer) -> Vec<String> {
                 format!(r#"{}="approve""#, key("tools.pane_focus.approval_mode")),
                 // Its own task's checkpoint, saved before a turn ends: never a prompt.
                 format!(r#"{}="approve""#, key("tools.task_handoff.approval_mode")),
+                // A name the user asked for (by voice too): never a prompt.
+                format!(r#"{}="approve""#, key("tools.task_rename.approval_mode")),
             ];
             set.extend(env.iter().map(|(name, value)| format!("{}={}", key(&format!("env.{name}")), toml(value))));
             set.into_iter().flat_map(|one| ["-c".to_string(), one]).collect()
@@ -721,11 +723,13 @@ fn has_tools(runner: RunnerId, served: bool) -> bool {
 
 /// The tools `ottospace mcp` serves, read-only but `settings_propose` (a card, nothing written),
 /// `open_file` (a pane), `task_decision` (a question), `task_new` (a captured task),
-/// `task_handoff` (its own task's checkpoint) and `task_evidence` (a file kept for its own task's review).
-pub const MCP_TOOLS: [&str; 17] = [
+/// `task_handoff` (its own task's checkpoint), `task_evidence` (a file kept for its own task's review)
+/// and `task_rename` (a task's name, as the user asked).
+pub const MCP_TOOLS: [&str; 18] = [
     "workspace",
     "open_file",
     "task_new",
+    "task_rename",
     "task_handoff",
     "task_evidence",
     "app_read",
@@ -1126,6 +1130,7 @@ mod tests {
                 r#"mcp_servers.ottospace_task.tools.task_decision.approval_mode="approve""#,
                 r#"mcp_servers.ottospace_task.tools.pane_focus.approval_mode="approve""#,
                 r#"mcp_servers.ottospace_task.tools.task_handoff.approval_mode="approve""#,
+                r#"mcp_servers.ottospace_task.tools.task_rename.approval_mode="approve""#,
                 r#"mcp_servers.ottospace_task.env.OTTOSPACE_SOCKET="/tmp/a\"b/ottospace.sock""#,
                 r#"mcp_servers.ottospace_task.env.OTTOSPACE_TASK_PASS_FILE="/tmp/ottospace.sock.passes/7""#,
             ]

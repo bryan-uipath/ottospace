@@ -437,6 +437,10 @@ export class Client {
   taskDismiss(args: { id: TaskId }): Promise<Snapshot> {
     return this.snapshot({ cmd: "task_dismiss", ...args });
   }
+  /** Names a task as Rename in its row does; `""` gives its title back. */
+  taskRename(args: { id: TaskId; name: string }): Promise<Snapshot> {
+    return this.snapshot({ cmd: "task_rename", ...args });
+  }
   /** Takes back the last snooze, hold or dismiss. */
   taskUndo(): Promise<Snapshot> {
     return this.snapshot({ cmd: "task_undo" });

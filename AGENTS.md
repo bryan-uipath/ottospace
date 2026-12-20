@@ -223,8 +223,9 @@ Design note: `docs/ai/attention/plan.md`.
     controls are drawn, by id, while a report is open) is null outside a test run.
   - `ask_bar` (`"text"`, `"confirm"`): Ask (`ask` flag) as the user's: `text` opens its panel and asks
     it, `confirm` is ↵ on the dispatcher's proposal (a test run's dispatcher is `OTTOSPACE_SAY`'s
-    stand-in). The state's `ask_bar` (`said`, `waiting`, `proposal`) is null outside a test run.
-    Outside a test run only the user asks.
+    stand-in). The state's `ask_bar` (`said`, `waiting`, `proposal`, `keys`: the Esc and ↵ its
+    panel takes now, and `send`, ⌘↵ from another app, armed 500 ms after a proposal shows) and `ask_rects` (`panel`: where its card is drawn; a test run draws it in the
+    window, never a float panel) are null outside a test run. Outside a test run only the user asks.
   - `city_spin`: the Developer command "Spin the City and Time Its Frames", as the user's: the city
     on show turns once round (`CameraStep::Spin`, a step a frame), its camera then back; the numbers
     in the state's `city.spin` (`scripts/bench`'s spin). Outside a test run only the user moves the
@@ -301,9 +302,9 @@ Design note: `docs/ai/attention/plan.md`.
     `OTTOSPACE_GH` a stand-in that makes a local repository; no request clones.
   - State field `cookie_import`: Import Sign-in from Chrome's dialog (a web pane's ⋯, `cookie_import`
     flag) while open, in counts: `stage` (`listing`, `picking`, `reading`, `writing`), `sources`,
-    `source`, `sites`, `ticked`, `said`. Null outside a test run: a site or a Chrome profile's name is
+    `source`, `sites`, `shown` (those its filter shows), `ticked`, `said`. Null outside a test run: a site or a Chrome profile's name is
     the user's data, never in a reply. Its controls (`cookie:source:<n>`, `cookie:site:<n>`,
-    `cookie:import`, `cookie:cancel`) are by place, never by name.
+    `cookie:tick-shown`, `cookie:import`, `cookie:cancel`) are by place, never by name.
   - State fields `drawer.native.chats[k].transcript.entries[n].images` and `images_read`: how many
     images a user's message carries, and of them how many are read (drawn as thumbnails,
     `chat-image:<key>:<id>:<n>`); never their names or bytes. Absent outside a test run.
@@ -483,6 +484,9 @@ Design note: `docs/ai/attention/plan.md`.
 - `OTTOSPACE_E2E_SLOW_PAGE` (read by the e2e tests, set by `e2e-web.yml` alone): the runner cannot
   draw the page at 60 Hz, so its two timing tests measure against a short transcript's scroll there
   (`slow_page`). Unset, 60 Hz's limits hold.
+- `OTTOSPACE_E2E_NO_PRESENT` (read by the e2e tests, set by `macos.yml` and `reliability.yml` alone): the
+  runner's VM Metal gives every frame a presented time of 0 (none shown, all dropped), so the city's
+  frame tests count frames handed there and take no saved freeze (judged by frames shown) as one (`says_shown`). Unset, frames shown count.
 - `OTTOSPACE_E2E_WEBRTC_STAYS` (read only under `OTTOSPACE_E2E`, by the web helper): a page of ours'
   renderer skips taking WebRTC out, as an eval that runs nothing would. Unconfirmed, it quits before
   the page's first script with status 77 (`WEBRTC_EXIT`), and the page says it stopped for safety

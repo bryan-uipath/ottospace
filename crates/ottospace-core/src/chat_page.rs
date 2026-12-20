@@ -913,6 +913,8 @@ pub const BOX_TOOLS: [&str; 4] = ["compose-attach", "compose-pen", "compose-edit
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Offer {
     pub restart: bool,
+    /// Limited with no `account_switch`: the line says how to switch accounts.
+    pub unset: bool,
 }
 
 /// The draft as the core holds it (`chat.draft`): its text, selection, caret and the input
@@ -1389,8 +1391,12 @@ pub enum Ask {
     },
     /// The unread count's click: its kinds shown or hidden.
     Unread,
-    /// A header button's click, by its native id (`talk-done`, `view-terminal`, `talk-pr`).
+    /// A header button's click, by its native id (`talk-done`, `view-terminal`).
     Head(String),
+    /// The header's pull request clicked: a web pane on it, with `browser` (⌘) the browser.
+    Pr {
+        browser: bool,
+    },
     /// A button of permission card `ticket`, the card drawn: the shell sends its action, which
     /// the core refuses if another card is first by then.
     Card {
@@ -1537,6 +1543,7 @@ impl Ask {
             | Ask::ImageRemove(_)
             | Ask::Unread
             | Ask::Head(_)
+            | Ask::Pr { .. }
             | Ask::Card { .. }
             | Ask::Question { .. }
             | Ask::Menu(_)
@@ -1653,7 +1660,7 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                 Some("open")
                     if brief.is_some_and(|b| b.open && n.is_some_and(|n| b.links.get(n).is_some_and(|l| l.linked))) =>
                 {
-                    Act::Open(n.unwrap_or_default())
+                    Act::Open { n: n.unwrap_or_default(), browser: value["cmd"] == true }
                 }
                 Some("take") if n.is_none() && foot.ghost => Act::Take(None),
                 Some("take") if n.is_some_and(|n| n < foot.chips.len()) => Act::Take(n),
@@ -1749,7 +1756,10 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
             let face = head_face(head, name);
             let moved = face.is_some_and(|face| value["face"].as_str() != Some(face.id.as_str()));
             (pressable && !moved && head_control(head, name))
-                .then(|| Ask::Head(name.to_string()))
+                .then(|| match name {
+                    "talk-pr" => Ask::Pr { browser: value["cmd"] == true },
+                    _ => Ask::Head(name.to_string()),
+                })
                 .ok_or_else(|| "not a header control on show".into())
         }
         Some("image_remove") => {
@@ -2438,7 +2448,10 @@ mod tests {
         assert_eq!(asked(json!({"t": "queue", "id": 7, "edit": true})), Ok(Ask::Queue { id: 7, edit: true }));
         assert!(asked(json!({"t": "queue", "id": 8})).is_err());
         assert_eq!(asked(json!({"t": "queue_now"})), Ok(Ask::QueueNow));
-        assert_eq!(asked(json!({"t": "brief", "do": "open", "n": 0})), Ok(Ask::Brief(Act::Open(0))));
+        assert_eq!(
+            asked(json!({"t": "brief", "do": "open", "n": 0})),
+            Ok(Ask::Brief(Act::Open { n: 0, browser: false }))
+        );
         assert!(asked(json!({"t": "brief", "do": "open", "n": 1})).is_err(), "an unchecked link opens nothing");
         assert_eq!(asked(json!({"t": "brief", "do": "take"})), Ok(Ask::Brief(Act::Take(None))));
         assert_eq!(asked(json!({"t": "brief", "do": "take", "n": 0})), Ok(Ask::Brief(Act::Take(Some(0)))));

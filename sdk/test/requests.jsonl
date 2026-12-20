@@ -56,6 +56,7 @@
 {"cmd":"task_snooze","id":1}
 {"cmd":"task_hold","id":1}
 {"cmd":"task_dismiss","id":1}
+{"cmd":"task_rename","id":1,"name":"Snooze focus"}
 {"cmd":"task_undo"}
 {"cmd":"task_list"}
 {"cmd":"task_new","line":"fix zoom flicker #canvas >app @claude p1"}
@@ -91,6 +92,8 @@
 {"cmd":"task_brief","id":1}
 {"cmd":"ax_tree","pane":1,"depth":20,"nodes":500}
 {"cmd":"app_read","pane":1,"depth":20,"nodes":500}
+{"cmd":"app_read","pane":1,"query":"properties"}
+{"cmd":"app_read","pane":1,"root":12,"depth":3}
 {"cmd":"app_look","pane":1}
 {"cmd":"web_click","pane":1,"ref":12}
 {"cmd":"web_type","pane":1,"ref":12,"text":"made-up words"}

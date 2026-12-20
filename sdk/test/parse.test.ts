@@ -223,6 +223,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
     curtain_face: null,
     clip_lights: null,
     ask_bar: null,
+    ask_rects: null,
     heading_rects: null,
     marks: [],
     mark_removed: null,
@@ -321,7 +322,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
         menu: { rows: 4, on: 1, next: 3, selected: null, turn: true },
       },
       kept_pages: [],
-      task_box_page: { on: true, ready: true, rows: null, foot: null, selection: false, controls: 0, echo: null, frames: null, head: null, card: null, ask: null, menu: null, shown: false },
+      task_box_page: { on: true, ready: true, rows: null, foot: null, selection: false, controls: 0, echo: null, frames: null, head: null, card: null, ask: null, menu: null, shown: false, native_height: null },
       agents: { "1": { model: "claude", ended: false, cols: 60, rows: 45, lines: ["fake claude ready"] } },
       // A native conversation: its shape, never its text.
       native: {
@@ -404,6 +405,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
         done: true,
         snooze: true,
         restart: false,
+        unset: false,
         tip: "I'm done: stop the agent, finish the task (⌘↵)",
         rects: { done: [44, 0, 50, 20], snooze: [0, 0, 40, 20], offer_restart: null },
       },

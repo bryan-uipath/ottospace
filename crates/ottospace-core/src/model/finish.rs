@@ -973,6 +973,26 @@ mod tests {
         assert_eq!((m.snoozed(1), needs(&m)), (false, vec![1, 2]));
     }
 
+    /// ⌘J on a task that needs you moves on to the next one, not the same again; past the last, the first.
+    #[test]
+    fn cmd_j_again_moves_down_the_needs_you_stack() {
+        let mut m = idle();
+        for title in ["two", "three"] {
+            let assign = crate::tasks::Assign::default();
+            m.update(Action::TaskAdd { title: title.into(), priority: 3, state: State::NeedsYou, tab: None, assign });
+        }
+        let shown = |m: &Model| m.talk.as_ref().and_then(|t| t.task.task());
+        let mut went = vec![];
+        for _ in 0..4 {
+            m.update(m.next_needs_you());
+            went.push(shown(&m));
+        }
+        // Task 1 on show (`idle`): 2, 3, then back round.
+        assert_eq!(went, [Some(2), Some(3), Some(1), Some(2)]);
+        // `task_pop` (a socket's) still names the first.
+        assert_eq!(m.next_task(), Some(1));
+    }
+
     /// Snoozed, in sight: under Snoozed, saying when it is back, until its agent's news or its time.
     #[test]
     fn a_snoozed_task_is_listed_under_snoozed_with_when_it_is_back() {

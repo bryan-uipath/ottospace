@@ -25,6 +25,8 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # The runner's VM Metal says no frame was shown (presented time 0): the e2e tests count frames handed.
+  OTTOSPACE_E2E_NO_PRESENT: "1"
 
 jobs:
   repeat:

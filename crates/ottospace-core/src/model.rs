@@ -1257,9 +1257,11 @@ pub enum Action {
         prs: Vec<crate::prs::Pr>,
         branches: Vec<crate::prs::Branch>,
     },
-    /// The user's click on a row's pull request: its link opens in the browser.
+    /// The user's click on a row's pull request: its link opens in a web pane, with `browser` (⌘)
+    /// the browser.
     PrOpen {
         path: String,
+        browser: bool,
     },
     /// The user's choice of web pane `pane`'s profile in its header (none: the default; a new
     /// name makes one). Its page opens again there.
@@ -1289,6 +1291,9 @@ pub enum Action {
     CookieImportTick {
         site: String,
     },
+    /// The dialog's Tick all shown: every site the filter shows ticked, or, all already ticked, none of them.
+    /// Only the user's.
+    CookieImportTickShown,
     /// The dialog's Import: the ticked sites' rows read. Only the user's.
     CookieImportGo,
     /// The ticked sites' rows (without values), read at `now` (Unix seconds). The shell's alone.
@@ -1423,6 +1428,12 @@ pub enum Action {
     /// Take a task out of the inbox. It goes on running.
     TaskDismiss {
         id: TaskId,
+    },
+    /// Name task `id` at once, as typed in its row (`task_rename`): an agent's rename, e.g. said
+    /// by voice. Empty: its title again.
+    TaskName {
+        id: TaskId,
+        name: String,
     },
     /// Take back the last snooze, hold or dismiss.
     TaskUndo,
@@ -1935,6 +1946,11 @@ pub enum Action {
         controls: Vec<(String, [f64; 4])>,
         panes: Vec<(PaneId, [f64; 4])>,
         picture: bool,
+    },
+    /// The empty panes on show too small for a city (they draw its lattice), as the shell measured
+    /// them: none hides the city behind its tab's panes (`model::city`).
+    CitySmall {
+        panes: Vec<PaneId>,
     },
     /// The code city's camera of an empty place, moved by the user's pointer (`model::city`).
     CityCamera {
@@ -2873,6 +2889,13 @@ pub enum Action {
     },
     /// ↵ on the dispatcher's proposal: carried out as the user's. Only the user's.
     AskBarConfirm,
+    /// ↵ or Esc on Ask's panel in ottospace, or ⌘↵ (`chord`) from any app (`Model::ask_keys`): ↵
+    /// asks the words heard or sends the proposal; Esc drops what it holds and closes it. Only the
+    /// user's.
+    AskBarKey {
+        enter: bool,
+        chord: bool,
+    },
     /// Start the shown conversation's agent, or go on with its session: the drawer's Resume
     /// session (Start agent), Take over, ↵ in an ended composer. Selecting a conversation (its
     /// row, its rail cell, its tab) never starts one. Only the user's.
@@ -3730,6 +3753,7 @@ impl Action {
             | Action::CookieImportOpen { .. }
             | Action::CookieImportSource { .. }
             | Action::CookieImportTick { .. }
+            | Action::CookieImportTickShown
             | Action::CookieImportGo
             | Action::CookieImportClose
             | Action::DiffCommentsSend => true,
@@ -3836,6 +3860,7 @@ impl Action {
             | Action::WorktreeFailed { .. }
             | Action::SetPrs { .. }
             | Action::SetHeads { .. }
+            | Action::CitySmall { .. }
             | Action::PrOpen { .. }
             | Action::LinkOpen { .. }
             | Action::WebProfile { .. }
@@ -3868,6 +3893,7 @@ impl Action {
             | Action::TaskSnooze { .. }
             | Action::TaskHold { .. }
             | Action::TaskDismiss { .. }
+            | Action::TaskName { .. }
             | Action::TaskUndo
             | Action::TaskGo { .. }
             | Action::SpaceSelect { .. }
@@ -4044,6 +4070,7 @@ impl Action {
             | Action::AskBarSubmit { .. }
             | Action::AskBarRouted { .. }
             | Action::AskBarConfirm
+            | Action::AskBarKey { .. }
             | Action::SetProjects { .. }
             | Action::SetRoutines { .. }
             | Action::SetRoutineNotes { .. }
@@ -4290,6 +4317,7 @@ impl Action {
             | Action::AskBarSubmit { .. }
             | Action::AskBarRouted { .. }
             | Action::AskBarConfirm
+            | Action::AskBarKey { .. }
             | Action::SayToggle { .. } => Some(Feature::Ask),
             Action::CurtainDraw { .. }
             | Action::CurtainStir { .. }
@@ -4309,6 +4337,7 @@ impl Action {
             | Action::CookieImportListed { .. }
             | Action::CookieImportSource { .. }
             | Action::CookieImportTick { .. }
+            | Action::CookieImportTickShown
             | Action::CookieImportGo
             | Action::CookieImportRows { .. }
             | Action::CookieImportWritten { .. }
@@ -4629,6 +4658,7 @@ impl Action {
             | Action::WorktreeFailed { .. }
             | Action::SetPrs { .. }
             | Action::SetHeads { .. }
+            | Action::CitySmall { .. }
             | Action::PrOpen { .. }
             | Action::LinkOpen { .. }
             | Action::RestoreTasks { .. }
@@ -4641,6 +4671,7 @@ impl Action {
             | Action::TaskSnooze { .. }
             | Action::TaskHold { .. }
             | Action::TaskDismiss { .. }
+            | Action::TaskName { .. }
             | Action::TaskUndo
             | Action::RowSnooze { .. }
             | Action::RowHold { .. }
@@ -6088,6 +6119,9 @@ pub struct Model {
     /// conversation pane had its city.
     #[serde(skip)]
     pub(crate) city_due: Vec<(TaskId, bool)>,
+    /// `CitySmall`: the empty panes too small for a city, as last measured.
+    #[serde(skip)]
+    pub(crate) city_small: Vec<PaneId>,
     /// Sessions the user hid. Kept between runs, in their own file.
     #[serde(skip)]
     hidden: Vec<sessions::Hidden>,
@@ -6589,6 +6623,7 @@ impl Default for Model {
             opacity: 1.,
             city_beside_task: true,
             city_due: Vec::new(),
+            city_small: Vec::new(),
             hidden: Vec::new(),
             cards_live: Vec::new(),
             hidden_peek: false,
@@ -7094,6 +7129,9 @@ impl Model {
             Action::FieldEdit { .. } if self.field().is_some_and(|(of, _)| of == "clone") => {
                 Some(crate::clone::USERS_ALONE)
             }
+            Action::FieldEdit { .. } if self.field().is_some_and(|(of, _)| of == "cookie") => {
+                Some(crate::cookie_import::USERS_ALONE)
+            }
             Action::CloneProgress { .. } | Action::CloneDone { .. } if origin == Origin::Socket => {
                 Some(crate::clone::SHELLS_ALONE)
             }
@@ -7281,6 +7319,7 @@ impl Model {
             Action::CookieImportOpen { .. }
             | Action::CookieImportSource { .. }
             | Action::CookieImportTick { .. }
+            | Action::CookieImportTickShown
             | Action::CookieImportGo
             | Action::CookieImportClose => Some(crate::cookie_import::USERS_ALONE),
             Action::CookieImportListed { .. }
@@ -7312,6 +7351,7 @@ impl Model {
                 Some(diff_comments::USERS_ALONE)
             }
             Action::SetHeads { .. } if origin == Origin::Socket => Some("only ottospace reads the checkouts"),
+            Action::CitySmall { .. } if origin == Origin::Socket => Some("only ottospace measures panes"),
             Action::SessionWork { .. } if origin == Origin::Socket => Some("only ottospace reads sessions"),
             Action::SetHiddenSessions { .. } if origin == Origin::Socket => Some("only ottospace reads its files"),
             Action::FieldEdit { .. }
@@ -8573,6 +8613,7 @@ impl Model {
             Action::DispatcherJob { title, session, folder } => self.dispatcher_job(title, session, folder),
             Action::WorktreeEdit { repo } => self.worktree_edit(repo, effects),
             Action::SetHeads { heads, at, calm } => self.set_heads(heads, at, calm),
+            Action::CitySmall { panes } => self.city_small = panes,
             Action::WorktreeDelete { path } => self.worktree_delete_ask(path, effects),
             Action::WorktreesDelete => self.worktrees_delete_ask(effects),
             Action::WorktreeLock { path, lock } => self.worktree_lock(path, lock, effects),
@@ -8583,10 +8624,12 @@ impl Model {
                     self.prs.push((repo, prs, branches));
                 }
             }
-            Action::PrOpen { path } => {
+            Action::PrOpen { path, browser } => {
                 let pr = self.checkout_pr(&path).or_else(|| self.checkout_merged(&path));
-                if let Some(url) = pr.and_then(crate::prs::Pr::link) {
-                    effects.push(Effect::OpenPr { url: url.to_string() });
+                match pr.and_then(crate::prs::Pr::link).map(str::to_string) {
+                    Some(url) if browser => effects.push(Effect::OpenPr { url }),
+                    Some(url) => self.link_open(url, None, false, effects),
+                    None => {}
                 }
             }
             Action::WebNew { axis } => self.web_new(axis, effects),
@@ -8598,6 +8641,7 @@ impl Model {
             }
             Action::CookieImportSource { index } => self.cookie_import_source(index, effects),
             Action::CookieImportTick { site } => self.cookie_import_tick(site),
+            Action::CookieImportTickShown => self.cookie_import_tick_shown(),
             Action::CookieImportGo => self.cookie_import_go(effects),
             Action::CookieImportRows { id, rows, now } => self.cookie_import_rows(id, rows, now, effects),
             Action::CookieImportWritten { id, written, refused, fatal } => {
@@ -8707,6 +8751,7 @@ impl Model {
             Action::TaskSnooze { id, until } => self.tasks.snooze(id, until),
             Action::TaskHold { id } => self.tasks.hold(id),
             Action::TaskDismiss { id } => self.dismiss(id, None, effects),
+            Action::TaskName { id, name } => self.task_rename(id, &name),
             Action::TaskUndo => self.later_undo(),
             Action::RowSnooze { id, until } => self.row_move(id, Moved::Snoozed, |tasks| tasks.snooze(id, until)),
             Action::RowHold { id } => self.row_move(id, Moved::Held, |tasks| tasks.hold(id)),
@@ -8733,6 +8778,7 @@ impl Model {
                 self.curtain_tick(now);
                 self.close_ended();
                 self.clip = self.clip.take().filter(|clip| clip.shows(now));
+                self.ask_bar_tick(now, effects);
                 self.new_window_late(now, effects);
                 self.listen_meetings(now, effects);
                 let alerts = self.calendar.tick(now);
@@ -8741,7 +8787,9 @@ impl Model {
             }
             // ⌘J: the next task's conversation; the tab stays.
             Action::TaskGo { id: None } if self.by_user => {
-                if let Some(id) = self.next_task() {
+                // The one after the task on show (the open drawer's, else the tab's): ⌘J again moves on.
+                let talk = self.talk.as_ref().filter(|t| t.open).and_then(|t| t.task.task());
+                if let Some(id) = self.needs_you_after(talk.or_else(|| self.tab_task())) {
                     self.talk_to(Subject::Task(id), false, effects);
                 } else {
                     // No task needs you: the first terminal session that does, in its pane, else its conversation.
@@ -9055,6 +9103,11 @@ impl Model {
                 Some("mark" | "workbook" | "tab" | "task" | "worktree" | "address" | "comment") => {
                     if let Some(text) = self.mark_input.as_mut().and_then(MarkInput::text_mut) {
                         text.apply(edit);
+                    }
+                }
+                Some("cookie") => {
+                    if let Some(dialog) = &mut self.cookie_import {
+                        dialog.filter.apply(edit);
                     }
                 }
                 Some("inspector") => {
@@ -10799,7 +10852,8 @@ impl Model {
             | Action::AskBarClose
             | Action::AskBarSubmit { .. }
             | Action::AskBarRouted { .. }
-            | Action::AskBarConfirm) => self.ask_bar_act(action, effects),
+            | Action::AskBarConfirm
+            | Action::AskBarKey { .. }) => self.ask_bar_act(action, effects),
             Action::SetProjects { on, listed } => {
                 self.projects.on = on;
                 self.projects.set(listed);
@@ -13090,7 +13144,7 @@ impl Model {
             || self.workbooks.due(now)
             || self.finish.offer.as_ref().is_some_and(|offer| offer.until <= now)
             || self.calendar.due(now)
-            || self.new_window.as_ref().is_some_and(|wait| wait.since + crate::new_window::WAIT_MS <= now)
+            || self.new_window.as_ref().is_some_and(|wait| wait.since.saturating_add(crate::new_window::WAIT_MS) <= now)
             || self.filed.next_due().is_some_and(|at| at <= now)
             || self.hold_ends().any(|at| at <= now)
             || (self.features.on(Feature::Routines) && !self.routines.due(now).is_empty())
@@ -13099,6 +13153,7 @@ impl Model {
             || self.needs_wanted().next().is_some()
             || self.awake_ends().is_some_and(|at| at <= now)
             || self.curtain_ends().is_some_and(|at| at <= now)
+            || self.ask_bar_due().is_some_and(|at| at <= now)
     }
 
     /// When the city's file holds end (`HOLD_MS`) and its agents' sent messages stop showing
@@ -13117,13 +13172,14 @@ impl Model {
         let comments = self.comments_discarded.iter().map(|gone| gone.until).min();
         let clip = self.clip.as_ref().map(|clip| clip.at.saturating_add(crate::clip::NOTICE_MS));
         let done = self.finish.offer.as_ref().map(|offer| offer.until);
-        let window = self.new_window.as_ref().map(|wait| wait.since + crate::new_window::WAIT_MS);
+        let window = self.new_window.as_ref().map(|wait| wait.since.saturating_add(crate::new_window::WAIT_MS));
         let filed = self.filed.next_due();
         let hold = self.hold_ends().min();
         let routine = self.routines.next_due().filter(|_| self.features.on(Feature::Routines));
         let later = self.later_next();
         let awake = self.awake_ends();
         let curtain = self.curtain_ends();
+        let ask = self.ask_bar_due();
         // A name wanted: due now.
         let names = (self.names_wanted().next().is_some() || self.needs_wanted().next().is_some()).then_some(0);
         let snoozed = self.finish.snoozed.iter().filter_map(|snooze| snooze.until).min();
@@ -13143,6 +13199,7 @@ impl Model {
             names,
             awake,
             curtain,
+            ask,
         ]
         .into_iter()
         .flatten()
@@ -14403,6 +14460,7 @@ impl Model {
         let note = self.note().filter(|_| !self.compose_keys()).map(|field| ("note", field));
         let palette = self.palette.as_ref().map(|palette| ("palette", &palette.query));
         let palette = palette.or(self.clone.as_ref().map(|dialog| ("clone", &dialog.query)));
+        let palette = palette.or(self.cookie_import.as_ref().map(|dialog| ("cookie", &dialog.filter)));
         let palette = palette.or(self.inspector.as_ref().filter(|i| i.filtering).map(|i| ("inspector", &i.filter)));
         picker.or(palette).or(note).or(self.compose.as_ref().map(|field| ("compose", field)))
     }
@@ -14414,6 +14472,7 @@ impl Model {
             "picker" => self.picker.as_ref().map(|picker| &picker.query),
             "palette" => self.palette.as_ref().map(|palette| &palette.query),
             "clone" => self.clone.as_ref().map(|dialog| &dialog.query),
+            "cookie" => self.cookie_import.as_ref().map(|dialog| &dialog.filter),
             "inspector" => self.inspector.as_ref().map(|inspector| &inspector.filter),
             "note" => self.note(),
             "bug" => self.bug.as_ref().and_then(crate::bug::Report::comment),
@@ -14472,6 +14531,10 @@ impl Model {
             Mode::Pick => "picker",
             Mode::Palette => "palette",
             Mode::Clone => "clone",
+            // The import dialog over the rest: its filter has the keys, as the shell sends them.
+            mode if self.cookie_import.is_some() && !matches!(mode, Mode::Sneak | Mode::Confirm | Mode::Annotate) => {
+                "cookie"
+            }
             Mode::Inspect => "inspector",
             // The editor has the box's line: nothing types in it meanwhile.
             Mode::Compose if self.edits_compose() => return None,
@@ -15969,12 +16032,14 @@ mod tests {
         Action::WorktreeFailed { .. },
         Action::SetPrs { .. },
         Action::SetHeads { .. },
+        Action::CitySmall { .. },
         Action::PrOpen { .. },
         Action::WebProfile { .. },
         Action::CookieImportOpen { .. },
         Action::CookieImportListed { .. },
         Action::CookieImportSource { .. },
         Action::CookieImportTick { .. },
+        Action::CookieImportTickShown,
         Action::CookieImportGo,
         Action::CookieImportRows { .. },
         Action::CookieImportWritten { .. },
@@ -16013,6 +16078,7 @@ mod tests {
         Action::TaskSnooze { .. },
         Action::TaskHold { .. },
         Action::TaskDismiss { .. },
+        Action::TaskName { .. },
         Action::TaskUndo,
         Action::RowSnooze { .. },
         Action::RowHold { .. },
@@ -16227,6 +16293,7 @@ mod tests {
         Action::AskBarSubmit { .. },
         Action::AskBarRouted { .. },
         Action::AskBarConfirm,
+        Action::AskBarKey { .. },
         Action::TalkStart,
         Action::SetProjects { .. },
         Action::SetRoutines { .. },
@@ -16541,12 +16608,14 @@ mod tests {
             Action::WorktreeFailed { asked: text(), fresh: true, taken: false, repos: Vec::new() },
             Action::SetPrs { repo: text(), prs: Vec::new(), branches: Vec::new() },
             Action::SetHeads { heads: Vec::new(), at: 0, calm: false },
-            Action::PrOpen { path: text() },
+            Action::CitySmall { panes: vec![1] },
+            Action::PrOpen { path: text(), browser: false },
             Action::WebProfile { pane: 1, profile: Some(text()) },
             Action::CookieImportOpen { pane: 1 },
             Action::CookieImportListed { id: 1, sources: Vec::new(), source: 0, sites: vec![text()], pane_site: None },
             Action::CookieImportSource { index: 0 },
             Action::CookieImportTick { site: text() },
+            Action::CookieImportTickShown,
             Action::CookieImportGo,
             Action::CookieImportRows { id: 1, rows: Vec::new(), now: 0 },
             Action::CookieImportWritten { id: 1, written: 0, refused: 0, fatal: false },
@@ -16593,6 +16662,7 @@ mod tests {
             Action::TaskSnooze { id: 1, until: 0 },
             Action::TaskHold { id: 1 },
             Action::TaskDismiss { id: 1 },
+            Action::TaskName { id: 1, name: "n".into() },
             Action::TaskUndo,
             Action::TaskGo { id: None },
             Action::TabPlace { tab: None, at: TabAt::End(Owner::Home) },
@@ -16828,6 +16898,7 @@ mod tests {
             Action::AskBarSubmit { text: "open notes".into() },
             Action::AskBarRouted { id: 1, answer: Err(text()) },
             Action::AskBarConfirm,
+            Action::AskBarKey { enter: true, chord: false },
             Action::TalkStart,
             Action::SetProjects { on: true, listed: Vec::new() },
             Action::SetRoutines { dir: Some("/r".into()), listed: Vec::new(), broken: Vec::new() },
@@ -17661,9 +17732,11 @@ mod tests {
                     Action::DesktopGrant { .. } => Some(desktop::USERS_ALONE),
                     // The samples name windows the desktop does not have.
                     Action::WindowPlace { .. } | Action::WindowTile { .. } => Some(desktop::NO_WINDOW),
-                    Action::AskBarOpen | Action::AskBarClose | Action::AskBarSubmit { .. } | Action::AskBarConfirm => {
-                        Some(ask_bar::USERS_ALONE)
-                    }
+                    Action::AskBarOpen
+                    | Action::AskBarClose
+                    | Action::AskBarSubmit { .. }
+                    | Action::AskBarConfirm
+                    | Action::AskBarKey { .. } => Some(ask_bar::USERS_ALONE),
                     Action::AskBarRouted { .. } if origin == Origin::Socket => Some(ask_bar::SHELLS_ALONE),
                     Action::HistoryOpen { .. } => Some(crate::history::USERS_ALONE),
                     Action::AgentSendFailed { .. } if origin != Origin::System => Some(chat::RUNNERS_ALONE),
@@ -17751,6 +17824,7 @@ mod tests {
                     Action::CookieImportOpen { .. }
                     | Action::CookieImportSource { .. }
                     | Action::CookieImportTick { .. }
+                    | Action::CookieImportTickShown
                     | Action::CookieImportGo
                     | Action::CookieImportClose => Some(crate::cookie_import::USERS_ALONE),
                     Action::CookieImportListed { .. }
@@ -17765,6 +17839,7 @@ mod tests {
                     Action::CityOpen { .. } | Action::CityDiff { .. } => Some(city::OPEN_USERS),
                     Action::SetPrs { .. } if origin == Origin::Socket => Some("only ottospace reads pull requests"),
                     Action::SetHeads { .. } if origin == Origin::Socket => Some("only ottospace reads the checkouts"),
+                    Action::CitySmall { .. } if origin == Origin::Socket => Some("only ottospace measures panes"),
                     Action::SessionWork { .. } if origin == Origin::Socket => Some("only ottospace reads sessions"),
                     Action::RowMenuDrawn { .. } if origin == Origin::Socket => Some(workbook::USERS_ALONE),
                     Action::NewWindowCame { .. } | Action::NewWindowFailed { .. } | Action::WindowEdited { .. }
@@ -26248,9 +26323,14 @@ mod tests {
         m.update(set.sent_by(Origin::System));
         assert_eq!(m.checkout_pr("/code/app-2").map(|pr| pr.number), Some(7));
         assert_eq!(m.checkout_pr("/code/elsewhere"), None);
-        let open = |path: &str| Action::PrOpen { path: path.into() };
+        let open = |path: &str| Action::PrOpen { path: path.into(), browser: true };
         assert_eq!(m.refusal(&open("/code/app-2"), Origin::Socket), Some(crate::prs::USERS_ALONE));
         assert_eq!(m.update(open("/code/app-2")), [Effect::OpenPr { url: "https://github.com/o/app/pull/7".into() }]);
+        // A plain click: a web pane on it, not the browser.
+        let pane = m.update(Action::PrOpen { path: "/code/app-2".into(), browser: false });
+        assert!(!pane.iter().any(|e| matches!(e, Effect::OpenPr { .. } | Effect::OpenWeb { .. })), "{pane:?}");
+        let web = Kind::Web { url: "https://github.com/o/app/pull/7".into(), profile: None };
+        assert!(m.panes.iter().any(|p| p.kind == web));
         // A link that is not a plain GitHub pull request's never opens.
         assert_eq!(m.update(open("/code/app")), []);
         // Switched to another branch since the read: not that pull request's row any more.
@@ -26292,7 +26372,7 @@ mod tests {
         // Merged, none open: its row's mark, and the user's click opens it.
         m.update(read(Vec::new(), vec![pr(5, "MERGED")]).sent_by(Origin::System));
         assert_eq!(m.checkout_merged("/code/app-2").map(|pr| pr.number), Some(5));
-        let open = Action::PrOpen { path: "/code/app-2".into() };
+        let open = Action::PrOpen { path: "/code/app-2".into(), browser: true };
         assert_eq!(m.update(open.clone()), [Effect::OpenPr { url: "https://github.com/o/app/pull/5".into() }]);
         // A new one open on the branch: that one is the row's, and none merged.
         m.update(read(vec![pr(9, "OPEN")], vec![pr(5, "MERGED"), pr(9, "OPEN")]).sent_by(Origin::System));
@@ -27774,9 +27854,11 @@ mod tests {
                     Action::DesktopGrant { .. } => Some(desktop::USERS_ALONE),
                     // The samples name windows the desktop does not have.
                     Action::WindowPlace { .. } | Action::WindowTile { .. } => Some(desktop::NO_WINDOW),
-                    Action::AskBarOpen | Action::AskBarClose | Action::AskBarSubmit { .. } | Action::AskBarConfirm => {
-                        Some(ask_bar::USERS_ALONE)
-                    }
+                    Action::AskBarOpen
+                    | Action::AskBarClose
+                    | Action::AskBarSubmit { .. }
+                    | Action::AskBarConfirm
+                    | Action::AskBarKey { .. } => Some(ask_bar::USERS_ALONE),
                     Action::AskBarRouted { .. } if origin == Origin::Socket => Some(ask_bar::SHELLS_ALONE),
                     Action::HistoryOpen { .. } => Some(crate::history::USERS_ALONE),
                     Action::AgentSendFailed { .. } if origin != Origin::System => Some(chat::RUNNERS_ALONE),
@@ -27864,6 +27946,7 @@ mod tests {
                     Action::CookieImportOpen { .. }
                     | Action::CookieImportSource { .. }
                     | Action::CookieImportTick { .. }
+                    | Action::CookieImportTickShown
                     | Action::CookieImportGo
                     | Action::CookieImportClose => Some(crate::cookie_import::USERS_ALONE),
                     Action::CookieImportListed { .. }
@@ -27878,6 +27961,7 @@ mod tests {
                     Action::CityOpen { .. } | Action::CityDiff { .. } => Some(city::OPEN_USERS),
                     Action::SetPrs { .. } if origin == Origin::Socket => Some("only ottospace reads pull requests"),
                     Action::SetHeads { .. } if origin == Origin::Socket => Some("only ottospace reads the checkouts"),
+                    Action::CitySmall { .. } if origin == Origin::Socket => Some("only ottospace measures panes"),
                     Action::SessionWork { .. } if origin == Origin::Socket => Some("only ottospace reads sessions"),
                     Action::RowMenuDrawn { .. } if origin == Origin::Socket => Some(workbook::USERS_ALONE),
                     Action::NewWindowCame { .. } | Action::NewWindowFailed { .. } | Action::WindowEdited { .. }

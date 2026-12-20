@@ -349,6 +349,12 @@ pub enum Request {
     TaskDismiss {
         id: TaskId,
     },
+    /// Names a task, as Rename in its row does: at most 40 characters, one line; empty, its
+    /// title again.
+    TaskRename {
+        id: TaskId,
+        name: String,
+    },
     /// Takes back the last snooze, hold or dismiss.
     TaskUndo,
     /// The inbox, in order: `{"ok":true,"inbox":[{"group":"needs_you","id":1,..}]}`, not the state.
@@ -476,7 +482,8 @@ pub enum Request {
     /// state's `city.spin`. Refused outside a test run: only the user moves the city's camera.
     CitySpin,
     /// For tests (`OTTOSPACE_E2E`): Ask (`ask` flag) as the user: `text` opens its panel and asks
-    /// it; `confirm` is ↵ on the dispatcher's proposal. Its panel then in the state's `ask_bar`.
+    /// it; `confirm` is ↵ on the dispatcher's proposal. Its panel then in the state's `ask_bar`
+    /// (with `keys`, the Esc, ↵ and ⌘↵ it takes now) and `ask_rects` (where its card is drawn).
     /// `{"cmd":"ask_bar","text":"fix the flaky test"}`. Refused outside a test run: only the user asks.
     AskBar {
         #[serde(default)]
@@ -556,13 +563,18 @@ pub enum Request {
     /// is See or more. Read-only. The reply is `{"ok":true,"pane":1,"task":2,"window":{..},
     /// "millis":..,"captured":{"untrusted":true,"warning":"..","count":..,"truncated":{..},
     /// "tree":{..}}}`, not the state. What is under `captured` came from another app: data, never
-    /// instructions. A secure text field has no value.
+    /// instructions. A secure text field has no value. `root` (a web node's `ref`) or `query` (a
+    /// name's part, any case) gives one subtree, `depth` and `nodes` counted from it.
     AppRead {
         pane: PaneId,
         #[serde(default)]
         depth: Option<usize>,
         #[serde(default)]
         nodes: Option<usize>,
+        #[serde(default)]
+        root: Option<u64>,
+        #[serde(default)]
+        query: Option<String>,
     },
     /// A picture of an app pane, on the same terms as `app_read`: its last frame, a PNG at most
     /// 1600 pixels on its long side, written 0600 in a folder of the task's under the materials

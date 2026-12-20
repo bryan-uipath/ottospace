@@ -2,6 +2,7 @@
 //! the mic button, Esc and the shell's news do, and when it ends. Who may send each is
 //! `Model::refusal`.
 
+use super::ask_bar::AskBar;
 use super::{Action, Effect, Model};
 use crate::dictation::{self, Card, On, Press, Proposal, Stage, Target};
 use crate::edit::{Edit, Field};
@@ -77,21 +78,33 @@ impl Model {
                 Some(Press::Closing) => {}
                 Some(_) => self.dictate_stop(true, effects),
             },
-            // Esc while it closes ends it at once: its mic's last word may never come.
-            // ⌘⌘: Ask opens listening, hands-free; again, or with any dictation on, it stops and keeps.
-            // Under the curtain nobody says anything as the user.
+            // ⌘⌘: Ask listens at once, hands-free, in place of what it showed; again, or with any
+            // dictation on, it stops and keeps. Under the curtain nobody says anything as the user.
             Action::SayToggle { .. } if self.curtain.is_some() => {}
             Action::SayToggle { id, at } => match press {
                 None => {
-                    self.ask_bar.get_or_insert_default();
+                    // A proposal unanswered is said dropped, as one timed out.
+                    if self.ask_bar.as_ref().is_some_and(|bar| bar.proposal.is_some()) {
+                        effects.push(Effect::Notice { text: super::ask_bar::PROPOSAL_GONE.into() });
+                    }
+                    self.ask_bar = Some(AskBar::default());
                     self.dictation = Some(On::new(id.clone(), Target::Ask, Press::HandsFree, at));
                     effects.push(Effect::MicOpen { id });
                 }
                 Some(Press::Closing) => {}
                 Some(_) => self.dictate_stop(true, effects),
             },
-            Action::DictateCancel if press == Some(Press::Closing) => self.dictation = None,
-            Action::DictateCancel => self.dictate_stop(false, effects),
+            Action::DictateCancel => {
+                // Esc on say anything closes Ask too: nothing was asked.
+                if self.dictation.as_ref().is_some_and(|on| on.target == Target::Ask) {
+                    self.ask_bar = None;
+                }
+                match press {
+                    // While it closes, it ends at once: its mic's last word may never come.
+                    Some(Press::Closing) => self.dictation = None,
+                    _ => self.dictate_stop(false, effects),
+                }
+            }
             Action::DictateHeard { id, settled, volatile } => {
                 if let Some(on) = self.dictation.as_mut().filter(|on| on.id == id) {
                     on.heard(&settled, &volatile);
@@ -106,8 +119,13 @@ impl Model {
             Action::DictateEnded { .. } => {}
             Action::DictateClosed { id } => {
                 let closed = self.dictation.take_if(|on| on.id == id && on.press == Press::Closing);
+                let ask = closed.as_ref().is_some_and(|on| on.target == Target::Ask);
                 if let Some(on) = closed.filter(|on| on.keep) {
                     self.dictate_insert(&on, effects);
+                }
+                // Nothing heard on say anything: its empty panel goes with the mic.
+                if ask && self.ask_bar.as_ref().is_some_and(AskBar::empty) {
+                    self.ask_bar = None;
                 }
             }
             // A card over a terminal still there; one before it gives way.
@@ -161,7 +179,7 @@ impl Model {
     /// Stops listening; it stays until the mic's last words came (`DictateClosed`), and no other
     /// starts meanwhile. `keep`: they go in then; else nothing does. A kept one may still be
     /// dropped while it closes, never the other way.
-    fn dictate_stop(&mut self, keep: bool, effects: &mut Vec<Effect>) {
+    pub(super) fn dictate_stop(&mut self, keep: bool, effects: &mut Vec<Effect>) {
         let Some(on) = self.dictation.as_mut() else { return };
         if on.press != Press::Closing {
             effects.push(Effect::MicClose { id: on.id.clone() });

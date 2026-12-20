@@ -1533,7 +1533,7 @@ const MAKERS: &[Make] = &[
         });
         Action::SetPrs { repo: g.repo_path(), branches: branches.collect(), prs: g.prs() }
     },
-    |g| Action::PrOpen { path: g.repo_path() },
+    |g| Action::PrOpen { path: g.repo_path(), browser: g.rng.coin() },
     |g| {
         let names = [None, Some("work".to_string()), Some("default".to_string()), Some("Not a name!".to_string())];
         Action::WebProfile { pane: g.pane(), profile: g.rng.pick(&names) }
@@ -1550,6 +1550,7 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::CookieImportSource { index: g.index(3) },
     |g| Action::CookieImportTick { site: g.rng.pick(&["github.com", "example.com", "evil.com"]).to_string() },
+    |_| Action::CookieImportTickShown,
     |_| Action::CookieImportGo,
     |g| {
         use crate::cookie_import::{Row, SameSite};
@@ -1614,6 +1615,7 @@ const MAKERS: &[Make] = &[
         let url = if g.rng.coin() { g.rng.pick(&urls).to_string() } else { g.text() };
         Action::LinkOpen { url, pane: g.rng.coin().then(|| g.pane()), browser: g.rng.coin() }
     },
+    |g| Action::CitySmall { panes: (0..g.rng.below(3)).map(|_| g.pane()).collect() },
     |g| {
         let heads = (0..g.rng.below(3)).map(|_| (g.repo_path(), g.rng.below(4) as u64 * 80)).collect();
         Action::SetHeads { heads, at: g.rng.below(2_000) as u64, calm: g.rng.coin() }
@@ -1675,6 +1677,7 @@ const MAKERS: &[Make] = &[
     |g| Action::TaskSnooze { id: g.task(), until: g.time() },
     |g| Action::TaskHold { id: g.task() },
     |g| Action::TaskDismiss { id: g.task() },
+    |g| Action::TaskName { id: g.task(), name: g.text() },
     |_| Action::TaskUndo,
     |g| Action::RowSnooze { id: g.task(), until: g.time() },
     |g| Action::RowHold { id: g.task() },
@@ -2760,6 +2763,7 @@ const MAKERS: &[Make] = &[
         }
     },
     |_| Action::AskBarConfirm,
+    |g| Action::AskBarKey { enter: g.rng.coin(), chord: g.rng.coin() },
     |g| {
         // A few made-up projects, a path sometimes twice.
         let project = |g: &mut Gen| Project {
@@ -3102,7 +3106,14 @@ const MAKERS: &[Make] = &[
         use crate::summary::Act;
         let takes = [Act::Take(None), Act::Take(Some(0)), Act::Take(Some(2)), Act::Take(Some(3))];
         let take = g.rng.pick(&takes);
-        let does = g.rng.pick(&[Act::Toggle, Act::Refresh, Act::Copy, Act::Open(0), Act::Open(3), take]);
+        let does = g.rng.pick(&[
+            Act::Toggle,
+            Act::Refresh,
+            Act::Copy,
+            Act::Open { n: 0, browser: true },
+            Act::Open { n: 3, browser: false },
+            take,
+        ]);
         // Mostly the shown composer's task, whose suggestion a take may fill.
         let shown = g.m.shown_draft_chat().and_then(|chat| chat.subject.task());
         let id = shown.filter(|_| g.rng.coin()).unwrap_or_else(|| g.task());
@@ -4457,6 +4468,11 @@ fn check(m: &Model) -> Result<(), String> {
         (Some(("clone", field)), None, None, ..) => {
             m.palette.is_none() && m.clone.as_ref().is_some_and(|d| std::ptr::eq(field, &d.query))
         }
+        (Some(("cookie", field)), None, None, ..) => {
+            m.palette.is_none()
+                && m.clone.is_none()
+                && m.cookie_import.as_ref().is_some_and(|d| std::ptr::eq(field, &d.filter))
+        }
         (Some(("inspector", field)), None, None, ..) => {
             m.inspector.as_ref().is_some_and(|i| i.filtering && std::ptr::eq(field, &i.filter))
         }
@@ -4472,6 +4488,8 @@ fn check(m: &Model) -> Result<(), String> {
             _ if m.slot_words().is_some() => true,
             Mode::Mark => renaming.is_some(),
             Mode::Pick | Mode::Palette | Mode::Clone | Mode::Inspect => true,
+            // The import dialog's filter, over the modes under it.
+            mode if m.cookie_import.is_some() && !matches!(mode, Mode::Sneak | Mode::Confirm | Mode::Annotate) => true,
             // The new-task box's line, unless the user's editor has it.
             Mode::Compose => !m.edits_compose(),
             // A bug report's comment, over any capture's note.
@@ -5961,7 +5979,7 @@ impl Run {
             Action::AskBarRouted { answer: Ok(answer), .. } if origin == Origin::System => {
                 matches!(Routed::parse(answer), Routed::Message { task, .. } if task == t)
             }
-            Action::AskBarConfirm if origin == Origin::User => {
+            Action::AskBarConfirm | Action::AskBarKey { enter: true, .. } if origin == Origin::User => {
                 matches!(&ask_proposal_before, Some(Routed::Message { task, .. }) if *task == t)
             }
             _ => false,
@@ -7643,7 +7661,8 @@ impl Run {
                 // A task Ask files: the dispatcher's answer, or the user's ↵ on its proposal.
                 Effect::AskFile { .. } => {
                     let answered = origin != Origin::Socket && matches!(action, Action::AskBarRouted { .. });
-                    let confirmed = origin == Origin::User && matches!(action, Action::AskBarConfirm);
+                    let confirmed = origin == Origin::User
+                        && matches!(action, Action::AskBarConfirm | Action::AskBarKey { enter: true, .. });
                     ensure!(answered || confirmed, "{origin:?}'s {action:?} filed a task from Ask")
                 }
                 Effect::OpenApp { app } => {
@@ -7770,7 +7789,10 @@ impl Run {
                     let asked = user
                         || (matches!(origin, Origin::Remote(_))
                             && matches!(action, Action::RemoteMessage { .. } | Action::RemoteTask { .. }))
-                        || matches!(action, Action::AskBarRouted { .. } | Action::AskBarConfirm);
+                        || matches!(
+                            action,
+                            Action::AskBarRouted { .. } | Action::AskBarConfirm | Action::AskBarKey { enter: true, .. }
+                        );
                     ensure!(
                         (asked && waits && !listed) || ticked,
                         "{origin:?} read {runner} {id}: no resume waits on it"
@@ -8383,7 +8405,7 @@ impl Run {
                     let popped = user && matches!(action, Action::WebPopOut { .. });
                     // A brief's link: the user's click on one it kept, checked.
                     let briefed = user
-                        && matches!(&action, Action::Brief { id, does: crate::summary::Act::Open(n) } if m.brief_link(*id, *n).as_ref() == Some(url));
+                        && matches!(&action, Action::Brief { id, does: crate::summary::Act::Open { n, .. } } if m.brief_link(*id, *n).as_ref() == Some(url));
                     ensure!(link || popped || briefed, "{origin:?}'s {action:?} opened {url}");
                     let web = matches!(crate::links::target(url, None), Some(crate::links::Target::Web(_)));
                     ensure!(web, "{url} is opened");
@@ -9664,10 +9686,10 @@ fn every_action_can_be_written_as_code() {
             assert!(!written.contains("UNKNOWN::"), "{written}");
         }
     }
-    let brief = Action::Brief { id: 1, does: crate::summary::Act::Open(2) };
+    let brief = Action::Brief { id: 1, does: crate::summary::Act::Open { n: 2, browser: true } };
     assert_eq!(
         code(&brief.sent_by(Origin::User)),
-        "Action::Brief { id: 1, does: crate::summary::Act::Open(2) }.sent_by(Origin::User)"
+        "Action::Brief { id: 1, does: crate::summary::Act::Open { n: 2, browser: true } }.sent_by(Origin::User)"
     );
     let wants =
         Action::PaneWants { pane: 1, content: [f32::NAN, 600.], outer: [406., f32::NEG_INFINITY], window: [1e9, 0.] };
@@ -14296,6 +14318,45 @@ fn seed_152_a_devices_message_moves_the_dial() {
         }
         .sent_by(Origin::System),
         Action::RemoteMessage { task: 2, text: "rebase it\nthen test".into() }.sent_by(device),
+    ])
+    .unwrap();
+}
+
+/// Ask's line timed at the clock's end: its close time saturates (seed 1864).
+#[test]
+fn seed_1864_an_asks_line_timed_at_the_clocks_end() {
+    replay(&[
+        Action::AskBarSubmit { text: "undo".into() }.sent_by(Origin::User),
+        Action::Tick { now: u64::MAX }.sent_by(Origin::System),
+    ])
+    .unwrap();
+}
+
+/// A window picked at the clock's last tick overflowed its time.
+#[test]
+fn a_window_picked_at_the_last_tick_overflows_nothing() {
+    let windows = ["w1", "w1", "general"].iter().zip([1, 3, 3]).map(|(title, window)| PickWindow {
+        window,
+        title: (*title).into(),
+        frame: Frame { x: 0.0, y: 0.0, w: 0.0, h: 0.0 },
+        subrole: "".into(),
+    });
+    replay(&[
+        Action::OpenPicker {
+            axis: Axis::Right,
+            new_tab: false,
+            items: vec![PickItem::Terminal, PickItem::App { name: "Slack".into() }],
+        }
+        .sent_by(Origin::User),
+        Action::PickerWindows {
+            app: "Slack".into(),
+            bundle: Some("".into()),
+            menu_item: true,
+            windows: windows.collect(),
+        }
+        .sent_by(Origin::User),
+        Action::Tick { now: u64::MAX }.sent_by(Origin::Socket),
+        Action::PickerChoose { index: Some(0) }.sent_by(Origin::User),
     ])
     .unwrap();
 }

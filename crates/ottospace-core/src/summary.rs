@@ -41,8 +41,8 @@ pub enum Act {
     Refresh,
     /// As Markdown to the clipboard (`Summary::markdown`).
     Copy,
-    /// Its artifact `n`'s link, in the browser: only a checked one.
-    Open(usize),
+    /// Its artifact `n`'s link, only a checked one: in a web pane, with `browser` (⌘) the browser.
+    Open { n: usize, browser: bool },
     /// Its suggested reply into the empty composer (`suggested_reply`): the free one (`None`, ⇥)
     /// or choice `n` (⌥1–3). Never sent.
     Take(Option<usize>),

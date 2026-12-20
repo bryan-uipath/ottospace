@@ -9,6 +9,8 @@
   const trace = (ev, f) => { if (window.__trace) console.log("ottospace-trace:" + JSON.stringify({ ev, us: T(), ...f })); };
   window.__ping = r => trace("pong", { r });
   const SPIN = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏";
+  // No account_switch: how to get Try another account (`finish::UNSET`).
+  const UNSET = "Set account_switch in settings.json to try another account";
   // Braille cell with n dots lit, filled column by column (1,2,3,7 then 4,5,6,8): the mockup's.
   const BITS = [0x01, 0x02, 0x04, 0x40, 0x08, 0x10, 0x20, 0x80];
   const cells = n => { let out = ""; for (; n > 0; n -= 8) out += String.fromCharCode(0x2800 + BITS.slice(0, Math.min(n, 8)).reduce((a, b) => a | b, 0)); return out; };
@@ -808,6 +810,8 @@
     const link = (cls, text, name, act) => { const a = ctl(el("a", cls, text), "talk:" + name); a.dataset.offer = act; return a; };
     const o = f.offer;
     if (o && o.restart) { d.appendChild(document.createTextNode("Hit a usage limit")); d.appendChild(document.createTextNode("·")); d.appendChild(link("again", "Try another account", "offer-restart", "restart")); }
+    // Spans, not text nodes: adjacent text is one flex item, with no gap between.
+    if (o && o.unset) for (const t of ["Hit a usage limit", "·", UNSET]) d.appendChild(el("span", "", t));
     if (f.unread) {
       const u = ctl(el("span", "unread", "? " + f.unread[0]), "talk:chat-unread"); u.title = f.unread[1]; u.dataset.act = "unread"; d.appendChild(u);
       if (f.unread_open) d.appendChild(el("span", "kinds", f.unread[1]));
@@ -1136,7 +1140,7 @@
     pressed = null;
     // Released on the button pressed, in the conversation pressed in.
     if (!b || !was || b.dataset.head !== was.id || was.of !== key || b.classList.contains("off")) return;
-    post(b.dataset.face ? { t: "head", id: was.id, face: b.dataset.face } : { t: "head", id: was.id });
+    post(b.dataset.face ? { t: "head", id: was.id, face: b.dataset.face } : { t: "head", id: was.id, cmd: e.metaKey });
   });
   headBox.addEventListener("click", e => { if (e.target.closest("[data-head]")) e.preventDefault(); });
 
@@ -1492,7 +1496,7 @@
     }
     if (act) return post({ t: act.dataset.act });
     if (q) return post({ t: "queue", id: +q.dataset.queue, edit: q.dataset.edit === "1" });
-    if (b) { const n = b.dataset.n; return post(n == null ? { t: "brief", do: b.dataset.brief } : { t: "brief", do: b.dataset.brief, n: +n }); }
+    if (b) { const n = b.dataset.n; return post(n == null ? { t: "brief", do: b.dataset.brief } : { t: "brief", do: b.dataset.brief, n: +n, cmd: e.metaKey }); }
     if (o) return post({ t: "offer", do: o.dataset.offer });
     if (img) return post({ t: "image_remove", image: img.dataset.image });
     if (t.closest(".field .text") && composer && composer.draft) {

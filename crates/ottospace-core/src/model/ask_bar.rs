@@ -9,6 +9,7 @@ use super::remote::Grants;
 use super::remote_say::{Context, Decision};
 use super::{Action, Effect, Model, Origin};
 use crate::compose;
+use crate::dictation::{Press, Target};
 use crate::features::Feature;
 use crate::talk::Subject;
 
@@ -19,6 +20,30 @@ pub const SHELLS_ALONE: &str = "only the dispatcher answers an ask";
 
 /// What an ask's dispatcher is told while one already waits: no second router.
 pub const STILL_ASKING: &str = "Still asking the dispatcher…";
+
+/// How long a line with nothing to answer shows before the panel closes: longer for more words,
+/// e.g. 4.6 s for `Opened Slack`, at most 20 s.
+pub(crate) fn shown_ms(said: &str) -> u64 {
+    (4_000 + 50 * said.chars().count() as u64).min(20_000)
+}
+
+/// How long a proposal shows before ↵ or ⌘↵ sends it: a key already on its way never does.
+pub const ARM_MS: u64 = 500;
+
+/// How long a proposal waits for an answer: then dropped, its keys given back (`PROPOSAL_GONE`).
+pub const PROPOSAL_MS: u64 = 30_000;
+
+/// What a notice says of a proposal left unanswered.
+pub const PROPOSAL_GONE: &str = "Ask's proposal dropped: say it again";
+
+/// The keys Ask's panel takes now (`Action::AskBarKey`): Esc and ↵ in ottospace; ⌘↵ (`send`)
+/// from any app, never a plain key another app is typing.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AskKeys {
+    pub escape: bool,
+    pub enter: bool,
+    pub send: bool,
+}
 
 /// The user, as strong as every grant a device may hold.
 pub const USER: Grants = Grants { read: true, answer: true, start: true, control: true };
@@ -32,12 +57,32 @@ pub struct AskBar {
     pub(crate) asked: Option<Asked>,
     /// What the dispatcher proposes: carried out on ↵ (`AskBarConfirm`), dropped on close.
     pub proposal: Option<Decision>,
+    /// When its line closes it (`shown_ms`), set by the first tick that sees it.
+    pub(crate) until: Option<u64>,
+    /// When its proposal first showed, set by the first tick that sees it: ↵ and ⌘↵ send it
+    /// `ARM_MS` on, and it is dropped `PROPOSAL_MS` on.
+    pub(crate) shown: Option<u64>,
 }
 
 impl AskBar {
     /// An ask waits for the dispatcher.
     pub fn waiting(&self) -> bool {
         self.asked.is_some()
+    }
+
+    /// The words of the ask waiting, for the panel.
+    pub fn asked_words(&self) -> Option<&str> {
+        self.asked.as_ref().map(|asked| asked.words.as_str())
+    }
+
+    /// Nothing in it yet: opened, nothing asked, said or proposed.
+    pub(super) fn empty(&self) -> bool {
+        self.said.is_none() && self.proposal.is_none() && self.asked.is_none()
+    }
+
+    /// Only a line, with nothing to answer or wait for: it closes by itself.
+    fn said_only(&self) -> bool {
+        self.said.is_some() && self.proposal.is_none() && self.asked.is_none()
     }
 }
 
@@ -77,6 +122,14 @@ fn region_at_end(words: &str) -> (&str, Option<Region>) {
         }
     }
     (words, None)
+}
+
+/// Words that close the panel at once, no dispatcher: `clear the card`, `never mind`.
+fn clears(words: &str) -> bool {
+    const SAID: &[&str] =
+        &["clear", "clear it", "clear the card", "cancel", "close", "close it", "dismiss", "never mind", "nevermind"];
+    let words = words.trim().trim_end_matches(['.', '!']).to_lowercase();
+    SAID.contains(&words.as_str())
 }
 
 /// The words as an intent, if a local match knows them: `open slack on the left`,
@@ -126,7 +179,11 @@ impl Model {
     /// Why `origin` may not send `action`, an Ask one: only the user may; the answer, no client.
     pub(super) fn ask_bar_refusal(&self, action: &Action, origin: Origin) -> Option<&'static str> {
         match action {
-            Action::AskBarOpen | Action::AskBarClose | Action::AskBarSubmit { .. } | Action::AskBarConfirm
+            Action::AskBarOpen
+            | Action::AskBarClose
+            | Action::AskBarSubmit { .. }
+            | Action::AskBarConfirm
+            | Action::AskBarKey { .. }
                 if origin != Origin::User =>
             {
                 Some(USERS_ALONE)
@@ -142,16 +199,97 @@ impl Model {
             Action::AskBarClose => self.ask_bar = None,
             Action::AskBarSubmit { text } => self.ask_bar_submit(text, effects),
             Action::AskBarRouted { id, answer } => self.ask_bar_routed(id, answer, effects),
-            Action::AskBarConfirm => {
-                let proposal = self.ask_bar.as_mut().and_then(|bar| bar.proposal.take());
-                if let Some(decision) = proposal {
-                    // Checked again: the model may have moved since it was proposed.
-                    let said = self.ask_bar_carry(self.remote_say_check(decision, USER), effects);
-                    self.ask_bar = Some(AskBar { said: Some(said), ..AskBar::default() });
-                }
-            }
+            Action::AskBarConfirm => self.ask_bar_confirm(effects),
+            Action::AskBarKey { enter, chord } => self.ask_bar_key(enter, chord, effects),
             _ => {}
         }
+    }
+
+    fn ask_bar_confirm(&mut self, effects: &mut Vec<Effect>) {
+        let proposal = self.ask_bar.as_mut().and_then(|bar| bar.proposal.take());
+        if let Some(decision) = proposal {
+            // Checked again: the model may have moved since it was proposed.
+            let said = self.ask_bar_carry(self.remote_say_check(decision, USER), effects);
+            self.ask_bar = Some(AskBar { said: Some(said), ..AskBar::default() });
+        }
+    }
+
+    /// Ask listening: its dictation, not yet closing.
+    fn ask_listening(&self) -> Option<Press> {
+        self.dictation.as_ref().filter(|on| on.target == Target::Ask).map(|on| on.press)
+    }
+
+    /// The keys Ask's panel takes: Esc while it listens or proposes; ↵ to ask the words heard
+    /// hands-free; ↵ or ⌘↵ to send a proposal shown `ARM_MS`. A line or a wait takes none. Under
+    /// the curtain, or while other dictation or its command card has the keys, none.
+    pub fn ask_keys(&self) -> AskKeys {
+        let others = self.dictate_card.is_some() || self.dictation.as_ref().is_some_and(|on| on.target != Target::Ask);
+        let Some(bar) = self.ask_bar.as_ref().filter(|_| self.curtain.is_none() && !others) else {
+            return AskKeys::default();
+        };
+        let listening = self.ask_listening();
+        let armed = listening.is_none()
+            && bar.proposal.is_some()
+            && bar.shown.is_some_and(|at| at.saturating_add(ARM_MS) <= self.now);
+        AskKeys {
+            escape: listening.is_some() || bar.proposal.is_some(),
+            enter: listening == Some(Press::HandsFree) || armed,
+            send: armed,
+        }
+    }
+
+    /// ↵ or Esc on the panel, or ⌘↵ (`chord`) from another app, if it takes that key now (`ask_keys`).
+    fn ask_bar_key(&mut self, enter: bool, chord: bool, effects: &mut Vec<Effect>) {
+        let keys = self.ask_keys();
+        let taken = match (enter, chord) {
+            (true, true) => keys.send,
+            (true, false) => keys.enter,
+            (false, false) => keys.escape,
+            (false, true) => false,
+        };
+        if !taken {
+            return;
+        }
+        match (self.ask_listening(), enter) {
+            (Some(_), true) => self.dictate_stop(true, effects),
+            // Its words dropped, and Ask with them.
+            (Some(_), false) => self.act(Action::DictateCancel, effects),
+            (None, true) => self.ask_bar_confirm(effects),
+            (None, false) => self.ask_bar = None,
+        }
+    }
+
+    /// Each tick: a proposal's time starts (`ARM_MS`), and one unanswered `PROPOSAL_MS` is dropped;
+    /// a line alone closes the panel once it has shown long enough (`shown_ms`), not while it
+    /// listens again.
+    pub(super) fn ask_bar_tick(&mut self, now: u64, effects: &mut Vec<Effect>) {
+        if let Some(bar) = self.ask_bar.as_mut().filter(|bar| bar.proposal.is_some()) {
+            let shown = *bar.shown.get_or_insert(now);
+            if shown.saturating_add(PROPOSAL_MS) <= now {
+                self.ask_bar = None;
+                effects.push(Effect::Notice { text: PROPOSAL_GONE.into() });
+            }
+            return;
+        }
+        let listening = self.ask_listening().is_some();
+        let Some(bar) = self.ask_bar.as_mut().filter(|bar| bar.said_only() && !listening) else { return };
+        let until = *bar.until.get_or_insert_with(|| now.saturating_add(bar.said.as_deref().map_or(0, shown_ms)));
+        if until <= now {
+            self.ask_bar = None;
+        }
+    }
+
+    /// When the panel's line closes it, or its proposal arms or is dropped, next: now, for one no
+    /// tick has timed yet.
+    pub(super) fn ask_bar_due(&self) -> Option<u64> {
+        let bar = self.ask_bar.as_ref()?;
+        if bar.proposal.is_some() {
+            let Some(shown) = bar.shown else { return Some(0) };
+            let armed = shown.saturating_add(ARM_MS);
+            return Some(if armed > self.now { armed } else { shown.saturating_add(PROPOSAL_MS) });
+        }
+        let listening = self.ask_listening().is_some();
+        bar.said_only().then_some(()).filter(|_| !listening).map(|_| bar.until.unwrap_or(0))
     }
 
     /// What the user looks at as they ask: the conversation shown (a session's: no task), else
@@ -182,7 +320,7 @@ impl Model {
                 (decision, false) => (Some(self.ask_bar_carry(decision, effects)), None),
             },
         };
-        self.ask_bar = Some(AskBar { said, asked: None, proposal });
+        self.ask_bar = Some(AskBar { said, proposal, ..AskBar::default() });
     }
 
     /// Carries out a checked `decision` as the user's: what the panel says of it.
@@ -217,6 +355,11 @@ impl Model {
     /// else the dispatcher's.
     pub(super) fn ask_bar_submit(&mut self, text: String, effects: &mut Vec<Effect>) {
         if text.trim().is_empty() {
+            return;
+        }
+        // "Clear the card": closed, what it held and waited for with it.
+        if clears(&text) {
+            self.ask_bar = None;
             return;
         }
         // An ask still waiting: kept, done locally or not at all. One router at a time.
@@ -451,6 +594,188 @@ mod tests {
         assert_eq!(m.refusal(&answer, Origin::Socket), Some(SHELLS_ALONE));
         assert_eq!(m.refusal(&answer, Origin::System), None);
         assert_eq!(m.refusal(&Action::AskBarConfirm, Origin::Socket), Some(USERS_ALONE));
+        assert_eq!(m.refusal(&Action::AskBarKey { enter: true, chord: false }, Origin::Socket), Some(USERS_ALONE));
+    }
+
+    fn key(m: &mut Model, enter: bool) -> Vec<Effect> {
+        m.update(Action::AskBarKey { enter, chord: false }.sent_by(Origin::User))
+    }
+
+    fn keys(m: &Model) -> (bool, bool) {
+        let keys = m.ask_keys();
+        (keys.escape, keys.enter)
+    }
+
+    fn tick(m: &mut Model, now: u64) {
+        m.update(Action::Tick { now }.sent_by(Origin::System));
+    }
+
+    /// ⌘⌘ with `words` heard: Ask listening hands-free.
+    fn listening(words: &str) -> Model {
+        let mut m = with_task();
+        m.update(Action::AskBarClose.sent_by(Origin::User));
+        m.update(Action::SayToggle { id: "d1".into(), at: 0 }.sent_by(Origin::User));
+        let heard = Action::DictateHeard { id: "d1".into(), settled: words.into(), volatile: String::new() };
+        m.update(heard.sent_by(Origin::System));
+        m
+    }
+
+    fn mic_closed(m: &mut Model) -> Vec<Effect> {
+        m.update(Action::DictateClosed { id: "d1".into() }.sent_by(Origin::System))
+    }
+
+    #[test]
+    fn the_panel_takes_esc_and_enter_only_while_it_has_something_to_answer() {
+        let mut m = listening("what is next?");
+        assert_eq!(keys(&m), (true, true), "listening");
+        // ↵ asks the words heard.
+        key(&mut m, true);
+        assert_eq!(keys(&m), (true, false), "closing");
+        assert!(matches!(&mic_closed(&mut m)[..], [Effect::AskDispatch { words, .. }] if words == "what is next?"));
+        // Waiting takes no key: Esc is vim's, a palette's.
+        assert_eq!(keys(&m), (false, false), "waiting");
+        routed(&mut m, 1, r#"{"do":"message","task":1,"text":"hurry up"}"#);
+        // ↵ only once it has shown: one typed just as it lands sends nothing.
+        assert_eq!(keys(&m), (true, false), "a proposal, just landed");
+        tick(&mut m, 1_000);
+        tick(&mut m, 1_000 + ARM_MS);
+        assert_eq!(keys(&m), (true, true), "a proposal");
+        assert!(!key(&mut m, true).is_empty(), "↵ sends it");
+        assert_eq!(said(&m), Some("Sent to Rebase it"));
+        // A line alone takes no key: ↵ and Esc reach the app under it.
+        assert_eq!(keys(&m), (false, false));
+        assert_eq!(key(&mut m, false), []);
+        assert!(m.ask_bar.is_some());
+        m.update(Action::AskBarClose.sent_by(Origin::User));
+        assert_eq!(keys(&m), (false, false), "closed");
+    }
+
+    #[test]
+    fn esc_drops_what_the_panel_holds_and_closes_it() {
+        // Listening: nothing is asked.
+        let mut m = listening("open slack");
+        key(&mut m, false);
+        assert_eq!(m.ask_bar, None);
+        assert_eq!(mic_closed(&mut m), []);
+        // Waiting: Esc is not the panel's; ⌘⌘ listens in its place, and its answer finds no ask.
+        let mut m = listening("what is next?");
+        key(&mut m, true);
+        mic_closed(&mut m);
+        key(&mut m, false);
+        assert!(m.ask_bar.as_ref().is_some_and(AskBar::waiting));
+        m.update(Action::SayToggle { id: "d2".into(), at: 0 }.sent_by(Origin::User));
+        assert!(m.ask_bar.as_ref().is_some_and(|bar| !bar.waiting()) && m.dictation.is_some());
+        assert_eq!(routed(&mut m, 1, r#"{"do":"reply","task":null,"text":"Nothing."}"#), []);
+        assert!(m.ask_bar.as_ref().is_some_and(|bar| bar.said.is_none()));
+        // A proposal: dropped, nothing sent.
+        let mut m = with_task();
+        submit(&mut m, "tell the rebase to hurry");
+        routed(&mut m, 1, r#"{"do":"message","task":1,"text":"hurry up"}"#);
+        assert_eq!(key(&mut m, false), []);
+        assert_eq!(m.ask_bar, None);
+    }
+
+    #[test]
+    fn a_line_alone_closes_the_panel_once_shown_long_enough() {
+        let mut m = with_task();
+        submit(&mut m, "what is next?");
+        let reply = r#"{"do":"reply","task":null,"text":"Rebase it waits."}"#;
+        // Waiting: never closed by time.
+        assert_eq!(m.ask_bar_due(), None);
+        routed(&mut m, 1, reply);
+        // Due at once: the first tick times it.
+        assert_eq!(m.ask_bar_due(), Some(0));
+        tick(&mut m, 1_000);
+        let shown = shown_ms("Rebase it waits.");
+        assert_eq!((shown, m.ask_bar_due()), (4_800, Some(1_000 + shown)));
+        tick(&mut m, 1_000 + shown - 1);
+        assert!(m.ask_bar.is_some());
+        tick(&mut m, 1_000 + shown);
+        assert_eq!(m.ask_bar, None);
+        // A proposal waits for the user `PROPOSAL_MS`, then is dropped, saying so.
+        submit_open(&mut m, "tell the rebase to hurry");
+        routed(&mut m, 2, r#"{"do":"message","task":1,"text":"hurry up"}"#);
+        tick(&mut m, 100_000);
+        assert_eq!(m.ask_bar_due(), Some(100_000 + ARM_MS));
+        tick(&mut m, 100_000 + ARM_MS);
+        assert_eq!(m.ask_bar_due(), Some(100_000 + PROPOSAL_MS));
+        tick(&mut m, 100_000 + PROPOSAL_MS - 1);
+        assert!(m.ask_bar.as_ref().is_some_and(|bar| bar.proposal.is_some()));
+        let gone = m.update(Action::Tick { now: 100_000 + PROPOSAL_MS }.sent_by(Origin::System));
+        assert!(gone.contains(&Effect::Notice { text: PROPOSAL_GONE.into() }), "{gone:?}");
+        assert_eq!((m.ask_bar.is_none(), m.ask_keys()), (true, AskKeys::default()));
+        assert_eq!(shown_ms(&"x".repeat(400)), 20_000);
+        // A line timed, then ⌘⌘: it listens at once in the line's place, however long.
+        submit_open(&mut m, "tell the rebase to hurry");
+        routed(&mut m, 3, r#"{"do":"reply","task":null,"text":"Nothing."}"#);
+        tick(&mut m, 200_000);
+        m.update(Action::SayToggle { id: "d1".into(), at: 100_001 }.sent_by(Origin::User));
+        tick(&mut m, 300_000);
+        assert!(m.ask_bar.is_some() && m.dictation.is_some());
+        assert_eq!(m.ask_bar_due(), None);
+    }
+
+    #[test]
+    fn from_another_app_only_cmd_enter_sends_and_only_once_the_proposal_has_shown() {
+        let chord = |m: &mut Model| m.update(Action::AskBarKey { enter: true, chord: true }.sent_by(Origin::User));
+        let mut m = with_task();
+        tick(&mut m, 1_000);
+        submit(&mut m, "tell the rebase to hurry");
+        routed(&mut m, 1, r#"{"do":"message","task":1,"text":"hurry up"}"#);
+        // A ⌘↵ already on its way sends nothing.
+        assert!(!m.ask_keys().send);
+        assert_eq!(chord(&mut m), []);
+        assert_eq!(m.ask_bar_due(), Some(0));
+        tick(&mut m, 1_100);
+        assert_eq!(m.ask_bar_due(), Some(1_100 + ARM_MS));
+        tick(&mut m, 1_100 + ARM_MS - 1);
+        assert_eq!(chord(&mut m), []);
+        tick(&mut m, 1_100 + ARM_MS);
+        assert!(m.ask_keys().send);
+        assert_eq!(m.ask_bar_due(), Some(1_100 + PROPOSAL_MS));
+        // Under the curtain no key reaches it.
+        m.update(Action::CurtainDraw { now: 2_000, seed: 7 }.sent_by(Origin::User));
+        assert_eq!(m.ask_keys(), AskKeys::default());
+        assert_eq!(chord(&mut m), []);
+        m.curtain = None;
+        // Nor while other dictation, or its command card, has the keys.
+        m.dictation = Some(crate::dictation::On::new("d3".into(), Target::Compose, Press::HandsFree, 2_100));
+        assert_eq!(m.ask_keys(), AskKeys::default());
+        m.dictation = None;
+        let stage = crate::dictation::Stage::Ask;
+        m.dictate_card = Some(crate::dictation::Card { id: 0, pane: 1, words: "ls".into(), stage });
+        assert_eq!(m.ask_keys(), AskKeys::default());
+        m.dictate_card = None;
+        assert!(!chord(&mut m).is_empty(), "⌘↵ sends it");
+        assert_eq!(said(&m), Some("Sent to Rebase it"));
+    }
+
+    #[test]
+    fn cmd_cmd_listens_at_once_in_place_of_what_the_panel_shows_and_nothing_heard_closes_it() {
+        let toggle = |m: &mut Model| m.update(Action::SayToggle { id: "d2".into(), at: 0 }.sent_by(Origin::User));
+        let listens = |m: &Model| m.dictation.as_ref().is_some_and(|on| on.target == Target::Ask);
+        let mut m = with_task();
+        submit(&mut m, "tell the rebase to hurry");
+        routed(&mut m, 1, r#"{"do":"message","task":1,"text":"hurry up"}"#);
+        let effects = toggle(&mut m);
+        assert!(effects.contains(&Effect::Notice { text: PROPOSAL_GONE.into() }), "{effects:?}");
+        assert!(listens(&m) && m.ask_bar.as_ref().is_some_and(AskBar::empty), "the proposal dropped");
+        // A line or a wait: replaced, no notice, and the wait's answer finds no ask.
+        let mut m = with_task();
+        submit(&mut m, "what is next?");
+        assert!(!toggle(&mut m).iter().any(|e| matches!(e, Effect::Notice { .. })));
+        assert!(listens(&m));
+        assert_eq!(routed(&mut m, 1, r#"{"do":"new_task","title":"What is next","text":"what is next?"}"#), []);
+        // Nothing heard: the empty panel goes with the mic.
+        let mut m = listening("");
+        key(&mut m, true);
+        mic_closed(&mut m);
+        assert_eq!(m.ask_bar, None);
+    }
+
+    fn submit_open(m: &mut Model, text: &str) -> Vec<Effect> {
+        m.update(Action::AskBarOpen.sent_by(Origin::User));
+        submit(m, text)
     }
 
     #[test]
@@ -485,6 +810,23 @@ mod tests {
         let features = Features::all().with(Feature::Ask, false);
         m.update(Action::SetFeatures { features }.sent_by(Origin::System));
         assert_eq!(m.ask_bar, None);
+    }
+
+    #[test]
+    fn clear_the_card_closes_the_panel_with_no_dispatcher() {
+        let mut m = with_task();
+        submit(&mut m, "tell the rebase to hurry");
+        routed(&mut m, 1, r#"{"do":"message","task":1,"text":"hurry up"}"#);
+        assert_eq!(submit(&mut m, "Clear the card."), []);
+        assert_eq!(m.ask_bar, None);
+        // While an ask waits: dropped with it, its answer finds no panel.
+        submit_open(&mut m, "what is next?");
+        assert_eq!(submit(&mut m, "never mind"), []);
+        assert_eq!(routed(&mut m, 2, r#"{"do":"reply","task":null,"text":"Nothing."}"#), []);
+        assert_eq!(m.ask_bar, None);
+        // Not a whole phrase: the dispatcher's.
+        submit_open(&mut m, "clear the flaky test");
+        assert!(m.ask_bar.as_ref().is_some_and(AskBar::waiting));
     }
 
     #[test]

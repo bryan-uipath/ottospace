@@ -28,7 +28,7 @@ use gpui::{
 };
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use ottospace_core::agent_mode::AppUse;
-use ottospace_core::ax::Shortcut;
+use ottospace_core::ax::{Pick, Shortcut};
 use ottospace_core::calendar::DayStep;
 use ottospace_core::clip::{self, Verb};
 use ottospace_core::compose;
@@ -73,6 +73,7 @@ mod agent_mode;
 mod agents_section;
 mod app_wheel;
 mod apps;
+mod ask_panel;
 mod awake;
 mod ax_debug;
 mod ax_mode;
@@ -947,6 +948,8 @@ enum Mark {
     StatusDictation,
     /// The command card over a terminal.
     DictateCard,
+    /// Ask's card (`ask_panel.rs`).
+    AskPanel,
 }
 
 type Marks = Rc<RefCell<HashMap<Mark, Bounds<Pixels>>>>;
@@ -1596,6 +1599,8 @@ struct Workspace {
     toast: notices::Toast,
     /// The toast's floating panels, over a live app's window: one a piece (`toast::PIECES`).
     toast_panels: [float_panel::Panel; toast::PIECES],
+    /// Ask's panel: what say anything hears, and the dispatcher's answer.
+    ask: ask_panel::AskPanel,
     /// False in e2e runs, which must never move the user's real windows.
     hosting: bool,
     /// While the window fills its display.
@@ -1968,6 +1973,7 @@ impl Workspace {
                         this.pinch(at, pinch.magnification as f32, Origin::User, window, cx);
                     }
                     this.comment_tick(window, cx);
+                    this.ask_tick(window, cx);
                     if hotkey::take_capture() && !covered {
                         this.key_used(Binding::CaptureKey);
                         // From any app: ottospace comes forward with the picture to draw on.
@@ -2079,6 +2085,7 @@ impl Workspace {
                         }
                         this.sync_sneak(window, cx);
                         this.sync_row_menu(window, cx);
+                        this.sync_city_small(window, cx);
                         this.sync_rail_room(window, cx);
                         this.sync_agent_looks();
                         this.read_sneak_app(window, cx);
@@ -2426,6 +2433,7 @@ impl Workspace {
             error_seen: (None, None),
             toast: notices::Toast::default(),
             toast_panels: Default::default(),
+            ask: Default::default(),
             notice,
             settings_looked: settings_read,
             settings_read,
@@ -3502,6 +3510,7 @@ impl Workspace {
             || !self.settling.is_empty()
             || !self.filing.is_empty()
             || !self.ask_filing.is_empty()
+            || self.model.ask_bar().is_some()
             || self.remote.filing()
             || !self.pending.is_empty()
             || !self.held_effects.is_empty()
@@ -4158,6 +4167,7 @@ impl Workspace {
                 | Request::TaskSnooze { id, .. }
                 | Request::TaskHold { id }
                 | Request::TaskDismiss { id }
+                | Request::TaskRename { id, .. }
                     if self.model.tasks.get(id).is_none() =>
                 {
                     failure = Some(format!("no task {id}"));
@@ -4169,6 +4179,14 @@ impl Workspace {
                 }
                 Request::TaskHold { id } => Some(Action::TaskHold { id }),
                 Request::TaskDismiss { id } => Some(Action::TaskDismiss { id }),
+                // Any task's agent may rename any task (the user's spoken ask names another); a dead pass none.
+                Request::TaskRename { id, name } => match self.caller(pass.as_ref()) {
+                    Caller::Unknown => {
+                        failure = Some("this pass is no running agent's: no task renamed".into());
+                        None
+                    }
+                    Caller::Anyone | Caller::Task(_) => Some(Action::TaskName { id, name }),
+                },
                 Request::TaskList => {
                     self.dispatch(Action::Tick { now: now_ms() }, Origin::Socket, window, cx);
                     let _ = reply.send(serde_json::json!({ "ok": true, "inbox": self.inbox() }).to_string());
@@ -4461,8 +4479,8 @@ impl Workspace {
                     continue;
                 }
                 // Only to the task the user let see the pane (agent mode): its pass says who asks.
-                Request::AppRead { pane, depth, nodes } => {
-                    self.serve_app(pane, AppUse::Read, pass, (depth, nodes), reply, window, cx);
+                Request::AppRead { pane, depth, nodes, root, query } => {
+                    self.serve_app(pane, AppUse::Read, pass, (depth, nodes), Pick { root, query }, reply, window, cx);
                     continue;
                 }
                 Request::AxTree { pane, depth, nodes } => {
@@ -4476,12 +4494,14 @@ impl Workspace {
                     // a level: its tree is read as before (`OTTOSPACE_HOST_ONLY`, `e2e_apps.rs`).
                     match canary {
                         Some(_) => self.serve_canary_tree(pane, (depth, nodes), reply, cx),
-                        None => self.serve_app(pane, AppUse::Read, pass, (depth, nodes), reply, window, cx),
+                        None => {
+                            self.serve_app(pane, AppUse::Read, pass, (depth, nodes), Pick::default(), reply, window, cx)
+                        }
                     }
                     continue;
                 }
                 Request::AppLook { pane } => {
-                    self.serve_app(pane, AppUse::Look, pass, (None, None), reply, window, cx);
+                    self.serve_app(pane, AppUse::Look, pass, (None, None), Pick::default(), reply, window, cx);
                     continue;
                 }
                 // At See and act, the page's task acts on it (agent mode): its pass says who asks.
@@ -4974,9 +4994,19 @@ impl Workspace {
 
     /// The inbox as JSON rows: each task with the group it is listed under.
     fn inbox(&self) -> Vec<serde_json::Value> {
+        let named = self.on(Feature::TaskNames);
         let row = |(group, task): (Group, &Task)| {
             let mut row = serde_json::json!(task);
             row["group"] = serde_json::json!(group);
+            // `name`: as drawn. A summarizer's name the row does not show (`task_names` off) is left out.
+            let shown = task.shown_name(named);
+            if shown == task.title {
+                if let Some(row) = row.as_object_mut() {
+                    row.remove("name");
+                }
+            } else {
+                row["name"] = serde_json::json!(shown);
+            }
             row
         };
         self.model.task_inbox().into_iter().map(row).collect()
@@ -5914,11 +5944,15 @@ impl Workspace {
                 covers.map(|c| serde_json::json!({"frame": curtain::rect(c.frame), "prompt": c.prompt, "blur": blur})).collect::<Vec<_>>()
             }),
             // Test runs only: Ask's panel while open: its line, whether it waits for the
-            // dispatcher, and its proposal. Null outside a test run.
+            // dispatcher, its proposal, and the keys it takes. Null outside a test run.
             "ask_bar": std::env::var_os("OTTOSPACE_E2E").and_then(|_| {
                 let bar = self.model.ask_bar()?;
-                Some(serde_json::json!({"said": bar.said, "waiting": bar.waiting(), "proposal": bar.proposal}))
+                let keys = self.model.ask_keys();
+                let keys = serde_json::json!({"escape": keys.escape, "enter": keys.enter, "send": keys.send});
+                Some(serde_json::json!({"said": bar.said, "waiting": bar.waiting(), "proposal": bar.proposal, "keys": keys}))
             }),
+            // Test runs only: where Ask's card is drawn. Null outside a test run.
+            "ask_rects": self.ask_rects(),
             // Test runs only: what a copy or paste lights while its notice shows (`Clip::lights`;
             // the pulse is its first `PULSE_MS`): the cells, by (row, first column, last column),
             // and whether the pane's border. Null outside a test run.
@@ -6646,6 +6680,11 @@ impl Workspace {
             return cx.stop_propagation();
         }
         self.dictate_card_spent = false;
+        // Ask's panel first: its Esc and ↵ while it has something to answer; a ↵ held reaches nothing.
+        if key.modifiers == Modifiers::default() && self.ask_key(&key.key, window, cx) {
+            self.dictate_card_spent = key.key == "enter";
+            return cx.stop_propagation();
+        }
         // The command card over the terminal with the keyboard takes ↵ and Esc; another key drops it.
         if self.dictate_card_key(&key.key, key.modifiers == Modifiers::default(), window, cx) {
             self.dictate_card_spent = key.key == "enter";
@@ -7174,12 +7213,12 @@ impl Workspace {
             return;
         }
         let Some(at) = self.cell_under(id, event.position) else { return };
-        // ⌘-click on a link: the browser, if the core says so (the user's click, a web page).
-        // ⌘⇧-click: a pane beside.
+        // ⌘-click on a link: a pane beside, if the core says so (the user's click, a web page).
+        // ⌘⇧-click: the browser.
         if event.modifiers.platform
             && let Some(link) = self.terminals.get(&id).and_then(|terminal| terminal.link_at(at))
         {
-            let browser = !event.modifiers.shift;
+            let browser = event.modifiers.shift;
             self.dispatch(Action::LinkOpen { url: link.url, pane: Some(id), browser }, self.input, window, cx);
             // A page's pane took focus: the pane's own click would take it back.
             if self.model.focused != Some(id) {
@@ -9012,9 +9051,12 @@ impl Workspace {
                             .map(|line| muted().h(px(TASK_LINE)).truncate().child(line.to_string())),
                     ),
             )
-            .child(actions)
+            // Its own Snooze menu anchors on its Snooze ▾: the words stay while it is open.
+            .when(self.model.task_hover() || snoozing, |row| row.child(actions))
+            .when(self.model.task_hover(), |row| {
+                row.when_some(progress::card_tip(self, id), |row, tip| row.tooltip(tip))
+            })
             .child(self.controls.mark(format!("task:{id}")))
-            .when_some(progress::card_tip(self, id), |row, tip| row.tooltip(tip))
             // A right click: its menu at the pointer (Rename).
             .on_mouse_down(
                 MouseButton::Right,
@@ -9422,9 +9464,10 @@ impl Workspace {
             .children(sign.map(|sign| div().text_size(px(9.)).text_color(rgb(color)).child(sign)))
             .child(self.controls.mark(format!("{of}:{path}")))
             .tooltip(move |_, cx| AnyView::from(cx.new(|_| progress::PrCard(card.clone(), color))))
-            .on_click(cx.listener(move |this, _, window, cx| {
+            .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
                 cx.stop_propagation(); // not a click on the row
-                this.dispatch(Action::PrOpen { path: path.clone() }, this.input, window, cx);
+                let browser = e.modifiers().platform;
+                this.dispatch(Action::PrOpen { path: path.clone(), browser }, this.input, window, cx);
             }));
         Some((marker, width))
     }
@@ -9452,9 +9495,10 @@ impl Workspace {
             .child(number)
             .child(self.controls.mark(format!("{of}:{path}")))
             .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone().into()))))
-            .on_click(cx.listener(move |this, _, window, cx| {
+            .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
                 cx.stop_propagation(); // not a click on the row
-                this.dispatch(Action::PrOpen { path: path.clone() }, this.input, window, cx);
+                let browser = e.modifiers().platform;
+                this.dispatch(Action::PrOpen { path: path.clone(), browser }, this.input, window, cx);
             }));
         Some((marker, width))
     }
@@ -12405,6 +12449,8 @@ impl Render for Workspace {
             // The toast, over the panes at the bottom right, clear of the overlays: it takes no room.
             // A live app's window is above it.
             .children(self.render_toast(toast_right, centre - toast_right - toast_left, cx))
+            // Ask's card, in a test run (outside one, its panel).
+            .children(self.render_ask())
             // Over everything of ottospace's own. It is never on while an app's window is.
             .children(self.render_row_menu(window, cx))
             .children(self.render_agent_menu(window, cx))
