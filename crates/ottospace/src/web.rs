@@ -166,6 +166,18 @@ impl Pages {
         false
     }
 
+    pub(crate) fn inspected(&self, _pane: PaneId) -> bool {
+        false
+    }
+
+    pub(crate) fn listen(&mut self, _pane: PaneId) -> bool {
+        false
+    }
+
+    pub(crate) fn heard(&self, _pane: PaneId) -> Vec<(String, serde_json::Value)> {
+        Vec::new()
+    }
+
     pub(crate) fn body(&self, _pane: PaneId, url: &str) -> AnyElement {
         unavailable("This build has no browser: scripts/web-bundle builds one", url)
     }
@@ -1338,6 +1350,8 @@ mod cef_pages {
     thread_local! {
         /// The DevTools answers awaited, by message id: each to its asker.
         static ASKED: RefCell<HashMap<i32, std::sync::mpsc::Sender<Option<Vec<u8>>>>> = RefCell::new(HashMap::new());
+        /// The DevTools events heard for a `web_console` read, by browser: from `listen` to `heard`.
+        static HEARD: RefCell<HashMap<i32, Vec<(String, serde_json::Value)>>> = RefCell::new(HashMap::new());
     }
 
     /// The next DevTools message's id.
@@ -1357,6 +1371,17 @@ mod cef_pages {
                 if let Some(asker) = ASKED.with_borrow_mut(|asked| asked.remove(&message_id)) {
                     let _ = asker.send((success != 0).then(|| result.unwrap_or_default().to_vec()));
                 }
+            }
+
+            // Kept only while a read listens to this page.
+            fn on_dev_tools_event(&self, browser: Option<&mut Browser>, method: Option<&CefString>, params: Option<&[u8]>) {
+                let Some(id) = browser.map(|browser| browser.identifier()) else { return };
+                HEARD.with_borrow_mut(|heard| {
+                    let Some(events) = heard.get_mut(&id) else { return };
+                    let method = method.map(|method| method.to_string()).unwrap_or_default();
+                    let params = params.and_then(|params| serde_json::from_slice(params).ok()).unwrap_or_default();
+                    events.push((method, params));
+                });
             }
         }
     }
@@ -2275,6 +2300,32 @@ mod cef_pages {
         pub(crate) fn hidden(&self, pane: PaneId) -> bool {
             let Pages::Running(pages) = self else { return false };
             pages.get(&pane).is_some_and(|page| page.hidden)
+        }
+
+        /// Whether the user's DevTools inspect pane `pane`'s page: they share its one DevTools session.
+        pub(crate) fn inspected(&self, pane: PaneId) -> bool {
+            let Pages::Running(pages) = self else { return false };
+            let Some(id) = pages.get(&pane).map(|page| page.browser.identifier()) else { return false };
+            pages.values().any(|page| page.inspects == Some(id))
+        }
+
+        /// From now, pane `pane`'s DevTools events are kept, for `heard`. False: no page open there.
+        pub(crate) fn listen(&mut self, pane: PaneId) -> bool {
+            let Pages::Running(pages) = self else { return false };
+            let Some(page) = pages.get_mut(&pane).filter(|page| page.inspects.is_none()) else { return false };
+            let Some(host) = page.browser.host() else { return false };
+            if page.tools.is_none() {
+                page.tools = host.add_dev_tools_message_observer(Some(&mut Answers::new(Host))).map(Live::new);
+            }
+            HEARD.with_borrow_mut(|heard| heard.insert(page.browser.identifier(), Vec::new()));
+            true
+        }
+
+        /// The events kept since `listen`, oldest first; none kept after.
+        pub(crate) fn heard(&self, pane: PaneId) -> Vec<(String, serde_json::Value)> {
+            let Pages::Running(pages) = self else { return Vec::new() };
+            let Some(id) = pages.get(&pane).map(|page| page.browser.identifier()) else { return Vec::new() };
+            HEARD.with_borrow_mut(|heard| heard.remove(&id)).unwrap_or_default()
         }
 
         /// Where each page went since the last look.

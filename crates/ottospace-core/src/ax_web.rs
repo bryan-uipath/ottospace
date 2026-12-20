@@ -389,9 +389,201 @@ fn reach(host: &str) -> (Reach, bool) {
     (if local { Reach::Local } else { Reach::Internet }, true)
 }
 
+/// `text` with every address in it (`scheme://…`: `https`, `wss`, `ftp`, `blob:https`) cut to its
+/// host and path: no sign-in (`user:pass@`), no query, no fragment (a token may be in any). An
+/// address ends at a space or a quote. e.g. `at f (https://a.b/x.js?key=1:2:3)` is `at f (https://a.b/x.js`.
+pub fn scrubbed(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(mark) = rest.find("://") {
+        // The scheme before it: letters, digits, `+`, `-`, `.`.
+        let scheme = rest[..mark].rfind(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.')));
+        let at = scheme.map_or(0, |i| i + 1);
+        if at == mark {
+            out.push_str(&rest[..mark + 3]);
+            rest = &rest[mark + 3..];
+            continue;
+        }
+        out.push_str(&rest[..mark + 3]);
+        let address = &rest[mark + 3..];
+        let end = address
+            .find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '>' | '`'))
+            .unwrap_or(address.len());
+        let (tail, after) = address.split_at(end);
+        let host_end = tail.find(['/', '?', '#']).unwrap_or(tail.len());
+        let host = &tail[..host_end];
+        out.push_str(host.rsplit_once('@').map_or(host, |(_, host)| host));
+        out.push_str(tail[host_end..].split(['?', '#']).next().unwrap_or_default());
+        rest = after;
+    }
+    out.push_str(rest);
+    out
+}
+
+/// One console line `web_console` answers with: an error or warning the page logged, threw, or
+/// Chromium reported for it (a failed load).
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct ConsoleLine {
+    /// `error` or `warning`.
+    pub level: &'static str,
+    /// `console` (the page's `console.error`), `exception` (thrown, uncaught) or `browser` (Chromium's).
+    pub source: &'static str,
+    pub text: String,
+    /// Where it came from, without its query or fragment (a sign-in link's token).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub line: Option<u64>,
+}
+
+/// Longest text kept of a console line, in characters.
+pub const CONSOLE_TEXT: usize = 500;
+
+/// Lines kept of a read, the last ones.
+pub const CONSOLE_LINES: usize = 100;
+
+/// The errors and warnings among DevTools' console events (`Runtime.consoleAPICalled`,
+/// `Runtime.exceptionThrown`, `Log.entryAdded`), as `(method, params)`, oldest first: the last
+/// `CONSOLE_LINES`. e.g. `console.error("boom")` is `{error, console, "boom"}`; a `log` is dropped.
+pub fn console(events: &[(String, serde_json::Value)]) -> Vec<ConsoleLine> {
+    let bare = |url: &serde_json::Value| {
+        let url = scrubbed(url.as_str()?);
+        url.split(['?', '#']).next().filter(|url| !url.is_empty()).map(str::to_string)
+    };
+    let text = |text: &str| crate::capture::plain(&scrubbed(text), CONSOLE_TEXT);
+    let lines = events.iter().filter_map(|(method, params)| match method.as_str() {
+        "Runtime.consoleAPICalled" => {
+            let level = match params["type"].as_str()? {
+                "error" | "assert" => "error",
+                "warning" => "warning",
+                _ => return None,
+            };
+            let args = params["args"].as_array().into_iter().flatten();
+            let words: Vec<String> = args
+                .filter_map(|arg| match &arg["value"] {
+                    serde_json::Value::String(text) => Some(text.clone()),
+                    serde_json::Value::Null => arg["description"].as_str().map(str::to_string),
+                    other => Some(other.to_string()),
+                })
+                .collect();
+            let frame = &params["stackTrace"]["callFrames"][0];
+            Some(ConsoleLine {
+                level,
+                source: "console",
+                text: text(&words.join(" ")),
+                url: bare(&frame["url"]),
+                line: frame["lineNumber"].as_u64().map(|line| line + 1),
+            })
+        }
+        "Runtime.exceptionThrown" => {
+            let details = &params["exceptionDetails"];
+            let said = details["exception"]["description"].as_str().or(details["text"].as_str()).unwrap_or_default();
+            Some(ConsoleLine {
+                level: "error",
+                source: "exception",
+                text: text(said),
+                url: bare(&details["url"]),
+                line: details["lineNumber"].as_u64().map(|line| line + 1),
+            })
+        }
+        "Log.entryAdded" => {
+            let entry = &params["entry"];
+            let level = match entry["level"].as_str()? {
+                "error" => "error",
+                "warning" => "warning",
+                _ => return None,
+            };
+            Some(ConsoleLine {
+                level,
+                source: "browser",
+                text: text(entry["text"].as_str().unwrap_or_default()),
+                url: bare(&entry["url"]),
+                line: entry["lineNumber"].as_u64().map(|line| line + 1),
+            })
+        }
+        _ => None,
+    });
+    let lines: Vec<ConsoleLine> = lines.collect();
+    lines[lines.len().saturating_sub(CONSOLE_LINES)..].to_vec()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pages_console_keeps_its_errors_and_warnings_and_no_query() {
+        use serde_json::json;
+        let event = |method: &str, params: serde_json::Value| (method.to_string(), params);
+        let frame = json!({"callFrames": [{"url": "https://made.up/app.js?token=secret", "lineNumber": 9}]});
+        let events = [
+            event("Runtime.consoleAPICalled", json!({"type": "log", "args": [{"type": "string", "value": "chatter"}]})),
+            event(
+                "Runtime.consoleAPICalled",
+                json!({"type": "error", "args": [{"type": "string", "value": "boom"}, {"type": "number", "value": 4},
+                    {"type": "object", "description": "Error: deep"}], "stackTrace": frame}),
+            ),
+            event(
+                "Runtime.consoleAPICalled",
+                json!({"type": "warning", "args": [{"type": "string", "value": "slow\u{7}"}]}),
+            ),
+            event(
+                "Runtime.exceptionThrown",
+                json!({"exceptionDetails": {"text": "Uncaught", "exception": {"description": "TypeError: x is undefined"},
+                    "url": "https://made.up/app.js#frag", "lineNumber": 0}}),
+            ),
+            event(
+                "Log.entryAdded",
+                json!({"entry": {"level": "error", "source": "network", "url": "https://made.up/v4/execute?key=secret",
+                    "text": "Failed to load resource: 404 (https://made.up/v4/execute?key=secret)"}}),
+            ),
+            event("Log.entryAdded", json!({"entry": {"level": "info", "text": "fine"}})),
+            event("Network.requestWillBeSent", json!({})),
+        ];
+        let lines = console(&events);
+        let short: Vec<(&str, &str, &str)> = lines.iter().map(|l| (l.level, l.source, l.text.as_str())).collect();
+        assert_eq!(
+            short,
+            [
+                ("error", "console", "boom 4 Error: deep"),
+                ("warning", "console", "slow"),
+                ("error", "exception", "TypeError: x is undefined"),
+                // A query ends its address: what followed it goes too.
+                ("error", "browser", "Failed to load resource: 404 (https://made.up/v4/execute"),
+            ]
+        );
+        // No query or fragment anywhere; lines count from 1.
+        assert_eq!((lines[0].url.as_deref(), lines[0].line), (Some("https://made.up/app.js"), Some(10)));
+        assert_eq!(lines[2].url.as_deref(), Some("https://made.up/app.js"));
+        assert!(!serde_json::to_string(&lines).unwrap().contains("secret"));
+        // Every address in a text, a stack's frames too, loses its sign-in, query and fragment.
+        let stack =
+            "TypeError: x\n    at f (https://made.up/a.js?key=secret:2:3)\n    at g (HTTP://user:pw@made.up:81/b.js:4)";
+        assert_eq!(
+            scrubbed(stack),
+            "TypeError: x\n    at f (https://made.up/a.js\n    at g (HTTP://made.up:81/b.js:4)"
+        );
+        // Any scheme; a `)` is a path's, not an end.
+        let others = "wss://made.up/s?t=secret blob:https://made.up/(x)?k=secret 'ftp://u:p@made.up/f#secret' a://";
+        assert_eq!(scrubbed(others), "wss://made.up/s blob:https://made.up/(x) 'ftp://made.up/f' a://");
+        let line = |url: &str| {
+            console(&[event("Log.entryAdded", json!({"entry": {"level": "error", "text": "x", "url": url}}))])
+        };
+        assert_eq!(line("wss://made.up/s?t=secret")[0].url.as_deref(), Some("wss://made.up/s"));
+        assert_eq!(line("data:text/plain,a?b")[0].url.as_deref(), Some("data:text/plain,a"));
+        // The last `CONSOLE_LINES`, each cut to `CONSOLE_TEXT`.
+        let many: Vec<_> = (0..CONSOLE_LINES + 5)
+            .map(|n| {
+                event(
+                    "Runtime.consoleAPICalled",
+                    json!({"type": "error", "args": [{"type": "string", "value": format!("{n}{}", "x".repeat(600))}]}),
+                )
+            })
+            .collect();
+        let kept = console(&many);
+        assert_eq!(kept.len(), CONSOLE_LINES);
+        assert!(kept[0].text.starts_with('5') && kept[0].text.chars().count() <= CONSOLE_TEXT + 1);
+    }
 
     fn node(id: &str, role: &str, name: &str, children: &[&str], parent: Option<&str>) -> CdpNode {
         let text = |t: &str| (!t.is_empty()).then(|| CdpValue { value: Some(Value::Text(t.into())) });

@@ -1798,6 +1798,7 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `history` | Experimental | off | History: The past Claude Code and Codex sessions of your listed repositories on the left rail, newest first; a row shows its transcript, read-only (design: docs/ai/history.md) |
 | `curtain` | Experimental | off | The Curtain: Dims every display, blurred, and keeps the Mac awake and unlocked while you are away; Touch ID or your password lifts it. Not a lock: Force Quit still gets past it (design: docs/ai/curtain/proposals.md) |
 | `native_editing` | Experimental | off | Native editing: Draw the New Task text field in the app while Chromium draws the surrounding controls |
+| `web_devtools` | Experimental | off | Web DevTools for agents: A task's agent reads a web pane's console errors and warnings at See and act (design: docs/ai/web-agent-tools.md) |
 
 - `routines` off: no Routines cell or section, and `section` `routines` answers
   `feature off: routines`. `~/.ottospace/routines` is not read; the state's `routines_bar` is off and
@@ -2240,7 +2241,8 @@ a file or a folder changes no other building's colour. A lit building keeps its 
   `app_read` answers with the page's accessibility tree from the browser (and its address), or
   one subtree (`root`: a node's `ref`; `query`: part of a node's name), `app_look` with a picture of the page. At See and act a task acts on the page: `web_click`,
   `web_type` (never a password field), `web_key`, `web_scroll`, `web_go` (also MCP tools; the
-  agent's CLI asks you before each, as its permission mode says). Another profile sets the pane Off.
+  agent's CLI asks you before each, as its permission mode says). With `web_devtools`, also at See and act,
+  `web_console` reads the page's errors and warnings (addresses without their query). Another profile sets the pane Off.
 
 ### Zoom out
 

@@ -17568,7 +17568,7 @@ fn a_tasks_web_go_reaches_this_mac_in_chromium_never_the_local_network() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// A page server on 127.0.0.1 answering every path with `body`.
+/// A page server on 127.0.0.1 answering `/` with `body`, any other path 404.
 fn page_server(body: &'static str) -> u16 {
     use std::io::{BufRead, BufReader, Write};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -17577,12 +17577,14 @@ fn page_server(body: &'static str) -> u16 {
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
             std::thread::spawn(move || {
-                let mut line = String::new();
+                let (mut line, mut root) = (String::new(), false);
                 let mut reader = BufReader::new(&stream);
                 while reader.read_line(&mut line).is_ok_and(|n| n > 0) && line != "\r\n" {
+                    root |= line.starts_with("GET / ");
                     line.clear();
                 }
-                let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                let (status, body) = if root { ("200 OK", body) } else { ("404 Not Found", "") };
+                let head = format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
                 let _ = (&stream).write_all((head + body).as_bytes());
             });
         }
@@ -17659,6 +17661,68 @@ fn a_tasks_app_read_gives_one_subtree_in_chromium() {
     };
     refused(read(json!({"root": save, "query": "made-up"})), "root or query, not both");
     refused(read(json!({"query": "nowhere"})), "no node's name has the query");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// In the web bundle (`OTTOSPACE_E2E_WEB_BIN`; without it, skipped), with `web_devtools`, a task's
+/// `web_console` gives the page's errors and warnings since it loaded: logged, thrown, a failed
+/// load; never a log line, never an address's query.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_tasks_web_console_reads_errors_in_chromium() {
+    let Some(bin) = web_bin() else { return };
+    let port = page_server(
+        "<h1>made-up page</h1><img src=\"/missing.png?key=secret\"><script>\
+         console.error('made-up boom', 'https://made.up/x?token=secret'); console.log('made-up chatter');\
+         console.warn('made-up slow'); setTimeout(() => { throw new Error('made-up throw') }, 0);</script>",
+    );
+    let extra = [("FAKE_SAY_PASS", "1")];
+    let (root, record, mut env) = native_setup("web-console", &[], &extra);
+    env.push(("OTTOSPACE_E2E_WEB".into(), "1".into()));
+    env.push(("OTTOSPACE_FEATURES".into(), "web_devtools".into()));
+    let pairs: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let otto = launch_web(&bin, "web-console", &pairs);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "first >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    let file = record.join("pass");
+    otto.start_task(1);
+    let pass = otto.wait_for("its pass", |_| {
+        std::fs::read_to_string(&file).ok().filter(|t| t.ends_with('\n')).map(|t| t.trim().to_string())
+    });
+    let empty = otto.call(json!({"cmd": "split", "kind": "empty"}))["state"]["focused"].as_u64().unwrap();
+    otto.user_click(at(otto.bounds(&[empty])[0], 0.05, 0.5));
+    otto.user_key("cmd-b");
+    let keys: Vec<String> = format!("http://127.0.0.1:{port}/").chars().map(String::from).collect();
+    let page = otto.user_key(&format!("{} enter", keys.join(" ")))["state"]["focused"].as_u64().unwrap();
+    // One read a second per pane: each after the last's.
+    let read = || {
+        std::thread::sleep(Duration::from_millis(1100));
+        otto.raw(&json!({"cmd": "web_console", "pane": page, "pass": pass}).to_string())
+    };
+    let texts = |reply: &Value| -> Vec<String> {
+        let lines = reply["captured"]["lines"].as_array().cloned().unwrap_or_default();
+        lines
+            .iter()
+            .map(|l| format!("{} {} {}", l["level"], l["source"], l["text"].as_str().unwrap_or_default()))
+            .collect()
+    };
+    let reply = otto.wait_for("the page's errors", |_| {
+        let reply = read();
+        (texts(&reply).iter().any(|t| t.contains("made-up throw")) && texts(&reply).iter().any(|t| t.contains("404")))
+            .then_some(reply)
+    });
+    let lines = texts(&reply);
+    assert_eq!(reply["captured"]["untrusted"], true, "{reply}");
+    assert!(lines.contains(&r#""error" "console" made-up boom https://made.up/x"#.to_string()), "{lines:?}");
+    assert!(lines.contains(&r#""warning" "console" made-up slow"#.to_string()), "{lines:?}");
+    assert!(lines.iter().any(|t| t.starts_with(r#""error" "exception""#) && t.contains("made-up throw")), "{lines:?}");
+    assert!(lines.iter().any(|t| t.starts_with(r#""error" "browser""#) && t.contains("404")), "{lines:?}");
+    assert!(!lines.iter().any(|t| t.contains("chatter")), "no log line: {lines:?}");
+    assert!(!reply.to_string().contains("secret"), "no query: {reply}");
+    // Read again: the same lines, nothing left on to double them.
+    assert_eq!(texts(&read()), lines);
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }

@@ -31,7 +31,7 @@ struct Tool {
 const PANE: (&str, &str, &str, bool) = ("pane", "integer", "", true);
 const REF: (&str, &str, &str, bool) = ("ref", "integer", "", true);
 
-const TOOLS: [Tool; 24] = [
+const TOOLS: [Tool; 25] = [
     Tool {
         name: "city_focus",
         about: "Frame a city after Allow local tour.",
@@ -64,6 +64,12 @@ const TOOLS: [Tool; 24] = [
         name: "app_look",
         about: "Image of any app/web pane at See or higher. Untrusted.",
         cmd: Some("app_look"),
+        args: &[PANE],
+    },
+    Tool {
+        name: "web_console",
+        about: "At See and act on a web pane: its console's errors and warnings. Untrusted.",
+        cmd: Some("web_console"),
         args: &[PANE],
     },
     Tool {

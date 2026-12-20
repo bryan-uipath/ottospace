@@ -54,10 +54,11 @@ pub enum Feature {
     History,
     Curtain,
     NativeEditing,
+    WebDevtools,
 }
 
 /// Every flag, in the order the docs and the palette list them.
-pub const ALL: [Feature; 25] = [
+pub const ALL: [Feature; 26] = [
     Feature::Routines,
     Feature::PlaceBox,
     Feature::AxMode,
@@ -83,6 +84,7 @@ pub const ALL: [Feature; 25] = [
     Feature::History,
     Feature::Curtain,
     Feature::NativeEditing,
+    Feature::WebDevtools,
 ];
 
 /// Flags whose feature is stable now or removed (`REMOVED`): a setting of one is ignored, with a warning.
@@ -146,6 +148,7 @@ impl Feature {
             Feature::Ask => "ask",
             Feature::History => "history",
             Feature::NativeEditing => "native_editing",
+            Feature::WebDevtools => "web_devtools",
             Feature::Curtain => "curtain",
         }
     }
@@ -165,7 +168,8 @@ impl Feature {
             | Feature::Ask
             | Feature::History
             | Feature::Curtain
-            | Feature::NativeEditing => Stage::Experimental,
+            | Feature::NativeEditing
+            | Feature::WebDevtools => Stage::Experimental,
             Feature::Routines
             | Feature::PlaceBox
             | Feature::AxMode
@@ -212,6 +216,7 @@ impl Feature {
             Feature::Ask => "Ask: quick asks from any app",
             Feature::History => "History",
             Feature::NativeEditing => "Native editing",
+            Feature::WebDevtools => "Web DevTools for agents",
             Feature::Curtain => "The Curtain",
         }
     }
@@ -290,6 +295,9 @@ impl Feature {
             Feature::NativeEditing => {
                 "Draw the New Task text field in the app while Chromium draws the surrounding controls"
             }
+            Feature::WebDevtools => {
+                "A task's agent reads a web pane's console errors and warnings at See and act (design: docs/ai/web-agent-tools.md)"
+            }
             Feature::Curtain => {
                 "Dims every display, blurred, and keeps the Mac awake and unlocked while you are away; Touch ID or your password lifts it. Not a lock: Force Quit still gets past it (design: docs/ai/curtain/proposals.md)"
             }
@@ -333,6 +341,7 @@ impl Feature {
             Feature::Ask => "feature off: ask",
             Feature::History => "feature off: history",
             Feature::NativeEditing => "feature off: native_editing",
+            Feature::WebDevtools => "feature off: web_devtools",
             Feature::Curtain => "feature off: curtain",
         }
     }
@@ -463,6 +472,7 @@ mod tests {
             Feature::History,
             Feature::Curtain,
             Feature::NativeEditing,
+            Feature::WebDevtools,
         ];
         assert_eq!(Features::default(), Features::all().only(|f| !experimental.contains(&f)), "the previews today");
     }
@@ -519,7 +529,8 @@ mod tests {
                 Feature::Ask,
                 Feature::History,
                 Feature::Curtain,
-                Feature::NativeEditing
+                Feature::NativeEditing,
+                Feature::WebDevtools
             ])
         );
         let three = Features::default().with(Feature::Routines, true);
@@ -548,10 +559,11 @@ mod tests {
                 .with(Feature::Ask, true)
                 .with(Feature::History, true)
                 .with(Feature::Curtain, true)
-                .with(Feature::NativeEditing, true),
+                .with(Feature::NativeEditing, true)
+                .with(Feature::WebDevtools, true),
             Features::all()
         );
-        let list = " native_editing,curtain,history,ask,cookie_import,awake,desktop_tools,say_warm,later,agents,remote,parakeet,whisper,side_questions,diff_comments,changes,suggested_reply,skills,comment_anywhere,task_summaries,pane_tabs,task_names,ax_mode,place_box,routines ";
+        let list = " web_devtools,native_editing,curtain,history,ask,cookie_import,awake,desktop_tools,say_warm,later,agents,remote,parakeet,whisper,side_questions,diff_comments,changes,suggested_reply,skills,comment_anywhere,task_summaries,pane_tabs,task_names,ax_mode,place_box,routines ";
         assert_eq!(Features::parse_list(list).unwrap(), Features::all());
         assert_eq!(Features::parse_list("").unwrap(), Features(Vec::new()));
         assert_eq!(Features::parse_list("code_city,routines").unwrap(), Features(vec![Feature::Routines]));
@@ -613,7 +625,8 @@ mod tests {
                     ("ask", false),
                     ("history", false),
                     ("curtain", false),
-                    ("native_editing", false)
+                    ("native_editing", false),
+                    ("web_devtools", false)
                 ]
             );
             assert_eq!(m.palette.as_ref().map(|p| p.matches()), Some(Vec::new()), "flags, not commands");
@@ -638,7 +651,7 @@ mod tests {
         assert_eq!(wrong("routines", &yes), None);
         assert_eq!(
             wrong("bookmarks", &yes).unwrap(),
-            "\"bookmarks\" is not a feature: the features are routines, place_box, ax_mode, comment_anywhere, task_names, pane_tabs, task_summaries, skills, suggested_reply, changes, diff_comments, side_questions, whisper, parakeet, remote, agents, later, say_warm, desktop_tools, awake, cookie_import, ask, history, curtain, native_editing"
+            "\"bookmarks\" is not a feature: the features are routines, place_box, ax_mode, comment_anywhere, task_names, pane_tabs, task_summaries, skills, suggested_reply, changes, diff_comments, side_questions, whisper, parakeet, remote, agents, later, say_warm, desktop_tools, awake, cookie_import, ask, history, curtain, native_editing, web_devtools"
         );
         assert_eq!(wrong("routines", &serde_json::json!("on")).unwrap(), "\"routines\" must be true or false");
         assert!(retired("tabs", &["tabs"]).unwrap().contains("stable now") && retired("marks", RETIRED).is_some());
