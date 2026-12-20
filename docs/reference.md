@@ -2232,7 +2232,9 @@ a file or a folder changes no other building's colour. A lit building keeps its 
   header line in the level's colour. Any task's agent (its pass), in any workspace, may `app_read` its tree or
   `app_look` at its picture (a PNG at most 1600 px, 0600, in `materials/agent-<pid>-<task>-<word>/`,
   the last 10 kept, gone when the level goes below See and at the next start; none while the pane is live), at See or more, one read and one look a second; `ax_tree` is
-  `app_read`'s older name. Every use and refusal is a row in that task's conversation and a spoke
+  `app_read`'s older name. `pane_snapshot` is a picture of a pane of the asking task's own workspace,
+  in the same folder: a terminal drawn from its rows (on show or not, nothing drawn over it, a live
+  pass hidden, no row, as `capture`), an app or web pane as `app_look`. Every use and refusal is a row in that task's conversation and a spoke
   of the dial's Apps station. A level stays with its pane wherever it moves. At See and act a task
   presses a control (`app_press`) or sets a text field's value (`app_set`), by a `ref` of its last
   `app_read` of the pane, found again and checked first (same role, within 2 pt); never a password
@@ -2423,7 +2425,7 @@ Only the agent's own live turn can ask. A second request while a card waits is r
 The answer goes back to the caller. Ending the turn closes any unanswered card.
 
 `ottospace mcp` is a stdio MCP server over the same socket: read-only tools `workspace`,
-`app_read`, `app_look`, `capture`, `wait`, `task_brief`, `tasks` (the inbox, no snoozed or dismissed task: where each is, never its body or paths), `calendar` (your meetings: times, titles, places, busy/free; never a link, description, attendees or the feed), `settings` (your `settings.json`, without
+`app_read`, `app_look`, `capture`, `pane_snapshot`, `wait`, `task_brief`, `tasks` (the inbox, no snoozed or dismissed task: where each is, never its body or paths), `calendar` (your meetings: times, titles, places, busy/free; never a link, description, attendees or the feed), `settings` (your `settings.json`, without
 `calendar_ics`, `calendar_email`, `agent_commands` and `account_switch`, which it only names) and `guide` (also
 topic `settings`: the [Settings](#settings) table), and `settings_propose` (one key's new value and why, a card in Decisions; ↵ Apply writes it, N keeps the file as it is;
 only keys of how things look and group, listed in `settings`' `proposable`: never `features`,
