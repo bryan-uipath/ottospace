@@ -750,8 +750,9 @@ install_build() {
   if [ "$channel" = main ]; then note_new_commits "$was_commit" "$b_commit"; fi
   if [ "$kind" = lite ] && [ "$want_app" = 1 ]; then
     if [ "$owned" != 1 ]; then
-      if [ "$channel" = pr ]; then
-        say "A pull request build is signed ad hoc, a new identity to macOS: grant it Accessibility and Screen Recording after each install."
+      # By its signature, not its channel: a pull request's, or a release from before the certificate, is ad hoc.
+      if codesign -dv "$app" 2>&1 | grep -q '^Signature=adhoc'; then
+        say "This build is signed ad hoc, a new identity to macOS: grant it Accessibility and Screen Recording after each install."
       else
         say "Grant the app Accessibility and Screen Recording once: later builds of main and releases share its signature and keep them."
       fi

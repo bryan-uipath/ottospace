@@ -66,7 +66,7 @@ jobs:
       # certificate, after the build (no build code runs near the key). A pull request's
       # build stays ad hoc and never sees the secrets.
       - name: Sign
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' && github.repository == 'bryan-uipath/ottospace'
         env:
           OTTOSPACE_COMMIT: ${{ env.COMMIT }}
           MACOS_SIGN_P12: ${{ secrets.MACOS_SIGN_P12 }}
