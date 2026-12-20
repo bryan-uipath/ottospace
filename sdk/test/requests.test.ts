@@ -102,6 +102,7 @@ const CALLS: Array<(client: Client) => Promise<unknown>> = [
   (c) => c.taskSnooze({ id: 1 }),
   (c) => c.taskHold({ id: 1 }),
   (c) => c.taskDismiss({ id: 1 }),
+  (c) => c.taskRename({ id: 1, name: "Snooze focus" }),
   (c) => c.taskUndo(),
   (c) => c.taskList(),
   (c) => c.taskNew({ line: "fix zoom flicker #canvas >app @claude p1" }),

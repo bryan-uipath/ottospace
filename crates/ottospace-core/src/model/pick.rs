@@ -244,7 +244,7 @@ impl Model {
 
     /// No window came in time: a toast says so, and one that comes later stays outside.
     pub(super) fn new_window_late(&mut self, now: u64, effects: &mut Vec<Effect>) {
-        if let Some(wait) = self.new_window.take_if(|wait| wait.since + new_window::WAIT_MS <= now) {
+        if let Some(wait) = self.new_window.take_if(|wait| wait.since.saturating_add(new_window::WAIT_MS) <= now) {
             self.new_window_pick_ends();
             effects.push(Effect::Failed { text: new_window::late(&wait.app) });
         }

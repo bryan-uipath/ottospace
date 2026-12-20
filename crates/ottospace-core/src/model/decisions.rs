@@ -218,11 +218,18 @@ impl Model {
     /// The task ⌘J opens: the first under Needs you, in focus first; never a snoozed one, nor a
     /// run its routine's cap folds away in the view on show (`routines::OPEN_CAP`).
     pub fn next_task(&self) -> Option<TaskId> {
+        self.needs_you_after(None)
+    }
+
+    /// As `next_task`, but the one after task `after` (wrapping): ⌘J again moves down the stack.
+    pub(crate) fn needs_you_after(&self, after: Option<TaskId>) -> Option<TaskId> {
         let hidden = self.runs_hidden();
         let needs = |(group, task): &(crate::tasks::Group, &crate::tasks::Task)| {
             *group == crate::tasks::Group::NeedsYou && !self.snoozed(task.id) && !hidden.contains(&task.id)
         };
-        self.task_inbox().into_iter().find(needs).map(|(_, task)| task.id)
+        let ids: Vec<TaskId> = self.task_inbox().into_iter().filter(needs).map(|(_, task)| task.id).collect();
+        let at = after.and_then(|id| ids.iter().position(|&n| n == id)).map_or(0, |at| at + 1);
+        ids.get(at).or_else(|| ids.first()).copied()
     }
 
     /// Every card that needs the person, in order (`rank::order`): the agents' questions and the

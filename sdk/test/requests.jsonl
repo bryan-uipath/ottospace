@@ -56,6 +56,7 @@
 {"cmd":"task_snooze","id":1}
 {"cmd":"task_hold","id":1}
 {"cmd":"task_dismiss","id":1}
+{"cmd":"task_rename","id":1,"name":"Snooze focus"}
 {"cmd":"task_undo"}
 {"cmd":"task_list"}
 {"cmd":"task_new","line":"fix zoom flicker #canvas >app @claude p1"}

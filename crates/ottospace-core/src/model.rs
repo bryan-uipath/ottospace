@@ -1257,9 +1257,11 @@ pub enum Action {
         prs: Vec<crate::prs::Pr>,
         branches: Vec<crate::prs::Branch>,
     },
-    /// The user's click on a row's pull request: its link opens in the browser.
+    /// The user's click on a row's pull request: its link opens in a web pane, with `browser` (⌘)
+    /// the browser.
     PrOpen {
         path: String,
+        browser: bool,
     },
     /// The user's choice of web pane `pane`'s profile in its header (none: the default; a new
     /// name makes one). Its page opens again there.
@@ -1426,6 +1428,12 @@ pub enum Action {
     /// Take a task out of the inbox. It goes on running.
     TaskDismiss {
         id: TaskId,
+    },
+    /// Name task `id` at once, as typed in its row (`task_rename`): an agent's rename, e.g. said
+    /// by voice. Empty: its title again.
+    TaskName {
+        id: TaskId,
+        name: String,
     },
     /// Take back the last snooze, hold or dismiss.
     TaskUndo,
@@ -3874,6 +3882,7 @@ impl Action {
             | Action::TaskSnooze { .. }
             | Action::TaskHold { .. }
             | Action::TaskDismiss { .. }
+            | Action::TaskName { .. }
             | Action::TaskUndo
             | Action::TaskGo { .. }
             | Action::SpaceSelect { .. }
@@ -4649,6 +4658,7 @@ impl Action {
             | Action::TaskSnooze { .. }
             | Action::TaskHold { .. }
             | Action::TaskDismiss { .. }
+            | Action::TaskName { .. }
             | Action::TaskUndo
             | Action::RowSnooze { .. }
             | Action::RowHold { .. }
@@ -8587,10 +8597,12 @@ impl Model {
                     self.prs.push((repo, prs, branches));
                 }
             }
-            Action::PrOpen { path } => {
+            Action::PrOpen { path, browser } => {
                 let pr = self.checkout_pr(&path).or_else(|| self.checkout_merged(&path));
-                if let Some(url) = pr.and_then(crate::prs::Pr::link) {
-                    effects.push(Effect::OpenPr { url: url.to_string() });
+                match pr.and_then(crate::prs::Pr::link).map(str::to_string) {
+                    Some(url) if browser => effects.push(Effect::OpenPr { url }),
+                    Some(url) => self.link_open(url, None, false, effects),
+                    None => {}
                 }
             }
             Action::WebNew { axis } => self.web_new(axis, effects),
@@ -8712,6 +8724,7 @@ impl Model {
             Action::TaskSnooze { id, until } => self.tasks.snooze(id, until),
             Action::TaskHold { id } => self.tasks.hold(id),
             Action::TaskDismiss { id } => self.dismiss(id, None, effects),
+            Action::TaskName { id, name } => self.task_rename(id, &name),
             Action::TaskUndo => self.later_undo(),
             Action::RowSnooze { id, until } => self.row_move(id, Moved::Snoozed, |tasks| tasks.snooze(id, until)),
             Action::RowHold { id } => self.row_move(id, Moved::Held, |tasks| tasks.hold(id)),
@@ -8747,7 +8760,9 @@ impl Model {
             }
             // ⌘J: the next task's conversation; the tab stays.
             Action::TaskGo { id: None } if self.by_user => {
-                if let Some(id) = self.next_task() {
+                // The one after the task on show (the open drawer's, else the tab's): ⌘J again moves on.
+                let talk = self.talk.as_ref().filter(|t| t.open).and_then(|t| t.task.task());
+                if let Some(id) = self.needs_you_after(talk.or_else(|| self.tab_task())) {
                     self.talk_to(Subject::Task(id), false, effects);
                 } else {
                     // No task needs you: the first terminal session that does, in its pane, else its conversation.
@@ -13074,7 +13089,7 @@ impl Model {
             || self.workbooks.due(now)
             || self.finish.offer.as_ref().is_some_and(|offer| offer.until <= now)
             || self.calendar.due(now)
-            || self.new_window.as_ref().is_some_and(|wait| wait.since + crate::new_window::WAIT_MS <= now)
+            || self.new_window.as_ref().is_some_and(|wait| wait.since.saturating_add(crate::new_window::WAIT_MS) <= now)
             || self.filed.next_due().is_some_and(|at| at <= now)
             || self.hold_ends().any(|at| at <= now)
             || (self.features.on(Feature::Routines) && !self.routines.due(now).is_empty())
@@ -13102,7 +13117,7 @@ impl Model {
         let comments = self.comments_discarded.iter().map(|gone| gone.until).min();
         let clip = self.clip.as_ref().map(|clip| clip.at.saturating_add(crate::clip::NOTICE_MS));
         let done = self.finish.offer.as_ref().map(|offer| offer.until);
-        let window = self.new_window.as_ref().map(|wait| wait.since + crate::new_window::WAIT_MS);
+        let window = self.new_window.as_ref().map(|wait| wait.since.saturating_add(crate::new_window::WAIT_MS));
         let filed = self.filed.next_due();
         let hold = self.hold_ends().min();
         let routine = self.routines.next_due().filter(|_| self.features.on(Feature::Routines));
@@ -16008,6 +16023,7 @@ mod tests {
         Action::TaskSnooze { .. },
         Action::TaskHold { .. },
         Action::TaskDismiss { .. },
+        Action::TaskName { .. },
         Action::TaskUndo,
         Action::RowSnooze { .. },
         Action::RowHold { .. },
@@ -16536,7 +16552,7 @@ mod tests {
             Action::SetPrs { repo: text(), prs: Vec::new(), branches: Vec::new() },
             Action::SetHeads { heads: Vec::new(), at: 0, calm: false },
             Action::CitySmall { panes: vec![1] },
-            Action::PrOpen { path: text() },
+            Action::PrOpen { path: text(), browser: false },
             Action::WebProfile { pane: 1, profile: Some(text()) },
             Action::CookieImportOpen { pane: 1 },
             Action::CookieImportListed { id: 1, sources: Vec::new(), source: 0, sites: vec![text()], pane_site: None },
@@ -16589,6 +16605,7 @@ mod tests {
             Action::TaskSnooze { id: 1, until: 0 },
             Action::TaskHold { id: 1 },
             Action::TaskDismiss { id: 1 },
+            Action::TaskName { id: 1, name: "n".into() },
             Action::TaskUndo,
             Action::TaskGo { id: None },
             Action::TabPlace { tab: None, at: TabAt::End(Owner::Home) },
@@ -26218,9 +26235,14 @@ mod tests {
         m.update(set.sent_by(Origin::System));
         assert_eq!(m.checkout_pr("/code/app-2").map(|pr| pr.number), Some(7));
         assert_eq!(m.checkout_pr("/code/elsewhere"), None);
-        let open = |path: &str| Action::PrOpen { path: path.into() };
+        let open = |path: &str| Action::PrOpen { path: path.into(), browser: true };
         assert_eq!(m.refusal(&open("/code/app-2"), Origin::Socket), Some(crate::prs::USERS_ALONE));
         assert_eq!(m.update(open("/code/app-2")), [Effect::OpenPr { url: "https://github.com/o/app/pull/7".into() }]);
+        // A plain click: a web pane on it, not the browser.
+        let pane = m.update(Action::PrOpen { path: "/code/app-2".into(), browser: false });
+        assert!(!pane.iter().any(|e| matches!(e, Effect::OpenPr { .. } | Effect::OpenWeb { .. })), "{pane:?}");
+        let web = Kind::Web { url: "https://github.com/o/app/pull/7".into(), profile: None };
+        assert!(m.panes.iter().any(|p| p.kind == web));
         // A link that is not a plain GitHub pull request's never opens.
         assert_eq!(m.update(open("/code/app")), []);
         // Switched to another branch since the read: not that pull request's row any more.
@@ -26262,7 +26284,7 @@ mod tests {
         // Merged, none open: its row's mark, and the user's click opens it.
         m.update(read(Vec::new(), vec![pr(5, "MERGED")]).sent_by(Origin::System));
         assert_eq!(m.checkout_merged("/code/app-2").map(|pr| pr.number), Some(5));
-        let open = Action::PrOpen { path: "/code/app-2".into() };
+        let open = Action::PrOpen { path: "/code/app-2".into(), browser: true };
         assert_eq!(m.update(open.clone()), [Effect::OpenPr { url: "https://github.com/o/app/pull/5".into() }]);
         // A new one open on the branch: that one is the row's, and none merged.
         m.update(read(vec![pr(9, "OPEN")], vec![pr(5, "MERGED"), pr(9, "OPEN")]).sent_by(Origin::System));

@@ -1710,14 +1710,14 @@ impl Workspace {
             Ask::Menu(n) => self.row_menu_choose(Some(n), window, cx),
             // The new-task box's (`task_box`): a conversation's view has none.
             Ask::Open | Ask::More(_) | Ask::Worktree | Ask::Tool(_) | Ask::Chip(_) => {}
+            Ask::Pr { browser } => {
+                if let Some(path) = self.chat_checkout(subject) {
+                    self.dispatch(Action::PrOpen { path, browser }, Origin::User, window, cx);
+                }
+            }
             Ask::Head(id) => match id.as_str() {
                 "talk-wide" => self.drawer_pull(window, cx),
                 "talk-close" => self.drawer_toggle(window, cx),
-                "talk-pr" => {
-                    if let Some(path) = self.chat_checkout(subject) {
-                        self.dispatch(Action::PrOpen { path }, Origin::User, window, cx);
-                    }
-                }
                 name => {
                     // A face, `+n` or a list row: the keyboard to the drawer first (Esc goes back), as natively.
                     if name == "faces-more" || name.starts_with("face:") || name.starts_with("switch:") {

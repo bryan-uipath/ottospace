@@ -4163,6 +4163,7 @@ impl Workspace {
                 | Request::TaskSnooze { id, .. }
                 | Request::TaskHold { id }
                 | Request::TaskDismiss { id }
+                | Request::TaskRename { id, .. }
                     if self.model.tasks.get(id).is_none() =>
                 {
                     failure = Some(format!("no task {id}"));
@@ -4174,6 +4175,14 @@ impl Workspace {
                 }
                 Request::TaskHold { id } => Some(Action::TaskHold { id }),
                 Request::TaskDismiss { id } => Some(Action::TaskDismiss { id }),
+                // Any task's agent may rename any task (the user's spoken ask names another); a dead pass none.
+                Request::TaskRename { id, name } => match self.caller(pass.as_ref()) {
+                    Caller::Unknown => {
+                        failure = Some("this pass is no running agent's: no task renamed".into());
+                        None
+                    }
+                    Caller::Anyone | Caller::Task(_) => Some(Action::TaskName { id, name }),
+                },
                 Request::TaskList => {
                     self.dispatch(Action::Tick { now: now_ms() }, Origin::Socket, window, cx);
                     let _ = reply.send(serde_json::json!({ "ok": true, "inbox": self.inbox() }).to_string());
@@ -4990,9 +4999,19 @@ impl Workspace {
 
     /// The inbox as JSON rows: each task with the group it is listed under.
     fn inbox(&self) -> Vec<serde_json::Value> {
+        let named = self.on(Feature::TaskNames);
         let row = |(group, task): (Group, &Task)| {
             let mut row = serde_json::json!(task);
             row["group"] = serde_json::json!(group);
+            // `name`: as drawn. A summarizer's name the row does not show (`task_names` off) is left out.
+            let shown = task.shown_name(named);
+            if shown == task.title {
+                if let Some(row) = row.as_object_mut() {
+                    row.remove("name");
+                }
+            } else {
+                row["name"] = serde_json::json!(shown);
+            }
             row
         };
         self.model.task_inbox().into_iter().map(row).collect()
@@ -7191,12 +7210,12 @@ impl Workspace {
             return;
         }
         let Some(at) = self.cell_under(id, event.position) else { return };
-        // ⌘-click on a link: the browser, if the core says so (the user's click, a web page).
-        // ⌘⇧-click: a pane beside.
+        // ⌘-click on a link: a pane beside, if the core says so (the user's click, a web page).
+        // ⌘⇧-click: the browser.
         if event.modifiers.platform
             && let Some(link) = self.terminals.get(&id).and_then(|terminal| terminal.link_at(at))
         {
-            let browser = !event.modifiers.shift;
+            let browser = event.modifiers.shift;
             self.dispatch(Action::LinkOpen { url: link.url, pane: Some(id), browser }, self.input, window, cx);
             // A page's pane took focus: the pane's own click would take it back.
             if self.model.focused != Some(id) {
@@ -9440,9 +9459,10 @@ impl Workspace {
             .children(sign.map(|sign| div().text_size(px(9.)).text_color(rgb(color)).child(sign)))
             .child(self.controls.mark(format!("{of}:{path}")))
             .tooltip(move |_, cx| AnyView::from(cx.new(|_| progress::PrCard(card.clone(), color))))
-            .on_click(cx.listener(move |this, _, window, cx| {
+            .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
                 cx.stop_propagation(); // not a click on the row
-                this.dispatch(Action::PrOpen { path: path.clone() }, this.input, window, cx);
+                let browser = e.modifiers().platform;
+                this.dispatch(Action::PrOpen { path: path.clone(), browser }, this.input, window, cx);
             }));
         Some((marker, width))
     }
@@ -9470,9 +9490,10 @@ impl Workspace {
             .child(number)
             .child(self.controls.mark(format!("{of}:{path}")))
             .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone().into()))))
-            .on_click(cx.listener(move |this, _, window, cx| {
+            .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
                 cx.stop_propagation(); // not a click on the row
-                this.dispatch(Action::PrOpen { path: path.clone() }, this.input, window, cx);
+                let browser = e.modifiers().platform;
+                this.dispatch(Action::PrOpen { path: path.clone(), browser }, this.input, window, cx);
             }));
         Some((marker, width))
     }

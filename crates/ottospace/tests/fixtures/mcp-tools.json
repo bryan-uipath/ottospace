@@ -440,6 +440,30 @@
       }
     },
     {
+      "name": "task_rename",
+      "description": "Rename a task as the user asked. Empty: its title.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string",
+            "description": "max 40 chars"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false
+      }
+    },
+    {
       "name": "task_new",
       "description": "File an unstarted follow-up task in the inbox. Tags: #project >repo @agent $skill /path p1..p9.",
       "inputSchema": {

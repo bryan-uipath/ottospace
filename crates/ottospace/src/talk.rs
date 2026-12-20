@@ -462,7 +462,7 @@ impl Workspace {
             ("talk", link) => link
                 .strip_prefix("brief-link:")
                 .and_then(|n| n.parse().ok())
-                .and_then(|n| brief(ottospace_core::summary::Act::Open(n))),
+                .and_then(|n| brief(ottospace_core::summary::Act::Open { n, browser: false })),
             _ => None,
         };
         if let Some(action) = briefed {
@@ -495,7 +495,7 @@ impl Workspace {
             ("talk", "dial" | "dial-marker", _) => Action::DialToggle,
             // The page header's pull request (`chat_page`): the native one's id names its checkout.
             ("talk", "talk-pr", _) => match shown.as_ref().and_then(|subject| self.chat_checkout(subject)) {
-                Some(path) => Action::PrOpen { path },
+                Some(path) => Action::PrOpen { path, browser: false },
                 None => return true,
             },
             ("talk", "talk-wide", _) => Action::TalkWide,
