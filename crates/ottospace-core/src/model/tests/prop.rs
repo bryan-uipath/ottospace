@@ -4908,8 +4908,8 @@ fn check(m: &Model) -> Result<(), String> {
             MenuOf::Link(..) => !items.is_empty(),
             MenuOf::ReposAdd => m.sidebar() == Some(Section::Repos) && !m.repo_dirs.fixed,
             MenuOf::RailTools => m.rail_folded() && !items.is_empty(),
-            // A space of the row with two tasks or more to pick.
-            MenuOf::SpaceTasks(of) => m.shown_spaces().iter().any(|space| space.of == *of) && items.len() > 1,
+            // The selected space, with two tasks or more to pick.
+            MenuOf::SpaceTasks(of) => of == m.space() && items.len() > 1,
             MenuOf::Back => !items.is_empty(),
             MenuOf::ChangesBase | MenuOf::ChangesPr => {
                 m.sidebar() == Some(Section::Changes) && m.changes_root().is_some()

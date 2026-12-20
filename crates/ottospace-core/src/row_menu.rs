@@ -495,10 +495,8 @@ impl Model {
             MenuOf::ReposAdd => self.sidebar() == Some(crate::model::Section::Repos) && !self.repo_dirs.fixed,
             MenuOf::RailTools => self.rail_folded(),
             MenuOf::Awake => self.features.on(crate::features::Feature::Awake),
-            // Two tasks or more: one has nothing to pick.
-            MenuOf::SpaceTasks(of) => {
-                self.shown_spaces().iter().any(|space| space.of == *of) && self.space_picks(of).len() > 1
-            }
+            // The selected space's, as the shell draws it; two tasks or more: one has nothing to pick.
+            MenuOf::SpaceTasks(of) => of == self.space() && self.space_picks(of).len() > 1,
             MenuOf::ChangesBase | MenuOf::ChangesPr => {
                 self.sidebar() == Some(Section::Changes) && self.changes_root().is_some()
             }
@@ -601,11 +599,10 @@ impl Model {
             }
             (MenuOf::ChangesPr, Item::Pr(number)) => return Some(Action::ChangesPr { number: Some(*number) }),
             (MenuOf::Awake, Item::Awake(pick)) => return Some(self.awake.action(*pick, at)),
-            // In front, as the rail's click; another space's: it is shown too, as a task's row.
-            (MenuOf::SpaceTasks(of), Item::Task(id)) if of == self.space() => {
+            // In front, as the rail's click: the picker is the selected space's only (`menu_there`).
+            (MenuOf::SpaceTasks(_), Item::Task(id)) => {
                 return Some(Action::RailSelect { item: crate::model::rail::RailItem::Task { id: *id } });
             }
-            (MenuOf::SpaceTasks(_), Item::Task(id)) => return Some(Action::TaskGo { id: Some(*id) }),
             (MenuOf::Back, Item::Back(at)) => return Some(Action::SpaceHistory { steps: -i32::from(*at) - 1 }),
             (_, Item::FromGitHub) => return Some(Action::CloneOpen),
             (_, Item::Tool(section)) => return Some(Action::ToggleSection { section: *section }),
@@ -817,6 +814,27 @@ mod tests {
         m.update(Action::TaskDone { id: 3 });
         m.update(Action::RowMenu { row: MenuOf::SpaceTasks(of), dots: DOTS, keys: true });
         assert!(m.row_menu.is_none(), "one task: nothing to pick");
+    }
+
+    /// The `▾` is drawn on the selected space only (#1154): another space's picker never opens,
+    /// and one open closes when its space leaves the front.
+    #[test]
+    fn a_spaces_tasks_menu_is_the_selected_spaces_only() {
+        let mut m = Model::default();
+        m.update(Action::Split { axis: Right, kind: Kind::Terminal });
+        for title in ["one", "two"] {
+            m.update(Action::OpenCompose { text: title.into() });
+            m.update(Action::ComposeSubmit { open: true });
+        }
+        let of = m.space().clone();
+        m.update(Action::RowMenu { row: MenuOf::SpaceTasks(of.clone()), dots: DOTS, keys: true });
+        assert!(m.row_menu.is_some());
+        m.update(Action::WorkbookNew { uid: UID.into() });
+        assert_ne!(m.space(), &of);
+        assert!(m.shown_spaces().iter().any(|space| space.of == of), "still on the row");
+        assert!(m.row_menu.is_none(), "its space left the front: closed");
+        m.update(Action::RowMenu { row: MenuOf::SpaceTasks(of), dots: DOTS, keys: true });
+        assert!(m.row_menu.is_none(), "not the selected space: no picker");
     }
 
     /// One workspace, "Workspace 2", on the top row.
