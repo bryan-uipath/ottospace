@@ -17,7 +17,6 @@ const TIMEOUT: Duration = Duration::from_secs(40);
 
 /// The flags a test that needs a feature behind one names: off by default, as for the user.
 const CHANGES: (&str, &str) = ("OTTOSPACE_FEATURES", "changes");
-const DIFF_COMMENTS: (&str, &str) = ("OTTOSPACE_FEATURES", "diff_comments");
 const SIDE_QUESTIONS: (&str, &str) = ("OTTOSPACE_FEATURES", "side_questions");
 const LATER: (&str, &str) = ("OTTOSPACE_FEATURES", "later");
 const AWAKE: (&str, &str) = ("OTTOSPACE_FEATURES", "awake");
@@ -7086,7 +7085,7 @@ fn the_agents_sections_plus_and_pen_open_the_box_for_an_agents_draft() {
         ("OTTOSPACE_HOME", home.to_str().unwrap()),
         ("FAKE_DIR", record.to_str().unwrap()),
         ("FAKE_FIXTURES", fixtures.to_str().unwrap()),
-        ("OTTOSPACE_FEATURES", "agents,diff_comments"),
+        ("OTTOSPACE_FEATURES", "agents"),
     ];
     let otto = Otto::launch_with("agents-draft", &env);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
@@ -24920,9 +24919,8 @@ fn line_count(path: &Path) -> u64 {
     std::fs::read_to_string(path).unwrap().lines().count() as u64
 }
 
-/// Diff comments (`diff_comments`): in a file's viewer `V` selects a line and moves extend it, `c`
-/// writes a comment there (drawn, its words never in the state), `]n` and `[n` select each again,
-/// `dc` deletes one. Off, `V` is no viewer's key.
+/// Diff comments: in a file's viewer `V` selects a line and moves extend it, `c` writes a comment
+/// there (drawn, its words never in the state), `]n` and `[n` select each again, `dc` deletes one.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn v_selects_a_viewers_lines_c_comments_on_them_and_bracket_n_goes_between() {
@@ -24932,7 +24930,7 @@ fn v_selects_a_viewers_lines_c_comments_on_them_and_bracket_n_goes_between() {
     let lines: Vec<String> = (1..=80).map(|n| format!("made-up line {n}")).collect();
     std::fs::write(&file, lines.join("\n") + "\n").unwrap();
     let path = file.to_str().unwrap();
-    let otto = Otto::launch_with("diff-comments", &[DIFF_COMMENTS]);
+    let otto = Otto::launch("diff-comments");
     otto.call(json!({"cmd": "split"}));
     otto.call(json!({"cmd": "open_file", "path": path}));
     viewer_read(&otto, 2, 80);
@@ -24955,13 +24953,6 @@ fn v_selects_a_viewers_lines_c_comments_on_them_and_bracket_n_goes_between() {
     let reply = otto.user_key("d c");
     assert_eq!(reply["state"]["diff_comments"], json!([{"id": 1, "diff": false, "rows": [2, 5], "outdated": false}]));
     assert!(!otto.call(json!({"cmd": "state"})).to_string().contains("SECRET"), "a comment's words in the state");
-    drop(otto);
-    // Off: `V` is no viewer's key.
-    let otto = Otto::launch("diff-comments-off");
-    otto.call(json!({"cmd": "split"}));
-    otto.call(json!({"cmd": "open_file", "path": path}));
-    viewer_read(&otto, 2, 80);
-    assert_eq!(view(&otto.user_key("shift-v"), 2)["select"], Value::Null);
 }
 
 /// Diff comments' tray: × discards them all and Undo brings them back; ⌘↵ with no agent puts them
@@ -24974,7 +24965,7 @@ fn the_comment_tray_discards_with_undo_and_cmd_enter_sends_them_as_one() {
     let file = dir.join("lib.rs");
     let lines: Vec<String> = (1..=40).map(|n| format!("made-up line {n}")).collect();
     std::fs::write(&file, lines.join("\n") + "\n").unwrap();
-    let otto = Otto::launch_with("comment-tray", &[DIFF_COMMENTS]);
+    let otto = Otto::launch("comment-tray");
     otto.call(json!({"cmd": "split"}));
     otto.call(json!({"cmd": "open_file", "path": file.to_str().unwrap()}));
     viewer_read(&otto, 2, 40);

@@ -3,7 +3,6 @@
 //! read (`ViewerRead`) and drew (`ViewerScrolled`); never its text. See `docs/ai/file-viewer.md`.
 
 use super::{Effect, Kind, Mode, Model, PaneId};
-use crate::features::Feature;
 use crate::layout::Axis;
 use crate::viewer::{self, Lines, Read, RoutineTabs, Shows, Viewer};
 use crate::vim::{self, Press};
@@ -43,9 +42,7 @@ impl Model {
                 || (view.diff && (matches!(key, "]" | "[") || (matches!(key, "c" | "f") && view.bracket.is_some())))
                 // Comments': `V`, a selection's keys, `]n`, `[n`.
                 || self.viewer_comment_takes(view, key)
-                || (self.features.on(Feature::DiffComments)
-                    && view.selectable()
-                    && (matches!(key, "]" | "[") || (key == "n" && view.bracket.is_some())))
+                || (view.selectable() && (matches!(key, "]" | "[") || (key == "n" && view.bracket.is_some())))
         })
     }
 
@@ -332,7 +329,6 @@ impl Model {
     /// A key in the focused viewer: a count, a move (`10j`, `3G`), a diff's `]c` or `[c`, or ⌃G.
     pub(super) fn viewer_key(&mut self, key: &str, effects: &mut Vec<Effect>) {
         let Some(id) = self.keyboard_viewer() else { return };
-        let comments = self.features.on(Feature::DiffComments);
         let Some(view) = self.viewers.get_mut(&id) else { return };
         // A routine's viewer: Tab, its other tab.
         if key == "tab" && view.routine.is_some() {
@@ -340,14 +336,14 @@ impl Model {
         }
         // `d` waits for `c` alone: any other key drops it.
         view.delete &= key == "c";
-        if view.diff || (comments && view.selectable()) {
+        if view.diff || view.selectable() {
             match (view.bracket.take(), key) {
                 (None, "]" | "[") => {
                     (view.bracket, view.pending) = (Some(key == "]"), vim::Keys::default());
                     return;
                 }
                 // The next or previous comment, selected.
-                (Some(forward), "n") if comments => {
+                (Some(forward), "n") => {
                     effects.extend(self.comment_step(id, forward));
                     return;
                 }
@@ -390,7 +386,7 @@ impl Model {
                 _ => {}
             }
         }
-        if comments && let Some(more) = self.viewer_comment_key(id, key) {
+        if let Some(more) = self.viewer_comment_key(id, key) {
             effects.extend(more);
             return;
         }
