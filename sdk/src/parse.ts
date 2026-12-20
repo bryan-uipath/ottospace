@@ -91,6 +91,7 @@ import type {
   Comment,
   AppLookReply,
   WebActReply,
+  AppActReply,
   WebConsoleReply,
   WebWaitReply,
   WebProfile,
@@ -4097,6 +4098,15 @@ export function appReadReply(value: unknown): AppReadReply {
       ...(captured.url !== undefined ? { url: str(captured.url, "captured.url") } : {}),
     },
   };
+}
+
+export function appActReply(value: unknown): AppActReply {
+  const o = fields(value, "reply");
+  const done = str(o.done, "done");
+  if (done !== "press" && done !== "set") {
+    throw wrong("done", "an act", done);
+  }
+  return { ok: true, pane: num(o.pane, "pane"), task: num(o.task, "task"), done };
 }
 
 export function webActReply(value: unknown): WebActReply {

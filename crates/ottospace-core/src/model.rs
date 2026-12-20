@@ -18761,6 +18761,31 @@ mod tests {
         assert_eq!(level(&m, unpicked), Some(Level::See), "the new default");
     }
 
+    /// At See and act a task presses an app pane's controls and sets its fields, never under the
+    /// user's hands: not while they are in the pane, nor while their sneak labels it.
+    #[test]
+    fn agent_mode_acts_on_an_app_pane_only_at_act_and_never_under_the_users_hands() {
+        use crate::agent_mode::{AppUse, Level, NOT_A_PAGE};
+        let mut m = Model::default();
+        m.update(Action::Open { kind: app(1), axis: Right, beside: None });
+        let slack = m.focused.unwrap_or_default();
+        let task = add_task(&mut m, "reply to Sam", State::Running);
+        let act = |m: &Model, what| m.app_access(slack, Caller::Task(task), what, 0);
+        assert_eq!((act(&m, AppUse::Press), act(&m, AppUse::Set)), (Ok(task), Ok(task)));
+        assert_eq!(act(&m, AppUse::Click), Err(NOT_A_PAGE.into()), "a page's act is not an app's");
+        m.update(Action::Enter { pane: slack });
+        assert!(act(&m, AppUse::Press).is_err_and(|why| why.contains("the user is in pane")));
+        assert_eq!(act(&m, AppUse::Read), Ok(task), "a read still is");
+        m.live = None;
+        let labels = crate::sneak_apps::AppLabels { pane: slack, controls: 1, found: 1 };
+        m.sneak =
+            Some(crate::sneak::Sneak { targets: vec![], typed: String::new(), hid_overlay: false, app: Some(labels) });
+        assert!(act(&m, AppUse::Set).is_err_and(|why| why.contains("sneak labels")));
+        m.sneak = None;
+        m.update(Action::AgentLevel { pane: Some(slack), level: Level::See });
+        assert!(act(&m, AppUse::Press).is_err_and(|why| why.contains("is at See")));
+    }
+
     /// A web profile's `agents` caps its panes' grants; `workspace` names only the profiles not at
     /// `off`, and the `settings` request withholds the rules.
     #[test]
@@ -18853,11 +18878,11 @@ mod tests {
         let mail = m.focused.unwrap_or_default();
         assert_eq!(
             m.app_access(mail, Caller::Task(task), AppUse::Click, 9_000),
-            Err(crate::agent_mode::APPS_SEEN_ONLY.into())
+            Err(crate::agent_mode::NOT_A_PAGE.into())
         );
         m.update(Action::AgentLevel { pane: Some(mail), level: Level::Act });
         let console = m.app_access(mail, Caller::Task(task), AppUse::Console, 9_000);
-        assert_eq!(console, Err(crate::agent_mode::APPS_SEEN_ONLY.into()), "an app has no console");
+        assert_eq!(console, Err(crate::agent_mode::NOT_A_PAGE.into()), "an app has no console");
         m.update(Action::AgentLevel { pane: Some(page), level: Level::Act });
         assert_eq!(m.app_access(page, Caller::Task(task), AppUse::Console, 9_000), Ok(task));
         m.update(Action::SetFeatures { features: m.features.clone().with(Feature::WebDevtools, false) });
@@ -18874,6 +18899,10 @@ mod tests {
             Err(crate::agent_mode::WAITS_ON_PAGES.into())
         );
         m.update(Action::AgentLevel { pane: Some(page), level: Level::Act });
+        assert_eq!(
+            m.app_access(page, Caller::Task(task), AppUse::Press, 9_000),
+            Err(crate::agent_mode::NOT_AN_APP.into())
+        );
         // Another profile is other logins: Off, until the user picks a level again.
         m.update(Action::WebProfile { pane: page, profile: Some("work".into()) });
         assert_eq!(m.agent.panes.get(&page).map(|g| g.level), Some(Level::Off));

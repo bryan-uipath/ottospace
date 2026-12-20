@@ -50,7 +50,7 @@ Decided, and built:
   pane) and its MEDIUM one (a persisted grant only offered), below: both were judged against a
   per-task grant the owner no longer wants. An agent could already write the `agent_mode` default
   in `settings.json`.
-- **See and act** still grants only what See does: presses are stage (c).
+- **See and act** grants presses and values since stage (c) (2026-12-19), below.
 
 ## Decided by the owner (2026-11-16)
 
@@ -202,8 +202,8 @@ A small script printed the variable and tried to connect.
 - **On screen.** The robot in an app pane's header (`agent:<pane>`): glyph, `Off`/`See`/`Act`, caret;
   muted at Off, dimmed with no task, the app's blue at See, amber at Act; the pane's header line
   (`theme::focus_line`'s) in the level's colour at See and at Act. A click, ⌘⌃V, the palette (Agent Mode…, Agent Mode: Off / See / See and Act) or a label
-  (`agent:<pane>`, `agent-item:<n>`). See and act's item says "Pressing controls comes later": it grants
-  what See does. Every use and refusal is a row in the task's conversation (`Notice::AppUsed`) and a
+  (`agent:<pane>`, `agent-item:<n>`). See and act's item says what it adds: "A task may also press its
+  controls and set its text fields" (stage (c)). Every use and refusal is a row in the task's conversation (`Notice::AppUsed`) and a
   use of the dial's twelfth station, Apps. Not yet: the pulse while a read runs, the tip's "read 4 s
   ago", a row for a terminal-view conversation (it has no transcript).
 - **Flag.** `agent_mode` (Experimental, off): off, no robot, no key, and every read of an app pane by
@@ -240,9 +240,38 @@ A small script printed the variable and tried to connect.
   same app takes it, an older record's `task` is ignored.
   `agent_mode_a_pane_placed_before_a_task_keeps_its_level_when_one_comes`.
   `e2e-apps` (`OTTOSPACE_E2E` too, so `"as":"user"` keys work):
-  `a_task_reads_and_looks_at_the_canary_until_the_user_turns_it_off`, with the stand-in `claude`'s
+  `a_task_reads_looks_and_acts_on_the_canary_until_the_user_turns_it_off`, with the stand-in `claude`'s
   pass: a client's `open_app` at the default gives the tree (the canary's button in it,
-  `untrusted`) and a 0600 PNG; the user's Off refuses the next read and removes the folder.
+  `untrusted`) and a 0600 PNG; the task presses its checkbox and sets its field by their refs (stage
+  (c)); the user's Off refuses the next read and press and removes the folder.
+
+## Stage (c), as built (2026-12-19)
+
+The bug that asked for it: a task read UiPath Studio's ribbon in an app pane (`AXButton`s listing
+`AXPress`) and could press none of them.
+
+- **Refs.** `agent_mode::app_refs`: each node of an app's `app_read` a task may act on gets a `ref`
+  (1 up, tree order): enabled, with a frame, and pressable (`AXPress`, not a text field's role) or a
+  text field (`sneak_apps::focuses`) whose value is settable. Never a password field or anything
+  under it, nor the window's close, minimize, zoom or full-screen button (`act_kind`, asked again at
+  the act). A ref is never reused by a later read. The shell keeps each task's last read per pane,
+  with the window it read (`Looks.refs`, dropped once the pane is below Act); a ref of another
+  window is refused. `app_target` (core) says whether a ref names a control and whether a press or
+  a set fits it.
+- **`app_press {pane, ref}` and `app_set {pane, ref, value}`** (socket, MCP, SDK). `AppUse::Press`
+  and `Set` in `app_access`: Act, an app pane (a web pane says to use `web_click`, and a page's acts
+  are refused on an app pane), not while the pane is live (`Model::live`) nor while the user's sneak
+  labels it. One act in flight a pane, and one of each kind every 0.3 s. A row in the task's
+  conversation once the act is done, with its outcome; refusals too.
+- **The press.** `ax_press::act`: found again by path and checked as sneak's press is
+  (`sneak_apps::check`), `act_kind` asked of it again and no password field above it, then
+  `AXPress`, or `AXValue` set on a field. No focus, no key, no raise: a parked window is acted on
+  in place and the user's keyboard stays theirs. A gate the shell closes after any step that puts
+  the user in the pane, labels it, lowers its grant or changes its window (`gate_app_acts`) is
+  read just before the AX call.
+- **Not yet:** risky presses as ⌘J decisions, the stop key and the ring on the window
+  ([desktop-tools.md](desktop-tools.md) stage 3); an `AXPress` an app reports done and ignores is
+  reported as pressed.
 
 ## Web panes: See (2026-12-01)
 

@@ -21,10 +21,10 @@ safety classifier. One agent, in the foreground, on your cursor.
 
 Take (each answers to the principles in `CLAUDE.md`):
 
-1. **Act through accessibility, not the cursor.** Agent mode's stage (c), designed and not built:
-   `app_press` and `app_set` ([agent-mode.md §5](agent-mode.md#5-what-see-and-act-grants)), on
-   sneak's checked press (`sneak_apps::check`, `ottospace-mac/src/ax_press.rs`). Today See and act
-   on an app pane grants only what See does (a web pane's acts: `web_click` and the rest).
+1. **Act through accessibility, not the cursor.** Agent mode's stage (c), built on app panes
+   (2026-12-19): `app_press` and `app_set` ([agent-mode.md §5](agent-mode.md#5-what-see-and-act-grants)), on
+   sneak's checked press (`sneak_apps::check`, `ottospace-mac/src/ax_press.rs`); a web pane's
+   acts are `web_click` and the rest.
 2. **Review as a decision, not a timer.** A press on a control that sends, deletes, submits or
    pays is a needs-you item in ⌘J, never a countdown. Classified by a core rule (role, label), like
    dictation's `Risk` (`ottospace-core/src/dictation.rs`); an unknown control is risky. The card

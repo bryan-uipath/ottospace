@@ -1,9 +1,11 @@
 //! Agent mode in the shell (`ottospace_core::agent_mode`): the robot dropdown in an app pane's
-//! header and its menu, ⌘⌃V, the palette's commands, and `app_read`, `app_look` and `ax_tree`
-//! served to any task whose pass asks. What a level grants is the core's.
+//! header and its menu, ⌘⌃V, the palette's commands, and `app_read`, `app_look`, `ax_tree`,
+//! `app_press` and `app_set` served to any task whose pass asks. What a level grants is the core's.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 
 use gpui::{AnyElement, AnyView, Context, MouseDownEvent, Window, actions, div, prelude::*, px, rgb, svg};
@@ -120,14 +122,27 @@ pub(crate) fn sweep_looks() {
 /// when the pane is no longer at See or more, and at the next start.
 /// Also where the open menu's robot was last painted: a frame's render comes before its paint.
 /// Each folder counts its own pictures.
+/// And each task's last read of each app pane: the window read (pid, id) and the controls its
+/// `ref`s name (`app_press`, `app_set`); the next ref; and each pane's act in flight.
 pub(crate) struct Looks {
     folders: HashMap<(PaneId, TaskId), (PathBuf, u32)>,
     robot: Option<[f32; 4]>,
+    refs: HashMap<(PaneId, TaskId), ((i32, u32), Vec<agent_mode::AppTarget>)>,
+    next_ref: u64,
+    acting: HashMap<PaneId, Acting>,
+}
+
+/// An act in flight on a pane: on that window, while `gate` is open. Closed once the user takes
+/// the pane, the grant goes below Act or the window changes (`gate_app_acts`).
+struct Acting {
+    host: (i32, u32),
+    gate: Arc<AtomicBool>,
 }
 
 impl Default for Looks {
     fn default() -> Self {
-        Self { folders: HashMap::new(), robot: None }
+        let (folders, refs, acting) = (HashMap::new(), HashMap::new(), HashMap::new());
+        Self { folders, robot: None, refs, next_ref: 1, acting }
     }
 }
 
@@ -145,7 +160,7 @@ fn tip(level: Level) -> String {
     match level {
         Level::Off => "Agent mode off: no task can see this window".into(),
         Level::See => "Every task can see this window".into(),
-        Level::Act => format!("Every task can see this window. {}", agent_mode::ACT_LATER),
+        Level::Act => format!("Every task can see this window. {}", agent_mode::ACT_APP),
     }
 }
 
@@ -322,8 +337,8 @@ impl Workspace {
         let shown = grant.level;
         let rows = Level::ALL.into_iter().enumerate().map(|(index, level)| {
             let ticked = level == shown;
-            let later = (level == Level::Act)
-                .then(|| div().text_xs().text_color(rgb(theme::MUTED)).child(agent_mode::ACT_LATER));
+            let later =
+                (level == Level::Act).then(|| div().text_xs().text_color(rgb(theme::MUTED)).child(agent_mode::ACT_APP));
             div()
                 .id(("agent-item", index))
                 .relative()
@@ -461,6 +476,75 @@ impl Workspace {
         .detach();
     }
 
+    /// At See and act on an app pane, for the task whose pass asks: `app_press` (`value` none) or
+    /// `app_set` on a control of its last read of this window, found again and checked off the UI
+    /// thread; one act a pane at a time. A row in the task's conversation once it is done.
+    pub(crate) fn serve_app_act(
+        &mut self,
+        pane: PaneId,
+        reference: u64,
+        value: Option<String>,
+        pass: Option<Pass>,
+        reply: Sender<String>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let at = now_ms();
+        let what = if value.is_some() { AppUse::Set } else { AppUse::Press };
+        let caller = self.caller(pass.as_ref());
+        let host = self.hosted.get(&pane).map(|hosted| (hosted.pid, hosted.window_id));
+        let access = self.model.app_access(pane, caller, what, at).and_then(|task| {
+            if self.looks.acting.contains_key(&pane) {
+                return Err(format!("an act on pane {pane} is still running: try again in a moment"));
+            }
+            let last = self.looks.refs.get(&(pane, task));
+            let refs = last.map(|(_, refs)| refs.as_slice());
+            let target = agent_mode::app_target(refs, pane, reference, what, value.as_deref())?;
+            let host = host.ok_or_else(|| "no window in this pane yet".to_string())?;
+            if last.is_some_and(|(read, _)| *read != host) {
+                return Err(format!("the window in pane {pane} changed since your read: app_read it again"));
+            }
+            Ok((task, target.clone(), host))
+        });
+        let (task, target, host) = match access {
+            Ok(got) => got,
+            Err(why) => {
+                if let Caller::Task(task) = caller {
+                    let refused = Some(why.clone());
+                    self.dispatch(Action::AppUsed { task, pane, what, refused, at }, Origin::System, window, cx);
+                }
+                return drop(reply.send(control::error(&why)));
+            }
+        };
+        let gate = Arc::new(AtomicBool::new(true));
+        self.looks.acting.insert(pane, Acting { host, gate: gate.clone() });
+        let acted = cx.background_executor().spawn(async move {
+            let act = value.as_deref().map_or(ottospace_mac::ax_press::Act::Press, ottospace_mac::ax_press::Act::Set);
+            let (role, at) = (target.role.as_str(), target.at);
+            ottospace_mac::ax_press::act(host.0, host.1, &target.path, (role, at), act, &gate)
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let acted = acted.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.looks.acting.remove(&pane);
+                let refused = acted.err().map(str::to_string);
+                this.dispatch(
+                    Action::AppUsed { task, pane, what, refused: refused.clone(), at },
+                    Origin::System,
+                    window,
+                    cx,
+                );
+                let done = if what == AppUse::Set { "set" } else { "press" };
+                let answer = match refused {
+                    None => serde_json::json!({ "ok": true, "pane": pane, "task": task, "done": done }).to_string(),
+                    Some(why) => control::error(&why),
+                };
+                let _ = reply.send(answer);
+            });
+        })
+        .detach();
+    }
+
     /// At See and act on a web pane, for the task whose pass asks: the page's console errors and
     /// warnings. Chromium keeps what a page logged; enabling its `Runtime` and `Log` sends them again,
     /// before its answer, and disabling them after leaves nothing on.
@@ -536,6 +620,22 @@ impl Workspace {
             let _ = reply.send(answer);
         })
         .detach();
+    }
+
+    /// After every step: an act in flight goes no further once the user is in its pane, their
+    /// sneak labels it, its grant is below Act or its window changed.
+    pub(crate) fn gate_app_acts(&self) {
+        for (pane, acting) in &self.looks.acting {
+            let host = self.hosted.get(pane).map(|hosted| (hosted.pid, hosted.window_id));
+            let sneak = self.model.sneak.as_ref().and_then(|sneak| sneak.app).is_some_and(|app| app.pane == *pane);
+            let open = self.model.agent.level(*pane) >= Level::Act
+                && self.model.live != Some(*pane)
+                && !sneak
+                && host == Some(acting.host);
+            if !open {
+                acting.gate.store(false, Ordering::SeqCst);
+            }
+        }
     }
 
     /// `web_wait`: the page's tree read again until the pick finds a node (`gone`: none), each read
@@ -637,11 +737,26 @@ impl Workspace {
         let Some(source) = self.ax_source(Some(pane)) else {
             return drop(reply.send(control::error("no window in this pane yet")));
         };
+        let Some(host) = self.hosted.get(&pane).map(|hosted| (hosted.pid, hosted.window_id)) else {
+            return drop(reply.send(control::error("no window in this pane yet")));
+        };
         let (pick, (depth, nodes)) = picked(pick, limits);
         let read = cx.background_executor().spawn(async move { crate::ax_debug::read_hosted(source, depth, nodes) });
         cx.spawn(async move |this, cx| {
-            let read = read.await;
-            let seeing = this.update(cx, |this, _| this.still_answers(pane, (task, pass.as_ref()))).unwrap_or(false);
+            let mut read = read.await;
+            let seeing = this
+                .update(cx, |this, _| {
+                    let seeing = this.still_answers(pane, (task, pass.as_ref()));
+                    // Each control the task may act on gets a `ref`, new for this read, kept as this
+                    // task's last read of this window.
+                    if let (true, Ok((window, _, tree))) = (seeing, read.as_mut()) {
+                        let refs = agent_mode::app_refs(&mut tree.root, *window, this.looks.next_ref);
+                        this.looks.next_ref += refs.len() as u64;
+                        this.looks.refs.insert((pane, task), (host, refs));
+                    }
+                    seeing
+                })
+                .unwrap_or(false);
             let answer = match read {
                 _ if !seeing => control::error("agent mode went off on this pane while it was read"),
                 Err(why) => control::error(&why),
@@ -825,6 +940,9 @@ impl Workspace {
         if let Some(robot) = robot {
             self.looks.robot = Some(rect(robot));
         }
+        let acts = |pane: &PaneId| self.model.agent.panes.get(pane).is_some_and(|grant| grant.level >= Level::Act);
+        self.looks.refs.retain(|(pane, _), _| acts(pane));
+        self.gate_app_acts();
         let gone: Vec<(PaneId, TaskId)> =
             self.looks.folders.keys().filter(|(pane, _)| !self.still_sees(*pane)).copied().collect();
         for key in gone {

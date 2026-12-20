@@ -2234,8 +2234,11 @@ a file or a folder changes no other building's colour. A lit building keeps its 
   `app_look` at its picture (a PNG at most 1600 px, 0600, in `materials/agent-<pid>-<task>-<word>/`,
   the last 10 kept, gone when the level goes below See and at the next start; none while the pane is live), at See or more, one read and one look a second; `ax_tree` is
   `app_read`'s older name. Every use and refusal is a row in that task's conversation and a spoke
-  of the dial's Apps station. A level stays with its pane wherever it moves. See and act presses
-  nothing yet (stage (c)). A web pane has the same robot and grant, for every task:
+  of the dial's Apps station. A level stays with its pane wherever it moves. At See and act a task
+  presses a control (`app_press`) or sets a text field's value (`app_set`), by a `ref` of its last
+  `app_read` of the pane, found again and checked first (same role, within 2 pt); never a password
+  field, a disabled control or the window's own buttons, and not while you are in the pane or your
+  sneak labels it (also MCP tools). A web pane has the same robot and grant, for every task:
   `app_read` answers with the page's accessibility tree from the browser (and its address), or
   one subtree (`root`: a node's `ref`; `query`: part of a node's name), `app_look` with a picture of the page. At See and act a task acts on the page: `web_click`,
   `web_type` (never a password field), `web_key`, `web_scroll`, `web_go` (also MCP tools; the

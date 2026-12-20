@@ -2687,6 +2687,7 @@ impl Workspace {
         let shut = (self.model.sidebar().is_none(), self.model.drawer_collapsed());
         let closed = self.model.compose.is_none();
         let effects = self.model.update(action.sent_by(origin));
+        self.gate_app_acts();
         // The box the core opened at an empty place's foot: what ⌘N's would know (`new_task`).
         if closed && self.model.compose_placed() {
             self.model.update(Action::SetRepos { repos: repos::scan() }.sent_by(Origin::System));
@@ -4511,6 +4512,15 @@ impl Workspace {
                 }
                 Request::AppLook { pane } => {
                     self.serve_app(pane, AppUse::Look, pass, (None, None), Pick::default(), reply, window, cx);
+                    continue;
+                }
+                // At See and act, a task acts on an app pane (agent mode): its pass says who asks.
+                Request::AppPress { pane, node } => {
+                    self.serve_app_act(pane, node, None, pass, reply, window, cx);
+                    continue;
+                }
+                Request::AppSet { pane, node, value } => {
+                    self.serve_app_act(pane, node, Some(value), pass, reply, window, cx);
                     continue;
                 }
                 // At See and act, the page's task acts on it (agent mode): its pass says who asks.

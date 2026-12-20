@@ -21431,13 +21431,16 @@ fn agent_mode_lets_every_task_read_an_app_pane_and_only_the_user_sets_it() {
     says(ask("app_read", mine, Some(&first)), "no window");
     says(ask("app_read", mine, Some(&first)), "less than a second");
     says(ask("app_look", mine, Some(&first)), "no picture");
+    // A press names a control of the task's last read: none read, none pressed.
+    let press = otto.raw(&json!({"cmd": "app_press", "pane": mine, "ref": 1, "pass": first}).to_string());
+    assert!(press["error"].as_str().is_some_and(|e| e.contains("first: a ref comes from your last read")), "{press}");
     // Each one for task 1 is a row in its conversation.
     let rows = |o: &Otto| {
         let entries =
             o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"]["transcript"]["entries"].clone();
         entries.as_array().map_or(0, |e| e.iter().filter(|e| e["notice"] == "app_used").count())
     };
-    assert_eq!(rows(&otto), 3, "task 1's reads and look");
+    assert_eq!(rows(&otto), 4, "task 1's reads, look and press");
     // A client's key, click or ⌘⌃V toward the level changes nothing.
     let robot = otto.control(&format!("agent:{mine}"));
     otto.click(at(robot, 0.5, 0.5), 1);
