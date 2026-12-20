@@ -370,10 +370,10 @@ pub struct Boxes {
     solid: Vec<u32>,
     glass: Vec<u32>,
     insets: Vec<(usize, [f32; 21])>,
-    /// Each changed building's roof, lit in its change's colour: seen from above when its
-    /// neighbours hide the inset at its foot.
-    roofs: Vec<(usize, [f32; 21])>,
-    /// `change_dots` on: insets lit and `MIN_INSET_PX` at the least, and roofs.
+    /// Each changed building's footprint, a faint glow of its change's colour on the ground round
+    /// its foot: new work is at a building's base.
+    footprints: Vec<(usize, [f32; 21])>,
+    /// `change_dots` on: insets lit and `MIN_INSET_PX` at the least, and footprints.
     dots: bool,
 }
 
@@ -421,7 +421,7 @@ impl Boxes {
             solid: Vec::new(),
             glass: Vec::new(),
             insets: Vec::new(),
-            roofs: Vec::new(),
+            footprints: Vec::new(),
             dots,
         };
         // The ground is the grid's (`vs_grid`): no box.
@@ -454,8 +454,14 @@ impl Boxes {
                 let tint = (colour, ottospace_core::palette::dim(colour, 0xffffff));
                 boxes.insets.push((i, instance(&inset, delays[i], Some(tint), 1., b.min[1], None)));
                 if dots {
-                    let roof = Block { kind: Kind::Lit(colour), ..*b };
-                    boxes.roofs.push((i, instance(&roof, delays[i], Some(tint), 1., b.min[1], None)));
+                    // A little wider than the building, so it shows round the glass.
+                    let faint = ottospace_core::palette::dim(0x09090b, colour);
+                    let mut foot = Block { kind: Kind::Lit(faint), ..*b };
+                    for axis in [0, 2] {
+                        let margin = (b.max[axis] - b.min[axis]) * FOOTPRINT_MARGIN;
+                        (foot.min[axis], foot.max[axis]) = (b.min[axis] - margin, b.max[axis] + margin);
+                    }
+                    boxes.footprints.push((i, instance(&foot, delays[i], Some((faint, faint)), 1., b.min[1], None)));
                 }
             }
             // Its cap's colour on each part; its height where it stands (`placed`).
@@ -998,15 +1004,15 @@ impl Gpu {
             }
             (inset[4] > inset[1]).then_some(inset)
         }));
-        // A roof on the building as it now stands, as thick as a cap and `MIN_INSET_PX` at the least.
-        perches.extend(boxes.roofs.iter().filter_map(|&(i, mut roof)| {
+        // A footprint on the ground, a couple of pixels thick at any zoom.
+        perches.extend(boxes.footprints.iter().filter_map(|&(i, mut foot)| {
             let block = &scene.blocks[i];
             if !scene.is_shown(i) {
                 return None;
             }
-            let thick = cap(block).max(least_units(block, &camera, height)).min(block.max[1] - block.min[1]);
-            (roof[1], roof[4]) = (block.max[1] - thick, block.max[1]);
-            (roof[4] > roof[1]).then_some(roof)
+            let thick = (least_units(block, &camera, height) / 3.).min(block.max[1] - block.min[1]);
+            (foot[1], foot[4]) = (block.min[1], block.min[1] + thick);
+            (foot[4] > foot[1]).then_some(foot)
         }));
         let solid_count = solid_count + perches.len() as u32;
         let data: Vec<f32> =
@@ -1231,6 +1237,8 @@ const SHAFT: f32 = 0.16;
 
 /// The fewest pixels a side of a change's inset is drawn: smaller, zoomed out, it flickered out.
 const MIN_INSET_PX: f32 = 6.;
+/// How far a footprint's glow reaches past its building, a share of its side.
+const FOOTPRINT_MARGIN: f32 = 0.12;
 
 /// `inset` grown about its middle to `least` plan units a side and high, never past `block`.
 fn legible(inset: &mut [f32; 21], block: &Block, least: f32) {
@@ -1250,11 +1258,11 @@ fn least_units(block: &Block, camera: &Camera, height: u32) -> f32 {
     MIN_INSET_PX * 2. * (camera.fov / 2.).tan() * d.max(1e-6) / height as f32
 }
 
-/// A building's roof cap's height: a thin slab, a quarter of its shorter side thick (it scales
-/// with the city's lots), at most a third of its height.
+/// A building's roof cap's height: a thin slab, a tenth of its shorter side thick (it scales
+/// with the city's lots), at most a sixth of its height.
 fn cap(block: &Block) -> f32 {
     let side = (block.max[0] - block.min[0]).min(block.max[2] - block.min[2]);
-    (side * 0.25).min((block.max[1] - block.min[1]) / 3.)
+    (side * 0.1).min((block.max[1] - block.min[1]) / 6.)
 }
 
 /// `values` as the GPU reads them, in place: no copy (a byte at a time cost half a dev build's picture).

@@ -1392,10 +1392,10 @@ says so.
   touching that path on the branch, up to the visible history. A missing count gets one level.
   Hover for counts. A closed
   folder glows in the strongest kind under it (added over modified). With `change_dots` on, a
-  changed file too small to see, or in a closed folder, is a dot at its own place in its kind's
-  colour instead (close ones merge, added over modified); large enough, its building shows it,
-  its roof lit. A review list's cursor puts
-  a beam on its file in the city on its tab. A click on a lit building opens its diff, through
+  changed file too small to see, or in a closed folder, is a dot at its own footprint in its kind's
+  colour instead (close ones merge, added over modified); large enough, its building shows it:
+  its footprint glows faintly and its inset is lit, at its base, where new work is. A review list's cursor puts
+  a beam from its file's base in the city on its tab. A click on a lit building opens its diff, through
   that list if there is one (ticked), else in the city's place. Changed files are named first.
   One read serves the list and the city.
 - The state has its shape (rows, selected, open folders), never a name.
@@ -1801,7 +1801,7 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `history` | Experimental | off | History: The past Claude Code and Codex sessions of your listed repositories on the left rail, newest first; a row shows its transcript, read-only (design: docs/ai/history.md) |
 | `curtain` | Experimental | off | The Curtain: Dims every display, blurred, and keeps the Mac awake and unlocked while you are away; Touch ID or your password lifts it. Not a lock: Force Quit still gets past it (design: docs/ai/curtain/proposals.md) |
 | `native_editing` | Experimental | off | Native editing: Draw the New Task text field in the app while Chromium draws the surrounding controls |
-| `change_dots` | Experimental | off | Change dots in the city: In a review's code city, a changed file too small to see, or in a closed folder, is a dot at its own place, the same at every zoom; large enough, its building shows it, its roof lit. Off: a closed folder glows whole for the change under it |
+| `change_dots` | Experimental | off | Change dots in the city: In a review's code city, a changed file too small to see, or in a closed folder, is a dot at its own footprint, the same at every zoom; large enough, its building shows it at its base, its footprint glowing. Off: a closed folder glows whole for the change under it |
 
 - `routines` off: no Routines cell or section, and `section` `routines` answers
   `feature off: routines`. `~/.ottospace/routines` is not read; the state's `routines_bar` is off and

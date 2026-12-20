@@ -18,7 +18,7 @@ pub const HOLD_MS: u64 = 300;
 /// A level change grows children out of (or sinks them into) their box over this long; at once
 /// under Reduce Motion.
 pub const FADE_MS: u64 = 200;
-/// A changed file's own highlight shows once its roof is this many points across on screen:
+/// A changed file's own highlight shows once its footprint is this many points across on screen:
 /// smaller, or inside a closed box, it is a dot (`Tree::change_dots`).
 pub const DOT_HIDE_PT: f32 = 12.;
 /// Dots closer than this many points merge into one, the strongest change's.
@@ -155,8 +155,8 @@ impl Tree {
     }
 
     /// The dots of `scene`'s changes (`Scene::changes`), the picture `size` points: one for each
-    /// changed file inside a closed box, or whose roof is under `DOT_HIDE_PT` across, at its
-    /// footprint's middle on the top of the box drawn for it; open and large enough, its own
+    /// changed file inside a closed box, or whose footprint is under `DOT_HIDE_PT` across, at its
+    /// footprint's middle on the ground; open and large enough, its own
     /// highlight shows and it has none. Dots under `DOT_MERGE_PT` apart merge, strongest first.
     /// The same file is at the same place open or closed: zooming never moves or drops one. Only
     /// those in the picture.
@@ -173,8 +173,9 @@ impl Tree {
                 let Some(p) = self.parent(on) else { break };
                 on = p;
             }
-            // Open: no dot once its roof is `DOT_HIDE_PT` across, its own highlight shows.
-            let y = b.max[1];
+            // At its foot, where new work is (a building grows up from its base). Open: no dot once
+            // its footprint is `DOT_HIDE_PT` across, its own highlight shows.
+            let y = b.min[1];
             let corners =
                 [[b.min[0], y, b.min[2]], [b.max[0], y, b.min[2]], [b.max[0], y, b.max[2]], [b.min[0], y, b.max[2]]];
             if on == i
@@ -188,8 +189,6 @@ impl Tree {
                     continue;
                 }
             }
-            // On the top of the box drawn for it: a hidden file's own top may stand above it.
-            let y = scene.blocks.get(on).map_or(y, |o| o.max[1]);
             let middle = [(b.min[0] + b.max[0]) / 2., y, (b.min[2] + b.max[2]) / 2.];
             if let Some(at) = project(middle).filter(|(x, y)| (0. ..=1.).contains(x) && (0. ..=1.).contains(y)) {
                 wanted.push((status, [at.0, at.1]));
@@ -534,20 +533,16 @@ mod tests {
         }
         // Large enough on screen, open: each file's own highlight, no dot.
         assert!(dots(true, 100_000.).is_empty());
-        // Closed, each on the top of the box drawn for it, not its own (hidden) top.
+        // Closed, each at its own footprint's middle on the ground: new work is at the base.
         let mut scene = layout.scene(&View::default());
         scene.changes = block_changes(&plan, &scene.blocks, &changes);
         (scene.shown, _) = tree.apply(&mut scene.blocks, &Detail { open: vec![false; n], since: vec![None; n] }, 0, 0);
         let camera = scene.camera.unwrap_or_else(|| unreachable!("a scene has a camera"));
         for (i, _) in scene.changes.iter().enumerate().filter(|(_, c)| c.is_some()) {
-            let mut on = i;
-            while !scene.is_shown(on) {
-                on = tree.parent(on).unwrap_or(on);
-            }
             let b = &scene.blocks[i];
-            let at = camera.project([(b.min[0] + b.max[0]) / 2., scene.blocks[on].max[1], (b.min[2] + b.max[2]) / 2.]);
+            let at = camera.project([(b.min[0] + b.max[0]) / 2., b.min[1], (b.min[2] + b.max[2]) / 2.]);
             let at = at.map(|(x, y)| [x, y]);
-            assert!(tree.change_dots(&scene, [1000., 1000.]).iter().any(|d| Some(d.at) == at), "file {i} on box {on}");
+            assert!(tree.change_dots(&scene, [1000., 1000.]).iter().any(|d| Some(d.at) == at), "file {i}");
         }
         // Tiny: all in one dot, in the strongest change's colour.
         let one = dots(false, 4.);

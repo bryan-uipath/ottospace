@@ -181,8 +181,8 @@ pub fn change_colour(colour: u32) -> bool {
 }
 
 /// The changes layer's colours (`Status::colour`).
-const ADDED: u32 = 0x22c55e;
-const MODIFIED: u32 = 0x2f6bff;
+const ADDED: u32 = 0x4dff8a;
+const MODIFIED: u32 = 0x00e5ff;
 const REMOVED: u32 = 0xef4444;
 
 /// Each block's change in a city of `atlas` (by its place's id, the path from the checkout's

@@ -102,7 +102,7 @@ by path in the checkout, so it has one.
 Slice 3 as built: one read of a checkout's change (`Model::changes`, by its folder) serves its
 review lists and its city, which the shell reads by pull (`Model::changes_asked`), as it reads the
 city's files. Any city of a listed checkout lights its change with the flag on (and `code_city`).
-Added `#22c55e`, modified and renamed `#2f6bff`, apart from the roof caps, the tasks' colours and
+Added `#4dff8a`, modified and renamed `#00e5ff`, apart from the roof caps, the tasks' colours and
 amber; unchanged buildings are glass at 0.35, dimmed toward the ground; strata give way to whole
 buildings. A closed folder glows in the strongest kind under it (added over modified). A click
 on a lit building opens its diff, through the list on its tab if there is one. Not built yet: a

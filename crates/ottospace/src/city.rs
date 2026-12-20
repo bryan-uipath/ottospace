@@ -595,7 +595,7 @@ struct Key {
     walls: Option<u32>,
     /// Roof caps by kind of file (`city_kinds`).
     kinds: bool,
-    /// A change too small to see is a dot, and a changed building's roof lit (`change_dots` flag);
+    /// A change too small to see is a dot, and a changed building's footprint glows (`change_dots` flag);
     /// off, a closed folder glows for the change under it.
     dots: bool,
     /// Its checkout's change from its base (`review`): changed files lit by kind, the rest glass.
@@ -3643,8 +3643,9 @@ fn paint(
         let at = bounds.origin + point(px(dot.at[0] * w), px(dot.at[1] * h));
         change_dots.push((dot, [f32::from(at.x), f32::from(at.y)]));
         let r = 3. + (dot.files.min(4) - 1) as f32 * 0.5;
-        crate::dial::disc(window, at, r + 1., Hsla::from(rgb(theme::BACKGROUND)).opacity(0.8));
-        crate::dial::disc(window, at, r, Hsla::from(rgb(dot.status.colour())));
+        let colour = Hsla::from(rgb(dot.status.colour()));
+        crate::dial::disc(window, at, r * 2.6, colour.opacity(0.22));
+        crate::dial::disc(window, at, r, colour);
     }
     // Each lit building's beam, steady and thin in its task's colour (a hovered one's over it).
     let mut lit_beams = Vec::new();
@@ -3671,7 +3672,9 @@ fn paint(
     // A file that shares a folder's name has `/` after its id (`atlas::repo`).
     if let Some(i) = cursor.and_then(|id| block_of(made, id).or_else(|| block_of(made, &format!("{id}/")))) {
         let colour = made.scene.changes.get(i).copied().flatten().map_or(theme::TEXT, |s| s.colour());
-        if let Some((foot, end)) = beam_of(i)
+        let ground = made.scene.blocks.get(i).map(|b| [b.top()[0], b.min[1], b.top()[2]]);
+        if let Some((_, end)) = beam_of(i)
+            && let Some(foot) = ground.and_then(to_window)
             && let Some((end, _)) = fit_beam(foot, end, None, bounds, Bounds::default())
         {
             paint_beam(window, foot, end, Hsla::from(rgb(colour)), 1.5, 3., true);

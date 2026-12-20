@@ -302,7 +302,7 @@ impl Feature {
                 "A pop-up for quick asks: \"open Slack\", \"tile Slack and Zoom\" and \"undo\" are done at once (with desktop_tools on), anything else goes to the dispatcher (design: docs/ai/desktop-tools.md)"
             }
             Feature::ChangeDots => {
-                "In a review's code city, a changed file too small to see, or in a closed folder, is a dot at its own place, the same at every zoom; large enough, its building shows it, its roof lit. Off: a closed folder glows whole for the change under it"
+                "In a review's code city, a changed file too small to see, or in a closed folder, is a dot at its own footprint, the same at every zoom; large enough, its building shows it at its base, its footprint glowing. Off: a closed folder glows whole for the change under it"
             }
             Feature::History => {
                 "The past Claude Code and Codex sessions of your listed repositories on the left rail, newest first; a row shows its transcript, read-only (design: docs/ai/history.md)"
