@@ -239,7 +239,7 @@ mod tests {
         m.update(Action::ListChoose { axis: crate::Axis::Right });
         assert!(m.panes.iter().any(|p| matches!(&p.kind, Kind::File { path } if path == "/s/b/SKILL.md")));
         // Folding its heading hides its skills; the selection goes to the heading.
-        m.update(open.clone());
+        m.update(open);
         m.update(Action::ListMove { delta: 1 });
         m.update(Action::SkillGroupFold { scope: Scope::Global });
         assert_eq!((m.list_rows(), m.list), (vec![global.clone()], Some(0)));

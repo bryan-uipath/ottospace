@@ -30047,7 +30047,7 @@ fn the_skills_section_lists_made_up_skills_by_runner_links_dimmed_and_a_click_op
     drop(otto);
 
     // No home named: none read, no cell.
-    let otto = Otto::launch_with("skills-3", &[]);
+    let otto = Otto::launch("skills-3");
     assert_eq!(otto.call(json!({"cmd": "state"}))["skills_bar"]["on"], false);
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);

@@ -72,7 +72,7 @@ ottospace            # opens on the Repos list
 | Move the city's camera | Middle drag (wheel held) pans, wheel zooms, left drag turns; trackpad: scroll pans, ⌥ scroll turns, ⌘ scroll zooms. Esc mid-drag puts it back; Reset view (its corner) brings back the overseeing view |
 | Fill the whole display, over the menu bar and Dock | ⌃⌘F, the green button, or the expand button at the top right (again to restore) |
 
-## The bar on the left (Repos, Tasks, Calendar, Marks; Projects with `projects_dir` set; Routines, Skills, Changes and History behind flags)
+## The bar on the left (Repos, Tasks, Calendar, Marks; Skills; Projects with `projects_dir` set; Routines, Changes and History behind flags)
 
 | I want to | Do |
 |---|---|
