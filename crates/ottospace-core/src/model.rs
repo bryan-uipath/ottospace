@@ -2450,6 +2450,8 @@ pub enum Action {
     /// tracked files hashed now, and the pieces whose copy is gone. The shell's alone.
     EvidenceChecked {
         task: TaskId,
+        /// The check's number (`Effect::CheckEvidence`): an older check's answer is dropped.
+        check: u64,
         tree: Option<String>,
         gone: Vec<u32>,
     },
@@ -5104,6 +5106,7 @@ pub enum Effect {
     /// told back as `Action::EvidenceChecked`.
     CheckEvidence {
         task: TaskId,
+        check: u64,
     },
     /// The user's click on piece `n` of task `task`'s shelf: its kept copy in a pane beside, as
     /// `Action::OpenFile` (an HTML page as `Action::OpenPage`).
@@ -8810,6 +8813,7 @@ impl Model {
                 self.clear_done(now);
                 self.workbooks.tick(now);
                 self.finish_tick(now);
+                self.evidence_tick(effects);
                 self.retry_moves(effects);
                 self.undo_offer = self.undo_offer.filter(|offer| offer.until > now);
                 self.curtain_tick(now);
@@ -17152,7 +17156,7 @@ mod tests {
             Action::RemoteRoutines,
             Action::EvidenceAdd { proof: Box::new(crate::evidence::tests::proof(1, Some("abc"))) },
             Action::RestoreEvidence { kept: Vec::new() },
-            Action::EvidenceChecked { task: 1, tree: None, gone: Vec::new() },
+            Action::EvidenceChecked { task: 1, check: 1, tree: None, gone: Vec::new() },
         ];
         let mut places: Vec<usize> = samples.iter().map(index).collect();
         places.sort_unstable();
@@ -17950,9 +17954,8 @@ mod tests {
                     Action::WorktreeRemoved { .. } if origin == Origin::Socket => Some(finish::SHELLS_ALONE),
                     Action::WorktreeDelete { .. } | Action::WorktreesDelete => Some(crate::repos::DELETE_USERS),
                     Action::WorktreeLock { .. } => Some(crate::repos::LOCK_USERS),
-                    Action::RestoreEvidence { .. } | Action::EvidenceChecked { .. } if origin == Origin::Socket => {
-                        Some(crate::evidence::SHELLS_ALONE)
-                    }
+                    Action::EvidenceChecked { .. } if origin == Origin::Socket => Some(crate::evidence::SHELLS_ALONE),
+                    Action::RestoreEvidence { .. } if origin == Origin::Socket => Some(crate::evidence::SHELLS_ALONE),
                     Action::LocalDay { .. } if origin == Origin::Socket => Some(finish::DAY_SHELLS),
                     Action::TalkKeys { on: true } if m.talk.as_ref().is_some_and(|t| !t.open) => {
                         Some(rail::DRAWER_USERS)
@@ -19287,6 +19290,31 @@ mod tests {
         let panes = m.shown_panes().len();
         m.update(open("/w/d.md", None).sent_by(Origin::Socket));
         assert_eq!(m.shown_panes().len(), panes + 1);
+    }
+
+    /// With `reuse`, a viewer named `beside` takes the file itself, keeping its opener: a proof
+    /// viewer that filled an empty tab is found again.
+    #[test]
+    fn a_viewer_named_with_reuse_takes_the_file_itself() {
+        let open = |path: &str, beside, reuse| Action::OpenFile {
+            path: path.into(),
+            axis: Right,
+            beside,
+            reuse,
+            at: None,
+            owner: None,
+            tab: false,
+        };
+        let mut m = Model::default();
+        m.update(open("/w/a.png", None, true));
+        let a = m.focused.unwrap_or_default();
+        assert_eq!(m.shown_panes(), [a], "the empty tab's place");
+        m.update(open("/w/b.log", Some(a), true));
+        assert_eq!(m.shown_panes(), [a], "the same viewer");
+        assert_eq!(m.pane(a).map(|p| p.kind.clone()), Some(Kind::File { path: "/w/b.log".into() }));
+        assert_eq!(m.viewers.get(&a).map(|v| v.opener), Some(None));
+        m.update(open("/w/c.md", Some(a), false));
+        assert_eq!(m.shown_panes().len(), 2, "without reuse: beside it");
     }
 
     /// `workspace`: the caller's task's space, its tabs and what each pane holds, each app pane's
@@ -28159,9 +28187,8 @@ mod tests {
                     Action::WorktreeRemoved { .. } if origin == Origin::Socket => Some(finish::SHELLS_ALONE),
                     Action::WorktreeDelete { .. } | Action::WorktreesDelete => Some(crate::repos::DELETE_USERS),
                     Action::WorktreeLock { .. } => Some(crate::repos::LOCK_USERS),
-                    Action::RestoreEvidence { .. } | Action::EvidenceChecked { .. } if origin == Origin::Socket => {
-                        Some(crate::evidence::SHELLS_ALONE)
-                    }
+                    Action::EvidenceChecked { .. } if origin == Origin::Socket => Some(crate::evidence::SHELLS_ALONE),
+                    Action::RestoreEvidence { .. } if origin == Origin::Socket => Some(crate::evidence::SHELLS_ALONE),
                     Action::LocalDay { .. } if origin == Origin::Socket => Some(finish::DAY_SHELLS),
                     Action::TalkKeys { on: true } if m.talk.as_ref().is_some_and(|t| !t.open) => {
                         Some(rail::DRAWER_USERS)

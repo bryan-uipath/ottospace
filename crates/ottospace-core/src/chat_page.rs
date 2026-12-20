@@ -978,6 +978,8 @@ impl Brief {
 /// The brief's proof: its tiles, a failing check first, its snippet, and how many went stale.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct BriefShelf {
+    /// Its task: the page keeps pictures by task and piece.
+    pub task: crate::tasks::TaskId,
     pub tiles: Vec<ProofTile>,
     pub snippet: Option<ProofSnippet>,
     pub stale: usize,
@@ -1022,7 +1024,8 @@ pub fn brief_shelf(m: &crate::model::Model, id: crate::tasks::TaskId) -> Option<
         let glyph = match (p.kind, p.verdict) {
             (Kind::Tests, Some(v)) if v.failed > 0 => format!("✗{}", v.failed),
             (Kind::Tests, Some(v)) => format!("✓{}", v.passed),
-            (Kind::Tests, None) => "✓?".into(),
+            // No counts read: no tick, never a pass it cannot show.
+            (Kind::Tests, None) => "≡".into(),
             _ if before.is_some() => "◧".into(),
             (Kind::Demo, _) => "▶".into(),
             (Kind::Html, _) => "▤".into(),
@@ -1055,7 +1058,7 @@ pub fn brief_shelf(m: &crate::model::Model, id: crate::tasks::TaskId) -> Option<
     }
     let mut glyphs: Vec<String> = tiles.iter().map(|t| t.glyph.clone()).collect();
     glyphs.extend((shelf.stale > 0).then(|| format!("◌{}", shelf.stale)));
-    Some(BriefShelf { tiles, snippet, stale: shelf.stale, glyphs: glyphs.join(" ") })
+    Some(BriefShelf { task: id, tiles, snippet, stale: shelf.stale, glyphs: glyphs.join(" ") })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -1790,6 +1793,8 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
             let brief = foot.brief.as_ref();
             let state = brief.map(|brief| brief.state);
             let n = value["n"].as_u64().map(|n| n as usize);
+            // A piece's number, never wrapped: 4294967297 is no piece 1.
+            let piece = value["n"].as_u64().and_then(|n| u32::try_from(n).ok());
             let act = match value["do"].as_str() {
                 Some("toggle") if matches!(state, Some(BriefState::Ready | BriefState::Stale)) => Act::Toggle,
                 Some("refresh") if matches!(state, Some(BriefState::Ready | BriefState::Failed)) => Act::Refresh,
@@ -1801,8 +1806,8 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                 }
                 Some("take") if n.is_none() && foot.ghost => Act::Take(None),
                 Some("take") if n.is_some_and(|n| n < foot.chips.len()) => Act::Take(n),
-                Some("proof") if n.is_some_and(|n| brief.is_some_and(|b| b.opens(n as u32))) => {
-                    Act::Proof(n.unwrap_or_default() as u32)
+                Some("proof") if piece.is_some_and(|n| brief.is_some_and(|b| b.opens(n))) => {
+                    Act::Proof(piece.unwrap_or_default())
                 }
                 _ => return Err("not the brief's".into()),
             };
@@ -2154,7 +2159,7 @@ fn foot_control(foot: &Foot, name: &str) -> bool {
         _ if let Some(id) = n("queue-edit:").or_else(|| n("queue-remove:")) => {
             queue.is_some_and(|q| q.rows.iter().any(|row| row.id == id))
         }
-        _ if let Some(n) = n("proof:") => brief.is_some_and(|b| b.opens(n as u32)),
+        _ if let Some(n) = n("proof:") => u32::try_from(n).is_ok_and(|n| brief.is_some_and(|b| b.opens(n))),
         _ if let Some(i) = n("brief-link:") => {
             brief.is_some_and(|b| b.open && b.links.get(i as usize).is_some_and(|l| l.linked))
         }
@@ -2506,7 +2511,21 @@ mod tests {
                     BriefLink { label: "#1".into(), kind: crate::summary::Kind::Pr, linked: true },
                     BriefLink { label: "doc".into(), kind: crate::summary::Kind::Url, linked: false },
                 ],
-                shelf: None,
+                shelf: Some(BriefShelf {
+                    task: 1,
+                    tiles: vec![ProofTile {
+                        n: 1,
+                        before: None,
+                        kind: crate::evidence::Kind::Screenshot,
+                        label: "chart".into(),
+                        verdict: None,
+                        failing: false,
+                        glyph: "▣".into(),
+                    }],
+                    snippet: None,
+                    stale: 0,
+                    glyphs: "▣".into(),
+                }),
             }),
             mic: Some(false),
             comment: true,
@@ -2591,6 +2610,10 @@ mod tests {
         assert_eq!(asked(json!({"t": "queue", "id": 7, "edit": true})), Ok(Ask::Queue { id: 7, edit: true }));
         assert!(asked(json!({"t": "queue", "id": 8})).is_err());
         assert_eq!(asked(json!({"t": "queue_now"})), Ok(Ask::QueueNow));
+        // A piece on the open shelf; a number past u32 is none, not wrapped to 1.
+        assert_eq!(asked(json!({"t": "brief", "do": "proof", "n": 1})), Ok(Ask::Brief(Act::Proof(1))));
+        assert!(asked(json!({"t": "brief", "do": "proof", "n": 4294967297_u64})).is_err());
+        assert!(asked(json!({"t": "brief", "do": "proof", "n": 2})).is_err());
         assert_eq!(
             asked(json!({"t": "brief", "do": "open", "n": 0})),
             Ok(Ask::Brief(Act::Open { n: 0, browser: false }))

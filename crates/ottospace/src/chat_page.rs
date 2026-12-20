@@ -124,8 +124,8 @@ pub(crate) struct Sent {
     copy: Option<u64>,
     /// The pasted images on show whose thumbnails were looked for, by id: true, sent.
     thumbs: HashMap<String, bool>,
-    /// The shelf's pictures looked for, by `<task>:<n>`: true, sent. Kept: a piece never changes.
-    proof_thumbs: HashMap<String, bool>,
+    /// The shelf's pictures looked for, by task and piece. Kept: a piece never changes.
+    proof_thumbs: std::collections::HashSet<(ottospace_core::tasks::TaskId, u32)>,
     /// The parts of that copy heard so far (`Ask::Copied`), in order.
     copying: Vec<String>,
     /// How many parts that copy's first said it has.
@@ -295,10 +295,10 @@ fn new_thumbs(thumbs: &mut HashMap<String, bool>, images: &[ottospace_core::task
     (!new.is_empty()).then_some(Value::Object(new))
 }
 
-/// The shelf's pictures (a screenshot, a pair's two) not sent yet, each a `data:` URL by its
-/// number (a page is one task's); one past `MAX_PICTURE` is drawn as its glyph. None: nothing new.
+/// The shelf's pictures (a screenshot, a pair's two) not sent yet, each a `data:` URL by
+/// `<task>:<n>`; one not a picture, or past `MAX_PICTURE`, is drawn as its glyph. None: nothing new.
 fn new_proof_thumbs(
-    sent: &mut HashMap<String, bool>,
+    sent: &mut std::collections::HashSet<(ottospace_core::tasks::TaskId, u32)>,
     model: &ottospace_core::Model,
     task: ottospace_core::tasks::TaskId,
     shelf: &ottospace_core::chat_page::BriefShelf,
@@ -308,26 +308,19 @@ fn new_proof_thumbs(
     let pictures = shelf.tiles.iter().filter(|t| t.kind == Kind::Screenshot);
     let mut new = serde_json::Map::new();
     for n in pictures.flat_map(|t| t.before.into_iter().chain([t.n])) {
-        let id = format!("{task}:{n}");
-        if sent.contains_key(&id) {
+        if !sent.insert((task, n)) {
             continue;
         }
+        // Its bytes say what it is, as a paste's do: a name is no proof.
         let thumb = model.evidence.of(task).find(|p| p.n == n).and_then(|p| {
-            let ext = p.file.rsplit_once('.').map(|(_, ext)| ext.to_ascii_lowercase())?;
-            let mime = match ext.as_str() {
-                "png" => "image/png",
-                "jpg" | "jpeg" => "image/jpeg",
-                "gif" => "image/gif",
-                "webp" => "image/webp",
-                _ => return None,
-            };
             let file = dir.join(&p.file);
-            let small = std::fs::metadata(&file).ok()?.len() <= MAX_PICTURE as u64;
-            small.then(|| std::fs::read(&file).ok()).flatten().map(|bytes| data_url(mime, &bytes))
+            (std::fs::metadata(&file).ok()?.len() <= MAX_PICTURE as u64).then_some(())?;
+            let bytes = std::fs::read(&file).ok()?;
+            let media = crate::conversation::fitting(&bytes, MAX_PICTURE as u64)?;
+            Some(data_url(media.mime(), &bytes))
         });
-        sent.insert(id, thumb.is_some());
         if let Some(thumb) = thumb {
-            new.insert(n.to_string(), json!(thumb));
+            new.insert(format!("{task}:{n}"), json!(thumb));
         }
     }
     (!new.is_empty()).then_some(Value::Object(new))

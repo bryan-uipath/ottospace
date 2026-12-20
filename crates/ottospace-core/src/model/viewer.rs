@@ -137,7 +137,10 @@ impl Model {
             }
             return;
         }
-        if let Some(id) = from.filter(|_| reuse).and_then(|from| self.reusable(from)) {
+        // With `reuse`, a viewer named `beside` takes the file itself: e.g. a proof viewer that
+        // filled an empty tab, so has no opener to be found by.
+        let named = beside.filter(|id| reuse && self.viewers.get(id).is_some_and(|view| !view.diff));
+        if let Some(id) = named.or_else(|| from.filter(|_| reuse).and_then(|from| self.reusable(from))) {
             // A diff of the file is not the file: it shows the file instead.
             let diff = self.viewers.get(&id).is_some_and(|view| view.diff);
             let same = !diff && self.pane(id).is_some_and(|pane| pane.kind == Kind::File { path: path.clone() });
@@ -147,7 +150,8 @@ impl Model {
                 }
                 // A mark of the file it showed stands for it no more.
                 self.marks.forget_pane(id);
-                self.viewers.insert(id, Viewer::at(&path, at, from));
+                let opener = if named == Some(id) { self.viewers.get(&id).and_then(|view| view.opener) } else { from };
+                self.viewers.insert(id, Viewer::at(&path, at, opener));
                 effects.push(Effect::ViewFile { pane: id });
             }
             return;

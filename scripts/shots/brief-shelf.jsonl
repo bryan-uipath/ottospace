@@ -1,8 +1,8 @@
 # A task's brief with the agent's proof (`task_evidence`): a before/after pair of the made-up
 # chart, the run's verdict, a page, a snippet; then folded (its glyphs), then the after opened beside.
-{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_SUMMARIZE":"{ROOT}/summarize","OTTOSPACE_TASK_SUMMARY":"{ROOT}/brief","OTTOSPACE_GH":"{ROOT}/gh"}}
+{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_SUMMARIZE":"{ROOT}/summarize","OTTOSPACE_TASK_SUMMARY":"{ROOT}/brief"}}
 {"write":"repos/app/README.md","text":"# App\n"}
-{"commit":"repos/app","remote":"git@github.com:made-up/app.git"}
+{"commit":"repos/app"}
 {"cmd":"split","kind":"empty"}
 {"section":"repos"}
 {"sleep_ms":2000}

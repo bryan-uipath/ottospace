@@ -2881,11 +2881,17 @@ impl Workspace {
                 .on_click(cx.listener(move |this, _, window, cx| this.brief(id, summary::Act::Proof(n), window, cx)))
         };
         let tiles = shelf.tiles.iter().map(|t| {
+            // A video has no picture here: its glyph, a pair's too.
+            let play = || (t.kind == Kind::Demo).then(|| ("▶".to_string(), theme::TEXT));
             let faces: Vec<_> = match (t.kind, t.before) {
-                (_, Some(before)) => vec![face(before, "before", None), face(t.n, "after", None)],
+                (_, Some(before)) => vec![face(before, "before", play()), face(t.n, "after", play())],
                 (Kind::Tests, _) => {
-                    let color = if t.failing { theme::ERROR } else { theme::PICK };
-                    vec![face(t.n, "tests", Some((t.verdict.clone().unwrap_or_else(|| "✓?".into()), color)))]
+                    let color = match (&t.verdict, t.failing) {
+                        (None, _) => theme::TEXT,
+                        (_, true) => theme::ERROR,
+                        _ => theme::PICK,
+                    };
+                    vec![face(t.n, "tests", Some((t.verdict.clone().unwrap_or_else(|| t.glyph.clone()), color)))]
                 }
                 (Kind::Demo, _) => vec![face(t.n, "demo", Some(("▶".into(), theme::TEXT)))],
                 (Kind::Html, _) => vec![face(t.n, "page", Some(("▤".into(), theme::TEXT)))],

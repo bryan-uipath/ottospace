@@ -26,7 +26,7 @@
   let footSerial = 0;
   // Each pasted image's thumbnail (a `data:` URL), by id: sent once.
   const thumbs = new Map();
-  // The shelf's pictures (a `data:` URL), by piece number: sent once, never changed.
+  // The shelf's pictures (a `data:` URL), by `<task>:<n>`: sent once, never changed.
   const proofThumbs = new Map();
   // The row the user's click opened or closed, and where it was: kept in place after the redraw.
   let anchor = null;
@@ -556,7 +556,7 @@
       const f = ctl(el("span", "face"), "talk:proof:" + n);
       f.dataset.brief = "proof"; f.dataset.n = n;
       if (glyph) f.appendChild(el("span", "glyph" + (cls ? " " + cls : ""), glyph));
-      else if (proofThumbs.has(n)) { const i = el("img"); i.src = proofThumbs.get(n); i.alt = ""; f.appendChild(i); }
+      else if (proofThumbs.has(s.task + ":" + n)) { const i = el("img"); i.src = proofThumbs.get(s.task + ":" + n); i.alt = ""; f.appendChild(i); }
       else f.appendChild(el("span", "glyph", "▣"));
       f.appendChild(el("span", "cap", cap));
       return f;
@@ -564,8 +564,10 @@
     s.tiles.forEach(t => {
       const tile = el("div", "tile" + (t.failing ? " failing" : ""));
       const faces = el("div", "faces");
-      if (t.before != null) { faces.appendChild(face(t.before, "before")); faces.appendChild(face(t.n, "after")); }
-      else if (t.kind === "tests") faces.appendChild(face(t.n, "tests", t.verdict || "✓?", t.failing ? "fail" : "pass"));
+      // A video has no picture here: its glyph, a pair's too.
+      const play = t.kind === "demo" ? "▶" : null;
+      if (t.before != null) { faces.appendChild(face(t.before, "before", play)); faces.appendChild(face(t.n, "after", play)); }
+      else if (t.kind === "tests") faces.appendChild(face(t.n, "tests", t.verdict || t.glyph, !t.verdict ? null : t.failing ? "fail" : "pass"));
       else if (t.kind === "demo") faces.appendChild(face(t.n, "demo", "▶"));
       else if (t.kind === "html") faces.appendChild(face(t.n, "page", "▤"));
       else faces.appendChild(face(t.n, "screenshot"));
@@ -1414,7 +1416,7 @@
       if (stream.lastElementChild !== saidEl) stream.appendChild(saidEl);
     }
     for (const [id, src] of Object.entries(patch.thumbs || {})) thumbs.set(id, src);
-    for (const [n, src] of Object.entries(patch.proof_thumbs || {})) proofThumbs.set(+n, src);
+    for (const [id, src] of Object.entries(patch.proof_thumbs || {})) proofThumbs.set(id, src);
     // A removed image's thumbnail forgotten, as the app forgets it.
     if ("foot" in patch) for (const id of thumbs.keys()) if (!(patch.foot && patch.foot.images.includes(id))) thumbs.delete(id);
     if ("card" in patch) card = patch.card;

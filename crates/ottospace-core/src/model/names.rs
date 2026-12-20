@@ -158,7 +158,7 @@ impl Model {
             effects.push(Effect::SummarizeTask { id, item, input, suggest });
             // The turn's end: its shelf checked against what the turn left.
             if self.evidence.of(id).next().is_some() {
-                effects.push(Effect::CheckEvidence { task: id });
+                self.evidence_check(id, effects);
             }
         }
     }

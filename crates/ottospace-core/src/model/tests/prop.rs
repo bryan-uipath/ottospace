@@ -2481,7 +2481,11 @@ const MAKERS: &[Make] = &[
     |g| {
         let tree = g.rng.pick(&[Some("4567def"), Some("other"), None]).map(Into::into);
         let gone = (0..g.rng.below(3)).map(|_| g.rng.below(4) as u32).collect();
-        Action::EvidenceChecked { task: g.task(), tree, gone }
+        // The last check asked, or another.
+        let task = g.task();
+        let asked = g.m.evidence.asked.iter().find(|(t, _)| *t == task).map_or(0, |(_, c)| *c);
+        let check = if g.rng.coin() { asked } else { asked.wrapping_sub(1) };
+        Action::EvidenceChecked { task, check, tree, gone }
     },
     |g| {
         // What was kept, sometimes changed on disk: twice, a key that is no key, words.
@@ -8057,7 +8061,7 @@ impl Run {
                     ensure!(*kept == held, "{action:?} wrote {kept:?}, not what is held");
                 }
                 // A task with evidence is checked; a piece opens on the user's click, if on its shelf.
-                Effect::CheckEvidence { task } => {
+                Effect::CheckEvidence { task, .. } => {
                     ensure!(m.evidence.of(*task).next().is_some(), "{action:?} checked {task}, which has no evidence");
                 }
                 Effect::OpenEvidence { task, n } => {

@@ -31413,9 +31413,9 @@ fn the_brief_shows_the_agents_proof_and_the_users_click_opens_a_piece_beside() {
     assert!(viewers(&otto).is_empty(), "a client's click");
     otto.user_click(middle(otto.control("talk:proof:2")));
     otto.wait_for("the after beside", |o| Some(viewers(o)).filter(|v| v[..] == [json!("image")]));
-    // The run's log, in the same viewer.
+    // The run's log, in the same viewer: one pane, not one a click.
     otto.user_click(middle(otto.control("talk:proof:3")));
-    otto.wait_for("the log beside", |o| Some(viewers(o)).filter(|v| v.contains(&json!("text"))));
+    otto.wait_for("the log beside", |o| Some(viewers(o)).filter(|v| v[..] == [json!("text")]));
 }
 
 #[test]

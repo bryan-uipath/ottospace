@@ -300,7 +300,12 @@ function replyWith(overlay: unknown): Record<string, unknown> {
           editing: false,
           queued: 2,
           send_now: true,
-          brief: { state: "ready", open: false, needs: true },
+          brief: {
+            state: "ready",
+            open: false,
+            needs: true,
+            shelf: { tiles: [{ n: 2, before: 1, kind: "screenshot", failing: false }], snippet: null, stale: 1 },
+          },
           handoff: null,
           ghost: false,
           unread: null,

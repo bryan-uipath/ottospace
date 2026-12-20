@@ -191,7 +191,7 @@ pub struct Shelf {
 }
 
 impl Shelf {
-    pub fn shows(&self, n: u32) -> bool {
+    pub(crate) fn shows(&self, n: u32) -> bool {
         self.see.contains(&n) || [self.check, self.understand, self.snippet].contains(&Some(n))
     }
 }
@@ -303,6 +303,10 @@ pub struct Evidence {
     pub list: Vec<Proof>,
     /// Each task's last check (`Action::EvidenceChecked`): no shelf before its first.
     pub checked: Vec<(TaskId, Checked)>,
+    /// Each task's last check asked (`Effect::CheckEvidence`), by number: only its answer is taken.
+    pub asked: Vec<(TaskId, u64)>,
+    /// The last check's number, all tasks'.
+    pub checks: u64,
 }
 
 impl Evidence {

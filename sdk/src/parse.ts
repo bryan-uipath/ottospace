@@ -1779,15 +1779,16 @@ function chatSummary(value: unknown, at: string): ChatSummary {
   };
 }
 
+const evidenceKind = oneOf(["tests", "screenshot", "demo", "html", "snippet"] as const, "an evidence kind");
+
 function proofShelf(value: unknown, at: string): ProofShelf {
   const o = fields(value, at);
-  const kind = oneOf(["tests", "screenshot", "demo", "html", "snippet"] as const, "an evidence kind");
   const tile = (value: unknown, at: string) => {
     const t = fields(value, at);
     return {
       n: num(t.n, `${at}.n`),
       before: orNull(num)(t.before, `${at}.before`),
-      kind: kind(t.kind, `${at}.kind`),
+      kind: evidenceKind(t.kind, `${at}.kind`),
       failing: bool(t.failing, `${at}.failing`),
     };
   };
@@ -3956,7 +3957,7 @@ function evidenceRow(value: unknown, at: string): EvidenceRow {
   const o = fields(value, at);
   const row: EvidenceRow = {
     n: num(o.n, `${at}.n`),
-    kind: oneOf(["tests", "screenshot", "demo", "html", "snippet"] as const, "an evidence kind")(o.kind, `${at}.kind`),
+    kind: evidenceKind(o.kind, `${at}.kind`),
     summary: str(o.summary, `${at}.summary`),
     name: str(o.name, `${at}.name`),
     path: str(o.path, `${at}.path`),

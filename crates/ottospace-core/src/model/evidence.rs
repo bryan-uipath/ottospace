@@ -18,7 +18,7 @@ impl Model {
                 }
                 proof.created = created;
                 let gone = self.evidence.add(*proof);
-                effects.push(Effect::CheckEvidence { task });
+                self.evidence_check(task, effects);
                 (task, gone)
             }
             Action::RestoreEvidence { kept } => {
@@ -30,16 +30,14 @@ impl Model {
                         && p.n < MAX_N
                 };
                 let kept: Vec<_> = kept.into_iter().filter(ok).collect();
-                let mut tasks: Vec<_> = kept.iter().map(|p| p.task).collect();
-                tasks.sort_unstable();
-                tasks.dedup();
-                effects.extend(tasks.into_iter().map(|task| Effect::CheckEvidence { task }));
-                self.evidence = crate::evidence::Evidence { list: kept, checked: Vec::new() };
+                // Checked at the next tick (`evidence_tick`): what start does with effects is not this.
+                self.evidence = crate::evidence::Evidence { list: kept, ..Default::default() };
                 return;
             }
             // A task's own, of a task with evidence: the rest is nothing to keep.
-            Action::EvidenceChecked { task, tree, gone } => {
-                if self.evidence.of(task).next().is_some() {
+            Action::EvidenceChecked { task, check, tree, gone } => {
+                let latest = self.evidence.asked.iter().any(|at| *at == (task, check));
+                if latest && self.evidence.of(task).next().is_some() {
                     self.evidence.checked.retain(|(t, _)| *t != task);
                     self.evidence.checked.push((task, crate::evidence::Checked { tree, gone }));
                 }
@@ -48,6 +46,26 @@ impl Model {
             _ => return,
         };
         effects.push(Effect::SaveEvidence { task, kept: self.evidence.of(task).cloned().collect(), gone });
+    }
+
+    /// Asks the shell to look at task `task`'s evidence again; only this check's answer is taken.
+    pub(super) fn evidence_check(&mut self, task: crate::tasks::TaskId, effects: &mut Vec<Effect>) {
+        self.evidence.checks += 1;
+        let check = self.evidence.checks;
+        self.evidence.asked.retain(|(t, _)| *t != task);
+        self.evidence.asked.push((task, check));
+        effects.push(Effect::CheckEvidence { task, check });
+    }
+
+    /// Each task with evidence never checked (restored at start): checked once.
+    pub(super) fn evidence_tick(&mut self, effects: &mut Vec<Effect>) {
+        let asked = |t: &crate::tasks::TaskId| self.evidence.asked.iter().any(|(a, _)| a == t);
+        let mut tasks: Vec<_> = self.evidence.list.iter().map(|p| p.task).filter(|t| !asked(t)).collect();
+        tasks.sort_unstable();
+        tasks.dedup();
+        for task in tasks {
+            self.evidence_check(task, effects);
+        }
     }
 }
 
@@ -98,7 +116,7 @@ mod tests {
         assert_eq!(kept[0].created, m.tasks.get(id).and_then(|t| t.created), "its task's, set by the core");
         assert_eq!(
             effects,
-            [Effect::CheckEvidence { task: id }, Effect::SaveEvidence { task: id, kept, gone: Vec::new() }]
+            [Effect::CheckEvidence { task: id, check: 1 }, Effect::SaveEvidence { task: id, kept, gone: Vec::new() }]
         );
     }
 
@@ -128,6 +146,9 @@ mod tests {
         assert!(m.evidence.list.is_empty(), "a client's is refused");
         m.update(Action::RestoreEvidence { kept }.sent_by(Origin::System));
         assert_eq!(m.evidence.list, [ours]);
+        // Checked at the next tick: start does nothing with a restore's effects.
+        let effects = m.update(Action::Tick { now: 9 }.sent_by(Origin::System));
+        assert!(effects.contains(&Effect::CheckEvidence { task: id, check: 1 }), "{effects:?}");
     }
 
     #[test]
@@ -162,10 +183,12 @@ mod tests {
         };
         add(&mut m, snippet);
         assert_eq!(crate::chat_page::brief_shelf(&m, id), None, "not checked yet: no shelf");
-        let checked = Action::EvidenceChecked { task: id, tree: Some("def".into()), gone: Vec::new() };
-        assert!(m.update(checked.clone().sent_by(Origin::Socket)).is_empty(), "a client's is refused");
+        let checked = |check| Action::EvidenceChecked { task: id, check, tree: Some("def".into()), gone: Vec::new() };
+        assert!(m.update(checked(4).sent_by(Origin::Socket)).is_empty(), "a client's is refused");
+        // An older check's answer, come late: dropped.
+        m.update(checked(3).sent_by(Origin::System));
         assert_eq!(crate::chat_page::brief_shelf(&m, id), None);
-        m.update(checked.sent_by(Origin::System));
+        m.update(checked(4).sent_by(Origin::System));
         let shelf = crate::chat_page::brief_shelf(&m, id).expect("a shelf");
         let tiles: Vec<_> = shelf.tiles.iter().map(|t| (t.n, t.before, t.glyph.as_str())).collect();
         assert_eq!(tiles, [(3, None, "✗3"), (2, Some(1), "◧")], "the failing run leads");
@@ -178,7 +201,10 @@ mod tests {
         assert!(open(&mut m, 9, Origin::User).is_empty());
         assert_eq!(open(&mut m, 2, Origin::User), [Effect::OpenEvidence { task: id, n: 2 }]);
         // The code moved on: nothing current, a count of the stale.
-        m.update(Action::EvidenceChecked { task: id, tree: Some("new".into()), gone: vec![4] }.sent_by(Origin::System));
+        let effects = m.update(Action::Tick { now: 9 }.sent_by(Origin::System));
+        assert!(!effects.iter().any(|e| matches!(e, Effect::CheckEvidence { .. })), "checked once is enough");
+        let ask = Action::EvidenceChecked { task: id, check: 4, tree: Some("new".into()), gone: vec![4] };
+        m.update(ask.sent_by(Origin::System));
         let shelf = crate::chat_page::brief_shelf(&m, id).expect("a count");
         assert!(shelf.tiles.is_empty() && shelf.snippet.is_none());
         assert_eq!((shelf.stale, shelf.glyphs.as_str()), (2, "◌2"));
