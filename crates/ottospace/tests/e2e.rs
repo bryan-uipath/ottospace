@@ -17727,14 +17727,17 @@ fn a_tasks_web_console_reads_errors_in_chromium() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// In the web bundle, with `web_devtools`: `web_wait` answers once a node shows (its subtree), or
+/// with `gone` once none does, reading the page again until then; past its time, an error.
 #[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
 fn a_tasks_web_wait_waits_for_a_node_in_chromium() {
     let Some(bin) = web_bin() else { return };
     // A spinner, replaced after a while by what it waited for.
     let port = page_server(
         "<h1>made-up page</h1><p id=s>made-up spinner</p><script>setTimeout(() => {\
          document.getElementById('s').remove(); document.body.insertAdjacentHTML('beforeend',\
-         '<h2>made-up saved</h2>'); }, 4000);</script>",
+         '<h2>made-up saved</h2>'); }, 10000);</script>",
     );
     let extra = [("FAKE_SAY_PASS", "1")];
     let (root, record, mut env) = native_setup("web-wait", &[], &extra);
@@ -17761,13 +17764,21 @@ fn a_tasks_web_wait_waits_for_a_node_in_chromium() {
         std::thread::sleep(Duration::from_millis(1100));
         otto.raw(&request.to_string())
     };
-    // The page loads, then the wait for what comes later answers with its node.
+    // The page loads; the spinner still shows, so its `gone` waits for the page's timer.
     otto.wait_for("the page", |_| (wait(json!({"query": "made-up page"}))["ok"] == true).then_some(()));
+    let still = wait(json!({"query": "made-up page", "gone": true, "timeout_ms": 1000}));
+    assert!(still["error"].as_str().is_some_and(|e| e.contains("still shows")), "{still}");
+    std::thread::sleep(Duration::from_millis(1100));
+    let asked = Instant::now();
+    let gone = otto.raw(
+        &json!({"cmd": "web_wait", "pane": page, "pass": pass, "query": "made-up spinner", "gone": true, "timeout_ms": 30000})
+            .to_string(),
+    );
+    assert_eq!(gone["gone"], true, "{gone}");
+    assert!(asked.elapsed() > Duration::from_millis(1000), "it read again until then: {:?}", asked.elapsed());
     let saved = wait(json!({"query": "MADE-UP SAVED", "timeout_ms": 20000}));
     assert_eq!(saved["captured"]["untrusted"], true, "{saved}");
     assert!(saved["captured"]["tree"].to_string().contains("made-up saved"), "{saved}");
-    let gone = wait(json!({"query": "made-up spinner", "gone": true}));
-    assert_eq!(gone["gone"], true, "{gone}");
     // Nothing shows: an error once its time is up.
     let never = wait(json!({"query": "made-up never", "timeout_ms": 1000}));
     assert!(never["error"].as_str().is_some_and(|e| e.contains("has not shown after 1000 ms")), "{never}");
