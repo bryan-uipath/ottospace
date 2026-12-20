@@ -412,8 +412,22 @@ pub fn scrubbed(text: &str) -> String {
         let host_end = tail.find(['/', '?', '#']).unwrap_or(tail.len());
         let host = &tail[..host_end];
         out.push_str(host.rsplit_once('@').map_or(host, |(_, host)| host));
-        out.push_str(tail[host_end..].split(['?', '#']).next().unwrap_or_default());
-        rest = after;
+        let path = tail[host_end..].split(['?', '#']).next().unwrap_or_default();
+        // Another address in its path (`'https://a/x','https://b/y'`): scrubbed from its scheme on.
+        let next = path.find("://").map(|mark| {
+            let scheme = path[..mark].rfind(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.')));
+            scheme.map_or(0, |i| i + 1)
+        });
+        match next {
+            Some(at) => {
+                out.push_str(&path[..at]);
+                rest = &address[host_end + at..];
+            }
+            None => {
+                out.push_str(path);
+                rest = after;
+            }
+        }
     }
     out.push_str(rest);
     out
@@ -584,6 +598,9 @@ mod tests {
         assert_eq!(line("data:text/plain,a?b")[0].url.as_deref(), Some("data:text/plain,a"));
         // An apostrophe is a path's: the query after it goes.
         assert_eq!(scrubbed("at https://o'b:pw@made.up/O'Reilly?t=secret#x"), "at https://made.up/O'Reilly");
+        // Two addresses with no space between: each scrubbed.
+        let two = "'https://made.up/x','https://u:secret@made.up/y?k=secret'";
+        assert_eq!(scrubbed(two), "'https://made.up/x','https://made.up/y");
         // In time order, whatever order the domains were sent again in: the newest kept.
         let at = |method: &str, t: f64, text: &str| match method {
             "Log.entryAdded" => event(method, json!({"entry": {"level": "error", "text": text, "timestamp": t}})),
