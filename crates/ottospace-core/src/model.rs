@@ -14954,11 +14954,12 @@ impl Model {
         }
         // What caps agents' grants applies whatever else is wrong; named but unreadable, all Off.
         if let Some(started) = self.settings_file.started().filter(|_| first) {
-            // A file that is no JSON object may name them too: unknown, every profile Off.
+            // A file that is no JSON object but has the key may name rules: unknown, every profile Off.
             let body = text.trim_start_matches('\u{feff}').trim();
             let whole =
                 body.is_empty() || serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(body).is_ok();
-            let named = !whole || crate::settings::value_of(text, "web_profiles").is_some_and(|value| value != "null");
+            let named = (!whole && body.contains("\"web_profiles\""))
+                || crate::settings::value_of(text, "web_profiles").is_some_and(|value| value != "null");
             self.agent.profiles_unread = named && started.web_profiles.is_none();
             self.agent.profiles = crate::agent_mode::profile_rules(&started.web_profiles.clone().unwrap_or_default());
         }
@@ -18759,6 +18760,7 @@ mod tests {
             (r#"{"nope": 1, "web_profiles": {"default": {"agents": "see"}}}"#, Level::See),
             (r#"{"web_profiles": {"default": {"agents": "off"}},"#, Level::Off),
             ("", Level::Act),
+            (r#"{"opacity": 1,"#, Level::Act),
         ] {
             let mut m = Model::default();
             m.update(Action::SettingsRead { text: text.into(), written: false }.sent_by(Origin::System));
