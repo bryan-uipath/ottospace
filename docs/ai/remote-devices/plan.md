@@ -581,7 +581,7 @@ custom headers.
   `voice` hears one) with what they looked at, and a router on the Mac decides: a message to a
   task, a new task, or nothing. The router is the summarizer's path: `claude -p` with no tools
   (since agents step 3b, the user's Claude permission rules: `translate::as_a_task`) and no MCP servers, the `summarize.model`, from an empty folder (`ottospace_agents::say`). With the `say_warm` flag
-  (2026-12-12) a say with no tools (a device without control, or a preview) goes to one process
+  (2026-12-12; stable, no flag, since 2026-12-20) a say with no tools (a device without control, or a preview) goes to one process
   kept between says, the dispatcher's model with no tools, a line of JSON in and out (measured,
   haiku: a router started for a say 4.4 to 4.8 s through the login shell, the kept one 0.5 s after
   its first); a say with tools still starts its own, so its job stays its own session. The kept one

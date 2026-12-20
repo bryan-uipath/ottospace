@@ -4,11 +4,11 @@
 //! (`remote_say_decide`). The transport then carries it out as the device's own request. In a test
 //! run, the stand-in `OTTOSPACE_SAY` names answers, or none. Neither words nor answer are logged.
 //!
-//! With `say_warm` on, a say with no tools goes to one process kept between says (`Kept`), the
+//! A say with no tools goes to one process kept between says (`Kept`), the
 //! dispatcher's model with no tools; one with tools starts its own, to keep its job. Each say a line in,
 //! its answer a line out, the says before it still in its context. Started again after
 //! `KEPT_SAYS` says, `KEPT_IDLE`, or another model, grants or token; a say it fails goes to a
-//! router started for it, as with the flag off. In a test run its stand-in is `OTTOSPACE_SAY_WARM`.
+//! router started for it. In a test run its stand-in is `OTTOSPACE_SAY_WARM`.
 
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, Stdio};
@@ -163,7 +163,7 @@ pub(super) fn quit() {
     sweep(false);
 }
 
-/// Ends the kept router when it is no longer wanted (`on`: the flags and a listener) or idle.
+/// Ends the kept router when it is no longer wanted (`on`: a listener) or idle.
 pub(super) fn sweep(on: bool) {
     // One at work now is not kept on either (`route_kept`).
     if !on {
@@ -267,7 +267,7 @@ impl Workspace {
         let reply = call.reply;
         let (by, mode) = (self.model.dispatcher(false), self.model.dispatcher_mode().flag());
         // The kept router's key: what its context was gathered under.
-        let warm = self.on(ottospace_core::features::Feature::SayWarm).then(|| format!("{by:?} {grants:?} {token}"));
+        let warm = format!("{by:?} {grants:?} {token}");
         // Tools only for a device as strong as the user (it may start and steer agents), and never
         // for a preview: a proposal acts on nothing.
         let tools = grants.control && grants.start && !propose;
@@ -280,7 +280,7 @@ impl Workspace {
                         return Err("the device stopped waiting".into());
                     }
                     // A say with no tools goes to the kept router; one it fails, to one started for it.
-                    match warm.filter(|_| !tools).map(|key| route_kept(&input, &key, &by, gives_up)) {
+                    match (!tools).then(|| route_kept(&input, &warm, &by, gives_up)) {
                         Some(Ok(answer)) => Ok((answer, None)),
                         Some(Err(_)) if Instant::now() >= gives_up => Err("the device stopped waiting".into()),
                         _ => route(&input, by, mode, tools),
