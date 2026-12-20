@@ -382,12 +382,12 @@ impl Model {
                 self.open_in_background(at, kind, right, from, false, effects)
             }
             // On show: a split beside its conversation, as `open_file`'s; the keyboard stays where it was.
+            // Not `open`: it would take the keyboard, end a mode or fill an empty pane.
             Some(super::spaces::Place::Shown(from)) => {
                 let was = self.focused;
-                let id = self.open(kind, right, from, effects);
-                if let Some(was) = was.filter(|was| *was != id && self.pane(*was).is_some()) {
-                    self.focus(was, effects);
-                }
+                let id = self.add(kind, from, right);
+                self.focused = was;
+                effects.push(Effect::Opened(id));
                 id
             }
         };
