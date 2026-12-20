@@ -18,7 +18,7 @@ use ottospace_link::frame::Decoder;
 use ottospace_link::msg::{Answer, Event, JobId, Rejection, Reply, ToMain, ToWorker};
 use ottospace_link::pairing::{Notice, PairingWindow, Pin, PinState};
 use ottospace_link::reconnect::{Accept, Greeted, Reconciled};
-use ottospace_link::{Keypair, Session};
+use ottospace_link::{Error, Keypair, Session};
 use ottospace_worker_core::lease::GRACE;
 
 const SESSION: &str = "8f14e45f-ceea-467f-a8d3-0242ac130003";
@@ -256,6 +256,24 @@ impl World {
                 }
             }
         }
+    }
+
+    /// The worker's next `IK` dial, ended at message 1 as a main that has no pin of it does.
+    fn refuse(&mut self) {
+        self.listener.set_nonblocking(false).unwrap();
+        let (stream, _) = self.listener.accept().unwrap();
+        stream.set_read_timeout(Some(Duration::from_millis(50))).unwrap();
+        let mut conn = Conn { stream, decoder: Decoder::default(), session: None, inbox: Vec::new() };
+        let msg1 = conn.frame(Duration::from_secs(10)).expect("IK message 1");
+        let read = Accept::new(&self.keys, random32(5)).unwrap().read(&msg1, now(), |_| None);
+        assert_eq!(read.err(), Some(Error::UnknownPeer));
+    }
+
+    /// `status`'s lines.
+    fn status(&self) -> String {
+        let out = self.command(&["status"]).output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8_lossy(&out.stdout).into()
     }
 
     /// A paired, running worker with the folder granted, and its connection.
@@ -576,6 +594,49 @@ fn revocation_ends_that_mains_jobs_and_forgets_it() {
     w.listener.set_nonblocking(true).unwrap();
     std::thread::sleep(Duration::from_secs(2));
     assert!(w.listener.accept().is_err());
+}
+
+/// A main that no longer knows the worker's key (its pending pin lapsed while the worker's `Paired`
+/// was lost) ends every dial at message 1: after five in a row, "pair again"; the pin is kept.
+#[test]
+fn a_main_refusing_the_key_says_pair_again() {
+    let mut w = World::new("refused");
+    w.pair();
+    w.run();
+    for _ in 0..4 {
+        w.refuse();
+    }
+    let said = w.status();
+    assert!(said.contains("offline") && !said.contains("pair again"), "{said}");
+    w.refuse();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let said = w.status();
+        if said.contains("refused by the main: pair again") {
+            assert!(said.contains("pin Active"), "the pin is kept: {said}");
+            break;
+        }
+        assert!(Instant::now() < deadline, "{said}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // It dials still: a main that knows it again is taken back.
+    let _conn = w.accept();
+    let said = w.status();
+    assert!(said.contains(": connected"), "{said}");
+}
+
+/// A main that cannot be reached is offline however long: never "pair again".
+#[test]
+fn an_unreachable_main_stays_offline() {
+    let mut w = World::new("unreachable");
+    w.pair();
+    // Nothing listens at the main's address.
+    drop(std::mem::replace(&mut w.listener, TcpListener::bind("127.0.0.1:0").unwrap()));
+    w.run();
+    // Past five dials (0, 0.5, 1.5, 3.5, 7.5 s).
+    std::thread::sleep(Duration::from_secs(9));
+    let said = w.status();
+    assert!(said.contains("offline") && !said.contains("pair again"), "{said}");
 }
 
 /// Stop ends the job's every process the worker can find: its group, its session (a process

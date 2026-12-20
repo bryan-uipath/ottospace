@@ -3,7 +3,7 @@
 //! socket). Every decision is `ottospace-worker-core`'s: the policy, the journal's table, leases,
 //! approvals. Jobs outlive a connection until their lease runs out.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::{Read, Write};
 use std::net::{Shutdown, TcpStream};
 use std::os::fd::AsRawFd;
@@ -49,6 +49,9 @@ const VERSION: u32 = 1;
 const WRITE_TIMEOUT: Duration = Duration::from_secs(2);
 /// The most of a request the main is asked to approve: it sees all it approves.
 const SHOWN_MAX: usize = 32 * 1024;
+/// Dials in a row a main ends at message 1 before the worker says "pair again": a restarting main
+/// may end one or two; five (~8 s of back-off) is a main that no longer knows this key.
+const REFUSALS: u32 = 5;
 
 /// What the threads hand the loop.
 pub(crate) enum In {
@@ -82,6 +85,8 @@ struct Shared {
     keys: Keypair,
     mains: BTreeMap<Key, home::Main>,
     hello: Hello,
+    /// Mains that refused `REFUSALS` dials in a row (`Failed::Refused`): shown "pair again".
+    refused: BTreeSet<Key>,
 }
 
 struct Conn {
@@ -170,7 +175,7 @@ pub(crate) fn run(home: &Home) -> Result<(), String> {
         apps: Vec::new(),
         policy_rev: 0,
     };
-    let shared = Arc::new(Mutex::new(Shared { keys, mains, hello }));
+    let shared = Arc::new(Mutex::new(Shared { keys, mains, hello, refused: BTreeSet::new() }));
     let mut w = Worker {
         home,
         shared: shared.clone(),
@@ -217,6 +222,7 @@ fn runners() -> Vec<String> {
 fn dial(main: Key, shared: &Mutex<Shared>, tx: &Sender<In>) {
     let mut wait = 500;
     let mut link = 0u64;
+    let mut refusals = 0;
     loop {
         let Some((keys, entry, hello)) = ({
             let s = lock(shared);
@@ -229,6 +235,8 @@ fn dial(main: Key, shared: &Mutex<Shared>, tx: &Sender<In>) {
         match connect(&keys, &entry, &hello) {
             Ok(Some((session, stream, frames, decoder))) => {
                 wait = 500;
+                refusals = 0;
+                lock(shared).refused.remove(&main);
                 let Ok(reading) = stream.try_clone() else { continue };
                 let rev = hello.policy_rev;
                 let _ = tx.send(In::Up { main, link, rev, session, stream, frames });
@@ -239,7 +247,15 @@ fn dial(main: Key, shared: &Mutex<Shared>, tx: &Sender<In>) {
                 let _ = tx.send(In::RePair { main });
                 return;
             }
-            Err(_) => {}
+            // The pin is kept and dialed still: only the user removes it, or pairs again.
+            Err(Failed::Refused) => {
+                refusals += 1;
+                if refusals == REFUSALS && lock(shared).refused.insert(main) {
+                    eprintln!("main {} refuses this worker: pair again", entry.name);
+                }
+            }
+            // Unreachable, or ended later: dialed again, as it was.
+            Err(Failed::Other) => {}
         }
         std::thread::sleep(Duration::from_millis(wait));
         wait = (wait * 2).min(30_000);
@@ -248,8 +264,22 @@ fn dial(main: Key, shared: &Mutex<Shared>, tx: &Sender<In>) {
 
 type Connected = (Session, TcpStream, Vec<Vec<u8>>, Decoder);
 
+enum Failed {
+    /// Reached, then ended by the main before message 2: it ends a key it has not pinned there
+    /// (`UnknownPeer`), e.g. its pending pin lapsed while the worker's `Paired` was lost.
+    Refused,
+    /// Unreachable, timed out, or ended at another step.
+    Other,
+}
+
+impl From<String> for Failed {
+    fn from(_: String) -> Self {
+        Self::Other
+    }
+}
+
 /// `Ok(None)`: the main has another pairing.
-fn connect(keys: &Keypair, main: &home::Main, hello: &Hello) -> Result<Option<Connected>, String> {
+fn connect(keys: &Keypair, main: &home::Main, hello: &Hello) -> Result<Option<Connected>, Failed> {
     let mut stream = TcpStream::connect(&main.addr).map_err(|e| e.to_string())?;
     let _ = stream.set_nodelay(true);
     stream.set_read_timeout(Some(Duration::from_secs(10))).map_err(|e| e.to_string())?;
@@ -257,24 +287,27 @@ fn connect(keys: &Keypair, main: &home::Main, hello: &Hello) -> Result<Option<Co
     stream.write_all(&msg1).map_err(|e| e.to_string())?;
     let mut decoder = Decoder::default();
     let mut frames = VecDeque::new();
-    let mut next = |stream: &mut TcpStream, frames: &mut VecDeque<Vec<u8>>| -> Result<Vec<u8>, String> {
+    let mut next = |stream: &mut TcpStream, frames: &mut VecDeque<Vec<u8>>| -> std::io::Result<Vec<u8>> {
         let mut buf = [0u8; 65_536];
         loop {
             if let Some(f) = frames.pop_front() {
                 return Ok(f);
             }
-            let n = stream.read(&mut buf).map_err(|e| e.to_string())?;
+            let n = stream.read(&mut buf)?;
             if n == 0 {
-                return Err("closed".into());
+                return Err(std::io::ErrorKind::UnexpectedEof.into());
             }
-            frames.extend(decoder.push(&buf[..n]).map_err(|e| format!("{e:?}"))?);
+            frames.extend(decoder.push(&buf[..n]).map_err(|e| std::io::Error::other(format!("{e:?}")))?);
         }
     };
-    let msg2 = next(&mut stream, &mut frames)?;
+    let msg2 = next(&mut stream, &mut frames).map_err(|e| match e.kind() {
+        std::io::ErrorKind::UnexpectedEof | std::io::ErrorKind::ConnectionReset => Failed::Refused,
+        _ => Failed::Other,
+    })?;
     let (mut dialed, send) = dial.finish(&msg2, hello).map_err(|e| format!("{e:?}"))?;
     stream.write_all(&send).map_err(|e| e.to_string())?;
     loop {
-        let frame = next(&mut stream, &mut frames)?;
+        let frame = next(&mut stream, &mut frames).map_err(|e| e.to_string())?;
         match dialed.read(&frame, &main.pin, home::now()).map_err(|e| format!("{e:?}"))? {
             Welcomed::More(d) => dialed = d,
             Welcomed::RePair => return Ok(None),
@@ -990,7 +1023,10 @@ impl Worker<'_> {
         if let Some(conn) = self.conns.remove(&main) {
             let _ = conn.stream.shutdown(Shutdown::Both);
         }
-        lock(&self.shared).mains.remove(&main);
+        let mut s = lock(&self.shared);
+        s.mains.remove(&main);
+        s.refused.remove(&main);
+        drop(s);
         journalled?;
         self.home.update_main(&main, None)?;
         Ok(survivors)
@@ -1024,7 +1060,13 @@ impl Worker<'_> {
                     .mains
                     .iter()
                     .map(|(k, m)| {
-                        let up = if self.conns.contains_key(k) { "connected" } else { "offline" };
+                        let up = if self.conns.contains_key(k) {
+                            "connected"
+                        } else if s.refused.contains(k) {
+                            "refused by the main: pair again"
+                        } else {
+                            "offline"
+                        };
                         format!(
                             "main {} [fp:{}] ({}): {up}, pin {:?}",
                             m.name,
