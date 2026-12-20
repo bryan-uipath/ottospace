@@ -4184,13 +4184,15 @@ impl Workspace {
                             failure = Some(why);
                             None
                         }
-                        // HTML drawn as a page of ours, in a build that draws pages and a file it reads
-                        // (plain, no symlink, at most `MAX_PAGE`); else its source.
+                        // HTML in a web pane on its `file:///` address, in a build that draws pages, a
+                        // file it reads (plain, no symlink, at most `MAX_PAGE`) and a path an address
+                        // takes (`/a\b.html`: none); else its source.
                         Ok(owner)
                             if line.is_none()
                                 && ottospace_core::viewer::lang_of(&path)
                                     == Some(ottospace_core::viewer::Lang::Html)
                                 && self.web.running()
+                                && ottospace_core::model::web::address(&path).is_some()
                                 && collect::read_plain(Path::new(&path), web::MAX_PAGE).is_some() =>
                         {
                             Some(Action::OpenPage { path, beside, owner })

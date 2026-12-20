@@ -8281,7 +8281,7 @@ impl Run {
                 Effect::WebGo { pane, step } => {
                     let again = *step == crate::model::web::WebStep::Reload
                         && matches!(&action, Action::OpenPage { path, .. } if matches!(m.pane(*pane).map(|p| &p.kind),
-                            Some(Kind::Web { url, .. }) if crate::model::web::address(path).as_ref() == Some(url)));
+                            Some(Kind::Web { url, .. }) if crate::model::web::file_path(url).as_ref() == Some(path)));
                     ensure!(
                         user && matches!(action, Action::WebStep { .. }) || again,
                         "{origin:?}'s {action:?} stepped {pane}"

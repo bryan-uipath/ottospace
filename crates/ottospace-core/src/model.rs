@@ -8405,14 +8405,11 @@ impl Model {
         (self.list, self.rail_focus) = (None, None);
         // A pane already open on it is focused, not opened again: one on show first.
         // Not a closing workspace's: focusing it would cancel the user's close.
-        let shown = self.shown_panes();
-        let on = |p: &&Pane| matches!(&p.kind, Kind::Web { url: of, .. } if *of == url) && !self.in_closing(p.id);
-        let open: Vec<PaneId> = self.panes.iter().filter(on).map(|p| p.id).collect();
-        match open.iter().find(|id| shown.contains(id)).or(open.first()) {
-            Some(&id) => self.focus(id, effects),
+        match self.web_pane(|of| of == url) {
+            Some(id) => self.focus(id, effects),
             // A pane on show only: one of another tab would switch tabs.
             None => {
-                let beside = pane.filter(|pane| shown.contains(pane));
+                let beside = pane.filter(|pane| self.shown_panes().contains(pane));
                 let profile = self.web_profile_here();
                 self.open(Kind::Web { url, profile }, Axis::Right, beside, effects);
             }

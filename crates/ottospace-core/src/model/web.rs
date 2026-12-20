@@ -138,7 +138,7 @@ pub(crate) fn web_url(url: &str) -> Option<String> {
 }
 
 /// A local file's address as kept and shown: `file:///` and an absolute path, no host, no space or
-/// control character (escaped: `%20`), at most `MAX_ADDRESS` bytes. Only the user's typing opens one.
+/// control character (escaped: `%20`), at most `MAX_ADDRESS` bytes.
 fn file_url(url: &str) -> Option<String> {
     let path = url.get(..8).filter(|scheme| scheme.eq_ignore_ascii_case("file:///")).map(|_| &url[7..])?;
     let clean = !url.chars().any(|c| c.is_whitespace() || c.is_control() || c == '\\');
@@ -151,6 +151,12 @@ pub fn file_name(url: &str) -> Option<String> {
     let path = file_url(url)?[7..].split(['?', '#']).next().unwrap_or_default().trim_end_matches('/').to_string();
     let last = path.rsplit('/').next().unwrap_or_default();
     Some(crate::links::decode(last).unwrap_or_else(|| last.to_string()))
+}
+
+/// A file address's path, decoded, no query or fragment: `file:///tmp/caf%C3%A9.html#x` → `/tmp/café.html`.
+pub(crate) fn file_path(url: &str) -> Option<String> {
+    let path = file_url(url)?[7..].split(['?', '#']).next().unwrap_or_default().to_string();
+    Some(crate::links::decode(&path).unwrap_or(path))
 }
 
 /// What a web pane may show: a web page (`web_url`) or a local file (`file_url`).
@@ -404,7 +410,7 @@ impl Model {
         let beside = match owner.map(|owner| self.owner_place(owner, beside)) {
             Some(None) => return,
             Some(Some(super::spaces::Place::Behind(tab, from))) => {
-                let showing = self.with_stacked(self.leaves_of(tab)).into_iter().find(|id| self.shows_url(*id, &url));
+                let showing = self.with_stacked(self.leaves_of(tab)).into_iter().find(|id| self.shows_file(*id, &path));
                 if let Some(id) = showing {
                     return effects.push(reload(id));
                 }
@@ -414,25 +420,16 @@ impl Model {
             }
             Some(Some(super::spaces::Place::Shown(from))) => {
                 let held = self.with_stacked(self.leaves_of(self.active));
-                if let Some(id) = held.into_iter().find(|id| self.shows_url(*id, &url)) {
+                if let Some(id) = held.into_iter().find(|id| self.shows_file(*id, &path)) {
                     return effects.push(reload(id));
                 }
                 from
             }
             None if beside.is_some_and(|id| !self.shown_panes().contains(&id)) => return,
-            None => {
-                let shown = self.shown_panes();
-                match self
-                    .panes
-                    .iter()
-                    .map(|p| p.id)
-                    .filter(|id| self.shows_url(*id, &url))
-                    .max_by_key(|id| shown.contains(id))
-                {
-                    Some(id) => return effects.push(reload(id)),
-                    None => beside,
-                }
-            }
+            None => match self.web_pane(|of| file_path(of).as_deref() == Some(path.as_str())) {
+                Some(id) => return effects.push(reload(id)),
+                None => beside,
+            },
         };
         let keyboard = self.focused;
         let id = self.add(Kind::Web { url, profile: None }, beside.or(keyboard), crate::layout::Axis::Right);
@@ -440,9 +437,20 @@ impl Model {
         effects.push(Effect::Opened(id));
     }
 
-    /// Pane `id` is a web pane on `url`, and is not in a closing workspace.
-    fn shows_url(&self, id: PaneId, url: &str) -> bool {
-        self.pane(id).is_some_and(|p| matches!(&p.kind, Kind::Web { url: of, .. } if of == url)) && !self.in_closing(id)
+    /// Pane `id` is a web pane on the file at `path` (Chromium's escaping aside), not in a closing workspace.
+    fn shows_file(&self, id: PaneId, path: &str) -> bool {
+        let on = |url: &str| file_path(url).as_deref() == Some(path);
+        self.pane(id).is_some_and(|p| matches!(&p.kind, Kind::Web { url, .. } if on(url))) && !self.in_closing(id)
+    }
+
+    /// The web pane whose address passes `on`: one on show first. Not a closing workspace's.
+    pub(crate) fn web_pane(&self, on: impl Fn(&str) -> bool) -> Option<PaneId> {
+        let open: Vec<PaneId> = (self.panes.iter())
+            .filter(|p| matches!(&p.kind, Kind::Web { url, .. } if on(url)) && !self.in_closing(p.id))
+            .map(|p| p.id)
+            .collect();
+        let shown = self.shown_panes();
+        open.iter().find(|id| shown.contains(id)).or(open.first()).copied()
     }
 
     /// What a page's header says in place of an address: `report · made-up-ci`, `brief.html`.
@@ -818,6 +826,13 @@ mod tests {
         // Again: the one pane, reloaded, no second.
         assert_eq!(m.update(open.sent_by(Origin::Socket)), [Effect::WebGo { pane: id, step: WebStep::Reload }]);
         assert_eq!(m.panes.iter().filter(|p| p.kind == web).count(), 1);
+        // Chromium's address for it, escaped, at an anchor: still the one pane, reloaded.
+        let cafe = Action::OpenPage { path: "/tmp/brief/café.html".into(), beside: None, owner: None };
+        m.update(cafe.clone().sent_by(Origin::Socket));
+        let at = m.panes.iter().find(|p| matches!(&p.kind, Kind::Web { url, .. } if url.contains("caf"))).map(|p| p.id);
+        let at = at.expect("its web pane");
+        m.update(Action::WebAt { pane: at, url: "file:///tmp/brief/caf%C3%A9.html#two".into() });
+        assert_eq!(m.update(cafe.sent_by(Origin::Socket)), [Effect::WebGo { pane: at, step: WebStep::Reload }]);
         // A relative path, beside a pane that is not there, or one in a tab not on show: nothing.
         let hidden = m.focused;
         m.update(Action::NewTab);

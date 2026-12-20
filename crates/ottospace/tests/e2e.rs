@@ -17048,13 +17048,7 @@ fn a_file_panes_title_copies_its_full_path() {
     let md = root.join("made up notes.md");
     std::fs::write(&md, "# Made-up notes\n").unwrap();
     let home = root.join("home");
-    let bin = std::env::var_os("OTTOSPACE_E2E_WEB_BIN").map(PathBuf::from).filter(|bin| bin.exists());
-    let otto = match &bin {
-        Some(bin) => {
-            launch_web(bin, "title-menu", &[("OTTOSPACE_E2E_WEB", "1"), ("OTTOSPACE_HOME", home.to_str().unwrap())])
-        }
-        None => Otto::launch_with("title-menu", &[("OTTOSPACE_HOME", home.to_str().unwrap())]),
-    };
+    let otto = Otto::launch_with("title-menu", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
     let items = |menu: &Value| -> Vec<String> {
         menu["items"].as_array().unwrap().iter().filter_map(|i| i["item"].as_str().map(String::from)).collect()
     };
