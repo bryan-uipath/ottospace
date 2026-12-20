@@ -182,6 +182,13 @@ pub struct Settings {
     /// `see` or `off`. The robot in a pane's header changes one pane.
     #[serde(default)]
     pub agent_mode: Option<crate::agent_mode::Level>,
+    /// Per web profile, what agents may do with its logins: `{"default": {"agents": "act",
+    /// "devtools": "local", "about": "test tenants"}, "personal": {"agents": "off"}}`. `agents`
+    /// (`off`, `see`, `act`): the most its panes are granted; `off` hides it from agents. `devtools`
+    /// (`off`, `local`: pages on this Mac, `on`): the Develop tools. `about`: your words to agents.
+    /// Unset: `default` is `act`, `local`; another `act`, `off`.
+    #[serde(default)]
+    pub web_profiles: Option<std::collections::BTreeMap<String, crate::agent_mode::ProfileRule>>,
     /// Whether agents may open apps and place or tile windows on the desktop (`desktop_tools`
     /// flag): `true` (default) or `false`, for every app. The user's own asks always may.
     #[serde(default)]
@@ -957,6 +964,8 @@ fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
         remote: _,
         agent_mode: _,
         // Told to the core again on each good read.
+        web_profiles: _,
+        // Told to the core again on each good read.
         desktop_arrange: _,
         capture_key,
         return_double_cmd,
@@ -1117,8 +1126,8 @@ pub fn value_of(text: &str, key: &str) -> Option<String> {
 }
 
 /// Keys never given to a client: a feed's link holds a secret, the address is the user's, a
-/// command may name one.
-pub const WITHHELD: [&str; 4] = ["calendar_ics", "calendar_email", "agent_commands", "account_switch"];
+/// command may name one, a profile at `off` is named (`workspace` lists the others).
+pub const WITHHELD: [&str; 5] = ["calendar_ics", "calendar_email", "agent_commands", "account_switch", "web_profiles"];
 
 /// Describe every key, even when unset. Hide private values in both the file and its errors.
 pub fn for_clients(text: &str) -> serde_json::Value {

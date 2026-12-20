@@ -2365,6 +2365,8 @@ const MAKERS: &[Make] = &[
                 r#"{"x": 1}"#,
                 r#"{"opacity": 0.1}"#,
                 r#"{"city_beside_task": true}"#,
+                r#"{"web_profiles": {"Default": {"agents": "see"}, "work": {"agents": "off"}}}"#,
+                r#"{"web_profiles": {"default": {"agents": "nope"}}}"#,
             ])
             .into(),
         written: g.rng.coin(),
@@ -4059,9 +4061,10 @@ fn check(m: &Model) -> Result<(), String> {
             apps.iter().all(|id| known.contains(id)) && known.len() == apps.len(),
             "grants {known:?} for app panes {apps:?}"
         );
-        // Every app pane is at the user's pick, else the default, for every task.
+        // Every app pane is at the user's pick, else the default, for every task; never above its profile's cap.
         for (pane, grant) in &m.agent.panes {
-            let want = m.agent.chosen.get(pane).copied().unwrap_or(m.agent.default);
+            let cap = m.profile_of(*pane).map_or(crate::agent_mode::Level::Act, |name| m.profile_rule(&name).0);
+            let want = m.agent.chosen.get(pane).copied().unwrap_or(m.agent.default).min(cap);
             ensure!(grant.level == want, "pane {pane} at {grant:?}, its pick or the default is {want:?}");
         }
         ensure!(m.agent.menu.is_none_or(|menu| known.contains(&menu.pane)), "the agent menu on no app pane");

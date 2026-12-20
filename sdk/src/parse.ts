@@ -91,6 +91,7 @@ import type {
   WebActReply,
   WebConsoleReply,
   WebWaitReply,
+  WebProfile,
   ConsoleLine,
   AppReadReply,
   Untrusted,
@@ -1129,6 +1130,16 @@ export function workspaceReply(value: unknown): WorkspaceReply {
       kind: paneKind(p.kind, `${at}.kind`),
       cwd: orNull(str)(p.cwd, `${at}.cwd`),
       grant: orNull(grant)(p.grant, `${at}.grant`),
+      ...(p.profile === undefined ? {} : { profile: str(p.profile, `${at}.profile`) }),
+    };
+  };
+  const profile = (value: unknown, at: string): WebProfile => {
+    const p = fields(value, at);
+    return {
+      name: str(p.name, `${at}.name`),
+      agents: agentLevel(p.agents, `${at}.agents`),
+      devtools: oneOf(["off", "local", "on"] as const, "a profile's devtools")(p.devtools, `${at}.devtools`),
+      ...(p.about === undefined ? {} : { about: str(p.about, `${at}.about`) }),
     };
   };
   const tab = (value: unknown, at: string) => {
@@ -1143,6 +1154,7 @@ export function workspaceReply(value: unknown): WorkspaceReply {
     tabs: list(tab)(o.tabs, "tabs"),
     elsewhere: list(pane)(o.elsewhere, "elsewhere"),
     ...(o.agent_mode === undefined ? {} : { agent_mode: bool(o.agent_mode, "agent_mode") }),
+    ...(o.profiles === undefined ? {} : { profiles: list(profile)(o.profiles, "profiles") }),
   };
 }
 
