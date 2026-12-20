@@ -23,7 +23,6 @@ pub fn app_menus(features: &ottospace_core::features::Features) -> Vec<Menu> {
         item("Agent Mode: See and Act", agent_mode::AgentAct),
     ];
     let mark_tab = [MenuItem::separator(), item("Mark Tab", MarkTab), item("Go to Mark…", MarkJump)];
-    let comment = features.on(ottospace_core::features::Feature::CommentAnywhere);
     let routines = features.on(ottospace_core::features::Feature::Routines);
     let changes = features.on(ottospace_core::features::Feature::Changes);
     let pane_tabs = features.on(ottospace_core::features::Feature::PaneTabs);
@@ -171,8 +170,8 @@ pub fn app_menus(features: &ottospace_core::features::Features) -> Vec<Menu> {
                     item("Decisions", OpenDecisions),
                     item("This Week's Focus…", crate::week_focus::WeekFocus),
                     item("Capture the Pane", CapturePane),
+                    item("Comment on Any Window", crate::comment::CommentAnywhere),
                 ])
-                .chain(comment.then(|| item("Comment on Any Window", crate::comment::CommentAnywhere)))
                 .chain([
                     MenuItem::separator(),
                     // The conversation in the drawer.

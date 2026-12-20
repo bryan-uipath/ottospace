@@ -270,7 +270,7 @@ Design note: `docs/ai/attention/plan.md`.
     `city-under` shot: text over the city); `"pane": null` ends it. Outside a test run the city
     behind panes is not built.
   - `comment_fixture` (`"windows"`: each `id`, `frame`, `app`, `title`, `tree`, frontmost first): the
-    windows on screen comment mode (`comment_anywhere`) finds, as if listed and read (a test run reads
+    windows on screen comment mode finds, as if listed and read (a test run reads
     none), and `comment_input` (`"input"`: `{"at": [x, y]}`, `{"key": "up"}`, `{"click": "left"}`) the
     user's pointer, keys and clicks over its overlay (a test run opens none). Outside a test run only
     the user points at a window.

@@ -3407,7 +3407,7 @@ fn selects_tab(action: &Action) -> bool {
     )
 }
 
-/// Comment mode is on only with its flag and no draft in the bar; its outline is of the window
+/// Comment mode is on only with no draft in the bar; its outline is of the window
 /// under the pointer, and only once that window's tree is read.
 /// Within a heading (or project) a routine lists at most `OPEN_CAP` open runs unless unfolded; a run
 /// folded away has its routine's fold row there, and ⌘J never lands on one in the view on show.
@@ -3469,7 +3469,6 @@ fn check_run_folds(m: &Model) -> Result<(), String> {
 
 fn check_comment(m: &Model) -> Result<(), String> {
     let Some(comment) = &m.comment else { return Ok(()) };
-    ensure!(m.features.on(Feature::CommentAnywhere), "comment mode with the flag off");
     ensure!(m.bar_draft().is_none(), "comment mode with a draft in the bar");
     let under = comment.under.as_ref();
     if let Some(outline) = &comment.outline {
@@ -10224,7 +10223,6 @@ fn seed_1_pane_tabs_on_parks_a_live_app_folded_away() {
             "city_goto",
             "routines",
             "place_box",
-            "comment_anywhere",
             "task_names",
             "pane_tabs",
             "task_summaries",
@@ -13401,7 +13399,7 @@ fn seed_398_a_tab_folded_into_view_lets_its_slot_offer() {
         Action::SlotGiveBack { pane: 2 }.sent_by(Origin::User),
         Action::NewTab.sent_by(Origin::Socket),
         slot_windows("{\"bundle\":null,\"name\":\"app\",\"running\":true,\"windows\":[{\"pid\":2,\"window\":2,\"title\":\"SLOTSEEN general\",\"identifier\":\"slotseen.other\",\"subrole\":\"AXStandardWindow\",\"frame\":{\"x\":2000.0,\"y\":0.0,\"w\":400.0,\"h\":300.0},\"sheet\":false},{\"pid\":0,\"window\":10,\"title\":\"SLOTSEEN general\",\"identifier\":\"slotseen.main\",\"subrole\":\"AXDialog\",\"frame\":{\"x\":0.0,\"y\":0.0,\"w\":800.0,\"h\":600.0},\"sheet\":true},{\"pid\":1,\"window\":2,\"title\":\"SLOTSEEN w1\",\"identifier\":\"slotseen.other\",\"subrole\":\"AXStandardWindow\",\"frame\":{\"x\":0.0,\"y\":0.0,\"w\":60.0,\"h\":40.0},\"sheet\":true}],\"displays\":[{\"x\":0.0,\"y\":0.0,\"w\":1920.0,\"h\":1080.0},{\"x\":1920.0,\"y\":0.0,\"w\":1920.0,\"h\":1080.0}],\"frontmost\":null}").sent_by(Origin::System),
-        set_features(&["place_box", "comment_anywhere", "task_names", "pane_tabs"]).sent_by(Origin::User),
+        set_features(&["place_box", "task_names", "pane_tabs"]).sent_by(Origin::User),
     ])
     .unwrap();
 }
@@ -13561,7 +13559,7 @@ fn seed_124_the_inspector_hidden_behind_a_conversation_gives_the_keys_back() {
         Action::DecisionsOpen.sent_by(Origin::User),
         Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
         Action::InspectorOpen { pane: 2, app: "Fixture".into() }.sent_by(Origin::User),
-        set_features(&["place_box", "ax_mode", "comment_anywhere", "pane_tabs", "skills"]).sent_by(Origin::User),
+        set_features(&["place_box", "ax_mode", "pane_tabs", "skills"]).sent_by(Origin::User),
         Action::MovePane { pane: None, tab: 1 }.sent_by(Origin::User),
     ])
     .unwrap();
@@ -13763,7 +13761,7 @@ fn seed_1977_a_window_gone_closes_no_conversation() {
 #[test]
 fn seed_1253_with_tabs_in_panes_a_clients_step_at_the_fresh_start_folds_nothing() {
     replay(&[
-        set_features(&["ax_mode", "comment_anywhere", "pane_tabs", "task_summaries"]).sent_by(Origin::User),
+        set_features(&["ax_mode", "pane_tabs", "task_summaries"]).sent_by(Origin::User),
         Action::DictateCardKey { enter: true }.sent_by(Origin::Socket),
     ])
     .unwrap();
@@ -14013,9 +14011,8 @@ fn tabs_in_panes_off_folds_the_transcript_over_the_left_rail() {
         Action::ListenAvailable { on: true }.sent_by(Origin::System),
         Action::Adopt { kind: Kind::Terminal, beside: None, seen: None }.sent_by(Origin::User),
         Action::ListenShow { on: true }.sent_by(Origin::User),
-        set_features(&["place_box", "comment_anywhere", "pane_tabs", "task_summaries", "skills", "changes"])
-            .sent_by(Origin::System),
-        set_features(&["place_box", "ax_mode", "comment_anywhere", "task_summaries", "web_conversation", "changes"])
+        set_features(&["place_box", "pane_tabs", "task_summaries", "skills", "changes"]).sent_by(Origin::System),
+        set_features(&["place_box", "ax_mode", "task_summaries", "web_conversation", "changes"])
             .sent_by(Origin::System),
     ])
     .unwrap();
@@ -14036,17 +14033,8 @@ fn seed_1522_the_box_filed_reopens_with_the_line_put_aside() {
             shows: View::Terminal,
         }
         .sent_by(Origin::System),
-        set_features(&[
-            "place_box",
-            "comment_anywhere",
-            "task_summaries",
-            "skills",
-            "changes",
-            "diff_comments",
-            "remote",
-            "agents",
-        ])
-        .sent_by(Origin::System),
+        set_features(&["place_box", "task_summaries", "skills", "changes", "diff_comments", "remote", "agents"])
+            .sent_by(Origin::System),
         Action::ComposeSubmit { open: true }.sent_by(Origin::User),
     ])
     .unwrap();
@@ -14289,7 +14277,6 @@ fn seed_1962_a_left_transcript_leaves_the_agent_chip() {
         set_features(&[
             "routines",
             "place_box",
-            "comment_anywhere",
             "pane_tabs",
             "diff_comments",
             "parakeet",
