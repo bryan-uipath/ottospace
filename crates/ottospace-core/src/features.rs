@@ -158,8 +158,10 @@ impl Feature {
             Feature::SideQuestions
             | Feature::Whisper
             | Feature::Remote
+            | Feature::DesktopTools
             | Feature::Awake
             | Feature::CookieImport
+            | Feature::Ask
             | Feature::NativeEditing
             | Feature::WebDevtools => Stage::Experimental,
             Feature::Routines
@@ -177,8 +179,6 @@ impl Feature {
             | Feature::Agents
             | Feature::Later
             | Feature::SayWarm
-            | Feature::DesktopTools
-            | Feature::Ask
             | Feature::History
             | Feature::Curtain => Stage::Preview,
         }
@@ -461,8 +461,10 @@ mod tests {
             Feature::SideQuestions,
             Feature::Whisper,
             Feature::Remote,
+            Feature::DesktopTools,
             Feature::Awake,
             Feature::CookieImport,
+            Feature::Ask,
             Feature::NativeEditing,
             Feature::WebDevtools,
         ];
@@ -497,8 +499,6 @@ mod tests {
                 Feature::Agents,
                 Feature::Later,
                 Feature::SayWarm,
-                Feature::DesktopTools,
-                Feature::Ask,
                 Feature::History,
                 Feature::Curtain
             ]
@@ -619,10 +619,10 @@ mod tests {
                     ("agents", true),
                     ("later", true),
                     ("say_warm", true),
-                    ("desktop_tools", true),
+                    ("desktop_tools", false),
                     ("awake", false),
                     ("cookie_import", false),
-                    ("ask", true),
+                    ("ask", false),
                     ("history", true),
                     ("curtain", true),
                     ("native_editing", false),
