@@ -18,6 +18,8 @@ pub const MAX_OFFLINE_LIMIT: u64 = 24 * HOUR;
 
 /// `Policy::lines`' line for `main_approves_shell`: the pairing screen shows it as a box.
 pub const SHELL_BY_MAIN: &str = "Let the Mac approve shell commands. They run as you, with your account's access.";
+/// Its line with the box unchecked: each command asked here (not built: refused).
+pub const SHELL_HERE: &str = "shell: each command asked here";
 
 /// The one permission mode a job may name: `bypassPermissions`.
 pub const BYPASS: &str = "bypass";
@@ -359,7 +361,7 @@ impl Policy {
             match self.shell {
                 Shell::Off => "shell: off",
                 Shell::Ask if self.main_approves_shell => SHELL_BY_MAIN,
-                Shell::Ask => "shell: each command asked here",
+                Shell::Ask => SHELL_HERE,
                 Shell::Allowed => "shell: allowed",
             }
             .into(),
@@ -638,7 +640,7 @@ mod tests {
             f(&mut new);
             new
         };
-        let cases: [fn(&mut Policy); 8] = [
+        let cases: [fn(&mut Policy); 9] = [
             |p| p.apps.push("com.1password.1password".into()),
             |p| p.apps.push("com.apple.systempreferences".into()),
             |p| p.folders[1].alias = "app".into(),

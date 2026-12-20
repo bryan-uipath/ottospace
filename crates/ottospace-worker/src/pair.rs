@@ -12,6 +12,8 @@ use ottospace_link::frame::Decoder;
 use ottospace_link::msg::WorkerHello;
 use ottospace_link::pairing::{Notice, PinState, Step, WINDOW_MS, WorkerPairing};
 
+use ottospace_worker_core::policy::{SHELL_BY_MAIN, SHELL_HERE};
+
 use crate::home::{self, Home, Main};
 use crate::keys::Store;
 
@@ -106,8 +108,7 @@ fn talk(
                             let _ = stream.write_all(&pairing.reject());
                             return Err("rejected: the code is spent".into());
                         }
-                        // Allowed under the lines shown: a policy widened since is not what was agreed.
-                        if !home.policy()?.lines().iter().all(|l| shown.contains(l)) {
+                        if !agreed(&home.policy()?.lines(), shown) {
                             let _ = stream.write_all(&pairing.reject());
                             return Err("the policy changed while pairing: pair again; the code is spent".into());
                         }
@@ -159,4 +160,27 @@ fn hostname() -> String {
     let ok = unsafe { libc::gethostname(buf.as_mut_ptr().cast(), buf.len()) } == 0;
     let end = buf.iter().position(|b| *b == 0).unwrap_or(0);
     if ok { String::from_utf8_lossy(&buf[..end]).into_owned() } else { "worker".into() }
+}
+
+/// Allowed under the lines shown: a policy widened since is not what was agreed. The box
+/// unchecked at Allow (the main no longer approves commands) is narrower, not wider.
+fn agreed(now: &[String], shown: &[String]) -> bool {
+    let unchecked = |l: &String| l == SHELL_HERE && shown.iter().any(|s| s == SHELL_BY_MAIN);
+    now.iter().all(|l| shown.contains(l) || unchecked(l))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn allow_takes_the_policy_shown_or_the_box_unchecked() {
+        let shown: Vec<String> = ["no folders", SHELL_BY_MAIN, "network: on"].map(String::from).into();
+        assert!(agreed(&shown, &shown));
+        let here: Vec<String> = ["no folders", SHELL_HERE, "network: on"].map(String::from).into();
+        assert!(agreed(&here, &shown), "unchecked: narrower");
+        assert!(!agreed(&shown, &here), "checked since: wider");
+        let wider: Vec<String> = ["folder app: /a (read and write)", SHELL_BY_MAIN].map(String::from).into();
+        assert!(!agreed(&wider, &shown));
+    }
 }

@@ -3,7 +3,7 @@
 //! socket). Every decision is `ottospace-worker-core`'s: the policy, the journal's table, leases,
 //! approvals. Jobs outlive a connection until their lease runs out.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::{Read, Write};
 use std::net::{Shutdown, TcpStream};
 use std::os::fd::AsRawFd;
@@ -11,6 +11,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -59,8 +60,9 @@ pub(crate) enum In {
     Up {
         main: Key,
         link: u64,
-        /// The policy revision its `Hello` said.
+        /// The policy revision its `Hello` said, and the pairing it dialed under.
         rev: u64,
+        pairing: Key,
         session: Session,
         stream: TcpStream,
         frames: Vec<Vec<u8>>,
@@ -89,6 +91,8 @@ struct Shared {
     hello: Hello,
     /// Mains that refused `REFUSALS` dials in a row (`Failed::Refused`): shown "pair again".
     refused: BTreeSet<Key>,
+    /// The mains a `dial` thread is for: one each, so a main paired again is never dialed twice.
+    dialing: BTreeSet<Key>,
 }
 
 struct Conn {
@@ -184,7 +188,8 @@ pub(crate) fn run(home: &Home) -> Result<(), String> {
         apps: Vec::new(),
         policy_rev: 0,
     };
-    let shared = Arc::new(Mutex::new(Shared { keys, mains, hello, refused: BTreeSet::new() }));
+    let dialing = mains.keys().copied().collect();
+    let shared = Arc::new(Mutex::new(Shared { keys, mains, hello, refused: BTreeSet::new(), dialing }));
     let mut w = Worker::new(home, shared.clone(), policy, (journal, jobs), fds[0], crate::screen::locked, tx.clone());
     w.hello_changed();
     w.recover();
@@ -241,10 +246,13 @@ impl<'h> Worker<'h> {
             if m.pin.lapsed(now) || self.forgotten.get(&key) == Some(&m.pin.pairing) {
                 continue;
             }
-            match s.mains.get(&key) {
-                Some(known) if known.pin.pairing == m.pin.pairing => continue,
+            match s.mains.get(&key).map(|known| known.pin.pairing) {
+                // The same pairing: kept as written now (its pin made active by `pair`).
+                Some(pairing) if pairing == m.pin.pairing => {}
                 Some(_) => replaced.push(key),
-                None => new.push(key),
+                // A dialer still asleep from before a forget takes it up: never a second.
+                None if s.dialing.insert(key) => new.push(key),
+                None => {}
             }
             s.mains.insert(key, m);
         }
@@ -285,18 +293,23 @@ fn runners() -> Vec<String> {
 
 /// Dials one main until it is forgotten: `IK`, then frames to the loop. Backs off to 30 s.
 fn dial(main: Key, shared: &Mutex<Shared>, tx: &Sender<In>) {
+    // One count for every dialer: a link's number is never another's.
+    static LINKS: AtomicU64 = AtomicU64::new(0);
     let mut wait = 500;
-    let mut link = 0u64;
     let mut refusals = 0;
     loop {
         let Some((keys, entry, hello)) = ({
-            let s = lock(shared);
-            s.mains.get(&main).map(|m| (s.keys.clone(), m.clone(), s.hello.clone()))
+            let mut s = lock(shared);
+            let found = s.mains.get(&main).map(|m| (s.keys.clone(), m.clone(), s.hello.clone()));
+            if found.is_none() {
+                s.dialing.remove(&main);
+            }
+            found
         }) else {
             return;
         };
         let hello = Hello { pairing: entry.pin.pairing, pin: entry.pin.state, ..hello };
-        link += 1;
+        let link = LINKS.fetch_add(1, Ordering::Relaxed) + 1;
         match connect(&keys, &entry, &hello) {
             Ok(Some((session, stream, frames, decoder))) => {
                 wait = 500;
@@ -304,7 +317,8 @@ fn dial(main: Key, shared: &Mutex<Shared>, tx: &Sender<In>) {
                 lock(shared).refused.remove(&main);
                 let Ok(reading) = stream.try_clone() else { continue };
                 let rev = hello.policy_rev;
-                let _ = tx.send(In::Up { main, link, rev, session, stream, frames });
+                let pairing = entry.pin.pairing;
+                let _ = tx.send(In::Up { main, link, rev, pairing, session, stream, frames });
                 read_frames(main, link, reading, decoder, tx);
                 let _ = tx.send(In::Down { main, link });
             }
@@ -443,10 +457,11 @@ impl Worker<'_> {
 
     fn take(&mut self, msg: In) {
         match msg {
-            In::Up { main, link, rev, session, stream, frames } => {
-                // Forgotten while it dialed, or its `Hello` told an older policy: not admitted (it
-                // dials again, with the new one).
-                if !lock(&self.shared).mains.contains_key(&main) || rev != self.policy.rev {
+            In::Up { main, link, rev, pairing, session, stream, frames } => {
+                // Forgotten or paired again while it dialed, or its `Hello` told an older policy:
+                // not admitted (it dials again, with the new one).
+                let current = lock(&self.shared).mains.get(&main).is_some_and(|m| m.pin.pairing == pairing);
+                if !current || rev != self.policy.rev {
                     let _ = stream.shutdown(Shutdown::Both);
                     return;
                 }
@@ -1466,8 +1481,13 @@ mod tests {
             apps: Vec::new(),
             policy_rev: 0,
         };
-        let keys = Keypair::from_private([7; 32]);
-        let shared = Arc::new(Mutex::new(Shared { keys, mains: BTreeMap::new(), hello, refused: BTreeSet::new() }));
+        let shared = Arc::new(Mutex::new(Shared {
+            keys: Keypair::from_private([7; 32]),
+            mains: BTreeMap::new(),
+            hello,
+            refused: BTreeSet::new(),
+            dialing: BTreeSet::new(),
+        }));
         let opened = Journal::open(&home);
         let outcome = opened.map(|journal| {
             let mut w = Worker::new(&home, shared, Policy::default(), journal, -1, screen, mpsc::channel().0);

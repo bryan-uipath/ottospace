@@ -228,8 +228,10 @@ impl Panel {
         }
         // Based on its revision: refused if the policy changed meanwhile, never undone.
         let base = Some(d.rev);
-        self.act(Req::Policy { policy: Some(Box::new(d)), base }, cx, |this, ok| {
-            if ok {
+        let sent = d.clone();
+        self.act(Req::Policy { policy: Some(Box::new(d)), base }, cx, move |this, ok| {
+            // Only what was sent: an edit made meanwhile stays.
+            if ok && this.draft.as_ref() == Some(&sent) {
                 this.draft = None;
             }
         });
@@ -304,9 +306,11 @@ fn row() -> Div {
     div().flex().flex_row().gap_2().items_center()
 }
 
+/// Never less than it allows: 90 min stays 90 min, 30 s stays 30 s.
 fn minutes(ms: u64) -> String {
     match ms {
-        ms if ms < 60 * 60_000 => format!("{} min", ms / 60_000),
+        ms if ms < 60_000 => format!("{} s", ms.div_ceil(1_000)),
+        ms if ms % (60 * 60_000) != 0 => format!("{} min", ms.div_ceil(60_000)),
         ms => format!("{} h", ms / (60 * 60_000)),
     }
 }
@@ -687,5 +691,10 @@ mod tests {
             assert_eq!(alias_for(Path::new(&format!("/h/{name}")), &taken), want);
         }
         assert!(is_alias(&alias_for(Path::new(&format!("/h/{long}")), &taken)));
+    }
+
+    #[test]
+    fn an_offline_limit_is_never_shown_as_less() {
+        assert_eq!([30_000, 90 * 60_000, 2 * 60 * 60_000].map(minutes), ["30 s", "90 min", "2 h"]);
     }
 }
