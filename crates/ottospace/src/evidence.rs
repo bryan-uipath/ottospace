@@ -92,6 +92,10 @@ impl Workspace {
         if let Some(why) = evidence::refusal(kind, &name, &summary, subject.as_deref(), role) {
             return drop(reply.send(control::error(&why)));
         }
+        let text = match &source {
+            Source::Text(text) => Some(text.clone()),
+            Source::File(_) => None,
+        };
         let home = config::get().home.clone();
         let at = now_ms();
         let work = cx.background_executor().spawn(async move {
@@ -126,6 +130,7 @@ impl Workspace {
                 subject,
                 role,
                 verdict: copied.verdict,
+                text,
             };
             let file = proof.file.clone();
             let answer = this.update_in(cx, |this, window, cx| {
@@ -157,6 +162,52 @@ impl Workspace {
                 }
             });
             let _ = reply.send(answer.unwrap_or_else(|_| control::error("ottospace closed")));
+        })
+        .detach();
+    }
+}
+
+impl Workspace {
+    /// `Effect::CheckEvidence`: task `task`'s checkout's tree now and the copies gone, read off the
+    /// main thread, told back as `Action::EvidenceChecked`.
+    pub(crate) fn check_evidence(&mut self, task: TaskId, window: &Window, cx: &mut Context<Self>) {
+        let checkout = self.model.task_worktree(task).map(PathBuf::from);
+        let dir = config::evidence_dir().map(|dir| dir.join(task.to_string())).unwrap_or_default();
+        let kept: Vec<(u32, String)> = self.model.evidence.of(task).map(|p| (p.n, p.file.clone())).collect();
+        let work = cx.background_executor().spawn(async move {
+            let tree = checkout.as_deref().and_then(tree);
+            let gone = kept.into_iter().filter(|(_, file)| !dir.join(file).is_file()).map(|(n, _)| n).collect();
+            (tree, gone)
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let (tree, gone) = work.await;
+            this.update_in(cx, |this, window, cx| {
+                this.dispatch(Action::EvidenceChecked { task, tree, gone }, Origin::System, window, cx);
+            })
+        })
+        .detach();
+    }
+
+    /// `Effect::OpenEvidence`: piece `n`'s kept copy beside, owned by its task; an HTML page as a
+    /// page of ours, anything else in a viewer. The user's click asked for it.
+    pub(crate) fn open_evidence(&mut self, task: TaskId, n: u32, window: &Window, cx: &mut Context<Self>) {
+        let Some(p) = self.model.evidence.of(task).find(|p| p.n == n) else { return };
+        let Some(dir) = config::evidence_dir() else { return };
+        let path = dir.join(task.to_string()).join(&p.file).to_string_lossy().into_owned();
+        let open = match p.kind {
+            Kind::Html => Action::OpenPage { path, beside: None, owner: Some(task), tab: false },
+            _ => Action::OpenFile {
+                path,
+                axis: ottospace_core::layout::Axis::Right,
+                beside: None,
+                reuse: true,
+                at: None,
+                owner: Some(task),
+                tab: false,
+            },
+        };
+        cx.spawn_in(window, async move |this, cx| {
+            this.update_in(cx, |this, window, cx| this.dispatch(open, Origin::User, window, cx))
         })
         .detach();
     }

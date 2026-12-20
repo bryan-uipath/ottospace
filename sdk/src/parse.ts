@@ -24,6 +24,7 @@ import type {
   ChatSelection,
   ChatSummary,
   ChatHandoff,
+  ProofShelf,
   ChatSuggestion,
   ChatWorking,
   AgentLine,
@@ -1774,7 +1775,23 @@ function chatSummary(value: unknown, at: string): ChatSummary {
       if (kind === "reply") return { kind };
       return { kind, count: num(s.count, `${at}.count`), recommended: orNull(num)(s.recommended, `${at}.recommended`) };
     })(o.suggestion, `${at}.suggestion`),
+    shelf: orNull(proofShelf)(o.shelf, `${at}.shelf`),
   };
+}
+
+function proofShelf(value: unknown, at: string): ProofShelf {
+  const o = fields(value, at);
+  const kind = oneOf(["tests", "screenshot", "demo", "html", "snippet"] as const, "an evidence kind");
+  const tile = (value: unknown, at: string) => {
+    const t = fields(value, at);
+    return {
+      n: num(t.n, `${at}.n`),
+      before: orNull(num)(t.before, `${at}.before`),
+      kind: kind(t.kind, `${at}.kind`),
+      failing: bool(t.failing, `${at}.failing`),
+    };
+  };
+  return { tiles: list(tile)(o.tiles, `${at}.tiles`), snippet: orNull(num)(o.snippet, `${at}.snippet`), stale: num(o.stale, `${at}.stale`) };
 }
 
 function btw(value: unknown, at: string): Btw {
@@ -2051,7 +2068,12 @@ function chatPageFoot(value: unknown, at: string): ChatPageFoot {
   const o = fields(value, at);
   const brief = (value: unknown, at: string) => {
     const b = fields(value, at);
-    return { state: str(b.state, `${at}.state`), open: bool(b.open, `${at}.open`), needs: bool(b.needs, `${at}.needs`) };
+    return {
+      state: str(b.state, `${at}.state`),
+      open: bool(b.open, `${at}.open`),
+      needs: bool(b.needs, `${at}.needs`),
+      shelf: orNull(proofShelf)(b.shelf, `${at}.shelf`),
+    };
   };
   return {
     draft: bool(o.draft, `${at}.draft`),

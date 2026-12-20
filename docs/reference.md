@@ -865,8 +865,11 @@ before/after or a diagram.
 - **Shelf**: what the task's brief shows of it, picked by the core (`evidence::shelf`): a picture (a
   before/after pair, else a demo, else a screenshot), the newest test verdict (failing leads), one
   HTML page and one snippet, only those still current; stale ones are counted. The reply to an
-  attach says where it landed (`shown`, `held`, `hidden`, `stale`). Design:
-  [proof-shelf.md](ai/proof-shelf.md).
+  attach says where it landed (`shown`, `held`, `hidden`, `stale`). The task's brief draws it
+  (`task_summaries`): open, its tiles (a pair's two pictures, a run's `✓ 812` or `✗ 3 of 812`, a
+  page), the snippet and how many went stale; folded, a glyph each after its words (`◧ ✗3 ▤`). A
+  click opens a piece beside: a picture or a log in a viewer, a page as a page. Checked again as a
+  turn ends. Design: [proof-shelf.md](ai/proof-shelf.md).
 
 ## Bug reports
 
@@ -2491,7 +2494,7 @@ first brainstorm:
 - [code-city/kinds.md](ai/code-city/kinds.md): a building's roof cap by its file's kind. Built.
 - [file-viewer.md](ai/file-viewer.md): the read-only file viewer pane, and what comes after it (the markdown pass, the explorer, comments).
 - [review/plan.md](ai/review/plan.md): reviewing a change (design): a checkout's PR diff from its merge base, seen as the city's changes layer, a change list ordered for reading, and a diff mode of the viewer.
-- [proof-shelf.md](ai/proof-shelf.md): a task's agent attaches proof as it works (before/after, the test verdict, a diagram, a snippet), and the task's brief shows the few pieces that matter. In: the API and the shelf's rules.
+- [proof-shelf.md](ai/proof-shelf.md): a task's agent attaches proof as it works (before/after, the test verdict, a diagram, a snippet), and the task's brief shows the few pieces that matter. In: the API, the shelf's rules, the brief's shelf.
 - [bug-reporter.md](ai/bug-reporter.md): marking a bug in ottospace's own window and handing it to an agent.
 - [fill-display.md](ai/fill-display.md): the window over the menu bar and the Dock (⌃⌘F, the green button): what macOS does, measured, and what is left to check by hand.
 - [sneak-apps.md](ai/sneak-apps.md): sneak labels that press controls inside the focused app pane, and why agents still cannot.

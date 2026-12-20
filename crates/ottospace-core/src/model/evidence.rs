@@ -17,7 +17,9 @@ impl Model {
                     return;
                 }
                 proof.created = created;
-                (task, self.evidence.add(*proof))
+                let gone = self.evidence.add(*proof);
+                effects.push(Effect::CheckEvidence { task });
+                (task, gone)
             }
             Action::RestoreEvidence { kept } => {
                 // A record of a task not there (or another of its id: another tasks folder's), one
@@ -28,7 +30,19 @@ impl Model {
                         && p.n < MAX_N
                 };
                 let kept: Vec<_> = kept.into_iter().filter(ok).collect();
-                self.evidence.list = kept;
+                let mut tasks: Vec<_> = kept.iter().map(|p| p.task).collect();
+                tasks.sort_unstable();
+                tasks.dedup();
+                effects.extend(tasks.into_iter().map(|task| Effect::CheckEvidence { task }));
+                self.evidence = crate::evidence::Evidence { list: kept, checked: Vec::new() };
+                return;
+            }
+            // A task's own, of a task with evidence: the rest is nothing to keep.
+            Action::EvidenceChecked { task, tree, gone } => {
+                if self.evidence.of(task).next().is_some() {
+                    self.evidence.checked.retain(|(t, _)| *t != task);
+                    self.evidence.checked.push((task, crate::evidence::Checked { tree, gone }));
+                }
                 return;
             }
             _ => return,
@@ -70,6 +84,7 @@ mod tests {
             subject: None,
             role: None,
             verdict: None,
+            text: None,
         })
     }
 
@@ -81,7 +96,10 @@ mod tests {
         let kept = m.evidence.list.clone();
         assert_eq!((kept.len(), kept[0].n), (1, 1));
         assert_eq!(kept[0].created, m.tasks.get(id).and_then(|t| t.created), "its task's, set by the core");
-        assert_eq!(effects, [Effect::SaveEvidence { task: id, kept, gone: Vec::new() }]);
+        assert_eq!(
+            effects,
+            [Effect::CheckEvidence { task: id }, Effect::SaveEvidence { task: id, kept, gone: Vec::new() }]
+        );
     }
 
     #[test]
@@ -110,5 +128,59 @@ mod tests {
         assert!(m.evidence.list.is_empty(), "a client's is refused");
         m.update(Action::RestoreEvidence { kept }.sent_by(Origin::System));
         assert_eq!(m.evidence.list, [ours]);
+    }
+
+    #[test]
+    fn the_brief_shows_the_shelf_once_checked_and_the_users_click_opens_a_piece_on_it() {
+        use crate::evidence::{Role, Verdict};
+        use crate::summary::Act;
+        let mut m = Model::default();
+        let id = task(&mut m);
+        let add =
+            |m: &mut Model, p: Proof| m.update(Action::EvidenceAdd { proof: Box::new(p) }.sent_by(Origin::Socket));
+        let shot = |role, tree: &str| Proof {
+            subject: Some("chart".into()),
+            role: Some(role),
+            tree: Some(tree.into()),
+            ..*proof(id, "the chart")
+        };
+        // The before is of the code before the edit; the after, and a failing run, of the code now.
+        add(&mut m, shot(Role::Before, "old"));
+        add(&mut m, shot(Role::After, "def"));
+        let tests = Proof {
+            kind: Kind::Tests,
+            name: "t.log".into(),
+            verdict: Some(Verdict { passed: 809, failed: 3 }),
+            ..*proof(id, "cargo test")
+        };
+        add(&mut m, tests);
+        let snippet = Proof {
+            kind: Kind::Snippet,
+            name: "snippet.txt".into(),
+            text: Some("a\nb".into()),
+            ..*proof(id, "the fix")
+        };
+        add(&mut m, snippet);
+        assert_eq!(crate::chat_page::brief_shelf(&m, id), None, "not checked yet: no shelf");
+        let checked = Action::EvidenceChecked { task: id, tree: Some("def".into()), gone: Vec::new() };
+        assert!(m.update(checked.clone().sent_by(Origin::Socket)).is_empty(), "a client's is refused");
+        assert_eq!(crate::chat_page::brief_shelf(&m, id), None);
+        m.update(checked.sent_by(Origin::System));
+        let shelf = crate::chat_page::brief_shelf(&m, id).expect("a shelf");
+        let tiles: Vec<_> = shelf.tiles.iter().map(|t| (t.n, t.before, t.glyph.as_str())).collect();
+        assert_eq!(tiles, [(3, None, "✗3"), (2, Some(1), "◧")], "the failing run leads");
+        assert_eq!(shelf.tiles[0].verdict.as_deref(), Some("✗ 3 of 812"));
+        assert_eq!(shelf.snippet.as_ref().map(|s| (s.n, s.text.as_str())), Some((4, "a\nb")));
+        assert_eq!(shelf.glyphs, "✗3 ◧");
+        // Only the user's click opens, and only a piece on the shelf.
+        let open = |m: &mut Model, n, origin| m.update(Action::Brief { id, does: Act::Proof(n) }.sent_by(origin));
+        assert!(open(&mut m, 2, Origin::Socket).is_empty());
+        assert!(open(&mut m, 9, Origin::User).is_empty());
+        assert_eq!(open(&mut m, 2, Origin::User), [Effect::OpenEvidence { task: id, n: 2 }]);
+        // The code moved on: nothing current, a count of the stale.
+        m.update(Action::EvidenceChecked { task: id, tree: Some("new".into()), gone: vec![4] }.sent_by(Origin::System));
+        let shelf = crate::chat_page::brief_shelf(&m, id).expect("a count");
+        assert!(shelf.tiles.is_empty() && shelf.snippet.is_none());
+        assert_eq!((shelf.stale, shelf.glyphs.as_str()), (2, "◌2"));
     }
 }

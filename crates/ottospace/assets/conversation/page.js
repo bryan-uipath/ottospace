@@ -26,6 +26,8 @@
   let footSerial = 0;
   // Each pasted image's thumbnail (a `data:` URL), by id: sent once.
   const thumbs = new Map();
+  // The shelf's pictures (a `data:` URL), by piece number: sent once, never changed.
+  const proofThumbs = new Map();
   // The row the user's click opened or closed, and where it was: kept in place after the redraw.
   let anchor = null;
   // Groups the user opened or closed, drawn so at once (each closed group's calls are here), by
@@ -545,6 +547,38 @@
 
   const KIND_ICON = { pr: "pr", issue: "ticket", ticket: "ticket", url: "web" };
 
+  // The brief's proof: its tiles (a pair's two pictures, a run's counts), its snippet, how many
+  // went stale. A click opens a piece beside, as the native drawer's.
+  function shelf(s) {
+    const w = el("div", "shelf");
+    const tiles = el("div", "tiles");
+    const face = (n, cap, glyph, cls) => {
+      const f = ctl(el("span", "face"), "talk:proof:" + n);
+      f.dataset.brief = "proof"; f.dataset.n = n;
+      if (glyph) f.appendChild(el("span", "glyph" + (cls ? " " + cls : ""), glyph));
+      else if (proofThumbs.has(n)) { const i = el("img"); i.src = proofThumbs.get(n); i.alt = ""; f.appendChild(i); }
+      else f.appendChild(el("span", "glyph", "▣"));
+      f.appendChild(el("span", "cap", cap));
+      return f;
+    };
+    s.tiles.forEach(t => {
+      const tile = el("div", "tile" + (t.failing ? " failing" : ""));
+      const faces = el("div", "faces");
+      if (t.before != null) { faces.appendChild(face(t.before, "before")); faces.appendChild(face(t.n, "after")); }
+      else if (t.kind === "tests") faces.appendChild(face(t.n, "tests", t.verdict || "✓?", t.failing ? "fail" : "pass"));
+      else if (t.kind === "demo") faces.appendChild(face(t.n, "demo", "▶"));
+      else if (t.kind === "html") faces.appendChild(face(t.n, "page", "▤"));
+      else faces.appendChild(face(t.n, "screenshot"));
+      tile.appendChild(faces);
+      tile.appendChild(el("div", "label", t.label));
+      tiles.appendChild(tile);
+    });
+    w.appendChild(tiles);
+    if (s.snippet) w.appendChild(el("pre", "snippet", s.snippet.text));
+    if (s.stale) w.appendChild(el("div", "stale", "◌ " + (s.stale === 1 ? "1 piece of proof is" : s.stale + " pieces of proof are") + " of older code"));
+    return w;
+  }
+
   // The brief's readout: one LED, its words; open unless the user folded it, its fields and links.
   function brief(b) {
     const slot = el("div", "briefslot");
@@ -575,6 +609,8 @@
       r.classList.add("still");
     }
     r.appendChild(txt);
+    // Folded, its proof as glyphs after its words: `◧ ✓812 ▤`.
+    if (!b.open && b.shelf && b.shelf.glyphs) r.appendChild(el("span", "glyphs", b.shelf.glyphs));
     r.appendChild(el("span", "chev", chev));
     box.appendChild(r);
     if (b.open) {
@@ -582,6 +618,7 @@
       const field = (k, v, cls) => { body.appendChild(el("span", "k", k)); body.appendChild(el("span", "v" + (cls ? " " + cls : ""), v)); };
       if (b.next) field("Next", b.next);
       if (b.needs_you) field("Needs you", b.needs_you, "need");
+      if (b.shelf) body.appendChild(shelf(b.shelf));
       const f = el("div", "brief-foot");
       b.links.forEach((l, n) => {
         if (!l.linked) { const a = el("span", "art plain", l.label); a.title = "Not a checked link: drawn as text"; f.appendChild(a); return; }
@@ -1377,13 +1414,14 @@
       if (stream.lastElementChild !== saidEl) stream.appendChild(saidEl);
     }
     for (const [id, src] of Object.entries(patch.thumbs || {})) thumbs.set(id, src);
+    for (const [n, src] of Object.entries(patch.proof_thumbs || {})) proofThumbs.set(+n, src);
     // A removed image's thumbnail forgotten, as the app forgets it.
     if ("foot" in patch) for (const id of thumbs.keys()) if (!(patch.foot && patch.foot.images.includes(id))) thumbs.delete(id);
     if ("card" in patch) card = patch.card;
     if ("ask" in patch) ask = patch.ask;
     if ("menu" in patch) menu = patch.menu;
     if ("foot" in patch) drawFoot(patch.foot);
-    else if ("card" in patch) drawFoot(composer);
+    else if ("card" in patch || patch.proof_thumbs) drawFoot(composer);
     if ("head" in patch) drawHead(patch.head);
     const anchored = kept && rows.get(anchor.id);
     if (anchored) scroll.scrollTop += anchored.el.getBoundingClientRect().top - was;

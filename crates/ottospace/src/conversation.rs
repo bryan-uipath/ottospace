@@ -15,8 +15,8 @@ use std::time::Instant;
 
 use gpui::{
     AnyElement, AnyView, Context, Div, ElementId, FontStyle, FontWeight, HighlightStyle, ImageSource, InteractiveText,
-    KeyDownEvent, MouseButton, MouseDownEvent, ScrollHandle, ScrollWheelEvent, StrikethroughStyle, UnderlineStyle,
-    Window, div, img, prelude::*, px, rgb,
+    KeyDownEvent, MouseButton, MouseDownEvent, ObjectFit, ScrollHandle, ScrollWheelEvent, StrikethroughStyle,
+    UnderlineStyle, Window, div, img, prelude::*, px, rgb,
 };
 use ottospace_agents::driver::Driver;
 use ottospace_agents::{Answer, Event as Said, Input, Process, Race, Ticket};
@@ -2665,6 +2665,11 @@ impl Workspace {
         };
         let next = next.map(|next| div().text_color(rgb(theme::MUTED)).child(format!(" · {next}")));
         let line = div().id("chat-summary").flex_1().flex().min_w_0().truncate().child(said.to_string()).children(next);
+        // Folded, its proof as glyphs after its words: `◧ ✓812 ▤`.
+        let glyphs = (!self.model.brief_open(id))
+            .then(|| ottospace_core::chat_page::brief_shelf(&self.model, id))
+            .flatten()
+            .map(|shelf| div().flex_none().pl_2().text_color(rgb(theme::MUTED)).child(shelf.glyphs));
         let line = match click {
             Some((name, act)) => line
                 .cursor_pointer()
@@ -2682,7 +2687,8 @@ impl Workspace {
                 .border_t_1()
                 .border_color(rgb(theme::BORDER))
                 .text_xs()
-                .child(line),
+                .child(line)
+                .children(glyphs),
         )
     }
 
@@ -2697,6 +2703,8 @@ impl Workspace {
                 .child(div().flex_none().text_color(rgb(theme::MUTED)).child(format!("{label}:")))
                 .child(div().flex_1().min_w_0().child(text.to_string()))
         };
+        let shelf =
+            ottospace_core::chat_page::brief_shelf(&self.model, id).map(|shelf| self.proof_shelf(id, shelf, cx));
         let links = self.model.brief_links(id);
         let chips = brief.artifacts.iter().zip(links).enumerate().map(|(n, (artifact, link))| {
             let linked = link.is_some();
@@ -2739,6 +2747,7 @@ impl Workspace {
             .child(brief.status.clone())
             .children((!brief.next.is_empty()).then(|| labelled("Next", &brief.next)))
             .children(brief.needs_you.as_deref().map(|needs| labelled("Needs you", needs)))
+            .children(shelf)
             .child(
                 div()
                     .flex()
@@ -2829,6 +2838,95 @@ impl Workspace {
         )
     }
 
+    /// The brief's proof (`docs/ai/proof-shelf.md`): its tiles, a pair's two pictures, a run's
+    /// counts; its snippet; how many went stale. A click opens a piece beside.
+    fn proof_shelf(
+        &self,
+        id: ottospace_core::tasks::TaskId,
+        shelf: ottospace_core::chat_page::BriefShelf,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        use ottospace_core::evidence::Kind;
+        let dir = crate::config::evidence_dir().map(|dir| dir.join(id.to_string()));
+        let copy = |n: u32| {
+            let file = self.model.evidence.of(id).find(|p| p.n == n)?.file.clone();
+            Some(dir.as_ref()?.join(file))
+        };
+        // One picture, or a glyph where there is none to draw; its caption under it.
+        let face = |n: u32, caption: &str, glyph: Option<(String, u32)>| {
+            let picture = match glyph {
+                Some((glyph, color)) => div()
+                    .h(px(56.))
+                    .flex()
+                    .items_center()
+                    .text_lg()
+                    .text_color(rgb(color))
+                    .child(glyph)
+                    .into_any_element(),
+                None => match copy(n) {
+                    Some(path) => img(path).w(px(96.)).h(px(56.)).object_fit(ObjectFit::Contain).into_any_element(),
+                    None => div().h(px(56.)).into_any_element(),
+                },
+            };
+            div()
+                .id(("proof", n as usize))
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap_0p5()
+                .cursor_pointer()
+                .child(self.controls.mark(format!("talk:proof:{n}")))
+                .child(picture)
+                .child(div().text_xs().text_color(rgb(theme::MUTED)).child(caption.to_string()))
+                .on_click(cx.listener(move |this, _, window, cx| this.brief(id, summary::Act::Proof(n), window, cx)))
+        };
+        let tiles = shelf.tiles.iter().map(|t| {
+            let faces: Vec<_> = match (t.kind, t.before) {
+                (_, Some(before)) => vec![face(before, "before", None), face(t.n, "after", None)],
+                (Kind::Tests, _) => {
+                    let color = if t.failing { theme::ERROR } else { theme::PICK };
+                    vec![face(t.n, "tests", Some((t.verdict.clone().unwrap_or_else(|| "✓?".into()), color)))]
+                }
+                (Kind::Demo, _) => vec![face(t.n, "demo", Some(("▶".into(), theme::TEXT)))],
+                (Kind::Html, _) => vec![face(t.n, "page", Some(("▤".into(), theme::TEXT)))],
+                _ => vec![face(t.n, "screenshot", None)],
+            };
+            div()
+                .p_1p5()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .rounded_md()
+                .border_1()
+                .border_color(rgb(if t.failing { theme::ERROR } else { theme::BORDER_STRONG }))
+                .bg(rgb(theme::WELL))
+                .child(div().flex().gap_1p5().children(faces))
+                .child(crate::cut_text(t.label.clone()).max_w(px(200.)).text_xs())
+        });
+        let snippet = shelf.snippet.map(|s| {
+            div()
+                .p_1p5()
+                .rounded_md()
+                .bg(rgb(theme::WELL))
+                .font_family(crate::terminal::font_family())
+                .text_xs()
+                .child(s.text)
+        });
+        let stale = (shelf.stale > 0).then(|| {
+            let what = if shelf.stale == 1 { "1 piece of proof is" } else { "pieces of proof are" };
+            let n = if shelf.stale == 1 { String::new() } else { format!("{} ", shelf.stale) };
+            div().text_xs().text_color(rgb(theme::MUTED)).child(format!("◌ {n}{what} of older code"))
+        });
+        div()
+            .pt_1()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(div().flex().flex_wrap().gap_1p5().children(tiles))
+            .children(snippet)
+            .children(stale)
+    }
+
     /// The user's `act` on task `id`'s summary row.
     fn brief(
         &mut self,
@@ -2859,7 +2957,8 @@ impl Workspace {
             None => serde_json::Value::Null,
         };
         let open = self.model.brief_open(id);
-        serde_json::json!({ "state": state, "artifacts": artifacts, "open": open, "links": links, "suggestion": suggestion })
+        let shelf = ottospace_core::chat_page::brief_shelf(&self.model, id).as_ref().map(shelf_json);
+        serde_json::json!({ "state": state, "artifacts": artifacts, "open": open, "links": links, "suggestion": suggestion, "shelf": shelf })
     }
 
     /// What the state says of the working line: the verb it shows (null: what it waits on, the
@@ -4652,4 +4751,14 @@ mod tests {
         append(&file, &format!("{}\n", call(n)));
         assert_eq!(calls(&follow.step(&reader).unwrap().0), 1);
     }
+}
+
+/// A brief's shelf as the state says it: its pieces by number and kind, never their words.
+pub(crate) fn shelf_json(shelf: &ottospace_core::chat_page::BriefShelf) -> serde_json::Value {
+    let tiles: Vec<_> = shelf
+        .tiles
+        .iter()
+        .map(|t| serde_json::json!({ "n": t.n, "before": t.before, "kind": t.kind, "failing": t.failing }))
+        .collect();
+    serde_json::json!({ "tiles": tiles, "snippet": shelf.snippet.as_ref().map(|s| s.n), "stale": shelf.stale })
 }

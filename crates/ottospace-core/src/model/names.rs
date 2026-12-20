@@ -156,6 +156,10 @@ impl Model {
             self.brief_urls.push((id, item, urls));
             let suggest = self.features.on(Feature::SuggestedReply);
             effects.push(Effect::SummarizeTask { id, item, input, suggest });
+            // The turn's end: its shelf checked against what the turn left.
+            if self.evidence.of(id).next().is_some() {
+                effects.push(Effect::CheckEvidence { task: id });
+            }
         }
     }
 
@@ -302,6 +306,14 @@ impl Model {
     /// The user's `act` on task `id`'s summary row.
     pub(super) fn brief_act(&mut self, id: TaskId, act: crate::summary::Act, effects: &mut Vec<Effect>) {
         use crate::summary::{Act, Row};
+        // The shelf's own: drawn with the brief, its piece opens while on it.
+        if let Act::Proof(n) = act {
+            let shelf = self.evidence.statuses(id).map(|pieces| crate::evidence::shelf(&pieces));
+            if shelf.is_some_and(|shelf| shelf.shows(n)) {
+                effects.push(Effect::OpenEvidence { task: id, n });
+            }
+            return;
+        }
         let Some(row) = self.brief_row(id) else { return };
         match act {
             Act::Toggle if self.briefs_folded.contains(&id) => self.briefs_folded.retain(|folded| *folded != id),
@@ -332,6 +344,7 @@ impl Model {
                 }
             }
             Act::Take(which) => self.suggestion_take(id, which),
+            Act::Proof(_) => {}
         }
     }
 

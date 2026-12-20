@@ -1,0 +1,7 @@
+#!/bin/sh
+# A stand-in for gh: logged in; the listed repository's one open pull request, #120.
+[ "$1" = auth ] && exit 0
+case "$*" in
+  *"pr list"*) echo '[{"number":120,"title":"Made-up redirect fix","headRefName":"fix","baseRefName":"main","isDraft":true,"isCrossRepository":false,"url":"https://github.com/made-up/app/pull/120"}]' ;;
+  *) echo '[]' ;;
+esac
