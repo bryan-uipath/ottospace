@@ -3393,6 +3393,9 @@ fn selects_tab(action: &Action) -> bool {
             | Action::TaskDone { .. }
             | Action::DoneUndo
             | Action::WorkbookNew { .. }
+            // A moved ask's Send, and the task it filed: its conversation goes over to the target.
+            | Action::AskTaskAnswer { .. }
+            | Action::AskTaskFiled { .. }
             | Action::TaskTalk { .. }
             // A routine's run is shown in its task's space, as a task's talk is.
             | Action::RoutineRun { .. }

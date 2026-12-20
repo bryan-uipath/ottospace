@@ -4657,8 +4657,7 @@ esac
 
     // The pill's ×: the same. The router's words: a proposal; the task needs you.
     otto.call(json!({"cmd": "ask_bar", "text": "tell it to hurry"}));
-    let close = otto.wait_for("the pill's ×", |o| state(o)["ask_rects"]["close"].as_array().map(|_| ()));
-    let _ = close;
+    otto.wait_for("the pill's ×", |o| state(o)["ask_rects"]["close"].as_array().map(|_| ()));
     let rects = state(&otto)["ask_rects"].clone();
     let closed = otto.user_click(at(rect(&rects["close"]), 0.5, 0.5));
     assert!(closed["ask_bar"].is_null(), "{}", closed["ask_bar"]);
@@ -4671,8 +4670,7 @@ esac
     let send = otto.wait_for("Send drawn", |o| o.control_opt("talk:ask-send"));
     otto.click(at(send, 0.5, 0.5), 1);
     assert_eq!(task(&otto, "tell it to hurry").unwrap()["state"], "needs_you");
-    let sent = otto.user_click(at(otto.control("talk:ask-send"), 0.5, 0.5));
-    let _ = sent;
+    otto.user_click(at(otto.control("talk:ask-send"), 0.5, 0.5));
     otto.wait_for("sent, done", |o| task(o, "tell it to hurry").filter(|t| t["state"] == "done"));
     let talk = otto.wait_for("the conversation went over", |o| {
         Some(state(o)["state"]["talk"]["task"].clone()).filter(|t| *t == login["id"])

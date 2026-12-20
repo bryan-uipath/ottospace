@@ -8,7 +8,6 @@ use gpui::{AnyElement, Context, Div, Window, div, prelude::*, px, rgb};
 use ottospace_core::ax::Frame;
 use ottospace_core::dictation::{Press, Target};
 use ottospace_core::model::ask_bar::{Step, USER};
-use ottospace_core::model::remote_say::Decision;
 use ottospace_core::tasks::TaskId;
 use ottospace_core::{Action, Origin, theme};
 use ottospace_mac::hotkey;
@@ -91,18 +90,12 @@ impl Workspace {
             }
             Step::Proposal { words, decision } => {
                 let shown = self.model.remote_say_shown(decision, USER);
-                let title = shown.title.unwrap_or_default();
-                // A new task's tags and repository, as ↵ files them.
-                let tags = decision.line().and_then(|line| line.lines().next().map(str::to_string));
-                let repo = match decision {
-                    Decision::NewTask { repo: Some(repo), .. } => format!(" in {repo}"),
-                    _ => String::new(),
-                };
-                let (what, key) = match shown.action {
-                    "message" => (format!("Send to {title}?"), "send"),
-                    "new_task" => (format!("New task: {}{repo}?", tags.unwrap_or(title)), "file"),
-                    "snooze" => (format!("Snooze {title}?"), "snooze"),
-                    other => (other.to_string(), "do it"),
+                let (what, action) = self.model.ask_proposal_what(decision);
+                let (what, key) = match action {
+                    "message" => (format!("{what}?"), "send"),
+                    "new_task" => (format!("{what}?"), "file"),
+                    "snooze" => (format!("{what}?"), "snooze"),
+                    _ => (what, "do it"),
                 };
                 let keys = if self.ask.away {
                     format!("⌘↵ {key} · ⌘⌘ say again")
@@ -157,7 +150,8 @@ impl Workspace {
         let proposal = p.proposal.map(|line| {
             let send = self.talk_button("ask-send", "Send", "Carry it out as yours").on_click(on_send);
             let drop = self.talk_button("ask-drop", "Drop", "Send nothing").on_click(on_drop);
-            div().flex().flex_col().gap_1().child(text(line)).child(div().flex().gap_1().child(send).child(drop))
+            // Buttons above the line: a long one never pushes them out of reach.
+            div().flex().flex_col().gap_1().child(div().flex().gap_1().child(send).child(drop)).child(text(line))
         });
         let target = p.target.map(|(id, name)| {
             let open = cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, window, cx| {
