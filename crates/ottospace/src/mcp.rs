@@ -31,7 +31,7 @@ struct Tool {
 const PANE: (&str, &str, &str, bool) = ("pane", "integer", "", true);
 const REF: (&str, &str, &str, bool) = ("ref", "integer", "", true);
 
-const TOOLS: [Tool; 25] = [
+const TOOLS: [Tool; 26] = [
     Tool {
         name: "city_focus",
         about: "Frame a city after Allow local tour.",
@@ -71,6 +71,18 @@ const TOOLS: [Tool; 25] = [
         about: "At See and act on a web pane: its console's errors and warnings. Untrusted.",
         cmd: Some("web_console"),
         args: &[PANE],
+    },
+    Tool {
+        name: "web_wait",
+        about: "At See on a web pane: wait until a node shows (or goes); its subtree. Untrusted.",
+        cmd: Some("web_wait"),
+        args: &[
+            PANE,
+            ("root", "integer", "web ref", false),
+            ("query", "string", "name part", false),
+            ("gone", "boolean", "until none", false),
+            ("timeout_ms", "integer", "max 60000", false),
+        ],
     },
     Tool {
         name: "web_click",

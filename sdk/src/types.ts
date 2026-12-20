@@ -3799,6 +3799,18 @@ export interface AxTreeArgs {
   depth?: number;
   nodes?: number;
 }
+/** `webWait`'s node: `root` or `query` as `appRead`'s; `gone`, until none shows; `timeout_ms` at most 60000. */
+export interface WebWaitArgs {
+  pane: PaneId;
+  root?: number;
+  query?: string;
+  gone?: boolean;
+  timeout_ms?: number;
+}
+
+/** `webWait`: the node's subtree, as `appRead`'s; with `gone`, that none shows. */
+export type WebWaitReply = AppReadReply | { ok: true; pane: PaneId; task: TaskId; gone: true };
+
 export interface AppReadArgs {
   pane: PaneId;
   depth?: number;

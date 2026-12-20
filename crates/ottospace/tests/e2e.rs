@@ -17727,6 +17727,65 @@ fn a_tasks_web_console_reads_errors_in_chromium() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// In the web bundle, with `web_devtools`: `web_wait` answers once a node shows (its subtree), or
+/// with `gone` once none does, reading the page again until then; past its time, an error.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_tasks_web_wait_waits_for_a_node_in_chromium() {
+    let Some(bin) = web_bin() else { return };
+    // A spinner, replaced after a while by what it waited for.
+    let port = page_server(
+        "<h1>made-up page</h1><p id=s>made-up spinner</p><script>setTimeout(() => {\
+         document.getElementById('s').remove(); document.body.insertAdjacentHTML('beforeend',\
+         '<h2>made-up saved</h2>'); }, 10000);</script>",
+    );
+    let extra = [("FAKE_SAY_PASS", "1")];
+    let (root, record, mut env) = native_setup("web-wait", &[], &extra);
+    env.push(("OTTOSPACE_E2E_WEB".into(), "1".into()));
+    env.push(("OTTOSPACE_FEATURES".into(), "web_devtools".into()));
+    let pairs: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let otto = launch_web(&bin, "web-wait", &pairs);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "first >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    let file = record.join("pass");
+    otto.start_task(1);
+    let pass = otto.wait_for("its pass", |_| {
+        std::fs::read_to_string(&file).ok().filter(|t| t.ends_with('\n')).map(|t| t.trim().to_string())
+    });
+    let empty = otto.call(json!({"cmd": "split", "kind": "empty"}))["state"]["focused"].as_u64().unwrap();
+    otto.user_click(at(otto.bounds(&[empty])[0], 0.05, 0.5));
+    otto.user_key("cmd-b");
+    let keys: Vec<String> = format!("http://127.0.0.1:{port}/").chars().map(String::from).collect();
+    let page = otto.user_key(&format!("{} enter", keys.join(" ")))["state"]["focused"].as_u64().unwrap();
+    let wait = |args: Value| {
+        let mut request = json!({"cmd": "web_wait", "pane": page, "pass": pass});
+        request.as_object_mut().unwrap().extend(args.as_object().cloned().unwrap_or_default());
+        std::thread::sleep(Duration::from_millis(1100));
+        otto.raw(&request.to_string())
+    };
+    // The page loads; the spinner still shows, so its `gone` waits for the page's timer.
+    otto.wait_for("the page", |_| (wait(json!({"query": "made-up page"}))["ok"] == true).then_some(()));
+    let still = wait(json!({"query": "made-up page", "gone": true, "timeout_ms": 1000}));
+    assert!(still["error"].as_str().is_some_and(|e| e.contains("still shows")), "{still}");
+    std::thread::sleep(Duration::from_millis(1100));
+    let asked = Instant::now();
+    let gone = otto.raw(
+        &json!({"cmd": "web_wait", "pane": page, "pass": pass, "query": "made-up spinner", "gone": true, "timeout_ms": 30000})
+            .to_string(),
+    );
+    assert_eq!(gone["gone"], true, "{gone}");
+    assert!(asked.elapsed() > Duration::from_millis(1000), "it read again until then: {:?}", asked.elapsed());
+    let saved = wait(json!({"query": "MADE-UP SAVED", "timeout_ms": 20000}));
+    assert_eq!(saved["captured"]["untrusted"], true, "{saved}");
+    assert!(saved["captured"]["tree"].to_string().contains("made-up saved"), "{saved}");
+    // Nothing shows: an error once its time is up.
+    let never = wait(json!({"query": "made-up never", "timeout_ms": 1000}));
+    assert!(never["error"].as_str().is_some_and(|e| e.contains("has not shown after 1000 ms")), "{never}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// A made-up Chrome folder at `dir` (`OTTOSPACE_CHROME_HOME`): one profile whose cookie file
 /// (the columns the reader reads, values in plain text) holds 127.0.0.1's `sid=fresh`, its session
 /// cookie `tab=s` (no expiry), an expired cookie of it, and one of another site.

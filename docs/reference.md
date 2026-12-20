@@ -2242,7 +2242,8 @@ a file or a folder changes no other building's colour. A lit building keeps its 
   one subtree (`root`: a node's `ref`; `query`: part of a node's name), `app_look` with a picture of the page. At See and act a task acts on the page: `web_click`,
   `web_type` (never a password field), `web_key`, `web_scroll`, `web_go` (also MCP tools; the
   agent's CLI asks you before each, as its permission mode says). With `web_devtools`, also at See and act,
-  `web_console` reads the page's errors and warnings (addresses without their query). Another profile sets the pane Off.
+  `web_console` reads the page's errors and warnings (addresses without their query), and at See
+  `web_wait` waits until a node shows or goes. Another profile sets the pane Off.
 
 ### Zoom out
 

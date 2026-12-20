@@ -4536,6 +4536,10 @@ impl Workspace {
                     self.serve_web_console(pane, pass, reply, window, cx);
                     continue;
                 }
+                Request::WebWait { pane, root, query, gone, timeout_ms } => {
+                    self.serve_web_wait(pane, Pick { root, query }, gone, timeout_ms, pass, reply, window, cx);
+                    continue;
+                }
                 Request::AxOverlay { refresh } => {
                     failure = self.toggle_ax_overlay(refresh, window, cx).err();
                     None

@@ -620,6 +620,21 @@ pub enum Request {
     WebConsole {
         pane: PaneId,
     },
+    /// At See, on a web pane (`web_devtools` flag): waits until a node shows, `root` (its `ref`) or
+    /// `query` (a name's part, any case), or with `gone` until none does; `timeout_ms` at most 60000
+    /// (default 10000). The reply is `app_read`'s of that node (gone: `{"ok":true,"pane":1,"task":2,
+    /// "gone":true}`), not the state.
+    WebWait {
+        pane: PaneId,
+        #[serde(default)]
+        root: Option<u64>,
+        #[serde(default)]
+        query: Option<String>,
+        #[serde(default)]
+        gone: bool,
+        #[serde(default)]
+        timeout_ms: Option<u64>,
+    },
     /// `app_read`'s older name (default: the focused pane), on its terms. The reply is `app_read`'s.
     AxTree {
         #[serde(default)]

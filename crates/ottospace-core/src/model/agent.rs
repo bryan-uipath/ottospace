@@ -148,8 +148,12 @@ impl Model {
                 "agent mode is off on pane {pane}: ask the user to choose See in its header (the robot, or ⌘⌃V)"
             ));
         }
-        if what == AppUse::Console && !self.features.on(Feature::WebDevtools) {
+        if matches!(what, AppUse::Console | AppUse::Wait) && !self.features.on(Feature::WebDevtools) {
             return Err(Feature::WebDevtools.off().into());
+        }
+        // A wait reads a page's tree until a node shows: an app's window is read once, by `app_read`.
+        if what == AppUse::Wait && !matches!(self.pane(pane).map(|pane| &pane.kind), Some(Kind::Web { .. })) {
+            return Err(agent_mode::WAITS_ON_PAGES.into());
         }
         if what.needs_act() && grant.level < Level::Act {
             return Err(format!("pane {pane} is at See: {}", agent_mode::SEE_ONLY));

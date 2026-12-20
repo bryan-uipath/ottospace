@@ -10,6 +10,7 @@ import {
   appReadReply,
   webActReply,
   webConsoleReply,
+  webWaitReply,
   calendarReply,
   noteReply,
   decisionFileReply,
@@ -52,6 +53,8 @@ import type {
   AppLookReply,
   WebActReply,
   WebConsoleReply,
+  WebWaitArgs,
+  WebWaitReply,
   AppReadArgs,
   AppReadReply,
   CalendarArgs,
@@ -676,6 +679,13 @@ export class Client {
    */
   async webConsole(args: { pane: number }): Promise<WebConsoleReply> {
     return webConsoleReply(await this.send({ cmd: "web_console", ...args }));
+  }
+  /**
+   * At See on a web pane (`web_devtools` flag): waits until a node shows (`root` or `query`), its
+   * subtree as `appRead` gives it; with `gone`, until none does.
+   */
+  async webWait(args: WebWaitArgs): Promise<WebWaitReply> {
+    return webWaitReply(await this.send({ cmd: "web_wait", ...args }));
   }
   /** `appRead`'s older name (default: the focused pane), on its terms. */
   async axTree(args: AxTreeArgs = {}): Promise<AppReadReply> {
