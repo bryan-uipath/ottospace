@@ -10,7 +10,9 @@ import tempfile
 pct = runpy.run_path(str(Path(__file__).with_name("chat-latency")))["pct"]
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--csv", type=Path)
-parser.add_argument("--reverse", action="store_true", help="run the four modes in reverse order")
+parser.add_argument("--reverse", action="store_true", help="run modes in reverse order")
+parser.add_argument("--compare-sync", action="store_true",
+                    help="compare immediate draws with display sync on and off")
 args = parser.parse_args()
 
 
@@ -41,7 +43,7 @@ with tempfile.TemporaryDirectory() as work:
         writer = csv.writer(output_file)
         writer.writerow("mode index input callback submit present gpu shown deadline target".split())
     print("mode     shown    input→shown  GPU→shown    input→draw   late  miss  (p50/p95 ms)")
-    modes = ("direct", "display", "1", "2")
+    modes = ("synced", "unsynced") if args.compare_sync else ("direct", "display", "1", "2")
     for mode in reversed(modes) if args.reverse else modes:
         try:
             result = subprocess.run([binary, mode], stdout=subprocess.PIPE, timeout=25)
