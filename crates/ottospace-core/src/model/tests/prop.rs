@@ -9773,6 +9773,44 @@ fn random_actions_keep_the_model_sound_for_long() {
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
 
+/// TalkCycle in Decisions, a new empty tab kept in front of the card: the card's pane, stacked
+/// behind, took the focus, a pane in no layout (seed 179, with a limit maker). Its tab in front does.
+#[test]
+fn talk_cycle_from_a_new_tab_focuses_a_pane_its_tab_holds() {
+    let add = |title: &str, priority| Action::TaskAdd {
+        title: title.into(),
+        priority,
+        state: State::Triaged,
+        tab: None,
+        assign: Assign::default(),
+    };
+    let card = Said::Permission {
+        ticket: 1,
+        tool: "AskUserQuestion".into(),
+        label: "AskUserQuestion".into(),
+        detail: Text::default(),
+        len: 0,
+        cut: false,
+        claim: Text::default(),
+        questions: vec![crate::ask::tests::question(2, false)],
+    };
+    replay(&[
+        add("a", 2).into(),
+        add("b", 1).into(),
+        Action::TaskTalk { id: 2 }.into(),
+        Action::TalkStart.into(),
+        Action::AgentStarted { task: Subject::Task(2), session: None, at: 1 }.sent_by(Origin::System),
+        Action::AgentEvents { task: Subject::Task(2), events: vec![Said::TurnStarted, card], at: 5 }
+            .sent_by(Origin::System),
+        Action::DecisionsOpen.into(),
+        Action::OverlayDismiss.into(),
+        set_features(&["pane_tabs"]).sent_by(Origin::System),
+        Action::NewEmptyTab.into(),
+        Action::TalkCycle { delta: 1 }.into(),
+    ])
+    .unwrap();
+}
+
 /// An item of ‹'s list goes back to its space: a change of the tab on show the check did not allow
 /// (xreview of #1171).
 #[test]
