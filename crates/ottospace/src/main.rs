@@ -2955,6 +2955,7 @@ impl Workspace {
                 Effect::MoveWindows { .. } | Effect::OpenApp { .. } => {}
                 Effect::AskDispatch { id, words, context } => self.ask_dispatch(*id, words, context, window, cx),
                 Effect::AskFile { line } => self.ask_file(line.clone()),
+                Effect::AskWarm => self.ask_warm(cx),
                 Effect::SaveFeature { feature, on } => self.save_feature(*feature, *on, cx),
                 Effect::KeepAwake { .. } => self.keep_awake(),
                 Effect::CurtainAsk { since } => self.curtain_ask(*since),
@@ -6014,7 +6015,16 @@ impl Workspace {
                 let bar = self.model.ask_bar()?;
                 let keys = self.model.ask_keys();
                 let keys = serde_json::json!({"escape": keys.escape, "enter": keys.enter, "send": keys.send});
-                Some(serde_json::json!({"said": bar.said, "waiting": bar.waiting(), "proposal": bar.proposal, "keys": keys}))
+                use ottospace_core::model::ask_bar::Step;
+                // The card's step, never its words: `secs` while asking, `here` for a local match.
+                let step = match self.model.ask_step() {
+                    Some(Step::Listening) => serde_json::json!({"name": "listening"}),
+                    Some(Step::Asking { secs, .. }) => serde_json::json!({"name": "asking", "secs": secs}),
+                    Some(Step::Proposal { .. }) => serde_json::json!({"name": "proposal"}),
+                    Some(Step::Outcome { here, .. }) => serde_json::json!({"name": "outcome", "here": here}),
+                    None => serde_json::Value::Null,
+                };
+                Some(serde_json::json!({"said": bar.said, "waiting": bar.waiting(), "proposal": bar.proposal, "keys": keys, "step": step}))
             }),
             // Test runs only: where Ask's card is drawn. Null outside a test run.
             "ask_rects": self.ask_rects(),

@@ -31,10 +31,10 @@ tool. Never name a task, repository, agent or project that is not listed.";
 /// What the kept router is told besides: its earlier says stay in its context.
 const KEPT: &str = " Each message is one request: earlier ones are context, never carried out again.";
 
-/// The kept router: `claude -p` as `no_tools` runs it, a line of JSON in for each
+/// The kept router: `claude -p` as `bare` runs it, a line of JSON in for each
 /// say and lines of JSON out, so one process answers many. `None`: `model` is no model name.
 pub fn kept(model: &str) -> Option<crate::Argv> {
-    let mut argv = crate::translate::no_tools(model, &format!("{SYSTEM}{KEPT}"))?;
+    let mut argv = crate::translate::bare(model, &format!("{SYSTEM}{KEPT}"))?;
     let format = argv.args.iter().position(|arg| arg == "text")?;
     argv.args[format] = "stream-json".into();
     argv.args.extend(["--input-format", "stream-json", "--verbose"].map(String::from));
@@ -79,6 +79,8 @@ mod tests {
         let after = |flag: &str| argv.args.iter().position(|arg| arg == flag).map(|at| argv.args[at + 1].as_str());
         assert_eq!((after("--output-format"), after("--input-format")), (Some("stream-json"), Some("stream-json")));
         assert!(argv.args.iter().any(|arg| arg == "--no-session-persistence"));
+        // No settings read: no rules apply with no tools, and the user's hooks cost seconds.
+        assert_eq!(after("--setting-sources"), Some(""));
         assert!(kept("haiku; rm -rf ~").is_none());
         // A say is one line, whatever its words hold.
         let line = turn("<words>a\nb \"c\"</words>");

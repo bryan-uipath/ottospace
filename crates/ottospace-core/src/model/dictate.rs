@@ -90,6 +90,7 @@ impl Model {
                     self.ask_bar = Some(AskBar::default());
                     self.dictation = Some(On::new(id.clone(), Target::Ask, Press::HandsFree, at));
                     effects.push(Effect::MicOpen { id });
+                    self.ask_warm(effects);
                 }
                 Some(Press::Closing) => {}
                 Some(_) => self.dictate_stop(true, effects),
@@ -624,7 +625,8 @@ mod tests {
     #[test]
     fn say_anything_opens_ask_listening_and_asks_its_words() {
         let mut m = Model::default();
-        assert_eq!(say(&mut m, 0), [open()]);
+        // The kept router warmed as it listens (`say_warm`).
+        assert_eq!(say(&mut m, 0), [open(), Effect::AskWarm]);
         assert!(m.ask_bar().is_some());
         assert_eq!(m.dictation.as_ref().map(|on| (&on.target, on.press)), Some((&Target::Ask, Press::HandsFree)));
         system(&mut m, heard("what is next?", ""));

@@ -9,6 +9,11 @@
 //! its answer a line out, the says before it still in its context. Started again after
 //! `KEPT_SAYS` says, `KEPT_IDLE`, or another model, grants or token; a say it fails goes to a
 //! router started for it. In a test run its stand-in is `OTTOSPACE_SAY_WARM`.
+//!
+//! Ask (`ask` flag) shares that one process: started as ⌘⌘ listens (`Effect::AskWarm`), so the
+//! words find it warm. An ask never waits behind a device's say: busy, it starts a router of its
+//! own. Its key differs from any device's, so one never hears the other's context: a turn from the
+//! other side starts it again.
 
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, Stdio};
@@ -139,13 +144,40 @@ impl Kept {
     }
 }
 
-/// The kept router's answer to `input`, one started if none fits `key`. A failure ends it.
-fn route_kept(input: &str, key: &str, by: &Result<OneShot, String>, gives_up: Instant) -> Result<String, String> {
+/// How long an ask waits for the kept router: a start under way (`warm`) takes less, a say more.
+const BUSY: Duration = Duration::from_millis(500);
+/// How long an ask may take the kept router to fail and still go to a router started for it.
+const ASK_FALLBACK: Duration = Duration::from_secs(10);
+
+/// Ask's key for the kept router: the user's, never a device's (its grants and token are in its).
+fn ask_key(by: &Result<OneShot, String>) -> String {
+    format!("{by:?} ask")
+}
+
+/// The kept router's answer to `input` by `until`, one started if none fits `key`. A failure ends
+/// it. `wait`: for a say before it (a device's); else for a start under way alone (`BUSY`), never
+/// a say (an ask's).
+fn route_kept(
+    input: &str,
+    key: &str,
+    by: &Result<OneShot, String>,
+    until: Instant,
+    wait: bool,
+) -> Result<String, String> {
     let by = by.as_ref().map_err(Clone::clone)?;
-    // What a router started for the say needs is left over: one this fails still answers in time.
-    let until = gives_up.checked_sub(crate::dictate_card::TIMEOUT).filter(|until| *until > Instant::now());
-    let until = until.ok_or("no time left for the kept router")?;
-    let mut kept = KEPT.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut kept = match wait {
+        true => KEPT.lock().unwrap_or_else(|poisoned| poisoned.into_inner()),
+        false => {
+            let until = Instant::now() + BUSY;
+            loop {
+                match KEPT.try_lock() {
+                    Ok(kept) => break kept,
+                    Err(_) if Instant::now() < until => std::thread::sleep(Duration::from_millis(10)),
+                    Err(_) => return Err("the kept router is busy".into()),
+                }
+            }
+        }
+    };
     let mut router = match kept.take().map(|router| (router.fits(key), router)) {
         Some((true, router)) => router,
         _ => Kept::start(key, by)?,
@@ -156,6 +188,36 @@ fn route_kept(input: &str, key: &str, by: &Result<OneShot, String>, gives_up: In
         *kept = Some(router);
     }
     answer
+}
+
+/// Ask is open or listens: the kept router for its key started now, unless one fits or a say has it.
+fn warm(key: &str, by: &Result<OneShot, String>) {
+    let Ok(by) = by else { return };
+    let Ok(mut kept) = KEPT.try_lock() else { return };
+    if !kept.as_ref().is_some_and(|router| router.fits(key)) {
+        *kept = None;
+        *kept = Kept::start(key, by).ok();
+    }
+}
+
+/// Ask's one-shot router: no settings read (seconds faster), then, if that failed, the user's
+/// settings (a login or provider set there).
+fn route_ask(input: &str, by: Result<OneShot, String>) -> Result<String, String> {
+    let by = by?;
+    if std::env::var_os("OTTOSPACE_E2E").is_some() {
+        let stand_in = std::env::var("OTTOSPACE_SAY").map_err(|_| "no router in a test run")?;
+        return answer(crate::task_names::stand_in_for(stand_in, &by), input);
+    }
+    let system = ottospace_agents::say::SYSTEM;
+    let bare = ottospace_agents::translate::bare(&by.model, system).ok_or("the dispatcher's model is no model")?;
+    let started = Instant::now();
+    match one_shot_answer(bare, input, "ottospace-say") {
+        Err(_) if started.elapsed() < ASK_FALLBACK => {
+            let argv = ottospace_agents::translate::no_tools(&by.model, system);
+            one_shot_answer(argv.ok_or("the dispatcher's model is no model")?, input, "ottospace-say")
+        }
+        answered => answered,
+    }
 }
 
 /// Ends the kept router at quit: its process and folder do not outlive the app.
@@ -231,15 +293,36 @@ impl Workspace {
         let clean = |row: &str| crate::pass::hide(row).into_owned();
         let input = self.model.remote_say_input(words, context, ottospace_core::model::ask_bar::USER, &clean);
         let by = self.model.dispatcher(false);
+        let warm = ask_key(&by);
         cx.spawn_in(window, async move |this, cx| {
-            let answer = cx.background_executor().spawn(async move { route(&input, by, None, false) }).await;
-            let answer = answer.map(|(answer, _)| answer);
+            let answer = cx
+                .background_executor()
+                .spawn(async move {
+                    let started = Instant::now();
+                    let until = started + crate::dictate_card::TIMEOUT;
+                    // The kept router; busy with a say, or failed soon, one started for this ask.
+                    let (answer, how) = match route_kept(&input, &warm, &by, until, false) {
+                        Ok(answer) => (Ok(answer), "kept"),
+                        Err(why) if started.elapsed() >= ASK_FALLBACK => (Err(why), "kept"),
+                        Err(_) => (route_ask(&input, by), "one_shot"),
+                    };
+                    let ms = started.elapsed().as_millis() as u64;
+                    crate::event_log::event("ask_routed", json!({ "ms": ms, "router": how, "ok": answer.is_ok() }));
+                    answer
+                })
+                .await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.dispatch(Action::AskBarRouted { id, answer }, Origin::System, window, cx);
                 cx.notify();
             });
         })
         .detach();
+    }
+
+    /// `Effect::AskWarm`: the kept router started off the main thread, for the words to come.
+    pub(crate) fn ask_warm(&self, cx: &mut Context<Self>) {
+        let by = self.model.dispatcher(false);
+        cx.background_executor().spawn(async move { warm(&ask_key(&by), &by) }).detach();
     }
 
     /// `Ask::Say`: the router asked off the main thread; its checked decision is the reply.
@@ -280,7 +363,13 @@ impl Workspace {
                         return Err("the device stopped waiting".into());
                     }
                     // A say with no tools goes to the kept router; one it fails, to one started for it.
-                    match (!tools).then(|| route_kept(&input, &warm, &by, gives_up)) {
+                    // What a router started for the say needs is left over: one this fails still answers in time.
+                    let until =
+                        gives_up.checked_sub(crate::dictate_card::TIMEOUT).filter(|until| *until > Instant::now());
+                    let kept = (!tools).then(|| {
+                        route_kept(&input, &warm, &by, until.ok_or("no time left for the kept router")?, true)
+                    });
+                    match kept {
                         Some(Ok(answer)) => Ok((answer, None)),
                         Some(Err(_)) if Instant::now() >= gives_up => Err("the device stopped waiting".into()),
                         _ => route(&input, by, mode, tools),

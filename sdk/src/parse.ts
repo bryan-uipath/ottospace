@@ -3720,6 +3720,16 @@ export function snapshot(value: unknown): Snapshot {
           enter: bool(keys.enter, `${at}.keys.enter`),
           send: bool(keys.send, `${at}.keys.send`),
         }))(fields(bar.keys, `${at}.keys`)),
+        step: orNull((value, at) => {
+          const step = fields(value, at);
+          const steps = ["listening", "asking", "proposal", "outcome"] as const;
+          const name = oneOf(steps, "an Ask step")(step.name, `${at}.name`);
+          return {
+            name,
+            ...(step.secs === undefined ? {} : { secs: num(step.secs, `${at}.secs`) }),
+            ...(step.here === undefined ? {} : { here: bool(step.here, `${at}.here`) }),
+          };
+        })(bar.step, `${at}.step`),
       };
     })(o.ask_bar, "ask_bar"),
     ask_rects: orNull((value, at) => ({ panel: orNull(rect)(fields(value, at).panel, `${at}.panel`) }))(

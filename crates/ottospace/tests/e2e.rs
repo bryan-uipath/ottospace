@@ -4559,6 +4559,57 @@ esac
     assert_eq!(tasks(&otto).len(), 1);
 }
 
+/// With `say_warm` on, Ask shares the kept router (`OTTOSPACE_SAY_WARM`), started as Ask opens; its
+/// card steps through asking (a narrow pill, its seconds counted) to the outcome. No one-shot router
+/// is named: an ask it answered went to none.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn ask_steps_through_the_kept_router_started_as_it_opens() {
+    use std::os::unix::fs::PermissionsExt;
+    let (root, _record, mut env) = native_setup("ask-warm", &[], &[("OTTOSPACE_FEATURES", "ask,say_warm")]);
+    let (kept, starts) = (root.join("kept"), root.join("starts"));
+    let script = format!(
+        r#"#!/bin/sh
+echo started >> '{}'
+n=0
+while IFS= read -r line; do
+  n=$((n + 1))
+  case "$line" in *slow*) sleep 2 ;; esac
+  printf '{{"type":"result","is_error":false,"result":"{{\\"do\\":\\"reply\\",\\"task\\":null,\\"text\\":\\"Warm reply %s\\"}}"}}\n' "$n"
+done
+"#,
+        starts.display()
+    );
+    std::fs::write(&kept, script).unwrap();
+    std::fs::set_permissions(&kept, std::fs::Permissions::from_mode(0o755)).unwrap();
+    env.push(("OTTOSPACE_SAY_WARM".into(), kept.to_str().unwrap().into()));
+    let otto = launch_env("ask-warm", &env);
+    let state = |o: &Otto| o.call(json!({"cmd": "state"}));
+    let started = || std::fs::read_to_string(&starts).unwrap_or_default().lines().count();
+
+    // Asking: a pill, narrower than the card, taking no key; its seconds counted.
+    let asked = otto.call(json!({"cmd": "ask_bar", "text": "a slow question"}));
+    assert_eq!(asked["ask_bar"]["step"]["name"], "asking", "{}", asked["ask_bar"]);
+    assert_eq!(asked["ask_bar"]["keys"], json!({"escape": false, "enter": false, "send": false}));
+    let pill = otto.wait_for("the pill drawn", |o| {
+        let s = state(o);
+        let width = s["ask_rects"]["panel"].as_array().and_then(|r| r.get(2)?.as_f64())?;
+        (s["ask_bar"]["step"]["secs"].as_u64() >= Some(1)).then_some(width)
+    });
+    assert!(pill < 400., "the pill is one narrow line: {pill}");
+    let answered = otto.wait_for("the reply", |o| {
+        let ask = state(o)["ask_bar"].clone();
+        (ask["said"] == "Warm reply 1").then_some(ask)
+    });
+    assert_eq!(answered["step"], json!({"name": "outcome", "here": false}), "{answered}");
+    // The next ask: the same process, its second turn; warmed once.
+    otto.call(json!({"cmd": "ask_bar", "text": "a quick one"}));
+    otto.wait_for("the second reply", |o| (state(o)["ask_bar"]["said"] == "Warm reply 2").then_some(()));
+    assert_eq!(started(), 1, "one kept router, started as Ask opened");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// A device's `say`: a stand-in router (`OTTOSPACE_SAY`) decides; a new task is filed and started,
 /// words with a task looked at go to its agent, a proposal carries nothing out, and a decision the
 /// Mac refuses, or no decision at all, is `none` with the words kept.
