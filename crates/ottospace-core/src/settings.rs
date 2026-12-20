@@ -182,6 +182,13 @@ pub struct Settings {
     /// `see` or `off`. The robot in a pane's header changes one pane.
     #[serde(default)]
     pub agent_mode: Option<crate::agent_mode::Level>,
+    /// Per web profile, what agents may do with its logins: `{"default": {"agents": "act",
+    /// "devtools": "local", "about": "test tenants"}, "personal": {"agents": "off"}}`. `agents`
+    /// (`off`, `see`, `act`): the most its panes are granted; `off` hides it from agents. `devtools`
+    /// (`off`, `local`: pages on this Mac, `on`): the Develop tools. `about`: your words to agents.
+    /// Unset: `default` is `act`, `local`; another `act`, `off`.
+    #[serde(default)]
+    pub web_profiles: Option<std::collections::BTreeMap<String, crate::agent_mode::ProfileRule>>,
     /// Whether agents may open apps and place or tile windows on the desktop (`desktop_tools`
     /// flag): `true` (default) or `false`, for every app. The user's own asks always may.
     #[serde(default)]
@@ -288,7 +295,7 @@ pub struct Settings {
     /// right (`pane_tabs`). Default: true.
     #[serde(default)]
     pub city_beside_task: Option<bool>,
-    /// Feature flags by name, e.g. `{ "routines": true }`: see `features`. One not named keeps its default.
+    /// Feature flags by name, e.g. `{ "place_box": true }`: see `features`. One not named keeps its default.
     #[serde(default)]
     pub features: std::collections::BTreeMap<String, bool>,
     /// Retired: ⌘V never asks. Still read, so a file that has it is not refused; a toast says to
@@ -957,6 +964,8 @@ fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
         remote: _,
         agent_mode: _,
         // Told to the core again on each good read.
+        web_profiles: _,
+        // Told to the core again on each good read.
         desktop_arrange: _,
         capture_key,
         return_double_cmd,
@@ -1099,12 +1108,12 @@ pub fn with_dictation_translate(text: &str, on: bool) -> Result<String, String> 
 }
 
 /// `text` with `features.<name>` set to `on`: the other flags, and every other key, as they were.
-/// e.g. `{"features": {"routines": true}}` and `ax_mode` on → both named.
+/// e.g. `{"features": {"place_box": true}}` and `task_names` on → both named.
 pub fn with_feature(text: &str, name: &str, on: bool) -> Result<String, String> {
     let mut flags = match object(text)?.remove("features") {
         None => serde_json::Map::new(),
         Some(serde_json::Value::Object(flags)) => flags,
-        Some(_) => return Err("`features` is not an object: { \"routines\": true }".into()),
+        Some(_) => return Err("`features` is not an object: { \"place_box\": true }".into()),
     };
     flags.insert(name.to_string(), on.into());
     with_value(text, "features", &serde_json::Value::Object(flags))
@@ -1117,8 +1126,8 @@ pub fn value_of(text: &str, key: &str) -> Option<String> {
 }
 
 /// Keys never given to a client: a feed's link holds a secret, the address is the user's, a
-/// command may name one.
-pub const WITHHELD: [&str; 4] = ["calendar_ics", "calendar_email", "agent_commands", "account_switch"];
+/// command may name one, a profile at `off` is named (`workspace` lists the others).
+pub const WITHHELD: [&str; 5] = ["calendar_ics", "calendar_email", "agent_commands", "account_switch", "web_profiles"];
 
 /// Describe every key, even when unset. Hide private values in both the file and its errors.
 pub fn for_clients(text: &str) -> serde_json::Value {
@@ -1753,7 +1762,7 @@ mod tests {
 
     #[test]
     fn a_feature_flag_is_a_known_name_and_a_bool_and_a_wrong_one_costs_only_itself() {
-        let (settings, wrong) = Settings::read(r#"{"features": {"whisper": true, "tabs": true, "ax_mode": "yes"}}"#);
+        let (settings, wrong) = Settings::read(r#"{"features": {"whisper": true, "tabs": true, "pane_tabs": "yes"}}"#);
         assert_eq!(
             settings.features(),
             crate::features::Features::default().with(crate::features::Feature::Whisper, true)
@@ -1764,16 +1773,16 @@ mod tests {
         assert_eq!(
             wrong,
             [
-                "features: \"ax_mode\" must be true or false",
-                "features: \"tabs\" is not a feature: the features are routines, place_box, ax_mode, comment_anywhere, task_names, pane_tabs, task_summaries, skills, suggested_reply, changes, diff_comments, side_questions, whisper, parakeet, remote, agents, later, say_warm, desktop_tools, awake, cookie_import, ask, history, curtain, native_editing"
+                "features: \"pane_tabs\" must be true or false",
+                "features: \"tabs\" is not a feature: the features are place_box, task_names, pane_tabs, task_summaries, suggested_reply, side_questions, whisper, parakeet, remote, agents, later, say_warm, desktop_tools, awake, cookie_import, ask, history, curtain, native_editing, web_devtools"
             ]
         );
-        assert!(Settings::parse(r#"{"features": {"tabs": true}}"#).unwrap_err().contains("routines, place_box"));
-        assert!(Settings::parse(r#"{"features": {"routines": 1}}"#).is_err());
+        assert!(Settings::parse(r#"{"features": {"tabs": true}}"#).unwrap_err().contains("place_box, task_names"));
+        assert!(Settings::parse(r#"{"features": {"place_box": 1}}"#).is_err());
         assert_eq!(Settings::parse("{}").unwrap().features(), crate::features::Features::default());
         // A test run's: a preview flag the file does not name is off.
-        let named = Settings::read(r#"{"features": {"routines": true, "ax_mode": false}}"#).0.features_named();
-        assert_eq!(named, crate::features::Features::parse_list("routines").unwrap());
+        let named = Settings::read(r#"{"features": {"place_box": true, "task_names": false}}"#).0.features_named();
+        assert_eq!(named, crate::features::Features::parse_list("place_box").unwrap());
         // Features… writes one flag: the others, and the rest of the file, stay.
         let text = "{\n  \"tasks\": \"t\",\n  \"features\": {\"whisper\": true}\n}\n";
         let set = with_feature(text, "remote", true).unwrap();
@@ -1783,12 +1792,12 @@ mod tests {
             .with(crate::features::Feature::Remote, true);
         assert_eq!(Settings::read(&set).0.features(), both);
         assert_eq!(
-            with_feature("", "routines", false).unwrap(),
-            "{\n  \"features\": {\n    \"routines\": false\n  }\n}\n"
+            with_feature("", "place_box", false).unwrap(),
+            "{\n  \"features\": {\n    \"place_box\": false\n  }\n}\n"
         );
-        assert!(with_feature(r#"{"features": true}"#, "routines", true).unwrap_err().contains("not an object"));
+        assert!(with_feature(r#"{"features": true}"#, "place_box", true).unwrap_err().contains("not an object"));
         // A retired flag only warns: the rest of the file still applies.
-        let text = r#"{"features": {"tabs": true, "routines": true}}"#;
+        let text = r#"{"features": {"tabs": true, "place_box": true}}"#;
         assert_eq!(retired_flags(text, &["tabs"]).len(), 1);
         assert!(retired_flags(text, crate::features::RETIRED).is_empty());
         // A removed feature's flag too.

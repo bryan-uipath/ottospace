@@ -744,11 +744,15 @@ impl Section {
     pub fn feature(self) -> Option<Feature> {
         match self {
             Section::Agents => Some(Feature::Agents),
-            Section::Routines => Some(Feature::Routines),
-            Section::Skills => Some(Feature::Skills),
-            Section::Changes => Some(Feature::Changes),
             Section::History => Some(Feature::History),
-            Section::Projects | Section::Marks | Section::Tasks | Section::Repos | Section::Calendar => None,
+            Section::Projects
+            | Section::Marks
+            | Section::Tasks
+            | Section::Repos
+            | Section::Calendar
+            | Section::Routines
+            | Section::Skills
+            | Section::Changes => None,
         }
     }
 
@@ -1651,6 +1655,17 @@ pub enum Action {
     /// shell's alone.
     SessionsInPanes {
         found: Vec<sessions::InPane>,
+    },
+    /// The sessions held by agents an earlier ottospace left running (`sessions::Stray`), as read
+    /// with the sessions. Replaces the last. The shell's alone.
+    SessionStrays {
+        strays: Vec<sessions::Stray>,
+    },
+    /// The user's Take over of a session an earlier ottospace's agent holds: that agent is
+    /// stopped, so the session can go on here.
+    StrayStop {
+        runner: String,
+        id: String,
     },
     /// Make a task of a session: named after its repository, in its directory, worked by its
     /// runner, and linked to it, so the session is listed as that task from now on.
@@ -3920,6 +3935,8 @@ impl Action {
             | Action::SessionQuiet { .. }
             | Action::SessionsSeen { .. }
             | Action::SessionsInPanes { .. }
+            | Action::SessionStrays { .. }
+            | Action::StrayStop { .. }
             | Action::SessionEvents { .. }
             | Action::PaneAgents { .. }
             | Action::SessionAdopt { .. }
@@ -4337,44 +4354,14 @@ impl Action {
             | Action::CookieImportWritten { .. }
             | Action::CookieImportFailed { .. }
             | Action::CookieImportClose => Some(Feature::CookieImport),
-            Action::PaneTabNew | Action::PaneTabStep { .. } | Action::PaneTabAt { .. } => {
-                Some(Feature::PaneTabs)
-            }
-            Action::ToggleSection { section: Section::Routines }
-            | Action::RoutineRun { .. }
-            | Action::RoutineRunOpen { .. }
-            | Action::RoutineNew
-            | Action::RoutineReport { .. }
-            | Action::PageOpen { .. }
-            | Action::RoutineFold { .. }
-            | Action::RoutineGroupFold { .. }
-            | Action::RoutineRuns { .. }
-            | Action::RoutineView { .. }
-            | Action::SetRoutineNotes { .. }
-            | Action::ViewerTab { .. }
-            | Action::RoutineArm { .. }
-            | Action::RoutinesPause { .. }
-            | Action::RoutineStop { .. }
-            | Action::RoutineVerdict { .. } => Some(Feature::Routines),
-            Action::ToggleSection { section: Section::Skills } | Action::SkillGroupFold { .. } => Some(Feature::Skills),
+            Action::PaneTabNew | Action::PaneTabStep { .. } | Action::PaneTabAt { .. } => Some(Feature::PaneTabs),
             Action::ToggleSection { section: Section::Agents }
             | Action::AgentDraft { .. }
             | Action::AgentOpen { .. }
-            | Action::AgentFold { .. } => {
-                Some(Feature::Agents)
-            }
-            Action::ToggleSection { section: Section::Changes } => Some(Feature::Changes),
+            | Action::AgentFold { .. } => Some(Feature::Agents),
             Action::ToggleSection { section: Section::History }
             | Action::HistoryOpen { .. }
-            | Action::HistoryUsage { .. } => {
-                Some(Feature::History)
-            }
-            Action::ChangesBase { .. } | Action::ChangesPr { .. } => Some(Feature::Changes),
-            Action::DiffCommentQuote { .. }
-            | Action::DiffCommentsAnchored { .. }
-            | Action::DiffCommentsSend
-            | Action::DiffCommentsDiscard
-            | Action::DiffCommentsUndo => Some(Feature::DiffComments),
+            | Action::HistoryUsage { .. } => Some(Feature::History),
             Action::BtwOpen
             | Action::BtwKeys { .. }
             | Action::BtwAsk
@@ -4385,17 +4372,6 @@ impl Action {
             Action::TaskNamed { .. } | Action::TaskNeeds { .. } => Some(Feature::TaskNames),
             Action::Brief { does: crate::summary::Act::Take(_), .. } => Some(Feature::SuggestedReply),
             Action::TaskSummarized { .. } | Action::Brief { .. } => Some(Feature::TaskSummaries),
-            Action::AxModeChecked { .. } | Action::AxModeFilled { .. } | Action::AxModeOff { .. } => {
-                Some(Feature::AxMode)
-            }
-            Action::CommentStart { .. }
-            | Action::CommentPoint { .. }
-            | Action::CommentTree { .. }
-            | Action::CommentPictured { .. }
-            | Action::CommentWiden
-            | Action::CommentNarrow
-            | Action::CommentTake
-            | Action::CommentEnd => Some(Feature::CommentAnywhere),
             // Every pane's window going, a slot's or not: of no flag. Nor a new window's offer.
             Action::WindowGone { .. }
             | Action::WindowOffered { .. }
@@ -4409,8 +4385,23 @@ impl Action {
             | Action::TalkWide
             | Action::EvidenceAdd { .. }
             | Action::RestoreEvidence { .. }
-            // The facts of a hosted window, kept with the flag off: turned on, it finds them.
-            | Action::AxFacts { .. } => None,
+            | Action::CommentStart { .. }
+            | Action::CommentPoint { .. }
+            | Action::CommentTree { .. }
+            | Action::CommentPictured { .. }
+            | Action::CommentWiden
+            | Action::CommentNarrow
+            | Action::CommentTake
+            | Action::CommentEnd
+            | Action::DiffCommentQuote { .. }
+            | Action::DiffCommentsAnchored { .. }
+            | Action::DiffCommentsSend
+            | Action::DiffCommentsDiscard
+            | Action::DiffCommentsUndo
+            | Action::AxFacts { .. }
+            | Action::AxModeChecked { .. }
+            | Action::AxModeFilled { .. }
+            | Action::AxModeOff { .. } => None,
             // Shared with workbooks (a name typed, a row's letter), or data a restore reads.
             Action::MarkType { .. }
             | Action::MarkBackspace
@@ -4430,8 +4421,14 @@ impl Action {
                     | Section::Marks
                     | Section::Tasks
                     | Section::Repos
-                    | Section::Calendar,
+                    | Section::Calendar
+                    | Section::Routines
+                    | Section::Skills
+                    | Section::Changes,
             }
+            | Action::SkillGroupFold { .. }
+            | Action::ChangesBase { .. }
+            | Action::ChangesPr { .. }
             | Action::ProjectOpen { .. }
             | Action::CityCamera { .. }
             | Action::CityOpen { .. }
@@ -4704,6 +4701,8 @@ impl Action {
             | Action::PaneAgents { .. }
             | Action::SessionAdopt { .. }
             | Action::SessionsInPanes { .. }
+            | Action::SessionStrays { .. }
+            | Action::StrayStop { .. }
             | Action::SetHiddenSessions { .. }
             | Action::SessionHide { .. }
             | Action::SessionClick { .. }
@@ -4875,7 +4874,22 @@ impl Action {
             | Action::OpenPage { .. }
             | Action::BugSend { .. }
             | Action::BugRepo { .. }
-            | Action::SetLaterArms { .. } => None,
+            | Action::SetLaterArms { .. }
+            | Action::RoutineRun { .. }
+            | Action::RoutineRunOpen { .. }
+            | Action::RoutineNew
+            | Action::RoutineReport { .. }
+            | Action::PageOpen { .. }
+            | Action::RoutineFold { .. }
+            | Action::RoutineGroupFold { .. }
+            | Action::RoutineRuns { .. }
+            | Action::RoutineView { .. }
+            | Action::SetRoutineNotes { .. }
+            | Action::ViewerTab { .. }
+            | Action::RoutineArm { .. }
+            | Action::RoutinesPause { .. }
+            | Action::RoutineStop { .. }
+            | Action::RoutineVerdict { .. } => None,
         }
     }
 }
@@ -5246,6 +5260,12 @@ pub enum Effect {
         text: String,
     },
     /// Write the hidden sessions to their file (`terminal_tasks`): the whole list, replacing it.
+    /// Kill an earlier ottospace's agent's process group (`sessions::Stray`): the user took its
+    /// session over.
+    StopStray {
+        group: u32,
+        started: u64,
+    },
     SaveHiddenSessions {
         hidden: Vec<sessions::Hidden>,
     },
@@ -6090,6 +6110,9 @@ pub struct Model {
     /// Sessions whose runners run in our terminal panes (`session_waits`), as last read.
     #[serde(skip)]
     in_panes: Vec<sessions::InPane>,
+    /// Sessions held by agents an earlier ottospace left running.
+    #[serde(skip)]
+    strays: Vec<sessions::Stray>,
     /// How long an adopted session is quiet before its task needs the user. 0: never.
     #[serde(skip)]
     session_quiet_ms: u64,
@@ -6602,6 +6625,7 @@ impl Default for Model {
             follows: Default::default(),
             pane_agents: Vec::new(),
             in_panes: Vec::new(),
+            strays: Vec::new(),
             session_quiet_ms: sessions::QUIET_MS,
             opacity: 1.,
             city_beside_task: true,
@@ -7586,6 +7610,8 @@ impl Model {
             // A capture hands over a pane's picture and its text: no client's request, key or
             // label asks for one. Sneak mode and the quit question say their own reason first.
             Action::CaptureStart { .. } if self.confirm.is_none() => Some(capture::USERS_ALONE),
+            // Stopping a process is the user's act alone.
+            Action::StrayStop { .. } => Some(sessions::STRAY_USERS),
             // A picture over the window is the user's ask: no client covers their work with one.
             Action::QuickLookOpen { .. } if self.confirm.is_none() => Some(quick_look::USERS_ALONE),
             // Its brief says the ask, the notes and the drawings are the user's: so they are.
@@ -8020,7 +8046,7 @@ impl Model {
         self.settle_compose_to();
         self.settle_agent();
         self.settle_preview();
-        // Comment mode first: its end (the flag off) ends its apps' reasons in the same step.
+        // Comment mode first: its end (a draft in the bar) ends its apps' reasons in the same step.
         self.settle_comment(&mut effects);
         self.settle_ax_mode(origin, sneak_was, &mut effects);
         self.settle_images(&mut effects);
@@ -9360,6 +9386,34 @@ impl Model {
                 self.follow_sessions(seen.collect());
                 self.note_cards(effects);
                 self.list_back(kept);
+            }
+            Action::SessionStrays { strays } => self.strays = strays,
+            Action::StrayStop { runner, id } => {
+                let Some(at) = self.strays.iter().position(|s| (&s.runner, &s.id) == (&runner, &id)) else { return };
+                let stray = self.strays.remove(at);
+                effects.push(Effect::StopStray { group: stray.group, started: stray.started });
+                // Its last writes are the stopped agent's (`ours`); whether anything else holds the
+                // session, a read after the stop says, not the listing (`held_elsewhere`).
+                let now = self.now;
+                self.ended.retain(|(r, i, at)| (r, i) != (&runner, &id) && now.saturating_sub(*at) <= ENDED_MS);
+                self.ended.push((runner.clone(), id.clone(), now));
+                self.found.retain(|s| (&s.runner, &s.id) != (&runner, &id));
+                self.read_sessions.retain(|(r, i, _)| (r, i) != (&runner, &id));
+                // Its task no longer runs elsewhere: the stopped agent was its work.
+                let task = self.tasks.adopter(&runner, &id).map(|t| (t.id, t.state == State::Running && !t.dismissed));
+                if let Some((task, ran)) = task {
+                    self.tasks.followed(task, State::NeedsYou);
+                    if ran {
+                        self.tasks.set_state(task, State::NeedsYou);
+                    }
+                }
+                // Gone on with here once the read finds nothing holds it (`SessionRead`).
+                let subject =
+                    task.map_or(Subject::Session { runner: runner.clone(), id: id.clone() }, |(t, _)| Subject::Task(t));
+                let past = self.past_wanted(&subject);
+                self.awaiting.retain(|s| *s != subject);
+                self.awaiting.push(subject);
+                effects.push(Effect::ReadSession { runner, id, past });
             }
             Action::SessionAdopt { runner, id } => {
                 if let Some(session) = self.session(&runner, &id).cloned() {
@@ -12685,9 +12739,6 @@ impl Model {
     /// idle with no card waiting, or no agent of it running. A terminal agent's quiet may be a
     /// permission prompt: its verdict is read when it exits.
     fn settle_verdicts(&self, before: &[(TaskId, State)], effects: &mut Vec<Effect>) {
-        if !self.features.on(Feature::Routines) {
-            return;
-        }
         let ran = |id: TaskId| before.contains(&(id, State::Running));
         let ended = |id: TaskId| {
             let run = Subject::Task(id);
@@ -12857,9 +12908,6 @@ impl Model {
     /// never shown: what it needs of the user, it asks as any task does. A run still at work
     /// passes the time over.
     fn routine_fires(&mut self, effects: &mut Vec<Effect>) {
-        if !self.features.on(Feature::Routines) {
-            return;
-        }
         if self.routines.dir.is_none() {
             return;
         }
@@ -12896,7 +12944,7 @@ impl Model {
     /// asks for `bypassPermissions`, still as filed: its title, body, agent, folder its own, nothing
     /// added (skills, images) and no worktree moved into.
     fn routine_bypasses(&self, task: &Task) -> bool {
-        if !self.features.on(Feature::Routines) || !self.routines.filed.contains(&task.id) {
+        if !self.routines.filed.contains(&task.id) {
             return false;
         }
         let Some(name) = task.routine.as_deref() else { return false };
@@ -13103,7 +13151,7 @@ impl Model {
             || self.new_window.as_ref().is_some_and(|wait| wait.since.saturating_add(crate::new_window::WAIT_MS) <= now)
             || self.filed.next_due().is_some_and(|at| at <= now)
             || self.hold_ends().any(|at| at <= now)
-            || (self.features.on(Feature::Routines) && !self.routines.due(now).is_empty())
+            || !self.routines.due(now).is_empty()
             || self.later_due(now)
             || self.names_wanted().next().is_some()
             || self.needs_wanted().next().is_some()
@@ -13132,7 +13180,7 @@ impl Model {
         let window = self.new_window.as_ref().map(|wait| wait.since.saturating_add(crate::new_window::WAIT_MS));
         let filed = self.filed.next_due();
         let hold = self.hold_ends().min();
-        let routine = self.routines.next_due().filter(|_| self.features.on(Feature::Routines));
+        let routine = self.routines.next_due();
         let later = self.later_next();
         let awake = self.awake_ends();
         let curtain = self.curtain_ends();
@@ -13615,12 +13663,9 @@ impl Model {
 
     /// The cap of open runs per routine and group (a heading or project) over tasks in drawn order,
     /// `Some(group)` while open: the runs folded away, and each fold row with the run it follows
-    /// (the last shown, in the same group). None with routines off: every task shows.
+    /// (the last shown, in the same group).
     fn run_folds<'a>(&self, order: impl IntoIterator<Item = (Option<usize>, &'a Task)>) -> RunFolds {
         let mut runs: Vec<((usize, String), &str, Vec<TaskId>)> = Vec::new();
-        if !self.features.on(Feature::Routines) {
-            return RunFolds::default();
-        }
         for (group, task) in order {
             let (Some(group), Some(name)) = (group, task.routine.as_deref()) else { continue };
             let key = (group, name.to_lowercase());
@@ -14910,6 +14955,17 @@ impl Model {
             self.desktop.arrange = started.desktop_arrange.unwrap_or(true);
             self.curtain_noted = started.curtain_noted.unwrap_or(false);
         }
+        // What caps agents' grants applies whatever else is wrong; named but unreadable, all Off.
+        if let Some(started) = self.settings_file.started().filter(|_| first) {
+            // A file that is no JSON object but has the key may name rules: unknown, every profile Off.
+            let body = text.trim_start_matches('\u{feff}').trim();
+            let whole =
+                body.is_empty() || serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(body).is_ok();
+            let named = (!whole && body.contains("\"web_profiles\""))
+                || crate::settings::value_of(text, "web_profiles").is_some_and(|value| value != "null");
+            self.agent.profiles_unread = named && started.web_profiles.is_none();
+            self.agent.profiles = crate::agent_mode::profile_rules(&started.web_profiles.clone().unwrap_or_default());
+        }
         // A dismissed line that is fixed, or says something else now, is dismissed no more.
         let line = self.settings_file.line();
         use crate::notice::Kind::{SettingsProblem, SettingsRestart};
@@ -14929,6 +14985,8 @@ impl Model {
         self.curtain_noted = settings.curtain_noted.unwrap_or(false);
         // For app panes from now: a level set is kept.
         self.agent.default = settings.agent_mode.unwrap_or(crate::agent_mode::Level::Act);
+        self.agent.profiles = crate::agent_mode::profile_rules(&settings.web_profiles.clone().unwrap_or_default());
+        self.agent.profiles_unread = false;
         self.desktop.arrange = settings.desktop_arrange.unwrap_or(true);
         // The models are read only at start (`agent_models`).
         let (claude, codex) = (self.models.claude.clone(), self.models.codex.clone());
@@ -16071,6 +16129,8 @@ mod tests {
         Action::SessionQuiet { .. },
         Action::SessionsSeen { .. },
         Action::SessionsInPanes { .. },
+        Action::SessionStrays { .. },
+        Action::StrayStop { .. },
         Action::SessionEvents { .. },
         Action::PaneAgents { .. },
         Action::SessionAdopt { .. },
@@ -16645,6 +16705,8 @@ mod tests {
             Action::SessionQuiet { ms: 0 },
             Action::SessionsSeen { seen: Vec::new() },
             Action::SessionsInPanes { found: Vec::new() },
+            Action::SessionStrays { strays: Vec::new() },
+            Action::StrayStop { runner: text(), id: text() },
             Action::SessionEvents { runner: text(), id: text(), events: Vec::new(), at: 0 },
             Action::PaneAgents { found: Vec::new() },
             Action::SessionAdopt { runner: text(), id: text() },
@@ -17852,6 +17914,7 @@ mod tests {
                     | Action::DoneUndo => Some(finish::USERS_ALONE),
                     Action::DoneNewTask => Some(finish::NEW_TASK_USERS),
                     Action::RepoNewTask { .. } => Some(worktrees::NEW_TASK_USERS),
+                    Action::StrayStop { .. } => Some(sessions::STRAY_USERS),
                     Action::QuickOpen { .. } | Action::QuickPill { .. } => Some(quick::QUICK_USERS),
                     Action::TalkWide => Some(overlay::WIDE_USERS),
                     Action::SidebarPin => Some(crate::sidebar::PIN_USERS),
@@ -18650,6 +18713,69 @@ mod tests {
         assert_eq!(level(&m, unpicked), Some(Level::See), "the new default");
     }
 
+    /// A web profile's `agents` caps its panes' grants; `workspace` names only the profiles not at
+    /// `off`, and the `settings` request withholds the rules.
+    #[test]
+    fn a_web_profiles_rule_caps_its_panes_and_hides_an_off_one() {
+        use crate::agent_mode::{Devtools, Level};
+        let mut m = Model::default();
+        let task = add_task(&mut m, "book the flight", State::Running);
+        m.update(Action::SpaceOpen { space: task_space(task) });
+        let rules = r#"{"web_profiles": {"default": {"about": "made-up test tenants"},
+            "personal": {"agents": "off"}, "work": {"agents": "see", "devtools": "on"}}}"#;
+        m.update(Action::SettingsRead { text: rules.into(), written: false }.sent_by(Origin::System));
+        m.update(Action::LinkOpen { url: "https://example.com/a".into(), pane: None, browser: false });
+        let page = m.panes.iter().find(|p| matches!(p.kind, Kind::Web { .. })).map(|p| p.id).unwrap_or_default();
+        assert_eq!(m.agent.level(page), Level::Act);
+        // At `see`, a pick of See and act stays at See, and says where the cap is.
+        m.update(Action::WebProfile { pane: page, profile: Some("work".into()) });
+        let effects = m.update(Action::AgentLevel { pane: Some(page), level: Level::Act });
+        assert_eq!(m.agent.level(page), Level::See);
+        let said = |e: &Effect| matches!(e, Effect::Notice { text } if text.contains("web_profiles") && !text.contains("work"));
+        assert!(effects.iter().any(said), "says where, names no profile: {effects:?}");
+        let view = m.workspace_view(Caller::Task(task), None).expect("its workspace");
+        let names: Vec<(&str, Level, Devtools)> =
+            view.profiles.iter().map(|p| (p.name.as_str(), p.agents, p.devtools)).collect();
+        assert_eq!(names, [("default", Level::Act, Devtools::Local), ("work", Level::See, Devtools::On)]);
+        assert_eq!(view.profiles[0].about.as_deref(), Some("made-up test tenants"));
+        let pane = view.tabs.iter().flat_map(|t| &t.panes).find(|p| p.id == page).expect("the page");
+        assert_eq!(pane.profile.as_deref(), Some("work"));
+        // At `off`: no grant above Off, and its name is in no reply.
+        m.update(Action::WebProfile { pane: page, profile: Some("personal".into()) });
+        m.update(Action::AgentLevel { pane: Some(page), level: Level::Act });
+        assert_eq!(m.agent.level(page), Level::Off);
+        let view = m.workspace_view(Caller::Task(task), None).expect("its workspace");
+        assert!(!serde_json::to_string(&view).unwrap_or_default().contains("personal"), "{view:?}");
+        let settings = crate::settings::for_clients(rules);
+        assert_eq!(settings["withheld"], serde_json::json!(["web_profiles"]));
+        // A key as typed (`Work`) is the profile a pane keeps (`work`); two for one: the stricter.
+        let rules = r#"{"web_profiles": {"Work": {"agents": "act"}, "work ": {"agents": "off"}}}"#;
+        m.update(Action::SettingsRead { text: rules.into(), written: false }.sent_by(Origin::System));
+        m.update(Action::WebProfile { pane: page, profile: Some("work".into()) });
+        m.update(Action::AgentLevel { pane: Some(page), level: Level::Act });
+        assert_eq!(m.agent.level(page), Level::Off);
+    }
+
+    /// Rules the first read cannot take (a wrong value, or another key wrong) still cap: unreadable,
+    /// every profile Off; readable beside a wrong key, they apply.
+    #[test]
+    fn web_profiles_cap_even_when_the_first_read_has_a_wrong_key() {
+        use crate::agent_mode::Level;
+        for (text, level) in [
+            (r#"{"web_profiles": {"default": {"agents": "everything"}}}"#, Level::Off),
+            (r#"{"nope": 1, "web_profiles": {"default": {"agents": "see"}}}"#, Level::See),
+            (r#"{"web_profiles": {"default": {"agents": "off"}},"#, Level::Off),
+            ("", Level::Act),
+            (r#"{"opacity": 1,"#, Level::Act),
+        ] {
+            let mut m = Model::default();
+            m.update(Action::SettingsRead { text: text.into(), written: false }.sent_by(Origin::System));
+            m.update(Action::LinkOpen { url: "https://example.com/a".into(), pane: None, browser: false });
+            let page = m.panes.iter().find(|p| matches!(p.kind, Kind::Web { .. })).map(|p| p.id).unwrap_or_default();
+            assert_eq!(m.agent.level(page), level, "{text}");
+        }
+    }
+
     /// Agent mode on a web page: it starts at the default for every task, as an app pane.
     #[test]
     fn agent_mode_grants_a_web_page_as_an_app_pane() {
@@ -18672,11 +18798,32 @@ mod tests {
         assert_eq!(m.app_access(page, Caller::Task(task), AppUse::Type, 1_100), Ok(task));
         m.update(Action::AgentLevel { pane: Some(page), level: Level::See });
         assert!(m.app_access(page, Caller::Task(task), AppUse::Go, 9_000).is_err_and(|why| why.contains("is at See")));
+        // Its console too: what a page logs may carry a token.
+        let console = m.app_access(page, Caller::Task(task), AppUse::Console, 9_000);
+        assert!(console.is_err_and(|why| why.contains("is at See")));
         m.update(Action::Open { kind: app(3), axis: Right, beside: None });
         let mail = m.focused.unwrap_or_default();
         assert_eq!(
             m.app_access(mail, Caller::Task(task), AppUse::Click, 9_000),
             Err(crate::agent_mode::APPS_SEEN_ONLY.into())
+        );
+        m.update(Action::AgentLevel { pane: Some(mail), level: Level::Act });
+        let console = m.app_access(mail, Caller::Task(task), AppUse::Console, 9_000);
+        assert_eq!(console, Err(crate::agent_mode::APPS_SEEN_ONLY.into()), "an app has no console");
+        m.update(Action::AgentLevel { pane: Some(page), level: Level::Act });
+        assert_eq!(m.app_access(page, Caller::Task(task), AppUse::Console, 9_000), Ok(task));
+        m.update(Action::SetFeatures { features: m.features.clone().with(Feature::WebDevtools, false) });
+        let off = m.app_access(page, Caller::Task(task), AppUse::Console, 9_000);
+        assert_eq!(off, Err("feature off: web_devtools".into()));
+        // A wait is a read: at See, a page's alone, behind the flag too.
+        let wait = m.app_access(page, Caller::Task(task), AppUse::Wait, 9_000);
+        assert_eq!(wait, Err("feature off: web_devtools".into()));
+        m.update(Action::SetFeatures { features: m.features.clone().with(Feature::WebDevtools, true) });
+        m.update(Action::AgentLevel { pane: Some(page), level: Level::See });
+        assert_eq!(m.app_access(page, Caller::Task(task), AppUse::Wait, 9_000), Ok(task));
+        assert_eq!(
+            m.app_access(mail, Caller::Task(task), AppUse::Wait, 9_000),
+            Err(crate::agent_mode::WAITS_ON_PAGES.into())
         );
         m.update(Action::AgentLevel { pane: Some(page), level: Level::Act });
         // Another profile is other logins: Off, until the user picks a level again.
@@ -23786,6 +23933,63 @@ mod tests {
         assert!(m.talk_note().is_some_and(|note| note.contains("running in another terminal")));
     }
 
+    /// Bug: "why can't i continue this convo?" An earlier ottospace quit without stopping its agent,
+    /// which holds the session still, with no terminal to quit it in. Take over stops it (the
+    /// user's click alone) and goes on with the session here.
+    #[test]
+    fn take_over_stops_an_agent_an_earlier_ottospace_left_running() {
+        let system = |m: &mut Model, action: Action| m.update(action.sent_by(Origin::System));
+        let stray = || sessions::Stray { runner: "claude".into(), id: HELD.into(), group: 42, started: 7 };
+        let stop = || Action::StrayStop { runner: "claude".into(), id: HELD.into() };
+        let read = |held: bool| Action::SessionRead {
+            runner: "claude".into(),
+            id: HELD.into(),
+            found: Some(Found {
+                held,
+                repo: "/code/app".into(),
+                ..session("claude", HELD, "/code/app", false, 9_000_000)
+            }),
+            past: Vec::new(),
+        };
+        let ask = |past: bool| Effect::ReadSession { runner: "claude".into(), id: HELD.into(), past };
+        // A task adopted from it, at work there: nothing to take over, until the stray is known.
+        let adopted = || {
+            let mut m = conversations();
+            let busy = Found { held: true, active: true, ..m.found.iter().find(|s| s.id == HELD).cloned().unwrap() };
+            let found: Vec<Found> =
+                m.found.iter().map(|s| if s.id == HELD { busy.clone() } else { s.clone() }).collect();
+            system(&mut m, Action::SetSessions { found, day: 0 });
+            m.update(Action::SessionAdopt { runner: "claude".into(), id: HELD.into() }.sent_by(Origin::Socket));
+            m
+        };
+        let mut m = adopted();
+        let task = Subject::Task(1);
+        assert_eq!(m.tasks.get(1).map(|t| t.state), Some(State::Running));
+        assert_eq!(started(&mut m, Action::TaskTalk { id: 1 }), []);
+        assert!(!m.take_over_ready(&task) && m.stray(&task).is_none());
+        system(&mut m, Action::SessionStrays { strays: vec![stray()] });
+        assert!(m.take_over_ready(&task) && m.stray(&task).is_some());
+        // Never a client's: it stops a process.
+        assert_eq!(m.update(stop().sent_by(Origin::Socket)), []);
+        // The user's: stopped, then read again; gone on with once nothing holds it. Once only.
+        assert_eq!(m.update(stop()), [Effect::StopStray { group: 42, started: 7 }, ask(true)]);
+        assert!(m.stray(&task).is_none());
+        assert_eq!(m.update(stop()), []);
+        assert_eq!(system(&mut m, read(false)), [resumed(task, "claude", HELD, "/code/app")]);
+        // Another process holds it still (a terminal's, or the stop failed): nothing starts.
+        let mut m = adopted();
+        system(&mut m, Action::SessionStrays { strays: vec![stray()] });
+        assert_eq!(m.update(stop()), [Effect::StopStray { group: 42, started: 7 }, ask(true)]);
+        assert_eq!(system(&mut m, read(true)), []);
+        // A session no task has: gone on with as itself.
+        let mut m = conversations();
+        let held = of_session("claude", HELD);
+        assert_eq!(started(&mut m, Action::SessionOpen { runner: "claude".into(), id: HELD.into() }), []);
+        system(&mut m, Action::SessionStrays { strays: vec![stray()] });
+        assert_eq!(m.update(stop()), [Effect::StopStray { group: 42, started: 7 }, ask(false)]);
+        assert_eq!(system(&mut m, read(false)), [resumed(held, "claude", HELD, "/code/app")]);
+    }
+
     /// An adopted session gone on with in the drawer: its task runs at once, as on a new start.
     #[test]
     fn a_task_gone_on_with_runs_at_once() {
@@ -27916,6 +28120,7 @@ mod tests {
                     | Action::DoneUndo => Some(finish::USERS_ALONE),
                     Action::DoneNewTask => Some(finish::NEW_TASK_USERS),
                     Action::RepoNewTask { .. } => Some(worktrees::NEW_TASK_USERS),
+                    Action::StrayStop { .. } => Some(sessions::STRAY_USERS),
                     Action::QuickOpen { .. } | Action::QuickPill { .. } => Some(quick::QUICK_USERS),
                     Action::TalkWide => Some(overlay::WIDE_USERS),
                     Action::SidebarPin => Some(crate::sidebar::PIN_USERS),

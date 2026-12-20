@@ -90,6 +90,14 @@ fn loopback() -> bool {
 const PAGE_FAILED: &str = "the page did not do";
 /// How long a web page's DevTools answer is waited for.
 const WEB_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+/// `web_wait`'s longest wait, and how often it reads the page again: as often as `app_read` may.
+const WAIT_MOST_MS: u64 = 60_000;
+const WAIT_EVERY: std::time::Duration = std::time::Duration::from_millis(agent_mode::EVERY_MS);
+
+thread_local! {
+    /// The panes a `web_wait` reads now: one at a time each.
+    static WAITING: std::cell::RefCell<std::collections::HashSet<PaneId>> = Default::default();
+}
 /// The pictures a pane's folder keeps: the oldest goes when another comes.
 const LOOKS_KEPT: u32 = 10;
 
@@ -453,6 +461,166 @@ impl Workspace {
         .detach();
     }
 
+    /// At See and act on a web pane, for the task whose pass asks: the page's console errors and
+    /// warnings. Chromium keeps what a page logged; enabling its `Runtime` and `Log` sends them again,
+    /// before its answer, and disabling them after leaves nothing on.
+    pub(crate) fn serve_web_console(
+        &mut self,
+        pane: PaneId,
+        pass: Option<Pass>,
+        reply: Sender<String>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let at = now_ms();
+        let caller = self.caller(pass.as_ref());
+        let access = self.model.app_access(pane, caller, AppUse::Console, at);
+        if let Caller::Task(task) = caller {
+            let refused = access.as_ref().err().cloned();
+            self.dispatch(
+                Action::AppUsed { task, pane, what: AppUse::Console, refused, at },
+                Origin::System,
+                window,
+                cx,
+            );
+        }
+        let task = match access {
+            Ok(task) => task,
+            Err(why) => return drop(reply.send(control::error(&why))),
+        };
+        // One DevTools session: enabling, then disabling, the console would cut the user's DevTools off.
+        if self.web.inspected(pane) {
+            return drop(reply.send(control::error("this page's DevTools is open: its Console is there")));
+        }
+        let browser = match self.web.listen(pane) {
+            Ok(browser) => browser,
+            Err(why) => return drop(reply.send(control::error(why))),
+        };
+        cx.spawn(async move |this, cx| {
+            let who = (task, pass.as_ref(), Level::Act);
+            let mut enabled = Ok(());
+            for method in ["Runtime.enable", "Log.enable"] {
+                if let Err(why) = ask(&this, cx, pane, who, method, serde_json::json!({})).await {
+                    enabled = Err(why);
+                    break;
+                }
+            }
+            let answer = this
+                .update(cx, |this, _| {
+                    let heard = this.web.heard(browser);
+                    // Off again whatever the grant now, unless the user's DevTools came meanwhile: theirs then.
+                    if !this.web.inspected(pane) {
+                        for method in ["Runtime.disable", "Log.disable"] {
+                            drop(this.web.devtools(pane, method, serde_json::json!({})));
+                        }
+                    }
+                    // Still granted, to the same task, flag on: else what was heard goes nowhere.
+                    let granted = this.model.agent.panes.get(&pane).is_some_and(|grant| grant.level >= Level::Act);
+                    let on = this.model.features.on(ottospace_core::features::Feature::WebDevtools);
+                    match enabled {
+                        Err(why) => control::error(&why),
+                        Ok(()) if !(granted && on && this.still_answers(pane, (task, pass.as_ref()))) => {
+                            control::error("agent mode is no longer See and act on this pane")
+                        }
+                        Ok(()) => {
+                            let captured = serde_json::json!({
+                                "untrusted": true, "warning": ottospace_core::capture::WARNING,
+                                "lines": ottospace_core::ax_web::console(&heard),
+                            });
+                            serde_json::json!({ "ok": true, "pane": pane, "task": task, "captured": captured })
+                                .to_string()
+                        }
+                    }
+                })
+                .unwrap_or_else(|_| control::error("ottospace is closing"));
+            let _ = reply.send(answer);
+        })
+        .detach();
+    }
+
+    /// `web_wait`: the page's tree read again until the pick finds a node (`gone`: none), each read
+    /// as `app_read`'s, checked again; then `app_read`'s reply of that node.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn serve_web_wait(
+        &mut self,
+        pane: PaneId,
+        pick: Pick,
+        gone: bool,
+        timeout_ms: Option<u64>,
+        pass: Option<Pass>,
+        reply: Sender<String>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let at = now_ms();
+        let caller = self.caller(pass.as_ref());
+        let access = self.model.app_access(pane, caller, AppUse::Wait, at);
+        if let Caller::Task(task) = caller {
+            let refused = access.as_ref().err().cloned();
+            self.dispatch(Action::AppUsed { task, pane, what: AppUse::Wait, refused, at }, Origin::System, window, cx);
+        }
+        let task = match access {
+            Ok(task) => task,
+            Err(why) => return drop(reply.send(control::error(&why))),
+        };
+        if pick.is_none() {
+            return drop(reply.send(control::error("name a root or a query to wait for")));
+        }
+        if let Err(why) = pick.check() {
+            return drop(reply.send(control::error(&why)));
+        }
+        // One wait a pane: each reads the whole page every second.
+        if !WAITING.with_borrow_mut(|waiting| waiting.insert(pane)) {
+            return drop(reply.send(control::error("this page is already waited on: try again when that wait ends")));
+        }
+        let limit = std::time::Duration::from_millis(timeout_ms.unwrap_or(10_000).min(WAIT_MOST_MS));
+        let limits = Limits::default();
+        let window = self.cells.get(&pane).map(|cell| rect(cell.get())).unwrap_or_default();
+        let window = Frame::new(window[0].into(), window[1].into(), window[2].into(), window[3].into());
+        cx.spawn(async move |this, cx| {
+            let started = std::time::Instant::now();
+            let until = started + limit;
+            let answer = loop {
+                // Asked again before each read and after it: the level, the flag, the agent.
+                let seeing = |this: &mut Workspace| {
+                    this.still_answers(pane, (task, pass.as_ref()))
+                        && this.model.features.on(ottospace_core::features::Feature::WebDevtools)
+                };
+                if !this.update(cx, |this, _| seeing(this)).unwrap_or(false) {
+                    break control::error("agent mode went off on this pane while it was waited on");
+                }
+                let read = web_read(&this, cx, pane, (task, pass.as_ref()), limits, Some(until)).await;
+                let (tree, url) = match read {
+                    _ if !this.update(cx, |this, _| seeing(this)).unwrap_or(false) => {
+                        break control::error("agent mode went off on this pane while it was waited on");
+                    }
+                    Err(why) => break control::error(&why),
+                    Ok(read) => read,
+                };
+                let millis = started.elapsed().as_secs_f64() * 1000.;
+                // A tree cut short may hold the node past its cut: a miss there proves nothing.
+                let cut = tree.truncated.nodes || tree.truncated.depth;
+                let seen = Tree { root: agent_mode::seen(tree.root), ..tree };
+                match (ottospace_core::ax::pick(seen, &pick, limits), gone) {
+                    (Ok(node), false) => break read_answer(pane, Some(task), (window, millis, node), url, None),
+                    (Err(_), true) if !cut => {
+                        break serde_json::json!({ "ok": true, "pane": pane, "task": task, "gone": true }).to_string();
+                    }
+                    _ => {}
+                }
+                if std::time::Instant::now() + WAIT_EVERY >= until {
+                    let what = if gone { "still shows" } else { "has not shown" };
+                    let why = if cut { " (the page is larger than a read: its tree was cut)" } else { "" };
+                    break control::error(&format!("the node {what} after {} ms{why}", limit.as_millis()));
+                }
+                cx.background_executor().timer(WAIT_EVERY).await;
+            };
+            WAITING.with_borrow_mut(|waiting| waiting.remove(&pane));
+            let _ = reply.send(answer);
+        })
+        .detach();
+    }
+
     /// As `still_sees`, and the asker's pass still `task`'s: an agent stopped while it waits gets nothing.
     fn still_answers(&self, pane: PaneId, (task, pass): (TaskId, Option<&Pass>)) -> bool {
         self.still_sees(pane) && self.caller(pass) == Caller::Task(task)
@@ -527,7 +695,7 @@ impl Workspace {
         let window = Frame::new(window[0].into(), window[1].into(), window[2].into(), window[3].into());
         cx.spawn(async move |this, cx| {
             let started = std::time::Instant::now();
-            let read = web_read(&this, cx, pane, (task, pass.as_ref()), limits).await;
+            let read = web_read(&this, cx, pane, (task, pass.as_ref()), limits, None).await;
             let millis = started.elapsed().as_secs_f64() * 1000.;
             let seeing = this.update(cx, |this, _| this.still_answers(pane, (task, pass.as_ref()))).unwrap_or(false);
             let answer = match read {
@@ -841,6 +1009,7 @@ async fn web_read(
     pane: PaneId,
     (task, pass): (TaskId, Option<&Pass>),
     limits: ottospace_core::ax::Limits,
+    until: Option<std::time::Instant>,
 ) -> Result<(Tree, Option<String>), String> {
     use serde_json::json;
     let who = (task, pass, Level::See);
@@ -860,7 +1029,9 @@ async fn web_read(
     for (at, id) in
         full.nodes.iter().filter(|node| node.valued()).filter_map(|node| node.backend_dom_node_id).enumerate()
     {
-        let attributes = match at < ottospace_core::ax_web::FIELDS_ASKED {
+        // Past `until` (a wait's end) none is asked: each taken for a credential field.
+        let late = until.is_some_and(|until| std::time::Instant::now() >= until);
+        let attributes = match at < ottospace_core::ax_web::FIELDS_ASKED && !late {
             true => ask(this, cx, pane, who, "DOM.describeNode", json!({ "backendNodeId": id })).await.ok(),
             false => None,
         };

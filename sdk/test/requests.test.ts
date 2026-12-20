@@ -150,6 +150,8 @@ const CALLS: Array<(client: Client) => Promise<unknown>> = [
   (c) => c.webKey({ pane: 1, key: "enter" }),
   (c) => c.webScroll({ pane: 1, dy: 400 }),
   (c) => c.webGo({ pane: 1, url: "https://example.com/" }),
+  (c) => c.webConsole({ pane: 1 }),
+  (c) => c.webWait({ pane: 1, query: "Saved", gone: true, timeout_ms: 5000 }),
   (c) => c.axOverlay({ refresh: true }),
   (c) => c.sneak(),
   (c) =>

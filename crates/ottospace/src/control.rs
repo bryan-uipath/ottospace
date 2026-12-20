@@ -614,6 +614,27 @@ pub enum Request {
         pane: PaneId,
         url: String,
     },
+    /// At See and act, on a web pane (`web_devtools` flag): the page's console errors and warnings,
+    /// at most 100, oldest first. The reply is `{"ok":true,"pane":1,"task":2,"captured":{"untrusted":
+    /// true,"warning":"..","lines":[{"level","source","text","url","line"}]}}`, not the state.
+    WebConsole {
+        pane: PaneId,
+    },
+    /// At See, on a web pane (`web_devtools` flag): waits until a node shows, `root` (its `ref`) or
+    /// `query` (a name's part, any case), or with `gone` until none does; `timeout_ms` at most 60000
+    /// (default 10000). The reply is `app_read`'s of that node (gone: `{"ok":true,"pane":1,"task":2,
+    /// "gone":true}`), not the state.
+    WebWait {
+        pane: PaneId,
+        #[serde(default)]
+        root: Option<u64>,
+        #[serde(default)]
+        query: Option<String>,
+        #[serde(default)]
+        gone: bool,
+        #[serde(default)]
+        timeout_ms: Option<u64>,
+    },
     /// `app_read`'s older name (default: the focused pane), on its terms. The reply is `app_read`'s.
     AxTree {
         #[serde(default)]
@@ -1470,10 +1491,10 @@ mod tests {
             assert_eq!(test_refusal(&parse(line), false), None);
         }
         // A request of a feature that is off answers so; on, it is not refused here.
-        let off = Features::default().with(Feature::Routines, false);
-        let routines = parse(r#"{"cmd":"section","section":"routines"}"#);
-        assert_eq!(feature_refusal(&routines, &off), Some("feature off: routines"));
-        assert_eq!(feature_refusal(&routines, &Features::all()), None);
+        let off = Features::default().with(Feature::History, false);
+        let history = parse(r#"{"cmd":"section","section":"history"}"#);
+        assert_eq!(feature_refusal(&history, &off), Some("feature off: history"));
+        assert_eq!(feature_refusal(&history, &Features::all()), None);
         let always = [
             r#"{"cmd":"marks"}"#,
             r#"{"cmd":"section","section":"marks"}"#,

@@ -1,6 +1,5 @@
 # Routines grouped by repository: a global one in ~/.ottospace/routines, one of repos/app kept in
 # ~/.ottospace/routines/<repo's path, dashed>, and one in repos/app/.ottospace/routines.
-{"env":{"OTTOSPACE_FEATURES":"routines"}}
 {"cmd":"split","kind":"empty"}
 {"cmd":"section","section":"routines"}
 {"until":"routines_bar.rows.1"}

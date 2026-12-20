@@ -287,7 +287,7 @@ test("marks: add, list, go, rename, remove", async () => {
 test("a request of a feature that is off rejects with why", async () => {
   await withOttospace(async (client) => {
     assert.deepEqual((await client.state()).state.features, []);
-    await assert.rejects(client.section({ section: "routines" }), { message: "feature off: routines" });
+    await assert.rejects(client.section({ section: "agents" }), { message: "feature off: agents" });
   });
 });
 

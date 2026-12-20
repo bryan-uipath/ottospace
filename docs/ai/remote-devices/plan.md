@@ -735,7 +735,7 @@ GET agents
   "station":null,"file":null,"mood":null,"subagents":{"count":0,"stations":[]},
   "context":null,"context_level":null}],"seq":4,"epoch":"..."}
 
-GET routines   (`on: false`: the flag off or no routines folder; `routines` is then empty)
+GET routines   (`on: false`: no routines folder; `routines` is then empty)
 {"on":true,"paused":false,"broken":0,"routines":[
   {"name":"digest","repo":null,"group":0,"schedule":null,"kind":"event","next_fire":null,
    "bypass":false,"armed":"off","missed":false,"run":null},
