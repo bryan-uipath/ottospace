@@ -16,6 +16,8 @@ env:
 jobs:
   release:
     runs-on: macos-26
+    # The signing secrets live in this environment, which only main and v* tags may use.
+    environment: release-signing
     # Two release builds: lite, then with web panes.
     timeout-minutes: 90
     permissions:

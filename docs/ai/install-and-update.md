@@ -38,7 +38,8 @@ binary. The web bundle has the bare app's bundle id: under a Developer ID (below
 identity, so the two would share grants.
 
 **What the release certificate changes.** Builds of `main` and releases are signed with one
-self-signed certificate (`MACOS_SIGN_P12`, `MACOS_SIGN_PASSWORD`; `scripts/ci-sign`, a push's
+self-signed certificate (`MACOS_SIGN_P12`, `MACOS_SIGN_PASSWORD`, secrets of the `release-signing`
+environment, which only `main` and `v*` tags may use; `scripts/ci-sign`, a push's
 build only; pull request builds stay ad hoc). It signs the packed app again after the build, then
 packs it again without the secrets: the key is in reach only while `codesign` runs, never while a
 dependency's build code does. macOS then records the requirement

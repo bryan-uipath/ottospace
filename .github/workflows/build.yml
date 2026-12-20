@@ -48,6 +48,9 @@ jobs:
     # On a pull request, with the label only. Adding another label builds nothing.
     if: github.event_name == 'push' || (contains(github.event.pull_request.labels.*.name, 'pr-build') && (github.event.action != 'labeled' || github.event.label.name == 'pr-build'))
     runs-on: macos-26
+    # The signing secrets live in this environment, which only main and v* tags may use: a pull
+    # request's run, even one that edits this file, gets none.
+    environment: ${{ github.event_name == 'push' && github.repository == 'bryan-uipath/ottospace' && 'release-signing' || '' }}
     timeout-minutes: 60
     permissions:
       contents: read
