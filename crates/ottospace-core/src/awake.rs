@@ -253,7 +253,7 @@ impl Model {
 
     /// The soonest run that may start by itself: an armed routine's, an armed Later task's.
     fn awake_next(&self) -> Option<u64> {
-        let routine = self.routines.next_armed(self.now).filter(|_| self.features.on(Feature::Routines));
+        let routine = self.routines.next_armed(self.now);
         routine.into_iter().chain(self.later_armed_next()).min()
     }
 

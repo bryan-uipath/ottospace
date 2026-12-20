@@ -1,6 +1,5 @@
-# Routines' Run now (`routines` flag): a made-up routine's ▶, the user's click. Its run is a task,
+# Routines' Run now: a made-up routine's ▶, the user's click. Its run is a task,
 # started by the agents crate's stand-in `claude`, which asks to run a command: a run asks.
-{"env":{"OTTOSPACE_FEATURES":"routines"}}
 {"cmd":"split","kind":"empty"}
 {"cmd":"section","section":"routines"}
 {"until":"routines_bar.rows","len":1}

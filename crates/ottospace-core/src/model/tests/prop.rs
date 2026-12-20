@@ -3411,13 +3411,7 @@ fn selects_tab(action: &Action) -> bool {
 /// under the pointer, and only once that window's tree is read.
 /// Within a heading (or project) a routine lists at most `OPEN_CAP` open runs unless unfolded; a run
 /// folded away has its routine's fold row there, and ⌘J never lands on one in the view on show.
-/// Routines off: none folded.
 fn check_run_folds(m: &Model) -> Result<(), String> {
-    if !m.features.on(Feature::Routines) {
-        let none = |view| m.task_list_rows(view, false).iter().all(|row| !matches!(row, ListRow::RunFold(_)));
-        ensure!(none(TasksView::State) && none(TasksView::Project), "a fold row with routines off");
-        return Ok(());
-    }
     let open = |id: TaskId| {
         let task = m.tasks.get(id);
         let group = task.and_then(|t| t.group()).filter(|g| *g <= tasks::Group::Running);
@@ -7960,7 +7954,7 @@ impl Run {
                 // A verdict is read for a routine run whose turn just ended, needing the user.
                 Effect::RoutineVerdictRead { task } => {
                     let waits = m.tasks.get(*task).is_some_and(|t| t.routine.is_some() && t.state == State::NeedsYou);
-                    ensure!(waits && m.features.on(Feature::Routines), "{action:?} read task {task}'s verdict");
+                    ensure!(waits, "{action:?} read task {task}'s verdict");
                 }
                 // A report is opened by the user's ask alone, the one its run wrote.
                 Effect::OpenReport { task, report } => {

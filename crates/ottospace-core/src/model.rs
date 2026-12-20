@@ -744,11 +744,15 @@ impl Section {
     pub fn feature(self) -> Option<Feature> {
         match self {
             Section::Agents => Some(Feature::Agents),
-            Section::Routines => Some(Feature::Routines),
             Section::Skills => Some(Feature::Skills),
             Section::Changes => Some(Feature::Changes),
             Section::History => Some(Feature::History),
-            Section::Projects | Section::Marks | Section::Tasks | Section::Repos | Section::Calendar => None,
+            Section::Projects
+            | Section::Marks
+            | Section::Tasks
+            | Section::Repos
+            | Section::Calendar
+            | Section::Routines => None,
         }
     }
 
@@ -4346,22 +4350,6 @@ impl Action {
             Action::PaneTabNew | Action::PaneTabStep { .. } | Action::PaneTabAt { .. } => {
                 Some(Feature::PaneTabs)
             }
-            Action::ToggleSection { section: Section::Routines }
-            | Action::RoutineRun { .. }
-            | Action::RoutineRunOpen { .. }
-            | Action::RoutineNew
-            | Action::RoutineReport { .. }
-            | Action::PageOpen { .. }
-            | Action::RoutineFold { .. }
-            | Action::RoutineGroupFold { .. }
-            | Action::RoutineRuns { .. }
-            | Action::RoutineView { .. }
-            | Action::SetRoutineNotes { .. }
-            | Action::ViewerTab { .. }
-            | Action::RoutineArm { .. }
-            | Action::RoutinesPause { .. }
-            | Action::RoutineStop { .. }
-            | Action::RoutineVerdict { .. } => Some(Feature::Routines),
             Action::ToggleSection { section: Section::Skills } | Action::SkillGroupFold { .. } => Some(Feature::Skills),
             Action::ToggleSection { section: Section::Agents }
             | Action::AgentDraft { .. }
@@ -4436,7 +4424,8 @@ impl Action {
                     | Section::Marks
                     | Section::Tasks
                     | Section::Repos
-                    | Section::Calendar,
+                    | Section::Calendar
+                    | Section::Routines,
             }
             | Action::ProjectOpen { .. }
             | Action::CityCamera { .. }
@@ -4882,7 +4871,22 @@ impl Action {
             | Action::OpenPage { .. }
             | Action::BugSend { .. }
             | Action::BugRepo { .. }
-            | Action::SetLaterArms { .. } => None,
+            | Action::SetLaterArms { .. }
+            | Action::RoutineRun { .. }
+            | Action::RoutineRunOpen { .. }
+            | Action::RoutineNew
+            | Action::RoutineReport { .. }
+            | Action::PageOpen { .. }
+            | Action::RoutineFold { .. }
+            | Action::RoutineGroupFold { .. }
+            | Action::RoutineRuns { .. }
+            | Action::RoutineView { .. }
+            | Action::SetRoutineNotes { .. }
+            | Action::ViewerTab { .. }
+            | Action::RoutineArm { .. }
+            | Action::RoutinesPause { .. }
+            | Action::RoutineStop { .. }
+            | Action::RoutineVerdict { .. } => None,
         }
     }
 }
@@ -12729,9 +12733,6 @@ impl Model {
     /// idle with no card waiting, or no agent of it running. A terminal agent's quiet may be a
     /// permission prompt: its verdict is read when it exits.
     fn settle_verdicts(&self, before: &[(TaskId, State)], effects: &mut Vec<Effect>) {
-        if !self.features.on(Feature::Routines) {
-            return;
-        }
         let ran = |id: TaskId| before.contains(&(id, State::Running));
         let ended = |id: TaskId| {
             let run = Subject::Task(id);
@@ -12901,9 +12902,6 @@ impl Model {
     /// never shown: what it needs of the user, it asks as any task does. A run still at work
     /// passes the time over.
     fn routine_fires(&mut self, effects: &mut Vec<Effect>) {
-        if !self.features.on(Feature::Routines) {
-            return;
-        }
         if self.routines.dir.is_none() {
             return;
         }
@@ -12940,7 +12938,7 @@ impl Model {
     /// asks for `bypassPermissions`, still as filed: its title, body, agent, folder its own, nothing
     /// added (skills, images) and no worktree moved into.
     fn routine_bypasses(&self, task: &Task) -> bool {
-        if !self.features.on(Feature::Routines) || !self.routines.filed.contains(&task.id) {
+        if !self.routines.filed.contains(&task.id) {
             return false;
         }
         let Some(name) = task.routine.as_deref() else { return false };
@@ -13147,7 +13145,7 @@ impl Model {
             || self.new_window.as_ref().is_some_and(|wait| wait.since.saturating_add(crate::new_window::WAIT_MS) <= now)
             || self.filed.next_due().is_some_and(|at| at <= now)
             || self.hold_ends().any(|at| at <= now)
-            || (self.features.on(Feature::Routines) && !self.routines.due(now).is_empty())
+            || !self.routines.due(now).is_empty()
             || self.later_due(now)
             || self.names_wanted().next().is_some()
             || self.needs_wanted().next().is_some()
@@ -13175,7 +13173,7 @@ impl Model {
         let window = self.new_window.as_ref().map(|wait| wait.since.saturating_add(crate::new_window::WAIT_MS));
         let filed = self.filed.next_due();
         let hold = self.hold_ends().min();
-        let routine = self.routines.next_due().filter(|_| self.features.on(Feature::Routines));
+        let routine = self.routines.next_due();
         let later = self.later_next();
         let awake = self.awake_ends();
         let curtain = self.curtain_ends();
@@ -13657,12 +13655,9 @@ impl Model {
 
     /// The cap of open runs per routine and group (a heading or project) over tasks in drawn order,
     /// `Some(group)` while open: the runs folded away, and each fold row with the run it follows
-    /// (the last shown, in the same group). None with routines off: every task shows.
+    /// (the last shown, in the same group).
     fn run_folds<'a>(&self, order: impl IntoIterator<Item = (Option<usize>, &'a Task)>) -> RunFolds {
         let mut runs: Vec<((usize, String), &str, Vec<TaskId>)> = Vec::new();
-        if !self.features.on(Feature::Routines) {
-            return RunFolds::default();
-        }
         for (group, task) in order {
             let (Some(group), Some(name)) = (group, task.routine.as_deref()) else { continue };
             let key = (group, name.to_lowercase());

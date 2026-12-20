@@ -531,7 +531,7 @@ Developer group). ↑/↓ or ⌃N/⌃P move, a click or ↵ runs the command as 
 or a click outside closes it. A command that nothing matches keeps the box open.
 
 Features… (App, also ottospace ▸ Features…) turns the box into a list of the [feature
-flags](#features): each row its name, its id (`routines`) and key, a flask for an Experimental
+flags](#features): each row its name, its id (`place_box`) and key, a flask for an Experimental
 one (its stage on hover), its description below, and On or Off at the right. Typing the name or
 the id filters it. ↵ or a click turns the flag the other way, writes it to `settings.json` and
 applies at once. This list and Move Tab to…'s show no group column: all their rows are of one. A command of a feature
@@ -1688,7 +1688,7 @@ A change is read when the file is saved: what is wrong in it is said in a toast 
   "wheel_to_apps": true,
   "web_go_loopback": true,
   "windows": [{ "app": "us.zoom.xos", "title": "Zoom Meeting", "do": "ignore" }],
-  "features": { "routines": false, "ax_mode": false }
+  "features": { "place_box": false, "ax_mode": false }
 }
 ```
 
@@ -1774,7 +1774,6 @@ then does nothing (a toast says so). A preference is a normal setting.
 
 | Feature | Stage | Default | What it is |
 | --- | --- | --- | --- |
-| `routines` | Preview | on | Routines: Routine files (ottobot's format) in ~/.ottospace/routines, on the left rail with their next fire; ▶ runs one now as a task, ○ arms one to fire by itself |
 | `place_box` | Preview | on | New task in an empty place: An empty tab keeps the new-task box at its foot, open and typing when you arrive; Esc puts it aside |
 | `ax_mode` | Preview | on | Fuller accessibility trees: While you are in sneak mode on an Electron or Chromium app's pane, ottospace asks the app for its full accessibility tree, and turns it off after |
 | `task_names` | Preview | on | Short task names: A task whose title is too long for its row is named in a few words by your claude (the briefer: agents/briefer.md, else summarize.model, haiku by default), its card keeps the title; a task that needs you says what under its row, from its agent's last reply |
@@ -1800,9 +1799,6 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `native_editing` | Experimental | off | Native editing: Draw the New Task text field in the app while Chromium draws the surrounding controls |
 | `web_devtools` | Experimental | off | Web DevTools for agents: A task's agent reads a web pane's console errors and warnings at See and act (design: docs/ai/web-agent-tools.md) |
 
-- `routines` off: no Routines cell or section, and `section` `routines` answers
-  `feature off: routines`. `~/.ottospace/routines` is not read; the state's `routines_bar` is off and
-  empty. On, see [Routines](#routines) (design: [routines.md](ai/routines.md)).
 - `agents` off: no Agents cell or section, and `section` `agents` answers `feature off: agents`; the
   state's `agents_bar` is off and empty. On, the section (after Tasks) lists the worker (`default_agent`),
   the dispatcher (`dispatcher.md`, else the briefer: a remote device's say, dictation's commands), the
@@ -1905,7 +1901,7 @@ viewer pane has its path, as any viewer's (design:
 
 ### Routines
 
-With `routines` on, the left rail has a Routines cell under Tasks. Its list is the routine files
+The left rail has a Routines cell under Tasks. Its list is the routine files
 in `~/.ottospace/routines` and its folders (global), and each listed repository's, in
 `~/.ottospace/routines/<path with every non-alphanumeric as ->` (`-Users-me-code-app`) and in the
 repository's own `.ottospace/routines`, under a heading each that folds as a repository's name does (a click or ↵): Global first, then each repository. Each row's arm glyph leads it, in one column.

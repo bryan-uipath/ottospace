@@ -1,4 +1,4 @@
-//! The Routines section in the shell (`routines` flag): `<home>/routines` read on a thread of its
+//! The Routines section in the shell: `<home>/routines` read on a thread of its
 //! own while the section is open or a routine is armed (`ottospace-routines`), its rows drawn,
 //! and the armed routines kept in `<home>/routines.json`. Nothing here runs a routine: what is
 //! listed, in which order, and what fires, is the core's.
@@ -7,7 +7,6 @@ use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use gpui::{AnyView, Context, IntoElement, ParentElement, Styled, div, prelude::*, px, rgb};
-use ottospace_core::features::Feature;
 use ottospace_core::list::ListRow;
 use ottospace_core::routines::{Armed, Broken, Entry, Kept, Level, Notes, Report, Routine, Trigger, Verdict};
 use ottospace_core::row_menu::MenuOf;
@@ -114,7 +113,7 @@ impl Workspace {
         let now = now_ms();
         // An armed routine, or a routine's viewer open (its notes' header and dot), reads on a cadence.
         let viewing = self.model.viewers.values().any(|view| view.routine.is_some());
-        let armed = self.on(Feature::Routines) && (!self.model.routines.arms.is_empty() || viewing);
+        let armed = !self.model.routines.arms.is_empty() || viewing;
         if let Some(dir) = dir.clone().filter(|_| routines::read_due(open, opened, armed, self.routines.last, now)) {
             self.routines.last = Some(now);
             let repos = self.model.repos.iter().map(|repo| repo.path.clone()).collect();
@@ -522,7 +521,7 @@ impl Workspace {
             row["row"] = serde_json::json!(marks.get(&Mark::Routine(at)).copied().map(rect));
             row
         };
-        let on = self.on(Feature::Routines) && self.model.routines.on();
+        let on = self.model.routines.on();
         let rows = self.model.routines.rows(|name| self.model.routine_run_of(name)).into_iter().enumerate();
         let rows: Vec<serde_json::Value> = rows.filter(|_| on).map(row).collect();
         serde_json::json!({ "on": on, "paused": on && self.model.routines.paused, "rows": rows })

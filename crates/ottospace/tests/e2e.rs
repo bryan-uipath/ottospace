@@ -16,7 +16,6 @@ mod support;
 const TIMEOUT: Duration = Duration::from_secs(40);
 
 /// The flags a test that needs a feature behind one names: off by default, as for the user.
-const ROUTINES: (&str, &str) = ("OTTOSPACE_FEATURES", "routines");
 const SKILLS: (&str, &str) = ("OTTOSPACE_FEATURES", "skills");
 const CHANGES: (&str, &str) = ("OTTOSPACE_FEATURES", "changes");
 const DIFF_COMMENTS: (&str, &str) = ("OTTOSPACE_FEATURES", "diff_comments");
@@ -4288,7 +4287,7 @@ fn a_remote_device_reads_the_routines_never_their_files() {
     use ottospace_remote::client::Client;
     let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
     let settings = json!({"restore_layout": false, "sessions": false, "repos": [],
-        "features": {"remote": true, "routines": true}, "remote": {"port": port}});
+        "features": {"remote": true}, "remote": {"port": port}});
     let home = user_folder("remote-routines", &settings.to_string());
     let dir = home.join("routines");
     std::fs::create_dir_all(&dir).unwrap();
@@ -8705,28 +8704,28 @@ fn a_feature_that_is_off_is_absent_and_features_turns_it_on_live() {
     assert_eq!(otto.call(json!({"cmd": "state"}))["state"]["features"], json!([]));
     // Its requests answer why; a section of no flag still opens.
     let section = |name: &str| json!({"cmd": "section", "section": name, "as": "user"});
-    assert_eq!(otto.raw(&section("routines").to_string())["error"], "feature off: routines");
+    assert_eq!(otto.raw(&section("agents").to_string())["error"], "feature off: agents");
     assert_eq!(otto.raw(r#"{"cmd":"pane_tab_new"}"#)["error"], "feature off: pane_tabs");
     assert_eq!(otto.call(section("repos"))["state"]["sidebar"], "repos");
-    // No rail cell of it.
+    // No rail cell of it (Routines has no flag: its cell shows with a home).
     let (_, labels) = sneak(&otto);
     let rails: Vec<&String> = labels.keys().filter(|id| id.starts_with("rail:")).collect();
-    assert_eq!(rails, ["rail:marks", "rail:repos", "rail:tasks"], "{labels:?}");
+    assert_eq!(rails, ["rail:marks", "rail:repos", "rail:routines", "rail:tasks"], "{labels:?}");
     otto.call(json!({"cmd": "key", "keys": "escape"}));
     // Esc in the section's list closes it: the keyboard is the pane's again.
     otto.user_key("escape");
 
-    // Features… in the palette turns routines on: the settings say so, and its section opens.
+    // Features… in the palette turns agents on: the settings say so, and its section opens.
     otto.user_key("cmd-shift-p f e a t u r e s enter");
-    let listed = otto.user_key("o t t o b o t");
+    let listed = otto.user_key("w o r k e r");
     // The first row drawn, the best match: `palette.features` keeps the flags' own order.
     let first = &listed["palette_rows"][0];
-    assert_eq!((&first["name"], &first["on"]), (&json!("Routines"), &json!(false)), "{listed}");
+    assert_eq!((&first["name"], &first["on"]), (&json!("Agents"), &json!(false)), "{listed}");
     let on = otto.user_key("enter");
-    assert_eq!(on["state"]["features"], json!(["routines"]));
+    assert_eq!(on["state"]["features"], json!(["agents"]));
     let settings: Value = serde_json::from_str(&std::fs::read_to_string(home.join("settings.json")).unwrap()).unwrap();
-    assert_eq!(settings["features"], json!({"routines": true}));
-    assert_eq!(otto.call(section("routines"))["state"]["sidebar"], "routines");
+    assert_eq!(settings["features"], json!({"agents": true}));
+    assert_eq!(otto.call(section("agents"))["state"]["sidebar"], "agents");
     // A client's palette is refused, so no client turns a flag.
     assert!(otto.raw(r#"{"cmd":"key","keys":"cmd-shift-p"}"#)["state"]["palette"].is_null());
 }
@@ -8752,7 +8751,7 @@ fn features_lists_each_flag_on_two_lines_and_finds_it_by_id_or_name() {
     // that is one line or two (the owner: rows were two lines tall, a one-line one bottom-heavy).
     let whole = |reply: &Value| {
         let rows = reply["palette_rows"].as_array().expect("rows");
-        // A flask for an Experimental flag only: the first, Routines, is Preview since #958.
+        // A flask for an Experimental flag only: the first, New task in an empty place, is Preview.
         let flask = rows[0]["stage_rect"].is_array() == (rows[0]["stage"] == "Experimental");
         assert!(rect(&rows[0]["rect"])[3] > 1.5 * one && flask, "{rows:?} against {one}");
         // Every flag left has a two-line description: no one-line row to set beside them.
@@ -8775,7 +8774,7 @@ fn features_lists_each_flag_on_two_lines_and_finds_it_by_id_or_name() {
     // A filter typed and cleared: the first row whole again.
     otto.user_key("z z");
     whole(&otto.user_key("backspace backspace"));
-    // Its id's letters or its name finds it, first (the core test types `routines` itself).
+    // Its id's letters or its name finds it, first (the core test types `place_box` itself).
     // An Experimental flag, found first, has its flask.
     let side = &otto.user_key("s i d e _ q u e s t i o n s")["palette_rows"][0];
     assert_eq!((&side["stage"], side["stage_rect"].is_array()), (&json!("Experimental"), true), "{side}");
@@ -14620,7 +14619,7 @@ fn an_armed_routines_run_keeps_the_mac_awake_in_auto() {
     // Every 6 hours: always within 12, and no fire while the test runs but on the hour.
     let file = "---\nname: made-up-check\nmodel: claude\ntrigger:\n  cron: \"0 */6 * * *\"\n---\n\nMade-up check.\n";
     std::fs::write(dir.join("made-up-check.md"), file).unwrap();
-    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_FEATURES", "awake,routines")];
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_FEATURES", "awake")];
     let otto = Otto::launch_with("awake-routine", &env);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
     otto.call(json!({"cmd": "section", "section": "routines"}));
@@ -29791,7 +29790,7 @@ fn the_routines_section_lists_made_up_routines_broken_first_then_soonest() {
     std::fs::write(dir.join("watcher.md"), event).unwrap();
     std::fs::write(dir.join("broken.md"), "---\ntrigger:\n  cron: never\n---\n").unwrap();
     std::fs::write(dir.join("README.md"), "# Not a routine\n").unwrap();
-    let otto = Otto::launch_with("routines-1", &[("OTTOSPACE_HOME", home.to_str().unwrap()), ROUTINES]);
+    let otto = Otto::launch_with("routines-1", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
 
     // On, but nothing read before the section opens.
     assert_eq!(otto.call(json!({"cmd": "state"}))["routines_bar"], json!({"on": true, "paused": false, "rows": []}));
@@ -29841,12 +29840,6 @@ fn the_routines_section_lists_made_up_routines_broken_first_then_soonest() {
     });
     let state = otto.call(json!({"cmd": "state"})).to_string();
     assert!(!state.contains("made-up-ci") && !state.contains("watcher"), "no name in the state");
-    drop(otto);
-
-    // The flag off: no cell, and the section answers so.
-    let otto = Otto::launch_with("routines-2", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
-    let reply = otto.raw(&json!({"cmd": "section", "section": "routines"}).to_string());
-    assert!(reply.to_string().contains("feature off: routines"), "{reply}");
     drop(otto);
     let _ = std::fs::remove_dir_all(&home);
 }
@@ -30450,7 +30443,6 @@ fn an_armed_routine_fires_by_itself_out_of_sight_and_only_the_user_arms_it() {
         ("OTTOSPACE_HOME", home.to_str().unwrap()),
         ("FAKE_DIR", record.to_str().unwrap()),
         ("FAKE_FIXTURES", fixtures.to_str().unwrap()),
-        ROUTINES,
     ];
     let otto = Otto::launch_with("routine-arm", &env);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
@@ -30559,7 +30551,6 @@ fn paused_routines_fire_nothing_until_the_user_resumes_and_stop_ends_a_run() {
         ("OTTOSPACE_HOME", home.to_str().unwrap()),
         ("FAKE_DIR", record.to_str().unwrap()),
         ("FAKE_FIXTURES", fixtures.to_str().unwrap()),
-        ROUTINES,
     ];
     let otto = Otto::launch_with("routine-pause", &env);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
@@ -30658,7 +30649,6 @@ fn a_routines_run_keeps_notes_in_its_memory_and_its_row_opens_them() {
         ("FAKE_DIR", record.to_str().unwrap()),
         ("FAKE_FIXTURES", fixtures.to_str().unwrap()),
         ("FAKE_MEMORY", "made-up note"),
-        ROUTINES,
     ];
     let otto = Otto::launch_with("routine-memory", &env);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
@@ -30770,7 +30760,6 @@ fn a_routines_verdict_says_whether_its_run_needs_the_user() {
         ("FAKE_VERDICT", verdict.to_str().unwrap()),
         ("FAKE_REPORT", report.to_str().unwrap()),
         ("FAKE_REPORT_MD", report_md.to_str().unwrap()),
-        ROUTINES,
     ];
     let otto = Otto::launch_with("routine-verdict", &env);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
@@ -30905,7 +30894,7 @@ fn a_routine_lists_five_open_runs_and_a_click_unfolds_the_rest() {
         let task = json!({"id": id, "title": title, "state": "needs_you", "routine": routine});
         std::fs::write(home.join(format!("tasks/{id}.json")), task.to_string()).unwrap();
     }
-    let otto = Otto::launch_with("run-fold", &[("OTTOSPACE_HOME", home.to_str().unwrap()), ROUTINES]);
+    let otto = Otto::launch_with("run-fold", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
     otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     let section = |o: &Otto| o.call(json!({"cmd": "state"}))["tasks_bar"]["sections"][0].clone();
     let read = otto.wait_for("the inbox read", |o| Some(section(o)).filter(|s| s["count"] == 9));
@@ -30949,7 +30938,7 @@ fn a_routines_row_folds_its_last_five_runs_and_its_menu_opens_or_deletes_its_fil
     std::fs::create_dir_all(&dir).unwrap();
     let file = "---\nname: made-up-ci\ntrigger:\n  cron: \"0 7 * * *\"\n---\n\nMade-up instructions.\n";
     std::fs::write(dir.join("made-up-ci.md"), file).unwrap();
-    let otto = Otto::launch_with("routine-runs", &[("OTTOSPACE_HOME", home.to_str().unwrap()), ROUTINES]);
+    let otto = Otto::launch_with("routine-runs", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
     otto.call(json!({"cmd": "section", "section": "routines"}));
     // The same rect twice: the sidebar sliding in moves what it holds.
@@ -31043,7 +31032,6 @@ fn the_users_run_now_starts_a_routines_run_that_asks_and_a_clients_click_starts_
         ("OTTOSPACE_HOME", home.to_str().unwrap()),
         ("FAKE_DIR", record.to_str().unwrap()),
         ("FAKE_FIXTURES", fixtures.to_str().unwrap()),
-        ROUTINES,
     ];
     let otto = Otto::launch_with("routine-run", &env);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
@@ -31121,7 +31109,6 @@ fn the_users_plus_on_routines_files_a_draft_whose_agent_is_told_how_to_write_it(
         ("OTTOSPACE_HOME", home.to_str().unwrap()),
         ("FAKE_DIR", record.to_str().unwrap()),
         ("FAKE_FIXTURES", fixtures.to_str().unwrap()),
-        ROUTINES,
     ];
     let otto = Otto::launch_with("routine-new", &env);
     otto.call(json!({"cmd": "split", "kind": "empty"}));

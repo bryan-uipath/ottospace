@@ -606,7 +606,7 @@ mod tests {
         m.update(Action::SetRoutines { dir: Some("/r".into()), listed: Vec::new(), broken: Vec::new() });
         m.update(Action::ToggleSection { section: Section::Routines });
         m.update(Action::CloseSidebar);
-        m.update(Action::SetFeatures { features: Features::all().with(Feature::Routines, false) });
+        m.update(Action::SetRoutines { dir: None, listed: Vec::new(), broken: Vec::new() });
         assert_eq!(m.sidebar_toggled(), Section::Repos);
     }
 
