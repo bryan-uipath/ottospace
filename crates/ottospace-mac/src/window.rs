@@ -505,24 +505,38 @@ pub unsafe fn take_keys(ns_view: *mut c_void) -> Option<i32> {
     pid
 }
 
-/// The keyboard back to `pid`, the app `take_keys` found in front, while it still is: not if the
-/// user went to another app, or to ottospace, meanwhile. The panel (`ns_view`, if still open)
-/// stays on show: out and back, it is key no more.
+/// The panel (`ns_view`, if still open) key no more, still on show (out and back); the keyboard
+/// back to `pid`, the app `take_keys` found in front, while it still is: not if the user went to
+/// another app, or to ottospace, meanwhile.
 ///
 /// # Safety
 /// `ns_view`, if given, must point to a live `NSView`, and this must run on the main thread.
-pub unsafe fn give_keys(ns_view: Option<*mut c_void>, pid: i32) {
+pub unsafe fn give_keys(ns_view: Option<*mut c_void>, pid: Option<i32>) {
     let window = ns_view.and_then(|view| unsafe { &*(view as *const NSView) }.window());
     if let Some(window) = window.filter(|window| window.isKeyWindow()) {
         window.orderOut(None);
         window.orderFrontRegardless();
     }
-    let front = objc2_app_kit::NSWorkspace::sharedWorkspace().frontmostApplication();
-    if front.is_some_and(|app| app.processIdentifier() == pid)
+    if let Some(pid) = pid.filter(|pid| crate::ax::is_active(*pid))
         && let Some(app) = objc2_app_kit::NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
     {
         app.activateWithOptions(objc2_app_kit::NSApplicationActivationOptions::empty());
     }
+}
+
+/// Whether ↵ (or the keypad's enter) is held down now, whichever app its press went to: the
+/// keyboard is given back only once it is up, so its repeats never reach that app.
+pub fn return_down() -> bool {
+    use objc2_core_graphics::{CGEventSource, CGEventSourceStateID};
+    [36, 76].iter().any(|key| CGEventSource::key_state(CGEventSourceStateID::HIDSystemState, *key))
+}
+
+/// Whether the window of `ns_view` has the keyboard.
+///
+/// # Safety
+/// `ns_view` must point to a live `NSView`, and this must run on the main thread.
+pub unsafe fn is_key(ns_view: *mut c_void) -> bool {
+    unsafe { &*(ns_view as *const NSView) }.window().is_some_and(|window| window.isKeyWindow())
 }
 
 /// A window of the Curtain's (`curtain`): over every app, the menu bar, full-screen apps and

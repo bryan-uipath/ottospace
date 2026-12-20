@@ -39,6 +39,9 @@ pub(crate) struct AskPanel {
     away: bool,
     /// The panel holds the keyboard, taken from this app (its pid; none: ottospace's).
     held: Option<Option<i32>>,
+    /// It listened at the last tick (`AskKeys::hold`), and is to take the keyboard once it can.
+    holding: bool,
+    take: bool,
     /// ↵ (true) or Esc pressed in the panel, for the next tick: dispatched from the main window.
     pressed: Option<bool>,
 }
@@ -60,7 +63,10 @@ impl Workspace {
                 let on = self.model.dictation.as_ref()?;
                 let closing = on.press == Press::Closing;
                 let row = self.dictate_listening_row(on);
-                let hint = (!closing).then(|| muted("↵ send · esc cancel".into()));
+                // ↵ and Esc reach it in ottospace's window, or while its panel holds the keyboard.
+                let hint =
+                    if self.ask.away && self.ask.held.is_none() { "⌘⌘ ask" } else { "↵ send · esc cancel" };
+                let hint = (!closing).then(|| muted(hint.into()));
                 div().flex().flex_col().gap_1().child(row).children(hint)
             }
             // One line, out of the way: what it does, for how long, the words it has.
@@ -199,23 +205,37 @@ impl Workspace {
         if let Some(enter) = self.ask.pressed.take() {
             self.dispatch(Action::AskBarKey { enter, chord: false }, Origin::User, window, cx);
         }
-        let view =
-            self.ask.panel.handle().and_then(|handle| handle.update(cx, |_, w, _| crate::ns_view(w)).ok()).flatten();
-        match (self.model.ask_keys().hold && self.ask.away, self.ask.held) {
-            // Opened next tick, then taken.
-            (true, None) => {
-                // SAFETY: GPUI's own view of a live window, on the main thread.
-                self.ask.held = view.map(|view| unsafe { ottospace_mac::window::take_keys(view) });
-            }
-            (false, Some(pid)) => {
-                self.ask.held = None;
-                // Under the Curtain no other app is brought forward.
-                if let Some(pid) = pid.filter(|_| self.model.curtain.is_none()) {
-                    // SAFETY: as above.
-                    unsafe { ottospace_mac::window::give_keys(view, pid) };
-                }
-            }
-            _ => {}
+        let handoff = self.ask.take || self.ask.held.is_some() || self.model.ask_keys().hold;
+        let handle = self.ask.panel.handle().filter(|_| handoff);
+        let view = handle.and_then(|handle| handle.update(cx, |_, w, _| crate::ns_view(w)).ok()).flatten();
+        // Its keyboard gone since (the user clicked another app): nothing to give back.
+        // SAFETY: GPUI's own view of a live window, on the main thread.
+        if view.is_some_and(|view| !unsafe { ottospace_mac::window::is_key(view) }) {
+            self.ask.held = None;
+        }
+        let hold = self.model.ask_keys().hold;
+        // Taken only as it starts listening from another app, never from one the user goes to
+        // meanwhile; once its panel is open.
+        if hold && !self.ask.holding {
+            self.ask.take = self.ask.away;
+        }
+        self.ask.holding = hold;
+        self.ask.take &= hold && self.ask.away;
+        if let Some(view) = view.filter(|_| self.ask.take && self.ask.held.is_none()) {
+            self.ask.take = false;
+            // SAFETY: as above.
+            self.ask.held = Some(unsafe { ottospace_mac::window::take_keys(view) });
+        }
+        // ↵ still held: given back once it is up, its repeats swallowed meanwhile.
+        if self.ask.held.is_some()
+            && !(hold && self.ask.away)
+            && !ottospace_mac::window::return_down()
+            && let Some(pid) = self.ask.held.take()
+        {
+            // Under the Curtain no other app is brought forward.
+            let pid = pid.filter(|_| self.model.curtain.is_none());
+            // SAFETY: as above.
+            unsafe { ottospace_mac::window::give_keys(view, pid) };
         }
         let want = self.model.ask_keys().send && self.ask.away;
         // Not held (another app's): tried again next tick.
@@ -276,8 +296,13 @@ impl Workspace {
 
     /// Esc or ↵ in the panel while it holds the keyboard: the user's, sent on the next tick.
     fn ask_panel_key(&mut self, key: &str, _: &mut Window, _: &mut Context<Self>) -> bool {
+        // Only while it listens: a ↵ held on, once a proposal is armed, sends nothing.
+        if !self.model.ask_keys().hold {
+            return false;
+        }
         let Some(enter) = self.ask_taken(key) else { return false };
-        self.ask.pressed = Some(enter);
+        // The first wins: an Esc then a ↵ before the next tick still cancels.
+        self.ask.pressed.get_or_insert(enter);
         ottospace_mac::wake::post();
         true
     }
