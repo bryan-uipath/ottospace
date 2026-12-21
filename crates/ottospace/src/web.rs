@@ -51,6 +51,8 @@ pub(crate) enum ChatHost {
     Talk,
     Pane(PaneId),
     Compose,
+    /// Ask's card (`chat_page::ask_slip`).
+    Ask,
 }
 
 /// Rung as a page paints, from Chromium's work: the workspace draws again.

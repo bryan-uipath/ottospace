@@ -2568,6 +2568,7 @@ impl Workspace {
                         }
                         this.chat_page_heard(window, cx);
                         this.box_page_heard(window, cx);
+                        this.ask_page_heard(window, cx);
                         cx.notify();
                         // Let the display link coalesce background chat paints while typing elsewhere.
                         let draw = this.chat_page_shown()

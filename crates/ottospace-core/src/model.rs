@@ -3046,6 +3046,12 @@ pub enum Action {
         enter: bool,
         chord: bool,
     },
+    /// Send (`send`) or Drop clicked on the card's proposal of ask `ask` (`Model::ask_slip`): only
+    /// while it shows that one, Send once armed, as ↵. Only the user's.
+    AskBarAnswer {
+        ask: u64,
+        send: bool,
+    },
     /// Send (`send`) or Drop on the proposal of an ask moved into task `task` (`Dispatch`), in its
     /// conversation. Checked again, then carried out as the user's. Only the user's.
     AskTaskAnswer {
@@ -4283,6 +4289,7 @@ impl Action {
             | Action::AskBarRouted { .. }
             | Action::AskBarConfirm
             | Action::AskBarKey { .. }
+            | Action::AskBarAnswer { .. }
             | Action::AskTaskAnswer { .. }
             | Action::AskPreFold { .. }
             | Action::AskUndo { .. }
@@ -4546,6 +4553,7 @@ impl Action {
             | Action::AskBarRouted { .. }
             | Action::AskBarConfirm
             | Action::AskBarKey { .. }
+            | Action::AskBarAnswer { .. }
             | Action::AskTaskAnswer { .. }
             | Action::AskPreFold { .. }
             | Action::AskUndo { .. }
@@ -11332,6 +11340,7 @@ impl Model {
             | Action::AskBarRouted { .. }
             | Action::AskBarConfirm
             | Action::AskBarKey { .. }
+            | Action::AskBarAnswer { .. }
             | Action::AskTaskAnswer { .. }
             | Action::AskPreFold { .. }
             | Action::AskUndo { .. }
@@ -16896,6 +16905,7 @@ mod tests {
         Action::AskBarRouted { .. },
         Action::AskBarConfirm,
         Action::AskBarKey { .. },
+        Action::AskBarAnswer { .. },
         Action::AskTaskAnswer { .. },
         Action::AskPreFold { .. },
         Action::AskUndo { .. },
@@ -17559,6 +17569,7 @@ mod tests {
             Action::AskBarRouted { id: 1, answer: Err(text()) },
             Action::AskBarConfirm,
             Action::AskBarKey { enter: true, chord: false },
+            Action::AskBarAnswer { ask: 1, send: true },
             Action::AskTaskAnswer { task: 1, send: true },
             Action::AskPreFold { ask: 1 },
             Action::AskUndo { ask: 1, redo: false },
@@ -18464,6 +18475,7 @@ mod tests {
                     | Action::AskBarSubmit { .. }
                     | Action::AskBarConfirm
                     | Action::AskBarKey { .. }
+                    | Action::AskBarAnswer { .. }
                     | Action::AskTaskAnswer { .. }
                     | Action::AskPreFold { .. }
                     | Action::AskUndo { .. } => Some(ask_bar::USERS_ALONE),
@@ -28935,6 +28947,7 @@ mod tests {
                     | Action::AskBarSubmit { .. }
                     | Action::AskBarConfirm
                     | Action::AskBarKey { .. }
+                    | Action::AskBarAnswer { .. }
                     | Action::AskTaskAnswer { .. }
                     | Action::AskPreFold { .. }
                     | Action::AskUndo { .. } => Some(ask_bar::USERS_ALONE),
