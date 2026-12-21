@@ -1100,9 +1100,7 @@ mod tests {
     #[test]
     fn with_tabs_in_panes_the_cards_conversation_splits_beside_the_card() {
         let (mut m, ..) = two();
-        m.update(Action::SetFeatures {
-            features: crate::features::Features::all().with(crate::features::Feature::PlaceBox, false),
-        });
+        m.update(Action::SetFeatures { features: crate::features::Features::all() });
         let talks = |m: &Model| m.talk_panes_of(m.active);
         let subject = |m: &Model, id: PaneId| match m.pane(id).map(|p| &p.kind) {
             Some(Kind::Conversation { subject }) => Some(subject.clone()),
@@ -1139,9 +1137,7 @@ mod tests {
     #[test]
     fn with_tabs_in_panes_a_deleted_cards_conversation_is_the_next_cards() {
         let (mut m, ..) = two();
-        m.update(Action::SetFeatures {
-            features: crate::features::Features::all().with(crate::features::Feature::PlaceBox, false),
-        });
+        m.update(Action::SetFeatures { features: crate::features::Features::all() });
         m.update(Action::DecisionsOpen);
         m.update(Action::TalkKeys { on: true });
         let (first, _) = m.decision_card().unwrap_or_default();

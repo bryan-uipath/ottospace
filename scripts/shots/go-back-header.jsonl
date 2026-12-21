@@ -2,6 +2,7 @@
 {"env":{"OTTOSPACE_FEATURES":"pane_tabs"}}
 {"cmd":"open_space","space":{"kind":"home"}}
 {"cmd":"key","keys":"cmd-t","as":"user"}
+{"cmd":"key","keys":"escape","as":"user"}
 {"cmd":"open_space","space":{"kind":"home"}}
 {"cmd":"key","keys":"cmd-t","as":"user"}
 {"settle":500}

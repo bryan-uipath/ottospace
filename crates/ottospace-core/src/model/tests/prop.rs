@@ -7540,7 +7540,7 @@ impl Run {
                     "a line with no title filed a task, or closed the box"
                 );
             } else {
-                // Closed, or `place_box`'s box at the empty place it arrived at: fresh, or with the
+                // Closed, or the box at the empty place it arrived at: fresh, or with the
                 // line put aside before, a client's too (seed 1522).
                 let placed = |l: &String| l.is_empty() || kept_any.as_ref() == Some(l);
                 let closed = m.compose.is_none() || (m.compose_placed() && m.compose_line().is_some_and(placed));
@@ -9204,6 +9204,8 @@ const BASES: &[(&str, Setup)] = &[
             |_| mark(MarkOf::Pane(None), 'b', "u2"),
             |_| mark(MarkOf::Tab(None), 'c', "u3"),
             |_| Action::NewTab,
+            // The box its empty tab opened put aside.
+            |_| Action::ComposeEscape,
             |_| terminal(),
             |_| mark(MarkOf::Tab(None), 'd', "u4"),
             |_| Action::CloseTab { index: Some(0) },
@@ -10807,6 +10809,8 @@ fn seed_50_back_to_app_keeps_the_app_live() {
             }
             .sent_by(Origin::User),
             Action::TaskTalk { id: 1 }.sent_by(Origin::User),
+            // The box its empty space opened put aside.
+            Action::ComposeEscape.sent_by(Origin::User),
             Action::Open { kind: app, axis: Axis::Right, beside: None }.sent_by(Origin::User),
         ];
         if beside {
@@ -14400,6 +14404,8 @@ fn seed_1383_an_empty_panes_inspector_opens_beside_it() {
         Action::CloseTab { index: Some(0) }.into(),
         Action::MarkGo { mark: MarkRef::Key('c'), axis: Axis::Right }.into(),
         set_features(&["pane_tabs"]).into(),
+        // The box the empty pane's arrival opened put aside: the inspector is the user's.
+        Action::ComposeEscape.into(),
         Action::InspectorOpen { pane: 2, app: "Slack".into() }.into(),
     ] {
         run.step(sent).unwrap();

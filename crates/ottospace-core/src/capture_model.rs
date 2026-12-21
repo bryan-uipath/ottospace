@@ -1049,6 +1049,8 @@ mod tests {
         m.update(Action::TaskAdd { title: "fix login".into(), priority: 3, state, tab: None, assign });
         m.update(Action::OpenCompose { text: "plan the week".into() });
         m.update(Action::TaskTalk { id: m.tasks.list[0].id });
+        // The line back in the box at its empty space's foot: put aside again.
+        m.update(Action::ComposeEscape);
         start(&mut m, Some(1));
         m.update(Action::AnnotateLeave { title: true });
         typed(&mut m, "login");
@@ -1072,6 +1074,8 @@ mod tests {
             let (state, assign) = (crate::tasks::State::Triaged, Default::default());
             m.update(Action::TaskAdd { title: "t".into(), priority: 3, state, tab: None, assign });
             m.update(Action::TaskTalk { id: m.tasks.list[0].id });
+            // The user's box its empty space opened put aside.
+            m.update(Action::ComposeEscape);
             m.update(Action::OpenCompose { text: "run their script".into() }.sent_by(Origin::Socket));
             typed(&mut m, more);
             assert_eq!(title(&m).map(str::to_string), Some(format!("run their script{more}")));
@@ -1160,7 +1164,7 @@ mod tests {
     fn with_tabs_in_panes_the_capture_keys_draft_is_the_boxs() {
         use crate::features::Features;
         let mut m = terminal_and_app();
-        m.update(Action::SetFeatures { features: Features::all().with(Feature::PlaceBox, false) });
+        m.update(Action::SetFeatures { features: Features::all() });
         start(&mut m, None);
         assert_eq!((m.pen_marking(), m.bar_draft().is_some()), (true, false));
         drag(&mut m, [0.2, 0.2], [0.4, 0.5]);

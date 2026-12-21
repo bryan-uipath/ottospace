@@ -1204,6 +1204,8 @@ mod tests {
         m.update(Action::AgentStarted { task: ONE, session, at: 1 }.sent_by(Origin::System));
         replied(&mut m);
         assert_eq!(m.space_worktree(m.space()), Some(WORKTREE), "the workspace of one task follows it");
+        // The box its empty workspace opened put aside.
+        m.update(Action::ComposeEscape);
         m
     }
 

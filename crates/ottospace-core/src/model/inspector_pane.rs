@@ -59,7 +59,7 @@ mod tests {
     #[test]
     fn with_tabs_in_panes_the_inspector_is_a_pane_beside_its_own_and_closing_it_closes_it() {
         let mut m = Model::default();
-        m.update(Action::SetFeatures { features: Features::all().with(Feature::PlaceBox, false) });
+        m.update(Action::SetFeatures { features: Features::all() });
         let app = Kind::App { window: 7, title: "t".into(), bundle: None, name: "Chat".into() };
         m.update(Action::Open { kind: app, axis: Axis::Right, beside: None });
         let pane = m.focused.unwrap_or_default();
@@ -89,7 +89,7 @@ mod tests {
     #[test]
     fn with_tabs_in_panes_the_inspector_pane_follows_its_inspector_and_the_keys() {
         let mut m = Model::default();
-        m.update(Action::SetFeatures { features: Features::all().with(Feature::PlaceBox, false) });
+        m.update(Action::SetFeatures { features: Features::all() });
         let app = |window| Kind::App { window, title: "t".into(), bundle: None, name: "Chat".into() };
         m.update(Action::Open { kind: app(7), axis: Axis::Right, beside: None });
         let a = m.focused.unwrap_or_default();
@@ -126,7 +126,7 @@ mod tests {
     #[test]
     fn with_tabs_in_panes_an_inspector_with_no_pane_on_show_takes_no_keys() {
         let mut m = Model::default();
-        let on = Features::all().with(Feature::PlaceBox, false);
+        let on = Features::all();
         m.update(Action::SetFeatures { features: on.with(Feature::PaneTabs, false) });
         m.update(Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None });
         let pane = m.focused.unwrap_or_default();
@@ -142,7 +142,7 @@ mod tests {
     #[test]
     fn with_tabs_in_panes_the_inspectors_pane_is_not_marked() {
         let mut m = Model::default();
-        m.update(Action::SetFeatures { features: Features::all().with(Feature::PlaceBox, false) });
+        m.update(Action::SetFeatures { features: Features::all() });
         m.update(Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None });
         let pane = m.focused.unwrap_or_default();
         m.update(Action::InspectorOpen { pane, app: "Chat".into() });
@@ -159,11 +159,13 @@ mod tests {
     #[test]
     fn with_tabs_in_panes_a_conversation_over_the_inspectors_pane_takes_its_keys() {
         let mut m = Model::default();
-        let on = Features::all().with(Feature::PlaceBox, false);
+        let on = Features::all();
         m.update(Action::SetFeatures { features: on.with(Feature::PaneTabs, false) });
         let assign = crate::tasks::Assign::default();
         m.update(Action::TaskAdd { title: "a".into(), priority: 1, state: State::Triaged, tab: None, assign });
         m.update(Action::TaskTalk { id: 1 });
+        // The box its empty space opened put aside.
+        m.update(Action::ComposeEscape);
         m.update(Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None });
         let terminal = m.focused.unwrap_or_default();
         m.update(Action::InspectorOpen { pane: terminal, app: "Chat".into() });

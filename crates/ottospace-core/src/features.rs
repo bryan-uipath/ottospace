@@ -29,7 +29,6 @@ impl Stage {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Feature {
-    PlaceBox,
     TaskNames,
     PaneTabs,
     TaskSummaries,
@@ -49,8 +48,7 @@ pub enum Feature {
 }
 
 /// Every flag, in the order the docs and the palette list them.
-pub const ALL: [Feature; 17] = [
-    Feature::PlaceBox,
+pub const ALL: [Feature; 16] = [
     Feature::TaskNames,
     Feature::PaneTabs,
     Feature::TaskSummaries,
@@ -106,6 +104,7 @@ pub const RETIRED: &[&str] = &[
     "later",
     "history",
     "curtain",
+    "place_box",
 ];
 
 /// Flags of removed features: a setting of one is ignored, never said. e.g. `apps_section`.
@@ -118,7 +117,6 @@ impl Feature {
     /// Its key under `features` in `settings.json`.
     pub fn name(self) -> &'static str {
         match self {
-            Feature::PlaceBox => "place_box",
             Feature::TaskNames => "task_names",
             Feature::PaneTabs => "pane_tabs",
             Feature::TaskSummaries => "task_summaries",
@@ -152,11 +150,7 @@ impl Feature {
             | Feature::Editor
             | Feature::Workers
             | Feature::GhostCursor => Stage::Experimental,
-            Feature::PlaceBox
-            | Feature::TaskNames
-            | Feature::PaneTabs
-            | Feature::TaskSummaries
-            | Feature::SuggestedReply => Stage::Preview,
+            Feature::TaskNames | Feature::PaneTabs | Feature::TaskSummaries | Feature::SuggestedReply => Stage::Preview,
         }
     }
 
@@ -168,7 +162,6 @@ impl Feature {
     /// Its name as the palette shows it, e.g. "Short task names" for `task_names`.
     pub fn title(self) -> &'static str {
         match self {
-            Feature::PlaceBox => "New task in an empty place",
             Feature::TaskNames => "Short task names",
             Feature::PaneTabs => "Tabs in panes",
             Feature::TaskSummaries => "Task summaries",
@@ -196,9 +189,6 @@ impl Feature {
     /// What it does, after its title: no name, no key.
     pub fn description(self) -> &'static str {
         match self {
-            Feature::PlaceBox => {
-                "An empty tab keeps the new-task box at its foot, open and typing when you arrive; Esc puts it aside"
-            }
             Feature::TaskNames => {
                 "A task whose title is too long for its row is named in a few words by your claude (the briefer: agents/briefer.md, else summarize.model, haiku by default), its card keeps the title; a task that needs you says what under its row, from its agent's last reply"
             }
@@ -257,7 +247,6 @@ impl Feature {
     /// What a socket request of a feature that is off answers.
     pub fn off(self) -> &'static str {
         match self {
-            Feature::PlaceBox => "feature off: place_box",
             Feature::TaskNames => "feature off: task_names",
             Feature::PaneTabs => "feature off: pane_tabs",
             Feature::TaskSummaries => "feature off: task_summaries",
@@ -300,7 +289,7 @@ impl Features {
         Self(ALL.into_iter().filter(|f| set.get(f.name()).copied().unwrap_or(f.default_on())).collect())
     }
 
-    /// e.g. `OTTOSPACE_FEATURES=place_box,task_names`: these on, the others off. A retired name is
+    /// e.g. `OTTOSPACE_FEATURES=whisper,remote`: these on, the others off. A retired name is
     /// skipped (a bench names one for an older build). `Err`: a name no flag has.
     pub fn parse_list(list: &str) -> Result<Self, String> {
         let mut on = Vec::new();
@@ -413,13 +402,12 @@ mod tests {
             Features::default().with(Feature::Whisper, true)
         );
         assert_eq!(
-            Features::from_settings(&set(&[("place_box", false), ("pane_tabs", false)])).0,
+            Features::from_settings(&set(&[("pane_tabs", false)])).0,
             [Feature::TaskNames, Feature::TaskSummaries, Feature::SuggestedReply]
         );
         assert_eq!(
-            Features::all().with(Feature::PlaceBox, false),
+            Features::all().with(Feature::TaskNames, false),
             Features(vec![
-                Feature::TaskNames,
                 Feature::PaneTabs,
                 Feature::TaskSummaries,
                 Feature::SuggestedReply,
@@ -439,7 +427,6 @@ mod tests {
         );
         assert_eq!(
             Features::default()
-                .with(Feature::PlaceBox, true)
                 .with(Feature::TaskNames, true)
                 .with(Feature::PaneTabs, true)
                 .with(Feature::TaskSummaries, true)
@@ -458,11 +445,11 @@ mod tests {
                 .with(Feature::GhostCursor, true),
             Features::all()
         );
-        let list = " ghost_cursor,workers,editor,web_devtools,native_editing,ask,cookie_import,awake,desktop_tools,remote,whisper,side_questions,suggested_reply,task_summaries,pane_tabs,task_names,place_box ";
+        let list = " ghost_cursor,workers,editor,web_devtools,native_editing,ask,cookie_import,awake,desktop_tools,remote,whisper,side_questions,suggested_reply,task_summaries,pane_tabs,task_names ";
         assert_eq!(Features::parse_list(list).unwrap(), Features::all());
         assert_eq!(Features::parse_list("").unwrap(), Features(Vec::new()));
-        assert_eq!(Features::parse_list("code_city,routines,place_box").unwrap(), Features(vec![Feature::PlaceBox]));
-        assert!(Features::parse_list("place_box,tabs").unwrap_err().contains("place_box, task_names"));
+        assert_eq!(Features::parse_list("code_city,place_box,whisper").unwrap(), Features(vec![Feature::Whisper]));
+        assert!(Features::parse_list("whisper,tabs").unwrap_err().contains("side_questions, whisper"));
     }
 
     /// What the model does with a feature off, and on again.
@@ -496,7 +483,6 @@ mod tests {
             assert_eq!(
                 names,
                 [
-                    ("place_box", true),
                     ("task_names", true),
                     ("pane_tabs", true),
                     ("task_summaries", true),
@@ -517,11 +503,11 @@ mod tests {
             );
             assert_eq!(m.palette.as_ref().map(|p| p.matches()), Some(Vec::new()), "flags, not commands");
             // Its id or its title finds it, first.
-            for query in ["place_box", "empty pl", "New task in"] {
+            for query in ["side_questions", "Side quest"] {
                 m.update(Action::FieldEdit { edit: crate::edit::Edit::SelectAll });
                 m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert(query.into()) });
                 let first = m.palette.as_ref().and_then(|p| p.feature_matches().first().map(|c| c.feature));
-                assert_eq!(first, Some(Feature::PlaceBox), "{query}");
+                assert_eq!(first, Some(Feature::SideQuestions), "{query}");
             }
             m.update(Action::FieldEdit { edit: crate::edit::Edit::SelectAll });
             m.update(crate::model::Action::FieldEdit { edit: crate::edit::Edit::Insert("task_names".into()) });
@@ -534,12 +520,12 @@ mod tests {
     #[test]
     fn an_unknown_name_lists_the_flags_and_a_retired_one_only_warns() {
         let yes = serde_json::json!(true);
-        assert_eq!(wrong("place_box", &yes), None);
+        assert_eq!(wrong("whisper", &yes), None);
         assert_eq!(
             wrong("bookmarks", &yes).unwrap(),
-            "\"bookmarks\" is not a feature: the features are place_box, task_names, pane_tabs, task_summaries, suggested_reply, side_questions, whisper, remote, desktop_tools, awake, cookie_import, ask, native_editing, web_devtools, editor, workers, ghost_cursor"
+            "\"bookmarks\" is not a feature: the features are task_names, pane_tabs, task_summaries, suggested_reply, side_questions, whisper, remote, desktop_tools, awake, cookie_import, ask, native_editing, web_devtools, editor, workers, ghost_cursor"
         );
-        assert_eq!(wrong("place_box", &serde_json::json!("on")).unwrap(), "\"place_box\" must be true or false");
+        assert_eq!(wrong("whisper", &serde_json::json!("on")).unwrap(), "\"whisper\" must be true or false");
         assert!(retired("tabs", &["tabs"]).unwrap().contains("stable now") && retired("routines", RETIRED).is_some());
         assert!(retired("multi_monitor", RETIRED).unwrap().contains("was removed"));
     }
