@@ -8,6 +8,7 @@ const S = {
   tasks: [], repos: [], cards: [], status: null, prs: null, agents: null, routines: null,
   conv: {}, brief: {}, changes: {}, diff: {}, work: {}, screens: {}, screenSeq: {},
   open: {}, calls: {}, picks: {}, pane: {},
+  say: null, draft: {},
 };
 let route = parse();
 
@@ -82,7 +83,8 @@ const ICONS = {
   mcp: ['M6 1.5v4M10 1.5v4M4 5.5h8v2a4 4 0 0 1-8 0zM8 11.5v3'], ask: [{ c: [8, 8, 6] }, 'M6.2 6.3a1.9 1.9 0 0 1 3.7.5c0 1.3-1.9 1.6-1.9 2.7M8 11.6h0'],
   pr: [{ c: [4, 3.5, 1.5] }, { c: [4, 12.5, 1.5] }, { c: [12, 12.5, 1.5] }, 'M4 5v6M12 11V6.5a2 2 0 0 0-2-2H7.5M9 3l-1.5 1.5L9 6'],
   merged: [{ c: [4, 3.5, 1.6] }, { c: [4, 12.5, 1.6] }, { c: [12, 8, 1.6] }, 'M4 5.1v5.8M4 5.1c0 2 2 2.9 4 2.9h2.4'],
-  clock: [{ c: [8, 8, 6] }, 'M8 4.5V8l2.5 1.5'], skill: ['M8 1.5l1.6 4.3 4.4.2-3.4 2.8 1.2 4.3L8 10.6l-3.8 2.5 1.2-4.3L2 6l4.4-.2z'],
+  clock: [{ c: [8, 8, 6] }, 'M8 4.5V8l2.5 1.5'], mic: [{ r: [6, 1.5, 4, 8, 2] }, 'M3.5 7.5a4.5 4.5 0 0 0 9 0M8 12v2.5'],
+  close: ['M4 4l8 8M12 4l-8 8'], skill: ['M8 1.5l1.6 4.3 4.4.2-3.4 2.8 1.2 4.3L8 10.6l-3.8 2.5 1.2-4.3L2 6l4.4-.2z'],
 };
 function icon(name, size = 20, cls) {
   const NS = 'http://www.w3.org/2000/svg';
@@ -134,11 +136,11 @@ function shownPane(id) {
   return (terms.find((t) => t.id === S.pane[id]) || terms[0])?.id ?? null;
 }
 
-// ---- routes: #/  #/repos  #/agents  #/routines  #/new  #/t/<id>/<chat|changes|term>  #/t/<id>/diff/<path>
+// ---- routes: #/  #/repos  #/agents  #/routines  #/new  #/say  #/t/<id>/<chat|changes|term>  #/t/<id>/diff/<path>
 
 function parse() {
   const parts = location.hash.replace(/^#\/?/, '').split('/');
-  if (['new', 'repos', 'agents', 'routines'].includes(parts[0])) return { view: parts[0] };
+  if (['new', 'repos', 'agents', 'routines', 'say'].includes(parts[0])) return { view: parts[0] };
   if (parts[0] === 't' && /^\d+$/.test(parts[1] || '')) {
     const task = Number(parts[1]);
     if (parts[2] === 'diff') {
@@ -166,6 +168,7 @@ function loads() {
     case 'agents': return ['agents', 'tasks', 'status'];
     case 'routines': return ['routines', 'status'];
     case 'new': return ['tasks'];
+    case 'say': return ['tasks'];
     case 'chat': return ['tasks', 'cards', `conversation/${t}`, `brief/${t}`, ...Object.keys(S.open).filter((k) => k.startsWith(`${t}/`)).map((k) => `tools/${k}`)];
     case 'changes': return ['tasks', `changes/${t}`];
     case 'diff': return ['tasks', `changes/${t}`, `diff/${t}`];
@@ -798,6 +801,8 @@ function dock(id) {
   }
   if (route.view !== 'chat' || !S.grants.answer) return null;
   const input = field({ placeholder: 'Message the agent', 'aria-label': 'Message' });
+  // The dispatcher's held words, to edit before they are sent (the slip's Edit).
+  if (S.draft[id] != null) { input.value = S.draft[id]; delete S.draft[id]; setTimeout(() => input.focus()); }
   // Stop while the agent works and nothing is typed, else send.
   let stops = null;
   const sync = () => {
@@ -828,6 +833,252 @@ function dock(id) {
   return { el: h('div', { class: 'dock' }, h('div', { class: 'field' }, input, button)), sync };
 }
 
+// ---- the dispatcher: words said, its slip the whole screen (docs/ai/desktop-tools.md, "the dispatch slip")
+
+// Hold to talk only where the browser gives a microphone (localhost, or HTTPS): plain http:// from
+// another device is not a secure context, and the keyboard's own dictation types instead.
+const MIC = window.isSecureContext && !!navigator.mediaDevices?.getUserMedia;
+const TRUST_WORDS = { send: 'Send', arrange: 'Arrange', held: 'Held' };
+let held = null; // the clip being recorded: { stop, cancel }
+
+// `{phase, …}`: `typing`, `recording` (since `t0`), `hearing` (the clip on its way: the Mac writes it
+// down, then routes it), `routing` (typed words), `done` (`heard`, `reply`, `status`, `ms`).
+function sayReset() { S.say = { phase: 'typing' }; }
+
+// The clip as `voice` takes it: 16 kHz mono 16-bit PCM WAV, averaged down from the mic's rate.
+function wav(chunks, rate) {
+  const all = new Float32Array(chunks.reduce((n, c) => n + c.length, 0));
+  let at = 0;
+  for (const c of chunks) { all.set(c, at); at += c.length; }
+  const step = rate / 16000;
+  const pcm = new Int16Array(Math.floor(all.length / step));
+  for (let i = 0; i < pcm.length; i++) {
+    let sum = 0, n = 0;
+    for (let j = Math.floor(i * step); j < Math.floor((i + 1) * step) && j < all.length; j++) { sum += all[j]; n++; }
+    pcm[i] = Math.max(-1, Math.min(1, n ? sum / n : 0)) * 0x7fff;
+  }
+  const head = new DataView(new ArrayBuffer(44));
+  const text = (o, s) => [...s].forEach((ch, i) => head.setUint8(o + i, ch.charCodeAt(0)));
+  text(0, 'RIFF'); head.setUint32(4, 36 + pcm.byteLength, true); text(8, 'WAVE'); text(12, 'fmt ');
+  head.setUint32(16, 16, true); head.setUint16(20, 1, true); head.setUint16(22, 1, true);
+  head.setUint32(24, 16000, true); head.setUint32(28, 32000, true); head.setUint16(32, 2, true); head.setUint16(34, 16, true);
+  text(36, 'data'); head.setUint32(40, pcm.byteLength, true);
+  return new Blob([head, pcm], { type: 'audio/wav' });
+}
+
+async function record() {
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
+  const ctx = new AudioContext();
+  const src = ctx.createMediaStreamSource(stream);
+  const node = ctx.createScriptProcessor(4096, 1, 1);
+  const chunks = [];
+  node.onaudioprocess = (e) => chunks.push(new Float32Array(e.inputBuffer.getChannelData(0)));
+  src.connect(node);
+  node.connect(ctx.destination);
+  const end = async () => { node.disconnect(); src.disconnect(); stream.getTracks().forEach((t) => t.stop()); await ctx.close(); };
+  return { stop: async () => { const rate = ctx.sampleRate; await end(); return wav(chunks, rate); }, cancel: end };
+}
+
+// Pressed: the slip opens recording; let go on the button to send, off it to cancel. A minute at
+// most. Each press is a session (`S.say`): leaving the slip, or a release before the mic opened
+// (its permission asked), cancels it, and a stream that opens late is stopped at once.
+async function talkDown(ev) {
+  ev.preventDefault();
+  if (S.say?.phase === 'recording' || S.say?.phase === 'hearing') return;
+  const session = S.say = { phase: 'recording', t0: Date.now() };
+  const pressed = ev.currentTarget.getBoundingClientRect();
+  let up = null;
+  const release = (e) => {
+    if (e.pointerId !== ev.pointerId) return;
+    window.removeEventListener('pointerup', release);
+    window.removeEventListener('pointercancel', release);
+    // On the button pressed, or the slip's as drawn now, with a little slack.
+    const on = (r) => !!r && e.clientX >= r.left - 16 && e.clientX <= r.right + 16 && e.clientY >= r.top - 16 && e.clientY <= r.bottom + 16;
+    up = e.type === 'pointerup' && (on(pressed) || on(document.querySelector('.talk')?.getBoundingClientRect()));
+    if (held && S.say === session) talkUp(up);
+  };
+  window.addEventListener('pointerup', release);
+  window.addEventListener('pointercancel', release);
+  if (route.view !== 'say') go('#/say'); else paint();
+  let clip;
+  try { clip = await record(); } catch (err) {
+    if (S.say === session) { S.say = { phase: 'typing', error: `No microphone: ${err.message}` }; paint(); }
+    return;
+  }
+  if (S.say !== session || up !== null) {
+    await clip.cancel();
+    if (S.say === session) { sayReset(); paint(); }
+    return;
+  }
+  held = clip;
+  const tick = setInterval(() => {
+    if (S.say !== session) return clearInterval(tick);
+    if (Date.now() - session.t0 > 59000) return talkUp(true);
+    const t = ui?.main.querySelector('.rec-t');
+    if (t) t.textContent = clock(Date.now() - session.t0);
+  }, 250);
+}
+
+async function talkUp(send) {
+  const clip = held;
+  held = null;
+  if (!clip) return;
+  if (!send) { await clip.cancel(); sayReset(); return paint(); }
+  S.say = { phase: 'hearing', t0: Date.now() };
+  paint();
+  say(await clip.stop());
+}
+
+function clock(ms) { const s = Math.floor(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; }
+
+// `POST say`: typed words (JSON) or a clip (WAV). Its reply, refused or not, is the slip of the
+// session that asked: a reply to one left or replaced is dropped.
+async function say(what, context) {
+  const t0 = Date.now();
+  if (typeof what === 'string') S.say = { phase: 'routing', said: what, t0 };
+  const session = S.say;
+  paint();
+  const init = typeof what === 'string'
+    ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: what, context: context || {} }) }
+    : { method: 'POST', headers: { 'Content-Type': 'audio/wav' }, body: what };
+  let status = 0, reply = null;
+  try {
+    const res = await fetch('say', init);
+    status = res.status;
+    reply = await res.json().catch(() => null);
+  } catch (err) { reply = { error: err.message }; }
+  if (S.say !== session) return;
+  // No words back (a clip not heard, the router silent): the composer again, saying why.
+  if (!reply?.text) { S.say = { phase: 'typing', error: reply?.error || `HTTP ${status}`, said: typeof what === 'string' ? what : '' }; return paint(); }
+  S.say = { phase: 'done', heard: reply.text, reply, status, ms: Date.now() - t0 };
+  paint();
+  refresh(['tasks']);
+}
+
+// Open tasks as chips, at most three and "+N", the one it went to lit; a device that may not read
+// sees how many, never their titles.
+function openChips(lit) {
+  const open = S.tasks.filter((t) => t.group !== 'done');
+  if (!S.grants.read) return h('p', { class: 'quiet' }, `${plural(open.length, 'open task')} on the Mac`);
+  if (!open.length) return null;
+  const first = open.filter((t) => t.id === lit).concat(open.filter((t) => t.id !== lit)).slice(0, 3);
+  return h('div', { class: 'tags' }, first.map((t) => h('span', { class: lit == null ? 'tag' : t.id === lit ? 'tag lit' : 'tag off' }, t.title)),
+    open.length > 3 ? h('span', { class: 'tag off' }, `+${open.length - 3}`) : null);
+}
+
+const SAY_ICONS = { message: 'agent', new_task: 'pen', snooze: 'clock' };
+
+// The decision as one line: what, its words, its trust tag (the core's, `show.trust`); held while
+// the Mac left it for this device to send.
+function willLine(show, heldNow, s) {
+  const name = show.title || (show.task != null ? `task ${show.task}` : '');
+  const what = { message: `Message ${name}`, new_task: `New task ${name}`, snooze: `Snooze ${name}` }[show.action];
+  const trust = heldNow ? 'held' : s.dropped ? null : show.trust;
+  const whose = s.sent ? 'the dispatcher\u2019s words \u00b7 you sent them' : s.dropped ? 'the dispatcher\u2019s words \u00b7 dropped'
+    : heldNow ? 'the dispatcher\u2019s words' : 'your words, as said';
+  // A message's words are the held card's; a snooze says how long.
+  const code = show.action === 'message' ? whose : `${show.text} \u00b7 ${whose}`;
+  return h('div', { class: 'call' }, icon(SAY_ICONS[show.action] || 'tool', 16),
+    h('div', { class: s.dropped ? 'desc gone' : 'desc' }, what, h('code', null, code),
+      trust ? h('span', { class: `tag ${trust}` }, TRUST_WORDS[trust] + (trust === 'arrange' ? ' \u00b7 on the Mac' : '')) : null));
+}
+
+function sayView() {
+  const s = S.say || (sayReset(), S.say);
+  const body = [];
+  if (s.phase === 'typing' || s.phase === 'routing') {
+    // Words typed (or the keyboard's dictation): the composer is the view.
+    if (!ui.sayForm) ui.sayForm = sayForm();
+    ui.sayForm.text.disabled = s.phase === 'routing';
+    ui.sayForm.sync();
+    return { led: s.phase === 'routing' ? 'run' : 'ok', body: [s.error ? h('p', { class: 'note bad' }, s.error) : null, ui.sayForm.el,
+      s.phase === 'routing' ? h('div', { class: 'tool now' }, h('i', { class: 'spin' }), h('span', { class: 'what' }, 'The dispatcher is deciding\u2026')) : null,
+      h('h2', null, 'Open on the Mac'), h('div', { class: 'say-open' }, openChips(null))] };
+  }
+  ui.sayForm = null;
+  if (s.phase === 'recording') {
+    body.push(h('div', { class: 'card' }, h('p', { class: 'hd rec' }, 'Recording \u00b7 ', h('span', { class: 'rec-t' }, clock(Date.now() - s.t0))),
+      h('p', { class: 'quiet' }, 'The Mac writes it down when you let go.')), h('h2', null, 'Open on the Mac'), openChips(null));
+    return { led: 'run', body, foot: h('p', { class: 'note' }, 'Let go to send \u00b7 slide off to cancel') };
+  }
+  if (s.phase === 'hearing') {
+    // Honest: nothing is heard here; the Mac writes the clip down, then the dispatcher decides.
+    body.push(h('div', { class: 'tool now' }, h('i', { class: 'spin' }), h('span', { class: 'what' }, 'Sent the clip: the Mac writes it down, then decides\u2026')));
+    return { led: 'run', body: [body, h('h2', null, 'Open on the Mac'), openChips(null)] };
+  }
+  const { reply, status } = s;
+  const show = reply.show || {};
+  const done = reply.did && !['none', 'reply', 'ask'].includes(reply.did);
+  const heldNow = !done && status === 200 && !!show.route && !s.sent && !s.dropped;
+  body.push(h('div', { class: 'you' }, h('span', { class: 'lbl' }, 'Heard', h('span', { class: 't' }, `${(s.ms / 1000).toFixed(1)} s`)), s.heard));
+  const target = reply.task ?? show.task ?? s.made ?? null;
+  body.push(openChips(target));
+  // Refused by the Mac: no line says it will be done; the outcome says why.
+  if (SAY_ICONS[show.action] && status === 200) {
+    body.push(h('h2', null, done || s.sent ? 'Did' : 'Will do'), willLine(show, heldNow, s));
+    // A new task shows what Send files: its line with its tags, and where.
+    const words = show.action === 'new_task' ? show.body?.text || show.text : show.text;
+    const where = show.action === 'new_task' && show.body?.repo ? `in ${show.body.repo}` : null;
+    if (heldNow) body.push(h('div', { class: 'card held' }, h('p', { class: 'hd' }, `Held \u00b7 ${show.action === 'new_task' ? 'a new task' : `to ${show.title || `task ${show.task}`}`}`),
+      h('p', { class: 'q' }, words), where ? h('p', { class: 'quiet' }, where) : null,
+      h('p', { class: 'quiet' }, 'The dispatcher\u2019s words: nothing is sent until you do.')));
+  }
+  if (show.action === 'reply') body.push(h('h2', null, 'Reply'), h('div', { class: 'say' }, prose(show.text)));
+  if (show.action === 'ask') {
+    body.push(h('h2', null, 'Which one?'), h('p', { class: 'say' }, show.text),
+      h('div', { class: 'opts' }, (show.choices || []).map((c) => h('button', { class: 'opt', onclick: () => say(s.heard, { task: c.task }) },
+        h('span', null, c.title || `Task ${c.task}`)))));
+  }
+  const name = show.title || (show.task != null ? `task ${show.task}` : 'it');
+  const out = status !== 200 ? [false, `Not done: ${reply.error || `HTTP ${status}`}`]
+    : s.dropped ? [false, 'Dropped: nothing sent']
+      : [reply.did, s.sent && show.action].includes('message') ? [true, `Sent to ${name}`]
+        : [reply.did, s.sent && show.action].includes('new_task') ? [true, `Filed ${name}`]
+          : [reply.did, s.sent && show.action].includes('snooze') ? [true, `Snoozed ${name} on the Mac`]
+            : reply.did === 'none' && !heldNow ? [false, `Nothing done${show.text ? `: ${show.text}` : ''}`] : null;
+  // The seal plays once, as the outcome lands: a repaint in its first 600 ms plays it on, later ones draw it still.
+  if (out?.[0]) s.sealed ??= Date.now();
+  const seal = out?.[0] ? (Date.now() - s.sealed < 600 ? 'seal in' : 'seal') : 'seal no';
+  if (out) body.push(h('h2', null, 'Outcome'), h('p', { class: 'out' }, h('span', { class: seal }, out[0] ? '\u2713' : '\u00d7'), out[1]));
+  // Under the thumb: Send, then Edit and Drop; else Done (and the task it went to).
+  // While Send's request is out, none of the three acts again (a repaint draws them anew).
+  const foot = heldNow ? h('div', { class: 'thumb' },
+    h('button', { class: 'pill', disabled: !!s.sending, onclick: async () => {
+      if (s.sending) return;
+      s.sending = true;
+      paint();
+      const made = await act(show.route, show.body);
+      s.sending = false;
+      if (made) { s.sent = true; s.made = made.task ?? null; refresh(['tasks']); }
+      paint();
+    } }, 'Send'),
+    show.action === 'message' ? h('button', { class: 'pill ghost', disabled: !!s.sending, onclick: () => { if (!s.sending) { S.draft[show.task] = show.text; go(`#/t/${show.task}/chat`); } } }, 'Edit') : null,
+    h('button', { class: 'pill ghost drop', disabled: !!s.sending, onclick: () => { if (!s.sending) { s.dropped = true; paint(); } } }, 'Drop'))
+    : h('div', { class: 'thumb' }, target != null && S.grants.read && out?.[0] ? h('button', { class: 'pill ghost', onclick: () => go(`#/t/${target}/chat`) }, 'Open task') : null,
+      h('button', { class: 'pill ghost', onclick: () => { sayReset(); go('#/'); } }, 'Done'));
+  return { led: heldNow ? 'warn' : out?.[0] ? 'ok' : out ? 'err' : 'run', body, foot };
+}
+
+// The words' composer, built once per visit: a repaint keeps what is typed.
+function sayForm() {
+  const text = h('textarea', { rows: 3, placeholder: 'What should happen?', 'aria-label': 'Say' });
+  text.value = S.say?.said || '';
+  const sync = () => { button.disabled = S.say?.phase === 'routing' || !text.value.trim(); };
+  const button = h('button', { class: 'round', 'aria-label': 'Send to the dispatcher', onclick: () => { if (text.value.trim()) say(text.value.trim()); } }, icon('up', 18));
+  text.addEventListener('input', sync);
+  text.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); button.click(); } });
+  setTimeout(() => text.focus());
+  return { text, sync, el: h('div', { class: 'compose' }, text, h('div', { class: 'foot' }, h('span'), button)) };
+}
+
+// Home's way in: tap for words, hold to talk where there is a microphone.
+function sayDock() {
+  if (!S.grants.answer && !S.grants.start) return null;
+  const open = h('button', { class: 'ask', onclick: () => { sayReset(); go('#/say'); } }, icon('agent', 18), h('span', null, 'Tell the dispatcher'));
+  const talk = MIC ? h('button', { class: 'round', 'aria-label': 'Hold to talk', onpointerdown: talkDown, oncontextmenu: (e) => e.preventDefault() }, icon('mic', 18)) : null;
+  return { el: h('div', { class: 'dock' }, h('div', { class: 'field' }, open, talk)), sync: () => {} };
+}
+
 function snooze(id) {
   const close = () => sheet.remove();
   const pick = (minutes, label) => h('button', { onclick: async () => { close(); if (await act(`tasks/${id}/snooze`, { minutes }, `Snoozed for ${label}`)) go('#/'); } }, label);
@@ -852,10 +1103,10 @@ function paint() {
   if (!ui) return;
   const nearBottom = window.innerHeight + window.scrollY >= document.body.scrollHeight - 80;
   const id = route.task;
-  const key = ['chat', 'term'].includes(route.view) ? `${route.view}:${id}` : null;
+  const key = ['chat', 'term'].includes(route.view) ? `${route.view}:${id}` : route.view === 'home' ? 'home' : route.view === 'say' ? 'say' : null;
   if (key !== ui.dockKey) {
     ui.dockKey = key;
-    ui.docked = key ? dock(id) : null;
+    ui.docked = key === 'home' ? sayDock() : key === 'say' ? null : key ? dock(id) : null;
     fill(ui.dock, ui.docked?.el);
   }
   ui.docked?.sync();
@@ -872,11 +1123,13 @@ function paint() {
     return ui.form.fill();
   }
   ui.form = null;
+  if (route.view === 'say') return paintSay();
+  ui.sayKey = null;
   const section = { home, repos, agents, routines }[route.view];
   if (section) {
     const view = section();
     fill(ui.head, view.head);
-    ui.main.className = '';
+    ui.main.className = ui.docked ? 'docked' : '';
     fill(ui.main, view.body);
     return fill(ui.side, side());
   }
@@ -889,6 +1142,28 @@ function paint() {
   if (route.view === 'chat' && nearBottom) window.scrollTo(0, document.body.scrollHeight);
 }
 
+// The slip is the screen: its bar, its lines, its foot under the thumb. The composer is filled once
+// per phase (a repaint never takes the keyboard away).
+function paintSay() {
+  const view = sayView();
+  const close = h('button', { class: 'icon', 'aria-label': 'Close', onclick: () => { talkUp(false); sayReset(); go('#/'); } }, icon('close'));
+  fill(ui.head, [h('div', { class: 'bar' }, close, h('h1', null, h('i', { class: `led ${view.led}` }), h('span', null, 'Dispatcher')), h('span'))]);
+  const talk = MIC && ['typing', 'recording'].includes(S.say.phase)
+    ? h('button', { class: 'talk', 'aria-label': 'Hold to talk', onpointerdown: talkDown, oncontextmenu: (e) => e.preventDefault() }, icon('mic', 30)) : null;
+  const foot = [talk, view.foot].filter(Boolean);
+  const key = `${S.say.phase}:${S.say.error || ''}`;
+  // Typing: only the open tasks change under the composer.
+  if (key === ui.sayKey && S.say.phase === 'recording') return;
+  if (key === ui.sayKey && S.say.phase === 'typing') {
+    const open = ui.main.querySelector('.say-open');
+    return open && fill(open, openChips(null));
+  }
+  ui.sayKey = S.say.phase === 'done' ? null : key;
+  fill(ui.dock, foot.length ? h('div', { class: 'dock' }, h('div', { class: 'slipfoot' }, foot)) : null);
+  ui.main.className = foot.length ? 'slip docked' : 'slip';
+  fill(ui.main, view.body);
+}
+
 function bottom() { if (route.view === 'chat') window.scrollTo(0, document.body.scrollHeight); }
 
 // A device's read keeps the Mac reading the routines folder for ten minutes: read again before.
@@ -896,6 +1171,8 @@ setInterval(() => { if (route.view === 'routines' && !document.hidden) load('rou
 
 window.addEventListener('hashchange', () => {
   route = parse();
+  // Leaving the slip ends its session: a recording is dropped, a reply on its way finds none.
+  if (route.view !== 'say' && S.say && S.say.phase !== 'typing') { if (held) talkUp(false); else sayReset(); }
   menu(false);
   window.scrollTo(0, 0);
   paint();
@@ -909,7 +1186,7 @@ async function grants() {
   try { machine = await api('machine'); } catch { return; }
   const was = JSON.stringify(S.grants);
   S.grants = machine.grants || {};
-  if (JSON.stringify(S.grants) !== was && ui) { ui.dockKey = null; paint(); }
+  if (JSON.stringify(S.grants) !== was && ui) { ui.dockKey = ui.sayKey = null; paint(); }
 }
 
 async function start() {

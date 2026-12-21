@@ -402,7 +402,9 @@ each held by code named here:
    - Code blocks: monospace, a copy button, no execution affordance. Terminal escapes in text
      are stripped before drawing.
 3. **Answers and sends are the user's.** Permission answers, interrupts, stop, and the message
-   text come only from `Origin::User`. A socket client may read a conversation's labels; whether
+   text come only from `Origin::User`. One exception: a resume after a usage limit the user chose
+   (`TalkResume`, `docs/ai/later.md`) sends `continue`, alone, as `System` once the window resets,
+   only while nothing was said since. A socket client may read a conversation's labels; whether
    it may ever send a message is a separate trust decision (as `type` is today) and not in this
    plan.
 4. **Argv.** A fixed table plus a name-shaped model and a UUID. The shell runs it through the
@@ -619,11 +621,11 @@ Lines no rule reads (`Unknown`), and what becomes of them:
 |---|---|---|
 | Claude | `system.hook_started`, `system.hook_response` (the user's hooks) | stay `Unknown`, quiet (`QUIET`); later the activity view's Hooks station |
 | Claude | `system.status` | stay `Unknown` (turn events say the same) |
-| Claude | `rate_limit_event` | later an event: rate-limit state for the header (stage 2a) |
+| Claude | `rate_limit_event` | `Limit`: when the refusing window resets (Resume after a limit) |
 | Claude | `system.thinking_tokens` | later an event: a "thinking" indicator (stage 2a) |
 | Codex | `thread.status.changed`, `account.updated`, `remoteControl.status.changed` | stay `Unknown` |
 | Codex | `mcpServer.startupStatus.updated` | later an event: MCP servers on the activity view (stage 2c) |
-| Codex | `account.rateLimits.updated` | later an event, with Claude's rate limits |
+| Codex | `account.rateLimits.updated` | `Limit`, by quota (`limitId`), as Claude's |
 
 Still UNVERIFIED:
 

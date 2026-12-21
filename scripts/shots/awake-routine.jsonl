@@ -1,4 +1,4 @@
-# Stay awake's Auto with a routine armed (`awake`, `routines` flags): a made-up cron every 30
+# Stay awake's Auto with a routine armed (`awake` flag): a made-up cron every 30
 # minutes, armed by the user's click; no agent works. The ☕ and its menu say what it holds for.
 {"cmd":"split","kind":"empty"}
 {"cmd":"section","section":"routines"}

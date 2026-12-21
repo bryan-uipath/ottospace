@@ -3,6 +3,7 @@
 
 use super::{Action, Effect, Kind, Model, PaneId, STALE_PASS};
 use crate::agent_mode::{self, AppUse, Grant, Kept, Level, Menu, PaneView, TabView, WorkspaceView};
+use crate::features::Feature;
 use crate::tasks::{Caller, TaskId};
 use crate::transcript::Notice;
 
@@ -36,11 +37,52 @@ impl Model {
         self.agent.restored = restored.into_iter().filter(|(pane, _)| self.waits_for_window(*pane)).collect();
         self.agent.chosen.retain(|pane, _| apps.contains(pane));
         self.agent.last.retain(|pane, _| apps.contains(pane));
-        let level = |pane: &PaneId| self.agent.chosen.get(pane).copied().unwrap_or(self.agent.default);
+        self.agent.opened.retain(|pane, _| apps.contains(pane));
+        // Never above its profile's `agents` (a web pane's): the user's cap on what its logins do.
+        let level = |pane: &PaneId| {
+            let level = self.agent.chosen.get(pane).copied().unwrap_or(self.agent.default);
+            level.min(self.profile_of(*pane).map_or(Level::Act, |name| self.profile_rule(&name).0))
+        };
         self.agent.panes = apps.iter().map(|pane| (*pane, Grant { level: level(pane) })).collect();
         if self.agent.menu.is_some_and(|menu| !self.agent.panes.contains_key(&menu.pane)) {
             self.agent.menu = None;
         }
+    }
+
+    /// A web pane's profile, by name (`default` for none picked); none for another pane.
+    pub fn profile_of(&self, pane: PaneId) -> Option<String> {
+        match &self.pane(pane)?.kind {
+            Kind::Web { profile, .. } => Some(profile.clone().unwrap_or_else(|| agent_mode::DEFAULT_PROFILE.into())),
+            _ => None,
+        }
+    }
+
+    /// A profile's `agents`, `devtools` and `reach`, as the settings say or by default.
+    pub fn profile_rule(&self, name: &str) -> (Level, agent_mode::Devtools, agent_mode::WebReach) {
+        agent_mode::profile_rule(&self.agent.profiles, self.agent.profiles_unread, name)
+    }
+
+    /// Where a task may send a page of profile `name` (`web_go`, `web_open`): its `reach`, at most
+    /// `public` with `web_go_loopback: false` (the older switch).
+    pub fn web_reach(&self, name: &str) -> agent_mode::WebReach {
+        let cap = if self.agent.public_only { agent_mode::WebReach::Public } else { agent_mode::WebReach::Network };
+        self.profile_rule(name).2.min(cap)
+    }
+
+    /// The profiles agents may use (`workspace`): `default`, those listed and those of open web
+    /// panes; none at `off`, whose name is the user's alone.
+    fn profile_views(&self) -> Vec<agent_mode::ProfileView> {
+        let mut names: std::collections::BTreeSet<String> = self.agent.profiles.keys().cloned().collect();
+        names.insert(agent_mode::DEFAULT_PROFILE.into());
+        names.extend(self.panes.iter().filter_map(|pane| self.profile_of(pane.id)));
+        let views = names.into_iter().map(|name| {
+            let (agents, devtools, _) = self.profile_rule(&name);
+            // The reach that holds: `web_go_loopback: false` caps it.
+            let reach = self.web_reach(&name);
+            let about = self.agent.profiles.get(&name).and_then(|rule| rule.about.clone());
+            agent_mode::ProfileView { name, agents, devtools, reach, about }
+        });
+        views.filter(|view| view.agents > Level::Off).collect()
     }
 
     /// Whether `pane` waits for a window: empty, or a slot.
@@ -143,15 +185,30 @@ impl Model {
             return Err(format!("pane {pane} is not an app or web pane"));
         };
         if grant.level < Level::See {
-            return Err(format!(
-                "agent mode is off on pane {pane}: ask the user to choose See in its header (the robot, or ⌘⌃V)"
-            ));
+            return Err(off_at(pane));
         }
-        if what.acts() && grant.level < Level::Act {
+        if matches!(what, AppUse::Console | AppUse::Wait) && !self.features.on(Feature::WebDevtools) {
+            return Err(Feature::WebDevtools.off().into());
+        }
+        // A wait reads a page's tree until a node shows: an app's window is read once, by `app_read`.
+        if what == AppUse::Wait && !matches!(self.pane(pane).map(|pane| &pane.kind), Some(Kind::Web { .. })) {
+            return Err(agent_mode::WAITS_ON_PAGES.into());
+        }
+        if what.needs_act() && grant.level < Level::Act {
             return Err(format!("pane {pane} is at See: {}", agent_mode::SEE_ONLY));
         }
-        if what.acts() && !matches!(self.pane(pane).map(|pane| &pane.kind), Some(Kind::Web { .. })) {
-            return Err(agent_mode::APPS_SEEN_ONLY.into());
+        let web = matches!(self.pane(pane).map(|pane| &pane.kind), Some(Kind::Web { .. }));
+        match () {
+            _ if what.on_app() && web => return Err(agent_mode::NOT_AN_APP.into()),
+            _ if what.needs_act() && !what.on_app() && !web => return Err(agent_mode::NOT_A_PAGE.into()),
+            _ => {}
+        }
+        // Nothing presses under the user's hands: not while they type in it, nor while their sneak labels it.
+        if what.on_app() && self.live == Some(pane) {
+            return Err(format!("the user is in pane {pane}: try again once they leave it"));
+        }
+        if what.on_app() && self.sneak.as_ref().and_then(|sneak| sneak.app).is_some_and(|app| app.pane == pane) {
+            return Err(format!("the user's sneak labels are on pane {pane}: try again in a moment"));
         }
         // Going elsewhere leaves the page (`web_go`: a web address alone).
         if what != AppUse::Go && self.shows_no_web_page(pane) {
@@ -163,6 +220,11 @@ impl Model {
             return Err(format!("pane {pane} was {} {when} ago: try again in a moment", what.verb()));
         }
         Ok(task)
+    }
+
+    /// `pane` is at See or more (`app_look`, a recording of a page); else why not.
+    pub(super) fn sees(&self, pane: PaneId) -> Result<(), String> {
+        (self.agent.level(pane) >= Level::See).then_some(()).ok_or_else(|| off_at(pane))
     }
 
     /// Whether `caller` may read terminal pane `pane` (`capture`, `wait`): a task's agent (its pass)
@@ -211,7 +273,8 @@ impl Model {
         let view = |id: PaneId| {
             let pane = self.pane(id)?;
             let grant = self.agent.panes.get(&id).copied();
-            Some(PaneView { id, kind: pane.kind.clone(), cwd: pane.cwd.clone(), grant })
+            let profile = self.profile_of(id).filter(|name| self.profile_rule(name).0 > Level::Off);
+            Some(PaneView { id, kind: pane.kind.clone(), cwd: pane.cwd.clone(), grant, profile })
         };
         let tabs = self.tabs.iter().zip(self.tab_panes()).filter(|(tab, _)| tab.space == space);
         let tabs = tabs.map(|(tab, panes)| TabView {
@@ -223,7 +286,8 @@ impl Model {
         let others = self.tabs.iter().zip(self.tab_panes()).filter(|(tab, _)| tab.space != space);
         let apps = others.flat_map(|(_, panes)| panes).filter(|id| self.agent.panes.contains_key(id));
         let elsewhere = apps.filter_map(view).collect();
-        Ok(WorkspaceView { task, space, name, tabs, elsewhere, agent_mode: true })
+        let profiles = self.profile_views();
+        Ok(WorkspaceView { task, space, name, tabs, elsewhere, agent_mode: true, profiles })
     }
 
     /// The user sees the real destination, never a label supplied by the requesting agent.
@@ -267,6 +331,7 @@ impl Model {
             .collect::<Result<_, _>>()?;
         Ok(TaskQuestion {
             panes,
+            proof: vec![],
             question: Question {
                 header: Text::new("Navigation"),
                 question: Text::new("Which pane should open?"),
@@ -318,8 +383,15 @@ impl Model {
         let Some(pane) = self.agent_pane(pane) else {
             return effects.push(Effect::Notice { text: agent_mode::FOCUS_APP.into() });
         };
-        self.agent.chosen.insert(pane, level);
+        // Above its profile's cap: kept at the cap, and the user hears where to change it. The notice
+        // names no profile: it is in the state, and an `off` one's name is the user's alone.
+        let cap = self.profile_of(pane).map_or(Level::Act, |name| self.profile_rule(&name).0);
+        self.agent.chosen.insert(pane, level.min(cap));
         self.mark_level(pane);
+        if level > cap {
+            let text = format!("This page's profile lets agents {} at most: web_profiles in the settings", cap.label());
+            effects.push(Effect::Notice { text });
+        }
     }
 
     /// ottospace served (or refused) a task's read of an app pane: its record. A row in the
@@ -344,4 +416,9 @@ impl Model {
             chat.transcript.app_used(Notice::AppUsed { what, app, pane, refused }, &label, failed, at);
         }
     }
+}
+
+/// Why a pane below See is not read, looked at or recorded.
+fn off_at(pane: PaneId) -> String {
+    format!("agent mode is off on pane {pane}: ask the user to choose See in its header (the robot, or ⌘⌃V)")
 }

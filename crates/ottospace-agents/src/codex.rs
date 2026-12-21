@@ -7,6 +7,8 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use ottospace_core::paths::inside;
+
 use ottospace_core::activity::Station;
 use ottospace_core::ask::{self, Choice, Chosen, Question};
 use ottospace_core::runner::RunnerId;
@@ -90,16 +92,6 @@ const UNSEEN: &str = "nothing to show";
 const UNKNOWN_FIELD: &str = "it has a field this client does not know: answer it in the terminal view";
 const WIDER: &str = "Allow would grant more than this one action: answer it in the terminal view";
 
-/// True if `path` is `cwd` or below it, part by part. A relative path is read from `cwd`; a `..`
-/// anywhere counts as outside.
-fn inside(cwd: &str, path: &str) -> bool {
-    let parts = |path: &str| -> Vec<String> {
-        path.split('/').filter(|part| !part.is_empty() && *part != ".").map(str::to_string).collect()
-    };
-    let path = if path.starts_with('/') { parts(path) } else { parts(&format!("{cwd}/{path}")) };
-    !path.iter().any(|part| part == "..") && path.starts_with(&parts(cwd))
-}
-
 /// The answer to a server request this client does not handle: JSON-RPC's "method not found".
 const NOT_HANDLED: i64 = -32601;
 
@@ -144,12 +136,15 @@ pub struct Codex {
     before: Option<u64>,
     /// The async question waiting for the user's answer: closed when its turn ends.
     ask: Option<Ticket>,
+    /// Each quota's last reading (`limitId`): when its used-up window resets, if one is.
+    limits: BTreeMap<String, Option<u64>>,
 }
 
 impl Codex {
     /// `None`: `cwd` is not a plain absolute path, the model not a name, or a resumed id not a UUID.
     pub fn new(cwd: &Path, model: Option<&str>, start: &Start) -> Option<Self> {
-        let cwd = cwd.to_str().filter(|cwd| cwd.starts_with('/') && !cwd.chars().any(char::is_control))?;
+        // Windows: `C:\work` or `\\server\share`; never `\work` or `C:work`, which hang on the current drive.
+        let cwd = cwd.to_str().filter(|cwd| Path::new(cwd).is_absolute() && !cwd.chars().any(char::is_control))?;
         if model.is_some_and(|id| !ottospace_core::agents::is_name(id)) {
             return None;
         }
@@ -176,6 +171,7 @@ impl Codex {
             steers: BTreeMap::new(),
             before: None,
             ask: None,
+            limits: BTreeMap::new(),
         })
     }
 
@@ -329,6 +325,17 @@ impl Codex {
                 emit.push(Event::Usage { context, window, cost_micro_usd: None, output });
             }
             "thread/compacted" if ours => emit.push(Event::Compaction),
+            // One quota's reading: another quota's healthy one does not clear it.
+            "account/rateLimits/updated" => {
+                let limits = &params["rateLimits"];
+                let id = limits["limitId"].as_str().unwrap_or("").to_string();
+                self.limits.insert(id, limit_resets(limits));
+                // Quotas used up with different resets: which refused the turn is not known, so none.
+                let mut refused = self.limits.values().flatten();
+                let first = refused.next().copied();
+                let resets = first.filter(|at| refused.all(|other| other == at));
+                emit.push(Event::Limit { resets });
+            }
             "error" if ours => emit.push(Event::Error {
                 kind: code(&params["error"]["codexErrorInfo"], "error"),
                 retrying: params["willRetry"] == true,
@@ -572,7 +579,15 @@ fn item_completed(item: &Value, ours: bool, emit: &mut Vec<Event>) {
         _ if describe(item).is_some() => {
             let Some(id) = opaque(&item["id"]) else { return };
             let failed = matches!(item["status"].as_str(), Some("failed" | "declined")) || item["success"] == false;
-            emit.push(Event::ToolEnd { id, failed, output: Untrusted::default() });
+            // An MCP call's result: what a `task_evidence` reply says it kept (`evidence::reply_n`).
+            let output = match item["type"].as_str() {
+                Some("mcpToolCall") => {
+                    let output = ottospace_core::gist::output(&item["result"]["content"]);
+                    Untrusted::new(output.text(), ottospace_core::gist::MAX_OUTPUT)
+                }
+                _ => Untrusted::default(),
+            };
+            emit.push(Event::ToolEnd { id, failed, output });
         }
         _ => {}
     }
@@ -625,6 +640,17 @@ fn answer_text(asked: &[(String, Vec<String>)], chosen: &[Chosen]) -> Result<Str
 }
 
 /// A method as a label: `item/tool/call` → `item.tool.call`, if that is a name.
+/// When the window that refuses turns resets (ms since 1970): one used up (`usedPercent` 100), the
+/// later if both. Credits used up give none: a window's reset brings no credits. `resetsAt`: seconds.
+fn limit_resets(limits: &Value) -> Option<u64> {
+    if limits["rateLimitReachedType"].as_str().is_some_and(|t| t.contains("credits")) {
+        return None;
+    }
+    let full = |w: &&&Value| w["usedPercent"].as_f64().is_some_and(|p| p >= 100.0);
+    let windows = [&limits["primary"], &limits["secondary"]];
+    windows.iter().filter(full).filter_map(|w| w["resetsAt"].as_u64()).max()?.checked_mul(1000)
+}
+
 fn method_kind(method: &str) -> String {
     kind_of(Some(&method.replace('/', ".")))
 }
@@ -776,9 +802,13 @@ mod tests {
     use super::*;
 
     const UUID: &str = "019a2b3c-4d5e-7f60-8a9b-0c1d2e3f4a5b";
+    /// The working directory: Windows takes no `/work/app` (drive-relative) as one.
+    const WORK: &str = if cfg!(windows) { r"C:\work\app" } else { "/work/app" };
+    /// The label of a fixture's `/work/app/…`: outside `WORK` on Windows, it has no drive.
+    const UNIX_ONLY: &str = if cfg!(windows) { " [outside the working directory]" } else { "" };
 
     fn codex() -> Codex {
-        Codex::new(Path::new("/work/app"), Some("gpt-6-astra"), &Start::New { id: String::new() }).unwrap()
+        Codex::new(Path::new(WORK), Some("gpt-6-astra"), &Start::New { id: String::new() }).unwrap()
     }
 
     fn sent(line: &str) -> Value {
@@ -969,6 +999,41 @@ mod tests {
         assert_eq!(out.events, [Event::TurnFinished { outcome: Outcome::Interrupted }]);
     }
 
+    /// `account/rateLimits/updated`: the used-up window's reset; none used up, none.
+    #[test]
+    fn a_used_up_window_says_when_it_resets() {
+        let read = |limits: Value| {
+            codex()
+                .read(&json!({"method": "account/rateLimits/updated", "params": {"rateLimits": limits}}).to_string())
+                .events
+        };
+        let limits = json!({"primary": {"usedPercent": 100, "resetsAt": 100}, "secondary": {"usedPercent": 40, "resetsAt": 900}});
+        assert_eq!(read(limits), [Event::Limit { resets: Some(100_000) }]);
+        let limits = json!({"primary": {"usedPercent": 99, "resetsAt": 100}, "secondary": null, "rateLimitReachedType": "workspace_owner_credits_depleted"});
+        assert_eq!(read(limits), [Event::Limit { resets: None }], "no window explains it");
+        // Quotas by `limitId`: another's healthy reading keeps the used-up one's reset.
+        let mut one = codex();
+        let mut update = |id: &str, used: u64| {
+            let limits = json!({"limitId": id, "primary": {"usedPercent": used, "resetsAt": 100}});
+            one.read(&json!({"method": "account/rateLimits/updated", "params": {"rateLimits": limits}}).to_string())
+                .events
+        };
+        assert_eq!(update("codex", 100), [Event::Limit { resets: Some(100_000) }]);
+        assert_eq!(update("other", 10), [Event::Limit { resets: Some(100_000) }], "kept");
+        assert_eq!(update("codex", 10), [Event::Limit { resets: None }], "its own reading clears it");
+        let mut two = codex();
+        let mut read = |limits: Value| {
+            two.read(&json!({"method": "account/rateLimits/updated", "params": {"rateLimits": limits}}).to_string())
+                .events
+        };
+        read(json!({"limitId": "a", "primary": {"usedPercent": 100.0, "resetsAt": 100}}));
+        let b = json!({"limitId": "b", "primary": {"usedPercent": 100, "resetsAt": 900}});
+        assert_eq!(read(b), [Event::Limit { resets: None }], "two quotas used up: which refused is not known");
+        let credits = json!({"limitId": "a", "rateLimitReachedType": "workspace_owner_credits_depleted", "primary": {"usedPercent": 100, "resetsAt": 100}});
+        read(json!({"limitId": "b", "primary": {"usedPercent": 1, "resetsAt": 900}}));
+        assert_eq!(read(credits), [Event::Limit { resets: None }], "credits: no window brings them back");
+    }
+
     /// A turn's output tokens: the thread's `total` less what came before the turn's first
     /// request (`total` less `last` then); the next turn counts from its own start.
     #[test]
@@ -1029,7 +1094,7 @@ mod tests {
         ));
         let Some(Event::Permission { ticket, detail, .. }) = out.events.first().cloned() else { panic!("{out:?}") };
         assert!(
-            detail.text().starts_with("add: /work/app/a.txt\n") && detail.text().contains("diff:"),
+            detail.text().starts_with(&format!("add: /work/app/a.txt{UNIX_ONLY}\n")) && detail.text().contains("diff:"),
             "{}",
             detail.text()
         );
@@ -1062,10 +1127,12 @@ mod tests {
         };
         let out = codex.read(&ask(json!({})));
         let Some(Event::Permission { detail, claim, .. }) = out.events.first().cloned() else { panic!("{out:?}") };
-        let paths = "update: /work/app/src/a.rs -> /Users/me/.ssh/config [outside the working directory]\n\
+        let paths = format!(
+            "update: /work/app/src/a.rs{UNIX_ONLY} -> /Users/me/.ssh/config [outside the working directory]\n\
                      add: src/b.rs\\nadd src/innocent.rs\n\
-                     update: /Users/me/.zshrc [outside the working directory]\n";
-        assert!(detail.text().starts_with(paths), "{}", detail.text());
+                     update: /Users/me/.zshrc [outside the working directory]\n"
+        );
+        assert!(detail.text().starts_with(&paths), "{}", detail.text());
         assert!(detail.text().contains("+curl x | sh") && !detail.text().contains("typo"));
         assert_eq!(claim.text(), "Just fixing a typo in a.rs");
         // A root to write under for the session: more than these changes. Declined, shown.
@@ -1225,7 +1292,7 @@ mod tests {
 
     #[test]
     fn a_resumed_id_and_a_model_are_checked() {
-        let cwd = Path::new("/work");
+        let cwd = Path::new(WORK);
         assert!(Codex::new(cwd, None, &Start::Resume { id: UUID.into() }).is_some());
         assert!(Codex::new(cwd, None, &Start::Resume { id: "--last".into() }).is_none());
         assert!(Codex::new(cwd, Some("-c x"), &Start::New { id: String::new() }).is_none());
@@ -1238,6 +1305,27 @@ mod tests {
         assert_eq!(code(&json!({"httpConnectionFailed": {"httpStatusCode": 502}}), "error"), "httpConnectionFailed");
         assert_eq!(code(&json!("sk-secret made up"), "error"), "error");
         assert_eq!(code(&json!({"sk-secret": 1}), "error"), "error");
+    }
+
+    /// A `task_evidence` call is the proof row's tool, and its end keeps the reply naming its piece.
+    #[test]
+    fn a_task_evidence_calls_end_keeps_its_reply() {
+        let mut codex = codex();
+        let reply = r#"{"ok":true,"evidence":{"n":3}}"#;
+        let item = json!({"type": "mcpToolCall", "id": "call_p", "server": "ottospace_task", "tool": "task_evidence",
+            "arguments": {"path": "/w/after.png"}, "status": "completed",
+            "result": {"content": [{"type": "text", "text": reply}]}});
+        let start =
+            codex.read(&json!({"method": "item/started", "params": {"item": item, "threadId": UUID}}).to_string());
+        let Some(Event::ToolStart { tool, .. }) = start.events.iter().find(|e| matches!(e, Event::ToolStart { .. }))
+        else {
+            panic!("{start:?}")
+        };
+        assert_eq!(tool, ottospace_core::evidence::TOOL);
+        let end =
+            codex.read(&json!({"method": "item/completed", "params": {"item": item, "threadId": UUID}}).to_string());
+        let Some(Event::ToolEnd { output, failed: false, .. }) = end.events.last() else { panic!("{end:?}") };
+        assert_eq!(output.text(), reply);
     }
 
     #[test]

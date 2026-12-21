@@ -207,6 +207,11 @@ pub enum Event {
         output: Option<u64>,
     },
     Compaction,
+    /// The account's usage read again: when the window that refuses turns resets (ms since 1970);
+    /// `None`: none refuses.
+    Limit {
+        resets: Option<u64>,
+    },
     TurnFinished {
         outcome: Outcome,
     },
@@ -667,6 +672,8 @@ pub fn groups(items: &[&Item], opened: impl Fn(u64) -> bool) -> Vec<Group> {
     let mut run: Option<Group> = None;
     for ((n, item), counted) in items.iter().enumerate().zip(own(items)) {
         match &item.entry {
+            // A piece of proof attached is its own row: never folded away in a run of calls.
+            Entry::Tool { tool, .. } if tool == crate::evidence::TOOL => close(run.take(), n),
             Entry::Tool { parent, state, task, gist, .. } if counted => {
                 let group = run.get_or_insert_with(|| Group {
                     items: n..n,
@@ -859,6 +866,8 @@ pub struct Transcript {
     pub cards: VecDeque<Card>,
     pub turn: Option<Turn>,
     pub session: Option<String>,
+    /// When the account's refusing window resets (ms since 1970), by its last reading (`Event::Limit`).
+    pub limit_resets: Option<u64>,
     pub model: Option<String>,
     pub mode: Option<String>,
     pub context: Option<u64>,
@@ -1047,6 +1056,8 @@ impl Transcript {
             // Into the running turn: its reply streams on (`Hel`, the message, `Hello` is one) and its call stays.
             self.aside(entry);
         } else {
+            // A new turn: the last limit's reading is not this one's.
+            self.limit_resets = None;
             self.settle();
             self.push(entry);
             self.turn = Some(Turn { since: at, from: self.next, tool: None, tokens: None });
@@ -1418,6 +1429,8 @@ impl Transcript {
             }
             Event::TurnStarted => {
                 if self.turn.is_none() {
+                    // A reading before this turn is an earlier limit's: only this turn's says when it may go on.
+                    self.limit_resets = None;
                     self.activity.turn(at);
                     self.spent.turn(self.time(at));
                     self.glances.clear();
@@ -1504,19 +1517,21 @@ impl Transcript {
                 let rev = self.revision + 1;
                 let when = self.time(at);
                 let call = self.items.iter_mut().rev().find_map(|item| match &mut item.entry {
-                    Entry::Tool { id: of, state, gist, output, ended, .. } if *of == id => {
-                        Some((&mut item.rev, state, gist, output, ended))
+                    Entry::Tool { id: of, tool, state, gist, output, ended, .. } if *of == id => {
+                        Some((&mut item.rev, &*tool, state, gist, output, ended))
                     }
                     _ => None,
                 });
                 let mut grew = 0;
-                if let Some((at, state, gist, kept, ended)) = call {
+                if let Some((at, tool, state, gist, kept, ended)) = call {
                     (*at, self.revision) = (rev, rev);
                     *state = if failed { Call::Failed } else { Call::Done };
                     *ended = (*ended).max(when);
-                    // Only a command's row opens on what it printed.
+                    // Only a command's row opens on what it printed; a proof's reply names its piece.
                     let command = gist.as_ref().is_some_and(|gist| gist.kind == gist::Kind::Command);
-                    if let Some(output) = output.filter(|output| command && !output.is_empty() && kept.is_none()) {
+                    let proof = tool == crate::evidence::TOOL;
+                    let keeps = |output: &Text| (command || proof) && !output.is_empty() && kept.is_none();
+                    if let Some(output) = output.filter(keeps) {
                         grew = output.len();
                         *kept = Some(output);
                     }
@@ -1606,6 +1621,7 @@ impl Transcript {
                 self.cost_micro_usd = cost_micro_usd.or(self.cost_micro_usd);
             }
             Event::Compaction => self.push(Entry::Notice(Notice::Compacted)),
+            Event::Limit { resets } => self.limit_resets = resets,
             Event::TurnFinished { outcome } => {
                 self.settle();
                 self.end_calls(self.time(at));

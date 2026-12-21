@@ -127,6 +127,27 @@ impl Saved {
     }
 }
 
+/// The most agents `agent_colors` names: more than there are rows (200 saved, the built-ins).
+pub(crate) const MAX_COLOURS: usize = 256;
+
+/// Why `agent_colors` is wrong: too many, or a colour not in the palette.
+pub(crate) fn colours_wrong(named: &std::collections::BTreeMap<String, String>) -> Option<String> {
+    let names = crate::theme::IDENTITY_NAMES;
+    if named.len() > MAX_COLOURS {
+        return Some(format!("agent_colors names at most {MAX_COLOURS} agents"));
+    }
+    let bad = named.values().any(|colour| crate::theme::identity_named(colour).is_none());
+    bad.then(|| format!("agent_colors: a color is one of {}", names.join(", ")))
+}
+
+/// `agent_colors` as each row's key (lower case, as `Persona::key`) and its place in
+/// `theme::IDENTITY`: the right entries, so one wrong by hand loses no other.
+pub(crate) fn colours(named: &std::collections::BTreeMap<String, String>) -> std::collections::BTreeMap<String, u8> {
+    let colour =
+        |(name, colour): (&String, &String)| Some((name.to_lowercase(), crate::theme::identity_named(colour)?));
+    named.iter().take(MAX_COLOURS).filter_map(colour).collect()
+}
+
 /// The persona that runs ottospace's own unattended jobs (names, needs lines, briefs).
 pub const BRIEFER: &str = "briefer";
 
@@ -725,8 +746,10 @@ fn has_tools(runner: RunnerId, served: bool) -> bool {
 /// `open_file` (a pane), `task_decision` (a question), `task_new` (a captured task),
 /// `task_handoff` (its own task's checkpoint), `task_evidence` (a file kept for its own task's review)
 /// and `task_rename` (a task's name, as the user asked).
-pub const MCP_TOOLS: [&str; 18] = [
+pub const MCP_TOOLS: [&str; 25] = [
     "workspace",
+    "windows",
+    "displays",
     "open_file",
     "task_new",
     "task_rename",
@@ -734,7 +757,12 @@ pub const MCP_TOOLS: [&str; 18] = [
     "task_evidence",
     "app_read",
     "app_look",
+    "web_console",
+    "web_wait",
     "capture",
+    "pane_snapshot",
+    "pane_record_start",
+    "pane_record_stop",
     "wait",
     "task_brief",
     "task_decision",
@@ -746,9 +774,10 @@ pub const MCP_TOOLS: [&str; 18] = [
     "guide",
 ];
 
-/// Tools acting on a web page or moving a city camera are served, never let run unasked, so
-/// the runner asks the user before each, as its own permission mode says.
-pub const MCP_ACTS: [&str; 6] = ["city_focus", "web_click", "web_type", "web_key", "web_scroll", "web_go"];
+/// Tools acting on an app or a web page or moving a city camera are served, never let run unasked,
+/// so the runner asks the user before each, as its own permission mode says.
+pub const MCP_ACTS: [&str; 9] =
+    ["city_focus", "app_press", "app_set", "web_click", "web_type", "web_key", "web_scroll", "web_go", "web_open"];
 
 /// What ottospace's MCP server tells an agent at its start (`initialize`'s `instructions`): the
 /// guidance with its tools.
@@ -797,6 +826,13 @@ pub fn prompt(title: &str, body: Option<&str>, brief: Option<&str>, skills: &[St
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The proof row's tool is the server's `task_evidence`, as the runners' transcripts label it.
+    #[test]
+    fn the_proof_rows_tool_is_this_servers_task_evidence() {
+        assert!(MCP_TOOLS.contains(&"task_evidence"));
+        assert_eq!(format!("{MCP_NAME}/task_evidence"), crate::evidence::TOOL);
+    }
 
     fn list(names: &[&str]) -> Vec<String> {
         names.iter().map(|name| name.to_string()).collect()

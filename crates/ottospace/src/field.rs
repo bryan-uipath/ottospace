@@ -414,8 +414,9 @@ impl Workspace {
     }
 }
 
-/// The input method (IME, dead keys, the accent menu, dictation) talks to the open field.
-/// Ranges are UTF-16; the core converts.
+/// The input method (IME, dead keys, the accent menu, dictation) talks to the open field, else
+/// to an editable viewer with the keyboard (`editing::viewer_ime`: its caret's lines). Ranges are
+/// UTF-16; the core converts.
 impl EntityInputHandler for Workspace {
     fn text_for_range(
         &mut self,
@@ -424,6 +425,12 @@ impl EntityInputHandler for Workspace {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<String> {
+        if let Some((_, shown, _)) = self.viewer_ime() {
+            use ottospace_core::edit::{byte_at, utf16_at};
+            let (from, to) = (byte_at(shown, range.start), byte_at(shown, range.end.max(range.start)));
+            adjusted.replace(utf16_at(shown, from)..utf16_at(shown, to));
+            return Some(shown[from..to].to_string());
+        }
         let (_, field) = self.model.field()?;
         let bytes = field.byte(range.start)..field.byte(range.end).max(field.byte(range.start));
         adjusted.replace(field.utf16(bytes.start)..field.utf16(bytes.end));
@@ -431,6 +438,12 @@ impl EntityInputHandler for Workspace {
     }
 
     fn selected_text_range(&mut self, _: bool, _: &mut Window, _: &mut Context<Self>) -> Option<UTF16Selection> {
+        if let Some((span, shown, caret)) = self.viewer_ime() {
+            let at = |byte: usize| ottospace_core::edit::utf16_at(shown, byte.saturating_sub(span.start));
+            let selection = caret.selection();
+            let reversed = caret.head < caret.anchor;
+            return Some(UTF16Selection { range: at(selection.start)..at(selection.end), reversed });
+        }
         let (_, field) = self.model.field()?;
         let selection = field.selection();
         Some(UTF16Selection {
@@ -440,12 +453,18 @@ impl EntityInputHandler for Workspace {
     }
 
     fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
+        if let Some((span, shown, caret)) = self.viewer_ime() {
+            let at = |byte: usize| ottospace_core::edit::utf16_at(shown, byte.saturating_sub(span.start));
+            return caret.marked.as_ref().map(|m| at(m.start)..at(m.end));
+        }
         let (_, field) = self.model.field()?;
         field.marked().map(|m| field.utf16(m.start)..field.utf16(m.end))
     }
 
     fn unmark_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.edit(Edit::Unmark, window, cx);
+        if !self.viewer_unmark(window, cx) {
+            self.edit(Edit::Unmark, window, cx);
+        }
     }
 
     fn replace_text_in_range(
@@ -458,6 +477,9 @@ impl EntityInputHandler for Workspace {
         if self.input == crate::Origin::User && self.model.composing() {
             self.typing_log.borrow_mut().compose.input(Instant::now());
         }
+        if self.viewer_ime_input(range.clone(), text, false, window, cx) {
+            return;
+        }
         self.edit(Edit::Replace { range, text: text.into() }, window, cx);
     }
 
@@ -469,6 +491,9 @@ impl EntityInputHandler for Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.viewer_ime_input(range.clone(), text, true, window, cx) {
+            return;
+        }
         self.edit(Edit::Mark { range, text: text.into(), selected }, window, cx);
     }
 
@@ -480,6 +505,10 @@ impl EntityInputHandler for Workspace {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
+        if self.viewer_ime().is_some() {
+            let id = self.model.keyboard_editor()?;
+            return self.viewers.get(&id)?.caret_at.get();
+        }
         self.candidate(range, Some(bounds))
     }
 

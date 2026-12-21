@@ -6,6 +6,7 @@ use std::collections::{HashMap, VecDeque};
 
 use serde::Deserialize;
 
+use crate::agent_mode::WebReach;
 use crate::ax::{Limits, Node, Tree, Truncated};
 
 /// One node of `Accessibility.getFullAXTree`'s `nodes`: only the fields read here.
@@ -278,57 +279,103 @@ enum Reach {
     Internet,
     /// This Mac: `localhost`, `127.0.0.0/8`, `::1`.
     Loopback,
-    /// The local network, or a host that cannot be read.
+    /// The local network.
     Local,
+    /// A host that cannot be read (escapes, not ASCII, a bad number): refused whatever the reach.
+    Unread,
+    /// No machine to send a page to: unspecified (`0.0.0.0`, `::`), multicast, broadcast, a cloud
+    /// metadata service (`169.254.169.254`, `fd00:ec2::254`). Refused whatever the reach.
+    Never,
 }
 
-/// Refused with the `web_go_loopback` setting off.
+/// Refused at reach `public`.
 const NOT_INTERNET: &str =
-    "not on the internet: a task sends a page to this Mac or the local network only by the user's hand";
-/// Refused with it on (the default).
-const NOT_LOOPBACK: &str =
-    "not on the internet or this Mac: a task sends a page to the local network only by the user's hand";
+    "not on the internet: this page's profile has reach public (web_profiles in the settings, the user's to change)";
+/// Refused at reach `local` (the default).
+const NOT_LOOPBACK: &str = "on the local network: this page's profile has reach local, not network (web_profiles in the settings, the user's to change)";
+/// Refused at any reach.
+const UNREAD: &str = "a host that cannot be read as an address";
+/// Refused at any reach.
+const NEVER: &str = "an address no task may reach: unspecified, multicast, broadcast or a cloud metadata service";
 
-/// Where a task may send its page (`web_go`): a web address (`model::web::address`) on the
-/// internet, or this Mac (`localhost`, `127.x`, `::1`) while `loopback` (`web_go_loopback`); never
-/// the local network (a `.local` or one-word host, `10.x`, `172.16-31.x`, `192.168.x`,
-/// `169.254.x`, `0.x`, IPv6 link-local or unique-local): with the user's logins there, the page
-/// reaches what the agent's shell cannot. An address is read as a browser reads it (`reach`).
-/// Also the name the shell must look up before going (`agent_resolved`): none for an address or
-/// `localhost`, which Chromium itself keeps on this Mac.
-pub fn agent_address(typed: &str, loopback: bool) -> Result<(String, Option<String>), &'static str> {
+/// Where a task may send its page (`web_go`, `web_open`): a web address (`model::web::address`) as
+/// far as its profile's `reach` lets: the internet; this Mac (`localhost`, `127.x`, `::1`) from
+/// `local`; the local network (a `.local` or one-word host, `10.x`, `172.16-31.x`, `192.168.x`,
+/// `169.254.x`, `0.x`, IPv6 link-local or unique-local) only at `network`: with the user's logins
+/// there, the page reaches what the agent's shell cannot. An address is read as a browser reads it
+/// (`reach`). Also the name the shell must look up before going (`agent_resolved`), at every
+/// reach: none for an address or `localhost`. `network` is any machine that answers but those
+/// `Reach::Never` names, the internet's and this Mac's too.
+pub fn agent_address(typed: &str, allow: WebReach) -> Result<(String, Option<String>), &'static str> {
     // A file is the user's to open, never a task's (`file:` is no web address).
     let url = crate::model::web::address(typed)
         .filter(|url| crate::model::web::web_url(url).is_some())
         .ok_or("not a web address: http or https only")?;
+    let host = host_of(&url);
+    let (reach, named) = reach(&host);
+    allowed(reach, allow)?;
+    let lookup = (named && reach != Reach::Loopback).then_some(host);
+    Ok((url, lookup))
+}
+
+/// An address's host, lower case, without its port, brackets or a last `.`: `https://[::1]:8/` is `::1`.
+fn host_of(url: &str) -> String {
     let rest = url.split_once("://").map(|(_, rest)| rest).unwrap_or_default();
-    let host_port = rest.split(['/', '?', '#']).next().unwrap_or_default().to_ascii_lowercase();
+    let host_port = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    // A sign-in before the host (`user:pass@`) is not it.
+    let host_port = host_port.rsplit_once('@').map_or(host_port, |(_, host)| host).to_ascii_lowercase();
     let host = match host_port.strip_prefix('[') {
         Some(v6) => v6.split(']').next().unwrap_or_default().to_string(),
         None => host_port.rsplit_once(':').map_or(host_port.clone(), |(host, _)| host.to_string()),
     };
-    let host = host.trim_end_matches('.');
-    let (reach, named) = reach(host);
-    allowed(reach, loopback)?;
-    let lookup = (named && reach == Reach::Internet).then(|| host.to_string());
-    Ok((url, lookup))
+    // One last dot, as Chromium drops it: `localhost.` is `localhost`, `localhost..` is not.
+    host.strip_suffix('.').unwrap_or(&host).to_string()
 }
 
-/// Whether the addresses a name looked up (`agent_address`'s) are all where a task may go: none
-/// on the local network, none on this Mac unless `loopback`. e.g. a name of `127.0.0.1` goes
-/// while `loopback`; a public name that answers `10.0.0.1` never does. None found: refused.
-pub fn agent_resolved(found: &[std::net::IpAddr], loopback: bool) -> Result<(), &'static str> {
+/// Whether a page's address is on this Mac (`localhost`, `*.localhost`, `127.x`, `::1`), as a
+/// browser reads it. e.g. `https://localhost:5174/` is; `https://10.0.0.5/` and `https://made.up/` are not.
+fn on_this_mac(url: &str) -> bool {
+    let web = ["http://", "https://"].iter().any(|s| url.get(..s.len()).is_some_and(|u| u.eq_ignore_ascii_case(s)));
+    web && reach(&host_of(url)).0 == Reach::Loopback
+}
+
+/// An address's scheme, host and port, lower case: `HTTPS://LocalHost:5174/a` is `https://localhost:5174`.
+fn origin(url: &str) -> Option<String> {
+    let (scheme, rest) = url.split_once("://")?;
+    let host_port = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let host_port = host_port.rsplit_once('@').map_or(host_port, |(_, host)| host);
+    Some(format!("{scheme}://{host_port}").to_ascii_lowercase())
+}
+
+/// Whether a web pane's page goes on past a certificate error at `url` (`web.rs`): a dev server's
+/// own (self-signed, `vite --https`) on this Mac, when the pane was sent there (`asked`: the user's
+/// address, `web_go`'s, `web_open`'s; same scheme, host and port) or the page it leaves is on this
+/// Mac (`from`). A page from elsewhere never sends it, or a form, to one: a local admin page's
+/// certificate is still refused. e.g. asked `https://localhost:5174/`, `https://localhost:5174/a` goes.
+pub fn certificate_passes(url: &str, asked: Option<&str>, from: Option<&str>) -> bool {
+    let https = url.get(..8).is_some_and(|s| s.eq_ignore_ascii_case("https://"));
+    let asked = asked.and_then(origin).is_some_and(|asked| Some(asked) == origin(url));
+    https && on_this_mac(url) && (asked || from.is_some_and(on_this_mac))
+}
+
+/// Whether the addresses a name looked up (`agent_address`'s) are all where a task may go at
+/// reach `allow`. e.g. a name of `127.0.0.1` goes from `local`; a public name that answers
+/// `10.0.0.1` only at `network`. None found: refused.
+pub fn agent_resolved(found: &[std::net::IpAddr], allow: WebReach) -> Result<(), &'static str> {
     if found.is_empty() {
         return Err("its host could not be looked up");
     }
-    found.iter().try_for_each(|ip| allowed(ip_reach(*ip), loopback))
+    found.iter().try_for_each(|ip| allowed(ip_reach(*ip), allow))
 }
 
-fn allowed(reach: Reach, loopback: bool) -> Result<(), &'static str> {
-    match (reach, loopback) {
-        (Reach::Internet, _) | (Reach::Loopback, true) => Ok(()),
-        (_, true) => Err(NOT_LOOPBACK),
-        (_, false) => Err(NOT_INTERNET),
+fn allowed(reach: Reach, allow: WebReach) -> Result<(), &'static str> {
+    match (reach, allow) {
+        (Reach::Unread, _) => Err(UNREAD),
+        (Reach::Never, _) => Err(NEVER),
+        (Reach::Internet, _) | (Reach::Loopback, WebReach::Local | WebReach::Network) => Ok(()),
+        (Reach::Local, WebReach::Network) => Ok(()),
+        (_, WebReach::Public) => Err(NOT_INTERNET),
+        (_, _) => Err(NOT_LOOPBACK),
     }
 }
 
@@ -340,25 +387,66 @@ fn ip_reach(ip: std::net::IpAddr) -> Reach {
         std::net::IpAddr::V6(v6) => v6.segments()[..2] == [0x64, 0xff9b] && v6.segments()[2..6] != [0; 4],
         std::net::IpAddr::V4(_) => false,
     };
-    if ip.is_loopback() {
+    // IPv4 inside IPv6 (mapped, compatible, NAT64, 6to4) is that IPv4's, but never this Mac
+    // (`::ffff:127.0.0.1` is local; `::169.254.169.254` never).
+    if let std::net::IpAddr::V6(v6) = ip
+        && let Some(v4) = embedded_v4(v6)
+    {
+        return match ip_reach(v4.into()) {
+            Reach::Loopback => Reach::Local,
+            reach => reach,
+        };
+    }
+    let never = match ip {
+        std::net::IpAddr::V4(v4) => {
+            v4.octets()[0] == 0
+                || v4.is_multicast()
+                || v4.is_broadcast()
+                || v4 == std::net::Ipv4Addr::new(169, 254, 169, 254)
+        }
+        std::net::IpAddr::V6(v6) => {
+            v6.is_unspecified()
+                || v6.is_multicast()
+                || v6 == std::net::Ipv6Addr::new(0xfd00, 0xec2, 0, 0, 0, 0, 0, 0x254)
+        }
+    };
+    if nat64_elsewhere {
+        Reach::Unread
+    } else if never {
+        Reach::Never
+    } else if ip.is_loopback() {
         Reach::Loopback
-    } else if !nat64_elsewhere && crate::calendar::public_address(ip) {
+    } else if crate::calendar::public_address(ip) {
         Reach::Internet
     } else {
         Reach::Local
     }
 }
 
+/// The IPv4 an IPv6 address carries: `::ffff:a.b.c.d`, `::a.b.c.d` (not `::` or `::1`),
+/// NAT64's `64:ff9b::a.b.c.d`, 6to4's `2002:aabb:ccdd::`. As `calendar::public_address` reads them.
+fn embedded_v4(v6: std::net::Ipv6Addr) -> Option<std::net::Ipv4Addr> {
+    let ip = u128::from(v6);
+    let within = |net: u128, len: u32| ip >> (128 - len) == net >> (128 - len);
+    if within(0xffff << 32, 96) || (within(0, 96) && ip > 1) || within(0x0064_ff9b << 96, 96) {
+        Some((ip as u32).into())
+    } else if within(0x2002 << 112, 16) {
+        Some(((ip >> 80) as u32).into())
+    } else {
+        None
+    }
+}
+
 /// What `host` (lower case, no port) is, read as a browser reads it: an IPv4 address in any form
 /// it takes (`0x7f.1`, `2130706433`, `0177.0.0.1`), IPv6, or a name; and whether it is a name
-/// (to look up). A host it cannot read, or not ASCII, is local: refused.
+/// (to look up). A host it cannot read, or not ASCII, is unread: refused.
 fn reach(host: &str) -> (Reach, bool) {
     // Escapes, and what IDNA maps (`１２７．０．０．１` is 127.0.0.1): refused; a name goes as punycode.
     if host.contains('%') || !host.is_ascii() {
-        return (Reach::Local, false);
+        return (Reach::Unread, false);
     }
     if host.contains(':') {
-        return (host.parse::<std::net::Ipv6Addr>().map_or(Reach::Local, |ip| ip_reach(ip.into())), false);
+        return (host.parse::<std::net::Ipv6Addr>().map_or(Reach::Unread, |ip| ip_reach(ip.into())), false);
     }
     // WHATWG: a host whose last part is a number is an IPv4 address, each part decimal, `0x` hex or `0` octal.
     let number = |part: &str| match part.strip_prefix("0x") {
@@ -372,14 +460,14 @@ fn reach(host: &str) -> (Reach, bool) {
     if numeric {
         let values: Option<Vec<u64>> = parts.iter().map(|part| number(part)).collect();
         let Some(values) = values.filter(|values| (1..=4).contains(&values.len())) else {
-            return (Reach::Local, false);
+            return (Reach::Unread, false);
         };
         let (head, tail) = values.split_at(values.len() - 1);
         if head.iter().any(|v| *v > 255) || tail[0] >= 1u64 << (8 * (5 - values.len())) {
-            return (Reach::Local, false);
+            return (Reach::Unread, false);
         }
         let ip = head.iter().enumerate().fold(tail[0], |ip, (i, v)| ip | (v << (8 * (3 - i))));
-        return (u32::try_from(ip).map_or(Reach::Local, |ip| ip_reach(std::net::Ipv4Addr::from(ip).into())), false);
+        return (u32::try_from(ip).map_or(Reach::Unread, |ip| ip_reach(std::net::Ipv4Addr::from(ip).into())), false);
     }
     // Chromium keeps `localhost` and `*.localhost` on this Mac, never asking DNS.
     if host == "localhost" || host.ends_with(".localhost") {
@@ -389,9 +477,302 @@ fn reach(host: &str) -> (Reach, bool) {
     (if local { Reach::Local } else { Reach::Internet }, true)
 }
 
+/// `text` with every address in it (`scheme://…`: `https`, `wss`, `ftp`, `blob:https`) cut to its
+/// host and path: no sign-in (`user:pass@`), no query, no fragment (a token may be in any). An
+/// address ends at a space, `"`, `<`, `>` or a backtick (an apostrophe is a path's). e.g. `at f (https://a.b/x.js?key=1:2:3)` is `at f (https://a.b/x.js`.
+pub fn scrubbed(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(mark) = rest.find("://") {
+        // The scheme before it: letters, digits, `+`, `-`, `.`.
+        let scheme = rest[..mark].rfind(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.')));
+        let at = scheme.map_or(0, |i| i + 1);
+        if at == mark {
+            out.push_str(&rest[..mark + 3]);
+            rest = &rest[mark + 3..];
+            continue;
+        }
+        out.push_str(&rest[..mark + 3]);
+        let address = &rest[mark + 3..];
+        let end =
+            address.find(|c: char| c.is_whitespace() || matches!(c, '"' | '<' | '>' | '`')).unwrap_or(address.len());
+        let (tail, after) = address.split_at(end);
+        let host_end = tail.find(['/', '?', '#']).unwrap_or(tail.len());
+        let host = &tail[..host_end];
+        out.push_str(host.rsplit_once('@').map_or(host, |(_, host)| host));
+        let path = tail[host_end..].split(['?', '#']).next().unwrap_or_default();
+        // Another address in its path (`'https://a/x','https://b/y'`): scrubbed from its scheme on.
+        // The first `://` with a scheme before it; one without (`/a/://x`) is path, not an address.
+        let next = path.match_indices("://").find_map(|(mark, _)| {
+            let scheme = path[..mark].rfind(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.')));
+            Some(scheme.map_or(0, |i| i + 1)).filter(|&at| at < mark)
+        });
+        match next {
+            Some(at) => {
+                out.push_str(&path[..at]);
+                rest = &address[host_end + at..];
+            }
+            None => {
+                out.push_str(path);
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// One console line `web_console` answers with: an error or warning the page logged, threw, or
+/// Chromium reported for it (a failed load).
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct ConsoleLine {
+    /// `error` or `warning`.
+    pub level: &'static str,
+    /// `console` (the page's `console.error`), `exception` (thrown, uncaught) or `browser` (Chromium's).
+    pub source: &'static str,
+    pub text: String,
+    /// Where it came from, without its query or fragment (a sign-in link's token).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub line: Option<u64>,
+}
+
+/// Longest text kept of a console line, in characters.
+pub const CONSOLE_TEXT: usize = 500;
+
+/// Lines kept of a read, the last ones.
+pub const CONSOLE_LINES: usize = 100;
+
+/// The errors and warnings among DevTools' console events (`Runtime.consoleAPICalled`,
+/// `Runtime.exceptionThrown`, `Log.entryAdded`), as `(method, params)`: the newest `CONSOLE_LINES`,
+/// oldest first by their time (Chromium sends each domain's again in turn, not in order). e.g. `console.error("boom")` is `{error, console, "boom"}`; a `log` is dropped.
+pub fn console(events: &[(String, serde_json::Value)]) -> Vec<ConsoleLine> {
+    let bare = |url: &serde_json::Value| {
+        let url = scrubbed(url.as_str()?);
+        url.split(['?', '#']).next().filter(|url| !url.is_empty()).map(str::to_string)
+    };
+    let text = |text: &str| crate::capture::plain(&scrubbed(text), CONSOLE_TEXT);
+    let lines = events.iter().filter_map(|(method, params)| match method.as_str() {
+        "Runtime.consoleAPICalled" => {
+            let level = match params["type"].as_str()? {
+                "error" | "assert" => "error",
+                "warning" => "warning",
+                _ => return None,
+            };
+            let args = params["args"].as_array().into_iter().flatten();
+            let words: Vec<String> = args
+                .filter_map(|arg| match &arg["value"] {
+                    serde_json::Value::String(text) => Some(text.clone()),
+                    serde_json::Value::Null => arg["description"].as_str().map(str::to_string),
+                    other => Some(other.to_string()),
+                })
+                .collect();
+            let frame = &params["stackTrace"]["callFrames"][0];
+            Some((
+                params["timestamp"].as_f64().unwrap_or_default(),
+                ConsoleLine {
+                    level,
+                    source: "console",
+                    text: text(&words.join(" ")),
+                    url: bare(&frame["url"]),
+                    line: frame["lineNumber"].as_u64().map(|line| line + 1),
+                },
+            ))
+        }
+        "Runtime.exceptionThrown" => {
+            let details = &params["exceptionDetails"];
+            let said = details["exception"]["description"].as_str().or(details["text"].as_str()).unwrap_or_default();
+            Some((
+                params["timestamp"].as_f64().unwrap_or_default(),
+                ConsoleLine {
+                    level: "error",
+                    source: "exception",
+                    text: text(said),
+                    url: bare(&details["url"]),
+                    line: details["lineNumber"].as_u64().map(|line| line + 1),
+                },
+            ))
+        }
+        "Log.entryAdded" => {
+            let entry = &params["entry"];
+            let level = match entry["level"].as_str()? {
+                "error" => "error",
+                "warning" => "warning",
+                _ => return None,
+            };
+            Some((
+                entry["timestamp"].as_f64().unwrap_or_default(),
+                ConsoleLine {
+                    level,
+                    source: "browser",
+                    text: text(entry["text"].as_str().unwrap_or_default()),
+                    url: bare(&entry["url"]),
+                    line: entry["lineNumber"].as_u64().map(|line| line + 1),
+                },
+            ))
+        }
+        _ => None,
+    });
+    let mut lines: Vec<(f64, ConsoleLine)> = lines.collect();
+    lines.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let old = lines.len().saturating_sub(CONSOLE_LINES);
+    lines.drain(..old);
+    lines.into_iter().map(|(_, line)| line).collect()
+}
+
 #[cfg(test)]
 mod tests {
+
     use super::*;
+
+    #[test]
+    fn a_page_on_this_mac_is_read_as_a_browser_reads_it() {
+        for url in [
+            "https://localhost:5174/",
+            "https://LOCALHOST/a",
+            "https://app.localhost/",
+            "https://127.0.0.1:8443/x",
+            "https://127.1/",
+            "https://[::1]:3000/",
+            "https://localhost./",
+            "http://localhost/",
+            "https://made.up@localhost/",
+        ] {
+            assert!(on_this_mac(url), "{url}");
+        }
+        for url in [
+            "https://made.up/",
+            "https://10.0.0.5/",
+            "https://192.168.1.1/",
+            "https://localhost.made.up/",
+            "https://127.0.0.1.nip.io/",
+            "https://made.up@127.0.0.1.made.up/",
+            "https://[::ffff:127.0.0.1]/",
+            "https://０x7f.1/",
+            "https://localhost@made.up/",
+            "https://localhost../",
+            "ftp://localhost/",
+        ] {
+            assert!(!on_this_mac(url), "{url}");
+        }
+    }
+
+    /// Past a certificate error only on this Mac, and only where the pane was sent or from a page
+    /// there: a page from elsewhere never takes it to a local admin page.
+    #[test]
+    fn a_certificate_error_passes_only_where_the_pane_was_sent_on_this_mac() {
+        let dev = "https://localhost:5174/app";
+        assert!(certificate_passes(dev, Some("https://localhost:5174/"), None));
+        assert!(certificate_passes(dev, Some("HTTPS://LocalHost:5174"), Some("https://made.up/")));
+        // From a page on this Mac (its reload, a link of it), http or https.
+        assert!(certificate_passes(dev, None, Some("http://127.0.0.1:3000/")));
+        assert!(certificate_passes(dev, Some("https://made.up/"), Some("https://localhost:5174/")));
+        // A page from elsewhere, or a redirect from where it was sent, to another port or host here.
+        assert!(!certificate_passes(
+            "https://localhost:9443/admin",
+            Some("https://made.up/"),
+            Some("https://made.up/")
+        ));
+        assert!(!certificate_passes("https://localhost:9443/", Some("https://localhost:5174/"), Some("about:blank")));
+        assert!(!certificate_passes("https://localhost:9443/", None, None));
+        // Never off this Mac, never plain http.
+        assert!(!certificate_passes("https://made.up/", Some("https://made.up/"), Some("https://localhost/")));
+        assert!(!certificate_passes("https://10.0.0.5/", Some("https://10.0.0.5/"), None));
+        assert!(!certificate_passes("http://localhost:5174/", Some("http://localhost:5174/"), None));
+    }
+
+    #[test]
+    fn a_pages_console_keeps_its_errors_and_warnings_and_no_query() {
+        use serde_json::json;
+        let event = |method: &str, params: serde_json::Value| (method.to_string(), params);
+        let frame = json!({"callFrames": [{"url": "https://made.up/app.js?token=secret", "lineNumber": 9}]});
+        let events = [
+            event("Runtime.consoleAPICalled", json!({"type": "log", "args": [{"type": "string", "value": "chatter"}]})),
+            event(
+                "Runtime.consoleAPICalled",
+                json!({"type": "error", "args": [{"type": "string", "value": "boom"}, {"type": "number", "value": 4},
+                    {"type": "object", "description": "Error: deep"}], "stackTrace": frame}),
+            ),
+            event(
+                "Runtime.consoleAPICalled",
+                json!({"type": "warning", "args": [{"type": "string", "value": "slow\u{7}"}]}),
+            ),
+            event(
+                "Runtime.exceptionThrown",
+                json!({"exceptionDetails": {"text": "Uncaught", "exception": {"description": "TypeError: x is undefined"},
+                    "url": "https://made.up/app.js#frag", "lineNumber": 0}}),
+            ),
+            event(
+                "Log.entryAdded",
+                json!({"entry": {"level": "error", "source": "network", "url": "https://made.up/v4/execute?key=secret",
+                    "text": "Failed to load resource: 404 (https://made.up/v4/execute?key=secret)"}}),
+            ),
+            event("Log.entryAdded", json!({"entry": {"level": "info", "text": "fine"}})),
+            event("Network.requestWillBeSent", json!({})),
+        ];
+        let lines = console(&events);
+        let short: Vec<(&str, &str, &str)> = lines.iter().map(|l| (l.level, l.source, l.text.as_str())).collect();
+        assert_eq!(
+            short,
+            [
+                ("error", "console", "boom 4 Error: deep"),
+                ("warning", "console", "slow"),
+                ("error", "exception", "TypeError: x is undefined"),
+                // A query ends its address: what followed it goes too.
+                ("error", "browser", "Failed to load resource: 404 (https://made.up/v4/execute"),
+            ]
+        );
+        // No query or fragment anywhere; lines count from 1.
+        assert_eq!((lines[0].url.as_deref(), lines[0].line), (Some("https://made.up/app.js"), Some(10)));
+        assert_eq!(lines[2].url.as_deref(), Some("https://made.up/app.js"));
+        assert!(!serde_json::to_string(&lines).unwrap().contains("secret"));
+        // Every address in a text, a stack's frames too, loses its sign-in, query and fragment.
+        let stack =
+            "TypeError: x\n    at f (https://made.up/a.js?key=secret:2:3)\n    at g (HTTP://user:pw@made.up:81/b.js:4)";
+        assert_eq!(
+            scrubbed(stack),
+            "TypeError: x\n    at f (https://made.up/a.js\n    at g (HTTP://made.up:81/b.js:4)"
+        );
+        // Any scheme; a `)` is a path's, not an end.
+        let others = "wss://made.up/s?t=secret blob:https://made.up/(x)?k=secret 'ftp://u:p@made.up/f#secret' a://";
+        assert_eq!(scrubbed(others), "wss://made.up/s blob:https://made.up/(x) 'ftp://made.up/f a://");
+        let line = |url: &str| {
+            console(&[event("Log.entryAdded", json!({"entry": {"level": "error", "text": "x", "url": url}}))])
+        };
+        assert_eq!(line("wss://made.up/s?t=secret")[0].url.as_deref(), Some("wss://made.up/s"));
+        assert_eq!(line("data:text/plain,a?b")[0].url.as_deref(), Some("data:text/plain,a"));
+        // An apostrophe is a path's: the query after it goes.
+        assert_eq!(scrubbed("at https://o'b:pw@made.up/O'Reilly?t=secret#x"), "at https://made.up/O'Reilly");
+        // Two addresses with no space between: each scrubbed.
+        let two = "'https://made.up/x','https://u:secret@made.up/y?k=secret'";
+        assert_eq!(scrubbed(two), "'https://made.up/x','https://made.up/y");
+        assert_eq!(scrubbed("https://made.up/a/://x?k=secret"), "https://made.up/a/://x");
+        let both = "https://made.up/a/://b,'https://u:secret@made.up/y?k=secret'";
+        assert_eq!(scrubbed(both), "https://made.up/a/://b,'https://made.up/y");
+        // In time order, whatever order the domains were sent again in: the newest kept.
+        let at = |method: &str, t: f64, text: &str| match method {
+            "Log.entryAdded" => event(method, json!({"entry": {"level": "error", "text": text, "timestamp": t}})),
+            _ => event(method, json!({"type": "error", "timestamp": t, "args": [{"type": "string", "value": text}]})),
+        };
+        let mut sent: Vec<_> =
+            (0..CONSOLE_LINES).map(|n| at("Runtime.consoleAPICalled", 10. + n as f64, "new")).collect();
+        sent.push(at("Log.entryAdded", 1., "old"));
+        let kept = console(&sent);
+        assert_eq!((kept.len(), kept.iter().any(|l| l.text == "old")), (CONSOLE_LINES, false));
+        // The last `CONSOLE_LINES`, each cut to `CONSOLE_TEXT`.
+        let many: Vec<_> = (0..CONSOLE_LINES + 5)
+            .map(|n| {
+                event(
+                    "Runtime.consoleAPICalled",
+                    json!({"type": "error", "args": [{"type": "string", "value": format!("{n}{}", "x".repeat(600))}]}),
+                )
+            })
+            .collect();
+        let kept = console(&many);
+        assert_eq!(kept.len(), CONSOLE_LINES);
+        assert!(kept[0].text.starts_with('5') && kept[0].text.chars().count() <= CONSOLE_TEXT + 1);
+    }
 
     fn node(id: &str, role: &str, name: &str, children: &[&str], parent: Option<&str>) -> CdpNode {
         let text = |t: &str| (!t.is_empty()).then(|| CdpValue { value: Some(Value::Text(t.into())) });
@@ -481,7 +862,7 @@ mod tests {
 
     #[test]
     fn a_task_sends_its_page_to_the_internet_and_this_mac_never_the_local_network() {
-        let go = |typed: &str| agent_address(typed, true).map(|(url, _)| url);
+        let go = |typed: &str| agent_address(typed, WebReach::Local).map(|(url, _)| url);
         assert_eq!(go("example.com/a"), Ok("https://example.com/a".into()));
         assert_eq!(go("https://172.32.0.1/"), Ok("https://172.32.0.1/".into()));
         assert_eq!(go("https://8.8.8.8/"), Ok("https://8.8.8.8/".into()));
@@ -520,18 +901,18 @@ mod tests {
             "http://[2001:0:4136:e378:8000:63bf:3fff:fdd2]/",
         ] {
             assert!(go(local).is_err(), "{local}");
-            assert!(agent_address(local, false).is_err(), "{local}");
+            assert!(agent_address(local, WebReach::Public).is_err(), "{local}");
         }
         // Read as a browser reads it, a name or no lookup at all.
         assert_eq!(
-            agent_address("example.com/a", true),
+            agent_address("example.com/a", WebReach::Local),
             Ok(("https://example.com/a".into(), Some("example.com".into())))
         );
-        assert_eq!(agent_address("https://8.8.8.8/", true).map(|(_, lookup)| lookup), Ok(None));
+        assert_eq!(agent_address("https://8.8.8.8/", WebReach::Local).map(|(_, lookup)| lookup), Ok(None));
     }
 
     #[test]
-    fn this_mac_is_a_tasks_by_default_and_never_with_the_setting_off() {
+    fn this_mac_is_a_tasks_by_default_and_never_at_reach_public() {
         for mac in [
             "localhost:3000",
             "https://localhost:5175/",
@@ -546,37 +927,101 @@ mod tests {
             "http://0x7f000001/",
             "http://127.0.0.1./",
         ] {
-            assert_eq!(agent_address(mac, true).map(|(_, lookup)| lookup), Ok(None), "{mac}");
-            assert_eq!(agent_address(mac, false), Err(NOT_INTERNET), "{mac}");
+            assert_eq!(agent_address(mac, WebReach::Local).map(|(_, lookup)| lookup), Ok(None), "{mac}");
+            assert_eq!(agent_address(mac, WebReach::Public), Err(NOT_INTERNET), "{mac}");
         }
-        assert_eq!(agent_address("http://10.0.0.1/", true), Err(NOT_LOOPBACK));
+        assert_eq!(agent_address("http://10.0.0.1/", WebReach::Local), Err(NOT_LOOPBACK));
     }
 
     #[test]
     fn a_name_goes_only_where_every_address_it_looked_up_may() {
         let ips = |list: &[&str]| list.iter().map(|ip| ip.parse().unwrap()).collect::<Vec<std::net::IpAddr>>();
-        assert_eq!(agent_resolved(&ips(&["93.184.215.14", "2606:2800::1"]), true), Ok(()));
-        assert_eq!(agent_resolved(&ips(&["127.0.0.1", "::1"]), true), Ok(()));
-        assert_eq!(agent_resolved(&ips(&["127.0.0.1"]), false), Err(NOT_INTERNET));
+        assert_eq!(agent_resolved(&ips(&["93.184.215.14", "2606:2800::1"]), WebReach::Local), Ok(()));
+        assert_eq!(agent_resolved(&ips(&["127.0.0.1", "::1"]), WebReach::Local), Ok(()));
+        assert_eq!(agent_resolved(&ips(&["127.0.0.1"]), WebReach::Public), Err(NOT_INTERNET));
         // A public name rebinding to the local network, wholly or in part.
         for local in [
             &["10.0.0.1"][..],
             &["192.168.1.1"],
             &["172.16.0.1"],
-            &["169.254.169.254"],
-            &["0.0.0.0"],
             &["198.18.0.1"],
-            &["224.0.0.1"],
-            &["64:ff9b:0:a00:1::"],
-            &["64:ff9b:1:a00:1::"],
             &["fd00::1"],
             &["::ffff:10.0.0.1"],
             &["93.184.215.14", "10.0.0.1"],
         ] {
-            assert_eq!(agent_resolved(&ips(local), true), Err(NOT_LOOPBACK), "{local:?}");
-            assert_eq!(agent_resolved(&ips(local), false), Err(NOT_INTERNET), "{local:?}");
+            assert_eq!(agent_resolved(&ips(local), WebReach::Local), Err(NOT_LOOPBACK), "{local:?}");
+            assert_eq!(agent_resolved(&ips(local), WebReach::Public), Err(NOT_INTERNET), "{local:?}");
+            assert_eq!(agent_resolved(&ips(local), WebReach::Network), Ok(()), "{local:?}");
         }
-        assert!(agent_resolved(&[], true).is_err());
+        // NAT64 outside its `/96`: where its IPv4 sits cannot be read, refused at any reach.
+        for unread in [&["64:ff9b:0:a00:1::"][..], &["64:ff9b:1:a00:1::"]] {
+            assert_eq!(agent_resolved(&ips(unread), WebReach::Network), Err(UNREAD), "{unread:?}");
+        }
+        assert!(agent_resolved(&[], WebReach::Network).is_err());
+    }
+
+    /// At reach `network` the local network goes too; a host that cannot be read, and an address no
+    /// task may reach, never do.
+    #[test]
+    fn at_reach_network_the_local_network_goes_and_an_unread_host_never() {
+        for lan in [
+            "http://10.0.0.1/admin",
+            "http://192.168.64.2:8080/",
+            "http://172.20.0.5",
+            "http://[fd00::1]/",
+            "http://printer.local/",
+            "http://intranet/",
+            "http://[fe80::1]/",
+            "http://localhost:5174/",
+        ] {
+            assert!(agent_address(lan, WebReach::Network).is_ok(), "{lan}");
+        }
+        // A name is looked up at every reach: an answer no task may reach is refused there too.
+        assert_eq!(agent_address("example.com", WebReach::Network).map(|(_, l)| l), Ok(Some("example.com".into())));
+        assert_eq!(agent_address("printer.local", WebReach::Network).map(|(_, l)| l), Ok(Some("printer.local".into())));
+        let ips = |list: &[&str]| list.iter().map(|ip| ip.parse().unwrap()).collect::<Vec<std::net::IpAddr>>();
+        assert_eq!(agent_resolved(&ips(&["10.0.0.1", "93.184.215.14"]), WebReach::Network), Ok(()));
+        for never in [
+            "0.0.0.0",
+            "0.1.2.3",
+            "224.0.0.1",
+            "255.255.255.255",
+            "169.254.169.254",
+            "::",
+            "ff02::1",
+            "fd00:ec2::254",
+            "::ffff:169.254.169.254",
+            "::ffff:0.0.0.0",
+            "::169.254.169.254",
+            "64:ff9b::a9fe:a9fe",
+            "2002:a9fe:a9fe::",
+            "2002:e000:1::",
+        ] {
+            assert_eq!(agent_resolved(&ips(&[never]), WebReach::Network), Err(NEVER), "{never}");
+        }
+        for never in [
+            "http://0.0.0.0:8080/",
+            "http://169.254.169.254/latest/meta-data",
+            "http://[ff02::1]/",
+            "http://[::]/",
+            "http://224.0.0.1/",
+            "http://[::ffff:169.254.169.254]/",
+            "http://[::169.254.169.254]/",
+            "http://[2002:a9fe:a9fe::]/",
+        ] {
+            assert_eq!(agent_address(never, WebReach::Network), Err(NEVER), "{never}");
+        }
+        assert!(agent_address("http://169.254.1.1/", WebReach::Network).is_ok(), "link-local, not metadata");
+        assert!(agent_address("http://[::1]/", WebReach::Local).is_ok(), "::1 stays this Mac");
+        for unread in [
+            "http://１２７．０．０．１/",
+            "http://127.0.0.1\u{ad}/",
+            "http://[64:ff9b:0:a00:1::]/",
+            "http://1.2.3.4.5/",
+        ] {
+            assert!(agent_address(unread, WebReach::Network).is_err(), "{unread}");
+        }
+        assert_eq!(agent_address("http://999.1.1.1/", WebReach::Network), Err(UNREAD));
     }
 
     #[test]

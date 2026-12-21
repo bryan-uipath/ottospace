@@ -1595,6 +1595,7 @@ mod tests {
         m.update(add.sent_by(Origin::Socket));
         let task = m.tasks.list.last().map(|task| task.id).unwrap_or_default();
         m.update(Action::SpaceOpen { space: crate::model::Owner::Task { id: task } });
+        m.update(Action::ComposeEscape);
         m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
         m.update(Action::LinkOpen { url: "https://example.com/a".into(), pane: None, browser: false });
         let level = |m: &Model| {
@@ -1976,10 +1977,13 @@ mod tests {
         let assign = Default::default();
         m.update(Action::TaskAdd { title: "fix zoom".into(), priority: 3, state: State::Running, tab: None, assign });
         m.update(Action::SpaceOpen { space: Owner::Task { id: 1 } });
+        // The box its empty space opened put aside.
+        m.update(Action::ComposeEscape);
         let picked = open(&mut m, slack(7, "general"));
         assert_eq!(m.agent.level(picked), Level::Act, "the default");
         mark(&mut m, MarkOf::Tab(None), &[]);
         m.update(Action::CloseTab { index: None });
+        m.update(Action::ComposeEscape);
         let into = go(&mut m, "fix zoom").iter().find_map(|effect| match effect {
             Effect::HostWindow { into: Some(pane), .. } => Some(*pane),
             _ => None,
@@ -1999,6 +2003,8 @@ mod tests {
         let assign = Default::default();
         m.update(Action::TaskAdd { title: "fix zoom".into(), priority: 3, state: State::Running, tab: None, assign });
         m.update(Action::SpaceOpen { space: Owner::Task { id: 1 } });
+        // The box its empty space opened put aside.
+        m.update(Action::ComposeEscape);
         let slack = open(&mut m, slack(7, "general"));
         let mail =
             Kind::App { window: 8, title: "Inbox".into(), bundle: Some("com.apple.mail".into()), name: "Mail".into() };
@@ -2032,6 +2038,8 @@ mod tests {
         let assign = Default::default();
         m.update(Action::TaskAdd { title: "fix zoom".into(), priority: 3, state: State::Running, tab: None, assign });
         m.update(Action::SpaceOpen { space: Owner::Task { id: 1 } });
+        // The box its empty space opened put aside.
+        m.update(Action::ComposeEscape);
         let mail = |window: u32, title: &str| Kind::App {
             window,
             title: title.into(),
@@ -2053,6 +2061,7 @@ mod tests {
         assert_eq!((kept("Private"), kept("Work")), (Some(serde_json::json!({ "level": "off" })), None));
         // Reopened: a title is only a hint (either window may fill either pane), so both are Off (#820).
         m.update(Action::CloseTab { index: None });
+        m.update(Action::ComposeEscape);
         let into: Vec<(PaneId, String)> = (go(&mut m, "fix zoom").iter())
             .filter_map(|effect| match effect {
                 Effect::HostWindow { into: Some(pane), title, .. } => Some((*pane, title.clone())),
@@ -2077,15 +2086,20 @@ mod tests {
         let assign = Default::default();
         m.update(Action::TaskAdd { title: "fix zoom".into(), priority: 3, state: State::Running, tab: None, assign });
         m.update(Action::SpaceOpen { space: Owner::Task { id: 1 } });
+        // The box its empty space opened put aside.
+        m.update(Action::ComposeEscape);
         let picked = open(&mut m, slack(7, "general"));
         m.update(Action::AgentLevel { pane: Some(picked), level: Level::See });
         mark(&mut m, MarkOf::Tab(None), &[]);
         let rebuilt = |m: &mut Model| {
             m.update(Action::CloseTab { index: None });
+            m.update(Action::ComposeEscape);
             let into = go(m, "fix zoom").iter().find_map(|effect| match effect {
                 Effect::HostWindow { into: Some(pane), .. } => Some(*pane),
                 _ => None,
             });
+            // The box its waiting pane's tab opened put aside: the level is the user's.
+            m.update(Action::ComposeEscape);
             into.expect("the app pane waits for its window")
         };
         let mut pane = rebuilt(&mut m);
@@ -2139,6 +2153,7 @@ mod tests {
         let of = MarkOf::Pane(Some(shell));
         m.update(Action::MarkAdd { of, name: Some("notes".into()), key: Some('n'), uid: uid(), cwds: Vec::new() });
         m.update(Action::NewTab);
+        m.update(Action::ComposeEscape);
         m.update(Action::MarkPrefix);
         assert_eq!((m.mode(), m.keyboard_terminal()), (Mode::Mark, None));
         m.update(Action::MarkType { text: "N".into() });
@@ -2151,8 +2166,11 @@ mod tests {
         }
         // Out of the wait a letter is no jump.
         m.update(Action::NewTab);
+        m.update(Action::ComposeEscape);
         m.update(Action::MarkType { text: "n".into() });
         assert_eq!(m.active, 2);
+        // A pane under the box: centred over it, not at an empty place's foot.
+        open(&mut m, Kind::Terminal);
         // It starts from normal and list mode only: not over the picker, the box or the key reference.
         m.update(Action::ToggleKeys);
         m.update(Action::MarkPrefix);
@@ -2554,6 +2572,7 @@ mod tests {
         open(&mut m, Kind::Terminal);
         mark(&mut m, MarkOf::Pane(None), &[]);
         m.update(Action::NewTab);
+        m.update(Action::ComposeEscape);
         let go = || Action::MarkGo { mark: MarkRef::Place(0), axis: Right };
         assert_eq!(m.waits(&go()), None);
         let boxes = [

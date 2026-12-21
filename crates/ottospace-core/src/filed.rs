@@ -1153,6 +1153,8 @@ pub(crate) mod tests {
         assert_eq!(filed.recent.len(), 2);
     }
 
+    /// Unix paths: this Mac's checkouts.
+    #[cfg(unix)]
     #[test]
     fn what_a_filing_may_hold() {
         let filed = Filed::default();

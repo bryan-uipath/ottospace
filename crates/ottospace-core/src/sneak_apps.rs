@@ -428,7 +428,8 @@ mod tests {
         use crate::layout::Axis;
         use crate::model::{Action, Effect, Kind, Model, Origin};
         let mut m = Model::default();
-        m.update(Action::Split { axis: Axis::Right, kind: Kind::Empty });
+        // Not the user's: no box opens at the empty pane.
+        m.update(Action::Split { axis: Axis::Right, kind: Kind::Empty }.sent_by(Origin::System));
         let pane = m.focused.expect("a pane");
         m.update(Action::Sneak { targets: vec![own("pane:1", 0.)] });
         // Another pane's window is not read.

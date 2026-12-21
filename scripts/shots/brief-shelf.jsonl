@@ -1,0 +1,31 @@
+# A task's brief with the agent's proof (`task_evidence`): a before/after pair of the made-up
+# chart, the run's verdict, a page, a snippet; then folded (its glyphs, and the transcript's proof
+# rows, one per `task_evidence` call), then the after opened beside.
+{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_SUMMARIZE":"{ROOT}/summarize","OTTOSPACE_TASK_SUMMARY":"{ROOT}/brief"}}
+{"write":"repos/app/README.md","text":"# App\n"}
+{"commit":"repos/app"}
+{"cmd":"split","kind":"empty"}
+{"section":"repos"}
+{"sleep_ms":2000}
+{"cmd":"task_new","line":"fix the made-up chart: its legend covers the bars"}
+{"cmd":"task_evidence","id":1,"path":"{ROOT}/before.png","kind":"screenshot","subject":"chart","role":"before","summary":"the legend over the bars"}
+{"cmd":"task_evidence","id":1,"path":"{ROOT}/after.png","kind":"screenshot","subject":"chart","role":"after","summary":"the legend in the free corner"}
+{"cmd":"task_evidence","id":1,"path":"{ROOT}/test.log","kind":"tests","summary":"cargo test"}
+{"cmd":"task_evidence","id":1,"path":"{ROOT}/diagram.html","kind":"html","subject":"legend layout","summary":"where the legend goes"}
+{"cmd":"task_evidence","id":1,"kind":"snippet","text":"let corner = free_corner(&bars, legend.size());\nlegend.place(corner);","summary":"the fix"}
+{"cmd":"section","section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"until":"drawer.native.chats.1.replies","len":1}
+{"until":"drawer.native.chats.1.summary.state","is":"ready"}
+{"sleep_ms":1500}
+{"print":"drawer.native.chats.1.summary.shelf"}
+{"shot":"brief"}
+{"click":"talk:brief-toggle"}
+{"sleep_ms":800}
+{"shot":"folded"}
+{"click":"talk:brief-toggle"}
+{"sleep_ms":800}
+{"click":"talk:proof:2"}
+{"sleep_ms":1500}
+{"shot":"opened"}

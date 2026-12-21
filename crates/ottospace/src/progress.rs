@@ -17,11 +17,6 @@ use crate::{Tooltip, Workspace, home};
 /// The segments' colours, in the bar's order: needs you, running, later, done.
 const SEGMENTS: [u32; 4] = [theme::SNEAK, theme::PRIMARY, 0x71717a, theme::PICK];
 
-/// An age as a card says it: `3h ago`, but `now`.
-fn ago(age: String) -> String {
-    if age == "now" { age } else { format!("{age} ago") }
-}
-
 /// A hover card's frame: its title, then a dot and its state. The task's, the session's and a pull request's.
 pub(crate) fn frame(title: String, color: u32, state: String) -> Div {
     frame_with(title, None, color, state)
@@ -142,8 +137,8 @@ impl Render for CardView {
             .when(!card.tags.is_empty(), |d| {
                 d.child(div().flex().flex_wrap().gap_1().children(card.tags.iter().map(chip)))
             })
-            .children(card.filed.clone().map(|age| fact("Filed", ago(age))))
-            .child(fact("Started", card.started.clone().map_or("not yet".into(), ago)))
+            .children(card.filed.clone().map(|age| fact("Filed", ottospace_core::tasks::ago(age))))
+            .child(fact("Started", card.started.clone().map_or("not yet".into(), ottospace_core::tasks::ago)))
             .child(fact("Agent time", card.agent_time.clone()))
             .child(fact("Workspace", card.workspace.clone()))
             .when(!card.tokens.is_empty(), |d| {
@@ -198,7 +193,7 @@ impl Render for SessionCard {
             .child(fact("Repository", row.name.clone()))
             .child(fact("Runner", row.runner.clone()))
             .children(row.model.clone().map(|model| fact("Model", model)))
-            .children(row.age.clone().map(|age| fact("Last active", ago(age))))
+            .children(row.age.clone().map(|age| fact("Last active", ottospace_core::tasks::ago(age))))
             .children(row.pane.map(|pane| fact("Runs in", format!("pane {pane}"))))
     }
 }
@@ -417,7 +412,7 @@ pub fn snapshot(workspace: &Workspace) -> serde_json::Value {
         .tasks
         .list
         .iter()
-        // The listed tasks, those snoozed for a time (under Snoozed) too.
+        // The listed tasks, those snoozed for a time (under Later) too.
         .filter(|task| task.group().is_some() || (task.snoozed_until().is_some() && task.undone()))
         .filter_map(|task| Some((task.id.to_string(), serde_json::json!(model.card(task.id, now)?))))
         .collect();

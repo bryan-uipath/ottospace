@@ -86,6 +86,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
       decisions: null,
       focus_edit: null,
       zoom: null,
+      recordings: {},
     },
     bounds: {},
     frames: {},
@@ -175,9 +176,8 @@ function replyWith(overlay: unknown): Record<string, unknown> {
     skills_bar: { on: false, workspace: false, rows: [] },
     history_bar: { on: false, rows: [] },
     history_usage: null,
-    agents_bar: { on: false, rows: [] },
+    agents_bar: { rows: [] },
     changes_bar: {
-      on: false,
       checkout: false,
       pr: false,
       branch: null,
@@ -216,6 +216,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
     listen_rects: null,
     dictate_rects: null,
     offer_rects: null,
+    act_rects: null,
     ax_mode_rects: null,
     curtain_covers: null,
     curtain_guard: null,
@@ -301,7 +302,13 @@ function replyWith(overlay: unknown): Record<string, unknown> {
           editing: false,
           queued: 2,
           send_now: true,
-          brief: { state: "ready", open: false, needs: true },
+          brief: {
+            state: "ready",
+            open: false,
+            needs: true,
+            shelf: { tiles: [{ n: 2, before: 1, kind: "screenshot", failing: false }], snippet: null, stale: 1 },
+          },
+          handoff: null,
           ghost: false,
           unread: null,
           unread_open: false,
@@ -320,9 +327,11 @@ function replyWith(overlay: unknown): Record<string, unknown> {
         card: { ticket: 4, icon: "shell", allowable: false, cut: true, expanded: false, diff: false, claim: true, why: false, more: 1, note: { chars: 3, keys: true }, rect: [900, 700, 400, 200] },
         ask: { ticket: 5, tabs: 2, answered: 1, tab: 1, review: false, multi: true, rows: 4, cursor: 3, picked: [0, 3], rec: null, missing: 0, other: { chars: 5, keys: true }, submit: "Next", more: 0, rect: null },
         menu: { rows: 4, on: 1, next: 3, selected: null, turn: true },
+        dispatched: { state: "held", open: true, held: true, outcome: false, lines: [{ trust: "held", state: "held" }] },
+        dispatch_note: { undo: "Undo" },
       },
       kept_pages: [],
-      task_box_page: { on: true, ready: true, rows: null, foot: null, selection: false, controls: 0, echo: null, frames: null, head: null, card: null, ask: null, menu: null, shown: false, native_height: null },
+      task_box_page: { on: true, ready: true, rows: null, foot: null, selection: false, controls: 0, echo: null, frames: null, head: null, card: null, ask: null, menu: null, dispatched: null, dispatch_note: null, shown: false, native_height: null },
       agents: { "1": { model: "claude", ended: false, cols: 60, rows: 45, lines: ["fake claude ready"] } },
       // A native conversation: its shape, never its text.
       native: {
@@ -392,6 +401,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
             },
             working: { verb: "Pondering…", shimmer: false, tokens: 4200 },
             summary: null,
+            handoff: null,
             btw: { offered: true, open: true, keys: false, asked: 2, answered: 1, synthetic: 0, failed: 0, waiting: true },
             asked_tags: 1,
             context: { items: 3, via: "server", tools: 7, briefed: false, folder: true, open: false },
@@ -406,8 +416,10 @@ function replyWith(overlay: unknown): Record<string, unknown> {
         snooze: true,
         restart: false,
         unset: false,
+        resume: null,
+        resuming: null,
         tip: "I'm done: stop the agent, finish the task (⌘↵)",
-        rects: { done: [44, 0, 50, 20], snooze: [0, 0, 40, 20], offer_restart: null },
+        rects: { done: [44, 0, 50, 20], snooze: [0, 0, 40, 20], offer_restart: null, offer_resume: null, offer_resume_cancel: null },
       },
     },
     frame: { number: 3, seq: 2, drawn: 2, waited_ms: 0, window: 41 },
@@ -470,9 +482,9 @@ test("the field of each owner parses", () => {
 test("a web pane parses: never a URL", () => {
   const reply = replyWith(null);
   const state = reply.state as Record<string, unknown>;
-  const parsed = snapshot({ ...reply, state: { ...state, features: ["routines", "place_box", "side_questions"], panes: [{ id: 1, kind: { type: "web" } }] } });
+  const parsed = snapshot({ ...reply, state: { ...state, features: ["whisper", "side_questions"], panes: [{ id: 1, kind: { type: "web" } }] } });
   assert.deepEqual(parsed.state.panes[0]?.kind, { type: "web" });
-  assert.deepEqual(parsed.state.features, ["routines", "place_box", "side_questions"]);
+  assert.deepEqual(parsed.state.features, ["whisper", "side_questions"]);
 });
 
 test("an inspector pane parses: the pane it reads", () => {
@@ -502,12 +514,12 @@ test("a conversation pane parses: whose it is", () => {
   assert.deepEqual(parsed.state.panes.map((p) => p.kind), panes.map((p) => p.kind));
 });
 
-test("task_names parses as a flag, and a task's name as its row's words", () => {
+test("whisper parses as a flag, and a task's name as its row's words", () => {
   const reply = replyWith(null);
   const state = reply.state as Record<string, unknown>;
   const task = { id: 1, title: "hi, can you help me with the made-up thing", state: "needs_you", priority: 3, dismissed: false, project: null, repo: null, agent: null, paths: [], resolved: [], skills: [], created: null, session: null, refs: [], title_generated: false, materials: [], name: "Made-up thing" };
-  const parsed = snapshot({ ...reply, state: { ...state, features: ["task_names"], tasks: { ...(state.tasks as object), list: [task] } } });
-  assert.deepEqual(parsed.state.features, ["task_names"]);
+  const parsed = snapshot({ ...reply, state: { ...state, features: ["whisper"], tasks: { ...(state.tasks as object), list: [task] } } });
+  assert.deepEqual(parsed.state.features, ["whisper"]);
   assert.equal(parsed.state.tasks.list[0]?.name, "Made-up thing");
 });
 

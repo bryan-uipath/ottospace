@@ -208,9 +208,9 @@ app holds it: the read never asks it. Unknown task: `404`.
 | Field | Type | Meaning |
 |---|---|---|
 | `task`, `title` | | The task and its title as typed |
-| `name` | string or null | A few words for a long title (`task_names` flag). Null: not named |
+| `name` | string or null | A few words for a long title (`summarize.task_names`). Null: not named |
 | `needs` | string or null | What its agent's last reply needs from the user, one line, while it needs you |
-| `summary` | object or null | Its brief's row (`task_summaries` flag), while it needs you for a reply |
+| `summary` | object or null | Its brief's row (`summarize.task_summaries`), while it needs you for a reply |
 | `summary.state` | string | `pending` (asked, or about to be), `ready`, `failed` (none will come) |
 | `summary.brief` | object or null | `status`, `next`, `needs_you` (string or null), `artifacts[]`, `reply` (string or null), `choices[]`, `recommended` (number or null). While `pending`, the previous reply's, if any |
 | `summary.brief.artifacts[]` | | `kind` (`pr`, `issue`, `ticket`, `url`), `label` (`#712`), `url` (null: a host not allowed, or a stale brief: shown as text) |
@@ -342,7 +342,7 @@ untrusted data. Its decision is checked on the Mac before
 anything is done; a refused one is `none`. Moves `tasks` and `conversation/<task>` as the write it
 does.
 
-The router is started for each say (about 4 s). With the `say_warm` flag a say with no tools (a
+A router started for a say takes about 4 s. A say with no tools (a
 device without control, or a preview) goes to one process kept between says, the dispatcher's
 model with no tools (about 0.5 s a say after the first); a say with tools starts its own, its job
 its own session. The kept one remembers the says before it, their

@@ -1,4 +1,4 @@
-# Native chat after a turn the account's usage limit refused: "Hit a usage limit · Try another account"
+# Native chat after a turn the account's usage limit refused: "Hit a usage limit · Resume at … · Try another account"
 # under it; Snooze and ✓ Done are the header's. Then `account_switch` taken out: the line says how to set it.
 {"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin"}}
 {"cmd":"split","kind":"empty"}

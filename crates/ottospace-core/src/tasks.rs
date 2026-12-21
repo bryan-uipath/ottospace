@@ -99,8 +99,8 @@ pub const CLEAR_USERS: &str = "only the user clears a done task from the list";
 pub enum Heading {
     NeedsYou,
     Running,
-    /// Snoozed by the user: back under Needs you at its time, or at its agent's next news.
-    Snoozed,
+    /// What waits: captured, on hold, or snoozed by the user (back under Needs you at its time,
+    /// or at its agent's next news).
     Later,
     /// Done since the local day began, under the active ones.
     DoneToday,
@@ -115,7 +115,6 @@ impl Heading {
         match self {
             Heading::NeedsYou => Group::NeedsYou.title(),
             Heading::Running => Group::Running.title(),
-            Heading::Snoozed => "Snoozed",
             Heading::Later => "Later",
             Heading::DoneToday => "Done today",
             Heading::Done => Group::Done.title(),
@@ -221,19 +220,17 @@ pub fn fact(task: &Task, group: Group, now: u64) -> Option<String> {
     since.map(|at| age(at, now))
 }
 
-/// A snoozed row's fact: when it is back. `until` its time (ms since 1970), `in 52m`; none: at
-/// its agent's next news (its turn ends, it asks, it exits).
-pub(crate) fn back(until: Option<u64>, now: u64) -> String {
-    let Some(until) = until else { return "on reply".into() };
+/// When a snoozed row is back: `until` its time (ms since 1970), `in 52m`.
+pub(crate) fn back(until: u64, now: u64) -> String {
     // As `age`, its minutes rounded up: a minute left says `in 1m`, never `in now`.
     format!("in {}", age(0, until.saturating_sub(now).max(1).saturating_add(59_999)))
 }
 
-/// A snoozed row's fact under Later (`later`): `back in 52m`, or `when it needs you` (snoozed in
+/// A snoozed row's fact under Later: `back in 52m`, or `when it needs you` (snoozed in
 /// its header, back at its agent's news).
 pub(crate) fn when(until: Option<u64>, now: u64) -> String {
     match until {
-        Some(_) => format!("back {}", back(until, now)),
+        Some(until) => format!("back {}", back(until, now)),
         None => "when it needs you".into(),
     }
 }
@@ -305,7 +302,7 @@ impl Segments {
                 Heading::NeedsYou => s.needs_you += 1,
                 Heading::Running => s.running += 1,
                 Heading::Done | Heading::DoneToday | Heading::Dispatcher => s.done += 1,
-                Heading::Snoozed | Heading::Later | Heading::Sessions => s.later += 1,
+                Heading::Later | Heading::Sessions => s.later += 1,
             }
         }
         s
@@ -373,6 +370,11 @@ pub fn age(then: u64, now: u64) -> String {
     }
 }
 
+/// An age as a card says it: `3h ago`, but `now`.
+pub fn ago(age: String) -> String {
+    if age == "now" { age } else { format!("{age} ago") }
+}
+
 /// A worktree made for a task (`Task::made`): of the repository at `repo`, on `branch`, at `path`
 /// (as git listed it), asked for at `asked`. `removed`: its Done removed it; the branch stays.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -406,7 +408,7 @@ pub struct Task {
     #[serde(default = "default_priority")]
     pub priority: u8,
     /// Off the person's plate until its When: snoozed (`Then::Back`), or filed to start by itself
-    /// (`Then::Start`, `later` flag). See `later`.
+    /// (`Then::Start`). See `later`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub later: Option<crate::later::Later>,
     /// A file's snooze from before snoozes were a Later, read once (`restore`), never written. Not
@@ -440,6 +442,13 @@ pub struct Task {
     /// a model pick rewrites `agent`. `None`: the worker's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub persona: Option<String>,
+    /// The worker it runs on (`workers` flag), the user's choice. `None`: this Mac.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<crate::workers::WorkerId>,
+    /// The folder it runs in on its worker, by the alias the worker grants, when this Mac lists no
+    /// repository of that name (`>name`). Else `repo`'s.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alias: Option<String>,
     /// Paths the task is about, from `/path` words, as typed.
     #[serde(default)]
     pub paths: Vec<String>,
@@ -485,12 +494,12 @@ pub struct Task {
     /// A reader of its brief is told so, and not that the user said it.
     #[serde(default)]
     pub title_generated: bool,
-    /// A few words for a title too long for its row (`task_names` flag), as the summarizer gave
+    /// A few words for a title too long for its row (`summarize.task_names`), as the summarizer gave
     /// them (`name_from`): drawn in place of the title on its row; its card keeps the title.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     /// The user chose its name (Rename on its row's menu; `name` none: its title): drawn with the
-    /// flag off too, never named over.
+    /// setting off too, never named over.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub renamed: bool,
     /// What was captured for it: each capture's file, as a path inside the materials folder,
@@ -995,6 +1004,13 @@ impl Tasks {
         (self.list, self.undo) = (tasks, None);
     }
 
+    /// Task `id`'s priority, kept in 1 to 9.
+    pub fn set_priority(&mut self, id: TaskId, priority: u8) {
+        if let Some(task) = self.list.iter_mut().find(|task| task.id == id) {
+            task.priority = priority.clamp(1, 9);
+        }
+    }
+
     pub fn add(&mut self, title: String, priority: u8, state: State) -> TaskId {
         self.next_id += 1;
         let priority = priority.clamp(1, 9);
@@ -1014,6 +1030,8 @@ impl Tasks {
             worktree: None,
             agent,
             persona: None,
+            machine: None,
+            alias: None,
             paths,
             resolved,
             skills,
@@ -1064,6 +1082,13 @@ impl Tasks {
         }
     }
 
+    /// The dispatcher's (an ask moved into it), not yet done: listed under Dispatcher.
+    pub fn mark_dispatched(&mut self, id: TaskId) {
+        if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
+            task.dispatched = true;
+        }
+    }
+
     pub fn set_agent_draft(&mut self, id: TaskId, name: String) {
         if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
             task.agent_draft = Some(name);
@@ -1077,11 +1102,12 @@ impl Tasks {
         }
     }
 
-    /// Its run's verdict: `critical` makes it P2, `immediate` P1.
+    /// Its run's verdict: `critical` raises it to P2, `immediate` to P1. Never lowers it: a
+    /// priority the user set stays over a later turn's verdict.
     pub fn set_verdict(&mut self, id: TaskId, verdict: crate::routines::Verdict) {
         let Some(task) = self.list.iter_mut().find(|t| t.id == id) else { return };
         match verdict.level {
-            crate::routines::Level::Critical => task.priority = 2,
+            crate::routines::Level::Critical => task.priority = task.priority.min(2),
             crate::routines::Level::Immediate => task.priority = 1,
             _ => {}
         }
@@ -1196,6 +1222,19 @@ impl Tasks {
     pub fn set_agent(&mut self, id: TaskId, agent: String) {
         if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
             task.agent = Some(agent).filter(|agent| !agent.is_empty() && agent.chars().count() <= MAX_TAG);
+        }
+    }
+
+    /// The worker it runs on: `None`, this Mac.
+    pub fn set_machine(&mut self, id: TaskId, machine: Option<crate::workers::WorkerId>) {
+        if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
+            task.machine = machine;
+        }
+    }
+
+    pub fn set_alias(&mut self, id: TaskId, alias: Option<String>) {
+        if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
+            task.alias = alias;
         }
     }
 
@@ -1331,6 +1370,14 @@ impl Tasks {
         }
     }
 
+    /// A device's or the dispatcher's snooze taken back: woken only while it is still the one that
+    /// ends at `until`. No move of the user's, so their Undo stays theirs.
+    pub fn wake_unsaid(&mut self, id: TaskId, until: u64) {
+        if let Some(task) = self.list.iter_mut().find(|t| t.id == id).filter(|t| t.snoozed_until() == Some(until)) {
+            task.unsnooze();
+        }
+    }
+
     /// Pauses a task. Not one that is finished: there is nothing left to pause. Nor one on hold already.
     pub fn hold(&mut self, id: TaskId) {
         let open = |task: &&mut Task| !matches!(task.state, State::Done | State::Cleaned | State::Parked);
@@ -1462,12 +1509,11 @@ mod tests {
 
     #[test]
     fn back_says_when_a_snoozed_task_returns() {
-        let at = |until| back(Some(until), 0);
+        let at = |until| back(until, 0);
         assert_eq!(
             [at(1), at(60_000), at(3_000_000), at(3_600_000), at(90_000_000)],
             ["in 1m", "in 1m", "in 50m", "in 1h", "in 1d"]
         );
-        assert_eq!(back(None, 0), "on reply");
     }
 
     #[test]
@@ -1604,6 +1650,8 @@ mod tests {
             worktree: None,
             agent: None,
             persona: None,
+            machine: None,
+            alias: None,
             paths: Vec::new(),
             resolved: Vec::new(),
             skills: Vec::new(),
@@ -1750,6 +1798,22 @@ mod tests {
         let ages = [0, 59_999, minute, 59 * minute, 60 * minute, 23 * 60 * minute, 24 * 60 * minute, 9 * 1440 * minute];
         assert_eq!(ages.map(|ms| age(1_000, 1_000 + ms)), ["now", "now", "1m", "59m", "1h", "23h", "1d", "9d"]);
         assert_eq!(age(5_000, 1_000), "now", "a clock that went back");
+    }
+
+    #[test]
+    fn a_verdict_raises_priority_never_lowers_it() {
+        let mut tasks = Tasks::default();
+        let id = tasks.add("run".into(), 3, State::Running);
+        let critical = crate::routines::Verdict {
+            level: crate::routines::Level::Critical,
+            ..crate::routines::Verdict::unassessed()
+        };
+        tasks.set_verdict(id, critical.clone());
+        assert_eq!(tasks.get(id).map(|t| t.priority), Some(2));
+        // P1 set by the user: a later turn's `critical` keeps it.
+        tasks.set_priority(id, 1);
+        tasks.set_verdict(id, critical);
+        assert_eq!(tasks.get(id).map(|t| t.priority), Some(1));
     }
 
     #[test]

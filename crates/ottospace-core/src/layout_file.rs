@@ -964,11 +964,14 @@ mod tests {
         split(&mut m, Down, Kind::Terminal);
         m.update(Action::Resize { dir: Dir::Up });
         m.update(Action::NewTab);
+        // The box each empty place opens put aside: the next key is the user's.
+        m.update(Action::ComposeEscape);
         split(&mut m, Right, Kind::Terminal);
         let title = "alice: the plan".to_string();
         let slack = Kind::App { window: 9, title, bundle: Some("com.slack".into()), name: "Slack".into() };
         m.update(Action::Open { kind: slack, axis: Right, beside: None });
         m.update(Action::TaskTalk { id: 1 });
+        m.update(Action::ComposeEscape);
         m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
         m.update(Action::ToggleSection { section: Section::Tasks });
         m
@@ -1323,6 +1326,8 @@ mod tests {
         let mut m = Model::default();
         for at in 0..300 {
             m.update(Action::WorkbookNew { uid: format!("{at:016x}") });
+            // The box its empty workspace opened put aside.
+            m.update(Action::ComposeEscape);
             if at < 50 {
                 m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
                 // Not the user's: theirs closes it.
@@ -1342,15 +1347,19 @@ mod tests {
     fn too_many_tabs_keep_a_tab_of_each_workspace_and_the_one_on_show() {
         let mut m = Model::default();
         for at in 0..200 {
+            // The box each empty place opens put aside: the next key is the user's.
             m.update(Action::WorkbookNew { uid: format!("{at:016x}") });
+            m.update(Action::ComposeEscape);
             m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
             // The first one holds 101 tabs: 300 in all.
             for _ in 0..if at == 0 { 100 } else { 0 } {
                 m.update(Action::NewTab);
+                m.update(Action::ComposeEscape);
             }
             // The second one's last tab nests too deep to be written: its first is kept instead.
             if at == 1 {
                 m.update(Action::NewTab);
+                m.update(Action::ComposeEscape);
                 (0..55).for_each(|_| split(&mut m, Down, Kind::Terminal));
             }
         }

@@ -1,4 +1,4 @@
-# A task that needs you is briefed (`task_summaries`, with `task_names`, on in home/settings.json): one
+# A task that needs you is briefed (`summarize.task_summaries`, with `task_names`, on by default): one
 # call of the brief's stand-in; its needs is the row's line, not the needs summarizer's. It comes
 # open: next, needs, a checked link and a ticket as text, Copy and ↻. Then folded by a click on its row.
 {"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_SUMMARIZE":"{ROOT}/summarize","OTTOSPACE_TASK_SUMMARY":"{ROOT}/brief"}}

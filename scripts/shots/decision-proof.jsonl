@@ -1,0 +1,22 @@
+# A task's question carrying its proof (`task_decision`'s `proof`): the made-up chart before and
+# after as one tile, and a page of the two places for its legend, above its choices; then the
+# page opened beside by the user's click. Its pass: the stand-in `claude`'s (`FAKE_SAY_PASS`).
+{"env":{"FAKE_SAY_PASS":"1"}}
+{"write":"repos/app/README.md","text":"# App\n"}
+{"commit":"repos/app"}
+{"cmd":"split","kind":"empty"}
+{"cmd":"task_new","line":"fix the made-up chart: its legend covers the bars >app"}
+{"section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"keep_file":"agent-record/pass","as":"PASS"}
+{"cmd":"task_evidence","pass":"{PASS}","path":"{ROOT}/inside.png","kind":"screenshot","subject":"chart","role":"before","summary":"the legend over the bars"}
+{"cmd":"task_evidence","pass":"{PASS}","path":"{ROOT}/outside.png","kind":"screenshot","subject":"chart","role":"after","summary":"the legend under the plot"}
+{"cmd":"task_evidence","pass":"{PASS}","path":"{ROOT}/layouts.html","kind":"html","subject":"legend placement","summary":"two places for the legend"}
+{"ask":{"cmd":"task_decision","pass":"{PASS}","question":"Move the legend under the plot?","why":"In the corner it covers bars on small screens","recommend":"Under the plot","options":["Under the plot","Keep it in the free corner"],"proof":[3,2]}}
+{"until":"drawer.native.chats.1.transcript.cards","len":1}
+{"settle":800}
+{"shot":"card"}
+{"click":"talk:card-proof:3"}
+{"sleep_ms":1500}
+{"shot":"opened"}

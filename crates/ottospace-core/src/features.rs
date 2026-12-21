@@ -29,61 +29,37 @@ impl Stage {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Feature {
-    Routines,
-    PlaceBox,
-    AxMode,
-    CommentAnywhere,
-    TaskNames,
     PaneTabs,
-    TaskSummaries,
-    Skills,
-    SuggestedReply,
-    Changes,
-    DiffComments,
     SideQuestions,
     Whisper,
-    Parakeet,
     Remote,
-    Agents,
-    Later,
-    SayWarm,
     DesktopTools,
     Awake,
     CookieImport,
     Ask,
-    History,
-    Curtain,
     NativeEditing,
+    WebDevtools,
+    Editor,
+    Workers,
+    GhostCursor,
     ChangeDots,
 }
 
 /// Every flag, in the order the docs and the palette list them.
-pub const ALL: [Feature; 26] = [
-    Feature::Routines,
-    Feature::PlaceBox,
-    Feature::AxMode,
-    Feature::CommentAnywhere,
-    Feature::TaskNames,
+pub const ALL: [Feature; 14] = [
     Feature::PaneTabs,
-    Feature::TaskSummaries,
-    Feature::Skills,
-    Feature::SuggestedReply,
-    Feature::Changes,
-    Feature::DiffComments,
     Feature::SideQuestions,
     Feature::Whisper,
-    Feature::Parakeet,
     Feature::Remote,
-    Feature::Agents,
-    Feature::Later,
-    Feature::SayWarm,
     Feature::DesktopTools,
     Feature::Awake,
     Feature::CookieImport,
     Feature::Ask,
-    Feature::History,
-    Feature::Curtain,
     Feature::NativeEditing,
+    Feature::WebDevtools,
+    Feature::Editor,
+    Feature::Workers,
+    Feature::GhostCursor,
     Feature::ChangeDots,
 ];
 
@@ -112,6 +88,22 @@ pub const RETIRED: &[&str] = &[
     "city_kinds",
     "city_goto",
     "web_conversation",
+    "comment_anywhere",
+    "routines",
+    "skills",
+    "ax_mode",
+    "diff_comments",
+    "changes",
+    "say_warm",
+    "parakeet",
+    "agents",
+    "later",
+    "history",
+    "curtain",
+    "place_box",
+    "task_names",
+    "task_summaries",
+    "suggested_reply",
 ];
 
 /// Flags of removed features: a setting of one is ignored, never said. e.g. `apps_section`.
@@ -120,35 +112,26 @@ pub const ORPHANED: &[&str] = &["apps_section"];
 /// Of `RETIRED`, the flags whose feature was removed.
 const REMOVED: &[&str] = &["multi_monitor"];
 
+/// Of `RETIRED`, the flags that are settings now, under `summarize`; until it names one, the flag holds (`settings::Briefing::of`).
+const SETTINGS: &[&str] = &["task_names", "task_summaries", "suggested_reply"];
+
 impl Feature {
     /// Its key under `features` in `settings.json`.
     pub fn name(self) -> &'static str {
         match self {
-            Feature::Routines => "routines",
-            Feature::PlaceBox => "place_box",
-            Feature::AxMode => "ax_mode",
-            Feature::CommentAnywhere => "comment_anywhere",
-            Feature::TaskNames => "task_names",
             Feature::PaneTabs => "pane_tabs",
-            Feature::TaskSummaries => "task_summaries",
-            Feature::Skills => "skills",
-            Feature::Agents => "agents",
-            Feature::SuggestedReply => "suggested_reply",
-            Feature::Changes => "changes",
-            Feature::DiffComments => "diff_comments",
             Feature::SideQuestions => "side_questions",
             Feature::Whisper => "whisper",
-            Feature::Parakeet => "parakeet",
             Feature::Remote => "remote",
-            Feature::Later => "later",
-            Feature::SayWarm => "say_warm",
             Feature::DesktopTools => "desktop_tools",
             Feature::Awake => "awake",
             Feature::CookieImport => "cookie_import",
             Feature::Ask => "ask",
-            Feature::History => "history",
             Feature::NativeEditing => "native_editing",
-            Feature::Curtain => "curtain",
+            Feature::WebDevtools => "web_devtools",
+            Feature::Editor => "editor",
+            Feature::Workers => "workers",
+            Feature::GhostCursor => "ghost_cursor",
             Feature::ChangeDots => "change_dots",
         }
     }
@@ -157,30 +140,18 @@ impl Feature {
         match self {
             Feature::SideQuestions
             | Feature::Whisper
-            | Feature::Parakeet
             | Feature::Remote
-            | Feature::Agents
-            | Feature::Later
-            | Feature::SayWarm
             | Feature::DesktopTools
             | Feature::Awake
             | Feature::CookieImport
             | Feature::Ask
-            | Feature::History
-            | Feature::Curtain
             | Feature::NativeEditing
+            | Feature::WebDevtools
+            | Feature::Editor
+            | Feature::Workers
+            | Feature::GhostCursor
             | Feature::ChangeDots => Stage::Experimental,
-            Feature::Routines
-            | Feature::PlaceBox
-            | Feature::AxMode
-            | Feature::CommentAnywhere
-            | Feature::TaskNames
-            | Feature::PaneTabs
-            | Feature::TaskSummaries
-            | Feature::Skills
-            | Feature::SuggestedReply
-            | Feature::Changes
-            | Feature::DiffComments => Stage::Preview,
+            Feature::PaneTabs => Stage::Preview,
         }
     }
 
@@ -189,34 +160,22 @@ impl Feature {
         self.stage() == Stage::Preview
     }
 
-    /// Its name as the palette shows it, e.g. "Fuller accessibility trees" for `ax_mode`.
+    /// Its name as the palette shows it, e.g. "Whisper speech to text" for `whisper`.
     pub fn title(self) -> &'static str {
         match self {
-            Feature::Routines => "Routines",
-            Feature::PlaceBox => "New task in an empty place",
-            Feature::AxMode => "Fuller accessibility trees",
-            Feature::CommentAnywhere => "Comment anywhere",
-            Feature::TaskNames => "Short task names",
             Feature::PaneTabs => "Tabs in panes",
-            Feature::TaskSummaries => "Task summaries",
-            Feature::Skills => "Skills",
-            Feature::Agents => "Agents",
-            Feature::SuggestedReply => "Suggested reply",
-            Feature::Changes => "Changes",
-            Feature::DiffComments => "Diff comments",
             Feature::SideQuestions => "Side questions (btw)",
             Feature::Whisper => "Whisper speech to text",
-            Feature::Parakeet => "Parakeet speech to text",
             Feature::Remote => "Remote devices (dev transport)",
-            Feature::Later => "Later, with a When",
-            Feature::SayWarm => "Say's router kept running",
             Feature::DesktopTools => "Desktop tools: agents arrange the desktop's windows",
             Feature::Awake => "Stay awake",
             Feature::CookieImport => "Import sign-ins from Chrome",
             Feature::Ask => "Ask: quick asks from any app",
-            Feature::History => "History",
             Feature::NativeEditing => "Native editing",
-            Feature::Curtain => "The Curtain",
+            Feature::WebDevtools => "Web DevTools for agents",
+            Feature::Editor => "Editor",
+            Feature::Workers => "Remote workers",
+            Feature::GhostCursor => "Ghost cursor",
             Feature::ChangeDots => "Change dots in the city",
         }
     }
@@ -229,41 +188,8 @@ impl Feature {
     /// What it does, after its title: no name, no key.
     pub fn description(self) -> &'static str {
         match self {
-            Feature::Routines => {
-                "Routine files (ottobot's format) in ~/.ottospace/routines, on the left rail with their next fire; ▶ runs one now as a task, ○ arms one to fire by itself"
-            }
-            Feature::PlaceBox => {
-                "An empty tab keeps the new-task box at its foot, open and typing when you arrive; Esc puts it aside"
-            }
-            Feature::AxMode => {
-                "While you are in sneak mode on an Electron or Chromium app's pane, ottospace asks the app for its full accessibility tree, and turns it off after"
-            }
-            Feature::CommentAnywhere => {
-                "Pick a block of any window on screen by its accessibility tree (the top bar's comment button), and file it as a task, or add it to a conversation's message (its composer's comment button)"
-            }
-            Feature::TaskNames => {
-                "A task whose title is too long for its row is named in a few words by your claude (the briefer: agents/briefer.md, else summarize.model, haiku by default), its card keeps the title; a task that needs you says what under its row, from its agent's last reply"
-            }
             Feature::PaneTabs => {
                 "Each pane holds tabs of its own, one shown at a time: the new-tab key opens one in the focused pane, the tab keys step through its tabs"
-            }
-            Feature::TaskSummaries => {
-                "When a task's agent ends its turn and waits for you, your claude (the briefer, as for names) reads its title, its last exchanges and its pull request into a brief: where it is and what is next, in a row under its chat; what it needs from you, its row's line; and its links. A new brief comes open, a click on its row folds it: its links (on GitHub or summarize.hosts) open in a web pane, in the browser with Command held, Copy puts it as Markdown, ↻ asks again. Sends the task's text to that model"
-            }
-            Feature::Agents => {
-                "Your agents on the left rail: the worker (the default agent), the dispatcher (who routes what you say to ottospace and turns dictation into commands), the briefer (who names and briefs tasks) and each saved agent, with what each runs and the tasks each works; a task opens its conversation"
-            }
-            Feature::Skills => {
-                "The skills your agents can load, global and the workspace's, by runner, on the left rail; a row opens its SKILL.md"
-            }
-            Feature::SuggestedReply => {
-                "With task_summaries on, its brief also drafts your likely answer: ghost text in the empty composer that ⇥ takes, or up to three choices over it that ⌥1–3 or a click takes. Only fills the composer, never sends; typing hides it"
-            }
-            Feature::Changes => {
-                "The workspace's staged, unstaged and untracked files on the left rail, then what its branch adds to its base; a row opens its diff"
-            }
-            Feature::DiffComments => {
-                "Comments on a diff's lines: V selects them in a diff or file viewer and moves extend it, c writes a comment, ]n and [n go between them, dc deletes one; the tray sends the workspace's to its agent as one message"
             }
             Feature::SideQuestions => {
                 "In a Claude Code conversation, \"btw\" at the composer's foot opens a column beside it: a side question to the running agent, answered from its context without entering the conversation; \"Use as my answer\" fills the card's Other… or the composer, unsent"
@@ -271,23 +197,14 @@ impl Feature {
             Feature::Whisper => {
                 "Transcripts and dictation heard by Whisper on this Mac when settings say speech.engine \"whisper\"; its model downloaded once, on your first start"
             }
-            Feature::Parakeet => {
-                "Transcripts and dictation heard by NVIDIA's Parakeet TDT v3 (25 languages) on this Mac's Neural Engine when settings say speech.engine \"parakeet\"; its model downloaded once, on your first start"
-            }
             Feature::Remote => {
                 "A device on your network (a headset's app, or a phone's browser at the URL `ottospace remote` prints) reads your tasks, their workspaces, cards and conversations, answers cards, messages a task's agent and starts tasks, by text or by a spoken clip the Mac turns into words, over plain HTTP and WebSocket with a token (`ottospace remote` prints it). On loopback and the interfaces remote.interfaces names; remote.control lets it type into terminals. No encryption: for your own network or a tailnet"
-            }
-            Feature::Later => {
-                "One Later heading in Tasks for what waits: snoozed tasks (back at their time, or when they need you), captured ones and those on hold (someday), soonest back first, each row saying when"
             }
             Feature::Awake => {
                 "Keeps the Mac from sleeping, and its screen from locking, while an agent works on the adapter (Auto), for a time you pick (On), or never (Off)"
             }
-            Feature::SayWarm => {
-                "With remote on, the router of a say with no tools (a device without control, or a preview) is one Claude Code process kept between says, the dispatcher's model with no tools, not one started for each: about half a second a say in place of four. It remembers the says before it (their words, titles and conversation rows), until it is started again: after 20 says, 10 idle minutes, or a change of the device's grants or token"
-            }
             Feature::DesktopTools => {
-                "Agents open apps and place or tile windows on the desktop, not in panes; each app's windows are read only once you grant it See (design: docs/ai/desktop-tools.md)"
+                "Agents open apps and place or tile windows on the desktop, not in panes; `windows` lists the desktop's windows, each one's title only once you grant its app See (design: docs/ai/desktop-tools.md)"
             }
             Feature::CookieImport => {
                 "In the web build, a web pane's ⋯ imports the sites you tick from a Chrome profile into the pane's profile (a filter and Tick N tick many at once); with it on, every profile keeps session cookies over a quit. Unfinished: no Refresh yet, and the profile keeps them under Chromium's fixed key, not your Keychain (docs/ai/web-sign-in-via-chrome.md)"
@@ -295,17 +212,23 @@ impl Feature {
             Feature::NativeEditing => {
                 "Draw the New Task text field in the app while Chromium draws the surrounding controls"
             }
-            Feature::Curtain => {
-                "Dims every display, blurred, and keeps the Mac awake and unlocked while you are away; Touch ID or your password lifts it. Not a lock: Force Quit still gets past it (design: docs/ai/curtain/proposals.md)"
+            Feature::WebDevtools => {
+                "A task's agent reads a web pane's console errors and warnings at See and act (design: docs/ai/web-agent-tools.md)"
             }
             Feature::Ask => {
                 "A pop-up for quick asks: \"open Slack\", \"tile Slack and Zoom\" and \"undo\" are done at once (with desktop_tools on), anything else goes to the dispatcher (design: docs/ai/desktop-tools.md)"
             }
+            Feature::Editor => {
+                "File viewers of code and text are editable: click, drag, shift-click or double-click selects, arrows move (with Option by words, with Command to the line's or the file's ends; Shift extends), typing inserts, Command-Z undoes, Command-S saves; a dot in the title marks unsaved changes, and a change on disk under them asks (design: docs/ai/editor/plan.md)"
+            }
+            Feature::Workers => {
+                "Other machines paired with this Mac run its tasks; a %name tag picks one. Unfinished: no link, pairing or Workers tool yet (design: docs/ai/remote-workers/plan.md)"
+            }
+            Feature::GhostCursor => {
+                "A cursor with the task's badge glides from the robot to what an agent clicked, typed into, keyed or scrolled on a web page, and marks it. A replay: never your pointer or keyboard (design: docs/ai/remote-workers/plan.md)"
+            }
             Feature::ChangeDots => {
                 "In a review's code city, a changed file too small to see, or in a closed folder, is a dot at its own footprint, the same at every zoom; large enough, its building shows it at its base, its footprint glowing. Off: a closed folder glows whole for the change under it"
-            }
-            Feature::History => {
-                "The past Claude Code and Codex sessions of your listed repositories on the left rail, newest first; a row shows its transcript, read-only (design: docs/ai/history.md)"
             }
         }
     }
@@ -317,31 +240,19 @@ impl Feature {
     /// What a socket request of a feature that is off answers.
     pub fn off(self) -> &'static str {
         match self {
-            Feature::Routines => "feature off: routines",
-            Feature::PlaceBox => "feature off: place_box",
-            Feature::AxMode => "feature off: ax_mode",
-            Feature::CommentAnywhere => "feature off: comment_anywhere",
-            Feature::TaskNames => "feature off: task_names",
             Feature::PaneTabs => "feature off: pane_tabs",
-            Feature::TaskSummaries => "feature off: task_summaries",
-            Feature::Skills => "feature off: skills",
-            Feature::Agents => "feature off: agents",
-            Feature::SuggestedReply => "feature off: suggested_reply",
-            Feature::Changes => "feature off: changes",
-            Feature::DiffComments => "feature off: diff_comments",
             Feature::SideQuestions => "feature off: side_questions",
             Feature::Whisper => "feature off: whisper",
-            Feature::Parakeet => "feature off: parakeet",
             Feature::Remote => "feature off: remote",
-            Feature::Later => "feature off: later",
-            Feature::SayWarm => "feature off: say_warm",
             Feature::DesktopTools => "feature off: desktop_tools",
             Feature::Awake => "feature off: awake",
             Feature::CookieImport => "feature off: cookie_import",
             Feature::Ask => "feature off: ask",
-            Feature::History => "feature off: history",
             Feature::NativeEditing => "feature off: native_editing",
-            Feature::Curtain => "feature off: curtain",
+            Feature::WebDevtools => "feature off: web_devtools",
+            Feature::Editor => "feature off: editor",
+            Feature::Workers => "feature off: workers",
+            Feature::GhostCursor => "feature off: ghost_cursor",
             Feature::ChangeDots => "feature off: change_dots",
         }
     }
@@ -369,7 +280,7 @@ impl Features {
         Self(ALL.into_iter().filter(|f| set.get(f.name()).copied().unwrap_or(f.default_on())).collect())
     }
 
-    /// e.g. `OTTOSPACE_FEATURES=routines,ax_mode`: these on, the others off. A retired name is
+    /// e.g. `OTTOSPACE_FEATURES=whisper,remote`: these on, the others off. A retired name is
     /// skipped (a bench names one for an older build). `Err`: a name no flag has.
     pub fn parse_list(list: &str) -> Result<Self, String> {
         let mut on = Vec::new();
@@ -395,9 +306,14 @@ impl Features {
 
 /// The warning for a flag in `retired` (`RETIRED`, given so a test can name one): no error.
 pub fn retired(name: &str, retired: &[&str]) -> Option<String> {
-    retired.contains(&name).then(|| match REMOVED.contains(&name) {
-        true => format!("{name:?}'s feature was removed: the setting does nothing"),
-        false => format!("{name:?} is stable now and has no flag: the setting does nothing"),
+    retired.contains(&name).then(|| {
+        if REMOVED.contains(&name) {
+            format!("{name:?}'s feature was removed: the setting does nothing")
+        } else if SETTINGS.contains(&name) {
+            format!("{name:?} is a setting now: set summarize.{name} instead")
+        } else {
+            format!("{name:?} is stable now and has no flag: the setting does nothing")
+        }
     })
 }
 
@@ -460,18 +376,16 @@ mod tests {
         let experimental = [
             Feature::SideQuestions,
             Feature::Whisper,
-            Feature::Parakeet,
             Feature::Remote,
-            Feature::Agents,
-            Feature::Later,
-            Feature::SayWarm,
             Feature::DesktopTools,
             Feature::Awake,
             Feature::CookieImport,
             Feature::Ask,
-            Feature::History,
-            Feature::Curtain,
             Feature::NativeEditing,
+            Feature::WebDevtools,
+            Feature::Editor,
+            Feature::Workers,
+            Feature::GhostCursor,
             Feature::ChangeDots,
         ];
         assert_eq!(Features::default(), Features::all().only(|f| !experimental.contains(&f)), "the previews today");
@@ -484,90 +398,48 @@ mod tests {
             Features::from_settings(&set(&[("whisper", true)])),
             Features::default().with(Feature::Whisper, true)
         );
+        assert_eq!(Features::from_settings(&set(&[("pane_tabs", false)])).0, Vec::<Feature>::new());
         assert_eq!(
-            Features::from_settings(&set(&[
-                ("routines", false),
-                ("ax_mode", true),
-                ("place_box", false),
-                ("pane_tabs", false)
-            ]))
-            .0,
-            [
-                Feature::AxMode,
-                Feature::CommentAnywhere,
-                Feature::TaskNames,
-                Feature::TaskSummaries,
-                Feature::Skills,
-                Feature::SuggestedReply,
-                Feature::Changes,
-                Feature::DiffComments
-            ]
-        );
-        assert_eq!(
-            Features::all().with(Feature::Routines, false),
+            Features::all().with(Feature::PaneTabs, false),
             Features(vec![
-                Feature::PlaceBox,
-                Feature::AxMode,
-                Feature::CommentAnywhere,
-                Feature::TaskNames,
-                Feature::PaneTabs,
-                Feature::TaskSummaries,
-                Feature::Skills,
-                Feature::SuggestedReply,
-                Feature::Changes,
-                Feature::DiffComments,
                 Feature::SideQuestions,
                 Feature::Whisper,
-                Feature::Parakeet,
                 Feature::Remote,
-                Feature::Agents,
-                Feature::Later,
-                Feature::SayWarm,
                 Feature::DesktopTools,
                 Feature::Awake,
                 Feature::CookieImport,
                 Feature::Ask,
-                Feature::History,
-                Feature::Curtain,
                 Feature::NativeEditing,
+                Feature::WebDevtools,
+                Feature::Editor,
+                Feature::Workers,
+                Feature::GhostCursor,
                 Feature::ChangeDots
             ])
         );
-        let three = Features::default().with(Feature::Routines, true);
         assert_eq!(
-            three
-                .with(Feature::PlaceBox, true)
-                .with(Feature::AxMode, true)
-                .with(Feature::TaskNames, true)
+            Features::default()
                 .with(Feature::PaneTabs, true)
-                .with(Feature::TaskSummaries, true)
-                .with(Feature::CommentAnywhere, true)
-                .with(Feature::Skills, true)
-                .with(Feature::SuggestedReply, true)
-                .with(Feature::Changes, true)
-                .with(Feature::DiffComments, true)
                 .with(Feature::SideQuestions, true)
                 .with(Feature::Whisper, true)
-                .with(Feature::Parakeet, true)
                 .with(Feature::Remote, true)
-                .with(Feature::Agents, true)
-                .with(Feature::Later, true)
-                .with(Feature::SayWarm, true)
                 .with(Feature::DesktopTools, true)
                 .with(Feature::Awake, true)
                 .with(Feature::CookieImport, true)
                 .with(Feature::Ask, true)
-                .with(Feature::History, true)
-                .with(Feature::Curtain, true)
                 .with(Feature::NativeEditing, true)
+                .with(Feature::WebDevtools, true)
+                .with(Feature::Editor, true)
+                .with(Feature::Workers, true)
+                .with(Feature::GhostCursor, true)
                 .with(Feature::ChangeDots, true),
             Features::all()
         );
-        let list = " change_dots,native_editing,curtain,history,ask,cookie_import,awake,desktop_tools,say_warm,later,agents,remote,parakeet,whisper,side_questions,diff_comments,changes,suggested_reply,skills,comment_anywhere,task_summaries,pane_tabs,task_names,ax_mode,place_box,routines ";
+        let list = " change_dots,ghost_cursor,workers,editor,web_devtools,native_editing,ask,cookie_import,awake,desktop_tools,remote,whisper,side_questions,pane_tabs ";
         assert_eq!(Features::parse_list(list).unwrap(), Features::all());
         assert_eq!(Features::parse_list("").unwrap(), Features(Vec::new()));
-        assert_eq!(Features::parse_list("code_city,routines").unwrap(), Features(vec![Feature::Routines]));
-        assert!(Features::parse_list("routines,tabs").unwrap_err().contains("routines, place_box, ax_mode"));
+        assert_eq!(Features::parse_list("code_city,place_box,whisper").unwrap(), Features(vec![Feature::Whisper]));
+        assert!(Features::parse_list("whisper,tabs").unwrap_err().contains("side_questions, whisper"));
     }
 
     /// What the model does with a feature off, and on again.
@@ -601,46 +473,34 @@ mod tests {
             assert_eq!(
                 names,
                 [
-                    ("routines", true),
-                    ("place_box", true),
-                    ("ax_mode", true),
-                    ("comment_anywhere", true),
-                    ("task_names", true),
                     ("pane_tabs", true),
-                    ("task_summaries", true),
-                    ("skills", true),
-                    ("suggested_reply", true),
-                    ("changes", true),
-                    ("diff_comments", true),
                     ("side_questions", false),
                     ("whisper", false),
-                    ("parakeet", false),
                     ("remote", false),
-                    ("agents", false),
-                    ("later", false),
-                    ("say_warm", false),
                     ("desktop_tools", false),
                     ("awake", false),
                     ("cookie_import", false),
                     ("ask", false),
-                    ("history", false),
-                    ("curtain", false),
                     ("native_editing", false),
+                    ("web_devtools", false),
+                    ("editor", false),
+                    ("workers", false),
+                    ("ghost_cursor", false),
                     ("change_dots", false)
                 ]
             );
             assert_eq!(m.palette.as_ref().map(|p| p.matches()), Some(Vec::new()), "flags, not commands");
             // Its id or its title finds it, first.
-            for query in ["routines", "rout", "Routines"] {
+            for query in ["side_questions", "Side quest"] {
                 m.update(Action::FieldEdit { edit: crate::edit::Edit::SelectAll });
                 m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert(query.into()) });
                 let first = m.palette.as_ref().and_then(|p| p.feature_matches().first().map(|c| c.feature));
-                assert_eq!(first, Some(Feature::Routines), "{query}");
+                assert_eq!(first, Some(Feature::SideQuestions), "{query}");
             }
             m.update(Action::FieldEdit { edit: crate::edit::Edit::SelectAll });
-            m.update(crate::model::Action::FieldEdit { edit: crate::edit::Edit::Insert("ax_mode".into()) });
+            m.update(crate::model::Action::FieldEdit { edit: crate::edit::Edit::Insert("whisper".into()) });
             let effects = m.update(Action::PaletteChoose { index: None });
-            assert_eq!(effects, [Effect::SaveFeature { feature: Feature::AxMode, on: false }]);
+            assert_eq!(effects, [Effect::SaveFeature { feature: Feature::Whisper, on: true }]);
             assert!(m.palette.is_none());
         }
     }
@@ -648,13 +508,14 @@ mod tests {
     #[test]
     fn an_unknown_name_lists_the_flags_and_a_retired_one_only_warns() {
         let yes = serde_json::json!(true);
-        assert_eq!(wrong("routines", &yes), None);
+        assert_eq!(wrong("whisper", &yes), None);
         assert_eq!(
             wrong("bookmarks", &yes).unwrap(),
-            "\"bookmarks\" is not a feature: the features are routines, place_box, ax_mode, comment_anywhere, task_names, pane_tabs, task_summaries, skills, suggested_reply, changes, diff_comments, side_questions, whisper, parakeet, remote, agents, later, say_warm, desktop_tools, awake, cookie_import, ask, history, curtain, native_editing, change_dots"
+            "\"bookmarks\" is not a feature: the features are pane_tabs, side_questions, whisper, remote, desktop_tools, awake, cookie_import, ask, native_editing, web_devtools, editor, workers, ghost_cursor, change_dots"
         );
-        assert_eq!(wrong("routines", &serde_json::json!("on")).unwrap(), "\"routines\" must be true or false");
-        assert!(retired("tabs", &["tabs"]).unwrap().contains("stable now") && retired("marks", RETIRED).is_some());
+        assert_eq!(wrong("whisper", &serde_json::json!("on")).unwrap(), "\"whisper\" must be true or false");
+        assert!(retired("tabs", &["tabs"]).unwrap().contains("stable now") && retired("routines", RETIRED).is_some());
         assert!(retired("multi_monitor", RETIRED).unwrap().contains("was removed"));
+        assert!(retired("task_names", RETIRED).unwrap().contains("a setting now: set summarize.task_names"));
     }
 }

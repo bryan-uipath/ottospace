@@ -2,8 +2,8 @@
 
 One Later for every task off the person's plate: it always says when it comes back, and what
 happens then. Replaces Snooze, Captured and On hold, and adds tasks that start themselves later
-(at a time, or when usage is spare) and turns that go on after a usage limit. A plan, being built
-behind the `later` flag:
+(at a time, or when usage is spare) and turns that go on after a usage limit. A plan, built behind
+the `later` flag (retired 2026-12-20: stable):
 
 - 1a (#978): snoozed tasks wait under one Later heading, each saying when it is back.
 - 1b: a task filed for a time starts then (`crate::later`, `model/later_start.rs`): `Task::later`
@@ -222,6 +222,11 @@ ROUTINES
 - The status bar: `3 later · next 3:00 PM`, no badge, no sound.
 
 ## After a usage limit
+
+Built, slice 1 (ask each time, no Always): a reading's reset (`Event::Limit`: Claude's
+`rate_limit_event`, Codex's `account/rateLimits/updated`) offers `Resume at 16:41` under the
+failure; chosen, `continue` goes a minute after it (`Model::resume_tick`), only while nothing was
+said since. The task stays in Needs you meanwhile; Later, Always and `at_once` are next.
 
 Today a turn that hits the limit fails: `The agent reported: rate_limit. The turn failed.` The
 person comes back at the reset and types `continue`. Instead, the task can go on by itself.

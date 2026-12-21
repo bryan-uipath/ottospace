@@ -24,7 +24,7 @@ const BOX_TOP: f32 = 0.18;
 /// The room kept under an empty place's key caps, a share of its height, so they sit above the
 /// floor: 160 points of a window's 846. (A padding's share is of the width: a box's height.)
 const FLOOR_ROOM: f32 = 0.19;
-/// The new-task box at an empty place's foot (`place_box`): its width at most, its margin, and
+/// The new-task box at an empty place's foot: its width at most, its margin, and
 /// the room the city keeps clear over the bottom for it.
 const FOOT_WIDTH: f32 = 680.;
 const FOOT_MARGIN: f32 = 24.;
@@ -383,14 +383,9 @@ impl Workspace {
         lines.absolute().size_full().into_any_element()
     }
 
-    /// `floor` keeps the new-task box at its foot (`Model::box_place`).
+    /// `floor` keeps the new-task box at its foot (`Model::empty_place`).
     pub(crate) fn has_foot(&self, floor: Floor) -> bool {
-        self.foot_of(floor, self.model.box_place())
-    }
-
-    /// `floor` is the empty place `tab`, by id.
-    fn foot_of(&self, floor: Floor, tab: Option<u32>) -> bool {
-        let Some(tab) = tab else { return false };
+        let Some(tab) = self.model.empty_place() else { return false };
         match floor {
             Floor::Main => self.model.layout.as_ref().is_none(),
             Floor::Pane(id) => self.model.tab_of(id) == Some(tab),
@@ -412,12 +407,10 @@ impl Workspace {
     /// The new-task box at an empty place's foot: the user's box while open there; else blurred,
     /// the line Esc put aside (or the question) and ⌘N, a click away. None while open elsewhere.
     fn place_box(&self, floor: Floor, held: Modifiers, cx: &mut Context<Self>) -> Option<AnyElement> {
-        // The flag off: the user's open box alone, over the place; nothing under it moves.
-        let open = self.model.compose_at_foot() && self.foot_of(floor, self.model.empty_place());
-        if !self.has_foot(floor) && !open {
+        if !self.has_foot(floor) {
             return None;
         }
-        let shown = if self.model.compose_at_foot() {
+        let shown = if self.model.compose_placed() {
             self.render_new_task_centred(relative(1.).into(), cx).into_any_element()
         } else if self.model.compose.is_none() {
             let keymap = cx.key_bindings();
@@ -557,7 +550,7 @@ impl Workspace {
                     .on_click(open_task(task.id, cx))
                     .child(self.controls.mark(format!("home-row:{}", task.id)))
                     .child(dot(theme::task(Group::NeedsYou)))
-                    .children(task_title_cells(task, self.on(ottospace_core::features::Feature::TaskNames)))
+                    .children(task_title_cells(task, self.model.briefing().names))
                     .children(task_tags_cell(self.model.task_tags(task), 140.))
             })
             .collect();

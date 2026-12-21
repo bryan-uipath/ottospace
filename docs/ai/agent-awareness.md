@@ -270,7 +270,7 @@ read-only; the shim marks the first set `readOnlyHint`.
 **Tokens.** Claude Code defers MCP tool definitions by default: "only tool names and server
 instructions load at session start", schemas when used. So about 120 tokens of instructions plus six
 names a turn, cached. Codex: not documented; at worst six schemas, about 1k tokens. A fixture of
-`tools/list` asserts the total size.
+`tools/list` shows its growth; each tool's definition is at most 800 bytes.
 
 **Tests.** Never the real `claude` or `codex` in a test.
 - **Unit (shell crate), the shim over stdio:** the shim's loop takes any reader and writer; a test

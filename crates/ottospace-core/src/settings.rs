@@ -129,8 +129,8 @@ pub struct Settings {
     /// wheel there does nothing.
     #[serde(default)]
     pub wheel_to_apps: Option<bool>,
-    /// A task's `web_go` may send its web pane to this Mac (`localhost`, `127.x`, `::1`), never
-    /// the local network (`ax_web::agent_address`). Default: true. False: the internet only.
+    /// The older switch for where a task's pages may go, now each profile's `reach`
+    /// (`web_profiles`, `ax_web::agent_address`). Default: true. False: every profile `public`.
     #[serde(default)]
     pub web_go_loopback: Option<bool>,
     /// List the agent sessions (Claude Code, Codex) of the listed repositories in the Tasks
@@ -157,6 +157,10 @@ pub struct Settings {
     /// The agent a task with no `@agent` starts with: a name `@` takes. Default: `claude`.
     #[serde(default)]
     pub default_agent: Option<String>,
+    /// Each agent's colour in the Agents section, by its row's name (a saved agent's as tagged):
+    /// `{"worker": "teal", "@bob": "pink"}`. Written when one is picked in its row's ⋯.
+    #[serde(default)]
+    pub agent_colors: Option<std::collections::BTreeMap<String, String>>,
     /// How the drawer shows a Claude Code or Codex conversation: `native` (default: drawn by ottospace) or
     /// `terminal` (the CLI's own TUI).
     #[serde(default)]
@@ -164,10 +168,10 @@ pub struct Settings {
     /// Dictation's command card: `{"translate": true, "translate_model": "haiku"}`.
     #[serde(default)]
     pub dictation: Option<Dictation>,
-    /// What hears transcripts and dictation (`whisper`, `parakeet` flags): `{"engine": "whisper", "whisper_model": "base.en"}`.
+    /// What hears transcripts and dictation (Whisper only with its flag on): `{"engine": "whisper", "whisper_model": "base.en"}`.
     #[serde(default)]
     pub speech: Option<crate::speech::Speech>,
-    /// Short task names (`task_names` flag): `{"runner": "claude", "model": "haiku"}`.
+    /// The briefer's names and briefs: `{"model": "haiku", "task_summaries": false}`.
     #[serde(default)]
     pub summarize: Option<Summarize>,
     /// The dispatcher (a device's say, dictation): `{"permission_mode": "default"}`. Yours alone:
@@ -182,6 +186,13 @@ pub struct Settings {
     /// `see` or `off`. The robot in a pane's header changes one pane.
     #[serde(default)]
     pub agent_mode: Option<crate::agent_mode::Level>,
+    /// Per web profile, what agents may do with its logins: `{"default": {"agents": "act",
+    /// "devtools": "local", "about": "test tenants"}, "personal": {"agents": "off"}}`. `agents`
+    /// (`off`, `see`, `act`): the most its panes are granted; `off` hides it from agents. `devtools`
+    /// (`off`, `local`: pages on this Mac, `on`): the Develop tools. `about`: your words to agents.
+    /// Unset: `default` is `act`, `local`; another `act`, `off`.
+    #[serde(default)]
+    pub web_profiles: Option<std::collections::BTreeMap<String, crate::agent_mode::ProfileRule>>,
     /// Whether agents may open apps and place or tile windows on the desktop (`desktop_tools`
     /// flag): `true` (default) or `false`, for every app. The user's own asks always may.
     #[serde(default)]
@@ -288,7 +299,7 @@ pub struct Settings {
     /// right (`pane_tabs`). Default: true.
     #[serde(default)]
     pub city_beside_task: Option<bool>,
-    /// Feature flags by name, e.g. `{ "routines": true }`: see `features`. One not named keeps its default.
+    /// Feature flags by name, e.g. `{ "whisper": true }`: see `features`. One not named keeps its default.
     #[serde(default)]
     pub features: std::collections::BTreeMap<String, bool>,
     /// Retired: ⌘V never asks. Still read, so a file that has it is not refused; a toast says to
@@ -317,6 +328,15 @@ pub struct Developer {
     /// 0.72 over the box, `FOOT_LOWER`): for picking. Not documented for users.
     #[serde(default)]
     pub city_frame: Option<f32>,
+    /// Sync the main window to display refresh. Disabling this can cause tearing.
+    #[serde(default)]
+    pub display_sync: Option<bool>,
+}
+
+impl Developer {
+    pub fn display_sync(&self) -> bool {
+        self.display_sync.unwrap_or(true)
+    }
 }
 
 /// One of `calendar_colors`: a title that holds `match` (case ignored) takes `color`.
@@ -571,6 +591,9 @@ impl Settings {
         }
         if let Some(colours) = settings.city_folder_colors.as_ref() {
             crate::city_colours::FolderColours::new(colours)?;
+        }
+        if let Some(why) = settings.agent_colors.as_ref().and_then(crate::agents::colours_wrong) {
+            return Err(why);
         }
         // A flag no feature has is a mistake; one retired is ignored (`read` warns of it).
         let retired = |name: &String| crate::features::RETIRED.contains(&name.as_str());
@@ -878,8 +901,8 @@ impl Remote {
     }
 }
 
-/// What names tasks (`task_names` flag): a few words for a long title; and briefs them
-/// (`task_summaries` flag).
+/// What names tasks (`task_names`): a few words for a long title; and briefs them
+/// (`task_summaries`). Each sends the task's text to the briefer.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Summarize {
@@ -892,12 +915,47 @@ pub struct Summarize {
     /// Hosts a brief's links may go to beside `github.com`, exactly: `["uipath.atlassian.net"]`.
     #[serde(default)]
     pub hosts: Vec<String>,
+    /// A long title named in a few words, and a needs line under a task that needs you. Default: true.
+    #[serde(default)]
+    pub task_names: Option<bool>,
+    /// A task that waits for you briefed: its title, last exchanges and pull request read. Default: true.
+    #[serde(default)]
+    pub task_summaries: Option<bool>,
+    /// A brief also drafts your likely answer, with `task_summaries` on. Default: true.
+    #[serde(default)]
+    pub suggested_reply: Option<bool>,
 }
 
 impl Summarize {
     /// The model to name with.
     pub fn model(&self) -> &str {
         self.model.as_deref().unwrap_or("haiku")
+    }
+}
+
+/// What the briefer is asked for (`summarize`): names and needs lines, briefs, suggested replies.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Briefing {
+    pub names: bool,
+    pub briefs: bool,
+    pub suggest: bool,
+}
+
+impl Default for Briefing {
+    fn default() -> Self {
+        Self { names: true, briefs: true, suggest: true }
+    }
+}
+
+impl Briefing {
+    /// As the file's text says, each key alone: `summarize.<key>`, else the retired flag
+    /// `features.<key>` (an old opt-out holds), else on. A wrong sibling key (a bad
+    /// `summarize.hosts`) does not turn an opt-out back on.
+    pub fn of(text: &str) -> Self {
+        let keys = object(text).unwrap_or_default();
+        let at = |object: &str, key: &str| keys.get(object).and_then(|o| o.get(key)).and_then(|v| v.as_bool());
+        let on = |key: &str| at("summarize", key).or_else(|| at("features", key)).unwrap_or(true);
+        Self { names: on("task_names"), briefs: on("task_summaries"), suggest: on("suggested_reply") }
     }
 }
 
@@ -944,6 +1002,7 @@ fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
         agent_commands: _,
         account_switch: _,
         default_agent: _,
+        agent_colors: _,
         conversation_view: _,
         // Read each time a card translates.
         dictation: _,
@@ -956,6 +1015,8 @@ fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
         // Read each time the listener is looked at (every frame).
         remote: _,
         agent_mode: _,
+        // Told to the core again on each good read.
+        web_profiles: _,
         // Told to the core again on each good read.
         desktop_arrange: _,
         capture_key,
@@ -1099,12 +1160,12 @@ pub fn with_dictation_translate(text: &str, on: bool) -> Result<String, String> 
 }
 
 /// `text` with `features.<name>` set to `on`: the other flags, and every other key, as they were.
-/// e.g. `{"features": {"routines": true}}` and `ax_mode` on → both named.
+/// e.g. `{"features": {"whisper": true}}` and `remote` on → both named.
 pub fn with_feature(text: &str, name: &str, on: bool) -> Result<String, String> {
     let mut flags = match object(text)?.remove("features") {
         None => serde_json::Map::new(),
         Some(serde_json::Value::Object(flags)) => flags,
-        Some(_) => return Err("`features` is not an object: { \"routines\": true }".into()),
+        Some(_) => return Err("`features` is not an object: { \"whisper\": true }".into()),
     };
     flags.insert(name.to_string(), on.into());
     with_value(text, "features", &serde_json::Value::Object(flags))
@@ -1117,8 +1178,8 @@ pub fn value_of(text: &str, key: &str) -> Option<String> {
 }
 
 /// Keys never given to a client: a feed's link holds a secret, the address is the user's, a
-/// command may name one.
-pub const WITHHELD: [&str; 4] = ["calendar_ics", "calendar_email", "agent_commands", "account_switch"];
+/// command may name one, a profile at `off` is named (`workspace` lists the others).
+pub const WITHHELD: [&str; 5] = ["calendar_ics", "calendar_email", "agent_commands", "account_switch", "web_profiles"];
 
 /// Describe every key, even when unset. Hide private values in both the file and its errors.
 pub fn for_clients(text: &str) -> serde_json::Value {
@@ -1575,6 +1636,18 @@ mod tests {
         assert!(settings.city_synthwave && errors.is_empty());
     }
 
+    /// `agent_colors` names a palette colour per agent; one wrong is said.
+    #[test]
+    fn agent_colors_name_a_palette_colour() {
+        let (ok, wrong) = Settings::read(r#"{"agent_colors": {"worker": "Teal", "@bob": "red"}}"#);
+        assert_eq!((ok.agent_colors.map(|c| c.len()), wrong.len()), (Some(2), 0));
+        let (_, wrong) = Settings::read(r#"{"agent_colors": {"worker": "mauve"}}"#);
+        assert!(wrong.len() == 1 && wrong[0].contains("a color is one of red, indigo"), "{wrong:?}");
+        // Read for the rows, a wrong one loses no other; a name kept as written, in lower case.
+        let named = [("@Bob ".to_string(), "red".to_string()), ("worker".into(), "mauve".into())].into();
+        assert_eq!(crate::agents::colours(&named), [("@bob ".to_string(), 0)].into());
+    }
+
     /// `city_folder_colors` names a folder and a palette colour; one wrong is left out, said.
     #[test]
     fn city_folder_colors_name_a_folder_and_a_colour() {
@@ -1753,7 +1826,7 @@ mod tests {
 
     #[test]
     fn a_feature_flag_is_a_known_name_and_a_bool_and_a_wrong_one_costs_only_itself() {
-        let (settings, wrong) = Settings::read(r#"{"features": {"whisper": true, "tabs": true, "ax_mode": "yes"}}"#);
+        let (settings, wrong) = Settings::read(r#"{"features": {"whisper": true, "tabs": true, "pane_tabs": "yes"}}"#);
         assert_eq!(
             settings.features(),
             crate::features::Features::default().with(crate::features::Feature::Whisper, true)
@@ -1764,16 +1837,16 @@ mod tests {
         assert_eq!(
             wrong,
             [
-                "features: \"ax_mode\" must be true or false",
-                "features: \"tabs\" is not a feature: the features are routines, place_box, ax_mode, comment_anywhere, task_names, pane_tabs, task_summaries, skills, suggested_reply, changes, diff_comments, side_questions, whisper, parakeet, remote, agents, later, say_warm, desktop_tools, awake, cookie_import, ask, history, curtain, native_editing, change_dots"
+                "features: \"pane_tabs\" must be true or false",
+                "features: \"tabs\" is not a feature: the features are pane_tabs, side_questions, whisper, remote, desktop_tools, awake, cookie_import, ask, native_editing, web_devtools, editor, workers, ghost_cursor, change_dots"
             ]
         );
-        assert!(Settings::parse(r#"{"features": {"tabs": true}}"#).unwrap_err().contains("routines, place_box"));
-        assert!(Settings::parse(r#"{"features": {"routines": 1}}"#).is_err());
+        assert!(Settings::parse(r#"{"features": {"tabs": true}}"#).unwrap_err().contains("side_questions, whisper"));
+        assert!(Settings::parse(r#"{"features": {"whisper": 1}}"#).is_err());
         assert_eq!(Settings::parse("{}").unwrap().features(), crate::features::Features::default());
         // A test run's: a preview flag the file does not name is off.
-        let named = Settings::read(r#"{"features": {"routines": true, "ax_mode": false}}"#).0.features_named();
-        assert_eq!(named, crate::features::Features::parse_list("routines").unwrap());
+        let named = Settings::read(r#"{"features": {"whisper": true, "pane_tabs": false}}"#).0.features_named();
+        assert_eq!(named, crate::features::Features::parse_list("whisper").unwrap());
         // Features… writes one flag: the others, and the rest of the file, stay.
         let text = "{\n  \"tasks\": \"t\",\n  \"features\": {\"whisper\": true}\n}\n";
         let set = with_feature(text, "remote", true).unwrap();
@@ -1783,17 +1856,31 @@ mod tests {
             .with(crate::features::Feature::Remote, true);
         assert_eq!(Settings::read(&set).0.features(), both);
         assert_eq!(
-            with_feature("", "routines", false).unwrap(),
-            "{\n  \"features\": {\n    \"routines\": false\n  }\n}\n"
+            with_feature("", "whisper", false).unwrap(),
+            "{\n  \"features\": {\n    \"whisper\": false\n  }\n}\n"
         );
-        assert!(with_feature(r#"{"features": true}"#, "routines", true).unwrap_err().contains("not an object"));
+        assert!(with_feature(r#"{"features": true}"#, "whisper", true).unwrap_err().contains("not an object"));
         // A retired flag only warns: the rest of the file still applies.
-        let text = r#"{"features": {"tabs": true, "routines": true}}"#;
+        let text = r#"{"features": {"tabs": true, "whisper": true}}"#;
         assert_eq!(retired_flags(text, &["tabs"]).len(), 1);
         assert!(retired_flags(text, crate::features::RETIRED).is_empty());
         // A removed feature's flag too.
         let removed = r#"{"features": {"multi_monitor": true}}"#;
         assert!(Settings::parse(removed).is_ok() && retired_flags(removed, crate::features::RETIRED).len() == 1);
+    }
+
+    #[test]
+    fn display_sync_defaults_on_and_can_be_disabled() {
+        for (text, enabled) in [
+            ("{}", true),
+            (r#"{"developer":{}}"#, true),
+            (r#"{"developer":{"display_sync":false}}"#, false),
+            (r#"{"developer":{"display_sync":true}}"#, true),
+        ] {
+            let (settings, wrong) = Settings::read(text);
+            assert!(wrong.is_empty(), "{wrong:?}");
+            assert_eq!(settings.developer.display_sync(), enabled);
+        }
     }
 
     #[test]

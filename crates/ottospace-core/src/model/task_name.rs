@@ -1,9 +1,8 @@
 //! A task's own name: typed in its row (Rename on its menu), it wins over its title and the
-//! summarizer's name (`task_names`), with the flag off too; cleared, the title shows again.
+//! summarizer's name (`task_names`), with the setting off too; cleared, the title shows again.
 
 use super::Model;
 use crate::edit::{Edit, Field};
-use crate::features::Feature;
 use crate::list::ListRow;
 use crate::marks::{self, MAX_NAME, MarkInput};
 use crate::tasks::TaskId;
@@ -17,7 +16,7 @@ impl Model {
 
     /// Starts typing task `id`'s name in its row, as drawn, all selected.
     pub(crate) fn task_rename_edit(&mut self, id: TaskId) {
-        let named = self.features.on(Feature::TaskNames);
+        let named = self.briefing.names;
         let Some(shown) = self.tasks.get(id).map(|task| task.shown_name(named).to_string()) else { return };
         if !self.mark_input_may_start() {
             return;
@@ -41,7 +40,7 @@ impl Model {
     /// the user's choice, never named by the summarizer. The name drawn, unchanged: nothing. Both
     /// compared as the field holds them: one line, at most `MAX_NAME` characters.
     pub(crate) fn task_rename(&mut self, id: TaskId, name: &str) {
-        let named = self.features.on(Feature::TaskNames);
+        let named = self.briefing.names;
         let name = marks::clean(name);
         let Some(task) = self.tasks.list.iter_mut().find(|task| task.id == id) else { return };
         let title = marks::clean(&task.title);
@@ -149,7 +148,7 @@ mod tests {
         rename(&mut m, "Mine");
         m.update(Action::TaskNamed { id: 1, answer: Ok("Theirs".into()) }.sent_by(Origin::System));
         assert_eq!(shown(&m, true), "Mine");
-        // ↵ on the summarizer's name unchanged pins nothing: the flag off still draws the title.
+        // ↵ on the summarizer's name unchanged pins nothing: the setting off still draws the title.
         let mut m = model(LONG);
         m.update(Action::TaskNamed { id: 1, answer: Ok("Theirs".into()) }.sent_by(Origin::System));
         rename(&mut m, "Theirs");

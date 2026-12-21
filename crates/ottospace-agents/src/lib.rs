@@ -23,6 +23,7 @@ use std::sync::mpsc::Receiver;
 use ottospace_core::activity::Station;
 use ottospace_core::runner::RunnerId;
 use ottospace_core::transcript::Outcome;
+use ottospace_core::workers::WorkerId;
 use serde_json::Value;
 
 /// Text a model, a tool or the CLI wrote: a reply, a command line, a path, stderr. Shown to the
@@ -367,6 +368,11 @@ pub enum Event {
         output: Option<u64>,
     },
     Compaction,
+    /// The account's usage, read again: `resets` is when the window that refuses turns resets (ms
+    /// since 1970); `None`: none refuses. Claude's `rate_limit_event`, Codex's `account/rateLimits/updated`.
+    Limit {
+        resets: Option<u64>,
+    },
     TurnFinished {
         outcome: Outcome,
     },
@@ -403,8 +409,8 @@ pub enum Event {
     },
 }
 
-/// `Unknown` kinds the runners send that are known and read on purpose by nothing: status lines,
-/// rate limits (`docs/ai/agent-runners.md`, "Lines no rule reads"); and the user's hooks, by
+/// `Unknown` kinds the runners send that are known and read on purpose by nothing: status lines
+/// (`docs/ai/agent-runners.md`, "Lines no rule reads"); and the user's hooks, by
 /// `is_quiet`. Every other `Unknown` is a line not understood, and the drawer counts it.
 const QUIET: &[&str] = &[
     "system.status",
@@ -422,12 +428,10 @@ const QUIET: &[&str] = &[
     "system.session_metadata",
     "system.post_turn_summary",
     "system.thinking_tokens",
-    "rate_limit_event",
     "thread.status.changed",
     "account.updated",
     "remoteControl.status.changed",
     "mcpServer.startupStatus.updated",
-    "account.rateLimits.updated",
 ];
 
 /// True if an `Unknown` kind is read by nothing on purpose: one of `QUIET`, or any `system`
@@ -471,7 +475,9 @@ pub trait Wire: Send + 'static {
     fn awaits_answer(&self, head: &str) -> bool;
 }
 
-/// A running agent CLI: what the shell talks to. `driver::Driver` is the one implementation.
+/// A running agent CLI: what the shell talks to. `driver::Driver` runs one here; a worker's job
+/// will be another (`docs/ai/remote-workers/plan.md` §1). Dropped, it ends its CLI: the shell's
+/// quit relies on that. A worker's asks it to stop if the link is up, else its lease ends it.
 pub trait Process {
     fn send(&self, input: Input) -> io::Result<()>;
     /// Events, in order, ending with `Exited`.
@@ -479,6 +485,11 @@ pub trait Process {
     /// Closes stdin: the CLI ends its session and exits.
     fn stop(&mut self);
     fn kill(&mut self) -> io::Result<()>;
+    /// True once the CLI has exited: maybe before `Exited`, which waits for the end of its output.
+    /// True ends its pass, so it must become true once the CLI is gone or out of reach.
+    fn reaped(&self) -> bool;
+    /// Where it runs, as `Task::machine` says it: `None`, this machine; else a paired worker.
+    fn machine(&self) -> Option<WorkerId>;
 }
 
 /// How a session starts.
@@ -631,7 +642,8 @@ mod tests {
     fn every_runner_with_a_structured_mode_has_a_wire_and_its_program() {
         let start = Start::New { id: "8f14e45f-ceea-467f-a8d3-0242ac130003".into() };
         for id in RunnerId::ALL {
-            let found = structured(id, Path::new("/code/app"), Some("m-1"), &start, Vec::new());
+            let cwd = Path::new(if cfg!(windows) { r"C:\code\app" } else { "/code/app" });
+            let found = structured(id, cwd, Some("m-1"), &start, Vec::new());
             assert_eq!(found.is_some(), id.spec().structured.status != Status::None, "{id:?}");
             let program = found.map(|(argv, _)| argv.program);
             assert!(program.is_none_or(|program| program == id.spec().terminal.program), "{id:?}");
@@ -662,6 +674,34 @@ mod tests {
         assert_eq!(Media::sniff(b"RIFF1234WEBPVP8"), Some(Media::Webp));
         assert_eq!(Media::sniff(b"<svg"), None);
         assert_eq!(Media::sniff(b""), None);
+    }
+
+    /// A process that is not a `Driver`, as a worker's job will be.
+    struct Remote(Receiver<Event>);
+
+    impl Process for Remote {
+        fn send(&self, _: Input) -> io::Result<()> {
+            Ok(())
+        }
+        fn events(&self) -> &Receiver<Event> {
+            &self.0
+        }
+        fn stop(&mut self) {}
+        fn kill(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+        fn reaped(&self) -> bool {
+            false
+        }
+        fn machine(&self) -> Option<WorkerId> {
+            Some(WorkerId(7))
+        }
+    }
+
+    #[test]
+    fn a_boxed_process_says_where_it_runs() {
+        let process: Box<dyn Process> = Box::new(Remote(std::sync::mpsc::channel().1));
+        assert_eq!((process.machine(), process.reaped()), (Some(WorkerId(7)), false));
     }
 
     #[test]

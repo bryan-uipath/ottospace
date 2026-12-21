@@ -1,4 +1,4 @@
-//! The Curtain (`curtain` flag, `docs/ai/curtain/proposals.md`): ottospace's window covered while
+//! The Curtain (`docs/ai/curtain/proposals.md`): ottospace's window covered while
 //! the person is away, the Mac kept awake and unlocked. Only the person draws it; Touch ID or the
 //! password lifts it, as the system answers. Not a lock: Force Quit still gets past it. Pure: the
 //! shell passes the time and the system's answer.
@@ -7,7 +7,6 @@ use serde::Serialize;
 
 use crate::awake::{Hold, Power};
 use crate::ax::Frame;
-use crate::features::Feature;
 use crate::model::{Effect, Model};
 
 pub mod face;
@@ -145,7 +144,7 @@ impl Model {
     /// Another app came forward, or another Space shows: ottospace is brought back, so keys reach
     /// no hidden app. Not while macOS asks: its sheet's app is in front then.
     pub(crate) fn curtain_front_lost(&self, effects: &mut Vec<Effect>) {
-        if self.curtain.is_some_and(|c| !c.asking) && self.features.on(Feature::Curtain) {
+        if self.curtain.is_some_and(|c| !c.asking) {
             effects.push(Effect::CurtainFront);
         }
     }
@@ -153,7 +152,7 @@ impl Model {
     /// Whether the shell keeps ⌘Tab, the Dock and the menu bar away while ottospace is in front
     /// (its presentation options), and its main window on every Space: while the Curtain is up.
     pub fn curtain_guarded(&self) -> bool {
-        self.curtain.is_some() && self.features.on(Feature::Curtain)
+        self.curtain.is_some()
     }
 
     /// The prompt's time over: it closes (an ask still out may still lift it); its face fades out
@@ -169,13 +168,13 @@ impl Model {
 
     /// When a `Tick` is due to close the prompt.
     pub(crate) fn curtain_ends(&self) -> Option<u64> {
-        self.curtain.and_then(|c| c.prompt_until).filter(|_| self.features.on(Feature::Curtain))
+        self.curtain.and_then(|c| c.prompt_until)
     }
 
     /// While it is up, a window over each display, in screen order; the counts and prompt on the
     /// main window's display, else the first. None while it is down, or no display is known.
     pub fn curtain_covers(&self) -> Vec<Cover> {
-        if self.curtain.is_none() || !self.features.on(Feature::Curtain) {
+        if self.curtain.is_none() {
             return Vec::new();
         }
         let prompt = self.main_display().unwrap_or(0);
@@ -185,7 +184,7 @@ impl Model {
     /// While it is up the display stays on and unlocked, whatever Stay awake's pick; on battery
     /// below `BATTERY_FLOOR`, not.
     pub(crate) fn curtain_hold(&self) -> Hold {
-        let up = self.curtain.is_some() && self.features.on(Feature::Curtain);
+        let up = self.curtain.is_some();
         if up && !self.curtain_below_floor() { Hold::Unlocked } else { Hold::None }
     }
 
@@ -233,7 +232,7 @@ pub fn drift(since: u64, now: u64, still: bool) -> (f32, f32) {
 mod tests {
     use super::*;
     use crate::awake::Mode;
-    use crate::features::Features;
+    use crate::features::{Feature, Features};
     use crate::model::{Action, Origin};
 
     fn up(m: &mut Model) {
@@ -311,11 +310,9 @@ mod tests {
         let mut m = Model::default();
         up(&mut m);
         m.update(Action::CurtainStir { now: 2_000 }.sent_by(Origin::User));
-        // Its flag off and on, drawn again and asked again: the first ask's yes comes late.
-        m.update(
-            Action::SetFeatures { features: Features::all().with(Feature::Curtain, false) }.sent_by(Origin::System),
-        );
-        m.update(Action::SetFeatures { features: Features::all() }.sent_by(Origin::System));
+        // Lifted, drawn again and asked again: the first ask's yes comes twice, the second late.
+        m.update(Action::CurtainAnswer { since: 1_000, ok: true }.sent_by(Origin::System));
+        assert_eq!(m.curtain, None);
         m.update(Action::CurtainDraw { now: 3_000, seed: 7 }.sent_by(Origin::User));
         m.update(Action::CurtainStir { now: 3_500 }.sent_by(Origin::User));
         m.update(Action::CurtainAnswer { since: 1_000, ok: true }.sent_by(Origin::System));
@@ -386,10 +383,6 @@ mod tests {
         // Unplugged again, and the main window's display not known: the first holds it.
         set(&mut m, vec![display("b", -1728.)], "gone");
         assert_eq!(prompts(&m), [true]);
-        m.update(
-            Action::SetFeatures { features: Features::all().with(Feature::Curtain, false) }.sent_by(Origin::System),
-        );
-        assert!(m.curtain_covers().is_empty(), "its flag off: lifted");
     }
 
     #[test]
@@ -498,17 +491,5 @@ mod tests {
             last = at;
         }
         assert_eq!(drift(1_000, 1_000 + 7 * DRIFT_MS, true), (0., 0.), "Reduce Motion: still");
-    }
-
-    #[test]
-    fn its_flag_off_lifts_it_and_releases_the_hold() {
-        let mut m = Model::default();
-        m.update(Action::Awake { mode: Mode::Off }.sent_by(Origin::User));
-        up(&mut m);
-        let off = Features::all().with(Feature::Curtain, false);
-        let effects = m.update(Action::SetFeatures { features: off.clone() }.sent_by(Origin::System));
-        assert_eq!((m.curtain, holds(&effects)), (None, vec![Hold::None]));
-        m.update(Action::CurtainDraw { now: 2_000, seed: 7 }.sent_by(Origin::User));
-        assert_eq!(m.curtain, None, "off: drawn by nobody");
     }
 }

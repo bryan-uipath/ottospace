@@ -31,10 +31,13 @@ tool. Never name a task, repository, agent or project that is not listed.";
 /// What the kept router is told besides: its earlier says stay in its context.
 const KEPT: &str = " Each message is one request: earlier ones are context, never carried out again.";
 
-/// The kept router (`say_warm`): `claude -p` as `no_tools` runs it, a line of JSON in for each
+/// The kept router: `claude -p` as `bare` runs it (`as_bare`; else as `no_tools`, for
+/// a login or provider set in the user's settings), a line of JSON in for each
 /// say and lines of JSON out, so one process answers many. `None`: `model` is no model name.
-pub fn kept(model: &str) -> Option<crate::Argv> {
-    let mut argv = crate::translate::no_tools(model, &format!("{SYSTEM}{KEPT}"))?;
+pub fn kept(model: &str, as_bare: bool) -> Option<crate::Argv> {
+    let system = format!("{SYSTEM}{KEPT}");
+    let mut argv =
+        if as_bare { crate::translate::bare(model, &system)? } else { crate::translate::no_tools(model, &system)? };
     let format = argv.args.iter().position(|arg| arg == "text")?;
     argv.args[format] = "stream-json".into();
     argv.args.extend(["--input-format", "stream-json", "--verbose"].map(String::from));
@@ -73,13 +76,17 @@ mod tests {
 
     #[test]
     fn the_kept_router_has_no_tools_and_speaks_lines_of_json() {
-        let argv = kept("haiku").unwrap();
+        let argv = kept("haiku", true).unwrap();
         let tools = argv.args.iter().position(|arg| arg == "--tools").unwrap();
         assert_eq!(argv.args[tools + 1], "");
         let after = |flag: &str| argv.args.iter().position(|arg| arg == flag).map(|at| argv.args[at + 1].as_str());
         assert_eq!((after("--output-format"), after("--input-format")), (Some("stream-json"), Some("stream-json")));
         assert!(argv.args.iter().any(|arg| arg == "--no-session-persistence"));
-        assert!(kept("haiku; rm -rf ~").is_none());
+        // No settings read: no rules apply with no tools, and the user's hooks cost seconds.
+        assert_eq!(after("--setting-sources"), Some(""));
+        let user = kept("haiku", false).unwrap();
+        assert_eq!(user.args[user.args.iter().position(|arg| arg == "--setting-sources").unwrap() + 1], "user");
+        assert!(kept("haiku; rm -rf ~", true).is_none());
         // A say is one line, whatever its words hold.
         let line = turn("<words>a\nb \"c\"</words>");
         assert_eq!(line.lines().count(), 1);

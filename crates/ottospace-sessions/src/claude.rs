@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::fs;
 use std::io;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Component, Path, PathBuf, Prefix};
 
 use ottospace_core::runner::RunnerId;
 use ottospace_core::sessions::WaitsFor;
@@ -98,13 +98,22 @@ fn tail(path: &Path) -> Option<Tail> {
 }
 
 /// Claude Code's folder name for a directory: `-` before each part of the path, and every
-/// character but ASCII letters and digits becomes `-`. e.g. `/Users/me/my.app/` → `-Users-me-my-app`.
+/// character but ASCII letters and digits becomes `-`. e.g. `/Users/me/my.app/` → `-Users-me-my-app`;
+/// Windows' drive comes first: `C:\Users\me` → `C--Users-me`, and `\\?\C:\Users\me` (what
+/// `canonicalize` gives there) the same.
 pub fn slug(dir: &Path) -> String {
     let parts = dir.components().filter_map(|c| match c {
-        Component::Normal(part) => Some(part.to_string_lossy()),
+        Component::Prefix(drive) => Some(match drive.kind() {
+            Prefix::VerbatimDisk(letter) => format!("{}:", char::from(letter)),
+            Prefix::VerbatimUNC(server, share) => {
+                format!(r"\\{}\{}", server.to_string_lossy(), share.to_string_lossy())
+            }
+            _ => drive.as_os_str().to_string_lossy().into_owned(),
+        }),
+        Component::Normal(part) => Some(format!("/{}", part.to_string_lossy())),
         _ => None,
     });
-    parts.flat_map(|part| format!("/{part}").chars().collect::<Vec<_>>()).map(dash).collect()
+    parts.flat_map(|part| part.chars().collect::<Vec<_>>()).map(dash).collect()
 }
 
 fn dash(c: char) -> char {
@@ -574,6 +583,12 @@ mod tests {
         assert_eq!(slug(Path::new("/Users/me/code/app/")), "-Users-me-code-app", "a trailing slash changes nothing");
         assert_eq!(slug(Path::new("/Users/me.name/.cfg/my_app")), "-Users-me-name--cfg-my-app");
         assert_eq!(slug(Path::new("/")), "");
+        #[cfg(windows)]
+        assert_eq!(slug(Path::new(r"C:\Users\me\code\app")), "C--Users-me-code-app");
+        #[cfg(windows)]
+        assert_eq!(slug(Path::new(r"\\?\C:\Users\me\code\app")), "C--Users-me-code-app", "canonical");
+        #[cfg(windows)]
+        assert_eq!(slug(Path::new(r"\\?\UNC\srv\share\app")), slug(Path::new(r"\\srv\share\app")));
     }
 
     #[test]

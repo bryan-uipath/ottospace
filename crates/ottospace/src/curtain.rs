@@ -1,4 +1,4 @@
-//! The Curtain, drawn (`curtain` flag, `docs/ai/curtain/proposals.md`): ottospace's window covered
+//! The Curtain, drawn (`docs/ai/curtain/proposals.md`): ottospace's window covered
 //! while the person is away. Their keys and clicks open its prompt and ask macOS for Touch ID or
 //! the password; the answer, the system's, lifts it. A test run asks macOS nothing: it counts the
 //! asks (`counts.auth_asks`) and answers with `auth_answer`. Over the screens, a window of its own
@@ -400,9 +400,7 @@ impl Workspace {
         }
         let due = match (&self.curtain.lifting, self.model.curtain) {
             (Some(_), _) => Some(now + face::FRAME_MS),
-            (None, Some(c)) if self.model.features.on(ottospace_core::features::Feature::Curtain) => {
-                face::wake(&c, now, crate::dial::calm())
-            }
+            (None, Some(c)) => face::wake(&c, now, crate::dial::calm()),
             _ => None,
         };
         // A frame's timer already set no later stays: it draws (a fade's last frame too), then sets

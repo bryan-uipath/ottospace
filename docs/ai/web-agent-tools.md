@@ -24,11 +24,9 @@ acts (`agent-mode.md`, "Web panes: See").
 `settings.json`, the user's alone: it grants, so `settings_propose` refuses it (`setting_ask.rs`).
 
 ```json
-"web": {
-  "profiles": {
-    "default":  { "agents": "act", "devtools": "local", "about": "alpha + localhost test tenants" },
-    "personal": { "agents": "off", "devtools": "off" }
-  }
+"web_profiles": {
+  "default":  { "agents": "act", "devtools": "local", "about": "alpha + localhost test tenants" },
+  "personal": { "agents": "off", "devtools": "off" }
 }
 ```
 
@@ -46,16 +44,16 @@ acts (`agent-mode.md`, "Web panes: See").
 
 `workspace` adds each web pane's `profile`, and `profiles`: the ones not `off`, each `name`,
 `agents`, `devtools`, `about`. An `off` profile's name is never in a reply: its panes carry no
-`profile`, and `web` joins `settings::WITHHELD`, so the `settings` request does not list it.
+`profile`, and `web_profiles` joins `settings::WITHHELD`, so the `settings` request does not list it.
 
 ## Tools
 
 | Tool | Needs | What it does |
 |---|---|---|
 | `app_read` `root`, `query` | See | One subtree: by `ref`, or the first node of a role and name. |
-| `web_console` | See and act | The pane's last errors and warnings (`Runtime.consoleAPICalled`, `Log.entryAdded`, `Runtime.exceptionThrown`), a ring per page, capped; emptied when the profile or grant changes, nothing kept while Off. |
-| `web_wait` | See | Until text shows, a `ref` exists, or the network is quiet for N ms; a timeout. |
-| `web_open` | profile not `off` | A web pane in the task's own workspace, never focused; the address as `web_go` allows; `profile` default `default`. |
+| `web_console` | See and act | The page's errors and warnings since it loaded (`Runtime.consoleAPICalled`, `Log.entryAdded`, `Runtime.exceptionThrown`), at most 100, each address in them without sign-in, query or fragment. ottospace keeps none: Chromium keeps what a page logged, and a read enables `Runtime` and `Log` (which send it again before answering), then disables them. Refused while the user's DevTools inspect the page: one DevTools session, theirs. |
+| `web_wait` | See | Until a node shows (`query`: its name's part; `root`: a `ref`), or with `gone` none does; the page's tree read every 500 ms, as `app_read`'s; at most 60 s. Its reply is `app_read`'s of that node. The network gone quiet waits for `web_network`'s events. |
+| `web_open` | profile not `off` | A web pane in the task's own workspace: on show, a split beside its conversation, as `open_file`'s (the owner's call), the keyboard where it was; else, or if it would take the keyboard (no one's keys anywhere), in a tab behind, its page loaded unseen. The address as `web_go` allows; `profile` default `default`, one there and not `off` (refused alike otherwise); at most 5 a task. |
 | `web_network` | See and act | Requests by URL pattern: method, status, type, timing, size; URLs without query or fragment (as `captured.url`) below Develop. `Authorization`, `Cookie`, `Set-Cookie` always dropped. Bodies (capped) only for a request made while its document was under Develop, dropped on navigation or a grant change. |
 | `web_eval` | Develop | An expression in the page's main world, `returnByValue`, about 32 KB at most; in the execution context checked, its result dropped if the document changed meanwhile. One shot: a recorder is run again after each load. |
 
@@ -89,8 +87,9 @@ sends requests as the signed-in user. So it is never implied by act.
 - In a profile at `act`, an agent uses every login there, on any site `web_go` allows. Keep what
   matters in a profile at `off`.
 - `web_go` checks the address it is given, not a redirect's target: a public page that redirects
-  to the local network is followed. `web_open` shares it; slice 3 checks redirects of an agent's
-  navigation (`on_before_browse`).
+  past its profile's `reach` is followed. `web_open` shares it; 3b's last part checks each step of
+  an agent's navigation (`on_before_browse`). A name that looks up differently when Chromium
+  fetches it (rebinding) waits for slice 4, which sees each page's IP.
 - `cookie_import` keeps cookies under Chromium's fixed key, not the Keychain
   (`web-sign-in-via-chrome.md`): weightier for a profile agents use.
 
@@ -99,10 +98,12 @@ sends requests as the signed-in user. So it is never implied by act.
 Each: the `Action` and its core test, then the shell, behind `web_devtools`; guide, SDK and
 `MAKERS` with it.
 
-1. `app_read` `root`/`query`, `web_console`, `web_wait`. MCP's tool list is near its cap (8300
-   bytes, `mcp.rs`): the slice makes room first.
+1. `app_read` `root`/`query` (#1219), `web_console` (#1235), `web_wait`. The MCP tool list has no total cap: each tool at most 800 bytes (#1231).
 2. Profile settings (`agents`, `devtools`, `about`), the `agents` cap on grants, `profiles` in
-   `workspace`.
-3. `web_open`.
-4. `web_network`.
+   `workspace`. Not behind the flag: the cap only takes away.
+3. `web_open` (#1259).
+   3b. A self-signed page on this Mac loads where the pane was sent (#1280); each profile's `reach`
+   (`public`, `local` the default, `network`: the local network, a VM), `web_go_loopback: false`
+   capping every one at `public`; then each step of an agent's navigation checked against it.
+4. `web_network`, and `web_wait` until the network is quiet.
 5. Develop and `web_eval`.

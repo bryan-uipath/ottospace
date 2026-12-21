@@ -67,7 +67,7 @@ take the old name; the setting is `dispatcher.permission_mode`, `assistant` stil
      (`onFailure="block"`, the hook trusted per run, a gate that denies by default), web search off in
      config, and a canary probe before each job: a refused probe keeps Claude and says why. Verified on
      codex-cli 0.177.4; version-fragile (an untrusted hook is skipped silently).
-4. `feat(agents): an Agents section in the rail`, behind the `agents` flag. Adds
+4. `feat(agents): an Agents section in the rail`, behind the `agents` flag (retired 2026-12-20: stable). Adds
    `Model::personas`: each persona and its undone tasks (by `@agent` until step 5's `Task.persona`).
    The briefer's jobs in flight are not shown yet.
 5. `feat(agents): a task keeps its persona`. Adds `Task.persona`: the saved agent a task was filed
@@ -86,3 +86,47 @@ take the old name; the setting is `dispatcher.permission_mode`, `assistant` stil
    default has no file: ✎ is its draft's box, as before.
 7. `feat(agents): an icon per agent that shows its work`.
 8. `chore(settings): retire summarize.model and dictation.translate_model`.
+
+## Usability (task 467)
+
+The request: the section styled as the others; a colour per agent, the user's choice; an agent
+picked in the conversation's model menu and tagged with `@` there; and several agents on one
+question: each answers alone, they talk a round or two on a shared board, and the selected agent
+mediates them to one refined answer. Each agent's conversation is visible in the task.
+
+9. `feat(agents): rows as the other sections', a colour per agent`. Built-in, then Yours, in one
+   well; each agent a row (chevron, colour, name, task count, what it runs); ✎ and ⋯ on hover. ⋯
+   picks one of the tasks' eight colours, written to `agent_colors` (settings, not the agent's file:
+   the core writes no agent file but a seed). With none picked, each takes the first no other has.
+10. `feat(agents): a saved agent in the conversation's model menu`. `Model::talk_models` lists the
+    saved agents first, in their colours; a pick sets `Task.persona` and its agent for the next turn,
+    as a model pick does.
+11. `feat(agents): @ in the conversation's composer`. The new-task box's `@` picker in the composer;
+    one tag sends that turn to that agent.
+12. Several agents: a call. Proposed, to settle before code:
+    - Two or more tags on a message (`@bob @ana`) start a call. The task's agent (step 10's pick)
+      is its mediator; each tagged agent a member.
+    - Round 0, apart: each member gets the question and the task's brief, in its own session, and
+      answers without seeing the others (no anchoring).
+    - Cross-talk, at most 2 rounds: a board (a task-scoped channel) through the task's MCP server:
+      `board_post` (`to`: an agent or all; `text`) and `board_read` (`since`). Each member reads the
+      others' answers, critiques, revises, and posts. The mediator ends a round early when they agree.
+    - The mediator's synthesis is the reply the user sees: one answer, where they disagreed, its
+      recommendation.
+    - The task view: the mediator's conversation as now, a lane per member (its own conversation,
+      in its colour) and the board, each readable; the members are read-only from there.
+    - The board drawn as itself, never as a tool call: a `board_post` is a message in its author's
+      colour (name, to whom, the text), as a chat's; a `board_read` a quiet line ("read 3 from Ana,
+      Bob"). The same in each lane, the mediator's conversation and the board's own view.
+    - Core: `Task.call` (mediator, members, round, the board's posts); `Action::CallPost`,
+      `Action::CallRound`; `Effect`s start or message each member. A post is agent-written:
+      quoted and labelled untrusted to every other agent, never a reason for a tool.
+    - Members write and run code: each in a worktree of its own, branched from the task's, so it
+      may prototype and test without touching another's. The mediator's is the task's checkout; its
+      synthesis takes what it chooses from theirs (a member's branch, named on the board). The
+      member worktrees go when the call ends, as the task's do; their branches stay until then.
+    - At most 4 members a call (decided). Open: a cap on turns per round, for cost; whether the
+      board outlives the call (proposal: kept in the task, read with `board_read`).
+13. Later: a call view, as a video call's: every agent of a task in one place, a tile each in its
+    colour (what it does now, its last words), and one line that talks to them all at once, or to
+    one by its tile. Built on step 12's call and board.

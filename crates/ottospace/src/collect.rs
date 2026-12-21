@@ -406,7 +406,7 @@ impl Workspace {
             |picture: bool, stale: bool| Action::CaptureTaken { draft: draft.to_string(), material: n, picture, stale };
         let content = |content| Action::CaptureContent { draft: draft.to_string(), material: n, content };
         // One look at a terminal: its picture and its rows are of the same instant.
-        if let Some(screen) = self.terminals.get(&pane).map(|terminal| Arc::new(terminal.screen())) {
+        if let Some(screen) = self.terminals.get(&pane).map(|terminal| Arc::new(terminal.screen_hiding())) {
             let shown = self.cells.get(&pane).map(|cell| cell.get().size).unwrap_or_default();
             let cell = [f64::from(f32::from(self.cell.width)), f64::from(f32::from(self.cell.height))];
             let height = f64::from(f32::from(shown.height));

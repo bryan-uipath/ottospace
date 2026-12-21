@@ -12,7 +12,6 @@ use crate::ax::{Frame, Node};
 use crate::ax_mode::Family;
 use crate::block::Pick;
 use crate::capture::{MAX_MATERIALS, Shape, Source};
-use crate::features::Feature;
 use crate::talk::Subject;
 
 /// Why the composer's 💬 starts nothing: its picture is the comment, and pictures are not kept.
@@ -271,10 +270,9 @@ impl Model {
         effects.push(Effect::CommentRead { window, pid, read: comment.read });
     }
 
-    /// With the flag off, or a draft in the bar, there is no comment mode.
+    /// With a draft in the bar, there is no comment mode.
     pub(super) fn settle_comment(&mut self, effects: &mut Vec<Effect>) {
-        let off = !self.features.on(Feature::CommentAnywhere) || self.bar_draft().is_some();
-        if off && self.comment.take().is_some() {
+        if self.bar_draft().is_some() && self.comment.take().is_some() {
             effects.push(Effect::CommentOverlay { on: false });
         }
     }
@@ -543,13 +541,5 @@ mod tests {
         m.update(Action::CommentTake);
         let bar = m.capture.as_ref().expect("the draft");
         assert_eq!((bar.materials.len(), bar.asked), (2, false));
-    }
-
-    #[test]
-    fn the_flag_off_ends_the_mode() {
-        let mut m = start();
-        let off = crate::features::Features::default().with(Feature::CommentAnywhere, false);
-        let effects = m.update(Action::SetFeatures { features: off });
-        assert!(effects.contains(&Effect::CommentOverlay { on: false }) && m.comment.is_none());
     }
 }

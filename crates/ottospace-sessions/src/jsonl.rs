@@ -266,6 +266,7 @@ pub(crate) mod tests {
         assert_eq!(skip_line(&mut reader).unwrap(), (4, false), "no newline yet");
     }
 
+    #[cfg(unix)]
     #[test]
     fn only_a_regular_file_is_opened() {
         // A FIFO with no writer would block `File::open` for good.

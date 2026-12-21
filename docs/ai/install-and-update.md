@@ -37,6 +37,17 @@ macOS still charges the request to the terminal. It became the default in osi 5 
 binary. The web bundle has the bare app's bundle id: under a Developer ID (below) that id is the
 identity, so the two would share grants.
 
+**What the release certificate changes.** Builds of `main` and releases are signed with one
+self-signed certificate (`MACOS_SIGN_P12`, `MACOS_SIGN_PASSWORD`, secrets of the `release-signing`
+environment, which only `main` and `v*` tags may use; `scripts/ci-sign`, a push's
+build only; pull request builds stay ad hoc). It signs the packed app again after the build, then
+packs it again without the secrets: the key is in reach only while `codesign` runs, never while a
+dependency's build code does. macOS then records the requirement
+`identifier "com.bryan-uipath.ottospace" and certificate leaf = H"…"`, the same for every build, so
+grants survive updates. Gatekeeper still refuses the first open of a browser download: only a
+Developer ID, notarized, passes it. Whoever holds the key can sign code that inherits users'
+grants; its backup is the owner's. A new certificate costs every user both grants once more.
+
 **What a Developer ID certificate would change.** With a Developer ID signature the identity is
 the bundle id plus the team id, not the hash, so grants survive updates and the `.app` becomes
 the right default. Notarized, a zip downloaded in a browser also opens without a Gatekeeper

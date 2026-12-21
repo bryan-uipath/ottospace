@@ -1,4 +1,4 @@
-//! Short task names and needs lines (`task_names` flag), and task briefs (`task_summaries`):
+//! Short task names and needs lines (`summarize.task_names`), and task briefs (`task_summaries`):
 //! `Effect::NameTask`, `SummarizeNeeds` and `SummarizeTask` ask the summarizer, `claude -p` with no
 //! tools (`ottospace_agents::summarize`), one at a time; its answer goes back as `TaskNamed`,
 //! `TaskNeeds` or `TaskSummarized`. In a test run, the stand-ins `OTTOSPACE_SUMMARIZE` (names, needs)
@@ -7,7 +7,6 @@
 use std::process::Command;
 
 use gpui::{Context, Window};
-use ottospace_core::features::Feature;
 use ottospace_core::{Action, Effect, Origin};
 
 use crate::Workspace;
@@ -51,8 +50,9 @@ impl Workspace {
 
     /// The next queued job to the summarizer, its answer to the core, then the one after.
     fn name_next(&mut self, window: &Window, cx: &mut Context<Self>) {
-        // Its flag turned off: nothing more goes out (the core asks again once it is on).
-        let (names, briefs) = (self.on(Feature::TaskNames), self.on(Feature::TaskSummaries));
+        // Its setting turned off: nothing more goes out (the core asks again once it is on).
+        let briefing = self.model.briefing();
+        let (names, briefs) = (briefing.names, briefing.briefs);
         self.naming.retain(|job| if matches!(job, Effect::SummarizeTask { .. }) { briefs } else { names });
         if self.naming.is_empty() {
             self.naming_busy = false;
@@ -73,10 +73,10 @@ impl Workspace {
                 summarize_env,
                 Box::new(move |answer| Action::TaskNeeds { id, item, answer }),
             ),
-            // The flag as it is now: turned off while queued, not asked.
+            // The setting as it is now: turned off while queued, not asked.
             Effect::SummarizeTask { id, item, input, suggest } => (
                 input,
-                if suggest && self.on(Feature::SuggestedReply) {
+                if suggest && self.model.briefing().suggest {
                     ottospace_agents::summarize::brief_suggesting
                 } else {
                     ottospace_agents::summarize::brief
