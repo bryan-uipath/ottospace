@@ -731,6 +731,59 @@ impl Net {
     }
 }
 
+/// A wait for a page's network to go quiet (`web_wait`'s `quiet`): no request in flight for
+/// `quiet_ms`, as Playwright's `networkidle`. Only requests whose address holds `pattern` count
+/// (any case). Never counted: a WebSocket or an EventSource (open by design), a request still in
+/// flight `LONG_MS` after this wait first saw it (a long poll). WebRTC is no `Network` event.
+#[derive(Debug, Default)]
+pub struct Quiet {
+    /// Since when nothing counted was in flight (ms, the caller's clock).
+    since: Option<u64>,
+    /// The newest counted request's start: a later one is activity.
+    newest: f64,
+    /// When each request in flight was first seen.
+    seen: std::collections::HashMap<String, u64>,
+}
+
+/// How long a request may be in flight and still keep a wait from quiet.
+pub const LONG_MS: u64 = 5_000;
+
+impl Quiet {
+    /// At `now`: quiet for `quiet_ms` (Ok), or not yet: the addresses still in flight (Err, none
+    /// while it is only waiting out `quiet_ms`).
+    pub fn look(&mut self, net: &Net, pattern: Option<&str>, now: u64, quiet_ms: u64) -> Result<(), Vec<String>> {
+        let pattern = pattern.map(str::to_lowercase);
+        let counted = net.rows.iter().filter(|(_, _, row)| {
+            !matches!(row.kind.as_str(), "WebSocket" | "EventSource")
+                && pattern.as_deref().is_none_or(|p| row.url.to_lowercase().contains(p))
+        });
+        let mut pending = Vec::new();
+        let mut fresh = false;
+        let newest = self.newest;
+        for (id, start, row) in counted {
+            if *start > newest {
+                (fresh, self.newest) = (true, self.newest.max(*start));
+            }
+            let Some(id) = id else { continue };
+            let first = *self.seen.entry(id.clone()).or_insert(now);
+            if now.saturating_sub(first) < LONG_MS {
+                pending.push(row.url.clone());
+            }
+        }
+        if !pending.is_empty() {
+            self.since = None;
+            return Err(pending);
+        }
+        if fresh || self.since.is_none() {
+            self.since = Some(now);
+        }
+        match self.since {
+            Some(since) if now.saturating_sub(since) >= quiet_ms => Ok(()),
+            _ => Err(Vec::new()),
+        }
+    }
+}
+
 /// One console line `web_console` answers with: an error or warning the page logged, threw, or
 /// Chromium reported for it (a failed load).
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
@@ -1178,6 +1231,43 @@ mod tests {
         assert_eq!(hop("https://example.com/a", WebReach::Public), Hop::Look("example.com".into()));
         assert!(matches!(hop("file:///etc/passwd", WebReach::Network), Hop::Stop(_)));
         assert_eq!(hop("about:blank", WebReach::Public), Hop::Go);
+    }
+
+    #[test]
+    fn a_pages_network_is_quiet_once_nothing_counted_is_in_flight() {
+        let sent = |id: &str, url: &str, kind: &str, at: f64| {
+            let params = serde_json::json!({"requestId": id, "timestamp": at, "type": kind, "request": {"url": url, "method": "GET"}});
+            ("Network.requestWillBeSent", params)
+        };
+        let done =
+            |id: &str, at: f64| ("Network.loadingFinished", serde_json::json!({"requestId": id, "timestamp": at}));
+        let mut net = Net::default();
+        let hear = |net: &mut Net, (method, params): (&str, serde_json::Value)| net.heard(method, &params);
+        hear(&mut net, sent("1", "https://made-up.example/api/save?token=made-up", "Fetch", 1.));
+        hear(&mut net, sent("2", "wss://made-up.example/live", "WebSocket", 1.));
+        hear(&mut net, sent("3", "https://made-up.example/poll", "XHR", 1.));
+        let mut quiet = Quiet::default();
+        let pending = quiet.look(&net, None, 0, 500).unwrap_err();
+        assert_eq!(
+            pending,
+            ["https://made-up.example/api/save", "https://made-up.example/poll"],
+            "a socket never counts"
+        );
+        // Filtered: the poll alone keeps `/api/` from quiet no longer.
+        let mut api = Quiet::default();
+        assert_eq!(api.look(&net, Some("/API/"), 0, 500).unwrap_err().len(), 1);
+        hear(&mut net, done("1", 2.));
+        assert_eq!(api.look(&net, Some("/api/"), 100, 500), Err(vec![]), "quiet, but not for 500 ms yet");
+        assert_eq!(api.look(&net, Some("/api/"), 600, 500), Ok(()));
+        // A new request is activity, even if done before the next look.
+        hear(&mut net, sent("4", "https://made-up.example/api/more", "Fetch", 3.));
+        hear(&mut net, done("4", 3.1));
+        assert_eq!(api.look(&net, Some("/api/"), 700, 500), Err(vec![]));
+        assert_eq!(api.look(&net, Some("/api/"), 1200, 500), Ok(()));
+        // A long poll stops counting `LONG_MS` after this wait first saw it.
+        assert_eq!(quiet.look(&net, None, LONG_MS - 1, 500).unwrap_err(), ["https://made-up.example/poll"]);
+        assert_eq!(quiet.look(&net, None, LONG_MS, 500), Err(vec![]));
+        assert_eq!(quiet.look(&net, None, LONG_MS + 500, 500), Ok(()));
     }
 
     #[test]

@@ -4736,8 +4736,17 @@ impl Workspace {
                     self.serve_web_open(url, profile, pass, reply, window, cx);
                     continue;
                 }
-                Request::WebWait { pane, root, query, gone, timeout_ms } => {
-                    self.serve_web_wait(pane, Pick { root, query }, gone, timeout_ms, pass, reply, window, cx);
+                Request::WebWait { pane, root, query, gone, quiet, quiet_ms, requests, timeout_ms } => {
+                    if quiet && (root.is_some() || query.is_some() || gone) {
+                        let _ = reply
+                            .send(control::error("`quiet` waits on requests, not a node: drop root, query and gone"));
+                        continue;
+                    }
+                    let until = match quiet {
+                        true => agent_mode::Until::Quiet { quiet_ms, requests },
+                        false => agent_mode::Until::Node { pick: Pick { root, query }, gone },
+                    };
+                    self.serve_web_wait(pane, until, timeout_ms, pass, reply, window, cx);
                     continue;
                 }
                 Request::AxOverlay { refresh } => {
