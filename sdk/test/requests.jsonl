@@ -96,6 +96,8 @@
 {"cmd":"app_read","pane":1,"query":"properties"}
 {"cmd":"app_read","pane":1,"root":12,"depth":3}
 {"cmd":"app_look","pane":1}
+{"cmd":"windows"}
+{"cmd":"displays"}
 {"cmd":"app_press","pane":1,"ref":3}
 {"cmd":"app_set","pane":1,"ref":5,"value":"made-up words"}
 {"cmd":"web_click","pane":1,"ref":12}
@@ -118,6 +120,7 @@
 {"cmd":"record_stop"}
 {"cmd":"listen_end","why":"app_quit"}
 {"cmd":"app_fixture","name":"Mail","user":true}
+{"cmd":"desktop_fixture","windows":[{"id":7,"pid":70,"app":"com.example.notes","name":"Notes","frame":{"x":0,"y":0,"w":600,"h":400},"title":"Made-up","front":false}]}
 {"cmd":"ax_mode_fixture","pane":1,"already":false,"filled":true}
 {"cmd":"window_fixture","pane":2,"size":[900,700],"title":"Meeting"}
 {"cmd":"window_fixture_close","window":800001}

@@ -93,6 +93,9 @@ import type {
   AppLookReply,
   WebActReply,
   AppActReply,
+  DesktopWindow,
+  WindowsReply,
+  DisplaysReply,
   WebConsoleReply,
   WebWaitReply,
   WebOpenReply,
@@ -2502,7 +2505,7 @@ function paletteFeature(value: unknown, at: string): PaletteFeature {
 
 function feature(value: unknown, at: string): Feature {
   if (value === "task_names" || value === "pane_tabs" || value === "task_summaries" || value === "suggested_reply") return value;
-  if (value === "place_box" || value === "side_questions" || value === "whisper" || value === "agents" || value === "later" || value === "cookie_import" || value === "history" || value === "curtain") return value;
+  if (value === "place_box" || value === "side_questions" || value === "whisper" || value === "agents" || value === "later" || value === "cookie_import" || value === "history" || value === "curtain" || value === "desktop_tools") return value;
   throw wrong(at, "a feature", value);
 }
 
@@ -4140,6 +4143,34 @@ export function appReadReply(value: unknown): AppReadReply {
       ...(captured.url !== undefined ? { url: str(captured.url, "captured.url") } : {}),
     },
   };
+}
+
+function desktopWindow(value: unknown, at: string): DesktopWindow {
+  const o = fields(value, at);
+  return {
+    id: num(o.id, `${at}.id`),
+    app: str(o.app, `${at}.app`),
+    name: str(o.name, `${at}.name`),
+    display: orNull(num)(o.display, `${at}.display`),
+    frame: frame(o.frame, `${at}.frame`),
+    front: bool(o.front, `${at}.front`),
+    level: agentLevel(o.level, `${at}.level`),
+    ...(o.title === undefined ? {} : { title: str(o.title, `${at}.title`) }),
+  };
+}
+
+export function windowsReply(value: unknown): WindowsReply {
+  const o = fields(value, "reply");
+  return { ok: true, windows: list(desktopWindow)(o.windows, "windows") };
+}
+
+export function displaysReply(value: unknown): DisplaysReply {
+  const o = fields(value, "reply");
+  const display = (value: unknown, at: string) => {
+    const d = fields(value, at);
+    return { index: num(d.index, `${at}.index`), frame: frame(d.frame, `${at}.frame`), main: bool(d.main, `${at}.main`) };
+  };
+  return { ok: true, displays: list(display)(o.displays, "displays") };
 }
 
 export function webOpenReply(value: unknown): WebOpenReply {

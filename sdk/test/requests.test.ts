@@ -146,6 +146,8 @@ const CALLS: Array<(client: Client) => Promise<unknown>> = [
   (c) => c.appRead({ pane: 1, query: "properties" }),
   (c) => c.appRead({ pane: 1, root: 12, depth: 3 }),
   (c) => c.appLook({ pane: 1 }),
+  (c) => c.windows(),
+  (c) => c.displays(),
   (c) => c.appPress({ pane: 1, ref: 3 }),
   (c) => c.appSet({ pane: 1, ref: 5, value: "made-up words" }),
   (c) => c.webClick({ pane: 1, ref: 12 }),
@@ -179,6 +181,12 @@ const CALLS: Array<(client: Client) => Promise<unknown>> = [
   (c) => c.recordStop(),
   (c) => c.listenEnd({ why: "app_quit" }),
   (c) => c.appFixture({ name: "Mail", user: true }),
+  (c) =>
+    c.desktopFixture({
+      windows: [
+        { id: 7, pid: 70, app: "com.example.notes", name: "Notes", frame: { x: 0, y: 0, w: 600, h: 400 }, title: "Made-up", front: false },
+      ],
+    }),
   (c) => c.axModeFixture({ pane: 1, already: false, filled: true }),
   (c) => c.windowFixture({ pane: 2, size: [900, 700], title: "Meeting" }),
   (c) => c.windowFixtureClose({ window: 800001 }),

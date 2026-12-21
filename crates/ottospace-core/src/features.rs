@@ -231,7 +231,7 @@ impl Feature {
                 "Keeps the Mac from sleeping, and its screen from locking, while an agent works on the adapter (Auto), for a time you pick (On), or never (Off)"
             }
             Feature::DesktopTools => {
-                "Agents open apps and place or tile windows on the desktop, not in panes; each app's windows are read only once you grant it See (design: docs/ai/desktop-tools.md)"
+                "Agents open apps and place or tile windows on the desktop, not in panes; `windows` lists the desktop's windows, each one's title only once you grant its app See (design: docs/ai/desktop-tools.md)"
             }
             Feature::CookieImport => {
                 "In the web build, a web pane's ⋯ imports the sites you tick from a Chrome profile into the pane's profile (a filter and Tick N tick many at once); with it on, every profile keeps session cookies over a quit. Unfinished: no Refresh yet, and the profile keeps them under Chromium's fixed key, not your Keychain (docs/ai/web-sign-in-via-chrome.md)"
