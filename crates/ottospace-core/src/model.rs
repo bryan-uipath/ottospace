@@ -19392,6 +19392,23 @@ mod tests {
     }
 
     #[test]
+    fn a_web_pages_requests_are_recorded_only_while_granted() {
+        use crate::agent_mode::Level;
+        let mut m = Model::default();
+        m.update(Action::LinkOpen { url: "https://example.com/a".into(), pane: None, browser: false });
+        let page = m.panes.iter().find(|p| matches!(p.kind, Kind::Web { .. })).map(|p| p.id).unwrap_or_default();
+        assert!(m.web_records(page));
+        // Off: forgotten, even a task's own `web_open` page (still guarded, not recorded).
+        m.update(Action::AgentLevel { pane: Some(page), level: Level::Off });
+        assert!(!m.web_records(page));
+        m.update(Action::AgentLevel { pane: Some(page), level: Level::See });
+        m.update(Action::SetFeatures { features: m.features.clone().with(Feature::WebDevtools, false) });
+        assert!(!m.web_records(page), "flag off");
+        let term = m.focused.unwrap_or_default();
+        assert!(!m.web_records(term), "not a web page");
+    }
+
+    #[test]
     fn a_web_profiles_rule_caps_its_panes_and_hides_an_off_one() {
         use crate::agent_mode::{Devtools, Level, WebReach};
         let mut m = Model::default();
@@ -19555,6 +19572,9 @@ mod tests {
         // Its console too: what a page logs may carry a token.
         let console = m.app_access(page, Caller::Task(task), AppUse::Console, 9_000);
         assert!(console.is_err_and(|why| why.contains("is at See")));
+        // And its requests: where a page sends what.
+        let network = m.app_access(page, Caller::Task(task), AppUse::Network, 9_000);
+        assert!(network.is_err_and(|why| why.contains("is at See")));
         m.update(Action::Open { kind: app(3), axis: Right, beside: None });
         let mail = m.focused.unwrap_or_default();
         assert_eq!(
@@ -19566,8 +19586,11 @@ mod tests {
         assert_eq!(console, Err(crate::agent_mode::NOT_A_PAGE.into()), "an app has no console");
         m.update(Action::AgentLevel { pane: Some(page), level: Level::Act });
         assert_eq!(m.app_access(page, Caller::Task(task), AppUse::Console, 9_000), Ok(task));
+        assert_eq!(m.app_access(page, Caller::Task(task), AppUse::Network, 9_000), Ok(task));
         m.update(Action::SetFeatures { features: m.features.clone().with(Feature::WebDevtools, false) });
         let off = m.app_access(page, Caller::Task(task), AppUse::Console, 9_000);
+        assert_eq!(off, Err("feature off: web_devtools".into()));
+        let off = m.app_access(page, Caller::Task(task), AppUse::Network, 9_000);
         assert_eq!(off, Err("feature off: web_devtools".into()));
         // A wait is a read: at See, a page's alone, behind the flag too.
         let wait = m.app_access(page, Caller::Task(task), AppUse::Wait, 9_000);

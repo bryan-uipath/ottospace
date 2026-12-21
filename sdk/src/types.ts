@@ -3863,6 +3863,29 @@ export interface WebConsoleReply {
   captured: Untrusted & { lines: ConsoleLine[] };
 }
 
+/** One request of `webNetwork`: never a header or a body. */
+export interface NetRequest {
+  /** Without its query or fragment. */
+  url: string;
+  method: string;
+  /** Chromium's: `Document`, `XHR`, `Fetch`, `Script`… */
+  type: string;
+  /** Null until answered. */
+  status: number | null;
+  /** Why it failed: `net::ERR_…`, `canceled`. */
+  failed?: string;
+  bytes: number | null;
+  ms: number | null;
+}
+
+/** `webNetwork`: the requests a held page made, oldest first; `total` counts every match. */
+export interface WebNetworkReply {
+  ok: true;
+  pane: PaneId;
+  task: TaskId;
+  captured: Untrusted & { total: number; requests: NetRequest[] };
+}
+
 /** `appLook`: where the picture of the pane was written. */
 /** A task's recording of a terminal: its task and when its cap stops it (ms, the model's clock). */
 export interface Recording {

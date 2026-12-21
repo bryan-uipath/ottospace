@@ -652,6 +652,44 @@ impl Workspace {
         .detach();
     }
 
+    /// At See and act on a web pane, for the task whose pass asks: the requests its page made while
+    /// a task held it (`web::Pages::records`), by address part.
+    pub(crate) fn serve_web_network(
+        &mut self,
+        pane: PaneId,
+        (pattern, limit): (Option<String>, Option<usize>),
+        pass: Option<Pass>,
+        reply: Sender<String>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let at = now_ms();
+        let caller = self.caller(pass.as_ref());
+        let access = self.model.app_access(pane, caller, AppUse::Network, at);
+        if let Caller::Task(task) = caller {
+            let refused = access.as_ref().err().cloned();
+            self.dispatch(
+                Action::AppUsed { task, pane, what: AppUse::Network, refused, at },
+                Origin::System,
+                window,
+                cx,
+            );
+        }
+        let answer = match access.map(|task| (task, self.web.requests(pane))) {
+            Err(why) => control::error(&why),
+            Ok((_, None)) => control::error("no page open in this pane: it opens once on show"),
+            Ok((task, Some(net))) => {
+                let (requests, total) = net.list(pattern.as_deref(), limit);
+                let captured = serde_json::json!({
+                    "untrusted": true, "warning": ottospace_core::capture::WARNING,
+                    "total": total, "requests": requests,
+                });
+                serde_json::json!({ "ok": true, "pane": pane, "task": task, "captured": captured }).to_string()
+            }
+        };
+        let _ = reply.send(answer);
+    }
+
     /// `web_open`: a task's agent's page in its workspace (`Model::web_open_check`), its address as
     /// `web_go`'s (a name looked up: none on the local network). The reply names the new pane.
     pub(crate) fn serve_web_open(

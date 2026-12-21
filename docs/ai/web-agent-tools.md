@@ -111,5 +111,7 @@ Each: the `Action` and its core test, then the shell, behind `web_devtools`; gui
    3b. A self-signed page on this Mac loads where the pane was sent (#1280); each profile's `reach`
    (`public`, `local` the default, `network`: the local network, a VM), `web_go_loopback: false`
    capping every one at `public` (#1293); then each step of an agent's navigation checked against it.
-4. `web_network`, and `web_wait` until the network is quiet.
+4. `web_network` (4a: recorded from `Network` events while a task holds the page, the last 500;
+   no bodies until Develop), the address each response came from checked at the reach (4b:
+   rebinding), and `web_wait` until the network is quiet (4c).
 5. Develop and `web_eval`.

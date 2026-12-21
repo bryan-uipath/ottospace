@@ -16,6 +16,7 @@ import {
   displaysReply,
   movesReply,
   webConsoleReply,
+  webNetworkReply,
   webWaitReply,
   webOpenReply,
   calendarReply,
@@ -67,6 +68,7 @@ import type {
   DisplaysReply,
   MovesReply,
   WebConsoleReply,
+  WebNetworkReply,
   WebWaitArgs,
   WebWaitReply,
   WebOpenReply,
@@ -764,6 +766,14 @@ export class Client {
    */
   async webConsole(args: { pane: number }): Promise<WebConsoleReply> {
     return webConsoleReply(await this.send({ cmd: "web_console", ...args }));
+  }
+  /**
+   * At See and act on a web pane (`web_devtools` flag): the requests its page made while a task
+   * held it, the last `limit` (default 50, at most 200) whose address has `pattern`, oldest first.
+   * No headers or bodies; addresses without their query.
+   */
+  async webNetwork(args: { pane: number; pattern?: string; limit?: number }): Promise<WebNetworkReply> {
+    return webNetworkReply(await this.send({ cmd: "web_network", ...args }));
   }
   /**
    * At See on a web pane (`web_devtools` flag): waits until a node shows (`root` or `query`), its

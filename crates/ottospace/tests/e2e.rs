@@ -18134,6 +18134,80 @@ fn a_tasks_web_open_splits_its_page_in_chromium() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// In the web bundle: `web_network` lists the requests a page a task holds made: a fetch's 404, its
+/// address without the query, no header (below See and act refused: `Model::app_access`, unit-tested).
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_tasks_web_network_lists_its_pages_requests_in_chromium() {
+    use std::io::{BufRead, BufReader, Write};
+    let Some(bin) = web_bin() else { return };
+    // `/`: a page that fetches `/api/made-up?token=..` once loaded; that answers 404.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            std::thread::spawn(move || {
+                let (mut line, mut first) = (String::new(), String::new());
+                let mut reader = BufReader::new(&stream);
+                while reader.read_line(&mut line).is_ok_and(|n| n > 0) && line != "\r\n" {
+                    if first.is_empty() {
+                        first = line.clone();
+                    }
+                    line.clear();
+                }
+                let page = "<h1>made-up network page</h1><script>fetch('/api/made-up?token=made-up-secret')</script>";
+                let (status, body) = match first.split(' ').nth(1).unwrap_or_default() {
+                    "/" => ("200 OK", page),
+                    "/plain" => ("200 OK", "<h1>made-up plain page</h1>"),
+                    _ => ("404 Not Found", "no"),
+                };
+                let head = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = (&stream).write_all((head + body).as_bytes());
+            });
+        }
+    });
+    let (root, record, mut env) = native_setup("web-network", &[], &[("FAKE_SAY_PASS", "1")]);
+    env.push(("OTTOSPACE_E2E_WEB".into(), "1".into()));
+    env.push(("OTTOSPACE_FEATURES".into(), "web_devtools".into()));
+    let pairs: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let otto = launch_web(&bin, "web-network", &pairs);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "first >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    let file = record.join("pass");
+    otto.start_task(1);
+    let pass = otto.wait_for("its pass", |_| {
+        std::fs::read_to_string(&file).ok().filter(|t| t.ends_with('\n')).map(|t| t.trim().to_string())
+    });
+    // Opened by the task on a plain page: recorded from a moment after, then sent to the page that fetches.
+    let plain = format!("http://127.0.0.1:{port}/plain");
+    let opened = otto.raw(&json!({"cmd": "web_open", "pass": pass, "url": plain}).to_string());
+    let page = opened["pane"].as_u64().unwrap_or_else(|| panic!("{opened}"));
+    std::thread::sleep(Duration::from_millis(1000));
+    let go = json!({"cmd": "web_go", "pane": page, "pass": pass, "url": format!("http://127.0.0.1:{port}/")});
+    otto.raw(&go.to_string());
+    let listed = otto.wait_for("the fetch listed", |o| {
+        std::thread::sleep(Duration::from_millis(1100));
+        let reply = o.raw(&json!({"cmd": "web_network", "pane": page, "pass": pass, "pattern": "/API/"}).to_string());
+        (reply["captured"]["requests"][0]["status"] == 404).then_some(reply)
+    });
+    let request = &listed["captured"]["requests"][0];
+    assert_eq!(request["url"], format!("http://127.0.0.1:{port}/api/made-up"), "no query: {listed}");
+    assert_eq!(request["type"], "Fetch", "{listed}");
+    assert_eq!(listed["captured"]["untrusted"], true);
+    assert!(!listed.to_string().contains("made-up-secret"), "the token is in no reply: {listed}");
+    // The page itself too.
+    std::thread::sleep(Duration::from_millis(1100));
+    let all = otto.raw(&json!({"cmd": "web_network", "pane": page, "pass": pass}).to_string());
+    let rows = all["captured"]["requests"].as_array().cloned().unwrap_or_default();
+    assert!(rows.iter().any(|r| r["type"] == "Document" && r["status"] == 200), "{all}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// In the web bundle: each step of a page a task holds is checked at its profile's reach (local, the
 /// default): a redirect, or a script, from a page on this Mac to the local network is stopped, never
 /// sent, and the task's read says why (`web::Guard`, `ax_web::hop`).

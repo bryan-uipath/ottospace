@@ -166,6 +166,7 @@ const CALLS: Array<(client: Client) => Promise<unknown>> = [
   (c) => c.webGo({ pane: 1, url: "https://example.com/" }),
   (c) => c.webOpen({ url: "http://localhost:5174/", profile: "work" }),
   (c) => c.webConsole({ pane: 1 }),
+  (c) => c.webNetwork({ pane: 1, pattern: "/api/", limit: 20 }),
   (c) => c.webWait({ pane: 1, query: "Saved", gone: true, timeout_ms: 5000 }),
   (c) => c.axOverlay({ refresh: true }),
   (c) => c.sneak(),
