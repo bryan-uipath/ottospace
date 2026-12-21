@@ -296,6 +296,9 @@ Design note: `docs/ai/attention/plan.md`.
     fade (`top`/`bottom`, the tab row's `left`/`right`). Null outside a test run.
   - State field `terminals[n].styled`: each span on show drawn with a style (`row`, `text`, `fg` with
     dim already in it, `bg`, `bold`, `italic`, `strike`, `underline` `{curly, color}`). Null outside a test run.
+  - State field `viewers[n].styled`: each coloured run of a viewer's lines on show (`row`, bytes
+    `from` and `to` in it, never its text; `token`: `keyword`, `string`, `function` and the rest).
+    Null outside a test run.
   - State field `counts.cell_art`: terminal cells drawn as shapes (box drawing, blocks), each frame's
     added up. Null outside a test run, as all of `counts`.
   - State field `clone`: the clone dialog (From GitHub… of the Repos section's +) while open, its `rows`
