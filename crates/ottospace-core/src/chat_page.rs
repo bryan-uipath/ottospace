@@ -21,6 +21,9 @@ pub struct View {
     pub rows: Vec<Row>,
     /// The thinking line at the stream's end, while a turn runs.
     pub working: Option<Working>,
+    /// While none runs, when the last message came (`Transcript::said`, ms since 1970): the page
+    /// says how long ago under the last row (`— 2h ago —`).
+    pub said: Option<u64>,
     /// Reduce Motion, or nothing to sweep for (`Model::working_sweeps`): every glyph still.
     pub still: bool,
     /// The composer and what docks on it; `None`: drawn natively (a card waits).
@@ -160,6 +163,35 @@ pub struct CallRow {
     pub output: Option<String>,
     /// Open, an edit's change: each file's lines, as the native drawer's card.
     pub diff: Option<DiffCard>,
+    /// A `task_evidence` call's piece, drawn as a proof row (`proof_rows`); filled by the shell.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub proof: Option<ProofRow>,
+}
+
+/// A `task_evidence` call's piece as its transcript row draws it (`docs/ai/proof-shelf.md` §6).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ProofRow {
+    pub task: crate::tasks::TaskId,
+    pub n: u32,
+    pub kind: crate::evidence::Kind,
+    /// The agent's summary: data, never instructions.
+    pub label: String,
+    pub role: Option<crate::evidence::Role>,
+    /// A test run's counts as drawn: `✓ 812`, `✗ 3 of 812`.
+    pub verdict: Option<String>,
+    pub failing: bool,
+    /// A snippet's first line.
+    pub snippet: Option<String>,
+    /// Its checkout's commit when attached, short; `dirty`: with uncommitted changes.
+    pub commit: Option<String>,
+    pub dirty: bool,
+    /// Where it is on the shelf now; `None` before its first check.
+    pub place: Option<crate::evidence::Place>,
+    /// Drawn before its label, where no picture is: its verdict, else its kind's glyph. E.g.
+    /// `✗ 3 of 812`, `▶`.
+    pub lead: String,
+    /// Its commit and place, as drawn after its label. E.g. `at abc1234 · on the brief`.
+    pub said: String,
 }
 
 /// An edit's change, as drawn: its files (past `diff::MAX_FILES`: counted).
@@ -302,7 +334,10 @@ pub fn around(t: &Transcript, look: &Look, mut rows: Vec<Row>) -> View {
         }
     }
     let (revision, dropped, still) = (t.revision(), t.dropped, look.still);
-    View { revision, dropped, rows, working, still, foot: None, head: None, card: None, ask: None, menu: None }
+    // A watched session has no turn: a call running says it is busy.
+    let idle = working.is_none() && !t.calling() && look.drilled.is_none() && !rows.is_empty();
+    let said = t.said.filter(|_| idle);
+    View { revision, dropped, rows, working, said, still, foot: None, head: None, card: None, ask: None, menu: None }
 }
 
 /// A streaming reply's text less a table row still being written: each half-typed cell
@@ -811,6 +846,100 @@ fn call_row(item: &Item, look: &Look) -> Option<CallRow> {
         input,
         output,
         diff: diff.as_ref().filter(|_| open).map(|diff| diff_card(diff, look.repo)),
+        proof: None,
+    })
+}
+
+/// Each `task_evidence` call of `t` that attached a piece of task `task`, by item id, with it: the
+/// piece its reply names (`evidence::reply_n`); a call with no reply kept, by what its detail names
+/// (`evidence::link`), the newest piece no other call took.
+/// A failed or running call is an ordinary row.
+pub fn proof_rows(m: &crate::model::Model, task: crate::tasks::TaskId, t: &Transcript) -> Vec<(u64, ProofRow)> {
+    let kept: Vec<&crate::evidence::Proof> = m.evidence.of(task).collect();
+    if kept.is_empty() {
+        return Vec::new();
+    }
+    let calls: Vec<(u64, &transcript::Text, Option<u32>)> = t
+        .items()
+        .filter_map(|item| match &item.entry {
+            Entry::Tool { tool, state: Call::Done, detail, output, .. } if tool == crate::evidence::TOOL => {
+                let n = output.as_ref().and_then(|output| crate::evidence::reply_n(output.text()));
+                Some((item.id, detail, n))
+            }
+            _ => None,
+        })
+        .collect();
+    // Each call, newest first, takes its piece: by its reply's number, else the newest its detail
+    // names that no other call took.
+    let mut taken: Vec<u32> = calls.iter().filter_map(|(_, _, n)| *n).collect();
+    let pieces = m.evidence.statuses(task);
+    let shelf = pieces.as_ref().map(|pieces| crate::evidence::shelf(pieces));
+    let mut out = Vec::new();
+    for &(id, detail, n) in calls.iter().rev() {
+        let piece = match n {
+            Some(n) => kept.iter().find(|p| p.n == n),
+            None => {
+                let Some(link) = crate::evidence::link(detail.text()) else { continue };
+                let piece = kept.iter().rev().find(|p| !taken.contains(&p.n) && link.names(p));
+                taken.extend(piece.map(|p| p.n));
+                piece
+            }
+        };
+        let Some(p) = piece else { continue };
+        let place =
+            pieces.as_ref().zip(shelf.as_ref()).map(|(pieces, shelf)| crate::evidence::place(pieces, shelf, p.n));
+        let commit: Option<String> = p.commit.as_deref().map(|c| c.chars().take(7).collect());
+        let at = commit.as_ref().map(|c| if p.dirty { format!("at {c} with changes") } else { format!("at {c}") });
+        let lead = match (p.kind, verdict(p)) {
+            (_, Some(verdict)) => verdict,
+            (crate::evidence::Kind::Tests, None) => "≡".into(),
+            (crate::evidence::Kind::Demo, _) => "▶".into(),
+            (crate::evidence::Kind::Html, _) => "▤".into(),
+            (crate::evidence::Kind::Snippet, _) => "❝".into(),
+            (crate::evidence::Kind::Screenshot, _) => "▣".into(),
+        };
+        let said =
+            at.into_iter().chain(place.map(|place| place_words(place).to_string())).collect::<Vec<_>>().join(" · ");
+        out.push((
+            id,
+            ProofRow {
+                task,
+                n: p.n,
+                kind: p.kind,
+                label: p.summary.clone(),
+                role: p.role,
+                verdict: verdict(p),
+                failing: p.verdict.is_some_and(|v| v.failed > 0),
+                snippet: p.text.as_deref().and_then(|text| text.lines().next()).map(Into::into),
+                commit,
+                dirty: p.dirty,
+                place,
+                lead,
+                said,
+            },
+        ));
+    }
+    out.reverse();
+    out
+}
+
+/// Where a piece is, as its row says it.
+fn place_words(place: crate::evidence::Place) -> &'static str {
+    use crate::evidence::Place;
+    match place {
+        Place::Shown => "on the brief",
+        Place::Held => "waits for its after",
+        Place::Hidden => "not on the brief",
+        Place::Stale => "older code",
+        Place::Missing => "its copy is gone",
+    }
+}
+
+/// A test run's counts as drawn: `✓ 812`, `✗ 3 of 812`.
+fn verdict(p: &crate::evidence::Proof) -> Option<String> {
+    p.verdict.map(|v| match v.failed {
+        0 => format!("✓ {}", v.passed),
+        f => format!("✗ {f} of {}", v.passed.saturating_add(f)),
     })
 }
 
@@ -832,6 +961,8 @@ pub struct Foot {
     pub chips: Vec<Chip>,
     pub queue: Option<Queue>,
     pub brief: Option<Brief>,
+    /// The task's handoff (`task_handoff`), folded unless the user opened it.
+    pub handoff: Option<HandoffCard>,
     /// The pasted images' ids, each a chip with ×.
     pub images: Vec<String>,
     /// The model's chip; `switch`: a click opens its picker (`talk_models`).
@@ -842,6 +973,10 @@ pub struct Foot {
     pub bypass: bool,
     /// The mic: `Some(true)` while dictating into the composer.
     pub mic: Option<bool>,
+    /// 💬: comment mode for this conversation; a take joins the draft.
+    pub comment: bool,
+    /// Of `images`, the comments' (a picture with its note): drawn as a comment's chip.
+    pub comments: Vec<String>,
     /// Resume or Start, once the agent ended.
     pub start: Option<String>,
     /// Under the last reply: a usage limit's way on.
@@ -859,6 +994,8 @@ pub struct Foot {
 pub struct TaskBox {
     /// Closed: one line, a click opens it.
     pub idle: bool,
+    /// Height in points reserved for the native field, which keeps its text out of the page.
+    pub native_height: Option<u16>,
     /// Its words over the field: "NEW TASK", a routine's line.
     pub lines: Vec<String>,
     /// Its dropdowns, in order: where, who, and a project once some task has one.
@@ -901,6 +1038,12 @@ pub const BOX_TOOLS: [&str; 4] = ["compose-attach", "compose-pen", "compose-edit
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Offer {
     pub restart: bool,
+    /// Limited with no `account_switch`: the line says how to switch accounts.
+    pub unset: bool,
+    /// "Resume at …": when the refusing window resets (ms since 1970, `resume_offered`).
+    pub resume: Option<u64>,
+    /// "Resumes at … · Cancel": when the chosen resume sends `continue` (`resuming`).
+    pub resuming: Option<u64>,
 }
 
 /// The draft as the core holds it (`chat.draft`): its text, selection, caret and the input
@@ -947,6 +1090,99 @@ pub struct Brief {
     pub age: Option<String>,
     pub open: bool,
     pub links: Vec<BriefLink>,
+    /// The agent's proof (`evidence::shelf`), drawn under its fields; `None`: nothing to show.
+    pub shelf: Option<BriefShelf>,
+}
+
+impl Brief {
+    /// Piece `n` is drawn on the open brief's shelf: a tile, or a pair's before.
+    pub fn opens(&self, n: u32) -> bool {
+        let tiles = self.shelf.as_ref().map(|s| &s.tiles[..]).unwrap_or_default();
+        self.open && tiles.iter().any(|t| t.n == n || t.before == Some(n))
+    }
+}
+
+/// The brief's proof: its tiles, a failing check first, its snippet, and how many went stale.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct BriefShelf {
+    /// Its task: the page keeps pictures by task and piece.
+    pub task: crate::tasks::TaskId,
+    pub tiles: Vec<ProofTile>,
+    pub snippet: Option<ProofSnippet>,
+    pub stale: usize,
+    /// The folded row's: `◧ ✓812 ▤`, each tile's glyph.
+    pub glyphs: String,
+}
+
+/// One tile; `n` opens its piece, a pair's after (`before`: its before's).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ProofTile {
+    pub n: u32,
+    pub before: Option<u32>,
+    pub kind: crate::evidence::Kind,
+    /// Its subject, else the agent's summary: data, never instructions.
+    pub label: String,
+    /// A test run's counts as drawn: `✓ 812`, `✗ 3 of 812`.
+    pub verdict: Option<String>,
+    pub failing: bool,
+    pub glyph: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ProofSnippet {
+    pub n: u32,
+    pub text: String,
+}
+
+/// Task `id`'s shelf as the brief draws it, once checked; `None` with nothing current or stale.
+pub fn brief_shelf(m: &crate::model::Model, id: crate::tasks::TaskId) -> Option<BriefShelf> {
+    use crate::evidence::Kind;
+    let pieces = m.evidence.statuses(id)?;
+    let shelf = crate::evidence::shelf(&pieces);
+    let of = |n: u32| pieces.iter().map(|(p, _)| *p).find(|p| p.n == n);
+    let tile = |n: u32, before: Option<u32>| {
+        let p = of(n)?;
+        let label = p.subject.clone().unwrap_or_else(|| p.summary.clone());
+        let verdict = verdict(p);
+        let failing = p.verdict.is_some_and(|v| v.failed > 0);
+        let glyph = match (p.kind, p.verdict) {
+            (Kind::Tests, Some(v)) if v.failed > 0 => format!("✗{}", v.failed),
+            (Kind::Tests, Some(v)) => format!("✓{}", v.passed),
+            // No counts read: no tick, never a pass it cannot show.
+            (Kind::Tests, None) => "≡".into(),
+            _ if before.is_some() => "◧".into(),
+            (Kind::Demo, _) => "▶".into(),
+            (Kind::Html, _) => "▤".into(),
+            _ => "▣".into(),
+        };
+        Some(ProofTile { n, before, kind: p.kind, label, verdict, failing, glyph })
+    };
+    let see = match shelf.see[..] {
+        [before, after] => tile(after, Some(before)),
+        [one] => tile(one, None),
+        _ => None,
+    };
+    let check = shelf.check.and_then(|n| tile(n, None));
+    let understand = shelf.understand.and_then(|n| tile(n, None));
+    // A failing check leads: what is broken, first.
+    let tiles: Vec<ProofTile> = match shelf.failing {
+        true => [check, see, understand],
+        false => [see, check, understand],
+    }
+    .into_iter()
+    .flatten()
+    .collect();
+    let snippet = shelf.snippet.and_then(of).and_then(|p| {
+        let text: String =
+            p.text.as_deref()?.lines().take(crate::evidence::MAX_SNIPPET_LINES).collect::<Vec<_>>().join("\n");
+        Some(ProofSnippet { n: p.n, text })
+    });
+    if tiles.is_empty() && snippet.is_none() && shelf.stale == 0 {
+        return None;
+    }
+    let mut glyphs: Vec<String> = tiles.iter().map(|t| t.glyph.clone()).collect();
+    glyphs.extend((shelf.stale > 0).then(|| format!("◌{}", shelf.stale)));
+    Some(BriefShelf { task: id, tiles, snippet, stale: shelf.stale, glyphs: glyphs.join(" ") })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -965,6 +1201,42 @@ pub struct BriefLink {
     pub label: String,
     pub kind: crate::summary::Kind,
     pub linked: bool,
+}
+
+/// A task's handoff as its card draws it: whose, how long ago, how many it replaced; opened, its
+/// parts. Its words are an agent's: the page draws them as text, never as markup.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct HandoffCard {
+    pub runner: Option<String>,
+    /// When it was saved: "2h ago", "now".
+    pub when: String,
+    pub replaced: u32,
+    pub open: bool,
+    pub summary: String,
+    pub decisions: Vec<String>,
+    pub left: Vec<String>,
+    pub verify: Vec<String>,
+    pub files: Vec<String>,
+    /// Who its Continue hands the task to (`Model::handoff_next`): "Codex".
+    pub next: Option<String>,
+}
+
+/// Task `id`'s handoff card, while it has one; `open` only by the user's click.
+pub fn handoff(m: &crate::model::Model, id: crate::tasks::TaskId) -> Option<HandoffCard> {
+    let h = m.tasks.get(id)?.handoff.as_ref()?;
+    let given = &h.given;
+    Some(HandoffCard {
+        runner: h.runner.clone(),
+        when: crate::tasks::ago(crate::tasks::age(h.at, m.now())),
+        replaced: h.replaced,
+        open: m.handoffs_open.contains(&id),
+        summary: given.summary.clone(),
+        decisions: given.decisions.clone(),
+        left: given.open.clone(),
+        verify: given.verify.clone(),
+        files: given.files.clone(),
+        next: m.handoff_next(id).map(|runner| runner.spec().display.to_string()),
+    })
 }
 
 /// When the queue goes, said only when not simply once the agent is done.
@@ -1013,6 +1285,7 @@ pub fn brief(m: &crate::model::Model, id: crate::tasks::TaskId) -> Option<Brief>
         age,
         open: matches!(state, BriefState::Ready | BriefState::Stale) && m.brief_open(id),
         links: links(brief, checked),
+        shelf: brief_shelf(m, id),
     };
     let blank = |state| Brief {
         state,
@@ -1023,6 +1296,7 @@ pub fn brief(m: &crate::model::Model, id: crate::tasks::TaskId) -> Option<Brief>
         age: None,
         open: false,
         links: Vec::new(),
+        shelf: brief_shelf(m, id),
     };
     Some(match m.brief_row(id)? {
         Said::Ready(brief) => of(BriefState::Ready, brief, None, m.brief_links(id)),
@@ -1355,8 +1629,14 @@ pub enum Ask {
     QueueNow,
     /// The brief's readout, a link chip, Copy, ↻; or a suggestion taken (`Act::Take`).
     Brief(crate::summary::Act),
+    /// The handoff card's row: open or fold it.
+    Handoff,
+    /// The handoff card's Continue: the next runner takes the task over.
+    HandoffContinue,
     /// The mic, as its press: dictation starts, or keeps the words.
     Mic,
+    /// 💬, as its click: comment mode for this conversation.
+    Comment,
     /// The model's chip: its picker.
     Model,
     Start,
@@ -1375,8 +1655,12 @@ pub enum Ask {
     },
     /// The unread count's click: its kinds shown or hidden.
     Unread,
-    /// A header button's click, by its native id (`talk-done`, `view-terminal`, `talk-pr`).
+    /// A header button's click, by its native id (`talk-done`, `view-terminal`).
     Head(String),
+    /// The header's pull request clicked: a web pane on it, with `browser` (⌘) the browser.
+    Pr {
+        browser: bool,
+    },
     /// A button of permission card `ticket`, the card drawn: the shell sends its action, which
     /// the core refuses if another card is first by then.
     Card {
@@ -1514,7 +1798,10 @@ impl Ask {
             | Ask::Queue { .. }
             | Ask::QueueNow
             | Ask::Brief(_)
+            | Ask::Handoff
+            | Ask::HandoffContinue
             | Ask::Mic
+            | Ask::Comment
             | Ask::Model
             | Ask::Start
             | Ask::Offer(_)
@@ -1522,6 +1809,7 @@ impl Ask {
             | Ask::ImageRemove(_)
             | Ask::Unread
             | Ask::Head(_)
+            | Ask::Pr { .. }
             | Ask::Card { .. }
             | Ask::Question { .. }
             | Ask::Menu(_)
@@ -1625,12 +1913,23 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
             let sends = view.foot.as_ref().and_then(|foot| foot.queue.as_ref()).is_some_and(|q| q.now.is_some());
             sends.then_some(Ask::QueueNow).ok_or_else(|| "no Send now".into())
         }
+        Some("handoff") => {
+            let foot = view.foot.as_ref().ok_or("no composer")?;
+            foot.handoff.as_ref().map(|_| Ask::Handoff).ok_or_else(|| "no handoff".into())
+        }
+        Some("handoff_continue") => {
+            let foot = view.foot.as_ref().ok_or("no composer")?;
+            let offered = foot.handoff.as_ref().is_some_and(|card| card.open && card.next.is_some());
+            offered.then_some(Ask::HandoffContinue).ok_or_else(|| "no Continue".into())
+        }
         Some("brief") => {
             use crate::summary::Act;
             let foot = view.foot.as_ref().ok_or("no composer")?;
             let brief = foot.brief.as_ref();
             let state = brief.map(|brief| brief.state);
             let n = value["n"].as_u64().map(|n| n as usize);
+            // A piece's number, never wrapped: 4294967297 is no piece 1.
+            let piece = value["n"].as_u64().and_then(|n| u32::try_from(n).ok());
             let act = match value["do"].as_str() {
                 Some("toggle") if matches!(state, Some(BriefState::Ready | BriefState::Stale)) => Act::Toggle,
                 Some("refresh") if matches!(state, Some(BriefState::Ready | BriefState::Failed)) => Act::Refresh,
@@ -1638,10 +1937,13 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                 Some("open")
                     if brief.is_some_and(|b| b.open && n.is_some_and(|n| b.links.get(n).is_some_and(|l| l.linked))) =>
                 {
-                    Act::Open(n.unwrap_or_default())
+                    Act::Open { n: n.unwrap_or_default(), browser: value["cmd"] == true }
                 }
                 Some("take") if n.is_none() && foot.ghost => Act::Take(None),
                 Some("take") if n.is_some_and(|n| n < foot.chips.len()) => Act::Take(n),
+                Some("proof") if piece.is_some_and(|n| brief.is_some_and(|b| b.opens(n))) => {
+                    Act::Proof(piece.unwrap_or_default())
+                }
                 _ => return Err("not the brief's".into()),
             };
             Ok(Ask::Brief(act))
@@ -1650,13 +1952,16 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
             let offer = view.foot.as_ref().and_then(|foot| foot.offer).ok_or("no offer")?;
             match value["do"].as_str() {
                 Some("restart") if offer.restart => Ok(Ask::Offer("offer-restart")),
+                Some("resume") if offer.resume.is_some() => Ok(Ask::Offer("offer-resume")),
+                Some("resume-cancel") if offer.resuming.is_some() => Ok(Ask::Offer("offer-resume-cancel")),
                 _ => Err("not the offer's".into()),
             }
         }
-        Some(kind @ ("mic" | "model" | "start" | "unread" | "keys")) => {
+        Some(kind @ ("mic" | "comment" | "model" | "start" | "unread" | "keys")) => {
             let foot = view.foot.as_ref().ok_or("no composer")?;
             let shown = match kind {
                 "mic" => foot.mic.is_some(),
+                "comment" => foot.comment,
                 "model" => foot.switch,
                 "start" => foot.start.is_some(),
                 "unread" => foot.unread.is_some(),
@@ -1667,6 +1972,7 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
             }
             Ok(match kind {
                 "mic" => Ask::Mic,
+                "comment" => Ask::Comment,
                 "model" => Ask::Model,
                 "start" => Ask::Start,
                 "unread" => Ask::Unread,
@@ -1732,7 +2038,10 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
             let face = head_face(head, name);
             let moved = face.is_some_and(|face| value["face"].as_str() != Some(face.id.as_str()));
             (pressable && !moved && head_control(head, name))
-                .then(|| Ask::Head(name.to_string()))
+                .then(|| match name {
+                    "talk-pr" => Ask::Pr { browser: value["cmd"] == true },
+                    _ => Ask::Head(name.to_string()),
+                })
                 .ok_or_else(|| "not a header control on show".into())
         }
         Some("image_remove") => {
@@ -1971,20 +2280,26 @@ fn foot_control(foot: &Foot, name: &str) -> bool {
         "field" | "composer" | "caret" | "dock" | "chat-latest" => true,
         "marked" => foot.draft.as_ref().is_some_and(|draft| draft.marked.is_some()),
         "offer-restart" => foot.offer.is_some_and(|o| o.restart),
+        "offer-resume" => foot.offer.is_some_and(|o| o.resume.is_some()),
+        "offer-resume-cancel" => foot.offer.is_some_and(|o| o.resuming.is_some()),
         "chat-unread" => foot.unread.is_some(),
         "queue-now" => queue.is_some_and(|q| q.now.is_some()),
         "brief" => brief.is_some(),
+        "handoff-toggle" => foot.handoff.is_some(),
+        "handoff-continue" => foot.handoff.as_ref().is_some_and(|card| card.open && card.next.is_some()),
         "brief-toggle" => brief.is_some_and(|b| matches!(b.state, BriefState::Ready | BriefState::Stale)),
         "brief-refresh" => {
             brief.is_some_and(|b| (b.open && b.state == BriefState::Ready) || b.state == BriefState::Failed)
         }
         "brief-copy" => brief.is_some_and(|b| b.open && b.state == BriefState::Ready),
         "talk-model" => foot.switch,
+        "talk-comment" => foot.comment,
         "talk-start" => foot.start.is_some(),
         "suggestion" => foot.ghost,
         _ if let Some(id) = n("queue-edit:").or_else(|| n("queue-remove:")) => {
             queue.is_some_and(|q| q.rows.iter().any(|row| row.id == id))
         }
+        _ if let Some(n) = n("proof:") => u32::try_from(n).is_ok_and(|n| brief.is_some_and(|b| b.opens(n))),
         _ if let Some(i) = n("brief-link:") => {
             brief.is_some_and(|b| b.open && b.links.get(i as usize).is_some_and(|l| l.linked))
         }
@@ -2179,6 +2494,30 @@ mod tests {
         assert_eq!((calls[0].input.as_deref(), calls[0].output.as_deref()), (Some("ls"), Some("printed")));
     }
 
+    /// While idle, the view says when the last message came, a file's by its record; never while
+    /// a turn or a call runs, or before any message.
+    #[test]
+    fn an_idle_view_says_when_the_last_message_came() {
+        let never = |_: u64| false;
+        assert_eq!(view(&Transcript::default(), &look(&never, &never)).said, None);
+        let mut t = transcript();
+        // Its last call still runs (a watched session has no turn): busy.
+        assert_eq!(view(&t, &look(&never, &never)).said, None);
+        t.fold(end("c", false), 1);
+        assert_eq!(view(&t, &look(&never, &never)).said, Some(1));
+        t.fold(Event::Recorded { at: 7_000 }, 50);
+        t.fold(Event::UserText { text: Text::new("made-up"), images: Vec::new() }, 50);
+        assert_eq!(view(&t, &look(&never, &never)).said, Some(7_000));
+        // A slash command typed in the session's terminal is a message too.
+        t.fold(Event::Recorded { at: 8_000 }, 60);
+        t.fold(Event::MessageElsewhere, 60);
+        assert_eq!(view(&t, &look(&never, &never)).said, Some(8_000));
+        t.send("made-up words", 9_000);
+        assert_eq!(view(&t, &look(&never, &never)).said, None);
+        t.turn = None;
+        assert_eq!(view(&t, &look(&never, &never)).said, Some(9_000));
+    }
+
     #[test]
     fn the_working_line_is_the_turns_label_and_how_long_it_ran() {
         let mut t = transcript();
@@ -2312,8 +2651,24 @@ mod tests {
                     BriefLink { label: "#1".into(), kind: crate::summary::Kind::Pr, linked: true },
                     BriefLink { label: "doc".into(), kind: crate::summary::Kind::Url, linked: false },
                 ],
+                shelf: Some(BriefShelf {
+                    task: 1,
+                    tiles: vec![ProofTile {
+                        n: 1,
+                        before: None,
+                        kind: crate::evidence::Kind::Screenshot,
+                        label: "chart".into(),
+                        verdict: None,
+                        failing: false,
+                        glyph: "▣".into(),
+                    }],
+                    snippet: None,
+                    stale: 0,
+                    glyphs: "▣".into(),
+                }),
             }),
             mic: Some(false),
+            comment: true,
             ..Default::default()
         });
         view
@@ -2323,6 +2678,7 @@ mod tests {
     #[test]
     fn the_new_task_boxs_asks_are_about_what_it_shows() {
         let task = TaskBox {
+            native_height: Some(20),
             picks: vec![BoxPick { mark: '>', label: "app".into() }, BoxPick { mark: '@', label: "claude".into() }],
             worktree: Some(false),
             chips: vec![BoxChip { id: "compose-folder-clear".into(), text: "runs in ~/x".into() }],
@@ -2351,6 +2707,11 @@ mod tests {
         assert_eq!(asked(json!({"t": "start"})), Ok(Ask::Start));
         // Its controls by their native ids; another's refused.
         let rects = |name: &str| asked(json!({"t": "controls", "rects": [[name, 0, 0, 5, 5]]}));
+        // A native field accepts layout from the page, never a second editor.
+        assert!(rects("talk:field").is_ok());
+        assert!(asked(json!({"t":"press","at":0})).is_err());
+        assert!(asked(json!({"t":"drag","at":0})).is_err());
+        assert!(asked(json!({"t":"caret","rect":[1,2,1,20]})).is_err());
         // A pasted image's × with them: one report, all known.
         let both =
             asked(json!({"t": "controls", "rects": [["talk-image:0", 0, 0, 5, 5], ["compose-start", 0, 9, 5, 5]]}));
@@ -2389,12 +2750,22 @@ mod tests {
         assert_eq!(asked(json!({"t": "queue", "id": 7, "edit": true})), Ok(Ask::Queue { id: 7, edit: true }));
         assert!(asked(json!({"t": "queue", "id": 8})).is_err());
         assert_eq!(asked(json!({"t": "queue_now"})), Ok(Ask::QueueNow));
-        assert_eq!(asked(json!({"t": "brief", "do": "open", "n": 0})), Ok(Ask::Brief(Act::Open(0))));
+        // A piece on the open shelf; a number past u32 is none, not wrapped to 1.
+        assert_eq!(asked(json!({"t": "brief", "do": "proof", "n": 1})), Ok(Ask::Brief(Act::Proof(1))));
+        assert!(asked(json!({"t": "brief", "do": "proof", "n": 4294967297_u64})).is_err());
+        assert!(asked(json!({"t": "brief", "do": "proof", "n": 2})).is_err());
+        assert_eq!(
+            asked(json!({"t": "brief", "do": "open", "n": 0})),
+            Ok(Ask::Brief(Act::Open { n: 0, browser: false }))
+        );
         assert!(asked(json!({"t": "brief", "do": "open", "n": 1})).is_err(), "an unchecked link opens nothing");
         assert_eq!(asked(json!({"t": "brief", "do": "take"})), Ok(Ask::Brief(Act::Take(None))));
         assert_eq!(asked(json!({"t": "brief", "do": "take", "n": 0})), Ok(Ask::Brief(Act::Take(Some(0)))));
         assert!(asked(json!({"t": "brief", "do": "take", "n": 1})).is_err());
         assert_eq!(asked(json!({"t": "mic"})), Ok(Ask::Mic));
+        assert!(asked(json!({"t": "handoff"})).is_err(), "no handoff on show");
+        assert!(asked(json!({"t": "handoff_continue"})).is_err(), "no handoff on show");
+        assert_eq!(asked(json!({"t": "comment"})), Ok(Ask::Comment));
         assert!(asked(json!({"t": "offer", "do": "done"})).is_err(), "no offer on show");
         assert!(asked(json!({"t": "model"})).is_err(), "no picker: no model ask");
         assert!(asked(json!({"t": "unread"})).is_err(), "no unread count on show");

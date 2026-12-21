@@ -28,6 +28,8 @@ pub enum Target {
     Reply(Subject),
     /// A terminal pane: its words pasted when kept, never with a ↵.
     Terminal(PaneId),
+    /// Ask (⌘⌘, say anything): its words submitted when kept.
+    Ask,
 }
 
 /// What runs in a terminal, as far as dictation tells: what the words become.

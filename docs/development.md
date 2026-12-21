@@ -243,6 +243,50 @@ ms, and a run of identical code once came out +20% on warm startup. So CI launch
 times a round. A red bench is not a required check: whoever merges says in the pull request
 whether the regression is real and accepted.
 
+### Typing latency
+
+Use a release web build on the same Mac and display for both revisions. Record refresh
+rate, window size, power mode and competing builds. Alternate which revision runs first.
+The benchmark types synthetic keys into a private terminal and New Task.
+
+```sh
+scripts/web-bundle --release
+scripts/typing-latency --loaded --keys 24 --no-record
+scripts/typing-latency --loaded --keys 24
+scripts/typing-latency --lattice --keys 24 --no-record
+scripts/typing-latency --repos 200 --keys 24 --no-record
+```
+
+The loaded workspace includes Tasks, a city and a web conversation. The lattice run
+removes the city GPU work. Compare 12 and 200 rows with the same sidebar flag to
+isolate list costs. Also try `--changes`, `--tasks`, `--agents` and `--skills`.
+
+* Start without recording. Compare dispatch, time waiting for a render, and frame
+  work. Add layout and prepaint to the comparison when deferring row construction.
+  Build subtotals overlap. The socket round trip includes test overhead.
+* Record to check visible echoes. This needs Screen Recording and several GB free.
+  `dispatch to shown` ends at the first matching captured frame, sampled at most
+  60 times per second. Hardware key delivery and display scanout are outside it.
+  Report matched keys, median, p95, maximum, dropped presents and stalls. If capture
+  falls behind or misses echoes, repeat under lighter load before comparing tails.
+* A fast render can still arrive late. For web fields check DOM to animation callback,
+  callback to Chromium paint, then the wait for GPUI. A page acknowledgement alone
+  cannot identify the displayed pixels. See the [investigation](ai/typing-latency.md).
+* If captured echoes lag despite fast renders, run the [paired Metal probe](ai/typing-latency.md#comparing-display-sync)
+  in both orders. It isolates presentation with a simple color change. Compare it
+  against its own baseline, separately from the [loaded app results](ai/typing-latency.md#display-sync-under-load).
+
+For a regression in everyday use, compare [log batches](reference.md#the-log) across
+builds. Group `typing_frames` by surface and check sample counts and missing timestamps
+alongside p95. The next frame can contain unrelated animation. Use `workspace_frames`
+by sidebar to see if layout or another stage grew on the slowest frame. The stage
+breakdown there uses microseconds. Confirm a suspected regression with the same
+fixture before attributing it to a key or sidebar.
+
+```sh
+jq -c 'select(.ev == "typing_frames" or .ev == "workspace_frames")' "${OTTOSPACE_HOME:-$HOME/.ottospace}/log"
+```
+
 ## Crates
 
 | Path | Role |
@@ -252,6 +296,7 @@ whether the regression is real and accepted.
 | `crates/ottospace-sessions` | Reads Claude Code and Codex session files, read-only: sessions of a directory, events, snapshot. See `docs/ai/sessions.md` |
 | `crates/ottospace-agents` | Speaks to Claude Code (`claude -p`, stream-json) and Codex (`codex app-server`) in their structured modes: starts, sends, reads events. Not wired into the app yet. See `docs/ai/agent-runners.md` |
 | `crates/ottospace-routines` | Reads routine files (ottobot's skill format) in `~/.ottospace/routines`, read-only, and each cron's next fire. See `docs/ai/routines.md` |
+| `crates/ottospace-link` | Remote workers' link: frames, Noise handshakes, pairing rules, wire messages. Pure; not wired into the app yet. See `docs/ai/remote-workers/plan.md` |
 | `crates/ottospace` | The app: GPUI views, terminal, control socket, `ctl` client. Turns input into `Action`s, carries out `Effect`s. The network only to read the calendar feed (`calendar_ics`), through `/usr/bin/curl`, `https:` only, and the open and closed pull requests of listed GitHub repositories, through the user's `gh` (`repos_prs`; `prs.rs`), read-only, a fixed argv; and, started only by the user, listing the user's repositories and cloning one the user chose, through the user's `gh` (`clone.rs`), each a fixed argv |
 | `sdk/` | TypeScript client for the control socket: [`sdk/README.md`](../sdk/README.md). Tests: `npm test` in `sdk/`, after `cargo build -p ottospace` |
 | `harness/` | Local input test page (`python3 -m http.server 8765 -d harness`) |
@@ -261,7 +306,8 @@ whether the regression is real and accepted.
 
 - `.github/workflows/ci.yml`'s `check`, on pull requests, the merge queue and pushes to `main`, on
   Linux: `cargo fmt --check` on the formatted crates; on the four pure crates `cargo clippy -- -D
-  unused -D unreachable_pub`, for Linux and for `aarch64-apple-darwin` (checked, not linked),
+  unused -D unreachable_pub`, for Linux and for `aarch64-apple-darwin` (checked, not linked), and core, remote and link for
+  `x86_64-pc-windows-msvc`,
   and `cargo test`; `cargo machete`; the SDK's type check and the tests that need no app. A pull
   request takes no macOS runner unless labelled (an installer change still runs `scripts.yml` on one). `check` does not compile `ottospace-mac` or the
   app: their build scripts need Apple's SDK (Swift bridges, `cc`, `bindgen`), which is not put on
@@ -285,7 +331,8 @@ whether the regression is real and accepted.
   on a clean checkout it selects none: add the label instead).
 - `.github/workflows/app-windows.yml`, by hand: `cargo e2e-apps`, or one test repeated.
 - `.github/workflows/reliability.yml`, nightly and by hand (`repeat`, `test`): `cargo e2e` and
-  `cargo e2e-apps` five times each, tallied. The nightly run keeps the issue "Flaky tests", one it
+  `cargo e2e-apps` five times each, tallied: each `cargo e2e` run on a runner of its own, then
+  tallied together; `cargo e2e-apps`' runs on one. The nightly run keeps the issue "Flaky tests", one it
   opened (never one a person opened); a run by hand writes its body to the summary only.
 - `.github/workflows/build.yml`, on pushes to `main` and on pull requests with the label
   `pr-build`: tests the installer and packages a build. On `main` it publishes the `main-latest`

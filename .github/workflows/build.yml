@@ -48,6 +48,9 @@ jobs:
     # On a pull request, with the label only. Adding another label builds nothing.
     if: github.event_name == 'push' || (contains(github.event.pull_request.labels.*.name, 'pr-build') && (github.event.action != 'labeled' || github.event.label.name == 'pr-build'))
     runs-on: macos-26
+    # The signing secrets live in this environment, which only main and v* tags may use: a pull
+    # request's run, even one that edits this file, gets none.
+    environment: ${{ github.event_name == 'push' && github.repository == 'bryan-uipath/ottospace' && 'release-signing' || '' }}
     timeout-minutes: 60
     permissions:
       contents: read
@@ -73,6 +76,16 @@ jobs:
         env:
           OTTOSPACE_COMMIT: ${{ env.COMMIT }}
         run: scripts/package.sh dist
+      # A push's build only (main, a tag): the packed app signed again with the release
+      # certificate, after the build (no build code runs near the key). A pull request's
+      # build stays ad hoc and never sees the secrets.
+      - name: Sign
+        if: github.event_name == 'push' && github.repository == 'bryan-uipath/ottospace'
+        env:
+          OTTOSPACE_COMMIT: ${{ env.COMMIT }}
+          MACOS_SIGN_P12: ${{ secrets.MACOS_SIGN_P12 }}
+          MACOS_SIGN_PASSWORD: ${{ secrets.MACOS_SIGN_PASSWORD }}
+        run: scripts/ci-sign dist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ottospace-aarch64-apple-darwin

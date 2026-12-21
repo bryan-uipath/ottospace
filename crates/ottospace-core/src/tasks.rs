@@ -373,6 +373,11 @@ pub fn age(then: u64, now: u64) -> String {
     }
 }
 
+/// An age as a card says it: `3h ago`, but `now`.
+pub fn ago(age: String) -> String {
+    if age == "now" { age } else { format!("{age} ago") }
+}
+
 /// A worktree made for a task (`Task::made`): of the repository at `repo`, on `branch`, at `path`
 /// (as git listed it), asked for at `asked`. `removed`: its Done removed it; the branch stays.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -824,6 +829,9 @@ pub struct Queued {
 pub struct Pasted {
     id: String,
     kind: String,
+    /// A comment's picture (`Model::comment_pictured`): its note beside it, `note_file`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    comment: bool,
 }
 
 /// A `Pasted` as read, before it is checked.
@@ -831,13 +839,16 @@ pub struct Pasted {
 struct RawPasted {
     id: String,
     kind: String,
+    #[serde(default)]
+    comment: bool,
 }
 
 impl TryFrom<RawPasted> for Pasted {
     type Error = &'static str;
 
     fn try_from(raw: RawPasted) -> Result<Self, Self::Error> {
-        Pasted::new(&raw.id, &raw.kind).ok_or("not an image name ottospace makes")
+        let pasted = Pasted::new(&raw.id, &raw.kind).ok_or("not an image name ottospace makes")?;
+        Ok(Pasted { comment: raw.comment, ..pasted })
     }
 }
 
@@ -849,7 +860,21 @@ impl Pasted {
     /// Anything else (`../x`, `/etc/x`, `a/b`, empty, longer, upper case): none.
     pub fn new(id: &str, kind: &str) -> Option<Self> {
         let hex = id.len() == 16 && id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
-        (hex && Self::KINDS.contains(&kind)).then(|| Self { id: id.into(), kind: kind.into() })
+        (hex && Self::KINDS.contains(&kind)).then(|| Self { id: id.into(), kind: kind.into(), comment: false })
+    }
+
+    /// A comment's picture: as `new`, its note in `note_file`.
+    pub fn comment(id: &str, kind: &str) -> Option<Self> {
+        Some(Self { comment: true, ..Self::new(id, kind)? })
+    }
+
+    pub fn is_comment(&self) -> bool {
+        self.comment
+    }
+
+    /// A comment's note's file in the images folder, beside its picture: e.g. `3f2a9c0e7b1d4e55.note.txt`.
+    pub fn note_file(&self) -> Option<String> {
+        self.comment.then(|| format!("{}.note.txt", self.id))
     }
 
     pub fn id(&self) -> &str {

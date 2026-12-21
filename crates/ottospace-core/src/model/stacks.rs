@@ -62,6 +62,38 @@ impl Model {
         effects.push(Effect::Opened(id));
     }
 
+    /// Where `open_file`'s `tab` opens in tab `at`: `named`'s place, else the first pane drawn there
+    /// showing a file or page (an agent's earlier summary). None, or the flag off: it splits.
+    pub(crate) fn tab_target(&self, at: usize, named: Option<PaneId>) -> Option<PaneId> {
+        if !self.features.on(Feature::PaneTabs) {
+            return None;
+        }
+        let leaves = self.leaves_of(at);
+        let shows =
+            |id: &PaneId| matches!(self.pane(*id).map(|p| &p.kind), Some(Kind::File { .. } | Kind::Page { .. }));
+        match named.map(|id| self.shown_of(id)) {
+            Some(id) => leaves.contains(&id).then_some(id),
+            None => leaves.into_iter().find(shows),
+        }
+    }
+
+    /// A new pane of `kind` as a tab shown in leaf `at`'s place, in whichever tab holds it.
+    pub(crate) fn open_tab(&mut self, at: PaneId, kind: Kind, effects: &mut Vec<Effect>) -> PaneId {
+        // The keyboard on what goes behind leaves it, as `reveal`.
+        if self.live == Some(at) {
+            self.leave(effects);
+        }
+        if self.visual == Some(at) {
+            self.leave_visual(effects);
+        }
+        self.next_id += 1;
+        let id = self.next_id;
+        self.panes.push(Pane { id, kind, cwd: None, fit: None, owned: false });
+        self.stack_onto(at, id);
+        effects.push(Effect::Opened(id));
+        id
+    }
+
     /// Joins `id`, in no layout, to the stack shown at leaf `at`, just after it, and shows it there.
     pub(crate) fn stack_onto(&mut self, at: PaneId, id: PaneId) {
         match self.stacks.iter_mut().find(|stack| stack.shown == at) {

@@ -42,6 +42,7 @@ pub mod double_cmd;
 pub mod edit;
 pub mod empty;
 pub mod escape;
+pub mod evidence;
 pub mod explorer;
 pub mod features;
 pub mod filed;

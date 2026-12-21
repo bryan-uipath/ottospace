@@ -1,5 +1,5 @@
 //! A question card: the agent asks the user (`RunnerSpec::structured.asks`, Claude Code's
-//! `AskUserQuestion`). Each question has its options and an "Other…" row that takes typed words;
+//! `AskUserQuestion`, Codex's async questions). Each question has its options and an "Other…" row that takes typed words;
 //! one is picked, or several in a multi-select question. The cursor, the picks and what ↵ sends.
 //! Pure. The words are `Text` and the typed ones a `Field`: drawn, never in the state.
 

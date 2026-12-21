@@ -342,7 +342,7 @@ untrusted data. Its decision is checked on the Mac before
 anything is done; a refused one is `none`. Moves `tasks` and `conversation/<task>` as the write it
 does.
 
-The router is started for each say (about 4 s). With the `say_warm` flag a say with no tools (a
+A router started for a say takes about 4 s. A say with no tools (a
 device without control, or a preview) goes to one process kept between says, the dispatcher's
 model with no tools (about 0.5 s a say after the first); a say with tools starts its own, its job
 its own session. The kept one remembers the says before it, their

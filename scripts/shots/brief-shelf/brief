@@ -1,0 +1,4 @@
+#!/bin/sh
+# The brief's stand-in.
+cat > /dev/null
+echo '{"status":"Made-up chart legend no longer covers the bars","next":"Review the before/after, then merge","needs_you":null,"artifacts":[]}'

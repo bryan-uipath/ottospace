@@ -1,4 +1,4 @@
-//! Comments on a diff's rows or a file's lines (`diff_comments` flag): `V` picks rows in a viewer
+//! Comments on a diff's rows or a file's lines: `V` picks rows in a viewer
 //! and moves extend them, `c` writes a comment on them, `]n` and `[n` go between comments, `dc`
 //! deletes one. Each is its workspace's, in memory, until ⌘↵ sends them all to its agent as one
 //! message (none: the new-task box) or × discards them. See `docs/ai/review/diff-comments-mockup.html`.
@@ -198,7 +198,7 @@ impl Model {
         self.tabs.iter().find(|open| open.id == tab).map(|open| &open.space)
     }
 
-    /// A key of the focused viewer `id` while comments are on: `V`, a move of its selection, Esc,
+    /// A key of the focused viewer `id`: `V`, a move of its selection, Esc,
     /// `c`, `d` `c`. `None`: not a comment's key.
     pub(super) fn viewer_comment_key(&mut self, id: PaneId, key: &str) -> Option<Vec<Effect>> {
         let view = self.viewers.get_mut(&id).filter(|view| view.selectable())?;
@@ -249,9 +249,8 @@ impl Model {
     }
 
     /// True if `key` is a comment's in `view`, as `viewer_comment_key` takes it.
-    pub(super) fn viewer_comment_takes(&self, view: &Viewer, key: &str) -> bool {
-        self.features.on(Feature::DiffComments)
-            && view.selectable()
+    pub(super) fn viewer_comment_takes(view: &Viewer, key: &str) -> bool {
+        view.selectable()
             && match view.select {
                 None => key == "V",
                 Some(_) => matches!(key, "V" | "escape" | "c" | "d" | "o") || view.pending.takes(key),
@@ -374,7 +373,7 @@ impl Model {
 
     /// ⌘↵ is Send's: a viewer has the keyboard, and the workspace has comments.
     pub fn comments_send_takes(&self) -> bool {
-        self.features.on(Feature::DiffComments) && self.keyboard_viewer().is_some() && !self.space_comments().is_empty()
+        self.keyboard_viewer().is_some() && !self.space_comments().is_empty()
     }
 
     /// Send goes to an agent (else the new-task box): what the tray's button says.
@@ -485,18 +484,12 @@ impl Model {
         }
     }
 
-    /// Comments off: no selection and no field. A gone workspace's comments go with it; a comment's
-    /// field with its pane's selection.
+    /// A gone workspace's comments go with it; a comment's field with its pane's selection.
     pub(super) fn settle_diff_comments(&mut self) {
-        let on = self.features.on(Feature::DiffComments);
         for view in self.viewers.values_mut() {
             let rows = view.rows();
-            if !on || !view.selectable() || view.select.is_some_and(|[a, b]| a.max(b) >= rows) {
+            if !view.selectable() || view.select.is_some_and(|[a, b]| a.max(b) >= rows) {
                 (view.select, view.delete) = (None, false);
-            }
-            // A file's `]` waits only for `n`.
-            if !on && !view.diff {
-                view.bracket = None;
             }
         }
         if let Some(MarkInput::Comment { pane, .. }) = &self.mark_input
@@ -505,11 +498,10 @@ impl Model {
             self.mark_input = None;
         }
         let spaces = &self.spaces;
-        self.diff_comments.retain(|c| on && spaces.iter().any(|space| space.of == c.space));
+        self.diff_comments.retain(|c| spaces.iter().any(|space| space.of == c.space));
         // Each workspace's Undo lasts its while, shown or not, while the workspace is there.
         let now = self.now;
-        self.comments_discarded
-            .retain(|gone| on && now < gone.until && spaces.iter().any(|space| space.of == gone.space));
+        self.comments_discarded.retain(|gone| now < gone.until && spaces.iter().any(|space| space.of == gone.space));
         if self
             .comment_quote
             .as_ref()
@@ -524,7 +516,6 @@ impl Model {
 mod tests {
     use super::{Anchored, anchor, message};
     use crate::edit::Edit;
-    use crate::features::{Feature, Features};
     use crate::model::{Action, Effect, Model, Origin};
     use crate::talk::Subject;
     use crate::viewer::Read;
@@ -791,16 +782,5 @@ mod tests {
         m.update(Action::SpaceOpen { space: home });
         m.update(Action::DiffCommentsUndo);
         assert_eq!(m.diff_comments.len(), 2);
-    }
-
-    #[test]
-    fn off_no_key_is_a_comments_and_none_are_kept() {
-        let (mut m, pane) = diff();
-        keys(&mut m, &["V", "c"]);
-        write(&mut m, "kept");
-        m.update(Action::SetFeatures { features: Features::all().with(Feature::DiffComments, false) });
-        assert!(m.diff_comments.is_empty());
-        keys(&mut m, &["V"]);
-        assert_eq!(m.viewers[&pane].select, None);
     }
 }

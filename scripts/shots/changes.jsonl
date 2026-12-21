@@ -1,7 +1,6 @@
-# Changes (`changes` flag, ⌘⇧G): the workspace checkout's staged, unstaged and untracked files, then
+# Changes (⌘⇧G): the workspace checkout's staged, unstaged and untracked files, then
 # what its branch adds to main, +n −m each; a click opens a file's diff beside, ticked. store.rs is
 # staged and changed again: its staged row's diff, then its unstaged row's.
-{"env":{"OTTOSPACE_FEATURES":"changes"}}
 {"write": "repos/notes/src/store.rs", "text": "//! A made-up store of notes.\n\npub struct Store {\n    next: u32,\n}\n\nimpl Store {\n    pub fn new() -> Self {\n        Store { next: 1 }\n    }\n}\n"}
 {"write": "repos/notes/src/lib.rs", "text": "pub mod store;\n"}
 {"write": "repos/notes/README.md", "text": "# Notes\n"}

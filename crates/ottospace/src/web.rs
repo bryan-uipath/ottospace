@@ -110,7 +110,7 @@ impl Pages {
 
     pub(crate) fn sync(
         &mut self,
-        _panes: Vec<(PaneId, &str, Option<&str>, bool, bool)>,
+        _panes: Vec<(PaneId, &str, Option<&str>, bool, bool, bool)>,
         _tools: Vec<Tools>,
         _local: Vec<Local>,
     ) {
@@ -164,6 +164,18 @@ impl Pages {
 
     pub(crate) fn hidden(&self, _pane: PaneId) -> bool {
         false
+    }
+
+    pub(crate) fn inspected(&self, _pane: PaneId) -> bool {
+        false
+    }
+
+    pub(crate) fn listen(&mut self, _pane: PaneId) -> Result<i32, &'static str> {
+        Err("no page open in this pane: it opens once on show")
+    }
+
+    pub(crate) fn heard(&self, _browser: i32) -> Vec<(String, serde_json::Value)> {
+        Vec::new()
     }
 
     pub(crate) fn body(&self, _pane: PaneId, url: &str) -> AnyElement {
@@ -1338,6 +1350,8 @@ mod cef_pages {
     thread_local! {
         /// The DevTools answers awaited, by message id: each to its asker.
         static ASKED: RefCell<HashMap<i32, std::sync::mpsc::Sender<Option<Vec<u8>>>>> = RefCell::new(HashMap::new());
+        /// The DevTools events heard for a `web_console` read, by browser: from `listen` to `heard`.
+        static HEARD: RefCell<HashMap<i32, Vec<(String, serde_json::Value)>>> = RefCell::new(HashMap::new());
     }
 
     /// The next DevTools message's id.
@@ -1358,6 +1372,28 @@ mod cef_pages {
                     let _ = asker.send((success != 0).then(|| result.unwrap_or_default().to_vec()));
                 }
             }
+
+            // Kept only while a read listens to this page.
+            fn on_dev_tools_event(&self, browser: Option<&mut Browser>, method: Option<&CefString>, params: Option<&[u8]>) {
+                let Some(id) = browser.map(|browser| browser.identifier()) else { return };
+                if !HEARD.with_borrow(|heard| heard.contains_key(&id)) {
+                    return;
+                }
+                let method = method.map(|method| method.to_string()).unwrap_or_default();
+                let params = params.and_then(|params| serde_json::from_slice(params).ok()).unwrap_or_default();
+                // Only an error or warning is kept; a page logging without end keeps its last ones.
+                let event = (method, params);
+                if ottospace_core::ax_web::console(std::slice::from_ref(&event)).is_empty() {
+                    return;
+                }
+                HEARD.with_borrow_mut(|heard| {
+                    let Some(events) = heard.get_mut(&id) else { return };
+                    if events.len() >= 1000 {
+                        events.remove(0);
+                    }
+                    events.push(event);
+                });
+            }
         }
     }
 
@@ -1368,7 +1404,7 @@ mod cef_pages {
     /// paused new frames and workers, the element picker, throttling, blocking, a device's size.
     /// Sent as its pane closes and as it connects again (reloaded: its `enable`s must count again).
     /// Agent mode's asks need none of it on.
-    const LEFT_ON: [(&str, &str); 14] = [
+    const LEFT_ON: [(&str, &str); 15] = [
         ("Debugger.disable", "{}"),
         ("Target.setAutoAttach", r#"{"autoAttach":false,"waitForDebuggerOnStart":false,"flatten":true}"#),
         ("Overlay.setInspectMode", r#"{"mode":"none","highlightConfig":{}}"#),
@@ -1386,6 +1422,7 @@ mod cef_pages {
         ("CSS.disable", "{}"),
         ("DOM.disable", "{}"),
         ("Runtime.disable", "{}"),
+        ("Log.disable", "{}"),
     ];
 
     /// `LEFT_ON` to the page `host` holds.
@@ -1646,14 +1683,15 @@ mod cef_pages {
             matches!(self, Pages::Running(_))
         }
 
-        /// A page for each web pane in `panes` (pane, url, profile, on show, focused); the page of
+        /// A page for each web pane in `panes` (pane, url, profile, loads unseen: a task's agent opened
+        /// it, on show, focused); the page of
         /// a pane gone is closed, and one not on show is hidden: Chromium paints nothing for it
         /// meanwhile. The focused one's page has the keyboard: its caret blinks, its fields take
         /// keys. A pane whose profile changed has its page closed, and opened again in that one.
         /// Each of `tools` gets its page's DevTools once both are open, and loses them with it.
         pub(crate) fn sync(
             &mut self,
-            panes: Vec<(PaneId, &str, Option<&str>, bool, bool)>,
+            panes: Vec<(PaneId, &str, Option<&str>, bool, bool, bool)>,
             tools: Vec<super::Tools>,
             local: Vec<super::Local>,
         ) {
@@ -1684,13 +1722,14 @@ mod cef_pages {
             {
                 served.retain(|url, _| pages.values().any(|page| page.local.as_ref() == Some(url)));
             }
-            for (pane, url, profile, shown, _) in &panes {
+            for (pane, url, profile, unseen, shown, _) in &panes {
                 // None for a pane with no address yet (⌘B's): its first address opens it. A page
                 // made blank and sent somewhere after held Chromium's shutdown up for seconds.
-                // Only once on show: a restored tab not looked at contacts no site.
+                // Only once on show: a restored tab not looked at contacts no site. A task's agent's
+                // `web_open` loads at once: it asked for that page.
                 if !pages.contains_key(pane)
                     && !url.is_empty()
-                    && *shown
+                    && (*shown || *unseen)
                     && let Some(page) = open(url, *profile, false)
                 {
                     pages.insert(*pane, page);
@@ -2275,6 +2314,36 @@ mod cef_pages {
         pub(crate) fn hidden(&self, pane: PaneId) -> bool {
             let Pages::Running(pages) = self else { return false };
             pages.get(&pane).is_some_and(|page| page.hidden)
+        }
+
+        /// Whether the user's DevTools inspect pane `pane`'s page: they share its one DevTools session.
+        pub(crate) fn inspected(&self, pane: PaneId) -> bool {
+            let Pages::Running(pages) = self else { return false };
+            let Some(id) = pages.get(&pane).map(|page| page.browser.identifier()) else { return false };
+            pages.values().any(|page| page.inspects == Some(id))
+        }
+
+        /// From now, pane `pane`'s page's console events are kept, for `heard`: its browser's id.
+        pub(crate) fn listen(&mut self, pane: PaneId) -> Result<i32, &'static str> {
+            const NONE: &str = "no page open in this pane: it opens once on show";
+            let Pages::Running(pages) = self else { return Err(NONE) };
+            let Some(page) = pages.get_mut(&pane).filter(|page| page.inspects.is_none()) else { return Err(NONE) };
+            let Some(host) = page.browser.host() else { return Err(NONE) };
+            let id = page.browser.identifier();
+            if HEARD.with_borrow(|heard| heard.contains_key(&id)) {
+                return Err("a read of this page's console is still on: try again in a moment");
+            }
+            if page.tools.is_none() {
+                page.tools = host.add_dev_tools_message_observer(Some(&mut Answers::new(Host))).map(Live::new);
+            }
+            HEARD.with_borrow_mut(|heard| heard.insert(id, Vec::new()));
+            Ok(id)
+        }
+
+        /// The events kept since `listen` of browser `browser`, oldest first; none kept after, its page
+        /// open or closed.
+        pub(crate) fn heard(&self, browser: i32) -> Vec<(String, serde_json::Value)> {
+            HEARD.with_borrow_mut(|heard| heard.remove(&browser)).unwrap_or_default()
         }
 
         /// Where each page went since the last look.

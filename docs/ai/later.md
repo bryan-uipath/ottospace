@@ -223,6 +223,11 @@ ROUTINES
 
 ## After a usage limit
 
+Built, slice 1 (ask each time, no Always): a reading's reset (`Event::Limit`: Claude's
+`rate_limit_event`, Codex's `account/rateLimits/updated`) offers `Resume at 16:41` under the
+failure; chosen, `continue` goes a minute after it (`Model::resume_tick`), only while nothing was
+said since. The task stays in Needs you meanwhile; Later, Always and `at_once` are next.
+
 Today a turn that hits the limit fails: `The agent reported: rate_limit. The turn failed.` The
 person comes back at the reset and types `continue`. Instead, the task can go on by itself.
 

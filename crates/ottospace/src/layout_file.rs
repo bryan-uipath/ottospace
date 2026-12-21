@@ -1,7 +1,9 @@
 //! `layout.json` in the shell: read and restored at start, written a second after a change and
 //! at quit. What it holds and how it is restored are the core's (`ottospace_core::layout_file`).
 
+use std::io;
 use std::path::Path;
+use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
 use gpui::{Context, Window};
@@ -22,10 +24,39 @@ pub struct Kept {
     pub(crate) due: Option<Instant>,
     /// The text last read or written: the same text is not written again.
     stored: String,
+    pending: Option<Receiver<io::Result<String>>>,
     /// What was wrong with the file at start.
     pub notice: Option<String>,
     /// Why it could not be written, until a write succeeds.
     pub unsaved: Option<String>,
+}
+
+impl Kept {
+    pub(crate) fn next_write(&self) -> Option<Instant> {
+        self.due.filter(|_| self.writing && self.pending.is_none())
+    }
+
+    fn saved(&mut self, result: io::Result<String>) {
+        match result {
+            Ok(text) => (self.stored, self.unsaved) = (text, None),
+            Err(err) => self.unsaved = Some(format!("layout.json: could not save: {err}")),
+        }
+    }
+
+    // Only quit and Start Fresh must wait: an older rename must never follow either.
+    fn finish(&mut self, wait: bool) {
+        let Some(rx) = &self.pending else { return };
+        let result = if wait {
+            rx.recv().ok()
+        } else {
+            match rx.try_recv() {
+                Err(TryRecvError::Empty) => return,
+                result => result.ok(),
+            }
+        };
+        self.pending = None;
+        self.saved(result.unwrap_or_else(|| Err(io::Error::other("layout writer stopped"))));
+    }
 }
 
 impl Workspace {
@@ -87,7 +118,8 @@ impl Workspace {
     /// Writes the file when a write is due, or with `quitting` at once: each terminal's directory
     /// and text change with no action, so the quit reads them again.
     pub(crate) fn store_layout(&mut self, quitting: bool) {
-        let due = self.kept_layout.due.is_some_and(|at| at <= Instant::now());
+        self.kept_layout.finish(quitting);
+        let due = self.kept_layout.next_write().is_some_and(|at| at <= Instant::now());
         if !self.kept_layout.writing || !(due || quitting) {
             return;
         }
@@ -97,18 +129,60 @@ impl Workspace {
         if text == self.kept_layout.stored {
             return;
         }
-        match config::save_layout(&text) {
-            Ok(()) => (self.kept_layout.stored, self.kept_layout.unsaved) = (text, None),
-            Err(err) => self.kept_layout.unsaved = Some(format!("layout.json: could not save: {err}")),
+        let write = move || config::save_layout(&text).map(|_| text);
+        if quitting {
+            self.kept_layout.saved(write());
+            return;
+        }
+        // sync_all can take seconds. Keep one writer and leave later changes due until it finishes.
+        let (tx, rx) = mpsc::channel();
+        match std::thread::Builder::new().name("layout-save".into()).spawn(move || {
+            let _ = tx.send(write());
+            ottospace_mac::wake::nudge();
+        }) {
+            Ok(_) => self.kept_layout.pending = Some(rx),
+            Err(err) => self.kept_layout.saved(Err(err)),
         }
     }
 
     /// Start Fresh: the file goes, and none is written for the rest of the run.
     pub(crate) fn forget_layout(&mut self) {
+        self.kept_layout.finish(true);
         (self.kept_layout.writing, self.kept_layout.due) = (false, None);
         self.error = Some(match config::layout_aside(None) {
             Ok(()) => "Start Fresh: the next start is empty; the layout is not kept this run".into(),
             Err(err) => format!("layout.json: could not remove it: {err}"),
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_slow_save_leaves_the_next_layout_due_without_blocking_the_tick() {
+        let (tx, rx) = mpsc::channel();
+        let due = Instant::now();
+        let mut kept = Kept { writing: true, pending: Some(rx), due: Some(due), ..Kept::default() };
+        kept.finish(false);
+        assert_eq!(kept.next_write(), None);
+        assert_eq!(kept.stored, "");
+
+        tx.send(Ok("first".into())).unwrap();
+        kept.finish(false);
+        assert_eq!(kept.stored, "first");
+        assert_eq!(kept.next_write(), Some(due));
+    }
+
+    #[test]
+    fn a_failed_save_does_not_replace_the_last_successful_layout() {
+        let (tx, rx) = mpsc::channel();
+        let mut kept = Kept { pending: Some(rx), stored: "first".into(), ..Kept::default() };
+        tx.send(Err(io::Error::other("disk full"))).unwrap();
+        kept.finish(true);
+        assert!(kept.pending.is_none());
+        assert_eq!(kept.stored, "first");
+        assert!(kept.unsaved.unwrap().contains("disk full"));
     }
 }

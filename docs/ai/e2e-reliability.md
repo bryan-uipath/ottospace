@@ -79,8 +79,11 @@ frame goes.
   nextest needed locally.
 - `reliability.yml`: nightly and by hand, `cargo e2e` and `cargo e2e-apps` five times each on
   macOS runners, tallied in the summary. The nightly run opens or updates one issue, "Flaky tests";
-  a run by hand writes its body to the summary only. Five `cargo e2e` runs take ~140 min (one 23
-  to 35): the job's limit is 240, the repeat step's 225, so a hang still leaves the runs done tallied.
+  a run by hand writes its body to the summary only. Each `cargo e2e` run (23 to 35 min) is a job
+  of its own on a fresh VM: about 2 h into one VM its GPU was lost for good (wgpu "Parent device
+  is lost"), and every later city test failed. Each uploads its folder; a `tally` job runs
+  `scripts/e2e-report` over them all. A pass's limit is 100 min, its run step's 80, so a hang still
+  uploads what ran; at most five passes run at once. `cargo e2e-apps`' five runs (~30 min) stay on one VM.
 
 ## CI's window, and which tests to run
 

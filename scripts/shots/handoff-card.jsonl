@@ -1,0 +1,12 @@
+# A task with a handoff its agent saved (`task_handoff`): one folded row over the composer; the user's
+# click opens its parts. Its task file is written before the app starts: the base shows no card.
+{"write": "home/tasks/1.json", "text": "{\"id\": 1, \"title\": \"fix the made-up login redirect so it keeps the return path\", \"state\": \"captured\", \"priority\": 3, \"repo\": \"{ROOT}/repos/app\", \"handoff\": {\"at\": 1797695292918, \"runner\": \"claude\", \"replaced\": 1, \"summary\": \"Made-up redirect fix done: the return path survives sign-in. Tests pass; docs left.\", \"decisions\": [\"Kept the path in the session, not the URL: shorter links\"], \"open\": [\"Document the new return_to parameter\", \"Ask whether old links need a redirect\"], \"verify\": [\"cargo test -p app login\", \"Sign in from /settings: lands back on /settings\"], \"files\": [\"src/login.rs\", \"docs/auth.md\"]}}", "first": true}
+{"write": "repos/app/README.md", "text": "# app\n"}
+{"commit": "repos/app"}
+{"cmd": "split", "kind": "empty"}
+{"section": "tasks"}
+{"click": "task:1", "at": [0.3, 0.3]}
+{"click": "talk:talk-start"}
+{"settle": 1500}
+{"settle": 800}
+{"shot": "folded"}

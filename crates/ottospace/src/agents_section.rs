@@ -39,17 +39,17 @@ impl Workspace {
             at += 1;
             let tasks = if persona.folded { Vec::new() } else { persona.tasks };
             for id in tasks {
-                let Some(task) = self.model.tasks.get(id) else { continue };
-                let dot = div().flex_none().size(px(6.)).rounded_full();
-                let dot = dot.bg(rgb(task.group().map_or(theme::MUTED, theme::task)));
                 // Under its agent's name: past the chevron's and the colour's columns.
-                let row = sidebar_row(("agent-task", id as usize), self.model.list == Some(at)).pl(px(30.));
-                let row = row
-                    .child(dot)
-                    .children(task_title_cells(task, self.on(Feature::TaskNames)))
-                    .child(mark(&self.marks, Mark::AgentRow(at)))
-                    .on_click(open_task(id, cx));
-                rows.push(row.into_any_element());
+                rows.push(self.virtual_row(Some(at), Some(Mark::AgentRow(at)), crate::ROW, cx, move |this, cx| {
+                    let task = this.model.tasks.get(id).expect("task listed this frame");
+                    let dot = div().flex_none().size(px(6.)).rounded_full();
+                    let dot = dot.bg(rgb(task.group().map_or(theme::MUTED, theme::task)));
+                    sidebar_row(("agent-task", id as usize), this.model.list == Some(at))
+                        .pl(px(30.))
+                        .child(dot)
+                        .children(task_title_cells(task, this.on(Feature::TaskNames)))
+                        .on_click(open_task(id, cx))
+                }));
                 at += 1;
             }
         }

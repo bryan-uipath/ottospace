@@ -1,6 +1,6 @@
-# Skills (`skills` flag): a made-up home with Agents, Claude and Codex skills, two of them links to
+# Skills: a made-up home with Agents, Claude and Codex skills, two of them links to
 # another runner's (dimmed), and a plugin's, under Global. The rail's Skills cell opens the list.
-{"env":{"OTTOSPACE_FEATURES":"skills","OTTOSPACE_SKILLS_HOME":"{ROOT}/user"}}
+{"env":{"OTTOSPACE_SKILLS_HOME":"{ROOT}/user"}}
 {"cmd":"split","kind":"empty"}
 {"cmd":"section","section":"skills"}
 {"until":"skills_bar.rows","len":9}

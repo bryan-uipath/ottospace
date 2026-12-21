@@ -68,7 +68,7 @@ Before you run it, know this:
 
 - You trust this repository and GitHub, as with any `curl | sh`. Downloads are checked against a
   SHA-256, which catches a damaged download, not a compromised release.
-- Builds are signed ad hoc and are not notarized.
+- Builds are signed with a self-signed certificate (pull request builds ad hoc) and are not notarized.
 
 Other builds, the app bundle, and what the checksum does and does not cover:
 [docs/install.md](docs/install.md).

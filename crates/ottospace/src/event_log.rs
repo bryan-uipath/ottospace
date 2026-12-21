@@ -12,7 +12,7 @@ use std::io::{self, Write as _};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use ottospace_core::calendar::reply::rfc3339;
@@ -21,6 +21,8 @@ use serde_json::{Value, json};
 
 use crate::config;
 
+pub(crate) mod writer;
+
 const NAME: &str = "log";
 const OLD: &str = "log.1";
 /// The size at which the file is turned over.
@@ -28,16 +30,33 @@ const LIMIT: u64 = 1 << 20;
 
 /// Writes `{"at":..,"ev":event, ..fields}`. `fields`: names, numbers and ids only.
 pub(crate) fn event(event: &str, fields: Value) {
-    write(event, fields, config::get().home.as_deref());
+    let line = prepare(event, fields);
+    if let Some(home) = config::get().home.as_deref() {
+        // A shortcut must not wait on the directory lock held by a frame batch.
+        FILE.get_or_init(|| writer::Writer::start("event log", 1024, move |line: String| append(home, &line)))
+            .push(line);
+    }
 }
 
-fn write(event: &str, fields: Value, home: Option<&Path>) {
+static FILE: OnceLock<writer::Writer<String>> = OnceLock::new();
+
+pub(crate) fn drain() -> bool {
+    FILE.get().is_none_or(|writer| writer.drain(Duration::from_secs(1)))
+}
+
+fn prepare(event: &str, fields: Value) -> String {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_secs() as i64);
     let line = line(now, ottospace_mac::time::utc_offset(now), event, fields);
     // Unit tests write only their own folder.
     if !cfg!(test) && std::env::var_os("OTTOSPACE_E2E").is_none() {
         ottospace_mac::oslog::write(&line);
     }
+    line
+}
+
+// A panic may end the process before the worker runs.
+fn write(event: &str, fields: Value, home: Option<&Path>) {
+    let line = prepare(event, fields);
     if let Some(home) = home {
         let _ = append(home, &line);
     }
@@ -165,6 +184,7 @@ fn fields_of(event: &str) -> &'static [&'static str] {
         // A ⌘ shortcut (never a plain key, which is typing): what took it, in which mode.
         "key" => &["keys", "mode", "focus", "by", "taken"],
         "displays" => &["count", "sizes"],
+        "display_sync" => &["enabled"],
         "window_display" => &["display", "size"],
         "window_state" => &["visible", "key"],
         "hidden_wait" => &["key", "n"],
@@ -240,9 +260,30 @@ fn fields_of(event: &str) -> &'static [&'static str] {
         "city_gpu_lost" => &["error"],
         // Why a waiting slot is offered nothing: counts by reason code, never a title or id.
         "slot_miss" => &["pane", "bundle", "why"],
-        "typing_frames" => {
-            &["surface", "samples", "missing", "paint_ms", "render_ms", "observed_ms", "under_10", "over_100"]
-        }
+        "workspace_frames" => &[
+            "sidebar",
+            "frames",
+            "mean_ms",
+            "max_ms",
+            "layout_mean_ms",
+            "layout_max_ms",
+            "over_10",
+            "over_16",
+            "over_33",
+            "over_100",
+            "slowest_us",
+        ],
+        "typing_frames" => &[
+            "surface",
+            "samples",
+            "missing",
+            "paint_ms",
+            "render_ms",
+            "stages_ms",
+            "observed_ms",
+            "under_10",
+            "over_100",
+        ],
         // A hosted window's stream that would not start or stop: its window id.
         "stream_start_failed" | "stream_stop_failed" => &["window"],
         // The Curtain's ask: the level of macOS's Touch ID sheet, and how long after the ask it was read.
@@ -501,6 +542,7 @@ mod tests {
         vec![
             ("start", start),
             ("displays", displays.clone()),
+            ("display_sync", json!({ "enabled": false })),
             ("window_display", json!({ "display": 1, "size": "1728x1117" })),
             ("window_state", json!({ "visible": 0, "key": 1 })),
             ("hidden_wait", json!({ "key": 1, "n": 1 })),
@@ -560,9 +602,15 @@ mod tests {
             ("comment_read", json!({ "ok": true, "nodes": 960, "ms": 25, "truncated": false })),
             ("slot_miss", json!({ "pane": 3, "bundle": "us.zoom.xos", "why": { "no_id": 1, "in_pane": 1 } })),
             (
+                "workspace_frames",
+                json!({"sidebar": "tasks", "frames": 1, "mean_ms": 1., "max_ms": 1.,
+                    "layout_mean_ms": 0.4, "layout_max_ms": 0.4, "over_10": 0, "over_16": 0,
+                    "over_33": 0, "over_100": 0, "slowest_us": {"layout": 400}}),
+            ),
+            (
                 "typing_frames",
                 json!({"surface": "compose", "samples": 1, "missing": 0, "paint_ms": {},
-                "render_ms": {}, "observed_ms": {}, "under_10": 0, "over_100": 1}),
+                "render_ms": {}, "stages_ms": {"layout": {"n": 1}}, "observed_ms": {}, "under_10": 0, "over_100": 1}),
             ),
             (
                 "typing_time",
@@ -590,11 +638,13 @@ mod tests {
         let (pass, title) = (PASS, TITLE);
         // A warning outside it is not an event at all.
         assert_eq!(gpui_record(log::Level::Warn, &format!("{home}/code/app/src/lib.rs"), pass), None);
-        for (event, fields) in samples(&home) {
+        let events = samples(&home);
+        let count = events.len();
+        for (event, fields) in events {
             write(event, fields, Some(&*dir));
         }
         let text = fs::read_to_string(dir.join(NAME)).unwrap();
-        assert_eq!(text.lines().count(), 42, "{text}");
+        assert_eq!(text.lines().count(), count, "{text}");
         // `at` is each line's time, never overwritten by a field.
         assert!(
             text.lines().all(|line| serde_json::from_str::<Value>(line).unwrap()["at"].as_str().unwrap().len() == 25)

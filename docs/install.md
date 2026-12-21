@@ -68,12 +68,17 @@ osi self-update       # replace osi with the one on main
 - `osi` keeps its records in `~/.ottospace/install`.
 
 Opened from Finder or Spotlight instead, `ottospace.app` has a Dock icon and its own identity, so
-macOS asks for both permissions for ottospace itself. Builds are signed ad hoc, not with a
-Developer ID, and not notarized: each build is a new identity, so expect to grant both again after
-every update. That is why the command, run from a terminal, is the way to start it. A zip downloaded in a browser gets a quarantine flag and
+macOS asks for both permissions for ottospace itself. Builds of `main` and releases are signed
+with one self-signed certificate, not a Developer ID, and not notarized: grant both once, and later
+builds keep them. A pull request build is signed ad hoc, a new identity each time. The command, run
+from a terminal, uses the terminal's grants instead. A zip downloaded in a browser gets a quarantine flag and
 Gatekeeper refuses to open the app; `osi` uses `curl`, which sets no such flag. `osi` will not
 replace an `ottospace.app` it did not install (one from `scripts/bundle.sh`, say) without
 `--force`.
+
+By hand: download [the DMG](https://github.com/bryan-uipath/ottospace/releases/download/main-latest/ottospace-aarch64-apple-darwin-web.dmg) (`main-latest`), open it and drag
+ottospace to Applications. Its window says the rest: macOS blocks the first open; choose
+System Settings › Privacy & Security › Open Anyway.
 
 ### Without web panes
 

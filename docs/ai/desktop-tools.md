@@ -21,10 +21,10 @@ safety classifier. One agent, in the foreground, on your cursor.
 
 Take (each answers to the principles in `CLAUDE.md`):
 
-1. **Act through accessibility, not the cursor.** Agent mode's stage (c), designed and not built:
-   `app_press` and `app_set` ([agent-mode.md §5](agent-mode.md#5-what-see-and-act-grants)), on
-   sneak's checked press (`sneak_apps::check`, `ottospace-mac/src/ax_press.rs`). Today See and act
-   on an app pane grants only what See does (a web pane's acts: `web_click` and the rest).
+1. **Act through accessibility, not the cursor.** Agent mode's stage (c), built on app panes
+   (2026-12-19): `app_press` and `app_set` ([agent-mode.md §5](agent-mode.md#5-what-see-and-act-grants)), on
+   sneak's checked press (`sneak_apps::check`, `ottospace-mac/src/ax_press.rs`); a web pane's
+   acts are `web_click` and the rest.
 2. **Review as a decision, not a timer.** A press on a control that sends, deletes, submits or
    pays is a needs-you item in ⌘J, never a countdown. Classified by a core rule (role, label), like
    dictation's `Risk` (`ottospace-core/src/dictation.rs`); an unknown control is risky. The card
@@ -198,7 +198,20 @@ come first.
    user's: a message or snooze in the user's own words is carried out at once, a new task filed
    through the tags reader (`Effect::AskFile`, the panel saying `Filing …`), the router's own words
    kept as a proposal for ↵ (`AskBarConfirm`), dropped on close. Words spoken with ⌘⌘ are its
-   next door in.
+   next door in: `Action::SayToggle` opens Ask listening (dictation's `Target::Ask`, hands-free),
+   ⌘⌘ again or a pause stops, and the words heard go through `AskBarSubmit`'s path. With `ask` on,
+   ⌘⌘ no longer returns (F18 does); it is heard in ottospace's window too (`right_option`'s local
+   monitor hands its changes to `modifiers`), and never brings the window forward. Its panel
+   (`ask_panel.rs`): a float panel on the display with the pointer, its card listening (the words
+   and the meter), waiting, the proposal (what, to which task, the exact words) or the line. It
+   never takes the keyboard; Esc and ↵ reach it only while it has something to answer, and only in
+   ottospace's window (`Model::ask_keys`, `Action::AskBarKey`). From another app no plain key is
+   taken (that app may be typing it): ⌘↵ sends a proposal, a hot key held just then, and ⌘⌘
+   always listens at once, in place of what the card shows (a proposal dropped, a notice saying so). A proposal's ↵ and ⌘↵ wait 500 ms after it shows (`ask_bar::ARM_MS`), and
+   one unanswered 30 s (`PROPOSAL_MS`) is dropped, a notice saying so. Ask takes no key while other
+   dictation or its command card has them. A line alone takes no key and closes by itself
+   (`ask_bar::shown_ms`, timed by the first tick that sees it). In a test run the window draws the
+   card instead: no panel opens on the user's screen.
 2. **Point**: `window_read` and `window_point` at See, drawn with comment-anywhere's overlay
    (click-through, Esc clears, gone when the window moves or closes).
 3. **Act**: `window_press`, `window_set`, the stop, risky presses to ⌘J.

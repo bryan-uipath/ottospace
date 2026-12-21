@@ -1,0 +1,14 @@
+# The conversation's composer: its comment button beside the mic (before: none).
+# Native, or the page in the web bundle (`--bin target/web/ottospace.app/Contents/MacOS/ottospace`).
+# The stand-in `claude` replays chat-comment-button/fixtures.
+{"env": {"OTTOSPACE_AGENTS_DIR": "{ROOT}/bin", "OTTOSPACE_E2E_WEB": "1"}}
+{"cmd": "split", "kind": "empty"}
+{"cmd": "task_new", "line": "fix the inbox's rows >app"}
+{"cmd": "section", "section": "tasks"}
+{"click": "task:1", "at": [0.3, 0.3]}
+{"click": "talk:talk-start"}
+{"until": "drawer.native.chats.1.replies", "len": 1}
+{"click": "talk"}
+{"cmd": "mouse", "action": "move", "x": -50, "y": -50, "as": "user"}
+{"settle": 500}
+{"shot": "composer"}

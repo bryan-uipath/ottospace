@@ -30,6 +30,8 @@ const NO_FIXTURE: &str = "no microphone in a test run";
 const SILENCE: Duration = Duration::from_secs(8);
 /// Stopped, the recogniser's last word this late: closed anyway, the words heard kept.
 const CLOSE_WAIT: Duration = Duration::from_secs(3);
+/// Stopped while the mic still opens, this long: closed anyway, saying so.
+const OPEN_WAIT: Duration = Duration::from_secs(5);
 
 /// The real mic of a dictation, from its open to the recogniser's last word.
 pub(crate) enum Sound {
@@ -112,6 +114,11 @@ impl Workspace {
         self.dispatch(Action::DictateKey { down, id: new_id(at), at, shift }, Origin::User, window, cx);
     }
 
+    /// ⌘⌘: Ask listens, or stops and asks (`Action::SayToggle`). The user's own key.
+    pub(crate) fn dictate_say(&mut self, at: u64, window: &Window, cx: &mut Context<Self>) {
+        self.dispatch(Action::SayToggle { id: new_id(at), at }, Origin::User, window, cx);
+    }
+
     /// Right Option's presses, in the order they came: a chord (⌥B, ⌘⌥R) ends a held one,
     /// keeping nothing; its key has gone on as pressed.
     pub(crate) fn dictate_presses(&mut self, presses: Vec<Change>, window: &Window, cx: &mut Context<Self>) {
@@ -158,9 +165,11 @@ impl Workspace {
         true
     }
 
-    /// ottospace's window lost the keyboard: one listening stops, its words kept.
+    /// ottospace's window lost the keyboard: one listening stops, its words kept. Not Ask's: ⌘⌘
+    /// listens over any app.
     pub(crate) fn dictate_focus_lost(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let Some(on) = self.model.dictation.as_ref().filter(|on| on.press != Press::Closing) else { return };
+        let listening = |on: &&On| on.press != Press::Closing && on.target != Target::Ask;
+        let Some(on) = self.model.dictation.as_ref().filter(listening) else { return };
         let ended = Action::DictateEnded { id: on.id.clone(), why: Ended::FocusLost };
         self.dispatch(ended, Origin::System, window, cx);
     }
@@ -189,14 +198,27 @@ impl Workspace {
                         self.dictate_later(Action::DictateHeard { id: id.clone(), settled, volatile }, window, cx);
                     }
                 }
+                // Nothing kept (a cancel): closed at once, not after a model's load.
+                let dropped = self.model.dictation.as_ref().is_some_and(|on| on.id == *id && !on.keep);
                 // Still opening: nothing heard from now is kept, and its end closes it (`dictate_opened`).
                 if let Some(Sound::Starting(starting, stop)) = &self.dictate_sound
                     && starting == id
                 {
                     stop.store(true, Ordering::Relaxed);
-                    return;
+                    if !dropped {
+                        self.dictate_open_late(id.clone(), window, cx);
+                        return;
+                    }
                 }
                 match self.dictate_sound.take() {
+                    Some(Sound::Open(live)) if live.id == *id && dropped => {
+                        drop(live.close(cx));
+                        self.dictate_ears = None;
+                        self.dictate_later(Action::DictateClosed { id: id.clone() }, window, cx);
+                    }
+                    Some(Sound::Starting(starting, _)) if starting == *id => {
+                        self.dictate_later(Action::DictateClosed { id: id.clone() }, window, cx);
+                    }
                     // The recogniser's last words, then the close (`dictate_take`).
                     Some(Sound::Open(live)) if live.id == *id => self.dictate_closing(live, window, cx),
                     other => {
@@ -289,13 +311,35 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Closes `live`; its words wait for the recogniser's last, at most `CLOSE_WAIT`.
+    /// Stopped while the mic opens: still opening after `OPEN_WAIT` (macOS's permission question),
+    /// closed, nothing heard. Its open, if it ever ends, finds it let go of (`dictate_opened`).
+    fn dictate_open_late(&mut self, id: String, window: &Window, cx: &mut Context<Self>) {
+        cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(OPEN_WAIT).await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                if this.dictate_sound.take_if(|sound| matches!(sound, Sound::Starting(s, _) if *s == id)).is_some() {
+                    this.dispatch(Action::DictateClosed { id }, Origin::System, window, cx);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Closes `live`; its words wait for the recogniser's last: at most `CLOSE_WAIT` after it is
+    /// made (a cold model's load, at most `LOAD_WAIT`), and as long again as what it heard meanwhile.
     fn dictate_closing(&mut self, live: LiveMic, window: &Window, cx: &mut Context<Self>) {
         let closing = live.close(cx);
         let id = closing.id.clone();
+        let making = closing.making.clone();
         self.dictate_sound = Some(Sound::Closing(closing));
         cx.spawn_in(window, async move |this, cx| {
-            cx.background_executor().timer(CLOSE_WAIT).await;
+            let until = Instant::now() + dictate_live::LOAD_WAIT;
+            while making.on.load(Ordering::Relaxed) && Instant::now() < until {
+                cx.background_executor().timer(Duration::from_millis(100)).await;
+            }
+            // A backlog fed after the close is decoded whole: its time too.
+            cx.background_executor().timer(CLOSE_WAIT + making.backlog()).await;
             let _ = this.update_in(cx, |this, window, cx| {
                 // Still waiting on that one: closed now, the words heard so far kept.
                 if let Some(Sound::Closing(closing)) =
@@ -342,6 +386,10 @@ impl Workspace {
         let quiet = self.dictate_ears.as_ref().is_some_and(|ears| now.saturating_duration_since(ears.sound) >= SILENCE);
         let hands_free = self.model.dictation.as_ref().is_some_and(|on| on.id == id && on.press == Press::HandsFree);
         if taken.finished && !open {
+            // A recogniser that never came (a model that did not load) says why.
+            if let Some(why) = taken.failed {
+                self.error = Some(why);
+            }
             self.dictate_sound = None;
             self.dictate_ears = None;
             self.dispatch(Action::DictateClosed { id }, Origin::System, window, cx);
@@ -467,31 +515,43 @@ impl Workspace {
         })
     }
 
-    /// The live strip, in the box's bottom row: ● Listening, the words heard (unsure ones dim and
-    /// italic, the latest in view), esc and ✓. Drawn, never put in the field, until kept.
-    pub(crate) fn dictate_strip(&self, spot: Spot, cx: &mut Context<Self>) -> Option<Div> {
-        let on = self.dictating(spot)?;
-        let closing = on.press == Press::Closing;
-        let dot = div().flex_none().size(px(8.)).rounded_full().bg(rgb(theme::RECORDING));
-        let label = div().flex_none().text_xs().text_color(rgb(theme::RECORDING));
-        let label = label.child(if closing { "Finishing" } else { "Listening" });
-        // The real mic's time and level: the meter is what says it hears you. Bars, never moving on their own.
-        let ears = self.dictate_ears.as_ref().filter(|_| !closing).map(|ears| {
-            let now = Instant::now();
-            let secs = now.saturating_duration_since(ears.since).as_secs();
-            let time = div().flex_none().text_xs().text_color(rgb(theme::MUTED)).child(format!(
-                "{}:{:02}",
-                secs / 60,
-                secs % 60
-            ));
+    /// The real mic's time and level: the meter is what says it hears you. Bars, never moving on
+    /// their own.
+    pub(crate) fn dictate_ears_view(&self) -> Option<Div> {
+        let ears = self.dictate_ears.as_ref()?;
+        let now = Instant::now();
+        let secs = now.saturating_duration_since(ears.since).as_secs();
+        let time =
+            div().flex_none().text_xs().text_color(rgb(theme::MUTED)).child(format!("{}:{:02}", secs / 60, secs % 60));
+        Some(
             div()
                 .flex_none()
                 .flex()
                 .items_center()
                 .gap_2()
                 .child(time)
-                .child(crate::listen::bars(ears.meter.shown(now)))
+                .child(crate::listen::bars(ears.meter.shown(now))),
+        )
+    }
+
+    /// ● Listening (Finishing), the meter, and the words heard, unsure ones dim and italic, the
+    /// latest in view: the strip's and Ask's panel's.
+    pub(crate) fn dictate_listening_row(&self, on: &On) -> Div {
+        let closing = on.press == Press::Closing;
+        let dot = div().flex_none().size(px(8.)).rounded_full().bg(rgb(theme::RECORDING));
+        let label = div().flex_none().text_xs().text_color(rgb(theme::RECORDING));
+        let state = if closing { "Finishing" } else { "Listening" };
+        // A cold model loading: the meter moves, the words come once it is in.
+        let loading = match &self.dictate_sound {
+            Some(Sound::Open(live)) if live.id == on.id => live.making.loading(),
+            Some(Sound::Closing(closing)) if closing.id == on.id => closing.making.loading(),
+            _ => None,
+        };
+        let label = label.child(match loading {
+            Some(model) => format!("{state} · loading {model}"),
+            None => state.to_string(),
         });
+        let ears = self.dictate_ears_view().filter(|_| !closing);
         let words = div()
             .flex_1()
             .min_w_0()
@@ -503,6 +563,15 @@ impl Workspace {
             .text_sm()
             .child(div().flex_none().text_color(rgb(theme::TEXT)).child(on.settled().to_string()))
             .child(div().flex_none().italic().text_color(rgb(theme::MUTED)).child(on.volatile().to_string()));
+        let row = div().flex_1().min_w_0().flex().items_center().gap_2();
+        row.child(dot).child(label).children(ears).child(words)
+    }
+
+    /// The live strip, in the box's bottom row: ● Listening, the words heard (unsure ones dim and
+    /// italic, the latest in view), esc and ✓. Drawn, never put in the field, until kept.
+    pub(crate) fn dictate_strip(&self, spot: Spot, cx: &mut Context<Self>) -> Option<Div> {
+        let on = self.dictating(spot)?;
+        let closing = on.press == Press::Closing;
         let press = |id: &'static str, kind: ui::Button, tip: &'static str| {
             ui::button(id, kind, ui::State::Rest).child(self.controls.mark(id)).tooltip(self::tip(tip)).on_mouse_down(
                 MouseButton::Left,
@@ -520,10 +589,7 @@ impl Workspace {
         Some(
             strip
                 .child(mark(&self.marks, Mark::DictateStrip))
-                .child(dot)
-                .child(label)
-                .children(ears)
-                .child(words)
+                .child(self.dictate_listening_row(on))
                 .children(cancel)
                 .children(keep),
         )
@@ -550,6 +616,7 @@ impl Workspace {
             Target::Compose => "new task",
             Target::Reply(_) => "reply",
             Target::Terminal(_) => "terminal",
+            Target::Ask => "Ask",
         };
         Some(format!("● Listening · {into}"))
     }

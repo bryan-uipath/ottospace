@@ -1,0 +1,105 @@
+# Editor: from the file viewer to a lightweight editor
+
+Merged from three brainstorms (`brainstorm-fable.md`, `brainstorm-opus.md`, `brainstorm-astra.md`).
+Owner's ask, 2026-12-20: grow the read-only viewer into a lightweight editor; vim-inspired but
+insert by default, vim (Normal by default) opt-in; Onivim-style smooth scroll and cursor glide;
+selections and motions very visible; changes selectable and commented; GitHub PR comments inline,
+read and posted, with back-and-forth navigation.
+
+## Decided
+
+- **The owner, 2026-12-20:** reverses `review/plan.md`'s "Nothing posted to GitHub" (2026-11-25).
+  PR review threads are read inline, and in time posted from ottospace.
+
+## Proposed (owner to confirm)
+
+1. Review keys (`j k V c ]c ]n`) stay in read-only diff views. An editable file, insert mode, uses
+   the gutter `+` and a comment chord, plus a next / previous chord over one stop list (comments,
+   then hunks). Chords chosen in PR 8 after a key audit: not ⇧⌘M (the new-task box's ✎,
+   `ComposePen`) and not F8 alone (Play/Pause on a Mac keyboard unless fn is held).
+2. With the flag on, every eligible source or text file opens editable. Patches, rendered
+   markdown and pictures stay read-only (markdown gets a Source toggle; a diff row's "Edit file"
+   opens the working file at its new line; a removed row, at the nearest surviving line; none for a
+   deleted file).
+3. Crash recovery of unsaved edits: required before `editor` moves from Experimental to Preview
+   (on by default).
+
+## Shape
+
+- **Buffer** (`ottospace-core`, hand-rolled, no rope: the core's dependency rule; the viewer's
+  5 MB cap holds). Lines with grapheme-safe positions, one `replace(range, text)` primitive, EOL
+  style and final newline kept (open and save untouched: byte-identical). One buffer per file,
+  shared by every pane on it; each pane its own cursor, selection, viewport. Never in the state.
+- **Undo**: a log of inverse changes grouped by typing run, paste or vim operator; bounded by
+  bytes; a saved mark so undoing to it clears the dirty dot. Not `edit.rs`'s whole-text snapshots.
+- **One command vocabulary, two keymaps.** `editor.vim` off: modeless; `vim.rs` never called, no
+  mode label, Esc changes nothing. On: opens in Normal; mode label in the pane footer; macOS
+  shortcuts still work. A motion resolves to a destination and a range: movement, selection,
+  operators and flashes all read it. The editable buffer's keymap is new; `vim.rs` stays as the
+  viewer's, the explorer's and diff comments' scroll keys.
+- **Save and agents' writes.** Clean buffer: reloads silently, keeps position. Dirty: never
+  reloads or overwrites; save carries the last read's stamp, a mismatch shows a foot: Keep mine /
+  Take theirs / Show diff. No autosave, no auto-merge. Saving is the user's alone
+  (`Origin::User`); the socket never writes a file.
+- **Writing safely.** Buffers are keyed by the canonical path (`CLAUDE.md` and `AGENTS.md`, a
+  symlink, are one buffer). The temp file is written beside the symlink's target, its mode copied,
+  then renamed over the target, never the link. A hard-linked file is written in place. The stamp
+  check and the rename cannot be one step, so an agent's write between them would be lost: the
+  displaced bytes are kept until the next read, and a stamp that changed after the rename shows the
+  conflict foot with them. PR 3 tests a write injected between check and rename, and a save
+  through a symlink.
+- **Syntax on edit**: draw the keystroke at once; tree-sitter `Tree::edit` + budgeted reparse
+  tagged by revision, stale results dropped; lexer meanwhile.
+- **Animation is the shell's**, over a model that already moved: cursor glides on motions, snaps
+  on typing; scroll eases; retargets from where it is painted; long jumps cover a page, not the
+  distance. Flashes (yank, delete seam, landing line) follow the clip pattern: timed state in the core
+  (`Model::clip`), the light computed by the shell (`clip_lights`).
+  Reduce Motion: at once; `counts.editor_frames` zero at rest.
+- **Visible ranges**: strong visual-mode fill with anchor and head marked; linewise fills the
+  gutter; operator-pending previews its range; yank flashes ~180 ms; active search match distinct.
+
+## Comments and GitHub
+
+- Builds on `model/diff_comments.rs` (`V`, `c`, `]n`, the tray, ⌘↵ to the agent). Adds: gutter
+  drag / shift-click to select, comments shift with edits, one stop list (local notes and PR
+  threads, then hunks) for `]n` and the next chord, crossing files in Review's order.
+- **Read** (`pr_threads` flag): a fixed `gh api graphql` query of a PR's review threads, paged,
+  bounded. Placed by `review::Row`'s old/new lines at the reviewed revision, never by path and
+  line alone; ambiguous or moved: outdated, listed in Review. Bodies untrusted, never in the state.
+- **Post** (`pr_post` flag, last): reply to a thread, a new comment on a selected range, resolve.
+  Local drafts batch into one pending review submitted by one explicit act (the user's, with a
+  confirm naming the PR and count), never one write per keystroke or by an agent. Resolving a
+  thread is GitHub's separate mutation: done after the review, each tracked, so a partial failure
+  retries only what failed and never posts a comment twice. Refused if the PR's head moved since
+  the anchors were taken; a comment posts only on lines that map to a row of the PR's diff at its
+  head (refused on a dirty buffer, or a file that differs from the head). CLAUDE.md's shell row widened in that PR: `gh` writes,
+  fixed argv, user-started only.
+- **Needs you**: one item per PR with threads awaiting the user, never one per comment.
+
+## Stack (flag `editor`, each PR shippable, core tests + e2e + pictures)
+
+| # | PR | Evidence |
+|---|---|---|
+| 1 | `feat(core)`: `Buffer`, changes, undo log; property test (boundaries hold, undo/redo round trip, untouched save byte-identical) | `cargo test` |
+| 2 | `feat(viewer)`: cursor and selection, read-only: click, drag, shift-arrows, ⌘C, ⌘A | state `cursor`/`selection`; shot |
+| 3 | `feat(editor)`: type, IME, paste, undo, ⌘S, dirty dot, close/quit question, conflict foot, safe write; gutter `+` so file comments (`diff_comments`) keep working | file edited and read back; dirty + external write writes nothing; save through a symlink; shot |
+| 4 | `feat(editor)`: syntax on edit; a test-only `viewers[n].styled` and a `scripts/bench` editor-typing mode (today's are terminal only) | `styled` after edits; bench typing in 2 MB |
+| 5 | `feat(editor)`: glide, smooth scroll, flashes | recording; `editor_frames` at rest and Reduce Motion |
+| 6 | `feat(editor)`: vim Normal/Visual, motions, search, counts | keys `as: user`; mode in state; shot |
+| 7 | `feat(editor)`: vim operators, text objects, `.` | table tests vs vim; recording |
+| 8 | `feat(review)`: comments shifted by edits; comment and next chords; one stop list | e2e edit above a comment; shot |
+| 9 | `feat(review)`: PR threads inline, read; CLAUDE.md gh read rule | `OTTOSPACE_GH` fixture; shot |
+| 10 | `feat(review)`: threads in needs-you; hand a thread to the agent | e2e fixture PR |
+| 11 | `feat(review)`: post replies, comments, resolve as one pending review | stand-in `gh` records argv; nothing posted in tests |
+
+1–3 alone are a usable editor. 3 is the point of no return: the viewer starts writing files.
+
+## Not building
+
+LSP, plugins, full vim (macros, registers, ex ranges), multi-cursor, autosave, auto-merge, a
+Neovim backend, a separate review inbox.
+
+## Unmeasured
+
+Glide timings (55–160 ms), per-key cost through `Model::update`, `String`/line-array cost on
+large files. PRs 3–5 measure them.

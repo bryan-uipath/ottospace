@@ -32,10 +32,12 @@ fn dots_control(row: &MenuOf) -> Option<String> {
         MenuOf::RailTools => Some("rail:more".into()),
         MenuOf::Model(_) => Some("talk:talk-model".into()),
         MenuOf::Snooze(_) => Some("talk:talk-snooze".into()),
+        MenuOf::RowSnooze(id) => Some(format!("task-snooze:{id}")),
         MenuOf::ChangesBase => Some("changes:base".into()),
         MenuOf::ChangesPr => Some("changes:pr".into()),
         MenuOf::Awake => Some("status:awake".into()),
         MenuOf::SpaceTasks(_) => Some("space-tasks".into()),
+        MenuOf::Back => Some("top:back".into()),
         // A right click's: the row itself.
         MenuOf::Row(ListRow::Repo(path)) => Some(format!("repo:{path}")),
         MenuOf::Row(ListRow::Task(id)) => Some(format!("task:{id}")),
@@ -258,6 +260,8 @@ impl Workspace {
         let labels: Vec<String> =
             items.iter().map(|item| self.model.menu_label(*item).replace(char::is_control, " ")).collect();
         let longest = labels.iter().map(|text| status_bar::width_at(window, text, rems(0.875))).fold(0., f32::max);
+        // ‹'s list: a dot and its gap before each name.
+        let longest = longest + if menu.row == MenuOf::Back { 16. } else { 0. };
         let room = f32::from(view.width) - 8.;
         // An icon or a task's badge beside the label: its 18 points and the gap.
         let icons = items
@@ -294,6 +298,15 @@ impl Workspace {
                 Item::Task(id) => self
                     .activity_badge(id, 18., idle, None, &std::cell::Cell::new(false))
                     .map(IntoElement::into_any_element),
+                _ => None,
+            });
+            // A space back: its dot, as the top row draws it (working, needs you).
+            let icon = icon.or_else(|| match items[index] {
+                Item::Back(at) => self.model.history_back().nth(usize::from(at)).map(|of| {
+                    let activity = self.model.space_activity(of);
+                    self.activity_dot(ottospace_core::model::repo_dots::Dot { activity, task: None, pulse: None })
+                        .into_any_element()
+                }),
                 _ => None,
             });
             // An item that does nothing now is dimmed, why in its tooltip.
@@ -337,6 +350,7 @@ impl Workspace {
         let (transcript, space) = (menu.row == MenuOf::Transcript, matches!(menu.row, MenuOf::Space(_)));
         let rail_tools = menu.row == MenuOf::RailTools;
         let space_tasks = matches!(menu.row, MenuOf::SpaceTasks(_));
+        let back = menu.row == MenuOf::Back;
         let open_tab = match menu.row {
             MenuOf::Tab(id) => Some(id),
             _ => None,
@@ -375,7 +389,7 @@ impl Workspace {
         serde_json::json!({
             "workbook": workbook, "space": space, "transcript": transcript, "worktree": worktree, "pane": pane,
             "open_tab": open_tab, "explorer": explorer, "title": title, "rail_tools": rail_tools,
-            "space_tasks": space_tasks,
+            "space_tasks": space_tasks, "back": back,
             "selected": menu.selected, "items": items
         })
     }

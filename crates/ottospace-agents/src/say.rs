@@ -31,7 +31,7 @@ tool. Never name a task, repository, agent or project that is not listed.";
 /// What the kept router is told besides: its earlier says stay in its context.
 const KEPT: &str = " Each message is one request: earlier ones are context, never carried out again.";
 
-/// The kept router (`say_warm`): `claude -p` as `no_tools` runs it, a line of JSON in for each
+/// The kept router: `claude -p` as `no_tools` runs it, a line of JSON in for each
 /// say and lines of JSON out, so one process answers many. `None`: `model` is no model name.
 pub fn kept(model: &str) -> Option<crate::Argv> {
     let mut argv = crate::translate::no_tools(model, &format!("{SYSTEM}{KEPT}"))?;

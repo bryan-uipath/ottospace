@@ -1102,6 +1102,7 @@ mod tests {
             reuse,
             at: None,
             owner: None,
+            tab: false,
         };
         let opens = [
             Action::Open { kind: Kind::Terminal, axis: Right, beside: Some(1) },

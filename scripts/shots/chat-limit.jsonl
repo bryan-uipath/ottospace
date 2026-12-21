@@ -1,5 +1,5 @@
-# Native chat after a turn the account's usage limit refused: "Hit a usage limit · Try another account"
-# under it; Snooze and ✓ Done are the header's.
+# Native chat after a turn the account's usage limit refused: "Hit a usage limit · Resume at … · Try another account"
+# under it; Snooze and ✓ Done are the header's. Then `account_switch` taken out: the line says how to set it.
 {"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin"}}
 {"cmd":"split","kind":"empty"}
 {"cmd":"task_new","line":"plan the week >app"}
@@ -10,3 +10,7 @@
 {"click":"talk"}
 {"settle":800}
 {"shot":"limited"}
+{"write":"home/settings.json","text":"{\"repos\": [\"{ROOT}/repos/app\"], \"conversation_view\": \"native\", \"session_dirs\": {\"claude\": [\"{ROOT}/sessions/claude\"]}, \"restore_layout\": false}"}
+{"until":"drawer.finish.restart","is":false}
+{"settle":800}
+{"shot":"unset"}

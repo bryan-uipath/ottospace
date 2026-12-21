@@ -1,0 +1,6 @@
+# The top row's ‹ (go back): three workspaces made with +, the third on show; ‹ goes back to the second.
+{"click":"top:new_workspace"}
+{"click":"top:new_workspace"}
+{"click":"top:new_workspace"}
+{"settle":500}
+{"shot":"row"}

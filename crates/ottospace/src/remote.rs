@@ -333,7 +333,7 @@ fn refused(why: Refused) -> Reply {
     }
 }
 
-/// At quit: the kept router (`say_warm`) ends with the app.
+/// At quit: the kept router ends with the app.
 pub(crate) fn quit() {
     say::quit();
 }
@@ -344,7 +344,7 @@ impl Workspace {
         let settings = config::live();
         let wanted = settings.remote.clone().unwrap_or_default();
         self.remote.keep_to(self.on(Feature::Remote).then_some(&wanted));
-        say::sweep(self.remote.running.is_some() && self.on(Feature::SayWarm));
+        say::sweep(self.remote.running.is_some());
         let calls: Vec<Call> = self.remote.running.iter().flat_map(|running| running.calls.try_iter()).collect();
         // One the device gave up on is not carried out late (`Call::expired`).
         for call in calls.into_iter().filter(|call| !call.expired()) {

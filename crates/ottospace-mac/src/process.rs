@@ -119,11 +119,17 @@ pub fn parent(pid: i32) -> Option<i32> {
 /// another user's, or they do not read (`parse_args`). As the process holds them now: one that
 /// set its title (Node) has rewritten them.
 pub fn args(pid: i32) -> Option<Vec<String>> {
+    parse_args(&procargs(pid)?)
+}
+
+/// Process `pid`'s `KERN_PROCARGS2` buffer. `None`: it is gone or another user's.
+fn procargs(pid: i32) -> Option<Vec<u8>> {
     let name = [KERN_PROCARGS[0], KERN_PROCARGS[1], pid];
     let mut size = ARG_MAX;
     let mut buffer = vec![0u8; size];
     let read = unsafe { sysctl(name.as_ptr(), 3, buffer.as_mut_ptr().cast(), &raw mut size, std::ptr::null(), 0) };
-    parse_args(buffer.get(..size).filter(|_| read == 0 && pid > 0)?)
+    buffer.truncate(size);
+    (read == 0 && pid > 0).then_some(buffer)
 }
 
 /// The most arguments believed: more is a buffer read wrong.
@@ -135,6 +141,28 @@ const MAX_ARGS: usize = 4096;
 /// a short buffer, a count out of bounds, padding that is not NULs, an argument with no NUL,
 /// one that is not UTF-8, or an empty first one (as with `exec -a ""`).
 pub fn parse_args(buffer: &[u8]) -> Option<Vec<String>> {
+    parse_procargs(buffer).map(|(args, _)| args)
+}
+
+/// The environment process `pid` was started with, `NAME=value` each. `None`: as `args`.
+pub fn env(pid: i32) -> Option<Vec<String>> {
+    parse_env(&procargs(pid)?)
+}
+
+/// The environment in a `KERN_PROCARGS2` buffer, after its arguments (`parse_args`).
+fn parse_env(buffer: &[u8]) -> Option<Vec<String>> {
+    let (_, mut rest) = parse_procargs(buffer)?;
+    // NUL-ended strings to an empty one or the end; what is not UTF-8 is skipped.
+    let mut env = Vec::new();
+    while let Some(end) = rest.iter().position(|byte| *byte == 0).filter(|end| *end > 0) {
+        env.extend(std::str::from_utf8(&rest[..end]).ok().map(str::to_string));
+        rest = &rest[end + 1..];
+    }
+    Some(env)
+}
+
+/// `parse_args`, and what follows the arguments: the environment.
+fn parse_procargs(buffer: &[u8]) -> Option<(Vec<String>, &[u8])> {
     let count = usize::try_from(i32::from_ne_bytes(buffer.get(..4)?.try_into().ok()?)).ok()?;
     if !(1..=MAX_ARGS).contains(&count) {
         return None;
@@ -152,7 +180,7 @@ pub fn parse_args(buffer: &[u8]) -> Option<Vec<String>> {
         args.push(String::from_utf8(rest[..end].to_vec()).ok()?);
         rest = &rest[end + 1..];
     }
-    (!args[0].is_empty()).then_some(args)
+    (!args[0].is_empty()).then_some((args, rest))
 }
 
 /// The children of process `pid`: a shell's jobs. Empty: none, or they could not be read.
@@ -248,6 +276,13 @@ mod tests {
         buffer.extend(vec![0; (path.len() + 1).div_ceil(8) * 8 - path.len()]);
         buffer.extend(rest);
         buffer
+    }
+
+    #[test]
+    fn the_environment_is_what_follows_the_arguments_to_an_empty_string() {
+        let env = |list: &[&str]| Some(list.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert_eq!(parse_env(&procargs(2, "/bin/sleep", b"sleep\0300\0HOME=/x\0A=1\0\0junk")), env(&["HOME=/x", "A=1"]));
+        assert_eq!(parse_env(&procargs(1, "/bin/sleep", b"sleep\0")), env(&[]));
     }
 
     #[test]

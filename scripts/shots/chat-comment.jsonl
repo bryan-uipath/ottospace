@@ -1,0 +1,31 @@
+# The composer's comment button: the user's click starts comment mode for this conversation; a click takes
+# the block under the pointer into the message as a Comment chip (the window's picture, the block boxed),
+# and the message goes with it. A test run reads no window: `comment_fixture` stands for a made-up mail
+# window, `comment_input` for the user's pointer and click. The stand-in `claude` replays chat-comment/fixtures.
+{"env": {"OTTOSPACE_AGENTS_DIR": "{ROOT}/bin", "OTTOSPACE_E2E_WEB": "1"}}
+{"cmd": "split", "kind": "empty"}
+{"cmd": "task_new", "line": "fix the inbox's rows >app"}
+{"cmd": "section", "section": "tasks"}
+{"click": "task:1", "at": [0.3, 0.3]}
+{"click": "talk:talk-start"}
+{"until": "drawer.native.chats.1.replies", "len": 1}
+{"click": "talk"}
+{"cmd": "mouse", "action": "move", "x": -50, "y": -50, "as": "user"}
+{"settle": 500}
+{"cmd": "comment_fixture", "windows": [{"id": 4242, "frame": {"x": 100, "y": 100, "w": 800, "h": 600}, "app": "Made-up Mail", "title": "Inbox", "tree": {"role": "AXWindow", "frame": {"x": 100, "y": 100, "w": 800, "h": 600}, "children": [{"role": "AXList", "frame": {"x": 100, "y": 140, "w": 800, "h": 400}, "children": [{"role": "AXGroup", "frame": {"x": 100, "y": 140, "w": 800, "h": 60}, "children": [{"role": "AXStaticText", "value": "made-up message one", "frame": {"x": 110, "y": 150, "w": 300, "h": 20}}]}, {"role": "AXGroup", "frame": {"x": 100, "y": 200, "w": 800, "h": 60}, "children": [{"role": "AXStaticText", "value": "made-up message two", "frame": {"x": 110, "y": 210, "w": 300, "h": 20}}]}]}]}}]}
+{"click": "talk:talk-comment"}
+{"cmd": "comment_input", "input": {"at": [150, 210]}}
+{"until": "state.comment.outline.role", "is": "AXGroup"}
+{"settle": 300}
+{"shot": "on"}
+{"cmd": "comment_input", "input": {"click": "left"}}
+{"until": "drawer.native.chats.1.images", "is": 1}
+{"click": "talk"}
+{"keys_typed": "this row is cut off"}
+{"cmd": "mouse", "action": "move", "x": -50, "y": -50, "as": "user"}
+{"settle": 500}
+{"shot": "chip"}
+{"cmd": "key", "keys": "enter", "as": "user"}
+{"until": "drawer.native.chats.1.replies", "len": 2}
+{"settle": 1500}
+{"shot": "sent"}

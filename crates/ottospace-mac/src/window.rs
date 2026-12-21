@@ -57,6 +57,20 @@ pub enum MouseKind {
     Enter,
 }
 
+/// Set GPUI's backing layer only. Return the actual setting if it changed.
+///
+/// # Safety
+/// `ns_view` must point to a live GPUI `NSView`, on the main thread.
+pub unsafe fn set_display_sync(ns_view: *mut c_void, enabled: bool) -> Option<bool> {
+    let view = unsafe { &*(ns_view as *const NSView) };
+    let layer = view.layer()?.downcast::<objc2_quartz_core::CAMetalLayer>().ok()?;
+    if layer.displaySyncEnabled() == enabled {
+        return None;
+    }
+    layer.setDisplaySyncEnabled(enabled);
+    Some(layer.displaySyncEnabled())
+}
+
 /// The window server's number for the view's window (a `CGWindowID`), or 0 if it has none.
 ///
 /// # Safety
@@ -743,6 +757,12 @@ pub fn bars_hidden() -> bool {
         != NSApplicationPresentationOptions::Default
 }
 
+/// The app's windows shown again after a hide (⌘H), the app in front kept in front. For tests.
+pub fn unhide_without_activation() {
+    let Some(mtm) = MainThreadMarker::new() else { return };
+    NSApplication::sharedApplication(mtm).unhideWithoutActivation();
+}
+
 /// A native checkbox of the canary's: a press (a click or `AXPress`) turns it on or off.
 pub struct Checkbox(Retained<objc2_app_kit::NSButton>);
 
@@ -766,6 +786,29 @@ pub unsafe fn add_checkbox(ns_view: *mut c_void, title: &str, at: [f64; 4], enab
     checkbox.setEnabled(enabled);
     view.addSubview(&checkbox);
     Some(Checkbox(checkbox))
+}
+
+/// A text field the canary added (`add_field`).
+pub struct Field(Retained<objc2_app_kit::NSTextField>);
+
+impl Field {
+    pub fn value(&self) -> String {
+        self.0.stringValue().to_string()
+    }
+}
+
+/// Adds an editable text field to the view, `at` points from its top left: a field a task's
+/// `app_set` can write and a test then read. For the canary.
+///
+/// # Safety
+/// As `add_button`.
+pub unsafe fn add_field(ns_view: *mut c_void, at: [f64; 4]) -> Option<Field> {
+    let mtm = MainThreadMarker::new()?;
+    let view = unsafe { &*(ns_view as *const NSView) };
+    let field = objc2_app_kit::NSTextField::textFieldWithString(&objc2_foundation::NSString::from_str(""), mtm);
+    field.setFrame(frame_in(view, at));
+    view.addSubview(&field);
+    Some(Field(field))
 }
 
 /// Makes this process a background app: no Dock icon, no place in the app switcher, and it does
