@@ -21860,7 +21860,9 @@ fn an_agent_picked_in_the_model_menu_takes_the_task_at_the_next_message() {
         [("turn1.jsonl", format!("{said}\n{done}\n{codex_turn}")), ("turn2.jsonl", format!("{said}\n{done}\n"))];
     let (root, record, env) = native_setup("agent-pick", &turns, &extra);
     std::fs::copy(tests.join("fakes/codex"), root.join("bin/codex")).unwrap();
-    std::fs::copy(tests.join("fixtures/codex/thread.jsonl"), root.join("fixtures/thread.jsonl")).unwrap();
+    for file in ["thread.jsonl", "turn1-accepted.jsonl"] {
+        std::fs::copy(tests.join("fixtures/codex").join(file), root.join("fixtures").join(file)).unwrap();
+    }
     std::fs::create_dir_all(root.join("home/agents")).unwrap();
     std::fs::write(root.join("home/agents/bob.md"), "---\nrunner: codex\n---\nMade-up Bob.\n").unwrap();
     let otto = launch_env("agent-pick", &env);
@@ -21906,6 +21908,8 @@ fn an_agent_picked_in_the_model_menu_takes_the_task_at_the_next_message() {
         let s = stdin();
         (s.contains("<handoff>") && s.contains("tests pass-7f3a")).then_some(())
     });
+    // Its turn asks first (the user's Allow); then the held message.
+    otto.user_click(middle(otto.wait_for("Bob's card", |o| o.control_opt("talk:chat-allow"))));
     otto.wait_for("the held message", |_| stdin().contains("made up").then_some(()));
     // The task is now Bob's: his row in the Agents section counts it.
     otto.wait_for("the task under Bob", |o| {
