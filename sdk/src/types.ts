@@ -638,6 +638,8 @@ export interface Task {
   machine?: number;
   /** The folder it runs in on its worker, by alias, when this Mac lists no such repository. Absent: `repo`'s. */
   alias?: string;
+  /** Its job on its worker while one is under way: its `Start`, kept across a quit. */
+  job?: TaskJob;
   /** Paths the task is about, as typed. */
   paths: string[];
   /** Where each of `paths` was found when the task was filed, in the same order; or empty. */
@@ -1452,6 +1454,19 @@ export interface MachineRow {
   open: boolean;
   /** Its tasks not done. */
   tasks: number;
+  /** Its tasks *Run here* is offered for: the worker cannot have their job. */
+  run_here: number[];
+}
+
+/** A task's job on its worker. `stage`: `unsent` (never written), `sent` (unanswered), `running`, `gone` (the worker has none). */
+export interface TaskJob {
+  id: string;
+  runner: string;
+  model?: string;
+  alias: string;
+  prompt: string;
+  policy_rev: number;
+  stage: "unsent" | "sent" | "running" | "gone";
 }
 
 export interface SkillsBar {

@@ -449,6 +449,9 @@ pub struct Task {
     /// repository of that name (`>name`). Else `repo`'s.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub alias: Option<String>,
+    /// Its job on its worker while one is under way: a `Start` not yet written survives a quit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<crate::workers::Job>,
     /// Paths the task is about, from `/path` words, as typed.
     #[serde(default)]
     pub paths: Vec<String>,
@@ -1032,6 +1035,7 @@ impl Tasks {
             persona: None,
             machine: None,
             alias: None,
+            job: None,
             paths,
             resolved,
             skills,
@@ -1229,6 +1233,16 @@ impl Tasks {
     pub fn set_machine(&mut self, id: TaskId, machine: Option<crate::workers::WorkerId>) {
         if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
             task.machine = machine;
+            // A job is a worker's: none here.
+            if machine.is_none() {
+                task.job = None;
+            }
+        }
+    }
+
+    pub fn set_job(&mut self, id: TaskId, job: Option<crate::workers::Job>) {
+        if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
+            task.job = job;
         }
     }
 
@@ -1652,6 +1666,7 @@ mod tests {
             persona: None,
             machine: None,
             alias: None,
+            job: None,
             paths: Vec::new(),
             resolved: Vec::new(),
             skills: Vec::new(),

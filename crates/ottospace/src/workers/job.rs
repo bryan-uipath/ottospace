@@ -10,8 +10,9 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use ottospace_agents::{Answer, Event, Input, MAX_DETAIL, MAX_TEXT, Process, Ticket, Untrusted};
 use ottospace_core::activity::Station;
 use ottospace_core::ask::{self, Choice, Question};
+use ottospace_core::tasks::TaskId;
 use ottospace_core::transcript::{By, Outcome, Status, Text};
-use ottospace_core::workers::WorkerId;
+use ottospace_core::workers::{Job as Kept, JobState, WorkerId};
 use ottospace_link::Key;
 use ottospace_link::msg::{self, JobId, Rejection, ToWorker};
 use ottospace_sessions::station;
@@ -86,8 +87,12 @@ impl Process for Remote {
 /// `op` once). `stopping`: Stop pressed, said again at each connection until it ends. `asks`: the
 /// worker's requests shown here as cards. `rev`: the worker's policy revision, for answers.
 /// `link`: its connections counted. `held`: connected again, its answers wait for the worker's list.
+/// `record`: what its task keeps. `misses`: the worker's job lists in a row without it, once it ran.
 struct Job {
     worker: WorkerId,
+    task: TaskId,
+    record: Kept,
+    misses: u8,
     tx: Sender<Event>,
     reaped: Arc<AtomicBool>,
     start: ToWorker,
@@ -119,29 +124,58 @@ pub(crate) struct Jobs {
     jobs: HashMap<JobId, Job>,
     out: Sender<(JobId, Asked)>,
     asked: Receiver<(JobId, Asked)>,
+    /// Each task's job as it is to be kept now (`Action::TaskJob`), for the shell to tell the core.
+    changes: Vec<(TaskId, Option<Kept>)>,
 }
 
 impl Default for Jobs {
     fn default() -> Self {
         let (out, asked) = channel();
-        Self { jobs: HashMap::new(), out, asked }
+        Self { jobs: HashMap::new(), out, asked, changes: Vec::new() }
+    }
+}
+
+/// The worker's job lists in a row that may lack a job it ran before this Mac takes it as gone:
+/// the first after a connection may come before what it replays.
+const MISSES: u8 = 2;
+
+/// Its record's state now; a change is the task's to keep.
+fn set(j: &mut Job, state: JobState, changes: &mut Vec<(TaskId, Option<Kept>)>) {
+    if j.record.stage != state {
+        j.record.stage = state;
+        changes.push((j.task, Some(j.record.clone())));
     }
 }
 
 impl Jobs {
-    /// A new job: its `Start` queued, its conversation's `Remote` returned.
-    pub(crate) fn start(&mut self, worker: WorkerId, start: ToWorker) -> Option<Remote> {
-        let ToWorker::Start { job, policy_rev, .. } = &start else { return None };
-        let (job, rev) = (job.clone(), *policy_rev);
+    /// A task's job, new or kept (after a quit): its `Start` queued unless the worker answered it,
+    /// its conversation's `Remote` returned.
+    pub(crate) fn start(&mut self, worker: WorkerId, task: TaskId, record: Kept) -> Remote {
+        let job = JobId(record.id.clone());
+        let rev = record.policy_rev;
+        let start = ToWorker::Start {
+            job: job.clone(),
+            runner: record.runner.clone(),
+            model: record.model.clone(),
+            alias: record.alias.clone(),
+            mode: None,
+            prompt: record.prompt.clone(),
+            policy_rev: rev,
+        };
+        let (sent, answered) = (record.stage != JobState::Unsent, record.stage == JobState::Running);
+        self.changes.push((task, Some(record.clone())));
         let (tx, events) = channel();
         let reaped = Arc::new(AtomicBool::new(false));
         let entry = Job {
             worker,
+            task,
+            record,
+            misses: 0,
             tx,
             reaped: reaped.clone(),
             start,
-            sent: false,
-            answered: false,
+            sent,
+            answered,
             seq: 0,
             queued: Vec::new(),
             kept: Vec::new(),
@@ -153,7 +187,38 @@ impl Jobs {
             held: false,
         };
         self.jobs.insert(job.clone(), entry);
-        Some(Remote { worker, job, events, out: self.out.clone(), reaped, op: AtomicU64::new(0) })
+        Remote { worker, job, events, out: self.out.clone(), reaped, op: AtomicU64::new(0) }
+    }
+
+    /// What each task is to keep of its job, since last asked.
+    pub(crate) fn take_changes(&mut self) -> Vec<(TaskId, Option<Kept>)> {
+        std::mem::take(&mut self.changes)
+    }
+
+    /// The user's *Run here* (`Effect::WorkerJobDrop`): its job dropped unsent, its conversation
+    /// here ended; the core starts it on this Mac.
+    pub(crate) fn drop_task(&mut self, task: TaskId) {
+        let found = self.jobs.iter().find(|(_, j)| j.task == task && !j.sent).map(|(job, _)| job.clone());
+        if let Some(job) = found {
+            self.note(&job, "Runs on this Mac instead.");
+            self.end(&job, None);
+        }
+    }
+
+    /// `worker`'s job list (`Vitals`): a job it ran, missing from `MISSES` lists in a row with
+    /// nothing heard of it between, is gone there (the worker restarted and lost it).
+    pub(crate) fn vitals(&mut self, worker: WorkerId, running: &[JobId]) {
+        let missing: Vec<JobId> = (self.jobs.iter_mut())
+            .filter(|(_, j)| j.worker == worker && j.answered)
+            .filter_map(|(job, j)| {
+                j.misses = if running.contains(job) { 0 } else { j.misses + 1 };
+                (j.misses >= MISSES).then(|| job.clone())
+            })
+            .collect();
+        for job in missing {
+            self.note(&job, &format!("Its worker no longer has it. {RUN_HERE}"));
+            self.end_as(&job, None, Some(JobState::Gone));
+        }
     }
 
     /// A note of ours in `job`'s conversation: what the worker is not told.
@@ -201,6 +266,7 @@ impl Jobs {
             j.held |= connected;
             if !j.answered && (connected || !j.sent) {
                 out.push(j.start.clone());
+                set(j, JobState::Sent, &mut self.changes);
             }
             j.sent = true;
             if connected {
@@ -250,6 +316,10 @@ impl Jobs {
         };
         let Some(j) = self.jobs.get_mut(&job).filter(|j| j.worker == worker) else { return Vec::new() };
         let say = |j: &Job, event: Event| drop(j.tx.send(event));
+        if matches!(msg, M::Accepted { .. } | M::Ev { .. } | M::Exited { .. }) {
+            j.misses = 0;
+            set(j, JobState::Running, &mut self.changes);
+        }
         match msg {
             M::Accepted { .. } => j.answered = true,
             // Once it runs, a refusal is of an answer: the request stays the worker's to close.
@@ -258,8 +328,9 @@ impl Jobs {
                 say(j, Event::Note { text: note(text) });
             }
             M::Rejected { reason, .. } => {
-                say(j, Event::Note { text: note(&format!("The worker refused it: {}.", refused(&reason))) });
-                self.end(&job, None);
+                let text = format!("The worker refused it: {}. {RUN_HERE}", refused(&reason));
+                say(j, Event::Note { text: note(&text) });
+                self.end_as(&job, None, Some(JobState::Gone));
             }
             M::Ev { seq, event, .. } => {
                 j.answered = true;
@@ -307,9 +378,16 @@ impl Jobs {
         }
     }
 
-    /// The job ends: its conversation hears `Exited`.
+    /// The job ends: its conversation hears `Exited`; its task keeps nothing of it.
     fn end(&mut self, job: &JobId, exit: Option<(Option<i32>, Option<i32>)>) {
+        self.end_as(job, exit, None);
+    }
+
+    /// The job ends, its task keeping it as `kept` (`Gone`: *Run here* offered) or not at all.
+    fn end_as(&mut self, job: &JobId, exit: Option<(Option<i32>, Option<i32>)>, kept: Option<JobState>) {
         if let Some(j) = self.jobs.remove(job) {
+            let record = kept.map(|state| Kept { stage: state, ..j.record.clone() });
+            self.changes.push((j.task, record));
             let (code, signal) = exit.unwrap_or((None, None));
             drop(j.tx.send(Event::Exited { code, signal, stderr: Untrusted::default() }));
             j.reaped.store(true, Ordering::Relaxed);
@@ -426,6 +504,9 @@ fn reply_of(answer: Answer) -> msg::Reply {
     }
 }
 
+/// Where *Run here* is: what a conversation says when its worker cannot have the job.
+pub(crate) const RUN_HERE: &str = "Run here, under its worker in Machines, runs it on this Mac.";
+
 fn refused(reason: &Rejection) -> &'static str {
     match reason {
         Rejection::Alias => "its folder is not one it grants",
@@ -529,10 +610,15 @@ mod tests {
         }
     }
 
+    fn kept(job: &str, state: JobState) -> Kept {
+        let (runner, alias, prompt) = ("claude".into(), "app".into(), "hi".into());
+        Kept { id: job.into(), runner, model: None, alias, prompt, policy_rev: 1, stage: state }
+    }
+
     #[test]
     fn a_start_is_sent_until_answered_and_a_send_and_stop_are_said_again() {
         let mut jobs = Jobs::default();
-        let remote = jobs.start(WorkerId(1), start("a")).unwrap();
+        let remote = jobs.start(WorkerId(1), 1, kept("a", JobState::Unsent));
         assert_eq!(jobs.outgoing(WorkerId(2), true), [], "another worker's");
         assert_eq!(jobs.outgoing(WorkerId(1), false), [start("a")], "a new job's, at once");
         assert_eq!(jobs.outgoing(WorkerId(1), false), [], "once");
@@ -557,7 +643,7 @@ mod tests {
     #[test]
     fn a_stop_before_the_worker_had_it_ends_it_here() {
         let mut jobs = Jobs::default();
-        let mut remote = jobs.start(WorkerId(1), start("a")).unwrap();
+        let mut remote = jobs.start(WorkerId(1), 1, kept("a", JobState::Unsent));
         remote.stop();
         jobs.take_asked();
         assert_eq!(jobs.outgoing(WorkerId(1), true), [], "never started there");
@@ -569,7 +655,7 @@ mod tests {
     #[test]
     fn its_events_reach_the_conversation_once_from_its_own_worker_alone() {
         let mut jobs = Jobs::default();
-        let remote = jobs.start(WorkerId(1), start("a")).unwrap();
+        let remote = jobs.start(WorkerId(1), 1, kept("a", JobState::Unsent));
         let ev = |seq| ToMain::Ev { job: JobId("a".into()), seq, event: msg::Event::Text { text: "done".into() } };
         assert_eq!(jobs.heard(WorkerId(2), ev(1)), [], "not its job");
         assert!(remote.events().try_recv().is_err());
@@ -634,7 +720,7 @@ mod tests {
     #[test]
     fn a_workers_request_is_a_card_whose_answer_goes_back_bound_to_it() {
         let mut jobs = Jobs::default();
-        let remote = jobs.start(WorkerId(1), start("a")).unwrap();
+        let remote = jobs.start(WorkerId(1), 1, kept("a", JobState::Unsent));
         jobs.outgoing(WorkerId(1), false);
         jobs.heard(WorkerId(1), ToMain::Accepted { job: JobId("a".into()) });
         jobs.hello(WorkerId(1), 4);
@@ -673,7 +759,7 @@ mod tests {
     #[test]
     fn a_request_the_worker_closed_leaves_its_card_and_a_refused_answer_is_said() {
         let mut jobs = Jobs::default();
-        let remote = jobs.start(WorkerId(1), start("a")).unwrap();
+        let remote = jobs.start(WorkerId(1), 1, kept("a", JobState::Unsent));
         jobs.heard(WorkerId(1), ToMain::Accepted { job: JobId("a".into()) });
         jobs.heard(WorkerId(1), asked("a", vec![pending(1, 1), pending(2, 1)]));
         let shown: Vec<Event> = remote.events().try_iter().collect();
@@ -699,7 +785,7 @@ mod tests {
     #[test]
     fn an_answer_given_while_away_waits_for_the_workers_list() {
         let mut jobs = Jobs::default();
-        let remote = jobs.start(WorkerId(1), start("a")).unwrap();
+        let remote = jobs.start(WorkerId(1), 1, kept("a", JobState::Unsent));
         jobs.outgoing(WorkerId(1), false);
         jobs.heard(WorkerId(1), ToMain::Accepted { job: JobId("a".into()) });
         jobs.heard(WorkerId(1), asked("a", vec![pending(1, 1), pending(2, 1)]));
@@ -734,7 +820,7 @@ mod tests {
     #[test]
     fn a_request_with_hidden_marks_is_denied() {
         let mut jobs = Jobs::default();
-        let remote = jobs.start(WorkerId(1), start("a")).unwrap();
+        let remote = jobs.start(WorkerId(1), 1, kept("a", JobState::Unsent));
         let hidden = msg::Pending { detail: "command: echo \u{1b}[2K hi".into(), ..pending(1, 1) };
         let back = jobs.heard(WorkerId(1), asked("a", vec![hidden]));
         assert!(
@@ -749,7 +835,7 @@ mod tests {
     #[test]
     fn a_question_a_card_cannot_show_is_denied_at_once() {
         let mut jobs = Jobs::default();
-        let remote = jobs.start(WorkerId(1), start("a")).unwrap();
+        let remote = jobs.start(WorkerId(1), 1, kept("a", JobState::Unsent));
         let q = msg::Question {
             header: "H".into(),
             question: "Which?".into(),
@@ -765,10 +851,67 @@ mod tests {
         assert_eq!(jobs.heard(WorkerId(1), asked("a", vec![pending(1, 1)])), [], "denied once");
     }
 
+    /// What the task keeps follows the link: unsent, written, answered; refused, gone.
+    #[test]
+    fn its_task_keeps_where_the_job_stands() {
+        let state = |jobs: &mut Jobs| jobs.take_changes().last().cloned().map(|(_, j)| j.map(|j| j.stage));
+        let mut jobs = Jobs::default();
+        let _remote = jobs.start(WorkerId(1), 1, kept("a", JobState::Unsent));
+        assert_eq!(state(&mut jobs), Some(Some(JobState::Unsent)));
+        jobs.outgoing(WorkerId(1), false);
+        assert_eq!(state(&mut jobs), Some(Some(JobState::Sent)));
+        jobs.heard(WorkerId(1), ToMain::Accepted { job: JobId("a".into()) });
+        assert_eq!(state(&mut jobs), Some(Some(JobState::Running)));
+        jobs.heard(WorkerId(1), ToMain::Exited { job: JobId("a".into()), code: Some(0), signal: None });
+        assert_eq!(state(&mut jobs), Some(None), "done: nothing kept");
+        // Refused: gone, Run here offered.
+        let _remote = jobs.start(WorkerId(1), 2, kept("b", JobState::Sent));
+        jobs.heard(WorkerId(1), ToMain::Rejected { job: JobId("b".into()), reason: Rejection::Alias });
+        assert_eq!(state(&mut jobs), Some(Some(JobState::Gone)));
+        // Kept as written (after a quit): its `Start` again at the connection, never at once.
+        let _remote = jobs.start(WorkerId(1), 3, kept("c", JobState::Sent));
+        assert_eq!(jobs.outgoing(WorkerId(1), false), []);
+        assert_eq!(jobs.outgoing(WorkerId(1), true), [start("c")]);
+    }
+
+    /// A worker that restarted and lost a job it ran: gone after two job lists without it, with
+    /// nothing of it between; a list naming it, or its events, keep it.
+    #[test]
+    fn a_job_its_worker_no_longer_lists_is_gone() {
+        let mut jobs = Jobs::default();
+        let remote = jobs.start(WorkerId(1), 1, kept("a", JobState::Running));
+        let job = JobId("a".into());
+        jobs.vitals(WorkerId(1), &[]);
+        jobs.heard(WorkerId(1), ToMain::Ev { job: job.clone(), seq: 1, event: msg::Event::TurnStarted });
+        jobs.vitals(WorkerId(1), &[]);
+        jobs.vitals(WorkerId(1), std::slice::from_ref(&job));
+        jobs.vitals(WorkerId(1), &[]);
+        assert!(jobs.has(&job) && !remote.reaped());
+        jobs.vitals(WorkerId(2), &[]);
+        jobs.vitals(WorkerId(2), &[]);
+        assert!(jobs.has(&job), "another worker's list");
+        jobs.vitals(WorkerId(1), &[]);
+        assert!(!jobs.has(&job) && remote.reaped());
+        assert_eq!(jobs.take_changes().last().cloned().and_then(|(_, j)| j).map(|j| j.stage), Some(JobState::Gone));
+    }
+
+    /// *Run here*: a job never written is dropped, its conversation ended; one written is not.
+    #[test]
+    fn run_here_drops_only_a_job_never_written() {
+        let mut jobs = Jobs::default();
+        let remote = jobs.start(WorkerId(1), 1, kept("a", JobState::Sent));
+        jobs.drop_task(1);
+        assert!(jobs.has(&JobId("a".into())) && !remote.reaped());
+        let remote = jobs.start(WorkerId(1), 2, kept("b", JobState::Unsent));
+        jobs.drop_task(2);
+        assert_eq!(jobs.outgoing(WorkerId(1), true), [start("a")], "b's Start never goes");
+        assert!(remote.reaped());
+    }
+
     #[test]
     fn a_refused_start_ends_its_conversation_saying_why() {
         let mut jobs = Jobs::default();
-        let remote = jobs.start(WorkerId(1), start("a")).unwrap();
+        let remote = jobs.start(WorkerId(1), 1, kept("a", JobState::Unsent));
         jobs.heard(WorkerId(1), ToMain::Rejected { job: JobId("a".into()), reason: Rejection::Alias });
         let said: Vec<Event> = remote.events().try_iter().collect();
         assert!(matches!(&said[..], [Event::Note { text }, Event::Exited { .. }] if text.text().contains("folder")));

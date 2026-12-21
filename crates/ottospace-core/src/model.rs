@@ -1574,6 +1574,17 @@ pub enum Action {
     WorkersRestore {
         workers: Vec<crate::workers::Worker>,
     },
+    /// A task's job on its worker as the link knows it, kept with the task; `None`: ended. The
+    /// shell's alone.
+    TaskJob {
+        task: TaskId,
+        job: Option<crate::workers::Job>,
+    },
+    /// The user's *Run here*: a worker's task runs on this Mac, offered only while the worker
+    /// cannot have its job (`Model::run_here`).
+    RunHere {
+        task: TaskId,
+    },
     /// Open the new-task box, with `text` already in it (an agent's draft for the user to edit).
     OpenCompose {
         text: String,
@@ -4253,6 +4264,8 @@ impl Action {
             | Action::MachineOpen { .. }
             | Action::MachinesReach { .. }
             | Action::WorkersRestore { .. }
+            | Action::TaskJob { .. }
+            | Action::RunHere { .. }
             | Action::ActStarted { .. }
             | Action::ActEnded { .. } => false,
             | Action::SetAgents { .. }
@@ -4573,7 +4586,9 @@ impl Action {
             | Action::MachinesPairCancel
             | Action::MachineOpen { .. }
             | Action::MachinesReach { .. }
-            | Action::WorkersRestore { .. } => Some(Feature::Workers),
+            | Action::WorkersRestore { .. }
+            | Action::TaskJob { .. }
+            | Action::RunHere { .. } => Some(Feature::Workers),
             Action::ActStarted { .. } | Action::ActEnded { .. } => Some(Feature::GhostCursor),
             Action::RemoteAnswer { .. }
             | Action::RemoteInput { .. }
@@ -5262,6 +5277,9 @@ pub enum Effect {
     WorkerPairCancel,
     /// The user removed a worker: forget its pin, and revoke it at its next connection.
     WorkerForget(crate::workers::WorkerId),
+    /// The user's *Run here*: the task's job is dropped, its `Start` never sent, its conversation
+    /// ended.
+    WorkerJobDrop(TaskId),
     /// City pane `0` just opened beside a new task's conversation (`city_beside_task`): its camera
     /// glides in from where the city stood across the workspace. Draw-only; none under Reduce Motion.
     CityGlide(PaneId),
@@ -6571,6 +6589,10 @@ pub struct Model {
     /// Where workers reach this Mac (`workers` in `settings.json`), as last read or checked.
     #[serde(skip)]
     pub workers_reach: crate::settings::Workers,
+    /// Tasks the user ran here (*Run here*) whose worker's conversation is still ending: each
+    /// starts here once it has.
+    #[serde(skip)]
+    pub runs_here: Vec<TaskId>,
     /// Each pane's last act, replayed by the ghost cursor (`ghost_cursor`).
     #[serde(skip)]
     pub acts: std::collections::BTreeMap<PaneId, crate::act::Act>,
@@ -7048,6 +7070,7 @@ impl Default for Model {
             pairing: None,
             machines_open: Vec::new(),
             workers_reach: Default::default(),
+            runs_here: Vec::new(),
             acts: std::collections::BTreeMap::new(),
             cookie_import_asks: 0,
             cloning: None,
@@ -11184,6 +11207,11 @@ impl Model {
                 self.starting.retain(|(id, _)| *id != subject);
                 self.awaiting.retain(|id| *id != subject);
                 self.ending.retain(|id| *id != subject);
+                // Its worker's conversation ended for *Run here*: it starts on this Mac now.
+                if let Some(task) = subject.task().filter(|id| self.runs_here.contains(id)) {
+                    self.runs_here.retain(|id| *id != task);
+                    return self.run_here_now(task, effects);
+                }
                 let Some(task) = subject.task() else {
                     if resume {
                         self.chat_resume(&subject, effects);
@@ -11437,7 +11465,9 @@ impl Model {
             | Action::MachinesPairCancel
             | Action::MachineOpen { .. }
             | Action::MachinesReach { .. }
-            | Action::WorkersRestore { .. }) => self.worker_act(action, effects),
+            | Action::WorkersRestore { .. }
+            | Action::TaskJob { .. }
+            | Action::RunHere { .. }) => self.worker_act(action, effects),
             action @ (Action::ActStarted { .. } | Action::ActEnded { .. }) => self.act_act(action),
             // Only the instance that runs routines (it holds their folder) pauses them.
             Action::RoutinesPause { on, now } => {
@@ -11706,8 +11736,14 @@ impl Model {
             // Its worktree is being made: it starts there once it is (`worktree_made`).
             Subject::Task(id) if self.making.iter().any(|making| making.task == *id) => None,
             // A worker's task starts there once (the shell sends it, plan §7); once it ran, nothing
-            // here runs it again, the flag on or off.
-            Subject::Task(id) if self.tasks.get(*id).is_some_and(|t| t.machine.is_some() && t.started_at.is_some()) => {
+            // here runs it again, the flag on or off. Its kept job is taken up again (after a quit):
+            // the same job, which the worker's journal runs once.
+            Subject::Task(id)
+                if self.tasks.get(*id).is_some_and(|t| {
+                    let kept = t.job.as_ref().is_some_and(|j| j.stage != crate::workers::JobState::Gone);
+                    t.machine.is_some() && t.started_at.is_some() && !(kept && self.features.on(Feature::Workers))
+                }) =>
+            {
                 None
             }
             Subject::Task(id) => {
@@ -16944,6 +16980,8 @@ mod tests {
         Action::MachineOpen { .. },
         Action::MachinesReach { .. },
         Action::WorkersRestore { .. },
+        Action::TaskJob { .. },
+        Action::RunHere { .. },
         Action::ActStarted { .. },
         Action::ActEnded { .. },
         Action::RoutineArmsChanged,
@@ -17616,6 +17654,8 @@ mod tests {
             Action::MachineOpen { worker: crate::workers::WorkerId(1) },
             Action::MachinesReach { interface: "en0".into(), on: true },
             Action::WorkersRestore { workers: vec![sample_worker()] },
+            Action::TaskJob { task: 1, job: None },
+            Action::RunHere { task: 1 },
             Action::ActStarted {
                 pane: 1,
                 act: 1,
@@ -18373,7 +18413,10 @@ mod tests {
                 let refused = match action {
                     _ if remote::sent_by_devices(action) => Some(remote::REMOTES_ALONE),
                     Action::WorkerSaid { .. } => Some(crate::workers::WORKERS_ALONE),
-                    Action::WorkerPaired { .. } | Action::WorkerRemove { .. } | Action::TaskMachine { .. }
+                    Action::WorkerPaired { .. }
+                    | Action::WorkerRemove { .. }
+                    | Action::TaskMachine { .. }
+                    | Action::RunHere { .. }
                         if origin != Origin::User =>
                     {
                         Some(crate::workers::USERS_ALONE)
@@ -18388,7 +18431,9 @@ mod tests {
                     {
                         Some(crate::workers::PAIRS_ALONE)
                     }
-                    Action::MachinesPairing { .. } | Action::WorkersRestore { .. } if origin != Origin::System => {
+                    Action::MachinesPairing { .. } | Action::WorkersRestore { .. } | Action::TaskJob { .. }
+                        if origin != Origin::System =>
+                    {
                         Some(crate::workers::LINKS_ALONE)
                     }
                     Action::TaskNamed { .. } | Action::TaskNeeds { .. } | Action::TaskSummarized { .. }
@@ -28739,7 +28784,10 @@ mod tests {
                 let refused = match action {
                     _ if remote::sent_by_devices(action) => Some(remote::REMOTES_ALONE),
                     Action::WorkerSaid { .. } => Some(crate::workers::WORKERS_ALONE),
-                    Action::WorkerPaired { .. } | Action::WorkerRemove { .. } | Action::TaskMachine { .. }
+                    Action::WorkerPaired { .. }
+                    | Action::WorkerRemove { .. }
+                    | Action::TaskMachine { .. }
+                    | Action::RunHere { .. }
                         if origin != Origin::User =>
                     {
                         Some(crate::workers::USERS_ALONE)
@@ -28754,7 +28802,9 @@ mod tests {
                     {
                         Some(crate::workers::PAIRS_ALONE)
                     }
-                    Action::MachinesPairing { .. } | Action::WorkersRestore { .. } if origin != Origin::System => {
+                    Action::MachinesPairing { .. } | Action::WorkersRestore { .. } | Action::TaskJob { .. }
+                        if origin != Origin::System =>
+                    {
                         Some(crate::workers::LINKS_ALONE)
                     }
                     Action::TaskNamed { .. } | Action::TaskNeeds { .. } | Action::TaskSummarized { .. }

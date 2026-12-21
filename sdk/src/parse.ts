@@ -222,6 +222,7 @@ import type {
   Machines,
   MachineNetwork,
   MachineRow,
+  TaskJob,
   HistoryBar,
   HistoryUsage,
   HistoryRow,
@@ -928,6 +929,7 @@ function task(value: unknown, at: string): Task {
     ...(o.persona === undefined ? {} : { persona: str(o.persona, `${at}.persona`) }),
     ...(o.machine === undefined ? {} : { machine: num(o.machine, `${at}.machine`) }),
     ...(o.alias === undefined ? {} : { alias: str(o.alias, `${at}.alias`) }),
+    ...(o.job === undefined ? {} : { job: taskJob(o.job, `${at}.job`) }),
     paths: list(str)(o.paths, `${at}.paths`),
     resolved: list(str)(o.resolved, `${at}.resolved`),
     skills: list(str)(o.skills, `${at}.skills`),
@@ -2367,6 +2369,22 @@ function machineRow(value: unknown, at: string): MachineRow {
     lease_left: orNull(num)(o.lease_left, `${at}.lease_left`),
     open: bool(o.open, `${at}.open`),
     tasks: num(o.tasks, `${at}.tasks`),
+    run_here: list(num)(o.run_here, `${at}.run_here`),
+  };
+}
+
+const JOB_STATES = ["unsent", "sent", "running", "gone"] as const;
+
+function taskJob(value: unknown, at: string): TaskJob {
+  const o = fields(value, at);
+  return {
+    id: str(o.id, `${at}.id`),
+    runner: str(o.runner, `${at}.runner`),
+    ...(o.model === undefined ? {} : { model: str(o.model, `${at}.model`) }),
+    alias: str(o.alias, `${at}.alias`),
+    prompt: str(o.prompt, `${at}.prompt`),
+    policy_rev: num(o.policy_rev, `${at}.policy_rev`),
+    stage: oneOf(JOB_STATES, "a job's stage")(o.stage, `${at}.stage`),
   };
 }
 

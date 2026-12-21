@@ -8,6 +8,10 @@ use ottospace_core::{Action, progress, theme};
 use crate::skills::sub_heading;
 use crate::{Workspace, cut_text, now_ms, row_meta, sidebar_row, ui, well};
 
+fn ghost_label(text: &'static str) -> ui::Button {
+    ui::Button::Ghost(ui::Face::Label(text.into()))
+}
+
 /// A muted line under a heading: what is there when nothing is.
 fn hint(text: impl Into<SharedString>) -> gpui::AnyElement {
     div().px_2().pb_1().text_xs().text_color(rgb(theme::MUTED)).child(text.into()).into_any_element()
@@ -263,9 +267,19 @@ impl Workspace {
                 }
                 for task in tasks {
                     let group = task.state.group().map_or("", |g| g.title());
-                    let line = div().flex().gap_2().pl_4().pr_2().text_xs();
+                    let line = div().flex().items_center().gap_2().pl_4().pr_2().text_xs();
                     let line = line.child(cut_text(task.title.clone()).flex_1()).child(row_meta(group));
-                    rows.push(line.into_any_element());
+                    // Only while the worker cannot have its job: a lost `Accepted` never runs it twice.
+                    let id = task.id;
+                    let here = self.model.run_here(id).then(|| {
+                        ui::button(("machine-run-here", id as usize), ghost_label("Run here"), ui::State::Rest)
+                            .child(self.controls.mark(format!("machine-run-here:{id}")))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                drop(this.dispatch(Action::RunHere { task: id }, this.input, window, cx));
+                            }))
+                    });
+                    rows.push(line.children(here).into_any_element());
                 }
             }
         }

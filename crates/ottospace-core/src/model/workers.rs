@@ -21,6 +21,7 @@ impl Model {
                 self.workers.clear();
                 workers.into_iter().for_each(|w| self.add_worker(w));
                 self.prune_open();
+                self.resume_jobs(effects);
             }
             // The code field takes the keyboard: the section's, as list mode's.
             Action::MachinesPair => {
@@ -94,6 +95,23 @@ impl Model {
                     w.link = Link::Lost { since: at };
                 }
             }
+            Action::TaskJob { task, job } => {
+                if self.tasks.get(task).is_some_and(|t| t.machine.is_some()) {
+                    self.tasks.set_job(task, job);
+                }
+            }
+            // The worker cannot have it: dropped there, and it runs here, once its worker's
+            // conversation has ended.
+            Action::RunHere { task } if self.run_here(task) => {
+                self.tasks.set_machine(task, None);
+                self.tasks.set_job(task, None);
+                effects.push(Effect::WorkerJobDrop(task));
+                match self.agent_runs(&Subject::Task(task)) {
+                    true => self.runs_here.push(task),
+                    false => self.run_here_now(task, effects),
+                }
+            }
+            Action::RunHere { .. } => {}
             Action::TaskMachine { task, machine } => {
                 let paired = machine.is_none_or(|id| self.workers.iter().any(|w| w.id == id));
                 if paired && !self.task_started(task) {
@@ -101,6 +119,42 @@ impl Model {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// Whether *Run here* is offered for a worker's task: its job's `Start` never written, or the
+    /// worker said it has none (plan §7). A lost `Accepted` never means two runs.
+    pub fn run_here(&self, task: TaskId) -> bool {
+        let t = self.tasks.get(task);
+        t.is_some_and(|t| t.machine.is_some() && t.job.as_ref().is_some_and(|j| j.stage.not_there()))
+    }
+
+    /// A task taken from its worker starts on this Mac.
+    pub(super) fn run_here_now(&mut self, task: TaskId, effects: &mut Vec<Effect>) {
+        let subject = Subject::Task(task);
+        let brief = self.tasks.get(task).and_then(|t| t.materials_dir().map(str::to_string));
+        if let Some(start) = self.agent_start(&subject) {
+            self.launch(subject, start, brief, effects);
+        }
+    }
+
+    /// Kept jobs taken up again once their workers are listed (after a quit): each one's `Start`
+    /// goes out again, or it is followed again, under the same job id.
+    fn resume_jobs(&mut self, effects: &mut Vec<Effect>) {
+        let kept: Vec<TaskId> = (self.tasks.list.iter())
+            .filter(|t| t.job.as_ref().is_some_and(|j| j.stage != crate::workers::JobState::Gone))
+            .filter(|t| t.machine.is_some_and(|m| self.workers.iter().any(|w| w.id == m)))
+            .map(|t| t.id)
+            .collect();
+        for task in kept {
+            let subject = Subject::Task(task);
+            if self.agent_runs(&subject) || self.starting.iter().any(|(s, _)| *s == subject) {
+                continue;
+            }
+            let brief = self.tasks.get(task).and_then(|t| t.materials_dir().map(str::to_string));
+            if let Some(start) = self.agent_start(&subject) {
+                self.launch(subject, start, brief, effects);
+            }
         }
     }
 
@@ -238,6 +292,74 @@ mod tests {
         let mut m = Model::default();
         m.update(Action::WorkerPaired { worker: atlas() }.sent_by(Origin::User));
         m
+    }
+
+    fn kept(state: crate::workers::JobState) -> Option<crate::workers::Job> {
+        let (id, runner, alias, prompt) = ("j".into(), "claude".into(), "app".into(), "fix it".into());
+        Some(crate::workers::Job { id, runner, model: None, alias, prompt, policy_rev: 1, stage: state })
+    }
+
+    /// A started task of atlas's, its job kept as `state`.
+    fn on_atlas(m: &mut Model, state: crate::workers::JobState) -> TaskId {
+        let id = m.file("fix it".into(), 3, crate::tasks::State::Captured);
+        m.tasks.set_machine(id, Some(WorkerId(9)));
+        m.tasks.started(id, Some(1_000));
+        m.update(Action::TaskJob { task: id, job: kept(state) }.sent_by(Origin::System));
+        id
+    }
+
+    fn starts(effects: &[Effect]) -> bool {
+        effects.iter().any(|e| matches!(e, Effect::StartAgent { .. }))
+    }
+
+    /// *Run here*: the user's alone, offered only while the worker cannot have the job (its
+    /// `Start` never written, or the worker said it has none), so a lost `Accepted` never means
+    /// two runs. The task then runs here, once its worker's conversation has ended.
+    #[test]
+    fn run_here_is_offered_only_while_the_worker_cannot_have_the_job() {
+        use crate::workers::JobState;
+        let mut m = paired();
+        let id = on_atlas(&mut m, JobState::Sent);
+        assert!(!m.run_here(id), "written: the worker may have it");
+        assert!(m.update(Action::RunHere { task: id }.sent_by(Origin::User)).is_empty());
+        m.update(Action::TaskJob { task: id, job: kept(JobState::Gone) }.sent_by(Origin::Socket));
+        assert!(!m.run_here(id), "only ottospace says what the worker has");
+        m.update(Action::TaskJob { task: id, job: kept(JobState::Gone) }.sent_by(Origin::System));
+        assert!(m.run_here(id));
+        m.update(Action::RunHere { task: id }.sent_by(Origin::Socket));
+        assert_eq!(m.tasks.get(id).and_then(|t| t.machine), Some(WorkerId(9)), "the user's alone");
+        let effects = m.update(Action::RunHere { task: id }.sent_by(Origin::User));
+        assert!(effects.iter().any(|e| matches!(e, Effect::WorkerJobDrop(t) if *t == id)), "{effects:?}");
+        assert!(starts(&effects), "nothing runs it there: here at once {effects:?}");
+        let task = m.tasks.get(id).cloned().expect("kept");
+        assert_eq!((task.machine, task.job), (None, None));
+        // Never written, its worker's conversation still open: here once that has ended.
+        let mut m = paired();
+        let id = on_atlas(&mut m, JobState::Unsent);
+        m.agents.push(Subject::Task(id));
+        let effects = m.update(Action::RunHere { task: id }.sent_by(Origin::User));
+        assert!(!starts(&effects) && effects.iter().any(|e| matches!(e, Effect::WorkerJobDrop(_))));
+        let effects = m.update(Action::AgentExited { task: Subject::Task(id) }.sent_by(Origin::System));
+        assert!(starts(&effects), "{effects:?}");
+    }
+
+    /// After a quit, a kept job is taken up again once its worker is listed: its `Start` again
+    /// (the same job, run once there); one the worker has none of is not.
+    #[test]
+    fn a_kept_job_is_taken_up_again_once_its_worker_is_listed() {
+        use crate::workers::JobState;
+        let mut m = paired();
+        let sent = on_atlas(&mut m, JobState::Unsent);
+        let gone = on_atlas(&mut m, JobState::Gone);
+        let effects = m.update(Action::WorkersRestore { workers: vec![atlas()] }.sent_by(Origin::System));
+        let started: Vec<&Subject> = (effects.iter())
+            .filter_map(|e| if let Effect::StartAgent { task, .. } = e { Some(task) } else { None })
+            .collect();
+        assert_eq!(started, [&Subject::Task(sent)], "{effects:?}");
+        assert_eq!(m.agent_start(&Subject::Task(gone)), None, "its worker has none: Run here, the user's");
+        // A task's file keeps it.
+        let json = serde_json::to_value(m.tasks.get(sent)).expect("json");
+        assert_eq!(json["job"]["stage"], "unsent", "{json}");
     }
 
     #[test]

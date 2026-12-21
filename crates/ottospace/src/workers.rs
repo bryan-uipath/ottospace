@@ -436,6 +436,10 @@ impl Workspace {
             }
         }
         self.flush_jobs();
+        // What each task keeps of its job: a `Start` written, answered, refused, ended.
+        for (task, job) in self.workers.jobs.take_changes() {
+            self.dispatch(Action::TaskJob { task, job }, Origin::System, window, cx);
+        }
         let now = now_ms();
         for conn in self.workers.gate.expired(now) {
             self.workers.close(conn);
@@ -706,6 +710,7 @@ impl Workspace {
             return self.send_to(worker, back);
         }
         if let ToMain::Vitals(v) = msg {
+            self.workers.jobs.vitals(worker, &v.jobs);
             let vitals = Vitals {
                 cpu: v.cpu.min(100),
                 memory: v.memory.min(100),
@@ -980,6 +985,8 @@ impl Workspace {
         let workers: Vec<serde_json::Value> = (self.model.workers.iter())
             .map(|w| {
                 let tasks = self.model.worker_tasks(w.id).len();
+                let run_here: Vec<u32> =
+                    self.model.worker_tasks(w.id).iter().map(|t| t.id).filter(|id| self.model.run_here(*id)).collect();
                 // Its load while up only: the last reading is stale once its link is lost.
                 let up = w.vitals.filter(|_| w.link == WorkerLink::Up);
                 serde_json::json!({
@@ -990,6 +997,7 @@ impl Workspace {
                     "lease_left": w.lease_left(now),
                     "open": self.model.machines_open.contains(&w.id),
                     "tasks": tasks,
+                    "run_here": run_here,
                 })
             })
             .collect();
