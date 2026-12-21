@@ -539,7 +539,7 @@ pub unsafe fn is_key(ns_view: *mut c_void) -> bool {
     unsafe { &*(ns_view as *const NSView) }.window().is_some_and(|window| window.isKeyWindow())
 }
 
-/// A window of the Curtain's (`curtain`): over every app, the menu bar, full-screen apps and
+/// A window of the Curtain's: over every app, the menu bar, full-screen apps and
 /// every Space; out of the window cycle; a click never makes it key, so the keys stay with
 /// ottospace's window. Its blur is GPUI's (`WindowBackgroundAppearance::Blurred`).
 ///

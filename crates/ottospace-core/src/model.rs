@@ -1477,7 +1477,7 @@ pub enum Action {
     AwakeUnlocked {
         on: bool,
     },
-    /// Draw the Curtain over ottospace (`curtain`): the user's palette command or menu item.
+    /// Draw the Curtain over ottospace: the user's palette command or menu item.
     CurtainDraw {
         now: u64,
         /// A random number of the shell's: when its face peeks.
@@ -4477,11 +4477,6 @@ impl Action {
             | Action::AskUndo { .. }
             | Action::AskTaskFiled { .. }
             | Action::SayToggle { .. } => Some(Feature::Ask),
-            Action::CurtainDraw { .. }
-            | Action::CurtainStir { .. }
-            | Action::CurtainPoint { .. }
-            | Action::CurtainAnswer { .. }
-            | Action::CurtainFrontLost => Some(Feature::Curtain),
             Action::WorkerPaired { .. }
             | Action::WorkerRemove { .. }
             | Action::WorkerSaid { .. }
@@ -4525,6 +4520,11 @@ impl Action {
             Action::TaskSummarized { .. } | Action::Brief { .. } => Some(Feature::TaskSummaries),
             // Every pane's window going, a slot's or not: of no flag. Nor a new window's offer.
             Action::AgentDraft { .. }
+            | Action::CurtainDraw { .. }
+            | Action::CurtainStir { .. }
+            | Action::CurtainPoint { .. }
+            | Action::CurtainAnswer { .. }
+            | Action::CurtainFrontLost
             | Action::HistoryOpen { .. }
             | Action::HistoryUsage { .. }
             | Action::AgentOpen { .. }
@@ -6603,7 +6603,7 @@ pub struct Model {
     /// Stay awake: the ☕ menu's pick, the power source, the hold (`awake`).
     #[serde(skip)]
     pub awake: crate::awake::Awake,
-    /// The Curtain over ottospace while it is up (`curtain`). In the state: when, its prompt, its ask.
+    /// The Curtain over ottospace while it is up. In the state: when, its prompt, its ask.
     pub curtain: Option<crate::curtain::Curtain>,
     /// The Curtain's first-use note was shown once (`curtain_noted` in the settings).
     #[serde(skip)]
@@ -11448,9 +11448,6 @@ impl Model {
             self.ask_bar = None;
             self.ask_off();
         }
-        if !self.features.on(Feature::Curtain) {
-            self.curtain = None;
-        }
         if !self.features.on(Feature::PaneTabs) {
             self.talk_panes_off(effects);
             self.unstack_all();
@@ -11473,12 +11470,9 @@ impl Model {
         }
     }
 
-    /// The commands of features that are off: the palette does not list them.
+    /// The commands a feature that is on retires: the palette does not list them.
     fn hidden_commands(&self) -> Vec<Command> {
-        let off = |command: &Command| {
-            command.feature().is_some_and(|feature| !self.features.on(feature))
-                || command.retired_by().is_some_and(|feature| self.features.on(feature))
-        };
+        let off = |command: &Command| command.retired_by().is_some_and(|feature| self.features.on(feature));
         commands::ALL.iter().copied().filter(off).collect()
     }
 
@@ -14342,19 +14336,15 @@ impl Model {
         self.key_use.reference(self.now, mode, listed, self.keys_known_open)
     }
 
-    /// Whether `binding`'s keys are on: counted, and listed. Not while its feature is off, or
-    /// a feature that retires it is on.
+    /// Whether `binding`'s keys are on: counted, and listed. Not while a feature that retires it
+    /// is on.
     pub fn binding_on(&self, binding: Binding) -> bool {
         // ⌘⌃1–9 go to workspaces, and are no command's: retired by tabs in panes.
-        let (feature, retired) = match binding {
-            Binding::SpaceNumber => (None, Command::NextSpace.retired_by()),
-            _ => (
-                binding.commands().iter().find_map(|command| command.feature()),
-                binding.commands().iter().find_map(|command| command.retired_by()),
-            ),
+        let retired = match binding {
+            Binding::SpaceNumber => Command::NextSpace.retired_by(),
+            _ => binding.commands().iter().find_map(|command| command.retired_by()),
         };
-        feature.is_none_or(|feature| self.features.on(feature))
-            && retired.is_none_or(|feature| !self.features.on(feature))
+        retired.is_none_or(|feature| !self.features.on(feature))
     }
 
     /// The sessions whose work the shell reads (`SessionWork`), as (runner, id, where the task's

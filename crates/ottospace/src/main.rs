@@ -1325,7 +1325,7 @@ struct Workspace {
     awake: ottospace_mac::power::Keeper,
     awake_held: ottospace_core::awake::Hold,
     awake_holds: u64,
-    /// The Curtain's asks of macOS and their answers (`curtain`).
+    /// The Curtain's asks of macOS and their answers.
     curtain: curtain::Answers,
     /// Stalls in a row, so a locked screen does not fill the log.
     stall_log: event_log::Streak,

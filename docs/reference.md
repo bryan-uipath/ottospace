@@ -1811,7 +1811,6 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `awake` | Experimental | off | Stay awake: Keeps the Mac from sleeping, and its screen from locking, while an agent works on the adapter (Auto), for a time you pick (On), or never (Off) |
 | `cookie_import` | Experimental | off | Import sign-ins from Chrome: In the web build, a web pane's ⋯ imports the sites you tick from a Chrome profile into the pane's profile (a filter and Tick N tick many at once); with it on, every profile keeps session cookies over a quit. Unfinished: no Refresh yet, and the profile keeps them under Chromium's fixed key, not your Keychain (docs/ai/web-sign-in-via-chrome.md) |
 | `ask` | Experimental | off | Ask: quick asks from any app: A pop-up for quick asks: "open Slack", "tile Slack and Zoom" and "undo" are done at once (with desktop_tools on), anything else goes to the dispatcher (design: docs/ai/desktop-tools.md) |
-| `curtain` | Preview | on | The Curtain: Dims every display, blurred, and keeps the Mac awake and unlocked while you are away; Touch ID or your password lifts it. Not a lock: Force Quit still gets past it (design: docs/ai/curtain/proposals.md) |
 | `native_editing` | Experimental | off | Native editing: Draw the New Task text field in the app while Chromium draws the surrounding controls |
 | `web_devtools` | Experimental | off | Web DevTools for agents: A task's agent reads a web pane's console errors and warnings at See and act (design: docs/ai/web-agent-tools.md) |
 | `editor` | Experimental | off | Editor: File viewers of code and text are editable: click, drag, shift-click or double-click selects, arrows move (with Option by words, with Command to the line's or the file's ends; Shift extends), typing inserts, Command-Z undoes, Command-S saves; a dot in the title marks unsaved changes, and a change on disk under them asks (design: docs/ai/editor/plan.md) |
@@ -1829,7 +1828,7 @@ then does nothing (a toast says so). A preference is a normal setting.
   open the box for its change, the comments its line; ⌃G edits it. Deleting a built-in's file restores it.
 - `place_box` off: an empty place's New task row opens the box centred, as ⌘N anywhere. On, see
   [Empty places](#empty-places).
-- `curtain` on: Draw the Curtain (the ottospace menu, the palette; no key) covers ottospace's window
+- The Curtain: Draw the Curtain (the ottospace menu, the palette; no key) covers ottospace's window
   with the agents' counts, never a title, and holds the display on and unlocked while it is up,
   whatever Stay awake says. Your keys and clicks reach no pane: the first opens its prompt and
   macOS asks for Touch ID or your password; yes lifts it at once, no keeps it. Agents and clients
