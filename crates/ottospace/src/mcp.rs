@@ -31,7 +31,7 @@ struct Tool {
 const PANE: (&str, &str, &str, bool) = ("pane", "integer", "", true);
 const REF: (&str, &str, &str, bool) = ("ref", "integer", "", true);
 
-const TOOLS: [Tool; 32] = [
+const TOOLS: [Tool; 34] = [
     Tool {
         name: "city_focus",
         about: "Frame a city after Allow local tour.",
