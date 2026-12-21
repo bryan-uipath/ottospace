@@ -95,8 +95,8 @@ pub enum Item {
     Task(crate::tasks::TaskId),
     /// An agent's ⋯ in the Agents section: its colour, a place in `theme::IDENTITY`.
     AgentColour(u8),
-    /// The conversation's model menu: the task goes on with the agent at this place of
-    /// `Model::talk_agents`, from its handoff.
+    /// The conversation's model menu: the task is handed, at the user's next message, to the one
+    /// at this place of `Model::talk_agents` (another runner's model, an agent), from a handoff.
     Persona(u8),
     /// The ‹ button's list: the space that many places back, 0 the nearest (`SpaceHistory`).
     Back(u8),
@@ -446,6 +446,9 @@ impl Model {
                 let on = self.talk_on(subject, id);
                 let next = self.chat(subject).is_some_and(|chat| chat.model_next.as_ref() == Some(id));
                 let short = crate::sessions::short_model(id).unwrap_or_else(|| id.clone());
+                // With its runner's name, as the other runner's beside it: `claude · opus-5.5`.
+                let short =
+                    self.runner_of(subject).map_or(short.clone(), |runner| format!("{} · {short}", runner.name()));
                 match (on, next) {
                     (true, _) => format!("✓ {short}"),
                     (_, true) => format!("{short} · next turn"),
@@ -493,14 +496,19 @@ impl Model {
                 let on = self.personas().iter().any(|p| p.key() == *key && p.colour == colour);
                 if on { format!("✓ {name}") } else { name.to_string() }
             }
-            // An agent's name, the task's own checked: `✓ worker`, `bob`.
+            // A handover's name, the task's own checked, one picked waiting: `✓ worker`,
+            // `bob · next message`, `codex · gpt-6-astra`.
             Item::Persona(at) => {
                 let MenuOf::Model(subject @ crate::talk::Subject::Task(id)) = &menu.row else { return String::new() };
-                let Some(agent) = self.talk_agents(subject).into_iter().nth(usize::from(at)) else {
+                let Some(to) = self.talk_agents(subject).into_iter().nth(usize::from(at)) else {
                     return String::new();
                 };
-                let check = if self.task_agent_key(*id) == Some(agent.key()) { "✓ " } else { "" };
-                format!("{check}{}", agent.name)
+                let next = self.handing(*id).is_some_and(|handing| handing.to.key == to.key);
+                match (self.handover_own(*id, &to.key), next) {
+                    (true, _) => format!("✓ {}", to.name),
+                    (_, true) => format!("{} · next message", to.name),
+                    _ => to.name,
+                }
             }
             // The space's name: `bug-we-should-consider`.
             Item::Back(at) => {
@@ -583,7 +591,6 @@ impl Model {
             Action::ChangesPr { number } if !self.changes_pr_readable(number) => {
                 Some("Its commit is unknown: Repos reads it with the pull requests")
             }
-            Action::HandoffContinue { id, agent: Some(key) } => self.agent_switch_why(id, &key),
             _ => None,
         }
     }
@@ -613,8 +620,8 @@ impl Model {
                 return Some(Action::TalkModel { model });
             }
             (MenuOf::Model(subject @ crate::talk::Subject::Task(id)), Item::Persona(at)) => {
-                let agent = self.talk_agents(subject).get(usize::from(*at))?.key();
-                return Some(Action::HandoffContinue { id: *id, agent: Some(agent) });
+                let key = self.talk_agents(subject).get(usize::from(*at))?.key.clone();
+                return Some(Action::HandoffContinue { id: *id, agent: Some(key) });
             }
             (MenuOf::ChangesBase, Item::Base(at)) => {
                 let base = self.changes_choices().into_iter().nth(usize::from(*at))?.base;

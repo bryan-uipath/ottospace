@@ -21840,11 +21840,12 @@ fn a_handoffs_continue_hands_the_task_to_the_other_runner_on_the_users_click_alo
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// The conversation's model menu lists the saved agents (`agents` flag), dimmed until a handoff is
-/// saved; the user's pick of one then goes on from it with that agent: a made-up Bob on Codex.
+/// The conversation's model menu lists the saved agents (`agents` flag); the user's pick of one
+/// waits for their next message: its agent saves a handoff first, then Bob, a made-up agent on
+/// Codex, starts from it, and gets the message.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
-fn an_agent_picked_in_the_model_menu_goes_on_from_the_handoff() {
+fn an_agent_picked_in_the_model_menu_takes_the_task_at_the_next_message() {
     let extra = [("FAKE_SAY_PASS", "1"), ("OTTOSPACE_FEATURES", "agents")];
     let (root, record, env) = native_setup("agent-pick", &[], &extra);
     let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ottospace-agents/tests");
@@ -21863,27 +21864,37 @@ fn an_agent_picked_in_the_model_menu_goes_on_from_the_handoff() {
         std::fs::read_to_string(record.join("pass")).ok().filter(|t| t.ends_with('\n')).map(|t| t.trim().to_string())
     });
     let middle = |r: [f64; 4]| [r[0] + r[2] / 2., r[1] + r[3] / 2.];
-    // Bob's row in the menu: dimmed, why said, before any handoff.
     let bob = |o: &Otto| {
         let items = o.call(json!({"cmd": "state"}))["row_menu"]["items"].as_array()?.clone();
-        items.into_iter().find(|item| item["item"] == "agent" && item["label"] == "bob")
+        items
+            .into_iter()
+            .find(|item| item["item"] == "agent" && item["label"].as_str().is_some_and(|l| l.starts_with("bob")))
     };
+    let stdin = || std::fs::read_to_string(record.join("stdin")).unwrap_or_default();
+    // Picked: nothing stops; Bob waits for the next message.
     let chip = otto.wait_for("the foot's model", |o| o.control_opt("talk:talk-model"));
     otto.user_click(middle(chip));
     let row = otto.wait_for("bob in the menu", |o| bob(o).filter(|row| row["rect"].is_array()));
-    assert!(row["why"].as_str().is_some_and(|why| why.contains("handoff")), "{row}");
-    otto.user_key("escape");
-    otto.call(json!({"cmd": "task_handoff", "pass": pass, "summary": "tests pass-7f3a"}));
-    otto.user_click(middle(otto.control("talk:talk-model")));
-    let row = otto.wait_for("bob to pick", |o| bob(o).filter(|row| row["why"].is_null() && row["rect"].is_array()));
     let rect: Vec<f64> = row["rect"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect();
     otto.user_click(middle([rect[0], rect[1], rect[2], rect[3]]));
+    otto.user_click(middle(otto.control("talk:talk-model")));
+    let row = otto.wait_for("bob next", |o| bob(o).filter(|row| row["label"] == "bob · next message"));
+    assert!(row["why"].is_null(), "{row}");
+    otto.user_key("escape");
+    // The next message: its agent is asked for a handoff, the message held.
+    otto.user_click(middle(otto.control("talk:composer")));
+    otto.user_key("m a d e space u p enter");
+    otto.wait_for("the ask", |_| stdin().contains("task_handoff").then_some(()));
+    assert!(!stdin().contains("made up"), "held: {}", stdin());
+    // Saved: Bob starts on Codex, told it; then the message.
+    otto.call(json!({"cmd": "task_handoff", "pass": pass, "summary": "tests pass-7f3a"}));
     let codex = |_: &Otto| std::fs::read_to_string(record.join("argv")).ok().filter(|a| a.starts_with("app-server"));
     otto.wait_for("Bob's Codex to start", codex);
-    let stdin = otto.wait_for("its first message", |_| {
-        std::fs::read_to_string(record.join("stdin")).ok().filter(|s| s.contains("turn/start"))
+    otto.wait_for("its first message", |_| {
+        let s = stdin();
+        (s.contains("<handoff>") && s.contains("tests pass-7f3a")).then_some(())
     });
-    assert!(stdin.contains("<handoff>") && stdin.contains("tests pass-7f3a"), "{stdin}");
+    otto.wait_for("the held message", |_| stdin().contains("made up").then_some(()));
     // The task is now Bob's: his row in the Agents section counts it.
     otto.wait_for("the task under Bob", |o| {
         let rows = o.call(json!({"cmd": "state"}))["agents_bar"]["rows"].as_array()?.clone();

@@ -10,6 +10,11 @@ use ottospace_core::{Action, Origin, theme};
 
 use crate::{Workspace, dialog, rect, status_bar};
 
+thread_local! {
+    /// The open menu's keyed item last scrolled into view.
+    static SELECTED: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
 /// The menu's width, and an item's height, in points.
 const WIDTH: f32 = 150.;
 const ITEM: f32 = 31.;
@@ -62,7 +67,7 @@ impl Workspace {
     /// The colour of the agent at `at` of a conversation's model menu.
     fn persona_colour(&self, row: &MenuOf, at: u8) -> Option<u8> {
         let MenuOf::Model(subject) = row else { return None };
-        self.model.talk_agents(subject).get(usize::from(at)).map(|agent| agent.colour)
+        self.model.talk_agents(subject).get(usize::from(at)).and_then(|to| to.colour)
     }
 
     /// Where a right click opened `row`'s menu, when its … is not drawn: the item itself.
@@ -279,7 +284,9 @@ impl Workspace {
         let longest = longest + if icons { 26. } else { 0. };
         let (width, cut) = (WIDTH.max(longest + PAD).min(room), longest + PAD > room);
         let left = dots.x.min(f32::from(view.width) - width - 4.).max(4.);
-        let height = items.len() as f32 * ITEM + 10.;
+        // Taller than the window: as tall as it, its items scrolling (a long list of agents).
+        let full = items.len() as f32 * ITEM + 10.;
+        let height = full.min(f32::from(view.height) - 8.);
         let under = dots.y + dots.h + 2.;
         let top = if under + height > f32::from(view.height) - FOOT { (dots.y - height - 2.).max(4.) } else { under };
         // The left rail's …: beside it, its foot on the …'s, over the panes rather than the rail.
@@ -347,9 +354,19 @@ impl Workspace {
                 .child(self.controls.mark(item_control(index)))
                 .on_click(cx.listener(move |this, _, window, cx| this.row_menu_choose(Some(index), window, cx)))
         });
+        // The keys' item in view, as it changes; a wheel's scroll stays meanwhile.
+        if full > height && SELECTED.replace(menu.selected) != menu.selected {
+            self.bars.scroll_to_item("row-menu", menu.selected.unwrap_or_default());
+        }
+        let list =
+            div().id("row-menu-rows").flex().flex_col().max_h(px(height - 10.)).overflow_y_scroll().children(rows);
+        let fade = crate::scrollbar::Fade {
+            radius: (dialog::RADIUS - 1., dialog::RADIUS - 1.),
+            ..crate::scrollbar::Fade::to(theme::RAISED)
+        };
         // What is under the list gets no hover and no click through it.
-        let list = dialog::floating(width).absolute().left(px(left)).top(px(top)).p_1().text_sm().occlude();
-        Some(list.children(rows))
+        let panel = dialog::floating(width).absolute().left(px(left)).top(px(top)).p_1().text_sm().occlude();
+        Some(panel.child(self.bars.rounded("row-menu", list, fade)))
     }
 
     /// The open menu as the state shows it: its row, the item the keys are on (null: none), and

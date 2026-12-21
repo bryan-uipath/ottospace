@@ -98,11 +98,14 @@ mediates them to one refined answer. Each agent's conversation is visible in the
    well; each agent a row (chevron, colour, name, task count, what it runs); ✎ and ⋯ on hover. ⋯
    picks one of the tasks' eight colours, written to `agent_colors` (settings, not the agent's file:
    the core writes no agent file but a seed). With none picked, each takes the first no other has.
-10. `feat(agents): an agent in the conversation's model menu, from the handoff`. The menu lists the
-    worker and the saved agents after the models (`Model::talk_agents`), in their colours; the
-    dispatcher and briefer never (ottospace's own short jobs). A pick is the handoff's Continue with
-    that agent (`HandoffContinue { agent }`): its agent ends, the picked one starts, told the
-    checkpoint. No handoff yet: dimmed, saying so. The new-task picker's default row says `worker`.
+10. `feat(agents): hand a task to another agent or runner from the model menu`. The menu lists its
+    runner's models (switched in place), the other runner's, each named with its runner, then the
+    worker and the saved agents in their colours (`Model::talk_agents`); never the dispatcher or
+    briefer (ottospace's own short jobs), no heading. A pick of a handover (`HandoffContinue
+    { agent }`) waits for the user's next message (`Model::handing`): that message is held, the
+    task's agent asked to save a handoff (`task_handoff`); once saved and its turn over, it ends,
+    the one picked starts told the checkpoint, then gets the message. Its own agent's row takes the
+    pick back. A long native menu scrolls. The new-task picker's default row says `worker`.
 11. `feat(agents): @ in the conversation's composer`. The new-task box's `@` picker in the composer;
     one tag sends that turn to that agent.
 12. Several agents: a call. Proposed, to settle before code:

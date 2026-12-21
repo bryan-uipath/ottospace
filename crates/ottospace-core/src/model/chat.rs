@@ -36,6 +36,28 @@ pub const NO_ROOM: &str = "No room in the box for that message (or its images) b
 /// The most conversations whose transcript is kept: twice the sessions whose reads are kept.
 const KEPT: usize = crate::talk::KEPT * 2;
 
+/// What a task's model menu may hand it to: another runner's model, the worker, a saved agent.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Handover {
+    /// Its key: a model's tag (`codex-gpt-6-astra`), an agent's row (`worker`, `@bob`).
+    pub key: String,
+    /// The agent tag the task then starts with.
+    pub tag: String,
+    /// As drawn: `codex · gpt-6-astra`, `bob`.
+    pub name: String,
+    /// An agent's colour (`theme::IDENTITY`); none for a model.
+    pub colour: Option<u8>,
+}
+
+/// A handover the user picked, waiting for their next message.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Handing {
+    pub task: crate::tasks::TaskId,
+    pub to: Handover,
+    /// Its agent asked for a handoff (`handover_ask`): the one it had then, its time. None: not yet.
+    pub asked: Option<Option<u64>>,
+}
+
 /// One conversation drawn natively.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Chat {
@@ -408,20 +430,32 @@ impl Model {
         saved && !self.ending.contains(&Subject::Task(id)) && !self.session_away(id)
     }
 
-    /// The agents a task's model menu offers to go on with (`agents` on): the worker, then each
-    /// saved agent that runs something. Never the dispatcher or the briefer: theirs are ottospace's
-    /// jobs. None while the task's own is the only one: there is no other to go on with.
-    pub fn talk_agents(&self, subject: &Subject) -> Vec<Persona> {
-        let Subject::Task(id) = subject else { return Vec::new() };
+    /// What a task's model menu hands it to (`agents` on): another runner's models, then the worker
+    /// and each saved agent that runs something. Never the dispatcher or the briefer: theirs are
+    /// ottospace's jobs. Its own runner's models are `talk_models`: those switch in place.
+    pub fn talk_agents(&self, subject: &Subject) -> Vec<Handover> {
+        let Subject::Task(_) = subject else { return Vec::new() };
         if !self.features.on(crate::features::Feature::Agents) {
             return Vec::new();
         }
+        let here = if self.talk_models(subject).is_empty() { None } else { self.runner_of(subject) };
+        let models = RunnerId::ALL.into_iter().filter(|runner| Some(*runner) != here).flat_map(|runner| {
+            self.models.of(runner).iter().map(move |id| {
+                let tag = crate::agents::tag(runner, id);
+                let short = crate::sessions::short_model(id).unwrap_or_else(|| id.clone());
+                Handover { key: tag.clone(), tag, name: format!("{} · {short}", runner.name()), colour: None }
+            })
+        });
         // A saved agent only as its file runs: a `claude.md` is the runner's name, not the file.
         let offered =
             |p: &Persona| !p.broken && (p.kind == Kind::Worker || (p.kind == Kind::Saved && self.is_saved(&p.name)));
-        let agents: Vec<Persona> = self.personas().into_iter().filter(offered).collect();
-        let own = self.task_agent_key(*id);
-        if agents.iter().all(|p| Some(p.key()) == own) { Vec::new() } else { agents }
+        let agents = self.personas().into_iter().filter(offered).map(|p| Handover {
+            key: p.key(),
+            tag: if p.kind == Kind::Worker { self.default_agent().to_string() } else { p.name.clone() },
+            colour: Some(p.colour),
+            name: p.name,
+        });
+        models.chain(agents).collect()
     }
 
     /// The model chip opens a menu: a model to switch to, or an agent to go on with.
@@ -443,22 +477,16 @@ impl Model {
         if crate::agents::BUILTIN.contains(&name.as_str()) { name } else { format!("@{name}") }
     }
 
-    /// Why task `id` may not go on with agent `key` now; none: it may.
-    pub(crate) fn agent_switch_why(&self, id: crate::tasks::TaskId, key: &str) -> Option<&'static str> {
-        // The worker is the default: a saved one when it names one (`default_agent: bob`).
-        let picked = if key == WORKER { self.agent_key(Some(self.default_agent())) } else { key.to_string() };
-        let ready = self.tasks.live(id).is_some_and(|task| task.handoff.is_some());
-        if self.task_agent_key(id) == Some(picked) {
-            Some("Its agent already")
-        } else if !ready {
-            Some(crate::handoff::NO_HANDOFF)
-        } else if self.ending.contains(&Subject::Task(id)) {
-            Some("Its agent is ending")
-        } else if self.session_away(id) {
-            Some("Its session is at work elsewhere")
-        } else {
-            None
-        }
+    /// True if `key` (a `Handover`'s) is what task `id` runs now: the worker while the default is
+    /// a saved agent is that agent (`default_agent: bob`).
+    pub fn handover_own(&self, id: crate::tasks::TaskId, key: &str) -> bool {
+        let key = if key == WORKER { self.agent_key(Some(self.default_agent())) } else { key.to_string() };
+        self.task_agent_key(id) == Some(key)
+    }
+
+    /// The handover task `id` waits on, picked in its model menu: done at the user's next message.
+    pub fn handing(&self, id: crate::tasks::TaskId) -> Option<&Handing> {
+        self.handing.iter().find(|handing| handing.task == id)
     }
 
     /// True if task `id`'s session is at work or held outside ottospace's drawer: a terminal of
@@ -479,16 +507,76 @@ impl Model {
         agent: Option<String>,
         effects: &mut Vec<Effect>,
     ) {
-        // The other runner; or the agent picked, on its own runner, model and instructions.
+        // The other runner, now; or one picked in the model menu, at the user's next message.
         let tag = match agent {
             None => self.handoff_next(id).map(|next| next.spec().name.to_string()),
-            Some(key) if self.agent_switch_why(id, &key).is_none() => {
-                let picked = self.talk_agents(&Subject::Task(id)).into_iter().find(|p| p.key() == key);
-                picked.map(|p| if p.kind == Kind::Worker { self.default_agent().to_string() } else { p.name })
-            }
-            Some(_) => None,
+            Some(key) => return self.handover_pick(id, &key),
         };
         let Some(tag) = tag else { return };
+        self.continue_with(id, tag, effects);
+    }
+
+    /// The model menu's pick of a handover: it waits for the user's next message (`handing`); its
+    /// own agent takes the pick back. An ask already sent stays sent.
+    fn handover_pick(&mut self, id: crate::tasks::TaskId, key: &str) {
+        let asked = self.handing(id).and_then(|handing| handing.asked);
+        self.handing.retain(|handing| handing.task != id);
+        if self.handover_own(id, key) {
+            return;
+        }
+        let Some(to) = self.talk_agents(&Subject::Task(id)).into_iter().find(|to| to.key == key) else { return };
+        self.handing.push(Handing { task: id, to, asked });
+    }
+
+    /// The user's next message, a handover waiting: its agent is asked for a handoff first, the
+    /// message held (`send_queued`). True if asked now.
+    fn handover_ask(&mut self, subject: &Subject, effects: &mut Vec<Effect>) -> bool {
+        let Some(id) = subject.task() else { return false };
+        let before = self.tasks.get(id).and_then(|task| task.handoff.as_ref()).map(|handoff| handoff.at);
+        let Some(handing) = self.handing.iter_mut().find(|handing| handing.task == id) else { return false };
+        if handing.asked.is_some() {
+            return false;
+        }
+        handing.asked = Some(before);
+        let text = format!(
+            "The user is handing this task to {} from your next turn on. Save a handoff now with \
+             task_handoff (what is done, decisions, what is open, how to verify), then stop: do not \
+             go on with the work.",
+            handing.to.name
+        );
+        let now = self.now;
+        if let Some(chat) = self.chat_mut(subject) {
+            chat.transcript.send_with(&text, Vec::new(), now);
+        }
+        effects.push(sent(subject, text, Vec::new()));
+        self.chat_state(subject);
+        true
+    }
+
+    /// A handover asked for: once its handoff is saved and its turn over, the task goes on with
+    /// the one picked, the user's message its after. A turn over with none saved says so.
+    pub(super) fn handover_go(&mut self, id: crate::tasks::TaskId, ended: bool, effects: &mut Vec<Effect>) {
+        let Some(Handing { asked: Some(before), to, .. }) = self.handing(id).cloned() else { return };
+        let subject = Subject::Task(id);
+        let saved = self.tasks.get(id).and_then(|task| task.handoff.as_ref()).map(|handoff| handoff.at);
+        let busy = self.chat(&subject).is_some_and(|chat| chat.transcript.live && chat.transcript.busy());
+        if saved.is_none() || saved == before {
+            if ended {
+                let text = format!("{} not started yet: its agent saved no handoff", to.name);
+                effects.push(Effect::Notice { text });
+            }
+            return;
+        }
+        if busy {
+            return;
+        }
+        self.handing.retain(|handing| handing.task != id);
+        self.continue_with(id, to.tag, effects);
+    }
+
+    /// Task `id` goes on with `tag` from its handoff: its running agent ends first, one writer at
+    /// a time; then `tag` starts, told the checkpoint.
+    fn continue_with(&mut self, id: crate::tasks::TaskId, tag: String, effects: &mut Vec<Effect>) {
         self.tasks.set_persona(id, None);
         self.tasks.set_agent(id, tag.clone());
         self.file_persona(id, tag);
@@ -832,6 +920,10 @@ impl Model {
         let (now, ending, waiting) = (self.now, self.is_ending(subject), !self.queue_of(subject).is_empty());
         let Some(chat) = self.chat_mut(subject) else { return };
         if ending || chat.held || !chat.transcript.live || chat.transcript.busy() || !waiting {
+            return;
+        }
+        // A handover waiting: its agent saves a handoff first; the messages wait for the next one.
+        if self.handover_ask(subject, effects) || subject.task().is_some_and(|id| self.handing(id).is_some()) {
             return;
         }
         // A device's message, sent unasked to an agent that asks nothing: the user's ↵ sends it, or not.
@@ -1510,6 +1602,9 @@ impl Model {
                 if ended && self.chat(&subject).is_some_and(|chat| chat.transcript.live) {
                     self.switch_model_next(&subject, effects);
                 }
+                if ended && let Some(id) = subject.task() {
+                    self.handover_go(id, true, effects);
+                }
                 if turns {
                     self.chat_state(&subject);
                     self.send_queued(&subject, effects);
@@ -1559,8 +1654,9 @@ impl Model {
                 if text.trim().is_empty() || chat.queued.is_some() {
                     return;
                 }
-                // Messages wait already: this one behind them; they go in order once it runs.
-                if !self.queue_of(&subject).is_empty() {
+                // Messages wait already, or a handover: this one behind them; they go in order once it runs.
+                let handing = subject.task().is_some_and(|id| self.handing(id).is_some());
+                if handing || !self.queue_of(&subject).is_empty() {
                     if !self.enqueue(&subject, text, self.draft_images(&subject), effects) {
                         return;
                     }
@@ -1590,7 +1686,8 @@ impl Model {
                 if steers && subject.task().is_none() && !self.send_now_stops(&subject) {
                     return self.chat_act(Action::TalkSendNow, effects);
                 }
-                if busy || !self.queue_of(&subject).is_empty() {
+                let handing = subject.task().is_some_and(|id| self.handing(id).is_some());
+                if busy || handing || !self.queue_of(&subject).is_empty() {
                     if self.enqueue(&subject, text, self.draft_images(&subject), effects) {
                         self.clear_draft(&subject);
                     }
@@ -3376,8 +3473,8 @@ pub(in crate::model) mod tests {
     /// The model menu's agents: the worker and the saved ones (never the dispatcher or the briefer),
     /// dimmed until a handoff is saved; a pick goes on with that agent, on its own runner, from it.
     #[test]
-    fn an_agent_picked_in_the_model_menu_goes_on_from_the_handoff() {
-        use crate::model::personas::{Kind, WORKER};
+    fn an_agent_picked_in_the_model_menu_takes_the_task_at_the_next_message() {
+        use crate::model::personas::WORKER;
         use crate::row_menu::{Item, MenuOf};
         use crate::{agents, handoff::Given, runner::RunnerId};
         let mut m = two_live();
@@ -3386,22 +3483,35 @@ pub(in crate::model) mod tests {
         let two = second(&m);
         let id = two.task().unwrap();
         m.update(Action::TaskTalk { id });
-        let names: Vec<String> = m.talk_agents(&two).into_iter().map(|p| p.key()).collect();
-        assert_eq!(names, ["worker", "@bob"]);
-        m.update(Action::RowMenu { row: MenuOf::Model(two.clone()), dots: None, keys: true });
-        let items = m.row_menu().map(|(_, items)| items).unwrap_or_default();
-        let bob = items.iter().position(|item| *item == Item::Persona(1)).unwrap();
-        assert_eq!(m.menu_label(items[bob]), "bob");
-        // No handoff yet: dimmed, saying why; taken, nothing moves.
-        assert_eq!(m.row_menu_why(bob), Some(crate::handoff::NO_HANDOFF));
+        // Codex's models, each named with its runner, then the worker (its own) and Bob.
+        let all = m.talk_agents(&two);
+        assert!(all.iter().any(|to| to.key.starts_with("codex-") && to.name.starts_with("codex · ")));
+        let keys: Vec<&str> = all.iter().rev().take(2).map(|to| to.key.as_str()).collect();
+        assert_eq!(keys, ["@bob", WORKER]);
+        assert!(m.handover_own(id, WORKER) && !m.handover_own(id, "@bob"));
+        let menu = |m: &mut Model| {
+            m.update(Action::RowMenu { row: MenuOf::Model(two.clone()), dots: None, keys: true });
+            m.row_menu().map(|(_, items)| items).unwrap_or_default()
+        };
+        let items = menu(&mut m);
+        let bob = items.iter().position(|item| *item == Item::Persona((all.len() - 1) as u8)).unwrap();
+        // Picked: nothing stops; Bob waits for the user's next message.
         assert!(m.update(Action::RowMenuChoose { index: Some(bob) }).is_empty());
-        assert_eq!(m.task_agent_key(id).as_deref(), Some("worker"));
-        // Saved: Bob's pick ends the running agent, then Bob starts on Codex with the checkpoint.
+        let items = menu(&mut m);
+        assert_eq!(m.menu_label(items[bob]), "bob · next message");
+        // The next message: held; its agent is asked for a handoff first.
+        typed(&mut m, "fix the made-up tests");
+        let asked = m.update(Action::TalkSend);
+        assert!(matches!(&asked[..], [Effect::AgentSend { text, .. }] if text.contains("task_handoff")), "{asked:?}");
+        assert_eq!(texts(&m, &two), ["fix the made-up tests"]);
+        // Its turn over with none saved: said, still waiting.
+        let none = events(&mut m, &two, vec![Event::TurnStarted, Event::TurnFinished { outcome: Outcome::Completed }]);
+        assert!(none.iter().any(|e| matches!(e, Effect::Notice { .. })), "{none:?}");
+        assert_eq!(texts(&m, &two), ["fix the made-up tests"]);
+        // Saved, its turn over: the agent ends; Bob starts on Codex, told it; then the message.
         let given = Given { summary: "tests pass".into(), ..Given::default() };
-        m.update(Action::TaskHandoff { id, given: Box::new(given), at: 1 }.sent_by(Origin::Socket));
-        m.update(Action::RowMenu { row: MenuOf::Model(two.clone()), dots: None, keys: true });
-        assert_eq!(m.row_menu_why(bob), None);
-        assert_eq!(m.update(Action::RowMenuChoose { index: Some(bob) }), [Effect::StopAgent { task: two.clone() }]);
+        let stop = m.update(Action::TaskHandoff { id, given: Box::new(given), at: 1 }.sent_by(Origin::Socket));
+        assert_eq!(stop, [Effect::StopAgent { task: two.clone() }]);
         assert_eq!(m.task_agent_key(id).as_deref(), Some("@bob"));
         let effects = m.update(Action::AgentExited { task: two.clone() }.sent_by(Origin::System));
         let launch = effects.iter().find_map(|effect| match effect {
@@ -3411,19 +3521,34 @@ pub(in crate::model) mod tests {
         let launch = launch.unwrap_or_else(|| panic!("{effects:?}"));
         assert_eq!(launch.runner, RunnerId::Codex);
         assert!(launch.body.as_deref().is_some_and(|body| body.contains("<handoff>")));
-        // Its own agent, or one not offered (the dispatcher): nothing.
-        assert_eq!(m.agent_switch_why(id, "@bob"), Some("Its agent already"));
-        assert!(m.update(Action::HandoffContinue { id, agent: Some("dispatcher".into()) }).is_empty());
-        // The worker is Bob while Bob is the default: his own, refused; its agent ending, said.
+        assert!(m.handing(id).is_none());
+        // A pick of its own agent takes a waiting one back.
+        m.update(Action::HandoffContinue { id, agent: Some(WORKER.into()) });
+        assert!(m.handing(id).is_some());
+        m.update(Action::HandoffContinue { id, agent: Some("@bob".into()) });
+        assert!(m.handing(id).is_none());
+        // The dispatcher is never offered: nothing.
+        m.update(Action::HandoffContinue { id, agent: Some("dispatcher".into()) });
+        assert!(m.handing(id).is_none());
+    }
+
+    #[test]
+    fn the_worker_is_a_saved_default_and_a_runner_named_file_is_never_offered() {
+        use crate::agents;
+        use crate::model::personas::WORKER;
+        let mut m = two_live();
+        let two = second(&m);
+        let id = two.task().unwrap();
+        // The worker is Bob while Bob is the default: a Bob task's own.
+        let saved = vec![agents::Saved::new("bob".into(), Some("codex"), None, "Be Bob.")];
+        m.update(Action::SetSavedAgents { saved, dir: None }.sent_by(Origin::System));
+        m.tasks.set_agent(id, "bob".into());
         m.default_agent = Some("bob".into());
-        assert_eq!(m.agent_switch_why(id, WORKER), Some("Its agent already"));
-        m.default_agent = None;
-        m.ending.push(two.clone());
-        assert_eq!(m.agent_switch_why(id, WORKER), Some("Its agent is ending"));
+        assert!(m.handover_own(id, WORKER));
         // A file named for a runner (`claude.md`) starts the runner, not the file: never offered.
         let saved = vec![agents::Saved::new("claude".into(), Some("codex"), None, "Not Claude.")];
         m.update(Action::SetSavedAgents { saved, dir: None }.sent_by(Origin::System));
-        assert!(m.talk_agents(&two).iter().all(|p| p.kind == Kind::Worker));
+        assert!(!m.talk_agents(&two).iter().any(|to| to.key == "@claude"));
     }
 
     #[test]
@@ -3655,10 +3780,14 @@ pub(in crate::model) mod tests {
         events(&mut m, &one, vec![Event::Started { session: None, model, mode: None }]);
         m.update(Action::RowMenu { row: MenuOf::Model(one.clone()), dots: None, keys: true });
         let items = m.row_menu().map(|(_, items)| items).unwrap_or_default();
-        // No agent but its own (the worker): no agent to go on with listed.
-        assert_eq!(items, (0..4).map(Item::Model).collect::<Vec<_>>());
+        // Its runner's models first, then Codex's and the worker (its own, checked), named so.
+        assert_eq!(items[..4], (0..4).map(Item::Model).collect::<Vec<_>>());
         let labels: Vec<String> = items.iter().map(|item| m.menu_label(*item)).collect();
-        assert_eq!(labels, ["fable-5.2", "✓ opus-5.5", "sonnet-5.5", "haiku-5.5"]);
+        assert_eq!(
+            labels[..4],
+            ["claude · fable-5.2", "✓ claude · opus-5.5", "claude · sonnet-5.5", "claude · haiku-5.5"]
+        );
+        assert!(labels[4].starts_with("codex · ") && labels.last().map(String::as_str) == Some("✓ worker"));
         let task = one.clone();
         let haiku = Effect::AgentSetModel { task, model: "claude-haiku-5-5".into() };
         assert_eq!(m.update(Action::RowMenuChoose { index: Some(3) }), [haiku.clone()]);
@@ -3693,8 +3822,10 @@ pub(in crate::model) mod tests {
             model: Some("claude-haiku-5-5".into()),
         };
         assert_eq!(m.agent_start(&one).map(|(start, _)| start), Some(resume));
+        // Ended: no model to switch in place; the handovers alone.
         m.update(Action::RowMenu { row: MenuOf::Model(one.clone()), dots: None, keys: true });
-        assert_eq!(m.row_menu(), None);
+        let items = m.row_menu().map(|(_, items)| items).unwrap_or_default();
+        assert!(!items.is_empty() && items.iter().all(|item| matches!(item, Item::Persona(_))), "{items:?}");
     }
 
     /// A model picked for a saved agent's task rewrites its tag; its persona keeps its row and
@@ -3746,7 +3877,7 @@ pub(in crate::model) mod tests {
         m.update(Action::RowMenu { row: crate::row_menu::MenuOf::Model(one.clone()), dots: None, keys: true });
         let menu = crate::chat_page::model_menu(&m, &one).expect("the menu");
         assert_eq!((menu.foot, menu.rows[3].next, menu.rows[1].on), ("From the next turn", true, true));
-        assert_eq!(m.menu_label(crate::row_menu::Item::Model(3)), "haiku-5.5 · next turn");
+        assert_eq!(m.menu_label(crate::row_menu::Item::Model(3)), "claude · haiku-5.5 · next turn");
         m.update(Action::RowMenuClose);
         typed(&mut m, "next");
         m.update(Action::TalkSend);

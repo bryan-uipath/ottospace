@@ -6149,6 +6149,9 @@ pub struct Model {
     /// first message carries the handoff (`agent_start`).
     #[serde(skip)]
     continuing: Vec<TaskId>,
+    /// Handovers picked in a task's model menu, waiting for the user's next message.
+    #[serde(skip)]
+    handing: Vec<chat::Handing>,
     /// `summarize.hosts` as the settings say now: a link off them is no link (`brief_link`).
     #[serde(skip)]
     brief_hosts: Vec<String>,
@@ -6685,6 +6688,7 @@ impl Default for Model {
             briefs_folded: Vec::new(),
             handoffs_open: Vec::new(),
             continuing: Vec::new(),
+            handing: Vec::new(),
             brief_hosts: Vec::new(),
             legacy_models: legacy_models(&crate::settings::Settings::default()),
             dispatcher_mode: Default::default(),
@@ -8834,7 +8838,10 @@ impl Model {
                 }
             }
             Action::SetTerminals { terminals, home } => (self.terminals, self.home) = (terminals, home),
-            Action::TaskHandoff { id, given, at } => self.task_handoff(id, *given, at),
+            Action::TaskHandoff { id, given, at } => {
+                self.task_handoff(id, *given, at);
+                self.handover_go(id, false, effects);
+            }
             Action::HandoffFold { id } => match self.handoffs_open.iter().position(|open| *open == id) {
                 Some(at) => drop(self.handoffs_open.remove(at)),
                 None if self.tasks.get(id).is_some_and(|task| task.handoff.is_some()) => self.handoffs_open.push(id),
