@@ -1563,6 +1563,9 @@ mod cef_pages {
                 let Some(id) = browser.map(|browser| browser.identifier()) else { return };
                 let method = method.map(|method| method.to_string()).unwrap_or_default();
                 if method.starts_with("Network.") {
+                    if !ottospace_core::ax_web::Net::EVENTS.contains(&method.as_str()) {
+                        return;
+                    }
                     NET.with_borrow_mut(|net| {
                         let Some((net, _)) = net.get_mut(&id) else { return };
                         let params = params.and_then(|params| serde_json::from_slice(params).ok()).unwrap_or_default();
@@ -1597,7 +1600,7 @@ mod cef_pages {
     /// paused new frames and workers, the element picker, throttling, blocking, a device's size.
     /// Sent as its pane closes and as it connects again (reloaded: its `enable`s must count again).
     /// Agent mode's asks need none of it on.
-    const LEFT_ON: [(&str, &str); 15] = [
+    const LEFT_ON: [(&str, &str); 16] = [
         ("Debugger.disable", "{}"),
         ("Target.setAutoAttach", r#"{"autoAttach":false,"waitForDebuggerOnStart":false,"flatten":true}"#),
         ("Overlay.setInspectMode", r#"{"mode":"none","highlightConfig":{}}"#),
@@ -1616,6 +1619,8 @@ mod cef_pages {
         ("DOM.disable", "{}"),
         ("Runtime.disable", "{}"),
         ("Log.disable", "{}"),
+        // On again for a page a task holds (`Pages::records`).
+        ("Network.disable", "{}"),
     ];
 
     /// `LEFT_ON` to the page `host` holds.
@@ -2682,9 +2687,9 @@ mod cef_pages {
             pages.values().any(|page| page.inspects == Some(id))
         }
 
-        /// Each web page's requests recorded while a task holds it (`on`) and the flag is on: its
-        /// `Network` on, its requests kept; else off and forgotten. Turned on again once its user's
-        /// DevTools close (they share its one session), and never off while they are open.
+        /// Each web page's requests recorded while `on` (`Model::web_records`): its `Network` on, its
+        /// requests kept; else off and forgotten. Closing the user's DevTools turns it off (`LEFT_ON`:
+        /// they share its one session), so it is turned on again; never off while they are open.
         pub(crate) fn records(&mut self, panes: Vec<(PaneId, bool)>) {
             let Pages::Running(pages) = self else { return };
             let live: Vec<i32> = pages.values().map(|page| page.browser.identifier()).collect();
@@ -2693,7 +2698,7 @@ mod cef_pages {
                 let Pages::Running(pages) = &*self else { return };
                 let Some(page) = pages.get(&pane) else { continue };
                 let id = page.browser.identifier();
-                let inspected = pages.values().any(|other| other.inspects == Some(id));
+                let inspected = self.inspected(pane);
                 let was =
                     NET.with_borrow_mut(|net| net.get_mut(&id).map(|(_, open)| std::mem::replace(open, inspected)));
                 let method = match (on, was) {

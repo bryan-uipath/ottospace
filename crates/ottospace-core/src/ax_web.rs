@@ -584,6 +584,15 @@ pub fn scrubbed(text: &str) -> String {
     out
 }
 
+/// A page's address as a reply may carry it: no sign-in, query or fragment (a token rides there),
+/// cut before it is read (a page's address may run to megabytes). e.g. `https://u:p@a.example/x?t=1`
+/// is `https://a.example/x`. None for an empty one.
+fn bare_url(url: &str) -> Option<String> {
+    let url = url.split(['?', '#']).next().unwrap_or_default();
+    let url: String = url.chars().take(2048).collect();
+    Some(crate::capture::plain(&scrubbed(&url), NET_URL)).filter(|url| !url.is_empty())
+}
+
 /// One request `web_network` lists: its address without sign-in, query or fragment (a token rides
 /// there), method, Chromium's type (`Document`, `XHR`, `Fetch`, `Script`..), status (none until
 /// answered), why it failed (`net::ERR_..`, `canceled`), bytes over the wire and its time in ms.
@@ -612,34 +621,77 @@ pub struct Net {
 /// The most requests a page keeps, and a reply lists (`web_network`'s `limit`, default 50).
 pub const NET_KEPT: usize = 500;
 pub const NET_LISTED: usize = 200;
-/// The longest address listed: a `data:` one runs to megabytes.
+/// The longest address listed.
 const NET_URL: usize = 300;
 
 impl Net {
-    /// One `Network` event: `requestWillBeSent`, `responseReceived`, `loadingFinished`, `loadingFailed`.
+    /// The `Network` events `heard` reads: others are dropped unread (a busy page's `dataReceived`, a
+    /// socket's frames).
+    pub const EVENTS: [&str; 7] = [
+        "Network.requestWillBeSent",
+        "Network.responseReceived",
+        "Network.loadingFinished",
+        "Network.loadingFailed",
+        "Network.webSocketCreated",
+        "Network.webSocketHandshakeResponseReceived",
+        "Network.webSocketClosed",
+    ];
+
+    /// One `Network` event of `EVENTS`.
     pub fn heard(&mut self, method: &str, params: &serde_json::Value) {
         let Some(id) = params["requestId"].as_str() else { return };
         let at = params["timestamp"].as_f64().unwrap_or_default();
         let ms = |start: f64| ((at - start).max(0.) * 1000.).round() as u64;
         let row = self.rows.iter_mut().rev().find(|(of, ..)| of.as_deref() == Some(id));
+        // Only a request to the network: a `data:` address is its body, a `file:` one the user's path.
+        let web = |url: &str| {
+            let scheme = url.split_once(':').map(|(s, _)| s.to_ascii_lowercase()).unwrap_or_default();
+            matches!(scheme.as_str(), "http" | "https" | "ws" | "wss")
+        };
+        let push = |rows: &mut Vec<(Option<String>, f64, NetRow)>, url: &str, method: &str, kind: &str| {
+            let Some(url) = bare_url(url).filter(|_| web(url)) else { return };
+            let (method, kind) = (method.chars().take(16).collect(), kind.chars().take(32).collect());
+            let row = NetRow { url, method, kind, status: None, failed: None, bytes: None, ms: None };
+            if rows.len() >= NET_KEPT {
+                rows.remove(0);
+            }
+            rows.push((Some(id.to_string()), at, row));
+        };
         match method {
             "Network.requestWillBeSent" => {
-                // A redirect: the row it ends takes the redirect's status.
+                // A redirect: the row it ends takes the redirect's status and size.
                 if let Some((of, start, row)) = row
                     && let Some(status) = params["redirectResponse"]["status"].as_f64()
                 {
-                    (*of, row.status, row.ms) = (None, Some(status as u16), Some(ms(*start)));
+                    let bytes = params["redirectResponse"]["encodedDataLength"].as_f64().map(|b| b as u64);
+                    (*of, row.status, row.bytes, row.ms) = (None, Some(status as u16), bytes, Some(ms(*start)));
                 }
-                let url =
-                    crate::capture::plain(&scrubbed(params["request"]["url"].as_str().unwrap_or_default()), NET_URL);
-                let url = url.split(['?', '#']).next().unwrap_or_default().to_string();
-                let method = params["request"]["method"].as_str().unwrap_or("GET").chars().take(16).collect();
-                let kind = params["type"].as_str().unwrap_or("Other").chars().take(32).collect();
-                let row = NetRow { url, method, kind, status: None, failed: None, bytes: None, ms: None };
-                if self.rows.len() >= NET_KEPT {
-                    self.rows.remove(0);
+                let request = &params["request"];
+                let url = request["url"].as_str().unwrap_or_default();
+                let method = request["method"].as_str().unwrap_or("GET");
+                push(&mut self.rows, url, method, params["type"].as_str().unwrap_or("Other"));
+            }
+            // A WebSocket's handshake (its frames never).
+            "Network.webSocketCreated" => {
+                push(&mut self.rows, params["url"].as_str().unwrap_or_default(), "GET", "WebSocket");
+                // Its start: the handshake's time, once sent.
+                if let Some((_, start, _)) = self.rows.last_mut().filter(|(of, ..)| of.as_deref() == Some(id)) {
+                    *start = 0.;
                 }
-                self.rows.push((Some(id.to_string()), at, row));
+            }
+            "Network.webSocketHandshakeResponseReceived" => {
+                if let Some((_, start, row)) = row {
+                    row.status = params["response"]["status"].as_f64().map(|status| status as u16);
+                    if *start == 0. {
+                        *start = at;
+                    }
+                }
+            }
+            "Network.webSocketClosed" => {
+                if let Some((of, start, row)) = row {
+                    row.ms = (*start > 0.).then(|| ms(*start));
+                    *of = None;
+                }
             }
             "Network.responseReceived" => {
                 if let Some((_, _, row)) = row {
@@ -705,10 +757,7 @@ pub const CONSOLE_LINES: usize = 100;
 /// `Runtime.exceptionThrown`, `Log.entryAdded`), as `(method, params)`: the newest `CONSOLE_LINES`,
 /// oldest first by their time (Chromium sends each domain's again in turn, not in order). e.g. `console.error("boom")` is `{error, console, "boom"}`; a `log` is dropped.
 pub fn console(events: &[(String, serde_json::Value)]) -> Vec<ConsoleLine> {
-    let bare = |url: &serde_json::Value| {
-        let url = scrubbed(url.as_str()?);
-        url.split(['?', '#']).next().filter(|url| !url.is_empty()).map(str::to_string)
-    };
+    let bare = |url: &serde_json::Value| bare_url(url.as_str()?);
     let text = |text: &str| crate::capture::plain(&scrubbed(text), CONSOLE_TEXT);
     let lines = events.iter().filter_map(|(method, params)| match method.as_str() {
         "Runtime.consoleAPICalled" => {
@@ -1150,7 +1199,8 @@ mod tests {
         // A redirect: the first row ends with its status, the next starts under the same id.
         net.heard("Network.requestWillBeSent", &sent("3", "https://a.example/old", 3.0));
         let moved = json!({"requestId": "3", "timestamp": 3.1, "type": "Document",
-            "request": {"url": "https://a.example/new", "method": "GET"}, "redirectResponse": {"status": 302}});
+            "request": {"url": "https://a.example/new", "method": "GET"},
+            "redirectResponse": {"status": 302, "encodedDataLength": 80}});
         net.heard("Network.requestWillBeSent", &moved);
         net.heard("Network.responseReceived", &json!({"requestId": "3", "response": {"status": 200}}));
         let (rows, total) = net.list(None, None);
@@ -1159,17 +1209,41 @@ mod tests {
         assert_eq!(first.url, "https://api.example/v4/execute", "no sign-in, query or fragment");
         assert_eq!((first.status, first.bytes, first.ms), (Some(404), Some(120), Some(250)));
         assert_eq!(rows[1].failed.as_deref(), Some("net::ERR_FAILED"));
-        assert_eq!((rows[2].url.as_str(), rows[2].status), ("https://a.example/old", Some(302)));
+        assert_eq!(
+            (rows[2].url.as_str(), rows[2].status, rows[2].bytes),
+            ("https://a.example/old", Some(302), Some(80))
+        );
         assert_eq!(
             (rows[3].url.as_str(), rows[3].status, rows[3].kind.as_str()),
             ("https://a.example/new", Some(200), "Document")
         );
         let said = serde_json::to_string(&rows).unwrap_or_default();
         assert!(!said.contains("made-up") && !said.contains("Bearer"), "{said}");
+        // A query past a backtick is gone too; `data:` and `file:` are no request to the network.
+        net.heard("Network.requestWillBeSent", &sent("4", "https://b.example/a?q=ok`&token=made-up", 4.0));
+        net.heard("Network.requestWillBeSent", &sent("5", "data:application/json,{\"made-up\":1}", 4.0));
+        net.heard("Network.requestWillBeSent", &sent("6", "file:///Users/made-up/taxes.html", 4.0));
+        let long = format!("https://x.example/{}", "a://".repeat(200_000));
+        net.heard("Network.requestWillBeSent", &sent("7", &long, 4.0));
+        // A WebSocket's handshake.
+        net.heard("Network.webSocketCreated", &json!({"requestId": "8", "url": "wss://live.example/socket?t=made-up"}));
+        let shook = json!({"requestId": "8", "timestamp": 5.0, "response": {"status": 101}});
+        net.heard("Network.webSocketHandshakeResponseReceived", &shook);
+        let (rows, _) = net.list(None, None);
+        assert_eq!(rows[4].url, "https://b.example/a");
+        // Cut, read in a moment (300 characters and an ellipsis).
+        assert!(rows[5].url.chars().count() <= 301 && rows[5].url.starts_with("https://x.example/"));
+        assert_eq!(
+            (rows[6].url.as_str(), rows[6].kind.as_str(), rows[6].status),
+            ("wss://live.example/socket", "WebSocket", Some(101))
+        );
+        assert_eq!(rows.len(), 7, "no data: or file: row");
+        let said = serde_json::to_string(&rows).unwrap_or_default();
+        assert!(!said.contains("made-up"), "{said}");
         // By pattern, any case; the last `limit`.
         let (rows, total) = net.list(Some("V4/EXEC"), None);
         assert_eq!((rows.len(), total), (1, 1));
-        assert_eq!(net.list(None, Some(1)).0[0].url, "https://a.example/new");
+        assert_eq!(net.list(None, Some(1)).0[0].url, "wss://live.example/socket");
         // At most `NET_KEPT`: the oldest go.
         for n in 0..NET_KEPT {
             net.heard("Network.requestWillBeSent", &sent(&format!("k{n}"), "https://made.up/k", 9.0));

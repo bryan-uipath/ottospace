@@ -77,6 +77,16 @@ impl Model {
         (held && web).then(|| self.web_reach(self.profile_of(pane).as_deref().unwrap_or(agent_mode::DEFAULT_PROFILE)))
     }
 
+    /// Whether `pane`'s page's requests are recorded (`web_network`): a web page with the
+    /// `web_devtools` flag, granted above Off (a `web_open` pane the user set Off is not), showing
+    /// no file the user opened (`FILES_USERS`).
+    pub fn web_records(&self, pane: PaneId) -> bool {
+        self.features.on(Feature::WebDevtools)
+            && self.agent.level(pane) != Level::Off
+            && matches!(self.pane(pane).map(|pane| &pane.kind), Some(Kind::Web { .. }))
+            && !self.shows_no_web_page(pane)
+    }
+
     /// The profiles agents may use (`workspace`): `default`, those listed and those of open web
     /// panes; none at `off`, whose name is the user's alone.
     fn profile_views(&self) -> Vec<agent_mode::ProfileView> {

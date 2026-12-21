@@ -18158,6 +18158,7 @@ fn a_tasks_web_network_lists_its_pages_requests_in_chromium() {
                 let page = "<h1>made-up network page</h1><script>fetch('/api/made-up?token=made-up-secret')</script>";
                 let (status, body) = match first.split(' ').nth(1).unwrap_or_default() {
                     "/" => ("200 OK", page),
+                    "/plain" => ("200 OK", "<h1>made-up plain page</h1>"),
                     _ => ("404 Not Found", "no"),
                 };
                 let head = format!(
@@ -18181,13 +18182,16 @@ fn a_tasks_web_network_lists_its_pages_requests_in_chromium() {
     let pass = otto.wait_for("its pass", |_| {
         std::fs::read_to_string(&file).ok().filter(|t| t.ends_with('\n')).map(|t| t.trim().to_string())
     });
-    // Opened by the task: held from its first request.
-    let opened =
-        otto.raw(&json!({"cmd": "web_open", "pass": pass, "url": format!("http://127.0.0.1:{port}/")}).to_string());
+    // Opened by the task on a plain page: recorded from a moment after, then sent to the page that fetches.
+    let plain = format!("http://127.0.0.1:{port}/plain");
+    let opened = otto.raw(&json!({"cmd": "web_open", "pass": pass, "url": plain}).to_string());
     let page = opened["pane"].as_u64().unwrap_or_else(|| panic!("{opened}"));
+    std::thread::sleep(Duration::from_millis(1000));
+    let go = json!({"cmd": "web_go", "pane": page, "pass": pass, "url": format!("http://127.0.0.1:{port}/")});
+    otto.raw(&go.to_string());
     let listed = otto.wait_for("the fetch listed", |o| {
+        std::thread::sleep(Duration::from_millis(1100));
         let reply = o.raw(&json!({"cmd": "web_network", "pane": page, "pass": pass, "pattern": "/API/"}).to_string());
-        std::thread::sleep(Duration::from_millis(300));
         (reply["captured"]["requests"][0]["status"] == 404).then_some(reply)
     });
     let request = &listed["captured"]["requests"][0];
@@ -18195,15 +18199,11 @@ fn a_tasks_web_network_lists_its_pages_requests_in_chromium() {
     assert_eq!(request["type"], "Fetch", "{listed}");
     assert_eq!(listed["captured"]["untrusted"], true);
     assert!(!listed.to_string().contains("made-up-secret"), "the token is in no reply: {listed}");
-    // A page loaded while held is listed too (`web_open`'s first may come before recording starts).
-    let go = json!({"cmd": "web_go", "pane": page, "pass": pass, "url": format!("http://127.0.0.1:{port}/")});
-    otto.raw(&go.to_string());
-    otto.wait_for("the page's own request", |o| {
-        std::thread::sleep(Duration::from_millis(1100));
-        let all = o.raw(&json!({"cmd": "web_network", "pane": page, "pass": pass}).to_string());
-        let rows = all["captured"]["requests"].as_array()?.clone();
-        rows.iter().any(|r| r["type"] == "Document" && r["status"] == 200).then_some(())
-    });
+    // The page itself too.
+    std::thread::sleep(Duration::from_millis(1100));
+    let all = otto.raw(&json!({"cmd": "web_network", "pane": page, "pass": pass}).to_string());
+    let rows = all["captured"]["requests"].as_array().cloned().unwrap_or_default();
+    assert!(rows.iter().any(|r| r["type"] == "Document" && r["status"] == 200), "{all}");
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }

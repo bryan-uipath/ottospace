@@ -19313,6 +19313,23 @@ mod tests {
     }
 
     #[test]
+    fn a_web_pages_requests_are_recorded_only_while_granted() {
+        use crate::agent_mode::Level;
+        let mut m = Model::default();
+        m.update(Action::LinkOpen { url: "https://example.com/a".into(), pane: None, browser: false });
+        let page = m.panes.iter().find(|p| matches!(p.kind, Kind::Web { .. })).map(|p| p.id).unwrap_or_default();
+        assert!(m.web_records(page));
+        // Off: forgotten, even a task's own `web_open` page (still guarded, not recorded).
+        m.update(Action::AgentLevel { pane: Some(page), level: Level::Off });
+        assert!(!m.web_records(page));
+        m.update(Action::AgentLevel { pane: Some(page), level: Level::See });
+        m.update(Action::SetFeatures { features: m.features.clone().with(Feature::WebDevtools, false) });
+        assert!(!m.web_records(page), "flag off");
+        let term = m.focused.unwrap_or_default();
+        assert!(!m.web_records(term), "not a web page");
+    }
+
+    #[test]
     fn a_web_profiles_rule_caps_its_panes_and_hides_an_off_one() {
         use crate::agent_mode::{Devtools, Level, WebReach};
         let mut m = Model::default();

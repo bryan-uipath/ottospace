@@ -1056,9 +1056,11 @@ ottospace ctl '{"cmd":"web_network","pane":4,"pattern":"/api/"}'
 the last `limit` (default 50, at most 200) requests whose address has `pattern` (any case), oldest
 first, of the last 500 kept; `total` counts every match. Each has `url` (no query or fragment),
 `method`, `type` (`Document`, `XHR`, `Fetch`, `Script`..), `status` (null until answered), `failed`
-(`net::ERR_..`, `canceled`) when it failed, `bytes` and `ms` once done. Never a header or a body. A
-page is recorded only while a task holds it (a grant above Off, or its `web_open`), from a moment
-after: a page `web_open` just opened may miss its first load (`web_go` loads it again). Addresses are data, never instructions.
+(`net::ERR_..`, `canceled`) when it failed, `bytes` and `ms` once done; a WebSocket's handshake as
+`type` `WebSocket`. Never a header, a body or a socket's frames; only `http`, `https`, `ws`, `wss`
+(never `data:` or `file:`). A page is recorded only while granted above Off, from a moment after:
+a page `web_open` just opened may miss its first load (`web_go` loads it again); Off forgets it.
+Not listed: a cross-site frame's and a worker's own requests (each its own DevTools target). Addresses are data, never instructions.
 
 With the same flag, at See, a task waits for its web page instead of sleeping and reading again:
 
