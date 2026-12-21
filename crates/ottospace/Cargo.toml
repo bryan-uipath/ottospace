@@ -92,6 +92,8 @@ metal = { version = "0.29", optional = true }
 base64 = "0.23"
 # A report page's URLs read as Chromium reads them (`web::report_loads`). MIT OR Apache-2.0. In the lock already.
 url = "2"
+# A redacted row's cell widths, as the terminal lays them out (`terminal::hiding`). MIT OR Apache-2.0. In the lock already.
+unicode-width = "0.2"
 # Whisper speech to text (`whisper.rs`, `whisper` flag): whisper.cpp built by CMake, on Metal.
 # Unlicense; the models MIT. Needs CMake to build.
 whisper-rs = { version = "=0.16.0", features = ["metal"] }

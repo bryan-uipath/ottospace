@@ -1,4 +1,4 @@
-//! The History section (`history` flag): the past agent sessions of the listed repositories and
+//! The History section: the past agent sessions of the listed repositories and
 //! their worktrees, as the shell last read them, newest first. Read-only (`docs/ai/history.md`).
 
 use serde::Serialize;
@@ -15,7 +15,7 @@ pub const MAX_READ: usize = 600;
 /// The section's list.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct History {
-    /// Sessions can be read (`sessions` not off): the section shows (flag on).
+    /// Sessions can be read (`sessions` not off): the section shows.
     pub on: bool,
     /// Cleaned as the poller's (`sessions::kept`), newest first.
     pub listed: Vec<Found>,

@@ -1,4 +1,4 @@
-//! The History section in the shell (`history` flag): the listed repositories' past sessions, read
+//! The History section in the shell: the listed repositories' past sessions, read
 //! on a thread of its own while the section is open (the poller's listing, `sessions::list`), and
 //! drawn newest first. Read-only; a row opens nothing yet (`docs/ai/history.md`).
 
@@ -7,7 +7,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use gpui::{AnyView, Context, IntoElement, ParentElement, Styled, div, prelude::*, rgb};
-use ottospace_core::features::Feature;
 use ottospace_core::history::Row;
 use ottospace_core::sessions::Found;
 use ottospace_core::tasks::Group;
@@ -289,7 +288,7 @@ impl Workspace {
     /// was last active, whether it has a title, and where it was drawn (`row`).
     pub(crate) fn history_bar(&self) -> serde_json::Value {
         let marks = self.marks.borrow();
-        let on = self.on(Feature::History) && self.model.history.on;
+        let on = self.model.history.on;
         let shown = self.model.history_shown();
         let row = |(at, session): (usize, &&Found)| {
             let mut row = serde_json::json!(Row::of(session));

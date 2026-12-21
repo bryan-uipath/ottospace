@@ -102,6 +102,7 @@ mod conversation;
 mod cookie_import;
 mod curtain;
 mod decisions;
+mod desktop;
 #[cfg(feature = "web")]
 mod devtools_bridge;
 mod dial;
@@ -112,6 +113,7 @@ mod dictate_live;
 mod divider;
 mod drawer_rail;
 mod ear;
+mod editing;
 mod editor;
 mod event_log;
 mod evidence;
@@ -122,6 +124,7 @@ mod finish;
 mod float_panel;
 mod fly;
 mod freeze;
+mod ghost;
 mod give_back;
 mod go_back;
 mod goto;
@@ -144,6 +147,7 @@ mod model_files;
 mod new_task;
 mod notices;
 mod overlays;
+mod pane_record;
 mod pane_tabs;
 mod parakeet;
 mod pass;
@@ -176,6 +180,7 @@ mod sneak_apps;
 mod speech_helper;
 mod stall;
 mod status_bar;
+mod strays;
 mod syntax;
 mod tags;
 mod talk;
@@ -934,6 +939,13 @@ enum Mark {
     CentredBox,
     /// A viewer's first marked line: a test run's `marked_rect`.
     ViewerMarked(PaneId),
+    /// A viewer's caret (`editor`): a test run's `caret_rect`.
+    ViewerCaret(PaneId),
+    /// A viewer's conflict foot's Keep mine (0), Take theirs (1), Show diff (2): a test run's
+    /// `viewers[n].conflict_rects`.
+    Conflict(PaneId, u8),
+    /// The gutter's + on a viewer's caret line (`editor`, `diff_comments`): a test run's `plus_rect`.
+    ViewerPlus(PaneId),
     /// The comment tray's Send (0), × (1) and Undo (2): a test run's `viewers[n].tray`.
     CommentTray(u8),
     /// An offer chip's words, by pane, their tooltip, and a listed offer's picture by window: a
@@ -949,6 +961,8 @@ enum Mark {
     DictateCard,
     /// Ask's card (`ask_panel.rs`).
     AskPanel,
+    /// Its pill's ×.
+    AskPillClose,
 }
 
 type Marks = Rc<RefCell<HashMap<Mark, Bounds<Pixels>>>>;
@@ -1176,6 +1190,8 @@ struct Workspace {
     terminals: HashMap<PaneId, Terminal>,
     /// Each file viewer's file as read and drawn (`viewer`), by pane.
     viewers: HashMap<PaneId, viewer::FileView>,
+    /// Saves being written (`editing`): the file (real path), its save's id, and what the write did.
+    saves: Vec<(String, u64, std::sync::mpsc::Receiver<ottospace_core::caret::Saved>)>,
     /// Each web pane's page (`web`), Chromium started on the first.
     web: web::Pages,
     /// "File…" choices that would have shown the open panel: a test run shows none.
@@ -1310,12 +1326,14 @@ struct Workspace {
     awake: ottospace_mac::power::Keeper,
     awake_held: ottospace_core::awake::Hold,
     awake_holds: u64,
-    /// The Curtain's asks of macOS and their answers (`curtain`).
+    /// The Curtain's asks of macOS and their answers.
     curtain: curtain::Answers,
     /// Stalls in a row, so a locked screen does not fill the log.
     stall_log: event_log::Streak,
     /// A ⌘ shortcut on its way through GPUI, logged once it is taken (`key_arrived`).
     key_pending: Option<serde_json::Value>,
+    /// Only the terminal we typed into may spend this key's early draw.
+    echo_draw: Option<(PaneId, Instant)>,
     /// The display the window was last on, by number, for the log.
     on_display: Option<u32>,
     /// Whether macOS last said the window shows, and whether it had the keyboard, for the log.
@@ -1346,6 +1364,8 @@ struct Workspace {
     sweep: ui::Sweep,
     /// The seal, fold and land of the user's Done, while it plays.
     seals: seal::Seals,
+    /// The ghost cursors' frames and wake (`ghost_cursor`).
+    ghosts: ghost::Ghosts,
     /// The centred new-task box leaving: its ghost while it plays.
     fly: fly::Fly,
     /// The side overlays' slides in.
@@ -1548,8 +1568,9 @@ struct Workspace {
     folder_picks: u32,
     /// Socket calls that file a task and wait for the reader: (the call's number, what to file, where to reply).
     filing: Vec<(u64, Filing, Sender<String>)>,
-    /// Tasks Ask's dispatcher filed, waiting for the reader: each its call's number.
-    ask_filing: Vec<u64>,
+    /// Tasks Ask's dispatcher filed, waiting for the reader: each its call's number, and the task
+    /// the ask moved into, if it did (told the new task's id: `AskTaskFiled`).
+    ask_filing: Vec<(u64, Option<ottospace_core::tasks::TaskId>)>,
     /// How many such calls there were: each has its own number.
     calls: u64,
     /// Reads agent sessions on a thread of its own. `None`: the settings turn it off.
@@ -1560,6 +1581,10 @@ struct Workspace {
     pane_agents: Vec<ottospace_core::sessions::PaneAgent>,
     /// When the panes' processes were last read for it: at most once a second.
     pane_agents_read: Option<Instant>,
+    /// The desktop's windows, read for desktop tools (`desktop_tools` flag).
+    desktop: desktop::Reads,
+    /// Agents an earlier ottospace left running, looked for while a watched conversation shows.
+    strays: strays::Scan,
     /// The last read was for the Tasks section or a session's space (else for Repos or a city).
     sessions_tasks: bool,
     /// The core was told the `session_quiet_minutes` setting.
@@ -1624,6 +1649,8 @@ struct Workspace {
     dictate_ears: Option<dictate::Ears>,
     /// Agent mode's pictures of app panes, by pane: their folders (`agent_mode::Looks`).
     looks: agent_mode::Looks,
+    /// Recordings of terminals a task's agent asked for (`pane_record_start`).
+    recordings: pane_record::Recordings,
     /// Each web pane's last `web_go`, counted: one waiting on its lookup goes only if still the last.
     web_goes: HashMap<PaneId, u64>,
     /// Panes whose window is gone while their app runs, since when (`drop_closed`).
@@ -1725,6 +1752,15 @@ fn keep_on_top(window: &Window) {
     if let Some(view) = ns_view(window) {
         // SAFETY: GPUI's own view, on the main thread.
         unsafe { ottospace_mac::window::keep_on_top(view, click_through) };
+    }
+}
+
+fn apply_display_sync(window: &Window, enabled: bool) {
+    if let Some(view) = ns_view(window) {
+        // SAFETY: GPUI's own view, on the main thread.
+        if let Some(actual) = unsafe { ottospace_mac::window::set_display_sync(view, enabled) } {
+            event_log::event("display_sync", serde_json::json!({ "enabled": actual }));
+        }
     }
 }
 
@@ -1871,11 +1907,15 @@ impl Workspace {
         // A terminal's output: taken and its frame asked for at once, not at the tick's next run
         // (up to a frame later, out of step with the display: a key's echo waited for it).
         // Only the output: what else follows it (an exit, a copy asked for) is the tick's.
+        let output_window = Window::window_handle(window);
         cx.spawn(async move |this, cx| {
             loop {
                 ottospace_mac::wake::DRAW.rung().await;
-                if this.update(cx, |this, cx| this.take_output(cx)).is_err() {
+                let Ok(echo) = this.update(cx, |this, cx| this.take_output(cx)) else {
                     return;
+                };
+                if echo {
+                    let _ = output_window.update(cx, |_, window, cx| window.draw_after_input(cx));
                 }
                 // A flood rings again at once: other work on this thread runs between.
                 let mut yielded = false;
@@ -1915,6 +1955,7 @@ impl Workspace {
                     this.serve_control(window, cx);
                     this.serve_remote(window, cx);
                     this.sync_viewers(window, cx);
+                    this.sync_saves(window, cx);
                     // A grammar's query built aside: what was drawn plain or by the lexer, again.
                     if crate::syntax::take_built() {
                         cx.notify();
@@ -1935,6 +1976,7 @@ impl Workspace {
                     // Each step: a read or picture made wakes the loop, and shows at once.
                     this.read_city(cx);
                     this.read_status_usage(cx);
+                    this.poll_desktop(window, cx);
                     this.listen_menu_bar(window, cx);
                     if ticks.every(60, 0) {
                         this.listen_read_past(window, cx);
@@ -2209,10 +2251,26 @@ impl Workspace {
         editor::sweep();
         // ⌃G's editor: the login shell's environment read ahead, so it opens without the profile's wait.
         terminal::warm_env();
+        // The chosen Whisper or Parakeet model loaded ahead, its files in: the first dictation does not wait on it.
+        if std::env::var_os("OTTOSPACE_E2E").is_none()
+            && let Ok(ear) = ear::Ear::chosen(&model.features)
+        {
+            std::thread::spawn(move || {
+                if ear.files().is_some_and(|files| files.present()) {
+                    drop(ear.warm());
+                }
+            });
+        }
         // What `settings.json` says at start: what is wrong in it stays in the toast until mended.
         let settings_read = config::settings_stamp();
         if let Some(text) = config::get().home.as_ref().map(|_| config::settings_text().unwrap_or_default()) {
-            model.update(Action::SettingsRead { text, written: false }.sent_by(Origin::System));
+            let effects = model.update(Action::SettingsRead { text, written: false }.sent_by(Origin::System));
+            // Use the read matching the stamp, falling back to startup's valid keys on a parse error.
+            let settings = effects.iter().find_map(|effect| match effect {
+                Effect::ApplySettings { settings } => Some(settings.as_ref()),
+                _ => None,
+            });
+            apply_display_sync(window, settings.unwrap_or(&config::get().settings).developer.display_sync());
         }
         // Before the first tick: a job asked at start must follow `briefer.md`.
         let dir = tags::agents_dir().map(|dir| dir.to_string_lossy().into_owned());
@@ -2223,6 +2281,7 @@ impl Workspace {
             hosted: HashMap::new(),
             terminals: HashMap::new(),
             viewers: HashMap::new(),
+            saves: Vec::new(),
             web: web::Pages::default(),
             file_prompts: 0,
             picture_frames: 0,
@@ -2298,6 +2357,7 @@ impl Workspace {
             curtain: Default::default(),
             stall_log: event_log::Streak::default(),
             key_pending: None,
+            echo_draw: None,
             on_display: None,
             window_seen: None,
             hidden_log: event_log::Streak::default(),
@@ -2313,6 +2373,7 @@ impl Workspace {
             rail_cells: Rc::default(),
             sweep: ui::Sweep::default(),
             seals: seal::Seals::default(),
+            ghosts: ghost::Ghosts::default(),
             fly: fly::Fly::default(),
             slides: overlays::Slides::default(),
             zooming: zoom::Zooming::default(),
@@ -2412,6 +2473,8 @@ impl Workspace {
             sessions_listed: false,
             pane_agents: Vec::new(),
             pane_agents_read: None,
+            desktop: desktop::Reads::default(),
+            strays: Default::default(),
             sessions_tasks: false,
             sessions_stopped: false,
             sessions_quiet_told: false,
@@ -2459,6 +2522,7 @@ impl Workspace {
             dictate_sound: None,
             dictate_ears: None,
             looks: agent_mode::Looks::default(),
+            recordings: pane_record::Recordings::default(),
             web_goes: HashMap::new(),
             offer_fixtures: HashMap::new(),
             offer_thumbs: HashMap::new(),
@@ -2605,7 +2669,9 @@ impl Workspace {
         // The time it happens at: a task done now is done now, not at the last read.
         let now = now_ms();
         // "New window" waits from the moment it is picked, not from the last read.
-        let picks_new = matches!(action, Action::PickerChoose { index } if self.model.chooses_new_window(index));
+        let picks_new = matches!(action, Action::PickerChoose { index } if self.model.chooses_new_window(index))
+            // A recording's cap counts from now, not the last read.
+            || matches!(action, Action::PaneRecordStart { .. });
         let stale = now.saturating_sub(self.model.now()) >= 1_000 || picks_new;
         if stale && !matches!(action, Action::Tick { .. }) {
             self.dispatch(Action::Tick { now }, Origin::System, window, cx);
@@ -2676,6 +2742,7 @@ impl Workspace {
         let shut = (self.model.sidebar().is_none(), self.model.drawer_collapsed());
         let closed = self.model.compose.is_none();
         let effects = self.model.update(action.sent_by(origin));
+        self.gate_app_acts();
         // The box the core opened at an empty place's foot: what ⌘N's would know (`new_task`).
         if closed && self.model.compose_placed() {
             self.model.update(Action::SetRepos { repos: repos::scan() }.sent_by(Origin::System));
@@ -2871,7 +2938,14 @@ impl Workspace {
                     self.cells.remove(&pane.id);
                     self.frames.remove(&pane.id);
                     self.marks.borrow_mut().retain(|mark, _| {
-                        ![Mark::Header(pane.id), Mark::Close(pane.id), Mark::ViewerMarked(pane.id)].contains(mark)
+                        ![
+                            Mark::Header(pane.id),
+                            Mark::Close(pane.id),
+                            Mark::ViewerMarked(pane.id),
+                            Mark::ViewerCaret(pane.id),
+                            Mark::ViewerPlus(pane.id),
+                        ]
+                        .contains(mark)
                     });
                     self.terminals.remove(&pane.id); // drop ends its shell
                     self.forget_viewer(pane.id);
@@ -2914,10 +2988,12 @@ impl Workspace {
                     self.host_picked(app, *id, *axis, *new_tab, window, cx)
                 }
                 Effect::LaunchApp { name, path, axis, new_tab } => self.launch_picked(name, path, *axis, *new_tab),
-                // Not wired yet: no shell path sends the desktop's actions (`desktop_tools`: off).
-                Effect::MoveWindows { .. } | Effect::OpenApp { .. } => {}
+                Effect::MoveWindows { moves } => self.move_windows(moves.clone(), cx),
+                // Not wired yet (`desktop_tools`: off): no app opens.
+                Effect::OpenApp { .. } => {}
                 Effect::AskDispatch { id, words, context } => self.ask_dispatch(*id, words, context, window, cx),
-                Effect::AskFile { line } => self.ask_file(line.clone()),
+                Effect::AskFile { line, ask } => self.ask_file(line.clone(), *ask),
+                Effect::AskWarm => self.ask_warm(cx),
                 Effect::SaveFeature { feature, on } => self.save_feature(*feature, *on, cx),
                 Effect::KeepAwake { .. } => self.keep_awake(),
                 Effect::CurtainAsk { since } => self.curtain_ask(*since),
@@ -2987,6 +3063,10 @@ impl Workspace {
                         self.error = Some(format!("evidence: {err}"));
                     }
                 }
+                Effect::CheckEvidence { task, check } => self.check_evidence(*task, *check, window, cx),
+                Effect::PaneRecord { pane, task } => self.record_begin(*pane, *task, window, cx),
+                Effect::PaneRecordEnd { pane, task, why } => self.record_end(*pane, *task, *why, cx),
+                Effect::OpenEvidence { task, n } => self.open_evidence(*task, *n, window, cx),
                 Effect::SaveDecision { decision } => {
                     if let Err(err) = config::save_decision(decision) {
                         self.error = Some(format!("decisions: {err}"));
@@ -3039,6 +3119,7 @@ impl Workspace {
                     worktree::start(repo.clone(), branch.clone(), path.clone(), root, *fresh, *restore, done);
                 }
                 Effect::SaveHiddenSessions { hidden } => sessions::hidden_write(hidden),
+                Effect::StopStray { group, started } => self.strays.stop(*group, *started),
                 Effect::RoutineVerdictRead { task } => {
                     let run = self.model.tasks.get(*task);
                     let (text, report) = (run.and_then(routines::read_verdict), run.and_then(routines::report_found));
@@ -3172,6 +3253,7 @@ impl Workspace {
                 Effect::CommentQuote { pane, rows } => agents.extend(self.comment_quote(*pane, *rows)),
                 Effect::CommentsAnchor { pane } => agents.extend(self.comments_anchor(*pane)),
                 Effect::ViewerScroll { pane, top } => self.viewer_scroll(*pane, *top, cx),
+                Effect::SaveFile { file, text, save, expect } => self.save_file(file, text.clone(), *save, *expect),
                 Effect::ChooseFile { axis, new_tab } => self.choose_file(*axis, *new_tab, window, cx),
                 Effect::OpenEditor { text } => {
                     if let Err(why) = self.open_editor(text) {
@@ -3182,6 +3264,7 @@ impl Workspace {
                 Effect::Clip { text } => self.copy_text(text.clone(), None, Verb::Copied, cx),
                 Effect::ApplySettings { settings } => {
                     self.apply_features(settings, cx);
+                    apply_display_sync(window, settings.developer.display_sync());
                     agents.push(Action::BugRepo { facts: bug::repo_facts(settings) });
                     agents.extend(awake::from_settings(settings, &self.model.awake));
                     config::set_live(settings.as_ref().clone())
@@ -3298,11 +3381,17 @@ impl Workspace {
                 }
                 continue;
             }
-            if let Some(at) = self.ask_filing.iter().position(|number| *number == call) {
-                self.ask_filing.remove(at);
+            if let Some(at) = self.ask_filing.iter().position(|(number, _)| *number == call) {
+                let (_, ask) = self.ask_filing.remove(at);
                 let known = compose::Known { names: names.unwrap_or_default(), paths, entries: Vec::new() };
                 let filed = Action::TaskFromLine { line, known, open: false, body: None, by: None };
+                let before = self.model.tasks.list.len();
                 self.dispatch(filed, Origin::System, window, cx);
+                // The new task, for the ask it came from: its preamble names it.
+                let new = self.model.tasks.list.get(before).map(|task| task.id);
+                if let (Some(ask), Some(task)) = (ask, new) {
+                    self.dispatch(Action::AskTaskFiled { ask, task }, Origin::System, window, cx);
+                }
                 cx.notify();
                 continue;
             }
@@ -3375,14 +3464,14 @@ impl Workspace {
     }
 
     /// A task Ask's dispatcher filed (`Effect::AskFile`): filed once the reader has read its tags.
-    fn ask_file(&mut self, line: String) {
+    fn ask_file(&mut self, line: String, ask: Option<ottospace_core::tasks::TaskId>) {
         let Some(reader) = &self.tags else {
             return self.broke("Ask's task was not filed: tags cannot be read, the reader did not start".into());
         };
         self.calls += 1;
         let repo = self.model.draft_repo(&line);
         reader.ask(tags::Job { call: self.calls, line, typing: None, repo, names: true });
-        self.ask_filing.push(self.calls);
+        self.ask_filing.push((self.calls, ask));
     }
 
     /// The tasks as they are kept on disk.
@@ -4246,13 +4335,15 @@ impl Workspace {
                             failure = Some(why);
                             None
                         }
-                        // HTML drawn as a page of ours, in a build that draws pages and a file it reads
-                        // (plain, no symlink, at most `MAX_PAGE`); else its source.
+                        // HTML in a web pane on its `file:///` address, in a build that draws pages, a
+                        // file it reads (plain, no symlink, at most `MAX_PAGE`) and a path an address
+                        // takes (`/a\b.html`: none); else its source.
                         Ok(owner)
                             if line.is_none()
                                 && ottospace_core::viewer::lang_of(&path)
                                     == Some(ottospace_core::viewer::Lang::Html)
                                 && self.web.running()
+                                && ottospace_core::model::web::address(&path).is_some()
                                 && collect::read_plain(Path::new(&path), web::MAX_PAGE).is_some() =>
                         {
                             Some(Action::OpenPage { path, beside, owner, tab })
@@ -4349,6 +4440,19 @@ impl Workspace {
                     });
                     continue;
                 }
+                Request::Windows => {
+                    let caller = self.caller(pass.as_ref());
+                    let _ = reply.send(self.desktop_view(Some(caller)));
+                    continue;
+                }
+                Request::Displays => {
+                    let _ = reply.send(self.desktop_view(None));
+                    continue;
+                }
+                Request::DesktopFixture { windows } => {
+                    self.dispatch(Action::DesktopWindows { windows }, Origin::System, window, cx);
+                    None
+                }
                 Request::Workspace { pane } => {
                     let caller = self.caller(pass.as_ref());
                     let message = match self.model.workspace_view(caller, pane).map(serde_json::to_value) {
@@ -4373,14 +4477,17 @@ impl Workspace {
                     }
                     continue;
                 }
-                Request::TaskDecision { question, why, recommend, options, critical } => {
+                Request::TaskDecision { question, why, recommend, options, critical, proof } => {
                     let Caller::Task(id) = self.caller(pass.as_ref()) else {
                         let _ = reply.send(control::error("task_decision requires a live task pass"));
                         continue;
                     };
-                    match ottospace_core::ask::task_question(&question, &why, &recommend, options, critical) {
+                    let question = ottospace_core::ask::task_question(&question, &why, &recommend, options, critical)
+                        .map_err(str::to_string)
+                        .and_then(|question| self.model.proof_question(id, question, proof));
+                    match question {
                         Ok(question) => self.task_decision(id, question, reply, client, window, cx),
-                        Err(why) => drop(reply.send(control::error(why))),
+                        Err(why) => drop(reply.send(control::error(&why))),
                     }
                     continue;
                 }
@@ -4495,8 +4602,29 @@ impl Workspace {
                     }
                     continue;
                 }
+                Request::PaneRecordStart { pane, max_s } => {
+                    let _ = reply.send(self.serve_record_start(pane, max_s, pass, window, cx));
+                    continue;
+                }
+                Request::PaneRecordStop { pane } => {
+                    self.serve_record_stop(pane, pass, reply, window, cx);
+                    continue;
+                }
+                Request::PaneSnapshot { pane } => {
+                    self.serve_pane_snapshot(pane, pass, reply, window, cx);
+                    continue;
+                }
                 Request::AppLook { pane } => {
                     self.serve_app(pane, AppUse::Look, pass, (None, None), Pick::default(), reply, window, cx);
+                    continue;
+                }
+                // At See and act, a task acts on an app pane (agent mode): its pass says who asks.
+                Request::AppPress { pane, node } => {
+                    self.serve_app_act(pane, node, None, pass, reply, window, cx);
+                    continue;
+                }
+                Request::AppSet { pane, node, value } => {
+                    self.serve_app_act(pane, node, Some(value), pass, reply, window, cx);
                     continue;
                 }
                 // At See and act, the page's task acts on it (agent mode): its pass says who asks.
@@ -4518,6 +4646,18 @@ impl Workspace {
                 }
                 Request::WebGo { pane, url } => {
                     self.serve_web_act(pane, agent_mode::WebAct::Go(url), pass, reply, window, cx);
+                    continue;
+                }
+                Request::WebConsole { pane } => {
+                    self.serve_web_console(pane, pass, reply, window, cx);
+                    continue;
+                }
+                Request::WebOpen { url, profile } => {
+                    self.serve_web_open(url, profile, pass, reply, window, cx);
+                    continue;
+                }
+                Request::WebWait { pane, root, query, gone, timeout_ms } => {
+                    self.serve_web_wait(pane, Pick { root, query }, gone, timeout_ms, pass, reply, window, cx);
                     continue;
                 }
                 Request::AxOverlay { refresh } => {
@@ -4989,11 +5129,11 @@ impl Workspace {
 
     /// The inbox as JSON rows: each task with the group it is listed under.
     fn inbox(&self) -> Vec<serde_json::Value> {
-        let named = self.on(Feature::TaskNames);
+        let named = self.model.briefing().names;
         let row = |(group, task): (Group, &Task)| {
             let mut row = serde_json::json!(task);
             row["group"] = serde_json::json!(group);
-            // `name`: as drawn. A summarizer's name the row does not show (`task_names` off) is left out.
+            // `name`: as drawn. A summarizer's name the row does not show (`summarize.task_names` off) is left out.
             let shown = task.shown_name(named);
             if shown == task.title {
                 if let Some(row) = row.as_object_mut() {
@@ -5092,6 +5232,14 @@ impl Workspace {
         if (due || !city) && in_panes != self.pane_agents {
             self.pane_agents = in_panes.clone();
             self.dispatch(Action::PaneAgents { found: in_panes }, Origin::System, window, cx);
+            cx.notify();
+        }
+        // A watched conversation on show: is its holder an agent an earlier ottospace left?
+        let watched = self.model.talk.as_ref().filter(|talk| talk.open).and_then(|talk| self.model.chat(&talk.task));
+        let watched = watched.is_some_and(|chat| chat.transcript.watched && !chat.transcript.live);
+        self.strays.note(self.drawer.native.values().map(|native| native.pid()));
+        if let Some(strays) = self.strays.poll(watched) {
+            self.dispatch(Action::SessionStrays { strays }, Origin::System, window, cx);
             cx.notify();
         }
         if tasks != self.sessions_tasks && open {
@@ -5260,6 +5408,19 @@ impl Workspace {
                 return Some(why);
             }
         }
+        // A file the user edits (`editor`): what changes or saves it is theirs alone, typing too.
+        if self.model.keyboard_editor().is_some() && self.model.field().is_none() {
+            let m = key.modifiers;
+            let types = !m.control && !m.platform && (key.key.chars().count() == 1 || key.key == "space");
+            let input = ottospace_core::caret::Input::Type { text: String::new(), over: None, mark: false };
+            let action = match types {
+                true => Action::ViewerInput { input, at: 0 },
+                false => Action::ViewerKey { key: viewer::with_mods(key) },
+            };
+            if let Some(why) = self.model.refusal(&action, Origin::Socket) {
+                return Some(why);
+            }
+        }
         // The clone dialog types, moves and clones for the user alone.
         if self.model.clone.is_some() {
             return Some(ottospace_core::clone::USERS_ALONE);
@@ -5305,6 +5466,10 @@ impl Workspace {
                 if client && was && !labelled(cx) {
                     break;
                 }
+            }
+            // Socket keys bypass AppKit's post-key draw. Test the final state of the batch.
+            if refused.is_none() && gpui::early_draw_enabled() && std::env::var_os("OTTOSPACE_E2E").is_some() {
+                window.defer(cx, |window, cx| window.draw_after_input(cx));
             }
             // Gone: the reply is dropped with the closure, and the client is told the app is closing.
             let _ = this.update(cx, |this, cx| {
@@ -5753,7 +5918,7 @@ impl Workspace {
             "history_bar": self.history_bar(),
             "history_usage": self.history_usage(),
             "agents_bar": self.agents_bar(),
-            // The Changes section (`changes`): `on`, `checkout` while the workspace has one Repos
+            // The Changes section (`changes`): `checkout` while the workspace has one Repos
             // lists, `pr`, the branch's read, and each row's area, status, `read` and rect. Never a path.
             "changes_bar": self.changes_bar(),
             // Decisions filed from any source: `open`, `to_sort`, and each one's id, source, `via`,
@@ -5852,6 +6017,8 @@ impl Workspace {
                 // Frames the zoom out or back in asked for (`zoom_out`): none at rest, none under Reduce Motion.
                 "zoom_frames": self.zooming.frames,
                 "seal_spark_frames": self.seals.spark_frames,
+                // Frames the ghost cursors asked for as they glided: none at rest, none under Reduce Motion.
+                "ghost_frames": self.ghosts.frames.get(),
                 // Commits that pulsed a checkout's dot, and the frames the pulses asked for: none
                 // at rest, none under Reduce Motion.
                 "repo_pulses": self.model.head_pulses(),
@@ -5935,8 +6102,17 @@ impl Workspace {
             "ask_bar": std::env::var_os("OTTOSPACE_E2E").and_then(|_| {
                 let bar = self.model.ask_bar()?;
                 let keys = self.model.ask_keys();
-                let keys = serde_json::json!({"escape": keys.escape, "enter": keys.enter, "send": keys.send});
-                Some(serde_json::json!({"said": bar.said, "waiting": bar.waiting(), "proposal": bar.proposal, "keys": keys}))
+                let keys = serde_json::json!({"escape": keys.escape, "enter": keys.enter, "send": keys.send, "hold": keys.hold});
+                use ottospace_core::model::ask_bar::Step;
+                // The card's step, never its words: `secs` while asking, `here` for a local match.
+                let step = match self.model.ask_step() {
+                    Some(Step::Listening) => serde_json::json!({"name": "listening"}),
+                    Some(Step::Asking { secs, .. }) => serde_json::json!({"name": "asking", "secs": secs}),
+                    Some(Step::Proposal { .. }) => serde_json::json!({"name": "proposal"}),
+                    Some(Step::Outcome { here, .. }) => serde_json::json!({"name": "outcome", "here": here}),
+                    None => serde_json::Value::Null,
+                };
+                Some(serde_json::json!({"said": bar.said, "waiting": bar.waiting(), "proposal": bar.proposal, "keys": keys, "step": step}))
             }),
             // Test runs only: where Ask's card is drawn. Null outside a test run.
             "ask_rects": self.ask_rects(),
@@ -5958,6 +6134,12 @@ impl Workspace {
                     _ => None,
                 };
                 marks.iter().filter_map(named).collect::<BTreeMap<_, _>>()
+            }),
+            // Test runs only: each pane's ghost cursor drawn this frame (`ghost_cursor`): its tip,
+            // its act's target, where it is bound and its mark. Null outside a test run.
+            "act_rects": std::env::var_os("OTTOSPACE_E2E").map(|_| {
+                let drawn = self.ghosts.drawn.borrow();
+                drawn.iter().map(|(pane, ghost)| (pane.to_string(), ghost.clone())).collect::<BTreeMap<_, _>>()
             }),
             // Test runs only: where each app pane's accessibility icon was drawn, by pane. Null
             // outside a test run.
@@ -6562,11 +6744,15 @@ impl Workspace {
 
     fn sync_terminals(&mut self, window: &Window, cx: &mut Context<Self>) {
         let (mut redraw, mut exited, mut asks) = (false, Vec::new(), Vec::new());
+        let mut early = false;
         for (id, terminal) in &mut self.terminals {
             if let Some(bounds) = self.cells.get(id) {
                 terminal.fit(bounds.get().size, self.cell);
             }
-            redraw |= terminal.take_shown();
+            if terminal.take_shown() {
+                redraw = true;
+                early |= Self::take_echo(&mut self.echo_draw, *id);
+            }
             if let Some(text) = terminal.take_copy_ask() {
                 asks.push((*id, text));
             }
@@ -6597,18 +6783,35 @@ impl Workspace {
         if redraw {
             self.output = true;
             cx.notify();
+            if early {
+                window.defer(cx, |window, cx| window.draw_after_input(cx));
+            }
         }
+    }
+
+    fn take_echo(pending: &mut Option<(PaneId, Instant)>, pane: PaneId) -> bool {
+        pending.take_if(|(id, _)| *id == pane).is_some_and(|(_, at)| at.elapsed() < Duration::from_millis(50))
     }
 
     /// New output of a terminal on show (a pane's, the drawer agent's, the editor's): a frame asked
     /// for; a hidden tab's draws nothing. Not while one is asked for already: that frame reads every
     /// grid as it is then.
-    fn take_output(&mut self, cx: &mut Context<Self>) {
+    fn take_output(&mut self, cx: &mut Context<Self>) -> bool {
         if self.output {
             self.terminals.values().for_each(Terminal::frame_asked);
-            return;
+            // Another pane can already have asked for this frame.
+            return self.echo_draw.is_some_and(|(id, _)| {
+                self.terminals.get(&id).is_some_and(Terminal::take_shown) && Self::take_echo(&mut self.echo_draw, id)
+            });
         }
-        let panes = self.terminals.values().map(|t| t.take_shown());
+        let mut echo = false;
+        let panes = self.terminals.iter().map(|(id, t)| {
+            let dirty = t.take_shown();
+            if dirty {
+                echo |= Self::take_echo(&mut self.echo_draw, *id);
+            }
+            dirty
+        });
         let drawer = self.drawer.agents.values().map(|a| a.terminal.take_shown());
         let editor = self.drawer.editor.iter().map(|e| e.terminal.take_shown());
         // Every one taken (no short cut): each is drawn by the one frame.
@@ -6616,6 +6819,7 @@ impl Workspace {
             self.output = true;
             cx.notify();
         }
+        echo
     }
 
     /// A ⌘ shortcut reached GPUI: kept with the mode and focus it met, logged when taken. Plain
@@ -6928,6 +7132,9 @@ impl Workspace {
         {
             self.typing_log.borrow_mut().terminal.input(Instant::now());
         }
+        if !m.platform && (key.key_char.is_some() || key.key == "backspace") && gpui::early_draw_enabled() {
+            self.echo_draw = self.model.focused.map(|id| (id, Instant::now()));
+        }
         terminal::send_key(terminal, event, cx);
     }
 
@@ -7028,8 +7235,8 @@ impl Workspace {
             .child(profile.unwrap_or("default").to_string())
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |this, _, window, cx| this.web_profile_menu(id, window, cx)));
-        // ↗: the page in the default browser (the user's logins there), the pane kept. Not a file's.
-        let out = !url.is_empty() && ottospace_core::model::web::file_name(url).is_none();
+        // ↗: the page, or local file, in the default browser (the user's logins there), the pane kept.
+        let out = !url.is_empty();
         let pop_out = div()
             .id(("web-pop-out", id))
             .flex_none()
@@ -7519,6 +7726,7 @@ impl Workspace {
             || self.web_edit(web::WebEdit::Copy)
             || (!self.field_selected() && self.chat_page_copy())
             || self.field_copy(false, window, cx)
+            || self.viewer_copy(cx)
         {
             return;
         }
@@ -7590,7 +7798,10 @@ impl Workspace {
             return;
         }
         let text = self.clipboard.text(cx);
-        if self.editor_paste(text.as_deref()) || self.talk_paste(text.clone()) {
+        if self.editor_paste(text.as_deref())
+            || self.talk_paste(text.clone())
+            || self.viewer_paste(text.clone(), window, cx)
+        {
             return;
         }
         let (Some(pane), Some(text)) = (self.model.keyboard_terminal(), text) else { return };
@@ -8574,6 +8785,10 @@ impl Workspace {
                     self.model.viewer(pane.id).is_some_and(|view| view.read == ottospace_core::viewer::Read::NoChange);
                 format!("{} · {}", viewer::name_and_dir(path).0, if same { "no change" } else { "diff" })
             }
+            // Unsaved changes (`editor`): a dot after its name.
+            Kind::File { path } if self.model.viewer(pane.id).is_some_and(|view| view.dirty) => {
+                format!("{} ●", viewer::name_and_dir(path).0)
+            }
             Kind::File { path } => viewer::name_and_dir(path).0,
             Kind::Explorer { root } => viewer::name_and_dir(root).0,
             Kind::Review { root } => format!("Review · {}", viewer::name_and_dir(root).0),
@@ -9012,7 +9227,7 @@ impl Workspace {
                                 let field = div().flex().flex_1().min_w_0().text_color(rgb(theme::MARK));
                                 d.child(field.child(self.render_field("name", cx)))
                             })
-                            .when(!renaming, |d| d.children(task_title_cells(task, self.on(Feature::TaskNames))))
+                            .when(!renaming, |d| d.children(task_title_cells(task, self.model.briefing().names)))
                             .children(row.worktree.clone().map(|name| muted().flex_none().child(name)))
                             .children(row.fact.clone().map(|fact| muted().flex_none().child(fact)))
                             .children(pr.map(|(marker, _)| marker.flex_none())),
@@ -9758,6 +9973,8 @@ impl Workspace {
             )
             .child(mark(&self.marks, Mark::Header(id)))
             .gap_2()
+            // A task's agent records this terminal: the dot, the time and ■, first, so no title hides it.
+            .children(self.record_header(id, cx))
             // The title keeps a minimum; past it the title is cut, then the hint.
             .child(
                 div()
@@ -10130,6 +10347,8 @@ impl Workspace {
                 let border = div().absolute().inset_0().border_2().border_color(color.opacity(ring));
                 d.child(border.when(tint, |b| b.bg(color.opacity(ring * 0.1))))
             })
+            // An agent's act replayed over the pane (`ghost_cursor`): under the overlays, taking no click.
+            .children(self.ghosts.layers.borrow_mut().remove(&id))
             .on_drop(cx.listener(move |this, dragged: &DraggedPane, window, cx| {
                 let zone = this.drop_zone(dragged.0, window.mouse_position()).filter(|(target, _)| *target == id);
                 if let Some((target, zone)) = zone {
@@ -10785,17 +11004,15 @@ Open the conversation (⌘⇧R)"
                 .child(self.controls.mark_key(format!("top:{name}"), key))
                 .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.into()))))
         };
-        // Comment mode, while its flag is on: lit while on.
-        let comment = self.on(Feature::CommentAnywhere).then(|| {
-            let tip = "Comment on any window: pick a block, file a task";
-            let lit = self.model.comment.is_some();
-            button("top-comment".into(), "icons/comment.svg", "comment".into(), tip, None, lit).on_click(cx.listener(
-                |this, _, window, cx| {
-                    this.error = this.comment_start(this.input, false, window, cx).err();
-                    cx.notify();
-                },
-            ))
-        });
+        // Comment mode: lit while on.
+        let tip = "Comment on any window: pick a block, file a task";
+        let lit = self.model.comment.is_some();
+        let comment = button("top-comment".into(), "icons/comment.svg", "comment".into(), tip, None, lit).on_click(
+            cx.listener(|this, _, window, cx| {
+                this.error = this.comment_start(this.input, false, window, cx).err();
+                cx.notify();
+            }),
+        );
         let splits = SPLITS.iter().enumerate().map(|(i, (name, icon, tip, axis))| {
             let axis = *axis;
             let pick: &dyn gpui::Action = if axis == Axis::Right { &PickPane } else { &PickPaneDown };
@@ -10826,7 +11043,7 @@ Open the conversation (⌘⇧R)"
             .flex()
             .items_center()
             .gap_1()
-            .children(comment)
+            .child(comment)
             .children(splits)
             .child(fill)
             .children(report)
@@ -11774,28 +11991,38 @@ impl Workspace {
                     || self.field_selected()
                     || self.chat_page_selected()
                     || self.copy_pane().is_some()
+                    || self.model.viewer_copy().is_some()
                     || self.model.keyboard_web().is_some(),
                 |d| d.on_action(cx.listener(|this, _: &CopySelection, window, cx| this.copy(window, cx))),
             )
             .on_action(cx.listener(|this, _: &PasteText, window, cx| this.paste(window, cx)))
             .on_action(cx.listener(|this, _: &Cut, window, cx| {
-                if !this.web_edit(web::WebEdit::Cut) {
+                if !this.web_edit(web::WebEdit::Cut) && !this.viewer_cut(window, cx) {
                     this.field_menu(edit::Key::Cut, window, cx)
                 }
             }))
             .on_action(cx.listener(|this, _: &SelectAll, window, cx| {
-                if !this.transcript_select_all(cx) && !this.web_edit(web::WebEdit::SelectAll) {
+                if !this.transcript_select_all(cx)
+                    && !this.web_edit(web::WebEdit::SelectAll)
+                    && !this.viewer_select_all(window, cx)
+                {
                     this.field_menu(edit::Key::Edit(Edit::SelectAll), window, cx)
                 }
             }))
             // ⌘Z and ⇧⌘Z: the field's, else in annotate mode what was drawn.
             .on_action(cx.listener(|this, _: &Undo, window, cx| {
-                if !this.web_edit(web::WebEdit::Undo) && !this.annotate_step(Action::AnnotateUndo, window, cx) {
+                if !this.web_edit(web::WebEdit::Undo)
+                    && !this.annotate_step(Action::AnnotateUndo, window, cx)
+                    && !this.viewer_undo(false, window, cx)
+                {
                     this.field_menu(edit::Key::Edit(Edit::Undo), window, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &Redo, window, cx| {
-                if !this.web_edit(web::WebEdit::Redo) && !this.annotate_step(Action::AnnotateRedo, window, cx) {
+                if !this.web_edit(web::WebEdit::Redo)
+                    && !this.annotate_step(Action::AnnotateRedo, window, cx)
+                    && !this.viewer_undo(true, window, cx)
+                {
                     this.field_menu(edit::Key::Edit(Edit::Redo), window, cx);
                 }
             }))
@@ -12101,13 +12328,15 @@ impl Render for Workspace {
         let trace_us = start.elapsed().as_micros() as u64;
         terminal::frame_begun();
         let web_start = Instant::now();
-        // A web pane closed: its page closes too; one not on show is hidden; the one with the
-        // keyboard, in the window that has it, is focused.
+        // A web pane closed: its page closes too; one not on show is hidden, unless a task records it
+        // (it paints on, off screen); the one with the keyboard, in the window that has it, is focused.
         let shown = self.model.shown_panes();
         let keyboard = self.model.keyboard_web().filter(|_| window.is_window_active());
         let webs = self.model.panes.iter().filter_map(|p| match &p.kind {
             Kind::Web { url, profile } => {
-                Some((p.id, url.as_str(), profile.as_deref(), shown.contains(&p.id), keyboard == Some(p.id)))
+                let unseen = self.model.agent.opened.contains_key(&p.id);
+                let painting = shown.contains(&p.id) || self.model.recordings.contains_key(&p.id);
+                Some((p.id, url.as_str(), profile.as_deref(), unseen, painting, keyboard == Some(p.id)))
             }
             _ => None,
         });
@@ -12168,6 +12397,8 @@ impl Render for Workspace {
             self.cells.entry(pane.id).or_default();
             self.frames.entry(pane.id).or_default();
         }
+        // Where the robots, headers and pages were is last frame's: read before it is cleared.
+        self.render_ghosts(window, cx);
         self.controls.begin();
         self.chip_line.set(None);
         // Before anything is drawn this frame: where the drawer and the rail were is last frame's.
@@ -12213,6 +12444,8 @@ impl Render for Workspace {
                     | Mark::StatusDictation
                     | Mark::DictateCard
                     | Mark::CommentTray(_)
+                    | Mark::Conflict(..)
+                    | Mark::ViewerPlus(_)
                     | Mark::AgentRow(_)
             )
         };
@@ -12300,9 +12533,8 @@ impl Render for Workspace {
         let centre = f32::from(window.viewport_size().width) - left;
         // The chip whole only while the selected space keeps its room; else its badge alone.
         let whole = self.chip_reserve(window);
-        // The comment button and its gap, while shown.
-        let comment = if self.on(Feature::CommentAnywhere) { 32. } else { 0. };
-        let free = centre - (TRAFFIC_LIGHTS - left).max(0.) - 140. - comment - go_back::BACK_ROOM;
+        // The comment button and its gap: 32.
+        let free = centre - (TRAFFIC_LIGHTS - left).max(0.) - 140. - 32. - go_back::BACK_ROOM;
         let reserve = if whole <= free - TITLED_SPACE { whole } else { self.chip_badge().min(whole) };
         let room = free - reserve;
         // The city's live layers under this window (`city_live_layer`): the background is painted
@@ -12437,7 +12669,7 @@ impl Render for Workspace {
             // A live app's window is above it.
             .children(self.render_toast(toast_right, centre - toast_right - toast_left, cx))
             // Ask's card, in a test run (outside one, its panel).
-            .children(self.render_ask())
+            .children(self.render_ask(cx))
             // Over everything of ottospace's own. It is never on while an app's window is.
             .children(self.render_row_menu(window, cx))
             .children(self.render_agent_menu(window, cx))
@@ -12774,6 +13006,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_the_typed_pane_can_spend_an_early_draw_once() {
+        let mut pending = Some((7, Instant::now()));
+        assert!(!Workspace::take_echo(&mut pending, 8));
+        assert!(Workspace::take_echo(&mut pending, 7));
+        assert!(!Workspace::take_echo(&mut pending, 7));
+        let mut stale = Some((7, Instant::now() - Duration::from_secs(1)));
+        assert!(!Workspace::take_echo(&mut stale, 7));
+        assert!(stale.is_none());
+    }
+
+    #[test]
     fn a_terminal_title_is_its_directory_then_its_program() {
         let home = Some("/Users/me");
         assert_eq!(terminal_title(Some("/Users/me/code/app-api"), Some("cargo test"), home), "app-api · cargo test");
@@ -12835,7 +13078,8 @@ mod tests {
     /// them (see `AGENTS.md`).
     #[test]
     fn the_agent_guide_covers_every_request() {
-        const TESTS_ONLY: [&str; 35] = [
+        const TESTS_ONLY: [&str; 36] = [
+            "desktop_fixture",
             "capture_start",
             "bug_start",
             "city_spin",
@@ -12872,7 +13116,13 @@ mod tests {
             "app_activated",
             "ask_bar",
         ];
-        assert!(TESTS_ONLY.iter().all(|name| !SKILL_GUIDE.contains(name)));
+        // As a word: `pane_record_start` is not `record_start`.
+        let word = |name: &str| {
+            SKILL_GUIDE
+                .match_indices(name)
+                .any(|(at, _)| !SKILL_GUIDE[..at].ends_with(|c: char| c.is_alphanumeric() || c == '_'))
+        };
+        assert!(TESTS_ONLY.iter().all(|name| !word(name)));
         for name in request_names().into_iter().filter(|name| !TESTS_ONLY.contains(&name.as_str())) {
             assert!(SKILL_GUIDE.contains(&format!(r#""cmd":"{name}""#)), "the guide has no example of `{name}`");
         }

@@ -1,6 +1,7 @@
 //! Functional core: workspace state and the rules that change it. No I/O, no UI, no clock.
 //! The shell (`ottospace`) turns input into [`Action`]s and carries out the [`Effect`]s.
 
+pub mod act;
 pub mod activity;
 pub mod agent_mode;
 pub mod agents;
@@ -12,12 +13,14 @@ pub mod ax;
 pub mod ax_mode;
 pub mod ax_web;
 pub mod block;
+pub mod buffer;
 pub mod bug;
 pub mod cadence;
 pub mod calendar;
 pub mod caps_return;
 pub mod capture;
 pub mod capture_model;
+pub mod caret;
 pub mod cell_art;
 pub mod changes;
 pub mod chat_page;
@@ -74,6 +77,7 @@ pub mod model;
 pub mod new_window;
 pub mod notice;
 pub mod palette;
+pub mod paths;
 pub mod progress;
 pub mod projects;
 pub mod prs;
@@ -119,6 +123,7 @@ pub mod typing;
 pub mod viewer;
 pub mod vim;
 pub mod workbook;
+pub mod workers;
 pub mod working;
 
 pub use layout::{Axis, Dir, Node, Rect, Zone};

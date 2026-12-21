@@ -167,6 +167,8 @@ impl Model {
             (Some(live), _) => self.focused = Some(live),
             // The card takes the focus back: visual mode off it ends, as for the conversation's (seed 224).
             (None, Some(card)) if !talk.keys => {
+                // The card's place on show: a tab kept in front of it is focused, nothing moves.
+                let card = self.shown_of(card);
                 if self.visual != Some(card) {
                     self.leave_visual(effects);
                 }

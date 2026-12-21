@@ -11,7 +11,7 @@ likely answer. It fills nothing by itself: you take it, edit it, send it.
 1. **One call.** The brief's JSON gains `reply` (one line, at most 240 characters, cleaned as the
    other fields, a link made `(link)`) and `choices` (0 to 3 answers of at most 80 characters) with
    `recommended` (an index, or null). `Summary::parse` checks them; a bad suggestion drops itself,
-   never the brief. No new call, budget, bound or trigger. With `suggested_reply` off the prompt
+   never the brief. No new call, budget, bound or trigger. With `summarize.suggested_reply` off the prompt
    does not ask (`Effect::SummarizeTask { suggest }`, `summarize::SUGGEST`) and what comes is dropped.
 2. **Free answer: ghost text.** In the empty composer, as its placeholder. ⇥ takes it into the
    composer, editable, never sent; typing hides it. ⇥ acts only while it shows; otherwise ⇥ does
@@ -22,7 +22,7 @@ likely answer. It fills nothing by itself: you take it, edit it, send it.
 ## Rules
 
 - **Never sends.** A take only fills the composer: `Action::Brief { does: Act::Take(which) }`, the
-  user's alone (`summary::USERS_ALONE`), `Feature::SuggestedReply` (`Action::feature`). It needs
+  user's alone (`summary::USERS_ALONE`), the setting `summarize.suggested_reply` (on by default; its flag retired 2026-12-20). It needs
   `task_summaries` too: no brief, no suggestion.
 - **Model text.** Drawn only. The state says `drawer.native.chats[n].summary.suggestion`: `{kind:
   "reply"}` or `{kind: "choices", count, recommended}`, never words. A taken suggestion marks the

@@ -380,6 +380,8 @@ mod tests {
         let (state, assign) = (crate::tasks::State::Running, Default::default());
         m.update(Action::TaskAdd { title: "fix".into(), priority: 1, state, tab: None, assign });
         m.update(Action::SpaceOpen { space: Owner::Task { id: 1 } });
+        // The box its empty space opened put aside: a client's × waits behind it.
+        m.update(Action::ComposeEscape);
         let [a, b, c, t] = <[Owner; 4]>::try_from(row(&m)).expect("three and a task");
         assert_eq!(t, Owner::Task { id: 1 });
         (m, [a, b, c, t])

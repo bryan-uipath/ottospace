@@ -23,7 +23,8 @@
 //!
 //! With `CANARY_BUTTON` set, the first window has a native button titled "Canary button" in
 //! its content: a control its accessibility tree names. Below it, a checkbox "Canary press"
-//! (`pressed` in the state: whether it is on) and a disabled one, "Canary disabled".
+//! (`pressed` in the state: whether it is on) and a disabled one, "Canary disabled"; and a text
+//! field (`field` in the state: its value).
 //! The state's `visible` and `bars_hidden`: the menu bar and the Dock, as another app sees them.
 //! With `CANARY_PATTERN` set, the first window draws stripes one pixel wide, of its display's
 //! pixels: columns above, rows below, white on black. A picture of it that is not 1:1 greys them.
@@ -200,6 +201,8 @@ type Windows = Rc<RefCell<Vec<WindowHandle<Canary>>>>;
 thread_local! {
     /// The first window's checkboxes, with `CANARY_BUTTON`: "Canary press", "Canary disabled".
     static CHECKBOXES: RefCell<Vec<ottospace_mac::window::Checkbox>> = const { RefCell::new(Vec::new()) };
+    /// Its text field, with `CANARY_BUTTON`.
+    static FIELD: RefCell<Option<ottospace_mac::window::Field>> = const { RefCell::new(None) };
 }
 
 /// `at`: where its top left goes, as `move` puts it.
@@ -242,6 +245,8 @@ fn open(windows: &Windows, min: Option<[f32; 2]>, fixed: Option<[f32; 2]>, at: O
                         boxes.extend(add("Canary press", 190., true));
                         boxes.extend(add("Canary disabled", 224., false));
                     });
+                    let field = unsafe { ottospace_mac::window::add_field(view, [16., 258., 170., 24.]) };
+                    FIELD.with_borrow_mut(|slot| *slot = field);
                 }
             });
         }
@@ -284,6 +289,7 @@ fn state(windows: &Windows, cx: &mut App) -> String {
     });
     // Whether "Canary press" is on: a press reached it.
     let pressed = CHECKBOXES.with_borrow(|boxes| boxes.first().map(|b| b.on()));
+    let field = FIELD.with_borrow(|field| field.as_ref().map(|f| f.value()));
     // As this app sees the system: `visible`, what the menu bar and the Dock leave of the main
     // screen when they show; `bars_hidden`, whether the app in front keeps them away now.
     let visible = ottospace_mac::recovery::screens().main;
@@ -293,7 +299,7 @@ fn state(windows: &Windows, cx: &mut App) -> String {
         let (on, ons, offs) = ottospace_mac::window::manual_accessibility();
         json!({ "on": on, "ons": ons, "offs": offs })
     });
-    json!({ "ok": true, "windows": open_windows, "pressed": pressed, "visible": visible, "bars_hidden": bars_hidden, "manual": manual })
+    json!({ "ok": true, "windows": open_windows, "pressed": pressed, "field": field, "visible": visible, "bars_hidden": bars_hidden, "manual": manual })
         .to_string()
 }
 

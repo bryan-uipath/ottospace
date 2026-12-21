@@ -13,6 +13,9 @@ listen on its machines and which devices may read their content. API only for no
 apps, the Quest's first; the phone's browser page is dropped (Later). Reversed for the dev
 transport on 2026-12-16: [the phone's page](#the-phones-page-2026-12-16).
 
+Devices only: [workers](../remote-workers/plan.md) are managed work machines (2026-12-18). Devices
+stay personal until the phone (work-managed) is revisited.
+
 The owner, 2026-12-06 and 12-07: "mobile access", "being able to work with ottospace from a VR
 headset", "a web UI for mobile, and a REST API for a quest 3 app", exposed "just in the local
 network", with "authentication set up and pairing to avoid accidentally exposing it in a public
@@ -47,7 +50,7 @@ device turned into text.
 
 | Option | Verdict |
 |---|---|
-| SSH from the phone to a machine running a TUI (herdr's way) | Not for this: there is no TUI, and a headset wants an API. Still the plan for worker machines. |
+| SSH from the phone to a machine running a TUI (herdr's way) | Not for this: there is no TUI, and a headset wants an API. Worker machines: no longer SSH, a Noise link of their own ([remote-workers/plan.md](../remote-workers/plan.md)). |
 | A Cloudflare tunnel with Cloudflare Access | The away-from-home path, later, under the owner's own account: real TLS and a sign-in, but a third party reads the content. It would carry the same routes (§6). |
 | LAN, TLS with a pinned certificate | Would do for installed apps. Not chosen: the device proving itself needs client certificates on top, where Noise does both sides in one handshake; and the owner chose no TLS. |
 | LAN, plain HTTP, signed requests | Stops replay and forgery; anything on the Wi-Fi reads every reply. |
@@ -580,8 +583,8 @@ custom headers.
 - **Say** (2026-12-11): a device sends what the user said (JSON words, or a clip heard as
   `voice` hears one) with what they looked at, and a router on the Mac decides: a message to a
   task, a new task, or nothing. The router is the summarizer's path: `claude -p` with no tools
-  (since agents step 3b, the user's Claude permission rules: `translate::as_a_task`) and no MCP servers, the `summarize.model`, from an empty folder (`ottospace_agents::say`). With the `say_warm` flag
-  (2026-12-12) a say with no tools (a device without control, or a preview) goes to one process
+  (since agents step 3b, the user's Claude permission rules: `translate::as_a_task`) and no MCP servers, the `summarize.model`, from an empty folder (`ottospace_agents::say`). Since
+  2026-12-12 (the `say_warm` flag until 2026-12-20) a say with no tools (a device without control, or a preview) goes to one process
   kept between says, the dispatcher's model with no tools, a line of JSON in and out (measured,
   haiku: a router started for a say 4.4 to 4.8 s through the login shell, the kept one 0.5 s after
   its first); a say with tools still starts its own, so its job stays its own session. The kept one
@@ -604,7 +607,8 @@ custom headers.
   `context.task`, or a new task titled in their words, whose text says what they said:
   `same_words`, `of_words`). Words the router wrote, and a
   message to any other task, are a proposal (`did: "none"`): the reply's `show` says the action,
-  the task and its title, the exact text, and the request (`route`, `body`) that carries it out;
+  the task and its title, the exact text, the request (`route`, `body`) that carries it out, and its
+  `trust` (`send`, `arrange`, or null for words shown alone: the core's `Trust::of`, never the router's);
   the device shows it, holds it (its own cancel window), and sends it itself. A `reply` is words
   to show (a summary), nothing done, for a device with `read`. A title with a tag in it is
   refused (the line's last tag would outrank the checked field). The reply's `text` passes the
@@ -735,7 +739,7 @@ GET agents
   "station":null,"file":null,"mood":null,"subagents":{"count":0,"stations":[]},
   "context":null,"context_level":null}],"seq":4,"epoch":"..."}
 
-GET routines   (`on: false`: the flag off or no routines folder; `routines` is then empty)
+GET routines   (`on: false`: no routines folder; `routines` is then empty)
 {"on":true,"paused":false,"broken":0,"routines":[
   {"name":"digest","repo":null,"group":0,"schedule":null,"kind":"event","next_fire":null,
    "bypass":false,"armed":"off","missed":false,"run":null},
@@ -947,6 +951,16 @@ paired channel it would weaken.
   Changes (`changes`, a file's diff) and its Terminal (`workspace`, pushed screens; typing only with
   `control`); a new task with a repository (`POST tasks`). Controls a grant does not cover are not
   drawn.
+- **The dispatcher** (`#/say`, Home's dock: tap for words, hold to talk where the browser gives a
+  microphone): the slip is the whole screen. **Heard** shows once the Mac has written the clip down
+  (the page hears nothing itself), then the open tasks as chips (three and `+N`, the one it went to
+  lit; a device without `read` sees how many, never titles), **Will do** or **Did** with the trust
+  tag (`arrange` says `on the Mac`), a held proposal's exact words with Send (its `route` and
+  `body`), Edit (the words into that task's composer) and Drop under the thumb, a reply's words, an
+  ask's choices (a pick says it again, that task looked at), and the **Outcome**, sealed. Each say
+  is a session: leaving the slip drops its recording and any reply still on its way; while Send's
+  request is out, Send, Edit and Drop wait. A held new task shows its line with its tags and where. No Undo:
+  the transport has no route to take a message, task or snooze back.
 - **Live.** The WebSocket (`events`) from the snapshot's `seq` and `epoch`; a view reads again the
   topics it shows (a terminal's `terminal/<pane>` too, for long polls). A socket that never
   upgrades (no hello in 5 s) falls back to long polls of `changes`; one that dropped after its
@@ -958,7 +972,7 @@ paired channel it would weaken.
 
 **Not possible on plain `http://` from another device** (not a secure context): the microphone
 (`getUserMedia`, so no clip for `voice` or `say`: the phone keyboard's own dictation types into
-the box instead), a service worker (no offline page) and Web Push (no notification while the page
+the box instead; the hold-to-talk button shows only in a secure context: loopback, or HTTPS), a service worker (no offline page) and Web Push (no notification while the page
 is closed). A tailnet's HTTPS (`tailscale serve`) would make it a secure context; later.
 
 **Tests.** `route.rs` (the page's paths, its token, its methods); the loopback test

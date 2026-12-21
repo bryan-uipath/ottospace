@@ -299,11 +299,11 @@ voice and transcribing app windows". Speaker detection waits for a later slice.
 - Measured 2026-12-10 (M-series, `base.en`, `say`'s sentence at 48 kHz): heard right, its lines
   within 0.4 s of the input's end, model cold; 0.1 s warm.
 
-## 3b. Parakeet (built, `parakeet` flag)
+## 3b. Parakeet (built; its flag retired 2026-12-20)
 
 From FluidVoice (fluidvoice.com, GPL-3.0, no API for other apps): its engine, not the app.
 
-- **Choice**: Parakeet while the `parakeet` flag is on and settings say
+- **Choice**: Parakeet while settings say
   `"speech": {"engine": "parakeet"}`; Apple's otherwise (`speech::engine`).
 - **Runtime**: NVIDIA's Parakeet TDT v3 (25 European languages, punctuation), by FluidAudio 0.18.6
   (Apache-2.0, CoreML on the Neural Engine) in the Swift shim (`ottospace_mac::parakeet`), ASR only.

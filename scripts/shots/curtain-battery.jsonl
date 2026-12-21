@@ -1,7 +1,7 @@
-# The Curtain (`curtain` flag) drawn on a made-up battery at 15%: below the floor its hold is let
+# The Curtain drawn on a made-up battery at 15%: below the floor its hold is let
 # go and it says how to lock. The first one drawn also carries its one-time note. The prompt's
 # picture first: a curtain of muted counts alone comes out "one colour" to `scripts/shot`.
-{"env":{"OTTOSPACE_FEATURES":"curtain","OTTOSPACE_POWER":"{\"source\":\"battery\",\"level\":15}"}}
+{"env":{"OTTOSPACE_POWER":"{\"source\":\"battery\",\"level\":15}"}}
 {"cmd":"split"}
 {"cmd":"task_add","title":"made-up fix","state":"running"}
 {"cmd":"task_add","title":"made-up review","state":"needs_you"}

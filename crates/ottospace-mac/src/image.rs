@@ -158,7 +158,25 @@ pub struct Grid<'a> {
 pub fn grid_png(grid: &Grid) -> Option<Vec<u8>> {
     let scale = grid.scale;
     let (w, h) = (grid.size[0] * scale, grid.size[1] * scale);
-    let bitmap = bitmap(w.round() as usize, h.round() as usize)?;
+    encode(&*grid_bitmap(grid, (w.round() as usize, h.round() as usize))?)
+}
+
+/// `grid_png`'s picture as RGBA rows on a canvas of `canvas` pixels, the rows from its top-left (a
+/// video's frames are all one size: a grid that grew is cut, one that shrank has a margin).
+pub fn grid_rgba(grid: &Grid, canvas: (usize, usize)) -> Option<Vec<u8>> {
+    let bitmap = grid_bitmap(grid, canvas)?;
+    let (stride, data) = (bitmap.bytesPerRow() as usize, bitmap.bitmapData());
+    if data.is_null() || stride < canvas.0 * 4 {
+        return None;
+    }
+    let all = unsafe { std::slice::from_raw_parts(data, stride * canvas.1) };
+    Some(all.chunks_exact(stride).flat_map(|row| &row[..canvas.0 * 4]).copied().collect())
+}
+
+fn grid_bitmap(grid: &Grid, (pw, ph): (usize, usize)) -> Option<Retained<NSBitmapImageRep>> {
+    let scale = grid.scale;
+    let (w, h) = (pw as f64, ph as f64);
+    let bitmap = bitmap(pw, ph)?;
     let (cell_w, cell_h) = (grid.cell[0] * scale, grid.cell[1] * scale);
     let size = grid.font_size * scale;
     let named = |name: &str| NSFont::fontWithName_size(&NSString::from_str(name), size);
@@ -190,7 +208,7 @@ pub fn grid_png(grid: &Grid) -> Option<Vec<u8>> {
             }
         }
     })?;
-    encode(&bitmap)
+    Some(bitmap)
 }
 
 #[cfg(test)]

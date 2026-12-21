@@ -150,7 +150,7 @@ fn routine(file: &str, front: &str, body: &str, now: u64) -> Result<Routine, Str
         (None, None, Some(_)) => (Trigger::Event { watch: true, every_ms: ms(every(WATCH_EVERY)?) }, (None, None)),
         _ => return Err("trigger needs exactly one of cron, event, watch".into()),
     };
-    let stem = file.rsplit('/').next().unwrap_or(file);
+    let stem = Path::new(file).file_name().and_then(|f| f.to_str()).unwrap_or(file);
     let name = front.name.filter(|name| !name.trim().is_empty());
     let name = name.unwrap_or_else(|| md_stem(stem).unwrap_or(stem).to_string());
     let model = front.model.map(Model::text);
@@ -235,9 +235,18 @@ fn walk(dir: &Path, depth: usize, global: bool, files: &mut Vec<std::path::PathB
 /// pipe (as the shell's `collect::read_plain`), and checked and capped as opened.
 pub(crate) fn plain(path: &Path) -> Result<String, String> {
     use std::io::Read;
+    #[cfg(unix)]
     use std::os::unix::fs::OpenOptionsExt;
+    #[cfg(windows)]
+    use std::os::windows::fs::OpenOptionsExt;
+    #[cfg(unix)]
+    let flags = libc::O_NOFOLLOW | libc::O_NONBLOCK;
+    // `FILE_FLAG_OPEN_REPARSE_POINT`: a link is opened as itself, so it is not a plain file.
+    // A pipe is never at a path there.
+    #[cfg(windows)]
+    let flags = 0x0020_0000;
     let mut open = std::fs::OpenOptions::new();
-    let opened = open.read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path);
+    let opened = open.read(true).custom_flags(flags).open(path);
     let opened = opened.map_err(|e| e.to_string())?;
     let meta = opened.metadata().map_err(|e| e.to_string())?;
     let big = || format!("larger than {} KB", MAX_FILE_BYTES / 1024);
@@ -266,6 +275,17 @@ pub(crate) mod tests {
         let dir = std::env::temp_dir().join(format!("ottospace-routines-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         Temp(dir)
+    }
+
+    /// A link at `at` to `target`: a file's or a folder's on Windows, as `target` is now.
+    pub(crate) fn link(target: impl AsRef<Path>, at: impl AsRef<Path>) {
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target, at).unwrap();
+        #[cfg(windows)]
+        match target.as_ref().is_dir() {
+            true => std::os::windows::fs::symlink_dir(target, at).unwrap(),
+            false => std::os::windows::fs::symlink_file(target, at).unwrap(),
+        }
     }
 
     const CI: &str = "---\nname: ci-superfan\ndescription: CI.\nmodel: investigate\ntrigger:\n  cron: \"30 7 * * *\"\ntimeout: 60m\n---\n\nBody.\n";
@@ -342,10 +362,11 @@ pub(crate) mod tests {
         std::fs::write(root.join(".git/hidden.md"), CI).unwrap();
         std::fs::write(root.join("node_modules/dep.md"), CI).unwrap();
         std::fs::write(root.join("big.md"), "x".repeat(MAX_FILE_BYTES as usize + 1)).unwrap();
-        std::os::unix::fs::symlink(root.join("superfans/ci.md"), root.join("linked.md")).unwrap();
+        link(root.join("superfans/ci.md"), root.join("linked.md"));
         let (listed, broken) = read(root, &[], 0);
         let at = |file: &str| root.join(file).to_string_lossy().into_owned();
-        assert_eq!(listed.iter().map(|r| r.file.clone()).collect::<Vec<_>>(), [at("superfans/ci.md")]);
+        let ci = root.join("superfans").join("ci.md").to_string_lossy().into_owned();
+        assert_eq!(listed.iter().map(|r| r.file.clone()).collect::<Vec<_>>(), [ci]);
         // The whole file's hash: a body change counts.
         assert_eq!(listed[0].hash, hash(CI));
         assert_ne!(hash(CI), hash(&CI.replace("Body.", "Body!")));
@@ -354,10 +375,12 @@ pub(crate) mod tests {
         assert_eq!(read(&root.join("none"), &[], 0), (Vec::new(), Vec::new()));
     }
 
+    /// A repository's folder is named for its path: `-code-app`, Windows' `-C--…-code-app`, never
+    /// read as a global one.
     #[test]
     fn a_listed_repositorys_routines_are_read_from_its_folder_and_its_own() {
         let dir = temp("repos");
-        let (home, repo) = (dir.0.join("routines"), dir.0.join("code/app"));
+        let (home, repo) = (dir.0.join("routines"), dir.0.join("code").join("app"));
         let repo_path = repo.to_string_lossy().into_owned();
         let mine = home.join(repo_folder(&repo_path));
         for folder in [&mine, &repo.join(IN_REPO), &home.join("-code-gone")] {
@@ -370,7 +393,7 @@ pub(crate) mod tests {
         // A repository whose `.ottospace` is a link: its folder is not read.
         let linked = dir.0.join("code/linked");
         std::fs::create_dir_all(&linked).unwrap();
-        std::os::unix::fs::symlink(repo.join(".ottospace"), linked.join(".ottospace")).unwrap();
+        link(repo.join(".ottospace"), linked.join(".ottospace"));
         let linked = linked.to_string_lossy().into_owned();
         assert_eq!(read(&dir.0.join("none"), std::slice::from_ref(&linked), 0), (Vec::new(), Vec::new()));
         let (listed, _) = read(&home, std::slice::from_ref(&repo_path), 0);
@@ -388,13 +411,15 @@ pub(crate) mod tests {
         assert_eq!(found, want);
         // Its dashed folder a link (to the repository's own): not read as the user's.
         std::fs::remove_dir_all(&mine).unwrap();
-        std::os::unix::fs::symlink(repo.join(IN_REPO), &mine).unwrap();
+        link(repo.join(IN_REPO), &mine);
         let (listed, _) = read(&home, std::slice::from_ref(&repo_path), 0);
         assert!(listed.iter().filter(|r| r.repo.is_some()).all(|r| r.own));
         // Two repositories of one dashed name: their folder is read for neither, and says why.
-        std::fs::remove_file(&mine).unwrap();
+        // A link to a folder is a folder's on Windows.
+        std::fs::remove_file(&mine).or_else(|_| std::fs::remove_dir(&mine)).unwrap();
         std::fs::create_dir_all(&mine).unwrap();
-        let twin = repo_path.replace("code/app", "code-app");
+        let twin = repo_path.replace(&format!("code{}app", std::path::MAIN_SEPARATOR), "code-app");
+        assert_ne!(twin, repo_path);
         let (listed, broken) = read(&home, &[repo_path.clone(), twin], 0);
         assert!(listed.iter().filter(|r| r.repo.is_some()).all(|r| r.own));
         assert!(broken.iter().any(|b| b.why.starts_with("its folder is named for each of")));

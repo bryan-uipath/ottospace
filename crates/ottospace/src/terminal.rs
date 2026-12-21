@@ -999,11 +999,7 @@ impl Terminal {
     /// A row that hides a live pass (`lines`) gives none: its spans would hold the digits.
     pub fn styled(&self) -> Vec<serde_json::Value> {
         let (screen, lines) = (self.screen(), self.lines());
-        let whole = |row: usize, spans: &Vec<Span>| {
-            let text: String = spans.iter().map(|s| s.text.as_str()).collect();
-            lines.get(row).is_some_and(|line| text.trim_end() == line)
-        };
-        let rows = screen.rows.iter().enumerate().filter(|(row, spans)| whole(*row, spans));
+        let rows = screen.rows.iter().enumerate().filter(|(row, spans)| whole(spans, lines.get(*row)));
         let spans = rows.flat_map(|(row, spans)| spans.iter().filter(|s| s.styled()).map(move |s| (row, s)));
         let json = |(row, span): (usize, &Span)| {
             let mut value = serde_json::to_value(span).unwrap_or_default();
@@ -1012,6 +1008,90 @@ impl Terminal {
         };
         spans.map(json).collect()
     }
+
+    /// `screen` for a client's picture (`pane_snapshot`): a row that hides a live pass (`lines`) is its
+    /// hidden text, plain.
+    pub fn screen_hiding(&self) -> Screen {
+        // One lock: rows and lines of one instant.
+        let term = self.term.lock();
+        hiding(screen_of(&term, self.grid.rows), &lines_of(&term))
+    }
+}
+
+/// `screen`, each row that does not read as its line of `lines` (a pass hidden in it) as that line, plain.
+fn hiding(mut screen: Screen, lines: &[String]) -> Screen {
+    for (row, spans) in screen.rows.iter_mut().enumerate() {
+        if !whole(spans, lines.get(row)) {
+            *spans = plain_spans(lines.get(row).map_or("", String::as_str));
+        }
+    }
+    screen
+}
+
+/// `text` as `screen_of` lays it out from column 0: ASCII runs, each other character alone in its
+/// cells (`日` two), a zero-width one with the character before it.
+fn plain_spans(text: &str) -> Vec<Span> {
+    use unicode_width::UnicodeWidthChar;
+    let mut spans: Vec<Span> = Vec::new();
+    let mut col = 0;
+    for c in text.chars() {
+        let cells = c.width().unwrap_or(1);
+        match spans.last_mut() {
+            Some(s) if cells == 0 && s.alone => s.text.push(c),
+            // An accent on an ASCII letter: the letter leaves its run, alone with it (a plain run is ASCII).
+            Some(s) if cells == 0 => {
+                let base = s.text.pop().unwrap_or(' ');
+                s.cells -= 1;
+                let text = format!("{base}{c}");
+                let fg = palette::FOREGROUND;
+                let alone = Span {
+                    text,
+                    col: col - 1,
+                    cells: 1,
+                    alone: true,
+                    fg,
+                    bg: None,
+                    bold: false,
+                    italic: false,
+                    strike: false,
+                    underline: None,
+                };
+                if s.text.is_empty() {
+                    *s = alone;
+                } else {
+                    spans.push(alone);
+                }
+            }
+            Some(s) if c.is_ascii() && !s.alone => {
+                s.text.push(c);
+                s.cells += 1;
+            }
+            _ => {
+                let fg = palette::FOREGROUND;
+                let (text, alone, cells) = (c.to_string(), !c.is_ascii(), cells.max(1));
+                spans.push(Span {
+                    text,
+                    col,
+                    cells,
+                    alone,
+                    fg,
+                    bg: None,
+                    bold: false,
+                    italic: false,
+                    strike: false,
+                    underline: None,
+                });
+            }
+        }
+        col += cells;
+    }
+    spans
+}
+
+/// A row's spans read as `line`, its text with every live pass hidden: no pass is in them.
+fn whole(spans: &[Span], line: Option<&String>) -> bool {
+    let text: String = spans.iter().map(|s| s.text.as_str()).collect();
+    line.is_some_and(|line| text.trim_end() == line)
 }
 
 /// `Terminal::screen`: the `rows` on show, styled, and the cursor.
@@ -1084,7 +1164,22 @@ impl Screen {
     /// The rows as a picture of a pane `size` points large, `scale` pixels a point: a PNG.
     /// Plain data in and out: for a thread of its own.
     pub fn picture(&self, size: [f64; 2], cell: [f64; 2], scale: f64) -> Option<Vec<u8>> {
-        use ottospace_mac::image::{Grid, Run, grid_png};
+        self.with_grid(size, cell, scale, ottospace_mac::image::grid_png)
+    }
+
+    /// The rows as a video's frame (`pane_record`): RGBA on a canvas of `canvas` pixels.
+    pub fn frame(&self, size: [f64; 2], cell: [f64; 2], scale: f64, canvas: (usize, usize)) -> Option<Vec<u8>> {
+        self.with_grid(size, cell, scale, |grid| ottospace_mac::image::grid_rgba(grid, canvas))
+    }
+
+    fn with_grid<T>(
+        &self,
+        size: [f64; 2],
+        cell: [f64; 2],
+        scale: f64,
+        draw: impl FnOnce(&ottospace_mac::image::Grid) -> Option<T>,
+    ) -> Option<T> {
+        use ottospace_mac::image::{Grid, Run};
         // The picture counts a cell a character: a gap before a span is spaces, a wide character
         // has a space after it, and zero-width characters are left out.
         let runs = |row: &Vec<Span>| {
@@ -1107,7 +1202,7 @@ impl Screen {
         let rows: Vec<Vec<Run>> = self.rows.iter().map(runs).collect();
         let font = terminal_font();
         let (font_size, background) = (f64::from(font.font_size), palette::BACKGROUND);
-        grid_png(&Grid { rows: &rows, size, cell, font: &font.font, font_size, background, scale })
+        draw(&Grid { rows: &rows, size, cell, font: &font.font, font_size, background, scale })
     }
 }
 
@@ -1840,6 +1935,36 @@ mod tests {
 
     fn print(term: &mut Term<VoidListener>, text: &str) {
         Processor::<StdSyncHandler>::new().advance(term, text.as_bytes());
+    }
+
+    /// A client's picture of a terminal (`pane_snapshot`) draws a live pass as `[hidden]`: no digit of it.
+    #[test]
+    fn a_snapshot_hides_a_live_pass() {
+        let dir = crate::pass::minted_dir("snapshot");
+        let live = crate::pass::Live::mint_in(dir.as_ref()).unwrap();
+        let hex = live.pass().hex();
+        let term = term(40, 3, &format!("\x1b[1mPASS={hex}\x1b[0m\r\nkept"));
+        let screen = hiding(screen_of(&term, 3), &lines_of(&term));
+        let rows: Vec<String> =
+            screen.rows.iter().map(|spans| spans.iter().map(|s| s.text.as_str()).collect()).collect();
+        assert_eq!(rows[0], "PASS=[hidden]");
+        assert!(rows[1].starts_with("kept"), "{rows:?}");
+        assert!(!rows.concat().contains(&hex[..8]), "{rows:?}");
+    }
+
+    /// A redacted row keeps its cells: `é` and `日` alone (`日` two wide), ASCII runs plain.
+    #[test]
+    fn a_hidden_row_keeps_each_characters_cells() {
+        let laid = |text: &str| -> Vec<(String, usize, usize, bool)> {
+            plain_spans(text).iter().map(|s| (s.text.clone(), s.col, s.cells, s.alone)).collect()
+        };
+        let span = |text: &str, col, cells, alone| (text.to_string(), col, cells, alone);
+        assert_eq!(
+            laid("é 日x=[hidden]"),
+            [span("é", 0, 1, true), span(" ", 1, 1, false), span("日", 2, 2, true), span("x=[hidden]", 4, 10, false)]
+        );
+        // A combining accent: its letter alone with it, the run before it plain.
+        assert_eq!(laid("ae\u{301}b"), [span("a", 0, 1, false), span("e\u{301}", 1, 1, true), span("b", 2, 1, false)]);
     }
 
     #[test]

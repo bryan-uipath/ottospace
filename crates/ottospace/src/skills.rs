@@ -1,4 +1,4 @@
-//! The Skills section in the shell (`skills` flag): the user's home and the workspace's folder
+//! The Skills section in the shell: the user's home and the workspace's folder
 //! read on a thread of its own while the section is open (`ottospace_routines::skills`), and its
 //! rows drawn under a heading per scope, then per runner. Read-only: a row opens its `SKILL.md` in a viewer.
 
@@ -6,8 +6,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use gpui::{AnyView, Context, IntoElement, ParentElement, Styled, div, prelude::*, px, rgb, svg};
-use ottospace_core::features::Feature;
-use ottospace_core::skills::{Group, Scope, Skill};
+use ottospace_core::skills::{Scope, Skill};
 use ottospace_core::{Action, Axis, Origin, Section, projects, theme};
 use ottospace_routines::skills::Globals;
 
@@ -115,7 +114,7 @@ impl Workspace {
             }
             if before.is_none_or(|before| (before.scope, before.runner) != (skill.scope, skill.runner)) {
                 let count = skills.iter().filter(|s| (s.scope, s.runner) == (skill.scope, skill.runner)).count();
-                rows.push(runner_heading(skill.runner, count).into_any_element());
+                rows.push(sub_heading(skill.runner.label(), count).into_any_element());
             }
             let home = home.clone();
             rows.push(self.virtual_row(Some(listed), Some(Mark::Skill(at)), crate::ROW, cx, move |this, cx| {
@@ -199,7 +198,7 @@ impl Workspace {
             row["row"] = serde_json::json!(marks.get(&Mark::Skill(at)).copied().map(rect));
             row
         };
-        let on = self.on(Feature::Skills) && self.model.skills.on;
+        let on = self.model.skills.on;
         let rows: Vec<serde_json::Value> =
             self.model.skills.rows().into_iter().enumerate().filter(|_| on).map(row).collect();
         let workspace = on && self.model.skills.dir.is_some();
@@ -207,8 +206,8 @@ impl Workspace {
     }
 }
 
-/// A runner's name over its skills in a scope's well, and how many it has.
-fn runner_heading(runner: Group, count: usize) -> impl IntoElement {
+/// A name over rows in a well, and how many: a runner's over its skills in a scope's well.
+pub(crate) fn sub_heading(label: &'static str, count: usize) -> impl IntoElement {
     let muted = |text: String| div().flex_none().text_xs().text_color(rgb(theme::MUTED)).child(text);
     div()
         .flex()
@@ -216,7 +215,7 @@ fn runner_heading(runner: Group, count: usize) -> impl IntoElement {
         .gap_1()
         .px_2()
         .pt_1()
-        .child(div().text_xs().text_color(rgb(theme::MUTED)).child(runner.label()))
+        .child(div().text_xs().text_color(rgb(theme::MUTED)).child(label))
         .child(muted(format!("· {count}")))
 }
 

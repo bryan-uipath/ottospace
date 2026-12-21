@@ -454,6 +454,8 @@ impl Workspace {
         let brief = |does| task.map(|id| Action::Brief { id, does });
         let briefed = match (kind, name) {
             ("talk", "brief-toggle") => brief(ottospace_core::summary::Act::Toggle),
+            ("talk", "handoff-toggle") => task.map(|id| Action::HandoffFold { id }),
+            ("talk", "handoff-continue") => task.map(|id| Action::HandoffContinue { id }),
             ("talk", "brief-copy") => brief(ottospace_core::summary::Act::Copy),
             ("talk", "brief-refresh") => brief(ottospace_core::summary::Act::Refresh),
             ("talk", link) if let Some(n) = link.strip_prefix("suggest:") => {
@@ -548,6 +550,14 @@ impl Workspace {
                     }
                 }
             }
+            // A task decision's proof tile: its piece, beside.
+            ("talk" | "decision", _, _)
+                if let Some(n) = name.strip_prefix("card-proof:").and_then(|n| n.parse().ok()) =>
+            {
+                let host = self.model.decisions.as_ref().and_then(|run| run.task).filter(|_| kind == "decision");
+                let Some(task) = host.or(task) else { return true };
+                Action::EvidenceOpen { task, n }
+            }
             // A question card's rows and buttons: `chat-ask:<question>:<row>`. The drawer's, or the
             // Decisions card's (`decision:`), whose card is the run's.
             ("talk" | "decision", _, _) if name.starts_with("chat-ask") => {
@@ -607,6 +617,8 @@ impl Workspace {
                 return true;
             }
             ("talk", "offer-restart", _) => Action::TalkRestart,
+            ("talk", "offer-resume", _) => Action::TalkResume { on: true },
+            ("talk", "offer-resume-cancel", _) => Action::TalkResume { on: false },
             ("talk", "chat-btw", _) => Action::BtwOpen,
             ("talk", "btw-close", _) => Action::BtwClose,
             ("talk", "btw-input", _) => Action::BtwKeys { on: true },
@@ -1123,7 +1135,7 @@ impl Workspace {
     pub(crate) fn head_name(&self, subject: &Subject, title: &str) -> (String, Option<String>) {
         let one_line = |text: &str| text.replace('\n', " ");
         let task = subject.task().and_then(|id| self.model.tasks.get(id));
-        match task.map(|task| task.shown_name(self.on(ottospace_core::features::Feature::TaskNames))) {
+        match task.map(|task| task.shown_name(self.model.briefing().names)) {
             Some(name) if name != title => (one_line(name), Some(one_line(title))),
             _ => (one_line(title), None),
         }
@@ -1195,6 +1207,12 @@ impl Workspace {
         let at = self.drawer.body.clone();
         let record = canvas(move |bounds, _, _| at.set(bounds), |_, _, _, _| {}).absolute().size_full();
         let muted = |text: String| div().p_3().text_sm().text_color(rgb(theme::MUTED)).child(text);
+        // An ask moved into this task (`ask_bar::Dispatch`): what the dispatcher did, no agent, native or not.
+        if let Some(preamble) = subject.task().filter(|_| !self.drawer.agents.contains_key(subject)) {
+            if let Some(view) = self.ask_preamble_view(preamble, cx) {
+                return div().relative().flex_1().child(record).child(view).into_any_element();
+            }
+        }
         // Drawn natively, or watched read-only: the transcript.
         if self.is_native(subject) {
             return div()

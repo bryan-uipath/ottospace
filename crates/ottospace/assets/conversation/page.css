@@ -6,9 +6,10 @@ body { color: var(--fg); font: 14px/1.5 var(--sans); background: var(--surface);
 .drawer { position: fixed; inset: 0; border: 0; border-radius: 0; }
 .drawer { display: flex; flex-direction: column; }
 .scroll { position: relative; flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; }
-.scroll::-webkit-scrollbar { width: 8px; }
-.scroll::-webkit-scrollbar-thumb { background: var(--border-2); border-radius: 4px; }
-.scroll::-webkit-scrollbar-track { background: transparent; }
+/* Every scroller's bar dark and thin: Chromium's default is bright (the composer's field, #468). */
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-thumb { background: var(--border-2); border-radius: 4px; }
+::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
 .stream > * { min-width: 0; }
 /* Rows out of view are not laid out or painted (a long transcript's key costs what a short one's
    does); each keeps its last drawn height. The margin is the stream's padding: what overflows a row
@@ -19,6 +20,11 @@ body { color: var(--fg); font: 14px/1.5 var(--sans); background: var(--surface);
 .group > summary .meta .failed { color: var(--err); }
 .call { cursor: pointer; }
 .call.sub { padding-left: 36px; }
+.call.proof { grid-template-columns: max-content minmax(0, 1fr) auto; }
+.call.proof .plead { flex: none; font: 12px var(--mono); color: var(--muted); }
+.call.proof .plead.pass { color: var(--ok); }
+.call.proof .plead.fail { color: var(--err); }
+.call.proof .pthumb { flex: none; width: 48px; height: 28px; object-fit: contain; }
 .call .desc .words { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .call .desc .words.mono { font: 12px var(--mono); }
 .call .desc .add { color: var(--ok); font: 11px var(--mono); }
@@ -94,6 +100,11 @@ body.still .shimmer { animation: none; color: var(--fg-2); }
 /* The brief's slot, in flow: opened, it takes room from the transcript, never covers it. */
 .briefslot { margin: 0 12px 8px; min-height: 32px; }
 .briefslot > .brief { margin: 0; max-height: 40vh; overflow-y: auto; }
+/* Under the brief's 40vh: both open still leave the composer room. */
+.handoffslot { min-height: 0; }
+.handoffslot > .brief { max-height: 25vh; }
+.handoff .brief-row .act { flex: none; margin-left: auto; padding: 1px 8px; }
+.brief-body .v.pre { white-space: pre-wrap; }
 .brief-row .chev:empty { display: none; }
 .brief-row.still { cursor: default; }
 .brief-row.still:hover { background: none; }
@@ -263,3 +274,56 @@ body.box .composer { container-type: inline-size; }
 .collapsed .text { flex: 1; min-width: 0; color: var(--subtle); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .collapsed .text.kept { color: var(--fg-2); }
 .collapsed kbd { font: 10px var(--mono); color: var(--muted); border: 1px solid var(--border-2); border-radius: 3px; padding: 0 5px; }
+
+/* The brief's proof shelf (docs/ai/proof-shelf.md). */
+.brief-row .glyphs { flex: none; font: 11px var(--mono); color: var(--muted); }
+.brief-body .shelf { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 6px; }
+.shelf .tiles { display: flex; flex-wrap: wrap; gap: 6px; }
+.shelf .tile { border: 1px solid var(--border-2); border-radius: 6px; padding: 6px; display: flex; flex-direction: column; gap: 4px; max-width: 220px; background: var(--overlay); }
+.shelf .tile.failing { border-color: var(--err); }
+.shelf .faces { display: flex; gap: 6px; }
+.shelf .face { display: flex; flex-direction: column; align-items: center; gap: 2px; cursor: pointer; }
+.shelf .face img { width: 96px; height: 56px; object-fit: contain; border-radius: 3px; }
+.shelf .face .glyph { height: 56px; display: flex; align-items: center; font: 16px var(--mono); color: var(--fg-2); }
+.shelf .face .glyph.pass { color: var(--ok); }
+.shelf .face .glyph.fail { color: var(--err); }
+.shelf .face .cap { font: 10px var(--mono); color: var(--subtle); }
+.shelf .face.gone { cursor: default; }
+.shelf .age { font: 10px var(--mono); color: var(--muted); }
+.c8-proof { padding: 0 12px 6px; }
+.shelf .label { font-size: 11px; color: var(--fg-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.shelf .snippet { margin: 0; padding: 6px 8px; border-radius: 6px; background: var(--overlay); font: 11px var(--mono); white-space: pre-wrap; color: var(--fg-2); }
+.shelf .stale { font-size: 11px; color: var(--muted); }
+/* A dispatcher's ask (`View::dispatched`): the `.brief` readout first in the scroll, its lines `.c8-says`' label and fact. */
+#pre:empty, #dnote:empty { display: none; }
+.brief.pre { margin: 12px 12px 0; }
+.brief.pre .brief-row .txt b { font-weight: 500; color: var(--fg); }
+.brief.pre .slip-lines { margin: 0; padding: 10px 12px 12px; border-top: 1px solid var(--border); row-gap: 9px; }
+.brief.pre .c8-acts { padding: 0 12px 10px; }
+.slip-lines .v { min-width: 0; }
+.slip-lines .heard { font-size: 14px; color: var(--fg); }
+.slip-lines .call { padding: 1px 0 3px; cursor: default; grid-template-columns: 14px 14px minmax(0,1fr) auto; gap: 8px; }
+.slip-lines .call:hover { background: none; }
+.slip-lines .call .desc code { white-space: normal; color: var(--muted); }
+.slip-lines .call .dur { display: inline-flex; align-items: center; gap: 6px; }
+.slip-lines .c8-req { margin: 5px 0 2px; font: 13px/1.5 var(--sans); color: var(--fg); border-color: rgba(251,191,36,.35); white-space: pre-wrap; }
+.slip-lines .call.gone .words { text-decoration: line-through; color: var(--subtle); }
+.dm.hold { color: var(--warn); text-shadow: 0 0 6px rgba(251,191,36,.6); }
+.dm.gone { color: var(--subtle); }
+/* Trust tags (`.c8-v`'s shape): the core's rule, never the model's. */
+.trust { margin-right: 6px; color: var(--muted); border-color: var(--border-2); }
+.trust.arrange { color: var(--brand-hi); border-color: rgba(34,211,238,.35); }
+.trust.send { color: var(--ok); border-color: rgba(52,211,153,.35); }
+.trust.held { color: var(--warn); border-color: rgba(251,191,36,.45); }
+.act.undo { font-size: 11px; padding: 0 7px; line-height: 17px; }
+/* The outcome's mark: the one reward, once, as it lands; none under Reduce Motion. */
+.seal { display: inline-grid; place-items: center; width: 16px; height: 16px; border-radius: 50%; margin-right: 6px; vertical-align: -3px;
+  font: 700 10px/1 var(--mono); color: var(--surface); background: var(--ok); }
+.seal.no { background: var(--subtle); }
+.seal.in { animation: seal .5s cubic-bezier(.2,1.4,.4,1); }
+@keyframes seal { 0% { transform: scale(.3); box-shadow: 0 0 0 0 rgba(52,211,153,.9); } 60% { box-shadow: 0 0 0 9px rgba(52,211,153,0); } 100% { transform: scale(1); box-shadow: 0 0 0 9px rgba(52,211,153,0); } }
+body.still .seal.in { animation: none; }
+/* One that only arranged: a line under the conversation. */
+#dnote { padding: 8px 12px 0; }
+#dnote .rule.said b { font-weight: 400; color: var(--brand-hi); }
+#dnote .act.undo { text-transform: none; letter-spacing: 0; }

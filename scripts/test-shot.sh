@@ -69,24 +69,24 @@ check "no settings: no flags, said" says "flags: none of yours ($HOME/.ottospace
 echo "# the user's flags"
 mkdir -p "$HOME/.ottospace"
 cat >"$HOME/.ottospace/settings.json" <<'EOF'
-{"theme": "made-up", "features": {"skills": true, "ax_mode": false, "pane_tabs": false, "no_such_flag": true, "marks": true, "apps_section": true}}
+{"theme": "made-up", "features": {"whisper": true, "pane_tabs": false, "no_such_flag": true, "marks": true, "apps_section": true}}
 EOF
 run "$shot" first-run --bin "$bin" --out "$work/flags"
 check "it runs" [ "$status" = 0 ]
 check "read from the settings" says "flags: from your settings"
 check "one the build lacks, left out; retired and orphaned ones (marks, apps_section), quietly" \
   sh -c 'printf "%s\n" "$1" | grep -qx "flags not in this tree, left out: no_such_flag"' _ "$out"
-check "true ones on; false and unset ones off" says "  flags: skills"
+check "true ones on; false and unset ones off" says "  flags: whisper"
 check "nothing else of the settings copied" sh -c '! printf "%s" "$1" | grep -q made-up' _ "$out"
-run "$shot" routines-empty --bin "$bin" --out "$work/flags"
-check "a scenario's env flag on top of them" says "  flags: routines, skills"
+run "$shot" rail-tools --bin "$bin" --out "$work/flags"
+check "a scenario's env flag on top of them, even one set false" says "  flags: pane_tabs, whisper"
 check "and it runs with both" [ "$status" = 0 ]
 run "$shot" pane-tabs --bin "$bin" --out "$work/flags"
-check "a scenario's settings flag on top of them, even one set false" says "  flags: pane_tabs, skills"
+check "a scenario's settings flag on top of them, even one set false" says "  flags: pane_tabs, whisper"
 check "and it runs" [ "$status" = 0 ]
-run env OTTOSPACE_FEATURES=routines "$shot" first-run --bin "$bin" --out "$work/flags"
+run env OTTOSPACE_FEATURES=whisper "$shot" first-run --bin "$bin" --out "$work/flags"
 check "OTTOSPACE_FEATURES wins" says "flags: from OTTOSPACE_FEATURES"
-check "the instance's flags, its alone" says "  flags: routines"
+check "the instance's flags, its alone" says "  flags: whisper"
 run "$shot" first-run --no-my-flags --bin "$bin" --out "$work/flags"
 check "--no-my-flags: none" says "flags: none of yours (--no-my-flags)"
 check "the instance's flags: none" says "  flags: none"

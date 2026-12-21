@@ -92,8 +92,18 @@ impl Workspace {
         if let Some(why) = evidence::refusal(kind, &name, &summary, subject.as_deref(), role) {
             return drop(reply.send(control::error(&why)));
         }
+        let text = match &source {
+            Source::Text(text) => Some(text.clone()),
+            Source::File(_) => None,
+        };
         let home = config::get().home.clone();
         let at = now_ms();
+        // Pieces of its kind, subject and role: one of the same bytes, on the same tree (or none
+        // known either time), is this one again (a before and its after alike stay two).
+        let alike: Vec<(u32, String, Option<String>)> = (self.model.evidence.of(task))
+            .filter(|p| p.kind == kind && p.subject == subject && p.role == role)
+            .map(|p| (p.n, p.file.clone(), p.tree.clone()))
+            .collect();
         let work = cx.background_executor().spawn(async move {
             let mut copied = match source {
                 Source::File(path) => attach(&path, checkout.as_deref(), home.as_deref(), &dir, at)?,
@@ -104,13 +114,30 @@ impl Workspace {
             }
             let (commit, dirty) = checkout.as_deref().map(commit).unwrap_or_default();
             let tree = checkout.as_deref().and_then(tree);
-            Ok::<_, String>(Copied { commit, dirty, tree, ..copied })
+            let same =
+                alike.iter().find(|(_, file, was)| *was == tree && identical(&dir.join(file), &dir.join(&copied.file)));
+            let same = same.map(|(n, ..)| *n);
+            if same.is_some() {
+                let _ = std::fs::remove_file(dir.join(&copied.file));
+            }
+            Ok::<_, String>((Copied { commit, dirty, tree, ..copied }, same))
         });
         cx.spawn_in(window, async move |this, cx| {
-            let copied = match work.await {
-                Ok(copied) => copied,
+            let (copied, same) = match work.await {
+                Ok(found) => found,
                 Err(why) => return drop(reply.send(control::error(&why))),
             };
+            // The same bytes as a piece kept, on the same code: that piece, no second copy.
+            if let Some(n) = same {
+                let answer = this.update(cx, |this, _| match placed(&this.model, task, n, copied.tree.as_deref()) {
+                    Some(mut row) => {
+                        (row["replaced"], row["same"]) = (json!([]), json!(true));
+                        json!({ "ok": true, "evidence": row }).to_string()
+                    }
+                    None => control::error("the evidence was not kept: the same piece is gone"),
+                });
+                return drop(reply.send(answer.unwrap_or_else(|_| control::error("ottospace closed"))));
+            }
             let proof = Proof {
                 task,
                 n: 0,
@@ -126,6 +153,7 @@ impl Workspace {
                 subject,
                 role,
                 verdict: copied.verdict,
+                text,
             };
             let file = proof.file.clone();
             let answer = this.update_in(cx, |this, window, cx| {
@@ -141,12 +169,8 @@ impl Workspace {
                 match (kept, unsaved) {
                     (Some(_), Some(why)) => control::error(&format!("{why}: kept until ottospace quits, not saved")),
                     (Some(p), None) => {
-                        // Where it landed, against the tree it was just checked on.
-                        let kept: Vec<Proof> = this.model.evidence.of(task).cloned().collect();
-                        let pieces = statuses(&kept, &dir, copied.tree.as_deref());
-                        let place = evidence::place(&pieces, &evidence::shelf(&pieces), p.n);
-                        let mut row = row(&p, &dir, None);
-                        (row["shelf"], row["replaced"]) = (json!(place), json!(replaced));
+                        let mut row = placed(&this.model, task, p.n, copied.tree.as_deref()).unwrap_or_default();
+                        (row["replaced"], row["same"]) = (json!(replaced), json!(false));
                         json!({ "ok": true, "evidence": row }).to_string()
                     }
                     // Refused (its task gone meanwhile): its copy goes.
@@ -157,6 +181,72 @@ impl Workspace {
                 }
             });
             let _ = reply.send(answer.unwrap_or_else(|_| control::error("ottospace closed")));
+        })
+        .detach();
+    }
+}
+
+impl Workspace {
+    /// `Effect::CheckEvidence`: task `task`'s checkout's tree now and the copies gone, read off the
+    /// main thread, told back as `Action::EvidenceChecked`.
+    pub(crate) fn check_evidence(&mut self, task: TaskId, check: u64, window: &Window, cx: &mut Context<Self>) {
+        let checkout = self.model.task_worktree(task).map(PathBuf::from);
+        let dir = config::evidence_dir().map(|dir| dir.join(task.to_string())).unwrap_or_default();
+        let kept: Vec<(u32, String)> = self.model.evidence.of(task).map(|p| (p.n, p.file.clone())).collect();
+        let work = cx.background_executor().spawn(async move {
+            let tree = checkout.as_deref().and_then(tree);
+            let gone = kept.into_iter().filter(|(_, file)| !dir.join(file).is_file()).map(|(n, _)| n).collect();
+            (tree, gone)
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let (tree, gone) = work.await;
+            this.update_in(cx, |this, window, cx| {
+                this.dispatch(Action::EvidenceChecked { task, check, tree, gone }, Origin::System, window, cx);
+            })
+        })
+        .detach();
+    }
+
+    /// `Effect::OpenEvidence`: piece `n`'s kept copy beside the brief, in the one viewer the last
+    /// click opened; an HTML page as a page of ours (a build with no browser: its source); a video
+    /// in the browser, which plays it. The user's click asked for it.
+    pub(crate) fn open_evidence(&mut self, task: TaskId, n: u32, window: &Window, cx: &mut Context<Self>) {
+        let Some(p) = self.model.evidence.of(task).find(|p| p.n == n) else { return };
+        let Some(path) = kept_copy(&self.model, task, n) else { return };
+        let folder = path.parent().map(Path::to_path_buf).unwrap_or_default();
+        let path = path.to_string_lossy().into_owned();
+        let video = p.kind == Kind::Demo && !p.file.to_ascii_lowercase().ends_with(".gif");
+        if video {
+            match std::env::var_os("OTTOSPACE_E2E") {
+                Some(_) => self.browser_opens += 1,
+                None => drop(ottospace_mac::meeting::open_in_browser(&path)),
+            }
+            return;
+        }
+        // A viewer an earlier piece of this task opened takes this one, by its opener or itself.
+        let beside = self.model.viewers.iter().find_map(|(id, view)| {
+            let shows = |pane: &ottospace_core::Pane| {
+                matches!(&pane.kind, ottospace_core::Kind::File { path } if Path::new(path).starts_with(&folder))
+            };
+            self.model.pane(*id).is_some_and(shows).then(|| view.opener.unwrap_or(*id))
+        });
+        let viewer = |path| Action::OpenFile {
+            path,
+            axis: ottospace_core::layout::Axis::Right,
+            beside,
+            reuse: true,
+            at: None,
+            owner: None,
+            tab: false,
+        };
+        let open = match p.kind {
+            Kind::Html if cfg!(feature = "web") => {
+                Action::OpenPage { path, beside: None, owner: Some(task), tab: false }
+            }
+            _ => viewer(path),
+        };
+        cx.spawn_in(window, async move |this, cx| {
+            this.update_in(cx, |this, window, cx| this.dispatch(open, Origin::User, window, cx))
         })
         .detach();
     }
@@ -303,6 +393,24 @@ fn attach(path: &str, checkout: Option<&Path>, home: Option<&Path>, dir: &Path, 
     }
 }
 
+/// Piece `n` of task `task` as an attach replies it: its row and where it landed on the shelf,
+/// against the tree it was just checked on.
+fn placed(model: &ottospace_core::Model, task: TaskId, n: u32, tree: Option<&str>) -> Option<Value> {
+    let dir = config::evidence_dir().map(|dir| dir.join(task.to_string())).unwrap_or_default();
+    let kept: Vec<Proof> = model.evidence.of(task).cloned().collect();
+    let p = kept.iter().find(|p| p.n == n)?;
+    let pieces = statuses(&kept, &dir, tree);
+    let mut row = row(p, &dir, None);
+    row["shelf"] = json!(evidence::place(&pieces, &evidence::shelf(&pieces), n));
+    Some(row)
+}
+
+/// `a` and `b` hold the same bytes.
+fn identical(a: &Path, b: &Path) -> bool {
+    let len = |p: &Path| std::fs::metadata(p).ok().map(|m| m.len());
+    len(a).is_some() && len(a) == len(b) && std::fs::read(a).ok() == std::fs::read(b).ok()
+}
+
 /// Writes `from` into `dir/file` (0600), whole or not at all; past `MAX_BYTES`, not at all. The
 /// bytes read.
 fn copy(from: &mut impl std::io::Read, dir: &Path, file: &str) -> std::io::Result<u64> {
@@ -379,6 +487,12 @@ fn tree(checkout: &Path) -> Option<String> {
     git(&["add", "--update"], Some(&copy.0))?;
     let tree = git(&["write-tree"], Some(&copy.0))?;
     (matches!(tree.len(), 40 | 64) && tree.bytes().all(|b| b.is_ascii_hexdigit())).then_some(tree)
+}
+
+/// Where piece `n` of task `task`'s kept copy is.
+pub(crate) fn kept_copy(model: &ottospace_core::Model, task: TaskId, n: u32) -> Option<std::path::PathBuf> {
+    let file = &model.evidence.of(task).find(|p| p.n == n)?.file;
+    Some(config::evidence_dir()?.join(task.to_string()).join(file))
 }
 
 #[cfg(test)]

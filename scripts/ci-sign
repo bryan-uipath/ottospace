@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# Usage: scripts/ci-sign [--web] <out dir>
+# CI's publish jobs only, after `scripts/package.sh [--web] <out dir>`: signs the packed app again with
+# the release certificate, then packs it again. One certificate for every published build: macOS keeps
+# a user's grants across updates. Reads MACOS_SIGN_P12 (base64) and MACOS_SIGN_PASSWORD, never a pull
+# request's. The key is in a throwaway keychain only while codesign runs: no build code runs then, and
+# the packing after it runs without the secrets.
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+web="" out=""
+for arg in "$@"; do
+  case "$arg" in
+    --web) web=--web ;;
+    -*) echo "ci-sign: unknown option $arg" >&2; exit 1 ;;
+    *) out="$arg" ;;
+  esac
+done
+: "${out:?usage: ci-sign [--web] <out dir>}" "${MACOS_SIGN_P12:?}" "${MACOS_SIGN_PASSWORD:?}"
+
+zip="$out/ottospace-aarch64-apple-darwin${web:+-web}.app.zip"
+tmp="$(mktemp -d)"
+keychain="$tmp/signing.keychain-db"
+searched="$(security list-keychains -d user | tr -d '"')"
+# shellcheck disable=SC2086 # one keychain path per word
+done_signing() { security list-keychains -d user -s $searched; security delete-keychain "$keychain" 2>/dev/null || true; }
+trap 'done_signing; rm -rf "$tmp"' EXIT
+
+ditto -x -k "$zip" "$tmp/unpacked"
+app="$tmp/unpacked/ottospace.app"
+
+pass="$(openssl rand -hex 16)"
+security create-keychain -p "$pass" "$keychain"
+security unlock-keychain -p "$pass" "$keychain"
+printf '%s' "$MACOS_SIGN_P12" | base64 --decode >"$tmp/signing.p12"
+security import "$tmp/signing.p12" -k "$keychain" -P "$MACOS_SIGN_PASSWORD" -T /usr/bin/codesign >/dev/null
+rm -f "$tmp/signing.p12"
+security set-key-partition-list -S apple-tool:,apple: -s -k "$pass" "$keychain" >/dev/null
+# codesign finds an identity only in the search list. Self-signed, it is not trusted: by SHA-1, not name.
+# shellcheck disable=SC2086
+security list-keychains -d user -s "$keychain" $searched
+id="$(security find-identity "$keychain" | awk '/^ *1\)/ { print $2; exit }')"
+[ -n "$id" ] || { echo "ci-sign: no identity in the certificate" >&2; exit 1; }
+
+# Inside out, as scripts/web-bundle: helpers and Chromium's framework (web), then the app.
+for nested in "$app"/Contents/Frameworks/*.app "$app"/Contents/Frameworks/*.framework; do
+  [ -e "$nested" ] && codesign --force --sign "$id" "$nested"
+done
+codesign --force --sign "$id" "$app"
+done_signing
+unset MACOS_SIGN_P12 MACOS_SIGN_PASSWORD
+
+codesign --verify --deep --strict "$app"
+codesign -d -r- "$app" 2>&1 | grep designated
+"$root/scripts/package.sh" $web --app "$app" "$out"

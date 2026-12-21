@@ -52,7 +52,7 @@ the shell passes the next fire times in.
 Routines fire only while ottospace runs. Overnight routines stay on ottobot until a later
 headless mode (or hide-on-close, open question 12): that step retires ottobot.
 
-Slices, each behind the `routines` flag, each shippable:
+Slices, each behind the `routines` flag (since retired: routines are stable), each shippable:
 
 | Slice | State | Pull request |
 |---|---|---|
@@ -213,7 +213,7 @@ Known gaps, none blocking:
 
 | Rule | As built |
 |---|---|
-| Cap | `routines::OPEN_CAP` (5): in drawn order, a routine's runs past the fifth under one heading (Needs you or Running; in the Project view, one project), not snoozed (put away is out of the inbox), are not listed (`Model::run_folds`): a group folded hides its runs and their fold row together. A view rule: no task changes. Routines off: none folded |
+| Cap | `routines::OPEN_CAP` (5): in drawn order, a routine's runs past the fifth under one heading (Needs you or Running; in the Project view, one project), not snoozed (put away is out of the inbox), are not listed (`Model::run_folds`): a group folded hides its runs and their fold row together. A view rule: no task changes |
 | Fold row | `TaskRow::fold` (`RunFold { routine, more, open }`) on the last shown run: `made-up-ci · and 3 more`. ↵ on it (`ListRow::RunFold`), a click, or its sneak label `run-fold:<routine>`: `Action::RoutineFold { name }` unfolds in place (`Model::runs_unfolded`, not kept between runs), the row then after the last run, `show five`; again folds back |
 | Counts | The heading's count and the status bar's `needs you` count every run; ⌘J (`next_task`) skips a run folded in the view on show: finish a shown run and the next takes its place. A question card of a folded run is still Decisions' (⌘J with cards waiting): the fold hides a row, never a question |
 
@@ -231,7 +231,7 @@ box says the trigger, skill or task; an agent writes the skill, given extra cont
 
 | Rule | As built |
 |---|---|
-| Opened | + in the Routines header, or the one row `+ New routine` while none is listed: `Action::RoutineNew` (the user's alone, `routines` flag, a routines folder known). The new-task box, `compose_routine` on: `NEW ROUTINE`, a placeholder asking when and what. It waits behind an open box, as ⌘N does |
+| Opened | + in the Routines header, or the one row `+ New routine` while none is listed: `Action::RoutineNew` (the user's alone, a routines folder known). The new-task box, `compose_routine` on: `NEW ROUTINE`, a placeholder asking when and what. It waits behind an open box, as ⌘N does |
 | Filed | ↵ files a task with `routine_draft`, in the routines folder unless its line names a repository or folder; no worktree |
 | Told | `routines::authoring`, in its agent's instructions (a saved agent's after it): one new file `<dir>/<name>.md` per routine asked for (several for a port), a name not taken, asking first past `MAX_ROUTINES`, the frontmatter (`name`, `description`, a cron in local time, `model` and `permission_mode` only if asked), a body for an unattended run, the line's `$skill`s as the routine's (not asked of the draft's agent), ask when unclear, never arm or run it. `ottospace context` lists `Routine` |
 | Safe | Nothing fires until the user's ○: arming is the user's alone (3a) |

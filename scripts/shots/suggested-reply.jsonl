@@ -1,4 +1,4 @@
-# A task that needs you is briefed with `suggested_reply` on (home/settings.json): its free reply is
+# A task that needs you is briefed with `summarize.suggested_reply` (on by default): its free reply is
 # ghost text in the empty composer; ⇥ takes it. Asked again (↻), choices as chips, the third lit.
 {"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_SUMMARIZE":"{ROOT}/summarize","OTTOSPACE_TASK_SUMMARY":"{ROOT}/brief"}}
 {"cmd":"split","kind":"empty"}

@@ -1,0 +1,25 @@
+# Editing a code file's viewer (`editor` flag, on in its settings): typed at a line's end (the
+# title's dot), ⌘Z, ⇧⌘Z, ⌘S; typed again, then the file changes on disk: the conflict foot.
+# For `--record`. Made-up code.
+{"cmd":"open_file","path":"{ROOT}/code/tally.rs"}
+{"until":"state.viewers.1.most","exists":true}
+{"settle":300}
+{"record":"start"}
+{"cmd":"key","keys":"down down down down down down down down cmd-right","as":"user"}
+{"settle":400}
+{"keys_typed":" // one each"}
+{"settle":500}
+{"shot":"typed"}
+{"cmd":"key","keys":"cmd-z","as":"user"}
+{"settle":600}
+{"cmd":"key","keys":"cmd-shift-z","as":"user"}
+{"settle":600}
+{"cmd":"key","keys":"cmd-s","as":"user"}
+{"settle":800}
+{"record":"stop"}
+{"shot":"saved"}
+{"cmd":"key","keys":"down down down down down cmd-right","as":"user"}
+{"keys_typed":" // sorted"}
+{"write":"code/tally.rs","text":"//! A made-up module: counts the words of a line.\n\nuse std::collections::BTreeMap;\n\n/// Each word of `line` and how often it comes, case folded.\npub fn tally(line: &str) -> BTreeMap<String, usize> {\n    let mut counts = BTreeMap::new();\n    for word in line.split_whitespace() {\n        *counts.entry(word.to_lowercase()).or_insert(0) += 1;\n    }\n    counts\n}\n"}
+{"settle":1200}
+{"shot":"conflict"}

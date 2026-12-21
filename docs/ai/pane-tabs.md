@@ -208,8 +208,8 @@ never an origin of its own.
      marks stand for the kept tab. Kept: the tab on show, else the workspace's last that holds
      panes. ⌘T, New Tab or a client's `new_tab` in a workspace makes a tab in the focused pane
      (`pane_tab_new`); at Home it starts a workspace, as before. Reopening a workspace that is
-     open builds none of its tabs. The core's unit tests run with `pane_tabs` off (as
-     `place_box`): its tests turn it on.
+     open builds none of its tabs. The core's unit tests run with `pane_tabs` off: its
+     tests turn it on.
    The whole:
    Top row as the workspace header, no pills; the space keys removed under the flag; `Tab` removed under the flag (`HOME_TAB` with it), marks,
    zoom-out and workspace files moved to stacks and spaces; `layout.json` version 2 and the
@@ -257,7 +257,7 @@ never an origin of its own.
      `settle_inspector_pane`), not a tab of it: a tab would hide the app it outlines. Focused, its
      rows take the keys; closing its pane closes it; the drawer never shows it under the flag.
    - 7c, as built: the flag a preview, on by default (`features.pane_tabs: false` turns it off).
-     With `place_box`, the other preview, a task's space is an empty place only until its
+     With the box at an empty place's foot, a task's space is an empty place only until its
      conversation's pane fills it: the box opened there is put aside (`settle_place_box`).
    - 7d: the old top-row tabs and the drawer deleted, in three:
      - 7d1, as built: nothing the drawer still showed under the flag needs it. A session opened at

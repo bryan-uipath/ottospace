@@ -3,7 +3,8 @@
 Status: design note; direction chosen by the owner 2026-12-19 from three independent designs
 (Claude Opus, Claude Fable, Codex Astra; their mockups not kept). Builds on `task_evidence`
 (#1178) and the task brief (`docs/ai/task-summaries.md`). In: the API, `evidence::shelf` and the
-instruction (PR 2). To do: the brief's row (PR 3) and the transcript's proof row (PR 4).
+instruction (PR 2); the brief's row (PR 3); the transcript's proof row (PR 4); a decision's proof on its card and the same file kept
+once (PR 6).
 
 The owner: "as the agent is working, it can provide artifacts / attachments (visuals, html pages,
 before after screenshots, logs snippets, etc) that can be helpful context as part of ottospace's
@@ -69,7 +70,7 @@ already publish to gists and pull requests.
 ## 4. Asking without being asked
 
 Two places, both capped: the server's instructions (`guidance()`), which Codex keeps in view only to
-512 characters, get one line; the tool's description (the tool list stays under 8,800 bytes: room for `pane` and `about`) says
+512 characters, get one line; the tool's description (each tool's definition at most 800 bytes) says
 what proof is.
 
 > Instructions: Ending a turn that changed things, add `task_evidence`.
@@ -80,7 +81,7 @@ The guide (`ottospace skill`) says the rest: when (before ending a turn that cha
 sees, or with a question), what each kind is for, and `subject`.
 
 Flooding: the same `(kind, subject, role)` replaces on the shelf; at most 16 kept per task (#1178).
-Not yet: refusing an identical file.
+The same bytes again (kind, subject, role, unchanged code) is the piece kept, its `n` with `same` (PR 6).
 
 ## 5. API
 
@@ -110,8 +111,11 @@ failed tool row. A click opens the kept copy beside the chat, focus unmoved.
    `evidence::shelf` and `place`, the reply's `shelf`, the instruction sentence. Core tests first.
 3. The brief's shelf row and collapsed glyphs, the viewer for each kind; screenshots.
 4. The transcript's proof row, both runners.
-5. ottospace takes the before/after itself (`pane`: a capture of a pane in the task's workspace).
-6. Later: a decision card carries the proof it is about (`about`); identical files refused.
+5. Dropped: ottospace taking the before/after itself (`pane`). The agent attaches its own pictures;
+   stills today come from `pane_snapshot` (copied out of ottospace's folder to attach), and capturing
+   screenshots and video is a separate API, in progress.
+6. A decision card carries the proof it turns on: `task_decision`'s `proof`, up to two `n`s,
+   tiles above its choices; the same file again is the piece kept.
 
 ## Decided
 

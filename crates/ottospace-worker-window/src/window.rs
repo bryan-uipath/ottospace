@@ -1,0 +1,734 @@
+//! The window: one view, refreshed from the worker twice a second.
+
+use std::io::{BufRead, BufReader};
+#[cfg(unix)]
+use std::os::unix::process::CommandExt;
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::mpsc::{self, Receiver};
+use std::time::Duration;
+
+use gpui::{
+    App, Application, Bounds, Context, Div, FocusHandle, KeyDownEvent, PathPromptOptions, SharedString, Stateful,
+    TitlebarOptions, Window, WindowBounds, WindowOptions, div, prelude::*, px, rgb, size,
+};
+use ottospace_worker_core::control::{Req, State};
+use ottospace_worker_core::policy::{Folder, Policy, SHELL_BY_MAIN, Shell, is_alias};
+
+use crate::window::client::Asked;
+use crate::window::pairing::Pairing;
+
+/// The worker's own: its home and socket, never a copy that drifts.
+#[path = "../../ottospace-worker/src/client.rs"]
+mod client;
+mod pairing;
+
+/// The worker's home, as it finds it.
+fn home() -> PathBuf {
+    client::home_dir().unwrap_or_default()
+}
+
+/// The running worker's reply. Blocking: off the window's thread (`Panel::act`).
+fn ask(req: &Req) -> Asked {
+    client::ask(&home(), req)
+}
+
+/// `ottospace-worker` beside this binary; never one found on `PATH`, which another could plant.
+fn worker() -> std::io::Result<PathBuf> {
+    Ok(std::env::current_exe()?.with_file_name(format!("ottospace-worker{}", std::env::consts::EXE_SUFFIX)))
+}
+
+/// `ottospace-worker <args>`, its output (Windows: no console window, `CREATE_NO_WINDOW`).
+fn login_command(args: &[&str]) -> std::io::Result<std::process::Output> {
+    let mut command = Command::new(worker()?);
+    command.args(args).stdin(Stdio::null());
+    #[cfg(windows)]
+    command.creation_flags(0x0800_0000);
+    command.output()
+}
+
+/// An alias for a folder: its name as the policy takes one (`is_alias`), unique. `.config` →
+/// `config`, `my app` → `my-app`, a second `app` → `app-2`.
+fn alias_for(path: &Path, taken: &[Folder]) -> String {
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let base: String =
+        name.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') { c } else { '-' }).collect();
+    let base: String = base.trim_start_matches(['.', '-']).chars().take(56).collect();
+    let base = if is_alias(&base) { base } else { "folder".to_string() };
+    let free = |a: &str| !taken.iter().any(|f| f.alias == a);
+    (1..).map(|n| if n == 1 { base.clone() } else { format!("{base}-{n}") }).find(|a| free(a)).unwrap_or(base)
+}
+
+const LIMITS: [u64; 4] = [15 * 60_000, 60 * 60_000, 4 * 60 * 60_000, 8 * 60 * 60_000];
+
+struct Panel {
+    /// The worker's, as last read; `None`: not running.
+    state: Option<State>,
+    /// The policy being edited, until saved or discarded.
+    draft: Option<Policy>,
+    /// What the last action said.
+    said: Option<(bool, String)>,
+    /// The main's address for a pairing, as typed.
+    addr: String,
+    focus: FocusHandle,
+    pairing: Option<Pairing>,
+    /// A worker this window started: reaped, and its early exit told.
+    started: Option<Child>,
+    /// Start at login, as chosen: `on`, `off`, or `unset` (offered checked: `login_box`).
+    login: String,
+    login_box: bool,
+}
+
+impl Panel {
+    /// The worker's state, as `ask` read it off the window's thread.
+    fn shown(&mut self, asked: Asked) {
+        match asked {
+            Asked::Reply(r) => self.state = r.state.map(|s| *s),
+            Asked::NotRunning => self.state = None,
+            Asked::NoAnswer => self.said = Some((false, "the worker did not answer; still trying".into())),
+        }
+        if let Some(p) = &mut self.pairing {
+            p.drain();
+        }
+        // A worker started here that exited: why, from its log.
+        if let Some(code) = self.started.as_mut().and_then(|c| c.try_wait().ok().flatten()) {
+            self.started = None;
+            let log = std::fs::read_to_string(home().join("worker.log")).unwrap_or_default();
+            let last = log.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("no log").to_string();
+            self.said = Some((false, format!("the worker exited ({code}): {last}")));
+        }
+    }
+
+    /// `req` to the worker off the window's thread; `then` with whether it was done.
+    fn act(&mut self, req: Req, cx: &mut Context<Self>, then: impl FnOnce(&mut Panel, bool) + 'static) {
+        self.said = Some((true, "…".into()));
+        cx.spawn(async move |this, cx| {
+            let asked = cx.background_executor().spawn(async move { ask(&req) }).await;
+            let _ = this.update(cx, |this: &mut Panel, cx| {
+                let (ok, text) = match asked {
+                    Asked::Reply(r) => (r.ok, r.text),
+                    Asked::NotRunning => (false, "the worker is not running".into()),
+                    Asked::NoAnswer => (false, "the worker did not answer in time; it may still be doing it".into()),
+                };
+                then(this, ok);
+                this.said = Some((ok, text));
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The choice, as `ottospace-worker start-at-login` says it: `on`, `off` or `unset`.
+    fn read_login() -> String {
+        let out = login_command(&["start-at-login"]);
+        let said =
+            out.ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
+        said.filter(|s| matches!(s.as_str(), "on" | "off")).unwrap_or_else(|| "unset".into())
+    }
+
+    /// Start at login on or off (a LaunchAgent; Windows: a Run value), by the worker. Whether it
+    /// was set.
+    fn set_login(&mut self, on: bool) -> bool {
+        let arg = if on { "on" } else { "off" };
+        let out = login_command(&["start-at-login", arg]);
+        let said = match out {
+            Ok(o) if o.status.success() => (true, format!("start at login: {arg}")),
+            Ok(o) => (false, String::from_utf8_lossy(&o.stderr).trim().to_string()),
+            Err(e) => (false, format!("ottospace-worker: {e}")),
+        };
+        let ok = said.0;
+        self.said = Some(said);
+        self.login = Self::read_login();
+        ok
+    }
+
+    /// The box: checked while on, or while not chosen yet and left checked.
+    fn login_checked(&self) -> bool {
+        self.login == "on" || (self.login == "unset" && self.login_box)
+    }
+
+    fn click_login(&mut self) {
+        match self.login.as_str() {
+            // Not chosen yet, the worker not started: chosen at Start.
+            "unset" if self.state.is_none() => self.login_box = !self.login_box,
+            _ => {
+                self.set_login(!self.login_checked());
+            }
+        }
+    }
+
+    /// Allow at pairing. The box unchecked: the policy loses `main_approves_shell` first, then
+    /// Allow is sent; refused, nothing is allowed.
+    /// The save is checked against the revision shown, and its answer goes to the pairing it was
+    /// for alone: never one started after a Cancel.
+    fn allow(&mut self, cx: &mut Context<Self>) {
+        let Some(pairing) = &mut self.pairing else { return };
+        if pairing.shell_by_main {
+            return pairing.answer(true);
+        }
+        let Some(policy) = self.state.as_ref().map(|s| s.policy.clone()) else {
+            self.said = Some((false, "start the worker first, to change what it allows".into()));
+            return;
+        };
+        let id = pairing.id;
+        let base = Some(policy.rev);
+        let narrowed = Policy { main_approves_shell: false, ..policy };
+        self.act(Req::Policy { policy: Some(Box::new(narrowed)), base }, cx, move |this, ok| {
+            if let Some(p) = this.pairing.as_mut().filter(|p| ok && p.id == id) {
+                p.answer(true);
+            }
+        });
+    }
+
+    fn start_worker(&mut self) {
+        // One at a time: a second would find the first holding the home.
+        if self.started.is_some() {
+            return;
+        }
+        // A failed start-at-login stays said.
+        let failed = self.login == "unset" && !self.set_login(self.login_box);
+        let spawned = worker().and_then(|w| Self::spawn_worker(&w));
+        match spawned {
+            Ok(child) => {
+                self.started = Some(child);
+                if !failed {
+                    self.said = Some((true, "starting the worker…".into()));
+                }
+            }
+            Err(e) => self.said = Some((false, format!("ottospace-worker: {e}"))),
+        }
+    }
+
+    fn spawn_worker(worker: &Path) -> std::io::Result<Child> {
+        let log = std::fs::OpenOptions::new().create(true).append(true).open(home().join("worker.log"));
+        let mut command = Command::new(worker);
+        command.arg("run").stdin(Stdio::null());
+        if let Ok(log) = log {
+            command.stdout(log.try_clone().map_or(Stdio::null(), Stdio::from)).stderr(Stdio::from(log));
+        }
+        // Its own group: it outlives this window. Windows: and no console window
+        // (`CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW`).
+        #[cfg(unix)]
+        command.process_group(0);
+        #[cfg(windows)]
+        command.creation_flags(0x0000_0200 | 0x0800_0000);
+        command.spawn()
+    }
+
+    fn policy(&self) -> Option<&Policy> {
+        self.draft.as_ref().or(self.state.as_ref().map(|s| &s.policy))
+    }
+
+    /// The draft, made from the worker's policy on the first edit.
+    fn edit(&mut self, change: impl FnOnce(&mut Policy)) {
+        if self.draft.is_none() {
+            self.draft = self.state.as_ref().map(|s| s.policy.clone());
+        }
+        if let Some(d) = &mut self.draft {
+            change(d);
+        }
+    }
+
+    fn save(&mut self, cx: &mut Context<Self>) {
+        let Some(d) = self.draft.clone() else { return };
+        // The pairing screen showed the policy as it was: a main must not pair under another.
+        if self.pairing.is_some() {
+            self.said = Some((false, "finish or cancel the pairing first".into()));
+            return;
+        }
+        if self.state.as_ref().is_some_and(|s| s.policy == d) {
+            self.draft = None;
+            return;
+        }
+        // Based on its revision: refused if the policy changed meanwhile, never undone.
+        let base = Some(d.rev);
+        let sent = d.clone();
+        self.act(Req::Policy { policy: Some(Box::new(d)), base }, cx, move |this, ok| {
+            // Only what was sent: an edit made meanwhile stays.
+            if ok && this.draft.as_ref() == Some(&sent) {
+                this.draft = None;
+            }
+        });
+    }
+
+    fn add_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let options =
+            PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some("Grant".into()) };
+        let chosen = cx.prompt_for_paths(options);
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = chosen.await else { return };
+            let _ = this.update(cx, |this, cx| {
+                for path in paths {
+                    this.edit(|p| {
+                        let alias = alias_for(&path, &p.folders);
+                        let path = path.to_string_lossy().into_owned();
+                        // Read and write: a read-only folder needs the shell off (Windows: not offered).
+                        p.folders.push(Folder { alias, path, write: true, bypass: false });
+                    });
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn pair(&mut self) {
+        let addr = self.addr.trim().to_string();
+        if addr.is_empty() {
+            self.said = Some((false, "type the main's address (host:port) first".into()));
+            return;
+        }
+        self.pairing = Some(Pairing::start(worker(), &addr));
+    }
+
+    fn key(&mut self, e: &KeyDownEvent, cx: &mut Context<Self>) {
+        // The address is hidden while a pairing runs: Enter there must not start another.
+        if self.pairing.is_some() {
+            return;
+        }
+        let k = &e.keystroke;
+        match k.key.as_str() {
+            "backspace" => drop(self.addr.pop()),
+            "enter" => self.pair(),
+            _ if k.modifiers.platform || k.modifiers.control => return,
+            _ => {
+                let typed = k.key_char.as_deref().unwrap_or_default();
+                self.addr.extend(typed.chars().filter(|c| c.is_ascii_alphanumeric() || ".:-[]".contains(*c)));
+            }
+        }
+        cx.notify();
+    }
+}
+
+fn button(id: impl Into<SharedString>, label: impl Into<SharedString>) -> Stateful<Div> {
+    div()
+        .id(id.into())
+        .px_2()
+        .py_0p5()
+        .rounded_md()
+        .bg(rgb(0x374151))
+        .hover(|s| s.bg(rgb(0x4b5563)))
+        .cursor_pointer()
+        .child(label.into())
+}
+
+fn section(title: &'static str) -> Div {
+    div().flex().flex_col().gap_1().pt_3().child(div().text_color(rgb(0x9ca3af)).text_sm().child(title))
+}
+
+fn row() -> Div {
+    div().flex().flex_row().gap_2().items_center()
+}
+
+/// Never less than it allows: 90 min stays 90 min, 30 s stays 30 s.
+fn minutes(ms: u64) -> String {
+    match ms {
+        ms if ms < 60_000 => format!("{} s", ms.div_ceil(1_000)),
+        ms if ms % (60 * 60_000) != 0 => format!("{} min", ms.div_ceil(60_000)),
+        ms => format!("{} h", ms / (60 * 60_000)),
+    }
+}
+
+impl Panel {
+    fn render_pairing(&self, p: &Pairing, cx: &mut Context<Self>) -> Div {
+        let mut out = section("Pairing").child(format!("Main at {}", p.addr));
+        match &p.code {
+            Some(code) => {
+                out = out
+                    .child(div().text_xl().child(format!("Code: {code}")))
+                    .child("Type it on the main (Add worker). This worker will allow:")
+                    .children(p.allows.iter().map(|l| {
+                        // The main approving commands: the worker's user's grant, a box to uncheck.
+                        if *l == SHELL_BY_MAIN {
+                            let mark = if p.shell_by_main { "[x]" } else { "[ ]" };
+                            return div().pl_4().child(button("shell-by-main", format!("{mark} {l}")).on_click(
+                                cx.listener(|this, _, _, cx| {
+                                    if let Some(p) = &mut this.pairing {
+                                        p.shell_by_main = !p.shell_by_main;
+                                    }
+                                    cx.notify();
+                                }),
+                            ));
+                        }
+                        div().pl_4().child(l.clone())
+                    }));
+            }
+            None => out = out.child("Making the code…"),
+        }
+        if let (Some(main), Some(digits), false) = (&p.main, &p.digits, p.answered) {
+            out = out
+                .child(div().pt_2().child(format!("Main: {main}")))
+                .child(div().text_xl().child(format!("Digits: {digits}")))
+                .child("Allow only if the main shows the same six digits.")
+                .child(
+                    row()
+                        .child(button("allow", "Allow").on_click(cx.listener(|this, _, _, cx| {
+                            this.allow(cx);
+                            cx.notify();
+                        })))
+                        .child(button("reject", "Reject").on_click(cx.listener(|this, _, _, cx| {
+                            if let Some(p) = &mut this.pairing {
+                                p.answer(false);
+                            }
+                            cx.notify();
+                        }))),
+                );
+        }
+        if let Some((ok, text)) = &p.outcome {
+            let color = if *ok { rgb(0x86efac) } else { rgb(0xfca5a5) };
+            out = out.child(div().text_color(color).child(text.clone())).child(button("pair-done", "Close").on_click(
+                cx.listener(|this, _, _, cx| {
+                    this.pairing = None;
+                    cx.notify();
+                }),
+            ));
+        } else {
+            out = out.child(button("pair-cancel", "Cancel").on_click(cx.listener(|this, _, _, cx| {
+                this.pairing = None;
+                cx.notify();
+            })));
+        }
+        out
+    }
+
+    fn render_policy(&self, p: &Policy, cx: &mut Context<Self>) -> Div {
+        let editing = self.draft.is_some();
+        let title = if editing { "Policy (edited, not saved)" } else { "Policy" };
+        let mut out = section("Grants").child(div().text_sm().child(format!("{title}, revision {}", p.rev)));
+        if p.folders.is_empty() {
+            out = out.child("No folders: a main can start nothing.");
+        }
+        for f in &p.folders {
+            let access = if f.write { "read and write" } else { "read only" };
+            // By alias, not position: the list may change between this frame and the click.
+            let (w, rm) = (f.alias.clone(), f.alias.clone());
+            out = out.child(
+                row()
+                    .child(div().w(px(90.)).child(f.alias.clone()))
+                    .child(div().flex_1().min_w(px(0.)).overflow_hidden().text_sm().child(f.path.clone()))
+                    // Windows: nothing holds a read-only folder, so none is offered.
+                    .child(if cfg!(windows) {
+                        div().child(access)
+                    } else {
+                        div().child(button(format!("w-{}", f.alias), access).on_click(cx.listener(
+                            move |this, _, _, cx| {
+                                this.edit(|p| {
+                                    p.folders.iter_mut().filter(|f| f.alias == w).for_each(|f| f.write = !f.write)
+                                });
+                                cx.notify();
+                            },
+                        )))
+                    })
+                    .child(button(format!("rm-{}", f.alias), "Remove").on_click(cx.listener(move |this, _, _, cx| {
+                        this.edit(|p| p.folders.retain(|f| f.alias != rm));
+                        cx.notify();
+                    }))),
+            );
+        }
+        let shell = p.shell.label();
+        let by_main = if p.main_approves_shell { "on" } else { "off (asked here: not built, so refused)" };
+        out.child(button("add", "Add folder…").on_click(cx.listener(|this, _, window, cx| this.add_folder(window, cx))))
+            .child(row().child("Shell:").child(button("shell", shell).on_click(cx.listener(|this, _, _, cx| {
+                this.edit(|p| {
+                    // Unasked needs a sandbox: not offered.
+                    p.shell = match p.shell {
+                        Shell::Off => Shell::Ask,
+                        Shell::Ask | Shell::Allowed => Shell::Off,
+                    }
+                });
+                cx.notify();
+            }))))
+            .child(row().child("The Mac approves commands (they run as you):").child(
+                button("by-main", by_main).on_click(cx.listener(|this, _, _, cx| {
+                    this.edit(|p| p.main_approves_shell = !p.main_approves_shell);
+                    cx.notify();
+                })),
+            ))
+            .child(row().child("Offline limit:").child(button("limit", minutes(p.offline_limit)).on_click(
+                cx.listener(|this, _, _, cx| {
+                    this.edit(|p| {
+                        let at =
+                            LIMITS.iter().position(|l| *l == p.offline_limit).map_or(0, |i| (i + 1) % LIMITS.len());
+                        p.offline_limit = LIMITS[at];
+                    });
+                    cx.notify();
+                }),
+            )))
+            .child(div().text_sm().child(format!(
+                "Apps: {}. Network: {}. Bypass and network off need a sandbox (not yet).",
+                if p.apps.is_empty() { "none".to_string() } else { p.apps.join(", ") },
+                if p.network { "on" } else { "off" }
+            )))
+            .children(editing.then(|| {
+                row()
+                    .child(button("save", "Save").on_click(cx.listener(|this, _, _, cx| {
+                        this.save(cx);
+                        cx.notify();
+                    })))
+                    .child(button("discard", "Discard").on_click(cx.listener(|this, _, _, cx| {
+                        this.draft = None;
+                        cx.notify();
+                    })))
+            }))
+    }
+}
+
+impl Render for Panel {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut root = div()
+            .id("root")
+            .size_full()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .p_4()
+            .bg(rgb(0x111827))
+            .text_color(rgb(0xf9fafb))
+            .text_sm()
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| this.key(e, cx)))
+            .child(div().text_xl().child("ottospace worker"));
+        let state = self.state.clone();
+        // The lock: app control paused; shell jobs go on.
+        root = root.child(match &state {
+            None => div().child("The worker is not running.").child(row().pt_1().child(
+                button("start", "Start worker").on_click(cx.listener(|this, _, _, cx| {
+                    this.start_worker();
+                    cx.notify();
+                })),
+            )),
+            Some(state) if state.locked => div()
+                .text_color(rgb(0xfcd34d))
+                .child("Screen locked: app control paused; jobs go on, their questions on the main."),
+            Some(_) => div().text_color(rgb(0x86efac)).child("Running. Screen unlocked."),
+        });
+        let mark = if self.login_checked() { "[x]" } else { "[ ]" };
+        root =
+            root.child(row().pt_1().child(button("login", format!("{mark} Start the worker when I log in")).on_click(
+                cx.listener(|this, _, _, cx| {
+                    this.click_login();
+                    cx.notify();
+                }),
+            )));
+        if let Some((ok, text)) = &self.said {
+            root = root.child(div().text_color(if *ok { rgb(0x86efac) } else { rgb(0xfca5a5) }).child(text.clone()));
+        }
+        // Pairing.
+        root = match &self.pairing {
+            Some(p) => root.child(self.render_pairing(p, cx)),
+            None => root.child(
+                section("Pair with a main").child(
+                    row()
+                        .child(
+                            div()
+                                .w(px(260.))
+                                .px_2()
+                                .py_0p5()
+                                .rounded_md()
+                                .border_1()
+                                .border_color(rgb(0x4b5563))
+                                .child(if self.addr.is_empty() {
+                                    "host:port (type here)".to_string()
+                                } else {
+                                    self.addr.clone()
+                                }),
+                        )
+                        .child(button("pair", "Pair").on_click(cx.listener(|this, _, _, cx| {
+                            this.pair();
+                            cx.notify();
+                        }))),
+                ),
+            ),
+        };
+        // Pairing works without a running worker (a fresh one has no key till it pairs); the rest
+        // is the worker's.
+        let Some(state) = state else { return root };
+        // Mains.
+        let mut mains = section("Mains");
+        if state.mains.is_empty() {
+            mains = mains.child("None paired.");
+        }
+        for m in &state.mains {
+            let up = if m.connected {
+                "connected"
+            } else if m.refused {
+                "refused by the main: pair again"
+            } else if m.pending {
+                "paired, not yet confirmed"
+            } else {
+                "offline"
+            };
+            // Its whole key: a fingerprint two mains might share.
+            let which = format!("fp:{}", m.key);
+            mains = mains.child(
+                row()
+                    .child(div().flex_1().child(format!("{} [fp:{}] {} — {up}", m.name, m.fingerprint, m.addr)))
+                    .child(button(format!("forget-{}", m.key), "Remove").on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            this.act(Req::Forget { main: which.clone() }, cx, |_, _| {});
+                            cx.notify();
+                        },
+                    ))),
+            );
+        }
+        root = root.child(mains);
+        // Jobs.
+        let mut jobs = section("Jobs");
+        if state.jobs.is_empty() {
+            jobs = jobs.child("None.");
+        }
+        for j in &state.jobs {
+            let left = j.lease_left.map(|ms| format!(", lease {} s left", ms / 1000)).unwrap_or_default();
+            let what = if j.running { format!("running{left}") } else { "ended".into() };
+            // Two mains' jobs may share an id: the main's key too.
+            let (id, main) = (j.id.clone(), format!("fp:{}", j.main_key));
+            jobs = jobs.child(
+                row().child(div().flex_1().child(format!("{} — {} in {} — {what}", j.id, j.main, j.alias))).children(
+                    j.running.then(|| {
+                        button(format!("stop-{}-{}", j.main_key, j.id), "Stop").on_click(cx.listener(
+                            move |this, _, _, cx| {
+                                this.act(Req::Stop { job: Some(id.clone()), main: Some(main.clone()) }, cx, |_, _| {});
+                                cx.notify();
+                            },
+                        ))
+                    }),
+                ),
+            );
+        }
+        if state.jobs.iter().any(|j| j.running) {
+            jobs = jobs.child(button("stop-all", "Stop all").on_click(cx.listener(|this, _, _, cx| {
+                this.act(Req::Stop { job: None, main: None }, cx, |_, _| {});
+                cx.notify();
+            })));
+        }
+        root = root.child(jobs);
+        let policy = self.policy().cloned().unwrap_or_default();
+        root.child(self.render_policy(&policy, cx))
+    }
+}
+
+pub(crate) fn main() {
+    // `--start-worker` (start at login, Windows' Run value): the worker started, no window.
+    let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("--start-worker") {
+        // `--home <root>`: the home start at login was set from.
+        if let [_, _, flag, root] = args.as_slice()
+            && flag == "--home"
+        {
+            // SAFETY: before any thread of this process starts.
+            unsafe { std::env::set_var("OTTOSPACE_HOME", root) };
+        }
+        if let Err(e) = worker().and_then(|w| Panel::spawn_worker(&w)) {
+            eprintln!("ottospace-worker-window: ottospace-worker: {e}");
+            std::process::exit(2);
+        }
+        return;
+    }
+    Application::new().run(|cx: &mut App| {
+        let bounds = Bounds::centered(None, size(px(720.), px(760.)), cx);
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            titlebar: Some(TitlebarOptions { title: Some("ottospace worker".into()), ..Default::default() }),
+            // Not taken from the user's window in front: they click it when they want it.
+            focus: std::env::var_os("OTTOSPACE_WORKER_WINDOW_UNFOCUSED").is_none(),
+            ..Default::default()
+        };
+        let opened = cx.open_window(options, |window, cx| {
+            cx.new(|cx| {
+                let focus = cx.focus_handle();
+                window.focus(&focus);
+                let mut panel = Panel {
+                    state: None,
+                    draft: None,
+                    said: None,
+                    addr: String::new(),
+                    focus,
+                    pairing: None,
+                    started: None,
+                    login: Panel::read_login(),
+                    login_box: true,
+                };
+                // `--pair <host:port>`: a pairing with that main, started at once.
+                let args: Vec<String> = std::env::args().collect();
+                if let [_, flag, addr] = args.as_slice()
+                    && flag == "--pair"
+                {
+                    panel.addr = addr.clone();
+                    panel.pair();
+                }
+                // Twice a second: the worker's state (read off this thread), and the pairing's output.
+                cx.spawn(async move |this, cx| {
+                    loop {
+                        let asked = cx.background_executor().spawn(async { ask(&Req::State) }).await;
+                        let alive = this.update(cx, |this: &mut Panel, cx| {
+                            this.shown(asked);
+                            cx.notify();
+                        });
+                        if alive.is_err() {
+                            break;
+                        }
+                        cx.background_executor().timer(Duration::from_millis(500)).await;
+                    }
+                })
+                .detach();
+                panel
+            })
+        });
+        if opened.is_err() {
+            eprintln!("ottospace-worker-window: no window");
+            cx.quit();
+        }
+        cx.on_window_closed(|cx| cx.quit()).detach();
+    });
+}
+
+/// The pairing child's stdin and output, kept apart from the view for its tests.
+pub(crate) type Lines = Receiver<pairing::Line>;
+
+pub(crate) fn lines_of(child: &mut Child) -> (Option<ChildStdin>, Lines) {
+    let (tx, rx) = mpsc::channel();
+    let stdin = child.stdin.take();
+    if let Some(out) = child.stdout.take() {
+        let tx = tx.clone();
+        std::thread::spawn(move || {
+            for line in BufReader::new(out).lines().map_while(Result::ok) {
+                let _ = tx.send(pairing::Line::Out(line));
+            }
+            let _ = tx.send(pairing::Line::Done);
+        });
+    }
+    if let Some(err) = child.stderr.take() {
+        std::thread::spawn(move || {
+            for line in BufReader::new(err).lines().map_while(Result::ok) {
+                let _ = tx.send(pairing::Line::Err(line));
+            }
+            let _ = tx.send(pairing::Line::Done);
+        });
+    }
+    (stdin, rx)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_folders_alias_is_one_the_policy_takes() {
+        let taken = [Folder { alias: "app".into(), path: "/a".into(), write: false, bypass: false }];
+        let long = "x".repeat(80);
+        for (name, want) in
+            [(".config", "config"), ("-tmp", "tmp"), ("my app", "my-app"), ("app", "app-2"), ("...", "folder")]
+        {
+            assert_eq!(alias_for(Path::new(&format!("/h/{name}")), &taken), want);
+        }
+        assert!(is_alias(&alias_for(Path::new(&format!("/h/{long}")), &taken)));
+    }
+
+    #[test]
+    fn an_offline_limit_is_never_shown_as_less() {
+        assert_eq!([30_000, 90 * 60_000, 2 * 60 * 60_000].map(minutes), ["30 s", "90 min", "2 h"]);
+    }
+}

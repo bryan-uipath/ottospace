@@ -5,11 +5,10 @@
 use serde::Serialize;
 
 use super::Model;
-use crate::features::Feature;
 use crate::summary::{Row, Summary};
 use crate::tasks::TaskId;
 
-/// What the summarizer said of a task. Null where it has not run (or its flag is off).
+/// What the summarizer said of a task. Null where it has not run (or its setting is off).
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct BriefView {
     pub task: TaskId,
@@ -39,7 +38,7 @@ impl Model {
     /// `None`: no such task.
     pub fn remote_brief(&self, task: TaskId, now: u64) -> Option<BriefView> {
         let t = self.tasks.get(task)?;
-        let shown = t.shown_name(self.features.on(Feature::TaskNames));
+        let shown = t.shown_name(self.briefing.names);
         let name = Some(shown.to_string()).filter(|name| *name != t.title);
         let needs = self.needs_line(task).map(str::to_string);
         let read = self.brief_read.iter().find(|(id, _)| *id == task).map(|(_, at)| now.saturating_sub(*at));
@@ -69,7 +68,7 @@ impl Model {
         for (artifact, link) in brief.artifacts.iter_mut().zip(links) {
             artifact.url = link;
         }
-        if self.features.on(Feature::SuggestedReply) { brief } else { brief.unsuggested() }
+        if self.briefing.suggest { brief } else { brief.unsuggested() }
     }
 
     /// Topic `brief/<task>`'s value: moves when its name, line or brief does (not as its age grows).
@@ -163,12 +162,11 @@ mod tests {
         assert_eq!(later, Some(4_500));
         // `suggested_reply` off: its suggestion goes, and the topic says so.
         let suggested = topic(&m, id);
-        let off = crate::features::Features::all().with(crate::features::Feature::SuggestedReply, false);
-        m.update(Action::SetFeatures { features: off });
+        crate::model::names::tests::summarize(&mut m, r#"{"suggested_reply": false}"#);
         let brief = m.remote_brief(id, m.now).and_then(|v| v.summary).and_then(|s| s.brief).expect("the stale one");
         assert_eq!((brief.choices.len(), brief.recommended), (0, None));
         assert_ne!(topic(&m, id), suggested);
-        m.update(Action::SetFeatures { features: crate::features::Features::all() });
+        crate::model::names::tests::summarize(&mut m, "{}");
         assert_eq!(m.remote_brief(id, m.now).and_then(|v| v.needs), None, "the line was the last reply's");
         let json = serde_json::to_value(m.remote_brief(id, m.now)).unwrap_or_default();
         assert_eq!(json["summary"]["brief"]["next"], "Merge", "{json}");
@@ -180,8 +178,7 @@ mod tests {
         let id = m.tasks.list[0].id;
         m.tasks.list[0].name = Some("Login".into());
         assert_eq!(m.remote_brief(id, m.now).and_then(|v| v.name).as_deref(), Some("Login"));
-        let off = crate::features::Features::all().with(crate::features::Feature::TaskNames, false);
-        m.update(Action::SetFeatures { features: off });
+        crate::model::names::tests::summarize(&mut m, r#"{"task_names": false}"#);
         assert_eq!(m.remote_brief(id, m.now).and_then(|v| v.name), None);
         said(&mut m, id, "Merge?");
         let item = asked(&m.update(Action::Tick { now: 1_000 }), id).expect("asked");
@@ -189,8 +186,7 @@ mod tests {
         let failed = m.remote_brief(id, m.now).and_then(|v| v.summary).expect("a row");
         assert_eq!((failed.state, failed.brief), ("failed", None));
         // `task_summaries` off: no row.
-        let off = crate::features::Features::all().with(crate::features::Feature::TaskSummaries, false);
-        m.update(Action::SetFeatures { features: off });
+        crate::model::names::tests::summarize(&mut m, r#"{"task_names": false, "task_summaries": false}"#);
         assert_eq!(m.remote_brief(id, m.now).and_then(|v| v.summary), None);
     }
 }

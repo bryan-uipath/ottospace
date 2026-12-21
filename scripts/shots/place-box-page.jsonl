@@ -10,7 +10,7 @@
 {"cmd": "key", "keys": "escape", "as": "user"}
 {"cmd": "key", "keys": "cmd-shift-r", "as": "user"}
 {"until": "city.picture", "timeout_ms": 60000}
-{"write": "home/settings.json", "text": "{\"repos\": [\"{ROOT}/repos/app\", \"{ROOT}/repos/notes\"], \"conversation_view\": \"native\", \"restore_layout\": false, \"features\": {\"place_box\": true}}\n"}
+{"write": "home/settings.json", "text": "{\"repos\": [\"{ROOT}/repos/app\", \"{ROOT}/repos/notes\"], \"conversation_view\": \"native\", \"restore_layout\": false}\n"}
 {"sleep_ms": 3000}
 {"settle": 800}
 {"shot": "empty"}

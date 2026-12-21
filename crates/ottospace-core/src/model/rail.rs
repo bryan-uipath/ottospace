@@ -233,7 +233,7 @@ impl Model {
 mod tests {
     use super::*;
     use crate::Axis;
-    use crate::features::{Feature, Features};
+    use crate::features::Features;
     use crate::listen::{Source, Status};
     use crate::model::{Action, Kind, Origin, Section};
     use crate::tasks::State;
@@ -269,7 +269,7 @@ mod tests {
     #[test]
     fn with_tabs_in_panes_no_right_rail_and_the_transcript_and_a_section_take_turns_over_the_left() {
         let mut m = Model::default();
-        m.update(Action::SetFeatures { features: Features::all().with(Feature::PlaceBox, false) });
+        m.update(Action::SetFeatures { features: Features::all() });
         m.update(Action::OpenCompose { text: "one".into() });
         m.update(Action::ComposeSubmit { open: true });
         m.update(Action::ListenFixture.sent_by(Origin::System));
@@ -325,7 +325,7 @@ mod tests {
     #[test]
     fn with_tabs_in_panes_the_new_task_box_leaves_the_transcript_as_a_section() {
         let mut m = Model::default();
-        m.update(Action::SetFeatures { features: Features::all().with(Feature::PlaceBox, false) });
+        m.update(Action::SetFeatures { features: Features::all() });
         m.update(Action::ListenFixture.sent_by(Origin::System));
         for left in [None, Some(Section::Tasks)] {
             match left {
@@ -606,7 +606,7 @@ mod tests {
         m.update(Action::SetRoutines { dir: Some("/r".into()), listed: Vec::new(), broken: Vec::new() });
         m.update(Action::ToggleSection { section: Section::Routines });
         m.update(Action::CloseSidebar);
-        m.update(Action::SetFeatures { features: Features::all().with(Feature::Routines, false) });
+        m.update(Action::SetRoutines { dir: None, listed: Vec::new(), broken: Vec::new() });
         assert_eq!(m.sidebar_toggled(), Section::Repos);
     }
 

@@ -211,18 +211,14 @@ impl Workspace {
                 this.copy_text(state, None, ottospace_core::clip::Verb::Copied, cx);
             }))
             .on_action(cx.listener(|this, _: &CitySpin, window, cx| this.city_spin_start(this.input, window, cx)))
-            .on_action(cx.listener(|this, _: &PauseRoutines, window, cx| match this.on(Feature::Routines) {
-                true => this.routines_pause(window, cx),
-                false => cx.propagate(),
-            }))
-            .on_action(cx.listener(|this, _: &DrawCurtain, window, cx| match this.on(Feature::Curtain) {
-                true => drop(this.dispatch(
+            .on_action(cx.listener(|this, _: &PauseRoutines, window, cx| this.routines_pause(window, cx)))
+            .on_action(cx.listener(|this, _: &DrawCurtain, window, cx| {
+                drop(this.dispatch(
                     Action::CurtainDraw { now: now_ms(), seed: crate::curtain::seed() },
                     this.input,
                     window,
                     cx,
-                )),
-                false => cx.propagate(),
+                ))
             }))
             .on_action(
                 cx.listener(|this, _: &TypingTime, window, cx| {
@@ -714,7 +710,7 @@ mod tests {
         for menu in menus::app_menus(&ottospace_core::features::Features::all()) {
             walk(&menu.items, &mut out);
         }
-        for command in ALL.iter().filter(|c| c.feature().is_none() || c.retired_by().is_some()) {
+        for command in ALL.iter() {
             let listed = out.contains(&(command.name().to_string(), action(*command).name()));
             assert_eq!(listed, command.retired_by() != Some(feature), "{command:?}");
         }

@@ -75,6 +75,8 @@ pub struct Chat {
     pub unasked: bool,
     /// Comments taken for its draft whose picture the shell is still keeping: ↵ waits for them.
     pub commenting: u32,
+    /// The user's Resume after a limit: at this time (ms since 1970) its agent is sent `continue`.
+    pub resume_at: Option<u64>,
 }
 
 impl Chat {
@@ -158,6 +160,7 @@ impl Chat {
             run: 0,
             unasked: false,
             commenting: 0,
+            resume_at: None,
         }
     }
 }
@@ -383,6 +386,62 @@ impl Model {
         if let Some(task) = self.tasks.list.iter_mut().find(|task| task.id == id) {
             task.handoff = Some(crate::handoff::Handoff::over(task.handoff.as_ref(), given, at, runner));
         }
+        // A new one comes folded, as the first: only the user's click opens it.
+        self.handoffs_open.retain(|open| *open != id);
+    }
+
+    /// The runner a Continue on task `id`'s handoff hands it to: the first other than its own.
+    /// `None`: no handoff, the task is not live, or its agent is being stopped.
+    pub fn handoff_next(&self, id: crate::tasks::TaskId) -> Option<RunnerId> {
+        self.tasks.live(id)?.handoff.as_ref()?;
+        if self.ending.contains(&Subject::Task(id)) || self.session_away(id) {
+            return None;
+        }
+        let now = self.runner_of(&Subject::Task(id));
+        RunnerId::ALL.into_iter().find(|runner| Some(*runner) != now)
+    }
+
+    /// True if task `id`'s session is at work or held outside ottospace's drawer: a terminal of
+    /// the user's, one of our panes, a process holding it. One writer at a time.
+    fn session_away(&self, id: crate::tasks::TaskId) -> bool {
+        let Some(link) = self.tasks.get(id).and_then(|task| task.session.as_ref()) else { return false };
+        let ours = self.agent_runs(&Subject::Task(id));
+        let found = self.facts(&link.runner, &link.id).flatten();
+        let away = link.state == Some(State::Running) || found.is_some_and(|s| self.in_use(s));
+        self.pane_runs(&link.runner, &link.id) || (away && !ours)
+    }
+
+    /// The user's Continue: the task is the next runner's from now on. A running agent ends first,
+    /// as for a switch of view (`chat_restart`): one writer at a time.
+    pub(crate) fn handoff_continue(&mut self, id: crate::tasks::TaskId, effects: &mut Vec<Effect>) {
+        let Some(next) = self.handoff_next(id) else { return };
+        self.tasks.set_persona(id, None);
+        self.tasks.set_agent(id, next.spec().name.to_string());
+        self.continuing.retain(|task| *task != id);
+        self.continuing.push(id);
+        let subject = Subject::Task(id);
+        // A model picked mid-turn is the outgoing runner's: it must not tag the task back.
+        if let Some(chat) = self.chat_mut(&subject) {
+            chat.model_next = None;
+        }
+        if !self.agent_runs(&subject) {
+            return self.continue_start(id, effects);
+        }
+        if !self.switching.contains(&subject) {
+            self.switching.push(subject.clone());
+            effects.push(Effect::StopAgent { task: subject });
+        }
+    }
+
+    /// A continued task's new session: the last runner's is followed no more.
+    fn continue_start(&mut self, id: crate::tasks::TaskId, effects: &mut Vec<Effect>) {
+        self.tasks.unlink(id);
+        let subject = Subject::Task(id);
+        if let Some(start) = self.agent_start(&subject) {
+            let brief = self.tasks.get(id).and_then(|task| task.materials_dir().map(str::to_string));
+            self.launch(subject, start, brief, effects);
+        }
+        self.continuing.retain(|task| *task != id);
     }
 
     /// The runner a conversation's agent is or would be: its session's, else its `@agent`'s.
@@ -391,9 +450,15 @@ impl Model {
             Subject::Session { runner, .. } => RunnerId::named(runner),
             Subject::Task(id) => {
                 let task = self.tasks.get(*id)?;
+                // An agent started and not linked yet: its own, though the default changed since.
+                let started = self.starting.iter().filter(|(of, _)| of == subject).find_map(|(_, runner)| *runner);
+                let started =
+                    started.or_else(|| self.seeking.iter().find(|seek| seek.task == *id).map(|seek| seek.runner));
                 match &task.session {
                     Some(link) => RunnerId::named(&link.runner),
-                    None => self.agent(task.agent.as_deref().unwrap_or(self.default_agent())).runner,
+                    None => {
+                        started.or_else(|| self.agent(task.agent.as_deref().unwrap_or(self.default_agent())).runner)
+                    }
                 }
             }
         }
@@ -472,6 +537,45 @@ impl Model {
         self.limit_stopped(subject) && self.runner_of(subject).is_some_and(|r| self.account_switch.contains_key(&r))
     }
 
+    /// "Resume at …" under a turn its account's limit refused (`limit_stopped`): when the refusing
+    /// window resets, by the last reading. Not while a resume waits.
+    pub fn resume_offered(&self, subject: &Subject) -> Option<u64> {
+        let chat = self.chat(subject).filter(|chat| chat.resume_at.is_none())?;
+        chat.transcript.limit_resets.filter(|_| self.limit_stopped(subject))
+    }
+
+    /// The time a resume the user chose sends `continue`, while it still waits.
+    pub fn resuming(&self, subject: &Subject) -> Option<u64> {
+        self.chat(subject)?.resume_at.filter(|_| self.limit_stopped(subject))
+    }
+
+    /// When the first resume the user chose is due (`resume_tick`).
+    pub(super) fn resume_next(&self) -> Option<u64> {
+        self.chats.iter().filter_map(|chat| chat.resume_at).min()
+    }
+
+    /// Each resume whose time came: its agent is sent `continue`, as `System` (the user's click is
+    /// its arm, `docs/ai/later.md`), only if the limit still stops it (nothing said since, its
+    /// agent still here and idle). Else it is dropped.
+    pub(super) fn resume_tick(&mut self, now: u64, effects: &mut Vec<Effect>) {
+        let due: Vec<Subject> = self
+            .chats
+            .iter()
+            .filter(|chat| chat.resume_at.is_some_and(|at| at <= now))
+            .map(|chat| chat.subject.clone())
+            .collect();
+        for subject in due {
+            let stopped = self.limit_stopped(&subject);
+            let Some(chat) = self.chat_mut(&subject) else { continue };
+            chat.resume_at = None;
+            if stopped {
+                chat.transcript.send_with(RESUME, Vec::new(), now);
+                effects.push(sent(&subject, RESUME.into(), Vec::new()));
+                self.chat_state(&subject);
+            }
+        }
+    }
+
     /// The limit stopped it, and no `account_switch` names its runner: the line says how to switch.
     pub fn restart_unset(&self, subject: &Subject) -> bool {
         self.limit_stopped(subject) && self.runner_of(subject).is_some_and(|r| !self.account_switch.contains_key(&r))
@@ -511,6 +615,10 @@ impl Model {
     /// before, if it had one), and the message that waited on it is sent. `resumed`: its
     /// session was gone on with.
     pub(super) fn chat_started(&mut self, subject: &Subject, resumed: bool, effects: &mut Vec<Effect>) {
+        // A new process, perhaps another account (`TalkRestart`): the last one's reading is not its.
+        if let Some(chat) = self.chat_mut(subject) {
+            chat.transcript.limit_resets = None;
+        }
         if self.talk_view(subject) != View::Native {
             // In a terminal now: a message that waited is not typed into its TUI; it goes back.
             if let Some(chat) = self.chat_mut(subject) {
@@ -930,6 +1038,9 @@ impl Model {
         if self.agent_runs(&subject) {
             return;
         }
+        if let Some(id) = subject.task().filter(|id| self.continuing.contains(id)) {
+            return self.continue_start(id, effects);
+        }
         if let Some((start @ agents::Start::Resume { .. }, cwd)) = self.agent_start(&subject) {
             self.starting.push((subject.clone(), None));
             effects.push(self.start_effect(subject, start, cwd, None));
@@ -1086,10 +1197,17 @@ impl Model {
     pub fn take_over_ready(&self, subject: &Subject) -> bool {
         let idle =
             self.session_of(subject).and_then(|(r, i)| self.facts(&r, &i).flatten()).is_some_and(|s| !self.in_use(s));
-        // Not listed nor read (the Tasks section closed): the click reads it first.
-        let idle = idle || self.session_unread(subject);
+        // Not listed nor read (the Tasks section closed): the click reads it first. Held by an
+        // earlier ottospace's agent: the click stops it first (`StrayStop`).
+        let idle = idle || self.session_unread(subject) || self.stray(subject).is_some();
         let can = self.runner_of(subject).is_some_and(|r| r.spec().attach.take_over_when_idle == Support::Yes);
         can && idle && !self.agent_runs(subject) && !self.history_inspects(subject)
+    }
+
+    /// True if an agent an earlier ottospace left running holds the session (`sessions::Stray`).
+    pub fn stray(&self, subject: &Subject) -> Option<&crate::sessions::Stray> {
+        let (runner, id) = self.session_of(subject)?;
+        self.strays.iter().find(|s| (&s.runner, &s.id) == (&runner, &id))
     }
 
     /// The views the user picked for tasks' conversations, for the layout file.
@@ -1255,8 +1373,14 @@ impl Model {
                     },
                     now,
                 );
+                let proof = !question.proof.is_empty();
                 if let Some(form) = t.form_mut() {
                     form.panes = question.panes;
+                    form.proof = question.proof;
+                }
+                // Its pieces as they are now: a copy gone or code changed since the last look.
+                if proof {
+                    self.evidence_check(id, effects);
                 }
                 self.chat_state(&subject);
             }
@@ -1294,6 +1418,10 @@ impl Model {
                     )
                 });
                 let front = chat.transcript.cards.front().map(|card| card.ticket);
+                // A turn started (the user's, a queue's): a resume chosen before it is spent.
+                if events.iter().any(|event| matches!(event, Event::TurnStarted)) {
+                    chat.resume_at = None;
+                }
                 // A turn's end switches a model picked mid-turn, also with the next turn's start in the batch.
                 let ended = events.iter().any(|event| matches!(event, Event::TurnFinished { .. }));
                 for event in events {
@@ -1590,10 +1718,23 @@ impl Model {
             }
             // The view's switch, to the same view: its process ends, then its session goes on.
             // Marked stopping as `TaskStop` is: a message written meanwhile goes to the new one.
+            Action::TalkResume { on } => {
+                let Some(subject) = shown else { return };
+                let at = match on {
+                    true => self.resume_offered(&subject).map(|resets| resets.saturating_add(RESUME_MARGIN_MS)),
+                    false if self.resuming(&subject).is_some() => None,
+                    false => return,
+                };
+                if let Some(chat) = self.chat_mut(&subject).filter(|_| !on || at.is_some()) {
+                    chat.resume_at = at;
+                }
+            }
             Action::TalkRestart => {
                 let Some(subject) = shown.filter(|subject| self.restart_offered(subject)) else { return };
                 if let Some(chat) = self.chat_mut(&subject) {
                     chat.transcript.stopping = true;
+                    // Another account now: no resume on this one's reset.
+                    chat.resume_at = None;
                 }
                 self.ending.push(subject.clone());
                 self.switching.push(subject.clone());
@@ -1787,6 +1928,11 @@ impl Model {
 }
 
 /// The send effect for `text` and its images: `AgentSendWith` only when there are some.
+/// What a resume after a limit sends: the CLI goes on where it stopped.
+const RESUME: &str = "continue";
+/// A resume waits this long past the window's reset: the server's clock may trail.
+pub const RESUME_MARGIN_MS: u64 = 60_000;
+
 fn sent(task: &Subject, text: String, images: Vec<Pasted>) -> Effect {
     match images.is_empty() {
         true => Effect::AgentSend { task: task.clone(), text },
@@ -2266,6 +2412,8 @@ pub(in crate::model) mod tests {
         m.update(Action::SpaceClick { index: other.unwrap() });
         assert_eq!(open(&m), Some((two.clone(), false, false)));
         // Under the user's keys in the chat a client's click on another space waits, as its select.
+        // The box its empty place opened put aside first.
+        m.update(Action::ComposeEscape);
         m.update(Action::SpaceClick { index: other.unwrap() });
         assert_eq!(open(&m), Some((two, true, true)));
         let theirs = Action::SpaceClick { index: at };
@@ -3114,6 +3262,167 @@ pub(in crate::model) mod tests {
     }
 
     #[test]
+    fn a_handoff_continues_with_the_other_runner_on_the_users_word_alone() {
+        use crate::{agents, handoff::Given, runner::RunnerId};
+        let mut m = two_live();
+        let (one, two) = (first(&m), second(&m));
+        let id = two.task().unwrap();
+        assert_eq!(m.handoff_next(id), None, "no handoff: nothing to continue");
+        let given = Given { summary: "tests pass".into(), open: vec!["docs".into()], ..Given::default() };
+        m.update(Action::TaskHandoff { id, given: Box::new(given), at: 1 }.sent_by(Origin::Socket));
+        assert_eq!(m.handoff_next(id), Some(RunnerId::Codex));
+        assert_eq!(m.update(Action::HandoffContinue { id }.sent_by(Origin::Socket)), [], "a client's: refused");
+        // Its agent runs: it ends first, one writer at a time; then the next runner starts.
+        assert_eq!(m.update(Action::HandoffContinue { id }), [Effect::StopAgent { task: two.clone() }]);
+        let effects = m.update(Action::AgentExited { task: two.clone() }.sent_by(Origin::System));
+        let new = effects.iter().find_map(|effect| match effect {
+            Effect::StartAgent { start: agents::Start::New(launch), .. } => Some(launch),
+            _ => None,
+        });
+        let launch = new.unwrap_or_else(|| panic!("{effects:?}"));
+        assert_eq!(launch.runner, RunnerId::Codex);
+        let body = launch.body.as_deref().unwrap();
+        let fenced = "<handoff>\nSummary: tests pass\nOpen:\n- docs\n</handoff>";
+        assert!(body.contains(fenced) && body.contains(crate::handoff::WARNING), "{body}");
+        // Its runner before its session is known, though the default is another.
+        assert_eq!(m.runner_of(&two), Some(RunnerId::Codex));
+        m.update(Action::AgentStarted { task: two.clone(), session: None, at: 2 }.sent_by(Origin::System));
+        assert_eq!(m.runner_of(&two), Some(RunnerId::Codex));
+        assert!(m.continuing.is_empty(), "the next start is its own session's");
+        assert_eq!(m.runner_of(&one), Some(RunnerId::Claude), "another task's is untouched");
+        // Idle: Continue starts the next at once, and back.
+        m.update(Action::TaskStop { id: two.clone() });
+        m.update(Action::AgentExited { task: two.clone() }.sent_by(Origin::System));
+        assert_eq!(m.handoff_next(id), Some(RunnerId::Claude));
+        let effects = m.update(Action::HandoffContinue { id });
+        assert!(
+            effects.iter().any(|effect| matches!(effect,
+                Effect::StartAgent { start: agents::Start::New(launch), .. } if launch.runner == RunnerId::Claude)),
+            "{effects:?}"
+        );
+    }
+
+    #[test]
+    fn a_continue_leaves_a_live_session_alone_and_a_stop_takes_it_back() {
+        use crate::{handoff::Given, sessions::Link, tasks::State};
+        let mut m = two_live();
+        let two = second(&m);
+        let id = two.task().unwrap();
+        let given = Given { summary: "tests pass".into(), ..Given::default() };
+        m.update(Action::TaskHandoff { id, given: Box::new(given), at: 1 }.sent_by(Origin::Socket));
+        // A model picked mid-turn is the outgoing runner's: it never tags the task back.
+        m.chat_mut(&two).unwrap().model_next = Some("claude-haiku-5-5".into());
+        m.update(Action::HandoffContinue { id });
+        assert!(m.chat(&two).unwrap().model_next.is_none());
+        // Stopped before it exited: no switch, and nothing left armed for a later one.
+        m.update(Action::TaskStop { id: two.clone() });
+        assert!(m.continuing.is_empty());
+        let effects = m.update(Action::AgentExited { task: two.clone() }.sent_by(Origin::System));
+        assert!(!effects.iter().any(|effect| matches!(effect, Effect::StartAgent { .. })), "{effects:?}");
+        // Its session at work in a terminal of the user's: no Continue, one writer at a time.
+        m.tasks.link(id, Link { runner: "claude".into(), id: "s1".into(), state: Some(State::Running) });
+        assert_eq!(m.handoff_next(id), None);
+        assert!(m.update(Action::HandoffContinue { id }).is_empty());
+    }
+
+    #[test]
+    fn a_handoff_card_comes_folded_and_only_the_users_click_opens_it() {
+        use crate::handoff::Given;
+        let mut m = two_live();
+        let (one, two) = (first(&m).task().unwrap(), second(&m).task().unwrap());
+        m.update(Action::HandoffFold { id: two });
+        assert!(m.handoffs_open.is_empty(), "no card: nothing to open");
+        let given = Given { summary: "tests pass".into(), files: vec!["src/a.rs".into()], ..Given::default() };
+        let now = m.now();
+        m.update(Action::TaskHandoff { id: two, given: Box::new(given), at: now }.sent_by(Origin::Socket));
+        let card = crate::chat_page::handoff(&m, two).unwrap();
+        assert_eq!(
+            (card.open, card.when.as_str(), card.files.as_slice()),
+            (false, "now", ["src/a.rs".to_string()].as_slice())
+        );
+        assert!(crate::chat_page::handoff(&m, one).is_none());
+        m.update(Action::HandoffFold { id: two }.sent_by(Origin::Socket));
+        assert_eq!(m.refusal(&Action::HandoffFold { id: two }, Origin::Socket), Some(crate::handoff::USERS_ALONE));
+        assert!(!crate::chat_page::handoff(&m, two).unwrap().open, "a client's click opens nothing");
+        m.update(Action::HandoffFold { id: two });
+        assert!(crate::chat_page::handoff(&m, two).unwrap().open);
+        m.update(Action::HandoffFold { id: two });
+        assert!(!crate::chat_page::handoff(&m, two).unwrap().open);
+        // Opened, then replaced: the new one comes folded; an older one says how long ago.
+        m.update(Action::HandoffFold { id: two });
+        let given = Given { summary: "docs left".into(), ..Given::default() };
+        m.update(Action::TaskHandoff { id: two, given: Box::new(given), at: now }.sent_by(Origin::Socket));
+        m.update(Action::Tick { now: now + 2 * 3_600_000 }.sent_by(Origin::System));
+        let card = crate::chat_page::handoff(&m, two).unwrap();
+        assert_eq!((card.open, card.when.as_str(), card.replaced), (false, "2h ago", 1));
+    }
+
+    /// `task_decision`'s `proof`: up to two pieces the task kept, drawn on its card, a before
+    /// and its after one tile; old or gone said on the tile, a gone copy not opened.
+    #[test]
+    fn a_task_decision_carries_the_proof_it_names() {
+        use crate::ask::task_question;
+        use crate::evidence::{Kind, Proof, Role};
+        let mut m = two_live();
+        let two = second(&m);
+        let id = two.task().unwrap();
+        let piece = |kind, subject: &str, role| Proof {
+            task: id,
+            n: 0,
+            kind,
+            summary: format!("the {subject}"),
+            name: format!("{subject}.{}", if kind == Kind::Html { "html" } else { "png" }),
+            file: format!("{subject}"),
+            commit: Some("abc".into()),
+            dirty: false,
+            tree: Some("t1".into()),
+            at: 5,
+            created: None,
+            subject: Some(subject.into()),
+            role,
+            verdict: None,
+            text: None,
+        };
+        for p in [
+            piece(Kind::Screenshot, "chart", Some(Role::Before)),
+            piece(Kind::Html, "paths", None),
+            piece(Kind::Screenshot, "chart", Some(Role::After)),
+        ] {
+            m.update(Action::EvidenceAdd { proof: Box::new(p) }.sent_by(Origin::Socket));
+        }
+        let q =
+            || task_question("Honor Retry-After?", "They differ", "Honor it", vec!["Yes".into(), "No".into()], false);
+        let asked = |m: &Model, proof: Vec<u32>| m.proof_question(id, q().unwrap(), proof).map(|q| q.proof);
+        assert_eq!(asked(&m, vec![1, 2, 3]), Err("proof: 3 named, at most 2".into()));
+        assert_eq!(asked(&m, vec![2, 2]), Err("proof: piece 2 named twice".into()));
+        assert!(asked(&m, vec![9]).unwrap_err().contains("piece 9"));
+        assert_eq!(asked(&m, vec![]), Ok(vec![]), "none: the card as before");
+        events(&mut m, &two, vec![Event::TurnStarted]);
+        let question = m.proof_question(id, q().unwrap(), vec![2, 1]).unwrap();
+        let effects =
+            m.update(Action::TaskDecision { id, ticket: 1, question: Box::new(question) }.sent_by(Origin::Socket));
+        assert!(effects.iter().any(|e| matches!(e, Effect::CheckEvidence { .. })), "its pieces looked at again");
+        let shelf = crate::chat_page::card_shelf(&m, id).expect("its proof");
+        let tiles: Vec<_> = shelf.tiles.iter().map(|t| (t.n, t.before, t.old, t.gone)).collect();
+        assert_eq!(tiles, [(2, None, false, false), (3, Some(1), false, false)], "the before named: its after's tile");
+        assert_eq!(shelf.glyphs, "▤ ◧");
+        // Code changed since: the page is old; a before always counts as current, its after not.
+        let check = |m: &mut Model, tree: &str, gone: Vec<u32>| {
+            let check = m.evidence.checks;
+            m.update(Action::EvidenceChecked { task: id, check, tree: Some(tree.into()), gone }.sent_by(Origin::System))
+        };
+        check(&mut m, "t2", vec![]);
+        let old: Vec<_> = crate::chat_page::card_shelf(&m, id).unwrap().tiles.iter().map(|t| t.old).collect();
+        assert_eq!(old, [true, true]);
+        check(&mut m, "t1", vec![1]);
+        let gone: Vec<_> = crate::chat_page::card_shelf(&m, id).unwrap().tiles.iter().map(|t| t.gone).collect();
+        assert_eq!(gone, [false, true], "the pair's before, named, gone");
+        let said: Vec<_> = crate::chat_page::card_shelf(&m, id).unwrap().tiles.iter().map(|t| t.said.clone()).collect();
+        assert_eq!(said, [None, Some("its copy is gone".into())]);
+        assert!(m.proof_question(id, q().unwrap(), vec![1]).is_err(), "a gone copy is no proof");
+    }
+
+    #[test]
     fn task_decision_waits_once_for_the_user_without_switching_chats() {
         use crate::ask::{Act, task_question};
         let mut m = two_live();
@@ -3681,6 +3990,66 @@ pub(in crate::model) mod tests {
         typed(&mut m, "go on");
         m.update(Action::TalkSend);
         assert!(!m.restart_offered(&one), "said since");
+    }
+
+    /// A turn its limit refused, the reset known: Resume, the user's alone, sends `continue` a minute
+    /// after the reset, once, as the system. Cancel, a message of the user's or another account
+    /// drops it; with no reading, none is offered.
+    #[test]
+    fn a_turn_failed_on_its_limit_resumes_after_the_reset() {
+        let mut m = two_live();
+        let one = first(&m);
+        let link = crate::sessions::Link {
+            runner: "claude".into(),
+            id: "8f14e45f-ceea-467f-a8d3-0242ac130003".into(),
+            state: None,
+        };
+        m.tasks.link(one.task().unwrap_or_default(), link);
+        let fail = || Event::TurnFinished { outcome: Outcome::Failed { kind: "rate_limit".into() } };
+        let tick = |m: &mut Model, now: u64| m.update(Action::Tick { now }.sent_by(Origin::System));
+        let continued = |effects: &[Effect]| {
+            effects.iter().filter(|e| matches!(e, Effect::AgentSend { text, .. } if text == "continue")).count()
+        };
+        events(&mut m, &one, vec![fail()]);
+        assert_eq!(m.resume_offered(&one), None, "no reading: no time to resume at");
+        events(&mut m, &one, vec![Event::Limit { resets: Some(1_000_000) }, fail()]);
+        assert_eq!(m.resume_offered(&one), Some(1_000_000));
+        m.update(Action::TalkResume { on: true }.sent_by(Origin::Socket));
+        assert_eq!(m.resuming(&one), None, "the user's alone");
+        m.update(Action::TalkResume { on: true });
+        assert_eq!((m.resuming(&one), m.resume_offered(&one)), (Some(1_060_000), None));
+        m.update(Action::TalkResume { on: false });
+        assert_eq!((m.resuming(&one), m.resume_offered(&one)), (None, Some(1_000_000)), "cancelled");
+        m.update(Action::TalkResume { on: true });
+        assert_eq!(continued(&tick(&mut m, 1_059_999)), 0, "not yet");
+        assert!(m.due(1_060_000) && m.next_due().is_some_and(|at| at <= 1_060_000), "the shell's clock wakes for it");
+        let read = m.update(Action::Tick { now: 1_060_000 }.sent_by(Origin::Socket));
+        assert_eq!(continued(&read), 0, "a client's tick sends nothing");
+        assert_eq!(continued(&tick(&mut m, 1_060_000)), 1);
+        assert_eq!(continued(&tick(&mut m, 1_070_000)), 0, "once");
+        assert_eq!(m.resuming(&one), None);
+        // Limited again with no reading of its own: the old one's reset is not offered.
+        events(&mut m, &one, vec![Event::TurnStarted, fail()]);
+        assert_eq!(m.resume_offered(&one), None, "the last limit's reading");
+        // Limited again; the user writes before the reset: their message goes, the resume does not.
+        events(&mut m, &one, vec![Event::TurnStarted, Event::Limit { resets: Some(2_000_000) }, fail()]);
+        m.update(Action::TalkResume { on: true });
+        assert!(m.resuming(&one).is_some());
+        typed(&mut m, "go on");
+        m.update(Action::TalkSend);
+        assert_eq!(continued(&tick(&mut m, 2_100_000)), 0, "said since");
+        // Limited again; another account: no resume on this one's reset.
+        events(&mut m, &one, vec![Event::TurnStarted, Event::Limit { resets: Some(3_000_000) }, fail()]);
+        m.account_switch.insert(crate::runner::RunnerId::Claude, "ja".into());
+        m.update(Action::TalkResume { on: true });
+        assert!(m.resuming(&one).is_some());
+        m.update(Action::TalkRestart);
+        assert_eq!(m.resuming(&one), None);
+        // The new process, perhaps another account: the old reading is not its.
+        m.update(Action::AgentExited { task: one.clone() }.sent_by(Origin::System));
+        m.update(Action::AgentStarted { task: one.clone(), session: None, at: 3 }.sent_by(Origin::System));
+        events(&mut m, &one, vec![Event::TurnStarted, fail()]);
+        assert_eq!(m.resume_offered(&one), None);
     }
 
     /// A message written while Restart's process ends is the new process's, sent once.

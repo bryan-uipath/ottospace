@@ -1,6 +1,6 @@
-# Changes (`changes` flag): a stacked pull request, main › #683 › #684 › #685 (checked out) › #686,
+# Changes: a stacked pull request, main › #683 › #684 › #685 (checked out) › #686,
 # from a stand-in gh. Its heading's base button (`vs #684 ▾`) and the strip; `b`'s menu; the whole stack.
-{"env": {"OTTOSPACE_FEATURES": "changes", "OTTOSPACE_GH": "{ROOT}/gh"}}
+{"env": {"OTTOSPACE_GH": "{ROOT}/gh"}}
 {"write": "repos/notes/src/lib.rs", "text": "pub mod store;\n"}
 {"write": "repos/notes/README.md", "text": "# Notes\n"}
 {"write": "repos/notes/Cargo.lock", "text": "# made up\nversion = 3\n"}

@@ -398,7 +398,7 @@ impl Model {
                 let task = self.space_task(of);
                 let book = self.workbooks.bound_to(*id).filter(|_| self.members(of).len() > 1 || task.is_none());
                 let name = book.and_then(|book| self.workbooks.get(book)).map(|book| book.name.clone());
-                let named = self.features.on(crate::features::Feature::TaskNames);
+                let named = self.briefing.names;
                 let title = task.and_then(|id| self.tasks.get(id)).map(|task| task.shown_name(named).to_string());
                 name.or(title).unwrap_or_else(|| NO_TASK.into())
             }
@@ -660,6 +660,7 @@ impl Model {
             .flatten()
             .collect();
         running.retain(|r| panes.contains(&r.pane));
+        running.extend(self.unsaved_rows(&panes));
         if running.is_empty() {
             return self.hide_space(place, effects);
         }

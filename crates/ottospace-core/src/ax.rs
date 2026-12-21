@@ -63,8 +63,8 @@ pub struct Node {
     pub focused: bool,
     #[serde(default, skip_serializing)]
     pub settable: bool,
-    /// A web page's node, the id an act names it by (`web_click`): DevTools' `backendDOMNodeId`.
-    /// None in an app's tree.
+    /// The id an act names the node by: a web page's (`web_click`), DevTools' `backendDOMNodeId`;
+    /// an app's control (`app_press`, `app_set`), `agent_mode::app_refs`'s.
     #[serde(default, rename = "ref", skip_serializing_if = "Option::is_none")]
     pub reference: Option<u64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

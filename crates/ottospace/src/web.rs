@@ -110,7 +110,7 @@ impl Pages {
 
     pub(crate) fn sync(
         &mut self,
-        _panes: Vec<(PaneId, &str, Option<&str>, bool, bool)>,
+        _panes: Vec<(PaneId, &str, Option<&str>, bool, bool, bool)>,
         _tools: Vec<Tools>,
         _local: Vec<Local>,
     ) {
@@ -148,6 +148,8 @@ impl Pages {
 
     pub(crate) fn load(&self, _pane: PaneId, _url: &str) {}
 
+    pub(crate) fn asked(&self, _pane: PaneId, _url: &str) {}
+
     pub(crate) fn go(&self, _pane: PaneId, _step: ottospace_core::model::web::WebStep) {}
 
     pub(crate) fn history(&self, _pane: PaneId) -> (bool, bool) {
@@ -164,6 +166,22 @@ impl Pages {
 
     pub(crate) fn hidden(&self, _pane: PaneId) -> bool {
         false
+    }
+
+    pub(crate) fn latest(&self, _pane: PaneId) -> Option<(core_video::pixel_buffer::CVPixelBuffer, u64)> {
+        None
+    }
+
+    pub(crate) fn inspected(&self, _pane: PaneId) -> bool {
+        false
+    }
+
+    pub(crate) fn listen(&mut self, _pane: PaneId) -> Result<i32, &'static str> {
+        Err("no page open in this pane: it opens once on show")
+    }
+
+    pub(crate) fn heard(&self, _browser: i32) -> Vec<(String, serde_json::Value)> {
+        Vec::new()
     }
 
     pub(crate) fn body(&self, _pane: PaneId, url: &str) -> AnyElement {
@@ -407,6 +425,9 @@ mod cef_pages {
 
     /// What a page's render handler writes and its pane reads; both on the main thread.
     struct Frame {
+        /// The address its pane was last sent to (the user's, `web_go`'s, `web_open`'s): a certificate
+        /// error there, on this Mac, passes (`ax_web::certificate_passes`).
+        asked: Option<String>,
         /// The pane's size in points, as `view_rect` tells Chromium.
         size: (i32, i32),
         /// Its top-left in the window: a pointer's place is from there.
@@ -434,6 +455,11 @@ mod cef_pages {
         painted: Option<std::time::Instant>,
         /// Its paints so far, and whether it is the conversation's page (`chat_trace`).
         seq: u64,
+        /// `surface` is our copy (`Copier`), not Chromium's own, reused once its paint returns.
+        copied: bool,
+        /// The paints so far when its main frame last committed a web address (http, https): a
+        /// recording takes only paints after it, never a local file's left on show. None: not on one.
+        web_since: Option<u64>,
         chat: bool,
         /// The conversation's page draws on the app's begin frames (`pace`): those still to send,
         /// one a refresh, while a change settles; something on it moves (its own word); the refresh the
@@ -931,11 +957,14 @@ mod cef_pages {
                 if popup && self.painter.frame.borrow().popup.is_none() {
                     return;
                 }
-                let buffer = Some(COPIER.with_borrow_mut(|copier| copier.copy(&wrapped)).unwrap_or(wrapped));
+                let copy = COPIER.with_borrow_mut(|copier| copier.copy(&wrapped));
+                let copied = copy.is_some();
+                let buffer = Some(copy.unwrap_or(wrapped));
                 let mut frame = self.painter.frame.borrow_mut();
                 match (popup, frame.popup.as_mut()) {
                     (false, _) => {
                         (frame.surface, frame.painted) = (buffer, Some(std::time::Instant::now()));
+                        frame.copied = copied;
                         crate::freeze::stamp(&crate::freeze::PAGE_PAINT);
                     }
                     (true, Some(shown)) => shown.1 = buffer,
@@ -1179,7 +1208,12 @@ mod cef_pages {
                 if let (Some(frame), Some(url)) = (frame, url)
                     && frame.is_main() != 0
                 {
-                    self.painter.frame.borrow_mut().went = Some(url.to_string());
+                    let url = url.to_string();
+                    let mut painted = self.painter.frame.borrow_mut();
+                    let web = url.starts_with("https://") || url.starts_with("http://");
+                    painted.web_since = web.then_some(painted.seq);
+                    painted.went = Some(url);
+                    drop(painted);
                     super::PAINTED.ring();
                 }
             }
@@ -1338,6 +1372,8 @@ mod cef_pages {
     thread_local! {
         /// The DevTools answers awaited, by message id: each to its asker.
         static ASKED: RefCell<HashMap<i32, std::sync::mpsc::Sender<Option<Vec<u8>>>>> = RefCell::new(HashMap::new());
+        /// The DevTools events heard for a `web_console` read, by browser: from `listen` to `heard`.
+        static HEARD: RefCell<HashMap<i32, Vec<(String, serde_json::Value)>>> = RefCell::new(HashMap::new());
     }
 
     /// The next DevTools message's id.
@@ -1358,6 +1394,28 @@ mod cef_pages {
                     let _ = asker.send((success != 0).then(|| result.unwrap_or_default().to_vec()));
                 }
             }
+
+            // Kept only while a read listens to this page.
+            fn on_dev_tools_event(&self, browser: Option<&mut Browser>, method: Option<&CefString>, params: Option<&[u8]>) {
+                let Some(id) = browser.map(|browser| browser.identifier()) else { return };
+                if !HEARD.with_borrow(|heard| heard.contains_key(&id)) {
+                    return;
+                }
+                let method = method.map(|method| method.to_string()).unwrap_or_default();
+                let params = params.and_then(|params| serde_json::from_slice(params).ok()).unwrap_or_default();
+                // Only an error or warning is kept; a page logging without end keeps its last ones.
+                let event = (method, params);
+                if ottospace_core::ax_web::console(std::slice::from_ref(&event)).is_empty() {
+                    return;
+                }
+                HEARD.with_borrow_mut(|heard| {
+                    let Some(events) = heard.get_mut(&id) else { return };
+                    if events.len() >= 1000 {
+                        events.remove(0);
+                    }
+                    events.push(event);
+                });
+            }
         }
     }
 
@@ -1368,7 +1426,7 @@ mod cef_pages {
     /// paused new frames and workers, the element picker, throttling, blocking, a device's size.
     /// Sent as its pane closes and as it connects again (reloaded: its `enable`s must count again).
     /// Agent mode's asks need none of it on.
-    const LEFT_ON: [(&str, &str); 14] = [
+    const LEFT_ON: [(&str, &str); 15] = [
         ("Debugger.disable", "{}"),
         ("Target.setAutoAttach", r#"{"autoAttach":false,"waitForDebuggerOnStart":false,"flatten":true}"#),
         ("Overlay.setInspectMode", r#"{"mode":"none","highlightConfig":{}}"#),
@@ -1386,6 +1444,7 @@ mod cef_pages {
         ("CSS.disable", "{}"),
         ("DOM.disable", "{}"),
         ("Runtime.disable", "{}"),
+        ("Log.disable", "{}"),
     ];
 
     /// `LEFT_ON` to the page `host` holds.
@@ -1538,6 +1597,36 @@ mod cef_pages {
         }
     }
 
+    wrap_request_handler! {
+        struct Certs { painter: Painter }
+
+        impl RequestHandler {
+            // A dev server's own certificate (self-signed, `vite --https`) on this Mac passes where the
+            // pane was sent, or from a page there (`ax_web::certificate_passes`); else refused.
+            fn on_certificate_error(
+                &self,
+                browser: Option<&mut Browser>,
+                _cert_error: Errorcode,
+                request_url: Option<&CefString>,
+                _ssl_info: Option<&mut Sslinfo>,
+                callback: Option<&mut Callback>,
+            ) -> ::std::os::raw::c_int {
+                let url = request_url.map(CefString::to_string).unwrap_or_default();
+                // The page it leaves: not yet the new one, which waits on this answer.
+                let from = browser.and_then(|browser| browser.main_frame()).map(|frame| CefString::from(&frame.url()).to_string());
+                let asked = self.painter.frame.borrow().asked.clone();
+                let passes = ottospace_core::ax_web::certificate_passes(&url, asked.as_deref(), from.as_deref());
+                match callback.filter(|_| passes) {
+                    Some(callback) => {
+                        callback.cont();
+                        1
+                    }
+                    None => 0,
+                }
+            }
+        }
+    }
+
     wrap_client! {
         struct PageClient {
             render_handler: RenderHandler,
@@ -1646,14 +1735,15 @@ mod cef_pages {
             matches!(self, Pages::Running(_))
         }
 
-        /// A page for each web pane in `panes` (pane, url, profile, on show, focused); the page of
+        /// A page for each web pane in `panes` (pane, url, profile, loads unseen: a task's agent opened
+        /// it, on show, focused); the page of
         /// a pane gone is closed, and one not on show is hidden: Chromium paints nothing for it
         /// meanwhile. The focused one's page has the keyboard: its caret blinks, its fields take
         /// keys. A pane whose profile changed has its page closed, and opened again in that one.
         /// Each of `tools` gets its page's DevTools once both are open, and loses them with it.
         pub(crate) fn sync(
             &mut self,
-            panes: Vec<(PaneId, &str, Option<&str>, bool, bool)>,
+            panes: Vec<(PaneId, &str, Option<&str>, bool, bool, bool)>,
             tools: Vec<super::Tools>,
             local: Vec<super::Local>,
         ) {
@@ -1684,13 +1774,14 @@ mod cef_pages {
             {
                 served.retain(|url, _| pages.values().any(|page| page.local.as_ref() == Some(url)));
             }
-            for (pane, url, profile, shown, _) in &panes {
+            for (pane, url, profile, unseen, shown, _) in &panes {
                 // None for a pane with no address yet (⌘B's): its first address opens it. A page
                 // made blank and sent somewhere after held Chromium's shutdown up for seconds.
-                // Only once on show: a restored tab not looked at contacts no site.
+                // Only once on show: a restored tab not looked at contacts no site. A task's agent's
+                // `web_open` loads at once: it asked for that page.
                 if !pages.contains_key(pane)
                     && !url.is_empty()
-                    && *shown
+                    && (*shown || *unseen)
                     && let Some(page) = open(url, *profile, false)
                 {
                     pages.insert(*pane, page);
@@ -2148,9 +2239,20 @@ mod cef_pages {
     impl Pages {
         /// Pane `pane`'s page goes to `url` (the user's address).
         pub(crate) fn load(&self, pane: PaneId, url: &str) {
+            self.asked(pane, url);
             let Pages::Running(pages) = self else { return };
             if let Some(frame) = pages.get(&pane).and_then(|page| page.browser.main_frame()) {
                 frame.load_url(Some(&url.into()));
+            }
+        }
+
+        /// Pane `pane` is sent to `url` (the user's address, a task's `web_go`): a certificate error
+        /// there, on this Mac, passes (`ax_web::certificate_passes`).
+        pub(crate) fn asked(&self, pane: PaneId, url: &str) {
+            if let Pages::Running(pages) = self
+                && let Some(page) = pages.get(&pane)
+            {
+                page.frame.borrow_mut().asked = Some(url.to_string());
             }
         }
 
@@ -2275,6 +2377,46 @@ mod cef_pages {
         pub(crate) fn hidden(&self, pane: PaneId) -> bool {
             let Pages::Running(pages) = self else { return false };
             pages.get(&pane).is_some_and(|page| page.hidden)
+        }
+
+        /// Pane `pane`'s page's newest frame (our copy of Chromium's paint, never the screen), and its
+        /// paints so far: a recording takes a frame when they move. None while it is Chromium's own
+        /// (no copy: reused under the writer) or painted before a web address committed.
+        pub(crate) fn latest(&self, pane: PaneId) -> Option<(CVPixelBuffer, u64)> {
+            let Pages::Running(pages) = self else { return None };
+            let frame = pages.get(&pane)?.frame.borrow();
+            let web = frame.web_since.is_some_and(|since| frame.seq > since);
+            Some((frame.surface.clone().filter(|_| frame.copied && web)?, frame.seq))
+        }
+
+        /// Whether the user's DevTools inspect pane `pane`'s page: they share its one DevTools session.
+        pub(crate) fn inspected(&self, pane: PaneId) -> bool {
+            let Pages::Running(pages) = self else { return false };
+            let Some(id) = pages.get(&pane).map(|page| page.browser.identifier()) else { return false };
+            pages.values().any(|page| page.inspects == Some(id))
+        }
+
+        /// From now, pane `pane`'s page's console events are kept, for `heard`: its browser's id.
+        pub(crate) fn listen(&mut self, pane: PaneId) -> Result<i32, &'static str> {
+            const NONE: &str = "no page open in this pane: it opens once on show";
+            let Pages::Running(pages) = self else { return Err(NONE) };
+            let Some(page) = pages.get_mut(&pane).filter(|page| page.inspects.is_none()) else { return Err(NONE) };
+            let Some(host) = page.browser.host() else { return Err(NONE) };
+            let id = page.browser.identifier();
+            if HEARD.with_borrow(|heard| heard.contains_key(&id)) {
+                return Err("a read of this page's console is still on: try again in a moment");
+            }
+            if page.tools.is_none() {
+                page.tools = host.add_dev_tools_message_observer(Some(&mut Answers::new(Host))).map(Live::new);
+            }
+            HEARD.with_borrow_mut(|heard| heard.insert(id, Vec::new()));
+            Ok(id)
+        }
+
+        /// The events kept since `listen` of browser `browser`, oldest first; none kept after, its page
+        /// open or closed.
+        pub(crate) fn heard(&self, browser: i32) -> Vec<(String, serde_json::Value)> {
+            HEARD.with_borrow_mut(|heard| heard.remove(&browser)).unwrap_or_default()
         }
 
         /// Where each page went since the last look.
@@ -2931,6 +3073,7 @@ mod cef_pages {
             Opened::Chat(url) => (false, Some((url, false)), true, true),
         };
         let frame = Rc::new(RefCell::new(Frame {
+            asked: Some(url.to_string()),
             size: (800, 600),
             origin: Point::default(),
             wheel: (0., 0.),
@@ -2944,6 +3087,8 @@ mod cef_pages {
             scale: SCALE.get(),
             surface: None,
             seq: 0,
+            copied: false,
+            web_since: None,
             chat,
             train: 0,
             moving: false,
@@ -2972,7 +3117,10 @@ mod cef_pages {
             Shapes::new(painter.clone(), chat),
             Menus::new(painter.clone()),
             Keys::new(Host),
-            local.clone().map(|(url, images)| Local::new(url, !chat, images, painter)),
+            Some(match local.clone() {
+                Some((url, images)) => Local::new(url, !chat, images, painter),
+                None => Certs::new(painter),
+            }),
         );
         // A page of ours is marked for its renderer: no WebRTC in it (`web_scheme::OURS`).
         // Unmarked, its renderer would leave WebRTC in: no page instead.

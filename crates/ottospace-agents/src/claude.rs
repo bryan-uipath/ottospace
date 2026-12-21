@@ -347,6 +347,7 @@ impl Claude {
                 };
                 emit.push(Event::TurnFinished { outcome });
             }
+            Some("rate_limit_event") => emit.push(Event::Limit { resets: limit_resets(&record["rate_limit_info"]) }),
             Some("control_request") => self.control(record, out),
             Some("control_cancel_request") => {
                 if let Some(id) = request_id(record) {
@@ -533,6 +534,22 @@ fn payload(tool: &str, input: &Value, blocked: &Value) -> (Payload, String) {
         payload.field("blocked path", path);
     }
     (payload, claim)
+}
+
+/// When the window that refuses turns resets (ms since 1970): a `unifiedWindows` entry whose
+/// `status` is not `allowed*`, else the whole info's if it is `rejected`. `resetsAt`: seconds.
+/// None while overage pays for turns (`isUsingOverage`, its status allowed).
+fn limit_resets(info: &Value) -> Option<u64> {
+    let overage =
+        info["isUsingOverage"] == true && info["overageStatus"].as_str().is_some_and(|s| s.starts_with("allowed"));
+    if overage {
+        return None;
+    }
+    let refused = |w: &Value| w["status"].as_str().is_some_and(|s| !s.starts_with("allowed"));
+    let windows = info["unifiedWindows"].as_object().into_iter().flat_map(|w| w.values());
+    let window = windows.filter(|w| refused(w)).filter_map(|w| w["resetsAt"].as_u64()).max();
+    let whole = info["resetsAt"].as_u64().filter(|_| info["status"] == "rejected");
+    window.or(whole)?.checked_mul(1000)
 }
 
 /// A record no rule reads: an `Error` if it looks like one (`is_error`, an `error` field, or
@@ -914,6 +931,34 @@ mod tests {
         assert_eq!((&reply["response"]["subtype"], &reply["response"]["request_id"]), (&json!("error"), &json!("h1")));
     }
 
+    /// A `rate_limit_event` says when the window that refuses resets; one that allows, none.
+    #[test]
+    fn a_rate_limit_event_says_when_the_refusing_window_resets() {
+        let read = |info: Value| {
+            Claude::new().read(&json!({"type": "rate_limit_event", "rate_limit_info": info}).to_string()).events
+        };
+        let windows = json!({"five_hour": {"status": "rejected", "resetsAt": 100}, "seven_day": {"status": "allowed_warning", "resetsAt": 900}});
+        assert_eq!(
+            read(json!({"status": "rejected", "resetsAt": 900, "unifiedWindows": windows})),
+            [Event::Limit { resets: Some(100_000) }]
+        );
+        assert_eq!(
+            read(json!({"status": "rejected", "resetsAt": 50})),
+            [Event::Limit { resets: Some(50_000) }],
+            "no windows"
+        );
+        let huge = json!({"status": "rejected", "resetsAt": u64::MAX / 10});
+        assert_eq!(read(huge), [Event::Limit { resets: None }], "a time no clock can hold");
+        let overage =
+            json!({"status": "rejected", "resetsAt": 50, "isUsingOverage": true, "overageStatus": "allowed_warning"});
+        assert_eq!(read(overage), [Event::Limit { resets: None }], "overage pays");
+        let allowed = json!({"five_hour": {"status": "allowed", "resetsAt": 100}});
+        assert_eq!(
+            read(json!({"status": "allowed", "resetsAt": 100, "unifiedWindows": allowed})),
+            [Event::Limit { resets: None }]
+        );
+    }
+
     #[test]
     fn an_interrupted_turn_ends_interrupted() {
         let mut claude = Claude::new();
@@ -1147,7 +1192,7 @@ mod tests {
         events.iter().filter(|e| !matches!(e, Event::Unknown { kind } if crate::is_quiet(kind))).collect()
     }
 
-    /// The recorded 2.1.325 turn: hooks and status are quiet; the reply, once, as a delta then
+    /// The recorded 2.1.325 turn: hooks and status are quiet; its rate limit allows; the reply, once, as a delta then
     /// whole (the `assistant` comes before `content_block_stop`); the turn completes.
     #[test]
     fn a_recorded_turn_reads_whole() {
@@ -1157,7 +1202,7 @@ mod tests {
             shown.iter().map(|e| format!("{e:?}").split([' ', '{', '(']).next().unwrap_or("").to_string()).collect();
         assert_eq!(
             kinds,
-            ["Started", "TurnStarted", "Usage", "TextDelta", "Text", "Usage", "Usage", "TurnFinished"],
+            ["Started", "TurnStarted", "Usage", "TextDelta", "Text", "Usage", "Limit", "Usage", "TurnFinished"],
             "{shown:#?}"
         );
         assert_eq!(outputs(&events), [1], "its one message's output token, said once");

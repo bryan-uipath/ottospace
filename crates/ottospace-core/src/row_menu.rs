@@ -2,7 +2,7 @@
 //! at a time, the user's alone; any other move of the user's closes it, and so does its … moving
 //! (the list under it changed). It holds the keyboard: ↓ ↑ move, ↵ takes, any other key closes.
 //! No item has a letter: a key meant for what is behind the menu must never delete.
-//! Today a workspace's item on the top row has one (Rename), a task's row (Rename), the drawer's transcript header (its ⋯: Pause or Resume), and a linked worktree's
+//! Today a workspace's item on the top row has one (Rename), a task's row (Rename, its priority), the drawer's transcript header (its ⋯: Pause or Resume), and a linked worktree's
 //! row of the Repos section (a right click: Delete worktree…, Lock or Unlock worktree), and the Repos section's + (Local
 //! folder…, From GitHub…), and an app pane's or a slot's ⋯ (`slots` on: Create slot…, or Edit
 //! slot…, Offer again, Give back the window and Clear slot), and the conversation's model (its
@@ -93,9 +93,16 @@ pub enum Item {
     Awake(crate::awake::Pick),
     /// A task of the space's `▾`: its conversation in front, its workspace on show.
     Task(crate::tasks::TaskId),
+    /// An agent's ⋯ in the Agents section: its colour, a place in `theme::IDENTITY`.
+    AgentColour(u8),
     /// The ‹ button's list: the space that many places back, 0 the nearest (`SpaceHistory`).
     Back(u8),
+    /// A task row's priority, 1 most urgent: the inbox sorts by it.
+    Priority(u8),
 }
+
+/// A task row's priorities offered: `P1` to `P5`, and its own past them (`p9` when filed).
+pub(crate) const PRIORITIES: std::ops::RangeInclusive<u8> = 1..=5;
 
 /// How long Snooze's menu snoozes a task.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -165,7 +172,9 @@ impl Item {
             Item::CookieImport => "cookie_import",
             Item::Awake(_) => "awake",
             Item::Task(_) => "task",
+            Item::AgentColour(_) => "agent_colour",
             Item::Back(_) => "back",
+            Item::Priority(_) => "priority",
         }
     }
 
@@ -213,7 +222,9 @@ impl Item {
             Item::CookieImport => "Import Sign-in from Chrome…",
             Item::Awake(_) => "Stay awake",
             Item::Task(_) => "Task",
+            Item::AgentColour(_) => "Colour",
             Item::Back(_) => "Back",
+            Item::Priority(_) => "Priority",
         }
     }
 }
@@ -336,7 +347,11 @@ impl Model {
             MenuOf::Row(ListRow::Routine(name)) if self.routines.listed.iter().any(|r| r.name == *name) => {
                 &[Item::RoutineFile, Item::DeleteRoutine]
             }
-            MenuOf::Row(ListRow::Task(id)) if self.tasks.get(*id).is_some() => &[Item::Rename],
+            MenuOf::Row(ListRow::Task(id)) if let Some(task) = self.tasks.get(*id) => {
+                let own = (task.priority > *PRIORITIES.end()).then_some(task.priority);
+                return std::iter::once(Item::Rename).chain(PRIORITIES.chain(own).map(Item::Priority)).collect();
+            }
+            MenuOf::Row(ListRow::Agent(_)) => return (0..crate::tasks::COLOURS).map(Item::AgentColour).collect(),
             MenuOf::Row(_) => &[],
             // On the top row: Rename.
             MenuOf::Space(_) => &[Item::Rename],
@@ -474,6 +489,24 @@ impl Model {
                 let place = self.worktree_label(id).map(|name| format!(" · {name}")).unwrap_or_default();
                 format!("{check}{title}{place}")
             }
+            // Its colour's name, the agent's own checked: `✓ teal`.
+            Item::AgentColour(colour) => {
+                let MenuOf::Row(ListRow::Agent(key)) = &menu.row else { return String::new() };
+                let name = crate::theme::IDENTITY_NAMES.get(usize::from(colour)).copied().unwrap_or_default();
+                let on = self.personas().iter().any(|p| p.key() == *key && p.colour == colour);
+                if on { format!("✓ {name}") } else { name.to_string() }
+            }
+            // Its level, the task's own checked: `✓ P3 · default`.
+            Item::Priority(level) => {
+                let MenuOf::Row(ListRow::Task(id)) = &menu.row else { return String::new() };
+                let on = self.tasks.get(*id).is_some_and(|task| task.priority == level);
+                let note = match level {
+                    1 => " · urgent",
+                    3 => " · default",
+                    _ => "",
+                };
+                format!("{}P{level}{note}", if on { "✓ " } else { "" })
+            }
             // The space's name: `bug-we-should-consider`.
             Item::Back(at) => {
                 self.history_back().nth(usize::from(at)).map(|of| self.space_title(of)).unwrap_or_default()
@@ -495,10 +528,8 @@ impl Model {
             MenuOf::ReposAdd => self.sidebar() == Some(crate::model::Section::Repos) && !self.repo_dirs.fixed,
             MenuOf::RailTools => self.rail_folded(),
             MenuOf::Awake => self.features.on(crate::features::Feature::Awake),
-            // Two tasks or more: one has nothing to pick.
-            MenuOf::SpaceTasks(of) => {
-                self.shown_spaces().iter().any(|space| space.of == *of) && self.space_picks(of).len() > 1
-            }
+            // The selected space's, as the shell draws it; two tasks or more: one has nothing to pick.
+            MenuOf::SpaceTasks(of) => of == self.space() && self.space_picks(of).len() > 1,
             MenuOf::ChangesBase | MenuOf::ChangesPr => {
                 self.sidebar() == Some(Section::Changes) && self.changes_root().is_some()
             }
@@ -601,11 +632,10 @@ impl Model {
             }
             (MenuOf::ChangesPr, Item::Pr(number)) => return Some(Action::ChangesPr { number: Some(*number) }),
             (MenuOf::Awake, Item::Awake(pick)) => return Some(self.awake.action(*pick, at)),
-            // In front, as the rail's click; another space's: it is shown too, as a task's row.
-            (MenuOf::SpaceTasks(of), Item::Task(id)) if of == self.space() => {
+            // In front, as the rail's click: the picker is the selected space's only (`menu_there`).
+            (MenuOf::SpaceTasks(_), Item::Task(id)) => {
                 return Some(Action::RailSelect { item: crate::model::rail::RailItem::Task { id: *id } });
             }
-            (MenuOf::SpaceTasks(_), Item::Task(id)) => return Some(Action::TaskGo { id: Some(*id) }),
             (MenuOf::Back, Item::Back(at)) => return Some(Action::SpaceHistory { steps: -i32::from(*at) - 1 }),
             (_, Item::FromGitHub) => return Some(Action::CloneOpen),
             (_, Item::Tool(section)) => return Some(Action::ToggleSection { section: *section }),
@@ -652,6 +682,10 @@ impl Model {
             (MenuOf::Row(ListRow::Routine(_)), Item::RoutineFile | Item::DeleteRoutine) => {
                 return Some(Action::RowMenuClose);
             }
+            // Taken as the menu closes (`agent_colour`).
+            (MenuOf::Row(ListRow::Agent(_)), Item::AgentColour(_)) => return Some(Action::RowMenuClose),
+            // Taken as the menu closes (`row_menu_choose`).
+            (MenuOf::Row(ListRow::Task(_)), Item::Priority(_)) => return Some(Action::RowMenuClose),
             (MenuOf::Space(id), Item::Rename) => *id,
             _ => return None,
         };
@@ -683,6 +717,16 @@ impl Model {
             && let Some(Item::DeleteRoutine) = index.or(*selected).and_then(|at| items.get(at))
         {
             return self.routine_delete_ask(name.clone(), effects);
+        }
+        if let Some(RowMenu { row: MenuOf::Row(ListRow::Agent(key)), selected, items, .. }) = &menu
+            && let Some(Item::AgentColour(colour)) = index.or(*selected).and_then(|at| items.get(at))
+        {
+            return self.agent_colour(key, *colour, effects);
+        }
+        if let Some(RowMenu { row: MenuOf::Row(ListRow::Task(id)), selected, items, .. }) = &menu
+            && let Some(Item::Priority(level)) = index.or(*selected).and_then(|at| items.get(at))
+        {
+            return self.tasks.set_priority(*id, *level);
         }
         if let Some(RowMenu { row: MenuOf::Link(target, _), selected, items, .. }) = &menu
             && let Some(Item::CopyLink | Item::CopyPath) = index.or(*selected).and_then(|at| items.get(at))
@@ -737,9 +781,7 @@ impl Model {
             | Action::SlotResort { .. }) => self.slot_act(action, effects),
             Action::CookieImportOpen { pane } => self.cookie_import_open(pane, effects),
             action @ (Action::Awake { .. } | Action::AwakeUnlocked { .. }) => self.act(action, effects),
-            action @ (Action::RailSelect { .. } | Action::TaskGo { .. } | Action::RowSnooze { .. }) => {
-                self.act(action, effects)
-            }
+            action @ (Action::RailSelect { .. } | Action::RowSnooze { .. }) => self.act(action, effects),
             _ => {}
         }
     }
@@ -817,6 +859,30 @@ mod tests {
         m.update(Action::TaskDone { id: 3 });
         m.update(Action::RowMenu { row: MenuOf::SpaceTasks(of), dots: DOTS, keys: true });
         assert!(m.row_menu.is_none(), "one task: nothing to pick");
+    }
+
+    /// The `▾` is drawn on the selected space only (#1154): another space's picker never opens,
+    /// and one open closes when its space leaves the front.
+    #[test]
+    fn a_spaces_tasks_menu_is_the_selected_spaces_only() {
+        let mut m = Model::default();
+        m.update(Action::Split { axis: Right, kind: Kind::Terminal });
+        for title in ["one", "two"] {
+            m.update(Action::OpenCompose { text: title.into() });
+            m.update(Action::ComposeSubmit { open: true });
+        }
+        let of = m.space().clone();
+        m.update(Action::RowMenu { row: MenuOf::SpaceTasks(of.clone()), dots: DOTS, keys: true });
+        assert!(m.row_menu.is_some());
+        // Not `WorkbookNew`: the user's action closes every menu first.
+        m.workbook_make(UID.into(), &mut Vec::new());
+        assert_ne!(m.space(), &of);
+        assert!(m.shown_spaces().iter().any(|space| space.of == of), "still on the row");
+        assert!(m.row_menu.is_some());
+        m.settle_row_menu();
+        assert!(m.row_menu.is_none(), "its space left the front: closed");
+        m.update(Action::RowMenu { row: MenuOf::SpaceTasks(of), dots: DOTS, keys: true });
+        assert!(m.row_menu.is_none(), "not the selected space: no picker");
     }
 
     /// One workspace, "Workspace 2", on the top row.
@@ -1023,7 +1089,7 @@ mod tests {
         m.update(Action::TaskAdd { title: "Fix login".into(), priority: 3, state, tab: None, assign });
         m.update(Action::ToggleSection { section: Section::Tasks });
         m.update(open(ListRow::Task(1).into(), true));
-        assert_eq!(m.row_menu().map(|(_, items)| items.to_vec()), Some(vec![Item::Rename]));
+        assert_eq!(m.row_menu().map(|(_, items)| items.first().copied()), Some(Some(Item::Rename)));
         m.update(Action::RowMenuChoose { index: None });
         assert!(matches!(m.mark_input, Some(MarkInput::Task { task: 1, .. })));
 
@@ -1035,6 +1101,34 @@ mod tests {
         assert!(!m.task_hover());
     }
 
+    /// A task row's menu sets its priority: the current one checked, the inbox sorted by it.
+    #[test]
+    fn a_tasks_row_menu_sets_its_priority() {
+        let mut m = Model::default();
+        for title in ["First", "Second"] {
+            let (assign, state) = (crate::tasks::Assign::default(), crate::tasks::State::NeedsYou);
+            m.update(Action::TaskAdd { title: title.into(), priority: 3, state, tab: None, assign });
+        }
+        m.update(Action::ToggleSection { section: Section::Tasks });
+        let order = |m: &Model| m.list_rows().into_iter().filter(|r| matches!(r, ListRow::Task(_))).collect::<Vec<_>>();
+        assert_eq!(order(&m), [ListRow::Task(1), ListRow::Task(2)]);
+        m.update(open(ListRow::Task(2).into(), false));
+        let items = m.row_menu().map(|(_, items)| items.to_vec()).unwrap_or_default();
+        let want: Vec<Item> = std::iter::once(Item::Rename).chain(PRIORITIES.map(Item::Priority)).collect();
+        assert_eq!(items, want);
+        let labels: Vec<String> = items.iter().map(|item| m.menu_label(*item)).collect();
+        assert_eq!(labels, ["Rename", "P1 · urgent", "P2", "✓ P3 · default", "P4", "P5"]);
+        m.update(Action::RowMenuChoose { index: Some(1) });
+        assert!(m.row_menu().is_none());
+        assert_eq!(m.tasks.get(2).map(|task| task.priority), Some(1));
+        assert_eq!(order(&m), [ListRow::Task(2), ListRow::Task(1)]);
+        // Past P5 (`p9` when filed): its own offered too, checked.
+        m.tasks.set_priority(1, 9);
+        m.update(open(ListRow::Task(1).into(), false));
+        let items = m.row_menu().map(|(_, items)| items.to_vec()).unwrap_or_default();
+        assert_eq!(items.last().map(|item| m.menu_label(*item)).as_deref(), Some("✓ P9"));
+    }
+
     /// Review: with the new task open in the drawer, Rename from a menu did nothing (the box held
     /// the keyboard). Its line goes aside, kept, and the name is typed: a tab's, a task's.
     #[test]
@@ -1042,6 +1136,8 @@ mod tests {
         let mut m = Model::default();
         m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
         m.update(Action::NewTab);
+        // The box its empty tab opened put aside.
+        m.update(Action::ComposeEscape);
         let tab = m.tabs[m.active].id;
         let assign = crate::tasks::Assign::default();
         let state = crate::tasks::State::NeedsYou;
@@ -1187,7 +1283,13 @@ mod tests {
         let mut m = Model::default();
         let path = "/tmp/brief/index.html";
         m.update(Action::OpenPage { path: path.into(), beside: None, owner: None, tab: false }.sent_by(Origin::Socket));
-        let page = m.page_pane(&crate::model::web::Page::File { path: path.into() }).expect("a page pane");
+        // A page pane as a layout saved before agents' pages became web panes keeps it.
+        let page = m.panes.iter_mut().find(|p| matches!(p.kind, Kind::Web { .. }));
+        let page = page.map(|p| {
+            p.kind = Kind::Page { page: crate::model::web::Page::File { path: path.into() } };
+            p.id
+        });
+        let page = page.expect("a page pane");
         let open =
             |m: &mut Model, pane| m.update(Action::RowMenu { row: MenuOf::Title(pane), dots: DOTS, keys: false });
         // A client opens none.

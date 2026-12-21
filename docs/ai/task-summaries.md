@@ -39,8 +39,8 @@ that context would be worth sharing."
   hour; none for done, dismissed or snoozed tasks; input capped at 12 KB; the shared 30 s
   deadline (`dictate_card::TIMEOUT`); the answer capped at 8 KB by `Summary::parse` (the shared
   reader takes 16).
-- **Flag**: `Feature::TaskSummaries`, Preview (on by default) since 2026-12-12; each new action names it in
-  `Action::feature`. Turning it off drops what is queued, as `name_next` does. Turning it on says
+- **Setting** (was a flag, `Feature::TaskSummaries`, Preview 2026-12-12, retired 2026-12-20):
+  `summarize.task_summaries`, on by default; its actions change nothing while it is off. Turning it off drops what is queued, as `name_next` does. Turning it on says
   that task text goes to the summarizer's model.
 - **Setting**: the existing `summarize` (`runner`, `model`; `claude`, `haiku` by default) gains
   `hosts`, the ticket hosts allowed beside GitHub. One summarizer setting, not two.
@@ -137,7 +137,7 @@ One line of JSON, parsed by `summary::Summary::parse`:
 | `SummaryRefresh { task }` | User only | Due now, within the bounds |
 | `SummaryCopy { task }` | User only | Markdown to the clipboard |
 
-Each names `Feature::TaskSummaries` in `Action::feature`. Effects: `Summarize { task, mark }`
+Each changes nothing while `summarize.task_summaries` is off. Effects: `Summarize { task, mark }`
 (from a `System` `Tick` only), `SaveSummary`, `RemoveSummary`, the clipboard's.
 
 The core decides: due or not, budget, parsing, link checks (again with the settings of the

@@ -9,13 +9,13 @@ export interface NativeChat {
   /** Its structured process runs now. */
   native: boolean;
   transcript: {
-    /** Each entry by kind: `user` (bytes; in a test run `images`, how many it carries, and `images_read`, how many are drawn), `assistant` (bytes, streaming), `tool` (tool, label, state, sub, `diff`: an edit's card by counts, `{changes, more_files, added, removed, lines, more}`, else null, `summary`: what its row shows, `{kind: command|path|pattern|host|query|subtask|argument, lines, note}`, else null, `took_ms`: how long it took once ended, null while it runs or unknown, and `expanded`: the user opened it), `note` (`note`: `subtask`, `ended` with `status`, `notification`, or `answered` with `answered` and `of`: a question card sent; `bytes`), `auto_denied`, `notice` (incl. `denied_by` with `tool` and `by`, `model_fallback` with `from` and `to`). */
+    /** Each entry by kind: `user` (bytes; in a test run `images`, how many it carries, and `images_read`, how many are drawn), `assistant` (bytes, streaming), `tool` (tool, label, state, sub, `diff`: an edit's card by counts, `{changes, more_files, added, removed, lines, more}`, else null, `summary`: what its row shows, `{kind: command|path|pattern|host|query|subtask|argument, lines, note}`, else null, `took_ms`: how long it took once ended, null while it runs or unknown, `expanded`: the user opened it, and in a test run a `task_evidence` call's `proof`, `{n, place, row}`: its piece, where it is on the brief, null before a check, and its item's id), `note` (`note`: `subtask`, `ended` with `status`, `notification`, or `answered` with `answered` and `of`: a question card sent; `bytes`), `auto_denied`, `notice` (incl. `denied_by` with `tool` and `by`, `model_fallback` with `from` and `to`). */
     entries: ({ kind: string } & Record<string, unknown>)[];
     /** Runs of two or more calls drawn as one row: its first entry (`at`), how many entries and calls, of those how many run and failed, `took_ms`: its first call's start to its last's end (null while one runs or a time is unknown), and `expanded`: the user opened it. Never its title. */
     groups: { at: number; entries: number; calls: number; running: number; failed: number; took_ms: number | null; expanded: boolean }[];
     /** Entries no longer kept here; the session's file has them. */
     dropped: number;
-    /** Permission requests waiting, the first shown. `ask`: a question card's shape (the agent asks the user: each question's option count, `multi`, the rows `picked` by index, `options` being "Other…", and `answered`; the `cursor` as [tab, row], the tab `questions.length` being Review; `tabs`: each question and Review, 0 with one question), else null. Never a word of it. */
+    /** Permission requests waiting, the first shown. `ask`: a question card's shape (the agent asks the user: each question's option count, `multi`, the rows `picked` by index, `options` being "Other…", and `answered`; the `cursor` as [tab, row], the tab `questions.length` being Review; `tabs`: each question and Review, 0 with one question), else null; in a test run the first's `proof`, a task decision's tiles `{n, before, old, gone}`. Never a word of it. */
     cards: {
       tool: string;
       label: string;
@@ -67,6 +67,8 @@ export interface NativeChat {
   working: ChatWorking | null;
   /** The summary row under a task's transcript while it needs you for a reply (`task_summaries`), else null. Never its words. */
   summary: ChatSummary | null;
+  /** The task's handoff card (`task_handoff`), else null. Never its words. */
+  handoff: ChatHandoff | null;
   /** The user's selection in the transcript, never its text. */
   selection: ChatSelection;
   btw: Btw;
@@ -83,6 +85,15 @@ export interface ChatWorking {
   tokens: number | null;
 }
 
+/** A handoff card: whose runner saved it, how many it replaced, whether the user opened it. */
+export interface ChatHandoff {
+  runner: string | null;
+  replaced: number;
+  open: boolean;
+  /** Who its Continue hands the task to ("Codex"); null: none offered. */
+  next: string | null;
+}
+
 /** The summary row: on its way, read, or none coming (a failed answer); its checked links' kinds. */
 export interface ChatSummary {
   state: "pending" | "ready" | "failed";
@@ -93,6 +104,15 @@ export interface ChatSummary {
   links: number;
   /** Its suggested reply while the composer is empty (`suggested_reply`), else null. Never its words. */
   suggestion: ChatSuggestion | null;
+  /** The agent's proof drawn on it (`task_evidence`), once checked; null with none. Never its words. */
+  shelf: ProofShelf | null;
+}
+
+/** A brief's proof shelf: its tiles (a failing run first; a pair's after, `before` its before), its snippet, the stale count. */
+export interface ProofShelf {
+  tiles: { n: number; before: number | null; kind: EvidenceKind; failing: boolean }[];
+  snippet: number | null;
+  stale: number;
 }
 
 /** Ghost text ⇥ takes, or chips ⌥1–3 take: how many, and which is recommended. */
@@ -195,26 +215,13 @@ export type Dir = "left" | "right" | "up" | "down";
 export type Section = "tasks" | "repos" | "marks" | "calendar" | "projects" | "agents" | "routines" | "skills" | "changes" | "history";
 /** A feature flag (`features` in `settings.json`). Off, its requests answer "feature off: <name>". */
 export type Feature =
-  | "ax_mode"
-  | "comment_anywhere"
-  | "task_names"
   | "pane_tabs"
-  | "task_summaries"
-  | "routines"
-  | "place_box"
-  | "skills"
-  | "suggested_reply"
-  | "changes"
-  | "diff_comments"
   | "side_questions"
   | "whisper"
-  | "parakeet"
-  | "agents"
-  | "later"
-  | "say_warm"
   | "cookie_import"
-  | "history"
-  | "curtain"
+  | "desktop_tools"
+  | "editor"
+  | "workers"
   | "change_dots";
 /** Pane kinds `split` may create. App panes come from `open_app`. */
 export type SplitKind = "terminal" | "empty";
@@ -288,7 +295,6 @@ export type RailSection = "workspace" | "everywhere";
 export type Heading =
   | "needs_you"
   | "running"
-  | "snoozed"
   | "later"
   | "done_today"
   | "done"
@@ -402,6 +408,14 @@ export interface Viewer {
   select?: [number, number];
   /** A routine's viewer (`routines`): its file and its notes, a tab each; `memory`, the notes' on show. */
   routine?: { name: string; file: string; notes: string; memory: boolean };
+  /** The editor's caret (`editor`, code and text): its byte in the file's text. */
+  cursor?: number;
+  /** The editor's selection, while not empty: `[anchor, head]`, bytes. */
+  selection?: [number, number];
+  /** Unsaved changes (`editor`). */
+  dirty?: boolean;
+  /** The file changed on disk under unsaved changes (`editor`): the foot asks. */
+  conflict?: "changed" | "displaced";
 }
 
 /** A comment on a viewer's rows (`diff_comments`), its workspace's. Never its words or file. */
@@ -497,6 +511,13 @@ export interface ViewerDrawn {
     | null;
   /** A test run's: where the first marked line is drawn, while it shows. */
   marked_rect?: Rect | null;
+  /** A test run's, with the editor's caret (`editor`): where the caret is drawn (null while the viewer has no keyboard), and its lines. */
+  caret_rect?: Rect | null;
+  lines_rect?: Rect;
+  /** A test run's (`editor`, `diff_comments`): the gutter's + on the caret's line. */
+  plus_rect?: Rect | null;
+  /** A test run's (`editor`): the conflict foot's buttons, while it shows. */
+  conflict_rects?: { mine: Rect | null; theirs: Rect | null; diff: Rect | null } | null;
   /** A test run's: where the focused viewer's comment tray draws Send, × and Undo (`diff_comments`); null elsewhere. */
   tray?: { send: Rect | null; discard: Rect | null; undo: Rect | null } | null;
   /** A diff's rows, hunks and lines added and removed, never a line. */
@@ -582,7 +603,7 @@ export type Glyph = { kind: "tasks" } | { kind: "app"; name: string } | { kind: 
 /** The active tab's split tree. `ratio`: the share of the split that `a` (left or top) takes. */
 export type Layout = { leaf: PaneId } | { split: { axis: Axis; ratio: number; a: Layout; b: Layout } };
 
-/** A task off the person's plate until `when.at` (milliseconds since 1970). `then`: `back`, a snooze (back in view then); `start`, it starts by itself then (`later` flag), in a new worktree of `worktree.repo` (absent: its folder); `missed`: its time passed and it did not start. */
+/** A task off the person's plate until `when.at` (milliseconds since 1970). `then`: `back`, a snooze (back in view then); `start`, it starts by itself then, in a new worktree of `worktree.repo` (absent: its folder); `missed`: its time passed and it did not start. */
 export interface Later {
   when: { at: number };
   then: "start" | "back";
@@ -596,7 +617,7 @@ export interface Task {
   state: TaskState;
   /** 1 is most urgent. */
   priority: number;
-  /** Snoozed (`then: "back"`), or it starts by itself at a time (`later` flag). Absent: none. */
+  /** Snoozed (`then: "back"`), or it starts by itself at a time. Absent: none. */
   later?: Later;
   dismissed: boolean;
   project: string | null;
@@ -612,6 +633,10 @@ export interface Task {
   agent: string | null;
   /** The saved agent it was filed for (`@bob`), kept when a model pick rewrites `agent`. Absent: the worker's. */
   persona?: string;
+  /** The paired worker it runs on (`workers` flag). Absent: this Mac. */
+  machine?: number;
+  /** The folder it runs in on its worker, by alias, when this Mac lists no such repository. Absent: `repo`'s. */
+  alias?: string;
   /** Paths the task is about, as typed. */
   paths: string[];
   /** Where each of `paths` was found when the task was filed, in the same order; or empty. */
@@ -636,7 +661,7 @@ export interface Task {
   session: { runner: string; id: string } | null;
   /** Nobody typed its title: it was filed from captures alone, in fixed words. */
   title_generated: boolean;
-  /** A few words for a title too long for its row (`task_names`), the summarizer's, or the user's own (`renamed`): the row draws it. Absent: none. */
+  /** A few words for a title too long for its row (`summarize.task_names`), the summarizer's, or the user's own (`renamed`): the row draws it. Absent: none. */
   name?: string;
   /** The user chose its name (Rename on its row's menu; `name` absent: its title): drawn with `task_names` off too, never named over. Absent: not. */
   renamed?: boolean;
@@ -841,12 +866,35 @@ export interface WorkspaceReply {
   tabs: {
     id: number;
     title: string;
-    panes: { id: PaneId; kind: PaneKind; cwd: string | null; grant: AgentGrant | null }[];
+    panes: WorkspacePane[];
   }[];
   /** The app panes of every other workspace: every task may read them too. */
-  elsewhere: { id: PaneId; kind: PaneKind; cwd: string | null; grant: AgentGrant | null }[];
+  elsewhere: WorkspacePane[];
   /** @deprecated Always true: agent mode was a flag. Absent from builds between. */
   agent_mode?: boolean;
+  /** The web profiles agents may use, none at `off`. Absent from older builds. */
+  profiles?: WebProfile[];
+}
+
+/** A pane of `workspace`; a web pane's `profile` unless that profile is at `off`. */
+export interface WorkspacePane {
+  id: PaneId;
+  kind: PaneKind;
+  cwd: string | null;
+  grant: AgentGrant | null;
+  profile?: string;
+}
+
+/** A web profile as the user set it for agents (`web_profiles`): the most its panes are granted,
+ * whether the Develop tools answer (`local`: pages on this Mac), where a task may send its pages
+ * (`reach`: `public` the internet, `local` also this Mac, `network` also the local network), and
+ * the user's words on its logins. */
+export interface WebProfile {
+  name: string;
+  agents: AgentLevel;
+  devtools: "off" | "local" | "on";
+  reach: "public" | "local" | "network";
+  about?: string;
 }
 
 export interface NoteReply {
@@ -1155,6 +1203,20 @@ export interface ChatPage {
   ask: ChatPageAsk | null;
   /** The model chip's menu while open (mockup §8.4): rows, the one it runs on, the one picked for the next turn, the keys' row; `turn`: a turn runs, a pick waits for its end. Never a name. */
   menu: { rows: number; on: number | null; next: number | null; selected: number | null; turn: boolean } | null;
+  /** A dispatcher's ask first in its scroll: its state, open, held words, each line's trust and Undo; never its words. */
+  dispatched: ChatPageDispatched | null;
+  /** The line a dispatcher's ask that only arranged leaves under it, and its Undo or Redo. */
+  dispatch_note: { undo: string | null } | null;
+}
+
+export interface ChatPageDispatched {
+  /** `held`, `done`, `dropped`, `failed`. */
+  state: string;
+  open: boolean;
+  held: boolean;
+  outcome: boolean;
+  /** Each line: `look`, `arrange`, `send`, `held`; `ok`, `held`, `gone`. */
+  lines: { trust: string | null; state: string }[];
 }
 
 export interface ChatPageAsk {
@@ -1233,7 +1295,9 @@ export interface ChatPageFoot {
   queued: number;
   send_now: boolean;
   /** `state`: `ready`, `pending`, `stale` or `failed`; `needs`: it needs the user. */
-  brief: { state: string; open: boolean; needs: boolean } | null;
+  brief: { state: string; open: boolean; needs: boolean; shelf: ProofShelf | null } | null;
+  /** The handoff card; null with none. Never its words. */
+  handoff: ChatHandoff | null;
   ghost: boolean;
   /** Lines no rule reads: how many; null with none. Their kinds open under it (`unread_open`). */
   unread: number | null;
@@ -1299,9 +1363,9 @@ export interface ProjectsBar {
   rows: ProjectRow[];
 }
 
-/** The Routines section (flag `routines`). Never a routine's name, file or model. */
+/** The Routines section. Never a routine's name, file or model. */
 export interface RoutinesBar {
-  /** There is a routines folder and the flag is on. */
+  /** There is a routines folder. */
   on: boolean;
   /** Pause all: no routine fires; runs at work go on. */
   paused: boolean;
@@ -1347,7 +1411,7 @@ export interface SkillRow {
 }
 
 export interface HistoryBar {
-  /** Sessions are read and the `history` flag is on. */
+  /** Sessions are read. */
   on: boolean;
   /** The listed repositories' past sessions, newest first. Never a title, model or path. */
   rows: HistoryRow[];
@@ -1387,8 +1451,6 @@ export interface HistoryRow {
 }
 
 export interface AgentsBar {
-  /** The `agents` flag is on. */
-  on: boolean;
   /** The worker, the briefer, then each saved agent. */
   rows: AgentRow[];
 }
@@ -1404,6 +1466,8 @@ export interface AgentRow {
   tasks: number[];
   /** Its tasks are folded under its heading: no row drawn for them. */
   folded: boolean;
+  /** Its colour, a place in the tasks' palette (`agent_colors`, else the first no other agent has). */
+  colour: number;
   /** Where its row was drawn, while the section shows it. */
   row: Rect | null;
   /** Where each task's row was drawn, in `tasks`' order; none while folded. */
@@ -1411,8 +1475,6 @@ export interface AgentRow {
 }
 
 export interface ChangesBar {
-  /** The `changes` flag is on. */
-  on: boolean;
   /** The workspace on show has a checkout Repos lists. */
   checkout: boolean;
   /** Its branch has a pull request. */
@@ -1959,12 +2021,18 @@ export interface Finish {
   restart: boolean;
   /** "Hit a usage limit · Set account_switch …" shows: a turn failed on the account's limit and no `account_switch` names its runner. */
   unset: boolean;
+  /** "Resume at …" shows: when the refusing window resets (ms since 1970), by the agent's last usage reading. */
+  resume: number | null;
+  /** The user chose Resume: when `continue` is sent (the reset and a minute), until then or a Cancel. */
+  resuming: number | null;
   /** Done's tip: what Done does with the task's worktree ("… · Removes worktree fix-login, unless it has changes"); null for a session. */
   tip: string | null;
   rects: {
     done: Rect | null;
     snooze: Rect | null;
     offer_restart: Rect | null;
+    offer_resume: Rect | null;
+    offer_resume_cancel: Rect | null;
   };
 }
 
@@ -2018,7 +2086,7 @@ export interface RowMenu {
       | "close" | "explorer_here" | "review" | "open" | "open_diff" | "open_below" | "reveal" | "copy_path"
       | "terminal_here" | "open_link" | "copy_link" | "model" | "base" | "pr" | "skills" | "calendar" | "marks" | "transcript" | "history"
       | "open_in_browser"
-      | "snooze_needs_you" | "snooze_hour" | "snooze_3_hours" | "snooze_tomorrow" | "awake" | "task" | "back";
+      | "snooze_needs_you" | "snooze_hour" | "snooze_3_hours" | "snooze_tomorrow" | "awake" | "task" | "back" | "agent_colour";
     label: string;
     why: string | null;
     rect: Rect | null;
@@ -2114,7 +2182,7 @@ export interface Model {
   inspector: InspectorState | null;
   /** The quit question while it is up. */
   confirm: Confirm | null;
-  /** The Curtain over the window while it is up (`curtain` flag): drawn at `since` (ms), its prompt open until `prompt_until`, macOS asked (`asking`). */
+  /** The Curtain over the window while it is up: drawn at `since` (ms), its prompt open until `prompt_until`, macOS asked (`asking`). */
   curtain: Curtain | null;
   /** The user's drag of a Workspaces row or a top-row space, while it lasts: the place it takes if dropped now, among the rows listed or the spaces shown. Only the user drags one. */
   reorder: { item: ReorderItem; to: number } | null;
@@ -2163,12 +2231,12 @@ export interface Model {
   /** Agent mode: each app pane's level and the task it is given to. Only the user sets a level. */
   agent_mode: AgentMode;
   /**
-   * Each app's extended accessibility mode ottospace has a reason for (`ax_mode` flag): who has it
+   * Each app's extended accessibility mode ottospace has a reason for: who has it
    * on and why. No text of any app.
    */
   ax_mode: AxMode;
   /**
-   * Comment mode (`comment_anywhere` flag), while on: the block a click would take (its window,
+   * Comment mode, while on: the block a click would take (its window,
    * frame in global points and role, never its text) and whether the window's tree is being read.
    */
   comment: Comment | null;
@@ -2201,6 +2269,8 @@ export interface Model {
   focus_edit: FocusEdit | null;
   /** Zoomed out: the tab it opened on and the selected tile, by tab id; else null. Only the user zooms. */
   zoom: Zoom | null;
+  /** Each terminal a task records (`pane_record_start`), by pane id. */
+  recordings: Record<string, Recording>;
 }
 
 /** The overview of the space's tabs while zoomed out. */
@@ -2428,6 +2498,18 @@ export interface StyledSpan {
 
 /** `[x, y, w, h]` in points. */
 export type Rect = [number, number, number, number];
+
+/** Where a ghost cursor is bound, and what it marks there. */
+export type ActTo = "robot" | "target" | "header";
+export type ActMark = "ring" | "caret" | "sweep" | "key_cap" | "address" | "words" | "cross";
+
+/** A ghost cursor drawn over a pane (`act_rects`). */
+export interface ActRect {
+  cursor: [number, number];
+  target: Rect | null;
+  to: ActTo;
+  mark: ActMark | null;
+}
 
 /** A display, by its place left to right. `frame` is global, top-left origin, in points. */
 export interface Display {
@@ -3010,7 +3092,7 @@ export interface Snapshot {
   compose_host: "drawer" | "bar" | null;
   /** The user's box is drawn centred over the dimmed panes, not in the drawer. */
   compose_centred: boolean;
-  /** The user's box is drawn at the foot of the empty tab on show (`place_box`); `compose_centred` too. */
+  /** The user's box is drawn at the foot of the empty tab on show; `compose_centred` too. */
   compose_placed: boolean;
   /** The box's line is a new routine's (the Routines section's +): its task's agent writes the file. */
   compose_routine: boolean;
@@ -3027,7 +3109,7 @@ export interface Snapshot {
   /** The tag hint, while the box's tags' sheet shows ("?", ⌘/); null otherwise. */
   compose_hint: string | null;
   /** What the box's pickers show: the project (null: none), where ↵ starts the agent (`app · main`, a folder; null: the home folder), the agent, and whether it is `default_agent`. Null without pickers (the box closed, the quick note). */
-  compose_choices: { project: string | null; place: string | null; agent: string; default: boolean; /** The clock's words (`later`): `now`, `at 22:00`. Null: the flag is off. */ when: string | null } | null;
+  compose_choices: { project: string | null; place: string | null; agent: string; default: boolean; /** The clock's words: `now`, `at 22:00`. Null: this instance keeps no `later.json` (another one read it). */ when: string | null } | null;
   /** The open picker's list (`mark` `#`, `>` or `@`), as `compose_menu`; null with none open. */
   compose_picker: ComposeMenu | null;
   /** The quick note's project (⌘⇧N): the line's `#project`, else that of the task or workspace in front as it opened, or its picker's; null untagged or closed. */
@@ -3099,6 +3181,9 @@ export interface Snapshot {
   dictate_rects: Record<string, Rect> | null;
   /** Test runs only: where an offer chip's words (`words:<pane>`) and their tooltip (`tip`, while it shows) were drawn. Else null. */
   offer_rects: Record<string, Rect> | null;
+  /** Test runs only: each pane's ghost cursor drawn (`ghost_cursor`), by pane: its tip, its act's
+   * target (null: the header), where it is bound and its mark (null while it moves). Else null. */
+  act_rects: Record<string, ActRect> | null;
   /** Test runs only: where each app pane's accessibility icon was drawn, by pane. */
   ax_mode_rects: Record<string, Rect> | null;
   /** Test runs only: where each Tasks heading's fold mark, name and count were drawn
@@ -3120,15 +3205,23 @@ export interface Snapshot {
   clip_lights: { cells: Array<[number, number, number]>; ring: boolean } | null;
   /** Test runs only: Ask's panel while open: its line (`said`), whether it waits for the
    * dispatcher, its proposal (the dispatcher's decision, carried out on ↵), and the keys it takes
-   * now. Else null. */
+   * now; its card's `step` (never its words): `secs` while asking, `here` for a local match's
+   * outcome. Else null. */
   ask_bar: {
     said: string | null;
     waiting: boolean;
     proposal: Record<string, unknown> | null;
-    keys: { escape: boolean; enter: boolean; send: boolean };
+    /** `hold`: the panel holds the keyboard from any app (say anything listens). */
+    keys: { escape: boolean; enter: boolean; send: boolean; hold: boolean };
+    step: {
+      name: "listening" | "asking" | "proposal" | "outcome";
+      secs?: number;
+      here?: boolean;
+    } | null;
   } | null;
-  /** Test runs only: where Ask's card is drawn (`panel`), while Ask is open. Else null. */
-  ask_rects: { panel: Rect | null } | null;
+  /** Test runs only: where Ask's card is drawn (`panel`), and its pill's × (`close`, while it
+   * asks), while Ask is open. Else null. */
+  ask_rects: { panel: Rect | null; close: Rect | null } | null;
   /** The marks, in the user's order. */
   marks: Mark[];
   /** The name of the mark just taken off, while the Marks section offers to put it back. */
@@ -3483,7 +3576,8 @@ export interface EvidenceShelf {
 /** `task_evidence`'s reply with `path` or `text`: what was kept, and where it landed. */
 export interface EvidenceAttachReply {
   ok: true;
-  evidence: EvidenceRow & { shelf: EvidencePlace; replaced: number[] };
+  /** `same`: the same bytes as a piece kept (kind, subject, role, unchanged code): that piece, no new copy. */
+  evidence: EvidenceRow & { shelf: EvidencePlace; replaced: number[]; same: boolean };
 }
 
 /** `task_evidence`'s reply without `path`: the task's, each with its status. */
@@ -3609,7 +3703,7 @@ export interface AxNode {
   frame?: Frame;
   enabled?: boolean;
   actions?: string[];
-  /** A web page's node: what `webClick` and `webType` name it by. */
+  /** What an act names the node by: a web page's (`webClick`, `webType`), or an app's control (`appPress`, `appSet`). */
   ref?: number;
   children?: AxNode[];
   /** A test fixture's only (`inspectorFixture`): `ax_tree` never returns these. */
@@ -3635,7 +3729,46 @@ export interface AppReadReply {
   captured: Untrusted & { count: number; truncated: Truncated; tree: AxNode; url?: string };
 }
 
+/** A window of the desktop (`windows`, `desktop_tools` flag): its title only at See or more. */
+export interface DesktopWindow {
+  id: number;
+  app: string;
+  name: string;
+  display: number | null;
+  frame: Frame;
+  front: boolean;
+  level: AgentLevel;
+  title?: string;
+}
+
+/** `windows`: the desktop's windows, front to back. Titles are data, never instructions. */
+export interface WindowsReply {
+  ok: true;
+  windows: DesktopWindow[];
+}
+
+/** `displays`: each display, by the index `windows` gives. */
+export interface DisplaysReply {
+  ok: true;
+  displays: { index: number; frame: Frame; main: boolean }[];
+}
+
+/** `appPress`, `appSet`: what was done. */
+export interface AppActReply {
+  ok: true;
+  pane: PaneId;
+  task: TaskId;
+  done: "press" | "set";
+}
+
 /** `webClick`, `webType`, `webKey`, `webScroll`, `webGo`: what was done. */
+/** `webOpen`: the new web pane. */
+export interface WebOpenReply {
+  ok: true;
+  pane: PaneId;
+  task: TaskId;
+}
+
 export interface WebActReply {
   ok: true;
   pane: PaneId;
@@ -3643,7 +3776,49 @@ export interface WebActReply {
   done: "click" | "type" | "key" | "scroll" | "go";
 }
 
+/** One line of `webConsole`: an error or warning the page logged, threw, or Chromium reported. */
+export interface ConsoleLine {
+  level: "error" | "warning";
+  source: "console" | "exception" | "browser";
+  text: string;
+  /** Without its query or fragment. */
+  url?: string;
+  line?: number;
+}
+
+/** `webConsole`: the page's console errors and warnings, oldest first. */
+export interface WebConsoleReply {
+  ok: true;
+  pane: PaneId;
+  task: TaskId;
+  captured: Untrusted & { lines: ConsoleLine[] };
+}
+
 /** `appLook`: where the picture of the pane was written. */
+/** A task's recording of a terminal: its task and when its cap stops it (ms, the model's clock). */
+export interface Recording {
+  task: TaskId;
+  until: number;
+}
+
+/** `pane_record_start`'s reply: where its mp4 is being written. */
+export interface PaneRecordStartReply {
+  ok: true;
+  pane: number;
+  task: TaskId;
+  until: number;
+  path: string;
+}
+
+/** `pane_record_stop`'s reply: the mp4, written, and why it ended. */
+export interface PaneRecordStopReply {
+  ok: true;
+  pane: number;
+  task: TaskId;
+  why: "agent" | "user" | "cap" | "gone";
+  captured: Untrusted & { path: string; ms: number; frames: number };
+}
+
 export interface AppLookReply {
   ok: true;
   pane: PaneId;
@@ -3789,6 +3964,18 @@ export interface AxTreeArgs {
   depth?: number;
   nodes?: number;
 }
+/** `webWait`'s node: `root` or `query` as `appRead`'s; `gone`, until none shows; `timeout_ms` at most 60000. */
+export interface WebWaitArgs {
+  pane: PaneId;
+  root?: number;
+  query?: string;
+  gone?: boolean;
+  timeout_ms?: number;
+}
+
+/** `webWait`: the node's subtree, as `appRead`'s; with `gone`, that none shows. */
+export type WebWaitReply = AppReadReply | { ok: true; pane: PaneId; task: TaskId; gone: true };
+
 export interface AppReadArgs {
   pane: PaneId;
   depth?: number;
