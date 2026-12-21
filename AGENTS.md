@@ -458,6 +458,10 @@ Design note: `docs/ai/attention/plan.md`.
   given `<words>…</words>`, the folder and the shell on its stdin, it prints one JSON line
   (`{"command","why","risk"}`). A test run that names none translates nothing: never the user's
   `claude`.
+- `OTTOSPACE_MODELS=<program>` (read only under `OTTOSPACE_E2E`) stands for each runner's CLI asked
+  which models it offers (`models_read.rs`): given that CLI's arguments (Codex's start `app-server`)
+  and its request lines on stdin, it prints the CLI's answer line. A test run that names none asks
+  none: never the user's `claude` or `codex`, and the built-in lists stay.
 - `OTTOSPACE_SUMMARIZE=<program>` (read only under `OTTOSPACE_E2E`) stands for the summarizer that
   names tasks (`summarize.task_names`): given `<title>…</title>` on its stdin, it prints the name; given
   `<reply>…</reply>` (a needs line), what the agent needs. A test run that names none names nothing:

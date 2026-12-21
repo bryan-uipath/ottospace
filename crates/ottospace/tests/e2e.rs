@@ -7501,6 +7501,56 @@ fn an_agent_tag_names_a_runner_and_a_model() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// The owner: "learn which models are available at startup, plus a command to recheck". The CLIs'
+/// lists (their stand-in's) replace the built-in ones in `@`; Recheck Models reads them again and
+/// says what it read.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_models_are_the_clis_read_at_start_and_rechecked() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = support::temp(&format!("ottospace-e2e-models-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    // Claude's `initialize` answer: its listed models, an older one under `overflow`.
+    let claude = |ids: &[&str]| {
+        let mut models: Vec<Value> = ids.iter().map(|id| json!({"value": id, "resolvedModel": id})).collect();
+        models.push(json!({"value": "claude-opus-4-8", "resolvedModel": "claude-opus-4-8", "overflow": true}));
+        let response = json!({"request_id": "ottospace-models", "response": {"models": models}});
+        std::fs::write(dir.join("claude"), format!("{}\n", json!({"type": "control_response", "response": response})))
+            .unwrap();
+    };
+    claude(&["claude-opus-5-6", "claude-haiku-5-5"]);
+    let codex = json!({"id": 2, "result": {"data": [{"model": "gpt-7-made-up", "hidden": false}]}});
+    std::fs::write(dir.join("codex"), format!("{codex}\n")).unwrap();
+    // The CLI's stand-in: Codex's answer for `app-server`, Claude's otherwise.
+    let stand_in = dir.join("models");
+    let body =
+        format!("#!/bin/sh\n[ \"$1\" = app-server ] && exec cat '{0}/codex'\nexec cat '{0}/claude'\n", dir.display());
+    std::fs::write(&stand_in, body).unwrap();
+    std::fs::set_permissions(&stand_in, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let otto = Otto::launch_with("models", &[("OTTOSPACE_MODELS", stand_in.to_str().unwrap())]);
+    // The box opened on `@`: its rows once the CLIs' lists are in; then closed.
+    let offered = |want: &[&str]| {
+        otto.call(json!({"cmd": "compose", "text": "@"}));
+        let reply = otto.wait_for("the models", |o| {
+            let reply = o.call(json!({"cmd": "state"}));
+            (menu(&reply).0 == want).then_some(reply)
+        });
+        otto.user_key("escape escape");
+        reply
+    };
+    let reply = offered(&["claude", "claude-opus-5-6", "claude-haiku-5-5", "codex", "codex-gpt-7-made-up"]);
+    assert!(reply["notice"].is_null(), "the start's read is quiet: {}", reply["notice"]);
+    // Opus 5.7 rolls out: the user's recheck finds it, and says so.
+    claude(&["claude-opus-5-7"]);
+    otto.user_key("cmd-shift-p r e c h e c k space m o d e l s enter");
+    let told = otto.wait_for("the recheck told", |o| {
+        let notice = o.call(json!({"cmd": "state"}))["notice"].clone();
+        notice.as_str().is_some_and(|n| n.starts_with("Models:")).then_some(notice)
+    });
+    assert_eq!(told, "Models: Claude Code 1 · Codex 1");
+    offered(&["claude", "claude-opus-5-7", "codex", "codex-gpt-7-made-up"]);
+}
+
 /// A folder of repositories for a test of the new-task box: `flow-app`, with `src/export/a.md`
 /// and `src/extra.rs` in it.
 fn compose_fixture(name: &str) -> PathBuf {

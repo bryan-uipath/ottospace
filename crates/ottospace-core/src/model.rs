@@ -201,6 +201,8 @@ pub const TABS_USERS: &str = "only the user says which space a tab is of";
 pub const DIVIDER_USERS: &str = "only the user drags a divider: resize moves one a step";
 /// Why a client's Open Settings is refused.
 pub const SETTINGS_USERS: &str = "only the user opens the settings";
+/// Why a client's `ModelsRead` is refused.
+pub const MODELS_SHELLS: &str = "only ottospace reads the models a CLI offers";
 
 /// A question's answer, as its button: its words, what it does, its look, its keys.
 #[derive(Clone, Debug, PartialEq)]
@@ -2421,14 +2423,24 @@ pub enum Action {
         index: Option<usize>,
     },
     RowMenuClose,
-    /// What the settings say of agents, read at start: each runner's models (`agent_models`)
-    /// and the agent a task with no `@agent` starts with (`default_agent`).
+    /// What the settings say of agents, read at start: each runner's models (`agent_models`; None:
+    /// it names none) and the agent a task with no `@agent` starts with (`default_agent`).
     SetAgents {
-        claude: Vec<String>,
-        codex: Vec<String>,
+        claude: Option<Vec<String>>,
+        codex: Option<Vec<String>>,
         default: Option<String>,
         /// `conversation_view`: how a Claude Code conversation shows by default.
         shows: crate::transcript::View,
+    },
+    /// Recheck Models: each runner's CLI asked which models it offers (`Effect::ReadModels`). The
+    /// shell's at start too; `told`: the user's, said when read (set by its origin, not its sender).
+    RecheckModels {
+        told: bool,
+    },
+    /// The models each runner's CLI said it offers (`agent_models` wins); an empty list: not read,
+    /// the last kept. Only the shell's (`Origin::System`).
+    ModelsRead {
+        models: Vec<(RunnerId, Vec<String>)>,
     },
     /// What a conversation's native agent said, in order, read at `at` (ms since 1970). Only
     /// the shell's runner sends it (`Origin::System`).
@@ -4223,6 +4235,8 @@ impl Action {
             | Action::ActStarted { .. }
             | Action::ActEnded { .. } => false,
             | Action::SetAgents { .. }
+            | Action::RecheckModels { .. }
+            | Action::ModelsRead { .. }
             | Action::ComposeEnter
             | Action::AgentStarted { .. }
             | Action::AgentSessions { .. }
@@ -4978,6 +4992,8 @@ impl Action {
             | Action::RowMenuClose
             | Action::WorkbookUndo
             | Action::SetAgents { .. }
+            | Action::RecheckModels { .. }
+            | Action::ModelsRead { .. }
             | Action::AgentEvents { .. }
             | Action::DispatcherJob { .. }
             | Action::AgentSendFailed { .. }
@@ -5887,6 +5903,11 @@ pub enum Effect {
         brief: Option<String>,
         command: Option<String>,
     },
+    /// Ask each runner's CLI which models it offers, under what the user's shell runs for it
+    /// (`account_switch`, `agent_commands`): answered by `ModelsRead`. Off the main thread.
+    ReadModels {
+        runners: Vec<(RunnerId, Option<String>)>,
+    },
     /// End `task`'s agent, and answer `AgentExited`.
     StopAgent {
         task: Subject,
@@ -6591,6 +6612,15 @@ pub struct Model {
     pub(crate) glance: Option<(Owner, Subject)>,
     #[serde(skip)]
     pub(crate) models: agents::Models,
+    /// The settings' lists (`agent_models`), read at start: over `models_found`.
+    #[serde(skip)]
+    models_named: crate::settings::AgentModels,
+    /// What each runner's CLI said it offers (`ModelsRead`).
+    #[serde(skip)]
+    models_found: std::collections::BTreeMap<RunnerId, Vec<String>>,
+    /// The user's recheck waits for its answer, to say what was read.
+    #[serde(skip)]
+    models_told: bool,
     /// The saved agents as last read: an `@name` of one starts its runner and model. Never in the
     /// state: its instructions are the user's.
     #[serde(skip)]
@@ -7003,6 +7033,9 @@ impl Default for Model {
             talk_titles: Vec::new(),
             glance: None,
             models: agents::Models::default(),
+            models_named: Default::default(),
+            models_found: Default::default(),
+            models_told: false,
             saved_agents: Vec::new(),
             agents_dir: None,
             agent_commands: Default::default(),
@@ -7291,6 +7324,8 @@ impl Model {
             | Action::CommentEnd => Some(comment::USERS_ALONE),
             // What the user's keys are used for is theirs: no client adds to it or clears it.
             Action::KeyUsed { .. } | Action::ResetKeyUse => Some(key_use::USERS_ALONE),
+            // What a CLI offers only the shell reads: no client lists a model.
+            Action::ModelsRead { .. } if origin == Origin::Socket => Some(MODELS_SHELLS),
             Action::RestoreKeyUse { .. } if origin == Origin::Socket => Some(key_use::READ_ALONE),
             // What was heard, and that the mic closed, only the shell says.
             Action::DictateHeard { .. }
@@ -8447,6 +8482,8 @@ impl Model {
             Action::RailSelect { item } if user && self.rail_shown() == Some(item) && !self.drawer_collapsed() => {
                 Action::TalkToggle
             }
+            // Only the user's recheck is told what was read; the start's is quiet.
+            Action::RecheckModels { .. } => Action::RecheckModels { told: user },
             action => action,
         };
         let mut effects = Vec::new();
@@ -9102,6 +9139,7 @@ impl Model {
             Action::SetKnown { line, typing, names, paths, entries } => {
                 if let Some(names) = names {
                     self.known.names = names;
+                    self.models_again();
                 }
                 // A folder's entries hold while that folder is typed, whatever else changed.
                 if let Some((folder, place)) = typing {
@@ -10901,10 +10939,17 @@ impl Model {
                 }
             }
             Action::SetAgents { claude, codex, default, shows } => {
-                self.models = agents::Models { claude, codex };
+                self.models_named = crate::settings::AgentModels { claude, codex };
+                self.models_again();
                 self.default_agent = default;
                 self.conversation_view = shows;
             }
+            Action::RecheckModels { told } => {
+                self.models_told |= told;
+                let runners = RunnerId::ALL.into_iter().map(|runner| (runner, self.runner_command(runner))).collect();
+                effects.push(Effect::ReadModels { runners });
+            }
+            Action::ModelsRead { models } => self.models_read(models, effects),
             action @ (Action::TaskDecision { .. }
             | Action::AgentEvents { .. }
             | Action::AgentSendFailed { .. }
@@ -12223,13 +12268,45 @@ impl Model {
         cwd: Option<String>,
         brief: Option<String>,
     ) -> Effect {
-        let runner = start.runner();
+        let command = self.runner_command(start.runner());
+        Effect::StartAgent { task, start, cwd, brief, command }
+    }
+
+    /// What the user's shell runs for `runner`: `account_switch` before its `agent_commands` or
+    /// program (`ja` + `claude`: `ja claude`). None: its program.
+    fn runner_command(&self, runner: RunnerId) -> Option<String> {
         let command = self.agent_commands.get(&runner).cloned();
-        let command = match self.account_switch.get(&runner) {
+        match self.account_switch.get(&runner) {
             Some(switch) => Some(format!("{switch} {}", command.as_deref().unwrap_or(runner.spec().terminal.program))),
             None => command,
-        };
-        Effect::StartAgent { task, start, cwd, brief, command }
+        }
+    }
+
+    /// Each runner's models again: the settings', the CLI's, its own (`Models::with`). The `@`
+    /// names the shell read hold the settings' and built-in lists: a CLI's replaces them.
+    fn models_again(&mut self) {
+        self.models = agents::Models::with(Some(&self.models_named), &self.models_found);
+        if !self.models_found.is_empty() && !self.known.names.agents.is_empty() {
+            let names = std::mem::take(&mut self.known.names.agents);
+            self.known.names.agents = agents::names(&self.models, names);
+        }
+    }
+
+    /// `ModelsRead`: each list read kept; one not read leaves the last. The user's recheck is told.
+    fn models_read(&mut self, models: Vec<(RunnerId, Vec<String>)>, effects: &mut Vec<Effect>) {
+        let mut said = Vec::new();
+        for (runner, ids) in models {
+            let ids = agents::found(ids);
+            let name = runner.spec().display;
+            said.push(if ids.is_empty() { format!("{name} not read") } else { format!("{name} {}", ids.len()) });
+            if !ids.is_empty() {
+                self.models_found.insert(runner, ids);
+            }
+        }
+        self.models_again();
+        if std::mem::take(&mut self.models_told) {
+            effects.push(Effect::Told { text: format!("Models: {}", said.join(" · ")) });
+        }
     }
 
     /// A session became a task's: its conversation, open or with an agent running, is the
@@ -15451,7 +15528,7 @@ impl Model {
         self.agent.public_only = settings.web_go_loopback == Some(false);
         self.desktop.arrange = settings.desktop_arrange.unwrap_or(true);
         // The models are read only at start (`agent_models`).
-        let (claude, codex) = (self.models.claude.clone(), self.models.codex.clone());
+        let (claude, codex) = (self.models_named.claude.clone(), self.models_named.codex.clone());
         let shows = settings.conversation_view.unwrap_or(crate::settings::DEFAULT_VIEW);
         let default = settings.default_agent.clone();
         self.act(Action::SetAgents { claude, codex, default, shows }, effects);
@@ -16736,6 +16813,8 @@ mod tests {
         Action::TaskRename { .. },
         Action::WorkbookUndo,
         Action::SetAgents { .. },
+        Action::RecheckModels { .. },
+        Action::ModelsRead { .. },
         Action::TaskTalk { .. },
         Action::TaskCard { .. },
         Action::ComposeEnter,
@@ -17392,7 +17471,9 @@ mod tests {
             Action::RowMenuChoose { index: None },
             Action::RowMenuClose,
             Action::WorkbookUndo,
-            Action::SetAgents { claude: Vec::new(), codex: Vec::new(), default: None, shows: View::Native },
+            Action::SetAgents { claude: Some(Vec::new()), codex: Some(Vec::new()), default: None, shows: View::Native },
+            Action::RecheckModels { told: false },
+            Action::ModelsRead { models: vec![(RunnerId::Claude, vec!["claude-opus-5-6".into()])] },
             Action::TaskTalk { id: 1 },
             Action::TaskCard { id: 1, ticket: Some(1) },
             Action::ComposeEnter,
@@ -18364,6 +18445,7 @@ mod tests {
                     Action::AppWheel { .. } => Some(crate::app_wheel::USERS_ALONE),
                     Action::KeyUsed { .. } | Action::ResetKeyUse => Some(key_use::USERS_ALONE),
                     Action::RestoreKeyUse { .. } if origin == Origin::Socket => Some(key_use::READ_ALONE),
+                    Action::ModelsRead { .. } if origin == Origin::Socket => Some(MODELS_SHELLS),
                     Action::DictateKey { .. }
                     | Action::DictateToggle { .. }
                     | Action::SayToggle { .. }
@@ -23411,8 +23493,8 @@ mod tests {
             Some(("claude".into(), true, None))
         );
         m.update(Action::SetAgents {
-            claude: Vec::new(),
-            codex: Vec::new(),
+            claude: Some(Vec::new()),
+            codex: Some(Vec::new()),
             default: Some("ana".into()),
             shows: View::Native,
         });
@@ -23688,7 +23770,12 @@ mod tests {
         // A saved agent as the default: ↵ starts nothing, and the box says so.
         m.update(Action::ComposePick { mark: '@', name: None });
         let saved = Some("ana".into());
-        m.update(Action::SetAgents { claude: Vec::new(), codex: Vec::new(), default: saved, shows: View::Native });
+        m.update(Action::SetAgents {
+            claude: Some(Vec::new()),
+            codex: Some(Vec::new()),
+            default: saved,
+            shows: View::Native,
+        });
         assert_eq!(m.compose_status().as_deref(), Some("↵ file; nothing starts · Esc"));
         // Closed, the sheet is gone with it.
         m.update(Action::CloseCompose);
@@ -24972,7 +25059,7 @@ mod tests {
         use crate::transcript::{Event, Text};
         let mut m = conversations();
         m.update(Action::SetFeatures { features: Features::all() });
-        m.update(Action::SetAgents { claude: vec![], codex: vec![], default: None, shows: View::Terminal });
+        m.update(Action::SetAgents { claude: Some(vec![]), codex: Some(vec![]), default: None, shows: View::Terminal });
         let (idle, astray) = (of_session("claude", IDLE), of_session("claude", ASTRAY));
         m.update(Action::Split { axis: Right, kind: Kind::Empty });
         m.update(Action::SessionOpen { runner: "claude".into(), id: IDLE.into() });
@@ -25026,7 +25113,7 @@ mod tests {
         assert!(m.kept_transcript(&astray).is_some());
         assert_eq!(faces(&m, &astray), None, "never another's");
         // Native: its own transcript, none read from its file.
-        m.update(Action::SetAgents { claude: vec![], codex: vec![], default: None, shows: View::Native });
+        m.update(Action::SetAgents { claude: Some(vec![]), codex: Some(vec![]), default: None, shows: View::Native });
         assert_eq!(m.talks_kept_read(), []);
     }
 
@@ -26594,8 +26681,8 @@ mod tests {
         system(&mut m, Action::AgentExited { task: Subject::Task(3) });
         // The settings name the default agent.
         let codex = Action::SetAgents {
-            claude: Vec::new(),
-            codex: Vec::new(),
+            claude: Some(Vec::new()),
+            codex: Some(Vec::new()),
             default: Some("codex".into()),
             shows: View::Native,
         };
@@ -28803,6 +28890,7 @@ mod tests {
                     Action::AppWheel { .. } => Some(crate::app_wheel::USERS_ALONE),
                     Action::KeyUsed { .. } | Action::ResetKeyUse => Some(key_use::USERS_ALONE),
                     Action::RestoreKeyUse { .. } if origin == Origin::Socket => Some(key_use::READ_ALONE),
+                    Action::ModelsRead { .. } if origin == Origin::Socket => Some(MODELS_SHELLS),
                     Action::DictateKey { .. }
                     | Action::DictateToggle { .. }
                     | Action::SayToggle { .. }

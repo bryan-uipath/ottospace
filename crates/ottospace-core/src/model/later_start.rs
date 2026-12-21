@@ -539,7 +539,7 @@ mod tests {
         let mut m = Model::default();
         // In a terminal: no transcript says its turn.
         let shows = crate::transcript::View::Terminal;
-        m.update(Action::SetAgents { claude: vec![], codex: vec![], default: None, shows });
+        m.update(Action::SetAgents { claude: Some(vec![]), codex: Some(vec![]), default: None, shows });
         tick(&mut m, 1_000);
         let first = filed(&mut m, "first", 5_000, true);
         let second = filed(&mut m, "second", 5_000, true);

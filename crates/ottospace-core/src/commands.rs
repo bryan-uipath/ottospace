@@ -134,6 +134,7 @@ commands! {
     DrawerWide: "Pull the Drawer Out or Back", Tasks;
     StopAgent: "Stop the Agent", Tasks;
     DialToggle: "Toggle Agent Dial", Tasks;
+    RecheckModels: "Recheck Models", Tasks;
     AddToRepos: "Add Folder to Repos", Panes;
     DeleteDoneWorktrees: "Delete Done Worktrees…", Panes;
     StartFresh: "Start Fresh", App;

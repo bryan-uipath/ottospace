@@ -272,7 +272,9 @@ impl Model {
                 return (origin == Origin::Socket).then_some(SHELLS_ALONE);
             }
             Action::DesktopGrant { .. } => return (origin != Origin::User).then_some(USERS_ALONE),
-            Action::WindowPlace { region, .. } | Action::AppOpen { region: Some(region), .. } if !sized(*region) => {
+            Action::WindowPlace { region, .. } | Action::AppOpen { region: Some(region), .. }
+                if !sized(*region) && origin != Origin::User =>
+            {
                 return Some(BAD_RECT);
             }
             Action::WindowPlace { window, .. } => vec![*window],
@@ -334,7 +336,8 @@ impl Model {
                     self.desktop.grants.insert(app, level);
                 }
             }
-            Action::WindowPlace { window, display, region } => {
+            // The user's unsized rect is a step that does nothing (`desktop_refusal`).
+            Action::WindowPlace { window, display, region } if sized(region) => {
                 if let Some(at) = self.display_of(window, display) {
                     self.arrange(vec![(window, region_frame(at, region))], by_user, effects);
                 }
@@ -355,7 +358,7 @@ impl Model {
                 self.arrange(ids.into_iter().zip(frames).collect(), by_user, effects);
             }
             Action::AppOpen { app, region } => {
-                if let Some(region) = region {
+                if let Some(region) = region.filter(|region| sized(*region)) {
                     let seen = self.desktop.windows.iter().filter(|w| names(w, &app)).map(|w| w.id).collect();
                     self.desktop.pending.retain(|p| !p.app.eq_ignore_ascii_case(&app));
                     self.desktop.pending.push(Pending { app: app.clone(), region, seen, by_user, reads: 0 });

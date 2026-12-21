@@ -178,6 +178,7 @@ pub fn app_menus(features: &ottospace_core::features::Features) -> Vec<Menu> {
                 ])
                 .chain([item("Pull the Drawer Out or Back", TalkWide)])
                 .chain([item("Stop the Agent", StopAgent), item("Toggle Agent Dial", DialToggle)])
+                .chain([item("Recheck Models", commands::RecheckModels)])
                 .collect(),
         },
         Menu {

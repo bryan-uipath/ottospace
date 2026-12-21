@@ -28,6 +28,29 @@ pub fn argv() -> Argv {
     Argv { program: RunnerId::Codex.spec().terminal.program, args: vec!["app-server".to_string()] }
 }
 
+/// The models: `initialize`, then `model/list`. Probe 2026-12-21 (0.179): its `/model` list, the
+/// account's, no turn.
+pub(crate) fn models_ask() -> crate::ModelsAsk {
+    let info = json!({"clientInfo": {"name": "ottospace", "title": "ottospace", "version": env!("CARGO_PKG_VERSION")}});
+    let lines = [
+        json!({"id": 1, "method": "initialize", "params": info}),
+        json!({"method": "initialized"}),
+        json!({"id": MODELS, "method": "model/list", "params": {}}),
+    ];
+    crate::ModelsAsk { argv: argv(), lines: lines.map(|line| line.to_string()).to_vec(), read: models_of }
+}
+
+/// The models' `model/list` request id.
+const MODELS: i64 = 2;
+
+/// The models `model/list` answers: each not `hidden`, in order. `None`: another line.
+pub(crate) fn models_of(line: &str) -> Option<Vec<String>> {
+    let message: Value = serde_json::from_str(line).ok()?;
+    (message["id"] == MODELS).then_some(())?;
+    let listed = message["result"]["data"].as_array().into_iter().flatten();
+    Some(listed.filter(|m| m["hidden"] != true).filter_map(|m| m["model"].as_str().map(String::from)).collect())
+}
+
 /// `CodexErrorInfo`'s plain values, from the schema.
 const ERRORS: &[&str] = &[
     "contextWindowExceeded",
@@ -806,6 +829,23 @@ mod tests {
     const WORK: &str = if cfg!(windows) { r"C:\work\app" } else { "/work/app" };
     /// The label of a fixture's `/work/app/…`: outside `WORK` on Windows, it has no drive.
     const UNIX_ONLY: &str = if cfg!(windows) { " [outside the working directory]" } else { "" };
+
+    #[test]
+    fn the_models_are_model_lists_shown_ones() {
+        let ask = models_ask();
+        let methods: Vec<Value> = ask.lines.iter().map(|line| sent(line)["method"].clone()).collect();
+        assert_eq!(methods, ["initialize", "initialized", "model/list"]);
+        // As 0.179 answered, cut down.
+        let answer = json!({"id": 2, "result": {"nextCursor": null, "data": [
+            {"id": "gpt-6.3-astra", "model": "gpt-6.3-astra", "hidden": false, "isDefault": true},
+            {"id": "gpt-6-luna", "model": "gpt-6-luna", "hidden": false},
+            {"id": "old", "model": "gpt-5-old", "hidden": true}
+        ]}});
+        assert_eq!((ask.read)(&answer.to_string()), Some(vec!["gpt-6.3-astra".into(), "gpt-6-luna".into()]));
+        assert_eq!(models_of(r#"{"id":1,"result":{"userAgent":"x"}}"#), None);
+        assert_eq!(models_of(r#"{"id":2,"error":{"code":-32601,"message":"no"}}"#), Some(Vec::new()));
+        assert_eq!(models_of("{"), None);
+    }
 
     fn codex() -> Codex {
         Codex::new(Path::new(WORK), Some("gpt-6-astra"), &Start::New { id: String::new() }).unwrap()
