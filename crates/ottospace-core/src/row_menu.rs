@@ -2,7 +2,7 @@
 //! at a time, the user's alone; any other move of the user's closes it, and so does its … moving
 //! (the list under it changed). It holds the keyboard: ↓ ↑ move, ↵ takes, any other key closes.
 //! No item has a letter: a key meant for what is behind the menu must never delete.
-//! Today a workspace's item on the top row has one (Rename), a task's row (Rename), the drawer's transcript header (its ⋯: Pause or Resume), and a linked worktree's
+//! Today a workspace's item on the top row has one (Rename), a task's row (Rename), and a linked worktree's
 //! row of the Repos section (a right click: Delete worktree…, Lock or Unlock worktree), and the Repos section's + (Local
 //! folder…, From GitHub…), and an app pane's or a slot's ⋯ (`slots` on: Create slot…, or Edit
 //! slot…, Offer again, Give back the window and Clear slot), and the conversation's model (its
@@ -708,9 +708,7 @@ impl Model {
             Action::TaskRename { id } => self.task_rename_edit(id),
             // The shell asks, as the ×'s click does (`ask_close_tab`).
             Action::CloseTab { .. } => {}
-            action @ (Action::ListenPause { .. } | Action::ListenResume { .. } | Action::ListenShow { .. }) => {
-                self.listen_act(action, effects)
-            }
+            action @ Action::ListenShow { .. } => self.listen_act(action, effects),
             Action::WorktreeDelete { path } => self.worktree_delete_ask(path, effects),
             Action::WorktreeLock { path, lock } => self.worktree_lock(path, lock, effects),
             Action::RepoPickFolder => effects.push(crate::model::Effect::PickRepoFolder),

@@ -138,8 +138,9 @@ impl Workspace {
     /// (a name cannot be typed in visual mode): the menu closes and the status bar says why.
     pub(crate) fn row_menu_choose(&mut self, index: Option<usize>, window: &Window, cx: &mut Context<Self>) {
         let stood = self.model.row_menu_action(index);
-        let why =
-            stood.and_then(|stood| self.model.refusal(&stood, self.input).or(self.model.waits_for(&stood, self.input)));
+        let why = stood
+            .as_ref()
+            .and_then(|stood| self.model.refusal(stood, self.input).or(self.model.waits_for(stood, self.input)));
         match why.filter(|_| self.input == Origin::User) {
             Some(why) => {
                 self.dispatch(Action::RowMenuClose, self.input, window, cx);
@@ -147,13 +148,8 @@ impl Workspace {
                 cx.notify();
             }
             None => {
-                // An undo it offers counts its seconds from now; a pause pauses now.
+                // An undo it offers counts its seconds from now.
                 self.tick_now();
-                // What was heard before the user's pause is kept.
-                let stood = self.model.row_menu_action(index);
-                if matches!(stood, Some(Action::ListenPause { .. })) && self.input == Origin::User {
-                    self.listen_flush(window, cx);
-                }
                 // A routine's Open file: its viewer, as its ≡ opened it (the shell knows the notes' path).
                 let routine_file = self.model.row_menu().and_then(|(menu, items)| {
                     match (&menu.row, items.get(index.or(menu.selected)?)) {

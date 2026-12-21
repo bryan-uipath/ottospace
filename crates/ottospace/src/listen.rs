@@ -149,9 +149,9 @@ fn new_id(at: u64) -> String {
 const WORDS_ROOM: f32 = 300.;
 
 /// What the header's buttons do, said on hover.
-const STOP_TIP: &str = "Stop transcribing: it ends, its file kept. Starting again makes a new file · ⌘⌃T";
-const PAUSE_TIP: &str = "Pause: stops listening until you resume, in the same file";
-const RESUME_TIP: &str = "Resume: listens again, in the same file; the pause is noted";
+const STOP_TIP: &str = "Stop transcribing: it ends; what was heard stays in its file · ⌘⌃T";
+const PAUSE_TIP: &str = "Pause: stops listening until you resume";
+const RESUME_TIP: &str = "Resume: listens again; the gap shows as paused";
 
 /// A small button of the indicator: `■`, `⏸`, `▶`, `×`.
 fn button(id: impl Into<gpui::ElementId>, label: &'static str) -> Stateful<Div> {
@@ -259,8 +259,11 @@ impl Workspace {
                 self.listen_flush(window, cx);
                 Action::ListenStop { at }
             }
-            "listen-pause" => Action::ListenPause { at },
-            "listen-resume" => Action::ListenResume { at },
+            // As the palette's: what was heard before a pause goes to the core first.
+            "listen-pause" | "listen-resume" => {
+                self.listen_pause(self.input, window, cx);
+                return true;
+            }
             "listen-header" | "listen-dot" => Action::ListenShow { on: true },
             "listen-pick" => {
                 self.listen_pick(window, cx);
