@@ -226,7 +226,8 @@ export type Feature =
   | "history"
   | "curtain"
   | "desktop_tools"
-  | "editor";
+  | "editor"
+  | "workers";
 /** Pane kinds `split` may create. App panes come from `open_app`. */
 export type SplitKind = "terminal" | "empty";
 /** The clone dialog and the clone on its way, in a test run. */
@@ -637,6 +638,10 @@ export interface Task {
   agent: string | null;
   /** The saved agent it was filed for (`@bob`), kept when a model pick rewrites `agent`. Absent: the worker's. */
   persona?: string;
+  /** The paired worker it runs on (`workers` flag). Absent: this Mac. */
+  machine?: number;
+  /** The folder it runs in on its worker, by alias, when this Mac lists no such repository. Absent: `repo`'s. */
+  alias?: string;
   /** Paths the task is about, as typed. */
   paths: string[];
   /** Where each of `paths` was found when the task was filed, in the same order; or empty. */

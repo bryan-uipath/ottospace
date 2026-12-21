@@ -442,6 +442,13 @@ pub struct Task {
     /// a model pick rewrites `agent`. `None`: the worker's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub persona: Option<String>,
+    /// The worker it runs on (`workers` flag), the user's choice. `None`: this Mac.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<crate::workers::WorkerId>,
+    /// The folder it runs in on its worker, by the alias the worker grants, when this Mac lists no
+    /// repository of that name (`>name`). Else `repo`'s.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alias: Option<String>,
     /// Paths the task is about, from `/path` words, as typed.
     #[serde(default)]
     pub paths: Vec<String>,
@@ -1016,6 +1023,8 @@ impl Tasks {
             worktree: None,
             agent,
             persona: None,
+            machine: None,
+            alias: None,
             paths,
             resolved,
             skills,
@@ -1205,6 +1214,19 @@ impl Tasks {
     pub fn set_agent(&mut self, id: TaskId, agent: String) {
         if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
             task.agent = Some(agent).filter(|agent| !agent.is_empty() && agent.chars().count() <= MAX_TAG);
+        }
+    }
+
+    /// The worker it runs on: `None`, this Mac.
+    pub fn set_machine(&mut self, id: TaskId, machine: Option<crate::workers::WorkerId>) {
+        if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
+            task.machine = machine;
+        }
+    }
+
+    pub fn set_alias(&mut self, id: TaskId, alias: Option<String>) {
+        if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
+            task.alias = alias;
         }
     }
 
@@ -1620,6 +1642,8 @@ mod tests {
             worktree: None,
             agent: None,
             persona: None,
+            machine: None,
+            alias: None,
             paths: Vec::new(),
             resolved: Vec::new(),
             skills: Vec::new(),

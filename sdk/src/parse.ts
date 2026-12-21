@@ -900,6 +900,8 @@ function task(value: unknown, at: string): Task {
     ...(o.made === undefined ? {} : { made: made(o.made, `${at}.made`) }),
     agent: orNull(str)(o.agent, `${at}.agent`),
     ...(o.persona === undefined ? {} : { persona: str(o.persona, `${at}.persona`) }),
+    ...(o.machine === undefined ? {} : { machine: num(o.machine, `${at}.machine`) }),
+    ...(o.alias === undefined ? {} : { alias: str(o.alias, `${at}.alias`) }),
     paths: list(str)(o.paths, `${at}.paths`),
     resolved: list(str)(o.resolved, `${at}.resolved`),
     skills: list(str)(o.skills, `${at}.skills`),
@@ -2522,7 +2524,7 @@ function paletteFeature(value: unknown, at: string): PaletteFeature {
 
 function feature(value: unknown, at: string): Feature {
   if (value === "task_names" || value === "pane_tabs" || value === "task_summaries" || value === "suggested_reply") return value;
-  if (value === "place_box" || value === "side_questions" || value === "whisper" || value === "cookie_import" || value === "history" || value === "curtain" || value === "desktop_tools" || value === "editor") return value;
+  if (value === "place_box" || value === "side_questions" || value === "whisper" || value === "cookie_import" || value === "history" || value === "curtain" || value === "desktop_tools" || value === "editor" || value === "workers") return value;
   throw wrong(at, "a feature", value);
 }
 

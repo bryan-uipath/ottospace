@@ -39,6 +39,7 @@ use crate::skills::{Group, Scope, Skill};
 use crate::sneak_apps;
 use crate::transcript::{Event as Said, Outcome, Text, View};
 use crate::workbook::{self, History, Workbook, WorkbookId};
+use crate::workers::{Link as WorkerLink, Os, Said as WorkerSays, Vitals, Worker, WorkerId};
 
 const WORDS: &[&str] = &["fix", "zoom", "flicker", "deploy", "x"];
 const REPOS: &[&str] = &["app", "canvas", "My Project", "2048", "Ottospace"];
@@ -457,6 +458,52 @@ impl Gen<'_> {
                 .then_some(crate::evidence::Verdict { passed: 3, failed: self.rng.below(2) as u32 }),
             text: self.rng.coin().then(|| self.text()),
         }
+    }
+
+    /// A paired worker's id half the time, else one never paired.
+    fn worker_id(&mut self) -> WorkerId {
+        let real: Vec<WorkerId> = self.m.workers.iter().map(|w| w.id).collect();
+        self.one_of(&real, |g| WorkerId(g.rng.pick(&[1, 2, u64::MAX])))
+    }
+
+    fn os(&mut self) -> Os {
+        self.rng.pick(&[Os::Mac, Os::Windows, Os::Linux])
+    }
+
+    /// What a worker says: its hello (runners, aliases of the repositories) or its load.
+    fn said(&mut self) -> WorkerSays {
+        if self.rng.coin() {
+            let runners = RunnerId::ALL.into_iter().filter(|_| self.rng.coin()).collect();
+            let aliases: Vec<String> = (0..self.rng.below(3)).map(|_| self.name(REPOS)).collect();
+            let (os, arch, policy_rev) = (self.os(), self.name(&["x86_64", "aarch64"]), self.rng.below(3) as u64);
+            WorkerSays::Hello { os, arch, runners, aliases, policy_rev }
+        } else {
+            let (cpu, memory, at) = (self.rng.pick(&[0, 50, 100, 255]), self.rng.pick(&[0, 90]), self.time());
+            let on_battery = self.rng.coin();
+            WorkerSays::Vitals(Vitals { cpu, memory, on_battery, jobs: self.rng.pick(&[0, 1, u32::MAX]), at })
+        }
+    }
+
+    /// A worker to pair: its name a plain one or any text, its id a paired one's now and then.
+    fn worker(&mut self) -> Worker {
+        let link = if self.rng.coin() { WorkerLink::Up } else { WorkerLink::Lost { since: self.time() } };
+        let (id, name, os) = (self.worker_id(), self.name(&["atlas", "mini", "Atlas"]), self.os());
+        let mut worker = Worker {
+            id,
+            name,
+            os,
+            arch: String::new(),
+            link,
+            runners: vec![],
+            aliases: vec![],
+            policy_rev: 0,
+            vitals: None,
+        };
+        if let WorkerSays::Hello { os, arch, runners, aliases, policy_rev } = self.said() {
+            (worker.os, worker.arch, worker.runners, worker.aliases, worker.policy_rev) =
+                (os, arch, runners, aliases, policy_rev);
+        }
+        worker
     }
 
     /// An item of the drawer's rail: the transcript, or a task (on the rail or not).
@@ -990,6 +1037,8 @@ impl Gen<'_> {
             }),
             agent: self.rng.coin().then(|| self.name(AGENTS)),
             persona: self.rng.coin().then(|| self.name(AGENTS)),
+            machine: self.rng.one_in(4).then(|| WorkerId(self.rng.pick(&[1, 2, u64::MAX]))),
+            alias: self.rng.one_in(4).then(|| "winapp".to_string()),
             paths: self.names(DIRS, 2),
             resolved: self.names(DIRS, 2),
             skills: self.names(SKILLS, 2),
@@ -1839,6 +1888,11 @@ const MAKERS: &[Make] = &[
         power: g.rng.pick(&[crate::awake::Power::Adapter, crate::awake::Power::Battery]),
         battery: g.rng.pick(&[None, Some(5), Some(19), Some(20), Some(80)]),
     },
+    |g| Action::WorkerPaired { worker: g.worker() },
+    |g| Action::WorkerRemove { worker: g.worker_id() },
+    |g| Action::WorkerSaid { worker: g.worker_id(), said: g.said() },
+    |g| Action::WorkerLost { worker: g.worker_id(), at: g.time() },
+    |g| Action::TaskMachine { task: g.task(), machine: g.rng.coin().then(|| g.worker_id()) },
     |g| {
         let named: Vec<Option<String>> = g.m.tasks.list.iter().map(|t| t.project.clone()).collect();
         let project =
@@ -3455,10 +3509,16 @@ fn random(rng: &mut Rng, m: &Model) -> Envelope {
     // now and then (refused whole), so a device's step does not crowd out the rest.
     let device =
         |control| Origin::Remote(crate::model::remote::Grants { read: true, answer: true, start: true, control });
-    let origin = match crate::model::remote::sent_by_devices(&action) {
-        true => rng.pick(&[device(false), device(true), device(true), Origin::User, Origin::Socket]),
-        false if rng.below(16) == 0 => rng.pick(&[device(false), device(true)]),
-        false => rng.pick(&[Origin::User, Origin::User, Origin::Socket, Origin::System]),
+    // A worker: its own status mostly from it; now and then another's, or any other action (refused whole).
+    let worker = |rng: &mut Rng| Origin::Worker(Gen { rng, m }.worker_id());
+    let origin = match (&action, crate::model::remote::sent_by_devices(&action)) {
+        (Action::WorkerSaid { worker: own, .. }, _) if rng.below(4) > 0 => Origin::Worker(*own),
+        (Action::WorkerSaid { .. }, _) => worker(rng),
+        (Action::WorkerLost { .. }, _) if rng.coin() => Origin::System,
+        (_, true) => rng.pick(&[device(false), device(true), device(true), Origin::User, Origin::Socket]),
+        (_, false) if rng.below(16) == 0 => rng.pick(&[device(false), device(true)]),
+        (_, false) if rng.below(32) == 0 => worker(rng),
+        (_, false) => rng.pick(&[Origin::User, Origin::User, Origin::Socket, Origin::System]),
     };
     action.sent_by(origin)
 }
@@ -4047,6 +4107,16 @@ fn check_recordings(m: &Model) -> Result<(), String> {
     Ok(())
 }
 
+/// Each paired worker once, by id and by name: a `%name` tag names one.
+fn check_workers(m: &Model) -> Result<(), String> {
+    for (at, w) in m.workers.iter().enumerate() {
+        let twin = m.workers[..at].iter().any(|seen| seen.id == w.id || seen.name.eq_ignore_ascii_case(&w.name));
+        ensure!(!twin, "worker {:?} ({}) is paired twice", w.id, w.name);
+        ensure!(crate::compose::taggable('%', &w.name), "worker {:?}'s name {:?} is no `%` tag", w.id, w.name);
+    }
+    Ok(())
+}
+
 fn check(m: &Model) -> Result<(), String> {
     // The Curtain up keeps the display on and unlocked, whatever Stay awake says, but on a low battery.
     ensure!(
@@ -4077,6 +4147,7 @@ fn check(m: &Model) -> Result<(), String> {
         !keys.hold || (listens && m.curtain.is_none() && keys.enter && keys.escape && !keys.send),
         "Ask holds the keyboard: {keys:?}"
     );
+    check_workers(m)?;
     // A row is marked for what opened behind: never the workspace on show's.
     ensure!(!m.opened_behind.iter().any(|(of, _)| of == m.space()), "the workspace on show is marked opened");
     // A snooze is no start: never missed.
@@ -5807,6 +5878,14 @@ impl Run {
         let drawn_before = self.drawn_before.clone();
         let m = &mut self.m;
         let refused = m.refusal(&action, origin).map(|_| format!("{m:?}"));
+        // A worker's action other than its own status (plan rule 6).
+        let worker_foreign = match (&action, origin) {
+            (Action::WorkerSaid { worker, .. }, Origin::Worker(from)) if *worker == from => None,
+            (_, Origin::Worker(_)) => Some(format!("{m:?}")),
+            _ => None,
+        };
+        let started: Vec<(TaskId, Option<WorkerId>)> =
+            m.tasks.list.iter().filter(|t| m.task_started(t.id)).map(|t| (t.id, t.machine)).collect();
         let (why, bar_before) = (m.refusal(&action, origin), bar(m, &self.held));
         let awaiting = m.awaiting.clone();
         let making_before = m.making.clone();
@@ -6070,8 +6149,9 @@ impl Run {
         let task_held_before = m.task_spaces_held(origin);
 
         // An action of a feature that is off changes nothing at all, whoever sent it.
-        // Of a feature off, a device's action from anyone else, or one a device may not send: no move at all.
-        let foreign = crate::model::remote::refusal(&action, origin).is_some();
+        // Of a feature off, a device's or worker's action from anyone else, or one it may not send: no move at all.
+        let foreign =
+            crate::model::remote::refusal(&action, origin).or(crate::workers::refusal(&action, origin)).is_some();
         let gated = (m.disabled(&action).is_some() || foreign).then(|| format!("{m:?}"));
         let listed_flags: Vec<(Feature, bool)> =
             m.palette.iter().flat_map(|p| p.feature_matches()).map(|c| (c.feature, c.on)).collect();
@@ -6669,6 +6749,7 @@ impl Run {
             Origin::System => {
                 held.iter().flat_map(|(_, panes)| panes).any(|(pane, _)| !was.iter().any(|(p, _)| p == pane))
             }
+            Origin::Worker(_) => held != closing_was,
             Origin::User | Origin::Remote(_) => false,
         };
         ensure!(!changed, "{origin:?}'s {action:?} changed a closing workspace: {closing_was:?} to {held:?}");
@@ -7091,6 +7172,15 @@ impl Run {
             && matches!(action, Action::RemoteMessage { .. } | Action::RemoteTask { .. });
         let devices = devices || m.awaiting.iter().filter(|s| !awaiting.contains(s)).all(asks);
         ensure!(origin == Origin::User || devices || !waits_more, "{origin:?}'s {action:?} asked for a resume");
+        // Every action from a worker that is not its own status changes nothing.
+        if let Some(before) = &worker_foreign {
+            ensure!(effects.is_empty() && format!("{m:?}") == *before, "{origin:?}'s {action:?} changed the model");
+        }
+        // A started task is never re-routed. Tasks read again from their files are as their files say.
+        for (id, machine) in started.iter().filter(|_| !matches!(action, Action::RestoreTasks { .. })) {
+            let now = m.tasks.list.iter().find(|t| t.id == *id).map(|t| t.machine);
+            ensure!(now.is_none_or(|now| now == *machine), "{origin:?}'s {action:?} moved started task {id}'s machine");
+        }
         // An action refused for who sent it changes nothing at all.
         if let Some(before) = &refused {
             ensure!(
@@ -7125,7 +7215,7 @@ impl Run {
             1 => Some(None),
             _ => None,
         };
-        if let Some(now) = now.filter(|_| !matches!(by, Origin::Remote(_))) {
+        if let Some(now) = now.filter(|_| !matches!(by, Origin::Remote(_) | Origin::Worker(_))) {
             self.held = stood.after(now.clone(), by);
             let theirs = |of| stood.said.is_some() && stood.by == Some(of);
             let kept = by == Origin::Socket && (theirs(Origin::User) || (now.is_none() && theirs(Origin::System)));
@@ -9343,6 +9433,8 @@ fn code(sent: &Envelope) -> String {
         "Anchored",
         "Tokens",
         "ModelTokens",
+        "Worker",
+        "Vitals",
     ];
     const ENUM_OF: &[(&str, &str)] = &[
         ("when", "crate::later::When"),
@@ -9415,6 +9507,10 @@ fn code(sent: &Envelope) -> String {
         ("locals", "crate::changes"),
         ("area", "crate::changes::Area"),
         ("trigger", "Trigger"),
+        ("os", "Os"),
+        ("link", "WorkerLink"),
+        ("said", "WorkerSays"),
+        ("runners", "RunnerId"),
         ("runner", "Group"),
         ("scope", "Scope"),
     ];
@@ -9667,6 +9763,8 @@ fn code(sent: &Envelope) -> String {
             _ if token == "inf" => out += "f32::INFINITY as _",
             // `OpenFile`'s lines: a struct in `at`, a field `TabAt` names otherwise.
             _ if token == "Lines" && text.get(end + 1) == Some(&'{') => out += "crate::viewer::Lines",
+            // A worker's id: a tuple struct, never a variant.
+            _ if token == "WorkerId" => out += "WorkerId",
             _ if c.is_uppercase()
                 && !(STRUCTS.contains(&token.as_str()) && text.get(end + 1) == Some(&'{'))
                 && !matches!(token.as_str(), "Some" | "None" | "Ok" | "Err") =>

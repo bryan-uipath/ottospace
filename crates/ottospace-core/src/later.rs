@@ -168,6 +168,11 @@ pub struct Runs {
     pub routine_draft: bool,
     pub title_generated: bool,
     pub later: Option<Later>,
+    /// Its worker and the folder there: a start moved off this Mac, or back, is not the one armed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<crate::workers::WorkerId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alias: Option<String>,
 }
 
 impl Runs {
@@ -192,6 +197,8 @@ impl Runs {
             routine_draft: task.routine_draft,
             title_generated: task.title_generated,
             later: task.later.clone(),
+            machine: task.machine,
+            alias: task.alias.clone(),
         }
     }
 }
