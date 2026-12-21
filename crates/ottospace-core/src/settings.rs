@@ -307,8 +307,8 @@ pub struct Settings {
     #[serde(default)]
     pub paste_confirm: Option<serde::de::IgnoredAny>,
     /// For working on ottospace itself: `{ "ottospace_repo": "~/code/ottospace" }`; the editor's
-    /// motion: `editor_caret_spring` (60), `editor_view_spring` (45), `editor_trail_spring` (26),
-    /// `editor_far_damping` (0.72), `editor_trail_opacity` (0.38).
+    /// motion: `editor_spring` (50), `editor_trail_spring` (26), `editor_damping` (0.72),
+    /// `editor_trail_opacity` (0.38).
     #[serde(default)]
     pub developer: Developer,
 }
@@ -333,17 +333,15 @@ pub struct Developer {
     /// Sync the main window to display refresh. Disabling this can cause tearing.
     #[serde(default)]
     pub display_sync: Option<bool>,
-    /// The editor's motion (`editor`, `glide::Springs`): the caret's, the view's and the trail's
-    /// stiffness (radians a second, 5 to 200), a far move's damping (0.3 to 1, 1 no bounce), the
-    /// trail's opacity (0 to 1, 0 none). Out of range: kept in it. Applies at once.
+    /// The editor's motion (`editor`, `glide::Springs`): the caret's and view's stiffness, and the
+    /// trail's (radians a second, 5 to 200), their damping (0.3 to 1, 1 no bounce), the trail's
+    /// opacity (0 to 1, 0 none). Out of range: kept in it. Applies at once.
     #[serde(default)]
-    pub editor_caret_spring: Option<f32>,
-    #[serde(default)]
-    pub editor_view_spring: Option<f32>,
+    pub editor_spring: Option<f32>,
     #[serde(default)]
     pub editor_trail_spring: Option<f32>,
     #[serde(default)]
-    pub editor_far_damping: Option<f32>,
+    pub editor_damping: Option<f32>,
     #[serde(default)]
     pub editor_trail_opacity: Option<f32>,
 }
@@ -352,10 +350,9 @@ impl Developer {
     /// The editor's springs as tuned here, each kept in its range.
     pub fn springs(&self) -> crate::glide::Springs {
         crate::glide::Springs::tuned([
-            self.editor_caret_spring,
-            self.editor_view_spring,
+            self.editor_spring,
             self.editor_trail_spring,
-            self.editor_far_damping,
+            self.editor_damping,
             self.editor_trail_opacity,
         ])
     }
@@ -1899,18 +1896,15 @@ mod tests {
     fn the_editors_springs_are_read_and_kept_in_range() {
         let (settings, wrong) = Settings::read(r#"{"developer":{}}"#);
         assert_eq!((settings.developer.springs(), wrong.len()), (crate::glide::Springs::default(), 0));
-        let text = r#"{"developer":{"editor_caret_spring":90,"editor_view_spring":500,"editor_trail_spring":20,
-            "editor_far_damping":0.9,"editor_trail_opacity":0}}"#;
+        let text = r#"{"developer":{"editor_spring":500,"editor_trail_spring":20,"editor_damping":0.9,
+            "editor_trail_opacity":0}}"#;
         let (settings, wrong) = Settings::read(text);
         let springs = settings.developer.springs();
         assert!(wrong.is_empty(), "{wrong:?}");
-        assert_eq!(
-            [springs.caret, springs.scroll, springs.tail, springs.far, springs.trail],
-            [90., 200., 20., 0.9, 0.]
-        );
+        assert_eq!([springs.spring, springs.tail, springs.zeta, springs.trail], [200., 20., 0.9, 0.]);
         // Not a number: said, and the default kept.
-        let (settings, wrong) = Settings::read(r#"{"developer":{"editor_caret_spring":"fast"}}"#);
-        assert_eq!((settings.developer.springs().caret, wrong.len()), (crate::glide::CARET, 1));
+        let (settings, wrong) = Settings::read(r#"{"developer":{"editor_spring":"fast"}}"#);
+        assert_eq!((settings.developer.springs().spring, wrong.len()), (crate::glide::SPRING, 1));
     }
 
     #[test]

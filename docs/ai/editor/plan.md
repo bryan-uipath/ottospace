@@ -109,6 +109,6 @@ Neovim backend, a separate review inbox.
 
 ## Unmeasured
 
-Glide feel: PR 5 chose a damped spring (the owner's ask): caret ω 60, scroll ω 45 rad/s, critical
-up to two lines, ζ 0.72 from a page (about 3% overshoot); the owner to judge from its recording. Per-key cost through `Model::update`, `String`/line-array cost on
+Glide feel: PR 5 chose one damped spring (the owner's ask): caret and view ω 50, trail ω 26 rad/s,
+ζ 0.72 (under 4% overshoot), a new target changing only the target; tunable (`developer.editor_*`). Per-key cost through `Model::update`, `String`/line-array cost on
 large files. PRs 3–5 measure them.

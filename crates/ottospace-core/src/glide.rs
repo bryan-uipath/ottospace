@@ -2,17 +2,17 @@
 //! model already moved them to, on a damped spring. The shell keeps the clock and draws
 //! (`viewer.rs`); under Reduce Motion it snaps. Design: `docs/ai/editor/plan.md`.
 
-/// The caret's spring, the view's and the caret's trail's, in radians a second: stiffer is
-/// snappier. The trail's is softer, so its tail lags the caret into a streak.
-pub const CARET: f32 = 60.;
-pub const SCROLL: f32 = 45.;
+/// The caret's and the view's spring, and the caret's trail's, in radians a second: stiffer is
+/// snappier. The trail's is softer, so its tail lags the caret into a streak. The caret and the view
+/// share one, so the caret's place on screen is itself that spring.
+pub const SPRING: f32 = 50.;
 pub const TAIL: f32 = 26.;
+/// Every spring's damping: a touch under critical, so a move lands past its place by under 4% of
+/// its distance (a page's shows; a line's, under a point, does not), then settles.
+pub const ZETA: f32 = 0.72;
 /// The trail shows while its tail is this many points or more behind the caret: a character's
 /// step (about 7) never draws one.
 pub const TRAIL: f32 = 9.;
-/// Damping of a far move: a touch under critical, so it lands with a small bounce (about 3% of the
-/// distance, under a line or two once a long jump starts a page short). Near moves: critical.
-pub const FAR: f32 = 0.72;
 
 /// Room kept beside the caret when the view follows it sideways, in points.
 pub const MARGIN: f32 = 32.;
@@ -26,7 +26,7 @@ pub const TRAIL_OPACITY: f32 = 0.38;
 pub const TRAIL_FAINT: f32 = 0.21;
 
 /// What a setting may make each, so no value stalls or flings a spring: stiffness in radians a
-/// second, a far move's damping, the trail's opacity.
+/// second, damping, the trail's opacity.
 pub const OMEGA: std::ops::RangeInclusive<f32> = 5.0..=200.;
 pub const DAMPING: std::ops::RangeInclusive<f32> = 0.3..=1.;
 pub const OPACITY: std::ops::RangeInclusive<f32> = 0.0..=1.;
@@ -34,47 +34,33 @@ pub const OPACITY: std::ops::RangeInclusive<f32> = 0.0..=1.;
 /// The springs as tuned (`developer.editor_*`): by default the constants above.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Springs {
-    pub caret: f32,
-    pub scroll: f32,
+    pub spring: f32,
     pub tail: f32,
-    pub far: f32,
+    pub zeta: f32,
     pub trail: f32,
 }
 
 impl Default for Springs {
     fn default() -> Self {
-        Springs { caret: CARET, scroll: SCROLL, tail: TAIL, far: FAR, trail: TRAIL_OPACITY }
+        Springs { spring: SPRING, tail: TAIL, zeta: ZETA, trail: TRAIL_OPACITY }
     }
 }
 
 impl Springs {
     /// Each value given kept in its range; not a number, or not given: its default.
-    pub fn tuned(given: [Option<f32>; 5]) -> Springs {
+    pub fn tuned(given: [Option<f32>; 4]) -> Springs {
         let d = Springs::default();
-        let [caret, scroll, tail, far, trail] = given;
+        let [spring, tail, zeta, trail] = given;
         let kept = |v: Option<f32>, range: &std::ops::RangeInclusive<f32>, default: f32| {
             v.filter(|v| v.is_finite()).map_or(default, |v| v.clamp(*range.start(), *range.end()))
         };
         Springs {
-            caret: kept(caret, &OMEGA, d.caret),
-            scroll: kept(scroll, &OMEGA, d.scroll),
+            spring: kept(spring, &OMEGA, d.spring),
             tail: kept(tail, &OMEGA, d.tail),
-            far: kept(far, &DAMPING, d.far),
+            zeta: kept(zeta, &DAMPING, d.zeta),
             trail: kept(trail, &OPACITY, d.trail),
         }
     }
-
-    /// How damped a move of `distance` is: critical (1, no bounce) up to `near`, easing to `far`'s
-    /// damping at `reach` and beyond.
-    pub fn damping(&self, distance: f32, near: f32, reach: f32) -> f32 {
-        let t = ((distance - near) / (reach - near).max(1.)).clamp(0., 1.);
-        1. - (1. - self.far) * t
-    }
-}
-
-/// `Springs::damping` as tuned by default.
-pub fn damping(distance: f32, near: f32, far: f32) -> f32 {
-    Springs::default().damping(distance, near, far)
 }
 
 /// One coordinate on a spring toward `to`: from `from` at `velocity` (points a second) at `since`
@@ -131,19 +117,10 @@ impl Glide {
         !self.resting(now)
     }
 
-    /// Toward `to` from where it is drawn at `now` (a new aim mid-way bends the motion, never
-    /// restarts or queues it). Further than `reach`: from `reach` short of it, so a long jump shows
-    /// its direction without racing through the lines between. From rest it lands as `zeta` says
-    /// (a far jump's small bounce). Aimed again while moving (a held key, quick pages, a reversal)
-    /// it lands calm: critical, keeping only its speed toward `to`, at most `omega` × the distance,
-    /// so it goes straight there and never past it.
-    pub fn aim(&mut self, to: f32, now: u64, reach: f32, omega: f32, zeta: f32) {
-        let moving = !self.resting(now);
-        let (from, velocity) = if moving { self.state(now) } else { (self.at(now), 0.) };
-        let from = if (to - from).abs() > reach { to - reach.copysign(to - from) } else { from };
-        let most = omega * (to - from).abs();
-        let velocity = if velocity * (to - from) > 0. { velocity.clamp(-most, most) } else { 0. };
-        let zeta = if moving { zeta.max(1.) } else { zeta };
+    /// Toward `to` from where it is drawn at `now`, at the speed it has: a new aim mid-way only
+    /// moves the place it pulls toward, so the motion bends, never restarts or queues.
+    pub fn aim(&mut self, to: f32, now: u64, omega: f32, zeta: f32) {
+        let (from, velocity) = if self.resting(now) { (self.to, 0.) } else { self.state(now) };
         *self = Glide { from, velocity, to, since: now, omega, zeta };
     }
 
@@ -165,14 +142,12 @@ pub struct Ride {
 }
 
 impl Ride {
-    /// Toward `to` (x, y) from where it is drawn: critical within `near`, a small bounce across
-    /// `view` (width, height); the tail critical, softer.
-    pub fn aim(&mut self, to: [f32; 2], now: u64, near: f32, view: [f32; 2], springs: &Springs) {
+    /// Toward `to` (x, y) from where it is drawn; the tail on its softer spring.
+    pub fn aim(&mut self, to: [f32; 2], now: u64, springs: &Springs) {
         let axes = [(&mut self.x, &mut self.tail_x), (&mut self.y, &mut self.tail_y)];
-        for ((head, tail), (to, far)) in axes.into_iter().zip(to.into_iter().zip(view)) {
-            let zeta = springs.damping((to - head.at(now)).abs(), near, far);
-            head.aim(to, now, f32::MAX, springs.caret, zeta);
-            tail.aim(to, now, f32::MAX, springs.tail, 1.);
+        for ((head, tail), to) in axes.into_iter().zip(to) {
+            head.aim(to, now, springs.spring, springs.zeta);
+            tail.aim(to, now, springs.tail, springs.zeta);
         }
     }
 
@@ -241,22 +216,24 @@ pub fn across(left: f32, width: f32, at: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fuzz::Rng;
 
-    fn glide(from: f32, to: f32, omega: f32, zeta: f32) -> Glide {
+    fn glide(from: f32, to: f32, omega: f32) -> Glide {
         let mut g = Glide::default();
         g.snap(from);
-        g.aim(to, 1000, f32::MAX, omega, zeta);
+        g.aim(to, 1000, omega, ZETA);
         g
     }
 
-    /// Each frame's place over a second at 120 Hz.
-    fn path(g: &Glide) -> Vec<f32> {
-        (0..120).map(|n| g.at(1000 + n * 1000 / 120)).collect()
+    /// How far past `to` it goes, from `now` on: 0 if never.
+    fn past(g: &Glide, now: u64) -> f32 {
+        let sign = (g.to() - g.at(now)).signum();
+        (now..now + 2000).map(|t| (g.at(t) - g.to()) * sign).fold(0., f32::max)
     }
 
     #[test]
     fn a_spring_converges_and_rests_exactly_on_its_place() {
-        let g = glide(0., 100., SCROLL, 1.);
+        let g = glide(0., 100., SPRING);
         assert_eq!(g.at(1000), 0.);
         assert!(g.at(1040) > 50., "most of the way in 40 ms: {}", g.at(1040));
         assert!(g.moving(1050));
@@ -268,55 +245,35 @@ mod tests {
     }
 
     #[test]
-    fn a_near_move_never_overshoots() {
-        // A line down (18 points): critical, so it never passes its place.
-        let zeta = damping(18., 36., 800.);
-        assert_eq!(zeta, 1.);
-        for omega in [CARET, SCROLL] {
-            assert!(path(&glide(0., 18., omega, zeta)).iter().all(|at| *at <= 18.), "omega {omega}");
-            assert!(path(&glide(18., 0., omega, zeta)).iter().all(|at| *at >= 0.), "omega {omega}");
+    fn a_move_lands_past_its_place_by_a_share_of_it() {
+        // A line (18 points): under a point past, unseen. A page (800): a few percent, seen.
+        assert!(past(&glide(0., 18., SPRING), 1000) < 1.);
+        let page = past(&glide(0., 800., SPRING), 1000);
+        assert!(page > 800. * 0.03 && page < 800. * 0.04, "{page}");
+        for distance in (1..=1440).step_by(7).map(|d| d as f32).flat_map(|d| [d, -d]) {
+            assert!(past(&glide(0., distance, SPRING), 1000) <= distance.abs() * 0.04, "{distance}");
         }
     }
 
     #[test]
-    fn a_far_move_lands_with_a_small_bounce() {
-        // A page (800 points): under-damped, past it by a few percent, then back to rest.
-        let zeta = damping(800., 36., 800.);
-        assert_eq!(zeta, FAR);
-        let g = glide(0., 800., SCROLL, zeta);
-        let most = path(&g).into_iter().fold(0., f32::max);
-        assert!(most > 800. && most < 800. * 1.05, "overshoot {most}");
-        assert!(!g.moving(1000 + 600), "settled in 600 ms");
+    fn settling_takes_as_long_near_or_far() {
+        // A spring's time does not grow with the distance: 6,000 lines land within 0.4 s, as a page does.
+        for distance in [800., 108_000.] {
+            let g = glide(0., distance, SPRING);
+            assert!(!g.moving(1400), "{distance}");
+        }
     }
 
     #[test]
     fn a_new_aim_keeps_its_place_and_speed() {
-        let mut g = glide(0., 100., SCROLL, 1.);
+        let mut g = glide(0., 100., SPRING);
         let (at, speed) = g.state(1030);
-        g.aim(200., 1030, f32::MAX, SCROLL, 1.);
-        let (now, now_speed) = g.state(1030);
-        assert!((now - at).abs() < 1e-3 && (now_speed - speed).abs() < 1e-2, "no jump, no restart");
-        assert!(speed > 0.);
-        // Turned back: no speed away from its place, so no carrying on past.
-        g.aim(0., 1030, f32::MAX, SCROLL, 1.);
-        assert!(g.at(1035) <= at, "turned at once");
+        for to in [200., 0.] {
+            g.aim(to, 1030, SPRING, ZETA);
+            let (now, now_speed) = g.state(1030);
+            assert!((now - at).abs() < 1e-3 && (now_speed - speed).abs() < 1e-2, "to {to}: no jump, no restart");
+        }
         assert_eq!(g.at(2000), 0.);
-    }
-
-    #[test]
-    fn a_long_jump_starts_a_reach_short_of_its_place() {
-        // 5,000 lines down, a reach of 40: from 40 short; up, from 40 past.
-        let mut g = Glide::default();
-        g.snap(0.);
-        g.aim(5000., 0, 40., SCROLL, 1.);
-        assert_eq!(g.at(0), 4960.);
-        g.snap(5000.);
-        g.aim(0., 0, 40., SCROLL, 1.);
-        assert_eq!(g.at(0), 40.);
-        // Within reach: from where it is.
-        g.snap(10.);
-        g.aim(30., 0, 40., SCROLL, 1.);
-        assert_eq!(g.at(0), 10.);
     }
 
     #[test]
@@ -331,16 +288,12 @@ mod tests {
         assert_eq!(across(0., 40., 50.), 20.);
     }
 
-    use crate::fuzz::Rng;
-
     #[test]
     fn converges_at_every_frame_rate() {
         let mut gaps = Rng::new(7);
-        for omega in [CARET, SCROLL, TAIL] {
+        for omega in [SPRING, TAIL] {
             for distance in [1., 36., 720., 108_000.].into_iter().flat_map(|d: f32| [d, -d]) {
-                let mut g = Glide::default();
-                g.snap(0.);
-                g.aim(distance, 1000, 720., omega, damping(distance.abs(), 36., 720.));
+                let g = glide(0., distance, omega);
                 // 30, 60 and 120 Hz, and gaps of any length.
                 for step in [33, 17, 8, 0] {
                     let mut now = 1000;
@@ -350,66 +303,34 @@ mod tests {
                         now += if step == 0 { 1 + gaps.within(0., 60.) as u64 } else { step };
                     }
                 }
-                assert_eq!((g.at(1600), g.moving(1600)), (distance, false), "omega {omega} distance {distance}");
+                assert_eq!((g.at(1700), g.moving(1700)), (distance, false), "omega {omega} distance {distance}");
             }
         }
     }
 
     #[test]
-    fn overshoot_scales_with_distance() {
-        for omega in [CARET, SCROLL] {
-            for distance in (1..=1440).step_by(7).map(|d| d as f32).flat_map(|d| [d, -d]) {
-                let mut g = Glide::default();
-                g.snap(0.);
-                g.aim(distance, 0, 720., omega, damping(distance.abs(), 36., 720.));
-                let past = (0..600).map(|t| (g.at(t) - distance) * distance.signum()).fold(0., f32::max);
-                let travel = distance.abs().min(720.);
-                match travel <= 36. {
-                    true => assert!(past < 1e-3, "{distance}: no bounce, {past} past"),
-                    false => assert!(past <= travel * 0.04 + 0.01, "{distance}: {past} past"),
+    fn rapid_retargets_never_diverge_and_settle() {
+        // Keys every 8 to 60 ms, both ways, near and far: never further from the last place than
+        // the farthest jump asked, and at rest on it within a second of the last.
+        for seed in 0..500 {
+            let mut r = Rng::new(seed);
+            let mut g = Glide::default();
+            g.snap(0.);
+            let (mut now, mut lo, mut hi) = (0, 0f32, 0f32);
+            for _ in 0..(2 + seed as usize % 30) {
+                let next = now + r.within(8., 60.) as u64;
+                for t in now..next {
+                    let at = g.at(t);
+                    let span = (hi - lo).max(1.);
+                    assert!(at >= lo - span * 0.5 && at <= hi + span * 0.5, "seed {seed} at {t}: {at}");
                 }
-                if travel >= 720. {
-                    assert!(past >= travel * 0.03, "a page's bounce shows: {past}");
-                }
+                now = next;
+                let to = g.to() + r.within(-3000., 3000.) * [0.02, 0.3, 1.][seed as usize % 3];
+                (lo, hi) = (lo.min(to), hi.max(to));
+                g.aim(to, now, SPRING, ZETA);
             }
+            assert_eq!((g.at(now + 1000), g.moving(now + 1000)), (g.to(), false), "seed {seed}");
         }
-    }
-
-    #[test]
-    fn retarget_keeps_speed_toward_its_place_only() {
-        for after in [8, 20, 40, 80] {
-            for to in [0., 360., 900.] {
-                let mut g = glide(0., 720., SCROLL, damping(720., 36., 720.));
-                let before = g.state(1000 + after);
-                g.aim(to, 1000 + after, f32::MAX, SCROLL, damping((to - before.0).abs(), 36., 720.));
-                let now = g.state(1000 + after);
-                assert!((now.0 - before.0).abs() < 1e-3, "{after} ms, to {to}: no jump");
-                // Toward its place: kept, capped; away: dropped.
-                let toward = before.1 * (to - before.0) > 0.;
-                let most = SCROLL * (to - before.0).abs();
-                let want = if toward { before.1.clamp(-most, most) } else { 0. };
-                assert!((now.1 - want).abs() < 0.5, "{after} ms, to {to}");
-                // Its own place, never an earlier aim's.
-                assert_eq!(g.at(3000), to);
-            }
-        }
-    }
-
-    #[test]
-    fn far_reversal_bounds_inherited_speed() {
-        let mut g = Glide::default();
-        g.snap(0.);
-        let mut to = 0.;
-        for n in 0..10u64 {
-            to = if n % 2 == 0 { 108_000. } else { 0. };
-            let now = 1000 + n * 25;
-            g.aim(to, now, 720., SCROLL, FAR);
-            assert!((g.at(now) - to).abs() <= 720.01, "restarted within reach");
-            for t in now..now + 25 {
-                assert!((g.at(t) - to).abs() <= 720. * 1.1, "never flung away: {}", g.at(t));
-            }
-        }
-        assert_eq!((g.at(3000), g.moving(3000)), (to, false));
     }
 
     /// The view's spring and the caret's ride on a long jump each way, at three heights: the
@@ -422,12 +343,10 @@ mod tests {
             let max = (6000. + 2.) * LINE - height;
             let last = 5999. * LINE - max;
             for (from, to, caret_from, caret_to) in [(0., max, 0., last), (max, 0., last, 0.)] {
-                let mut top = Glide::default();
-                top.snap(from);
-                top.aim(to, 1000, height, SCROLL, damping((to - from).abs(), 36., height));
+                let top = glide(from, to, SPRING);
                 let mut ride = Ride::default();
                 ride.snap([0., caret_from]);
-                ride.aim([0., caret_to], 1000, 36., view, &Springs::default());
+                ride.aim([0., caret_to], 1000, &Springs::default());
                 for now in (1000..1800).step_by(8) {
                     let [_, y] = ride.head(now, view, size);
                     assert!((0. ..=height - LINE).contains(&y), "height {height}: {y} at {now}");
@@ -444,9 +363,10 @@ mod tests {
     #[test]
     fn trail_follows_then_expires() {
         let (view, size) = ([600., 720.], [2., 18.]);
+        let springs = Springs::default();
         let mut ride = Ride::default();
         ride.snap([0., 0.]);
-        ride.aim([0., 360.], 1000, 36., view, &Springs::default());
+        ride.aim([0., 360.], 1000, &springs);
         let trail = ride.trail(1030, view, size);
         let head = ride.head(1030, view, size);
         assert!(!trail.is_empty() && trail.len() <= 32, "a trail on a 20-line move");
@@ -454,7 +374,7 @@ mod tests {
         assert!(trail.iter().all(|([_, y], t)| *y <= head[1] && (0. ..1.).contains(t)));
         assert!(trail.windows(2).all(|w| w[0].1 < w[1].1));
         // Turned back: it follows, then fades away, and nothing more moves.
-        ride.aim([0., 0.], 1040, 36., view, &Springs::default());
+        ride.aim([0., 0.], 1040, &springs);
         assert!(ride.moving(1100));
         assert!(ride.trail(1800, view, size).is_empty() && !ride.moving(1800));
         // At rest past the view's edge (scrolled away): no trail either.
@@ -462,7 +382,7 @@ mod tests {
         assert!(ride.trail(1900, view, size).is_empty());
         ride.snap([0., 0.]);
         // A character's step: no trail at all.
-        ride.aim([7., 0.], 2000, 36., view, &Springs::default());
+        ride.aim([7., 0.], 2000, &springs);
         assert!((2000..2300).all(|now| ride.trail(now, view, size).is_empty()));
     }
 
@@ -471,93 +391,11 @@ mod tests {
         let (view, size) = ([600., 720.], [2., 18.]);
         let mut ride = Ride::default();
         ride.snap([0., 0.]);
-        ride.aim([300., 600.], 1000, 36., view, &Springs::default());
+        ride.aim([300., 600.], 1000, &Springs::default());
         assert!(!ride.trail(1020, view, size).is_empty());
         ride.snap([40., 100.]);
         assert_eq!(ride.head(1020, view, size), [40., 100.]);
         assert!(ride.trail(1020, view, size).is_empty() && !ride.moving(1020));
-    }
-
-    #[test]
-    fn arbitrary_glides_settle() {
-        for seed in 0..200 {
-            let mut r = Rng::new(seed);
-            let mut g = Glide::default();
-            g.snap(0.);
-            let mut now = 0;
-            for _ in 0..20 {
-                now += r.within(0., 200.) as u64;
-                let to = r.within(-5000., 5000.);
-                match r.one_in(10) {
-                    true => g.snap(to),
-                    false => {
-                        let reach = r.within(36., 2000.);
-                        g.aim(to, now, reach, [CARET, SCROLL, TAIL][seed as usize % 3], r.within(FAR, 1.))
-                    }
-                }
-                let (at, speed) = g.state(now + 5);
-                assert!(at.is_finite() && speed.is_finite(), "seed {seed}");
-            }
-            assert_eq!((g.at(now + 1000), g.moving(now + 1000)), (g.to(), false), "seed {seed}");
-        }
-    }
-
-    #[test]
-    fn rapid_retargets_land_calm() {
-        // Keys every 8 to 60 ms, both ways, near and far: no bounce past the last place (a
-        // jump from rest keeps its own small one), one turn at most after it, settled in a second.
-        for seed in 0..500 {
-            let mut r = Rng::new(seed);
-            let mut g = Glide::default();
-            g.snap(0.);
-            let (mut now, mut from_rest, mut travel) = (0, true, 0.);
-            for _ in 0..(2 + seed as usize % 30) {
-                now += r.within(8., 60.) as u64;
-                let to = g.to() + r.within(-3000., 3000.) * [0.02, 0.3, 1.][seed as usize % 3];
-                let at = g.at(now);
-                from_rest = !g.moving(now);
-                travel = (to - at).abs().min(720.);
-                g.aim(to, now, 720., SCROLL, damping((to - at).abs(), 36., 720.));
-            }
-            let (to, sign) = (g.to(), (g.to() - g.at(now)).signum());
-            let past = (now..now + 1000).map(|t| (g.at(t) - to) * sign).fold(0., f32::max);
-            let bound = if from_rest { travel * 0.04 + 0.01 } else { 1e-3 };
-            assert!(past <= bound, "seed {seed}: {past} past");
-            let turns = (now..now + 1000)
-                .map(|t| g.at(t + 1) - g.at(t))
-                .filter(|d| d.abs() > 1e-4)
-                .collect::<Vec<_>>()
-                .windows(2)
-                .filter(|w| w[0].signum() != w[1].signum())
-                .count();
-            assert!(turns <= 1, "seed {seed}: {turns} turns");
-            assert!(!g.moving(now + 1000), "seed {seed}");
-        }
-    }
-
-    #[test]
-    fn a_held_key_never_goes_back() {
-        // Same way every 8 to 60 ms (a held key, ⌘↓ again and again): each frame at or past the last.
-        for seed in 0..300 {
-            let mut r = Rng::new(seed);
-            let mut g = Glide::default();
-            g.snap(0.);
-            let (mut now, mut last) = (0, 0.);
-            for _ in 0..40 {
-                let next = now + r.within(8., 60.) as u64;
-                for t in now..next {
-                    assert!(g.at(t) >= last - 1e-3, "seed {seed} at {t}");
-                    last = g.at(t);
-                }
-                now = next;
-                let to = g.to() + r.within(1., [20., 400., 2000.][seed as usize % 3]);
-                g.aim(to, now, 720., SCROLL, damping(to - g.at(now), 36., 720.));
-            }
-            for t in now..now + 1000 {
-                assert!(g.at(t) >= last - 1e-3 && g.at(t) <= g.to() + 1e-3, "seed {seed} at {t}");
-                last = g.at(t);
-            }
-        }
     }
 
     #[test]
@@ -573,6 +411,7 @@ mod tests {
 
     #[test]
     fn trail_is_bounded() {
+        // The caret in view in flight and at rest, its trail too, under any keys and snaps.
         for seed in 0..200 {
             let mut r = Rng::new(seed);
             let view = [r.within(100., 1400.), r.within(100., 900.)];
@@ -585,8 +424,10 @@ mod tests {
                 let to = [r.within(0., view[0] - size[0]), r.within(0., view[1] - size[1])];
                 match r.below(100) < 15 {
                     true => ride.snap(to),
-                    false => ride.aim(to, now, 36., view, &Springs::default()),
+                    false => ride.aim(to, now, &Springs::default()),
                 }
+                let [x, y] = ride.head(now + 10, view, size);
+                assert!(x >= 0. && y >= 0. && x <= view[0] - size[0] && y <= view[1] - size[1], "seed {seed}");
                 let trail = ride.trail(now + 10, view, size);
                 assert!(trail.len() <= 32, "seed {seed}");
                 for ([x, y], t) in trail {
@@ -600,19 +441,19 @@ mod tests {
 
     #[test]
     fn tuned_springs_keep_their_ranges_and_default_the_rest() {
-        assert_eq!(Springs::tuned([None; 5]), Springs::default());
-        let tuned = Springs::tuned([Some(90.), Some(1e9), Some(0.), Some(f32::NAN), Some(-1.)]);
-        assert_eq!(tuned, Springs { caret: 90., scroll: 200., tail: 5., far: FAR, trail: 0. });
-        assert_eq!(Springs::tuned([None, None, None, Some(0.1), Some(2.)]).far, 0.3);
-        assert_eq!(Springs::tuned([None, None, None, Some(0.1), Some(2.)]).trail, 1.);
-        // A tuned far damping is a far move's; near ones stay critical.
-        let soft = Springs::tuned([None, None, None, Some(0.5), None]);
-        assert_eq!((soft.damping(800., 36., 800.), soft.damping(18., 36., 800.)), (0.5, 1.));
+        assert_eq!(Springs::tuned([None; 4]), Springs::default());
+        let tuned = Springs::tuned([Some(90.), Some(0.), Some(f32::NAN), Some(-1.)]);
+        assert_eq!(tuned, Springs { spring: 90., tail: 5., zeta: ZETA, trail: 0. });
+        assert_eq!(
+            Springs::tuned([Some(1e9), None, Some(0.1), Some(2.)]),
+            Springs { spring: 200., tail: TAIL, zeta: 0.3, trail: 1. }
+        );
         // Every spring a setting may make still settles, at either end of its range.
         for omega in [*OMEGA.start(), *OMEGA.end()] {
             for zeta in [*DAMPING.start(), *DAMPING.end()] {
-                let g = glide(0., 720., omega, zeta);
-                assert!(!g.moving(1000 + 10_000), "omega {omega}, zeta {zeta}");
+                let mut g = Glide::default();
+                g.aim(720., 0, omega, zeta);
+                assert!(!g.moving(10_000), "omega {omega}, zeta {zeta}");
             }
         }
     }

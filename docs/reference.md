@@ -1328,8 +1328,8 @@ else the first pane there showing a file or page. An agent's several summaries s
   character, ↑↓ a line, ⌥ a word, ⌘ the line's or the file's ends; ⇧ extends. ⌘A selects all, ⌘C
   copies, Esc clears. The view follows it, sideways too on a long line (a sideways swipe scrolls
   it; lines are not wrapped). The caret glides to where a move or a click puts it and a key's scroll
-  eases, on a spring: a near move lands softly, a far one with a slight bounce (a jump of more than
-  a page starts a page short); typing and a drag
+  eases, on one damped spring: a move lands past its place by under 4% of its distance (a page's
+  shows, a line's does not), and a new key only moves its target, the motion bending; typing and a drag
   are at once, the wheel and trackpad as you move them, everything at once under Reduce Motion. The
   state has `cursor` and `selection` (byte offsets), never the text.
 - **Editing** (`editor`): letters type at the caret (also an input method's), ↵ a new line (the
@@ -1764,10 +1764,9 @@ A change is read when the file is saved: what is wrong in it is said in a toast 
 | `return_caps_lock` | Caps Lock is the return key while ottospace runs: one entry added to macOS's key mapping at start, only it taken out at quit; Caps Lock stops toggling capitals everywhere meanwhile. A Caps Lock you mapped yourself is left alone. Read at start ([the return key](#the-return-key)) | `false` |
 | `capture.keep_images` | Keep a capture's pictures on disk. `false`: no picture is ever written | `true` |
 | `developer.display_sync` | Sync the main window to display refresh. Set to `false` to try lower typing latency. Frames may tear or skip. Applies at once | `true` |
-| `developer.editor_caret_spring` | The editor's caret glide: its spring's stiffness, 5 to 200 (higher: quicker). Applies at once | `60` |
-| `developer.editor_view_spring` | The editor's scroll, up and down and sideways: its spring's stiffness, 5 to 200. Applies at once | `45` |
+| `developer.editor_spring` | The editor's caret glide and scroll, up and down and sideways: their spring's stiffness, 5 to 200 (higher: quicker). Applies at once | `50` |
 | `developer.editor_trail_spring` | The caret trail's tail: its spring's stiffness, 5 to 200 (lower: a longer trail). Applies at once | `26` |
-| `developer.editor_far_damping` | How a far move from rest lands: 0.3 to 1 (1: no bounce). A move aimed again mid-way never bounces. Applies at once | `0.72` |
+| `developer.editor_damping` | The editor's springs' damping, 0.3 to 1 (1: no bounce; lower: more). Applies at once | `0.72` |
 | `developer.editor_trail_opacity` | The caret trail's opacity at the caret, 0 to 1 (0: no trail). Applies at once | `0.38` |
 | `developer.ottospace_repo` | A git checkout of ottospace (`~` is your home). While it is one, the [bug button](#bug-reports) shows. Applies at once | none |
 | `capture.ax` | Read an app pane's accessibility tree with its picture. `false`: it is never read for a capture | `true` |

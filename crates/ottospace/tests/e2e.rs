@@ -26417,7 +26417,7 @@ fn tuned_springs_reach_the_glide() {
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("long.rs");
     std::fs::write(&file, numbered(3000, true)).unwrap();
-    let slow = json!({"editor_caret_spring": 5, "editor_view_spring": 5, "editor_trail_spring": 5});
+    let slow = json!({"editor_spring": 5, "editor_trail_spring": 5});
     let settings = json!({"restore_layout": false, "developer": slow});
     std::fs::write(dir.join("settings.json"), settings.to_string()).unwrap();
     let env = [("OTTOSPACE_FEATURES", "editor"), ("OTTOSPACE_HOME", dir.to_str().unwrap())];

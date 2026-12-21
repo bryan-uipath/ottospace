@@ -40,8 +40,6 @@ use crate::viewer_picture::{self, Picture};
 
 /// One line of code or text, and one step of a markdown view (`Viewer::top`), in points.
 pub const LINE: f32 = 18.;
-/// Moves up to this far, in points, spring without a bounce (`glide::damping`).
-const NEAR: f32 = 2. * LINE;
 /// The caret bar's width, in points.
 const CARET_W: f32 = 2.;
 /// The most characters of a line drawn; the file keeps the rest.
@@ -850,8 +848,7 @@ impl Workspace {
                     glide.snap(drawn);
                 }
                 let springs = crate::config::live().developer.springs();
-                let zeta = springs.damping((to - drawn).abs(), NEAR, height);
-                glide.aim(to, crate::loop_ms(), height, springs.scroll, zeta);
+                glide.aim(to, crate::loop_ms(), springs.spring, springs.zeta);
                 m.top.set(glide);
                 m.set.set(Some(drawn));
             }
@@ -937,13 +934,7 @@ impl Workspace {
             if goal != left.to() {
                 match snap || wide {
                     true => left.snap(goal),
-                    false => left.aim(
-                        goal,
-                        now,
-                        width,
-                        springs.scroll,
-                        springs.damping((goal - left.at(now)).abs(), NEAR, width),
-                    ),
+                    false => left.aim(goal, now, springs.spring, springs.zeta),
                 }
                 m.left.set(left);
             }
@@ -957,7 +948,7 @@ impl Workspace {
         } else if to != ride.to() {
             // A key's move glides, as does a correction mid-way; the wheel carries it at once.
             match moved || keyed || (remeasure && ride.moving(now)) {
-                true => ride.aim(to, now, NEAR, m.area.get(), &springs),
+                true => ride.aim(to, now, &springs),
                 false => ride.snap(to),
             }
         }
