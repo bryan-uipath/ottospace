@@ -596,7 +596,7 @@ pub enum Request {
         #[serde(default)]
         display: Option<usize>,
         #[serde(default)]
-        region: Option<Region>,
+        region: Option<Side>,
         #[serde(default)]
         rect: Option<[f64; 4]>,
     },
@@ -613,7 +613,7 @@ pub enum Request {
     AppOpen {
         app: String,
         #[serde(default)]
-        region: Option<Region>,
+        region: Option<Side>,
         #[serde(default)]
         rect: Option<[f64; 4]>,
     },
@@ -1143,13 +1143,25 @@ fn two() -> f32 {
     2.
 }
 
+/// A `region` on the wire: a rect comes as `rect` alone.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Side {
+    Left,
+    Right,
+    Full,
+}
+
 /// A place's or an opened app's `region` or `rect`, at most one: `rect: [10, 20, 800, 600]` is
 /// `Region::Rect`.
-pub fn region(region: Option<Region>, rect: Option<[f64; 4]>) -> Result<Option<Region>, &'static str> {
+pub fn region(region: Option<Side>, rect: Option<[f64; 4]>) -> Result<Option<Region>, &'static str> {
     match (region, rect) {
         (Some(_), Some(_)) => Err("give a region or a rect, not both"),
         (_, Some([x, y, w, h])) => Ok(Some(Region::Rect(Frame::new(x, y, w, h)))),
-        (region, None) => Ok(region),
+        (Some(Side::Left), None) => Ok(Some(Region::Left)),
+        (Some(Side::Right), None) => Ok(Some(Region::Right)),
+        (Some(Side::Full), None) => Ok(Some(Region::Full)),
+        (None, None) => Ok(None),
     }
 }
 

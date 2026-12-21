@@ -21786,7 +21786,7 @@ fn windows_lists_the_desktop_with_no_title_of_an_app_not_granted() {
     assert_eq!(main, [(json!(0), json!(true)), (json!(1), json!(false))], "{displays}");
     drop(otto);
     let otto = Otto::launch("desktop-windows-off");
-    for cmd in ["windows", "displays"] {
+    for cmd in ["windows", "displays", "layout_undo"] {
         let refused = otto.raw(&json!({"cmd": cmd}).to_string());
         assert!(refused["error"].as_str().is_some_and(|e| e.contains("desktop_tools")), "{refused}");
     }
@@ -21817,6 +21817,9 @@ fn an_agent_places_a_window_in_the_visible_area_and_undoes_it() {
     assert_eq!(moved(&rect), json!({"x": 960.0, "y": 25.0, "w": 640.0, "h": 900.0}), "{rect}");
     let undo = otto.call(json!({"cmd": "layout_undo"}));
     assert_eq!(moved(&undo), json!({"x": 0.0, "y": 25.0, "w": 800.0, "h": 900.0}), "{undo}");
+    otto.call(json!({"cmd": "layout_undo"}));
+    let none = otto.raw(&json!({"cmd": "layout_undo"}).to_string());
+    assert!(none["error"].as_str().is_some_and(|e| e.contains("nothing to undo")), "{none}");
     let front = otto.raw(&json!({"cmd": "window_place", "window": 2, "region": "full"}).to_string());
     assert!(front["error"].as_str().is_some_and(|e| e.contains("the user is in")), "{front}");
     let both =

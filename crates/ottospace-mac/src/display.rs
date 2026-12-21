@@ -89,13 +89,10 @@ pub fn uuid(display: u32) -> Option<String> {
 
 /// Each screen's frame and visible frame (below the menu bar, beside the Dock), in AX's space,
 /// the main screen first; none off the main thread, where AppKit cannot be asked.
-pub fn screens_visible() -> Vec<(Frame, Frame)> {
+pub(crate) fn screens_visible() -> Vec<(Frame, Frame)> {
     let Some(mtm) = MainThreadMarker::new() else { return Vec::new() };
-    let all = NSScreen::screens(mtm);
-    // AppKit counts from the main screen's bottom left; Accessibility from its top left.
-    let height = all.firstObject().map_or(0.0, |s| s.frame().size.height);
-    let flip = |r: CGRect| Frame::new(r.origin.x, height - r.origin.y - r.size.height, r.size.width, r.size.height);
-    all.iter().map(|s| (flip(s.frame()), flip(s.visibleFrame()))).collect()
+    let flip = |r| crate::window::flipped(r, mtm);
+    NSScreen::screens(mtm).iter().map(|s| (flip(s.frame()), flip(s.visibleFrame()))).collect()
 }
 
 /// The active displays, for the core: each one's UUID (empty when it has none), frame, scale and

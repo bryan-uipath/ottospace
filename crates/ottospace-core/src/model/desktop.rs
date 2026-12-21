@@ -28,6 +28,12 @@ pub const NO_DISPLAY: &str = "no such display";
 pub const USERS_UNDO: &str = "the last arrangement was the user's: only the user undoes it";
 /// Why a rect is refused: it needs a size.
 pub const BAD_RECT: &str = "a rect needs a width and height of 1 or more";
+/// Why an agent's undo does nothing: none to undo, or the user moved those windows since.
+pub const NOTHING_TO_UNDO: &str = "nothing to undo: no arrangement, or the user has moved those windows since";
+/// Why a tile names no window.
+pub const NO_WINDOWS: &str = "name one window or more";
+/// Why `app_open` is refused: an app's name or bundle id is no path or flag.
+pub const BAD_APP: &str = "give an app's name or bundle id: not empty, no `/`, no leading `-`";
 
 /// How many arrangements Undo goes back over.
 const UNDO_DEPTH: usize = 20;
@@ -115,6 +121,8 @@ pub struct Desktop {
 struct Undone {
     by_user: bool,
     moves: Vec<Move>,
+    /// Where each went: a window the user moved since is not an agent's to put back.
+    placed: Vec<Move>,
 }
 
 #[derive(Clone, Debug)]
@@ -268,10 +276,16 @@ impl Model {
                 return Some(BAD_RECT);
             }
             Action::WindowPlace { window, .. } => vec![*window],
+            Action::WindowTile { windows, .. } if windows.is_empty() && origin != Origin::User => {
+                return Some(NO_WINDOWS);
+            }
             Action::WindowTile { windows, .. } => windows.clone(),
             // What an undo would move back.
-            Action::LayoutUndo => {
-                self.desktop.undo.last().map(|u| u.moves.iter().map(|m| m.window).collect()).unwrap_or_default()
+            Action::LayoutUndo => self.undoable(origin).iter().map(|m| m.window).collect(),
+            Action::AppOpen { app, .. }
+                if origin != Origin::User && (app.trim().is_empty() || app.contains('/') || app.starts_with('-')) =>
+            {
+                return Some(BAD_APP);
             }
             Action::AppOpen { .. } => Vec::new(),
             _ => return None,
@@ -286,7 +300,8 @@ impl Model {
             return Some(NO_DISPLAY);
         }
         let undo = matches!(action, Action::LayoutUndo);
-        let window = |id: &u32| self.desktop.windows.iter().find(|w| w.id == *id);
+        // A window a pane took since the last read is the pane's.
+        let window = |id: &u32| self.desktop.windows.iter().find(|w| w.id == *id && !self.holds(w.id));
         if !undo && moved.iter().any(|id| window(id).is_none()) {
             return Some(NO_WINDOW);
         }
@@ -295,6 +310,9 @@ impl Model {
         }
         if undo && self.desktop.undo.last().is_some_and(|u| u.by_user) {
             return Some(USERS_UNDO);
+        }
+        if undo && moved.is_empty() {
+            return Some(NOTHING_TO_UNDO);
         }
         moved.iter().filter_map(window).any(|w| w.front).then_some(FRONTMOST)
     }
@@ -345,10 +363,8 @@ impl Model {
                 effects.push(Effect::OpenApp { app });
             }
             Action::LayoutUndo => {
-                let Some(back) = self.desktop.undo.pop() else { return };
-                // Only a window still there, of the same process: an id may be another's by now.
-                let there = |m: &Move| self.desktop.windows.iter().any(|w| w.id == m.window && w.pid == m.pid);
-                let back: Vec<Move> = back.moves.into_iter().filter(there).collect();
+                let back = self.undoable(origin);
+                self.desktop.undo.pop();
                 self.desktop_moved(&back);
                 if !back.is_empty() {
                     effects.push(Effect::MoveWindows { moves: back });
@@ -369,6 +385,28 @@ impl Model {
         at.and_then(|at| self.displays.get(at)).or(self.displays.first()).map(|d| d.usable())
     }
 
+    /// What the last arrangement's undo moves back: each window still there, of the same process
+    /// (an id may be another's by now), in no pane; for an agent, only where it was put: a window
+    /// the user moved since is theirs.
+    fn undoable(&self, origin: Origin) -> Vec<Move> {
+        let Some(last) = self.desktop.undo.last() else { return Vec::new() };
+        let near = |a: Frame, b: Frame| [a.x - b.x, a.y - b.y, a.w - b.w, a.h - b.h].iter().all(|d| d.abs() <= 2.);
+        let unmoved = |m: &Move| {
+            origin == Origin::User
+                || last
+                    .placed
+                    .iter()
+                    .any(|p| p.window == m.window && self.frame_of(m.window).is_some_and(|f| near(f, p.frame)))
+        };
+        let there =
+            |m: &Move| self.desktop.windows.iter().any(|w| w.id == m.window && w.pid == m.pid) && !self.holds(m.window);
+        last.moves.iter().filter(|m| there(m) && unmoved(m)).cloned().collect()
+    }
+
+    fn frame_of(&self, id: u32) -> Option<Frame> {
+        self.desktop.windows.iter().find(|w| w.id == id).map(|w| w.frame)
+    }
+
     /// Moves each window to its frame, keeping where they were for Undo.
     fn arrange(&mut self, to: Vec<(u32, Frame)>, by_user: bool, effects: &mut Vec<Effect>) {
         let mut before = Vec::new();
@@ -383,7 +421,7 @@ impl Model {
         if moves.is_empty() {
             return;
         }
-        self.desktop.undo.push(Undone { by_user, moves: before });
+        self.desktop.undo.push(Undone { by_user, moves: before, placed: moves.clone() });
         if self.desktop.undo.len() > UNDO_DEPTH {
             self.desktop.undo.remove(0);
         }
@@ -544,6 +582,29 @@ mod tests {
     }
 
     #[test]
+    fn an_agent_never_undoes_what_the_user_moved_since_nor_moves_a_panes_window() {
+        let mut m = model();
+        m.update(Action::WindowPlace { window: 1, display: None, region: Region::Right }.sent_by(Origin::Socket));
+        // The user drags it away; the next read sees it there.
+        let mut windows = m.desktop().windows.clone();
+        windows[0].frame = Frame::new(300., 300., 500., 300.);
+        m.update(Action::DesktopWindows { windows }.sent_by(Origin::System));
+        assert_eq!(m.refusal(&Action::LayoutUndo, Origin::Socket), Some(NOTHING_TO_UNDO));
+        assert_eq!(m.refusal(&Action::LayoutUndo, Origin::User), None);
+        // A pane takes window 1 before the next read: an agent's place of it finds none.
+        let kind = Kind::App { window: 1, title: String::new(), bundle: None, name: "Slack".into() };
+        m.update(Action::Open { kind, axis: crate::layout::Axis::Right, beside: None });
+        let place = Action::WindowPlace { window: 1, display: None, region: Region::Left };
+        assert_eq!(m.refusal(&place, Origin::Socket), Some(NO_WINDOW));
+        let empty = Action::WindowTile { windows: vec![], display: None };
+        assert_eq!(m.refusal(&empty, Origin::Socket), Some(NO_WINDOWS));
+        for app in ["", "/Applications/X.app", "-n"] {
+            let open = Action::AppOpen { app: app.into(), region: None };
+            assert_eq!(m.refusal(&open, Origin::Socket), Some(BAD_APP), "{app}");
+        }
+    }
+
+    #[test]
     fn a_window_goes_to_its_own_display_when_none_is_named() {
         let mut m = model();
         let windows = vec![window(3, "Notes", 2000., false)];
@@ -641,7 +702,8 @@ mod tests {
         assert!(matches!(&m.update(Action::LayoutUndo.sent_by(Origin::User))[..], [Effect::MoveWindows { .. }]));
         // An agent's place of a window the user then went to: its undo would move it.
         m.update(Action::WindowPlace { window: 1, display: None, region: Region::Right }.sent_by(Origin::Socket));
-        let windows = vec![window(1, "Slack", 800., true), window(2, "Zoom", 700., false)];
+        let mut windows = vec![window(1, "Slack", 800., true), window(2, "Zoom", 700., false)];
+        windows[0].frame = Frame::new(800., 0., 800., 1000.);
         m.update(Action::DesktopWindows { windows }.sent_by(Origin::System));
         assert_eq!(m.refusal(&Action::LayoutUndo, Origin::Socket), Some(FRONTMOST));
     }

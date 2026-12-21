@@ -4,10 +4,10 @@
 //! for them), but an app-window run (`OTTOSPACE_HOST_ONLY`) its canary's. Design:
 //! `docs/ai/desktop-tools.md`.
 
+use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 use gpui::{Context, Window};
-use ottospace_core::ax::Frame;
 use ottospace_core::features::Feature;
 use ottospace_core::model::{STALE_PASS, desktop};
 use ottospace_core::tasks::Caller;
@@ -26,6 +26,9 @@ pub(crate) struct Reads {
     last: Option<Instant>,
     /// One is on its way.
     busy: bool,
+    /// Moves waiting their turn: one batch at a time, in the order sent (a place, then its undo).
+    queue: VecDeque<Vec<desktop::Move>>,
+    moving: bool,
 }
 
 /// The process whose windows a test run may read and move: none, but an app-window run's canary.
@@ -49,15 +52,17 @@ impl Workspace {
         }
         self.desktop.last = Some(Instant::now());
         self.desktop.busy = true;
-        // ottospace's hosted windows are its panes', not the desktop's.
-        let skip: Vec<u32> = self.hosted.values().map(|hosted| hosted.window_id).collect();
-        let titled = self.model.titled_apps();
-        let read = cx
-            .background_executor()
-            .spawn(async move { ottospace_mac::on_screen::desktop(&skip, |app| titled.iter().any(|t| t == app)) });
+        // The Dock moved or resized: no display changed, but where windows go did.
+        let told = self.displays_told.as_ref().map(|(told, _)| told);
+        if !self.displays_made_up && told.is_some_and(|told| *told != display::list()) {
+            self.displays_changed.get_or_insert_with(Instant::now);
+        }
+        let (skip, titled) = self.desktop_skip_titled();
+        let read = cx.background_executor().spawn(async move {
+            ottospace_mac::on_screen::desktop(&skip, only, |app| titled.iter().any(|t| t == app))
+        });
         cx.spawn_in(window, async move |this, cx| {
-            let mut windows = read.await;
-            windows.retain(|w| only.is_none_or(|pid| w.pid == pid));
+            let windows = read.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.desktop.busy = false;
                 let changed = this.model.desktop().windows() != windows.as_slice();
@@ -69,11 +74,29 @@ impl Workspace {
         .detach();
     }
 
-    /// Moves each window as the core said, off this thread; in a test run only the canary's (its
-    /// other windows are made up: a pid there may be a real app's). The next read follows at once.
+    /// The windows a read passes over (ottospace's hosted ones are its panes', not the desktop's),
+    /// and the apps whose titles it reads.
+    fn desktop_skip_titled(&self) -> (Vec<u32>, Vec<String>) {
+        (self.hosted.values().map(|hosted| hosted.window_id).collect(), self.model.titled_apps())
+    }
+
+    /// Moves each window as the core said, off this thread, a batch at a time in the order sent;
+    /// in a test run only the canary's (its other windows are made up: a pid there may be a real
+    /// app's). The next read follows at once.
     pub(crate) fn move_windows(&mut self, mut moves: Vec<desktop::Move>, cx: &mut Context<Self>) {
         let Some(only) = movable(self.host_only) else { return };
         moves.retain(|m| only.is_none_or(|pid| m.pid == pid));
+        self.desktop.queue.push_back(moves);
+        self.move_next(cx);
+    }
+
+    /// The next batch of moves, once the one before is done.
+    fn move_next(&mut self, cx: &mut Context<Self>) {
+        if self.desktop.moving {
+            return;
+        }
+        let Some(moves) = self.desktop.queue.pop_front() else { return };
+        self.desktop.moving = true;
         let moved = cx.background_executor().spawn(async move {
             for m in moves {
                 if let Err(why) = ottospace_mac::on_screen::place(m.pid, m.window, m.frame) {
@@ -86,7 +109,10 @@ impl Workspace {
         });
         cx.spawn(async move |this, cx| {
             moved.await;
-            let _ = this.update(cx, |this, _| this.desktop.last = None);
+            let _ = this.update(cx, |this, cx| {
+                (this.desktop.last, this.desktop.moving) = (None, false);
+                this.move_next(cx);
+            });
         })
         .detach();
     }
@@ -97,13 +123,12 @@ impl Workspace {
         if std::env::var_os("OTTOSPACE_E2E").is_some() || app.contains('/') || app.starts_with('-') {
             return;
         }
-        // `com.tinyspeck.slackmacgap` is a bundle id; `Slack` a name.
-        let by = if app.contains('.') && !app.contains(' ') { "-b" } else { "-a" };
+        // By name (`Slack`, `iTerm.app`), else as a bundle id (`com.tinyspeck.slackmacgap`).
         cx.background_executor()
             .spawn(async move {
-                let status = std::process::Command::new("/usr/bin/open").args(["-g", by, &app]).status();
-                if !status.is_ok_and(|s| s.success()) {
-                    crate::event_log::event("app_open_failed", serde_json::json!({ "by": by }));
+                let open = |by: &str| std::process::Command::new("/usr/bin/open").args(["-g", by, &app]).status();
+                if !open("-a").is_ok_and(|s| s.success()) && !open("-b").is_ok_and(|s| s.success()) {
+                    crate::event_log::event("app_open_failed", serde_json::json!({ "by": "-a -b" }));
                 }
             })
             .detach();
@@ -125,6 +150,10 @@ impl Workspace {
             Ok(action) => action,
             Err(why) => return control::error(why),
         };
+        if let Some(feature) = self.model.disabled(&action) {
+            return control::error(feature.off());
+        }
+        self.read_front_now(window, cx);
         if let Some(why) = self.model.refusal(&action, Origin::Socket) {
             return control::error(why);
         }
@@ -139,21 +168,32 @@ impl Workspace {
         serde_json::json!({ "ok": true, "moves": moves }).to_string()
     }
 
+    /// Reads the desktop again, here, if the window the user is in changed since the last read (up
+    /// to two seconds old): an agent never moves the window the user just went to.
+    fn read_front_now(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let Some(only) = movable(self.host_only) else { return };
+        let (skip, titled) = self.desktop_skip_titled();
+        let front = ottospace_mac::on_screen::front_window(&skip).filter(|id| {
+            let pid = self.model.desktop().windows().iter().find(|w| w.id == *id).map(|w| w.pid);
+            only.is_none_or(|only| pid == Some(only))
+        });
+        let known = self.model.desktop().windows().iter().find(|w| w.front).map(|w| w.id);
+        if front == known {
+            return;
+        }
+        let windows = ottospace_mac::on_screen::desktop(&skip, only, |app| titled.iter().any(|t| t == app));
+        self.dispatch(Action::DesktopWindows { windows }, Origin::System, window, cx);
+    }
+
     /// The `windows` request, for `caller`: what the core holds, never a read of its own.
     pub(crate) fn windows_reply(&self, caller: Caller) -> String {
         let view = self.model.windows_view(caller);
         view.map_or_else(control::error, |v| serde_json::json!({ "ok": true, "windows": v }).to_string())
     }
 
-    /// The `displays` request, and where ottospace's window is: GPUI's bounds are its display's.
+    /// The `displays` request, and where ottospace's window is (none off every display).
     pub(crate) fn displays_reply(&self, window: &Window, cx: &gpui::App) -> String {
-        let screen = window.display(cx).map(|d| display::bounds(d.id().into()).origin);
-        let b = window.bounds();
-        let frame = screen.map(|at| {
-            let (x, y): (f32, f32) = (b.origin.x.into(), b.origin.y.into());
-            let (w, h): (f32, f32) = (b.size.width.into(), b.size.height.into());
-            Frame::new(at.x + x as f64, at.y + y as f64, w as f64, h as f64)
-        });
+        let frame = window.display(cx).map(|_| ottospace_mac::recovery::to_frame(crate::own_frame(window, cx)));
         let own = frame.map(|frame| serde_json::json!({ "display": self.model.display_under(frame), "frame": frame }));
         let view = self.model.displays_view();
         view.map_or_else(control::error, |v| {

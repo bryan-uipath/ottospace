@@ -708,7 +708,7 @@ pub unsafe fn frame(ns_view: *mut c_void) -> Option<[f64; 4]> {
 }
 
 /// An AppKit rect (from the main screen's bottom left) in Accessibility's coordinates.
-fn flipped(r: objc2_foundation::NSRect, mtm: MainThreadMarker) -> Frame {
+pub(crate) fn flipped(r: objc2_foundation::NSRect, mtm: MainThreadMarker) -> Frame {
     let height = NSScreen::screens(mtm).firstObject().map_or(0.0, |s| s.frame().size.height);
     Frame::new(r.origin.x, height - r.origin.y - r.size.height, r.size.width, r.size.height)
 }
