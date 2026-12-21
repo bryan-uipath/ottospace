@@ -388,7 +388,9 @@ A remote worker (`docs/ai/remote-workers/plan.md`) on a Windows PC, without Rust
    e.g. `%LOCALAPPDATA%\Programs\ottospace-worker`. Keep the two `.exe` files together.
 2. Run `ottospace-worker-window.exe`. It is unsigned: SmartScreen asks first (More info, Run
    anyway), and a company's application control may refuse it (plan, open decision 8).
-3. Pair it with the Mac as [the reference](reference.md#machines) says (Machines, Pair a worker…).
+3. In the window, type the Mac's address (`<ip>:7879`) under *Pair with a main*, Pair; type the code
+   it shows on the Mac (Machines, Pair a worker…, [the reference](reference.md#machines)); when both
+   show the same six digits, Allow, then Pair on the Mac. Then Start worker.
 
 A branch's build: `gh workflow run windows.yml --ref <branch>`, then its run's
 `ottospace-worker-windows` artifact.
