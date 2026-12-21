@@ -1022,24 +1022,70 @@ impl Terminal {
 fn hiding(mut screen: Screen, lines: &[String]) -> Screen {
     for (row, spans) in screen.rows.iter_mut().enumerate() {
         if !whole(spans, lines.get(row)) {
-            let text = lines.get(row).cloned().unwrap_or_default();
-            let (fg, cells) = (palette::FOREGROUND, text.chars().count());
-            let plain = Span {
-                text,
-                col: 0,
-                cells,
-                alone: false,
-                fg,
-                bg: None,
-                bold: false,
-                italic: false,
-                strike: false,
-                underline: None,
-            };
-            *spans = vec![plain];
+            *spans = plain_spans(lines.get(row).map_or("", String::as_str));
         }
     }
     screen
+}
+
+/// `text` as `screen_of` lays it out from column 0: ASCII runs, each other character alone in its
+/// cells (`日` two), a zero-width one with the character before it.
+fn plain_spans(text: &str) -> Vec<Span> {
+    use unicode_width::UnicodeWidthChar;
+    let mut spans: Vec<Span> = Vec::new();
+    let mut col = 0;
+    for c in text.chars() {
+        let cells = c.width().unwrap_or(1);
+        match spans.last_mut() {
+            Some(s) if cells == 0 && s.alone => s.text.push(c),
+            // An accent on an ASCII letter: the letter leaves its run, alone with it (a plain run is ASCII).
+            Some(s) if cells == 0 => {
+                let base = s.text.pop().unwrap_or(' ');
+                s.cells -= 1;
+                let text = format!("{base}{c}");
+                let fg = palette::FOREGROUND;
+                let alone = Span {
+                    text,
+                    col: col - 1,
+                    cells: 1,
+                    alone: true,
+                    fg,
+                    bg: None,
+                    bold: false,
+                    italic: false,
+                    strike: false,
+                    underline: None,
+                };
+                if s.text.is_empty() {
+                    *s = alone;
+                } else {
+                    spans.push(alone);
+                }
+            }
+            Some(s) if c.is_ascii() && !s.alone => {
+                s.text.push(c);
+                s.cells += 1;
+            }
+            _ => {
+                let fg = palette::FOREGROUND;
+                let (text, alone, cells) = (c.to_string(), !c.is_ascii(), cells.max(1));
+                spans.push(Span {
+                    text,
+                    col,
+                    cells,
+                    alone,
+                    fg,
+                    bg: None,
+                    bold: false,
+                    italic: false,
+                    strike: false,
+                    underline: None,
+                });
+            }
+        }
+        col += cells;
+    }
+    spans
 }
 
 /// A row's spans read as `line`, its text with every live pass hidden: no pass is in them.
@@ -1889,6 +1935,21 @@ mod tests {
         assert_eq!(rows[0], "PASS=[hidden]");
         assert!(rows[1].starts_with("kept"), "{rows:?}");
         assert!(!rows.concat().contains(&hex[..8]), "{rows:?}");
+    }
+
+    /// A redacted row keeps its cells: `é` and `日` alone (`日` two wide), ASCII runs plain.
+    #[test]
+    fn a_hidden_row_keeps_each_characters_cells() {
+        let laid = |text: &str| -> Vec<(String, usize, usize, bool)> {
+            plain_spans(text).iter().map(|s| (s.text.clone(), s.col, s.cells, s.alone)).collect()
+        };
+        let span = |text: &str, col, cells, alone| (text.to_string(), col, cells, alone);
+        assert_eq!(
+            laid("é 日x=[hidden]"),
+            [span("é", 0, 1, true), span(" ", 1, 1, false), span("日", 2, 2, true), span("x=[hidden]", 4, 10, false)]
+        );
+        // A combining accent: its letter alone with it, the run before it plain.
+        assert_eq!(laid("ae\u{301}b"), [span("a", 0, 1, false), span("e\u{301}", 1, 1, true), span("b", 2, 1, false)]);
     }
 
     #[test]

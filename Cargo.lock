@@ -4707,6 +4707,7 @@ dependencies = [
  "tree-sitter-xml",
  "tree-sitter-yaml",
  "tungstenite",
+ "unicode-width",
  "url",
  "wgpu",
  "whisper-rs",
