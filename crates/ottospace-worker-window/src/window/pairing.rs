@@ -1,0 +1,165 @@
+//! A pairing, run as `ottospace-worker pair <addr>`: its output read into what the window shows
+//! (the code, what the worker allows, the main's name and digits, the outcome), and Allow or
+//! Reject written to it.
+
+use std::io::Write;
+use std::path::PathBuf;
+use std::process::{Child, ChildStdin, Command, Stdio};
+
+pub(crate) enum Line {
+    Out(String),
+    Err(String),
+    Done,
+}
+
+/// Each pairing's `id`.
+static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+pub(crate) struct Pairing {
+    pub(crate) id: u64,
+    pub(crate) addr: String,
+    pub(crate) code: Option<String>,
+    pub(crate) allows: Vec<String>,
+    pub(crate) main: Option<String>,
+    pub(crate) digits: Option<String>,
+    pub(crate) answered: bool,
+    /// The box beside `SHELL_BY_MAIN`: unchecked, Allow first turns it off.
+    pub(crate) shell_by_main: bool,
+    /// Paired (`true`), or why not.
+    pub(crate) outcome: Option<(bool, String)>,
+    child: Option<Child>,
+    stdin: Option<ChildStdin>,
+    lines: Option<super::Lines>,
+    error: Option<String>,
+    /// The main `pair` said it paired with: shown once it exits 0.
+    paired: Option<String>,
+    /// Output streams closed: both, and then the outcome is known.
+    closed: u8,
+}
+
+impl Pairing {
+    pub(crate) fn start(worker: std::io::Result<PathBuf>, addr: &str) -> Self {
+        let mut p = Self::new(addr);
+        let spawned = worker.and_then(|w| {
+            Command::new(w)
+                .args(["pair", addr])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+        });
+        match spawned {
+            Ok(mut child) => {
+                let (stdin, lines) = super::lines_of(&mut child);
+                (p.stdin, p.lines, p.child) = (stdin, Some(lines), Some(child));
+            }
+            Err(e) => p.outcome = Some((false, format!("ottospace-worker: {e}"))),
+        }
+        p
+    }
+
+    fn new(addr: &str) -> Self {
+        Self {
+            id: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            addr: addr.into(),
+            code: None,
+            allows: Vec::new(),
+            main: None,
+            digits: None,
+            answered: false,
+            shell_by_main: true,
+            outcome: None,
+            child: None,
+            stdin: None,
+            lines: None,
+            error: None,
+            paired: None,
+            closed: 0,
+        }
+    }
+
+    /// What the child wrote since.
+    pub(crate) fn drain(&mut self) {
+        let Some(lines) = self.lines.take() else { return };
+        for line in lines.try_iter() {
+            match line {
+                Line::Out(text) => self.read(&text),
+                Line::Err(text) => self.error = Some(text.trim_start_matches("ottospace-worker: ").to_string()),
+                Line::Done => self.closed += 1,
+            }
+        }
+        // Both streams closed: every line read, the reason included. Paired only if it exits 0.
+        if self.closed == 2 {
+            let ok = self.child.as_mut().and_then(|c| c.wait().ok()).is_some_and(|s| s.success());
+            self.outcome = Some(match (&self.paired, ok) {
+                (Some(name), true) => (true, format!("Paired with {name}. A running worker dials it now.")),
+                _ => (false, self.error.clone().unwrap_or_else(|| "the pairing ended".into())),
+            });
+        } else {
+            self.lines = Some(lines);
+        }
+    }
+
+    /// One line of `pair`'s output.
+    fn read(&mut self, line: &str) {
+        // The prompt has no newline: the next line follows it.
+        let line = line.trim_start_matches("Allow? [y/N] ");
+        if let Some(code) = line.strip_prefix("Pairing code: ") {
+            self.code = Some(code.trim().into());
+        } else if let Some(allow) = line.strip_prefix("  ") {
+            self.allows.push(allow.into());
+        } else if let Some(main) = line.strip_prefix("Main: ") {
+            self.main = Some(main.into());
+        } else if let Some(digits) = line.strip_prefix("Digits: ") {
+            self.digits = digits.split_whitespace().next().map(str::to_string);
+        } else if let Some(rest) = line.strip_prefix("Paired with ") {
+            self.paired = rest.split(". ").next().map(str::to_string);
+        }
+    }
+
+    pub(crate) fn answer(&mut self, allow: bool) {
+        self.answered = true;
+        if let Some(stdin) = &mut self.stdin {
+            let _ = stdin.write_all(if allow { b"y\n" } else { b"n\n" });
+        }
+    }
+
+    pub(crate) fn cancel(&mut self) {
+        if let Some(child) = &mut self.child {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+impl Drop for Pairing {
+    fn drop(&mut self) {
+        self.cancel();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pairs_output_reads_into_the_screen() {
+        let mut p = Pairing::new("127.0.0.1:7000");
+        for line in [
+            "Pairing code: 4F7K-Q2MZ-8XHC",
+            "Type it on the main (Add worker). This worker will allow:",
+            "  folder app: /work (read only)",
+            "  shell: ask (no local prompt yet: refused)",
+            "Main: bryans-mac",
+            "Digits: 482913  (the main shows the same six?)",
+        ] {
+            p.read(line);
+        }
+        assert_eq!(p.code.as_deref(), Some("4F7K-Q2MZ-8XHC"));
+        assert_eq!(p.allows, ["folder app: /work (read only)", "shell: ask (no local prompt yet: refused)"]);
+        assert_eq!((p.main.as_deref(), p.digits.as_deref()), (Some("bryans-mac"), Some("482913")));
+        p.read("Allow? [y/N] Paired with bryans-mac. A running worker dials it now; else: ottospace-worker run");
+        assert_eq!(p.paired.as_deref(), Some("bryans-mac"));
+        assert!(p.outcome.is_none(), "paired once `pair` exits 0, not on a line");
+    }
+}

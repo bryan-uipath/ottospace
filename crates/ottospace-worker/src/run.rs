@@ -11,6 +11,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -39,6 +40,7 @@ use crate::keys::Store;
 use crate::paths;
 use crate::signin;
 use crate::tree::{self, Procs};
+use ottospace_worker_core::control::{JobRow, MainRow, State as Shown};
 
 /// Events a job keeps for a main that has not acked them.
 const RING: usize = 4096;
@@ -58,8 +60,9 @@ pub(crate) enum In {
     Up {
         main: Key,
         link: u64,
-        /// The policy revision its `Hello` said.
+        /// The policy revision its `Hello` said, and the pairing it dialed under.
         rev: u64,
+        pairing: Key,
         session: Session,
         stream: TcpStream,
         frames: Vec<Vec<u8>>,
@@ -73,9 +76,10 @@ pub(crate) enum In {
         main: Key,
         link: u64,
     },
-    /// The main has another pairing: discard the pin.
+    /// The main has another pairing than `pairing` (or it lapsed): discard that pin, if still ours.
     RePair {
         main: Key,
+        pairing: Key,
     },
     Control(Req, Sender<Reply>),
 }
@@ -85,8 +89,11 @@ struct Shared {
     keys: Keypair,
     mains: BTreeMap<Key, home::Main>,
     hello: Hello,
-    /// Mains that refused `REFUSALS` dials in a row (`Failed::Refused`): shown "pair again".
-    refused: BTreeSet<Key>,
+    /// Mains that refused `REFUSALS` dials in a row (`Failed::Refused`), with the pairing they
+    /// refused: shown "pair again" while it is still theirs.
+    refused: BTreeMap<Key, Key>,
+    /// The mains a `dial` thread is for: one each, so a main paired again is never dialed twice.
+    dialing: BTreeSet<Key>,
 }
 
 struct Conn {
@@ -137,6 +144,13 @@ struct Worker<'h> {
     lifeline: i32,
     /// Random per run, in every approval's digest.
     nonce: [u8; 16],
+    /// Reads the console's lock now (`screen::locked`; a test's own in tests).
+    screen: fn() -> bool,
+    /// Pairings forgotten this run, by main: never taken back from `mains.json`, even if it kept
+    /// them. A new pairing with the same main is taken.
+    forgotten: BTreeMap<Key, Key>,
+    /// The loop's sender, for dialers of mains paired while it runs.
+    tx: Sender<In>,
 }
 
 pub(crate) fn run(home: &Home) -> Result<(), String> {
@@ -175,20 +189,9 @@ pub(crate) fn run(home: &Home) -> Result<(), String> {
         apps: Vec::new(),
         policy_rev: 0,
     };
-    let shared = Arc::new(Mutex::new(Shared { keys, mains, hello, refused: BTreeSet::new() }));
-    let mut w = Worker {
-        home,
-        shared: shared.clone(),
-        policy,
-        host: Host { sandbox: false, locked: false, local_ui: false },
-        jobs,
-        journal,
-        approvals: Approvals::default(),
-        live: BTreeMap::new(),
-        conns: BTreeMap::new(),
-        lifeline: fds[0],
-        nonce: home::random(),
-    };
+    let dialing = mains.keys().copied().collect();
+    let shared = Arc::new(Mutex::new(Shared { keys, mains, hello, refused: BTreeMap::new(), dialing }));
+    let mut w = Worker::new(home, shared.clone(), policy, (journal, jobs), fds[0], crate::screen::locked, tx.clone());
     w.hello_changed();
     w.recover();
     control::serve(home, tx.clone())?;
@@ -200,6 +203,77 @@ pub(crate) fn run(home: &Home) -> Result<(), String> {
     eprintln!("worker running: {} main(s) paired", lock(&shared).mains.len());
     w.serve(&rx);
     Ok(())
+}
+
+impl<'h> Worker<'h> {
+    fn new(
+        home: &'h Home,
+        shared: Arc<Mutex<Shared>>,
+        policy: Policy,
+        (journal, jobs): (Journal, Jobs),
+        lifeline: i32,
+        screen: fn() -> bool,
+        tx: Sender<In>,
+    ) -> Self {
+        let mut w = Self {
+            home,
+            shared,
+            policy,
+            // Locked until read: nothing of app control is open before the first read.
+            host: Host { sandbox: false, locked: true, local_ui: false },
+            jobs,
+            journal,
+            approvals: Approvals::default(),
+            live: BTreeMap::new(),
+            conns: BTreeMap::new(),
+            lifeline,
+            nonce: home::random(),
+            screen,
+            forgotten: BTreeMap::new(),
+            tx,
+        };
+        w.read_lock();
+        w
+    }
+
+    /// Mains paired (`pair`) since this run began: dialed now, not at the next start. A main
+    /// paired again replaces its old pin, its link redialed.
+    fn adopt_mains(&mut self, now: u64) {
+        let Ok(mains) = self.home.mains() else { return };
+        let mut s = lock(&self.shared);
+        let (mut new, mut replaced) = (Vec::new(), Vec::new());
+        for m in mains {
+            let key = m.pin.peer;
+            if m.pin.lapsed(now) || self.forgotten.get(&key) == Some(&m.pin.pairing) {
+                continue;
+            }
+            match s.mains.get(&key).map(|known| known.pin.pairing) {
+                // The same pairing: kept as written now (its pin made active by `pair`).
+                Some(pairing) if pairing == m.pin.pairing => {}
+                Some(_) => replaced.push(key),
+                // A dialer still asleep from before a forget takes it up: never a second.
+                None if s.dialing.insert(key) => new.push(key),
+                None => {}
+            }
+            s.mains.insert(key, m);
+        }
+        drop(s);
+        for main in replaced {
+            if let Some(conn) = self.conns.remove(&main) {
+                let _ = conn.stream.shutdown(Shutdown::Both);
+            }
+        }
+        for main in new {
+            let (shared, tx) = (self.shared.clone(), self.tx.clone());
+            std::thread::spawn(move || dial(main, &shared, &tx));
+        }
+    }
+
+    /// The lock as it is now, not as last polled; a change applied (`lock_changed`).
+    fn read_lock(&mut self) {
+        let locked = (self.screen)();
+        self.lock_changed(locked);
+    }
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -220,42 +294,51 @@ fn runners() -> Vec<String> {
 
 /// Dials one main until it is forgotten: `IK`, then frames to the loop. Backs off to 30 s.
 fn dial(main: Key, shared: &Mutex<Shared>, tx: &Sender<In>) {
+    // One count for every dialer: a link's number is never another's.
+    static LINKS: AtomicU64 = AtomicU64::new(0);
     let mut wait = 500;
-    let mut link = 0u64;
-    let mut refusals = 0;
+    // The pairing dialed, and how many dials in a row its main refused: a new pairing counts anew.
+    let mut refusals = (Key::default(), 0);
     loop {
         let Some((keys, entry, hello)) = ({
-            let s = lock(shared);
-            s.mains.get(&main).map(|m| (s.keys.clone(), m.clone(), s.hello.clone()))
+            let mut s = lock(shared);
+            let found = s.mains.get(&main).map(|m| (s.keys.clone(), m.clone(), s.hello.clone()));
+            if found.is_none() {
+                s.dialing.remove(&main);
+            }
+            found
         }) else {
             return;
         };
         let hello = Hello { pairing: entry.pin.pairing, pin: entry.pin.state, ..hello };
-        link += 1;
+        let link = LINKS.fetch_add(1, Ordering::Relaxed) + 1;
         match connect(&keys, &entry, &hello) {
             Ok(Some((session, stream, frames, decoder))) => {
                 wait = 500;
-                refusals = 0;
+                refusals.1 = 0;
                 lock(shared).refused.remove(&main);
                 let Ok(reading) = stream.try_clone() else { continue };
                 let rev = hello.policy_rev;
-                let _ = tx.send(In::Up { main, link, rev, session, stream, frames });
+                let pairing = entry.pin.pairing;
+                let _ = tx.send(In::Up { main, link, rev, pairing, session, stream, frames });
                 read_frames(main, link, reading, decoder, tx);
                 let _ = tx.send(In::Down { main, link });
             }
+            // Discarded by the loop unless paired again meanwhile: then the next try dials that.
             Ok(None) => {
-                let _ = tx.send(In::RePair { main });
-                return;
+                let _ = tx.send(In::RePair { main, pairing: entry.pin.pairing });
             }
             // The pin is kept and dialed still: only the user removes it, or pairs again.
             Err(Failed::Refused) => {
-                refusals += 1;
-                if refusals == REFUSALS && lock(shared).refused.insert(main) {
+                let pairing = entry.pin.pairing;
+                refusals = (pairing, if refusals.0 == pairing { refusals.1 + 1 } else { 1 });
+                if refusals.1 == REFUSALS {
+                    lock(shared).refused.insert(main, pairing);
                     eprintln!("main {} refuses this worker: pair again", entry.name);
                 }
             }
             // Unreachable, or ended later: dialed again, as it was; refusals no longer in a row.
-            Err(Failed::Other) => refusals = 0,
+            Err(Failed::Other) => refusals.1 = 0,
         }
         std::thread::sleep(Duration::from_millis(wait));
         wait = (wait * 2).min(30_000);
@@ -278,8 +361,11 @@ impl From<String> for Failed {
     }
 }
 
-/// `Ok(None)`: the main has another pairing.
+/// `Ok(None)`: the main has another pairing, or the pin lapsed unconfirmed.
 fn connect(keys: &Keypair, main: &home::Main, hello: &Hello) -> Result<Option<Connected>, Failed> {
+    if main.pin.lapsed(home::now()) {
+        return Ok(None);
+    }
     let mut stream = TcpStream::connect(&main.addr).map_err(|e| e.to_string())?;
     let _ = stream.set_nodelay(true);
     stream.set_read_timeout(Some(Duration::from_secs(10))).map_err(|e| e.to_string())?;
@@ -342,10 +428,14 @@ fn read_frames(main: Key, link: u64, mut stream: TcpStream, mut decoder: Decoder
 
 impl Worker<'_> {
     fn serve(&mut self, rx: &Receiver<In>) {
-        let (mut last_lease, mut last_vitals) = (0, 0);
+        let (mut last_lease, mut last_vitals, mut last_lock) = (0, 0, 0);
         loop {
             match rx.recv_timeout(TICK) {
-                Ok(msg) => self.take(msg),
+                Ok(msg) => {
+                    // Every message meets the lock as it is.
+                    self.read_lock();
+                    self.take(msg);
+                }
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
                 Err(mpsc::RecvTimeoutError::Disconnected) => return,
             }
@@ -354,6 +444,11 @@ impl Worker<'_> {
             if now >= last_lease + 250 {
                 last_lease = now;
                 self.leases(now);
+            }
+            if now >= last_lock + 1_000 {
+                last_lock = now;
+                self.read_lock();
+                self.adopt_mains(now);
             }
             if now >= last_vitals + VITALS_MS {
                 last_vitals = now;
@@ -366,10 +461,11 @@ impl Worker<'_> {
 
     fn take(&mut self, msg: In) {
         match msg {
-            In::Up { main, link, rev, session, stream, frames } => {
-                // Forgotten while it dialed, or its `Hello` told an older policy: not admitted (it
-                // dials again, with the new one).
-                if !lock(&self.shared).mains.contains_key(&main) || rev != self.policy.rev {
+            In::Up { main, link, rev, pairing, session, stream, frames } => {
+                // Forgotten or paired again while it dialed, or its `Hello` told an older policy:
+                // not admitted (it dials again, with the new one).
+                let current = lock(&self.shared).mains.get(&main).is_some_and(|m| m.pin.pairing == pairing);
+                if !current || rev != self.policy.rev {
                     let _ = stream.shutdown(Shutdown::Both);
                     return;
                 }
@@ -388,8 +484,11 @@ impl Worker<'_> {
                     eprintln!("main {} disconnected", self.name(&main));
                 }
             }
-            In::RePair { main } => {
-                eprintln!("main {} has another pairing: pair again", self.name(&main));
+            In::RePair { main, pairing } => {
+                if lock(&self.shared).mains.get(&main).is_none_or(|m| m.pin.pairing != pairing) {
+                    return;
+                }
+                eprintln!("main {} has another pairing, or ours lapsed: pair again", self.name(&main));
                 if let Err(e) = self.forget(main) {
                     eprintln!("forgetting it: {e}");
                 }
@@ -414,7 +513,8 @@ impl Worker<'_> {
         };
         if changed {
             let entry = lock(&self.shared).mains.get(&main).cloned();
-            if let Err(e) = self.home.update_main(&main, entry) {
+            let pairing = entry.as_ref().map(|m| m.pin.pairing).unwrap_or_default();
+            if let Err(e) = self.home.update_main(&main, &pairing, entry) {
                 eprintln!("mains.json: {e}");
             }
         }
@@ -801,6 +901,9 @@ impl Worker<'_> {
             }
         };
         if let Some(tool) = tool_of {
+            if station == Station::Apps {
+                self.read_lock();
+            }
             let request = Request::Tool { alias: &j.spec.alias, bound: &j.path, tool };
             fold((self.policy.decide(&request, Origin::Main(main), self.host), None));
         }
@@ -840,7 +943,9 @@ impl Worker<'_> {
                 // This run's nonce in it: an answer from before a restart (whose tickets restart
                 // at 1) matches nothing now.
                 let digest = ottospace_link::digest(&[&self.nonce[..], full.as_bytes()].concat());
-                let pending = Pending { main, job: job.clone(), digest, policy_rev: self.policy.rev, who: Who::Main };
+                let app = station == Station::Apps;
+                let pending =
+                    Pending { main, job: job.clone(), digest, policy_rev: self.policy.rev, who: Who::Main, app };
                 let t = self.approvals.raise(pending);
                 // The whole request, as digested: the main approves what it sees.
                 let shown = msg::Pending { ticket: t, digest, tool, label, detail: full, questions };
@@ -866,7 +971,7 @@ impl Worker<'_> {
     }
 
     fn answer(&mut self, main: Key, a: msg::Answer) {
-        // Of its kind (a question's answers, one each), checked before the approval is spent.
+        // Of its kind (a question's answers, one each), checked before the ticket is spent.
         let shown = self.live.get(&(main, a.job.clone())).and_then(|l| l.tickets.get(&a.ticket)).map(|(_, p)| p);
         let fits = shown.is_some_and(|p| match &a.answer {
             msg::Reply::Allow => p.questions.is_empty(),
@@ -881,8 +986,7 @@ impl Worker<'_> {
                     && p.questions.iter().zip(answers).all(chosen)
             }
         });
-        let bound = approvals::Answer { ticket: a.ticket, job: &a.job, digest: &a.digest, policy_rev: a.policy_rev };
-        if !fits || self.approvals.answer(Origin::Main(main), &bound, self.policy.rev).is_err() {
+        if !fits || !self.admits(main, &a) {
             return self.reject(main, a.job, Rejection::Stale);
         }
         let Some((ticket, _)) = self.live.get_mut(&(main, a.job.clone())).and_then(|l| l.tickets.remove(&a.ticket))
@@ -900,6 +1004,22 @@ impl Worker<'_> {
             ),
         };
         self.input(main, &a.job, Input::Answer { ticket, answer });
+    }
+
+    /// Whether an answer stands, its ticket then spent: bound to its request, and an app tool's
+    /// never while locked (read now: `lock_changed` voids it).
+    fn admits(&mut self, main: Key, a: &msg::Answer) -> bool {
+        if self.approvals.get(a.ticket).is_some_and(|p| p.main == main && p.app) {
+            self.read_lock();
+        }
+        if self.approvals.get(a.ticket).is_some_and(|p| p.main == main)
+            && !self.approvals.open(a.ticket, self.host.locked)
+        {
+            self.void(main, a.ticket, "The screen is locked: app control is paused.");
+            return false;
+        }
+        let bound = approvals::Answer { ticket: a.ticket, job: &a.job, digest: &a.digest, policy_rev: a.policy_rev };
+        self.approvals.answer(Origin::Main(main), &bound, self.policy.rev).is_ok()
     }
 
     /// The job's process ended: journalled, its approvals void, the main told.
@@ -1027,11 +1147,12 @@ impl Worker<'_> {
             let _ = conn.stream.shutdown(Shutdown::Both);
         }
         let mut s = lock(&self.shared);
-        s.mains.remove(&main);
+        let pairing = s.mains.remove(&main).map(|m| m.pin.pairing).unwrap_or_default();
         s.refused.remove(&main);
         drop(s);
+        self.forgotten.insert(main, pairing);
         journalled?;
-        self.home.update_main(&main, None)?;
+        self.home.update_main(&main, &pairing, None)?;
         Ok(survivors)
     }
 
@@ -1045,6 +1166,25 @@ impl Worker<'_> {
                 eprintln!("job {}: {} processes from before survive: {survivors:?}", job.0, survivors.len());
             }
             self.exited(main, job, None, None);
+        }
+    }
+
+    /// Locked: app control paused (`Policy::decide` denies app tools); shell jobs go on, as a
+    /// dedicated worker's must. The mains hear it in `Vitals`.
+    fn lock_changed(&mut self, locked: bool) {
+        if locked == self.host.locked {
+            return;
+        }
+        self.host.locked = locked;
+        if locked {
+            for t in self.approvals.lock() {
+                self.close_ticket(t, "The screen locked: app control is paused.");
+            }
+        }
+        let (screen, apps) = if locked { ("locked", "paused") } else { ("unlocked", "resumed") };
+        eprintln!("screen {screen}: app control {apps}");
+        for main in self.conns.keys().copied().collect::<Vec<_>>() {
+            self.vitals(main);
         }
     }
 
@@ -1065,7 +1205,7 @@ impl Worker<'_> {
                     .map(|(k, m)| {
                         let up = if self.conns.contains_key(k) {
                             "connected"
-                        } else if s.refused.contains(k) {
+                        } else if s.refused.get(k) == Some(&m.pin.pairing) {
                             "refused by the main: pair again"
                         } else {
                             "offline"
@@ -1090,11 +1230,50 @@ impl Worker<'_> {
                 }
                 Reply::ok(lines.join("\n"))
             }
-            Req::Stop { job } => {
+            Req::State => {
+                let s = lock(&self.shared);
+                let mains = s
+                    .mains
+                    .iter()
+                    .map(|(k, m)| MainRow {
+                        name: m.name.clone(),
+                        fingerprint: home::fingerprint(k),
+                        key: home::hex(k),
+                        addr: m.addr.clone(),
+                        connected: self.conns.contains_key(k),
+                        refused: s.refused.get(k) == Some(&m.pin.pairing),
+                        pending: m.pin.state == PinState::Pending,
+                    })
+                    .collect();
+                let now = home::now();
+                let jobs = self
+                    .live
+                    .iter()
+                    .map(|((main, job), live)| JobRow {
+                        id: job.0.clone(),
+                        main: s.mains.get(main).map_or_else(|| "?".into(), |m| m.name.clone()),
+                        main_key: home::hex(main),
+                        alias: self.jobs.get(main, job).map(|j| j.spec.alias.clone()).unwrap_or_default(),
+                        running: live.driver.is_some(),
+                        lease_left: live.driver.is_some().then(|| live.lease.left(now, self.policy.offline_limit)),
+                    })
+                    .collect();
+                let state = Shown { mains, jobs, policy: self.policy.clone(), locked: self.host.locked };
+                Reply { state: Some(Box::new(state)), ..Reply::ok("") }
+            }
+            Req::Stop { job, main } => {
+                let of = match main.map(|m| home::find_main(lock(&self.shared).mains.values(), &m)).transpose() {
+                    Ok(of) => of,
+                    Err(e) => return Reply::err(e),
+                };
                 let targets: Vec<(Key, JobId)> = self
                     .live
                     .iter()
-                    .filter(|((_, j), l)| l.driver.is_some() && job.as_ref().is_none_or(|want| j.0 == *want))
+                    .filter(|((m, j), l)| {
+                        l.driver.is_some()
+                            && job.as_ref().is_none_or(|want| j.0 == *want)
+                            && of.is_none_or(|of| *m == of)
+                    })
                     .map(|(k, _)| k.clone())
                     .collect();
                 if targets.is_empty() {
@@ -1116,10 +1295,16 @@ impl Worker<'_> {
                     Err(e) => Reply::err(e),
                 }
             }
-            Req::Policy { policy } => {
+            Req::Policy { policy, base } => {
                 let Some(policy) = policy else {
                     return Reply::ok(serde_json::to_string_pretty(&self.policy).unwrap_or_default());
                 };
+                if base.is_some_and(|b| b != self.policy.rev) {
+                    let rev = self.policy.rev;
+                    return Reply::err(format!(
+                        "the policy changed meanwhile (revision {rev}): not saved; edit it again"
+                    ));
+                }
                 // Each folder canonical and a folder, whoever sent it; never in the worker's home.
                 let mut policy = *policy;
                 for f in &mut policy.folders {
@@ -1150,6 +1335,23 @@ impl Worker<'_> {
                 }
             }
         }
+    }
+
+    /// An approval voided here: the runner told no, the main that it closed.
+    fn void(&mut self, main: Key, t: Ticket, why: &str) {
+        if self.approvals.get(t).is_some_and(|p| p.main == main) {
+            self.approvals.close(t);
+        }
+        self.close_ticket(t, why);
+    }
+
+    /// A ticket already out of `approvals`: its runner request denied, `PermissionClosed` sent.
+    fn close_ticket(&mut self, t: Ticket, why: &str) {
+        let found = self.live.iter_mut().find_map(|(k, l)| l.tickets.remove(&t).map(|(ticket, _)| (k.clone(), ticket)));
+        let Some(((main, job), ticket)) = found else { return };
+        let message = Some(why.to_string());
+        self.input(main, &job, Input::Answer { ticket, answer: agents::Answer::Deny { message } });
+        self.emit(main, &job, msg::Event::PermissionClosed { ticket: t });
     }
 
     /// Answers raised under the old policy are stale: each is denied, and the runner told. A
@@ -1250,4 +1452,74 @@ pub(crate) fn sweep(home: &Home, token: &str, between: impl FnOnce()) -> Vec<i32
         let _ = std::fs::remove_file(&path);
     }
     survivors
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use super::*;
+
+    static LOCKED: AtomicBool = AtomicBool::new(false);
+
+    fn screen() -> bool {
+        LOCKED.load(Ordering::SeqCst)
+    }
+
+    /// An app approval answered after the screen locked, before any poll saw it: refused, as the
+    /// lock is read at the answer.
+    #[test]
+    fn an_app_answer_meets_the_lock_as_it_is_now() {
+        let scratch =
+            crate::paths::Scratch(std::env::temp_dir().join(format!("ottospace-worker-run-{}", std::process::id())));
+        let dir = scratch.0.clone();
+        std::fs::create_dir_all(&dir).unwrap();
+        let home = Home::at(dir.clone());
+        let hello = Hello {
+            pairing: [0; 32],
+            pin: PinState::Pending,
+            version: VERSION,
+            os: "macos".into(),
+            arch: "aarch64".into(),
+            runners: Vec::new(),
+            aliases: Vec::new(),
+            apps: Vec::new(),
+            policy_rev: 0,
+        };
+        let shared = Arc::new(Mutex::new(Shared {
+            keys: Keypair::from_private([7; 32]),
+            mains: BTreeMap::new(),
+            hello,
+            refused: BTreeMap::new(),
+            dialing: BTreeSet::new(),
+        }));
+        let opened = Journal::open(&home);
+        let outcome = opened.map(|journal| {
+            let mut w = Worker::new(&home, shared, Policy::default(), journal, -1, screen, mpsc::channel().0);
+            let (main, job) = ([1; 32], JobId("j".into()));
+            let answer = |w: &mut Worker, app: bool| {
+                let pending =
+                    Pending { main, job: job.clone(), digest: [2; 32], policy_rev: w.policy.rev, who: Who::Main, app };
+                let ticket = w.approvals.raise(pending);
+                let a = msg::Answer {
+                    job: job.clone(),
+                    ticket,
+                    digest: [2; 32],
+                    policy_rev: w.policy.rev,
+                    answer: msg::Reply::Allow,
+                };
+                w.admits(main, &a)
+            };
+            let unlocked = answer(&mut w, true);
+            LOCKED.store(true, Ordering::SeqCst);
+            // Not polled since: the cache still says unlocked.
+            let stale_cache = !w.host.locked;
+            (unlocked, stale_cache, answer(&mut w, true), answer(&mut w, false))
+        });
+        let (unlocked, stale_cache, app_locked, other_locked) = outcome.unwrap();
+        assert!(unlocked, "unlocked: an app answer stands");
+        assert!(stale_cache);
+        assert!(!app_locked, "locked since the last poll: refused");
+        assert!(other_locked, "a file or shell answer stands while locked");
+    }
 }

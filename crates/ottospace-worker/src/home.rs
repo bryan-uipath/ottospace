@@ -26,15 +26,15 @@ pub(crate) struct Main {
 
 impl Home {
     pub(crate) fn find() -> Result<Self, String> {
-        let root = match std::env::var_os("OTTOSPACE_HOME") {
-            Some(home) => PathBuf::from(home),
-            None => PathBuf::from(std::env::var_os("HOME").ok_or("no HOME")?).join(".ottospace"),
-        };
-        // Absolute: a job's runner config folder is given from it, and a job runs elsewhere.
-        let dir = std::path::absolute(root.join("worker")).map_err(|e| e.to_string())?;
+        let dir = crate::client::home_dir()?;
         fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
         Ok(Self { dir })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn at(dir: PathBuf) -> Self {
+        Self { dir }
     }
 
     pub(crate) fn path(&self, name: &str) -> PathBuf {
@@ -64,12 +64,15 @@ impl Home {
         read_json(&self.path("mains.json"))
     }
 
-    /// One main's entry in `mains.json` replaced (or, `None`, removed), the rest as on disk: a
-    /// pairing made meanwhile is kept.
-    pub(crate) fn update_main(&self, key: &[u8; 32], main: Option<Main>) -> Result<(), String> {
+    /// One pairing's entry in `mains.json` replaced (or, `None`, removed), the rest as on disk: a
+    /// pairing made meanwhile, even with the same main, is kept.
+    pub(crate) fn update_main(&self, key: &[u8; 32], pairing: &[u8; 32], main: Option<Main>) -> Result<(), String> {
         self.edit_mains(|mains| {
-            mains.retain(|m| m.pin.peer != *key);
-            mains.extend(main);
+            let before = mains.len();
+            mains.retain(|m| m.pin.peer != *key || m.pin.pairing != *pairing);
+            if mains.len() < before {
+                mains.extend(main);
+            }
             Ok(())
         })
     }
@@ -165,12 +168,14 @@ pub(crate) fn name_ok(name: &str) -> bool {
 pub(crate) fn find_main<'a>(mains: impl IntoIterator<Item = &'a Main>, which: &str) -> Result<[u8; 32], String> {
     let mains: Vec<&Main> = mains.into_iter().collect();
     if let Some(print) = which.strip_prefix("fp:") {
-        let by_key = |m: &&&Main| fingerprint(&m.pin.peer) == print || hex(&m.pin.peer) == print;
-        return mains
-            .iter()
-            .find(by_key)
-            .map(|m| m.pin.peer)
-            .ok_or_else(|| format!("no main with the fingerprint {print}"));
+        let found: Vec<&&Main> =
+            mains.iter().filter(|m| fingerprint(&m.pin.peer) == print || hex(&m.pin.peer) == print).collect();
+        // Two keys of one fingerprint: neither, as either might be meant.
+        return match found.as_slice() {
+            [m] => Ok(m.pin.peer),
+            [] => Err(format!("no main with the fingerprint {print}")),
+            _ => Err(format!("{} mains have the fingerprint {print}: give the whole key", found.len())),
+        };
     }
     let named: Vec<&&Main> = mains.iter().filter(|m| m.name == which).collect();
     match named.as_slice() {
@@ -227,6 +232,12 @@ mod tests {
         assert_eq!(find_main(&mains, &format!("fp:{}", hex(&[2; 32]))), Ok([2; 32]));
         assert_eq!(find_main(&mains, &fingerprint(&[1; 32])), Ok([4; 32]), "by name");
         assert!(find_main(&mains, "fp:a").is_err());
+        // Two keys of one fingerprint: only the whole key selects.
+        let mut twin = [3; 32];
+        twin[31] = 9;
+        let both = [main("x", 3), Main { pin: Pin { peer: twin, ..main("y", 0).pin }, ..main("y", 0) }];
+        assert!(find_main(&both, &format!("fp:{}", fingerprint(&twin))).is_err());
+        assert_eq!(find_main(&both, &format!("fp:{}", hex(&twin))), Ok(twin));
         let two = find_main(&mains, "b").unwrap_err();
         assert!(two.contains("2 mains are named b") && two.contains(&fingerprint(&[2; 32])), "{two}");
         assert!(find_main(&mains, "c").is_err());
@@ -256,7 +267,7 @@ mod tests {
         fs::write(home.path("mains.json"), "").unwrap();
         assert!(home.policy().is_err());
         assert!(home.mains().is_err());
-        assert!(home.update_main(&[1; 32], None).is_err(), "never written over");
+        assert!(home.update_main(&[1; 32], &[0; 32], None).is_err(), "never written over");
         assert_eq!(fs::read_to_string(home.path("mains.json")).unwrap(), "");
     }
 
