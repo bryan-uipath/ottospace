@@ -18336,6 +18336,57 @@ fn a_tasks_web_network_lists_its_pages_requests_in_chromium() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// In the web bundle: under Develop (See and act, the default profile's `devtools: local`, a page on
+/// this Mac) a task's `web_eval` runs once in the page: its result by value, what it threw, a result
+/// over 32 KB refused (`Workspace::serve_web_eval`).
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_tasks_web_eval_runs_script_in_its_page_in_chromium() {
+    let Some(bin) = web_bin() else { return };
+    let port = page_server("<title>made-up title</title><h1>made-up eval page</h1>");
+    let url = format!("http://127.0.0.1:{port}/");
+    let (root, record, mut env) = native_setup("web-eval", &[], &[("FAKE_SAY_PASS", "1")]);
+    env.push(("OTTOSPACE_E2E_WEB".into(), "1".into()));
+    env.push(("OTTOSPACE_FEATURES".into(), "web_devtools".into()));
+    let pairs: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let otto = launch_web(&bin, "web-eval", &pairs);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "first >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    let file = record.join("pass");
+    otto.start_task(1);
+    let pass = otto.wait_for("its pass", |_| {
+        std::fs::read_to_string(&file).ok().filter(|t| t.ends_with('\n')).map(|t| t.trim().to_string())
+    });
+    let opened = otto.raw(&json!({"cmd": "web_open", "pass": pass, "url": url}).to_string());
+    let page = opened["pane"].as_u64().unwrap_or_else(|| panic!("{opened}"));
+    let eval = |expression: &str| {
+        std::thread::sleep(Duration::from_millis(400));
+        otto.raw(&json!({"cmd": "web_eval", "pane": page, "pass": pass, "expression": expression}).to_string())
+    };
+    let title = otto.wait_for("the title read", |_| {
+        let reply = eval("document.title");
+        (reply["captured"]["value"] == "made-up title").then_some(reply)
+    });
+    assert_eq!(
+        (title["captured"]["type"].as_str(), title["captured"]["untrusted"].as_bool()),
+        (Some("string"), Some(true))
+    );
+    // Awaited, by value.
+    let status = eval("await fetch('/made-up-missing').then(r => r.status)");
+    assert_eq!(status["captured"]["value"], 404, "{status}");
+    let object = eval("({flags: ['made-up'], n: 2})");
+    assert_eq!(object["captured"]["value"], json!({"flags": ["made-up"], "n": 2}), "{object}");
+    // Thrown: what it threw.
+    let thrown = eval("throw new Error('made-up failure')");
+    assert!(thrown["captured"]["threw"].as_str().unwrap_or_default().contains("made-up failure"), "{thrown}");
+    // Over 32 KB: refused, return less.
+    let big = eval("'x'.repeat(40000)");
+    assert!(big["error"].as_str().unwrap_or_default().contains("over 32 KB"), "{big}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// In the web bundle: a task's `web_wait` with `quiet` returns once the page's requests (those
 /// `requests` names) have been in flight none for `quiet_ms`; a long poll stops counting 5 s after
 /// the wait first saw it, and a timeout names what is still in flight (`ax_web::Quiet`).

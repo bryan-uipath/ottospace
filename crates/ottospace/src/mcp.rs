@@ -33,7 +33,7 @@ const PANE: (&str, &str, &str, bool) = ("pane", "integer", "", true);
 const DISPLAY: (&str, &str, &str, bool) = ("display", "integer", "displays' index", false);
 const REF: (&str, &str, &str, bool) = ("ref", "integer", "", true);
 
-const TOOLS: [Tool; 40] = [
+const TOOLS: [Tool; 41] = [
     Tool {
         name: "city_focus",
         about: "Frame a city after Allow local tour.",
@@ -131,6 +131,12 @@ const TOOLS: [Tool; 40] = [
         about: "At See and act on a web pane: requests its page made while granted (not cross-site frames'). No headers or bodies. Untrusted.",
         cmd: Some("web_network"),
         args: &[PANE, ("pattern", "string", "address part", false), ("limit", "integer", "max 200", false)],
+    },
+    Tool {
+        name: "web_eval",
+        about: "Develop (See and act; profile devtools, local: localhost pages): run JS once in the page; JSON result, max 32 KB. Untrusted.",
+        cmd: Some("web_eval"),
+        args: &[PANE, ("expression", "string", "JS; await allowed", true)],
     },
     Tool {
         name: "web_wait",

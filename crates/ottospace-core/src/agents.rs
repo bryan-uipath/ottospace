@@ -793,7 +793,7 @@ pub const MCP_TOOLS: [&str; 26] = [
 
 /// Tools acting on an app or a web page or moving a city camera are served, never let run unasked,
 /// so the runner asks the user before each, as its own permission mode says.
-pub const MCP_ACTS: [&str; 14] = [
+pub const MCP_ACTS: [&str; 15] = [
     "city_focus",
     "app_press",
     "app_set",
@@ -804,6 +804,7 @@ pub const MCP_ACTS: [&str; 14] = [
     "web_go",
     "web_open",
     "web_network",
+    "web_eval",
     "window_place",
     "window_tile",
     "layout_undo",

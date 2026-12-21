@@ -6,7 +6,7 @@ use std::collections::{HashMap, VecDeque};
 
 use serde::Deserialize;
 
-use crate::agent_mode::WebReach;
+use crate::agent_mode::{Devtools, WebReach};
 use crate::ax::{Limits, Node, Tree, Truncated};
 
 /// One node of `Accessibility.getFullAXTree`'s `nodes`: only the fields read here.
@@ -331,6 +331,24 @@ fn host_of(url: &str) -> String {
     // One last dot, as Chromium drops it: `localhost.` is `localhost`, `localhost..` is not.
     host.strip_suffix('.').unwrap_or(&host).to_string()
 }
+
+/// Why a page at `url` takes no Develop tools (`web_eval`) under its profile's `devtools`: `off`,
+/// none; `local`, only a page on this Mac (by name, never a DNS answer); `on`, any web page. The
+/// profile is never named: an `off` one's name is the user's data.
+pub fn develops(url: &str, devtools: Devtools) -> Result<(), &'static str> {
+    let web = ["http://", "https://"].iter().any(|s| url.get(..s.len()).is_some_and(|u| u.eq_ignore_ascii_case(s)));
+    match devtools {
+        Devtools::Off => Err(DEVTOOLS_OFF),
+        Devtools::Local if !on_this_mac(url) => Err(DEVTOOLS_LOCAL),
+        _ if !web => Err(DEVTOOLS_LOCAL),
+        _ => Ok(()),
+    }
+}
+
+pub const DEVTOOLS_OFF: &str =
+    "this page's profile takes no script (its `devtools` is off): ask the user to set it in `web_profiles`";
+pub const DEVTOOLS_LOCAL: &str = "this page's profile takes script only on a page on this Mac (`devtools: local`): \
+     run it on a localhost page, or ask the user to set `devtools: on` in `web_profiles`";
 
 /// Whether a page's address is on this Mac (`localhost`, `*.localhost`, `127.x`, `::1`), as a
 /// browser reads it. e.g. `https://localhost:5174/` is; `https://10.0.0.5/` and `https://made.up/` are not.
@@ -1280,6 +1298,23 @@ mod tests {
         assert_eq!(hop("https://example.com/a", WebReach::Public), Hop::Look("example.com".into()));
         assert!(matches!(hop("file:///etc/passwd", WebReach::Network), Hop::Stop(_)));
         assert_eq!(hop("about:blank", WebReach::Public), Hop::Go);
+    }
+
+    #[test]
+    fn script_runs_only_where_a_profiles_devtools_lets_it() {
+        assert_eq!(develops("https://localhost:5174/", Devtools::Local), Ok(()));
+        assert_eq!(develops("http://127.0.0.1:8080/x", Devtools::Local), Ok(()));
+        assert_eq!(develops("http://app.localhost/", Devtools::Local), Ok(()));
+        assert_eq!(develops("https://made-up.example/", Devtools::Local), Err(DEVTOOLS_LOCAL));
+        assert_eq!(
+            develops("https://10.0.0.5/", Devtools::Local),
+            Err(DEVTOOLS_LOCAL),
+            "the local network is not this Mac"
+        );
+        assert_eq!(develops("https://localhost:5174/", Devtools::Off), Err(DEVTOOLS_OFF));
+        assert_eq!(develops("https://made-up.example/", Devtools::On), Ok(()));
+        assert_eq!(develops("file:///Users/made-up/a.html", Devtools::On), Err(DEVTOOLS_LOCAL));
+        assert_eq!(develops("about:blank", Devtools::Local), Err(DEVTOOLS_LOCAL));
     }
 
     #[test]

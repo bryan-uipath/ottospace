@@ -4734,6 +4734,10 @@ impl Workspace {
                     self.serve_web_network(pane, (pattern, limit), pass, reply, window, cx);
                     continue;
                 }
+                Request::WebEval { pane, expression } => {
+                    self.serve_web_eval(pane, expression, pass, reply, window, cx);
+                    continue;
+                }
                 Request::WebOpen { url, profile } => {
                     self.serve_web_open(url, profile, pass, reply, window, cx);
                     continue;

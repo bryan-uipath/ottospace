@@ -100,6 +100,8 @@ impl Workspace {
 const PAGE_FAILED: &str = "the page did not do";
 /// How long a web page's DevTools answer is waited for.
 const WEB_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+/// The longest `web_eval` expression, and result (its JSON).
+const EVAL_MOST: usize = 32 * 1024;
 /// `web_wait`'s longest wait, and how often it reads the page again: as often as `app_read` may.
 const WAIT_MOST_MS: u64 = 60_000;
 
@@ -705,6 +707,103 @@ impl Workspace {
             }
         };
         let _ = reply.send(answer);
+    }
+
+    /// `web_eval`, under Develop: `expression` run once in the page's main world (`Runtime.evaluate`,
+    /// by value, promises awaited). Develop is checked at the model's address (`app_access`), then at
+    /// the page's own before and after; a result from a document other than the one checked (a
+    /// navigation meanwhile, the script's own) is dropped.
+    pub(crate) fn serve_web_eval(
+        &mut self,
+        pane: PaneId,
+        expression: String,
+        pass: Option<Pass>,
+        reply: Sender<String>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let at = now_ms();
+        let caller = self.caller(pass.as_ref());
+        let access = self.model.app_access(pane, caller, AppUse::Eval, at).and_then(|task| match expression.len() {
+            0 => Err("name an expression to run".to_string()),
+            n if n > EVAL_MOST => Err(format!("the expression is over {} KB", EVAL_MOST / 1024)),
+            _ => Ok(task),
+        });
+        if let Caller::Task(task) = caller {
+            let refused = access.as_ref().err().cloned();
+            self.dispatch(Action::AppUsed { task, pane, what: AppUse::Eval, refused, at }, Origin::System, window, cx);
+        }
+        let task = match access {
+            Ok(task) => task,
+            Err(why) => return drop(reply.send(control::error(&why))),
+        };
+        cx.spawn(async move |this, cx| {
+            let who = (task, pass.as_ref(), Level::Act);
+            // The document now, by its loader: Develop at its own address.
+            let document = async |this: &gpui::WeakEntity<Workspace>,
+                                  cx: &mut gpui::AsyncApp|
+                   -> Result<String, String> {
+                let tree = ask(this, cx, pane, who, "Page.getFrameTree", serde_json::json!({})).await?;
+                let frame = &tree["frameTree"]["frame"];
+                let url = frame["url"].as_str().unwrap_or_default().to_string();
+                let develops = this
+                    .update(cx, |this, _| {
+                        let profile = this.model.profile_of(pane).unwrap_or_else(|| agent_mode::DEFAULT_PROFILE.into());
+                        let on = this.model.features.on(ottospace_core::features::Feature::WebDevtools);
+                        let devtools = this.model.profile_rule(&profile).1;
+                        if !on {
+                            return Err(ottospace_core::features::Feature::WebDevtools.off().to_string());
+                        }
+                        ottospace_core::ax_web::develops(&url, devtools).map_err(str::to_string)
+                    })
+                    .map_err(|_| "ottospace is closing".to_string())?;
+                develops.map(|()| frame["loaderId"].as_str().unwrap_or_default().to_string())
+            };
+            let answer = async {
+                let before = document(&this, cx).await?;
+                let params = serde_json::json!({
+                    "expression": expression, "returnByValue": true, "awaitPromise": true,
+                    "userGesture": false, "silent": true, "timeout": WEB_WAIT.as_millis() as u64,
+                });
+                let ran = ask(&this, cx, pane, who, "Runtime.evaluate", params).await?;
+                if document(&this, cx).await? != before {
+                    return Err("the page changed while the script ran: its result is dropped".to_string());
+                }
+                let captured = match &ran["exceptionDetails"] {
+                    serde_json::Value::Null => {
+                        let result = &ran["result"];
+                        let mut captured = serde_json::json!({ "type": result["type"] });
+                        let value = match &result["unserializableValue"] {
+                            serde_json::Value::Null => result.get("value").cloned(),
+                            other => Some(other.clone()),
+                        };
+                        if let Some(value) = value {
+                            if value.to_string().len() > EVAL_MOST {
+                                return Err(format!("its result is over {} KB: return less", EVAL_MOST / 1024));
+                            }
+                            captured["value"] = value;
+                        }
+                        captured
+                    }
+                    thrown => {
+                        let text = thrown["exception"]["description"].as_str().or(thrown["text"].as_str());
+                        let text: String = text.unwrap_or("it threw").chars().take(2000).collect();
+                        serde_json::json!({ "threw": text })
+                    }
+                };
+                Ok::<_, String>(captured)
+            };
+            let answer = match answer.await {
+                Err(why) => control::error(&why),
+                Ok(mut captured) => {
+                    captured["untrusted"] = true.into();
+                    captured["warning"] = ottospace_core::capture::WARNING.into();
+                    serde_json::json!({ "ok": true, "pane": pane, "task": task, "captured": captured }).to_string()
+                }
+            };
+            let _ = reply.send(answer);
+        })
+        .detach();
     }
 
     /// `web_open`: a task's agent's page in its workspace (`Model::web_open_check`), its address as

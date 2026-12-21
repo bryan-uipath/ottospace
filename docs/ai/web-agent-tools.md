@@ -122,4 +122,6 @@ Each: the `Action` and its core test, then the shell, behind `web_devtools`; gui
 4. `web_network` (4a: recorded from `Network` events while a task holds the page, the last 500;
    no bodies until Develop), the address each response came from checked at the reach (4b:
    rebinding), and `web_wait` until the network is quiet (4c: `quiet`, `quiet_ms`, `requests`).
-5. Develop and `web_eval`.
+5. Develop and `web_eval` (5a: `Runtime.evaluate` by value, promises awaited, 32 KB each way;
+   Develop checked at the model's address and the live document's before and after, a result
+   from another document dropped); request bodies under Develop (5b).
