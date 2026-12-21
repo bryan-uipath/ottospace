@@ -20042,6 +20042,31 @@ fn web_conversation_kept_in_a_pane_keeps_its_composer_and_draft() {
     page_field(&otto);
     otto.user_key("d r a f t");
     // A made-up ended session, opened in a pane beside it: focus leaves the task's.
+    session_beside(&otto, &root);
+    // The kept page of `pane`, painted (no cover over it), its composer drawn.
+    let kept = |pane: u64| move |o: &Otto| kept_page(o, pane);
+    let page = otto.wait_for("the task's kept page", kept(task_pane));
+    assert_eq!(page["foot"]["draft"], true, "its draft drawn: {page}");
+    let session_pane = otto.call(json!({"cmd": "state"}))["state"]["focused"].as_u64().unwrap();
+    // Back and forth: the pages swap, each painted again, never left under its cover.
+    otto.wait_for("the sidebar gone", |o| {
+        o.call(json!({"cmd": "state"}))["overlays"]["sidebar"].is_null().then_some(())
+    });
+    let middle = |o: &Otto, pane: u64| at(rect(&o.drawn()["bounds"][pane.to_string()]), 0.5, 0.4);
+    otto.user_click(middle(&otto, task_pane));
+    otto.wait_for("the session's kept page", kept(session_pane));
+    otto.user_click(middle(&otto, session_pane));
+    let page = otto.wait_for("the task's kept page again", kept(task_pane));
+    assert_eq!(page["foot"]["draft"], true, "its draft drawn: {page}");
+    let chat = otto.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"].clone();
+    assert_eq!(chat["draft_chars"], "draft".len(), "{chat}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A made-up ended session in `root`'s session folder (`native_setup`'s), opened as the user's
+/// pick into a new empty pane: it takes focus.
+fn session_beside(otto: &Otto, root: &Path) {
     let repo = root.join("repos/app").canonicalize().unwrap();
     let id = "44444444-4444-4444-8444-444444444443";
     let dir = root.join("sessions/claude/projects").join(ottospace_sessions::claude::slug(&repo));
@@ -20059,29 +20084,46 @@ fn web_conversation_kept_in_a_pane_keeps_its_composer_and_draft() {
     let row = format!("session:claude:{id}");
     let at_row = otto.wait_for("the session's row", |o| o.control_opt(&row));
     otto.user_click(at(at_row, 0.3, 0.3));
-    // The kept page of `pane`, painted (no cover over it), its composer drawn.
-    let kept = |pane: u64| {
-        move |o: &Otto| {
-            let kept = o.call(json!({"cmd": "state"}))["drawer"]["kept_pages"].clone();
-            let page = kept.as_array()?.iter().find(|p| p["pane"] == pane)?.clone();
-            (page["ready"] == true && page["shown"] == true && !page["foot"].is_null()).then_some(page)
-        }
-    };
-    let page = otto.wait_for("the task's kept page", kept(task_pane));
-    assert_eq!(page["foot"]["draft"], true, "its draft drawn: {page}");
-    let session_pane = otto.call(json!({"cmd": "state"}))["state"]["focused"].as_u64().unwrap();
-    // Back and forth: the pages swap, each painted again, never left under its cover.
+}
+
+/// The kept page of `pane`, painted (no cover over it), its composer drawn.
+fn kept_page(o: &Otto, pane: u64) -> Option<Value> {
+    let kept = o.call(json!({"cmd": "state"}))["drawer"]["kept_pages"].clone();
+    let page = kept.as_array()?.iter().find(|p| p["pane"] == pane)?.clone();
+    (page["ready"] == true && page["shown"] == true && !page["foot"].is_null()).then_some(page)
+}
+
+/// A permission card waiting in a kept conversation pane (`pane_tabs`, task 495): the user's first
+/// click on its Allow focuses the pane and allows it, no second click.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_kept_panes_card_is_allowed_by_the_first_click() {
+    let Some(bin) = web_bin() else { return };
+    const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003""#;
+    let init =
+        format!(r#"{{"type":"system","subtype":"init",{S},"model":"claude-opus-5-5","permissionMode":"default"}}"#);
+    let block = json!({"type": "tool_use", "id": "toolu_1", "name": "Bash", "input": {"command": "git push"}});
+    let tool = format!(r#"{{"type":"assistant",{S},"parent_tool_use_id":null,"message":{{"content":[{block}]}}}}"#);
+    let ask = json!({"type": "control_request", "request_id": "1", "request": {"subtype": "can_use_tool",
+        "tool_name": "Bash", "input": {"command": "git push"}, "tool_use_id": "toolu_1"}});
+    let fixtures =
+        vec![("turn1.jsonl", [init, tool, ask.to_string()].join("\n")), ("turn1-allowed.jsonl", said("Pushed."))];
+    let (otto, root, record) = web_started("page-kept-card", &bin, true, &fixtures, "pane_tabs", &[]);
+    let stdin = || std::fs::read_to_string(record.join("stdin")).unwrap_or_default();
+    otto.wait_for("the card", |o| o.control_opt("talk:chat-allow"));
+    let task_pane = otto.call(json!({"cmd": "state"}))["state"]["focused"].as_u64().unwrap();
+    session_beside(&otto, &root);
+    // Kept: its card drawn over its composer.
+    let allow = otto.wait_for("the kept page's card", |o| {
+        let page = kept_page(o, task_pane)?;
+        page["card"]["allow"].is_array().then(|| rect(&page["card"]["allow"]))
+    });
     otto.wait_for("the sidebar gone", |o| {
         o.call(json!({"cmd": "state"}))["overlays"]["sidebar"].is_null().then_some(())
     });
-    let middle = |o: &Otto, pane: u64| at(rect(&o.drawn()["bounds"][pane.to_string()]), 0.5, 0.4);
-    otto.user_click(middle(&otto, task_pane));
-    otto.wait_for("the session's kept page", kept(session_pane));
-    otto.user_click(middle(&otto, session_pane));
-    let page = otto.wait_for("the task's kept page again", kept(task_pane));
-    assert_eq!(page["foot"]["draft"], true, "its draft drawn: {page}");
-    let chat = otto.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"].clone();
-    assert_eq!(chat["draft_chars"], "draft".len(), "{chat}");
+    otto.user_click(at(allow, 0.5, 0.5));
+    otto.wait_for("allowed", |o| stdin().contains(r#""behavior":"allow""#).then(|| o.call(json!({"cmd": "state"}))));
+    assert_eq!(otto.call(json!({"cmd": "state"}))["state"]["focused"], task_pane, "focused too");
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }

@@ -1257,6 +1257,8 @@ export interface ChatPageCard {
   note: { chars: number; keys: boolean } | null;
   /** Test runs only. */
   rect: Rect | null;
+  /** Its Allow. Test runs only. */
+  allow: Rect | null;
 }
 
 export interface ChatPageHead {

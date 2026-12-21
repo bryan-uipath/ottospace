@@ -2024,6 +2024,7 @@ function chatPage(value: unknown, at: string): ChatPage {
       more: num(c.more, `${at}.more`),
       note: orNull(note)(c.note, `${at}.note`),
       rect: orNull(rect)(c.rect, `${at}.rect`),
+      allow: orNull(rect)(c.allow, `${at}.allow`),
     };
   };
   const menu = (value: unknown, at: string) => {

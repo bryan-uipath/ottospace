@@ -1466,6 +1466,9 @@ impl Workspace {
     /// What the page said since the last look, each read against what it shows (`chat_page::ask`)
     /// and carried out as the user's: only the user's hand reaches it.
     pub(crate) fn chat_page_heard(&mut self, window: &Window, cx: &mut Context<Self>) {
+        // A press that focused a kept pane: its page is the shown one's before its click is heard,
+        // so the click acts (Allow, Send now, Done) at once.
+        self.chat_talk_follows();
         let heard = self.web.chat_take(ChatHost::Talk);
         if heard.is_empty() {
             return self.chat_kept_heard(window, cx);
@@ -1513,12 +1516,6 @@ impl Workspace {
             self.drawer.page.borrow_mut().said = Some(at);
             match asked {
                 Ok(_) if !told && self.chat_page_subject().as_ref() != Some(&subject) => {}
-                // Pressed while kept, heard once swapped in (`chat_talk_follows`): the press only
-                // focused its pane. Its caret's place still lands.
-                Ok(ref ask)
-                    if !told
-                        && !self.chat_page_shown()
-                        && !matches!(ask, Ask::Press { .. } | Ask::Drag(_) | Ask::Keys) => {}
                 Ok(ask) => self
                     .with_origin(Origin::User, |this| this.chat_page_asked(ChatHost::Talk, &subject, ask, window, cx)),
                 Err(why) => log::warn!("the conversation page asked what it may not: {why}"),
@@ -1977,6 +1974,7 @@ pub(crate) fn snapshot(on: bool, sent: &Sent, origin: [f32; 2]) -> Value {
             "more": card.more,
             "note": card.note.as_ref().map(|note| json!({ "chars": note.text.chars().count(), "keys": note.keys })),
             "rect": if test { rect("talk:chat-card") } else { None },
+            "allow": if test { rect("talk:chat-allow") } else { None },
         })
     });
     // The question card over the composer: its shape, where it is; never its words.

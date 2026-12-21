@@ -257,7 +257,8 @@ them all. `drawer.kept` holds each kept page's `Sent`. A kept page draws its tra
 composer (its draft unkeyed, no Start, mic or model menu: task 495), and hears only what changes how it reads (groups, rows, links, pictures, its rects and
 paints). A press focuses its pane, so it becomes the shown conversation: `chat_kept_sync` swaps the
 two pages and their `Sent`s, so each page stays with its conversation, already drawn, and the press
-lands on the same page. No warm spare yet: a kept page's first open shows the pane's ground until it
+lands on the same page. Its click is heard after the swap (`chat_page_heard` runs
+`chat_talk_follows` first), so a first click on Allow, Send now or Done acts at once. No warm spare yet: a kept page's first open shows the pane's ground until it
 paints. State: `drawer.kept_pages`, each with its `pane`.
 
 A kept conversation in Terminal view (#846; Codex's always) gets a page too: its transcript read
