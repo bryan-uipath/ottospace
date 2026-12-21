@@ -18125,6 +18125,95 @@ fn a_tasks_web_open_splits_its_page_in_chromium() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// In the web bundle: each step of a page a task holds is checked at its profile's reach (local, the
+/// default): a redirect, or a script, from a page on this Mac to the local network is stopped, never
+/// sent, and the task's read says why (`web::Guard`, `ax_web::hop`).
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_tasks_page_is_stopped_where_its_reach_ends_in_chromium() {
+    use std::io::{BufRead, BufReader, Write};
+    let Some(bin) = web_bin() else { return };
+    // `/`: a page; `/jump`: a redirect to the local network; `/script`: a page whose script goes there.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            std::thread::spawn(move || {
+                let (mut line, mut first) = (String::new(), String::new());
+                let mut reader = BufReader::new(&stream);
+                while reader.read_line(&mut line).is_ok_and(|n| n > 0) && line != "\r\n" {
+                    if first.is_empty() {
+                        first = line.clone();
+                    }
+                    line.clear();
+                }
+                let lan = "http://10.255.255.1/made-up";
+                let script =
+                    format!("<h1>made-up script page</h1><script>setTimeout(() => location = '{lan}', 100)</script>");
+                let (status, extra, body) = match first.split(' ').nth(1).unwrap_or_default() {
+                    "/" => ("200 OK", String::new(), "<h1>made-up start page</h1>".to_string()),
+                    "/jump" => ("302 Found", format!("Location: {lan}\r\n"), String::new()),
+                    "/script" => ("200 OK", String::new(), script),
+                    _ => ("404 Not Found", String::new(), String::new()),
+                };
+                let head = format!(
+                    "HTTP/1.1 {status}\r\n{extra}Content-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = (&stream).write_all((head + &body).as_bytes());
+            });
+        }
+    });
+    let (root, record, mut env) = native_setup("web-hops", &[], &[("FAKE_SAY_PASS", "1")]);
+    env.push(("OTTOSPACE_E2E_WEB".into(), "1".into()));
+    env.push(("OTTOSPACE_FEATURES".into(), "web_devtools".into()));
+    let pairs: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let otto = launch_web(&bin, "web-hops", &pairs);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "first >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    let file = record.join("pass");
+    otto.start_task(1);
+    let pass = otto.wait_for("its pass", |_| {
+        std::fs::read_to_string(&file).ok().filter(|t| t.ends_with('\n')).map(|t| t.trim().to_string())
+    });
+    let start = format!("http://127.0.0.1:{port}/");
+    let opened = otto.raw(&json!({"cmd": "web_open", "pass": pass, "url": start}).to_string());
+    let page = opened["pane"].as_u64().unwrap_or_else(|| panic!("{opened}"));
+    let read = |query: &str| {
+        otto.wait_for(query, |o| {
+            let reply = o.raw(&json!({"cmd": "app_read", "pane": page, "pass": pass, "query": query}).to_string());
+            std::thread::sleep(Duration::from_millis(500));
+            (reply["ok"] == true).then_some(reply)
+        })
+    };
+    let first = read("made-up start");
+    assert!(first["captured"]["stopped"].is_null(), "nothing stopped yet: {first}");
+    // A redirect to the local network: stopped, the page stays.
+    otto.raw(&json!({"cmd": "web_go", "pane": page, "pass": pass, "url": format!("{start}jump")}).to_string());
+    let stopped = otto.wait_for("the redirect stopped", |o| {
+        let reply =
+            o.raw(&json!({"cmd": "app_read", "pane": page, "pass": pass, "query": "made-up start"}).to_string());
+        std::thread::sleep(Duration::from_millis(500));
+        reply["captured"]["stopped"].as_str().is_some().then_some(reply)
+    });
+    let why = stopped["captured"]["stopped"].as_str().unwrap_or_default();
+    assert!(why.contains("reach local") && why.contains("web_profiles"), "{stopped}");
+    assert_eq!(stopped["captured"]["url"], start, "the page stays: {stopped}");
+    // A script's step there: stopped too, its page shown.
+    otto.raw(&json!({"cmd": "web_go", "pane": page, "pass": pass, "url": format!("{start}script")}).to_string());
+    let scripted = otto.wait_for("the script's step stopped", |o| {
+        let reply =
+            o.raw(&json!({"cmd": "app_read", "pane": page, "pass": pass, "query": "made-up script"}).to_string());
+        std::thread::sleep(Duration::from_millis(500));
+        (reply["ok"] == true && reply["captured"]["stopped"].as_str().is_some()).then_some(reply)
+    });
+    assert_eq!(scripted["captured"]["url"], format!("{start}script"), "{scripted}");
+    assert!(!scripted.to_string().contains("10.255.255.1"), "the address is in no reply: {scripted}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// In the web bundle: a page on this Mac with its own certificate (self-signed, as `vite --https`'s)
 /// loads; Chromium refuses that certificate anywhere else (`ax_web::on_this_mac`, unit-tested).
 #[test]

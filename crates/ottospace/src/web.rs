@@ -150,6 +150,14 @@ impl Pages {
 
     pub(crate) fn asked(&self, _pane: PaneId, _url: &str) {}
 
+    pub(crate) fn guard(&self, _pane: PaneId, _reach: Option<ottospace_core::agent_mode::WebReach>) {}
+
+    pub(crate) fn refused(&self, _pane: PaneId) -> Option<&'static str> {
+        None
+    }
+
+    pub(crate) fn looked(&self) {}
+
     pub(crate) fn go(&self, _pane: PaneId, _step: ottospace_core::model::web::WebStep) {}
 
     pub(crate) fn history(&self, _pane: PaneId) -> (bool, bool) {
@@ -406,6 +414,7 @@ mod cef_pages {
         AnyElement, IntoElement, Keystroke, Modifiers, MouseButton, ObjectFit, ParentElement, Pixels, Point, Styled,
         canvas, div, prelude::*, px, surface,
     };
+    use ottospace_core::agent_mode::WebReach;
     use ottospace_core::model::PaneId;
     use ottospace_core::model::web::{PageStop, RendererEnd};
 
@@ -476,7 +485,97 @@ mod cef_pages {
         laid: bool,
         /// A page of ours whose renderer ended (`Local`): shown no more, but its stop.
         stopped: Option<PageStop>,
+        /// A task's hold on it: each step of a navigation checked at its profile's reach.
+        guard: Guard,
     }
+
+    /// While a task holds a page (`Model::web_guard`), each step of its navigations (a redirect, a
+    /// script's, the task's click) is checked at `reach` (`ax_web::hop`); the user's own never.
+    #[derive(Default)]
+    struct Guard {
+        reach: Option<WebReach>,
+        /// The user's last click, key, address or ‹ › ↻; the task's last act (`Pages::devtools`).
+        user_at: Option<std::time::Instant>,
+        task_at: Option<std::time::Instant>,
+        /// The navigation under way is the user's: its redirects are too.
+        users: bool,
+        /// Checked already (a task's `web_go`, a looked-up name): let through once.
+        cleared: Option<String>,
+        /// Names whose answers passed, at that reach, and when: a step to one goes at once.
+        hosts: Vec<(String, WebReach, std::time::Instant)>,
+        /// A step held for its name's lookup: its address, and the answers once in.
+        looking: Option<String>,
+        looked: std::sync::Arc<std::sync::Mutex<Option<(String, Vec<std::net::IpAddr>)>>>,
+        /// Why its last step was stopped, until one goes: a read says it (`Pages::refused`).
+        refused: Option<&'static str>,
+    }
+
+    /// How long a name's answers stand for its next steps.
+    const HOST_CHECKED: std::time::Duration = std::time::Duration::from_secs(60);
+
+    impl Guard {
+        /// A step to `url`: go (0) or stop (1, Chromium's answer). A name not checked lately stops
+        /// and is looked up; its answers passing, the page goes there (`Pages::looked`).
+        fn step(&mut self, url: &str, main: bool, redirect: bool, get: bool) -> ::std::os::raw::c_int {
+            use ottospace_core::ax_web::{Hop, hop, users_hop};
+            let Some(reach) = self.reach else { return 0 };
+            let now = std::time::Instant::now();
+            let users = users_hop(redirect, self.users, self.user_at.map(|t| now - t), self.task_at.map(|t| now - t));
+            let cleared = self.cleared.as_deref() == Some(url);
+            if main && !redirect {
+                self.users = users;
+                self.cleared = None;
+            }
+            let go = |guard: &mut Guard| {
+                if main {
+                    guard.refused = None;
+                }
+                0
+            };
+            if cleared && let Hop::Look(host) = hop(url, reach) {
+                // Its name was looked up (`web_go`, `looked`): the page's next steps there go.
+                self.hosts.push((host, reach, now));
+            }
+            if users || cleared {
+                return go(self);
+            }
+            let stop = match hop(url, reach) {
+                Hop::Go => return go(self),
+                Hop::Stop(why) => why,
+                Hop::Look(host) => {
+                    self.hosts.retain(|(_, _, at)| now - *at < HOST_CHECKED);
+                    if self.hosts.iter().any(|(h, r, _)| *h == host && *r == reach) {
+                        return go(self);
+                    }
+                    if main && get {
+                        self.look(url, host);
+                        return 1;
+                    }
+                    UNCHECKED
+                }
+            };
+            self.refused = Some(stop);
+            1
+        }
+
+        fn look(&mut self, url: &str, host: String) {
+            self.looking = Some(url.to_string());
+            let (url, looked) = (url.to_string(), self.looked.clone());
+            std::thread::spawn(move || {
+                use std::net::ToSocketAddrs;
+                let found =
+                    (host.as_str(), 0).to_socket_addrs().map(|f| f.map(|a| a.ip()).collect()).unwrap_or_default();
+                if let Ok(mut slot) = looked.lock() {
+                    *slot = Some((url, found));
+                }
+                super::PAINTED.ring();
+            });
+        }
+    }
+
+    /// A form sent, or a frame within the page, to a name not checked yet: refused, not looked up
+    /// (a lookup's second load would lose a form's body).
+    const UNCHECKED: &str = "sent to a host not checked yet: open its page first (web_go)";
 
     struct Dragging {
         data: Live<DragData>,
@@ -1601,6 +1700,23 @@ mod cef_pages {
         struct Certs { painter: Painter }
 
         impl RequestHandler {
+            // Each step of a page a task holds, checked at its profile's reach (`Guard::step`).
+            fn on_before_browse(
+                &self,
+                _browser: Option<&mut Browser>,
+                frame: Option<&mut cef::Frame>,
+                request: Option<&mut Request>,
+                _user_gesture: ::std::os::raw::c_int,
+                is_redirect: ::std::os::raw::c_int,
+            ) -> ::std::os::raw::c_int {
+                let main = frame.is_none_or(|frame| frame.is_main() != 0);
+                let (url, get) = request.map_or((String::new(), true), |request| {
+                    let method = CefString::from(&request.method()).to_string();
+                    (CefString::from(&request.url()).to_string(), method.eq_ignore_ascii_case("GET"))
+                });
+                self.painter.frame.borrow_mut().guard.step(&url, main, is_redirect != 0, get)
+            }
+
             // A dev server's own certificate (self-signed, `vite --https`) on this Mac passes where the
             // pane was sent, or from a page there (`ax_web::certificate_passes`); else refused.
             fn on_certificate_error(
@@ -1887,6 +2003,9 @@ mod cef_pages {
 
         /// The pointer over pane `pane`, at `at` in the window, to its page.
         pub(crate) fn pointer(&self, pane: PaneId, at: Point<Pixels>, pointer: Pointer, modifiers: Modifiers) {
+            if matches!(pointer, Pointer::Press { .. }) {
+                self.by_user(pane);
+            }
             let Pages::Running(pages) = self else { return };
             if let Some(page) = pages.get(&pane) {
                 press(page, at, pointer, modifiers);
@@ -2240,6 +2359,7 @@ mod cef_pages {
         /// Pane `pane`'s page goes to `url` (the user's address).
         pub(crate) fn load(&self, pane: PaneId, url: &str) {
             self.asked(pane, url);
+            self.by_user(pane);
             let Pages::Running(pages) = self else { return };
             if let Some(frame) = pages.get(&pane).and_then(|page| page.browser.main_frame()) {
                 frame.load_url(Some(&url.into()));
@@ -2252,13 +2372,68 @@ mod cef_pages {
             if let Pages::Running(pages) = self
                 && let Some(page) = pages.get(&pane)
             {
-                page.frame.borrow_mut().asked = Some(url.to_string());
+                let mut frame = page.frame.borrow_mut();
+                frame.asked = Some(url.to_string());
+                // Checked at its reach just now (`web_go`), or the user's: its first step goes.
+                frame.guard.cleared = Some(url.to_string());
+            }
+        }
+
+        /// Each web page's hold (`Model::web_guard`): its steps checked at that reach, or none.
+        pub(crate) fn guard(&self, pane: PaneId, reach: Option<WebReach>) {
+            if let Pages::Running(pages) = self
+                && let Some(page) = pages.get(&pane)
+            {
+                page.frame.borrow_mut().guard.reach = reach;
+            }
+        }
+
+        /// Why pane `pane`'s last step was stopped (`Guard::step`), until one goes.
+        pub(crate) fn refused(&self, pane: PaneId) -> Option<&'static str> {
+            let Pages::Running(pages) = self else { return None };
+            pages.get(&pane).and_then(|page| page.frame.borrow().guard.refused)
+        }
+
+        /// The steps held for a name's lookup, looked up: one whose answers pass at the page's reach
+        /// goes there; else it stays, saying why.
+        pub(crate) fn looked(&self) {
+            let Pages::Running(pages) = self else { return };
+            for page in pages.values() {
+                let mut frame = page.frame.borrow_mut();
+                let guard = &mut frame.guard;
+                let Some((url, found)) = guard.looked.lock().ok().and_then(|mut slot| slot.take()) else { continue };
+                if guard.looking.as_deref() != Some(url.as_str()) {
+                    continue;
+                }
+                guard.looking = None;
+                let passed = guard.reach.map_or(Ok(()), |reach| ottospace_core::ax_web::agent_resolved(&found, reach));
+                match passed {
+                    Ok(()) => guard.cleared = Some(url.clone()),
+                    Err(why) => {
+                        guard.refused = Some(why);
+                        continue;
+                    }
+                }
+                drop(frame);
+                if let Some(main) = page.browser.main_frame() {
+                    main.load_url(Some(&url.as_str().into()));
+                }
+            }
+        }
+
+        /// The user's own click, key, address or ‹ › ↻ in pane `pane`: its navigation is theirs.
+        fn by_user(&self, pane: PaneId) {
+            if let Pages::Running(pages) = self
+                && let Some(page) = pages.get(&pane)
+            {
+                page.frame.borrow_mut().guard.user_at = Some(std::time::Instant::now());
             }
         }
 
         /// Pane `pane`'s page steps back or forward, or reloads (the user's ‹ › ↻).
         pub(crate) fn go(&self, pane: PaneId, step: ottospace_core::model::web::WebStep) {
             use ottospace_core::model::web::WebStep;
+            self.by_user(pane);
             let Pages::Running(pages) = self else { return };
             let Some(page) = pages.get(&pane) else { return };
             match step {
@@ -2355,6 +2530,10 @@ mod cef_pages {
             let Pages::Running(pages) = self else { return None };
             let page = pages.get_mut(&pane)?;
             let host = page.browser.host()?;
+            // A task's act: a navigation after it is the task's, checked (`Guard::step`).
+            if method.starts_with("Input.") || method == "Page.navigate" {
+                page.frame.borrow_mut().guard.task_at = Some(std::time::Instant::now());
+            }
             if page.tools.is_none() {
                 page.tools = host.add_dev_tools_message_observer(Some(&mut Answers::new(Host))).map(Live::new);
             }
@@ -2461,6 +2640,7 @@ mod cef_pages {
         /// A key pressed while pane `pane` has the keyboard, to its page: its press (`held`: a
         /// repeat), then the text it types. False: no such key.
         pub(crate) fn key(&self, pane: PaneId, key: &Keystroke, held: bool) -> bool {
+            self.by_user(pane);
             // Esc during the page's drag: the drag ends, as a system drag's does.
             if key.key == "escape"
                 && let Pages::Running(pages) = self
@@ -3097,6 +3277,7 @@ mod cef_pages {
             waiting: None,
             laid: false,
             stopped: None,
+            guard: Guard { cleared: Some(url.to_string()), ..Guard::default() },
         }));
         // The conversation's page begins a frame when the app says (`pace`): at once after a change,
         // not at Chromium's next tick, which stops while nothing moves and takes a refresh to start.

@@ -423,6 +423,47 @@ fn ip_reach(ip: std::net::IpAddr) -> Reach {
     }
 }
 
+/// What one step of a navigation (a redirect, a script's, a click's) in a page a task holds may do,
+/// at its profile's reach: go, go once `host`'s answers pass (`agent_resolved`), or stop. A page's
+/// own `about:`, `data:`, `blob:` and `javascript:` steps go: they reach no host.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Hop {
+    Go,
+    Look(String),
+    Stop(&'static str),
+}
+
+pub fn hop(url: &str, reach: WebReach) -> Hop {
+    let scheme = url.split_once(':').map(|(scheme, _)| scheme.to_ascii_lowercase()).unwrap_or_default();
+    if matches!(scheme.as_str(), "about" | "data" | "blob" | "javascript") {
+        return Hop::Go;
+    }
+    match agent_address(url, reach) {
+        Err(why) => Hop::Stop(why),
+        Ok((_, Some(host))) => Hop::Look(host),
+        Ok((_, None)) => Hop::Go,
+    }
+}
+
+/// How long after the user's own click, key or address a new navigation is still theirs.
+pub const USERS_HOP: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Whether a step of a navigation is the user's, never checked: a redirect is its navigation's
+/// (`was`); a new one is the user's when their own click, key or address came within `USERS_HOP`
+/// and after the task's last act. e.g. a link the user clicked 0.3 s ago, the task idle: theirs.
+pub fn users_hop(
+    redirect: bool,
+    was: bool,
+    user_ago: Option<std::time::Duration>,
+    task_ago: Option<std::time::Duration>,
+) -> bool {
+    match (redirect, user_ago) {
+        (true, _) => was,
+        (false, Some(user)) => user <= USERS_HOP && task_ago.is_none_or(|task| user < task),
+        (false, None) => false,
+    }
+}
+
 /// The IPv4 an IPv6 address carries: `::ffff:a.b.c.d`, `::a.b.c.d` (not `::` or `::1`),
 /// NAT64's `64:ff9b::a.b.c.d`, 6to4's `2002:aabb:ccdd::`. As `calendar::public_address` reads them.
 fn embedded_v4(v6: std::net::Ipv6Addr) -> Option<std::net::Ipv4Addr> {
@@ -962,6 +1003,30 @@ mod tests {
 
     /// At reach `network` the local network goes too; a host that cannot be read, and an address no
     /// task may reach, never do.
+    #[test]
+    fn a_step_of_a_tasks_page_is_checked_at_its_reach() {
+        assert_eq!(hop("http://127.0.0.1:5174/login", WebReach::Local), Hop::Go);
+        assert_eq!(hop("http://127.0.0.1/", WebReach::Public), Hop::Stop(NOT_INTERNET));
+        assert_eq!(hop("http://192.168.1.1/", WebReach::Local), Hop::Stop(NOT_LOOPBACK));
+        assert_eq!(hop("http://router.local/", WebReach::Local), Hop::Stop(NOT_LOOPBACK));
+        assert_eq!(hop("http://169.254.169.254/", WebReach::Network), Hop::Stop(NEVER));
+        assert_eq!(hop("https://example.com/a", WebReach::Public), Hop::Look("example.com".into()));
+        assert!(matches!(hop("file:///etc/passwd", WebReach::Network), Hop::Stop(_)));
+        assert_eq!(hop("about:blank", WebReach::Public), Hop::Go);
+    }
+
+    #[test]
+    fn a_navigation_is_the_users_only_just_after_their_own_input() {
+        let s = std::time::Duration::from_millis;
+        assert!(users_hop(false, false, Some(s(300)), None), "their click, the task idle");
+        assert!(users_hop(false, false, Some(s(300)), Some(s(5000))), "the task acted before");
+        assert!(!users_hop(false, false, Some(s(300)), Some(s(100))), "the task acted since");
+        assert!(!users_hop(false, false, Some(s(2500)), None), "too long ago: a page's own");
+        assert!(!users_hop(false, false, None, None));
+        assert!(users_hop(true, true, None, Some(s(1))), "a redirect is its navigation's");
+        assert!(!users_hop(true, false, Some(s(1)), None));
+    }
+
     #[test]
     fn at_reach_network_the_local_network_goes_and_an_unread_host_never() {
         for lan in [

@@ -69,6 +69,14 @@ impl Model {
         self.profile_rule(name).2.min(cap)
     }
 
+    /// The reach each step of `pane`'s page is checked against (`ax_web::hop`) while a task holds it
+    /// (a grant, or its own `web_open`): its profile's. None: the user's alone, never checked.
+    pub fn web_guard(&self, pane: PaneId) -> Option<agent_mode::WebReach> {
+        let held = self.agent.level(pane) != Level::Off || self.agent.opened.contains_key(&pane);
+        let web = matches!(self.pane(pane).map(|pane| &pane.kind), Some(Kind::Web { .. }));
+        (held && web).then(|| self.web_reach(self.profile_of(pane).as_deref().unwrap_or(agent_mode::DEFAULT_PROFILE)))
+    }
+
     /// The profiles agents may use (`workspace`): `default`, those listed and those of open web
     /// panes; none at `off`, whose name is the user's alone.
     fn profile_views(&self) -> Vec<agent_mode::ProfileView> {

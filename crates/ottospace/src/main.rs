@@ -2552,6 +2552,7 @@ impl Workspace {
                     web::PAINTED.rung().await;
                     // Where a page went is the core's (`Action::WebAt`); a paint is drawn.
                     let told = this.update_in(cx, |this, window, cx| {
+                        this.web.looked();
                         for (pane, url) in this.web.take_went() {
                             this.dispatch(Action::WebAt { pane, url }, Origin::System, window, cx);
                         }
@@ -12357,6 +12358,9 @@ impl Render for Workspace {
         });
         let local = local.collect();
         self.web.sync(webs.collect(), tools.collect(), local);
+        for pane in self.model.panes.iter().filter(|p| matches!(p.kind, Kind::Web { .. })) {
+            self.web.guard(pane.id, self.model.web_guard(pane.id));
+        }
         let chat_start = Instant::now();
         // The conversation's page, made warm with the flag, painting only while on show; told what a
         // change outside an action did (a clock, a picture read).

@@ -181,7 +181,7 @@ fn read_answer(
     pane: PaneId,
     task: Option<TaskId>,
     (window, millis, tree): (Frame, f64, Tree),
-    url: Option<String>,
+    (url, refused): (Option<String>, Option<&'static str>),
     pick: Option<(Pick, Limits)>,
 ) -> String {
     // Seen first: a pick never reaches under a secure field.
@@ -199,6 +199,10 @@ fn read_answer(
     });
     if let Some(url) = url {
         captured["url"] = url.into();
+    }
+    // A step of its page stopped (`web::Guard`): why, so the task can ask the user for its reach.
+    if let Some(why) = refused {
+        captured["stopped"] = why.into();
     }
     serde_json::json!({ "ok": true, "pane": pane, "task": task, "window": window, "millis": millis, "captured": captured })
         .to_string()
@@ -436,7 +440,7 @@ impl Workspace {
             .spawn(async move {
                 let answer = match read.await {
                     Err(why) => control::error(&why),
-                    Ok(read) => read_answer(pane, None, read, None, None),
+                    Ok(read) => read_answer(pane, None, read, (None, None), None),
                 };
                 let _ = reply.send(answer);
             })
@@ -877,7 +881,7 @@ impl Workspace {
             let answer = match read {
                 _ if !seeing => control::error("agent mode went off on this pane while it was read"),
                 Err(why) => control::error(&why),
-                Ok(read) => read_answer(pane, Some(task), read, None, pick),
+                Ok(read) => read_answer(pane, Some(task), read, (None, None), pick),
             };
             let _ = reply.send(answer);
         })
@@ -1437,7 +1441,7 @@ async fn web_read(
     (task, pass): (TaskId, Option<&Pass>),
     limits: ottospace_core::ax::Limits,
     until: Option<std::time::Instant>,
-) -> Result<(Tree, Option<String>), String> {
+) -> Result<(Tree, (Option<String>, Option<&'static str>)), String> {
     use serde_json::json;
     let who = (task, pass, Level::See);
     let history = ask(this, cx, pane, who, "Page.getNavigationHistory", json!({})).await?;
@@ -1470,7 +1474,8 @@ async fn web_read(
             secret.push(id);
         }
     }
-    Ok((ottospace_core::ax_web::tree(full.nodes, limits, &secret), url))
+    let refused = this.update(cx, |this, _| this.web.refused(pane)).ok().flatten();
+    Ok((ottospace_core::ax_web::tree(full.nodes, limits, &secret), (url, refused)))
 }
 
 /// Is the element drawn at (x, y) this node, inside it, or the element holding this text? Asked of
