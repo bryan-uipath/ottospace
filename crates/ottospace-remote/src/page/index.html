@@ -250,9 +250,48 @@ pre { font: 13px/1.5 var(--mono); color: var(--fg-2); background: var(--raised);
 .toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(var(--dock, var(--bottom)) + 16px); pointer-events: none; z-index: 6; background: var(--overlay); border: 1px solid var(--border-2); border-radius: 8px; padding: 8px 14px; font-size: 14px; max-width: 90vw;
   box-shadow: 0 6px 24px rgba(0, 0, 0, .4); }
 .toast.bad { color: var(--err); }
+/* The dispatcher's slip, the whole screen (the conversation page's, at a phone's sizes): what it
+   heard, what it will do with the core's trust tag, the held words, its outcome; Send under the thumb. */
+.dock .ask { flex: 1; display: flex; align-items: center; gap: 10px; min-height: 36px; text-align: left; color: var(--muted); }
+.dock .ask svg { color: var(--brand-hi); }
+.dock .round[aria-label="Hold to talk"] { touch-action: none; user-select: none; -webkit-user-select: none; }
+.slip h2 { margin-top: 18px; }
+.you .lbl .t { margin-left: auto; letter-spacing: 0; text-transform: none; }
+.tags { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 0; }
+.tags .tag { text-transform: none; letter-spacing: 0; font-size: 12px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tags .tag.lit { color: var(--brand-hi); border-color: var(--brand-hi); background: var(--brand-subtle); }
+.tags .tag.off { opacity: .45; }
+.slip .call { padding: 6px 0; }
+.slip .call .tag { display: inline-block; margin-top: 4px; }
+.slip .call .desc.gone { text-decoration: line-through; color: var(--subtle); }
+.tag.arrange { color: var(--brand-hi); border-color: rgba(34, 211, 238, .35); }
+.tag.send { color: var(--ok); border-color: rgba(52, 211, 153, .35); }
+.tag.held { color: var(--warn); border-color: rgba(251, 191, 36, .45); }
+.card.held { border-color: rgba(251, 191, 36, .45); }
+.card.held .q { font-weight: 400; white-space: pre-wrap; overflow-wrap: anywhere; }
+.card .hd.rec { color: var(--brand-hi); }
+.slip .opts { display: flex; flex-direction: column; gap: 6px; }
+.out { display: flex; align-items: center; gap: 10px; margin: 0; font-size: 15px; }
+.seal { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; flex: none; background: var(--ok); color: var(--surface); font-weight: 700; font-size: 13px; }
+.seal.in { animation: seal .5s cubic-bezier(.2, 1.4, .4, 1); }
+.seal.no { background: var(--overlay); color: var(--err); }
+@keyframes seal { from { transform: scale(.3); opacity: 0; } }
+.slipfoot { pointer-events: auto; display: flex; flex-direction: column; align-items: center; gap: 14px; }
+.slipfoot .note { margin: 0; }
+.talk { width: 76px; height: 76px; border-radius: 50%; display: grid; place-items: center; background: var(--brand); color: #fff; touch-action: none; user-select: none; -webkit-user-select: none;
+  box-shadow: 0 0 0 10px rgba(34, 211, 238, .12), 0 0 0 22px rgba(34, 211, 238, .06); }
+.talk { margin: 22px 0 16px; }
+.talk:active { opacity: .85; }
+.thumb { width: 100%; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.thumb .pill:only-child, .thumb .pill:first-child:not(.ghost) { grid-column: 1 / -1; }
+.thumb .pill:first-child:not(.ghost) { height: 52px; font-size: 17px; }
+.thumb .pill:first-child:not(.ghost) + .pill:last-child { grid-column: 1 / -1; }
+.pill.ghost { background: var(--overlay); color: var(--fg-2); font-weight: 500; }
+.pill.ghost.drop { color: var(--err); }
 @media (prefers-reduced-motion: reduce) {
   .led.run, .spin { animation: none; }
   .group .chev, .nav, .nav .scrim, .nav aside { transition: none; }
+  .seal.in { animation: none; }
 }
 </style>
 </head>

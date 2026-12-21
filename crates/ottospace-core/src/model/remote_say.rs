@@ -4,6 +4,7 @@
 
 use serde::Serialize;
 
+use super::ask_bar::Trust;
 use super::remote::{Grants, Refused};
 use super::{Model, PaneId};
 use crate::summary::fence;
@@ -80,6 +81,9 @@ pub struct Shown {
     /// An `ask`'s tasks, each with its title: a pick says the words again, it looked at.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub choices: Vec<Choice>,
+    /// What carrying it out would be (`Trust::of`, the core's rule, never the router's): `send`,
+    /// `arrange`; none for words shown alone.
+    pub trust: Option<Trust>,
 }
 
 /// A task an `ask` offers.
@@ -433,6 +437,7 @@ impl Model {
                 route: Some(format!("tasks/{task}/message")),
                 body: Some(serde_json::json!({ "text": text })),
                 choices: vec![],
+                trust: Trust::of(decision),
             },
             Decision::NewTask { title, text, repo, .. } => Shown {
                 action: "new_task",
@@ -442,6 +447,7 @@ impl Model {
                 route: Some("tasks".into()),
                 body: Some(serde_json::json!({ "text": decision.line(), "repo": repo })),
                 choices: vec![],
+                trust: Trust::of(decision),
             },
             Decision::Reply { task, text } => Shown {
                 action: "reply",
@@ -451,6 +457,7 @@ impl Model {
                 route: None,
                 body: None,
                 choices: vec![],
+                trust: Trust::of(decision),
             },
             Decision::Snooze { task, minutes } => Shown {
                 action: "snooze",
@@ -460,6 +467,7 @@ impl Model {
                 route: Some(format!("tasks/{task}/snooze")),
                 body: Some(serde_json::json!({ "minutes": minutes })),
                 choices: vec![],
+                trust: Trust::of(decision),
             },
             Decision::Ask { text, tasks } => Shown {
                 action: "ask",
@@ -469,6 +477,7 @@ impl Model {
                 route: None,
                 body: None,
                 choices: tasks.iter().map(|task| Choice { task: *task, title: named(*task) }).collect(),
+                trust: Trust::of(decision),
             },
             Decision::Nothing { why } => Shown {
                 action: "none",
@@ -478,6 +487,7 @@ impl Model {
                 route: None,
                 body: None,
                 choices: vec![],
+                trust: Trust::of(decision),
             },
         }
     }
@@ -806,6 +816,13 @@ mod tests {
         assert_eq!(shown.body.as_ref().map(|body| &body["repo"]), Some(&serde_json::json!("app")));
         let shown = m.remote_say_shown(&nothing("unsure"), ALL);
         assert_eq!((shown.action, shown.text.as_str(), shown.route), ("none", "unsure", None));
+        // Each says its trust, the core's rule: words to an agent or a task filed send, a snooze
+        // arranges, words shown alone none.
+        let trust = |d: &Decision| m.remote_say_shown(d, ALL).trust;
+        assert_eq!(trust(&Decision::Message { task: 1, text: "go on".into() }), Some(Trust::Send));
+        assert_eq!(trust(&new_task(Some("app"), None, None)), Some(Trust::Send));
+        assert_eq!(trust(&Decision::Snooze { task: 1, minutes: 60 }), Some(Trust::Arrange));
+        assert_eq!((trust(&decision), trust(&nothing("unsure"))), (None, None));
     }
 
     #[test]
