@@ -4560,6 +4560,60 @@ esac
     assert_eq!(tasks(&otto).len(), 1);
 }
 
+/// Ask shares the kept router (`OTTOSPACE_SAY_WARM`), started as Ask opens; its
+/// card steps through asking (a narrow pill, its seconds counted) to the outcome. No one-shot router
+/// is named: an ask it answered went to none.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn ask_steps_through_the_kept_router_started_as_it_opens() {
+    use std::os::unix::fs::PermissionsExt;
+    let (root, _record, mut env) = native_setup("ask-warm", &[], &[("OTTOSPACE_FEATURES", "ask")]);
+    let (kept, starts) = (root.join("kept"), root.join("starts"));
+    let script = format!(
+        r#"#!/bin/sh
+echo started >> '{}'
+n=0
+while IFS= read -r line; do
+  n=$((n + 1))
+  case "$line" in *slow*) sleep 2 ;; esac
+  printf '{{"type":"result","is_error":false,"result":"{{\\"do\\":\\"reply\\",\\"task\\":null,\\"text\\":\\"Warm reply %s\\"}}"}}\n' "$n"
+done
+"#,
+        starts.display()
+    );
+    std::fs::write(&kept, script).unwrap();
+    std::fs::set_permissions(&kept, std::fs::Permissions::from_mode(0o755)).unwrap();
+    env.push(("OTTOSPACE_SAY_WARM".into(), kept.to_str().unwrap().into()));
+    let otto = launch_env("ask-warm", &env);
+    let state = |o: &Otto| o.call(json!({"cmd": "state"}));
+    let started = || std::fs::read_to_string(&starts).unwrap_or_default().lines().count();
+
+    // Opened, nothing asked yet: the kept router is started already.
+    otto.call(json!({"cmd": "ask_bar", "text": ""}));
+    otto.wait_for("the router warmed as Ask opened", |_| (started() == 1).then_some(()));
+    // Asking: a pill, narrower than the card, taking no key; its seconds counted.
+    let asked = otto.call(json!({"cmd": "ask_bar", "text": "a slow question"}));
+    assert_eq!(asked["ask_bar"]["step"]["name"], "asking", "{}", asked["ask_bar"]);
+    assert_eq!(asked["ask_bar"]["keys"], json!({"escape": false, "enter": false, "send": false}));
+    let pill = otto.wait_for("the pill drawn", |o| {
+        let s = state(o);
+        let width = s["ask_rects"]["panel"].as_array().and_then(|r| r.get(2)?.as_f64())?;
+        (s["ask_bar"]["step"]["secs"].as_u64() >= Some(1)).then_some(width)
+    });
+    assert!(pill < 400., "the pill is one narrow line: {pill}");
+    let answered = otto.wait_for("the reply", |o| {
+        let ask = state(o)["ask_bar"].clone();
+        (ask["said"] == "Warm reply 1").then_some(ask)
+    });
+    assert_eq!(answered["step"], json!({"name": "outcome", "here": false}), "{answered}");
+    // The next ask: the same process, its second turn; warmed once.
+    otto.call(json!({"cmd": "ask_bar", "text": "a quick one"}));
+    otto.wait_for("the second reply", |o| (state(o)["ask_bar"]["said"] == "Warm reply 2").then_some(()));
+    assert_eq!(started(), 1, "one kept router, the one started as Ask opened");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// A device's `say`: a stand-in router (`OTTOSPACE_SAY`) decides; a new task is filed and started,
 /// words with a task looked at go to its agent, a proposal carries nothing out, and a decision the
 /// Mac refuses, or no decision at all, is `none` with the words kept.
@@ -31707,6 +31761,86 @@ fn the_brief_shows_the_agents_proof_and_the_users_click_opens_a_piece_beside() {
     // The run's log, in the same viewer: one pane, not one a click.
     otto.user_click(middle(otto.control("talk:proof:3")));
     otto.wait_for("the log beside", |o| Some(viewers(o)).filter(|v| v[..] == [json!("text")]));
+}
+
+/// The agent's `task_evidence` calls in its transcript: each a proof row of the piece it attached,
+/// by the file it named or the snippet's text, with its place on the brief; a failed call an
+/// ordinary row. Only the user's click on a row opens its piece beside.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_task_evidence_call_is_a_proof_row_and_the_users_click_opens_its_piece() {
+    const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130006""#;
+    let call = |id: &str, input: Value| {
+        let tool = "mcp__ottospace_task__task_evidence";
+        let content = json!([{"type": "tool_use", "id": id, "name": tool, "input": input}]);
+        json!({"type": "assistant", "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130006", "parent_tool_use_id": null,
+            "message": {"content": content}})
+        .to_string()
+    };
+    let result = |id: &str, failed: bool| {
+        let content =
+            json!([{"type": "tool_result", "tool_use_id": id, "is_error": failed, "content": "made-up reply"}]);
+        json!({"type": "user", "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130006", "message": {"content": content}})
+            .to_string()
+    };
+    let said = format!(
+        r#"{{"type":"assistant",{S},"parent_tool_use_id":null,"message":{{"content":[{{"type":"text","text":"Made-up fix done."}}]}}}}"#
+    );
+    let done = r#"{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.01}"#;
+    let snippet = "if retries > 3 {\n    give_up()\n}";
+    let turn = [
+        call("toolu_a", json!({"path": "/made-up/out/after.png", "kind": "screenshot", "summary": "made-up words"})),
+        result("toolu_a", false),
+        call("toolu_b", json!({"kind": "snippet", "text": snippet, "summary": "made-up words"})),
+        result("toolu_b", false),
+        call("toolu_c", json!({"path": "/made-up/test.log", "kind": "tests", "summary": "made-up words"})),
+        result("toolu_c", true),
+        said,
+        done.to_string(),
+    ]
+    .join("\n");
+    let (root, _, env) = native_setup("proof-row", &[("turn1.jsonl", turn)], &[]);
+    let otto = launch_env("proof-row", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "fix the chart >app"}));
+    // The pieces those calls attached: a picture named as the first call named it, the snippet.
+    let after = root.join("after.png");
+    image::RgbaImage::from_pixel(64, 40, image::Rgba([220, 120, 200, 255])).save(&after).unwrap();
+    let attach = |extra: Value| {
+        let mut ask = json!({"cmd": "task_evidence", "id": 1, "summary": "made-up words of the agent"});
+        ask.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        otto.call(ask)
+    };
+    attach(json!({"path": after, "kind": "screenshot"}));
+    attach(json!({"kind": "snippet", "text": snippet}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.start_task(1);
+    // Two proof rows, each with its piece and place; the failed call none.
+    let proofs = |o: &Otto| -> Vec<Value> {
+        let state = o.call(json!({"cmd": "state"}));
+        let entries = state["drawer"]["native"]["chats"]["1"]["transcript"]["entries"].as_array().cloned();
+        entries.unwrap_or_default().into_iter().filter(|e| e["kind"] == "tool").map(|e| e["proof"].clone()).collect()
+    };
+    let shown = otto.wait_for("the proof rows", |o| {
+        Some(proofs(o)).filter(|p| p.len() == 3 && p.iter().take(2).all(|p| p["place"] == "shown"))
+    });
+    let rows: Vec<_> = shown.iter().map(|p| (p["n"].clone(), p["place"].clone())).collect();
+    assert_eq!(rows, [(json!(1), json!("shown")), (json!(2), json!("shown")), (Value::Null, Value::Null)], "{shown:?}");
+    let state = otto.call(json!({"cmd": "state"}));
+    assert!(!state.to_string().contains("made-up words of the agent"), "the agent's words in the state");
+    assert!(!state.to_string().contains("give_up"), "the snippet in the state");
+    // A client's click opens nothing; the user's opens the picture beside.
+    let middle = |r: [f64; 4]| [r[0] + r[2] / 2., r[1] + r[3] / 2.];
+    let viewers = |o: &Otto| -> Vec<Value> {
+        let state = o.call(json!({"cmd": "state"}));
+        let viewers = state["state"]["viewers"].as_object().cloned().unwrap_or_default();
+        viewers.values().map(|v| v["shows"].clone()).collect()
+    };
+    let row = format!("chat-proof:1:{}", shown[0]["row"]);
+    otto.click(middle(otto.control(&row)), 1);
+    assert!(viewers(&otto).is_empty(), "a client's click");
+    otto.user_click(middle(otto.control(&row)));
+    otto.wait_for("the picture beside", |o| Some(viewers(o)).filter(|v| v[..] == [json!("image")]));
 }
 
 #[test]

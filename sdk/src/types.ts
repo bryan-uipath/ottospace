@@ -9,7 +9,7 @@ export interface NativeChat {
   /** Its structured process runs now. */
   native: boolean;
   transcript: {
-    /** Each entry by kind: `user` (bytes; in a test run `images`, how many it carries, and `images_read`, how many are drawn), `assistant` (bytes, streaming), `tool` (tool, label, state, sub, `diff`: an edit's card by counts, `{changes, more_files, added, removed, lines, more}`, else null, `summary`: what its row shows, `{kind: command|path|pattern|host|query|subtask|argument, lines, note}`, else null, `took_ms`: how long it took once ended, null while it runs or unknown, and `expanded`: the user opened it), `note` (`note`: `subtask`, `ended` with `status`, `notification`, or `answered` with `answered` and `of`: a question card sent; `bytes`), `auto_denied`, `notice` (incl. `denied_by` with `tool` and `by`, `model_fallback` with `from` and `to`). */
+    /** Each entry by kind: `user` (bytes; in a test run `images`, how many it carries, and `images_read`, how many are drawn), `assistant` (bytes, streaming), `tool` (tool, label, state, sub, `diff`: an edit's card by counts, `{changes, more_files, added, removed, lines, more}`, else null, `summary`: what its row shows, `{kind: command|path|pattern|host|query|subtask|argument, lines, note}`, else null, `took_ms`: how long it took once ended, null while it runs or unknown, `expanded`: the user opened it, and in a test run a `task_evidence` call's `proof`, `{n, place, row}`: its piece, where it is on the brief, null before a check, and its item's id), `note` (`note`: `subtask`, `ended` with `status`, `notification`, or `answered` with `answered` and `of`: a question card sent; `bytes`), `auto_denied`, `notice` (incl. `denied_by` with `tool` and `by`, `model_fallback` with `from` and `to`). */
     entries: ({ kind: string } & Record<string, unknown>)[];
     /** Runs of two or more calls drawn as one row: its first entry (`at`), how many entries and calls, of those how many run and failed, `took_ms`: its first call's start to its last's end (null while one runs or a time is unknown), and `expanded`: the user opened it. Never its title. */
     groups: { at: number; entries: number; calls: number; running: number; failed: number; took_ms: number | null; expanded: boolean }[];
@@ -3152,12 +3152,18 @@ export interface Snapshot {
   clip_lights: { cells: Array<[number, number, number]>; ring: boolean } | null;
   /** Test runs only: Ask's panel while open: its line (`said`), whether it waits for the
    * dispatcher, its proposal (the dispatcher's decision, carried out on ↵), and the keys it takes
-   * now. Else null. */
+   * now; its card's `step` (never its words): `secs` while asking, `here` for a local match's
+   * outcome. Else null. */
   ask_bar: {
     said: string | null;
     waiting: boolean;
     proposal: Record<string, unknown> | null;
     keys: { escape: boolean; enter: boolean; send: boolean };
+    step: {
+      name: "listening" | "asking" | "proposal" | "outcome";
+      secs?: number;
+      here?: boolean;
+    } | null;
   } | null;
   /** Test runs only: where Ask's card is drawn (`panel`), while Ask is open. Else null. */
   ask_rects: { panel: Rect | null } | null;

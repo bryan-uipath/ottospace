@@ -2468,6 +2468,11 @@ pub enum Action {
         tree: Option<String>,
         gone: Vec<u32>,
     },
+    /// The user's click on a `task_evidence` call's row: its piece `n` of task `task` opens beside.
+    EvidenceOpen {
+        task: TaskId,
+        n: u32,
+    },
     /// The decisions kept on disk, read at start, and the prefixes the user promoted. The shell's alone.
     RestoreDecisions {
         kept: Vec<crate::filed::Decision>,
@@ -4319,6 +4324,7 @@ impl Action {
             | Action::OpenPage { .. }
             | Action::TaskSummarized { .. }
             | Action::EvidenceAdd { .. }
+            | Action::EvidenceOpen { .. }
             | Action::RestoreEvidence { .. }
             | Action::EvidenceChecked { .. }
             | Action::Brief { .. } => false,
@@ -4415,6 +4421,7 @@ impl Action {
             | Action::QuickPill { .. }
             | Action::TalkWide
             | Action::EvidenceAdd { .. }
+            | Action::EvidenceOpen { .. }
             | Action::RestoreEvidence { .. }
             | Action::CommentStart { .. }
             | Action::CommentPoint { .. }
@@ -5492,6 +5499,9 @@ pub enum Effect {
         words: String,
         context: remote_say::Context,
     },
+    /// Ask opened or listening: the dispatcher's kept router started if none is
+    /// ready, so the words find it warm. Never a say: nothing is sent to it.
+    AskWarm,
     /// A new task the dispatcher filed for Ask: the line, `>repo` first, read by the tags reader,
     /// then filed as the user's (`TaskFromLine`).
     AskFile {
@@ -7491,6 +7501,7 @@ impl Model {
             Action::RestoreEvidence { .. } | Action::EvidenceChecked { .. } if origin == Origin::Socket => {
                 Some(crate::evidence::SHELLS_ALONE)
             }
+            Action::EvidenceOpen { .. } => Some(crate::evidence::USERS_ALONE),
             // The week's focus is the user's to set; what week it is, the shell's to say.
             Action::FocusEditOpen { .. }
             | Action::FocusAccept { .. }
@@ -10621,9 +10632,10 @@ impl Model {
             action @ (Action::DecisionFile { .. }
             | Action::DecisionWithdraw { .. }
             | Action::RestoreDecisions { .. }) => self.filed_act(action, effects),
-            action @ (Action::EvidenceAdd { .. } | Action::RestoreEvidence { .. } | Action::EvidenceChecked { .. }) => {
-                self.evidence_act(action, effects)
-            }
+            action @ (Action::EvidenceAdd { .. }
+            | Action::RestoreEvidence { .. }
+            | Action::EvidenceChecked { .. }
+            | Action::EvidenceOpen { .. }) => self.evidence_act(action, effects),
             action @ (Action::SortStart
             | Action::SortSkip
             | Action::SortItem { .. }
@@ -16462,6 +16474,7 @@ mod tests {
         Action::EvidenceAdd { .. },
         Action::RestoreEvidence { .. },
         Action::EvidenceChecked { .. },
+        Action::EvidenceOpen { .. },
         Action::RestoreDecisions { .. },
         Action::SortStart,
         Action::SortSkip,
@@ -17212,6 +17225,7 @@ mod tests {
             Action::EvidenceAdd { proof: Box::new(crate::evidence::tests::proof(1, Some("abc"))) },
             Action::RestoreEvidence { kept: Vec::new() },
             Action::EvidenceChecked { task: 1, check: 1, tree: None, gone: Vec::new() },
+            Action::EvidenceOpen { task: 1, n: 1 },
         ];
         let mut places: Vec<usize> = samples.iter().map(index).collect();
         places.sort_unstable();
@@ -18013,6 +18027,7 @@ mod tests {
                     Action::WorktreeLock { .. } => Some(crate::repos::LOCK_USERS),
                     Action::EvidenceChecked { .. } if origin == Origin::Socket => Some(crate::evidence::SHELLS_ALONE),
                     Action::RestoreEvidence { .. } if origin == Origin::Socket => Some(crate::evidence::SHELLS_ALONE),
+                    Action::EvidenceOpen { .. } => Some(crate::evidence::USERS_ALONE),
                     Action::LocalDay { .. } if origin == Origin::Socket => Some(finish::DAY_SHELLS),
                     Action::WebOpen { .. } if origin == Origin::System => Some(crate::agent_mode::AGENTS_OPEN),
                     Action::TalkKeys { on: true } if m.talk.as_ref().is_some_and(|t| !t.open) => {
@@ -28343,6 +28358,7 @@ mod tests {
                     Action::WorktreeLock { .. } => Some(crate::repos::LOCK_USERS),
                     Action::EvidenceChecked { .. } if origin == Origin::Socket => Some(crate::evidence::SHELLS_ALONE),
                     Action::RestoreEvidence { .. } if origin == Origin::Socket => Some(crate::evidence::SHELLS_ALONE),
+                    Action::EvidenceOpen { .. } => Some(crate::evidence::USERS_ALONE),
                     Action::LocalDay { .. } if origin == Origin::Socket => Some(finish::DAY_SHELLS),
                     Action::WebOpen { .. } if origin == Origin::System => Some(crate::agent_mode::AGENTS_OPEN),
                     Action::TalkKeys { on: true } if m.talk.as_ref().is_some_and(|t| !t.open) => {

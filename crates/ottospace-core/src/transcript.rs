@@ -672,6 +672,8 @@ pub fn groups(items: &[&Item], opened: impl Fn(u64) -> bool) -> Vec<Group> {
     let mut run: Option<Group> = None;
     for ((n, item), counted) in items.iter().enumerate().zip(own(items)) {
         match &item.entry {
+            // A piece of proof attached is its own row: never folded away in a run of calls.
+            Entry::Tool { tool, .. } if tool == crate::evidence::TOOL => close(run.take(), n),
             Entry::Tool { parent, state, task, gist, .. } if counted => {
                 let group = run.get_or_insert_with(|| Group {
                     items: n..n,
@@ -1515,19 +1517,21 @@ impl Transcript {
                 let rev = self.revision + 1;
                 let when = self.time(at);
                 let call = self.items.iter_mut().rev().find_map(|item| match &mut item.entry {
-                    Entry::Tool { id: of, state, gist, output, ended, .. } if *of == id => {
-                        Some((&mut item.rev, state, gist, output, ended))
+                    Entry::Tool { id: of, tool, state, gist, output, ended, .. } if *of == id => {
+                        Some((&mut item.rev, &*tool, state, gist, output, ended))
                     }
                     _ => None,
                 });
                 let mut grew = 0;
-                if let Some((at, state, gist, kept, ended)) = call {
+                if let Some((at, tool, state, gist, kept, ended)) = call {
                     (*at, self.revision) = (rev, rev);
                     *state = if failed { Call::Failed } else { Call::Done };
                     *ended = (*ended).max(when);
-                    // Only a command's row opens on what it printed.
+                    // Only a command's row opens on what it printed; a proof's reply names its piece.
                     let command = gist.as_ref().is_some_and(|gist| gist.kind == gist::Kind::Command);
-                    if let Some(output) = output.filter(|output| command && !output.is_empty() && kept.is_none()) {
+                    let proof = tool == crate::evidence::TOOL;
+                    let keeps = |output: &Text| (command || proof) && !output.is_empty() && kept.is_none();
+                    if let Some(output) = output.filter(keeps) {
                         grew = output.len();
                         *kept = Some(output);
                     }

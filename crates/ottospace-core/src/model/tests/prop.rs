@@ -2495,6 +2495,12 @@ const MAKERS: &[Make] = &[
         let check = if g.rng.coin() { asked } else { asked.wrapping_sub(1) };
         Action::EvidenceChecked { task, check, tree, gone }
     },
+    // A row's click: a kept piece, or a number never given.
+    |g| {
+        let task = g.task();
+        let n = g.m.evidence.of(task).map(|p| p.n).last().filter(|_| g.rng.coin()).unwrap_or(g.rng.below(20) as u32);
+        Action::EvidenceOpen { task, n }
+    },
     |g| {
         // What was kept, sometimes changed on disk: twice, a key that is no key, words.
         let mut kept = g.m.filed.list.clone();
@@ -7683,6 +7689,12 @@ impl Run {
                     let ask = origin == Origin::User && matches!(action, Action::AskBarSubmit { .. });
                     ensure!(ask || said_to_ask, "{origin:?}'s {action:?} dispatched")
                 }
+                // The router warmed only as the user opens Ask or says anything.
+                Effect::AskWarm => {
+                    let opened =
+                        origin == Origin::User && matches!(action, Action::AskBarOpen | Action::SayToggle { .. });
+                    ensure!(opened, "{origin:?}'s {action:?} warmed the router")
+                }
                 // A task Ask files: the dispatcher's answer, or the user's ↵ on its proposal.
                 Effect::AskFile { .. } => {
                     let answered = origin != Origin::Socket && matches!(action, Action::AskBarRouted { .. });
@@ -8081,13 +8093,14 @@ impl Run {
                     let held: Vec<_> = m.evidence.of(*task).cloned().collect();
                     ensure!(*kept == held, "{action:?} wrote {kept:?}, not what is held");
                 }
-                // A task with evidence is checked; a piece opens on the user's click, if on its shelf.
+                // A task with evidence is checked; a piece opens on the user's click: on its shelf, or its row's.
                 Effect::CheckEvidence { task, .. } => {
                     ensure!(m.evidence.of(*task).next().is_some(), "{action:?} checked {task}, which has no evidence");
                 }
                 Effect::OpenEvidence { task, n } => {
                     let shown = m.evidence.statuses(*task).is_some_and(|p| crate::evidence::shelf(&p).shows(*n));
-                    ensure!(user && shown, "{origin:?}'s {action:?} opened {task}'s {n}, not on its shelf");
+                    let row = matches!(action, Action::EvidenceOpen { .. }) && m.evidence.of(*task).any(|p| p.n == *n);
+                    ensure!(user && (shown || row), "{origin:?}'s {action:?} opened {task}'s {n}, not on its shelf");
                 }
                 // Only the user's ↵ in the focus editor writes the week's focus; and it is what is held.
                 Effect::SaveFocus { kept } => {

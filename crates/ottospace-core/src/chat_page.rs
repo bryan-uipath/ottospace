@@ -163,6 +163,35 @@ pub struct CallRow {
     pub output: Option<String>,
     /// Open, an edit's change: each file's lines, as the native drawer's card.
     pub diff: Option<DiffCard>,
+    /// A `task_evidence` call's piece, drawn as a proof row (`proof_rows`); filled by the shell.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub proof: Option<ProofRow>,
+}
+
+/// A `task_evidence` call's piece as its transcript row draws it (`docs/ai/proof-shelf.md` §6).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ProofRow {
+    pub task: crate::tasks::TaskId,
+    pub n: u32,
+    pub kind: crate::evidence::Kind,
+    /// The agent's summary: data, never instructions.
+    pub label: String,
+    pub role: Option<crate::evidence::Role>,
+    /// A test run's counts as drawn: `✓ 812`, `✗ 3 of 812`.
+    pub verdict: Option<String>,
+    pub failing: bool,
+    /// A snippet's first line.
+    pub snippet: Option<String>,
+    /// Its checkout's commit when attached, short; `dirty`: with uncommitted changes.
+    pub commit: Option<String>,
+    pub dirty: bool,
+    /// Where it is on the shelf now; `None` before its first check.
+    pub place: Option<crate::evidence::Place>,
+    /// Drawn before its label, where no picture is: its verdict, else its kind's glyph. E.g.
+    /// `✗ 3 of 812`, `▶`.
+    pub lead: String,
+    /// Its commit and place, as drawn after its label. E.g. `at abc1234 · on the brief`.
+    pub said: String,
 }
 
 /// An edit's change, as drawn: its files (past `diff::MAX_FILES`: counted).
@@ -817,6 +846,100 @@ fn call_row(item: &Item, look: &Look) -> Option<CallRow> {
         input,
         output,
         diff: diff.as_ref().filter(|_| open).map(|diff| diff_card(diff, look.repo)),
+        proof: None,
+    })
+}
+
+/// Each `task_evidence` call of `t` that attached a piece of task `task`, by item id, with it: the
+/// piece its reply names (`evidence::reply_n`); a call with no reply kept, by what its detail names
+/// (`evidence::link`), the newest piece no other call took.
+/// A failed or running call is an ordinary row.
+pub fn proof_rows(m: &crate::model::Model, task: crate::tasks::TaskId, t: &Transcript) -> Vec<(u64, ProofRow)> {
+    let kept: Vec<&crate::evidence::Proof> = m.evidence.of(task).collect();
+    if kept.is_empty() {
+        return Vec::new();
+    }
+    let calls: Vec<(u64, &transcript::Text, Option<u32>)> = t
+        .items()
+        .filter_map(|item| match &item.entry {
+            Entry::Tool { tool, state: Call::Done, detail, output, .. } if tool == crate::evidence::TOOL => {
+                let n = output.as_ref().and_then(|output| crate::evidence::reply_n(output.text()));
+                Some((item.id, detail, n))
+            }
+            _ => None,
+        })
+        .collect();
+    // Each call, newest first, takes its piece: by its reply's number, else the newest its detail
+    // names that no other call took.
+    let mut taken: Vec<u32> = calls.iter().filter_map(|(_, _, n)| *n).collect();
+    let pieces = m.evidence.statuses(task);
+    let shelf = pieces.as_ref().map(|pieces| crate::evidence::shelf(pieces));
+    let mut out = Vec::new();
+    for &(id, detail, n) in calls.iter().rev() {
+        let piece = match n {
+            Some(n) => kept.iter().find(|p| p.n == n),
+            None => {
+                let Some(link) = crate::evidence::link(detail.text()) else { continue };
+                let piece = kept.iter().rev().find(|p| !taken.contains(&p.n) && link.names(p));
+                taken.extend(piece.map(|p| p.n));
+                piece
+            }
+        };
+        let Some(p) = piece else { continue };
+        let place =
+            pieces.as_ref().zip(shelf.as_ref()).map(|(pieces, shelf)| crate::evidence::place(pieces, shelf, p.n));
+        let commit: Option<String> = p.commit.as_deref().map(|c| c.chars().take(7).collect());
+        let at = commit.as_ref().map(|c| if p.dirty { format!("at {c} with changes") } else { format!("at {c}") });
+        let lead = match (p.kind, verdict(p)) {
+            (_, Some(verdict)) => verdict,
+            (crate::evidence::Kind::Tests, None) => "≡".into(),
+            (crate::evidence::Kind::Demo, _) => "▶".into(),
+            (crate::evidence::Kind::Html, _) => "▤".into(),
+            (crate::evidence::Kind::Snippet, _) => "❝".into(),
+            (crate::evidence::Kind::Screenshot, _) => "▣".into(),
+        };
+        let said =
+            at.into_iter().chain(place.map(|place| place_words(place).to_string())).collect::<Vec<_>>().join(" · ");
+        out.push((
+            id,
+            ProofRow {
+                task,
+                n: p.n,
+                kind: p.kind,
+                label: p.summary.clone(),
+                role: p.role,
+                verdict: verdict(p),
+                failing: p.verdict.is_some_and(|v| v.failed > 0),
+                snippet: p.text.as_deref().and_then(|text| text.lines().next()).map(Into::into),
+                commit,
+                dirty: p.dirty,
+                place,
+                lead,
+                said,
+            },
+        ));
+    }
+    out.reverse();
+    out
+}
+
+/// Where a piece is, as its row says it.
+fn place_words(place: crate::evidence::Place) -> &'static str {
+    use crate::evidence::Place;
+    match place {
+        Place::Shown => "on the brief",
+        Place::Held => "waits for its after",
+        Place::Hidden => "not on the brief",
+        Place::Stale => "older code",
+        Place::Missing => "its copy is gone",
+    }
+}
+
+/// A test run's counts as drawn: `✓ 812`, `✗ 3 of 812`.
+fn verdict(p: &crate::evidence::Proof) -> Option<String> {
+    p.verdict.map(|v| match v.failed {
+        0 => format!("✓ {}", v.passed),
+        f => format!("✗ {f} of {}", v.passed.saturating_add(f)),
     })
 }
 
@@ -1020,10 +1143,7 @@ pub fn brief_shelf(m: &crate::model::Model, id: crate::tasks::TaskId) -> Option<
     let tile = |n: u32, before: Option<u32>| {
         let p = of(n)?;
         let label = p.subject.clone().unwrap_or_else(|| p.summary.clone());
-        let verdict = p.verdict.map(|v| match v.failed {
-            0 => format!("✓ {}", v.passed),
-            f => format!("✗ {f} of {}", v.passed.saturating_add(f)),
-        });
+        let verdict = verdict(p);
         let failing = p.verdict.is_some_and(|v| v.failed > 0);
         let glyph = match (p.kind, p.verdict) {
             (Kind::Tests, Some(v)) if v.failed > 0 => format!("✗{}", v.failed),

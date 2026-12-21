@@ -7,15 +7,18 @@
 use gpui::{AnyElement, Context, Div, Window, div, prelude::*, px, rgb};
 use ottospace_core::ax::Frame;
 use ottospace_core::dictation::{Press, Target};
-use ottospace_core::model::ask_bar::USER;
+use ottospace_core::model::ask_bar::{Step, USER};
 use ottospace_core::model::remote_say::Decision;
 use ottospace_core::{Action, Origin, theme};
 use ottospace_mac::hotkey;
 
-use crate::{Mark, Marks, Workspace, float_panel, mark};
+use crate::{Mark, Marks, Workspace, float_panel, mark, ui};
 
 /// The card's width.
 const WIDTH: f32 = 520.;
+/// The pill's, while the dispatcher answers: one line, out of the way.
+const PILL: f32 = 360.;
+const PILL_HIGH: f32 = 34.;
 /// Its height before it has drawn: one line.
 const REST: f32 = 60.;
 /// Its top, down the display: where a glance lands, clear of the menu bar.
@@ -40,64 +43,81 @@ fn test_run() -> bool {
 }
 
 impl Workspace {
-    /// The card: listening, waiting, the proposal, or the line. None while Ask is closed.
+    /// The card, by the ask's step (`Model::ask_step`): listening; asking, a one-line pill; the
+    /// proposal; the outcome, under the words it answers. None while Ask is closed.
     fn ask_panel_card(&self, marks: &Marks) -> Option<Div> {
-        let bar = self.model.ask_bar()?;
+        let step = self.model.ask_step()?;
         let muted = |text: String| div().text_xs().text_color(rgb(theme::MUTED)).child(text);
         let text = |text: String| div().text_sm().text_color(rgb(theme::TEXT)).child(text);
-        let listening = self.model.dictation.as_ref().filter(|on| on.target == Target::Ask);
-        let body = if let Some(on) = listening {
-            let closing = on.press == Press::Closing;
-            let row = self.dictate_listening_row(on);
-            let hint = if self.ask.away { "⌘⌘ ask" } else { "↵ or ⌘⌘ ask · esc drop" };
-            let hint = (!closing).then(|| muted(hint.into()));
-            div().flex().flex_col().gap_1().child(row).children(hint)
-        } else if let Some(decision) = &bar.proposal {
-            let shown = self.model.remote_say_shown(decision, USER);
-            let title = shown.title.unwrap_or_default();
-            // A new task's tags and repository, as ↵ files them.
-            let tags = decision.line().and_then(|line| line.lines().next().map(str::to_string));
-            let repo = match decision {
-                Decision::NewTask { repo: Some(repo), .. } => format!(" in {repo}"),
-                _ => String::new(),
-            };
-            let (what, key) = match shown.action {
-                "message" => (format!("Send to {title}?"), "send"),
-                "new_task" => (format!("New task: {}{repo}?", tags.unwrap_or(title)), "file"),
-                "snooze" => (format!("Snooze {title}?"), "snooze"),
-                other => (other.to_string(), "do it"),
-            };
-            let keys = if self.ask.away {
-                format!("⌘↵ {key} · ⌘⌘ say again")
-            } else {
-                format!("↵ {key} · esc drop")
-            };
-            // A long one scrolls: the card stays on the display.
-            let quoted = div()
-                .id("ask-quoted")
-                .max_h(px(280.))
-                .overflow_y_scroll()
-                .px_2()
-                .py_1()
-                .rounded_sm()
-                .bg(rgb(theme::BACKGROUND))
-                .text_sm()
-                .text_color(rgb(theme::TEXT))
-                .child(shown.text);
-            div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(text(what))
-                .child(quoted)
-                .child(muted(format!("{keys} · the dispatcher's words")))
-        } else if bar.waiting() {
-            let asked = bar.asked_words().map(|words| muted(format!("“{words}”")));
-            let line = bar.said.clone().unwrap_or_else(|| "Asking the dispatcher…".into());
-            let hint = if self.ask.away { "⌘⌘ say again" } else { "esc drop" };
-            div().flex().flex_col().gap_1().children(asked).child(text(line)).child(muted(hint.into()))
-        } else {
-            div().child(text(bar.said.clone()?))
+        let you_said = |words: Option<&str>| words.map(|words| muted(format!("You said: “{words}”")).truncate());
+        let body = match step {
+            Step::Listening => {
+                let on = self.model.dictation.as_ref()?;
+                let closing = on.press == Press::Closing;
+                let row = self.dictate_listening_row(on);
+                let hint = if self.ask.away { "⌘⌘ ask" } else { "↵ or ⌘⌘ ask · esc drop" };
+                let hint = (!closing).then(|| muted(hint.into()));
+                div().flex().flex_col().gap_1().child(row).children(hint)
+            }
+            // One line, out of the way: what it does, for how long, the words it has.
+            Step::Asking { words, secs, said } => {
+                let line = said.unwrap_or("Asking the dispatcher…").to_string();
+                let (phase, next) = self.sweep.now(crate::dial::calm() || said.is_some()).unzip();
+                let line = div().flex_none().text_sm().child(ui::shimmer(line, phase)).children(next);
+                let secs = (secs > 0)
+                    .then(|| div().flex_none().text_xs().text_color(rgb(theme::MUTED)).child(format!("{secs}s")));
+                let quoted = div().flex_1().min_w_0().truncate().text_xs().text_color(rgb(theme::MUTED));
+                let quoted = quoted.child(format!("“{words}”"));
+                let card = div().relative().w(px(PILL)).h(px(PILL_HIGH)).px_3().rounded_full().bg(rgb(theme::RAISED));
+                let row = div().size_full().flex().items_center().gap_2().child(line).children(secs);
+                let card = card.border_1().border_color(rgb(theme::BORDER_STRONG)).child(mark(marks, Mark::AskPanel));
+                return Some(card.child(row.child(quoted)));
+            }
+            Step::Proposal { words, decision } => {
+                let shown = self.model.remote_say_shown(decision, USER);
+                let title = shown.title.unwrap_or_default();
+                // A new task's tags and repository, as ↵ files them.
+                let tags = decision.line().and_then(|line| line.lines().next().map(str::to_string));
+                let repo = match decision {
+                    Decision::NewTask { repo: Some(repo), .. } => format!(" in {repo}"),
+                    _ => String::new(),
+                };
+                let (what, key) = match shown.action {
+                    "message" => (format!("Send to {title}?"), "send"),
+                    "new_task" => (format!("New task: {}{repo}?", tags.unwrap_or(title)), "file"),
+                    "snooze" => (format!("Snooze {title}?"), "snooze"),
+                    other => (other.to_string(), "do it"),
+                };
+                let keys = if self.ask.away {
+                    format!("⌘↵ {key} · ⌘⌘ say again")
+                } else {
+                    format!("↵ {key} · esc drop")
+                };
+                // A long one scrolls: the card stays on the display.
+                let quoted = div()
+                    .id("ask-quoted")
+                    .max_h(px(280.))
+                    .overflow_y_scroll()
+                    .px_2()
+                    .py_1()
+                    .rounded_sm()
+                    .bg(rgb(theme::BACKGROUND))
+                    .text_sm()
+                    .text_color(rgb(theme::TEXT))
+                    .child(shown.text);
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .children(you_said(words))
+                    .child(text(what))
+                    .child(quoted)
+                    .child(muted(format!("{keys} · the dispatcher's words")))
+            }
+            Step::Outcome { words, said, here } => {
+                let how = here.then(|| muted("Done here, no dispatcher".into()));
+                div().flex().flex_col().gap_1().children(you_said(words)).child(text(said.to_string())).children(how)
+            }
         };
         let card = div().relative().w(px(WIDTH)).p_3().rounded_md().bg(rgb(theme::RAISED));
         Some(card.border_1().border_color(rgb(theme::BORDER_STRONG)).child(mark(marks, Mark::AskPanel)).child(body))
@@ -109,7 +129,10 @@ impl Workspace {
             return None;
         }
         let card = self.ask_panel_card(&self.marks)?;
-        Some(div().absolute().top(px(48.)).left_0().right_0().flex().justify_center().child(card.occlude()))
+        // The pill takes no clicks: the workspace under it goes on taking them.
+        let pill = matches!(self.model.ask_step(), Some(Step::Asking { .. }));
+        let card = if pill { card } else { card.occlude() };
+        Some(div().absolute().top(px(48.)).left_0().right_0().flex().justify_center().child(card))
     }
 
     fn draw_ask_panel(&mut self, _: usize, _: &mut Window, _: &mut Context<Self>) -> AnyElement {
@@ -144,14 +167,15 @@ impl Workspace {
             self.ask.display = frames.iter().find(inside).or(frames.first()).copied();
         }
         let height = self.ask.panel.marks.borrow().get(&Mark::AskPanel).map_or(REST, |b| f32::from(b.size.height));
+        let pill = matches!(self.model.ask_step(), Some(Step::Asking { .. }));
         let want = self.ask.display.filter(|_| open).map(|d| {
-            let w = f64::from(WIDTH);
+            let w = f64::from(if pill { PILL } else { WIDTH });
             Frame::new(d.x + (d.w - w) / 2., d.y + d.h * DOWN, w, f64::from(height))
         });
         // The meter moves while it listens: drawn each tick then.
         let listening = self.model.dictation.as_ref().is_some_and(|on| on.target == Target::Ask);
         let drawn =
-            if open && !listening { format!("{:?}{}", self.model.ask_bar(), self.ask.away) } else { String::new() };
+            if open && !listening { format!("{:?}{}", self.model.ask_step(), self.ask.away) } else { String::new() };
         let redraw = listening || drawn != self.ask.drawn;
         self.ask.drawn = drawn;
         let slot: float_panel::Slot = |ws, _| &mut ws.ask.panel;

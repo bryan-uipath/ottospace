@@ -20,6 +20,11 @@ body { color: var(--fg); font: 14px/1.5 var(--sans); background: var(--surface);
 .group > summary .meta .failed { color: var(--err); }
 .call { cursor: pointer; }
 .call.sub { padding-left: 36px; }
+.call.proof { grid-template-columns: max-content minmax(0, 1fr) auto; }
+.call.proof .plead { flex: none; font: 12px var(--mono); color: var(--muted); }
+.call.proof .plead.pass { color: var(--ok); }
+.call.proof .plead.fail { color: var(--err); }
+.call.proof .pthumb { flex: none; width: 48px; height: 28px; object-fit: contain; }
 .call .desc .words { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .call .desc .words.mono { font: 12px var(--mono); }
 .call .desc .add { color: var(--ok); font: 11px var(--mono); }
