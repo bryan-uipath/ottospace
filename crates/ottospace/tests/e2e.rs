@@ -21833,9 +21833,6 @@ fn a_tasks_recording_films_only_its_own_terminal_until_stopped() {
     let mp4 = std::fs::read(path).unwrap();
     assert_eq!(&mp4[4..8], b"ftyp", "an mp4");
     assert_eq!(std::fs::metadata(path).unwrap().permissions().mode() & 0o777, 0o600);
-    if let Some(keep) = std::env::var_os("OTTOSPACE_E2E_KEEP_RECORDING") {
-        std::fs::copy(path, keep).unwrap();
-    }
     assert_eq!(otto.call(json!({"cmd": "state"}))["state"]["recordings"], json!({}));
     // Its cap: it stops by itself, and the stop then says so.
     otto.call(json!({"cmd": "pane_record_start", "pane": theirs, "pass": second, "max_s": 1}));
@@ -21844,6 +21841,13 @@ fn a_tasks_recording_films_only_its_own_terminal_until_stopped() {
     });
     let capped = otto.call(json!({"cmd": "pane_record_stop", "pass": second}));
     assert_eq!(capped["why"], json!("cap"), "{capped}");
+    // Its pane closed: stopped as gone, its file kept (a look's folder goes with the pane; a video's not).
+    otto.call(json!({"cmd": "pane_record_start", "pane": theirs, "pass": second}));
+    otto.call(json!({"cmd": "close", "pane": theirs}));
+    let gone = otto.call(json!({"cmd": "pane_record_stop", "pass": second}));
+    assert_eq!(gone["why"], json!("gone"), "{gone}");
+    let kept = Path::new(gone["captured"]["path"].as_str().expect("a path"));
+    assert!(std::fs::read(kept).is_ok_and(|mp4| &mp4[4..8] == b"ftyp"), "{gone}");
     // Task 1's own terminal, on show: the user's ■ on its REC mark stops it.
     let mine = new_terminal(&first);
     otto.call(json!({"cmd": "pane_record_start", "pane": mine, "pass": first}));

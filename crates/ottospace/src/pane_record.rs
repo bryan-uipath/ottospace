@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::mpsc::{self, Sender};
+use std::sync::mpsc::{self, Sender, SyncSender, TrySendError};
 use std::time::{Duration, Instant};
 
 use gpui::{AnyElement, Context, MouseButton, Window, div, prelude::*, px, rgb};
@@ -22,6 +22,10 @@ use crate::{Workspace, control};
 /// Frames a second at most, and the longest a still terminal goes without one.
 const FPS: u64 = 15;
 const STILL: Duration = Duration::from_secs(1);
+/// Frames waiting for the writer at most: past it a frame waits for the next tick.
+const QUEUED: usize = 8;
+/// The videos a task's folder keeps: the oldest goes when another starts.
+const KEPT: u32 = 5;
 /// A video's longer side at most, in pixels.
 const VIDEO_MOST: f64 = 1600.;
 
@@ -34,6 +38,8 @@ pub(crate) struct Recordings {
     finished: HashMap<TaskId, String>,
     /// Stops asked while a task's file is still being finished: each hears it once written.
     ending: HashMap<TaskId, Vec<Sender<String>>>,
+    /// Each task's videos' folder, and the last one's number. Not a look's: a pane's going keeps them.
+    folders: HashMap<TaskId, (PathBuf, u32)>,
     /// Why the last start could not open its file.
     failed: Option<String>,
 }
@@ -41,8 +47,10 @@ pub(crate) struct Recordings {
 struct Recorder {
     task: TaskId,
     path: PathBuf,
-    jobs: Sender<Job>,
+    jobs: SyncSender<Job>,
     started: Instant,
+    /// The second the mark last showed.
+    shown: u64,
     /// The output last drawn, and when.
     seq: Option<u64>,
     sent: Instant,
@@ -79,6 +87,10 @@ impl Workspace {
         };
         if let Err(why) = self.model.pane_record_check(pane, task) {
             return control::error(&why);
+        }
+        // Its last still being written: one at a time, so each stop hears its own.
+        if self.recordings.ending.contains_key(&task) {
+            return control::error(&format!("task {task}'s last recording is still being written: ask again shortly"));
         }
         let ms = max_s.map(|s| s.saturating_mul(1000));
         self.dispatch(Action::PaneRecordStart { pane, task, ms }, Origin::Socket, window, cx);
@@ -148,12 +160,13 @@ impl Workspace {
     pub(crate) fn record_begin(&mut self, pane: PaneId, task: TaskId, window: &Window, cx: &mut Context<Self>) {
         match self.record_open(pane, task, window) {
             Ok(recorder) => {
+                let started = recorder.started;
                 self.recordings.running.insert(pane, recorder);
                 self.record_frame(pane);
                 cx.spawn(async move |this, cx| {
                     loop {
                         cx.background_executor().timer(Duration::from_millis(1000 / FPS)).await;
-                        let on = this.update(cx, |this, cx| this.record_tick(pane, cx)).unwrap_or(false);
+                        let on = this.update(cx, |this, cx| this.record_tick(pane, started, cx)).unwrap_or(false);
                         if !on {
                             break;
                         }
@@ -175,36 +188,56 @@ impl Workspace {
 
     fn record_open(&mut self, pane: PaneId, task: TaskId, window: &Window) -> Result<Recorder, String> {
         let terminal = self.terminals.get(&pane).ok_or("no terminal in that pane")?;
-        let (cols, rows) = terminal.grid_size();
-        let cell = [f64::from(f32::from(self.cell.width)), f64::from(f32::from(self.cell.height))];
-        let grid = [cols as f64 * cell[0], rows as f64 * cell[1]];
-        let scale = f64::from(window.scale_factor()).min(VIDEO_MOST / grid[0].max(grid[1]).max(1.));
+        let (grid, cell, scale) = self.grid_sizes(terminal.grid_size(), VIDEO_MOST, window);
         // H.264 takes even sides.
         let even = |v: f64| ((v * scale) as usize / 2 * 2).max(2);
         let canvas = (even(grid[0]), even(grid[1]));
-        let (dir, n) = self.look_dir(pane, task).ok_or("no folder to keep the video in")?;
+        let (dir, n) = self.record_dir(task).ok_or("no folder to keep the video in")?;
         use std::os::unix::fs::DirBuilderExt;
         std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir).map_err(|e| format!("its folder: {e}"))?;
         let path = dir.join(format!("record-{n}.mp4"));
+        // The KEPT last: each start removes the one KEPT before it.
+        if let Some(old) = n.checked_sub(KEPT).filter(|old| *old > 0) {
+            let _ = std::fs::remove_file(dir.join(format!("record-{old}.mp4")));
+        }
         let mp4 = ottospace_mac::mp4::Mp4::create(&path, canvas)?;
-        let (jobs, taken) = mpsc::channel();
+        let (jobs, taken) = mpsc::sync_channel(QUEUED);
         let sizes = Sizes { grid, cell, scale };
         std::thread::Builder::new()
             .name("pane-record".into())
             .spawn(move || write(mp4, taken, sizes))
             .map_err(|e| e.to_string())?;
         let now = Instant::now();
-        Ok(Recorder { task, path, jobs, started: now, seq: None, sent: now })
+        Ok(Recorder { task, path, jobs, started: now, shown: 0, seq: None, sent: now })
+    }
+
+    /// `task`'s videos' folder (`agent-<pid>-<task>-<word>`, swept at the next start, as a look's)
+    /// and the next video's number.
+    fn record_dir(&mut self, task: TaskId) -> Option<(PathBuf, u32)> {
+        if let Some((dir, n)) = self.recordings.folders.get_mut(&task) {
+            *n += 1;
+            return Some((dir.clone(), *n));
+        }
+        let word = crate::collect::new_word()?;
+        let dir = crate::config::materials_dir()?.join(format!("agent-{}-{task}-{word}", std::process::id()));
+        self.recordings.folders.insert(task, (dir.clone(), 1));
+        Some((dir, 1))
     }
 
     /// Each frame's time: a frame if the output moved or a second went by; the mark's time once a
     /// second. False once it stopped.
-    fn record_tick(&mut self, pane: PaneId, cx: &mut Context<Self>) -> bool {
-        let Some(rec) = self.recordings.running.get(&pane) else { return false };
-        let second = rec.started.elapsed().as_secs();
+    fn record_tick(&mut self, pane: PaneId, started: Instant, cx: &mut Context<Self>) -> bool {
+        // Another recording of the pane since: that one has its own pump.
+        if !self.recordings.running.get(&pane).is_some_and(|rec| rec.started == started) {
+            return false;
+        }
         self.record_frame(pane);
-        if self.recordings.running.get(&pane).is_some_and(|rec| rec.started.elapsed().as_secs() != second) {
-            cx.notify();
+        if let Some(rec) = self.recordings.running.get_mut(&pane) {
+            let second = rec.started.elapsed().as_secs();
+            if second != rec.shown {
+                rec.shown = second;
+                cx.notify();
+            }
         }
         true
     }
@@ -217,7 +250,10 @@ impl Workspace {
             return;
         }
         let ms = rec.started.elapsed().as_millis() as u64;
-        let _ = rec.jobs.send(Job::Frame(terminal.screen_hiding(), ms));
+        // The writer behind: this frame waits for the next tick, never the UI thread.
+        if let Err(TrySendError::Full(_)) = rec.jobs.try_send(Job::Frame(terminal.screen_hiding(), ms)) {
+            return;
+        }
         (rec.seq, rec.sent) = (Some(seq), Instant::now());
     }
 
@@ -234,9 +270,12 @@ impl Workspace {
         let ms = rec.started.elapsed().as_millis() as u64;
         self.recordings.ending.entry(task).or_default().extend(waiting);
         let (done, finished) = mpsc::channel();
-        let _ = rec.jobs.send(Job::Finish(ms, done));
-        let path = rec.path.clone();
-        let wait = cx.background_executor().spawn(async move { finished.recv_timeout(Duration::from_secs(30)) });
+        let (jobs, path) = (rec.jobs, rec.path);
+        // Sent off the UI thread: a full queue waits for the writer.
+        let wait = cx.background_executor().spawn(async move {
+            let _ = jobs.send(Job::Finish(ms, done));
+            finished.recv_timeout(Duration::from_secs(30))
+        });
         cx.spawn(async move |this, cx| {
             let answer = match wait.await {
                 Ok(Ok(frames)) => {

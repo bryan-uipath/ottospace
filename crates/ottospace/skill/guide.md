@@ -821,7 +821,8 @@ your workspace. Copy it elsewhere to keep it. Only a task's agent (its pass) tak
 workspace. One recording a task. Start replies `{"ok":true,"pane":3,"task":7,"until":..,"path":".."}`;
 stop replies when the file is written, `{"ok":true,"pane":3,"task":7,"why":"agent","captured":{"untrusted":true,
 "warning":"..","path":"/…/record-1.mp4","ms":..,"frames":..}}` (`why`: `agent`, `user`, `cap`, `gone`),
-and after it ended by itself, the same reply again. Its file is kept as a `pane_snapshot`'s is.
+and after it ended by itself, the same reply again. A task keeps its last 5 videos, readable by the user
+alone, until ottospace quits (also after the pane goes); copy one elsewhere to keep it.
 `wait` replies `{"ok":true,"pane":3,"line":".."}` with the first line that matches the regular
 expression `pattern`, and fails after `timeout_ms` (default 10000, at most 600000) or if the pane
 closes. Each line is matched alone, so `^` and `$` are the ends of a line and a pattern cannot

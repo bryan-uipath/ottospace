@@ -2648,7 +2648,9 @@ impl Workspace {
         // The time it happens at: a task done now is done now, not at the last read.
         let now = now_ms();
         // "New window" waits from the moment it is picked, not from the last read.
-        let picks_new = matches!(action, Action::PickerChoose { index } if self.model.chooses_new_window(index));
+        let picks_new = matches!(action, Action::PickerChoose { index } if self.model.chooses_new_window(index))
+            // A recording's cap counts from now, not the last read.
+            || matches!(action, Action::PaneRecordStart { .. });
         let stale = now.saturating_sub(self.model.now()) >= 1_000 || picks_new;
         if stale && !matches!(action, Action::Tick { .. }) {
             self.dispatch(Action::Tick { now }, Origin::System, window, cx);

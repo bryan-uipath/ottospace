@@ -900,12 +900,22 @@ impl Workspace {
         };
         // From the grid, not the window: nothing drawn over the pane is in it.
         let screen = terminal.screen_hiding();
-        let (cols, rows) = terminal.grid_size();
-        let cell = [f64::from(f32::from(self.cell.width)), f64::from(f32::from(self.cell.height))];
-        let size = [cols as f64 * cell[0], rows as f64 * cell[1]];
-        let scale = f64::from(window.scale_factor()).min(LOOK_MOST as f64 / size[0].max(size[1]).max(1.));
+        let (size, cell, scale) = self.grid_sizes(terminal.grid_size(), LOOK_MOST as f64, window);
         let make = move || screen.picture(size, cell, scale).ok_or("the picture could not be made");
         self.keep_look(pane, (task, pass), make, reply, cx);
+    }
+
+    /// A terminal's picture's sizes: its grid and a cell in points, and pixels a point, its longer
+    /// side `most` pixels at most.
+    pub(crate) fn grid_sizes(
+        &self,
+        (cols, rows): (usize, usize),
+        most: f64,
+        window: &Window,
+    ) -> ([f64; 2], [f64; 2], f64) {
+        let cell = [f64::from(f32::from(self.cell.width)), f64::from(f32::from(self.cell.height))];
+        let size = [cols as f64 * cell[0], rows as f64 * cell[1]];
+        (size, cell, f64::from(window.scale_factor()).min(most / size[0].max(size[1]).max(1.)))
     }
 
     /// A look folder's pane may still be pictured for `task`: a terminal of its workspace, else at See or more.
@@ -1049,7 +1059,7 @@ impl Workspace {
     /// The folder of looks for `pane` and `task`, under the materials folder: one a pane and
     /// task (every task may look at a pane), a word nobody can guess in its name; and the next
     /// picture's number in it. The first picture written makes it, 0700.
-    pub(crate) fn look_dir(&mut self, pane: PaneId, task: TaskId) -> Option<(PathBuf, u32)> {
+    fn look_dir(&mut self, pane: PaneId, task: TaskId) -> Option<(PathBuf, u32)> {
         if let Some((dir, count)) = self.looks.folders.get_mut(&(pane, task)) {
             *count += 1;
             return Some((dir.clone(), *count));

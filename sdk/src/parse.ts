@@ -2936,7 +2936,8 @@ function model(value: unknown, at: string): Model {
     focus_edit: o.focus_edit === undefined ? null : orNull(focusEdit)(o.focus_edit, `${at}.focus_edit`),
     // Absent from an older build's reply: not zoomed out.
     zoom: o.zoom === undefined ? null : orNull(zoom)(o.zoom, `${at}.zoom`),
-    recordings: map(recording)(o.recordings, `${at}.recordings`),
+    // Absent from an older build's reply: none.
+    recordings: o.recordings === undefined ? {} : map(recording)(o.recordings, `${at}.recordings`),
   };
 }
 

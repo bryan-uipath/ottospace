@@ -82,6 +82,14 @@ mod tests {
     #[test]
     fn frames_make_an_mp4() {
         let dir = std::env::temp_dir().join(format!("ottospace-mp4-{}", std::process::id()));
+        // Removed when the test ends, pass or fail.
+        struct Gone<'a>(&'a std::path::Path);
+        impl Drop for Gone<'_> {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(self.0);
+            }
+        }
+        let _gone = Gone(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("a.mp4");
         let (w, h) = (64, 32);
@@ -93,7 +101,6 @@ mod tests {
         assert!(mp4.frame(&red[..8], 1100).is_err(), "a frame of another size");
         mp4.finish(1500).unwrap();
         let bytes = std::fs::read(&path).unwrap();
-        let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(&bytes[4..8], b"ftyp", "an mp4");
         assert!(Mp4::create(&path, (63, 32)).is_err());
     }
