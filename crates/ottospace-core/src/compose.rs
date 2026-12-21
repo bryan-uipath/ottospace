@@ -407,7 +407,14 @@ pub fn read(line: &str, listed: impl Fn(char, &str) -> bool, pointed: impl Fn(&s
     let found = |typed: &str| known.paths.iter().find(|path| path.typed == typed);
     let mut draft = parse(line, knows(listed, pointed, known));
     let tagged = draft.agent.and_then(|typed| agent(&known.names, &typed));
-    let (agent, effort) = tagged.as_deref().map(crate::agents::split).unzip();
+    // A saved agent's own `@` stays in its name (`ana@high.md`).
+    fn whole_or_split<'a>(names: &[String], tagged: &'a str) -> (&'a str, Option<&'a str>) {
+        match spelled(names, tagged) {
+            Some(_) => (tagged, None),
+            None => crate::agents::split(tagged),
+        }
+    }
+    let (agent, effort) = tagged.as_deref().map(|tagged| whole_or_split(&known.names.agents, tagged)).unzip();
     (draft.agent, draft.effort) = (agent.map(str::to_string), effort.flatten().map(str::to_string));
     let mut skills: Vec<String> = Vec::new();
     for skill in draft.skills.iter().filter_map(|typed| known.names.skill(typed)) {

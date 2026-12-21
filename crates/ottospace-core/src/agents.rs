@@ -116,8 +116,18 @@ pub fn known_effort(level: &str) -> bool {
 /// A tag's name and its effort: `claude-opus-5-6@high` → (`claude-opus-5-6`, `high`), as ottobot's
 /// `runner/model@effort`. A tail that is no known level stays in the name.
 pub fn split(tag: &str) -> (&str, Option<&str>) {
+    split_by(tag, known_effort)
+}
+
+/// As `split`, for a file's `runner/model@effort`, where `@` is always the level's: any level
+/// name (`ultra`, a CLI's own), checked against its model's at the start.
+pub fn split_file(tag: &str) -> (&str, Option<&str>) {
+    split_by(tag, is_effort)
+}
+
+fn split_by(tag: &str, level_ok: fn(&str) -> bool) -> (&str, Option<&str>) {
     match tag.rsplit_once('@') {
-        Some((name, level)) if !name.is_empty() && known_effort(level) => (name, Some(level)),
+        Some((name, level)) if !name.is_empty() && level_ok(level) => (name, Some(level)),
         _ => (tag, None),
     }
 }
@@ -362,7 +372,7 @@ pub fn model_tag(runner: Option<&str>, model: Option<&str>) -> Option<String> {
 
 /// ottobot's `model:` text's first candidate's effort: `claude/opus@high | codex` → `high`.
 pub fn model_effort(model: &str) -> Option<String> {
-    split(model.split('|').next()?.trim()).1.map(String::from)
+    split_file(model.split('|').next()?.trim()).1.map(String::from)
 }
 
 /// ottobot's `model:` text's first candidate, its effort dropped: `codex/gpt-6-astra@high |
@@ -1167,6 +1177,7 @@ mod tests {
         // A model no CLI listed: its runner's built-in levels.
         assert_eq!(effort("claude-next-9", Some("xhigh"), opus, None).as_deref(), Some("xhigh"));
         assert_eq!(model_effort("claude/opus@high | codex"), Some("high".into()));
+        assert_eq!(model_effort("codex/gpt-6-astra@ultra"), Some("ultra".into()));
         assert_eq!(Saved::new("dee".into(), None, Some("claude/opus@xhigh"), "").effort.as_deref(), Some("xhigh"));
     }
 

@@ -23798,6 +23798,12 @@ mod tests {
         keys(&mut m, "ask @jane@max @claude@high");
         m.update(Action::ComposePick { mark: '!', name: Some("low".into()) });
         assert_eq!(line(&m), "ask @jane@max @claude");
+        // A saved agent named with a level's `@` is that agent, its name whole.
+        let names = compose::Names { agents: vec!["claude".into(), "ana@high".into()], skills: vec![] };
+        let names = Some(names);
+        m.update(Action::SetKnown { line: String::new(), typing: None, names, paths: vec![], entries: vec![] });
+        let draft = m.draft("ask @ana@high");
+        assert_eq!((draft.agent.as_deref(), draft.effort.as_deref()), (Some("ana@high"), None));
     }
 
     /// Keys only: Tab steps through the pickers' lists and back to the line, ↓ moves, ↵ takes, and
