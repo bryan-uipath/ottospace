@@ -1,29 +1,29 @@
-//! The editor's caret in a file viewer (`editor`): its text as the shell read it, keys, the
-//! pointer, ⌘A and ⌘C's text; the view follows the caret a key moves. Read only: nothing here
-//! changes the file. Design: `docs/ai/editor/plan.md`.
+//! The editor's caret in a file viewer (`editor`): keys, the pointer, ⌘A and ⌘C's text; the
+//! view follows the caret a key moves. Its text and its changes: `editing.rs`. Design:
+//! `docs/ai/editor/plan.md`.
 
-use super::{Effect, Kind, Model, PaneId};
+use super::{Effect, Model, PaneId};
 use crate::buffer::Buffer;
 use crate::caret::{self, Caret, Pointer};
 use crate::features::Feature;
 use crate::viewer::{Read, Shows, Viewer};
 
 /// A view the caret goes in: code or text read as lines, not a diff, not markdown drawn.
-fn takes_caret(view: &Viewer) -> bool {
+pub(super) fn takes_caret(view: &Viewer) -> bool {
     !view.diff && matches!(view.shows, Shows::Code | Shows::Text) && matches!(view.read, Read::Shown { .. })
 }
 
 impl Model {
     /// Viewer `pane`'s text, as the editor holds it (`editor`).
     pub fn viewer_buffer(&self, pane: PaneId) -> Option<&Buffer> {
-        self.buffers.get(&pane)
+        self.buffers.get(&pane).map(|doc| &doc.buffer)
     }
 
     /// What ⌘C copies: the focused viewer's selection, while not empty.
     pub fn viewer_copy(&self) -> Option<(PaneId, &str)> {
         let id = self.keyboard_viewer()?;
         let range = self.viewer(id)?.caret.as_ref()?.selection();
-        let text = self.buffers.get(&id)?.text().get(range)?;
+        let text = self.buffers.get(&id)?.buffer.text().get(range)?;
         (!text.is_empty()).then_some((id, text))
     }
 
@@ -36,7 +36,9 @@ impl Model {
 
     /// The caret's key in viewer `id`, if it is one: moved, and the view follows it.
     pub(super) fn caret_key(&mut self, id: PaneId, key: &str, effects: &mut Vec<Effect>) -> bool {
-        let (Some(view), Some(buffer)) = (self.viewers.get_mut(&id), self.buffers.get(&id)) else { return false };
+        let (Some(view), Some(doc)) = (self.viewers.get_mut(&id), self.buffers.get_mut(&id)) else { return false };
+        doc.after = None;
+        let buffer = &doc.buffer;
         if !Self::caret_takes(view, key) {
             return false;
         }
@@ -57,19 +59,11 @@ impl Model {
         true
     }
 
-    /// The shell read viewer `pane`'s file as `text`: its buffer, the caret kept within it.
-    pub(super) fn viewer_text(&mut self, pane: PaneId, path: &str, text: &str) {
-        let shows = self.pane(pane).is_some_and(|open| open.kind == Kind::File { path: path.to_string() });
-        let Some(view) = self.viewers.get_mut(&pane).filter(|view| shows && takes_caret(view)) else { return };
-        let buffer = Buffer::new(text);
-        view.caret = Some(view.caret.as_ref().map_or_else(Caret::default, |c| c.within(&buffer)));
-        self.buffers.insert(pane, buffer);
-    }
-
     /// The pointer over viewer `pane`'s `line` at byte `column` of it.
     pub(super) fn viewer_point(&mut self, pane: PaneId, line: u32, column: u32, pointer: Pointer) {
-        let (Some(view), Some(buffer)) = (self.viewers.get_mut(&pane), self.buffers.get(&pane)) else { return };
-        let Some(was) = &view.caret else { return };
+        let (Some(view), Some(doc)) = (self.viewers.get_mut(&pane), self.buffers.get_mut(&pane)) else { return };
+        doc.after = None;
+        let (Some(was), buffer) = (&view.caret, &doc.buffer) else { return };
         // Past the line's end: its end; past the last line: the last.
         let line = (line as usize).min(buffer.lines() - 1);
         let at = buffer.line_start(line) + (column as usize).min(buffer.line(line).len());
@@ -90,6 +84,11 @@ impl Model {
         }
         let viewers = &self.viewers;
         self.buffers.retain(|id, _| viewers.get(id).is_some_and(|view| view.caret.is_some()));
+        for (id, view) in &mut self.viewers {
+            let doc = self.buffers.get(id);
+            view.dirty = doc.is_some_and(|doc| doc.buffer.dirty());
+            view.conflict = view.conflict.filter(|_| doc.is_some());
+        }
     }
 
     /// `editor` turned on: each view that takes a caret is read again, for its text.
@@ -132,7 +131,10 @@ mod tests {
     }
 
     fn text(m: &mut Model, id: PaneId, text: &str) {
-        m.update(Action::ViewerText { pane: id, path: PATH.into(), text: Arc::from(text) }.sent_by(Origin::System));
+        m.update(
+            Action::ViewerText { pane: id, path: PATH.into(), text: Arc::from(text), stamp: None }
+                .sent_by(Origin::System),
+        );
     }
 
     fn at(m: &Model, id: PaneId) -> Option<(usize, usize)> {
@@ -153,14 +155,14 @@ mod tests {
         keys(&mut m, &["alt-right", "shift-alt-right"]);
         assert_eq!(at(&m, id), Some((2, 7)));
         assert_eq!(m.viewer_copy(), Some((id, " main")));
-        // Esc collapses it; j still scrolls, the caret stays.
-        assert!(m.viewer_takes("escape"));
-        keys(&mut m, &["escape", "j"]);
+        // Esc collapses it; ⌃D still scrolls, the caret stays; `j` is a letter, typed.
+        assert!(m.viewer_takes("escape") && !m.viewer_takes("j"));
+        keys(&mut m, &["escape", "ctrl-d"]);
         assert_eq!((at(&m, id), m.viewer(id).map(|v| v.top)), (Some((7, 7)), Some(1)));
         keys(&mut m, &["cmd-a"]);
         assert_eq!((at(&m, id), m.viewer_copy()), (Some((0, TEXT.len())), Some((id, TEXT))));
         // Only text and code, never a diff or markdown drawn; a client may not hand the text.
-        let refused = Action::ViewerText { pane: id, path: PATH.into(), text: Arc::from("") };
+        let refused = Action::ViewerText { pane: id, path: PATH.into(), text: Arc::from(""), stamp: None };
         assert_eq!(m.refusal(&refused, Origin::Socket), Some(super::super::viewer::SHELLS_ALONE));
     }
 
@@ -175,9 +177,9 @@ mod tests {
         assert_eq!(keys(&mut m, &["cmd-down"]), vec![Effect::ViewerScroll { pane: id, top: 80 }]);
         assert_eq!(keys(&mut m, &["cmd-shift-up"]), vec![Effect::ViewerScroll { pane: id, top: 0 }]);
         assert_eq!(at(&m, id), Some((long.len(), 0)));
-        // A count before an arrow is dropped: `j` after it scrolls one line.
+        // Letters and digits are typed, not counts or moves.
         keys(&mut m, &["5", "left", "j"]);
-        assert_eq!(m.viewer(id).map(|v| v.top), Some(1));
+        assert_eq!(m.viewer(id).map(|v| v.top), Some(0));
     }
 
     #[test]

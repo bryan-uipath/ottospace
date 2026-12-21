@@ -47,6 +47,9 @@ const SETTLE: Duration = Duration::from_millis(200);
 const SPIN_DELAY: Duration = Duration::from_millis(300);
 const SPIN_FADE: Duration = Duration::from_millis(200);
 
+/// An edited text at most this long is coloured again by the lexer at each change; longer, plain.
+const RELEX_MAX: usize = 256 * 1024;
+
 /// What a file was when it was read: a change to any of these reads it again.
 type Stamp = Option<(SystemTime, u64, u64)>;
 
@@ -119,6 +122,10 @@ pub struct FileView {
     keep: bool,
     /// The pointer was pressed on its lines and not yet let go: its moves drag the selection.
     pressed: bool,
+    /// Its text's colours by the lexer after an edit (`editor`), and the buffer's version they are of.
+    relexed: Option<(u64, Rc<Vec<Vec<Mark>>>)>,
+    /// Where its caret was last painted: the input method's candidate window goes under it.
+    pub(crate) caret_at: Rc<Cell<Option<Bounds<Pixels>>>>,
 }
 
 impl FileView {
@@ -145,6 +152,8 @@ impl FileView {
             asked: Instant::now(),
             keep,
             pressed: false,
+            relexed: None,
+            caret_at: Rc::default(),
         };
         view.read(shows);
         view
@@ -449,6 +458,13 @@ fn stamp(path: &str) -> Stamp {
     Some((meta.modified().ok()?, meta.len(), meta.ino()))
 }
 
+/// A stamp as the core keeps it (`caret::Stamp`).
+fn core_stamp(stamp: Stamp) -> ottospace_core::caret::Stamp {
+    let (modified, len, ino) = stamp?;
+    let ns = modified.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos();
+    Some([ns.min(u128::from(u64::MAX)) as u64, len, ino])
+}
+
 /// Why a client's `open_file` opens nothing: a path the viewer does not take, or no regular file
 /// there now. `None`: it opens.
 pub fn open_refusal(path: &str) -> Option<String> {
@@ -549,7 +565,10 @@ impl Workspace {
                 // The frames it drew before leave GPUI's atlas, whatever comes in their place.
                 retired.extend(view.frames());
                 let mut text = None;
+                // Unsaved text over a file gone or no longer text: drawn as it was (`viewer_lost`).
+                let kept = self.model.viewer_dirty(*id) && !matches!(loaded, Some(Loaded::Lines(..)));
                 view.body = match loaded {
+                    _ if kept => std::mem::replace(&mut view.body, Body::None),
                     Some(Loaded::Markdown(blocks)) => Body::Markdown(Rc::new(blocks)),
                     Some(Loaded::Lines(lines, marks, colours, kept)) => {
                         text = kept;
@@ -577,7 +596,8 @@ impl Workspace {
                 view.place = true;
                 actions.push(Action::ViewerRead { pane: *id, path: path.clone(), read });
                 if let Some(text) = text {
-                    actions.push(Action::ViewerText { pane: *id, path: path.clone(), text });
+                    let stamp = core_stamp(view.stamp);
+                    actions.push(Action::ViewerText { pane: *id, path: path.clone(), text, stamp });
                 } else if view.keep && matches!(view.body, Body::Lines(..)) {
                     // Read before `editor` was on: again, for its text.
                     view.read(*shows);
@@ -734,6 +754,43 @@ impl Workspace {
         }
     }
 
+    /// Viewer `pane`'s save wrote its file: its stamp now is no change to read again.
+    pub(crate) fn viewer_written(&mut self, pane: PaneId) {
+        if let Some(view) = self.viewers.get_mut(&pane) {
+            (view.stamp, view.seen) = (stamp(&view.path), None);
+        }
+    }
+
+    /// Viewer `pane`'s save found its file changed: read now, for the conflict foot's Take theirs.
+    pub(crate) fn viewer_reread(&mut self, pane: PaneId) {
+        let shows = self.model.viewer(pane).map(|view| view.shows);
+        if let (Some(view), Some(shows)) = (self.viewers.get_mut(&pane), shows)
+            && view.reading.is_none()
+        {
+            view.read(shows);
+        }
+    }
+
+    /// Viewer `id`'s text coloured by the lexer once edited (`editor`), each version once; none
+    /// before an edit (the read's colours hold) or past `RELEX_MAX` (plain).
+    fn relexed(&mut self, id: PaneId) -> Option<Rc<Vec<Vec<Mark>>>> {
+        let buffer = self.model.viewer_buffer(id).filter(|b| b.version() > 0)?;
+        let view = self.viewers.get_mut(&id)?;
+        match &view.relexed {
+            Some((version, marks)) if *version == buffer.version() => Some(marks.clone()),
+            _ => {
+                let text = buffer.text();
+                let marks = match text.len() <= RELEX_MAX {
+                    true => highlight::by_line(text, &highlight::marks(extension(&view.path), text)),
+                    false => Vec::new(),
+                };
+                let marks = Rc::new(marks);
+                view.relexed = Some((buffer.version(), marks.clone()));
+                Some(marks)
+            }
+        }
+    }
+
     /// A `#heading` or footnote link clicked in viewer `pane`: its block to the top, as a wheel
     /// would scroll it; the next frame tells the core where the view is.
     pub(crate) fn viewer_anchor(&mut self, pane: PaneId, anchor: &str, cx: &mut Context<Self>) {
@@ -748,6 +805,18 @@ impl Workspace {
     /// A key while the focused viewer has the keyboard. True: it was the viewer's. Esc with
     /// nothing typed and no lines marked is left for the toast, a shortcut for its binding.
     pub(crate) fn viewer_key(&mut self, event: &KeyDownEvent, window: &Window, cx: &mut Context<Self>) -> bool {
+        // Editable: its editing keys, arrows, ⌃ moves, pages and Esc; what types is the input method's.
+        if self.model.keyboard_editor().is_some() {
+            let m = event.keystroke.modifiers;
+            let scrolls = m.control || matches!(event.keystroke.key.as_str(), "escape" | "pageup" | "pagedown");
+            let named = crate::editing::edit_name(event)
+                .or_else(|| arrow_name(event))
+                .or_else(|| scrolls.then(|| key_name(event)).flatten());
+            let Some(key) = named.filter(|key| self.model.viewer_takes(key)) else { return false };
+            self.dispatch(Action::ViewerKey { key }, self.input, window, cx);
+            cx.notify();
+            return true;
+        }
         // With the editor's caret, an arrow keeps its modifiers: ⇧ extends, ⌥ a word, ⌘ the ends.
         // Not while `V` selects lines: its moves are plain ones.
         let caret = (self.model.keyboard_viewer().and_then(|id| self.model.viewer(id)))
@@ -784,6 +853,34 @@ impl Workspace {
         let line = line.min(u32::MAX as usize) as u32;
         self.dispatch(Action::ViewerPoint { pane: id, line, column, pointer }, self.input, window, cx);
         cx.notify();
+    }
+
+    /// The gutter's slot left of viewer `id`'s line `at`: a + on the caret's line, whose click
+    /// comments on it (`ViewerComment`); empty on the others, so the numbers stay put.
+    fn gutter_plus(&self, id: PaneId, at: usize, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let on = (self.model.viewer_buffer(id).zip(self.model.viewer(id).and_then(|v| v.caret.as_ref())))
+            .is_some_and(|(buffer, caret)| buffer.line_of(caret.head) == at);
+        let slot = div().flex_none().w(px(12.)).h(px(LINE));
+        if !on {
+            return slot.into_any_element();
+        }
+        let line = at.min(u32::MAX as usize) as u32;
+        slot.id(ElementId::Name(format!("viewer-plus:{id}").into()))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_sm()
+            .text_color(rgb(theme::PRIMARY))
+            .hover(|d| d.bg(rgb(theme::SELECTED)))
+            .cursor_pointer()
+            .child("+")
+            .child(crate::shown_mark(&self.marks, crate::Mark::ViewerPlus(id)))
+            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.dispatch(Action::ViewerComment { pane: id, line }, this.input, window, cx);
+                cx.notify();
+            }))
+            .into_any_element()
     }
 
     /// ⌘A in the focused viewer with the editor's caret: its whole text. False: not the viewer's.
@@ -903,7 +1000,10 @@ impl Workspace {
                 let (lines, marks, colours) = (lines.clone(), marks.clone(), colours.clone());
                 // The editor's caret (`editor`): rows as its text has them, a last empty one too.
                 let caret = self.model.viewer(id).and_then(|view| view.caret.clone());
-                let rows = self.model.viewer_buffer(id).map_or(lines.len(), |b| b.lines().max(lines.len()));
+                let rows = self.model.viewer_buffer(id).map_or(lines.len(), |b| b.lines());
+                // The gutter's + on the caret's line: a comment there.
+                let plus = caret.is_some();
+                let caret_at = view.map(|view| view.caret_at.clone()).unwrap_or_default();
                 let digits = rows.max(1).to_string().len();
                 // The marked lines, by place in `lines`; a test run notes where the first is drawn.
                 let marked = self.model.viewer(id).and_then(|view| view.marked);
@@ -914,23 +1014,33 @@ impl Workspace {
                     noted.borrow_mut().remove(&crate::Mark::ViewerCaret(id));
                 }
                 let notes = self.row_notes(id);
-                let spare = if self.comment_foot_shows(id) { FOOT_ROWS } else { 0 };
+                let foot = self.comment_foot_shows(id) || self.model.viewer(id).is_some_and(|v| v.conflict.is_some());
+                let spare = if foot { FOOT_ROWS } else { 0 };
                 let focused = self.model.keyboard_viewer() == Some(id);
                 let list = uniform_list(
                     ElementId::Name(format!("viewer-lines:{id}").into()),
                     rows + spare,
                     cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
+                        // Edited: its text's lines, coloured by the lexer.
+                        let relexed = this.relexed(id);
                         range
                             .map(|at| {
                                 if at >= rows {
                                     return div().h(px(LINE));
                                 }
-                                let line: String =
-                                    lines.get(at).map_or("", String::as_str).chars().take(MAX_DRAWN).collect();
+                                let line: String = match this.model.viewer_buffer(id) {
+                                    Some(buffer) => buffer.line(at).chars().take(MAX_DRAWN).collect(),
+                                    None => lines.get(at).map_or("", String::as_str).chars().take(MAX_DRAWN).collect(),
+                                };
                                 // Runs past what is drawn of a long line are cut with it.
-                                let runs = match &colours {
-                                    Some(colours) => colours.line(at),
-                                    None => marks.get(at).map_or(Vec::new(), |marks| highlight::within(marks, &line)),
+                                let runs = match (&relexed, &colours) {
+                                    (Some(lexed), _) => {
+                                        lexed.get(at).map_or(Vec::new(), |marks| highlight::within(marks, &line))
+                                    }
+                                    (None, Some(colours)) => colours.line(at),
+                                    (None, None) => {
+                                        marks.get(at).map_or(Vec::new(), |marks| highlight::within(marks, &line))
+                                    }
                                 };
                                 let lit = (caret.as_ref().zip(this.model.viewer_buffer(id)))
                                     .map(|(c, b)| (lit_row(b, c, at), Rc::<str>::from(line.as_str())));
@@ -954,7 +1064,14 @@ impl Workspace {
                                     )
                                     .map(|row| notes.on(row, at))
                                     .when_some(lit, |row, (lit, line)| {
-                                        let painted = lit_canvas(lit, layout.clone(), focused, noted.clone(), id);
+                                        let painted = lit_canvas(
+                                            lit,
+                                            layout.clone(),
+                                            focused,
+                                            noted.clone(),
+                                            id,
+                                            caret_at.clone(),
+                                        );
                                         let (press, down) = (layout.clone(), line.clone());
                                         row.child(painted)
                                             .on_mouse_down(
@@ -997,6 +1114,7 @@ impl Workspace {
                                     .flex()
                                     .gap_3()
                                     .whitespace_nowrap()
+                                    .when(plus, |row| row.child(this.gutter_plus(id, at, cx)))
                                     .child(
                                         div()
                                             .flex_none()
@@ -1033,7 +1151,21 @@ impl Workspace {
         let fade = crate::scrollbar::Fade { through: 1. - opacity, ..crate::scrollbar::Fade::to(theme::BACKGROUND) };
         let body = self.bars.tracked_fade(&format!("viewer:{id}"), body, &handle, fade).size_full();
         let pane = div().absolute().size_full().when(opacity == 1., |d| d.bg(rgb(theme::BACKGROUND)));
-        pane.child(body).children(self.comment_foot(id, cx)).into_any_element()
+        // The input method talks to an editable viewer with the keyboard while no field has it.
+        let ime = (self.model.keyboard_editor() == Some(id) && self.model.field().is_none()).then(|| {
+            let (focus, workspace) = (self.focus.clone(), cx.entity());
+            canvas(
+                |_, _, _| {},
+                move |bounds, _, window, cx| {
+                    window.handle_input(&focus, gpui::ElementInputHandler::new(bounds, workspace), cx)
+                },
+            )
+            .absolute()
+            .size_full()
+        });
+        // A conflict asks over the comment foot.
+        let foot = self.conflict_foot(id, cx).or_else(|| self.comment_foot(id, cx));
+        pane.children(ime).child(body).children(foot).into_any_element()
     }
 
     /// The tray: the workspace's comments, by file, and the way they go (⌘↵) or ×.
@@ -1049,13 +1181,12 @@ impl Workspace {
         }
         let said = format!("{n} comment{} · {}", if n == 1 { "" } else { "s" }, files.join(" · "));
         let go = if self.model.comments_reach_agent() { "Send to agent ⌘↵" } else { "New task with them ⌘↵" };
-        let send = tray_button(go, true, &self.marks, 0).on_click(
+        let send = tray_button(go, true, &self.marks, crate::Mark::CommentTray(0)).on_click(
             cx.listener(|this, _, window, cx| drop(this.dispatch(Action::DiffCommentsSend, this.input, window, cx))),
         );
-        let discard =
-            tray_button("×", false, &self.marks, 1).on_click(cx.listener(|this, _, window, cx| {
-                drop(this.dispatch(Action::DiffCommentsDiscard, this.input, window, cx))
-            }));
+        let discard = tray_button("×", false, &self.marks, crate::Mark::CommentTray(1)).on_click(
+            cx.listener(|this, _, window, cx| drop(this.dispatch(Action::DiffCommentsDiscard, this.input, window, cx))),
+        );
         div()
             .flex()
             .flex_1()
@@ -1091,6 +1222,11 @@ impl Workspace {
             None => 0..n,
         };
         match &self.viewers.get(&id)?.body {
+            // Edited (`editor`): its text's lines as they are now.
+            Body::Lines(..) if let Some(buffer) = self.model.viewer_buffer(id) => {
+                let range = range(buffer.lines());
+                (range.end <= buffer.lines()).then(|| range.map(|n| buffer.line(n).to_string()).collect())
+            }
             Body::Lines(lines, ..) => lines.get(range(lines.len())).map(<[String]>::to_vec),
             Body::Diff(patch, _) => Some(
                 patch
@@ -1131,7 +1267,7 @@ impl Workspace {
             })),
             Body::Lines(..) | Body::Diff(..) => {
                 let count = match &view.body {
-                    Body::Lines(lines, ..) => lines.len(),
+                    Body::Lines(lines, ..) => self.model.viewer_buffer(id).map_or(lines.len(), |b| b.lines()),
                     Body::Diff(patch, _) => patch.rows.len(),
                     _ => 0,
                 };
@@ -1222,9 +1358,9 @@ impl Workspace {
             let n = gone.count;
             let said = format!("{n} comment{} discarded", if n == 1 { "" } else { "s" });
             let undo =
-                tray_button("Undo", false, &self.marks, 2).on_click(cx.listener(|this, _, window, cx| {
-                    drop(this.dispatch(Action::DiffCommentsUndo, this.input, window, cx))
-                }));
+                tray_button("Undo", false, &self.marks, crate::Mark::CommentTray(2)).on_click(cx.listener(
+                    |this, _, window, cx| drop(this.dispatch(Action::DiffCommentsUndo, this.input, window, cx)),
+                ));
             div()
                 .flex()
                 .flex_1()
@@ -1294,9 +1430,21 @@ impl Workspace {
                 let mut shape = lines(id, view);
                 let caret = self.model.viewer(id).is_some_and(|v| v.caret.is_some());
                 if caret && std::env::var_os("OTTOSPACE_E2E").is_some() && drawn_panes.contains(&id) {
-                    let caret = self.marks.borrow().get(&crate::Mark::ViewerCaret(id)).copied().map(crate::rect);
-                    shape["caret_rect"] = serde_json::json!(caret);
+                    let marks = self.marks.borrow();
+                    let at = |mark| marks.get(&mark).copied().map(crate::rect);
+                    shape["caret_rect"] = serde_json::json!(at(crate::Mark::ViewerCaret(id)));
                     shape["lines_rect"] = serde_json::json!(crate::rect(view.handle().bounds()));
+                    // The gutter's +, and the conflict foot's Keep mine, Take theirs, Show diff.
+                    shape["plus_rect"] = serde_json::json!(at(crate::Mark::ViewerPlus(id)));
+                    let conflict = self.model.viewer(id).is_some_and(|v| v.conflict.is_some());
+                    shape["conflict_rects"] = match conflict {
+                        true => serde_json::json!({
+                            "mine": at(crate::Mark::Conflict(id, 0)),
+                            "theirs": at(crate::Mark::Conflict(id, 1)),
+                            "diff": at(crate::Mark::Conflict(id, 2)),
+                        }),
+                        false => serde_json::Value::Null,
+                    };
                 }
                 shape
             }
@@ -1343,6 +1491,8 @@ struct Lit {
     selected: Option<std::ops::Range<usize>>,
     broken: bool,
     caret: Option<usize>,
+    /// The input method's text being composed: underlined.
+    marked: Option<std::ops::Range<usize>>,
 }
 
 fn lit_row(buffer: &Buffer, caret: &Caret, row: usize) -> Lit {
@@ -1353,6 +1503,10 @@ fn lit_row(buffer: &Buffer, caret: &Caret, row: usize) -> Lit {
         selected: (from < to).then(|| from - start..to - start),
         broken: sel.start <= end && sel.end > end,
         caret: (buffer.line_of(caret.head) == row).then(|| caret.head - start),
+        marked: caret.marked.as_ref().and_then(|m| {
+            let (from, to) = (m.start.max(start), m.end.min(end));
+            (from < to).then(|| from - start..to - start)
+        }),
     }
 }
 
@@ -1365,6 +1519,7 @@ fn lit_canvas(
     focused: bool,
     noted: Option<crate::Marks>,
     id: PaneId,
+    caret_at: Rc<Cell<Option<Bounds<Pixels>>>>,
 ) -> impl IntoElement {
     let paint = move |row: Bounds<Pixels>, _: (), window: &mut Window, _: &mut gpui::App| {
         let len = layout.len();
@@ -1377,8 +1532,13 @@ fn lit_canvas(
         if let Some(end) = x(len).filter(|_| lit.broken) {
             window.paint_quad(gpui::fill(span(end, end + px(6.)), colour));
         }
+        if let Some((from, to)) = lit.marked.as_ref().and_then(|r| Some((x(r.start)?, x(r.end)?))) {
+            let under = Bounds::from_corners(point(from, row.bottom() - px(2.)), point(to, row.bottom() - px(1.)));
+            window.paint_quad(gpui::fill(under, rgb(theme::TEXT)));
+        }
         if let Some(at) = lit.caret.filter(|_| focused).and_then(x) {
             let bar = span(at - px(1.), at + px(1.));
+            caret_at.set(Some(bar));
             window.paint_quad(gpui::fill(bar, rgb(theme::PRIMARY)));
             if let Some(noted) = &noted {
                 noted.borrow_mut().insert(crate::Mark::ViewerCaret(id), bar);
@@ -1418,14 +1578,19 @@ fn arrow_name(event: &KeyDownEvent) -> Option<String> {
 }
 
 /// A button of the comment tray: Send (`primary`), × or Undo; a test run notes where (`tray`).
-fn tray_button(label: &'static str, primary: bool, marks: &crate::Marks, at: u8) -> gpui::Stateful<gpui::Div> {
+pub(crate) fn tray_button(
+    label: &'static str,
+    primary: bool,
+    marks: &crate::Marks,
+    mark: crate::Mark,
+) -> gpui::Stateful<gpui::Div> {
     let kind = match primary {
         true => crate::ui::Button::Primary(label.into()),
         false => crate::ui::Button::Ghost(crate::ui::Face::Label(label.into())),
     };
-    crate::ui::button(("comment-tray", at as usize), kind, crate::ui::State::Rest)
+    crate::ui::button((label, 0usize), kind, crate::ui::State::Rest)
         .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .child(crate::shown_mark(marks, crate::Mark::CommentTray(at)))
+        .child(crate::shown_mark(marks, mark))
 }
 
 /// Blank rows after a viewer's last, while the comment foot is over them: it covers no line.

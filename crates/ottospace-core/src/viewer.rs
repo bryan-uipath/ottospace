@@ -276,6 +276,12 @@ pub struct Viewer {
     /// diff): in the state `cursor` and `selection`, bytes.
     #[serde(flatten)]
     pub caret: Option<crate::caret::Caret>,
+    /// Its text differs from the file as last read or saved (`editor`): its title has a dot.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub dirty: bool,
+    /// The file and its unsaved text disagree: the foot asks Keep mine or Take theirs.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub conflict: Option<crate::caret::Conflict>,
 }
 
 /// A routine's viewer's two tabs: its file, or the notes its runs keep (`$OTTO_MEMORY`).

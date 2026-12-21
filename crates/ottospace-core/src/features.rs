@@ -247,7 +247,7 @@ impl Feature {
                 "A pop-up for quick asks: \"open Slack\", \"tile Slack and Zoom\" and \"undo\" are done at once (with desktop_tools on), anything else goes to the dispatcher (design: docs/ai/desktop-tools.md)"
             }
             Feature::Editor => {
-                "File viewers of code and text get a caret and a selection: click, drag, shift-click or double-click selects, arrows move (with Option by words, with Command to the line's or the file's ends; Shift extends), Command-A selects all and Command-C copies. Read only for now (design: docs/ai/editor/plan.md)"
+                "File viewers of code and text are editable: click, drag, shift-click or double-click selects, arrows move (with Option by words, with Command to the line's or the file's ends; Shift extends), typing inserts, Command-Z undoes, Command-S saves; a dot in the title marks unsaved changes, and a change on disk under them asks (design: docs/ai/editor/plan.md)"
             }
             Feature::History => {
                 "The past Claude Code and Codex sessions of your listed repositories on the left rail, newest first; a row shows its transcript, read-only (design: docs/ai/history.md)"

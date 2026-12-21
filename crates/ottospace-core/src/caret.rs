@@ -1,6 +1,6 @@
 //! The editor's caret and selection in a file's `Buffer` (`editor` flag): where a key, a click or
-//! a drag puts them. Offsets are bytes on grapheme boundaries; a line's own moves reuse `edit`'s.
-//! Design: `docs/ai/editor/plan.md`.
+//! a drag puts them, and what an editing key takes away or puts in. Offsets are bytes on grapheme
+//! boundaries; a line's own moves reuse `edit`'s. Design: `docs/ai/editor/plan.md`.
 
 use std::ops::Range;
 
@@ -34,6 +34,109 @@ pub enum Pointer {
     Up,
 }
 
+/// Text into the focused editable viewer (`editor`), the user's: typed or the input method's,
+/// its marked text ended, or a paste.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Input {
+    /// `text` over `over` (bytes; none: the marked text, else the selection). `mark`: it stays
+    /// marked, an input method's composition.
+    Type {
+        text: String,
+        over: Option<[usize; 2]>,
+        mark: bool,
+    },
+    Unmark,
+    Paste {
+        text: String,
+    },
+}
+
+/// A file's stamp as the shell found it: modified (ns), size, inode. None: no file there.
+pub type Stamp = Option<[u64; 3]>;
+
+/// What the shell's write of a save did (`Action::ViewerSaved`).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Saved {
+    /// Written; the file now has `stamp`.
+    Written {
+        stamp: Stamp,
+    },
+    /// Nothing written: the file was not as last read, it has `stamp` now.
+    Changed {
+        stamp: Stamp,
+    },
+    /// Written, but over a write made between the check and the rename: `theirs`, its bytes.
+    Displaced {
+        theirs: std::sync::Arc<str>,
+        stamp: Stamp,
+    },
+    Failed {
+        why: String,
+    },
+}
+
+/// Why a viewer's foot asks: Keep mine, Take theirs (or Show diff).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Conflict {
+    /// The file changed on disk under unsaved changes, or a save found it changed.
+    Changed,
+    /// A save wrote over a write made in the same instant: ours is on disk, theirs is kept.
+    Displaced,
+}
+
+/// The user's answer to a conflict's foot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Choice {
+    Mine,
+    Theirs,
+    Diff,
+}
+
+/// What an editing key does (`edit_key`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EditKey {
+    /// ⌫ (`back`) or ⌦, by a character, a word (⌥) or to the line's edge (⌘).
+    Delete {
+        back: bool,
+        by: By,
+    },
+    Newline,
+    Tab,
+    Cut,
+    Undo,
+    Redo,
+    Save,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum By {
+    Char,
+    Word,
+    Line,
+}
+
+/// `key` as the shell names it (`alt-backspace`, `cmd-shift-z`): what it does in an editable
+/// viewer. macOS's keys: ⌥ a word, ⌘ the line.
+pub fn edit_key(key: &str) -> Option<EditKey> {
+    let delete = |back, by| Some(EditKey::Delete { back, by });
+    match key {
+        "backspace" | "shift-backspace" => delete(true, By::Char),
+        "alt-backspace" => delete(true, By::Word),
+        "cmd-backspace" => delete(true, By::Line),
+        "delete" => delete(false, By::Char),
+        "alt-delete" => delete(false, By::Word),
+        "cmd-delete" => delete(false, By::Line),
+        "enter" | "shift-enter" => Some(EditKey::Newline),
+        "tab" => Some(EditKey::Tab),
+        "cmd-x" => Some(EditKey::Cut),
+        "cmd-z" => Some(EditKey::Undo),
+        "cmd-shift-z" => Some(EditKey::Redo),
+        "cmd-s" => Some(EditKey::Save),
+        _ => None,
+    }
+}
+
 /// The selection's fixed end and the caret. Equal: no selection.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Caret {
@@ -43,6 +146,8 @@ pub struct Caret {
     goal: Option<usize>,
     /// What the last press selected and its clicks: a drag extends from it by that unit.
     pressed: Option<(Range<usize>, u8)>,
+    /// The input method's text being composed, in the buffer already: drawn underlined.
+    pub marked: Option<Range<usize>>,
 }
 
 /// In the state: `cursor`, the caret's byte; `selection`, `[anchor, head]` while not empty.
@@ -140,7 +245,7 @@ impl Caret {
             Move::Bottom => buffer.text().len(),
         };
         let anchor = if extend { self.anchor } else { head };
-        Caret { anchor, head, goal, pressed: None }
+        Caret { anchor, head, goal, ..Caret::default() }
     }
 
     /// A press of `clicks` at byte `at`: 1 puts the caret there, 2 selects the word, 3 the line.
@@ -148,10 +253,15 @@ impl Caret {
     pub fn click(&self, buffer: &Buffer, at: usize, clicks: u8, shift: bool) -> Caret {
         let at = buffer.snap(at);
         if shift {
-            return Caret { anchor: self.anchor, head: at, goal: None, pressed: Some((self.anchor..self.anchor, 1)) };
+            return Caret {
+                anchor: self.anchor,
+                head: at,
+                pressed: Some((self.anchor..self.anchor, 1)),
+                ..Caret::default()
+            };
         }
         let unit = unit(buffer, at, clicks);
-        Caret { anchor: unit.start, head: unit.end, goal: None, pressed: Some((unit, clicks)) }
+        Caret { anchor: unit.start, head: unit.end, pressed: Some((unit, clicks)), ..Caret::default() }
     }
 
     /// The pressed pointer moved to byte `to`: the selection grows by the press's unit from what
@@ -163,13 +273,118 @@ impl Caret {
         // The pressed unit stays selected; backwards, the caret leads.
         let (anchor, head) =
             if to.start < from.start { (from.end, to.start) } else { (from.start, to.end.max(from.end)) };
-        Caret { anchor, head, goal: None, pressed: Some((from, clicks)) }
+        Caret { anchor, head, pressed: Some((from, clicks)), ..Caret::default() }
     }
 
     /// The pointer let go: a drag after it extends nothing.
     pub fn released(&self) -> Caret {
         Caret { pressed: None, ..self.clone() }
     }
+
+    /// What a delete key takes away: the selection, else from the caret back or on by `by`. ⌘⌫ at
+    /// a line's start takes its break, as a character would.
+    pub fn deletion(&self, buffer: &Buffer, back: bool, by: By) -> Range<usize> {
+        let selection = self.selection();
+        if !selection.is_empty() {
+            return selection;
+        }
+        let at = self.head;
+        let line = buffer.line_of(at);
+        let to = match (back, by) {
+            (true, By::Char) => step(buffer, at, Move::Left),
+            (false, By::Char) => step(buffer, at, Move::Right),
+            (true, By::Word) => step(buffer, at, Move::WordLeft),
+            (false, By::Word) => step(buffer, at, Move::WordRight),
+            (true, By::Line) => {
+                Some(buffer.line_start(line)).filter(|s| *s != at).unwrap_or_else(|| step(buffer, at, Move::Left))
+            }
+            (false, By::Line) => {
+                let end = buffer.line_start(line) + buffer.line(line).len();
+                if end != at { end } else { step(buffer, at, Move::Right) }
+            }
+        };
+        at.min(to)..at.max(to)
+    }
+
+    /// The lines its selection covers, from 0: a selection that ends at a line's start leaves
+    /// that line out.
+    pub fn lines(&self, buffer: &Buffer) -> [u32; 2] {
+        let sel = self.selection();
+        let last = if sel.end > sel.start && buffer.line_start(buffer.line_of(sel.end)) == sel.end {
+            sel.end - 1
+        } else {
+            sel.end
+        };
+        [buffer.line_of(sel.start) as u32, buffer.line_of(last.max(sel.start)) as u32]
+    }
+}
+
+/// The line break the file uses: `\r\n` if its first line ends so, else `\n`.
+pub fn line_ending(buffer: &Buffer) -> &'static str {
+    if buffer.lines() > 1 && buffer.text()[..buffer.line_start(1)].ends_with("\r\n") { "\r\n" } else { "\n" }
+}
+
+/// What ↵ puts in at byte `at`: the file's line break, and the line's indent up to `at`.
+pub fn newline(buffer: &Buffer, at: usize) -> String {
+    let start = buffer.line_start(buffer.line_of(at));
+    let before = &buffer.text()[start..at.max(start)];
+    let indent: String = before.chars().take_while(|c| *c == ' ' || *c == '\t').collect();
+    format!("{}{indent}", line_ending(buffer))
+}
+
+/// What Tab puts in: a tab in a file indented by tabs (of its first 1000 lines, most indented
+/// lines start with one, or none is indented), else spaces, as many as its least indent of 2 or 4.
+pub fn indent(buffer: &Buffer) -> &'static str {
+    let (mut tabs, mut spaces, mut least) = (0, 0, usize::MAX);
+    for n in 0..buffer.lines().min(1000) {
+        let line = buffer.line(n);
+        if line.starts_with('\t') {
+            tabs += 1;
+        } else if line.starts_with(' ') && !line.trim().is_empty() {
+            spaces += 1;
+            least = least.min(line.len() - line.trim_start_matches(' ').len());
+        }
+    }
+    match () {
+        _ if tabs >= spaces => "\t",
+        _ if least < 4 => "  ",
+        _ => "    ",
+    }
+}
+
+/// Text pasted into `buffer`: its line breaks made the file's.
+pub fn pasted(buffer: &Buffer, text: &str) -> String {
+    let plain = text.replace("\r\n", "\n");
+    match line_ending(buffer) {
+        "\n" => plain,
+        ending => plain.replace('\n', ending),
+    }
+}
+
+/// The bytes the input method sees of `buffer` (`editor`): the lines the selection and the
+/// marked text are on. Its offsets count UTF-16 from the first's start, so a long file costs
+/// no more than its line.
+pub fn ime_span(buffer: &Buffer, caret: &Caret) -> Range<usize> {
+    let sel = caret.selection();
+    let (from, to) =
+        caret.marked.as_ref().map_or((sel.start, sel.end), |m| (sel.start.min(m.start), sel.end.max(m.end)));
+    let (first, last) = (buffer.line_of(from), buffer.line_of(to));
+    buffer.line_start(first)..buffer.line_start(last) + buffer.line(last).len()
+}
+
+/// Byte `byte` of `text` as UTF-16 units from its start.
+pub fn utf16_at(text: &str, byte: usize) -> usize {
+    text.get(..byte.min(text.len())).map_or(0, |before| before.encode_utf16().count())
+}
+
+/// The byte of UTF-16 offset `units` in `text`; inside a character, its start.
+pub fn byte_at(text: &str, units: usize) -> usize {
+    let mut count = 0;
+    let found = text.char_indices().find(|(_, c)| {
+        count += c.len_utf16();
+        count > units
+    });
+    found.map_or(text.len(), |(i, _)| i)
 }
 
 /// What a press of `clicks` at `at` selects: nothing, the word or the line (with its break).

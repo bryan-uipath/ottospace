@@ -328,6 +328,9 @@ Design note: `docs/ai/attention/plan.md`.
     its pane shows. Null outside a test run.
   - State fields `viewers[n].caret_rect` and `lines_rect` (drawn, `editor` flag): where a viewer's
     caret bar and its lines are drawn. Null outside a test run.
+  - State fields `viewers[n].plus_rect` (`editor` and `diff_comments`: the gutter's + on the caret's
+    line) and `conflict_rects` (`mine`, `theirs`, `diff`: the conflict foot's buttons, while it asks)
+    (drawn). Null outside a test run.
   - State field `city`: the code city of the first empty place on show that draws one:
     `on` (`"tab"` or `{"pane": id}`), `pictures` (kept, one per folder, lit files and
     size), `small` (the places too small for a city, drawing their lattice), `places`, `groups`,

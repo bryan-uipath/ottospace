@@ -25757,6 +25757,84 @@ fn a_viewers_caret_clicks_selects_by_keys_and_copies() {
     assert_eq!((&view(&state, 2)["cursor"], &state["viewers"]["2"]["caret_rect"]), (&Value::Null, &Value::Null));
 }
 
+/// The editor (`editor`): letters type into a viewer, ⌘Z undoes, the user's ⌘S writes the file
+/// through its symlink (a client's writes nothing); a write by another while clean reads again,
+/// while dirty shows the conflict foot and saves nothing until Keep mine or Take theirs.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_viewer_types_undoes_and_saves_its_file() {
+    let dir = support::temp(&format!("ottospace-e2e-viewer-edit-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let real = dir.join("real.rs");
+    let link = dir.join("link.rs");
+    std::fs::write(&real, "let a = 1;\n").unwrap();
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    let home = dir.join("home");
+    let otto = Otto::launch_with(
+        "viewer-edit",
+        &[("OTTOSPACE_FEATURES", "editor"), ("OTTOSPACE_HOME", home.to_str().unwrap())],
+    );
+    otto.call(json!({"cmd": "split"}));
+    otto.call(json!({"cmd": "open_file", "path": link.to_str().unwrap()}));
+    viewer_read(&otto, 2, 1);
+    let disk = || std::fs::read_to_string(&real).unwrap();
+    let title = |o: &Otto| o.call(json!({"cmd": "state"}))["titles"]["2"].as_str().map(String::from);
+    // Typed at the line's end: dirty, a dot in the title; ⌘Z clean, ⇧⌘Z back.
+    otto.user_key("cmd-right x y");
+    let reply = otto.wait_for("typed", |o| {
+        let state = o.call(json!({"cmd": "state"}));
+        (view(&state, 2)["dirty"] == true).then_some(state)
+    });
+    assert_eq!(view(&reply, 2)["cursor"], 12);
+    assert_eq!(title(&otto).as_deref(), Some("link.rs ●"));
+    assert_eq!(view(&otto.user_key("cmd-z"), 2)["dirty"], Value::Null);
+    assert_eq!(title(&otto).as_deref(), Some("link.rs"));
+    assert_eq!(view(&otto.user_key("cmd-shift-z"), 2)["dirty"], true);
+    // A client's ⌘S is refused; the user's writes through the link.
+    let refused = otto.raw(&json!({"cmd": "key", "keys": "cmd-s"}).to_string());
+    assert_eq!(refused["error"], "only the user edits and saves a file in a viewer", "{refused}");
+    assert_eq!(disk(), "let a = 1;\n");
+    otto.user_key("cmd-s");
+    otto.wait_for("saved", |o| (view(&o.call(json!({"cmd": "state"})), 2)["dirty"].is_null()).then_some(()));
+    assert_eq!(disk(), "let a = 1;xy\n");
+    assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink(), "the link replaced");
+    // Clean, another's write reads again.
+    std::fs::write(&real, "let b = 2;\n").unwrap();
+    otto.wait_for("read again", |o| {
+        o.user_key("cmd-a");
+        (o.user_key("cmd-c")["copied"] == "let b = 2;\n").then_some(())
+    });
+    // Dirty, another's write shows the foot; ⌘S writes nothing; Keep mine writes mine.
+    otto.user_key("cmd-down z");
+    std::fs::write(&real, "let c = 3;\n").unwrap();
+    let drawn = otto.wait_for("the conflict foot", |o| {
+        let drawn = o.drawn();
+        (view(&drawn, 2)["conflict"] == "changed" && drawn["viewers"]["2"]["conflict_rects"]["mine"].is_array())
+            .then_some(drawn)
+    });
+    otto.user_key("cmd-s");
+    assert_eq!(disk(), "let c = 3;\n");
+    otto.user_click(at(rect(&drawn["viewers"]["2"]["conflict_rects"]["mine"]), 0.5, 0.5));
+    otto.wait_for("mine saved", |o| (view(&o.call(json!({"cmd": "state"})), 2)["dirty"].is_null()).then_some(()));
+    assert_eq!(disk(), "let b = 2;\nz");
+    // Again; Take theirs drops mine and writes nothing.
+    otto.user_key("w");
+    std::fs::write(&real, "let d = 4;\n").unwrap();
+    let drawn = otto.wait_for("the conflict foot again", |o| {
+        let drawn = o.drawn();
+        drawn["viewers"]["2"]["conflict_rects"]["theirs"].is_array().then_some(drawn)
+    });
+    let reply = otto.user_click(at(rect(&drawn["viewers"]["2"]["conflict_rects"]["theirs"]), 0.5, 0.5));
+    assert_eq!((&view(&reply, 2)["dirty"], &view(&reply, 2)["conflict"]), (&Value::Null, &Value::Null));
+    otto.user_key("cmd-a");
+    assert_eq!(otto.user_key("cmd-c")["copied"], "let d = 4;\n");
+    assert_eq!(disk(), "let d = 4;\n");
+    // Dirty, ⌘W asks first.
+    otto.user_key("q");
+    otto.user_key("cmd-w");
+    assert!(otto.call(json!({"cmd": "state"}))["state"]["confirm"].is_object(), "closed unasked");
+}
+
 /// Diff comments' tray: × discards them all and Undo brings them back; ⌘↵ with no agent puts them
 /// in the new-task box, as one message, and the tray empties.
 #[test]

@@ -2168,6 +2168,32 @@ pub enum Action {
         pane: PaneId,
         path: String,
         text: std::sync::Arc<str>,
+        /// The file's stamp before it was read: a save expects it (`caret::Stamp`).
+        stamp: crate::caret::Stamp,
+    },
+    /// Text into the focused editable viewer (`editor`) at `at` (ms): typed, the input method's,
+    /// or pasted. The user's alone.
+    ViewerInput {
+        input: crate::caret::Input,
+        at: u64,
+    },
+    /// What the shell's write of viewer `pane`'s text at `revision` did (`Effect::SaveFile`).
+    /// The shell's alone.
+    ViewerSaved {
+        pane: PaneId,
+        revision: u64,
+        saved: crate::caret::Saved,
+    },
+    /// The user's answer to viewer `pane`'s conflict foot: Keep mine, Take theirs, Show diff.
+    ViewerConflict {
+        pane: PaneId,
+        choice: crate::caret::Choice,
+    },
+    /// The user's click on the gutter's + of viewer `pane`'s `line` (from 0; `diff_comments`): a
+    /// comment on it, or on the caret's selected lines if it is one of them.
+    ViewerComment {
+        pane: PaneId,
+        line: u32,
     },
     /// The pointer over viewer `pane` (`editor`): pressed, dragged or let go at byte `column` of
     /// line `line` (from 0), as the shell laid the line out.
@@ -4298,6 +4324,10 @@ impl Action {
             | Action::ViewerRead { .. }
             | Action::ViewerText { .. }
             | Action::ViewerPoint { .. }
+            | Action::ViewerInput { .. }
+            | Action::ViewerSaved { .. }
+            | Action::ViewerConflict { .. }
+            | Action::ViewerComment { .. }
             | Action::ViewerZoom { .. }
             | Action::ViewerPan { .. }
             | Action::ViewerPlay { .. }
@@ -4460,7 +4490,12 @@ impl Action {
             Action::ToggleSection { section: Section::History }
             | Action::HistoryOpen { .. }
             | Action::HistoryUsage { .. } => Some(Feature::History),
-            Action::ViewerText { .. } | Action::ViewerPoint { .. } => Some(Feature::Editor),
+            Action::ViewerText { .. }
+            | Action::ViewerPoint { .. }
+            | Action::ViewerInput { .. }
+            | Action::ViewerSaved { .. }
+            | Action::ViewerConflict { .. }
+            | Action::ViewerComment { .. } => Some(Feature::Editor),
             Action::BtwOpen
             | Action::BtwKeys { .. }
             | Action::BtwAsk
@@ -5373,6 +5408,16 @@ pub enum Effect {
     ViewFile {
         pane: PaneId,
     },
+    /// Write viewer `pane`'s `text` (at `revision`) to `path` (`editor`, the user's ⌘S): only if
+    /// the file is as `expect` says, safely (`docs/ai/editor/plan.md`, "Writing safely"); then
+    /// `ViewerSaved`.
+    SaveFile {
+        pane: PaneId,
+        path: String,
+        text: std::sync::Arc<str>,
+        revision: u64,
+        expect: crate::caret::Stamp,
+    },
     /// Scroll viewer `pane` so line `top` is the first on show.
     ViewerScroll {
         pane: PaneId,
@@ -5937,6 +5982,7 @@ pub mod comment;
 mod cookie_import;
 mod dictate;
 pub mod diff_comments;
+pub mod editing;
 pub mod editor;
 mod explorer;
 pub mod finish;
@@ -6589,9 +6635,10 @@ pub struct Model {
     pub(crate) settings_pane: Option<PaneId>,
     /// Each file viewer's view, by pane: one for each `Kind::File` pane (`settle_viewers`).
     pub viewers: std::collections::BTreeMap<PaneId, crate::viewer::Viewer>,
-    /// Each viewer's text the shell read, by pane (`editor`): never in the state.
+    /// Each viewer's text the shell read and what editing it keeps, by pane (`editor`): never in
+    /// the state.
     #[serde(skip)]
-    pub(crate) buffers: std::collections::BTreeMap<PaneId, crate::buffer::Buffer>,
+    pub(crate) buffers: std::collections::BTreeMap<PaneId, editing::Doc>,
     /// Comments on viewers' rows (`diff_comments`), every workspace's.
     pub diff_comments: Vec<diff_comments::DiffComment>,
     #[serde(skip)]
@@ -7188,6 +7235,12 @@ impl Model {
             {
                 Some(viewer::SHELLS_ALONE)
             }
+            // A file the user edits is theirs to change and save; what a save wrote, the shell's.
+            Action::ViewerInput { .. } | Action::ViewerConflict { .. } | Action::ViewerComment { .. } => {
+                Some(editing::USERS_ALONE)
+            }
+            Action::ViewerKey { key } if self.edit_keyed(key) => Some(editing::USERS_ALONE),
+            Action::ViewerSaved { .. } if origin == Origin::Socket => Some(editing::SHELLS_ALONE),
             // Nor puts the transcript the user has in the drawer away, or the keys over it.
             // Nor collapses the drawer into its rail, or opens a conversation there is from there.
             Action::TalkToggle => Some(rail::DRAWER_USERS),
@@ -8673,7 +8726,7 @@ impl Model {
             let asks = match confirm.dismiss {
                 Some(id) => self.agent_runs(&Subject::Task(id)),
                 // "Close <title>?" goes with its pane, or once nothing in it is unsaved.
-                None if let Some(pane) = confirm.edited => self.edited.contains(&pane),
+                None if let Some(pane) = confirm.edited => self.unsaved(pane),
                 // "Unlist this repository?" goes once it is not listed.
                 None if let Some(path) = &confirm.unlist => self.repos.iter().any(|r| r.path == *path),
                 // "Delete this worktree?" goes once it is not listed, or something works in it.
@@ -9093,7 +9146,7 @@ impl Model {
             Action::Close { pane } => {
                 // The user's close of an owned window with unsaved changes asks first.
                 match pane.or(self.focused) {
-                    Some(id) if self.by_user && self.edited.contains(&id) => {
+                    Some(id) if self.by_user && self.unsaved(id) => {
                         self.leave(effects);
                         self.confirm = Some(Confirm { edited: Some(id), ..Confirm::default() });
                     }
@@ -10561,7 +10614,11 @@ impl Model {
             Action::OpenPage { path, beside, owner, tab } => self.page_file_open(path, beside, owner, tab, effects),
             Action::ViewerKey { key } => self.viewer_key(&key, effects),
             Action::ViewerScrolled { pane, top, most, page } => self.viewer_scrolled(pane, top, most, page),
-            Action::ViewerText { pane, path, text } => self.viewer_text(pane, &path, &text),
+            Action::ViewerText { pane, path, text, stamp } => self.viewer_text(pane, &path, &text, stamp),
+            Action::ViewerInput { input, at } => self.viewer_input(input, at, effects),
+            Action::ViewerSaved { pane, revision, saved } => self.viewer_saved(pane, revision, saved, effects),
+            Action::ViewerConflict { pane, choice } => self.viewer_conflict(pane, choice, effects),
+            Action::ViewerComment { pane, line } => self.viewer_comment(pane, line, effects),
             Action::ViewerPoint { pane, line, column, pointer } => self.viewer_point(pane, line, column, pointer),
             Action::ViewerRead { pane, path, read } => {
                 self.viewer_read(pane, &path, read);
@@ -16463,6 +16520,10 @@ mod tests {
         Action::ViewerRead { .. },
         Action::ViewerText { .. },
         Action::ViewerPoint { .. },
+        Action::ViewerInput { .. },
+        Action::ViewerSaved { .. },
+        Action::ViewerConflict { .. },
+        Action::ViewerComment { .. },
         Action::ViewerZoom { .. },
         Action::ViewerPan { .. },
         Action::ViewerPlay { .. },
@@ -17073,8 +17134,12 @@ mod tests {
             Action::ViewerKey { key: "j".into() },
             Action::ViewerScrolled { pane: 1, top: 0, most: 0, page: 0 },
             Action::ViewerRead { pane: 1, path: "/w/a.md".into(), read: crate::viewer::Read::Missing },
-            Action::ViewerText { pane: 1, path: "/w/a.rs".into(), text: "x".into() },
+            Action::ViewerText { pane: 1, path: "/w/a.rs".into(), text: "x".into(), stamp: None },
             Action::ViewerPoint { pane: 1, line: 0, column: 0, pointer: crate::caret::Pointer::Up },
+            Action::ViewerInput { input: crate::caret::Input::Unmark, at: 0 },
+            Action::ViewerSaved { pane: 1, revision: 0, saved: crate::caret::Saved::Written { stamp: None } },
+            Action::ViewerConflict { pane: 1, choice: crate::caret::Choice::Mine },
+            Action::ViewerComment { pane: 1, line: 0 },
             Action::ViewerZoom { pane: None, step: crate::viewer::ZoomStep::In, fit: 1. },
             Action::ViewerPan { pane: 1, by: [4., 0.] },
             Action::ViewerPlay { pane: None, play: false },
@@ -18086,6 +18151,11 @@ mod tests {
                     {
                         Some(viewer::SHELLS_ALONE)
                     }
+                    Action::ViewerInput { .. } | Action::ViewerConflict { .. } | Action::ViewerComment { .. } => {
+                        Some(editing::USERS_ALONE)
+                    }
+                    Action::ViewerKey { key } if m.edit_keyed(key) => Some(editing::USERS_ALONE),
+                    Action::ViewerSaved { .. } if origin == Origin::Socket => Some(editing::SHELLS_ALONE),
                     Action::WorktreeEdit { .. } | Action::ComposeWorktree { .. } => Some(crate::repos::USERS_ALONE),
                     Action::WorktreeAdded { .. } | Action::WorktreeFailed { .. } if origin == Origin::Socket => {
                         Some(crate::repos::USERS_ALONE)
@@ -28427,6 +28497,11 @@ mod tests {
                     {
                         Some(viewer::SHELLS_ALONE)
                     }
+                    Action::ViewerInput { .. } | Action::ViewerConflict { .. } | Action::ViewerComment { .. } => {
+                        Some(editing::USERS_ALONE)
+                    }
+                    Action::ViewerKey { key } if m.edit_keyed(key) => Some(editing::USERS_ALONE),
+                    Action::ViewerSaved { .. } if origin == Origin::Socket => Some(editing::SHELLS_ALONE),
                     Action::WorktreeEdit { .. } | Action::ComposeWorktree { .. } => Some(crate::repos::USERS_ALONE),
                     Action::WorktreeAdded { .. } | Action::WorktreeFailed { .. } if origin == Origin::Socket => {
                         Some(crate::repos::USERS_ALONE)
