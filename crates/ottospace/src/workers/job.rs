@@ -85,7 +85,7 @@ impl Process for Remote {
 /// worker's link. `kept`: the `Send`s written, again at each connection (the worker applies an
 /// `op` once). `stopping`: Stop pressed, said again at each connection until it ends. `asks`: the
 /// worker's requests shown here as cards. `rev`: the worker's policy revision, for answers.
-/// `link`: its connections counted.
+/// `link`: its connections counted. `held`: connected again, its answers wait for the worker's list.
 struct Job {
     worker: WorkerId,
     tx: Sender<Event>,
@@ -101,10 +101,12 @@ struct Job {
     shown: u64,
     rev: u64,
     link: u64,
+    held: bool,
 }
 
 /// A worker's pending request, a card here (`n`: its number here). `answer`: ours, and the
-/// connection it went out on: said again only if the worker, connected again, still waits.
+/// connection it went out on (`None`: not yet): said again only if the worker, connected again,
+/// still lists it.
 struct Ask {
     n: u64,
     ticket: msg::Ticket,
@@ -148,6 +150,7 @@ impl Jobs {
             shown: 0,
             rev,
             link: 0,
+            held: false,
         };
         self.jobs.insert(job.clone(), entry);
         Some(Remote { worker, job, events, out: self.out.clone(), reaped, op: AtomicU64::new(0) })
@@ -172,8 +175,8 @@ impl Jobs {
                     let Some(a) = j.asks.iter_mut().find(|a| a.n == n && a.answer.is_none()) else { continue };
                     let (ticket, digest, policy_rev) = (a.ticket, a.digest, j.rev);
                     let answer = msg::Answer { job: job.clone(), ticket, digest, policy_rev, answer };
-                    a.answer = Some((answer.clone(), None));
-                    ToWorker::Answer(answer)
+                    a.answer = Some((answer, None));
+                    continue;
                 }
             };
             if matches!(msg, ToWorker::Stop { .. }) {
@@ -195,6 +198,7 @@ impl Jobs {
         let mut out = Vec::new();
         for (job, j) in self.jobs.iter_mut().filter(|(_, j)| j.worker == worker) {
             j.link += u64::from(connected);
+            j.held |= connected;
             if !j.answered && (connected || !j.sent) {
                 out.push(j.start.clone());
             }
@@ -206,15 +210,17 @@ impl Jobs {
                 }
             }
             for msg in j.queued.drain(..) {
-                match &msg {
-                    ToWorker::Send { .. } => j.kept.push(msg.clone()),
-                    ToWorker::Answer(sent) => {
-                        let of = j.asks.iter_mut().filter_map(|a| a.answer.as_mut()).find(|(a, _)| a == sent);
-                        of.into_iter().for_each(|(_, on)| *on = Some(j.link));
-                    }
-                    _ => {}
+                if matches!(msg, ToWorker::Send { .. }) {
+                    j.kept.push(msg.clone());
                 }
                 out.push(msg);
+            }
+            // Answers go on a link whose list of requests came: one may have closed while away.
+            if !j.held {
+                for (answer, on) in j.asks.iter_mut().filter_map(|a| a.answer.as_mut()).filter(|(_, on)| on.is_none()) {
+                    out.push(ToWorker::Answer(answer.clone()));
+                    *on = Some(j.link);
+                }
             }
         }
         out
@@ -322,10 +328,15 @@ impl Jobs {
 fn closed(j: &mut Job, ticket: msg::Ticket) {
     let Some(at) = j.asks.iter().rposition(|a| a.ticket == ticket) else { return };
     let ask = j.asks.remove(at);
-    if ask.answer.is_none() {
-        drop(j.tx.send(Event::PermissionClosed { ticket: Ticket::relayed(ask.n) }));
+    // An answer taken spends the request: closed, ours never reached it.
+    match ask.answer {
+        None => drop(j.tx.send(Event::PermissionClosed { ticket: Ticket::relayed(ask.n) })),
+        Some(_) => drop(j.tx.send(Event::Note { text: note(UNREACHED) })),
     }
 }
+
+/// An answer of ours the worker closed the request before it took.
+const UNREACHED: &str = "The worker closed that request before your answer reached it.";
 
 /// The worker's requests waiting now, all of them: each new one a card, one it no longer lists
 /// gone, and an answer of ours it still waits for after a lost connection said again. Returns
@@ -334,15 +345,24 @@ fn pending_now(j: &mut Job, job: &JobId, pending: Vec<msg::Pending>) -> Vec<ToWo
     let listed = |a: &Ask| pending.iter().any(|p| p.ticket == a.ticket && p.digest == a.digest);
     let (kept, gone): (Vec<Ask>, Vec<Ask>) = std::mem::take(&mut j.asks).into_iter().partition(listed);
     j.asks = kept;
-    for ask in gone.into_iter().filter(|a| a.answer.is_none()) {
-        drop(j.tx.send(Event::PermissionClosed { ticket: Ticket::relayed(ask.n) }));
+    // Unlisted: taken, if ours went on this link; else closed, ours (if any) never reaching it.
+    let (link, rev) = (j.link, j.rev);
+    for ask in gone {
+        match ask.answer {
+            None => drop(j.tx.send(Event::PermissionClosed { ticket: Ticket::relayed(ask.n) })),
+            Some((_, on)) if on.is_none_or(|on| on < link) => drop(j.tx.send(Event::Note { text: note(UNREACHED) })),
+            Some(_) => {}
+        }
     }
+    j.held = false;
     let mut back = Vec::new();
     for p in pending {
         if let Some(a) = j.asks.iter_mut().find(|a| a.ticket == p.ticket && a.digest == p.digest) {
-            if let Some((answer, on)) = a.answer.as_mut().filter(|(_, on)| on.is_some_and(|on| on < j.link)) {
+            if let Some((answer, on)) = a.answer.as_mut().filter(|(_, on)| on.is_none_or(|on| on < link)) {
+                // Under the worker's policy now: a request from before a change is closed, never listed.
+                answer.policy_rev = rev;
                 back.push(ToWorker::Answer(answer.clone()));
-                *on = Some(j.link);
+                *on = Some(link);
             }
             continue;
         }
@@ -356,7 +376,7 @@ fn pending_now(j: &mut Job, job: &JobId, pending: Vec<msg::Pending>) -> Vec<ToWo
             }
         };
         let mut ask = Ask { n, ticket: p.ticket, digest: p.digest, answer: None };
-        // Not shown: denied at once, as a local runner's request is.
+        // Not shown: denied at once (the worker takes no Allow for a request with questions).
         if let Event::AutoDenied { reason, .. } = &event {
             let message = Some(format!("ottospace denied this: {reason}."));
             let answer = msg::Answer {
@@ -367,7 +387,7 @@ fn pending_now(j: &mut Job, job: &JobId, pending: Vec<msg::Pending>) -> Vec<ToWo
                 answer: msg::Reply::Deny { message },
             };
             back.push(ToWorker::Answer(answer.clone()));
-            ask.answer = Some((answer, Some(j.link)));
+            ask.answer = Some((answer, Some(link)));
         }
         j.asks.push(ask);
         drop(j.tx.send(event));
@@ -674,8 +694,58 @@ mod tests {
         assert!(!remote.reaped() && jobs.has(&JobId("a".into())));
     }
 
-    /// A question a card cannot show (an option's label too long) is denied at once, as a local
-    /// runner's is, and shown denied.
+    /// An answer given while the worker was away waits for its list of requests: sent if the
+    /// request is still there, else said to have missed it. A closing after our answer says so too.
+    #[test]
+    fn an_answer_given_while_away_waits_for_the_workers_list() {
+        let mut jobs = Jobs::default();
+        let remote = jobs.start(WorkerId(1), start("a")).unwrap();
+        jobs.outgoing(WorkerId(1), false);
+        jobs.heard(WorkerId(1), ToMain::Accepted { job: JobId("a".into()) });
+        jobs.heard(WorkerId(1), asked("a", vec![pending(1, 1), pending(2, 1)]));
+        let cards: Vec<Ticket> = remote
+            .events()
+            .try_iter()
+            .filter_map(|e| if let Event::Permission { ticket, .. } = e { Some(ticket) } else { None })
+            .collect();
+        for ticket in cards {
+            remote.send(Input::Answer { ticket, answer: Answer::Allow }).unwrap();
+        }
+        jobs.take_asked();
+        // Connected again before they went: held for the list.
+        assert_eq!(jobs.outgoing(WorkerId(1), true), []);
+        let back = jobs.heard(WorkerId(1), asked("a", vec![pending(2, 1)]));
+        assert!(matches!(&back[..], [ToWorker::Answer(msg::Answer { ticket: msg::Ticket(2), .. })]), "{back:?}");
+        assert!(
+            matches!(remote.events().try_recv(), Ok(Event::Note { text }) if text.text().contains("before your answer"))
+        );
+        // The worker then closes it all the same: ours did not take.
+        let closed = msg::Event::PermissionClosed { ticket: msg::Ticket(2) };
+        jobs.heard(WorkerId(1), ToMain::Ev { job: JobId("a".into()), seq: 1, event: closed });
+        assert!(matches!(remote.events().try_recv(), Ok(Event::Note { .. })));
+        // An empty list closes a card left open.
+        jobs.heard(WorkerId(1), asked("a", vec![pending(3, 1)]));
+        assert!(matches!(remote.events().try_recv(), Ok(Event::Permission { .. })));
+        jobs.heard(WorkerId(1), asked("a", Vec::new()));
+        assert!(matches!(remote.events().try_recv(), Ok(Event::PermissionClosed { .. })));
+    }
+
+    /// A worker's request its card would not draw as it came is denied, never shown in part.
+    #[test]
+    fn a_request_with_hidden_marks_is_denied() {
+        let mut jobs = Jobs::default();
+        let remote = jobs.start(WorkerId(1), start("a")).unwrap();
+        let hidden = msg::Pending { detail: "command: echo \u{1b}[2K hi".into(), ..pending(1, 1) };
+        let back = jobs.heard(WorkerId(1), asked("a", vec![hidden]));
+        assert!(
+            matches!(&back[..], [ToWorker::Answer(msg::Answer { answer: msg::Reply::Deny { .. }, .. })]),
+            "{back:?}"
+        );
+        assert!(matches!(remote.events().try_recv(), Ok(Event::AutoDenied { .. })));
+    }
+
+    /// A question a card cannot show (an option's label too long) is denied at once, and shown
+    /// denied: the worker takes no Allow for a request with questions.
     #[test]
     fn a_question_a_card_cannot_show_is_denied_at_once() {
         let mut jobs = Jobs::default();
