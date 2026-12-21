@@ -463,6 +463,24 @@ pub enum Request {
         #[serde(default)]
         pane: Option<PaneId>,
     },
+    /// Records a terminal of the asking task's workspace (default: the focused pane) into an mp4, for
+    /// its agent only: its frames drawn from its rows (on show or not, nothing drawn over it, a live
+    /// pass hidden), at most 15 a second. One recording a task; it stops at `max_s` (default 60, at
+    /// most 300), at `pane_record_stop`, at the user's ■ on the pane's mark, or once the pane leaves
+    /// the workspace. The reply is `{"ok":true,"pane":3,"task":2,"until":..,"path":"/…/record-1.mp4"}`.
+    PaneRecordStart {
+        #[serde(default)]
+        pane: Option<PaneId>,
+        #[serde(default)]
+        max_s: Option<u64>,
+    },
+    /// Stops the asking task's recording (`pane` optional: its own) and replies once the mp4 is whole:
+    /// `{"ok":true,"pane":3,"task":2,"why":"agent","captured":{"untrusted":true,"warning":"..","path":"..","ms":..,"frames":..}}`.
+    /// Stopped already (`why`: `cap`, `user`, `gone`): that one's reply.
+    PaneRecordStop {
+        #[serde(default)]
+        pane: Option<PaneId>,
+    },
     /// Replies when a line of a terminal pane's text (history included) matches the regex
     /// `pattern`: `{"ok":true,"pane":3,"line":".."}`. Fails after `timeout_ms` (default 10000,
     /// at most 600000).

@@ -7,6 +7,8 @@ import { Socket } from "node:net";
 
 import {
   appLookReply,
+  paneRecordStartReply,
+  paneRecordStopReply,
   appReadReply,
   webActReply,
   appActReply,
@@ -55,6 +57,8 @@ import type {
   AxTreeArgs,
   InspectorFixtureArgs,
   AppLookReply,
+  PaneRecordStartReply,
+  PaneRecordStopReply,
   WebActReply,
   AppActReply,
   WindowsReply,
@@ -541,6 +545,14 @@ export class Client {
   /** A picture of a pane of the caller's task (`pane_snapshot`): a terminal's rows, else `appLook`. A task's pass only. */
   async paneSnapshot(args: OptionalPaneArg = {}): Promise<AppLookReply> {
     return appLookReply(await this.send({ cmd: "pane_snapshot", ...args }));
+  }
+  /** Records a terminal of the caller's task to an mp4 (`pane_record_start`), capped at `max_s`. A task's pass only. */
+  async paneRecordStart(args: { pane?: number; max_s?: number } = {}): Promise<PaneRecordStartReply> {
+    return paneRecordStartReply(await this.send({ cmd: "pane_record_start", ...args }));
+  }
+  /** Stops the caller's task's recording; resolves once its mp4 is written. */
+  async paneRecordStop(args: OptionalPaneArg = {}): Promise<PaneRecordStopReply> {
+    return paneRecordStopReply(await this.waitForReply({ cmd: "pane_record_stop", ...args }));
   }
   /** Resolves when a line of the pane matches `pattern`; rejects at the time limit. */
   async wait(args: WaitArgs): Promise<WaitReply> {

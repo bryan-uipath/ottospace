@@ -2506,6 +2506,22 @@ const MAKERS: &[Make] = &[
         let n = g.m.evidence.of(task).map(|p| p.n).last().filter(|_| g.rng.coin()).unwrap_or(g.rng.below(20) as u32);
         Action::EvidenceOpen { task, n }
     },
+    // A task's recording of a pane, any pane, any cap; stopped for any reason.
+    |g| {
+        let (pane, task) = (g.pane(), g.task());
+        let ms = g.rng.coin().then(|| g.rng.pick(&[0, 1, 60_000, u64::MAX]));
+        Action::PaneRecordStart { pane, task, ms }
+    },
+    |g| {
+        use crate::model::pane_record::Stopped;
+        let pane = g.m.recordings.keys().next().copied().filter(|_| g.rng.coin()).unwrap_or_else(|| g.pane());
+        let task = g.rng.coin().then(|| g.task());
+        Action::PaneRecordStop {
+            pane,
+            why: g.rng.pick(&[Stopped::Agent, Stopped::User, Stopped::Cap, Stopped::Gone]),
+            task,
+        }
+    },
     |g| {
         // What was kept, sometimes changed on disk: twice, a key that is no key, words.
         let mut kept = g.m.filed.list.clone();
@@ -3941,6 +3957,21 @@ fn check_history(m: &Model) -> Result<(), String> {
     Ok(())
 }
 
+/// Each recording is of a terminal its task reaches, one a task.
+fn check_recordings(m: &Model) -> Result<(), String> {
+    let mut tasks = std::collections::BTreeSet::new();
+    for (pane, r) in &m.recordings {
+        ensure!(
+            m.pane_access(*pane, crate::tasks::Caller::Task(r.task)).is_ok(),
+            "task {} records {pane}, not its own",
+            r.task
+        );
+        ensure!(matches!(m.pane(*pane).map(|p| &p.kind), Some(Kind::Terminal)), "a recording of {pane}, no terminal");
+        ensure!(tasks.insert(r.task), "task {} records two panes", r.task);
+    }
+    Ok(())
+}
+
 fn check(m: &Model) -> Result<(), String> {
     // The Curtain up keeps the display on and unlocked, whatever Stay awake says, but on a low battery.
     ensure!(
@@ -3952,6 +3983,7 @@ fn check(m: &Model) -> Result<(), String> {
         m.awake.held
     );
     check_run_folds(m)?;
+    check_recordings(m)?;
     check_history(m)?;
     check_ax_mode(m)?;
     check_comment(m)?;
@@ -8145,6 +8177,20 @@ impl Run {
                     ensure!(
                         m.filed.get(decision.id) == Some(&**decision),
                         "{action:?} wrote {decision:?}, not what is held"
+                    );
+                }
+                // A recording starts for a client's ask, of the task's own terminal; one that ends is gone.
+                Effect::PaneRecord { pane, task } => {
+                    let held = m.recordings.get(pane).map(|r| r.task);
+                    ensure!(origin != Origin::System && held == Some(*task), "{origin:?}'s {action:?} recorded {pane}");
+                }
+                Effect::PaneRecordEnd { pane, task, why } => {
+                    ensure!(!m.recordings.contains_key(pane), "{action:?} ended {pane}'s recording, still held");
+                    // An agent ends its own task's alone.
+                    let own = matches!(action, Action::PaneRecordStop { task: Some(by), .. } if by == *task);
+                    ensure!(
+                        *why != crate::model::pane_record::Stopped::Agent || own,
+                        "{action:?} ended task {task}'s recording"
                     );
                 }
                 // What is written is what is held.

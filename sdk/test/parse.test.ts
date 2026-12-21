@@ -86,6 +86,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
       decisions: null,
       focus_edit: null,
       zoom: null,
+      recordings: {},
     },
     bounds: {},
     frames: {},
