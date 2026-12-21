@@ -1416,8 +1416,11 @@ says so.
   using the checkout's line count). Tiny changes keep a minimum mark. Its height shows non-merge commits
   touching that path on the branch, up to the visible history. A missing count gets one level.
   Hover for counts. A closed
-  folder glows in the strongest kind under it (added over modified). A review list's cursor puts
-  a beam on its file in the city on its tab. A click on a lit building opens its diff, through
+  folder glows in the strongest kind under it (added over modified). With `change_dots` on, a
+  changed file too small to see, or in a closed folder, is a dot at its own footprint in its kind's
+  colour instead (sized by its lines changed; close ones merge, added over modified); large enough, its building shows it:
+  its footprint glows faintly and its inset is lit, at its base, where new work is. A removed file, with no building, is a red dot at its nearest folder's middle. Every changed file's name stands on a thin beam from its place (the largest changes first; one with no room is a dot alone, named by a hover); no other file is named. A review list's cursor puts
+  a beam from its file's base in the city on its tab. A click on a lit building opens its diff, through
   that list if there is one (ticked), else in the city's place. Changed files are named first.
   One read serves the list and the city.
 - The state has its shape (rows, selected, open folders), never a name.
@@ -1746,6 +1749,7 @@ A change is read when the file is saved: what is wrong in it is said in a toast 
 | `summarize` | The briefer's names and briefs, each sending your tasks' text to it (your claude): `runner` (`claude`, the one that runs with no tools), `model` (`haiku`, or `sonnet`, or any its `--model` takes); a saved agent `briefer` (`~/.ottospace/agents/briefer.md`, `runner: claude`) wins over it for names, needs lines and briefs; `dispatcher.md`, else `briefer.md`, for a remote device's say and over `dictation.translate_model`. A task on show whose title is too long for its row is named in a few words, once; the row draws the name, its card the title. A task that needs you, with no card waiting, gets a line under its row of what its agent's last reply asks, once a reply. The summarizer gets the title, or the reply's last 4,000 bytes. With `task_summaries`, one call a reply briefs the task instead (its title, last exchanges and pull request): where it is and what is next, in a row under its chat; what it needs from you, its row's line; and its links. A new brief comes open, a click on its row folds it: its links open in a web pane, in the browser with Command held, Copy puts it as Markdown, ↻ asks again. `hosts` lists the hosts besides `github.com` its links may open (`uipath.atlassian.net`). With `suggested_reply` too, a brief also drafts your likely answer: ghost text in the empty composer that ⇥ takes, or up to three choices over it that ⌥1–3 or a click takes; never sent, typing hides it. `task_names` (names and needs lines), `task_summaries` and `suggested_reply`: `false` stops what each sends (until one is set here, its retired flag under `features` holds) | `claude`, `haiku`, `[]`, each `true` |
 | `dispatcher` | The dispatcher's calls (a remote device's say, dictation's commands): `permission_mode`, its Claude Code `--permission-mode`: `default` (your allow and deny lists; anything they would ask about refused), `acceptEdits`, or `inherit` (your Claude `defaultMode`, as a task's agent; its row in Agents then says `your Claude mode`). Yours alone: never in `dispatcher.md` | `{"permission_mode": "default"}` |
 | `remote` | Remote devices (`remote` flag): `port`, `interfaces` (names besides loopback: `en0` for Wi-Fi, a tailnet's `utun4`) and `control` (a device may type into a task's terminals). The token is in `~/.ottospace/remote/token` (0600); `ottospace remote` prints it and the URLs, each the phone's page. See [the dev transport](ai/remote-devices/plan.md#dev-transport-2026-12-10) | `7878`, `[]`, `false` |
+| `workers` | Remote workers (`workers` flag): `port` and `interfaces` (names besides loopback: `en0`, a tailnet's `utun4`) the worker listener takes while a worker is paired or pairing. This Mac's key is in the login Keychain (`ottospace-main`); paired workers' pins in `~/.ottospace/workers/paired.json` (0600) | `7879`, `[]` |
 | `conversation_view` | How the drawer shows a Claude Code or Codex conversation: `native` (drawn by ottospace: markdown, cards for permission requests, a composer) or `terminal` (the CLI's own TUI). The header's `Chat \| Terminal` switches one conversation, and the layout keeps the pick | `native` |
 | `workbook_scrollback_lines` | How many of a terminal's last lines the [restored layout](#restoring-the-layout) keeps, shown again above its prompt when it opens. At most `2000`. `0`: none is kept | `500` |
 | `restore_layout` | [Restore the layout](#restoring-the-layout) at start and keep it in `layout.json`. `false`: every start is empty | `true` |
@@ -1812,8 +1816,9 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `native_editing` | Experimental | off | Native editing: Draw the New Task text field in the app while Chromium draws the surrounding controls |
 | `web_devtools` | Experimental | off | Web DevTools for agents: A task's agent reads a web pane's console errors and warnings at See and act (design: docs/ai/web-agent-tools.md) |
 | `editor` | Experimental | off | Editor: File viewers of code and text are editable: click, drag, shift-click or double-click selects, arrows move (with Option by words, with Command to the line's or the file's ends; Shift extends), typing inserts, Command-Z undoes, Command-S saves; a dot in the title marks unsaved changes, and a change on disk under them asks (design: docs/ai/editor/plan.md) |
-| `workers` | Experimental | off | Remote workers: Other machines paired with this Mac run its tasks; a %name tag picks one. Unfinished: no link, pairing or Workers tool yet (design: docs/ai/remote-workers/plan.md) |
+| `workers` | Experimental | off | Remote workers: Other machines paired with this Mac run its tasks; a %name tag picks one. Machines pairs a worker by its code and shows it online. Unfinished: no tasks sent yet (design: docs/ai/remote-workers/plan.md) |
 | `ghost_cursor` | Experimental | off | Ghost cursor: A cursor with the task's badge glides from the robot to what an agent clicked, typed into, keyed or scrolled on a web page, and marks it. A replay: never your pointer or keyboard (design: docs/ai/remote-workers/plan.md) |
+| `change_dots` | Experimental | off | Change dots in the city: In a review's code city, a changed file too small to see, or in a closed folder, is a dot at its own footprint, the same at every zoom; large enough, its building shows it at its base, its footprint glowing. Off: a closed folder glows whole for the change under it |
 
 - Agents: the section (after Tasks) lists the worker (`default_agent`),
   the dispatcher (`dispatcher.md`, else the briefer: a remote device's say, dictation's commands), the
@@ -1997,9 +2002,9 @@ done, out of the inbox (its conversation stays open if it is on show); `critical
 `immediate` at P1; a missing or invalid verdict needs you, ? on its row. The row shows
 the level's icon while the run needs you, and its hover starts with the last verdict's level and headline,
 as plain text. Only ottospace reads a verdict: a client's is refused. Once a run writes a report
-(`report.html`, else `report.md`, in its folder), its row's ▤ opens the latest one, done or not:
-Markdown in a viewer beside the focused pane (the same viewer next time); HTML in a page pane beside
-it (`report · <routine>` in its header; the same pane next time) in the web build, which loads that
+(`report.html`, else `report.md`, in its folder), its row's ▤ opens the latest one, done or not, in
+the run's own workspace (made if none; a done run's closes with its last pane), not the one on show:
+Markdown in a viewer (the same viewer next time); HTML in a page pane (`report · <routine>` in its header; the same pane next time) in the web build, which loads that
 file alone, read once: no other file, and of the network only images, stylesheets, fonts and media over `https:` from public hosts on port 443 (never this Mac's or its network's, never a script, fetch, WebSocket or WebRTC), its links open in your browser. If WebRTC cannot be taken out of it, it is never run: the pane says "Stopped for safety", with no Reload; a crash says "This page crashed", with Reload. Without Chromium, HTML opens in your browser.
 A verdict's `incident_key` keeps one open task an incident: a later run on the same key updates the
 open one (its headline, its priority) and is done itself; put away, it stays so unless the level is
@@ -2055,6 +2060,17 @@ model's or skill's name.
 Machines (`workers` flag), below History, is where other machines are managed: Workers (paired
 worker machines), Remote UIs (a phone or headset) and Trusted networks. Unfinished: each part comes
 with its slice ([the plan](ai/remote-workers/plan.md#7-the-main-app)).
+
+To pair a worker: run `ottospace-worker pair <this Mac's address>:7879` on it, which prints a code;
+here, Pair a worker…, type the code, ↵. Both show six digits: when they match, allow on the worker,
+then Pair here. The code is good for one pairing within two minutes. The listener takes `workers.port`
+on loopback and the `workers.interfaces` only while a worker is paired or a pairing is open. A
+worker's row says online, busy, reconnecting or offline, and under it its CPU and memory while up;
+lost with jobs running, how long they go on before it stops them (its offline limit). A click on the
+row shows its tasks not done; again hides them. Remove forgets its key (and tells it, if connected).
+The state's `machines` gives `listening`, the `pairing` step, how many characters are `typed` and
+each worker's `name`, `state`, `cpu`, `memory`, `lease_left` (ms), `open` and `tasks` (a count):
+never the code or the digits.
 
 ### Changes
 
@@ -2465,7 +2481,9 @@ replaces the last, is kept in the task's file over a restart, and is read back w
 untrusted; the state has only when, whose and how many it replaced; the task's conversation shows it as one folded
 row, Handoff, its runner, age and count, and your click opens its parts; its Continue with Codex (or Claude Code)
 ends the task's agent and starts the other runner on it, a new session told the checkpoint, fenced and labelled
-another agent's), and `task_evidence` (attaches
+another agent's), `session_search` (ranked excerpts of what past Claude Code and Codex sessions of the task's repository said,
+with each session's id: the user's and the agents' words, never tool payloads or another repository's; labelled
+untrusted), and `task_evidence` (attaches
 a test run's output, a screenshot or a demo to the agent's own task, or lists it: see [Task evidence](#task-evidence)), and `task_rename` (a task's
 name as Rename in its row gives it, when you ask, e.g. by voice; `""` gives its title back; the reply is `ok`, not the
 state), each one socket request on the

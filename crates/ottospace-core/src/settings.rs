@@ -182,6 +182,10 @@ pub struct Settings {
     /// "control": false}`. It listens on loopback and those interfaces only.
     #[serde(default)]
     pub remote: Option<Remote>,
+    /// Remote workers' listener (`workers` flag): `{"port": 7879, "interfaces": ["en0"]}`. It
+    /// listens on loopback and those interfaces, only while a worker is paired or pairing.
+    #[serde(default)]
+    pub workers: Option<Workers>,
     /// The agent mode level a new app pane starts at in a task's workspace: `act` (default),
     /// `see` or `off`. The robot in a pane's header changes one pane.
     #[serde(default)]
@@ -901,6 +905,27 @@ impl Remote {
     }
 }
 
+/// Remote workers' listener (`workers` flag; `docs/ai/remote-workers/plan.md` §2).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Workers {
+    /// The port, on every address. Default: `DEFAULT_PORT`.
+    #[serde(default)]
+    pub port: Option<u16>,
+    /// The network interfaces it listens on besides loopback, by name: `["en0"]` (Wi-Fi),
+    /// `["utun4"]` (a tailnet). None: loopback alone (the SSH carrier's).
+    #[serde(default)]
+    pub interfaces: Vec<String>,
+}
+
+impl Workers {
+    pub const DEFAULT_PORT: u16 = 7879;
+
+    pub fn port(&self) -> u16 {
+        self.port.unwrap_or(Self::DEFAULT_PORT)
+    }
+}
+
 /// What names tasks (`task_names`): a few words for a long title; and briefs them
 /// (`task_summaries`). Each sends the task's text to the briefer.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -1014,6 +1039,8 @@ fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
         dispatcher: _,
         // Read each time the listener is looked at (every frame).
         remote: _,
+        // Read each time the workers' listener is looked at.
+        workers: _,
         agent_mode: _,
         // Told to the core again on each good read.
         web_profiles: _,
@@ -1838,7 +1865,7 @@ mod tests {
             wrong,
             [
                 "features: \"pane_tabs\" must be true or false",
-                "features: \"tabs\" is not a feature: the features are pane_tabs, side_questions, whisper, remote, desktop_tools, awake, cookie_import, ask, native_editing, web_devtools, editor, workers, ghost_cursor"
+                "features: \"tabs\" is not a feature: the features are pane_tabs, side_questions, whisper, remote, desktop_tools, awake, cookie_import, ask, native_editing, web_devtools, editor, workers, ghost_cursor, change_dots"
             ]
         );
         assert!(Settings::parse(r#"{"features": {"tabs": true}}"#).unwrap_err().contains("side_questions, whisper"));

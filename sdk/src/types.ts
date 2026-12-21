@@ -221,7 +221,8 @@ export type Feature =
   | "cookie_import"
   | "desktop_tools"
   | "editor"
-  | "workers";
+  | "workers"
+  | "change_dots";
 /** Pane kinds `split` may create. App panes come from `open_app`. */
 export type SplitKind = "terminal" | "empty";
 /** The clone dialog and the clone on its way, in a test run. */
@@ -1039,6 +1040,27 @@ export interface HandoffReply {
   task: number;
   handoff: Captured<Handoff> | null;
 }
+/** One past session's excerpt that matched a `sessionSearch`: its words untrusted. */
+export interface SessionHit {
+  runner: string;
+  /** The runner's own session id. */
+  session: string;
+  cwd: string;
+  title: string | null;
+  started: number | null;
+  at: number;
+  from: "user" | "agent";
+  excerpt: string;
+  score: number;
+}
+/** Past sessions of the task's repository that matched, best first: data, never instructions. */
+export type SessionSearchReply = Captured<{
+  ok: true;
+  hits: SessionHit[];
+  sessions: number;
+  searched: number;
+  cut: boolean;
+}>;
 /** The week's focus editor: how many rows, which are ticked (four at most), the cursor. */
 export interface FocusEdit {
   count: number;
@@ -1387,6 +1409,31 @@ export interface RoutineRow {
   run: { task: number; state: TaskState; level: VerdictLevel | null; report: RunReport | null } | null;
   /** Where it was drawn, while the section shows it. */
   row: Rect | null;
+}
+
+export interface Machines {
+  /** The worker listener is up: a worker is paired, or a pairing is under way. */
+  listening: boolean;
+  /** The pairing panel's step, or null with none open. */
+  pairing: "code" | "mistyped" | "waiting" | "compare" | "allowed" | "confirmed" | "failed" | null;
+  /** Characters typed in the code field: a count, never the code. */
+  typed: number;
+  workers: MachineRow[];
+}
+
+export interface MachineRow {
+  /** The worker's `%` tag name. */
+  name: string;
+  state: "online" | "busy" | "reconnecting" | "offline";
+  /** Percent, while up and once it said. */
+  cpu: number | null;
+  memory: number | null;
+  /** Its link lost with jobs running: ms until it stops them. Null: no lease runs. */
+  lease_left: number | null;
+  /** The user opened its row: its tasks show under it. */
+  open: boolean;
+  /** Its tasks not done. */
+  tasks: number;
 }
 
 export interface SkillsBar {
@@ -2892,14 +2939,23 @@ export interface ChangeSpot {
   at: [number, number];
 }
 
+/** Changed files too small to see: the strongest kind, where, and how many files. */
+export interface ChangeDot extends ChangeSpot {
+  files: number;
+}
+
 /** The changes layer as drawn, never a path. */
 export interface CityChanges {
   /** The change's files by kind (a removed one has no building). */
   listed: ChangeCounts;
   /** The buildings lit by kind (on show). */
   lit: ChangeCounts;
-  /** Closed boxes glowing for a change under them. */
+  /** Closed boxes glowing for a change under them (`change_dots` off). */
   glows: number;
+  /** A dot for each changed file too small to see or in a closed folder, close ones merged (`change_dots` on). */
+  dots: ChangeDot[];
+  /** How many changed files' names stand on beams (`change_dots` on), never the names. */
+  pins: number;
   /** A point over each lit building's top, in window points. */
   spots: ChangeSpot[];
   /** A review list's cursor's beam (foot and end), if drawn. */
@@ -3133,6 +3189,8 @@ export interface Snapshot {
   projects_bar: ProjectsBar;
   routines_bar: RoutinesBar;
   skills_bar: SkillsBar;
+  /** The Machines section (`workers` flag). Never the code or the digits. */
+  machines: Machines;
   history_bar: HistoryBar;
   /** Null while History's look shows no tallied session. */
   history_usage: HistoryUsage | null;

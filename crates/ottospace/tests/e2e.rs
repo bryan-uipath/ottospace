@@ -21696,6 +21696,93 @@ fn a_task_agents_pass_finds_its_task_until_it_ends() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// A task's agent's `session_search` finds made-up Claude Code and Codex sessions of its own
+/// repository: the user's and agents' words, labelled untrusted, never a tool's payload, a
+/// malformed line, another repository's or its own session's. No pass: refused.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_tasks_session_search_finds_both_runners_in_its_repository_alone() {
+    let (root, record, env) = native_setup("session-search", &[], &[("FAKE_SAY_PASS", "1")]);
+    let (sessions, home) = (root.join("sessions"), root.join("home"));
+    // Runners record the resolved path (`/private/var/..`).
+    let app = root.join("repos/app").canonicalize().unwrap();
+    let other = root.join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    let wrecked = "{\"type\":\"user\",\"message\":{\"content\":\"zebracorn cut\n{not json\n";
+    let claude = |cwd: &Path, id: &str, prompt: &str| {
+        let dir = sessions.join("claude/projects").join(ottospace_sessions::claude::slug(cwd));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cwd = cwd.to_str().unwrap();
+        let lines = [
+            json!({"type":"user","message":{"role":"user","content":prompt},"timestamp":"2026-12-01T09:00:00Z","cwd":cwd,"sessionId":id}),
+            json!({"type":"assistant","message":{"id":"m1","role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"grep zebracorn"}}]},"timestamp":"2026-12-01T09:00:01Z","cwd":cwd,"sessionId":id}),
+            json!({"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"zebracorn tool output"}]},"timestamp":"2026-12-01T09:00:02Z","cwd":cwd,"sessionId":id}),
+            json!({"type":"assistant","message":{"id":"m2","role":"assistant","content":[{"type":"text","text":"The zebracorn login token expires early."}]},"timestamp":"2026-12-01T09:00:03Z","cwd":cwd,"sessionId":id}),
+        ];
+        let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
+        std::fs::write(dir.join(format!("{id}.jsonl")), text + wrecked).unwrap();
+    };
+    let codex = |cwd: &Path, id: &str, prompt: &str| {
+        let dir = sessions.join("codex/sessions/2026/12/01");
+        std::fs::create_dir_all(&dir).unwrap();
+        let rec =
+            |kind: &str, payload: Value| json!({"timestamp":"2026-12-01T10:00:00Z","type":kind,"payload":payload});
+        let lines = [
+            rec("session_meta", json!({"id":id,"timestamp":"2026-12-01T10:00:00Z","cwd":cwd})),
+            rec("event_msg", json!({"type":"user_message","message":prompt})),
+            rec(
+                "response_item",
+                json!({"type":"function_call_output","call_id":"c1","output":"zebracorn exec output"}),
+            ),
+            rec("event_msg", json!({"type":"agent_message","message":"Fixed: the zebracorn login refreshes."})),
+        ];
+        let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
+        std::fs::write(dir.join(format!("rollout-2026-12-01T10-00-00-{id}.jsonl")), text + wrecked).unwrap();
+    };
+    claude(&app, "aaaaaaaa-0000-4000-8000-000000000001", "Why does the zebracorn login fail?");
+    claude(&other, "aaaaaaaa-0000-4000-8000-000000000002", "zebracorn login elsewhere");
+    codex(&app, "bbbbbbbb-0000-4000-8000-000000000001", "Find the zebracorn login bug");
+    codex(&other, "bbbbbbbb-0000-4000-8000-000000000002", "zebracorn login elsewhere");
+    let settings = json!({ "repos": repos_in(&root.join("repos")), "conversation_view": "native",
+        "session_dirs": {"claude": [sessions.join("claude")], "codex": sessions.join("codex")} });
+    std::fs::write(home.join("settings.json"), settings.to_string()).unwrap();
+    let otto = launch_env("session-search", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "first >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.start_task(1);
+    let file = record.join("pass");
+    let pass = otto.wait_for("its pass", |_| {
+        std::fs::read_to_string(&file).ok().filter(|t| t.ends_with('\n')).map(|t| t.trim().to_string())
+    });
+    // The task's own session: the id ottospace started its agent with, written as its runner would.
+    let own = otto.wait_for("its session", |o| {
+        let task = o.call(json!({"cmd": "state"}))["state"]["tasks"]["list"][0].clone();
+        task["session"]["id"].as_str().map(str::to_string)
+    });
+    claude(&app, &own, "zebracorn login: my own prompt");
+    let ask = json!({"cmd": "session_search", "query": "zebracorn login", "limit": 20});
+    let none = otto.raw(&ask.to_string());
+    assert_eq!(none["ok"], false, "no pass: {none}");
+    let mut with = ask.clone();
+    with["pass"] = json!(pass);
+    let found = otto.raw(&with.to_string());
+    assert_eq!((found["ok"].clone(), found["untrusted"].clone()), (json!(true), json!(true)), "{found}");
+    let hits = found["hits"].as_array().unwrap();
+    let ids: Vec<&str> = hits.iter().filter_map(|h| h["session"].as_str()).collect();
+    assert!(ids.contains(&"aaaaaaaa-0000-4000-8000-000000000001"), "{found}");
+    assert!(ids.contains(&"bbbbbbbb-0000-4000-8000-000000000001"), "{found}");
+    assert!(!ids.iter().any(|id| id.ends_with("000000000002")), "another repository's: {found}");
+    assert!(!ids.contains(&own.as_str()), "its own session: {found}");
+    for hit in hits {
+        assert_eq!(hit["cwd"], json!(app), "{hit}");
+        let excerpt = hit["excerpt"].as_str().unwrap();
+        assert!(!["tool output", "exec output", "grep", "cut"].iter().any(|n| excerpt.contains(n)), "{hit}");
+    }
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// The same pass in the terminal view: the TUI's environment has it, and its end kills it.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
@@ -28735,7 +28822,11 @@ fn the_city_lights_a_checkouts_change_by_kind_and_a_click_opens_its_diff() {
     let changes = &lit["changes"];
     // The removed file is listed, and has no building.
     assert_eq!(changes["listed"], json!({"added": 1, "modified": 1, "renamed": 0, "removed": 1}), "{changes}");
-    assert_eq!((&changes["glows"], &changes["cursor"]), (&json!(0), &Value::Null), "{changes}");
+    assert_eq!(
+        (&changes["glows"], &changes["dots"], &changes["pins"], &changes["cursor"]),
+        (&json!(0), &json!([]), &json!(0), &Value::Null),
+        "{changes}"
+    );
     assert!(!lit.to_string().contains("new.rs") && !lit.to_string().contains("SECRET"), "no path or line: {lit}");
     let spot = changes["spots"].as_array().unwrap().iter().find(|s| s["kind"] == "modified").unwrap().clone();
     let p = [spot["at"][0].as_f64().unwrap(), spot["at"][1].as_f64().unwrap()];
@@ -28763,6 +28854,59 @@ fn the_city_lights_a_checkouts_change_by_kind_and_a_click_opens_its_diff() {
         (&view["diff"], &view["read"]["added"], &view["read"]["removed"]),
         (&json!(true), &json!(40), &json!(40))
     );
+}
+
+/// With `change_dots` on, a change is drawn by file, never a folder's glow: the files large
+/// enough show it on their own buildings (no dot), and the removed one, with no building, is a red
+/// dot; a click on it opens nothing (the box under it is not its file).
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn with_change_dots_a_removed_file_is_a_dot_and_its_click_opens_nothing() {
+    let root = support::temp(&format!("ottospace-e2e-city-dots-{}", std::process::id()));
+    let app = root.join("repos/app");
+    let commit = |message: &str| {
+        git(&app, &["add", "-A"]);
+        git(&app, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", message]);
+    };
+    std::fs::create_dir_all(&app).unwrap();
+    git(&app, &["init", "-q", "-b", "main"]);
+    for (file, lines) in [("src/a.rs", 40), ("src/b.rs", 60), ("docs/c.md", 20), ("README.md", 30)] {
+        std::fs::create_dir_all(app.join(file).parent().unwrap()).unwrap();
+        std::fs::write(app.join(file), "made-up line\n".repeat(lines)).unwrap();
+    }
+    commit("one");
+    git(&app, &["checkout", "-q", "-b", "feature"]);
+    std::fs::write(app.join("src/a.rs"), "made-up change\n".repeat(40)).unwrap();
+    std::fs::write(app.join("src/new.rs"), "made-up\n".repeat(25)).unwrap();
+    std::fs::remove_file(app.join("docs/c.md")).unwrap();
+    commit("the change");
+    let app = app.canonicalize().unwrap();
+    let home = user_folder("city-dots", &json!({"repos": [app], "restore_layout": false}).to_string());
+    let env = [
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("GIT_CONFIG_GLOBAL", "/dev/null"),
+        ("GIT_CONFIG_NOSYSTEM", "1"),
+        ("OTTOSPACE_FEATURES", "change_dots"),
+    ];
+    let otto = Otto::launch_with("city-dots", &env);
+    otto.call(json!({"cmd": "open_repo", "path": app}));
+    otto.call(json!({"cmd": "close"}));
+    let changes = otto.wait_for("the removed file's dot", |o| {
+        let c = o.call(json!({"cmd": "state"}))["city"]["changes"].clone();
+        (c["lit"]["added"] == 1 && c["dots"].as_array().is_some_and(|d| !d.is_empty())).then_some(c)
+    });
+    assert_eq!(changes["glows"], json!(0), "no folder glows: {changes}");
+    let dots = changes["dots"].as_array().unwrap();
+    assert_eq!(dots.len(), 1, "the large files have no dot: {changes}");
+    assert_eq!((&dots[0]["kind"], &dots[0]["files"]), (&json!("removed"), &json!(1)), "{changes}");
+    assert!(!changes.to_string().contains("c.md"), "no path: {changes}");
+    let at = [dots[0]["at"][0].as_f64().unwrap(), dots[0]["at"][1].as_f64().unwrap()];
+    for action in ["down", "up"] {
+        otto.call(json!({"cmd": "mouse", "action": action, "x": at[0], "y": at[1], "as": "user"}));
+    }
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let panes = otto.call(json!({"cmd": "state"}))["state"]["panes"].clone();
+    assert_eq!(panes, json!([]), "a removed file's dot opens nothing");
 }
 
 /// The picture names the city: top folders on their plinths, files on labels
@@ -31563,6 +31707,129 @@ fn the_machines_section_shows_with_the_workers_flag_alone() {
     assert_eq!(otto.control_opt("rail:machines"), None, "no cell with the flag off");
     let reply = otto.call(json!({"cmd": "section", "section": "machines", "as": "user"}));
     assert_eq!(reply["state"]["sidebar"], Value::Null, "nor the section");
+}
+
+/// A child process killed when dropped: a failed assertion leaves no worker running.
+struct Killed(std::process::Child);
+
+impl Drop for Killed {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// The worker binary, built once (`cargo test --workspace` builds it before CI's e2e step).
+fn worker_bin() -> PathBuf {
+    static BUILT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    BUILT.get_or_init(build_worker).clone()
+}
+
+fn build_worker() -> PathBuf {
+    // Beside the app's binary: `<target>/debug/ottospace`, whatever the target dir.
+    let app = Path::new(env!("CARGO_BIN_EXE_ottospace"));
+    let target = app.parent().and_then(Path::parent).unwrap();
+    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+    let built = Command::new(cargo)
+        .args(["build", "--locked", "-p", "ottospace-worker", "--target-dir"])
+        .arg(target)
+        .status()
+        .unwrap();
+    assert!(built.success(), "the worker built");
+    app.with_file_name("ottospace-worker")
+}
+
+/// The real `ottospace-worker` over loopback, as Bryan's laptop pairs: it shows a code, the user
+/// types it in the Machines pane (dots only), both compare digits, the worker's user allows, then
+/// Pair here. Its run then dials and says hello: online. Remove revokes it. Never the code or the
+/// digits in the state.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_machines_pane_pairs_a_real_worker_by_its_code_then_it_connects_and_is_removed() {
+    use std::process::Stdio;
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let settings = json!({"features": {"workers": true}, "workers": {"port": port}});
+    let home = user_folder("machines-pair", &settings.to_string());
+    let otto = Otto::launch_with("machines-pair", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
+    let wdir = support::temp(&format!("ottospace-e2e-w-{}", std::process::id()));
+    std::fs::create_dir_all(&wdir).unwrap();
+    let worker = |args: &[&str]| {
+        let mut c = Command::new(worker_bin());
+        c.args(args).env_clear().env("PATH", "/usr/bin:/bin").env("HOME", &wdir);
+        c.env("OTTOSPACE_HOME", wdir.join("home")).env("OTTOSPACE_E2E", "1");
+        c
+    };
+    otto.call(json!({"cmd": "section", "section": "machines", "as": "user"}));
+    assert_eq!(otto.drawn()["machines"]["listening"], false, "nothing paired or pairing: closed");
+    otto.user_click(at(otto.control("machines:add"), 0.5, 0.5));
+    assert_eq!(otto.drawn()["machines"]["pairing"], "code");
+    let addr = format!("127.0.0.1:{port}");
+    let mut pair = Killed(worker(&["pair", &addr]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap());
+    let mut lines = BufReader::new(pair.0.stdout.take().unwrap()).lines().map_while(Result::ok);
+    let code = lines.find_map(|l| l.strip_prefix("Pairing code: ").map(str::to_string)).unwrap();
+    // A client's keys type nothing into the field; the user's do.
+    let spelled: Vec<String> = code.chars().map(|c| c.to_ascii_lowercase().to_string()).collect();
+    otto.call(json!({"cmd": "key", "keys": spelled.join(" ")}));
+    assert_eq!(otto.drawn()["machines"]["typed"], 0);
+    otto.call(json!({"cmd": "key", "keys": spelled.join(" "), "as": "user"}));
+    let r = otto.call(json!({"cmd": "key", "keys": "enter", "as": "user"}));
+    assert!(
+        !r.to_string().contains(&code.replace('-', "")) && !r.to_string().contains(&code),
+        "the code never in the state"
+    );
+    assert_eq!(otto.drawn()["machines"]["listening"], true);
+    otto.wait_for("the digits to compare", |o| (o.drawn()["machines"]["pairing"] == "compare").then_some(()));
+    let digits = lines.find_map(|l| l.strip_prefix("Digits: ").map(|d| d[..6].to_string())).unwrap();
+    assert!(!otto.call(json!({"cmd": "state"})).to_string().contains(&digits), "the digits never in the state");
+    // No Pair before the worker's Allow; then the user's.
+    pair.0.stdin.as_mut().unwrap().write_all(b"y\n").unwrap();
+    otto.wait_for("the worker's allow", |o| (o.drawn()["machines"]["pairing"] == "allowed").then_some(()));
+    otto.user_click(at(otto.control("machines:pair"), 0.5, 0.5));
+    let r = otto.wait_for("paired", |o| {
+        let m = o.drawn()["machines"].clone();
+        (m["pairing"].is_null() && m["workers"].as_array()?.len() == 1).then_some(m)
+    });
+    assert_eq!(r["workers"][0]["state"], "reconnecting", "paired; not dialed yet");
+    assert!(pair.0.wait().unwrap().success(), "the worker's pair ends paired");
+    // Its run dials with its pinned key and says hello: online.
+    let run = Killed(worker(&["run"]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
+    otto.wait_for("online", |o| (o.drawn()["machines"]["workers"][0]["state"] == "online").then_some(()));
+    // Its load comes every few seconds; a click on its row shows its tasks (none), the user's alone.
+    let row = otto.wait_for("its load", |o| {
+        let w = o.drawn()["machines"]["workers"][0].clone();
+        (w["cpu"].is_u64() && w["memory"].is_u64()).then_some(w)
+    });
+    assert_eq!((&row["lease_left"], &row["open"], &row["tasks"]), (&Value::Null, &json!(false), &json!(0)));
+    otto.click(at(otto.control("machine:0"), 0.5, 0.5), 1);
+    assert_eq!(otto.drawn()["machines"]["workers"][0]["open"], false, "a client's click opens nothing");
+    otto.user_click(at(otto.control("machine:0"), 0.5, 0.5));
+    assert_eq!(otto.drawn()["machines"]["workers"][0]["open"], true);
+    // Its run gone: reconnecting, no lease with no job; back: online again.
+    drop(run);
+    otto.wait_for("lost", |o| (o.drawn()["machines"]["workers"][0]["state"] == "reconnecting").then_some(()));
+    assert_eq!(otto.drawn()["machines"]["workers"][0]["lease_left"], Value::Null);
+    let run = Killed(worker(&["run"]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
+    otto.wait_for("back", |o| (o.drawn()["machines"]["workers"][0]["state"] == "online").then_some(()));
+    // Remove: the worker is told and forgets this Mac; the list is empty, the port closed.
+    otto.user_click(at(otto.control("machine-remove:0"), 0.5, 0.5));
+    otto.wait_for("removed", |o| {
+        let m = o.drawn()["machines"].clone();
+        (m["workers"].as_array()?.is_empty() && m["listening"] == false).then_some(())
+    });
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let status = loop {
+        let out = worker(&["status"]).output().unwrap();
+        assert!(out.status.success(), "status ran: {}", String::from_utf8_lossy(&out.stderr));
+        let text = String::from_utf8_lossy(&out.stdout).to_string();
+        if !text.contains(&addr) || Instant::now() > deadline {
+            break text;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    };
+    assert!(!status.contains(&addr), "the worker forgot this Mac: {status}");
+    drop(run);
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
 }
 
 /// The History section (`history`): the listed repository's past sessions, Claude Code's and

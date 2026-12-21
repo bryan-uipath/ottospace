@@ -488,7 +488,8 @@ impl Gen<'_> {
             let runners = RunnerId::ALL.into_iter().filter(|_| self.rng.coin()).collect();
             let aliases: Vec<String> = (0..self.rng.below(3)).map(|_| self.name(REPOS)).collect();
             let (os, arch, policy_rev) = (self.os(), self.name(&["x86_64", "aarch64"]), self.rng.below(3) as u64);
-            WorkerSays::Hello { os, arch, runners, aliases, policy_rev }
+            let offline_limit = self.rng.pick(&[0, 1_000, 3_600_000]);
+            WorkerSays::Hello { os, arch, runners, aliases, policy_rev, offline_limit }
         } else {
             let (cpu, memory, at) = (self.rng.pick(&[0, 50, 100, 255]), self.rng.pick(&[0, 90]), self.time());
             let on_battery = self.rng.coin();
@@ -497,6 +498,19 @@ impl Gen<'_> {
     }
 
     /// A worker to pair: its name a plain one or any text, its id a paired one's now and then.
+    fn pair_step(&mut self) -> crate::workers::PairStep {
+        use crate::workers::{PairStep, Peer};
+        let peer = Peer { name: "atlas".into(), os: Os::Windows, arch: "x86_64".into(), policy: Vec::new() };
+        match self.rng.below(6) {
+            0 => PairStep::Waiting { closes: self.time() },
+            1 => PairStep::Mistyped { why: "typo".into() },
+            2 => PairStep::Compare { peer },
+            3 => PairStep::Allowed,
+            4 => PairStep::Paired { worker: self.worker() },
+            _ => PairStep::Failed { why: "gone".into() },
+        }
+    }
+
     fn worker(&mut self) -> Worker {
         let link = if self.rng.coin() { WorkerLink::Up } else { WorkerLink::Lost { since: self.time() } };
         let (id, name, os) = (self.worker_id(), self.name(&["atlas", "mini", "Atlas"]), self.os());
@@ -510,10 +524,11 @@ impl Gen<'_> {
             aliases: vec![],
             policy_rev: 0,
             vitals: None,
+            offline_limit: 0,
         };
-        if let WorkerSays::Hello { os, arch, runners, aliases, policy_rev } = self.said() {
-            (worker.os, worker.arch, worker.runners, worker.aliases, worker.policy_rev) =
-                (os, arch, runners, aliases, policy_rev);
+        if let WorkerSays::Hello { os, arch, runners, aliases, policy_rev, offline_limit } = self.said() {
+            (worker.os, worker.arch, worker.runners, worker.aliases, worker.policy_rev, worker.offline_limit) =
+                (os, arch, runners, aliases, policy_rev, offline_limit);
         }
         worker
     }
@@ -1904,6 +1919,12 @@ const MAKERS: &[Make] = &[
     |g| Action::WorkerRemove { worker: g.worker_id() },
     |g| Action::WorkerSaid { worker: g.worker_id(), said: g.said() },
     |g| Action::WorkerLost { worker: g.worker_id(), at: g.time() },
+    |_| Action::MachinesPair,
+    |g| Action::MachinesPairing { pair: g.pair_step() },
+    |_| Action::MachinesPairConfirm,
+    |_| Action::MachinesPairCancel,
+    |g| Action::MachineOpen { worker: g.worker_id() },
+    |g| Action::WorkersRestore { workers: (0..g.rng.below(3)).map(|_| g.worker()).collect() },
     |g| Action::TaskMachine { task: g.task(), machine: g.rng.coin().then(|| g.worker_id()) },
     |g| {
         let named: Vec<Option<String>> = g.m.tasks.list.iter().map(|t| t.project.clone()).collect();
@@ -4186,6 +4207,11 @@ fn check_workers(m: &Model) -> Result<(), String> {
         let twin = m.workers[..at].iter().any(|seen| seen.id == w.id || seen.name.eq_ignore_ascii_case(&w.name));
         ensure!(!twin, "worker {:?} ({}) is paired twice", w.id, w.name);
         ensure!(crate::compose::taggable('%', &w.name), "worker {:?}'s name {:?} is no `%` tag", w.id, w.name);
+    }
+    // A row open only for a worker listed, once.
+    for (at, id) in m.machines_open.iter().enumerate() {
+        ensure!(m.workers.iter().any(|w| w.id == *id), "worker {id:?}'s row open, not paired");
+        ensure!(!m.machines_open[..at].contains(id), "worker {id:?}'s row open twice");
     }
     Ok(())
 }
@@ -7675,6 +7701,18 @@ impl Run {
         // The effects: each names what is there, and after them the shell holds what the model does.
         for effect in &effects {
             match effect {
+                // A pairing's confirm, end, or a worker forgotten: the user's own act, or the flag off.
+                Effect::WorkerPairConfirm => {
+                    ensure!(origin == Origin::User, "{origin:?}'s {action:?} confirmed a pairing");
+                }
+                Effect::WorkerPairCancel => {
+                    let flag = matches!(action, Action::SetFeatures { .. });
+                    ensure!(origin == Origin::User || flag, "{origin:?}'s {action:?} ended a pairing");
+                }
+                Effect::WorkerForget(worker) => {
+                    let removed = matches!(action, Action::WorkerRemove { worker: w } if w == *worker);
+                    ensure!(origin == Origin::User && removed, "{origin:?}'s {action:?} forgot {worker:?}");
+                }
                 // Streams open for the transcript just started, close for one that was on.
                 Effect::ListenOpen { id, .. } => {
                     let on = m.listen.on.as_ref().map(|on| &on.id);
@@ -9458,6 +9496,7 @@ fn explore(bases: &'static [(&'static str, Setup)], sequences: u64, actions: usi
 /// (`ENUM_OF`). `UNKNOWN::` marks a variant in a field not listed there.
 fn code(sent: &Envelope) -> String {
     const STRUCTS: &[&str] = &[
+        "Peer",
         "SourceProfile",
         "Row",
         "Amount",
@@ -9574,6 +9613,7 @@ fn code(sent: &Envelope) -> String {
         ("dots", "Rect"),
         ("show", "Show"),
         ("step", "DayStep"),
+        ("pair", "crate::workers::PairStep"),
         ("failure", "Failure"),
         ("failed", "crate::cookie_import::Failure"),
         ("same_site", "crate::cookie_import::SameSite"),

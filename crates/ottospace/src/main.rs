@@ -203,6 +203,7 @@ mod week_focus;
 mod whisper;
 mod words;
 mod workbook;
+mod workers;
 mod worktree;
 mod zoom;
 use control::{Call, MouseAction, PaneKind, Request};
@@ -1487,6 +1488,8 @@ struct Workspace {
     routines: routines::Reader,
     /// Reads the skills folders while the Skills section is open.
     skills: skills::Reader,
+    /// Remote workers' listener and links (`workers` flag).
+    workers: workers::Link,
     /// Lists the listed repositories' sessions while the History section is open.
     history: history::Reader,
     /// Reads the workspace checkout's `git status` for the Changes section.
@@ -2145,6 +2148,7 @@ impl Workspace {
                         this.tick_projects(window, cx);
                         this.tick_routines(window, cx);
                         this.tick_skills(window, cx);
+                        this.tick_workers(window, cx);
                         this.tick_history(window, cx);
                         this.tick_changes(window, cx);
                         if ticks.every(60, 30) {
@@ -2422,6 +2426,7 @@ impl Workspace {
             projects: projects::Reader::new(),
             routines: routines::Reader::new(),
             skills: skills::Reader::new(),
+            workers: workers::Link::default(),
             history: history::Reader::new(),
             changes: changes::Reader::new(),
             pr_note: None,
@@ -3111,6 +3116,9 @@ impl Workspace {
                 Effect::WebLoad { pane, url } => self.web.load(*pane, url),
                 Effect::WebGo { pane, step, user } => self.web.go(*pane, *step, *user),
                 Effect::PageReload { pane } => self.page_reload(*pane),
+                Effect::WorkerPairConfirm => self.pair_confirm(window, cx),
+                Effect::WorkerPairCancel => self.pair_cancel(),
+                Effect::WorkerForget(worker) => self.forget_worker(*worker),
                 Effect::OpenWeb { url } => match std::env::var_os("OTTOSPACE_E2E") {
                     Some(_) => self.link_opens += 1,
                     None => drop(ottospace_mac::meeting::open_url(url)),
@@ -3131,6 +3139,12 @@ impl Workspace {
                 Effect::OpenReport { task, report } => {
                     let path = self.model.tasks.get(*task).and_then(|run| routines::report_path(run, *report));
                     let path = path.map(|path| path.to_string_lossy().into_owned());
+                    // A pane will open: in the run's own workspace, made if none, not the one on show.
+                    let pane =
+                        path.is_some() && (*report == ottospace_core::routines::Report::Markdown || self.web.running());
+                    if pane {
+                        users.push(Action::SpaceOpen { space: Owner::Task { id: *task } });
+                    }
                     match (path, report) {
                         (Some(path), ottospace_core::routines::Report::Markdown) => users.push(Action::OpenFile {
                             path,
@@ -4558,6 +4572,38 @@ impl Workspace {
                     let _ = reply.send(message);
                     continue;
                 }
+                Request::SessionSearch { query, limit } => {
+                    let Caller::Task(id) = self.caller(pass.as_ref()) else {
+                        let _ = reply.send(control::error("session_search requires a live task pass"));
+                        continue;
+                    };
+                    let task = self.model.tasks.get(id);
+                    let (Some(dir), Some(dirs)) = (task.and_then(|t| t.dir()).cloned(), config::session_dirs()) else {
+                        let _ = reply.send(control::error("no repository or no session reading: nothing to search"));
+                        continue;
+                    };
+                    // Its own sessions (adopted, and each its agents ran): never a hit of its own words.
+                    let own = task.into_iter().flat_map(|t| {
+                        let work = t.work.iter().map(|w| (w.runner.as_str(), w.session.as_str()));
+                        t.session.iter().map(|link| (link.runner.as_str(), link.id.as_str())).chain(work)
+                    });
+                    let skip: Vec<_> = own
+                        .filter_map(|(runner, id)| {
+                            Some((ottospace_core::runner::RunnerId::named(runner)?, id.to_string()))
+                        })
+                        .collect();
+                    // One at a time, off the UI thread: a search may read hundreds of megabytes.
+                    static SEARCHING: AtomicBool = AtomicBool::new(false);
+                    if SEARCHING.swap(true, Relaxed) {
+                        let _ = reply.send(control::error("session_search: another search is running; ask again"));
+                        continue;
+                    }
+                    std::thread::spawn(move || {
+                        let _ = reply.send(session_search(&dir, &dirs, &query, limit, &skip));
+                        SEARCHING.store(false, Relaxed);
+                    });
+                    continue;
+                }
                 Request::TaskBrief { id, tab } => {
                     let caller = self.caller(pass.as_ref());
                     let _ = reply.send(self.serve_brief(id, caller, tab));
@@ -5944,6 +5990,7 @@ impl Workspace {
             // The Skills section (`skills`): `on` while there is a home, `workspace` while the
             // workspace has a folder, and each row's runner, scope, `linked`, `broken` and rect.
             "skills_bar": self.skills_bar(),
+            "machines": self.machines_state(),
             // The History section (`history`): `on` while sessions are read, and each row's runner,
             // `last_activity`, `titled` and rect. Never a title, model or path.
             "history_bar": self.history_bar(),
@@ -6895,6 +6942,15 @@ impl Workspace {
             return;
         }
         self.row_menu_spent = false;
+        // The pairing code's field, while the Machines section shows it.
+        let plain = !(key.modifiers.platform || key.modifiers.control || key.modifiers.alt);
+        let paste = key.modifiers.platform && !key.modifiers.control && !key.modifiers.alt && key.key == "v";
+        let pair_key = if paste { Some("paste") } else { plain.then_some(key.key.as_str()) };
+        if let Some(pair_key) = pair_key
+            && self.pair_code_key(pair_key, key.key_char.as_deref(), window, cx)
+        {
+            return cx.stop_propagation();
+        }
         // While dictating, Esc drops the words and goes no further; hands-free, ↵ keeps them, and
         // never reaches the box or the shell under them.
         // A ↵ the card took, held: its repeats reach nothing (a red one's second ↵, then the shell).
@@ -12772,6 +12828,44 @@ fn ctl(args: &[String]) -> ! {
     // Exit 0 only when the app accepted the request, so scripts can test the result.
     let ok = serde_json::from_str::<serde_json::Value>(&reply).is_ok_and(|v| v["ok"] == true);
     std::process::exit(if ok { 0 } else { 1 });
+}
+
+/// `session_search`'s reply: the repository of `dir`'s sessions searched, its excerpts untrusted.
+fn session_search(
+    dir: &str,
+    dirs: &ottospace_sessions::ConfigDirs,
+    query: &str,
+    limit: Option<usize>,
+    skip: &[(ottospace_core::runner::RunnerId, String)],
+) -> String {
+    use ottospace_sessions::search;
+    let readers = ottospace_sessions::readers(dirs);
+    let readers: Vec<_> = readers.iter().map(|reader| reader.as_ref()).collect();
+    let home = PathBuf::from(config::user_home());
+    let found = search::dirs_of(Path::new(dir), Some(&home))
+        .and_then(|checkouts| search::search(&readers, &checkouts, query, limit.unwrap_or(search::DEFAULT_HITS), skip));
+    let found = match found {
+        Ok(found) => found,
+        Err(err) => return control::error(&format!("session_search: {err}")),
+    };
+    let hits: Vec<serde_json::Value> = (found.hits.iter())
+        .map(|hit| {
+            serde_json::json!({
+                "runner": hit.runner.name(), "session": hit.session, "cwd": hit.cwd, "title": hit.title,
+                "started": hit.started, "at": hit.at, "from": hit.from, "excerpt": hit.excerpt, "score": hit.score,
+            })
+        })
+        .collect();
+    serde_json::json!({
+        "ok": true,
+        "untrusted": true,
+        "warning": search::WARNING,
+        "hits": hits,
+        "sessions": found.sessions,
+        "searched": found.searched,
+        "cut": found.cut,
+    })
+    .to_string()
 }
 
 /// `ottospace sessions [dir]`: the agent sessions of the directory's repository, worktrees included,

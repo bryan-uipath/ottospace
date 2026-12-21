@@ -72,6 +72,8 @@ import type {
   Handoff,
   HandoffReply,
   HandoffSeen,
+  SessionHit,
+  SessionSearchReply,
   TaskHandoffReply,
   Filed,
   FiledRow,
@@ -163,6 +165,7 @@ import type {
   CityKinds,
   CityChanges,
   ChangeCounts,
+  ChangeDot,
   ChangeSpot,
   ChangeStatus,
   CityName,
@@ -215,6 +218,8 @@ import type {
   ProjectRow,
   RoutinesBar,
   SkillsBar,
+  Machines,
+  MachineRow,
   HistoryBar,
   HistoryUsage,
   HistoryRow,
@@ -1291,6 +1296,35 @@ export function taskHandoffReply(value: unknown): TaskHandoffReply {
   return { ok: true, handoff: handoffSeen(fields(value, "reply").handoff, "handoff") };
 }
 
+function sessionHit(value: unknown, at: string): SessionHit {
+  const o = fields(value, at);
+  const from = str(o.from, `${at}.from`);
+  if (from !== "user" && from !== "agent") throw wrong(`${at}.from`, "user or agent", from);
+  return {
+    runner: str(o.runner, `${at}.runner`),
+    session: str(o.session, `${at}.session`),
+    cwd: str(o.cwd, `${at}.cwd`),
+    title: orNull(str)(o.title, `${at}.title`),
+    started: orNull(num)(o.started, `${at}.started`),
+    at: num(o.at, `${at}.at`),
+    from,
+    excerpt: str(o.excerpt, `${at}.excerpt`),
+    score: num(o.score, `${at}.score`),
+  };
+}
+
+export function sessionSearchReply(value: unknown): SessionSearchReply {
+  const o = fields(value, "reply");
+  return {
+    ok: true,
+    ...labelled(o, "reply"),
+    hits: list(sessionHit)(o.hits, "hits"),
+    sessions: num(o.sessions, "sessions"),
+    searched: num(o.searched, "searched"),
+    cut: bool(o.cut, "cut"),
+  };
+}
+
 export function handoffReply(value: unknown): HandoffReply {
   const o = fields(value, "reply");
   const handoff = orNull((v: unknown, at: string): Captured<Handoff> => {
@@ -2291,6 +2325,32 @@ function routineRow(value: unknown, at: string): RoutineRow {
   };
 }
 
+const PAIRING_STEPS = ["code", "mistyped", "waiting", "compare", "allowed", "confirmed", "failed"] as const;
+const MACHINE_STATES = ["online", "busy", "reconnecting", "offline"] as const;
+
+function machines(value: unknown, at: string): Machines {
+  const o = fields(value, at);
+  return {
+    listening: bool(o.listening, `${at}.listening`),
+    pairing: orNull(oneOf(PAIRING_STEPS, "a pairing step"))(o.pairing, `${at}.pairing`),
+    typed: num(o.typed, `${at}.typed`),
+    workers: list(machineRow)(o.workers, `${at}.workers`),
+  };
+}
+
+function machineRow(value: unknown, at: string): MachineRow {
+  const o = fields(value, at);
+  return {
+    name: str(o.name, `${at}.name`),
+    state: oneOf(MACHINE_STATES, "a worker's state")(o.state, `${at}.state`),
+    cpu: orNull(num)(o.cpu, `${at}.cpu`),
+    memory: orNull(num)(o.memory, `${at}.memory`),
+    lease_left: orNull(num)(o.lease_left, `${at}.lease_left`),
+    open: bool(o.open, `${at}.open`),
+    tasks: num(o.tasks, `${at}.tasks`),
+  };
+}
+
 function skillsBar(value: unknown, at: string): SkillsBar {
   const o = fields(value, at);
   return {
@@ -2542,7 +2602,7 @@ function paletteFeature(value: unknown, at: string): PaletteFeature {
 
 function feature(value: unknown, at: string): Feature {
   if (value === "pane_tabs") return value;
-  if (value === "side_questions" || value === "whisper" || value === "cookie_import" || value === "desktop_tools" || value === "editor" || value === "workers") return value;
+  if (value === "side_questions" || value === "whisper" || value === "cookie_import" || value === "desktop_tools" || value === "editor" || value === "workers" || value === "change_dots") return value;
   throw wrong(at, "a feature", value);
 }
 
@@ -3557,10 +3617,16 @@ function cityChanges(value: unknown, at: string): CityChanges {
     const s = fields(value, at);
     return { kind: oneOf(CHANGE_STATUSES, "a change")(s.kind, `${at}.kind`), at: point(s.at, `${at}.at`) };
   };
+  const dot = (value: unknown, at: string): ChangeDot => {
+    const d = fields(value, at);
+    return { ...spot(value, at), files: num(d.files, `${at}.files`) };
+  };
   return {
     listed: changeCounts(o.listed, `${at}.listed`),
     lit: changeCounts(o.lit, `${at}.lit`),
     glows: num(o.glows, `${at}.glows`),
+    dots: list(dot)(o.dots, `${at}.dots`),
+    pins: num(o.pins, `${at}.pins`),
     spots: list(spot)(o.spots, `${at}.spots`),
     cursor: orNull(segment)(o.cursor, `${at}.cursor`),
   };
@@ -3720,6 +3786,7 @@ export function snapshot(value: unknown): Snapshot {
     projects_bar: projectsBar(o.projects_bar, "projects_bar"),
     routines_bar: routinesBar(o.routines_bar, "routines_bar"),
     skills_bar: skillsBar(o.skills_bar, "skills_bar"),
+    machines: machines(o.machines, "machines"),
     history_bar: historyBar(o.history_bar, "history_bar"),
     history_usage: orNull(historyUsage)(o.history_usage, "history_usage"),
     agents_bar: agentsBar(o.agents_bar, "agents_bar"),
