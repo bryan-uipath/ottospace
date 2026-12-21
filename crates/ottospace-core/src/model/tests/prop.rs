@@ -75,9 +75,27 @@ const VIEWER_KEYS: &[&str] = &[
     "j", "k", "g", "G", "0", "1", "9", "escape", "ctrl-d", "ctrl-u", "space", "ctrl-g", "x", "]", "[", "c", "f", "V",
     "d", "n",
 ];
-/// The editor's caret keys in a viewer (`editor`).
-const CARET_KEYS: &[&str] =
-    &["left", "up", "down", "cmd-a", "shift-right", "alt-left", "shift-alt-right", "cmd-shift-down"];
+/// The editor's caret and editing keys in a viewer (`editor`).
+const CARET_KEYS: &[&str] = &[
+    "left",
+    "up",
+    "down",
+    "cmd-a",
+    "shift-right",
+    "alt-left",
+    "shift-alt-right",
+    "cmd-shift-down",
+    "backspace",
+    "alt-backspace",
+    "cmd-backspace",
+    "delete",
+    "enter",
+    "tab",
+    "cmd-x",
+    "cmd-z",
+    "cmd-shift-z",
+    "cmd-s",
+];
 /// A viewer's text (`editor`): empty, lines with a missing last break, `\r\n`, clusters.
 const VIEWER_TEXTS: &[&str] = &["", "fn main() {\n    let x = 1;\n}\n", "a\r\nb\r\n\r\nc", "e\u{301} 👍🏽 x\n\ny"];
 const CONTROLS: &[&str] = &[
@@ -2219,8 +2237,39 @@ const MAKERS: &[Make] = &[
             _ => g.file_path(),
         };
         let text = std::sync::Arc::from(g.rng.pick(VIEWER_TEXTS));
-        Action::ViewerText { pane: g.file_pane(), path, text }
+        let stamp = g.rng.coin().then(|| [g.rng.below(3) as u64, 0, 0]);
+        Action::ViewerText { pane: g.file_pane(), path, text, stamp }
     },
+    |g| {
+        use crate::caret::Input;
+        let text = g.rng.pick(&["x", "é", "\n", "\r\n", "e\u{301}", "👍🏽", ""]).to_string();
+        let input = match g.rng.below(4) {
+            0 => Input::Unmark,
+            1 => Input::Paste { text },
+            _ => {
+                let over = g.rng.coin().then(|| [g.rng.below(40), g.rng.below(40)]);
+                Input::Type { text, over, mark: g.rng.coin() }
+            }
+        };
+        Action::ViewerInput { input, at: g.rng.below(5000) as u64 }
+    },
+    |g| {
+        use crate::caret::Saved;
+        let stamp = g.rng.coin().then(|| [g.rng.below(3) as u64, 1, 0]);
+        let saved = match g.rng.below(4) {
+            0 => Saved::Written { stamp },
+            1 => Saved::Changed { stamp },
+            2 => Saved::Displaced { theirs: std::sync::Arc::from(g.rng.pick(VIEWER_TEXTS)), stamp },
+            _ => Saved::Failed { why: "made-up".into() },
+        };
+        Action::ViewerSaved { pane: g.file_pane(), revision: g.rng.below(12) as u64, saved }
+    },
+    |g| {
+        use crate::caret::Choice;
+        let choice = g.rng.pick(&[Choice::Mine, Choice::Theirs, Choice::Diff]);
+        Action::ViewerConflict { pane: g.file_pane(), choice }
+    },
+    |g| Action::ViewerComment { pane: g.file_pane(), line: g.rng.below(6) as u32 },
     |g| {
         use crate::caret::Pointer;
         let pointer = match g.rng.below(4) {
@@ -5283,7 +5332,15 @@ fn check_viewers(m: &Model) -> Result<(), String> {
             for end in [c.anchor, c.head] {
                 ensure!(b.snap(end) == end, "viewer {id}'s caret at {end}, no boundary of {:?}", b.text());
             }
+            ensure!(
+                c.marked.as_ref().is_none_or(|r| r.start <= r.end && r.end <= b.text().len()),
+                "viewer {id} marks {:?} past its text",
+                c.marked
+            );
         }
+        // The dot says unsaved, and a conflict asks only of a text.
+        ensure!(view.dirty == m.viewer_dirty(*id), "viewer {id} dirty {}, its text says otherwise", view.dirty);
+        ensure!(view.conflict.is_none() || buffer.is_some(), "viewer {id} asks with no text");
         // A zoom only of a picture, within its bounds; a pan only of a zoomed one, finite and bounded.
         use crate::viewer::{MAX_PAN, MAX_ZOOM, MIN_ZOOM};
         ensure!(view.zoom.is_none_or(|z| (MIN_ZOOM..=MAX_ZOOM).contains(&z)), "viewer {id} zoomed to {:?}", view.zoom);
@@ -7710,6 +7767,14 @@ impl Run {
                     let drawn = m.viewers.get(pane).is_some_and(crate::viewer::Viewer::selectable);
                     ensure!(drawn && !m.viewer_comments(*pane).is_empty(), "{action:?} anchors comments in {pane}");
                 }
+                // A file is written by the user's ⌘S or Keep mine alone, its viewer's, of its text as it is.
+                Effect::SaveFile { pane, path, text, .. } => {
+                    let asked = matches!(&action, Action::ViewerKey { key } if key == "cmd-s")
+                        || matches!(&action, Action::ViewerConflict { choice: crate::caret::Choice::Mine, .. });
+                    let shows = m.pane(*pane).is_some_and(|p| p.kind == Kind::File { path: path.clone() });
+                    let same = m.viewer_buffer(*pane).is_some_and(|b| b.text() == &**text);
+                    ensure!(user && asked && shows && same, "{origin:?}'s {action:?} wrote {path:?}");
+                }
                 Effect::ViewFile { pane } => {
                     let file = m.pane(*pane).is_some_and(|p| matches!(p.kind, Kind::File { .. }));
                     ensure!(file && m.viewer(*pane).is_some(), "{action:?} reads a file into pane {pane}, no viewer");
@@ -9336,6 +9401,9 @@ fn code(sent: &Envelope) -> String {
         ("why", "crate::listen::Ended"),
         ("read", "crate::viewer::Read"),
         ("pointer", "crate::caret::Pointer"),
+        ("input", "crate::caret::Input"),
+        ("saved", "crate::caret::Saved"),
+        ("choice", "crate::caret::Choice"),
         ("report", "Report"),
         ("page", "crate::model::web::Page"),
         ("end", "RendererEnd"),

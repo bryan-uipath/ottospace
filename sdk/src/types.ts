@@ -416,6 +416,10 @@ export interface Viewer {
   cursor?: number;
   /** The editor's selection, while not empty: `[anchor, head]`, bytes. */
   selection?: [number, number];
+  /** Unsaved changes (`editor`). */
+  dirty?: boolean;
+  /** The file changed on disk under unsaved changes (`editor`): the foot asks. */
+  conflict?: "changed" | "displaced";
 }
 
 /** A comment on a viewer's rows (`diff_comments`), its workspace's. Never its words or file. */
@@ -514,6 +518,10 @@ export interface ViewerDrawn {
   /** A test run's, with the editor's caret (`editor`): where the caret is drawn (null while the viewer has no keyboard), and its lines. */
   caret_rect?: Rect | null;
   lines_rect?: Rect;
+  /** A test run's (`editor`, `diff_comments`): the gutter's + on the caret's line. */
+  plus_rect?: Rect | null;
+  /** A test run's (`editor`): the conflict foot's buttons, while it shows. */
+  conflict_rects?: { mine: Rect | null; theirs: Rect | null; diff: Rect | null } | null;
   /** A test run's: where the focused viewer's comment tray draws Send, × and Undo (`diff_comments`); null elsewhere. */
   tray?: { send: Rect | null; discard: Rect | null; undo: Rect | null } | null;
   /** A diff's rows, hunks and lines added and removed, never a line. */

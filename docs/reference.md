@@ -1325,8 +1325,18 @@ else the first pane there showing a file or page. An agent's several summaries s
 - **Caret** (`editor` flag, code and text, not markdown drawn or a diff): a click places it, a
   drag selects, ⇧-click extends, a double-click selects a word, a triple-click a line. ←→ a
   character, ↑↓ a line, ⌥ a word, ⌘ the line's or the file's ends; ⇧ extends. ⌘A selects all, ⌘C
-  copies, Esc clears. The view follows it; `j`/`k` still scroll. The state has `cursor` and
-  `selection` (byte offsets), never the text.
+  copies, Esc clears. The view follows it. The state has `cursor` and `selection` (byte offsets),
+  never the text.
+- **Editing** (`editor`): letters type at the caret (also an input method's), ↵ a new line (the
+  file's own ending, its indent), ⇥ its indent, ⌫ / ⌦ (⌥ a word, ⌘ to the line's start or end), ⌘V
+  pastes, ⌘X cuts, ⌘Z undoes, ⇧⌘Z redoes (a run of typing is one step; a second's pause, a move,
+  a paste or a cut starts another). ● after its name: unsaved. ⌘S saves: through a symlink to its
+  file, its mode kept, the file replaced whole. Only yours: a socket client's keys edit nothing.
+  Changed on disk while clean, it reads again, the caret kept; while unsaved, a foot asks: **Keep
+  mine** (saves over it), **Take theirs** (drops yours; ⌘Z brings them back), **Show diff** (the
+  file against its last commit). ⌘S saves nothing while it asks. Closing it, quitting, Done or a
+  workspace's × asks first; closing its tab keeps it and shows it. ⌃G with unsaved changes says to save first. + in the gutter
+  comments on the caret's lines (letters type instead of `V`, `c`).
 - ⌃G or **Edit** in its header: your editor (`$VISUAL`, else `$EDITOR`, else `vi`) on the file in a
   terminal beside it. Not on a picture.
 - Links in it open only on your click: a web page in the browser; a file in the file's folder is
@@ -1804,7 +1814,7 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `curtain` | Preview | on | The Curtain: Dims every display, blurred, and keeps the Mac awake and unlocked while you are away; Touch ID or your password lifts it. Not a lock: Force Quit still gets past it (design: docs/ai/curtain/proposals.md) |
 | `native_editing` | Experimental | off | Native editing: Draw the New Task text field in the app while Chromium draws the surrounding controls |
 | `web_devtools` | Experimental | off | Web DevTools for agents: A task's agent reads a web pane's console errors and warnings at See and act (design: docs/ai/web-agent-tools.md) |
-| `editor` | Experimental | off | Editor: File viewers of code and text get a caret and a selection: click, drag, shift-click or double-click selects, arrows move (with Option by words, with Command to the line's or the file's ends; Shift extends), Command-A selects all and Command-C copies. Read only for now (design: docs/ai/editor/plan.md) |
+| `editor` | Experimental | off | Editor: File viewers of code and text are editable: click, drag, shift-click or double-click selects, arrows move (with Option by words, with Command to the line's or the file's ends; Shift extends), typing inserts, Command-Z undoes, Command-S saves; a dot in the title marks unsaved changes, and a change on disk under them asks (design: docs/ai/editor/plan.md) |
 
 - Agents: the section (after Tasks) lists the worker (`default_agent`),
   the dispatcher (`dispatcher.md`, else the briefer: a remote device's say, dictation's commands), the

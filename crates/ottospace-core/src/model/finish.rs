@@ -365,6 +365,7 @@ impl Model {
             super::Running { pane: *pane, program: Some(name), background: false }
         });
         running.extend(unsaved.collect::<Vec<_>>());
+        running.extend(self.unsaved_rows(&panes));
         let live = self.tasks.live(id).is_some_and(|t| t.state != State::Done);
         (live && self.done_closes(id) && !running.is_empty()).then_some(running)
     }

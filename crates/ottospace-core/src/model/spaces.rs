@@ -660,6 +660,7 @@ impl Model {
             .flatten()
             .collect();
         running.retain(|r| panes.contains(&r.pane));
+        running.extend(self.unsaved_rows(&panes));
         if running.is_empty() {
             return self.hide_space(place, effects);
         }
