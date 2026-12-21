@@ -21530,7 +21530,6 @@ fn a_task_agents_pass_finds_its_task_until_it_ends() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_tasks_session_search_finds_both_runners_in_its_repository_alone() {
-    const OWN: &str = "8f14e45f-ceea-467f-a8d3-0242ac130003";
     let (root, record, env) = native_setup("session-search", &[], &[("FAKE_SAY_PASS", "1")]);
     let (sessions, home) = (root.join("sessions"), root.join("home"));
     // Runners record the resolved path (`/private/var/..`).
@@ -21571,8 +21570,6 @@ fn a_tasks_session_search_finds_both_runners_in_its_repository_alone() {
     claude(&app, "aaaaaaaa-0000-4000-8000-000000000001", "Why does the zebracorn login fail?");
     claude(&other, "aaaaaaaa-0000-4000-8000-000000000002", "zebracorn login elsewhere");
     codex(&app, "bbbbbbbb-0000-4000-8000-000000000001", "Find the zebracorn login bug");
-    // The task's own session: the id the stand-in agent says it runs.
-    claude(&app, OWN, "zebracorn login: my own prompt");
     codex(&other, "bbbbbbbb-0000-4000-8000-000000000002", "zebracorn login elsewhere");
     let settings = json!({ "repos": repos_in(&root.join("repos")), "conversation_view": "native",
         "session_dirs": {"claude": [sessions.join("claude")], "codex": sessions.join("codex")} });
@@ -21586,12 +21583,12 @@ fn a_tasks_session_search_finds_both_runners_in_its_repository_alone() {
     let pass = otto.wait_for("its pass", |_| {
         std::fs::read_to_string(&file).ok().filter(|t| t.ends_with('\n')).map(|t| t.trim().to_string())
     });
-    // Its reply (the line with the pass) is in: its session is known.
-    otto.wait_for("its reply", |o| {
-        let entries =
-            o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"]["transcript"]["entries"].clone();
-        entries.as_array().is_some_and(|e| !e.is_empty()).then_some(())
+    // The task's own session: the id ottospace started its agent with, written as its runner would.
+    let own = otto.wait_for("its session", |o| {
+        let task = o.call(json!({"cmd": "state"}))["tasks"]["list"][0].clone();
+        task["session"]["id"].as_str().map(str::to_string)
     });
+    claude(&app, &own, "zebracorn login: my own prompt");
     let ask = json!({"cmd": "session_search", "query": "zebracorn login", "limit": 20});
     let none = otto.raw(&ask.to_string());
     assert_eq!(none["ok"], false, "no pass: {none}");
@@ -21604,7 +21601,7 @@ fn a_tasks_session_search_finds_both_runners_in_its_repository_alone() {
     assert!(ids.contains(&"aaaaaaaa-0000-4000-8000-000000000001"), "{found}");
     assert!(ids.contains(&"bbbbbbbb-0000-4000-8000-000000000001"), "{found}");
     assert!(!ids.iter().any(|id| id.ends_with("000000000002")), "another repository's: {found}");
-    assert!(!ids.contains(&OWN), "its own session: {found}");
+    assert!(!ids.contains(&own.as_str()), "its own session: {found}");
     for hit in hits {
         assert_eq!(hit["cwd"], json!(app), "{hit}");
         let excerpt = hit["excerpt"].as_str().unwrap();
