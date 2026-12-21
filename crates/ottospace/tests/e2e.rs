@@ -26023,6 +26023,69 @@ fn a_viewer_types_undoes_and_saves_its_file() {
     assert!(otto.call(json!({"cmd": "state"}))["state"]["confirm"].is_object(), "closed unasked");
 }
 
+/// One file in two viewers (`editor`), one through a link: typed in one, the other's text and dot
+/// follow at once, its caret shifted; saved from the other, both clean. Closing one of them asks
+/// nothing; the last asks.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn two_viewers_on_one_file_share_its_text_and_save() {
+    let dir = support::temp(&format!("ottospace-e2e-viewer-shared-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let real = dir.join("real.rs");
+    let link = dir.join("link.rs");
+    std::fs::write(&real, "one\ntwo\n").unwrap();
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    let home = dir.join("home");
+    let otto = Otto::launch_with(
+        "viewer-shared",
+        &[("OTTOSPACE_FEATURES", "editor"), ("OTTOSPACE_HOME", home.to_str().unwrap())],
+    );
+    otto.call(json!({"cmd": "split"}));
+    otto.call(json!({"cmd": "open_file", "path": real.to_str().unwrap()}));
+    otto.call(json!({"cmd": "open_file", "path": link.to_str().unwrap()}));
+    let carets = |state: &Value| -> Vec<u64> {
+        let viewers = state["state"]["viewers"].as_object().cloned().unwrap_or_default();
+        viewers.iter().filter(|(_, v)| v["cursor"].is_u64()).filter_map(|(id, _)| id.parse().ok()).collect()
+    };
+    let ids = otto.wait_for("two viewers with carets", |o| {
+        let ids = carets(&o.call(json!({"cmd": "state"})));
+        (ids.len() == 2).then_some(ids)
+    });
+    // The link's opened last, and has the keyboard.
+    let (a, b) = (ids[0], ids[1]);
+    assert_eq!(view(&otto.user_key("down"), b)["cursor"], 4);
+    otto.call(json!({"cmd": "focus", "pane": a}));
+    let reply = otto.user_key("z e r o enter");
+    assert_eq!((&view(&reply, a)["cursor"], &view(&reply, b)["cursor"]), (&json!(5), &json!(9)), "b's caret shifted");
+    assert_eq!((&view(&reply, a)["dirty"], &view(&reply, b)["dirty"]), (&json!(true), &json!(true)));
+    let title =
+        |o: &Otto, pane: u64| o.call(json!({"cmd": "state"}))["titles"][pane.to_string()].as_str().map(String::from);
+    assert_eq!((title(&otto, a).as_deref(), title(&otto, b).as_deref()), (Some("real.rs ●"), Some("link.rs ●")));
+    // B has A's text; B's ⌘S writes it through the link, and both are clean.
+    otto.call(json!({"cmd": "focus", "pane": b}));
+    otto.user_key("cmd-a");
+    assert_eq!(otto.user_key("cmd-c")["copied"], "zero\none\ntwo\n");
+    otto.user_key("cmd-s");
+    otto.wait_for("saved", |o| {
+        let state = o.call(json!({"cmd": "state"}));
+        (view(&state, a)["dirty"].is_null() && view(&state, b)["dirty"].is_null()).then_some(())
+    });
+    assert_eq!(std::fs::read_to_string(&real).unwrap(), "zero\none\ntwo\n");
+    assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink(), "the link replaced");
+    // Typed again: closing B asks nothing, A keeps it; closing A asks.
+    otto.user_key("cmd-down q");
+    otto.user_key("cmd-w");
+    let state = otto.wait_for("b closed", |o| {
+        let state = o.call(json!({"cmd": "state"}));
+        view(&state, b).is_null().then_some(state)
+    });
+    assert!(state["state"]["confirm"].is_null(), "closing one of two asked");
+    assert_eq!(view(&state, a)["dirty"], true);
+    otto.call(json!({"cmd": "focus", "pane": a}));
+    otto.user_key("cmd-w");
+    assert!(otto.call(json!({"cmd": "state"}))["state"]["confirm"].is_object(), "the last closed unasked");
+}
+
 /// Diff comments' tray: × discards them all and Undo brings them back; ⌘↵ with no agent puts them
 /// in the new-task box, as one message, and the tray empties.
 #[test]

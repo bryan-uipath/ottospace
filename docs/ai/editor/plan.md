@@ -10,6 +10,12 @@ read and posted, with back-and-forth navigation.
 
 - **The owner, 2026-12-20:** reverses `review/plan.md`'s "Nothing posted to GitHub" (2026-11-25).
   PR review threads are read inline, and in time posted from ottospace.
+- **The owner, 2026-12-20:** a hard-linked file is written in place (every name keeps the change),
+  not swapped.
+- **The owner, 2026-12-20:** one buffer per file, keyed by its real path, shared by every pane on
+  it (PR 3b, `editor/shared`); PR 3 kept one per pane.
+- **The owner, 2026-12-20:** three-way merge of unsaved text with an agent's write is deferred;
+  the conflict foot (Keep mine / Take theirs / Show diff) stands.
 
 ## Proposed (owner to confirm)
 
