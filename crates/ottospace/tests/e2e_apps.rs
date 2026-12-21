@@ -1138,11 +1138,11 @@ fn a_refused_size_is_named_in_the_pane_header_and_fit_gives_the_window_room() {
     }
     wait("its hint", &|| hinted().then_some(cut));
     let inner = ratio(&["split", "b", "split", "ratio"]);
-    otto.call(json!({"cmd": "new_tab"}));
-    assert_eq!(state()["state"]["active"], 1);
+    // Its workspace in the background: Home on show.
+    assert!(otto.call(json!({"cmd": "open_space", "space": {"kind": "home"}}))["home"].is_object());
     otto.call(json!({"cmd": "fit", "pane": 3}));
-    assert_eq!(state()["state"]["active"], 1, "its tab stays in the background");
-    otto.call(json!({"cmd": "select_tab", "index": 0}));
+    assert!(state()["home"].is_object(), "its workspace stays in the background");
+    otto.call(json!({"cmd": "select_space", "index": 0}));
     assert!(ratio(&["split", "b", "split", "ratio"]).as_f64() < inner.as_f64(), "the split moved: was {inner}");
     wait("pane 3 to have its window's width again", &|| pane(3).filter(|b| close(b[2], min_width)));
 }
@@ -1351,7 +1351,7 @@ fn a_hosted_window_is_captured_with_the_part_of_its_tree_under_the_circle() {
 
     // The window takes a title the rules say to leave alone: it is not captured again. (Back to
     // the pane's space: the workspace made for the app.)
-    key("cmd-ctrl-1");
+    otto.call(json!({"cmd": "select_space", "index": 0}));
     canary.call(json!({"cmd": "retitle", "index": 0, "title": "Private notes"}));
     let refused = wait_for("the capture to be refused", || {
         let mut stream = UnixStream::connect(&otto.socket).ok()?;

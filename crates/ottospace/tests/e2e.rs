@@ -23589,9 +23589,15 @@ fn a_hidden_task_keeps_its_panes_and_its_row_brings_it_back() {
     otto.call(json!({"cmd": "task_new", "line": "fix the login loop"}));
     otto.call(json!({"cmd": "task_new", "line": "plan the week"}));
     otto.call(json!({"cmd": "open_space", "space": {"kind": "task", "id": 1}}));
-    otto.call(json!({"cmd": "split"}));
+    let mine = otto.call(json!({"cmd": "split"}))["state"]["focused"].clone();
+    // The task's workspace on show holds its terminal (shown, or a tab behind its conversation).
+    let holds = |r: &Value| {
+        let active = r["state"]["active"].as_u64().unwrap_or_default() as usize;
+        r["tab_panes"][active].as_array().is_some_and(|panes| panes.contains(&mine))
+    };
     otto.call(json!({"cmd": "open_space", "space": {"kind": "task", "id": 2}}));
     let before = otto.call(json!({"cmd": "open_space", "space": {"kind": "task", "id": 1}}));
+    assert!(holds(&before), "{}", before["tab_panes"]);
     let row = |reply: &Value| -> Vec<(Value, Value)> {
         let spaces = reply["spaces"].as_array().unwrap();
         spaces.iter().map(|s| (s["hidden"].clone(), s["selected"].clone())).collect()
@@ -23609,7 +23615,7 @@ fn a_hidden_task_keeps_its_panes_and_its_row_brings_it_back() {
     otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     let back = otto.user_click(at(otto.control("task:1"), 0.3, 0.3));
     assert_eq!(row(&back), [off.clone(), on, off]);
-    assert!(pane_ids(&back).contains(&2), "{}", back["state"]["layout"]);
+    assert!(holds(&back), "{}", back["tab_panes"]);
 }
 
 #[test]
@@ -23987,8 +23993,7 @@ fn plus(otto: &Otto) -> Value {
 
 /// The user's ⌘T on Welcome, a new workspace.
 fn new_workspace_from_home(otto: &Otto) -> Value {
-    go_home(otto);
-    let reply = otto.user_key("cmd-t");
+    let reply = plus(otto);
     // The box its empty tab opened put aside: the next key is the test's.
     otto.user_key("escape");
     reply
@@ -29797,6 +29802,38 @@ fn filed_decisions_are_sorted_one_key_each_by_the_user_alone() {
     );
     assert_eq!(done["filed"]["to_sort"], 0);
     assert_eq!(otto.user_key("escape")["state"]["decisions"], Value::Null);
+}
+
+/// Zoomed out (`zoom_out`, slice 2): the user's drag of the tile places it (Tidy offered, shown
+/// only then); it stays placed when the overview opens again; Tidy (T) puts it back on the grid. A
+/// client's drag places nothing, and a click still goes in.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn zoomed_out_a_dragged_tile_stays_placed_and_tidy_puts_it_back() {
+    for size in ["1024x674", "1400x900"] {
+        let env = [("OTTOSPACE_REDUCE_MOTION", "1"), ("OTTOSPACE_E2E_WINDOW", size)];
+        let otto = Otto::launch_with(&format!("place-{size}"), &env);
+        let state = otto.call(json!({"cmd": "split"}));
+        let tab = state["state"]["tabs"][state["state"]["active"].as_u64().unwrap() as usize]["id"].to_string();
+        otto.user_key("cmd-|");
+        let tile = rect(&otto.drawn()["zoom_tiles"][&tab]);
+        assert!(otto.control_opt("zoom-tidy").is_none(), "{size}: no Tidy with nothing placed");
+        // 0.4 of a tile down.
+        let from = at(tile, 0.5, 0.5);
+        let to = [from[0], from[1] + 0.4 * tile[3]];
+        otto.drag(from, to);
+        assert!(otto.control_opt("zoom-tidy").is_none(), "{size}: a client's drag places nothing");
+        otto.user_drag(from, to);
+        assert!(otto.control_opt("zoom-tidy").is_some(), "{size}: placed, Tidy offered");
+        // A click on the tile still goes in; opened again, it is still placed.
+        let moved = rect(&otto.drawn()["zoom_tiles"][&tab]);
+        assert!(otto.user_click(at(moved, 0.5, 0.5))["state"]["zoom"].is_null(), "{size}");
+        otto.user_key("cmd-|");
+        assert!(otto.control_opt("zoom-tidy").is_some(), "{size}: still placed");
+        // T: back on the grid, and no Tidy.
+        otto.user_key("t");
+        assert!(otto.control_opt("zoom-tidy").is_none(), "{size}");
+    }
 }
 
 /// Zoomed out, the canvas (`zoom_out`, slice 2): ⌘- and ⌘= zoom about the middle, a mouse wheel

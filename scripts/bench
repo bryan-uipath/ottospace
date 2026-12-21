@@ -314,7 +314,8 @@ def long_run(binary):
         inst.ok({"cmd": "type", "pane": panes[0], "text": loop})
         time.sleep(1)
         out["cpu_stream_pct"] = cpu_over(inst, STREAM_S)["cpu_pct"]
-        # The same, its pane in a tab not on show: nothing on screen changes, so no frame need draw.
+        # The same, its pane behind a new tab of its own: nothing on screen changes, so no frame need draw.
+        inst.ok({"cmd": "focus", "pane": panes[0]})
         inst.ok({"cmd": "new_tab"})
         time.sleep(1)
         hidden = cpu_over(inst, STREAM_S)
