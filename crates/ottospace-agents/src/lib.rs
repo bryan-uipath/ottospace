@@ -23,6 +23,7 @@ use std::sync::mpsc::Receiver;
 use ottospace_core::activity::Station;
 use ottospace_core::runner::RunnerId;
 use ottospace_core::transcript::Outcome;
+use ottospace_core::workers::WorkerId;
 use serde_json::Value;
 
 /// Text a model, a tool or the CLI wrote: a reply, a command line, a path, stderr. Shown to the
@@ -474,7 +475,9 @@ pub trait Wire: Send + 'static {
     fn awaits_answer(&self, head: &str) -> bool;
 }
 
-/// A running agent CLI: what the shell talks to. `driver::Driver` is the one implementation.
+/// A running agent CLI: what the shell talks to. `driver::Driver` runs one here; a worker's job
+/// will be another (`docs/ai/remote-workers/plan.md` §1). Dropped, it ends its CLI: the shell's
+/// quit relies on that. A worker's asks it to stop if the link is up, else its lease ends it.
 pub trait Process {
     fn send(&self, input: Input) -> io::Result<()>;
     /// Events, in order, ending with `Exited`.
@@ -482,6 +485,11 @@ pub trait Process {
     /// Closes stdin: the CLI ends its session and exits.
     fn stop(&mut self);
     fn kill(&mut self) -> io::Result<()>;
+    /// True once the CLI has exited: maybe before `Exited`, which waits for the end of its output.
+    /// True ends its pass, so it must become true once the CLI is gone or out of reach.
+    fn reaped(&self) -> bool;
+    /// Where it runs, as `Task::machine` says it: `None`, this machine; else a paired worker.
+    fn machine(&self) -> Option<WorkerId>;
 }
 
 /// How a session starts.
@@ -665,6 +673,34 @@ mod tests {
         assert_eq!(Media::sniff(b"RIFF1234WEBPVP8"), Some(Media::Webp));
         assert_eq!(Media::sniff(b"<svg"), None);
         assert_eq!(Media::sniff(b""), None);
+    }
+
+    /// A process that is not a `Driver`, as a worker's job will be.
+    struct Remote(Receiver<Event>);
+
+    impl Process for Remote {
+        fn send(&self, _: Input) -> io::Result<()> {
+            Ok(())
+        }
+        fn events(&self) -> &Receiver<Event> {
+            &self.0
+        }
+        fn stop(&mut self) {}
+        fn kill(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+        fn reaped(&self) -> bool {
+            false
+        }
+        fn machine(&self) -> Option<WorkerId> {
+            Some(WorkerId(7))
+        }
+    }
+
+    #[test]
+    fn a_boxed_process_says_where_it_runs() {
+        let process: Box<dyn Process> = Box::new(Remote(std::sync::mpsc::channel().1));
+        assert_eq!((process.machine(), process.reaped()), (Some(WorkerId(7)), false));
     }
 
     #[test]

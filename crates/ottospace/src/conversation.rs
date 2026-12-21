@@ -69,7 +69,9 @@ enum Part {
 
 /// A native agent: its process, the requests it waits on by our number, and when it started.
 pub struct Native {
-    driver: Driver,
+    driver: Box<dyn Process>,
+    /// Its CLI's process id, read before the driver was boxed.
+    pid: i32,
     tickets: Vec<(u64, Ticket)>,
     // MCP answers return over the requesting socket, never the runner's permission channel.
     decision: Option<(u64, Sender<String>, std::os::unix::net::UnixStream)>,
@@ -658,13 +660,25 @@ impl Workspace {
         }
         let name = runner.name();
         let driver = Driver::spawn(command, wire).map_err(|err| format!("{name}: {err}"))?;
+        let pid = driver.pid();
         if let Some(text) = prompt {
             driver.send(Input::Send { text, images }).map_err(|err| format!("{name}: {err}"))?;
         }
         let model = model.unwrap_or_else(|| name.into());
         let given = session.clone().map(|id| (runner, id));
         let (tickets, since, cwd) = (Vec::new(), Instant::now(), dir.map(str::to_string));
-        let native = Native { driver, tickets, decision: None, next: 0, since, model, session: given, cwd, pass };
+        let native = Native {
+            driver: Box::new(driver),
+            pid,
+            tickets,
+            decision: None,
+            next: 0,
+            since,
+            model,
+            session: given,
+            cwd,
+            pass,
+        };
         self.drawer.native.insert(subject.clone(), native);
         Ok(session)
     }
@@ -3964,7 +3978,7 @@ pub enum NativeInput {
 impl Native {
     /// Its CLI's process id.
     pub(crate) fn pid(&self) -> i32 {
-        self.driver.pid()
+        self.pid
     }
 
     /// Its process has exited.

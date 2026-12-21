@@ -296,6 +296,7 @@ fn a_send_never_waits_on_the_cli() {
     let mut command = Command::new("/bin/sh");
     command.args(["-c", "exec sleep 1000"]);
     let mut driver = Driver::spawn(command, Claude::new()).unwrap();
+    assert_eq!(driver.machine(), None);
     let big = "x".repeat(1 << 20);
     for _ in 0..8 {
         driver.send(Input::Send { text: big.clone(), images: vec![] }).unwrap();
