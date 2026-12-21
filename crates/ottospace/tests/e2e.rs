@@ -31162,6 +31162,25 @@ fn the_skills_section_lists_made_up_skills_by_runner_links_dimmed_and_a_click_op
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// The Machines section (`workers` flag): a tool at the left rail's foot, its three headings; off,
+/// neither its cell nor the section.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_machines_section_shows_with_the_workers_flag_alone() {
+    let otto = Otto::launch_with("machines-on", &[("OTTOSPACE_FEATURES", "workers")]);
+    let (tasks, cell) = (otto.control("rail:tasks"), otto.control("rail:machines"));
+    assert!(cell[0] < 56. && cell[1] > tasks[1], "at the left rail's foot: {cell:?}");
+    otto.user_click(at(cell, 0.5, 0.5));
+    assert_eq!(otto.drawn()["state"]["sidebar"], "machines");
+    otto.user_click(at(otto.control("rail:machines"), 0.5, 0.5));
+    assert_eq!(otto.drawn()["state"]["sidebar"], Value::Null, "again: hidden");
+    drop(otto);
+    let otto = Otto::launch("machines-off");
+    assert_eq!(otto.control_opt("rail:machines"), None, "no cell with the flag off");
+    let reply = otto.call(json!({"cmd": "section", "section": "machines", "as": "user"}));
+    assert_eq!(reply["state"]["sidebar"], Value::Null, "nor the section");
+}
+
 /// The History section (`history`): the listed repository's past sessions, Claude Code's and
 /// Codex's, newest first, read only while it is open; a click shows one read-only in the drawer.
 /// Never a title, model, path or word in the state.
