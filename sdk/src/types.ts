@@ -212,7 +212,7 @@ export interface AgentLine {
 
 export type Axis = "right" | "down";
 export type Dir = "left" | "right" | "up" | "down";
-export type Section = "tasks" | "repos" | "marks" | "calendar" | "projects" | "agents" | "routines" | "skills" | "changes" | "history";
+export type Section = "tasks" | "repos" | "marks" | "calendar" | "projects" | "agents" | "routines" | "skills" | "changes" | "history" | "machines";
 /** A feature flag (`features` in `settings.json`). Off, its requests answer "feature off: <name>". */
 export type Feature =
   | "pane_tabs"
@@ -2081,7 +2081,7 @@ export interface RowMenu {
     item: "rename" | "routine_file" | "delete_routine" | "cookie_import" | "delete_worktree" | "lock_worktree" | "unlock_worktree" | "local_folder" | "from_github"
       | "slot_keep" | "slot_edit" | "slot_look_again" | "slot_give_back" | "slot_swap" | "slot_resort" | "slot_clear"
       | "close" | "explorer_here" | "review" | "open" | "open_diff" | "open_below" | "reveal" | "copy_path"
-      | "terminal_here" | "open_link" | "copy_link" | "model" | "base" | "pr" | "skills" | "calendar" | "marks" | "transcript" | "history"
+      | "terminal_here" | "open_link" | "copy_link" | "model" | "base" | "pr" | "skills" | "calendar" | "marks" | "transcript" | "history" | "changes" | "machines"
       | "open_in_browser"
       | "snooze_needs_you" | "snooze_hour" | "snooze_3_hours" | "snooze_tomorrow" | "awake" | "task" | "back" | "agent_colour";
     label: string;

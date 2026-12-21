@@ -737,6 +737,8 @@ pub enum Section {
     Changes,
     /// The listed repositories' past agent sessions, newest first. Only while sessions are read.
     History,
+    /// Paired worker machines, remote UIs and trusted networks. Only with the `workers` flag.
+    Machines,
 }
 
 impl Section {
@@ -753,6 +755,7 @@ impl Section {
             Section::Marks => "marks",
             Section::Changes => "changes",
             Section::History => "history",
+            Section::Machines => "machines",
         }
     }
 
@@ -769,12 +772,21 @@ impl Section {
             Section::Marks => "Marks",
             Section::Changes => "Changes",
             Section::History => "History",
+            Section::Machines => "Machines",
         }
     }
 
     /// Drawn in the left rail's foot, the tools, under its divider: not a place of work.
     pub fn tool(self) -> bool {
-        matches!(self, Section::Skills | Section::Calendar | Section::Marks | Section::Changes | Section::History)
+        matches!(
+            self,
+            Section::Skills
+                | Section::Calendar
+                | Section::Marks
+                | Section::Changes
+                | Section::History
+                | Section::Machines
+        )
     }
 }
 
@@ -9411,6 +9423,8 @@ impl Model {
             Action::ToggleSection { section: Section::Skills } if !self.skills.on => {}
             // Nor History while no session is read.
             Action::ToggleSection { section: Section::History } if !self.history.on => {}
+            // Nor Machines with the `workers` flag off.
+            Action::ToggleSection { section: Section::Machines } if !self.features.on(Feature::Workers) => {}
             // The bar is ottospace's own UI, so using it takes the keyboard back.
             Action::ToggleSection { section } => {
                 self.leave(effects);
@@ -10627,7 +10641,14 @@ impl Model {
             Action::ListUndo
                 if matches!(
                     self.sidebar(),
-                    Some(Section::Projects | Section::Routines | Section::Skills | Section::Changes | Section::History)
+                    Some(
+                        Section::Projects
+                            | Section::Routines
+                            | Section::Skills
+                            | Section::Changes
+                            | Section::History
+                            | Section::Machines
+                    )
                 ) => {}
             Action::ListUndo => self.later_undo(),
             Action::MarkRemove { mark } => {
@@ -13093,6 +13114,7 @@ impl Model {
             Section::Routines => self.routines.on(),
             Section::Skills => self.skills.on,
             Section::History => self.history.on,
+            Section::Machines => self.features.on(Feature::Workers),
             _ => true,
         };
         zones::SECTIONS.into_iter().filter(set).collect()
@@ -14989,7 +15011,7 @@ impl Model {
             Some(Section::Changes) => {
                 self.changes_files().into_iter().map(|((area, path), _)| ListRow::Change(area, path)).collect()
             }
-            None => Vec::new(),
+            Some(Section::Machines) | None => Vec::new(),
         }
     }
 
@@ -22377,8 +22399,8 @@ mod tests {
     fn list_mode_changes_section_and_ends_with_the_bar() {
         let mut m = Model::default();
         m.update(Action::ToggleSection { section: Section::Repos });
-        m.update(Action::ListSection { delta: -1 }); // Repos is first: before it, Changes, with no rows yet
-        assert_eq!((m.sidebar(), m.list_rows()), (Some(Section::Changes), vec![]));
+        m.update(Action::ListSection { delta: -1 }); // Repos is first: before it, Machines, with no rows
+        assert_eq!((m.sidebar(), m.list_rows()), (Some(Section::Machines), vec![]));
         m.update(Action::ListSection { delta: 2 }); // then Repos again, and Tasks
         m.update(Action::ListMove { delta: 1 });
         // Nothing to move to or open there.

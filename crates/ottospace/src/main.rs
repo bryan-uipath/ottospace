@@ -139,6 +139,7 @@ mod listen;
 mod listen_file;
 mod listen_live;
 mod listen_meter;
+mod machines;
 mod markdown;
 mod marks;
 mod mcp;
@@ -647,6 +648,7 @@ impl AssetSource for Assets {
             "icons/routines.svg" => Some(include_bytes!("../assets/icons/routines.svg")),
             "icons/skills.svg" => Some(include_bytes!("../assets/icons/skills.svg")),
             "icons/history.svg" => Some(include_bytes!("../assets/icons/history.svg")),
+            "icons/machines.svg" => Some(include_bytes!("../assets/icons/machines.svg")),
             "icons/agents.svg" => Some(include_bytes!("../assets/icons/agents.svg")),
             "icons/changes.svg" => Some(include_bytes!("../assets/icons/changes.svg")),
             "icons/calendar.svg" => Some(include_bytes!("../assets/icons/calendar.svg")),
@@ -816,7 +818,7 @@ pub(crate) fn rail_id(label: &str) -> String {
 }
 
 /// Rail sections in order, with their icon and label.
-const SECTIONS: [(Section, &str, &str); 10] = [
+const SECTIONS: [(Section, &str, &str); 11] = [
     (Section::Repos, "icons/repos.svg", "Repos"),
     (Section::Projects, "icons/projects.svg", "Projects"),
     (Section::Tasks, "icons/tasks.svg", "Tasks"),
@@ -827,6 +829,7 @@ const SECTIONS: [(Section, &str, &str); 10] = [
     (Section::Marks, "icons/marks.svg", "Marks"),
     (Section::Changes, "icons/changes.svg", "Changes"),
     (Section::History, "icons/history.svg", "History"),
+    (Section::Machines, "icons/machines.svg", "Machines"),
 ];
 
 /// A small label shown when the pointer rests on a rail icon.
@@ -8709,6 +8712,7 @@ impl Workspace {
             Section::History => self.render_history_section(cx).into_any_element(),
             Section::Agents => self.render_agents_section(cx).into_any_element(),
             Section::Changes => self.render_changes_section(cx).into_any_element(),
+            Section::Machines => self.render_machines_section(cx).into_any_element(),
         });
         self.sidebar_build.set((Some(section), start.elapsed().as_micros() as u64));
         let reveal = self.list_reveal();

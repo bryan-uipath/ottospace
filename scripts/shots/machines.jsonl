@@ -1,0 +1,8 @@
+# Machines (`workers` flag): its cell at the left rail's foot, then the section: workers, remote
+# UIs, trusted networks.
+{"cmd": "split", "kind": "empty"}
+{"settle": 300}
+{"shot": "rail"}
+{"section": "machines"}
+{"settle": 300}
+{"shot": "section"}

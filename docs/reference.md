@@ -2050,6 +2050,12 @@ model or path; `history_usage` the look's numbers (`models`, `sub_models`, `fres
 `cache_write`, `output`, `steps`, `compactions`, `skill_calls`, `context`, `window`, `rect`), never a
 model's or skill's name.
 
+### Machines
+
+Machines (`workers` flag), below History, is where other machines are managed: Workers (paired
+worker machines), Remote UIs (a phone or headset) and Trusted networks. Unfinished: each part comes
+with its slice ([the plan](ai/remote-workers/plan.md#7-the-main-app)).
+
 ### Changes
 
 Changes, last at the rail's foot (⌘⇧G, or Show Changes in the View menu and the
