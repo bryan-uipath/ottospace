@@ -3669,23 +3669,24 @@ fn paint(
     }
     // Each changed file's name on a beam from its place, the largest changes first, clear of the
     // names already drawn; where none fits, its dot alone (a hover names it).
-    let mut pins = 0;
     let mut named_pins = Vec::new();
+    // Painted after every beam (the cursor's too): no beam crosses a name.
+    let mut pin_labels: Vec<(gpui::ShapedLine, [f32; 4])> = Vec::new();
     // Also while the camera moves, as the dots: a name never blinks out mid-zoom.
     if pinned && !behind {
         // The review list's selected file first, its own name even among others; then the largest.
-        let selected = cursor.and_then(|id| {
-            let file = box_of(made, id).or_else(|| box_of(made, &format!("{id}/"))).map(lod::Member::File);
-            let removed = || (0..).map_while(|k| made.tree.removed_path(k).map(|p| (k, p))).find(|(_, p)| *p == id);
-            file.or_else(|| removed().map(|(k, _)| lod::Member::Removed(k)))
-        });
+        let selected = cursor.and_then(|id| cursor_member(made, id));
         let has = |d: &lod::Dot| selected.is_some_and(|m| d.members.contains(&m));
         // Those named last paint keep their place in line: a name stays while it still fits.
         let was: Vec<lod::Member> = drawn.places.get(&floor).map(|p| p.pin_keys.clone()).unwrap_or_default();
         let kept = |d: &lod::Dot| d.members.first().is_some_and(|m| was.contains(m));
         let mut wanted = made.tree.change_pins(&made.scene, [w, h]);
         wanted.sort_by_key(|d| (!has(d), !kept(d), std::cmp::Reverse(d.lines)));
-        let texts: Vec<String> = wanted.iter().map(|d| pin_name(made, d, selected.filter(|_| has(d)))).collect();
+        wanted.truncate(SHAPED);
+        let texts: Vec<String> = (wanted.iter())
+            .map(|d| d.members.first().and_then(|m| member_path(made, *m)).unwrap_or_default())
+            .map(|p| p.rsplit('/').next().unwrap_or_default().to_string())
+            .collect();
         let lines: Vec<gpui::ShapedLine> =
             texts.iter().map(|t| shape(t, Hsla::from(rgb(theme::TEXT)), theme::TEXT_2XS, window)).collect();
         let anchors: Vec<([f32; 2], [f32; 2])> = (wanted.iter().zip(&lines))
@@ -3697,8 +3698,14 @@ fn paint(
             let o = [at[0] - f32::from(bounds.origin.x), at[1] - f32::from(bounds.origin.y)];
             [o[0] - r, o[1] - r, 2. * r, 2. * r]
         });
-        let taken: Vec<[f32; 4]> =
-            avoid.iter().copied().chain(names.iter().map(|(.., b)| local(*b))).chain(dot_rects).collect();
+        // The picture's names too (plinths, folders' billboards).
+        let signs = (made.signs.iter().filter(|s| !city_walls::hidden(&made.scene, s)))
+            .map(|s| [s.rect[0] * w, s.rect[1] * h, s.rect[2] * w, s.rect[3] * h]);
+        let taken: Vec<[f32; 4]> = (avoid.iter().copied())
+            .chain(names.iter().map(|(.., b)| local(*b)))
+            .chain(dot_rects)
+            .chain(signs)
+            .collect();
         let placed: Vec<_> = (wanted.iter().zip(&lines).zip(city_labels::pins(&anchors, [w, h], &taken)))
             .filter_map(|((d, line), r)| Some((d, line, r?)))
             .collect();
@@ -3709,15 +3716,7 @@ fn paint(
             paint_beam(window, foot, end, Hsla::from(rgb(d.status.colour())).opacity(0.6), 1., 0., false);
         }
         named_pins = placed.iter().filter_map(|(d, ..)| d.members.first().copied()).collect();
-        for (_, line, r) in placed {
-            let label =
-                Bounds { origin: bounds.origin + point(px(r[0]), px(r[1])), size: gpui::size(px(r[2]), px(r[3])) };
-            window.paint_quad(
-                fill(label, Hsla::from(rgb(theme::BACKGROUND)).opacity(0.8)).corner_radii(px(theme::RADIUS_MD)),
-            );
-            let _ = line.paint(label.origin + point(px(4.), px(1.)), px(r[3] - 2.), window, cx);
-            pins += 1;
-        }
+        pin_labels = placed.into_iter().map(|(_, line, r)| (line.clone(), r)).collect();
     }
     // Each lit building's beam, steady and thin in its task's colour (a hovered one's over it).
     let mut lit_beams = Vec::new();
@@ -3744,14 +3743,9 @@ fn paint(
     // file's from its folder's middle.
     let mut cursor_beam = None;
     // A file that shares a folder's name has `/` after its id (`atlas::repo`).
-    let own = cursor.and_then(|id| {
-        let file = box_of(made, id).or_else(|| box_of(made, &format!("{id}/")));
-        let removed = || (0..).map_while(|k| made.tree.removed_path(k).map(|p| (k, p))).find(|(_, p)| *p == id);
-        match file {
-            Some(i) => Some((i, made.scene.changes.get(i).copied().flatten())),
-            None => removed()
-                .and_then(|(k, _)| Some((made.tree.removed_block(k)?, Some(ottospace_core::review::Status::Removed)))),
-        }
+    let own = cursor.and_then(|id| match cursor_member(made, id)? {
+        lod::Member::File(i) => Some((i, made.scene.changes.get(i).copied().flatten())),
+        lod::Member::Removed(k) => Some((made.tree.removed_block(k)?, Some(ottospace_core::review::Status::Removed))),
     });
     if let Some((i, status)) = own
         && let Some(shown) = shown_for(made, i)
@@ -3767,6 +3761,14 @@ fn paint(
             paint_beam(window, foot, end, Hsla::from(rgb(colour)), 1.5, 3., true);
             cursor_beam = Some([foot.x, foot.y, end.x, end.y].map(f32::from));
         }
+    }
+    let pins = pin_labels.len();
+    for (line, r) in pin_labels {
+        let label = Bounds { origin: bounds.origin + point(px(r[0]), px(r[1])), size: gpui::size(px(r[2]), px(r[3])) };
+        window.paint_quad(
+            fill(label, Hsla::from(rgb(theme::BACKGROUND)).opacity(0.8)).corner_radii(px(theme::RADIUS_MD)),
+        );
+        let _ = line.paint(label.origin + point(px(4.), px(1.)), px(r[3] - 2.), window, cx);
     }
     // Overlay the existing roofs. A tour never raises a building or invalidates the layout.
     for (n, (path, index)) in markers.iter().enumerate().rev() {
@@ -4106,26 +4108,29 @@ fn dot_under(dots: &[(lod::Dot, [f32; 2])], at: Point<Pixels>) -> Option<usize> 
         .map(|(i, _)| i)
 }
 
-/// A pin's name: its file's; of several, the `selected` one's and how many more, else how many.
-fn pin_name(made: &Made, dot: &lod::Dot, selected: Option<lod::Member>) -> String {
-    let file = |m: lod::Member| {
-        let one = lod::Dot { files: 1, members: vec![m], ..dot.clone() };
-        dot_names(made, &one).rsplit('/').next().unwrap_or_default().to_string()
-    };
-    match (dot.files, selected) {
-        (1, _) => dot.members.first().map(|m| file(*m)).unwrap_or_default(),
-        (n, Some(m)) => format!("{} +{}", file(m), n - 1),
-        (n, None) => format!("{n} files"),
+/// The changed file a review list's row names: a removed one first (a folder may now stand where
+/// it was), else its box (a file sharing a folder's name has `/` after its id, `atlas::repo`).
+fn cursor_member(made: &Made, id: &str) -> Option<lod::Member> {
+    let removed = (0..).map_while(|k| made.tree.removed_path(k).map(|p| (k, p))).find(|(_, p)| *p == id);
+    (removed.map(|(k, _)| lod::Member::Removed(k)))
+        .or_else(|| box_of(made, id).or_else(|| box_of(made, &format!("{id}/"))).map(lod::Member::File))
+}
+
+/// A dot's file's path from the checkout's top.
+fn member_path(made: &Made, m: lod::Member) -> Option<String> {
+    match m {
+        lod::Member::File(i) => (made.scene.blocks.get(i).and_then(|b| b.place))
+            .and_then(|p| made.plan.places.get(p))
+            .map(|p| p.id.trim_end_matches('/').to_string()),
+        lod::Member::Removed(k) => made.tree.removed_path(k).map(str::to_string),
     }
 }
 
 /// What a dot stands for: one file's path, else how many and their names, strongest first.
 fn dot_names(made: &Made, dot: &lod::Dot) -> String {
-    let name = |m: &lod::Member| match *m {
-        lod::Member::File(i) => (made.scene.blocks.get(i).and_then(|b| b.place))
-            .and_then(|p| made.plan.places.get(p))
-            .map(|p| p.id.trim_end_matches('/').to_string()),
-        lod::Member::Removed(k) => made.tree.removed_path(k).map(|p| format!("deleted {p}")),
+    let name = |m: &lod::Member| {
+        let path = member_path(made, *m)?;
+        Some(if matches!(m, lod::Member::Removed(_)) { format!("deleted {path}") } else { path })
     };
     let names: Vec<String> = dot.members.iter().filter_map(name).collect();
     match &names[..] {

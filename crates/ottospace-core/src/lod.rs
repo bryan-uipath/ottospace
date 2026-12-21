@@ -24,6 +24,8 @@ pub const DOT_HIDE_PT: f32 = 9.;
 /// A dot fades from this size of its footprint on screen (points) to none at `DOT_HIDE_PT`: as
 /// its building comes near, the building's own highlight takes over.
 pub const DOT_FADE_PT: f32 = 3.;
+/// A dot fainter than this is none.
+const DOT_GONE: f32 = 0.1;
 /// Dots closer than this many points merge into one, the strongest change's.
 pub const DOT_MERGE_PT: f32 = 8.;
 
@@ -268,6 +270,10 @@ impl Tree {
                     continue;
                 }
                 fade = ((DOT_HIDE_PT - side) / (DOT_HIDE_PT - DOT_FADE_PT)).clamp(0., 1.);
+                // All but gone: none, so no unseen dot takes a hover.
+                if fade < DOT_GONE {
+                    continue;
+                }
             }
             let middle = [(b.min[0] + b.max[0]) / 2., y, (b.min[2] + b.max[2]) / 2.];
             if let Some(at) = project(middle).filter(|(x, y)| (0. ..=1.).contains(x) && (0. ..=1.).contains(y)) {
@@ -295,7 +301,13 @@ impl Tree {
                 wanted.push((Status::Removed, [at.0, at.1], lines, Member::Removed(k), 1.));
             }
         }
-        merge_dots(wanted, size)
+        if hide {
+            return merge_dots(wanted, size);
+        }
+        // A pin each: close files are named apart, never as one.
+        (wanted.into_iter())
+            .map(|(status, at, lines, member, fade)| Dot { at, status, files: 1, lines, members: vec![member], fade })
+            .collect()
     }
 
     /// The box `i` stands in, if any.
@@ -634,6 +646,15 @@ mod tests {
         }
         // Large enough on screen, open: each file's own highlight, no dot; its pin stays.
         assert!(dots(true, 100_000.).is_empty());
+        // Growing, it fades: whole while small, fainter as it nears, then none (never too faint to see).
+        let fades: Vec<f32> = (0..80)
+            .map(|k| 100. * 1.1_f32.powi(k))
+            .map(|size| dots(true, size).iter().map(|d| d.fade).fold(0., f32::max))
+            .collect();
+        assert_eq!(fades.first(), Some(&1.));
+        assert!(fades.windows(2).all(|w| w[1] <= w[0]), "{fades:?}");
+        assert!(fades.iter().any(|f| (0.2..0.9).contains(f)), "{fades:?}");
+        assert!(fades.iter().all(|f| *f == 0. || *f >= DOT_GONE), "{fades:?}");
         let mut scene = layout.scene(&View::default());
         scene.changes = block_changes(&plan, &scene.blocks, &changes);
         (scene.shown, _) = tree.apply(&mut scene.blocks, &Detail { open: vec![true; n], since: vec![None; n] }, 0, 0);
