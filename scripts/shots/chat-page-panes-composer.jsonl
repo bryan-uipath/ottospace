@@ -1,0 +1,22 @@
+# A live task's conversation beside a session's (`pane_tabs`; the web bundle: `--bin
+# target/web/ottospace.app/Contents/MacOS/ottospace`), task 495: a draft typed in the task's, then
+# the session opened beside it takes focus. The task's composer stays, its draft in it.
+{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_E2E_WEB":"1"}}
+{"cmd":"split","kind":"empty"}
+{"cmd":"task_new","line":"plan the week >app"}
+{"section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"until":"drawer.native.chats.1.replies","len":1}
+{"until":"drawer.page.foot.draft","is":true}
+{"click":"talk:field"}
+{"cmd":"key","keys":"h a l f space w r i t t e n space r e p l y","as":"user"}
+{"settle":500}
+{"shot":"focused"}
+{"cmd":"split","kind":"empty"}
+{"section":"tasks"}
+{"cmd":"task_group","heading":"sessions"}
+{"until":"sessions_bar.rows.0"}
+{"click":"session:claude:8f14e45f-ceea-467f-a8d3-0242ac130009","at":[0.3,0.3]}
+{"settle":2500}
+{"shot":"focus-moved"}
