@@ -5422,7 +5422,7 @@ pub enum Effect {
         path: String,
     },
     /// Open the HTML file at `path` in the default browser: the user's own act (a page's title menu,
-    /// a web pane's ⋯ or pop-out on a local file).
+    /// a web pane's ↗ on a local file).
     OpenFileInBrowser {
         path: String,
     },

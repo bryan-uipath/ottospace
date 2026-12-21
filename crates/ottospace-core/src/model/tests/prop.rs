@@ -8301,7 +8301,7 @@ impl Run {
                 }
                 // A terminal's link opens by the user's ⌘-click alone, and only a web page.
                 Effect::OpenWeb { url } => {
-                    let popped = user && matches!(action, Action::WebPopOut { .. } | Action::RowMenuChoose { .. });
+                    let popped = user && matches!(action, Action::WebPopOut { .. });
                     // A brief's link: the user's click on one it kept, checked.
                     let briefed = user
                         && matches!(&action, Action::Brief { id, does: crate::summary::Act::Open(n) } if m.brief_link(*id, *n).as_ref() == Some(url));

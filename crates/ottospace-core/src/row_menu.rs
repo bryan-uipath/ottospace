@@ -83,7 +83,7 @@ pub enum Item {
     /// A routine's ⋯: its file in the viewer; or moved to the Trash, after a question.
     RoutineFile,
     DeleteRoutine,
-    /// A page an agent opened (its title's menu), or a web pane's ⋯: its page or file in the default browser.
+    /// A page an agent opened (its title's menu): its file in the default browser.
     OpenInBrowser,
     /// A conversation header's Snooze: until it needs the user, or for a time.
     Snooze(For),
@@ -352,12 +352,8 @@ impl Model {
             MenuOf::Pane(id) if self.slots.contains_key(id) => return self.slot_items(*id),
             MenuOf::Pane(id) => match self.pane(*id).map(|pane| &pane.kind) {
                 Some(Kind::App { .. }) => &[Item::SlotKeep],
-                // Open in browser while it shows a page or a file (`web_pop_out`); Import behind its flag.
-                Some(Kind::Web { url, .. }) => {
-                    let out = crate::model::web::web_url(url).is_some() || crate::model::web::file_path(url).is_some();
-                    let import = self.features.on(crate::features::Feature::CookieImport);
-                    let items = [(out, Item::OpenInBrowser), (import, Item::CookieImport)];
-                    return items.into_iter().filter_map(|(on, item)| on.then_some(item)).collect();
+                Some(Kind::Web { .. }) if self.features.on(crate::features::Feature::CookieImport) => {
+                    &[Item::CookieImport]
                 }
                 _ => &[],
             },
@@ -606,7 +602,6 @@ impl Model {
             (MenuOf::Pane(pane), Item::SlotSwap(with)) => return Some(Action::SlotSwap { pane: *pane, with: *with }),
             (MenuOf::Pane(pane), Item::SlotResort) => return Some(Action::SlotResort { pane: *pane }),
             (MenuOf::Pane(pane), Item::CookieImport) => return Some(Action::CookieImportOpen { pane: *pane }),
-            (MenuOf::Pane(pane), Item::OpenInBrowser) => return Some(Action::WebPopOut { pane: *pane }),
             (MenuOf::Tab(tab), Item::Rename) => return Some(Action::TabEdit { tab: Some(*tab) }),
             (MenuOf::Row(ListRow::Task(id)), Item::Rename) => return Some(Action::TaskRename { id: *id }),
             // The shell closes it as its × does: asking first while a program runs there.

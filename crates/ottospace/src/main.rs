@@ -6940,8 +6940,8 @@ impl Workspace {
             .child(profile.unwrap_or("default").to_string())
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |this, _, window, cx| this.web_profile_menu(id, window, cx)));
-        // ↗: the page in the default browser (the user's logins there), the pane kept. Not a file's.
-        let out = !url.is_empty() && ottospace_core::model::web::file_name(url).is_none();
+        // ↗: the page, or local file, in the default browser (the user's logins there), the pane kept.
+        let out = !url.is_empty();
         let pop_out = div()
             .id(("web-pop-out", id))
             .flex_none()
