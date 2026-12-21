@@ -1,8 +1,8 @@
 # Sending a message to another session
 
-Status: design note, no code. Written 2026-12-21 against `main` 1c3ee433. Each open point has a
-recommendation; the owner picks before anything is built. Builds on `session_search` (its own pull
-request), which finds the session to write to.
+Status: design note, no code. Written 2026-12-21 against `main` 1c3ee433; its four points decided
+by the owner the same day (below). Builds on `session_search` (#1309, merged), which finds the
+session to write to.
 
 The owner: "it'd be great if they could send messages to other sessions, since sometimes i end up
 copying and pasting between sessions".
@@ -104,15 +104,21 @@ The state has each draft's id, from, to, status and time: never `text` or `why` 
 read the state). No socket request gives the words: they are on the card alone. The event log
 records sends, declines and outcomes by id.
 
-## Open points
+## Decided (owner, 2026-12-21)
 
-1. **The person's own terminal sessions.** Recommend: Copy only, live or ended, as above. Typing
-   into a TUI breaks one writer at a time and cannot be told apart from the person's keys.
-2. **Replies.** Should B be able to answer A? Recommend: no special path. B uses `session_send`
-   back, with its own card. Agents never talk without the person in the loop.
-3. **Across repositories.** Recommend: same repository only, as `session_search`. Revisit if asked.
-4. **Expiry.** Recommend: a pending draft expires when A's task ends or after 24 hours, its card
-   gone; A sees it in `session_drafts`.
+1. **The person's own terminal sessions: Copy only**, live or ended. A `claude` or `codex` the
+   person started in a terminal of their own is never written to: typing into its TUI would land
+   among the person's own keys, and a quiet Codex session may still be open. Its card's C puts the
+   fenced message on the clipboard for the person to paste. To have Send deliver instead, the
+   person takes the session over in ottospace first (the existing Take over): then it is a task
+   ottospace runs.
+2. **Replies: no special path, and always marked as another agent's.** B answers with its own
+   `session_send`, its own card. Every delivered message, a reply too, is wrapped in the
+   `<from-agent>` fence naming the sending task; a reply also says which draft it answers
+   (`in reply to task 12's message`), inside the fence.
+3. **Same repository only**, as `session_search`, for both target forms.
+4. **Expiry:** a pending draft expires when A's task ends or after 24 hours, its card gone; A
+   sees it in `session_drafts`.
 
 Not in this design: a standing "always send from A to B". It would be a separate trust decision
 (and a setting never proposable by an agent).
