@@ -2061,14 +2061,19 @@ Machines (`workers` flag), below History, is where other machines are managed: W
 worker machines), Remote UIs (a phone or headset) and Trusted networks. Unfinished: each part comes
 with its slice ([the plan](ai/remote-workers/plan.md#7-the-main-app)).
 
-To pair a worker: run `ottospace-worker pair <this Mac's address>:7879` on it, which prints a code;
-here, Pair a worker…, type the code, ↵. Both show six digits: when they match, allow on the worker,
-then Pair here. The code is good for one pairing within two minutes. The listener takes `workers.port`
-on loopback and the `workers.interfaces` only while a worker is paired or a pairing is open. A
+Trusted networks lists this Mac's network interfaces (`Wi-Fi · en0  192.168.1.20`; a tailnet's
+address says `tailnet`); a click checks one or unchecks it, written to `workers.interfaces`. Under
+them, the address a worker types (`192.168.1.20:7879`) with Copy. To pair a worker: check a network
+it shares with this Mac, Pair a worker…, then on the worker pair with that address (the window's
+field, or `ottospace-worker pair <address>`), which shows a code; type it here, ↵. Both show six
+digits: when they match, allow on the worker, then Pair here. The code is good for one pairing within
+two minutes. The listener takes `workers.port` on loopback and the checked interfaces only while a
+worker is paired or a pairing is open. A
 worker's row says online, busy, reconnecting or offline, and under it its CPU and memory while up;
 lost with jobs running, how long they go on before it stops them (its offline limit). A click on the
 row shows its tasks not done; again hides them. Remove forgets its key (and tells it, if connected).
-The state's `machines` gives `listening`, the `pairing` step, how many characters are `typed` and
+The state's `machines` gives `listening`, `networks` (each interface's `name`, `kind`, `up`, `on`),
+`reachable` (a checked one is up), the `pairing` step, how many characters are `typed` and
 each worker's `name`, `state`, `cpu`, `memory`, `lease_left` (ms), `open` and `tasks` (a count):
 never the code or the digits.
 
