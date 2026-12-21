@@ -527,7 +527,7 @@ impl Model {
     pub(super) fn viewer_edit(&mut self, pane: Option<PaneId>, effects: &mut Vec<Effect>) {
         let Some(id) = pane.or(self.focused).filter(|&id| self.viewer_editable(id)) else { return };
         let Some(Kind::File { path }) = self.pane(id).map(|pane| pane.kind.clone()) else { return };
-        if self.viewer_unsaved(id) {
+        if self.doc(id).is_some_and(super::editing::Doc::unsaved) {
             return effects.push(Effect::Notice { text: super::editing::SAVE_FIRST.into() });
         }
         self.show_tab_of(id, effects);

@@ -36,6 +36,15 @@ impl Step {
     }
 }
 
+/// A span of the text swapped for another: at `at`, `removed` bytes gave way to `inserted`.
+/// Another pane's caret on the same file is shifted by it (`Caret::shifted`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Splice {
+    pub at: usize,
+    pub removed: usize,
+    pub inserted: usize,
+}
+
 #[derive(Clone, Debug)]
 pub struct Buffer {
     text: String,
@@ -54,6 +63,8 @@ pub struct Buffer {
     kept: usize,
     /// Each change to the text counts one: what was drawn of it is stale when this moves.
     version: u64,
+    /// Each change since `take_splices`, in order: edits, undos and redos alike.
+    splices: Vec<Splice>,
 }
 
 impl Buffer {
@@ -70,6 +81,7 @@ impl Buffer {
             floor: 0,
             kept: 0,
             version: 0,
+            splices: Vec::new(),
         };
         buffer.starts = starts(&buffer.text);
         buffer
@@ -215,6 +227,11 @@ impl Buffer {
         self.version
     }
 
+    /// The changes since the last call, oldest first.
+    pub fn take_splices(&mut self) -> Vec<Splice> {
+        std::mem::take(&mut self.splices)
+    }
+
     /// Differs from what was last read or saved, as far as undo knows: typing a letter and
     /// deleting it is two steps, and dirty.
     pub fn dirty(&self) -> bool {
@@ -225,6 +242,7 @@ impl Buffer {
     /// go, the new text's are added, those after shift.
     fn put(&mut self, start: usize, end: usize, text: &str) {
         self.version += 1;
+        self.splices.push(Splice { at: start, removed: end - start, inserted: text.len() });
         self.text.replace_range(start..end, text);
         let first = self.line_of(start);
         let after = self.starts.partition_point(|s| *s <= end);
