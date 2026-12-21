@@ -8342,7 +8342,7 @@ impl Run {
                                 | Action::SayToggle { .. }
                                 | Action::AskTaskAnswer { .. }
                         ))
-                        || (origin == Origin::System && matches!(action, Action::AskBarRouted { .. }));
+                        || (origin != Origin::Socket && matches!(action, Action::AskBarRouted { .. }));
                     ensure!(
                         (user
                             && matches!(
@@ -14595,6 +14595,18 @@ fn a_users_pr_click_may_open_a_web_pane() {
             .sent_by(Origin::System),
         Action::SetPrs { repo: "relative".into(), prs: vec![pr], branches: vec![branch] }.sent_by(Origin::User),
         Action::PrOpen { path: "relative".into(), browser: false }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// A dispatcher's answer from any origin but the socket's may tell its failure, as the model
+/// refuses only the socket's (`SHELLS_ALONE`) (seed 791).
+#[test]
+fn seed_791_a_routed_failure_is_told() {
+    replay(&[
+        Action::AskBarSubmit { text: "tile slack and zoom".into() }.sent_by(Origin::User),
+        Action::SayToggle { id: "d".into(), at: 60000 }.sent_by(Origin::User),
+        Action::AskBarRouted { id: 1, answer: Err("it took too long".into()) }.sent_by(Origin::User),
     ])
     .unwrap();
 }
