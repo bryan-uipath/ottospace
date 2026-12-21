@@ -98,8 +98,8 @@ impl Workspace {
         };
         let home = config::get().home.clone();
         let at = now_ms();
-        // Pieces of its kind, subject and role: one of the same bytes, on the same tree, is this one
-        // again (a before and its after alike stay two).
+        // Pieces of its kind, subject and role: one of the same bytes, on the same tree (or none
+        // known either time), is this one again (a before and its after alike stay two).
         let alike: Vec<(u32, String, Option<String>)> = (self.model.evidence.of(task))
             .filter(|p| p.kind == kind && p.subject == subject && p.role == role)
             .map(|p| (p.n, p.file.clone(), p.tree.clone()))
@@ -115,7 +115,7 @@ impl Workspace {
             let (commit, dirty) = checkout.as_deref().map(commit).unwrap_or_default();
             let tree = checkout.as_deref().and_then(tree);
             let same = alike.iter().find(|(_, file, was)| {
-                was.is_some() && *was == tree && identical(&dir.join(file), &dir.join(&copied.file))
+                *was == tree && identical(&dir.join(file), &dir.join(&copied.file))
             });
             let same = same.map(|(n, ..)| *n);
             if same.is_some() {
