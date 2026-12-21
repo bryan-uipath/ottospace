@@ -6234,7 +6234,8 @@ impl Run {
         let open_was = sidebar_was || transcript_was;
         if origin != Origin::User && !m.restores_pinned(&action) && pinned_was && m.sidebar_pinned && !gone {
             ensure!(
-                open_was == m.on_left.is_some() || (listened_was && tabs_were != m.tools_left()),
+                open_was == m.on_left.is_some()
+                    || (listened_was && tabs_were != m.tools_left() && transcript_was != m.transcript_left()),
                 "{action:?} from {origin:?} opened or closed the pinned sidebar"
             );
         }
@@ -14768,17 +14769,7 @@ fn tabs_in_panes_on_moves_the_pinned_transcript_left() {
         Action::Adopt { kind: Kind::Empty, beside: None, seen: None }.sent_by(Origin::User),
         Action::TalkToggle.sent_by(Origin::User),
         Action::SidebarPin.sent_by(Origin::User),
-        set_features(&[
-            "pane_tabs",
-            "side_questions",
-            "remote",
-            "cookie_import",
-            "ask",
-            "history",
-            "native_editing",
-            "web_devtools",
-        ])
-        .sent_by(Origin::System),
+        set_features(&["pane_tabs"]).sent_by(Origin::System),
     ])
     .unwrap();
 }
