@@ -3644,9 +3644,11 @@ fn paint(
         change_dots.push((dot, [f32::from(at.x), f32::from(at.y)]));
         // By its lines changed, on a log scale: 1 line 3 pt, 40 about 6.5, a thousand 9.
         let r = (2.5 + 1.1 * (1. + dot.lines as f32).ln()).clamp(3., 9.);
+        // The bigger, the more see-through: a large one never hides the city under it.
+        let alpha = 0.95 - (r - 3.) / 6. * 0.45;
         let colour = Hsla::from(rgb(dot.status.colour()));
-        crate::dial::disc(window, at, r * 2.6, colour.opacity(0.22));
-        crate::dial::disc(window, at, r, colour);
+        crate::dial::disc(window, at, r * 2.6, colour.opacity(0.22 * alpha));
+        crate::dial::disc(window, at, r, colour.opacity(alpha));
     }
     // Each lit building's beam, steady and thin in its task's colour (a hovered one's over it).
     let mut lit_beams = Vec::new();
