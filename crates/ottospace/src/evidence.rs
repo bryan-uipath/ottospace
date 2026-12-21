@@ -98,6 +98,12 @@ impl Workspace {
         };
         let home = config::get().home.clone();
         let at = now_ms();
+        // Pieces of its kind, subject and role: one of the same bytes, on the same tree, is this one
+        // again (a before and its after alike stay two).
+        let alike: Vec<(u32, String, Option<String>)> = (self.model.evidence.of(task))
+            .filter(|p| p.kind == kind && p.subject == subject && p.role == role)
+            .map(|p| (p.n, p.file.clone(), p.tree.clone()))
+            .collect();
         let work = cx.background_executor().spawn(async move {
             let mut copied = match source {
                 Source::File(path) => attach(&path, checkout.as_deref(), home.as_deref(), &dir, at)?,
@@ -108,13 +114,36 @@ impl Workspace {
             }
             let (commit, dirty) = checkout.as_deref().map(commit).unwrap_or_default();
             let tree = checkout.as_deref().and_then(tree);
-            Ok::<_, String>(Copied { commit, dirty, tree, ..copied })
+            let same = alike.iter().find(|(_, file, was)| {
+                was.is_some() && *was == tree && identical(&dir.join(file), &dir.join(&copied.file))
+            });
+            let same = same.map(|(n, ..)| *n);
+            if same.is_some() {
+                let _ = std::fs::remove_file(dir.join(&copied.file));
+            }
+            Ok::<_, String>((Copied { commit, dirty, tree, ..copied }, same))
         });
         cx.spawn_in(window, async move |this, cx| {
-            let copied = match work.await {
-                Ok(copied) => copied,
+            let (copied, same) = match work.await {
+                Ok(found) => found,
                 Err(why) => return drop(reply.send(control::error(&why))),
             };
+            // The same bytes as a piece kept, on the same code: that piece, no second copy.
+            if let Some(n) = same {
+                let answer = this.update(cx, |this, _| {
+                    let dir = config::evidence_dir().map(|dir| dir.join(task.to_string())).unwrap_or_default();
+                    let kept: Vec<Proof> = this.model.evidence.of(task).cloned().collect();
+                    let Some(p) = kept.iter().find(|p| p.n == n) else {
+                        return control::error("the evidence was not kept: the same piece is gone");
+                    };
+                    let pieces = statuses(&kept, &dir, copied.tree.as_deref());
+                    let mut row = row(p, &dir, None);
+                    (row["shelf"], row["same"]) =
+                        (json!(evidence::place(&pieces, &evidence::shelf(&pieces), n)), json!(true));
+                    json!({ "ok": true, "evidence": row }).to_string()
+                });
+                return drop(reply.send(answer.unwrap_or_else(|_| control::error("ottospace closed"))));
+            }
             let proof = Proof {
                 task,
                 n: 0,
@@ -372,6 +401,12 @@ fn attach(path: &str, checkout: Option<&Path>, home: Option<&Path>, dir: &Path, 
         n if n > evidence::MAX_BYTES => Err(too_big()),
         _ => Ok(Copied { name, file, commit: None, dirty: false, tree: None, verdict: None }),
     }
+}
+
+/// `a` and `b` hold the same bytes.
+fn identical(a: &Path, b: &Path) -> bool {
+    let len = |p: &Path| std::fs::metadata(p).ok().map(|m| m.len());
+    len(a).is_some() && len(a) == len(b) && std::fs::read(a).ok() == std::fs::read(b).ok()
 }
 
 /// Writes `from` into `dir/file` (0600), whole or not at all; past `MAX_BYTES`, not at all. The

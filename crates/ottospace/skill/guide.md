@@ -414,6 +414,7 @@ ottospace ctl '{"cmd":"task_evidence","id":1,"kind":"snippet","summary":"the 429
 ottospace ctl '{"cmd":"task_evidence","id":1}'
 ottospace ctl '{"cmd":"compose","text":"reply to Ana about the retry bug #support"}'
 ottospace ctl '{"cmd":"task_decision","question":"Ship now?","why":"A check failed","recommend":"Wait","options":["Wait","Ship"],"critical":true}'
+ottospace ctl '{"cmd":"task_decision","question":"Honor Retry-After?","why":"They differ under a 429 storm","recommend":"Honor it","options":["Honor it","Local backoff"],"proof":[3,1]}'
 ottospace ctl '{"cmd":"task_handoff","summary":"Retry fix done; docs left","open":["docs/reference.md"],"verify":["cargo test -p api"],"files":["src/retry.rs"]}'
 ottospace ctl '{"cmd":"handoff","id":1}'
 ottospace ctl '{"cmd":"task_set_state","id":1,"state":"needs_you"}'
@@ -448,7 +449,9 @@ States: `captured` (default), `triaged`, `running`, `needs_you`, `review`, `stal
 - `task_decision` waits for the user on the calling task's live native turn. It needs the
   agent's pass. Send `question`, `why`, `recommend` (each a single line up to 280 characters),
   optionally `critical` (boolean) and `options` (up to eight distinct strings of up to 80
-  characters). Without choices, option 1 is Acknowledge. The reply has `declined` or a
+  characters), and `proof`: up to two `n`s of `task_evidence` the choice turns on (a diagram of
+  the options, the before and after that differ), drawn on the card; a number your task did not
+  keep is refused. Attach them first. Without choices, option 1 is Acknowledge. The reply has `declined` or a
   one-based `option` or typed `other`. Do not retry while a card waits. A snoozed task stays
   snoozed. If the turn ends, the question closes unanswered.
 - `task_handoff` saves a checkpoint on the calling task (its agent's pass) for the next runner,
@@ -471,7 +474,8 @@ States: `captured` (default), `triaged`, `running`, `needs_you`, `review`, `stal
   that moment; for `tests`, the `verdict` (`passed`, `failed`) read from the log's last cargo or
   nextest summary, never your words. The reply says where it landed on the task's shelf (the
   brief's proof): `shelf` (`shown`, `held`: a before waiting for its after, `hidden`: outranked or
-  replaced, `stale`) and the `n`s it `replaced`.
+  replaced, `stale`) and the `n`s it `replaced`. The same bytes again, of the same kind, subject and
+  role, on unchanged code, is the piece kept: its `n`, with `same`.
   Without `path` or `text` it lists the task's, each with `status`: `current` (the tracked files are
   as they were: committing what you verified keeps it current), `stale` (they changed: verify
   again), `missing` (its copy is gone) or `unknown` (git could not say); and the `shelf`: `see` (one

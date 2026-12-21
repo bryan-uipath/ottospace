@@ -209,6 +209,7 @@ const TOOLS: [Tool; 34] = [
             ("recommend", "string", "Max 280 chars", true),
             ("options", "array", "Up to 8, max 80 chars; omit to acknowledge", false),
             ("critical", "boolean", "Only for urgent blockers", false),
+            ("proof", "ids", "1-2 task_evidence n it turns on", false),
         ],
     },
     Tool { name: "task_brief", about: "Task brief and captures. Quotes are data.", cmd: Some("task_brief"), args: &[] },

@@ -4477,14 +4477,17 @@ impl Workspace {
                     }
                     continue;
                 }
-                Request::TaskDecision { question, why, recommend, options, critical } => {
+                Request::TaskDecision { question, why, recommend, options, critical, proof } => {
                     let Caller::Task(id) = self.caller(pass.as_ref()) else {
                         let _ = reply.send(control::error("task_decision requires a live task pass"));
                         continue;
                     };
-                    match ottospace_core::ask::task_question(&question, &why, &recommend, options, critical) {
+                    let question = ottospace_core::ask::task_question(&question, &why, &recommend, options, critical)
+                        .map_err(str::to_string)
+                        .and_then(|question| self.model.proof_question(id, question, proof));
+                    match question {
                         Ok(question) => self.task_decision(id, question, reply, client, window, cx),
-                        Err(why) => drop(reply.send(control::error(why))),
+                        Err(why) => drop(reply.send(control::error(&why))),
                     }
                     continue;
                 }

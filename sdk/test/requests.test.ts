@@ -96,6 +96,7 @@ const CALLS: Array<(client: Client) => Promise<unknown>> = [
     recommend: "Wait",
     options: ["Wait", "Ship"],
     critical: true,
+    proof: [3, 1],
   }),
   (c) => c.taskSetState({ id: 1, state: "running" }),
   (c) => c.taskSnooze({ id: 1, seconds: 3600 }),

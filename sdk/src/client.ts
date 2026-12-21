@@ -439,6 +439,8 @@ export class Client {
     recommend: string;
     options?: string[];
     critical?: boolean;
+    /** Up to two `taskEvidence` numbers the choice turns on, drawn on the card. */
+    proof?: number[];
   }): Promise<TaskDecisionReply> {
     return taskDecisionReply(await this.waitForReply({ cmd: "task_decision", ...args }));
   }

@@ -344,6 +344,33 @@ pub fn shelf(pieces: &[(&Proof, Status)]) -> Shelf {
     }
 }
 
+/// How many pieces a question may name (`task_decision`'s `proof`): its card stays one glance.
+pub const MAX_ON_CARD: usize = 2;
+
+/// The tiles of the pieces a question names, in order, each once: an after with its before,
+/// `(after, Some(before))` (the one named too, else the newest), a before with its newest after.
+/// A number not among `pieces` is left out.
+pub fn named(pieces: &[&Proof], names: &[u32]) -> Vec<(u32, Option<u32>)> {
+    let pair = |p: &Proof, role: Role| {
+        let of = |q: &&&Proof| q.role == Some(role) && q.kind == p.kind && key(q).1 == key(p).1;
+        let named = pieces.iter().filter(of).find(|q| names.contains(&q.n));
+        named.or_else(|| pieces.iter().filter(of).max_by_key(|q| q.n)).map(|q| q.n)
+    };
+    let mut tiles: Vec<(u32, Option<u32>)> = Vec::new();
+    for &n in names {
+        let Some(p) = pieces.iter().find(|p| p.n == n) else { continue };
+        let tile = match p.role {
+            Some(Role::After) => (n, pair(p, Role::Before)),
+            Some(Role::Before) => pair(p, Role::After).map_or((n, None), |after| (after, Some(n))),
+            None => (n, None),
+        };
+        if !tiles.iter().any(|t| t.0 == tile.0) {
+            tiles.push(tile);
+        }
+    }
+    tiles
+}
+
 /// Where piece `n` of `pieces` is on `shelf`.
 pub fn place(pieces: &[(&Proof, Status)], shelf: &Shelf, n: u32) -> Place {
     let Some(&(piece, status)) = pieces.iter().find(|(p, _)| p.n == n) else { return Place::Missing };

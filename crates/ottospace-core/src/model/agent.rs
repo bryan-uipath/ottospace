@@ -328,6 +328,7 @@ impl Model {
             .collect::<Result<_, _>>()?;
         Ok(TaskQuestion {
             panes,
+            proof: vec![],
             question: Question {
                 header: Text::new("Navigation"),
                 question: Text::new("Which pane should open?"),

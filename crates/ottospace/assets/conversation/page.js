@@ -513,6 +513,8 @@
     const q = el("div", "c8-q", a.title);
     q.appendChild(el("small", null, a.of + (a.more ? " · " + a.more + " more waiting" : "")));
     d.appendChild(q);
+    // A task decision's proof, above its options.
+    if (a.proof) { const p = shelf(a.proof, true); p.classList.add("c8-proof"); d.appendChild(p); }
     const opts = el("div", "c8-opts");
     a.rows.forEach((r, n) => {
       const id = "talk:chat-ask:" + a.tab + ":" + n;
@@ -669,12 +671,16 @@
 
   // The brief's proof: its tiles (a pair's two pictures, a run's counts), its snippet, how many
   // went stale. A click opens a piece beside, as the native drawer's.
-  function shelf(s) {
+  // On a question card (`card`): a tile says its age, and one whose copy is gone opens nothing.
+  function shelf(s, card) {
     const w = el("div", "shelf");
     const tiles = el("div", "tiles");
+    let gone = false;
     const face = (n, cap, glyph, cls) => {
-      const f = ctl(el("span", "face"), "talk:proof:" + n);
-      f.dataset.brief = "proof"; f.dataset.n = n;
+      const f = ctl(el("span", "face" + (gone ? " gone" : "")), (card ? "talk:card-proof:" : "talk:proof:") + n);
+      if (card) { if (!gone) f.dataset.cardProof = n; }
+      else { f.dataset.brief = "proof"; f.dataset.n = n; }
+      if (gone && !glyph) glyph = "▣";
       if (glyph) f.appendChild(el("span", "glyph" + (cls ? " " + cls : ""), glyph));
       else if (proofThumbs.has(s.task + ":" + n)) { const i = el("img"); i.src = proofThumbs.get(s.task + ":" + n); i.alt = ""; f.appendChild(i); }
       else f.appendChild(el("span", "glyph", "▣"));
@@ -682,6 +688,7 @@
       return f;
     };
     s.tiles.forEach(t => {
+      gone = !!t.gone;
       const tile = el("div", "tile" + (t.failing ? " failing" : ""));
       const faces = el("div", "faces");
       // A video has no picture here: its glyph, a pair's too.
@@ -693,6 +700,7 @@
       else faces.appendChild(face(t.n, "screenshot"));
       tile.appendChild(faces);
       tile.appendChild(el("div", "label", t.label));
+      if (t.gone || t.old) tile.appendChild(el("div", "age", t.gone ? "its copy is gone" : "older code"));
       tiles.appendChild(tile);
     });
     w.appendChild(tiles);
@@ -1690,7 +1698,7 @@
   foot.addEventListener("mousedown", e => {
     if (e.button !== 0) return;
     const t = e.target;
-    const act = t.closest("[data-act]"), q = t.closest("[data-queue]"), b = t.closest("[data-brief]");
+    const act = t.closest("[data-act]"), q = t.closest("[data-queue]"), b = t.closest("[data-brief]"), cp = t.closest("[data-card-proof]");
     const o = t.closest("[data-offer]"), img = t.closest("[data-image]"), c = t.closest("[data-card]");
     const k = t.closest("[data-ask]"), mi = t.closest("[data-menu]");
     const mo = t.closest("[data-more]"), tl = t.closest("[data-tool]"), ch = t.closest("[data-chip]");
@@ -1708,6 +1716,7 @@
     }
     if (act) return post({ t: act.dataset.act });
     if (q) return post({ t: "queue", id: +q.dataset.queue, edit: q.dataset.edit === "1" });
+    if (cp) return post({ t: "card_proof", n: +cp.dataset.cardProof });
     if (b) { const n = b.dataset.n; return post(n == null ? { t: "brief", do: b.dataset.brief } : { t: "brief", do: b.dataset.brief, n: +n, cmd: e.metaKey }); }
     if (o) return post({ t: "offer", do: o.dataset.offer });
     if (img) return post({ t: "image_remove", image: img.dataset.image });
