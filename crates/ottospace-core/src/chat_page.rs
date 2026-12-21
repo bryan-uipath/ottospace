@@ -40,6 +40,66 @@ pub struct View {
     pub dispatched: Option<Dispatched>,
     /// One that only arranged it, a line under the conversation (`Model::dispatch_note`).
     pub dispatch_note: Option<DispatchNote>,
+    /// Ask's card, the page's whole view in its slip mode (`Model::ask_slip`).
+    pub slip: Option<AskSlip>,
+}
+
+/// Ask's card as a slip (`Model::ask_slip`): one ask, its lines filling as it goes; a one-line pill
+/// while it waits.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct AskSlip {
+    /// The ask its proposal answers: Send and Drop name it (`Action::AskBarAnswer`).
+    pub id: u64,
+    /// `listening`, `asking` (the pill), `held`, `done`, `failed`.
+    pub step: &'static str,
+    /// The head's word: `Listening`, `Needs you`, `Done here`.
+    pub status: String,
+    /// `3 s` waiting; `1.8 s`, how long the dispatcher took.
+    pub time: String,
+    /// The words heard; while it listens, the settled ones, then its guess (`guess`).
+    pub heard: String,
+    pub guess: String,
+    /// A local match done, no dispatcher.
+    pub here: Option<DispatchLine>,
+    pub wills: Vec<DispatchLine>,
+    /// The exact words it holds for Send.
+    pub held: Option<String>,
+    pub outcome: Option<String>,
+    /// The pill's line: `Asking the dispatcher…`, or one said meanwhile.
+    pub line: Option<String>,
+}
+
+/// What a click on Ask's slip does: Send or Drop its held words; × puts it away (`AskBarClose`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SlipAct {
+    Send,
+    Drop,
+    Close,
+}
+
+/// What control `act` of the slip does while drawn; none: it is not. `ask`: a click's id, which
+/// must be the one drawn (none: a rect's).
+fn slip_act(view: &View, ask: Option<u64>, act: &str) -> Option<SlipAct> {
+    let slip = view.slip.as_ref().filter(|slip| ask.is_none_or(|ask| slip.id == ask))?;
+    match act {
+        "send" if slip.held.is_some() => Some(SlipAct::Send),
+        "drop" if slip.held.is_some() => Some(SlipAct::Drop),
+        "close" => Some(SlipAct::Close),
+        _ => None,
+    }
+}
+
+/// The slip's parts it reports, never controls: its card (`ask-slip`, the panel's height), and each
+/// line drawn (`ask-slip:heard`, `here`, `will`, `held`, `outcome`, `seal`).
+fn slip_part(slip: &AskSlip, part: &str) -> bool {
+    match part {
+        "heard" => !slip.heard.is_empty() || !slip.guess.is_empty(),
+        "here" => slip.here.is_some(),
+        "will" => !slip.wills.is_empty(),
+        "held" => slip.held.is_some(),
+        "outcome" | "seal" => slip.outcome.is_some(),
+        _ => false,
+    }
 }
 
 /// A dispatcher's ask, first in the conversation of the task it went on in: what it heard, did
@@ -434,6 +494,7 @@ pub fn around(t: &Transcript, look: &Look, mut rows: Vec<Row>) -> View {
         menu: None,
         dispatched: None,
         dispatch_note: None,
+        slip: None,
     }
 }
 
@@ -1759,6 +1820,11 @@ pub enum Ask {
         ask: u64,
         act: DispatchAct,
     },
+    /// A control of Ask's slip of ask `ask`, as drawn (`View::slip`).
+    Slip {
+        ask: u64,
+        act: SlipAct,
+    },
     /// The header's pull request clicked: a web pane on it, with `browser` (⌘) the browser.
     Pr {
         browser: bool,
@@ -1912,6 +1978,7 @@ impl Ask {
             | Ask::Unread
             | Ask::Head(_)
             | Ask::Dispatch { .. }
+            | Ask::Slip { .. }
             | Ask::Pr { .. }
             | Ask::Card { .. }
             | Ask::Question { .. }
@@ -2152,6 +2219,11 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
             let act = value["do"].as_str().and_then(|act| dispatch_act(view, Some(ask), act));
             act.map(|act| Ask::Dispatch { ask, act }).ok_or_else(|| "not a dispatcher control on show".into())
         }
+        Some("slip") => {
+            let ask = id()?;
+            let act = value["do"].as_str().and_then(|act| slip_act(view, Some(ask), act));
+            act.map(|act| Ask::Slip { ask, act }).ok_or_else(|| "not a slip control on show".into())
+        }
         Some("image_remove") => {
             let name = value["image"].as_str().ok_or("no image")?;
             let on = view.foot.as_ref().is_some_and(|foot| foot.images.iter().any(|image| image == name));
@@ -2275,6 +2347,14 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                 if let Some(rest) = name.strip_prefix("chat-code-copy:") {
                     let (id, n) = place(rest)?;
                     return (n.parse::<usize>().is_ok() && says().any(|(of, _)| of == id)).then_some(());
+                }
+                // Ask's slip: its card, its lines, its controls (`ask-slip:send|drop|close`).
+                if name == "ask-slip" {
+                    return view.slip.as_ref().map(|_| ());
+                }
+                if let Some(rest) = name.strip_prefix("ask-slip:") {
+                    let slip = view.slip.as_ref()?;
+                    return (slip_part(slip, rest) || slip_act(view, None, rest).is_some()).then_some(());
                 }
                 // A dispatcher's ask's controls: `chat-dispatch:<key>:fold|send|drop|undo|redo`, as it draws them.
                 if let Some(rest) = name.strip_prefix("chat-dispatch:") {
@@ -2707,6 +2787,45 @@ mod tests {
         assert!(!rects(&view, "chat-dispatch:1:fold") && !rects(&view, "chat-dispatch:2:redo"));
         let view = View { dispatched: Some(pre(Some("hurry up"))), ..View::default() };
         assert!(rects(&view, "chat-dispatch:1:send") && !rects(&view, "chat-dispatch:1:fold"));
+    }
+
+    #[test]
+    fn the_slip_asks_only_what_it_shows() {
+        let slip = |held: Option<&str>| AskSlip {
+            id: 4,
+            step: if held.is_some() { "held" } else { "done" },
+            status: String::new(),
+            time: String::new(),
+            heard: "hurry".into(),
+            guess: String::new(),
+            here: None,
+            wills: Vec::new(),
+            held: held.map(str::to_string),
+            outcome: held.is_none().then(|| "Sent".into()),
+            line: None,
+        };
+        let asked = |view: &View, id: u64, act: &str| {
+            ask(&json!({"t": "slip", "key": "ask", "id": id, "do": act}).to_string(), view, "ask")
+        };
+        let view = View { slip: Some(slip(Some("hurry up"))), ..View::default() };
+        assert_eq!(asked(&view, 4, "send"), Ok(Ask::Slip { ask: 4, act: SlipAct::Send }));
+        assert_eq!(asked(&view, 4, "drop"), Ok(Ask::Slip { ask: 4, act: SlipAct::Drop }));
+        assert_eq!(asked(&view, 4, "close"), Ok(Ask::Slip { ask: 4, act: SlipAct::Close }));
+        // Another ask's, an unknown act, or Send with no words held: refused.
+        assert!(asked(&view, 5, "send").is_err() && asked(&view, 4, "fold").is_err());
+        let done = View { slip: Some(slip(None)), ..View::default() };
+        assert!(asked(&done, 4, "send").is_err() && asked(&done, 4, "drop").is_err());
+        assert!(asked(&View::default(), 4, "close").is_err(), "no slip, nothing to close");
+        let rects = |view: &View, id: &str| {
+            let m = json!({"t": "controls", "key": "ask", "rects": [[id, 0, 0, 10, 10]]});
+            ask(&m.to_string(), view, "ask").is_ok()
+        };
+        for id in ["ask-slip", "ask-slip:send", "ask-slip:heard", "ask-slip:will", "ask-slip:held"] {
+            assert_eq!(rects(&view, id), id != "ask-slip:will", "{id}");
+        }
+        assert!(
+            rects(&done, "ask-slip:seal") && !rects(&done, "ask-slip:send") && !rects(&View::default(), "ask-slip")
+        );
     }
 
     #[test]

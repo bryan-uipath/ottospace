@@ -24,6 +24,7 @@
   const scroll = document.getElementById("scroll"), stream = document.getElementById("stream"), foot = document.getElementById("foot");
   const headBox = document.getElementById("head");
   const preBox = document.getElementById("pre"), noteBox = document.getElementById("dnote");
+  const slipBox = document.getElementById("slip");
   const SVG = "http://www.w3.org/2000/svg";
   // Each row's element and the JSON it was drawn from, by id.
   const rows = new Map();
@@ -386,6 +387,88 @@
     if (!t) return;
     e.preventDefault();
     post({ t: "dispatch", id: +t.dataset.dask, do: t.dataset.dispatch });
+  });
+
+  // ---- Ask's card (`ask`, `Model::ask_slip`): the slip alone, its lines the preamble's ----
+
+  // Its box (`ask-slip`, the panel's size), each line drawn, and its controls, for the app and tests.
+  const slipPart = (e, name) => ctl(e, name ? "ask-slip:" + name : "ask-slip");
+  const slipCtl = (e, s, act) => { e.dataset.slip = act; e.dataset.sask = s.id; return slipPart(e, act); };
+  function slipMeter(a) {
+    const m = el("span", "lvl");
+    for (let i = 0; i < 5; i++) { const b = el("i", i < a.meter ? "on" : null); b.style.height = 4 + 2 * i + "px"; m.appendChild(b); }
+    return m;
+  }
+  function drawSlip(a) {
+    slipBox.textContent = "";
+    const s = a && a.slip;
+    if (!s) return;
+    const close = () => slipCtl(el("span", "ib", "×"), s, "close");
+    // Waiting for the dispatcher: one line, out of the way.
+    if (s.step === "asking") {
+      const pill = slipPart(el("div", "slip-pill wait"));
+      const row = el("div", "collapsed");
+      row.appendChild(el("span", "dmark", "↳"));
+      row.appendChild(el("span", "line shimmer", s.line));
+      if (s.time) row.appendChild(el("kbd", null, s.time));
+      row.appendChild(el("span", "text", "“" + s.heard + "”"));
+      row.appendChild(close());
+      pill.appendChild(row);
+      slipBox.appendChild(pill);
+      return;
+    }
+    const held = s.held != null, listening = s.step === "listening";
+    const card = slipPart(el("div", "c8-card slip" + (held ? " wait" : "")));
+    const head = el("div", "c8-head");
+    head.appendChild(el("span", "dmark" + (listening ? " rec" : ""), listening ? "●" : "↳"));
+    head.appendChild(el("span", "c8-what", "Dispatcher"));
+    head.appendChild(el("span", "c8-tool", s.status));
+    const more = el("span", "c8-more");
+    if (listening && a.meter != null) { more.appendChild(slipMeter(a)); if (a.clock) more.appendChild(document.createTextNode(a.clock)); }
+    else if (s.time) more.appendChild(document.createTextNode(s.time));
+    more.appendChild(close());
+    head.appendChild(more);
+    card.appendChild(head);
+    const lines = el("div", "c8-says slip-lines");
+    const field = (k, v, name) => { lines.appendChild(el("span", "k", k)); lines.appendChild(slipPart(v, name)); };
+    if (s.heard || s.guess || listening) {
+      const v = el("span", "v heard", s.heard);
+      if (s.guess) v.appendChild(el("i", null, (s.heard ? " " : "") + s.guess));
+      field("Heard", v, "heard");
+    }
+    const group = list => { const v = el("span", "v"); for (const l of list) v.appendChild(dispatchLine(s, l)); return v; };
+    if (s.here) field("Done here", group([s.here]), "here");
+    if (s.wills.length) field("Will do", group(s.wills), "will");
+    if (held) slipPart(lines.querySelector(".c8-req") || el("i"), "held");
+    if (s.outcome != null) {
+      const v = el("span", "v");
+      const no = s.step !== "done";
+      // The one reward: an outcome that did something, the first time it is drawn.
+      const fresh = !no && !sealed.has("a" + s.id) && !reduced();
+      sealed.add("a" + s.id);
+      v.appendChild(slipPart(el("span", "seal" + (no ? " no" : "") + (fresh ? " in" : ""), no ? "×" : "✓"), "seal"));
+      v.appendChild(document.createTextNode(s.outcome));
+      field("Outcome", v, "outcome");
+    }
+    if (lines.children.length) card.appendChild(lines);
+    if (held) {
+      const acts = el("div", "c8-acts");
+      acts.appendChild(slipCtl(el("button", "c8-btn prim", "Send"), s, "send"));
+      acts.appendChild(slipCtl(el("button", "c8-btn deny", "Drop"), s, "drop"));
+      acts.appendChild(el("span", "hint", a.keys || "the dispatcher's words: nothing is sent until you do"));
+      card.appendChild(acts);
+    } else if (a.keys) {
+      const f = el("div", "c8-foot");
+      f.appendChild(el("span", "hint", a.keys));
+      card.appendChild(f);
+    }
+    slipBox.appendChild(card);
+  }
+  slipBox.addEventListener("mousedown", e => {
+    const t = e.button === 0 && e.target.closest("[data-slip]");
+    if (!t) return;
+    e.preventDefault();
+    post({ t: "slip", id: +t.dataset.sask, do: t.dataset.slip });
   });
 
   // ---- Cards (mockup §8) ----
@@ -1478,13 +1561,16 @@
     const kept = anchor && rows.get(anchor.id);
     const was = kept ? kept.el.getBoundingClientRect().top : 0;
     const anew = patch.reset || patch.key !== key;
-    if (anew) { rows.clear(); stream.textContent = ""; preBox.textContent = ""; noteBox.textContent = ""; workingEl = null; droppedEl = null; saidEl = null; card = null; ask = null; menu = null; placed = ""; }
+    if (anew) { rows.clear(); stream.textContent = ""; preBox.textContent = ""; slipBox.textContent = ""; noteBox.textContent = ""; workingEl = null; droppedEl = null; saidEl = null; card = null; ask = null; menu = null; placed = ""; }
     // The app read these clicks: its rows say how the groups are now.
     for (const [id, h] of held) if (h.n <= (patch.clicks || 0) || patch.key !== key) held.delete(id);
     key = patch.key;
     // The new-task box's page: its composer alone (`boxEl`).
     document.documentElement.classList.toggle("box", key === "box");
     document.body.classList.toggle("box", key === "box");
+    // Ask's card (`drawSlip`): the slip alone.
+    document.documentElement.classList.toggle("ask", key === "ask");
+    document.body.classList.toggle("ask", key === "ask");
     revision = patch.revision;
     still = patch.still;
     document.body.classList.toggle("still", still);
@@ -1561,6 +1647,7 @@
     else if ("card" in patch || patch.proof_thumbs) drawFoot(composer);
     if ("head" in patch) drawHead(patch.head);
     if ("pre" in patch) drawPre(patch.pre);
+    if ("slip" in patch) drawSlip(patch.slip);
     const anchored = kept && rows.get(anchor.id);
     if (anchored) scroll.scrollTop += anchored.el.getBoundingClientRect().top - was;
     else if (follow) scroll.scrollTop = scroll.scrollHeight;
@@ -1571,7 +1658,7 @@
     latest();
     report();
     const serial = patch.serial;
-    if (patch.foot !== undefined) footSerial = serial;
+    if (patch.foot !== undefined || patch.slip !== undefined) footSerial = serial;
     const dom = T();
     // One `drew` a frame, the newest push's: a hidden page's pushes wait for its next frame.
     const first = !drew;
@@ -1617,7 +1704,7 @@
       placeTip();
       const clip = scroll.getBoundingClientRect();
       // In the page's order: the head's, the stream's near the view, the dock's, Jump to latest.
-      const all = [...headBox.querySelectorAll("[data-control]"), ...preBox.querySelectorAll("[data-control]"), ...streamControls(clip), ...noteBox.querySelectorAll("[data-control]"), ...foot.querySelectorAll("[data-control]"), latestEl];
+      const all = [...slipBox.querySelectorAll("[data-control]"), ...headBox.querySelectorAll("[data-control]"), ...preBox.querySelectorAll("[data-control]"), ...streamControls(clip), ...noteBox.querySelectorAll("[data-control]"), ...foot.querySelectorAll("[data-control]"), latestEl];
       for (const e of all) {
         // A closed group's calls are laid out, not drawn; one opened before the app read the click
         // is not on show to it yet.
@@ -1631,7 +1718,7 @@
         const left = Math.max(r.left, by.left), right = Math.min(r.right, by.right);
         if (bottom - top > 1 && right - left > 1) out.push([e.dataset.control, left, top, right - left, bottom - top]);
       }
-      post({ t: "controls", rects: out, seen: key === "box" ? footSerial : undefined });
+      post({ t: "controls", rects: out, seen: key === "box" || key === "ask" ? footSerial : undefined });
       caret();
     });
   }

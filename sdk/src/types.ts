@@ -3211,9 +3211,10 @@ export interface Snapshot {
       here?: boolean;
     } | null;
   } | null;
-  /** Test runs only: where Ask's card is drawn (`panel`), and its pill's × (`close`, while it
-   * asks), while Ask is open. Else null. */
-  ask_rects: { panel: Rect | null; close: Rect | null } | null;
+  /** Test runs only: where Ask's card is drawn (`panel`), and its × (`close`), while Ask is open;
+   * `slip`, the web build's page drawing it: whether it does (`shown`), the step painted, and its
+   * box, lines and controls by name. Else null. */
+  ask_rects: { panel: Rect | null; close: Rect | null; slip: AskSlipRects } | null;
   /** The marks, in the user's order. */
   marks: Mark[];
   /** The name of the mark just taken off, while the Marks section offers to put it back. */
@@ -3998,3 +3999,9 @@ export interface MarkGoArgs extends MarkRefArgs {
 export interface MarkRenameArgs extends MarkRefArgs {
   to: string;
 }
+
+/** Ask's card as the page's slip (test runs): each part present while drawn. */
+export type AskSlipRects = {
+  shown: boolean;
+  step: string | null;
+} & Partial<Record<"box" | "heard" | "here" | "will" | "held" | "outcome" | "seal" | "send" | "drop" | "close", Rect>>;

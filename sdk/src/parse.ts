@@ -3799,7 +3799,16 @@ export function snapshot(value: unknown): Snapshot {
     })(o.ask_bar, "ask_bar"),
     ask_rects: orNull((value, at) => {
       const rects = fields(value, at);
-      return { panel: orNull(rect)(rects.panel, `${at}.panel`), close: orNull(rect)(rects.close, `${at}.close`) };
+      const slip = fields(rects.slip, `${at}.slip`);
+      const parts = ["box", "heard", "here", "will", "held", "outcome", "seal", "send", "drop", "close"] as const;
+      const drawn = Object.fromEntries(
+        parts.filter((part) => slip[part] !== undefined).map((part) => [part, rect(slip[part], `${at}.slip.${part}`)]),
+      );
+      return {
+        panel: orNull(rect)(rects.panel, `${at}.panel`),
+        close: orNull(rect)(rects.close, `${at}.close`),
+        slip: { shown: bool(slip.shown, `${at}.slip.shown`), step: orNull(str)(slip.step, `${at}.slip.step`), ...drawn },
+      };
     })(o.ask_rects, "ask_rects"),
     marks: list(mark)(o.marks, "marks"),
     mark_removed: orNull(str)(o.mark_removed, "mark_removed"),

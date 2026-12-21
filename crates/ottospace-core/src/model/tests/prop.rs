@@ -2958,6 +2958,11 @@ const MAKERS: &[Make] = &[
     |_| Action::AskBarConfirm,
     |g| Action::AskBarKey { enter: g.rng.coin(), chord: g.rng.coin() },
     |g| {
+        // Mostly the card's own ask, so its Send and Drop run.
+        let ask = g.m.ask_bar().map(|bar| bar.id).filter(|_| g.rng.below(4) > 0);
+        Action::AskBarAnswer { ask: ask.unwrap_or_else(|| g.rng.below(4) as u64), send: g.rng.coin() }
+    },
+    |g| {
         // Mostly a moved ask's task with a proposal.
         let proposed = g.m.dispatches.iter().filter(|d| d.proposal.is_some()).map(|d| d.task).last();
         let task = proposed.filter(|_| g.rng.below(4) > 0).unwrap_or_else(|| g.task());
@@ -6220,7 +6225,8 @@ impl Run {
         // Of a feature off, a device's or worker's action from anyone else, or one it may not send: no move at all.
         let foreign =
             crate::model::remote::refusal(&action, origin).or(crate::workers::refusal(&action, origin)).is_some();
-        let gated = (m.disabled(&action).is_some() || foreign).then(|| format!("{m:?}"));
+        // Off: a feature's, or the briefer's setting's (`briefing_allows`): the action changes nothing.
+        let gated = (m.disabled(&action).is_some() || !m.briefing_allows(&action) || foreign).then(|| format!("{m:?}"));
         let listed_flags: Vec<(Feature, bool)> =
             m.palette.iter().flat_map(|p| p.feature_matches()).map(|c| (c.feature, c.on)).collect();
         let key_use = m.key_use.clone();
@@ -6329,7 +6335,9 @@ impl Run {
             Action::AskBarRouted { answer: Ok(answer), .. } if origin == Origin::System => {
                 matches!(Routed::parse(answer), Routed::Message { task, .. } if task == t)
             }
-            Action::AskBarConfirm | Action::AskBarKey { enter: true, .. } if origin == Origin::User => {
+            Action::AskBarConfirm | Action::AskBarKey { enter: true, .. } | Action::AskBarAnswer { send: true, .. }
+                if origin == Origin::User =>
+            {
                 matches!(&ask_proposal_before, Some(Routed::Message { task, .. }) if *task == t)
             }
             // Send on a moved ask's proposal, in its task.
@@ -6912,7 +6920,12 @@ impl Run {
         // their undo of its dismissal) puts a task in a workspace that has one.
         if origin != Origin::User && !matches!(action, Action::RestoreLayout { .. }) {
             let on_row = |of: &Owner| m.spaces().iter().any(|space| space.of == *of);
-            for (was, id) in fronts_before.iter().filter(|(_, id)| m.tasks.live(*id).is_some()) {
+            // A routine run its own `normal` verdict made done is set aside, as Done does (`verdict_done`).
+            let verdict_done = |id: TaskId| {
+                matches!(action, Action::RoutineVerdict { task, .. } if task == id)
+                    && m.tasks.get(id).is_some_and(|t| t.state == State::Done)
+            };
+            for (was, id) in fronts_before.iter().filter(|(_, id)| m.tasks.live(*id).is_some() && !verdict_done(*id)) {
                 // The space it was in front of, or the one that space became (its own task gone).
                 let of = if on_row(was) { was.clone() } else { m.task_space(*id) };
                 let front = m.front(&of);
@@ -8046,6 +8059,7 @@ impl Run {
                             action,
                             Action::AskBarConfirm
                                 | Action::AskBarKey { enter: true, .. }
+                                | Action::AskBarAnswer { send: true, .. }
                                 | Action::AskTaskAnswer { send: true, .. }
                         );
                     ensure!(answered || confirmed, "{origin:?}'s {action:?} filed a task from Ask")
@@ -8181,6 +8195,7 @@ impl Run {
                             Action::AskBarRouted { .. }
                                 | Action::AskBarConfirm
                                 | Action::AskBarKey { enter: true, .. }
+                                | Action::AskBarAnswer { send: true, .. }
                                 | Action::AskTaskAnswer { send: true, .. }
                         );
                     ensure!(
@@ -10237,6 +10252,35 @@ fn random_actions_keep_the_model_sound_for_long() {
 
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
+
+/// The briefer's answer while its setting is off changes nothing (`briefing_allows`), so the user's
+/// is no act of theirs: a mark's wait goes on, as under a feature off (seed 44, with Ask's slip maker).
+#[test]
+fn a_briefers_answer_with_briefs_off_leaves_a_marks_wait() {
+    replay(&[
+        Action::SettingsRead { text: r#"{"summarize": {"task_summaries": false}}"#.into(), written: true }.into(),
+        Action::MarkPrefix.into(),
+        Action::TaskSummarized { id: 1000000000, item: 31, answer: Ok("not a brief".into()) }.into(),
+    ])
+    .unwrap();
+}
+
+/// A routine run's `normal` verdict makes it done and sets it aside, as Done does: its workspace's
+/// front goes with it (seed 703, with Ask's slip maker).
+#[test]
+fn a_routine_runs_normal_verdict_sets_it_aside_from_the_front() {
+    let run = r#"[{"id":56,"title":"flicker","state":"needs_you","priority":0,"dismissed":false,"project":null,
+        "repo":null,"agent":null,"paths":[],"resolved":[],"skills":[],"created":null,"session":null,
+        "title_generated":false,"materials":[],"refs":[],"routine":"routine-0"}]"#;
+    replay(&[
+        restore_tasks(run, 100).sent_by(Origin::System),
+        Action::OpenOwned { kind: Kind::Terminal, axis: Axis::Down, beside: None, cwd: None, owner: 56 }
+            .sent_by(Origin::System),
+        Action::RoutineVerdict { task: 56, text: Some(r#"{"level":"normal"}"#.into()), report: None }
+            .sent_by(Origin::System),
+    ])
+    .unwrap();
+}
 
 /// TalkCycle in Decisions, a new empty tab kept in front of the card: the card's pane, stacked
 /// behind, took the focus, a pane in no layout (seed 179, with a limit maker). Its tab in front does.

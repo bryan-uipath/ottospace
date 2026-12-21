@@ -4707,10 +4707,12 @@ esac
     // Asked with its conversation open, then put away: it goes on in a task of its own.
     let moved = |o: &Otto, words: &str| {
         o.call(json!({"cmd": "ask_bar", "text": words}));
-        o.wait_for("the pill's ×", |o| o.call(json!({"cmd": "state"}))["ask_rects"]["close"].as_array().map(|_| ()));
-        let rects = o.call(json!({"cmd": "state"}))["ask_rects"].clone();
-        // A client's click: a test run draws the pill in the window, where the user's would fold the drawer.
-        o.click(at(rect(&rects["close"]), 0.5, 0.5), 1);
+        // The pill as the page draws it (`ask_slip`): its ×, the user's click alone.
+        let close = o.wait_for("the pill's ×", |o| {
+            let rects = o.call(json!({"cmd": "state"}))["ask_rects"].clone();
+            (rects["slip"]["step"] == "asking").then(|| rect(&rects["slip"]["close"]))
+        });
+        o.user_click(at(close, 0.5, 0.5));
     };
     moved(&otto, "hurry up");
     let slip =
@@ -4736,6 +4738,65 @@ esac
     otto.user_click(at(send, 0.5, 0.5));
     let sent = otto.wait_for("sent", |o| Some(page(o)["dispatched"].clone()).filter(|d| d["state"] == "done"));
     assert_eq!((&sent["held"], &sent["lines"][0]["trust"]), (&json!(false), &json!("send")), "{sent}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// In the web bundle (`OTTOSPACE_E2E_WEB_BIN`; without it, skipped) Ask's card is the page's slip,
+/// the task pane's: ⌘⌘ listens (the words heard), asking is a one-line pill, the dispatcher's words
+/// are held with Send and Drop, which only the user's click sends, and the outcome has the seal.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn asks_card_is_the_pages_slip_at_each_step() {
+    use std::os::unix::fs::PermissionsExt;
+    let Some(bin) = web_bin() else { return };
+    let fixtures = [("turn1.jsonl", said("On it."))];
+    let (root, _record, mut env) =
+        native_setup("ask-page", &fixtures, &[("OTTOSPACE_FEATURES", "ask"), ("OTTOSPACE_E2E_WEB", "1")]);
+    let fixture = root.join("heard.jsonl");
+    std::fs::write(&fixture, "{\"after_ms\":50,\"settled\":\"tell the rebase\",\"volatile\":\"to hurry\"}\n").unwrap();
+    // The dispatcher's own words to task 1: held for Send.
+    let router = root.join("router");
+    std::fs::write(
+        &router,
+        "#!/bin/sh\ncat >/dev/null\nsleep 2\necho '{\"do\":\"message\",\"task\":1,\"text\":\"Rebase onto main.\"}'\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&router, std::fs::Permissions::from_mode(0o755)).unwrap();
+    env.push(("OTTOSPACE_DICTATE_FIXTURE".into(), fixture.to_str().unwrap().into()));
+    env.push(("OTTOSPACE_SAY".into(), router.to_str().unwrap().into()));
+    let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let otto = launch_web(&bin, "ask-page", &env);
+    otto.call(json!({"cmd": "task_new", "line": "rebase it >app"}));
+    let slip = |o: &Otto| o.call(json!({"cmd": "state"}))["ask_rects"]["slip"].clone();
+    let at_step = |o: &Otto, step: &str| {
+        let step = json!(step);
+        o.wait_for(&format!("the slip, {step}"), |o| Some(slip(o)).filter(|s| s["shown"] == true && s["step"] == step))
+    };
+    let taps = json!([{"at": 1000, "cmd": true}, {"at": 1080, "cmd": false}, {"at": 1200, "cmd": true}, {"at": 1270, "cmd": false}]);
+    otto.call(json!({"cmd": "modifier_flags", "changes": taps}));
+    // Listening: the words heard, ✕ to put it away; no Send yet.
+    let listening =
+        otto.wait_for("the words heard", |o| Some(at_step(o, "listening")).filter(|s| s["heard"].is_array()));
+    assert!(listening["close"].is_array() && listening["send"].is_null(), "{listening}");
+    otto.call(json!({"cmd": "key", "keys": "enter", "as": "user"}));
+    // Asking: the pill, one line, narrower than the card.
+    let pill = at_step(&otto, "asking");
+    assert!(rect(&pill["box"])[2] < rect(&listening["box"])[2], "{pill} {listening}");
+    // Held: the dispatcher's words, Will do, Send and Drop; a client's click sends nothing.
+    let held = at_step(&otto, "held");
+    for part in ["heard", "will", "held", "send", "drop"] {
+        assert!(held[part].is_array(), "{part}: {held}");
+    }
+    // Armed (`ARM_MS`, the core's clock): a click before it sends nothing, as ↵.
+    otto.wait_for("Send armed", |o| (o.call(json!({"cmd": "state"}))["ask_bar"]["keys"]["send"] == true).then_some(()));
+    otto.click(at(rect(&held["send"]), 0.5, 0.5), 1);
+    assert_eq!(slip(&otto)["step"], "held");
+    otto.user_click(at(rect(&held["send"]), 0.5, 0.5));
+    let done = at_step(&otto, "done");
+    assert!(done["seal"].is_array() && done["send"].is_null(), "{done}");
+    let said = otto.call(json!({"cmd": "state"}))["ask_bar"]["said"].clone();
+    assert!(said.as_str().is_some_and(|said| said.starts_with("Sent to")), "{said}");
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }
