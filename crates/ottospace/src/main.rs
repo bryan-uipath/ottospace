@@ -3131,6 +3131,12 @@ impl Workspace {
                 Effect::OpenReport { task, report } => {
                     let path = self.model.tasks.get(*task).and_then(|run| routines::report_path(run, *report));
                     let path = path.map(|path| path.to_string_lossy().into_owned());
+                    // A pane will open: in the run's own workspace, made if none, not the one on show.
+                    let pane =
+                        path.is_some() && (*report == ottospace_core::routines::Report::Markdown || self.web.running());
+                    if pane {
+                        users.push(Action::SpaceOpen { space: Owner::Task { id: *task } });
+                    }
                     match (path, report) {
                         (Some(path), ottospace_core::routines::Report::Markdown) => users.push(Action::OpenFile {
                             path,
