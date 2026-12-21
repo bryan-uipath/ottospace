@@ -2292,7 +2292,7 @@ a file or a folder changes no other building's colour. A lit building keeps its 
   workspace (on show, a split beside its conversation or the focused pane, the keyboard where it was; else, or if it would take the keyboard, a tab behind, loaded unseen), in a profile `web_profiles` lets agents use (at most 5). Another profile sets the pane Off.
   Under Develop (See and act, and the profile's `devtools` for the page: `local`, the default
   profile's, a page on this Mac alone), `web_eval` runs a task's script once in the page, its
-  result by value (at most 32 KB); the agent's CLI asks first. A result from another document is dropped.
+  result by value (at most 32 KB); the agent's CLI asks first. It runs only in the document whose address was checked.
 
 ### Zoom out
 

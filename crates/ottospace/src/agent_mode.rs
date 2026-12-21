@@ -711,8 +711,9 @@ impl Workspace {
 
     /// `web_eval`, under Develop: `expression` run once in the page's main world (`Runtime.evaluate`,
     /// by value, promises awaited). Develop is checked at the model's address (`app_access`), then at
-    /// the page's own before and after; a result from a document other than the one checked (a
-    /// navigation meanwhile, the script's own) is dropped.
+    /// the main frame's script context's own origin, and the script is run in that context alone
+    /// (`uniqueContextId`): a document that came meanwhile has another, so it never runs there.
+    /// One DevTools session: refused while the user's DevTools inspect the page.
     pub(crate) fn serve_web_eval(
         &mut self,
         pane: PaneId,
@@ -737,38 +738,73 @@ impl Workspace {
             Ok(task) => task,
             Err(why) => return drop(reply.send(control::error(&why))),
         };
+        // Enabling, then disabling, `Runtime` would cut the user's DevTools off.
+        if self.web.inspected(pane) {
+            return drop(reply.send(control::error("this page's DevTools is open: run it in their Console")));
+        }
+        // Its script contexts heard, as the console's events are (`Pages::listen`).
+        let browser = match self.web.listen(pane) {
+            Ok(browser) => browser,
+            Err(why) => return drop(reply.send(control::error(why))),
+        };
         cx.spawn(async move |this, cx| {
             let who = (task, pass.as_ref(), Level::Act);
-            // The document now, by its loader: Develop at its own address.
-            let document = async |this: &gpui::WeakEntity<Workspace>,
-                                  cx: &mut gpui::AsyncApp|
-                   -> Result<String, String> {
-                let tree = ask(this, cx, pane, who, "Page.getFrameTree", serde_json::json!({})).await?;
-                let frame = &tree["frameTree"]["frame"];
-                let url = frame["url"].as_str().unwrap_or_default().to_string();
+            let answer = async {
+                // `Runtime.enable` names each live context before it answers; off again at once, and
+                // what was heard always taken, so the next read of this page is not refused.
+                let enabled = ask(&this, cx, pane, who, "Runtime.enable", serde_json::json!({})).await;
+                let heard = this.update(cx, |this, _| {
+                    let heard = this.web.heard(browser);
+                    if !this.web.inspected(pane) {
+                        drop(this.web.devtools(pane, "Runtime.disable", serde_json::json!({})));
+                    }
+                    heard
+                });
+                enabled?;
+                let tree = ask(&this, cx, pane, who, "Page.getFrameTree", serde_json::json!({})).await?;
+                let main = tree["frameTree"]["frame"]["id"].as_str().unwrap_or_default().to_string();
+                let heard = heard.map_err(|_| "ottospace is closing".to_string())?;
+                let context =
+                    heard.iter().rev().filter(|(method, _)| method == "Runtime.executionContextCreated").find_map(
+                        |(_, event)| {
+                            let context = &event["context"];
+                            let aux = &context["auxData"];
+                            let default = aux["isDefault"].as_bool() == Some(true)
+                                && aux["frameId"].as_str() == Some(main.as_str());
+                            default.then(|| {
+                                (
+                                    context["uniqueId"].as_str().map(str::to_string),
+                                    context["origin"].as_str().map(str::to_string),
+                                )
+                            })
+                        },
+                    );
+                let Some((Some(unique), Some(origin))) = context else {
+                    return Err("the page has no script context yet: try again once it loads".to_string());
+                };
+                // Develop at that document's own origin, the flag still on.
                 let develops = this
                     .update(cx, |this, _| {
                         let profile = this.model.profile_of(pane).unwrap_or_else(|| agent_mode::DEFAULT_PROFILE.into());
-                        let on = this.model.features.on(ottospace_core::features::Feature::WebDevtools);
                         let devtools = this.model.profile_rule(&profile).1;
-                        if !on {
-                            return Err(ottospace_core::features::Feature::WebDevtools.off().to_string());
+                        match this.model.features.on(ottospace_core::features::Feature::WebDevtools) {
+                            false => Err(ottospace_core::features::Feature::WebDevtools.off().to_string()),
+                            true => ottospace_core::ax_web::develops(&origin, devtools).map_err(str::to_string),
                         }
-                        ottospace_core::ax_web::develops(&url, devtools).map_err(str::to_string)
                     })
-                    .map_err(|_| "ottospace is closing".to_string())?;
-                develops.map(|()| frame["loaderId"].as_str().unwrap_or_default().to_string())
-            };
-            let answer = async {
-                let before = document(&this, cx).await?;
+                    .map_err(|_| "ottospace is closing".to_string());
+                develops??;
                 let params = serde_json::json!({
-                    "expression": expression, "returnByValue": true, "awaitPromise": true,
-                    "userGesture": false, "silent": true, "timeout": WEB_WAIT.as_millis() as u64,
+                    "expression": expression, "uniqueContextId": unique, "returnByValue": true,
+                    "awaitPromise": true, "userGesture": false, "silent": true,
+                    "timeout": WEB_WAIT.as_millis() as u64,
+                    // Top-level `await`, as the console takes it.
+                    "replMode": true,
                 });
-                let ran = ask(&this, cx, pane, who, "Runtime.evaluate", params).await?;
-                if document(&this, cx).await? != before {
-                    return Err("the page changed while the script ran: its result is dropped".to_string());
-                }
+                // That context gone (another document): no answer, never a run elsewhere.
+                let ran = ask(&this, cx, pane, who, "Runtime.evaluate", params)
+                    .await
+                    .map_err(|_| "the page changed before the script ran, or it gave no result by value".to_string())?;
                 let captured = match &ran["exceptionDetails"] {
                     serde_json::Value::Null => {
                         let result = &ran["result"];

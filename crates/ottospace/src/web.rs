@@ -1633,9 +1633,11 @@ mod cef_pages {
                     return;
                 }
                 let params = params.and_then(|params| serde_json::from_slice(params).ok()).unwrap_or_default();
-                // Only an error or warning is kept; a page logging without end keeps its last ones.
+                // Only an error or warning is kept, and a document's script context (`web_eval`); a page
+                // logging without end keeps its last ones.
                 let event = (method, params);
-                if ottospace_core::ax_web::console(std::slice::from_ref(&event)).is_empty() {
+                let context = event.0 == "Runtime.executionContextCreated";
+                if !context && ottospace_core::ax_web::console(std::slice::from_ref(&event)).is_empty() {
                     return;
                 }
                 HEARD.with_borrow_mut(|heard| {
