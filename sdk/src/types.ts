@@ -3718,7 +3718,8 @@ export interface AppReadReply {
   task: TaskId | null;
   window: Frame;
   millis: number;
-  captured: Untrusted & { count: number; truncated: Truncated; tree: AxNode; url?: string };
+  /** `stopped`: why a step of the page was stopped past its profile's reach, until one goes. */
+  captured: Untrusted & { count: number; truncated: Truncated; tree: AxNode; url?: string; stopped?: string };
 }
 
 /** A window of the desktop (`windows`, `desktop_tools` flag): its title only at See or more. */

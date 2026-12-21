@@ -5408,10 +5408,11 @@ pub enum Effect {
         pane: Option<PaneId>,
     },
     /// Web pane `pane`'s page steps back, forward or reloads (the user's ‹ › ↻; an agent's `OpenPage`
-    /// of the file it shows, reloaded).
+    /// of the file it shows, reloaded). `user`: the user's own, its steps never checked (`web::Guard`).
     WebGo {
         pane: PaneId,
         step: web::WebStep,
+        user: bool,
     },
     /// The user asked for a worktree of the repository at `repo` on `branch` (checked) at `path`,
     /// inside `root` (`worktrees_dir`): `git worktree add`, then `Action::WorktreeAdded`.
@@ -8992,7 +8993,7 @@ impl Model {
             Action::WebAddressEdit { pane } => self.web_address_edit(pane, effects),
             Action::WebStep { pane, step } => {
                 if matches!(self.pane(pane).map(|p| &p.kind), Some(Kind::Web { .. })) {
-                    effects.push(Effect::WebGo { pane, step });
+                    effects.push(Effect::WebGo { pane, step, user: true });
                 }
             }
             Action::PageReload { pane, stop } => self.page_reload(pane, stop, effects),
@@ -19290,6 +19291,27 @@ mod tests {
 
     /// A web profile's `agents` caps its panes' grants; `workspace` names only the profiles not at
     /// `off`, and the `settings` request withholds the rules.
+    #[test]
+    fn a_web_page_a_task_holds_is_guarded_at_its_profiles_reach() {
+        use crate::agent_mode::{Level, WebReach};
+        let mut m = Model::default();
+        let rules = r#"{"web_profiles": {"lan": {"reach": "network"}}}"#;
+        m.update(Action::SettingsRead { text: rules.into(), written: false }.sent_by(Origin::System));
+        m.update(Action::LinkOpen { url: "https://example.com/a".into(), pane: None, browser: false });
+        let page = m.panes.iter().find(|p| matches!(p.kind, Kind::Web { .. })).map(|p| p.id).unwrap_or_default();
+        assert_eq!(m.web_guard(page), Some(WebReach::Local), "held at the default's reach");
+        // Another profile drops the grant: unheld until the user gives one again.
+        m.update(Action::WebProfile { pane: page, profile: Some("lan".into()) });
+        assert_eq!(m.web_guard(page), None);
+        m.update(Action::AgentLevel { pane: Some(page), level: Level::See });
+        assert_eq!(m.web_guard(page), Some(WebReach::Network));
+        // Off: the user's alone, never checked.
+        m.update(Action::AgentLevel { pane: Some(page), level: Level::Off });
+        assert_eq!(m.web_guard(page), None);
+        let term = m.focused.unwrap_or_default();
+        assert_eq!(m.web_guard(term), None, "not a web page");
+    }
+
     #[test]
     fn a_web_profiles_rule_caps_its_panes_and_hides_an_off_one() {
         use crate::agent_mode::{Devtools, Level, WebReach};
