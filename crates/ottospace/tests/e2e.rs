@@ -21683,7 +21683,7 @@ fn a_tasks_session_search_finds_both_runners_in_its_repository_alone() {
     });
     // The task's own session: the id ottospace started its agent with, written as its runner would.
     let own = otto.wait_for("its session", |o| {
-        let task = o.call(json!({"cmd": "state"}))["tasks"]["list"][0].clone();
+        let task = o.call(json!({"cmd": "state"}))["state"]["tasks"]["list"][0].clone();
         task["session"]["id"].as_str().map(str::to_string)
     });
     claude(&app, &own, "zebracorn login: my own prompt");
