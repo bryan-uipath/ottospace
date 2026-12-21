@@ -334,7 +334,9 @@ jq -c 'select(.ev == "typing_frames" or .ev == "workspace_frames")' "${OTTOSPACE
   on a clean checkout it selects none: add the label instead).
 - `.github/workflows/windows.yml`, on pushes to `main` and by hand (`gh workflow run windows.yml
   --ref <branch>`): `cargo test` of the pure crates and the worker's (loopback included) on
-  `windows-latest`, and the worker's window launched and pictured. Pull requests take none.
+  `windows-latest`, the worker's clippy, its window launched and pictured, then both in release,
+  zipped (the artifact `ottospace-worker-windows`); main's replaces the `worker-windows-latest`
+  prerelease's assets. Pull requests take none.
 - `.github/workflows/app-windows.yml`, by hand: `cargo e2e-apps`, or one test repeated.
 - `.github/workflows/reliability.yml`, nightly and by hand (`repeat`, `test`): `cargo e2e` and
   `cargo e2e-apps` five times each, tallied: each `cargo e2e` run on a runner of its own, then
@@ -376,6 +378,22 @@ jq -c 'select(.ev == "typing_frames" or .ev == "workspace_frames")' "${OTTOSPACE
   GitHub Pages. Pages must be on for the repository, with GitHub Actions as its source.
 
 What each job runs, and what is not in CI: [AGENTS.md](../AGENTS.md).
+
+## The worker on Windows
+
+A remote worker (`docs/ai/remote-workers/plan.md`) on a Windows PC, without Rust:
+
+1. Download [`ottospace-worker-windows-x86_64.zip`](https://github.com/bryan-uipath/ottospace/releases/download/worker-windows-latest/ottospace-worker-windows-x86_64.zip)
+   (main's latest build; `SHA256SUMS-worker-windows` beside it) and unzip it to a folder of its own,
+   e.g. `%LOCALAPPDATA%\Programs\ottospace-worker`. Keep the two `.exe` files together.
+2. Run `ottospace-worker-window.exe`. It is unsigned: SmartScreen asks first (More info, Run
+   anyway), and a company's application control may refuse it (plan, open decision 8).
+3. In the window, type the Mac's address (`<ip>:7879`) under *Pair with a main*, Pair; type the code
+   it shows on the Mac (Machines, Pair a worker…, [the reference](reference.md#machines)); when both
+   show the same six digits, Allow, then Pair on the Mac. Then Start worker.
+
+A branch's build: `gh workflow run windows.yml --ref <branch>`, then its run's
+`ottospace-worker-windows` artifact.
 
 ## Releasing
 
