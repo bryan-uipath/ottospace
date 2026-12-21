@@ -5552,7 +5552,8 @@ fn check_viewers(m: &Model) -> Result<(), String> {
 type PanesHeld = (Vec<Pane>, Vec<(u32, Vec<PaneId>)>);
 fn but_talks(m: &Model, (panes, tabs): &PanesHeld) -> PanesHeld {
     let talk = |id: &PaneId| m.pane(*id).is_some_and(|p| matches!(p.kind, Kind::Conversation { .. }));
-    let panes = panes.iter().filter(|p| !talk(&p.id)).cloned().collect();
+    // A window's size hint (`fit`) is no place: one stacked behind a conversation lets it go.
+    let panes = panes.iter().filter(|p| !talk(&p.id)).map(|p| Pane { fit: None, ..p.clone() }).collect();
     // In any order: a pane a conversation is stacked onto goes behind it.
     let kept = |ids: &Vec<PaneId>| {
         let mut ids: Vec<PaneId> = ids.iter().copied().filter(|id| !talk(id)).collect();
@@ -6133,6 +6134,7 @@ impl Run {
         // Nothing left to decide before it: a card skipped in the run comes back once the run ends.
         let none_left = m.decisions.as_ref().is_some_and(|run| run.queue.is_empty());
         let decisions_tabs: Vec<u32> = m.tabs.iter().filter(|t| t.space == Owner::Decisions).map(|t| t.id).collect();
+        let tab_held_before: Vec<(u32, Vec<PaneId>)> = m.tabs.iter().map(|t| t.id).zip(m.tab_panes()).collect();
         let talks = matches!(
             action,
             Action::TaskTalk { .. }
@@ -6239,8 +6241,10 @@ impl Run {
         let joined_before: Vec<(Owner, TaskId)> =
             m.spaces().iter().flat_map(|space| space.joined.iter().map(|id| (space.of.clone(), *id))).collect();
         let typing_to = m.talk.clone().filter(|talk| talk.keys && origin != Origin::User);
-        // A click on a space that is not the user's opens no conversation.
-        let clicked = matches!(action, Action::SpaceClick { .. }) && origin != Origin::User;
+        // A click on the selected space that is not the user's opens no conversation; another
+        // space's selected shows its own.
+        let clicked = matches!(action, Action::SpaceClick { index } if origin != Origin::User
+            && m.shown_spaces().get(index).is_some_and(|space| space.of == *m.space()));
         let closed_to = m.talk.clone().filter(|talk| !talk.open && clicked);
         let written = m.compose_line().is_some_and(|line| !line.is_empty());
         let composing_before = m.composing() && written && !m.compose_theirs && origin != Origin::User;
@@ -7195,7 +7199,11 @@ impl Run {
         // e.g. a held card moved at their next step, or a card's row clicked: nothing left to decide.
         let ended =
             origin == Origin::User && deciding && m.decisions.is_none() && (none_left || m.decision_queue().is_empty());
-        let closed = tabs_before.iter().any(|id| !tabs_now.contains(id) && !(ended && decisions_tabs.contains(id)));
+        // A tab whose panes all went on in another (its space's one tab, a pane's tabs) closed nothing.
+        let merged = |panes: &Vec<PaneId>| !panes.is_empty() && panes.iter().all(|p| m.tab_of(*p).is_some());
+        let closed = tab_held_before
+            .iter()
+            .any(|(id, panes)| !tabs_now.contains(id) && !(ended && decisions_tabs.contains(id)) && !merged(panes));
         let first =
             |id: &u32| m.tabs.iter().find(|tab| tab.id == *id).is_some_and(|tab| !spaces_before.contains(&tab.space));
         ensure!(!talks || (!closed && made.len() <= 1 && made.iter().all(first)), "{action:?} changed the tabs");
@@ -14942,6 +14950,109 @@ fn a_users_unsized_place_is_a_step_that_does_nothing() {
             region: Region::Rect(Frame { x: 0.0, y: 0.0, w: 0.0, h: 480.0 }),
         }
         .sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// A client's click on another task's space, Decisions on show: that space's conversation pane
+/// showed, its talk open, which the rule took for the agent chip's toggle (seed 3). Only a click
+/// on the selected space toggles.
+#[test]
+fn a_clients_click_on_another_tasks_space_shows_its_conversation() {
+    let add = |title: &str, priority| Action::TaskAdd {
+        title: title.into(),
+        priority,
+        state: State::Triaged,
+        tab: None,
+        assign: Assign::default(),
+    };
+    let card = Said::Permission {
+        ticket: 1,
+        tool: "AskUserQuestion".into(),
+        label: "AskUserQuestion".into(),
+        detail: Text::default(),
+        len: 0,
+        cut: false,
+        claim: Text::default(),
+        questions: vec![crate::ask::tests::question(2, false)],
+    };
+    replay(&[
+        add("a", 2).into(),
+        add("b", 1).into(),
+        Action::TaskTalk { id: 1 }.into(),
+        Action::TaskTalk { id: 2 }.into(),
+        Action::TalkStart.into(),
+        Action::AgentStarted { task: Subject::Task(2), session: None, at: 1 }.sent_by(Origin::System),
+        Action::AgentEvents { task: Subject::Task(2), events: vec![Said::TurnStarted, card], at: 5 }
+            .sent_by(Origin::System),
+        Action::DecisionsOpen.into(),
+        Action::SpaceClick { index: 1 }.sent_by(Origin::Socket),
+    ])
+    .unwrap();
+}
+
+/// Decisions ended by the user's click, a pane they added beside the card: its tab went to the
+/// card task's workspace, whose tab it then held with the task's conversation, one tab of the
+/// space. The rule took the task's tab, merged, for one closed (seed 149).
+#[test]
+fn decisions_ending_into_its_tasks_workspace_closes_no_tab() {
+    let card = Said::Permission {
+        ticket: 1,
+        tool: "AskUserQuestion".into(),
+        label: "AskUserQuestion".into(),
+        detail: Text::default(),
+        len: 0,
+        cut: false,
+        claim: Text::default(),
+        questions: vec![crate::ask::tests::question(2, false)],
+    };
+    let device = crate::model::remote::Grants { read: true, answer: true, start: true, control: true };
+    replay(&[
+        Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign: Assign::default() }
+            .into(),
+        Action::TaskTalk { id: 1 }.into(),
+        Action::TalkStart.into(),
+        Action::AgentStarted { task: Subject::Task(1), session: None, at: 1 }.sent_by(Origin::System),
+        Action::AgentEvents { task: Subject::Task(1), events: vec![Said::TurnStarted, card], at: 5 }
+            .sent_by(Origin::System),
+        Action::DecisionsOpen.into(),
+        Action::Open { kind: slack(1), axis: Axis::Right, beside: Some(4) }.into(),
+        Action::RemoteSnooze { task: 1, until: 60000 }.sent_by(Origin::Remote(device)),
+        Action::TaskCard { id: 7, ticket: Some(0) }.into(),
+    ])
+    .unwrap();
+}
+
+/// A task from the line in a workspace whose app pane, its window too wide, was stacked behind
+/// Settings: the task's conversation stacked over them, and the app pane let its size hint go,
+/// which the rule took for a pane moved (seed 1683).
+#[test]
+fn a_task_over_a_stack_moves_no_pane_when_a_size_hint_goes() {
+    let app = Kind::App { window: 1, title: "w1".into(), bundle: None, name: "app".into() };
+    let skill = |name: &str, runner| SkillName { name: name.into(), runner };
+    let known = Known {
+        names: Names {
+            agents: vec![],
+            skills: vec![
+                skill("@z/src/export", crate::skills::Group::Agents),
+                skill("deploy", crate::skills::Group::Claude),
+            ],
+        },
+        paths: vec![],
+        entries: vec![],
+    };
+    replay(&[
+        Action::Open { kind: app, axis: Axis::Right, beside: None }.into(),
+        Action::PaneWants { pane: 1, content: [400.0, 600.0], outer: [406.0, 638.0], window: [520.0, 600.0] }.into(),
+        Action::EditSettings.into(),
+        Action::TaskFromLine {
+            line: "flicker  >app  $deploy  /src/My\\ Dir/".into(),
+            known,
+            open: true,
+            body: None,
+            by: Some(1),
+        }
+        .into(),
     ])
     .unwrap();
 }
