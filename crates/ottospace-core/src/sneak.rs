@@ -39,7 +39,7 @@ pub fn sneak_key(key: &str) -> Option<SneakKey> {
 /// the control, e.g. `tab-close:2`.
 pub fn destructive(id: &str) -> bool {
     matches!(id, "drawer:close" | "compose-folder-clear" | "quick-project-off")
-        || ["close:", "tab-close:", "mark-remove:", "snapshot:", "compose-image:", "pill:"]
+        || ["close:", "tab-close:", "pane-tab-close:", "mark-remove:", "snapshot:", "compose-image:", "pill:"]
             .iter()
             .any(|of| id.starts_with(of))
 }
@@ -341,7 +341,7 @@ mod tests {
     #[test]
     fn a_destructive_control_always_gets_two_letters() {
         // A tab bar and a pane, as drawn: the × of each among them.
-        let ids = ["tab:1", "tab-close:1", "tab:2", "tab-close:2", "header:1", "close:1", "pane:1"];
+        let ids = ["pane-tab:1", "pane-tab-close:1", "pane-tab:2", "pane-tab-close:2", "header:1", "close:1", "pane:1"];
         let targets = ids.iter().enumerate().map(|(i, id)| own(id, i as f64 * 30., 0.)).collect();
         let sneak = Sneak::new(targets).unwrap();
         let labels: Vec<&str> = ids.iter().map(|id| label_of(&sneak, id)).collect();
@@ -352,9 +352,9 @@ mod tests {
         assert_eq!(label_of(&alone, "close:1"), "aa");
         // And among more controls than letters.
         let mut many = row(40);
-        many.push(own("tab-close:9", 5., 0.));
+        many.push(own("pane-tab-close:9", 5., 0.));
         let many = Sneak::new(many).unwrap();
-        assert_eq!(label_of(&many, "tab-close:9").len(), 2);
+        assert_eq!(label_of(&many, "pane-tab-close:9").len(), 2);
         assert_prefix_free(&many);
         assert!(many.targets.iter().all(|t| t.label.len() <= 2));
         // Hundreds of controls: three letters, still none with one.

@@ -182,6 +182,10 @@ pub struct Settings {
     /// "control": false}`. It listens on loopback and those interfaces only.
     #[serde(default)]
     pub remote: Option<Remote>,
+    /// Remote workers' listener (`workers` flag): `{"port": 7879, "interfaces": ["en0"]}`. It
+    /// listens on loopback and those interfaces, only while a worker is paired or pairing.
+    #[serde(default)]
+    pub workers: Option<Workers>,
     /// The agent mode level a new app pane starts at in a task's workspace: `act` (default),
     /// `see` or `off`. The robot in a pane's header changes one pane.
     #[serde(default)]
@@ -296,7 +300,7 @@ pub struct Settings {
     #[serde(default)]
     pub opacity: Option<f32>,
     /// A new task's conversation pane opens with its checkout's code city beside it, on the
-    /// right (`pane_tabs`). Default: true.
+    /// right. Default: true.
     #[serde(default)]
     pub city_beside_task: Option<bool>,
     /// Feature flags by name, e.g. `{ "whisper": true }`: see `features`. One not named keeps its default.
@@ -901,6 +905,27 @@ impl Remote {
     }
 }
 
+/// Remote workers' listener (`workers` flag; `docs/ai/remote-workers/plan.md` §2).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Workers {
+    /// The port, on every address. Default: `DEFAULT_PORT`.
+    #[serde(default)]
+    pub port: Option<u16>,
+    /// The network interfaces it listens on besides loopback, by name: `["en0"]` (Wi-Fi),
+    /// `["utun4"]` (a tailnet). None: loopback alone (the SSH carrier's).
+    #[serde(default)]
+    pub interfaces: Vec<String>,
+}
+
+impl Workers {
+    pub const DEFAULT_PORT: u16 = 7879;
+
+    pub fn port(&self) -> u16 {
+        self.port.unwrap_or(Self::DEFAULT_PORT)
+    }
+}
+
 /// What names tasks (`task_names`): a few words for a long title; and briefs them
 /// (`task_summaries`). Each sends the task's text to the briefer.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -1014,6 +1039,8 @@ fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
         dispatcher: _,
         // Read each time the listener is looked at (every frame).
         remote: _,
+        // Read each time the workers' listener is looked at.
+        workers: _,
         agent_mode: _,
         // Told to the core again on each good read.
         web_profiles: _,
@@ -1826,7 +1853,7 @@ mod tests {
 
     #[test]
     fn a_feature_flag_is_a_known_name_and_a_bool_and_a_wrong_one_costs_only_itself() {
-        let (settings, wrong) = Settings::read(r#"{"features": {"whisper": true, "tabs": true, "pane_tabs": "yes"}}"#);
+        let (settings, wrong) = Settings::read(r#"{"features": {"whisper": true, "tabs": true, "remote": "yes"}}"#);
         assert_eq!(
             settings.features(),
             crate::features::Features::default().with(crate::features::Feature::Whisper, true)
@@ -1837,15 +1864,15 @@ mod tests {
         assert_eq!(
             wrong,
             [
-                "features: \"pane_tabs\" must be true or false",
-                "features: \"tabs\" is not a feature: the features are pane_tabs, side_questions, whisper, remote, desktop_tools, awake, cookie_import, ask, native_editing, web_devtools, editor, workers, ghost_cursor"
+                "features: \"remote\" must be true or false",
+                "features: \"tabs\" is not a feature: the features are side_questions, whisper, remote, desktop_tools, awake, cookie_import, ask, native_editing, web_devtools, editor, workers, ghost_cursor, change_dots, warm_target"
             ]
         );
         assert!(Settings::parse(r#"{"features": {"tabs": true}}"#).unwrap_err().contains("side_questions, whisper"));
         assert!(Settings::parse(r#"{"features": {"whisper": 1}}"#).is_err());
         assert_eq!(Settings::parse("{}").unwrap().features(), crate::features::Features::default());
         // A test run's: a preview flag the file does not name is off.
-        let named = Settings::read(r#"{"features": {"whisper": true, "pane_tabs": false}}"#).0.features_named();
+        let named = Settings::read(r#"{"features": {"whisper": true, "remote": false}}"#).0.features_named();
         assert_eq!(named, crate::features::Features::parse_list("whisper").unwrap());
         // Features… writes one flag: the others, and the rest of the file, stay.
         let text = "{\n  \"tasks\": \"t\",\n  \"features\": {\"whisper\": true}\n}\n";

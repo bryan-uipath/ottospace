@@ -17,7 +17,7 @@ const MARGIN: f32 = 24.;
 const DIM: f32 = 0.45;
 
 /// The box leaving: when it left, since when its ghost plays, where it was drawn, its line, whether it grows, the pane it
-/// grows into (a new task's, `pane_tabs`), and whether the box was the page (`chat_page::task_box`): the ghost takes its look.
+/// grows into (a new task's), and whether the box was the page (`chat_page::task_box`): the ghost takes its look.
 /// `shown`: ms into the fill when that pane's page painted (`fly::fill` waits for it).
 pub(crate) struct Flying {
     left: Instant,

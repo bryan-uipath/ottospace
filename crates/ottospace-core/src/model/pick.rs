@@ -458,7 +458,7 @@ mod tests {
     }
 
     #[test]
-    fn a_new_window_for_a_new_tab_opens_in_one() {
+    fn a_new_window_for_a_new_tab_opens_in_a_tab_of_the_pane() {
         let mut m = Model::default();
         m.update(Action::Split { axis: Right, kind: Kind::Terminal });
         let items = vec![PickItem::App { name: "Chrome".into() }];
@@ -470,8 +470,10 @@ mod tests {
         // No tab until the window is in hand.
         assert_eq!(m.tabs.len(), tabs);
         m.update(Action::NewWindowCame { kind: owned(40) }.sent_by(Origin::System));
+        // A new tab of the focused pane, shown and focused, the terminal kept behind it.
         let id = m.pane_holding(40);
-        assert_eq!((m.tabs.len(), m.tab_panes()[m.active].clone()), (tabs + 1, id.into_iter().collect::<Vec<_>>()));
+        assert_eq!((m.tabs.len(), m.shown_panes(), m.focused), (tabs, id.into_iter().collect::<Vec<_>>(), id));
+        assert!(id.and_then(|id| m.stack_shown(id)).is_some_and(|stack| stack.tabs.contains(&1)));
     }
 
     #[test]
@@ -608,8 +610,8 @@ mod tests {
         let (asked_tab, asked_pane) = (m.tabs[m.active].id, m.focused);
         listed(&mut m);
         m.update(Action::PickerChoose { index: Some(0) });
-        // The user opens another tab before the window comes.
-        m.update(Action::NewTab);
+        // The user opens another workspace before the window comes.
+        m.update(Action::WorkbookNew { uid: "00000000000000a1".into() });
         m.update(Action::Split { axis: Right, kind: Kind::Terminal });
         let shown = m.tabs[m.active].id;
         m.update(Action::NewWindowCame { kind: owned(40) }.sent_by(Origin::System));
@@ -621,7 +623,7 @@ mod tests {
     }
 
     #[test]
-    fn a_new_window_for_a_new_tab_after_the_user_moved_on_opens_its_tab_behind() {
+    fn a_new_window_for_a_new_tab_after_the_user_moved_on_opens_in_its_workspace_behind() {
         let mut m = Model::default();
         m.update(Action::Split { axis: Right, kind: Kind::Terminal });
         m.update(Action::OpenPicker {
@@ -632,15 +634,17 @@ mod tests {
         m.update(Action::PickerChoose { index: None });
         m.update(Action::PickerWindows { app: "Chrome".into(), bundle: None, menu_item: true, windows: vec![] });
         m.update(Action::PickerChoose { index: None });
-        // The user opens another tab before the window comes.
-        m.update(Action::NewTab);
+        // The user opens another workspace before the window comes.
+        m.update(Action::WorkbookNew { uid: "00000000000000a1".into() });
         m.update(Action::Split { axis: Right, kind: Kind::Terminal });
         let (tabs, shown, layout) = (m.tabs.len(), m.tabs[m.active].id, m.layout.clone());
         m.update(Action::NewWindowCame { kind: owned(40) }.sent_by(Origin::System));
         let id = m.pane_holding(40).expect("a pane");
-        assert_eq!((m.tabs.len(), m.tabs[m.active].id, m.layout.clone()), (tabs + 1, shown, layout));
+        assert_eq!((m.tabs.len(), m.tabs[m.active].id, m.layout.clone()), (tabs, shown, layout));
         let made = m.tab_of(id).and_then(|tab| m.tabs.iter().find(|t| t.id == tab));
-        assert!(made.is_some_and(|tab| tab.id != shown && tab.focused == Some(id)));
+        // A tab of the pane it was asked from, kept behind it: the user is elsewhere.
+        assert!(made.is_some_and(|tab| tab.id != shown));
+        assert!(m.stacks.iter().any(|stack| stack.shown != id && stack.tabs.contains(&id)), "{:?}", m.stacks);
     }
 
     #[test]
@@ -649,9 +653,9 @@ mod tests {
         m.update(Action::Split { axis: Right, kind: Kind::Terminal });
         listed(&mut m);
         m.update(Action::PickerChoose { index: Some(0) });
-        m.update(Action::NewTab);
+        m.update(Action::CloseTab { index: None });
+        m.update(Action::WorkbookNew { uid: "00000000000000a1".into() });
         m.update(Action::Split { axis: Right, kind: Kind::Terminal });
-        m.update(Action::CloseTab { index: Some(0) });
         let shown = m.tabs[m.active].id;
         m.update(Action::NewWindowCame { kind: owned(40) }.sent_by(Origin::System));
         let id = m.pane_holding(40).expect("a pane");

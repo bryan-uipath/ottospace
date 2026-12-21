@@ -6,7 +6,8 @@
 {"cmd":"wait","pattern":"^notices 60$"}
 {"cmd":"open_space","space":{"kind":"home"}}
 {"cmd":"key","keys":"cmd-t","as":"user"}
-{"click":"space-hide:0"}
+{"cmd":"key","keys":"escape","as":"user"}
+{"cmd":"key","keys":"cmd-ctrl-w","as":"user"}
 {"until":"notice_level","is":"info"}
 {"settle":300}
 {"shot":"undo"}

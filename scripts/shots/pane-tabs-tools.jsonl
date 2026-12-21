@@ -1,5 +1,5 @@
 # Tabs in panes: no drawer rail; the transcript at the left rail's foot, shown over the panes from it.
-{"env":{"OTTOSPACE_FEATURES":"pane_tabs","OTTOSPACE_LISTEN_FIXTURE":"{REPO}/scripts/shots/drawer-rail-many/fixture.jsonl"}}
+{"env":{"OTTOSPACE_LISTEN_FIXTURE":"{REPO}/scripts/shots/drawer-rail-many/fixture.jsonl"}}
 {"cmd":"open_space","space":{"kind":"home"}}
 {"cmd":"key","keys":"cmd-t","as":"user"}
 {"cmd":"key","keys":"escape","as":"user"}

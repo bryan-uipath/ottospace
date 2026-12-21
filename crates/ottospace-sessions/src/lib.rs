@@ -5,6 +5,7 @@
 //! Another, only for a cursor that asks (`Cursor::with_edits`): an edit call's change, as the
 //! core's `diff::Diff` (untrusted text, never serialised), for the drawer's watch view. And for
 //! that view alone (`Cursor::with_words`): what the user and the model wrote (`What::Words`).
+//! `search` gives excerpts of those words, for a task's `session_search`: untrusted, never tool payloads.
 //! Design: `docs/ai/sessions.md`.
 
 mod cache;
@@ -13,6 +14,7 @@ pub mod codex;
 pub mod git;
 pub mod jsonl;
 pub mod report;
+pub mod search;
 pub mod snapshot;
 pub mod station;
 pub mod tally;

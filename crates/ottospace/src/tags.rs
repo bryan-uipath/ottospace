@@ -67,7 +67,8 @@ impl Reader {
         let (send_saved, saved) = channel();
         let spawned = std::thread::Builder::new().name("tags".into()).spawn(move || {
             let (agents_dir, globals) = (agents_dir(), config::skills_globals());
-            let models = Models::with(config::get().settings.agent_models.as_ref());
+            // The core's own list replaces these (`ModelsRead`).
+            let models = Models::with(config::get().settings.agent_models.as_ref(), &Default::default());
             let read_saved = || agents_dir.as_deref().map(read_agents).unwrap_or_default();
             // The saved agents last sent; sent again only when they read differently.
             let mut saved = read_saved();

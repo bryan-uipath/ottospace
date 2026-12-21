@@ -108,6 +108,8 @@ pub enum AppUse {
     Wait,
     /// Opened, by the task's agent (`web_open`, `web_devtools` flag).
     Open,
+    /// Its page's requests listed (`web_network`, `web_devtools` flag).
+    Network,
 }
 
 impl AppUse {
@@ -125,17 +127,19 @@ impl AppUse {
             AppUse::Console => "read the console of",
             AppUse::Wait => "waited on",
             AppUse::Open => "opened",
+            AppUse::Network => "listed the requests of",
         }
     }
 
     /// Whether it acts on the pane: only at See and act.
     pub fn acts(self) -> bool {
-        !matches!(self, AppUse::Read | AppUse::Look | AppUse::Console | AppUse::Wait)
+        !matches!(self, AppUse::Read | AppUse::Look | AppUse::Console | AppUse::Wait | AppUse::Network)
     }
 
-    /// Whether it needs See and act, on a web pane: an act, or the console (a page's log may carry a token).
+    /// Whether it needs See and act, on a web pane: an act, the console (a page's log may carry a
+    /// token) or its requests (where it sends what).
     pub fn needs_act(self) -> bool {
-        self.acts() || self == AppUse::Console
+        self.acts() || matches!(self, AppUse::Console | AppUse::Network)
     }
 
     /// Whether it acts on an app's window, not a web page.

@@ -19,6 +19,10 @@ ottospace-agents = { path = "../ottospace-agents" }
 ottospace-core = { path = "../ottospace-core" }
 # Remote devices' dev transport (`remote` flag): the listener; the shell answers it.
 ottospace-remote = { path = "../ottospace-remote" }
+# Remote workers' link (`workers` flag): the listener's frames, handshakes and messages.
+ottospace-link = { path = "../ottospace-link" }
+# The main's static key in the Keychain (`workers/keys.rs`): the version the worker uses, in the lock already.
+security-framework = "3"
 ottospace-mac = { path = "../ottospace-mac" }
 # Same version gpui uses: reaches the native window.
 raw-window-handle = "0.6"

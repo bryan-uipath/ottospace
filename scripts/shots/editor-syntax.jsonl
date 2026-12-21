@@ -1,0 +1,100 @@
+# Typing a line of Rust in a viewer (`editor` flag, on in its settings), a key at a time:
+# the colours stay the grammar's on every frame, and what was typed is coloured as it lands.
+# For `--record`. Made-up code.
+{"cmd": "open_file", "path": "{ROOT}/code/harbour.rs"}
+{"until": "state.viewers.1.most", "exists": true}
+{"settle": 400}
+{"record": "start"}
+{"cmd": "key", "keys": "down down down down down down down down down down down down down down down down down down down down down cmd-right", "as": "user"}
+{"settle": 500}
+{"cmd": "key", "keys": "enter", "as": "user"}
+{"sleep_ms": 120}
+{"keys_typed": "l"}
+{"sleep_ms": 90}
+{"keys_typed": "e"}
+{"sleep_ms": 90}
+{"keys_typed": "t"}
+{"sleep_ms": 90}
+{"keys_typed": " "}
+{"sleep_ms": 90}
+{"keys_typed": "t"}
+{"sleep_ms": 90}
+{"keys_typed": "e"}
+{"sleep_ms": 90}
+{"keys_typed": "r"}
+{"sleep_ms": 90}
+{"keys_typed": "n"}
+{"sleep_ms": 90}
+{"keys_typed": " "}
+{"sleep_ms": 90}
+{"keys_typed": "="}
+{"sleep_ms": 90}
+{"keys_typed": " "}
+{"sleep_ms": 90}
+{"keys_typed": "B"}
+{"sleep_ms": 90}
+{"keys_typed": "o"}
+{"sleep_ms": 90}
+{"keys_typed": "a"}
+{"sleep_ms": 90}
+{"keys_typed": "t"}
+{"sleep_ms": 90}
+{"keys_typed": " "}
+{"sleep_ms": 90}
+{"keys_typed": "{"}
+{"sleep_ms": 90}
+{"keys_typed": " "}
+{"sleep_ms": 90}
+{"keys_typed": "n"}
+{"sleep_ms": 90}
+{"keys_typed": "a"}
+{"sleep_ms": 90}
+{"keys_typed": "m"}
+{"sleep_ms": 90}
+{"keys_typed": "e"}
+{"sleep_ms": 90}
+{"keys_typed": ":"}
+{"sleep_ms": 90}
+{"keys_typed": " "}
+{"sleep_ms": 90}
+{"keys_typed": "\""}
+{"sleep_ms": 90}
+{"keys_typed": "T"}
+{"sleep_ms": 90}
+{"keys_typed": "e"}
+{"sleep_ms": 90}
+{"keys_typed": "r"}
+{"sleep_ms": 90}
+{"keys_typed": "n"}
+{"sleep_ms": 90}
+{"keys_typed": "\""}
+{"sleep_ms": 90}
+{"keys_typed": ","}
+{"sleep_ms": 90}
+{"keys_typed": " "}
+{"sleep_ms": 90}
+{"keys_typed": "b"}
+{"sleep_ms": 90}
+{"keys_typed": "e"}
+{"sleep_ms": 90}
+{"keys_typed": "r"}
+{"sleep_ms": 90}
+{"keys_typed": "t"}
+{"sleep_ms": 90}
+{"keys_typed": "h"}
+{"sleep_ms": 90}
+{"keys_typed": ":"}
+{"sleep_ms": 90}
+{"keys_typed": " "}
+{"sleep_ms": 90}
+{"keys_typed": "9"}
+{"sleep_ms": 90}
+{"keys_typed": " "}
+{"sleep_ms": 90}
+{"keys_typed": "}"}
+{"sleep_ms": 90}
+{"keys_typed": ";"}
+{"sleep_ms": 90}
+{"settle": 800}
+{"record": "stop"}
+{"shot": "typed"}

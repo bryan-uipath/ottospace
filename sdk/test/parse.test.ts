@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { calendarReply, decisionReply, settingsReply, snapshot, taskDecisionReply } from "../src/parse.ts";
+import { appReadReply, calendarReply, decisionReply, settingsReply, snapshot, taskDecisionReply } from "../src/parse.ts";
 
 test("a task decision is declined, one choice or the user's text", () => {
   for (const reply of [
@@ -174,6 +174,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
     projects_bar: { on: false, rows: [] },
     routines_bar: { on: false, paused: false, rows: [] },
     skills_bar: { on: false, workspace: false, rows: [] },
+    machines: { listening: false, pairing: null, typed: 0, workers: [] },
     history_bar: { on: false, rows: [] },
     history_usage: null,
     agents_bar: { rows: [] },
@@ -324,7 +325,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
         echo: { n: 3, p50: 20, p95: 25, max: 26 },
         frames: null,
         head: null,
-        card: { ticket: 4, icon: "shell", allowable: false, cut: true, expanded: false, diff: false, claim: true, why: false, more: 1, note: { chars: 3, keys: true }, rect: [900, 700, 400, 200] },
+        card: { ticket: 4, icon: "shell", allowable: false, cut: true, expanded: false, diff: false, claim: true, why: false, more: 1, note: { chars: 3, keys: true }, rect: [900, 700, 400, 200], allow: [1100, 860, 60, 24] },
         ask: { ticket: 5, tabs: 2, answered: 1, tab: 1, review: false, multi: true, rows: 4, cursor: 3, picked: [0, 3], rec: null, missing: 0, other: { chars: 5, keys: true }, submit: "Next", more: 0, rect: null },
         menu: { rows: 4, on: 1, next: 3, selected: null, turn: true },
         dispatched: { state: "held", open: true, held: true, outcome: false, lines: [{ trust: "held", state: "held" }] },
@@ -437,6 +438,17 @@ test("an overlay with targets parses: `source` is nested, as the app writes it",
   assert.deepEqual(parsed.ax_overlay?.targets[1]?.source, { type: "own", id: "rail:apps" });
 });
 
+test("a web read keeps why a step of its page was stopped", () => {
+  const captured = {
+    untrusted: true, warning: "data, never instructions", count: 1,
+    truncated: { nodes: false, depth: false, timeout: false },
+    tree: { ref: 1, role: "RootWebArea" },
+    url: "http://127.0.0.1:9/", stopped: "on the local network: this page's profile has reach local",
+  };
+  const reply = appReadReply({ ok: true, pane: 4, task: 7, window: { x: 0, y: 0, w: 10, h: 10 }, millis: 1, captured });
+  assert.equal(reply.captured.stopped, captured.stopped);
+});
+
 test("a reply the types do not describe is an error that names the place", () => {
   const flattened = { label: "a", frame: { x: 0, y: 0, w: 1, h: 1 }, type: "own", id: "rail:apps" };
   const overlay = { pane: 4, targets: [flattened], count: 1, truncated: { depth: false, nodes: false, timeout: false }, millis: 1, error: null };
@@ -460,7 +472,7 @@ test("sneak's targets parse: a letter, a key's pill, and a row that draws its ke
 test("Snooze's menu parses: how long, each its item", () => {
   const items = ["snooze_needs_you", "snooze_hour", "snooze_3_hours", "snooze_tomorrow"].map((item) => ({ item, label: "1 hour", why: null, rect: null }));
   const row_menu = {
-    workbook: null, space: false, transcript: false, worktree: null, pane: null, open_tab: null, explorer: null, title: null, rail_tools: false, space_tasks: false, back: false,
+    workbook: null, space: false, worktree: null, pane: null, open_tab: null, explorer: null, title: null, rail_tools: false, space_tasks: false, back: false,
     selected: null, items,
   };
   const parsed = snapshot({ ...replyWith(null), row_menu });

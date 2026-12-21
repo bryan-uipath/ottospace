@@ -122,11 +122,6 @@ impl Bars {
         self.down(id, list, handle, fade, true)
     }
 
-    /// As `tracked`, its track paging nothing: a press beside the thumb is the item's under it (the rail's).
-    pub fn tracked_under(&self, id: &str, list: impl IntoElement, handle: &ScrollHandle, bg: u32) -> Div {
-        self.down(id, list, handle, Fade::to(bg), false)
-    }
-
     fn down(&self, id: &str, list: impl IntoElement, handle: &ScrollHandle, fade: Fade, pages: bool) -> Div {
         let bar = self.bar_of(id, Axis::Down, handle, fade, pages, |extent| extent.offset, |_| {});
         div().relative().flex_1().min_h_0().flex().flex_col().child(list).child(bar)

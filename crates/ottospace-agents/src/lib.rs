@@ -52,6 +52,11 @@ impl Untrusted {
     pub fn text(&self) -> &str {
         &self.0
     }
+
+    /// A worker's text as its link carried it (`ottospace-link`), at most `max` bytes.
+    pub fn carried(text: &str, max: usize) -> Self {
+        Self::new(text, max)
+    }
 }
 
 impl fmt::Debug for Untrusted {
@@ -529,6 +534,22 @@ pub fn structured(
     Some((argv, wire))
 }
 
+/// How a runner's CLI is asked which models it offers: what to run, the lines written to it, and
+/// the reading of each line it writes back (`None` until the one that answers; `Some` empty: none).
+pub struct ModelsAsk {
+    pub argv: Argv,
+    pub lines: Vec<String>,
+    pub read: fn(&str) -> Option<Vec<String>>,
+}
+
+/// `ModelsAsk` for `runner`.
+pub fn models_ask(runner: RunnerId) -> ModelsAsk {
+    match runner {
+        RunnerId::Claude => claude::models_ask(),
+        RunnerId::Codex => codex::models_ask(),
+    }
+}
+
 /// A wire found by `structured` is driven as any other.
 impl<W: Wire + ?Sized> Wire for Box<W> {
     fn opening(&mut self) -> Vec<String> {
@@ -603,7 +624,11 @@ fn kind_of(text: Option<&str>) -> String {
 
 /// A model id as a label: a name in the core's sense (no option-like or credential-like text).
 fn model_of(value: &Value) -> Option<String> {
-    let id = value.as_str()?;
+    model_name(value.as_str()?)
+}
+
+/// `model_of` for a model id as text: a worker's, as its link carried it.
+pub fn model_name(id: &str) -> Option<String> {
     // `[1m]` marks a 1M-token window, as in `ottospace-sessions`: `claude-opus-5-5[1m]`.
     let bare = id.strip_suffix("[1m]").unwrap_or(id);
     // Not credential-shaped (`ghs_…`): a name goes to the state.

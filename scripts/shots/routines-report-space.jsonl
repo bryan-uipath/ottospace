@@ -1,0 +1,17 @@
+# A routine's report opened from another workspace: it opens in its run's own workspace, not beside
+# the terminal on show. Its run's stand-in agent writes a made-up verdict and Markdown report.
+{"env":{"FAKE_VERDICT":"{ROOT}/fixtures/verdict.json","FAKE_REPORT_MD":"{ROOT}/fixtures/report.md"}}
+{"cmd":"split","kind":"terminal"}
+{"section":"routines"}
+{"until":"routines_bar.rows","len":1}
+{"settle":300}
+{"click":"routine-run:0"}
+{"until":"routines_bar.rows.0.run.report","is":"markdown"}
+{"settle":500}
+{"click":"top:back"}
+{"section":"routines"}
+{"settle":500}
+{"shot":"elsewhere"}
+{"click":"routine-report:0"}
+{"settle":800}
+{"shot":"report"}

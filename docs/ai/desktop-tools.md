@@ -1,6 +1,8 @@
 # Desktop tools: agents reach windows without hosting them
 
-A design. 2026-12-14. Built so far: stage 1's core, and its `windows` and `displays` (2026-12-20).
+A design. 2026-12-14. Built so far: stage 1's core, its `windows` and `displays` (2026-12-20), and agents'
+`window_place` (a region or a rect, clamped to the display's visible area), `window_tile`,
+`layout_undo` and `app_open` (2026-12-21). Not yet: the grants' UI, `displays`' free regions.
 
 The owner, after OpenAI's Skydive (2026-12-14): "i'm actually thinking of deprecating our 'app
 windows' and just having ottospace have tools to manage windows, like (can you please tile zoom on
@@ -102,7 +104,7 @@ watchdog).
 | Tool | Does | Needs |
 |---|---|---|
 | `windows` | each window: id, app, display, frame; title at See | none |
-| `displays` | each display, its frame and free regions | none |
+| `displays` | each display: its frame, visible area (below the menu bar, beside the Dock) and free regions; ottospace's own window | none |
 | `app_open {name, region?}` | opens an app where it opens itself, not to the front unless asked this turn; placed only with `region` | Arrange |
 | `window_place {window, display, region}` | `left`, `right`, `full` or a rect | Arrange |
 | `window_tile {windows, display}` | tiles them | Arrange |
@@ -273,6 +275,18 @@ come first.
    ended there. The outcome's seal plays once, as it lands, never under Reduce Motion.
    The ask's own task keeps the native preamble (it has no transcript for the page to hold); the
    lite build draws neither slip nor line.
+
+   **The slip on Ask's card.** In the web build Ask's card is the same slip, drawn by the
+   conversation page in its slip mode (`chat_page/ask_slip.rs`, `body.ask`, `drawSlip`; styles in
+   `page.css`), in the float panel and in a test run's window alike. It draws `Model::ask_slip`
+   (`chat_page::AskSlip`): listening (the words, the meter, the clock), the pill while it asks
+   (seconds), held (Will do, the exact words, Send and Drop, the key hint), the outcome with its
+   seal (once, never under Reduce Motion). The page is kept warm while Ask is on; each time the card
+   opens the native card draws until the page painted it (laid out unseen under it meanwhile), then
+   the page's picture takes its place at its box's size (`ask-slip`). The keys stay Ask's
+   (`AskBarKey`, #1250): the page never has them. Send, Drop and × are the user's clicks only,
+   checked again by the core (`Action::AskBarAnswer`: the proposal on show, by id, Send once armed;
+   `AskBarClose`). The lite build, and a run with no browser, keep the native card.
 2. **Point**: `window_read` and `window_point` at See, drawn with comment-anywhere's overlay
    (click-through, Esc clears, gone when the window moves or closes).
 3. **Act**: `window_press`, `window_set`, the stop, risky presses to ⌘J.

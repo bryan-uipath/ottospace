@@ -486,7 +486,7 @@ impl Model {
             Some(empty) => PaneRecord { id: pane.id, ..empty.record.clone() },
             None => self.record(pane, cwds),
         };
-        // Tabs kept behind a pane's shown one too, and the stacks that say so (`pane_tabs`).
+        // Tabs kept behind a pane's shown one too, and the stacks that say so.
         let stacks: Vec<Vec<u32>> = leaves.iter().filter_map(|id| Some(self.stack_shown(*id)?.tabs.clone())).collect();
         let held = self.with_stacked(leaves);
         let mut panes: Vec<PaneRecord> = held.iter().filter_map(|id| self.pane(*id)).map(record).collect();
@@ -1157,11 +1157,6 @@ mod tests {
         let mut m = setup();
         m.update(ask(&running).sent_by(Origin::Socket));
         assert_eq!((m.confirm.is_none(), m.panes.len()), (true, 0));
-        // Not its last tab: closes at once.
-        let mut m = setup();
-        m.update(Action::NewTab);
-        m.update(ask(&running));
-        assert_eq!((m.confirm.is_none(), m.space_tabs(&Owner::Workbook { id: 1 }).len()), (true, 1));
     }
 
     /// #784: the user's close of a workspace's last tab, nothing running, ended its idle terminal at

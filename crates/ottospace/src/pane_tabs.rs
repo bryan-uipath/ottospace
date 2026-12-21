@@ -1,4 +1,4 @@
-//! A pane's tab strip (`pane_tabs`, `docs/ai/pane-tabs.md`): in the header of a pane of several
+//! A pane's tab strip (`docs/ai/pane-tabs.md`): in the header of a pane of several
 //! tabs, each tab's title and ×, the shown one lifted. A click shows a tab, a drag carries it.
 
 use gpui::{

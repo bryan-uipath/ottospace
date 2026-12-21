@@ -1,8 +1,8 @@
-# × on a workspace whose terminal runs a program: "Close this workspace?", as ⌘Q asks.
+# ⌘⌃W on a workspace whose terminal runs a program: "Close this workspace?", as ⌘Q asks.
 {"cmd":"open_space","space":{"kind":"home"}}
 {"cmd":"key","keys":"cmd-t","as":"user"}
 {"cmd":"key","keys":"cmd-d","as":"user"}
 {"cmd":"type","text":"sh -c 'echo go; exec sleep 60'\r"}
 {"cmd":"wait","pattern":"^go$","timeout_ms":30000}
-{"click":"space-hide:0"}
+{"cmd":"key","keys":"cmd-ctrl-w","as":"user"}
 {"shot":"asks"}

@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 
-use ottospace_core::scene::{Block, Kind, Layer, Scene};
+use ottospace_core::scene::{Block, Camera, Kind, Layer, Scene};
 use ottospace_core::theme;
 
 use crate::city_text::{self, Label, Text};
@@ -370,11 +370,16 @@ pub struct Boxes {
     solid: Vec<u32>,
     glass: Vec<u32>,
     insets: Vec<(usize, [f32; 21])>,
+    /// Each changed building's footprint, a faint glow of its change's colour on the ground round
+    /// its foot: new work is at a building's base.
+    footprints: Vec<(usize, [f32; 21])>,
+    /// `change_dots` on: insets lit and `MIN_INSET_PX` at the least, and footprints.
+    dots: bool,
 }
 
 impl Boxes {
     pub fn new(scene: &Scene, glass: bool) -> Self {
-        Self::for_city(scene, glass, &Default::default(), &Default::default(), &scene.blocks)
+        Self::for_city(scene, glass, &Default::default(), &Default::default(), &scene.blocks, false)
     }
 
     pub fn for_city(
@@ -383,6 +388,7 @@ impl Boxes {
         plan: &ottospace_core::atlas::Atlas,
         changes: &crate::city::Changes,
         uncut: &[Block],
+        dots: bool,
     ) -> Self {
         let delays = scene.rise_delays();
         let review = !scene.changes.is_empty();
@@ -415,6 +421,8 @@ impl Boxes {
             solid: Vec::new(),
             glass: Vec::new(),
             insets: Vec::new(),
+            footprints: Vec::new(),
+            dots,
         };
         // The ground is the grid's (`vs_grid`): no box.
         for (i, b) in scene.blocks.iter().enumerate().filter(|(_, b)| b.kind != Kind::Ground) {
@@ -433,7 +441,9 @@ impl Boxes {
                 // The fitted camera can cut a tower down. Cache its full height and clip on draw.
                 let b = &uncut[i];
                 let (side, height) = file.inset(place.lines, place.strata.len());
-                let mut inset = Block { kind: Kind::Building, ..*b };
+                // Lit (dots on): fog never fades it into the dark.
+                let kind = if dots { Kind::Lit(file.status.colour()) } else { Kind::Building };
+                let mut inset = Block { kind, ..*b };
                 for axis in [0, 2] {
                     let gap = (b.max[axis] - b.min[axis]) * (1. - side) / 2.;
                     inset.min[axis] += gap;
@@ -443,6 +453,18 @@ impl Boxes {
                 let colour = file.status.colour();
                 let tint = (colour, ottospace_core::palette::dim(colour, 0xffffff));
                 boxes.insets.push((i, instance(&inset, delays[i], Some(tint), 1., b.min[1], None)));
+                if dots {
+                    // A little wider than the building, so it shows round the glass.
+                    // Half its colour, half the dark: faint, yet seen once its dot has gone.
+                    let half = |s: u32| ((colour >> s & 0xff) + (0x09090b >> s & 0xff)) / 2 << s;
+                    let faint = half(16) | half(8) | half(0);
+                    let mut foot = Block { kind: Kind::Lit(faint), ..*b };
+                    for axis in [0, 2] {
+                        let margin = (b.max[axis] - b.min[axis]) * FOOTPRINT_MARGIN;
+                        (foot.min[axis], foot.max[axis]) = (b.min[axis] - margin, b.max[axis] + margin);
+                    }
+                    boxes.footprints.push((i, instance(&foot, delays[i], Some((faint, faint)), 1., b.min[1], None)));
+                }
             }
             // Its cap's colour on each part; its height where it stands (`placed`).
             let cap = scene.caps.get(i).copied().flatten().filter(|_| !changed(i)).map(|kind| {
@@ -977,8 +999,22 @@ impl Gpu {
             if !scene.is_shown(i) {
                 return None;
             }
-            inset[4] = inset[4].min(block.max[1]);
+            if boxes.dots {
+                legible(&mut inset, block, least_units(block, &camera, height));
+            } else {
+                inset[4] = inset[4].min(block.max[1]);
+            }
             (inset[4] > inset[1]).then_some(inset)
+        }));
+        // A footprint on the ground, a couple of pixels thick at any zoom.
+        perches.extend(boxes.footprints.iter().filter_map(|&(i, mut foot)| {
+            let block = &scene.blocks[i];
+            if !scene.is_shown(i) {
+                return None;
+            }
+            let thick = (least_units(block, &camera, height) / 3.).min(block.max[1] - block.min[1]);
+            (foot[1], foot[4]) = (block.min[1], block.min[1] + thick);
+            (foot[4] > foot[1]).then_some(foot)
         }));
         let solid_count = solid_count + perches.len() as u32;
         let data: Vec<f32> =
@@ -1201,11 +1237,34 @@ pub(crate) fn roof_top(b: &Block) -> f32 {
 const ROOF: f32 = 0.12;
 const SHAFT: f32 = 0.16;
 
-/// A building's roof cap's height: a thin slab, a quarter of its shorter side thick (it scales
-/// with the city's lots), at most a third of its height.
+/// The fewest pixels a side of a change's inset is drawn: smaller, zoomed out, it flickered out.
+const MIN_INSET_PX: f32 = 6.;
+/// How far a footprint's glow reaches past its building, a share of its side.
+const FOOTPRINT_MARGIN: f32 = 0.12;
+
+/// `inset` grown about its middle to `least` plan units a side and high, never past `block`.
+fn legible(inset: &mut [f32; 21], block: &Block, least: f32) {
+    for axis in [0, 2] {
+        let (lo, hi) = (inset[axis], inset[axis + 3]);
+        let side = (hi - lo).max(least).min(block.max[axis] - block.min[axis]);
+        // Not `clamp`: rounding can put its bounds the wrong way round (a full-width inset) and panic.
+        let start = ((lo + hi - side) / 2.).min(block.max[axis] - side).max(block.min[axis]);
+        (inset[axis], inset[axis + 3]) = (start, (start + side).min(block.max[axis]));
+    }
+    inset[4] = inset[4].max(inset[1] + least).min(block.max[1]);
+}
+
+/// `MIN_INSET_PX` in plan units at `block`'s top, the picture `height` pixels.
+fn least_units(block: &Block, camera: &Camera, height: u32) -> f32 {
+    let d: f32 = (0..3).map(|k| (block.top()[k] - camera.eye[k]).powi(2)).sum::<f32>().sqrt();
+    MIN_INSET_PX * 2. * (camera.fov / 2.).tan() * d.max(1e-6) / height as f32
+}
+
+/// A building's roof cap's height: a thin slab, a tenth of its shorter side thick (it scales
+/// with the city's lots), at most a sixth of its height.
 fn cap(block: &Block) -> f32 {
     let side = (block.max[0] - block.min[0]).min(block.max[2] - block.min[2]);
-    (side * 0.25).min((block.max[1] - block.min[1]) / 3.)
+    (side * 0.1).min((block.max[1] - block.min[1]) / 6.)
 }
 
 /// `values` as the GPU reads them, in place: no copy (a byte at a time cost half a dev build's picture).
@@ -1245,13 +1304,36 @@ pub(crate) mod tests {
         for b in &mut scene.blocks {
             b.max[1] = (b.min[1] + b.max[1]) / 2.;
         }
-        let boxes = Boxes::for_city(&scene, false, &plan, &changes, &uncut);
+        let boxes = Boxes::for_city(&scene, false, &plan, &changes, &uncut, true);
         assert_eq!((boxes.glass.len(), boxes.insets.len()), (1, 1));
         let (i, inset) = boxes.insets[0];
         let b = &scene.blocks[i];
         assert!((inset[3] - inset[0] - (b.max[0] - b.min[0]) / 2.).abs() < 1e-5);
         assert_eq!(inset[1], b.min[1]);
         assert_eq!(inset[4], uncut[i].max[1]);
+    }
+
+    /// A change's inset too small to see grows to `least` a side, within its building.
+    #[test]
+    fn a_tiny_inset_grows_to_be_seen_within_its_building() {
+        let block = Block { min: [0., 0., 0.], max: [4., 10., 4.], kind: Kind::Building, place: None, district: None };
+        let mut inset = [0f32; 21];
+        (inset[0], inset[1], inset[2], inset[3], inset[4], inset[5]) = (1.9, 0., 1.9, 2.1, 0.1, 2.1);
+        legible(&mut inset, &block, 1.);
+        assert_eq!(inset[..6], [1.5, 0., 1.5, 2.5, 1., 2.5]);
+        // Never past its building.
+        legible(&mut inset, &block, 20.);
+        assert_eq!(inset[..6], [0., 0., 0., 4., 10., 4.]);
+        // A full-width inset whose midpoint rounds past its bounds: no panic, still inside.
+        let block = Block { min: [0.303578645, 0., 0.0035], max: [1.296421409, 1., 0.025911765], ..block };
+        inset[..6].copy_from_slice(&[block.min[0], 0., block.min[2], block.max[0], 1., block.max[2]]);
+        legible(&mut inset, &block, 0.01);
+        assert!(
+            inset[0] >= block.min[0]
+                && inset[3] <= block.max[0]
+                && inset[2] >= block.min[2]
+                && inset[5] <= block.max[2]
+        );
     }
 
     /// Renders made-up repositories and writes each into the folder `CITY_PICTURE` names, as a

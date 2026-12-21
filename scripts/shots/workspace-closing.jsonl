@@ -6,7 +6,8 @@
 {"cmd":"key","keys":"cmd-t","as":"user"}
 {"cmd":"open_space","space":{"kind":"home"}}
 {"cmd":"key","keys":"cmd-t","as":"user"}
-{"click":"space-hide:0"}
-{"click":"space-hide:0"}
+{"cmd":"key","keys":"escape","as":"user"}
+{"cmd":"key","keys":"cmd-ctrl-w","as":"user"}
+{"cmd":"key","keys":"cmd-ctrl-w","as":"user"}
 {"settle":300}
 {"shot":"two-closing"}
