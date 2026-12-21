@@ -2,7 +2,7 @@
 //! at a time, the user's alone; any other move of the user's closes it, and so does its … moving
 //! (the list under it changed). It holds the keyboard: ↓ ↑ move, ↵ takes, any other key closes.
 //! No item has a letter: a key meant for what is behind the menu must never delete.
-//! Today a workspace's item on the top row has one (Rename), a task's row (Rename), the drawer's transcript header (its ⋯: Pause or Resume), and a linked worktree's
+//! Today a workspace's item on the top row has one (Rename), a task's row (Rename, its priority), the drawer's transcript header (its ⋯: Pause or Resume), and a linked worktree's
 //! row of the Repos section (a right click: Delete worktree…, Lock or Unlock worktree), and the Repos section's + (Local
 //! folder…, From GitHub…), and an app pane's or a slot's ⋯ (`slots` on: Create slot…, or Edit
 //! slot…, Offer again, Give back the window and Clear slot), and the conversation's model (its
@@ -97,7 +97,12 @@ pub enum Item {
     AgentColour(u8),
     /// The ‹ button's list: the space that many places back, 0 the nearest (`SpaceHistory`).
     Back(u8),
+    /// A task row's priority, 1 most urgent: the inbox sorts by it.
+    Priority(u8),
 }
+
+/// A task row's priorities offered: `P1` to `P5`.
+pub const PRIORITIES: std::ops::RangeInclusive<u8> = 1..=5;
 
 /// How long Snooze's menu snoozes a task.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -169,6 +174,7 @@ impl Item {
             Item::Task(_) => "task",
             Item::AgentColour(_) => "agent_colour",
             Item::Back(_) => "back",
+            Item::Priority(_) => "priority",
         }
     }
 
@@ -218,6 +224,7 @@ impl Item {
             Item::Task(_) => "Task",
             Item::AgentColour(_) => "Colour",
             Item::Back(_) => "Back",
+            Item::Priority(_) => "Priority",
         }
     }
 }
@@ -340,7 +347,9 @@ impl Model {
             MenuOf::Row(ListRow::Routine(name)) if self.routines.listed.iter().any(|r| r.name == *name) => {
                 &[Item::RoutineFile, Item::DeleteRoutine]
             }
-            MenuOf::Row(ListRow::Task(id)) if self.tasks.get(*id).is_some() => &[Item::Rename],
+            MenuOf::Row(ListRow::Task(id)) if self.tasks.get(*id).is_some() => {
+                return std::iter::once(Item::Rename).chain(PRIORITIES.map(Item::Priority)).collect();
+            }
             MenuOf::Row(ListRow::Agent(_)) => return (0..crate::tasks::COLOURS).map(Item::AgentColour).collect(),
             MenuOf::Row(_) => &[],
             // On the top row: Rename.
@@ -485,6 +494,17 @@ impl Model {
                 let name = crate::theme::IDENTITY_NAMES.get(usize::from(colour)).copied().unwrap_or_default();
                 let on = self.personas().iter().any(|p| p.key() == *key && p.colour == colour);
                 if on { format!("✓ {name}") } else { name.to_string() }
+            }
+            // Its level, the task's own checked: `✓ P3 · default`.
+            Item::Priority(level) => {
+                let MenuOf::Row(ListRow::Task(id)) = &menu.row else { return String::new() };
+                let on = self.tasks.get(*id).is_some_and(|task| task.priority == level);
+                let note = match level {
+                    1 => " · urgent",
+                    3 => " · default",
+                    _ => "",
+                };
+                format!("{}P{level}{note}", if on { "✓ " } else { "" })
             }
             // The space's name: `bug-we-should-consider`.
             Item::Back(at) => {
@@ -663,6 +683,8 @@ impl Model {
             }
             // Taken as the menu closes (`agent_colour`).
             (MenuOf::Row(ListRow::Agent(_)), Item::AgentColour(_)) => return Some(Action::RowMenuClose),
+            // Taken as the menu closes (`row_menu_choose`).
+            (MenuOf::Row(ListRow::Task(_)), Item::Priority(_)) => return Some(Action::RowMenuClose),
             (MenuOf::Space(id), Item::Rename) => *id,
             _ => return None,
         };
@@ -699,6 +721,11 @@ impl Model {
             && let Some(Item::AgentColour(colour)) = index.or(*selected).and_then(|at| items.get(at))
         {
             return self.agent_colour(key, *colour, effects);
+        }
+        if let Some(RowMenu { row: MenuOf::Row(ListRow::Task(id)), selected, items, .. }) = &menu
+            && let Some(Item::Priority(level)) = index.or(*selected).and_then(|at| items.get(at))
+        {
+            return self.tasks.set_priority(*id, *level);
         }
         if let Some(RowMenu { row: MenuOf::Link(target, _), selected, items, .. }) = &menu
             && let Some(Item::CopyLink | Item::CopyPath) = index.or(*selected).and_then(|at| items.get(at))
@@ -1061,7 +1088,7 @@ mod tests {
         m.update(Action::TaskAdd { title: "Fix login".into(), priority: 3, state, tab: None, assign });
         m.update(Action::ToggleSection { section: Section::Tasks });
         m.update(open(ListRow::Task(1).into(), true));
-        assert_eq!(m.row_menu().map(|(_, items)| items.to_vec()), Some(vec![Item::Rename]));
+        assert_eq!(m.row_menu().map(|(_, items)| items.first().copied()), Some(Some(Item::Rename)));
         m.update(Action::RowMenuChoose { index: None });
         assert!(matches!(m.mark_input, Some(MarkInput::Task { task: 1, .. })));
 
@@ -1071,6 +1098,29 @@ mod tests {
         assert!(m.task_hover());
         m.update(open(ListRow::Task(1).into(), false));
         assert!(!m.task_hover());
+    }
+
+    /// A task row's menu sets its priority: the current one checked, the inbox sorted by it.
+    #[test]
+    fn a_tasks_row_menu_sets_its_priority() {
+        let mut m = Model::default();
+        for title in ["First", "Second"] {
+            let (assign, state) = (crate::tasks::Assign::default(), crate::tasks::State::NeedsYou);
+            m.update(Action::TaskAdd { title: title.into(), priority: 3, state, tab: None, assign });
+        }
+        m.update(Action::ToggleSection { section: Section::Tasks });
+        let order = |m: &Model| m.list_rows().into_iter().filter(|r| matches!(r, ListRow::Task(_))).collect::<Vec<_>>();
+        assert_eq!(order(&m), [ListRow::Task(1), ListRow::Task(2)]);
+        m.update(open(ListRow::Task(2).into(), false));
+        let items = m.row_menu().map(|(_, items)| items.to_vec()).unwrap_or_default();
+        let want: Vec<Item> = std::iter::once(Item::Rename).chain((1..=5).map(Item::Priority)).collect();
+        assert_eq!(items, want);
+        let labels: Vec<String> = items.iter().map(|item| m.menu_label(*item)).collect();
+        assert_eq!(labels, ["Rename", "P1 · urgent", "P2", "✓ P3 · default", "P4", "P5"]);
+        m.update(Action::RowMenuChoose { index: Some(1) });
+        assert!(m.row_menu().is_none());
+        assert_eq!(m.tasks.get(2).map(|task| task.priority), Some(1));
+        assert_eq!(order(&m), [ListRow::Task(2), ListRow::Task(1)]);
     }
 
     /// Review: with the new task open in the drawer, Rename from a menu did nothing (the box held

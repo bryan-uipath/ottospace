@@ -1004,6 +1004,13 @@ impl Tasks {
         (self.list, self.undo) = (tasks, None);
     }
 
+    /// Task `id`'s priority, kept in 1 to 9.
+    pub fn set_priority(&mut self, id: TaskId, priority: u8) {
+        if let Some(task) = self.list.iter_mut().find(|task| task.id == id) {
+            task.priority = priority.clamp(1, 9);
+        }
+    }
+
     pub fn add(&mut self, title: String, priority: u8, state: State) -> TaskId {
         self.next_id += 1;
         let priority = priority.clamp(1, 9);
