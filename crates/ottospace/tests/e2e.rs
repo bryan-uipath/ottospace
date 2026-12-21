@@ -528,6 +528,8 @@ fn with_tabs_in_panes_a_tasks_space_closes_with_its_last_pane_by_the_users_close
     otto.call(json!({"cmd": "split"}));
     let reply = otto.user_key("cmd-w");
     assert!(has(&reply, &task) && reply["state"]["layout"].is_null(), "the user's ⌘W, pending: {reply}");
+    // Its empty place's box put aside: a client's hold waits behind it.
+    otto.aside();
     otto.call(json!({"cmd": "task_hold", "id": 1}));
     otto.call(json!({"cmd": "split"}));
     let reply = otto.user_key("cmd-w");
@@ -5656,15 +5658,17 @@ fn every_empty_place_shows_the_one_empty_state() {
         let a = &state["home_drawn"]["area"];
         [0, 1, 2, 3].map(|i| a[i].as_f64().unwrap())
     };
+    // There the box at the foot says what New task's row did.
+    let placed = &ids[..3];
     otto.user_click(at(otto.control("top:new_workspace"), 0.5, 0.5));
     let tab = list(&otto, "home");
-    assert_eq!(names(&tab), ids);
+    assert_eq!(names(&tab), placed);
     assert!((tab[0].1[3] - home[0].1[3]).abs() <= 1.);
     let floor = area(&otto);
     assert!(tab[0].1[1] + tab[0].1[3] < floor[1] + floor[3] / 2., "{tab:?} over the middle of {floor:?}");
     otto.call(json!({"cmd": "task_new", "line": "Fix the login loop #auth"}));
     otto.call(json!({"cmd": "open_space", "space": {"kind": "task", "id": 1}}));
-    assert_eq!(names(&list(&otto, "home")), ids);
+    assert_eq!(names(&list(&otto, "home")), placed);
     // An empty pane beside a terminal: ⌘E's row alone, as tall, just above its middle, centred.
     otto.call(json!({"cmd": "split"}));
     let reply = otto.call(json!({"cmd": "split", "kind": "empty"}));
@@ -5698,11 +5702,13 @@ fn a_cmd_t_tabs_empty_pane_shows_every_hint_and_cmd_d_fills_it() {
     otto.call(json!({"cmd": "split"}));
     let reply = otto.call(json!({"cmd": "key", "keys": "cmd-t", "as": "user"}));
     let pane = reply["state"]["focused"].as_u64().expect("the new tab's pane");
-    otto.drawn();
+    assert_eq!(otto.drawn()["compose_placed"], true, "the box at its foot");
     let drawn: Vec<String> = otto.controls().into_iter().map(|(id, _)| id).collect();
-    for id in ["open_app", "terminal", "new_task"] {
+    for id in ["open_app", "terminal"] {
         assert!(drawn.contains(&format!("empty:{pane}:{id}")), "{id} in {drawn:?}");
     }
+    // The box at its foot says what New task's row did.
+    assert!(!drawn.contains(&format!("empty:{pane}:new_task")), "{drawn:?}");
     let before = pane_ids(&reply).len();
     let reply = otto.call(json!({"cmd": "key", "keys": "cmd-d", "as": "user"}));
     let kind =
@@ -9479,6 +9485,8 @@ fn a_long_list_fades_where_more_lies_beyond_and_a_short_one_nowhere() {
 
     // The tab row: two tabs fit; many scroll across, the newest (on show) brought into view.
     otto.user_click(at(otto.control("top:new_workspace"), 0.5, 0.5));
+    // Its box put aside: a client's tab waits behind it.
+    otto.user_key("escape");
     otto.call(json!({"cmd": "new_tab"}));
     assert_eq!(fades(&otto.drawn(), "tabs"), json!({"left": false, "right": false}));
     for _ in 0..30 {
@@ -9494,6 +9502,8 @@ fn a_long_list_fades_where_more_lies_beyond_and_a_short_one_nowhere() {
     let tab = otto.control(&format!("tab:{}", tabs[before]["id"]));
     otto.mouse("move", at(tab, 0.5, 0.5));
     assert_eq!(otto.user_click(at(tab, 0.5, 0.92))["state"]["active"].as_u64(), Some(before as u64));
+    // Its empty place's box put aside: a client's select waits behind it.
+    otto.user_key("escape");
     // The workspace's first tab on show again: scrolled back to the row's start.
     let tabs = tab_titles(&otto.call(json!({"cmd": "state"})));
     let first = tabs.iter().position(|(_, space)| Some(space) == tabs.last().map(|(_, space)| space)).unwrap();
@@ -9643,6 +9653,13 @@ impl Otto {
 
     /// The user's click on the drawer's Start agent (Resume session): a selection starts nothing.
     /// Waits for it: a page opening under its cover marks no control yet.
+    /// The box at an empty place's foot, if open, put aside by the user's Esc: it holds the keyboard and the drawer.
+    fn aside(&self) {
+        if self.call(json!({"cmd": "state"}))["compose_placed"] == true {
+            self.user_key("escape");
+        }
+    }
+
     fn user_start(&self) -> Value {
         self.user_click(at(self.wait_for("Start agent drawn", |o| o.control_opt("talk:talk-start")), 0.5, 0.5))
     }
@@ -9672,6 +9689,8 @@ impl Otto {
     /// then on Start agent.
     fn start_task(&self, task: u64) -> Value {
         self.user_click(at(self.control(&format!("task:{task}")), 0.3, 0.3));
+        // Its empty space's box put aside: the drawer and its Start show again.
+        self.aside();
         // With Chromium, the page's Start (its composer drawn) or a stopped page's native one: the
         // native Start a late page shows can be replaced between press and release, starting nothing.
         if self.call(json!({"cmd": "state"}))["drawer"]["page"]["on"] == true {
@@ -10830,11 +10849,14 @@ impl Otto {
 
     /// Every labelled control's id and drawn frame `[x, y, w, h]`, from one pass of sneak mode.
     fn controls(&self) -> Vec<(String, [f64; 4])> {
+        // A client's sneak is refused over the placed box.
+        self.aside();
         // The overlays at rest: one sliding in or back moves what is on it.
         self.wait_for("the overlays at rest", |o| {
             let s = o.call(json!({"cmd": "state"}));
             let left = s["state"]["sidebar"].is_null() && s["drawer"]["transcript_left"] != true;
-            let open = [left, s["drawer"]["collapsed"] == true];
+            // The box at an empty place's foot hides the drawer.
+            let open = [left, s["drawer"]["collapsed"] == true || s["compose_placed"] == true];
             let drawn = [s["overlays"]["sidebar"].is_null(), s["overlays"]["drawer"].is_null()];
             (open == drawn).then_some(())
         });
@@ -12742,6 +12764,7 @@ fn overlay_panels_slide_back_into_their_rails_taking_no_click() {
     otto.call(json!({"cmd": "task_add", "title": "a conversation to fold"}));
     otto.user_click(at(otto.control("rail:tasks"), 0.5, 0.5));
     otto.user_click(at(otto.control("task:1"), 0.3, 0.3));
+    otto.aside();
     slides_in("sidebar", |was, x| x < was);
     let open = otto.wait_for("the conversation at rest", |otto| {
         let drawn = otto.drawn();
@@ -13086,13 +13109,19 @@ fn the_agent_chip_brings_a_closed_conversation_back() {
     let mended = |o: &Otto| Some(o.drawn()).filter(|s| s["toast"].is_null() && s["settings_errors"] == 0);
     otto.wait_for("the bar gone", mended);
     // Tabs to the row's end: the chip is its badge alone, still there to click.
-    let short = (0..40).find_map(|_| Some(otto.user_key("cmd-t")).filter(|state| state["agent_chip"]["short"] == true));
+    // Each new tab's box put aside: ⌘T is the user's again.
+    let tab = |o: &Otto| {
+        o.user_key("cmd-t");
+        o.aside();
+        o.drawn()
+    };
+    let short = (0..40).find_map(|_| Some(tab(&otto)).filter(|state| state["agent_chip"]["short"] == true));
     let short = short.expect("the row filled");
     let badge = rect(&short["agent_chip"]["rect"]);
     assert!(badge[2] < drawn[2] && badge[0] + badge[2] <= drawn[0] + drawn[2] + 1., "{badge:?} {drawn:?}");
     // More tabs than the row holds: the badge stays at its end, over them, and the tabs fit
     // as with no chip.
-    let full = (0..8).map(|_| otto.user_key("cmd-t")).last().expect("a reply");
+    let full = (0..8).map(|_| tab(&otto)).last().expect("a reply");
     assert_eq!(rect(&full["agent_chip"]["rect"]), badge, "{}", full["agent_chip"]);
     let opened = otto.user_click(centre(&full["agent_chip"]["rect"]));
     assert_eq!(opened["state"]["talk"]["open"], true, "{opened}");
@@ -21119,6 +21148,8 @@ fn made_launch(name: &str) -> (PathBuf, PathBuf, String, String, Otto) {
     let otto = Otto::launch_with(name, &env);
     otto.call(json!({"cmd": "section", "section": "repos", "as": "user"}));
     otto.user_click(at(otto.control(&format!("repo:{app}")), 0.5, 0.5));
+    // Its box put aside: a client's move waits behind it.
+    otto.user_key("escape");
     // From Home: a workspace made for it, which Done closes (one it joined stays).
     otto.call(json!({"cmd": "open_space", "space": {"kind": "home"}}));
     otto.user_key("cmd-n");
@@ -21127,6 +21158,8 @@ fn made_launch(name: &str) -> (PathBuf, PathBuf, String, String, Otto) {
     let made = home.canonicalize().unwrap().join("worktrees/app").join(branch).to_string_lossy().into_owned();
     otto.user_key("enter");
     otto.wait_for("the first reply, in its worktree", |o| answered(o).then_some(()));
+    // Its empty space's box put aside: Done's controls show.
+    otto.aside();
     assert!(Path::new(&made).join(".git").is_file(), "no worktree at {made}");
     (root, home, app, made, otto)
 }
@@ -23448,7 +23481,7 @@ fn ctrl_g_edits_the_new_task_line_in_the_users_editor() {
 }
 
 /// The user's real click on a tab switches to it: with a task's conversation open in the
-/// drawer, with the new-task box open there (it goes aside, kept), and when the press moves a
+/// drawer, with the new-task box open (an empty place takes it to its foot, kept), and when the press moves a
 /// few points before it is let go (a drag onto itself).
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
@@ -23487,15 +23520,20 @@ fn a_click_on_a_tab_switches_with_the_drawer_open() {
     assert_eq!(active(&otto.user_click(at(tab(0), 0.5, 0.5))), 0);
     assert_eq!(active(&otto.user_click(at(space(1), 0.5, 0.5))), 2);
 
-    // The new-task box open over the panes, half written: a click on a space goes there and the
-    // box folds into the drawer's rail, kept; ⌘⇧R brings it back, for the space now shown.
+    // The new-task box open over the panes, half written: a click on a space goes there, an
+    // empty place, and the box opens at its foot with the line kept, for the space now shown.
     otto.user_key("cmd-n");
     otto.user_key("h a l f");
     assert!(otto.call(json!({"cmd": "state"}))["state"]["compose"].is_string());
     let clicked = otto.user_click(at(space(0), 0.5, 0.5));
     assert_eq!(active(&clicked), json!(0), "{}", clicked["state"]);
-    let back = otto.user_key("cmd-shift-r");
-    assert_eq!(back["state"]["compose"], "half", "{}", back["state"]);
+    let back = otto.call(json!({"cmd": "state"}));
+    assert_eq!(
+        (&back["state"]["compose"], &back["compose_placed"]),
+        (&json!("half"), &json!(true)),
+        "{}",
+        back["state"]
+    );
     assert_eq!(back["compose_target"]["elsewhere"], false, "{}", back["compose_target"]);
     otto.user_key("escape");
 
@@ -24308,6 +24346,8 @@ fn top_row(reply: &Value) -> Vec<(String, bool, Value)> {
 
 /// Home, as the user goes there: Go to Welcome in the palette.
 fn go_home(otto: &Otto) -> Value {
+    // ⌘⇧P is the user's, not the placed box's.
+    otto.aside();
     otto.user_key("cmd-shift-p g o space t o space w e l c o m e enter")
 }
 
@@ -24946,6 +24986,8 @@ fn the_pane_heard_shows_a_red_dot_and_stop_until_it_ends() {
     // Moved to another tab and back: still marked.
     otto.user_key("cmd-t");
     assert_eq!(marks(&otto), Vec::<String>::new(), "not on show");
+    // Its box put aside: a client's focus waits behind it.
+    otto.aside();
     otto.call(json!({"cmd": "focus", "pane": 1}));
     assert_eq!(marks(&otto), ["listen-header:1", "listen-stop:header-1"]);
     // The header's Stop: a client's stops nothing; the user's does, off at once.
@@ -29452,6 +29494,8 @@ fn a_new_tab_carries_the_checkout_of_its_tab() {
     let tabs = |o: &Otto| o.call(json!({"cmd": "state"}))["state"]["tabs"].as_array().map_or(0, Vec::len);
     otto.wait_for("a new tab", |o| Some(()).filter(|_| tabs(o) == 2));
     otto.wait_for("the new tab's city", |o| Some(city(o)).filter(|c| !c.is_null()));
+    // Its box put aside: a client's split waits behind it.
+    otto.user_key("escape");
     // A terminal opened there starts in the checkout.
     let state = otto.call(json!({"cmd": "split"}));
     let cwd = state["state"]["panes"].as_array().and_then(|p| p.last()).map(|p| p["cwd"].clone());
@@ -29581,7 +29625,7 @@ fn a_tasks_empty_tab_draws_its_checkout_as_a_city_and_lights_the_file_its_agent_
     assert!(!lit.to_string().contains("auth") && !lit.to_string().contains("src"), "{lit}");
     // The floor is the window's width (the sidebar floats): the lit building may stand under the
     // hints, where no beam fits. The user's middle drag pans it down, clear of them, first.
-    let rows = ["home:open_app", "home:new_task"].map(|id| otto.control_opt(id));
+    let rows = ["home:open_app", "home:explorer"].map(|id| otto.control_opt(id));
     let below = rows.iter().flatten().map(|r| r[1] + r[3]).fold(0., f64::max) + 12.;
     let top = numbers(&city(&otto)["lit_tops"][0]);
     let lit = if top[1] < below + 220. {
@@ -29682,6 +29726,8 @@ fn a_tasks_empty_tab_draws_its_checkout_as_a_city_and_lights_the_file_its_agent_
     // the user's own goes to its task. The user makes the workspace (from Home a client's
     // terminal would go to the task's space, the one selected last).
     otto.user_click(at(otto.control("top:new_workspace"), 0.5, 0.5));
+    // Its box put aside: a client's repository waits behind it.
+    otto.user_key("escape");
     // Listed resolved: the temp dir is behind a symlink.
     otto.call(json!({"cmd": "open_repo", "path": root.join("repos/app").canonicalize().unwrap()}));
     otto.call(json!({"cmd": "close"}));
@@ -29692,7 +29738,7 @@ fn a_tasks_empty_tab_draws_its_checkout_as_a_city_and_lights_the_file_its_agent_
     // Under the hints it is behind them, and a click there is theirs: the user's middle drag pans
     // the city down, below the hints, first.
     // The hints' rows as drawn now, and the room the city keeps round them (`CLEAR`).
-    let rows = ["home:open_app", "home:terminal", "home:new_task"].map(|id| otto.control_opt(id));
+    let rows = ["home:open_app", "home:terminal", "home:explorer"].map(|id| otto.control_opt(id));
     let below = rows.iter().flatten().map(|r| r[1] + r[3]).fold(0., f64::max) + 12.;
     let icon = if icon[1] < below + 4. {
         let (x, y) = (icon[0] + icon[2] / 2., below + 40.);
