@@ -208,10 +208,11 @@ fn spawn_conn(id: ConnId, stream: &TcpStream, tx: Sender<In>) -> std::io::Result
     std::thread::spawn(move || {
         for bytes in sends {
             if writer.write_all(&bytes).is_err() {
-                let _ = writer.shutdown(Shutdown::Both);
-                return;
+                break;
             }
         }
+        // Its sender dropped (`Link::close_sent`): what was queued is written, then it closes.
+        let _ = writer.shutdown(Shutdown::Both);
     });
     Ok(out)
 }
@@ -237,6 +238,11 @@ impl Link {
         if let Some(c) = self.conns.get(&conn).filter(|_| !bytes.is_empty()) {
             let _ = c.out.send(bytes);
         }
+    }
+
+    /// Closed once what was sent to it is written: a `Revoke` reaches the worker first.
+    fn close_sent(&mut self, conn: ConnId) {
+        self.conns.remove(&conn);
     }
 
     fn close(&mut self, conn: ConnId) -> Option<Conn> {
@@ -413,7 +419,7 @@ impl Workspace {
                         self.workers.gate.passed(conn);
                         self.workers.send(conn, send);
                         // Another pairing, or a pin that lapsed: the worker forgets it; Remove here.
-                        let Some(mut session) = session else { return drop(self.workers.close(conn)) };
+                        let Some(mut session) = session else { return self.workers.close_sent(conn) };
                         let key = session.remote();
                         let revoked = self.workers.book.as_ref().and_then(|b| b.find(&key)).is_none_or(|p| p.revoked);
                         if revoked {
@@ -424,7 +430,7 @@ impl Workspace {
                                 book.remove(&key);
                                 let _ = book.save();
                             }
-                            return drop(self.workers.close(conn));
+                            return self.workers.close_sent(conn);
                         }
                         if let Some(book) = self.workers.book.as_mut().filter(|_| reconciled == Reconciled::Activate) {
                             book.activate(&key);
@@ -646,7 +652,7 @@ impl Workspace {
                 self.workers.send(id, bytes);
                 self.workers.book.as_mut().map(|b| b.remove(&key));
             }
-            self.workers.close(id);
+            self.workers.close_sent(id);
         }
         if let Some(book) = &self.workers.book {
             let _ = book.save();
