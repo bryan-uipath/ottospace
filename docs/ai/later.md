@@ -2,8 +2,8 @@
 
 One Later for every task off the person's plate: it always says when it comes back, and what
 happens then. Replaces Snooze, Captured and On hold, and adds tasks that start themselves later
-(at a time, or when usage is spare) and turns that go on after a usage limit. A plan, being built
-behind the `later` flag:
+(at a time, or when usage is spare) and turns that go on after a usage limit. A plan, built behind
+the `later` flag (retired 2026-12-20: stable):
 
 - 1a (#978): snoozed tasks wait under one Later heading, each saying when it is back.
 - 1b: a task filed for a time starts then (`crate::later`, `model/later_start.rs`): `Task::later`

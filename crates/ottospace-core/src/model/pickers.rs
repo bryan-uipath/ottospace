@@ -24,7 +24,8 @@ pub struct Choices {
     pub place: Option<String>,
     pub agent: String,
     pub default: bool,
-    /// The clock's words (`later`): `now`, `at 22:00`. None: the flag is off.
+    /// The clock's words: `now`, `at 22:00`. None: this instance keeps no `later.json` (another
+    /// one read it).
     pub when: Option<String>,
 }
 
@@ -38,9 +39,7 @@ impl Model {
             (None, _) => &[],
             (Some(_), Some(_)) => &['#'],
             // A time only where it can be kept: this instance holds later.json.
-            (Some(_), None) if self.features.on(crate::features::Feature::Later) && self.later.read => {
-                &['#', '>', '@', '~']
-            }
+            (Some(_), None) if self.later.read => &['#', '>', '@', '~'],
             (Some(_), None) => &['#', '>', '@'],
         }
     }

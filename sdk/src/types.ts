@@ -222,7 +222,6 @@ export type Feature =
   | "suggested_reply"
   | "side_questions"
   | "whisper"
-  | "later"
   | "cookie_import"
   | "history"
   | "curtain"
@@ -300,7 +299,6 @@ export type RailSection = "workspace" | "everywhere";
 export type Heading =
   | "needs_you"
   | "running"
-  | "snoozed"
   | "later"
   | "done_today"
   | "done"
@@ -601,7 +599,7 @@ export type Glyph = { kind: "tasks" } | { kind: "app"; name: string } | { kind: 
 /** The active tab's split tree. `ratio`: the share of the split that `a` (left or top) takes. */
 export type Layout = { leaf: PaneId } | { split: { axis: Axis; ratio: number; a: Layout; b: Layout } };
 
-/** A task off the person's plate until `when.at` (milliseconds since 1970). `then`: `back`, a snooze (back in view then); `start`, it starts by itself then (`later` flag), in a new worktree of `worktree.repo` (absent: its folder); `missed`: its time passed and it did not start. */
+/** A task off the person's plate until `when.at` (milliseconds since 1970). `then`: `back`, a snooze (back in view then); `start`, it starts by itself then, in a new worktree of `worktree.repo` (absent: its folder); `missed`: its time passed and it did not start. */
 export interface Later {
   when: { at: number };
   then: "start" | "back";
@@ -615,7 +613,7 @@ export interface Task {
   state: TaskState;
   /** 1 is most urgent. */
   priority: number;
-  /** Snoozed (`then: "back"`), or it starts by itself at a time (`later` flag). Absent: none. */
+  /** Snoozed (`then: "back"`), or it starts by itself at a time. Absent: none. */
   later?: Later;
   dismissed: boolean;
   project: string | null;
@@ -3081,7 +3079,7 @@ export interface Snapshot {
   /** The tag hint, while the box's tags' sheet shows ("?", ⌘/); null otherwise. */
   compose_hint: string | null;
   /** What the box's pickers show: the project (null: none), where ↵ starts the agent (`app · main`, a folder; null: the home folder), the agent, and whether it is `default_agent`. Null without pickers (the box closed, the quick note). */
-  compose_choices: { project: string | null; place: string | null; agent: string; default: boolean; /** The clock's words (`later`): `now`, `at 22:00`. Null: the flag is off. */ when: string | null } | null;
+  compose_choices: { project: string | null; place: string | null; agent: string; default: boolean; /** The clock's words: `now`, `at 22:00`. Null: this instance keeps no `later.json` (another one read it). */ when: string | null } | null;
   /** The open picker's list (`mark` `#`, `>` or `@`), as `compose_menu`; null with none open. */
   compose_picker: ComposeMenu | null;
   /** The quick note's project (⌘⇧N): the line's `#project`, else that of the task or workspace in front as it opened, or its picker's; null untagged or closed. */

@@ -17,7 +17,6 @@ const TIMEOUT: Duration = Duration::from_secs(40);
 
 /// The flags a test that needs a feature behind one names: off by default, as for the user.
 const SIDE_QUESTIONS: (&str, &str) = ("OTTOSPACE_FEATURES", "side_questions");
-const LATER: (&str, &str) = ("OTTOSPACE_FEATURES", "later");
 const AWAKE: (&str, &str) = ("OTTOSPACE_FEATURES", "awake");
 const HISTORY: (&str, &str) = ("OTTOSPACE_FEATURES", "history");
 const CURTAIN: (&str, &str) = ("OTTOSPACE_FEATURES", "curtain");
@@ -3745,8 +3744,8 @@ fn task_evidence_keeps_a_copy_at_its_commit_and_says_when_it_is_stale_or_missing
 
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
-fn with_later_on_a_snoozed_task_waits_under_later_saying_when_it_is_back() {
-    let otto = Otto::launch_with("later-heading", &[LATER]);
+fn a_snoozed_task_waits_under_later_saying_when_it_is_back() {
+    let otto = Otto::launch("later-heading");
     let headings = |reply: &Value| -> Vec<(String, Vec<(u64, Value)>)> {
         let sections = reply["tasks_bar"]["sections"].as_array().unwrap();
         let rows = |s: &Value| {
@@ -3775,7 +3774,7 @@ fn with_later_on_a_snoozed_task_waits_under_later_saying_when_it_is_back() {
 fn the_boxs_clock_files_a_task_for_tomorrow_armed_and_starts_nothing_now() {
     let home = support::temp(&format!("ottospace-e2e-later-clock-{}", std::process::id()));
     std::fs::create_dir_all(&home).unwrap();
-    let otto = Otto::launch_with("later-clock", &[LATER, ("OTTOSPACE_HOME", home.to_str().unwrap())]);
+    let otto = Otto::launch_with("later-clock", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
     assert_eq!(otto.user_key("cmd-n")["compose_choices"]["when"], "now");
     otto.user_key("t i d y");
     // Keys only: Tab to the clock (#, >, @, ~), ↓ to tomorrow (always listed, unlike tonight), ↵ takes it.
@@ -3887,10 +3886,10 @@ fn the_tasks_section_lists_what_needs_you_then_what_runs_then_what_waits() {
         o.call(json!({"cmd": "state"}))["tasks_bar"]["undo"].is_null().then_some(())
     });
     let reply = otto.call(json!({"cmd": "state"}));
-    // Under Snoozed, saying when it is back; Running is gone.
-    assert_eq!(bar(&reply)[1..3], [section("snoozed", &[2]), section("later", &[3, 4, 5])]);
-    assert_eq!(reply["tasks_bar"]["sections"][1]["rows"][0]["fact"], "in 1h");
-    // The row's words are Snooze and Done; Hold is `h` alone. Rows: Needs you, 1, Snoozed, 2, ...
+    // Under Later first, saying when it is back; Running is gone.
+    assert_eq!(bar(&reply)[1], section("later", &[2, 3, 4, 5]));
+    assert_eq!(reply["tasks_bar"]["sections"][1]["rows"][0]["fact"], "back in 1h");
+    // The row's words are Snooze and Done; Hold is `h` alone. Rows: Needs you, 1, Later, 2, ...
     let up = reply["state"]["list"].as_u64().unwrap() - 1;
     key(&vec!["k"; up as usize].join(" "));
     assert!(drawn("task-snooze:1") && drawn("task-dismiss:1") && !drawn("task-hold:1"));
@@ -21032,7 +21031,7 @@ fn snooze_mid_turn_keeps_the_agent_and_the_turns_end_brings_it_back() {
     assert_eq!(state["drawer"]["native"]["chats"]["1"]["native"], true, "its agent runs on");
     otto.wait_for("back when the turn ends", |o| (rail_of(o) == vec![json!(1)]).then_some(()));
     assert_eq!(task_state(&otto), json!("needs_you"));
-    // For 1 hour: off the rail, under Snoozed saying when it is back, though it needs you.
+    // For 1 hour: off the rail, under Later saying when it is back, though it needs you.
     if otto.control_opt("task:1").is_none() {
         otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     }
@@ -21043,8 +21042,8 @@ fn snooze_mid_turn_keeps_the_agent_and_the_turns_end_brings_it_back() {
     let reply = otto.call(json!({"cmd": "state"}));
     assert_eq!(rail_of(&otto), Vec::<Value>::new());
     let sections = reply["tasks_bar"]["sections"].as_array().unwrap();
-    let snoozed = sections.iter().find(|s| s["heading"] == "snoozed").expect("a Snoozed heading");
-    assert_eq!(snoozed["rows"][0]["fact"], "in 1h", "{snoozed}");
+    let later = sections.iter().find(|s| s["heading"] == "later").expect("a Later heading");
+    assert_eq!(later["rows"][0]["fact"], "back in 1h", "{later}");
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }

@@ -428,7 +428,7 @@ function railRow(value: unknown, at: string): Snapshot["drawer"]["rail"][number]
 }
 
 function heading(value: unknown, at: string): Heading {
-  if (value === "needs_you" || value === "running" || value === "snoozed" || value === "later") return value;
+  if (value === "needs_you" || value === "running" || value === "later") return value;
   if (value === "done_today" || value === "done" || value === "dispatcher" || value === "sessions") return value;
   throw wrong(at, "a heading", value);
 }
@@ -2513,7 +2513,7 @@ function paletteFeature(value: unknown, at: string): PaletteFeature {
 
 function feature(value: unknown, at: string): Feature {
   if (value === "task_names" || value === "pane_tabs" || value === "task_summaries" || value === "suggested_reply") return value;
-  if (value === "place_box" || value === "side_questions" || value === "whisper" || value === "later" || value === "cookie_import" || value === "history" || value === "curtain" || value === "desktop_tools" || value === "editor") return value;
+  if (value === "place_box" || value === "side_questions" || value === "whisper" || value === "cookie_import" || value === "history" || value === "curtain" || value === "desktop_tools" || value === "editor") return value;
   throw wrong(at, "a feature", value);
 }
 

@@ -13849,17 +13849,13 @@ impl Model {
         // Done since the local day began, as the shell says it.
         let day = self.local_day;
         let today = |task: &Task| day > 0 && task.finished_at.is_some_and(|at| at >= day);
-        // `later` on: what waits is one heading, Later, in place of Snoozed.
-        let later = self.features.on(Feature::Later);
-        let snoozed = if later { Heading::Later } else { Heading::Snoozed };
         for (group, task) in self.task_inbox() {
             let heading = match group.into() {
                 Heading::Done if task.dispatched => Heading::Dispatcher,
                 Heading::Done if today(task) => Heading::DoneToday,
-                // Snoozed in its header: off Needs you until its agent's news. With `later`, also
-                // while its turn runs (its row keeps the running dot).
-                Heading::NeedsYou if self.snoozed(task.id) => snoozed,
-                Heading::Running if later && self.snoozed(task.id) => Heading::Later,
+                // Snoozed in its header: under Later until its agent's news, also while its turn
+                // runs (its row keeps the running dot).
+                Heading::NeedsYou | Heading::Running if self.snoozed(task.id) => Heading::Later,
                 heading => heading,
             };
             places.push(TaskPlace { heading, group, task });
@@ -13870,12 +13866,12 @@ impl Model {
         timed.sort_by_key(|task| (task.snoozed_until(), task.id));
         for task in timed {
             let Some(group) = task.state.group() else { continue };
-            places.push(TaskPlace { heading: snoozed, group, task });
+            places.push(TaskPlace { heading: Heading::Later, group, task });
         }
         // Stable: within a heading the inbox's order (this week's focus first under Needs you).
         // Under Later, by When: a time (soonest first), then when it needs you, then someday.
         let when = |place: &TaskPlace| match self.back_at(place.task) {
-            _ if !later || place.heading != Heading::Later => (0, 0),
+            _ if place.heading != Heading::Later => (0, 0),
             Some(until) => (0, until),
             None if self.snoozed(place.task.id) => (1, 0),
             None => (2, 0),
@@ -14024,12 +14020,7 @@ impl Model {
             section.count += 1;
             if !section.collapsed && !folds.hidden.contains(&task.id) {
                 let mut row = self.task_row(task, group, now);
-                if heading == Heading::Snoozed {
-                    row.fact = Some(tasks::back(self.back_at(task), now));
-                } else if heading == Heading::Later
-                    && self.features.on(Feature::Later)
-                    && (task.snoozed_until().is_some() || self.snoozed(task.id))
-                {
+                if heading == Heading::Later && (task.snoozed_until().is_some() || self.snoozed(task.id)) {
                     // Captured and on hold keep their age: the heading says they wait.
                     row.fact = Some(tasks::when(self.back_at(task), now));
                 }
@@ -14139,9 +14130,8 @@ impl Model {
             name: Some(task.shown_name(self.features.on(Feature::TaskNames)).to_string()).filter(|n| *n != task.title),
             priority: task.priority,
             filed: task.created.map(|at| tasks::age(at, now)),
-            // `later` on: snoozed, captured and on hold are all Later; a done one is Done.
-            state: if self.features.on(Feature::Later)
-                && task.state.group().is_some_and(|g| g != tasks::Group::Done)
+            // Snoozed, captured and on hold are all Later; a done one is Done.
+            state: if task.state.group().is_some_and(|g| g != tasks::Group::Done)
                 && (task.snoozed_until().is_some()
                     || self.snoozed(id)
                     || task.group().is_some_and(|g| Heading::from(g) == Heading::Later))
@@ -14540,7 +14530,7 @@ impl Model {
         self.tasks.needs_you() - self.snoozed_needing() + cards
     }
 
-    /// Tasks under Needs you by state that the user snoozed in their header: listed under Snoozed.
+    /// Tasks under Needs you by state that the user snoozed in their header: listed under Later.
     pub(crate) fn snoozed_needing(&self) -> usize {
         let needs = |id| self.tasks.get(id).is_some_and(|t| t.group() == Some(tasks::Group::NeedsYou));
         self.finish.snoozed.iter().filter(|s| needs(s.task)).count()
