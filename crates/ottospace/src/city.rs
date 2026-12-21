@@ -1440,7 +1440,7 @@ fn make(
         Arc::new(Boxes::for_city(&scene, key.glass, plan, &key.changes, &layout.blocks, key.dots))
     });
     let tree = tree.unwrap_or_else(|| {
-        let tree = lod::Tree::new(plan, &layout.blocks).with_removed(plan, &layout.blocks, &key.changes.files);
+        let tree = lod::Tree::new(plan, &layout.blocks).with_files(plan, &layout.blocks, &key.changes.files);
         // Flag off: a closed folder glows for the change under it, as before dots.
         Arc::new(if key.dots || scene.changes.is_empty() { tree } else { tree.with_changes(&scene.changes) })
     });
@@ -3634,7 +3634,7 @@ fn paint(
         Some((to_window(foot)?, to_window(end)?))
     };
     // The changes layer's dots: each changed file too small to see, or in a closed folder, at its
-    // own place (`lod::Tree::change_dots`); under the agents' beams. Merged ones a little larger.
+    // own place (`lod::Tree::change_dots`); under the agents' beams. Sized by lines changed.
     // None while the city rises: its boxes grow on the GPU, the dots would float over them.
     let mut change_dots = Vec::new();
     let dots =
@@ -3642,7 +3642,8 @@ fn paint(
     for dot in dots {
         let at = bounds.origin + point(px(dot.at[0] * w), px(dot.at[1] * h));
         change_dots.push((dot, [f32::from(at.x), f32::from(at.y)]));
-        let r = 3. + (dot.files.min(4) - 1) as f32 * 0.5;
+        // By its lines changed, on a log scale: 1 line 3 pt, 40 about 6.5, a thousand 9.
+        let r = (2.5 + 1.1 * (1. + dot.lines as f32).ln()).clamp(3., 9.);
         let colour = Hsla::from(rgb(dot.status.colour()));
         crate::dial::disc(window, at, r * 2.6, colour.opacity(0.22));
         crate::dial::disc(window, at, r, colour);
