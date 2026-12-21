@@ -69,8 +69,11 @@ impl Model {
         proof: Vec<u32>,
     ) -> Result<crate::ask::TaskQuestion, String> {
         use crate::evidence::{MAX_ON_CARD, Status};
-        if proof.len() > MAX_ON_CARD || proof.iter().enumerate().any(|(i, n)| proof[..i].contains(n)) {
-            return Err(format!("proof: at most {MAX_ON_CARD} distinct piece numbers"));
+        if let Some((_, n)) = proof.iter().enumerate().find(|(i, n)| proof[..*i].contains(n)) {
+            return Err(format!("proof: piece {n} named twice"));
+        }
+        if proof.len() > MAX_ON_CARD {
+            return Err(format!("proof: {} named, at most {MAX_ON_CARD}", proof.len()));
         }
         let gone = |n: u32| {
             let statuses = self.evidence.statuses(task);

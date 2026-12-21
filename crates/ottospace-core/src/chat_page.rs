@@ -793,8 +793,7 @@ pub fn ask_view(
 
 /// The question card on show draws piece `n`, its copy there.
 fn card_opens(view: &View, n: u32) -> bool {
-    let tiles = view.ask.as_ref().and_then(|ask| ask.proof.as_ref()).map(|s| &s.tiles[..]).unwrap_or_default();
-    tiles.iter().any(|t| !t.gone && (t.n == n || t.before == Some(n)))
+    view.ask.as_ref().and_then(|ask| ask.proof.as_ref()).is_some_and(|shelf| shelf.opens(n))
 }
 
 /// A request's tool input (its `input:` line, as the runner wrote it escaped), parsed.
@@ -1203,8 +1202,7 @@ pub struct Brief {
 impl Brief {
     /// Piece `n` is drawn on the open brief's shelf: a tile, or a pair's before.
     pub fn opens(&self, n: u32) -> bool {
-        let tiles = self.shelf.as_ref().map(|s| &s.tiles[..]).unwrap_or_default();
-        self.open && tiles.iter().any(|t| t.n == n || t.before == Some(n))
+        self.open && self.shelf.as_ref().is_some_and(|shelf| shelf.opens(n))
     }
 }
 
@@ -1220,6 +1218,13 @@ pub struct BriefShelf {
     pub glyphs: String,
 }
 
+impl BriefShelf {
+    /// A tile draws piece `n`, its copy there.
+    pub fn opens(&self, n: u32) -> bool {
+        self.tiles.iter().any(|t| !t.gone && (t.n == n || t.before == Some(n)))
+    }
+}
+
 /// One tile; `n` opens its piece, a pair's after (`before`: its before's).
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct ProofTile {
@@ -1232,10 +1237,11 @@ pub struct ProofTile {
     pub verdict: Option<String>,
     pub failing: bool,
     pub glyph: String,
-    /// On a question card: verified on older code, or its copy gone (it opens nothing). The
-    /// brief's shelf shows neither.
+    /// On a question card: verified on older code, or its copy gone (it opens nothing), and
+    /// the words for it. The brief's shelf shows none.
     pub old: bool,
     pub gone: bool,
+    pub said: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -1259,7 +1265,18 @@ fn proof_tile(p: &crate::evidence::Proof, before: Option<u32>) -> ProofTile {
         (Kind::Html, _) => "▤".into(),
         _ => "▣".into(),
     };
-    ProofTile { n: p.n, before, kind: p.kind, label, verdict: verdict(p), failing, glyph, old: false, gone: false }
+    ProofTile {
+        n: p.n,
+        before,
+        kind: p.kind,
+        label,
+        verdict: verdict(p),
+        failing,
+        glyph,
+        old: false,
+        gone: false,
+        said: None,
+    }
 }
 
 /// Task `id`'s question card's proof (`task_decision`'s `proof`), drawn as the brief's shelf is:
@@ -1267,16 +1284,24 @@ fn proof_tile(p: &crate::evidence::Proof, before: Option<u32>) -> ProofTile {
 pub fn card_shelf(m: &crate::model::Model, id: crate::tasks::TaskId) -> Option<BriefShelf> {
     use crate::evidence::Status;
     let chat = m.chat(&crate::talk::Subject::Task(id))?;
-    let form = chat.transcript.cards.front()?.ask.as_ref()?;
+    let form = chat.transcript.cards.front()?.ask.as_ref().filter(|form| !form.proof.is_empty())?;
     let pieces: Vec<_> = m.evidence.of(id).collect();
     let statuses = m.evidence.statuses(id).unwrap_or_default();
     let status = |n: u32| statuses.iter().find(|(p, _)| p.n == n).map(|(_, s)| *s);
-    let tiles: Vec<ProofTile> = crate::evidence::named(&pieces, &form.proof)
+    let gone: Vec<u32> = statuses.iter().filter(|(_, s)| *s == Status::Missing).map(|(p, _)| p.n).collect();
+    let tiles: Vec<ProofTile> = crate::evidence::named(&pieces, &form.proof, &gone)
         .into_iter()
         .filter_map(|(n, before)| {
             let mut tile = proof_tile(pieces.iter().find(|p| p.n == n)?, before);
             tile.old = status(n) == Some(Status::Stale);
-            tile.gone = [Some(n), before].into_iter().flatten().any(|n| status(n) == Some(Status::Missing));
+            tile.gone = [Some(n), before].into_iter().flatten().any(|n| gone.contains(&n));
+            // Said as a proof row says it.
+            let place = match () {
+                _ if tile.gone => Some(crate::evidence::Place::Missing),
+                _ if tile.old => Some(crate::evidence::Place::Stale),
+                _ => None,
+            };
+            tile.said = place.map(|place| place_words(place).to_string());
             Some(tile)
         })
         .collect();
@@ -2873,6 +2898,7 @@ mod tests {
                         glyph: "▣".into(),
                         old: false,
                         gone: false,
+                        said: None,
                     }],
                     snippet: None,
                     stale: 0,

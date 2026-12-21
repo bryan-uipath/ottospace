@@ -697,10 +697,11 @@
       else if (t.kind === "tests") faces.appendChild(face(t.n, "tests", t.verdict || t.glyph, !t.verdict ? null : t.failing ? "fail" : "pass"));
       else if (t.kind === "demo") faces.appendChild(face(t.n, "demo", "▶"));
       else if (t.kind === "html") faces.appendChild(face(t.n, "page", "▤"));
+      else if (t.kind === "snippet") faces.appendChild(face(t.n, "snippet", "❝"));
       else faces.appendChild(face(t.n, "screenshot"));
       tile.appendChild(faces);
       tile.appendChild(el("div", "label", t.label));
-      if (t.gone || t.old) tile.appendChild(el("div", "age", t.gone ? "its copy is gone" : "older code"));
+      if (t.said) tile.appendChild(el("div", "age", t.said));
       tiles.appendChild(tile);
     });
     w.appendChild(tiles);
@@ -1702,7 +1703,7 @@
     const o = t.closest("[data-offer]"), img = t.closest("[data-image]"), c = t.closest("[data-card]");
     const k = t.closest("[data-ask]"), mi = t.closest("[data-menu]");
     const mo = t.closest("[data-more]"), tl = t.closest("[data-tool]"), ch = t.closest("[data-chip]");
-    if (act || q || b || o || img || c || k || mi || mo || tl || ch) e.preventDefault();
+    if (act || q || b || cp || o || img || c || k || mi || mo || tl || ch) e.preventDefault();
     if (mi) return post({ t: "menu", n: +mi.dataset.menu });
     if (mo) return post({ t: "more", mark: mo.dataset.more });
     if (tl) return post({ t: "tool", id: tl.dataset.tool });

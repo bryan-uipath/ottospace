@@ -114,9 +114,8 @@ impl Workspace {
             }
             let (commit, dirty) = checkout.as_deref().map(commit).unwrap_or_default();
             let tree = checkout.as_deref().and_then(tree);
-            let same = alike.iter().find(|(_, file, was)| {
-                *was == tree && identical(&dir.join(file), &dir.join(&copied.file))
-            });
+            let same =
+                alike.iter().find(|(_, file, was)| *was == tree && identical(&dir.join(file), &dir.join(&copied.file)));
             let same = same.map(|(n, ..)| *n);
             if same.is_some() {
                 let _ = std::fs::remove_file(dir.join(&copied.file));
@@ -130,17 +129,12 @@ impl Workspace {
             };
             // The same bytes as a piece kept, on the same code: that piece, no second copy.
             if let Some(n) = same {
-                let answer = this.update(cx, |this, _| {
-                    let dir = config::evidence_dir().map(|dir| dir.join(task.to_string())).unwrap_or_default();
-                    let kept: Vec<Proof> = this.model.evidence.of(task).cloned().collect();
-                    let Some(p) = kept.iter().find(|p| p.n == n) else {
-                        return control::error("the evidence was not kept: the same piece is gone");
-                    };
-                    let pieces = statuses(&kept, &dir, copied.tree.as_deref());
-                    let mut row = row(p, &dir, None);
-                    (row["shelf"], row["same"]) =
-                        (json!(evidence::place(&pieces, &evidence::shelf(&pieces), n)), json!(true));
-                    json!({ "ok": true, "evidence": row }).to_string()
+                let answer = this.update(cx, |this, _| match placed(&this.model, task, n, copied.tree.as_deref()) {
+                    Some(mut row) => {
+                        (row["replaced"], row["same"]) = (json!([]), json!(true));
+                        json!({ "ok": true, "evidence": row }).to_string()
+                    }
+                    None => control::error("the evidence was not kept: the same piece is gone"),
                 });
                 return drop(reply.send(answer.unwrap_or_else(|_| control::error("ottospace closed"))));
             }
@@ -175,12 +169,8 @@ impl Workspace {
                 match (kept, unsaved) {
                     (Some(_), Some(why)) => control::error(&format!("{why}: kept until ottospace quits, not saved")),
                     (Some(p), None) => {
-                        // Where it landed, against the tree it was just checked on.
-                        let kept: Vec<Proof> = this.model.evidence.of(task).cloned().collect();
-                        let pieces = statuses(&kept, &dir, copied.tree.as_deref());
-                        let place = evidence::place(&pieces, &evidence::shelf(&pieces), p.n);
-                        let mut row = row(&p, &dir, None);
-                        (row["shelf"], row["replaced"]) = (json!(place), json!(replaced));
+                        let mut row = placed(&this.model, task, p.n, copied.tree.as_deref()).unwrap_or_default();
+                        (row["replaced"], row["same"]) = (json!(replaced), json!(false));
                         json!({ "ok": true, "evidence": row }).to_string()
                     }
                     // Refused (its task gone meanwhile): its copy goes.
@@ -401,6 +391,18 @@ fn attach(path: &str, checkout: Option<&Path>, home: Option<&Path>, dir: &Path, 
         n if n > evidence::MAX_BYTES => Err(too_big()),
         _ => Ok(Copied { name, file, commit: None, dirty: false, tree: None, verdict: None }),
     }
+}
+
+/// Piece `n` of task `task` as an attach replies it: its row and where it landed on the shelf,
+/// against the tree it was just checked on.
+fn placed(model: &ottospace_core::Model, task: TaskId, n: u32, tree: Option<&str>) -> Option<Value> {
+    let dir = config::evidence_dir().map(|dir| dir.join(task.to_string())).unwrap_or_default();
+    let kept: Vec<Proof> = model.evidence.of(task).cloned().collect();
+    let p = kept.iter().find(|p| p.n == n)?;
+    let pieces = statuses(&kept, &dir, tree);
+    let mut row = row(p, &dir, None);
+    row["shelf"] = json!(evidence::place(&pieces, &evidence::shelf(&pieces), n));
+    Some(row)
 }
 
 /// `a` and `b` hold the same bytes.

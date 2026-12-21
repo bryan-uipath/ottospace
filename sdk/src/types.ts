@@ -3568,7 +3568,8 @@ export interface EvidenceShelf {
 /** `task_evidence`'s reply with `path` or `text`: what was kept, and where it landed. */
 export interface EvidenceAttachReply {
   ok: true;
-  evidence: EvidenceRow & { shelf: EvidencePlace; replaced: number[] };
+  /** `same`: the same bytes as a piece kept (kind, subject, role, unchanged code): that piece, no new copy. */
+  evidence: EvidenceRow & { shelf: EvidencePlace; replaced: number[]; same: boolean };
 }
 
 /** `task_evidence`'s reply without `path`: the task's, each with its status. */

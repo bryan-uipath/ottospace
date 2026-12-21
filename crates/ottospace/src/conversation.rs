@@ -2877,10 +2877,12 @@ impl Workspace {
         &self,
         id: ottospace_core::tasks::TaskId,
         tiles: &[ottospace_core::chat_page::ProofTile],
-        card: bool,
+        card: Option<&'static str>,
         cx: &mut Context<Self>,
     ) -> Vec<Div> {
-        let mark = if card { "talk:card-proof" } else { "talk:proof" };
+        // A card's are its host's: the drawer's (`talk`) or Decisions' (`decision`).
+        let mark = card.map_or("talk:proof".to_string(), |host| format!("{host}:card-proof"));
+        let card = card.is_some();
         use ottospace_core::evidence::Kind;
         let copy = |n: u32| crate::evidence::kept_copy(&self.model, id, n);
         // One picture, or a glyph where there is none to draw; its caption under it.
@@ -2921,7 +2923,7 @@ impl Workspace {
             // A video has no picture here: its glyph, a pair's too.
             let play = || (t.kind == Kind::Demo).then(|| ("▶".to_string(), theme::TEXT));
             // A card's tile says its age; a gone copy draws no picture and opens nothing.
-            let said = t.gone.then_some("its copy is gone").or(t.old.then_some("older code"));
+            let said = t.said.clone();
             let faces: Vec<_> = match (t.kind, t.before) {
                 (_, Some(before)) => vec![face(before, "before", play(), t.gone), face(t.n, "after", play(), t.gone)],
                 (Kind::Tests, _) => {
@@ -2939,6 +2941,7 @@ impl Workspace {
                 }
                 (Kind::Demo, _) => vec![face(t.n, "demo", Some(("▶".into(), theme::TEXT)), t.gone)],
                 (Kind::Html, _) => vec![face(t.n, "page", Some(("▤".into(), theme::TEXT)), t.gone)],
+                (Kind::Snippet, _) => vec![face(t.n, "snippet", Some(("❝".into(), theme::TEXT)), t.gone)],
                 _ => vec![face(t.n, "screenshot", t.gone.then(|| ("▣".to_string(), theme::MUTED)), t.gone)],
             };
             div()
@@ -2965,7 +2968,7 @@ impl Workspace {
         shelf: ottospace_core::chat_page::BriefShelf,
         cx: &mut Context<Self>,
     ) -> Div {
-        let tiles = self.proof_tiles(id, &shelf.tiles, false, cx);
+        let tiles = self.proof_tiles(id, &shelf.tiles, None, cx);
         let snippet = shelf.snippet.map(|s| {
             div()
                 .p_1p5()
@@ -3282,7 +3285,7 @@ impl Workspace {
         // A task decision's proof, above its options (`docs/ai/proof-shelf.md`).
         let proof = subject.task().and_then(|id| {
             let shelf = ottospace_core::chat_page::card_shelf(&self.model, id)?;
-            let tiles = self.proof_tiles(id, &shelf.tiles, true, cx);
+            let tiles = self.proof_tiles(id, &shelf.tiles, Some(ask_controls(host)), cx);
             Some(div().flex_none().flex().flex_wrap().gap_1p5().px_3().pt_2().children(tiles))
         });
         let primary = |label: &'static str, tip: &'static str, act: Act| {

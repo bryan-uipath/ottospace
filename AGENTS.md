@@ -318,7 +318,7 @@ Design note: `docs/ai/attention/plan.md`.
     control `chat-proof:<key>:<row>`); never the agent's words. Absent outside a test run.
   - State field `drawer.native.chats[k].transcript.cards[0].proof`: a `task_decision`'s pieces on its
     card, each tile's `n`, its pair's `before`, `old` (verified on older code) and `gone` (its copy
-    gone); controls `talk:card-proof:<n>`. Never the agent's words. Absent outside a test run.
+    gone); controls `talk:card-proof:<n>` (`decision:card-proof:<n>` in Decisions). Never the agent's words. Absent outside a test run.
   - State field `reviews[n].rows[m].path`: a review list's file row's path from its checkout's top.
     Null outside a test run.
   - State field `repos_bar[n].name_cut`: a repository's name as drawn in its heading (`cut_text`), its box

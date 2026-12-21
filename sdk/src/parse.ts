@@ -4085,6 +4085,7 @@ export function evidenceAttachReply(value: unknown): EvidenceAttachReply {
       ...evidenceRow(o, "evidence"),
       shelf: oneOf(["shown", "held", "hidden", "stale", "missing"] as const, "a place")(o.shelf, "evidence.shelf"),
       replaced: list(num)(o.replaced, "evidence.replaced"),
+      same: o.same === true,
     },
   };
 }
