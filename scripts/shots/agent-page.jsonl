@@ -1,7 +1,10 @@
 # An agent's `open_file` of an HTML file (the web bundle): a web pane on its full path right of
-# the focused pane, the keyboard left in it.
+# the focused pane, the keyboard left in it; then its ⋯ (Open in browser).
 {"env":{"OTTOSPACE_E2E_WEB":"1"}}
 {"cmd":"split"}
 {"cmd":"open_file","path":"{ROOT}/brief.html"}
 {"settle":2500}
 {"shot":"page"}
+{"click":"slot-dots:2"}
+{"settle":300}
+{"shot":"dots"}

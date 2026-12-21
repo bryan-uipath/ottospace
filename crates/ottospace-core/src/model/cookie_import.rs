@@ -232,13 +232,13 @@ mod tests {
         use crate::row_menu::{Item, MenuOf};
         let mut m = Model::default();
         let pane = web(&mut m);
-        assert_eq!(m.menu_items(&MenuOf::Pane(pane)), [Item::CookieImport]);
+        assert_eq!(m.menu_items(&MenuOf::Pane(pane)), [Item::OpenInBrowser, Item::CookieImport]);
         m.update(Action::RowMenu { row: MenuOf::Pane(pane), dots: None, keys: true });
-        let effects = m.update(Action::RowMenuChoose { index: None });
+        let effects = m.update(Action::RowMenuChoose { index: Some(1) });
         assert!(effects.contains(&Effect::CookieSources { id: 1, source: None }), "{effects:?}");
         assert!(m.cookie_import.as_ref().is_some_and(|d| d.pane == pane));
         m.update(Action::SetFeatures { features: Features::default() });
-        assert!(m.menu_items(&MenuOf::Pane(pane)).is_empty(), "flag off: no item");
+        assert_eq!(m.menu_items(&MenuOf::Pane(pane)), [Item::OpenInBrowser], "flag off: no import");
     }
 
     /// `listed`, then Import and one row read.

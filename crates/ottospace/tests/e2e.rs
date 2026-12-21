@@ -17323,9 +17323,9 @@ fn a_cookie_import_in_chromium_writes_the_ticked_sites_cookies_into_the_panes_pr
     let got =
         |path: &str| seen.lock().unwrap().iter().filter(|(p, _)| p == path).map(|(_, c)| c.clone()).collect::<Vec<_>>();
     otto.wait_for("the page's first load", |_| (!got("/x/").is_empty()).then_some(()));
-    // ⋯, then its one item.
+    // ⋯, then Import (after Open in browser).
     otto.user_click(at(otto.control(&format!("slot-dots:{page}")), 0.5, 0.5));
-    otto.user_click(at(otto.control("row-menu:0"), 0.5, 0.5));
+    otto.user_click(at(otto.control("row-menu:1"), 0.5, 0.5));
     let dialog = |o: &Otto| o.call(json!({"cmd": "state"}))["cookie_import"].clone();
     let listed = otto.wait_for("Chrome listed", |o| (dialog(o)["stage"] == "picking").then(|| dialog(o)));
     assert_eq!(
@@ -17378,7 +17378,7 @@ fn without_a_browser_the_cookie_import_reads_no_chrome() {
     let otto = launch_env("cookie-import-lite", &env);
     let page = click_with(&otto, printed_link(&otto), &["cmd", "shift"], true)["state"]["focused"].as_u64().unwrap();
     otto.user_click(at(otto.control(&format!("slot-dots:{page}")), 0.5, 0.5));
-    otto.user_click(at(otto.control("row-menu:0"), 0.5, 0.5));
+    otto.user_click(at(otto.control("row-menu:1"), 0.5, 0.5));
     let dialog = otto.wait_for("the refusal", |o| {
         let dialog = o.call(json!({"cmd": "state"}))["cookie_import"].clone();
         (dialog["stage"] == "picking").then_some(dialog)

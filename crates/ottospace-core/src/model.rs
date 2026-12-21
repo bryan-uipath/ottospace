@@ -5421,8 +5421,8 @@ pub enum Effect {
     Reveal {
         path: String,
     },
-    /// Open the HTML file at `path` in the default browser, outside ottospace's sandbox: the user's
-    /// own act (a page's title menu).
+    /// Open the HTML file at `path` in the default browser: the user's own act (a page's title menu,
+    /// a web pane's ⋯ or pop-out on a local file).
     OpenFileInBrowser {
         path: String,
     },
@@ -8513,13 +8513,16 @@ impl Model {
             }
             Action::CookieImportFailed { id, failed } => self.cookie_import_failed(id, failed),
             Action::CookieImportClose => self.cookie_import_close(effects),
-            Action::WebPopOut { pane } => {
-                if let Some(Kind::Web { url, .. }) = self.pane(pane).map(|p| &p.kind)
-                    && let Some(url) = web::web_url(url)
-                {
-                    effects.push(Effect::OpenWeb { url });
+            // A page by its address; a local file (`file:///…`) by its path.
+            Action::WebPopOut { pane } => match self.pane(pane).map(|p| &p.kind) {
+                Some(Kind::Web { url, .. }) if let Some(url) = web::web_url(url) => {
+                    effects.push(Effect::OpenWeb { url })
                 }
-            }
+                Some(Kind::Web { url, .. }) if let Some(path) = web::file_path(url) => {
+                    effects.push(Effect::OpenFileInBrowser { path })
+                }
+                _ => {}
+            },
             Action::WebAddressEdit { pane } => self.web_address_edit(pane, effects),
             Action::WebStep { pane, step } => {
                 if matches!(self.pane(pane).map(|p| &p.kind), Some(Kind::Web { .. })) {

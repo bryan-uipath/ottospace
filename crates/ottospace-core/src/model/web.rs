@@ -742,9 +742,17 @@ mod tests {
         assert_eq!(m.refusal(&Action::WebPopOut { pane }, Origin::Socket), Some(USERS_ALONE));
         assert_eq!(m.update(Action::WebPopOut { pane }), [Effect::OpenWeb { url: "https://example.com/a".into() }]);
         assert!(matches!(m.pane(pane).map(|p| &p.kind), Some(Kind::Web { .. })), "the pane is kept");
-        // No address yet: nothing to open.
+        // Its ⋯ offers it too.
+        let items = m.menu_items(&crate::row_menu::MenuOf::Pane(pane));
+        assert!(items.contains(&crate::row_menu::Item::OpenInBrowser), "{items:?}");
+        // A local file: by its path, decoded.
+        m.update(Action::WebAt { pane, url: "file:///tmp/a%20b.html#x".into() }.sent_by(Origin::System));
+        assert_eq!(m.update(Action::WebPopOut { pane }), [Effect::OpenFileInBrowser { path: "/tmp/a b.html".into() }]);
+        // No address yet: nothing to open, and ⋯ offers none.
         m.update(Action::WebAt { pane, url: "about:blank".into() }.sent_by(Origin::System));
         assert_eq!(m.update(Action::WebPopOut { pane }), []);
+        let items = m.menu_items(&crate::row_menu::MenuOf::Pane(pane));
+        assert!(!items.contains(&crate::row_menu::Item::OpenInBrowser), "{items:?}");
     }
 
     #[test]

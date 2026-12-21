@@ -8233,7 +8233,8 @@ impl Run {
                 }
                 // Finder shows a file, and the browser a page, only for the user's own menu.
                 Effect::Reveal { .. } | Effect::OpenFileInBrowser { .. } => {
-                    ensure!(user && matches!(action, Action::RowMenuChoose { .. }), "{origin:?}'s {action:?} revealed")
+                    let acts = matches!(action, Action::RowMenuChoose { .. } | Action::WebPopOut { .. });
+                    ensure!(user && acts, "{origin:?}'s {action:?} revealed")
                 }
                 Effect::ListFiles { folder } => {
                     let goto = matches!(action, Action::PaletteGoTo | Action::GoToDrill | Action::FieldEdit { .. });
@@ -8300,7 +8301,7 @@ impl Run {
                 }
                 // A terminal's link opens by the user's ⌘-click alone, and only a web page.
                 Effect::OpenWeb { url } => {
-                    let popped = user && matches!(action, Action::WebPopOut { .. });
+                    let popped = user && matches!(action, Action::WebPopOut { .. } | Action::RowMenuChoose { .. });
                     // A brief's link: the user's click on one it kept, checked.
                     let briefed = user
                         && matches!(&action, Action::Brief { id, does: crate::summary::Act::Open(n) } if m.brief_link(*id, *n).as_ref() == Some(url));
