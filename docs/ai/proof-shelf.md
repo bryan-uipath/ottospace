@@ -111,7 +111,8 @@ failed tool row. A click opens the kept copy beside the chat, focus unmoved.
 3. The brief's shelf row and collapsed glyphs, the viewer for each kind; screenshots.
 4. The transcript's proof row, both runners.
 5. Dropped: ottospace taking the before/after itself (`pane`). The agent attaches its own pictures;
-   capturing screenshots and video is a separate API's work.
+   stills today come from `pane_snapshot` (copied out of ottospace's folder to attach), and capturing
+   screenshots and video is a separate API, in progress.
 6. Later: a decision card carries the proof it is about (`about`); identical files refused.
 
 ## Decided
