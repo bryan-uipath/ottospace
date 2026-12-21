@@ -168,6 +168,10 @@ impl Pages {
         false
     }
 
+    pub(crate) fn latest(&self, _pane: PaneId) -> Option<(core_video::pixel_buffer::CVPixelBuffer, u64)> {
+        None
+    }
+
     pub(crate) fn inspected(&self, _pane: PaneId) -> bool {
         false
     }
@@ -2360,6 +2364,14 @@ mod cef_pages {
         pub(crate) fn hidden(&self, pane: PaneId) -> bool {
             let Pages::Running(pages) = self else { return false };
             pages.get(&pane).is_some_and(|page| page.hidden)
+        }
+
+        /// Pane `pane`'s page's newest frame (our copy of Chromium's paint, never the screen), and its
+        /// paints so far: a recording takes a frame when they move.
+        pub(crate) fn latest(&self, pane: PaneId) -> Option<(CVPixelBuffer, u64)> {
+            let Pages::Running(pages) = self else { return None };
+            let frame = pages.get(&pane)?.frame.borrow();
+            Some((frame.surface.clone()?, frame.seq))
         }
 
         /// Whether the user's DevTools inspect pane `pane`'s page: they share its one DevTools session.

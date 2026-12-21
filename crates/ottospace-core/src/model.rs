@@ -8322,7 +8322,6 @@ impl Model {
         self.settle_viewers(&mut effects);
         self.settle_explorers(&mut effects);
         self.settle_reviews();
-        self.settle_recordings(&mut effects);
         // A client's step left a fresh start in a collapsed drawer with nothing to reopen: its box waits for ⌘⇧R.
         // No drawer with tabs in panes.
         if origin != Origin::User
@@ -8340,6 +8339,8 @@ impl Model {
         self.settle_compose_to();
         self.settle_agent();
         self.settle_acts();
+        // After the agent's levels: a page lowered below See stops this step.
+        self.settle_recordings(&mut effects);
         self.settle_preview();
         // Comment mode first: its end (a draft in the bar) ends its apps' reasons in the same step.
         self.settle_comment(&mut effects);
