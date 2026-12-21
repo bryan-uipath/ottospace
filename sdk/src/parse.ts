@@ -2311,6 +2311,7 @@ function agentRow(value: unknown, at: string): AgentRow {
     broken: bool(o.broken, `${at}.broken`),
     tasks: list(num)(o.tasks, `${at}.tasks`),
     folded: bool(o.folded, `${at}.folded`),
+    colour: num(o.colour, `${at}.colour`),
     row: orNull(rect)(o.row, `${at}.row`),
     task_rows: list(orNull(rect))(o.task_rows, `${at}.task_rows`),
   };
@@ -2821,7 +2822,7 @@ function rowMenu(value: unknown, at: string): RowMenu {
       "terminal_here", "open_link", "copy_link", "model", "base", "pr", "skills", "calendar", "marks", "transcript", "history",
       "open_in_browser",
       "snooze_needs_you", "snooze_hour", "snooze_3_hours", "snooze_tomorrow", "awake",
-      "task", "back",
+      "task", "back", "agent_colour",
     ] as const;
     const known = kinds.find((k) => k === kind);
     if (known === undefined) throw wrong(`${at}.item`, "a menu item", kind);

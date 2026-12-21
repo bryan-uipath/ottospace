@@ -6037,6 +6037,9 @@ pub struct Model {
     /// `layout.json`; each row says it (`Persona::folded`).
     #[serde(skip)]
     pub agents_folded: Vec<String>,
+    /// Each agent's colour the user picked, by its row's key (`agent_colors`; `Persona::colour`).
+    #[serde(skip)]
+    pub agent_colours: std::collections::BTreeMap<String, u8>,
     /// Of those, the ones folded while a task there ran or needed the user: shown folded all
     /// the same, until that ends.
     #[serde(skip)]
@@ -6672,6 +6675,7 @@ impl Default for Model {
             repo_dirs: repos::RepoDirs::default(),
             repos_folded: Vec::new(),
             agents_folded: Vec::new(),
+            agent_colours: Default::default(),
             repos_open: Vec::new(),
             repos_held: Vec::new(),
             prs: Vec::new(),
@@ -15099,6 +15103,7 @@ impl Model {
             self.brief_hosts = brief_hosts(started);
             self.legacy_models = legacy_models(started);
             self.dispatcher_mode = dispatcher_mode(started);
+            self.agent_colours = started.agent_colors.as_ref().map(crate::agents::colours).unwrap_or_default();
             self.listen.mic = started.transcribe_mic.unwrap_or(true);
             self.desktop.arrange = started.desktop_arrange.unwrap_or(true);
             self.curtain_noted = started.curtain_noted.unwrap_or(false);
@@ -15124,6 +15129,7 @@ impl Model {
         self.brief_hosts = brief_hosts(&settings);
         self.legacy_models = legacy_models(&settings);
         self.dispatcher_mode = dispatcher_mode(&settings);
+        self.agent_colours = settings.agent_colors.as_ref().map(crate::agents::colours).unwrap_or_default();
         self.act(Action::TasksView { view: settings.tasks_view.unwrap_or_default() }, effects);
         self.act(Action::SessionsRange { range: settings.sessions_range.unwrap_or_default() }, effects);
         self.act(Action::SessionQuiet { ms: settings.quiet_ms() }, effects);

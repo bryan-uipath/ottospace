@@ -127,6 +127,27 @@ impl Saved {
     }
 }
 
+/// The most agents `agent_colors` names: more than there are rows (200 saved, the built-ins).
+pub(crate) const MAX_COLOURS: usize = 256;
+
+/// Why `agent_colors` is wrong: too many, or a colour not in the palette.
+pub(crate) fn colours_wrong(named: &std::collections::BTreeMap<String, String>) -> Option<String> {
+    let names = crate::theme::IDENTITY_NAMES;
+    if named.len() > MAX_COLOURS {
+        return Some(format!("agent_colors names at most {MAX_COLOURS} agents"));
+    }
+    let bad = named.values().any(|colour| crate::theme::identity_named(colour).is_none());
+    bad.then(|| format!("agent_colors: a color is one of {}", names.join(", ")))
+}
+
+/// `agent_colors` as each row's key (lower case, as `Persona::key`) and its place in
+/// `theme::IDENTITY`: the right entries, so one wrong by hand loses no other.
+pub(crate) fn colours(named: &std::collections::BTreeMap<String, String>) -> std::collections::BTreeMap<String, u8> {
+    let colour =
+        |(name, colour): (&String, &String)| Some((name.to_lowercase(), crate::theme::identity_named(colour)?));
+    named.iter().take(MAX_COLOURS).filter_map(colour).collect()
+}
+
 /// The persona that runs ottospace's own unattended jobs (names, needs lines, briefs).
 pub const BRIEFER: &str = "briefer";
 

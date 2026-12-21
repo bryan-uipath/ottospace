@@ -345,6 +345,11 @@ impl Gen<'_> {
     fn menu_row(&mut self) -> MenuOf {
         match self.rng.below(10) {
             0 if self.rng.coin() => MenuOf::RowSnooze(self.task()),
+            0 if self.rng.coin() => {
+                let mut keys: Vec<String> = self.m.personas().iter().map(|p| p.key()).collect();
+                keys.push("@made-up".into());
+                ListRow::Agent(self.rng.pick(&keys)).into()
+            }
             0 => ListRow::Task(self.task()).into(),
             8 => MenuOf::Link(
                 crate::links::Target::Web("https://example.com/a".into()),
@@ -5957,6 +5962,8 @@ impl Run {
             && m.dictation.as_ref().is_some_and(|on| on.target == crate::dictation::Target::Ask);
         let proposal_before = m.focus.pending.clone();
         let setting_before = m.setting_asks.pending.clone();
+        let agent_menu_before =
+            m.row_menu.as_ref().is_some_and(|menu| matches!(menu.row, MenuOf::Row(ListRow::Agent(_))));
         let armed_before = m.listen.on.as_ref().is_some_and(|on| on.session.armed.is_some());
         let listen_pane = m.listen.on.as_ref().and_then(|on| on.source.pane());
         let transcribe_picker = m.picker.as_ref().is_some_and(|picker| picker.transcribe);
@@ -8183,7 +8190,21 @@ impl Run {
                         _ => None,
                     };
                     let same = named.is_some_and(|p| (&p.key, &p.value) == (key, value));
-                    ensure!(user && same, "{origin:?}'s {action:?} wrote {key} = {value}, not the revision shown");
+                    // Or the user's pick in an agent's ⋯: every colour held, by name.
+                    let colours = || {
+                        let names = crate::theme::IDENTITY_NAMES;
+                        let held =
+                            m.agent_colours.iter().map(|(k, c)| (k.clone(), serde_json::json!(names[usize::from(*c)])));
+                        serde_json::Value::Object(held.collect()).to_string()
+                    };
+                    let picked = matches!(action, Action::RowMenuChoose { .. })
+                        && agent_menu_before
+                        && key == "agent_colors"
+                        && *value == colours();
+                    ensure!(
+                        user && (same || picked),
+                        "{origin:?}'s {action:?} wrote {key} = {value}, not the revision shown"
+                    );
                 }
                 // Only the user's P, or their Z of it, writes what skips triage; and it is what is held.
                 Effect::SaveTrust { trusted } => {

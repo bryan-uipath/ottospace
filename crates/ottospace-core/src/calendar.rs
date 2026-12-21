@@ -243,9 +243,9 @@ impl ColorRule {
             return Err(format!("match must be 1 to {MAX_RULE_TEXT} characters"));
         }
         let names = crate::theme::IDENTITY_NAMES;
-        let at = names.iter().position(|name| name.eq_ignore_ascii_case(color.trim()));
-        let at = at.ok_or_else(|| format!("color is one of {}", names.join(", ")))?;
-        Ok(ColorRule { text: text.to_lowercase(), color: at as u8 })
+        let color =
+            crate::theme::identity_named(color).ok_or_else(|| format!("color is one of {}", names.join(", ")))?;
+        Ok(ColorRule { text: text.to_lowercase(), color })
     }
 }
 

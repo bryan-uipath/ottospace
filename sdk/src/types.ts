@@ -1452,6 +1452,8 @@ export interface AgentRow {
   tasks: number[];
   /** Its tasks are folded under its heading: no row drawn for them. */
   folded: boolean;
+  /** Its colour, a place in the tasks' palette (`agent_colors`, else the first no other agent has). */
+  colour: number;
   /** Where its row was drawn, while the section shows it. */
   row: Rect | null;
   /** Where each task's row was drawn, in `tasks`' order; none while folded. */
@@ -2070,7 +2072,7 @@ export interface RowMenu {
       | "close" | "explorer_here" | "review" | "open" | "open_diff" | "open_below" | "reveal" | "copy_path"
       | "terminal_here" | "open_link" | "copy_link" | "model" | "base" | "pr" | "skills" | "calendar" | "marks" | "transcript" | "history"
       | "open_in_browser"
-      | "snooze_needs_you" | "snooze_hour" | "snooze_3_hours" | "snooze_tomorrow" | "awake" | "task" | "back";
+      | "snooze_needs_you" | "snooze_hour" | "snooze_3_hours" | "snooze_tomorrow" | "awake" | "task" | "back" | "agent_colour";
     label: string;
     why: string | null;
     rect: Rect | null;
