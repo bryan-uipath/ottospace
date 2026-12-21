@@ -247,21 +247,12 @@ impl Field {
         self.snap(at.map_or(self.text.len(), |(i, _)| i))
     }
 
-    /// The nearest grapheme boundary at or before `byte`.
     fn snap(&self, byte: usize) -> usize {
-        if byte >= self.text.len() {
-            return self.text.len();
-        }
-        self.text.grapheme_indices(true).map(|(i, _)| i).take_while(|i| *i <= byte).last().unwrap_or(0)
+        snap(&self.text, byte)
     }
 
-    /// The nearest grapheme boundary at or after `byte`.
     fn snap_up(&self, byte: usize) -> usize {
-        let before = self.snap(byte);
-        if before >= byte.min(self.text.len()) {
-            return before;
-        }
-        self.text[before..].graphemes(true).next().map_or(self.text.len(), |g| before + g.len())
+        snap_up(&self.text, byte)
     }
 
     /// As much of `text` as fits beside `kept` characters that stay: whole graphemes only.
@@ -516,6 +507,23 @@ impl Field {
 
 /// `text` as one line may hold it: no control characters. `breaks`: each run of a line break
 /// or a tab becomes one space first (a paste).
+/// The nearest grapheme boundary at or before `byte`.
+pub(crate) fn snap(text: &str, byte: usize) -> usize {
+    if byte >= text.len() {
+        return text.len();
+    }
+    text.grapheme_indices(true).map(|(i, _)| i).take_while(|i| *i <= byte).last().unwrap_or(0)
+}
+
+/// The nearest grapheme boundary at or after `byte`.
+pub(crate) fn snap_up(text: &str, byte: usize) -> usize {
+    let before = snap(text, byte);
+    if before >= byte.min(text.len()) {
+        return before;
+    }
+    text[before..].graphemes(true).next().map_or(text.len(), |g| before + g.len())
+}
+
 fn clean(text: &str, breaks: bool) -> String {
     let text = if breaks { text.replace("\r\n", " ").replace(['\n', '\r', '\t'], " ") } else { text.to_string() };
     text.chars().filter(|c| !c.is_control()).collect()

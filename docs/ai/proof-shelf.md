@@ -3,7 +3,7 @@
 Status: design note; direction chosen by the owner 2026-12-19 from three independent designs
 (Claude Opus, Claude Fable, Codex Astra; their mockups not kept). Builds on `task_evidence`
 (#1178) and the task brief (`docs/ai/task-summaries.md`). In: the API, `evidence::shelf` and the
-instruction (PR 2); the brief's row (PR 3); the transcript's proof row (PR 4). To do: `pane` (PR 5).
+instruction (PR 2); the brief's row (PR 3); the transcript's proof row (PR 4).
 
 The owner: "as the agent is working, it can provide artifacts / attachments (visuals, html pages,
 before after screenshots, logs snippets, etc) that can be helpful context as part of ottospace's
@@ -110,7 +110,9 @@ failed tool row. A click opens the kept copy beside the chat, focus unmoved.
    `evidence::shelf` and `place`, the reply's `shelf`, the instruction sentence. Core tests first.
 3. The brief's shelf row and collapsed glyphs, the viewer for each kind; screenshots.
 4. The transcript's proof row, both runners.
-5. ottospace takes the before/after itself (`pane`: a capture of a pane in the task's workspace).
+5. Dropped: ottospace taking the before/after itself (`pane`). The agent attaches its own pictures;
+   stills today come from `pane_snapshot` (copied out of ottospace's folder to attach), and capturing
+   screenshots and video is a separate API, in progress.
 6. Later: a decision card carries the proof it is about (`about`); identical files refused.
 
 ## Decided

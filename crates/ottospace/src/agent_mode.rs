@@ -1252,6 +1252,8 @@ async fn web_act(
             if this.read_with(cx, |this, _| this.web_goes.get(&pane) != Some(&go)).unwrap_or(true) {
                 return Err("a newer web_go on this pane came first: not sent".into());
             }
+            // Where it was sent: a dev server's own certificate there passes (`ax_web::certificate_passes`).
+            this.update(cx, |this, _| this.web.asked(pane, &url)).map_err(|_| "ottospace is closing".to_string())?;
             ask(this, cx, pane, who, "Page.navigate", json!({ "url": url })).await?;
         }
     }

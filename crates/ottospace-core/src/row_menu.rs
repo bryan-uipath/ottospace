@@ -1225,7 +1225,13 @@ mod tests {
         let mut m = Model::default();
         let path = "/tmp/brief/index.html";
         m.update(Action::OpenPage { path: path.into(), beside: None, owner: None, tab: false }.sent_by(Origin::Socket));
-        let page = m.page_pane(&crate::model::web::Page::File { path: path.into() }).expect("a page pane");
+        // A page pane as a layout saved before agents' pages became web panes keeps it.
+        let page = m.panes.iter_mut().find(|p| matches!(p.kind, Kind::Web { .. }));
+        let page = page.map(|p| {
+            p.kind = Kind::Page { page: crate::model::web::Page::File { path: path.into() } };
+            p.id
+        });
+        let page = page.expect("a page pane");
         let open =
             |m: &mut Model, pane| m.update(Action::RowMenu { row: MenuOf::Title(pane), dots: DOTS, keys: false });
         // A client opens none.
