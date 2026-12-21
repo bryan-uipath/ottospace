@@ -13423,23 +13423,13 @@ impl Model {
         }
     }
 
-    /// Run `task`'s report: a viewer of it in the focused tab focused, else one opened in the run's workspace (HTML: its page).
+    /// Run `task`'s report: a viewer of it in the focused tab focused, else one opened (HTML: its page).
     fn report_open(&mut self, task: TaskId, report: crate::routines::Report, effects: &mut Vec<Effect>) {
         match self.report_viewer(task, report) {
             // Its page takes the keyboard from the list, as when it opened.
             Some(_) if report == crate::routines::Report::Html => self.page_open(web::Page::Report { task }, effects),
             Some(id) => self.focus(id, effects),
-            None => {
-                // In the run's own workspace, made if none (it closes with its last pane), not the one on show.
-                let of = self.task_space(task);
-                if self.owner_valid(&of) {
-                    self.open_space(of, effects);
-                }
-                match self.report_viewer(task, report) {
-                    Some(id) => self.focus(id, effects),
-                    None => effects.push(Effect::OpenReport { task, report }),
-                }
-            }
+            None => effects.push(Effect::OpenReport { task, report }),
         }
     }
 

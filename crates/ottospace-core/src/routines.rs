@@ -1888,13 +1888,17 @@ mod tests {
         m.tasks.set_routine(run, "made-up-ci");
         m.update(Action::RoutineVerdict { task: run, text: None, report: Some(Report::Html) }.sent_by(Origin::System));
         m.tasks.set_state(run, State::Done);
-        // ▤: the run's workspace, made and selected; the one on show keeps its panes.
+        // ▤: the report asked of the shell; the workspace on show stays until a pane will open.
         let ask = Action::RoutineReport { name: "made-up-ci".into() };
         assert!(m.update(ask.clone()).contains(&Effect::OpenReport { task: run, report: Report::Html }));
+        assert_eq!(m.space(), &before);
+        // The shell, drawing pages: the run's workspace, made and selected, its page there.
+        m.update(Action::SpaceOpen { space: Owner::Task { id: run } });
         assert_eq!(m.space(), &Owner::Task { id: run });
-        // The shell opens its page there; ▤ again from elsewhere: that page, no second workspace.
         m.update(Action::PageOpen { page: Page::Report { task: run } });
         let pane = m.page_pane(&Page::Report { task: run });
+        assert!(pane.is_some_and(|id| m.tab_of(id) == m.tabs.get(m.active).map(|t| t.id)));
+        // ▤ again from elsewhere: that page, no second workspace.
         m.update(Action::SpaceOpen { space: before.clone() });
         assert!(!m.update(ask).iter().any(|e| matches!(e, Effect::OpenReport { .. })));
         assert_eq!((m.space(), m.focused), (&Owner::Task { id: run }, pane));
