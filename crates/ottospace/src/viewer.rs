@@ -123,7 +123,7 @@ pub struct FileView {
     /// Its text as read, and its colours once edited (`editor`).
     text: Option<Arc<str>>,
     live: Option<Live>,
-    /// A test run's: the runs on show, `viewers[n].styled`.
+    /// A test run's: the runs on show, by byte, never their text (`viewers[n].styled`).
     styled: RefCell<Vec<serde_json::Value>>,
     /// Where its caret was last painted: the input method's candidate window goes under it.
     pub(crate) caret_at: Rc<Cell<Option<Bounds<Pixels>>>>,
@@ -1057,7 +1057,7 @@ impl Workspace {
                                 if let Some(styled) = styled {
                                     let span = |(run, token): &Mark| {
                                         let token = format!("{token:?}").to_lowercase();
-                                        serde_json::json!({ "row": at, "text": &line[run.clone()], "token": token })
+                                        serde_json::json!({ "row": at, "from": run.start, "to": run.end, "token": token })
                                     };
                                     styled.borrow_mut().extend(runs.iter().map(span));
                                 }

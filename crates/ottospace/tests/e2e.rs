@@ -26025,31 +26025,40 @@ fn a_viewer_typed_in_keeps_its_code_colours() {
     otto.call(json!({"cmd": "split"}));
     otto.call(json!({"cmd": "open_file", "path": file.to_str().unwrap()}));
     viewer_read(&otto, 2, 4);
-    let spans = |reply: &Value| -> Vec<(u64, String, String)> {
+    // Each run as `(row, its text, token)`: the state gives its bytes, never the text.
+    let spans = |reply: &Value, text: &str| -> Vec<(u64, String, String)> {
+        let lines: Vec<&str> = text.split('\n').collect();
         let styled = reply["viewers"]["2"]["styled"].as_array().cloned().expect("styled");
         let span = |s: &Value| {
-            (s["row"].as_u64().unwrap(), s["text"].as_str().unwrap().into(), s["token"].as_str().unwrap().into())
+            let (row, from, to) = (s["row"].as_u64().unwrap(), s["from"].as_u64().unwrap(), s["to"].as_u64().unwrap());
+            let shown = lines.get(row as usize).and_then(|line| line.get(from as usize..to as usize)).unwrap_or("?");
+            (row, shown.to_string(), s["token"].as_str().unwrap().to_string())
         };
         styled.iter().map(span).collect()
     };
     let has = |spans: &[(u64, String, String)], row: u64, text: &str, token: &str| {
         spans.contains(&(row, text.to_string(), token.to_string()))
     };
+    let text = std::fs::read_to_string(&file).unwrap();
     let state = otto.wait_for("coloured", |o| {
         let state = o.call(json!({"cmd": "state"}));
-        has(&spans(&state), 0, "sow", "function").then_some(state)
+        has(&spans(&state, &text), 0, "sow", "function").then_some(state)
     });
-    assert!(has(&spans(&state), 1, "\"kale\"", "string"), "{:?}", spans(&state));
-    // A new line after `let name`, a key at a time: each frame still the grammar's.
+    assert!(has(&spans(&state, &text), 1, "\"kale\"", "string"), "{:?}", spans(&state, &text));
+    // A new line after `let name`, a key at a time: each frame still the grammar's (rows 0 and 1
+    // are as read).
     otto.user_key("down cmd-right");
     for key in "enter l e t space s e e d s space = space 1 2 ;".split(' ') {
-        let now = spans(&otto.user_key(key));
+        let now = spans(&otto.user_key(key), &text);
         assert!(has(&now, 0, "fn", "keyword") && has(&now, 0, "sow", "function"), "after {key}: {now:?}");
         assert!(has(&now, 1, "\"kale\"", "string") && has(&now, 1, "let", "keyword"), "after {key}: {now:?}");
     }
     // Parsed again: the typed line is the grammar's, the lines after it moved down.
+    otto.user_key("cmd-a");
+    let typed = otto.user_key("cmd-c")["copied"].as_str().unwrap().to_string();
+    assert!(typed.contains("let seeds = 12;\n    3\n"), "{typed}");
     otto.wait_for("the new line coloured", |o| {
-        let now = spans(&o.call(json!({"cmd": "state"})));
+        let now = spans(&o.call(json!({"cmd": "state"})), &typed);
         (has(&now, 2, "let", "keyword") && has(&now, 2, "12", "number") && has(&now, 4, "}", "punctuation"))
             .then_some(())
     });

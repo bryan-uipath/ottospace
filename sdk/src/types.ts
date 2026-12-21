@@ -2494,10 +2494,11 @@ export interface StyledSpan {
   underline: { curly: boolean; color: number | null } | null;
 }
 
-/** A coloured run of a viewer's line: its row (0 the file's first) and text. */
+/** A coloured run of a viewer's line: its row (0 the file's first) and bytes in it, never its text. */
 export interface ViewerSpan {
   row: number;
-  text: string;
+  from: number;
+  to: number;
   token: "keyword" | "type" | "string" | "number" | "comment" | "key" | "function" | "punctuation" | "added" | "removed" | "hunk";
 }
 

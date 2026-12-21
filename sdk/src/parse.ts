@@ -3203,7 +3203,7 @@ function terminal(value: unknown, at: string): Terminal {
 function viewerSpan(value: unknown, at: string): ViewerSpan {
   const o = fields(value, at);
   const tokens = ["keyword", "type", "string", "number", "comment", "key", "function", "punctuation", "added", "removed", "hunk"] as const;
-  return { row: num(o.row, `${at}.row`), text: str(o.text, `${at}.text`), token: oneOf(tokens, "a token")(o.token, `${at}.token`) };
+  return { row: num(o.row, `${at}.row`), from: num(o.from, `${at}.from`), to: num(o.to, `${at}.to`), token: oneOf(tokens, "a token")(o.token, `${at}.token`) };
 }
 
 function styledSpan(value: unknown, at: string): StyledSpan {
