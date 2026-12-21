@@ -138,6 +138,8 @@ impl Model {
         self.recent_files.insert(0, path.clone());
         self.recent_files.truncate(crate::goto::MOST_RECENT);
         let from = beside.or(self.focused);
+        // The drawer's keyboard before a change of tab takes it (`reuse` gives it back).
+        let keys = self.talk.as_ref().is_some_and(|talk| talk.keys);
         // A split goes into the tab of the pane it is beside.
         if let Some(from) = from {
             self.show_tab_of(from, effects);
@@ -178,12 +180,11 @@ impl Model {
             effects.push(Effect::ViewFile { pane: id });
             return self.focus(id, effects);
         }
-        let keys = self.talk.as_ref().is_some_and(|talk| talk.keys);
         let id = self.open(Kind::File { path: path.clone() }, axis, from, effects);
         let opener = from.filter(|from| reuse && *from != id);
         self.viewers.insert(id, Viewer::at(&path, at, opener));
         effects.push(Effect::ViewFile { pane: id });
-        // Back to the opener without focusing it again, and the drawer keeps its conversation and its
+        // The keyboard back where it was, without focusing again: the drawer keeps its conversation and
         // keyboard (Esc still answers its card), even when the opener is another conversation's pane.
         if let Some(from) = opener {
             self.focused = Some(from);

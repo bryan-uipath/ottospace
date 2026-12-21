@@ -225,12 +225,12 @@ impl Workspace {
         }
         // A viewer an earlier piece of this task opened takes this one, by its opener or itself; only
         // in the tab on show, so no other workspace (and its conversation) comes forward.
-        let shown = self.model.tab_panes().get(self.model.active).cloned().unwrap_or_default();
+        let shown = self.model.shown_panes();
         let beside = self.model.viewers.iter().filter(|(id, _)| shown.contains(id)).find_map(|(id, view)| {
             let shows = |pane: &ottospace_core::Pane| {
                 matches!(&pane.kind, ottospace_core::Kind::File { path } if Path::new(path).starts_with(&folder))
             };
-            self.model.pane(*id).is_some_and(shows).then(|| view.opener.unwrap_or(*id))
+            self.model.pane(*id).is_some_and(shows).then(|| view.opener.filter(|o| shown.contains(o)).unwrap_or(*id))
         });
         let viewer = |path| Action::OpenFile {
             path,
