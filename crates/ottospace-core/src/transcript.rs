@@ -672,6 +672,8 @@ pub fn groups(items: &[&Item], opened: impl Fn(u64) -> bool) -> Vec<Group> {
     let mut run: Option<Group> = None;
     for ((n, item), counted) in items.iter().enumerate().zip(own(items)) {
         match &item.entry {
+            // A piece of proof attached is its own row: never folded away in a run of calls.
+            Entry::Tool { tool, .. } if tool == crate::evidence::TOOL => close(run.take(), n),
             Entry::Tool { parent, state, task, gist, .. } if counted => {
                 let group = run.get_or_insert_with(|| Group {
                     items: n..n,

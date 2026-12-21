@@ -13,6 +13,10 @@ pub const MAX_SUMMARY: usize = 280;
 /// A file's size, as copied.
 pub const MAX_BYTES: u64 = 50 * 1024 * 1024;
 pub const SHELLS_ALONE: &str = "kept evidence is read by ottospace alone";
+pub const USERS_ALONE: &str = "only the user opens a piece of evidence";
+/// The call's tool, as each runner's transcript names it (`station::tool_label` of
+/// `mcp__ottospace_task__task_evidence`): drawn as a proof row.
+pub const TOOL: &str = "ottospace_task/task_evidence";
 /// A subject's length: a short name, `chart`, `retry-path`.
 pub const MAX_SUBJECT: usize = 60;
 /// A snippet: a few lines of text, under the shelf's tiles.
@@ -209,6 +213,37 @@ pub enum Place {
     Missing,
 }
 
+/// What a `task_evidence` call's detail names, to find the piece it attached: a snippet's text,
+/// else its file's name. E.g. Claude Code's detail of a path, `/w/out/after.png`, or Codex's
+/// arguments, `{"path":"out/after.png",…}`: `after.png`.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Link {
+    Name(String),
+    Text(String),
+}
+
+pub fn link(detail: &str) -> Option<Link> {
+    let name = |path: &str| std::path::Path::new(path).file_name()?.to_str().map(|name| Link::Name(name.into()));
+    match serde_json::from_str::<serde_json::Value>(detail) {
+        Ok(args) if args.is_object() => match (args["text"].as_str(), args["path"].as_str()) {
+            (Some(text), _) => Some(Link::Text(text.trim().to_string())),
+            (None, Some(path)) => name(path),
+            (None, None) => None,
+        },
+        _ => name(detail.trim()),
+    }
+}
+
+impl Link {
+    /// `p` is what a call naming this attached.
+    pub fn names(&self, p: &Proof) -> bool {
+        match self {
+            Link::Text(text) => p.text.as_deref().is_some_and(|t| t.trim() == text),
+            Link::Name(name) => p.text.is_none() && p.name == *name,
+        }
+    }
+}
+
 /// A piece's key: a newer of the same replaces it.
 fn key(p: &Proof) -> (Kind, &str, Option<Role>) {
     (p.kind, p.subject.as_deref().unwrap_or(&p.name), p.role)
@@ -357,6 +392,23 @@ pub(crate) mod tests {
             verdict: None,
             text: None,
         }
+    }
+
+    /// A call's detail names its piece: Claude Code's path, Codex's arguments, a snippet's text.
+    #[test]
+    fn a_calls_detail_links_to_the_piece_it_attached() {
+        assert_eq!(link("/w/out/test.log"), Some(Link::Name("test.log".into())));
+        assert_eq!(link(r#"{"path":"out/test.log","kind":"tests"}"#), Some(Link::Name("test.log".into())));
+        assert_eq!(link(r#"{"kind":"snippet","text":" a\nb\n"}"#), Some(Link::Text("a\nb".into())));
+        assert_eq!(link(r#"{"kind":"tests"}"#), None);
+        assert_eq!(link(""), None);
+        let file = proof(1, None);
+        let snippet =
+            Proof { kind: Kind::Snippet, name: "snippet.txt".into(), text: Some("a\nb\n".into()), ..proof(1, None) };
+        assert!(Link::Name("test.log".into()).names(&file));
+        assert!(!Link::Name("snippet.txt".into()).names(&snippet), "a snippet by its text alone");
+        assert!(Link::Text("a\nb".into()).names(&snippet));
+        assert!(!Link::Text("a".into()).names(&snippet));
     }
 
     #[test]

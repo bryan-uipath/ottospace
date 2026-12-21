@@ -43,6 +43,13 @@ impl Model {
                 }
                 return;
             }
+            // A kept piece of the task, any place on its shelf: the row said it was attached.
+            Action::EvidenceOpen { task, n } => {
+                if self.evidence.of(task).any(|p| p.n == n) {
+                    effects.push(Effect::OpenEvidence { task, n });
+                }
+                return;
+            }
             _ => return,
         };
         effects.push(Effect::SaveEvidence { task, kept: self.evidence.of(task).cloned().collect(), gone });
@@ -208,5 +215,69 @@ mod tests {
         let shelf = crate::chat_page::brief_shelf(&m, id).expect("a count");
         assert!(shelf.tiles.is_empty() && shelf.snippet.is_none());
         assert_eq!((shelf.stale, shelf.glyphs.as_str()), (2, "◌2"));
+    }
+
+    /// Each `task_evidence` call is a proof row of the piece it attached, by what it named, the
+    /// newest call the newest piece; a failed call or another tool's is not. Never folded in a
+    /// run of calls. Only the user's click on a row opens its piece, wherever it is on the shelf.
+    #[test]
+    fn a_task_evidence_call_is_a_proof_row_of_its_piece_and_the_users_click_opens_it() {
+        use crate::evidence::{Place, Role, TOOL};
+        use crate::transcript::{Event, Text, Transcript};
+        let mut m = Model::default();
+        let id = task(&mut m);
+        let add =
+            |m: &mut Model, p: Proof| m.update(Action::EvidenceAdd { proof: Box::new(p) }.sent_by(Origin::Socket));
+        let shot =
+            |role, summary: &str| Proof { subject: Some("chart".into()), role: Some(role), ..*proof(id, summary) };
+        add(&mut m, shot(Role::After, "the first try"));
+        add(&mut m, shot(Role::After, "the chart, fixed"));
+        let snippet =
+            Proof { kind: Kind::Snippet, name: "snippet.txt".into(), text: Some("a\nb".into()), ..*proof(id, "fix") };
+        add(&mut m, snippet);
+        let mut t = Transcript::default();
+        let call = |t: &mut Transcript, id: &str, tool: &str, detail: &str, failed: bool| {
+            let detail = Text::new(detail);
+            let start = Event::ToolStart {
+                id: id.into(),
+                parent: None,
+                tool: tool.into(),
+                station: crate::activity::Station::Other,
+                label: tool.into(),
+                detail,
+                diff: None,
+                gist: None,
+            };
+            t.fold(start, 1);
+            t.fold(Event::ToolEnd { id: id.into(), failed, output: None }, 2);
+        };
+        call(&mut t, "a", TOOL, "/w/out/after.png", false);
+        call(&mut t, "b", "Bash", "ls", false);
+        call(&mut t, "c", TOOL, r#"{"path":"out/after.png","kind":"screenshot"}"#, false);
+        call(&mut t, "d", TOOL, r#"{"kind":"snippet","text":"a\nb"}"#, false);
+        call(&mut t, "e", TOOL, "/w/out/after.png", true);
+        let ids: Vec<u64> = t.items().map(|item| item.id).collect();
+        let rows = crate::chat_page::proof_rows(&m, id, &t);
+        let got: Vec<_> = rows.iter().map(|(item, row)| (*item, row.n, row.place)).collect();
+        assert_eq!(got, [(ids[0], 1, None), (ids[2], 2, None), (ids[3], 3, None)], "unchecked: no place yet");
+        assert_eq!(rows[2].1.snippet.as_deref(), Some("a"));
+        m.update(
+            Action::EvidenceChecked { task: id, check: m.evidence.checks, tree: Some("def".into()), gone: vec![] }
+                .sent_by(Origin::System),
+        );
+        let places: Vec<_> = crate::chat_page::proof_rows(&m, id, &t).into_iter().map(|(_, row)| row.place).collect();
+        assert_eq!(places, [Some(Place::Hidden), Some(Place::Shown), Some(Place::Shown)], "the first try, replaced");
+        let said: Vec<_> =
+            crate::chat_page::proof_rows(&m, id, &t).into_iter().map(|(_, row)| (row.lead, row.said)).collect();
+        assert_eq!(said[0], ("▣".into(), "at abc · not on the brief".into()));
+        assert_eq!(said[2], ("❝".into(), "at abc · on the brief".into()));
+        // A proof call between two others: three rows, no group.
+        let groups = crate::transcript::groups(&t.items().collect::<Vec<_>>(), |_| false);
+        assert!(groups.iter().all(|g| !g.items.contains(&2) && !g.items.contains(&0)), "{groups:?}");
+        // The user's click opens a piece off the shelf too; a client's, or a number not kept, nothing.
+        let open = |m: &mut Model, n, origin| m.update(Action::EvidenceOpen { task: id, n }.sent_by(origin));
+        assert!(open(&mut m, 1, Origin::Socket).is_empty());
+        assert!(open(&mut m, 9, Origin::User).is_empty());
+        assert_eq!(open(&mut m, 1, Origin::User), [Effect::OpenEvidence { task: id, n: 1 }]);
     }
 }

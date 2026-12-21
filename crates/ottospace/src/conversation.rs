@@ -1765,6 +1765,13 @@ impl Workspace {
 
     fn chat_item(&self, subject: &Subject, key: &str, item: &Item, cx: &mut Context<Self>) -> AnyElement {
         let id = item.id;
+        // A `task_evidence` call: a row of the piece it attached.
+        if let Entry::Tool { tool, .. } = &item.entry
+            && tool == ottospace_core::evidence::TOOL
+            && let Some(row) = self.proof_row(subject, id)
+        {
+            return self.proof_call(key, id, row, cx);
+        }
         match &item.entry {
             Entry::User { text, images } => {
                 let copy = text.text().to_string();
@@ -2933,6 +2940,62 @@ impl Workspace {
             .children(stale)
     }
 
+    /// Item `id`'s piece of proof, if it is a `task_evidence` call of a task that kept one.
+    fn proof_row(&self, subject: &Subject, id: u64) -> Option<ottospace_core::chat_page::ProofRow> {
+        let (task, t) = (subject.task()?, self.model.kept_transcript(subject)?);
+        let rows = ottospace_core::chat_page::proof_rows(&self.model, task, t);
+        rows.into_iter().find(|(at, _)| *at == id).map(|(_, row)| row)
+    }
+
+    /// A proof row: the piece's picture or lead, its summary, its commit and place. The user's
+    /// click opens it beside.
+    fn proof_call(
+        &self,
+        key: &str,
+        id: u64,
+        row: ottospace_core::chat_page::ProofRow,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        use ottospace_core::evidence::Kind;
+        let picture = (row.kind == Kind::Screenshot)
+            .then(|| self.model.evidence.of(row.task).find(|p| p.n == row.n).map(|p| p.file.clone()))
+            .flatten()
+            .and_then(|file| Some(crate::config::evidence_dir()?.join(row.task.to_string()).join(file)));
+        let color = match (row.failing, row.verdict.is_some()) {
+            (true, _) => theme::ERROR,
+            (false, true) => theme::PICK,
+            _ => theme::MUTED,
+        };
+        let lead = match picture {
+            Some(path) => img(path).w(px(48.)).h(px(28.)).object_fit(ObjectFit::Contain).into_any_element(),
+            None => div().text_color(rgb(color)).child(row.lead.clone()).into_any_element(),
+        };
+        let snippet = row.snippet.clone().map(|line| code_text(&line).truncate().text_color(rgb(theme::MUTED)));
+        let (task, n) = (row.task, row.n);
+        div()
+            .id(ElementId::Name(format!("chat-proof:{key}:{id}").into()))
+            .relative()
+            .flex()
+            .items_center()
+            .gap_1p5()
+            .min_w_0()
+            .text_xs()
+            .cursor_pointer()
+            .child(self.controls.mark(format!("chat-proof:{key}:{id}")))
+            .child(div().flex_none().mr_1().child(lead))
+            .child(crate::cut_text(row.label).min_w_0().text_color(rgb(theme::TEXT)))
+            .children(snippet)
+            .child(div().flex_none().ml_auto().text_color(rgb(theme::MUTED)).child(row.said))
+            .on_click(cx.listener(move |this, e: &gpui::ClickEvent, window, cx| {
+                cx.stop_propagation();
+                if !crate::chat_select::dragged(e) {
+                    this.dispatch(Action::EvidenceOpen { task, n }, this.input, window, cx);
+                    cx.notify();
+                }
+            }))
+            .into_any_element()
+    }
+
     /// The user's `act` on task `id`'s summary row.
     fn brief(
         &mut self,
@@ -3799,10 +3862,19 @@ impl Workspace {
                 .collect();
             // Each call's row says whether the user opened it.
             let mut transcript = serde_json::to_value(chat.transcript.summary()).unwrap_or_default();
+            // A test run's: each proof row's piece and place, never its words.
+            let proofs = subject
+                .task()
+                .filter(|_| test_run)
+                .map(|task| ottospace_core::chat_page::proof_rows(&self.model, task, &chat.transcript))
+                .unwrap_or_default();
             if let Some(entries) = transcript["entries"].as_array_mut() {
                 for (entry, item) in entries.iter_mut().zip(chat.transcript.items()) {
                     if entry["kind"] == "tool" {
                         entry["expanded"] = look.is_some_and(|look| look.open.contains(&item.id)).into();
+                    }
+                    if let Some((_, row)) = proofs.iter().find(|(at, _)| *at == item.id) {
+                        entry["proof"] = serde_json::json!({ "n": row.n, "place": row.place, "row": item.id });
                     }
                     // A test run's: how many images a message carries, and of them how many are read
                     // (drawn as thumbnails); never their names.

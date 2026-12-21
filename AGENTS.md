@@ -308,6 +308,9 @@ Design note: `docs/ai/attention/plan.md`.
   - State fields `drawer.native.chats[k].transcript.entries[n].images` and `images_read`: how many
     images a user's message carries, and of them how many are read (drawn as thumbnails,
     `chat-image:<key>:<id>:<n>`); never their names or bytes. Absent outside a test run.
+  - State field `drawer.native.chats[k].transcript.entries[n].proof`: a `task_evidence` call's piece
+    (`n`), where it is on the brief (`place`, null before a check) and its item's id (`row`, its
+    control `chat-proof:<key>:<row>`); never the agent's words. Absent outside a test run.
   - State field `reviews[n].rows[m].path`: a review list's file row's path from its checkout's top.
     Null outside a test run.
   - State field `repos_bar[n].name_cut`: a repository's name as drawn in its heading (`cut_text`), its box

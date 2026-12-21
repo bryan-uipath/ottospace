@@ -801,6 +801,13 @@ pub fn prompt(title: &str, body: Option<&str>, brief: Option<&str>, skills: &[St
 mod tests {
     use super::*;
 
+    /// The proof row's tool is the server's `task_evidence`, as the runners' transcripts label it.
+    #[test]
+    fn the_proof_rows_tool_is_this_servers_task_evidence() {
+        assert!(MCP_TOOLS.contains(&"task_evidence"));
+        assert_eq!(format!("{MCP_NAME}/task_evidence"), crate::evidence::TOOL);
+    }
+
     fn list(names: &[&str]) -> Vec<String> {
         names.iter().map(|name| name.to_string()).collect()
     }

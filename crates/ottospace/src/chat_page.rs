@@ -301,13 +301,11 @@ fn new_proof_thumbs(
     sent: &mut std::collections::HashSet<(ottospace_core::tasks::TaskId, u32)>,
     model: &ottospace_core::Model,
     task: ottospace_core::tasks::TaskId,
-    shelf: &ottospace_core::chat_page::BriefShelf,
+    pictures: Vec<u32>,
 ) -> Option<Value> {
-    use ottospace_core::evidence::Kind;
     let dir = crate::config::evidence_dir()?.join(task.to_string());
-    let pictures = shelf.tiles.iter().filter(|t| t.kind == Kind::Screenshot);
     let mut new = serde_json::Map::new();
-    for n in pictures.flat_map(|t| t.before.into_iter().chain([t.n])) {
+    for n in pictures {
         if !sent.insert((task, n)) {
             continue;
         }
@@ -966,6 +964,12 @@ impl Workspace {
             foot,
         )
             .hash(&mut hasher);
+        // A proof row says where its piece is now: a new piece, or a check, draws it again.
+        if let Some(task) = subject.task() {
+            let kept: Vec<u32> = self.model.evidence.of(task).map(|p| p.n).collect();
+            let statuses = self.model.evidence.statuses(task).map(|pieces| format!("{pieces:?}"));
+            (kept, statuses).hash(&mut hasher);
+        }
         Some(hasher.finish())
     }
 
@@ -1027,6 +1031,14 @@ impl Workspace {
             _ => chat_page::rows(transcript, &seen),
         };
         let mut view = chat_page::around(transcript, &seen, rows);
+        // Each `task_evidence` call's piece: its row draws as proof.
+        let task = subject.task();
+        let proofs = task.map(|task| chat_page::proof_rows(&self.model, task, transcript)).unwrap_or_default();
+        for row in &mut view.rows {
+            if let Row::Call(call) = row {
+                call.proof = proofs.iter().find(|(id, _)| *id == call.id).map(|(_, proof)| proof.clone());
+            }
+        }
         view.foot = foot;
         view.head = head;
         view.card = card;
@@ -1095,9 +1107,17 @@ impl Workspace {
         if let Some(thumbs) = new_thumbs(&mut sent.thumbs, images) {
             patch["thumbs"] = thumbs;
         }
+        // The shelf's pictures and the proof rows'.
+        let screenshot = ottospace_core::evidence::Kind::Screenshot;
         let shelf = view.foot.as_ref().and_then(|foot| foot.brief.as_ref()).and_then(|b| b.shelf.as_ref());
-        if let (Some(task), Some(shelf)) = (subject.task(), shelf)
-            && let Some(thumbs) = new_proof_thumbs(&mut sent.proof_thumbs, &self.model, task, shelf)
+        let tiles = shelf.into_iter().flat_map(|shelf| &shelf.tiles).filter(|t| t.kind == screenshot);
+        let mut pictures: Vec<u32> = tiles.flat_map(|t| t.before.into_iter().chain([t.n])).collect();
+        pictures.extend(view.rows.iter().filter_map(|row| match row {
+            Row::Call(call) => call.proof.as_ref().filter(|p| p.kind == screenshot).map(|p| p.n),
+            _ => None,
+        }));
+        if let Some(task) = subject.task()
+            && let Some(thumbs) = new_proof_thumbs(&mut sent.proof_thumbs, &self.model, task, pictures)
         {
             patch["proof_thumbs"] = thumbs;
         }
@@ -1579,7 +1599,17 @@ impl Workspace {
                 self.toggle_group(subject, id, cx);
                 crate::chat_trace::mark("toggled", || json!({}));
             }
-            Ask::Row(id) => self.toggle_row(subject, id, cx),
+            // A proof row's click opens its piece beside.
+            Ask::Row(id) => {
+                let t = self.model.kept_transcript(subject);
+                let rows = task.zip(t).map(|(task, t)| chat_page::proof_rows(&self.model, task, t)).unwrap_or_default();
+                match rows.into_iter().find(|(at, _)| *at == id) {
+                    Some((_, row)) => {
+                        self.dispatch(Action::EvidenceOpen { task: row.task, n: row.n }, self.input, window, cx);
+                    }
+                    None => self.toggle_row(subject, id, cx),
+                }
+            }
             Ask::Link { id, n, rev, cmd } => {
                 let Some(sent) = self.sent_at(host) else { return };
                 let drawn = sent.links.iter().rev().find(|(at, _)| *at == rev).map(|(_, links)| links);
