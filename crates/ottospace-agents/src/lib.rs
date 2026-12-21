@@ -95,6 +95,16 @@ impl Ticket {
     pub fn full(&self) -> &Untrusted {
         &self.full
     }
+
+    /// A worker's request, relayed (`id`: the main's number for it): the worker checks the answer.
+    pub fn relayed(id: u64) -> Self {
+        Self::new(Value::from(id), TicketKind::Relayed)
+    }
+
+    /// A relayed request's number.
+    pub fn relayed_id(&self) -> Option<u64> {
+        matches!(self.kind, TicketKind::Relayed).then(|| self.id.as_u64()).flatten()
+    }
 }
 
 #[derive(Clone)]
@@ -108,6 +118,8 @@ enum TicketKind {
     CodexAsk { asked: Vec<(String, Vec<String>)> },
     /// A request the CLI withdrew: equal to the one it closes, answered by nothing.
     Closed,
+    /// A worker's request (remote workers): its answer goes back over the link.
+    Relayed,
 }
 
 impl PartialEq for Ticket {
@@ -576,6 +588,26 @@ fn excerpt(full: &str) -> (Untrusted, bool) {
         true => (Untrusted(format!("{}… [{} more bytes]", shown.0, full.len() - shown.0.len())), true),
         false => (shown, false),
     }
+}
+
+/// A worker's request as a card (`Ticket::relayed`): `full`, all it asks, shown in part as a
+/// local request is. Longer than `MAX_APPROVABLE`: `AutoDenied`, the caller then denies it.
+pub fn relayed(
+    id: u64,
+    tool: String,
+    label: String,
+    full: &str,
+    questions: Vec<ottospace_core::ask::Question>,
+) -> Event {
+    if full.len() > MAX_APPROVABLE {
+        let (detail, _) = excerpt(Untrusted::new(full, MAX_APPROVABLE).text());
+        return Event::AutoDenied { tool, label, reason: TOO_LONG, detail };
+    }
+    let (detail, cut) = excerpt(full);
+    let mut ticket = Ticket::relayed(id);
+    ticket.full = Untrusted(full.to_string());
+    let (station, claim) = (Station::Other, Untrusted::default());
+    Event::Permission { ticket, tool, station, label, detail, len: full.len(), cut, claim, questions }
 }
 
 /// A permission request, from the payload it asks to approve (built only by `Payload::field`,
