@@ -2824,6 +2824,17 @@ const MAKERS: &[Make] = &[
         Action::AskTaskAnswer { task, send: g.rng.coin() }
     },
     |g| {
+        // Mostly a moved ask's, else a made-up one.
+        let ask = g.m.dispatches.iter().map(|d| d.id).last().filter(|_| g.rng.below(4) > 0);
+        Action::AskPreFold { ask: ask.unwrap_or_else(|| g.rng.below(4) as u64) }
+    },
+    |g| {
+        // Mostly a moved ask that snoozed, so its Undo and Redo run.
+        let ask = g.m.dispatches.iter().filter(|d| d.snoozed.is_some()).map(|d| d.id).last();
+        let ask = ask.filter(|_| g.rng.below(4) > 0).unwrap_or_else(|| g.rng.below(4) as u64);
+        Action::AskUndo { ask, redo: g.rng.below(2) == 0 }
+    },
+    |g| {
         let moved = g.m.dispatches.iter().map(|d| d.task).last();
         Action::AskTaskFiled { ask: moved.unwrap_or_else(|| g.task()), task: g.task() }
     },
@@ -3976,6 +3987,16 @@ fn check(m: &Model) -> Result<(), String> {
     check_focus(m)?;
     check_filed(m)?;
     check_zoom(m)?;
+    // Ask's panel holds the keyboard only while say anything listens: never under the Curtain or with ⌘↵ armed.
+    let keys = m.ask_keys();
+    let listens = m
+        .dictation
+        .as_ref()
+        .is_some_and(|on| on.target == crate::dictation::Target::Ask && on.press == Press::HandsFree);
+    ensure!(
+        !keys.hold || (listens && m.curtain.is_none() && keys.enter && keys.escape && !keys.send),
+        "Ask holds the keyboard: {keys:?}"
+    );
     // A row is marked for what opened behind: never the workspace on show's.
     ensure!(!m.opened_behind.iter().any(|(of, _)| of == m.space()), "the workspace on show is marked opened");
     // A snooze is no start: never missed.
@@ -7013,8 +7034,9 @@ impl Run {
         };
         let picked = matches!(action, Action::WebNew { .. } | Action::PickerChoose { .. });
         let link = user && (opens(Some(&action)) || opens(menu_chose.as_ref()) || picked);
-        // Or a task's agent's `web_open`, on the socket.
+        // Or a task's agent's `web_open`, on the socket. Or an `OpenPage` (an agent's HTML file), by anyone.
         let link = link || (origin == Origin::Socket && matches!(action, Action::WebOpen { .. }));
+        let link = link || matches!(action, Action::OpenPage { .. });
         let back = webs(m) <= webs_before + waiting_webs;
         ensure!(webs(m) <= webs_before || link || back, "{origin:?}'s {action:?} opened a web pane");
         // git's answer to the user's delete, as the shell says it.
@@ -8388,6 +8410,7 @@ impl Run {
                                 | Action::SayToggle { .. }
                                 | Action::AskTaskAnswer { .. }
                         ))
+                        // The answer: refused only from a client (`ask_bar_refusal`).
                         || (origin != Origin::Socket && matches!(action, Action::AskBarRouted { .. }));
                     ensure!(
                         (user
@@ -8477,7 +8500,8 @@ impl Run {
                 }
                 // Finder shows a file, and the browser a page, only for the user's own menu.
                 Effect::Reveal { .. } | Effect::OpenFileInBrowser { .. } => {
-                    ensure!(user && matches!(action, Action::RowMenuChoose { .. }), "{origin:?}'s {action:?} revealed")
+                    let acts = matches!(action, Action::RowMenuChoose { .. } | Action::WebPopOut { .. });
+                    ensure!(user && acts, "{origin:?}'s {action:?} revealed")
                 }
                 Effect::ListFiles { folder } => {
                     let goto = matches!(action, Action::PaletteGoTo | Action::GoToDrill | Action::FieldEdit { .. });
@@ -8521,19 +8545,22 @@ impl Run {
                     let web = crate::model::web::page_url(url).as_deref() == Some(url.as_str());
                     ensure!(web, "{url} is loaded in pane {pane}");
                 }
-                Effect::WebGo { pane, .. } => {
-                    ensure!(user && matches!(action, Action::WebStep { .. }), "{origin:?}'s {action:?} stepped {pane}");
+                // Or an `OpenPage` of the file it shows, reloaded.
+                Effect::WebGo { pane, step } => {
+                    let again = *step == crate::model::web::WebStep::Reload
+                        && matches!(&action, Action::OpenPage { path, .. } if matches!(m.pane(*pane).map(|p| &p.kind),
+                            Some(Kind::Web { url, .. }) if crate::model::web::file_path(url).as_ref() == Some(path)));
+                    ensure!(
+                        user && matches!(action, Action::WebStep { .. }) || again,
+                        "{origin:?}'s {action:?} stepped {pane}"
+                    );
                     let web = matches!(m.pane(*pane).map(|p| &p.kind), Some(Kind::Web { .. }));
                     ensure!(web, "pane {pane}, no web pane, stepped");
                 }
-                // A page of ours opens again by the user's Reload alone, never after the WebRTC stop;
-                // or an `OpenPage` of the file it shows, read again.
+                // A page of ours opens again by the user's Reload alone, never after the WebRTC stop.
                 Effect::PageReload { pane } => {
                     let reloads = matches!(action, Action::PageReload { stop, .. } if stop.reloads());
-                    let again = matches!(&action, Action::OpenPage { path, .. } if pane.is_some_and(|id| {
-                        m.pane(id).map(|p| &p.kind) == Some(&Kind::Page { page: crate::model::web::Page::File { path: path.clone() } })
-                    }));
-                    ensure!(user && reloads || again, "{origin:?}'s {action:?} reloaded {pane:?}");
+                    ensure!(user && reloads, "{origin:?}'s {action:?} reloaded {pane:?}");
                     let ours = pane.is_none_or(|id| {
                         matches!(m.pane(id).map(|p| &p.kind), Some(Kind::Page { .. } | Kind::Conversation { .. }))
                     });
@@ -9949,6 +9976,18 @@ fn talk_cycle_from_a_new_tab_focuses_a_pane_its_tab_holds() {
         set_features(&["pane_tabs"]).sent_by(Origin::System),
         Action::NewEmptyTab.into(),
         Action::TalkCycle { delta: 1 }.into(),
+    ])
+    .unwrap();
+}
+
+/// A moved ask's answer from the user's origin (refused only from a client) tells where it went:
+/// the check allowed only the system's (seed 568, with the dispatch slip's makers).
+#[test]
+fn a_moved_asks_answer_of_any_origin_but_a_client_tells() {
+    replay(&[
+        Action::AskBarSubmit { text: "zoom left".into() }.sent_by(Origin::User),
+        Action::AskBarClose.sent_by(Origin::User),
+        Action::AskBarRouted { id: 1, answer: Ok("prose".into()) }.sent_by(Origin::User),
     ])
     .unwrap();
 }

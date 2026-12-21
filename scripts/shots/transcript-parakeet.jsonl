@@ -1,4 +1,4 @@
-# Transcripts heard by Parakeet (`parakeet` flag, `speech.engine` "parakeet"): the drawer's file row
+# Transcripts heard by Parakeet (`speech.engine` "parakeet"): the drawer's file row
 # names it, "Parakeet v3". The fixture's made-up lines stand in for the sound, a terminal pane for an app's.
 {"env":{"OTTOSPACE_LISTEN_FIXTURE":"{ROOT}/fixture.jsonl"}}
 {"cmd":"split"}

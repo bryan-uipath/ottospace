@@ -4593,7 +4593,7 @@ done
     // Asking: a pill, narrower than the card, Esc its only key; its seconds counted.
     let asked = otto.call(json!({"cmd": "ask_bar", "text": "a slow question"}));
     assert_eq!(asked["ask_bar"]["step"]["name"], "asking", "{}", asked["ask_bar"]);
-    assert_eq!(asked["ask_bar"]["keys"], json!({"escape": true, "enter": false, "send": false}));
+    assert_eq!(asked["ask_bar"]["keys"], json!({"escape": true, "enter": false, "send": false, "hold": false}));
     let pill = otto.wait_for("the pill drawn", |o| {
         let s = state(o);
         let width = s["ask_rects"]["panel"].as_array().and_then(|r| r.get(2)?.as_f64())?;
@@ -4680,6 +4680,73 @@ esac
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// In the web bundle (`OTTOSPACE_E2E_WEB_BIN`; without it, skipped) a moved ask's slip is first in
+/// the page of the task it went on in: the user's own words sent at once, tagged Send, folding on
+/// its row's click; the dispatcher's words held open with Send, which only the user's click sends.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_moved_asks_slip_is_first_in_the_page_of_the_task_it_went_on_in() {
+    use std::os::unix::fs::PermissionsExt;
+    let Some(bin) = web_bin() else { return };
+    let fixtures = [("turn1.jsonl", said("On it.")), ("turn2.jsonl", said("Noted."))];
+    let extra = [("OTTOSPACE_FEATURES", "ask"), ("OTTOSPACE_E2E_WEB", "1")];
+    let (root, _record, mut env) = native_setup("ask-slip", &fixtures, &extra);
+    let router = root.join("router");
+    let script = r#"#!/bin/sh
+in=$(cat)
+t=$(printf '%s\n' "$in" | sed -n 's/^looking at: task \([0-9]*\).*/\1/p')
+case "$in" in
+  *'<words>hurry up</words>'*) sleep 2; echo "{\"do\":\"message\",\"task\":$t,\"text\":\"hurry up\"}" ;;
+  *) sleep 2; echo "{\"do\":\"message\",\"task\":$t,\"text\":\"Rebase onto main.\"}" ;;
+esac
+"#;
+    std::fs::write(&router, script).unwrap();
+    std::fs::set_permissions(&router, std::fs::Permissions::from_mode(0o755)).unwrap();
+    env.push(("OTTOSPACE_SAY".into(), router.to_str().unwrap().into()));
+    let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let otto = launch_web(&bin, "ask-slip", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "fix login >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks"}));
+    otto.start_task(1);
+    let page = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["page"].clone();
+    otto.wait_for("its turn drawn", |o| (page(o)["rows"]["says"] == 1 && page(o)["ready"] == true).then_some(()));
+    // Asked with its conversation open, then put away: it goes on in a task of its own.
+    let moved = |o: &Otto, words: &str| {
+        o.call(json!({"cmd": "ask_bar", "text": words}));
+        o.wait_for("the pill's ×", |o| o.call(json!({"cmd": "state"}))["ask_rects"]["close"].as_array().map(|_| ()));
+        let rects = o.call(json!({"cmd": "state"}))["ask_rects"].clone();
+        // A client's click: a test run draws the pill in the window, where the user's would fold the drawer.
+        o.click(at(rect(&rects["close"]), 0.5, 0.5), 1);
+    };
+    moved(&otto, "hurry up");
+    let slip =
+        otto.wait_for("the slip, done", |o| Some(page(o)["dispatched"].clone()).filter(|d| d["state"] == "done"));
+    assert_eq!((&slip["open"], &slip["outcome"], &slip["held"]), (&json!(true), &json!(true), &json!(false)), "{slip}");
+    assert_eq!(slip["lines"], json!([{"trust": "send", "state": "ok"}]), "{slip}");
+    // Its row folds it, the user's click alone.
+    let fold = otto.wait_for("its row drawn", |o| o.control_opt("chat-dispatch:1:fold"));
+    otto.click(at(fold, 0.5, 0.5), 1);
+    assert_eq!(page(&otto)["dispatched"]["open"], true);
+    otto.user_click(at(fold, 0.5, 0.5));
+    otto.wait_for("folded", |o| (page(o)["dispatched"]["open"] == false).then_some(()));
+    // The dispatcher's words: held open with Send; a client's click sends nothing.
+    moved(&otto, "tell it to rebase");
+    let held = otto.wait_for("held", |o| Some(page(o)["dispatched"].clone()).filter(|d| d["state"] == "held"));
+    assert_eq!(
+        (&held["open"], &held["held"], &held["lines"][0]["trust"]),
+        (&json!(true), &json!(true), &json!("held"))
+    );
+    let send = otto.wait_for("Send drawn", |o| o.control_opt("chat-dispatch:1:send"));
+    otto.click(at(send, 0.5, 0.5), 1);
+    assert_eq!(page(&otto)["dispatched"]["state"], "held");
+    otto.user_click(at(send, 0.5, 0.5));
+    let sent = otto.wait_for("sent", |o| Some(page(o)["dispatched"].clone()).filter(|d| d["state"] == "done"));
+    assert_eq!((&sent["held"], &sent["lines"][0]["trust"]), (&json!(false), &json!("send")), "{sent}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// A device's `say`: a stand-in router (`OTTOSPACE_SAY`) decides; a new task is filed and started,
 /// words with a task looked at go to its agent, a proposal carries nothing out, and a decision the
 /// Mac refuses, or no decision at all, is `none` with the words kept.
@@ -4732,6 +4799,7 @@ esac
     assert_eq!((&filed["text"], &filed["decision"]["repo"]), (&json!("fix the login"), &json!("app")), "{filed}");
     let task = filed["task"].as_u64().unwrap();
     assert_eq!((&filed["show"]["action"], &filed["show"]["title"]), (&json!("new_task"), &json!("Fix the login")));
+    assert_eq!(filed["show"]["trust"], "send", "the core's trust, for the phone's tag: {filed}");
     // As said, not as the router wrote it back.
     otto.wait_for("the agent asked the task", |_| {
         (stdin().contains("fix the login") && !stdin().contains("Fix the login.")).then_some(())
@@ -4813,7 +4881,11 @@ esac
     // Put off: the task looked at, snoozed at once.
     let (status, put) = device.post("say", &json!({"text": "snooze this for an hour", "context": looking})).unwrap();
     assert_eq!((status, &put["did"], &put["task"]), (200, &json!("snooze"), &json!(task)), "{put}");
-    assert_eq!(put["show"]["text"], "snooze for 1 hour", "{put}");
+    assert_eq!(
+        (&put["show"]["text"], &put["show"]["trust"]),
+        (&json!("snooze for 1 hour"), &json!("arrange")),
+        "{put}"
+    );
     println!("POST say (go on with it)\n{asked}\nPOST say (snooze this for an hour)\n{put}");
     let list = otto.call(json!({"cmd": "state"}))["state"]["tasks"]["list"].clone();
     let row = list.as_array().unwrap().iter().find(|t| t["id"] == task).cloned().unwrap_or_default();
@@ -17451,11 +17523,11 @@ fn the_page_sticks_to_the_bottom_while_streaming_and_an_opened_group_stays_put()
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// A client's `open_file` of an HTML file: in the web bundle a page right of the focused pane,
-/// the keyboard left there, its pane's kind the file's page; asked again, the one page. In the lite build (none named): its source in a viewer.
+/// A client's `open_file` of an HTML file: in the web bundle a web pane right of the focused pane,
+/// the keyboard left there; asked again, the one pane. In the lite build (none named): its source in a viewer.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
-fn a_clients_html_file_opens_as_a_page_beside_and_leaves_the_keyboard() {
+fn a_clients_html_file_opens_in_a_web_pane_beside_and_leaves_the_keyboard() {
     let root = support::temp(&format!("ottospace-e2e-html-page-{}", std::process::id()));
     std::fs::create_dir_all(root.join("home")).unwrap();
     let file = root.join("brief.html");
@@ -17484,7 +17556,8 @@ fn a_clients_html_file_opens_as_a_page_beside_and_leaves_the_keyboard() {
         assert_eq!(opened[0]["kind"], json!({"type": "file", "path": path}));
         return;
     }
-    assert_eq!(opened[0]["kind"], json!({"type": "page", "page": {"source": "file", "path": path}}));
+    // A plain web pane, its address the file's full path.
+    assert_eq!(opened[0]["kind"], json!({"type": "web"}));
     assert_eq!(state["focused"], typing, "the keyboard stays");
     let ids = [opened[0]["id"].as_u64().unwrap_or_default(), typing.as_u64().unwrap_or_default()];
     let b = otto.bounds(&ids);
@@ -17492,25 +17565,17 @@ fn a_clients_html_file_opens_as_a_page_beside_and_leaves_the_keyboard() {
 }
 
 /// A file pane's title is a button: the user's click opens its menu, a second click shuts it, Copy
-/// path copies the full path. A viewer's offers Copy path and Reveal in Finder; in the web bundle a page an agent opened
-/// also Open in browser, which a test run counts and never opens.
+/// path copies the full path. A viewer's offers Copy path and Reveal in Finder.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
-fn a_file_panes_title_copies_its_full_path_and_an_html_files_opens_in_the_browser() {
+fn a_file_panes_title_copies_its_full_path() {
     let root = support::temp(&format!("ottospace-e2e-title-menu-{}", std::process::id()));
     std::fs::create_dir_all(root.join("home")).unwrap();
     let root = root.canonicalize().unwrap();
-    let (md, html) = (root.join("made up notes.md"), root.join("brief.html"));
+    let md = root.join("made up notes.md");
     std::fs::write(&md, "# Made-up notes\n").unwrap();
-    std::fs::write(&html, "<!doctype html><h1>Made-up brief</h1>").unwrap();
     let home = root.join("home");
-    let bin = std::env::var_os("OTTOSPACE_E2E_WEB_BIN").map(PathBuf::from).filter(|bin| bin.exists());
-    let otto = match &bin {
-        Some(bin) => {
-            launch_web(bin, "title-menu", &[("OTTOSPACE_E2E_WEB", "1"), ("OTTOSPACE_HOME", home.to_str().unwrap())])
-        }
-        None => Otto::launch_with("title-menu", &[("OTTOSPACE_HOME", home.to_str().unwrap())]),
-    };
+    let otto = Otto::launch_with("title-menu", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
     let items = |menu: &Value| -> Vec<String> {
         menu["items"].as_array().unwrap().iter().filter_map(|i| i["item"].as_str().map(String::from)).collect()
     };
@@ -17537,12 +17602,6 @@ fn a_file_panes_title_copies_its_full_path_and_an_html_files_opens_in_the_browse
     let copied = otto.user_click(at(rect(&menu["items"][0]["rect"]), 0.5, 0.5));
     assert_eq!(copied["copied"], md.to_str().unwrap(), "the full path");
     assert_eq!(otto.drawn()["row_menu"], Value::Null, "closed");
-    let Some(_) = bin else { return };
-    otto.call(json!({"cmd": "open_file", "path": html}));
-    let menu = open(&json!({"type": "page", "page": {"source": "file", "path": html}}));
-    assert_eq!(items(&menu), ["copy_path", "reveal", "open_in_browser"]);
-    let opened = otto.user_click(at(rect(&menu["items"][2]["rect"]), 0.5, 0.5));
-    assert_eq!(opened["counts"]["browser_opens"], 1, "{}", opened["counts"]);
 }
 
 /// The web bundle's binary (`OTTOSPACE_E2E_WEB_BIN`, `scripts/web-bundle`'s); none: the test is skipped.
@@ -17970,6 +18029,91 @@ fn a_tasks_web_open_splits_its_page_in_chromium() {
     let state = otto.call(json!({"cmd": "state"}));
     assert!(!state.to_string().contains("hidden-x"), "an off profile is named nowhere");
     drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// In the web bundle: a page on this Mac with its own certificate (self-signed, as `vite --https`'s)
+/// loads; Chromium refuses that certificate anywhere else (`ax_web::on_this_mac`, unit-tested).
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_self_signed_page_on_this_mac_loads_in_chromium() {
+    let Some(bin) = web_bin() else { return };
+    let (root, record, mut env) = native_setup("web-cert", &[], &[("FAKE_SAY_PASS", "1")]);
+    // A made-up page over TLS on 127.0.0.1 alone, its certificate made here and trusted by no one
+    // (macOS's own openssl), served by Python's `ssl`: the page only, its key never served.
+    let made = std::process::Command::new("/usr/bin/openssl")
+        .args(["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=localhost"])
+        .args(["-keyout", "key.pem", "-out", "cert.pem"])
+        .current_dir(&root)
+        .output()
+        .unwrap();
+    assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+    const SERVE: &str = r#"
+import http.server, ssl, sys
+cert, key, body = sys.argv[1:4]
+class Page(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        out = body.encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html")
+        self.send_header("Content-Length", str(len(out)))
+        self.end_headers()
+        self.wfile.write(out)
+    def log_message(self, *args):
+        pass
+server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Page)
+tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+tls.load_cert_chain(cert, key)
+server.socket = tls.wrap_socket(server.socket, server_side=True)
+print(server.server_address[1], flush=True)
+server.serve_forever()
+"#;
+    struct Kill(std::process::Child);
+    impl Drop for Kill {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let mut server = Kill(
+        std::process::Command::new("python3")
+            .args(["-I", "-c", SERVE])
+            .arg(root.join("cert.pem"))
+            .arg(root.join("key.pem"))
+            .arg("<h1>made-up secure page</h1>")
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    // Its port, said once it listens.
+    let mut line = String::new();
+    std::io::BufRead::read_line(&mut std::io::BufReader::new(server.0.stdout.as_mut().unwrap()), &mut line).unwrap();
+    let port: u16 = line.trim().parse().unwrap_or_else(|_| panic!("no port: {line:?}"));
+    env.push(("OTTOSPACE_E2E_WEB".into(), "1".into()));
+    env.push(("OTTOSPACE_FEATURES".into(), "web_devtools".into()));
+    let pairs: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let otto = launch_web(&bin, "web-cert", &pairs);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "first >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    let file = record.join("pass");
+    otto.start_task(1);
+    let pass = otto.wait_for("its pass", |_| {
+        std::fs::read_to_string(&file).ok().filter(|t| t.ends_with('\n')).map(|t| t.trim().to_string())
+    });
+    let url = format!("https://localhost:{port}/");
+    let opened = otto.raw(&json!({"cmd": "web_open", "pass": pass, "url": url}).to_string());
+    let page = opened["pane"].as_u64().unwrap_or_else(|| panic!("{opened}"));
+    let read = otto.wait_for("the page read", |o| {
+        let reply =
+            o.raw(&json!({"cmd": "app_read", "pane": page, "pass": pass, "query": "made-up secure"}).to_string());
+        std::thread::sleep(Duration::from_millis(1100));
+        (reply["ok"] == true).then_some(reply)
+    });
+    assert!(read["captured"]["tree"].to_string().contains("made-up secure page"), "{read}");
+    drop(otto);
+    drop(server);
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -24341,19 +24485,16 @@ fn a_transcript_starts_pauses_and_stops_by_the_users_hand_alone() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_transcript_names_the_recogniser_hearing_it() {
-    // Apple's by default; Whisper and its model, or Parakeet, when its flag and the settings choose it.
+    // Apple's by default; Whisper and its model when its flag and the settings choose it; Parakeet
+    // when the settings choose it.
     let whisper = r#"{"repos": [], "restore_layout": false, "features": {"whisper": true},
         "speech": {"engine": "whisper", "whisper_model": "base.en"}}"#;
-    let parakeet = r#"{"repos": [], "restore_layout": false, "features": {"parakeet": true},
-        "speech": {"engine": "parakeet"}}"#;
-    // Asked for with its flag off: Apple's.
-    let parakeet_off = r#"{"repos": [], "restore_layout": false, "speech": {"engine": "parakeet"}}"#;
+    let parakeet = r#"{"repos": [], "restore_layout": false, "speech": {"engine": "parakeet"}}"#;
     let default = r#"{"repos": [], "restore_layout": false}"#;
     for (name, settings, want) in [
         ("ear-apple", default, "listen-ear:apple"),
         ("ear-whisper", whisper, "listen-ear:whisper:base.en"),
         ("ear-parakeet", parakeet, "listen-ear:parakeet"),
-        ("ear-parakeet-off", parakeet_off, "listen-ear:apple"),
     ] {
         let otto = listen_otto_with(name, LISTEN_FIXTURE, settings);
         otto.call(json!({"cmd": "split"}));
@@ -25187,7 +25328,12 @@ fn a_double_tap_of_cmd_says_anything_into_ask() {
     assert_eq!(on["counts"]["double_cmds"], 1);
     let dictation = &on["state"]["dictation"];
     assert_eq!((&dictation["target"], &dictation["press"]), (&json!("ask"), &json!("hands_free")), "{dictation}");
-    assert_eq!(on["ask_bar"]["keys"], json!({"escape": true, "enter": true, "send": false}), "{}", on["ask_bar"]);
+    assert_eq!(
+        on["ask_bar"]["keys"],
+        json!({"escape": true, "enter": true, "send": false, "hold": true}),
+        "{}",
+        on["ask_bar"]
+    );
     let card = on["ask_rects"]["panel"].as_array().cloned().unwrap_or_default();
     assert!(card.len() == 4 && card[2].as_f64() > Some(300.), "the card is drawn: {}", on["ask_rects"]);
     std::thread::sleep(Duration::from_millis(300));
@@ -25197,17 +25343,26 @@ fn a_double_tap_of_cmd_says_anything_into_ask() {
     // A line alone takes no key, and closes by itself.
     assert_eq!(
         (&said["waiting"], &said["keys"]),
-        (&json!(false), &json!({"escape": false, "enter": false, "send": false})),
+        (&json!(false), &json!({"escape": false, "enter": false, "send": false, "hold": false})),
         "{said}"
     );
     otto.wait_for("the line to close", |o| ask(o).is_null().then_some(()));
     assert!(otto.call(json!({"cmd": "state"}))["ask_rects"].is_null());
 
-    // The router's words: proposed; ⌘↵ from another app armed once it has shown; filed on ↵.
+    // ↵ ends listening and asks; the router's words: proposed, the keyboard no longer held; ⌘↵ from
+    // another app armed once it has shown; filed on ↵. (A test run's panel is in the window: that
+    // the float panel takes and gives back the keyboard is the core's `hold`, unit-tested.)
     double(10_000);
-    double(12_000);
+    std::thread::sleep(Duration::from_millis(300));
+    let asked = otto.call(json!({"cmd": "key", "keys": "enter", "as": "user"}));
+    assert!(
+        asked["state"]["dictation"].is_null() || asked["state"]["dictation"]["press"] == "closing",
+        "{}",
+        asked["state"]["dictation"]
+    );
+    assert_eq!(asked["ask_bar"]["keys"]["hold"], false, "{}", asked["ask_bar"]);
     let proposed = otto.wait_for("the proposal armed", |o| Some(ask(o)).filter(|a| a["keys"]["send"] == true));
-    assert_eq!(proposed["keys"], json!({"escape": true, "enter": true, "send": true}), "{proposed}");
+    assert_eq!(proposed["keys"], json!({"escape": true, "enter": true, "send": true, "hold": false}), "{proposed}");
     // A client's ↵ sends nothing: it goes on, as to any terminal.
     let client = otto.call(json!({"cmd": "key", "keys": "enter"}));
     assert!(!client["ask_bar"]["proposal"].is_null(), "{}", client["ask_bar"]);

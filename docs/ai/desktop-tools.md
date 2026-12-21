@@ -203,10 +203,15 @@ come first.
    ⌘⌘ no longer returns (F18 does); it is heard in ottospace's window too (`right_option`'s local
    monitor hands its changes to `modifiers`), and never brings the window forward. Its panel
    (`ask_panel.rs`): a float panel on the display with the pointer, its card listening (the words
-   and the meter), waiting, the proposal (what, to which task, the exact words) or the line. It
-   never takes the keyboard; Esc and ↵ reach it only while it has something to answer, and only in
-   ottospace's window (`Model::ask_keys`, `Action::AskBarKey`). From another app no plain key is
-   taken (that app may be typing it): ⌘↵ sends a proposal, a hot key held just then, and ⌘⌘
+   and the meter), waiting, the proposal (what, to which task, the exact words) or the line. Esc
+   and ↵ reach it only while it has something to answer (`Model::ask_keys`, `Action::AskBarKey`):
+   in ottospace's window; from another app only while it listens, when the panel takes the
+   keyboard (`AskKeys::hold`): a non-activating panel made key, as Spotlight's, ottospace's window
+   left where it is (`ottospace_mac::window::take_keys`). ↵ asks, Esc cancels. The moment it stops
+   listening (asked, cancelled, failed, the Curtain drawn, other dictation taking the keys) the
+   keyboard goes back to the app in front before ⌘⌘, if it still is (`give_keys`; under the
+   Curtain none is brought forward). Through a wait or a proposal no plain key is taken (that app
+   may be typing it): ⌘↵ sends a proposal, a hot key held just then, and ⌘⌘
    always listens at once, in place of what the card shows (a proposal dropped, a notice saying so). A proposal's ↵ and ⌘↵ wait 500 ms after it shows (`ask_bar::ARM_MS`), and
    one unanswered 30 s (`PROPOSAL_MS`) is dropped, a notice saying so. Ask takes no key while other
    dictation or its command card has them. A line alone takes no key and closes by itself
@@ -247,6 +252,27 @@ come first.
    own task, by its id: a task removed meanwhile takes nothing. "Clear the card" still drops the
    ask. Left Running with no ask (the app quit before the answer), the task is done at the next
    tick.
+
+   **The dispatch slip in the task it went on in.** In the web build the conversation of the task a
+   moved ask messaged, filed, snoozed or proposes to shows the ask first in its scroll, the `.brief`
+   readout (`Model::dispatched`, `chat_page::Dispatched`): Heard, Done here (a local match done while
+   it waited), Looked up (reads with their answers: none yet, the dispatcher runs no tools), Will do
+   (what it did or holds), Outcome. Each line wears a trust tag the core sets from what it does,
+   never the model's say (`ask_bar::Trust`): `Look` a read, `Arrange` a move undoable (a snooze),
+   `Send` words to an agent or a task filed, `Held` any of them the dispatcher wrote until the user
+   sends it. A held proposal is always open with its exact words and Send and Drop (the same
+   `AskTaskAnswer` as the ask's own task); it never folds. Once ended and left (the drawer shows
+   another conversation, or closes), it folds to one row: what it did, how long, what it heard; its
+   click opens or folds it (`Action::AskPreFold`). A snooze leaves no preamble, one line under the
+   conversation (`Model::dispatch_note`). Undo is offered only where it is real: a snooze, woken
+   only while it is still that snooze (anything else that snoozes or wakes the task ends both), and
+   Redo snoozes again (`Action::AskUndo`, its `redo` as offered: a second Undo never redoes); a
+   message sent or a task filed has none. A Send the model refuses meanwhile stays, `Not done`, with
+   why. A proposal whose own task was dismissed, or any with Ask off, shows none (its Send is gone).
+   Ended by a Send from the ask's own task, as the conversation goes over, it shows open: never shown
+   ended there. The outcome's seal plays once, as it lands, never under Reduce Motion.
+   The ask's own task keeps the native preamble (it has no transcript for the page to hold); the
+   lite build draws neither slip nor line.
 2. **Point**: `window_read` and `window_point` at See, drawn with comment-anywhere's overlay
    (click-through, Esc clears, gone when the window moves or closes).
 3. **Act**: `window_press`, `window_set`, the stop, risky presses to ⌘J.

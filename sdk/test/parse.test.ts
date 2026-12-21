@@ -326,9 +326,11 @@ function replyWith(overlay: unknown): Record<string, unknown> {
         card: { ticket: 4, icon: "shell", allowable: false, cut: true, expanded: false, diff: false, claim: true, why: false, more: 1, note: { chars: 3, keys: true }, rect: [900, 700, 400, 200] },
         ask: { ticket: 5, tabs: 2, answered: 1, tab: 1, review: false, multi: true, rows: 4, cursor: 3, picked: [0, 3], rec: null, missing: 0, other: { chars: 5, keys: true }, submit: "Next", more: 0, rect: null },
         menu: { rows: 4, on: 1, next: 3, selected: null, turn: true },
+        dispatched: { state: "held", open: true, held: true, outcome: false, lines: [{ trust: "held", state: "held" }] },
+        dispatch_note: { undo: "Undo" },
       },
       kept_pages: [],
-      task_box_page: { on: true, ready: true, rows: null, foot: null, selection: false, controls: 0, echo: null, frames: null, head: null, card: null, ask: null, menu: null, shown: false, native_height: null },
+      task_box_page: { on: true, ready: true, rows: null, foot: null, selection: false, controls: 0, echo: null, frames: null, head: null, card: null, ask: null, menu: null, dispatched: null, dispatch_note: null, shown: false, native_height: null },
       agents: { "1": { model: "claude", ended: false, cols: 60, rows: 45, lines: ["fake claude ready"] } },
       // A native conversation: its shape, never its text.
       native: {

@@ -142,7 +142,7 @@ const TOOLS: [Tool; 32] = [
     },
     Tool {
         name: "open_file",
-        about: "Show the user a workspace file: HTML as a page (keyboard stays theirs), else a viewer.",
+        about: "Show the user a workspace file: HTML in a web pane (keyboard stays theirs), else a viewer.",
         cmd: Some("open_file"),
         args: &[
             ("path", "string", "absolute", true),

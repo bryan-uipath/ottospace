@@ -69,8 +69,13 @@ impl Model {
             return None;
         }
         let leaves = self.leaves_of(at);
-        let shows =
-            |id: &PaneId| matches!(self.pane(*id).map(|p| &p.kind), Some(Kind::File { .. } | Kind::Page { .. }));
+        // A web pane on a local file (an agent's HTML) too.
+        let file = |url: &str| crate::model::web::file_path(url).is_some();
+        let shows = |id: &PaneId| match self.pane(*id).map(|p| &p.kind) {
+            Some(Kind::File { .. } | Kind::Page { .. }) => true,
+            Some(Kind::Web { url, .. }) => file(url),
+            _ => false,
+        };
         match named.map(|id| self.shown_of(id)) {
             Some(id) => leaves.contains(&id).then_some(id),
             None => leaves.into_iter().find(shows),

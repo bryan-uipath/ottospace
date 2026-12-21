@@ -1343,6 +1343,14 @@ impl Tasks {
         }
     }
 
+    /// A device's or the dispatcher's snooze taken back: woken only while it is still the one that
+    /// ends at `until`. No move of the user's, so their Undo stays theirs.
+    pub fn wake_unsaid(&mut self, id: TaskId, until: u64) {
+        if let Some(task) = self.list.iter_mut().find(|t| t.id == id).filter(|t| t.snoozed_until() == Some(until)) {
+            task.unsnooze();
+        }
+    }
+
     /// Pauses a task. Not one that is finished: there is nothing left to pause. Nor one on hold already.
     pub fn hold(&mut self, id: TaskId) {
         let open = |task: &&mut Task| !matches!(task.state, State::Done | State::Cleaned | State::Parked);

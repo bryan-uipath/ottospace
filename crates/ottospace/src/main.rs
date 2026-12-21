@@ -4303,13 +4303,15 @@ impl Workspace {
                             failure = Some(why);
                             None
                         }
-                        // HTML drawn as a page of ours, in a build that draws pages and a file it reads
-                        // (plain, no symlink, at most `MAX_PAGE`); else its source.
+                        // HTML in a web pane on its `file:///` address, in a build that draws pages, a
+                        // file it reads (plain, no symlink, at most `MAX_PAGE`) and a path an address
+                        // takes (`/a\b.html`: none); else its source.
                         Ok(owner)
                             if line.is_none()
                                 && ottospace_core::viewer::lang_of(&path)
                                     == Some(ottospace_core::viewer::Lang::Html)
                                 && self.web.running()
+                                && ottospace_core::model::web::address(&path).is_some()
                                 && collect::read_plain(Path::new(&path), web::MAX_PAGE).is_some() =>
                         {
                             Some(Action::OpenPage { path, beside, owner, tab })
@@ -6037,7 +6039,7 @@ impl Workspace {
             "ask_bar": std::env::var_os("OTTOSPACE_E2E").and_then(|_| {
                 let bar = self.model.ask_bar()?;
                 let keys = self.model.ask_keys();
-                let keys = serde_json::json!({"escape": keys.escape, "enter": keys.enter, "send": keys.send});
+                let keys = serde_json::json!({"escape": keys.escape, "enter": keys.enter, "send": keys.send, "hold": keys.hold});
                 use ottospace_core::model::ask_bar::Step;
                 // The card's step, never its words: `secs` while asking, `here` for a local match.
                 let step = match self.model.ask_step() {
@@ -7164,8 +7166,8 @@ impl Workspace {
             .child(profile.unwrap_or("default").to_string())
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |this, _, window, cx| this.web_profile_menu(id, window, cx)));
-        // ↗: the page in the default browser (the user's logins there), the pane kept. Not a file's.
-        let out = !url.is_empty() && ottospace_core::model::web::file_name(url).is_none();
+        // ↗: the page, or local file, in the default browser (the user's logins there), the pane kept.
+        let out = !url.is_empty();
         let pop_out = div()
             .id(("web-pop-out", id))
             .flex_none()

@@ -354,7 +354,7 @@
     },
     {
       "name": "open_file",
-      "description": "Show the user a workspace file: HTML as a page (keyboard stays theirs), else a viewer.",
+      "description": "Show the user a workspace file: HTML in a web pane (keyboard stays theirs), else a viewer.",
       "inputSchema": {
         "type": "object",
         "properties": {

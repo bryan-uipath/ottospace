@@ -9,6 +9,7 @@ import type {
   ChatPageFoot,
   ChatPageAsk,
   ChatPageCard,
+  ChatPageDispatched,
   ChatPageHead,
   CopyAsk,
   ExplorerShape,
@@ -2039,7 +2040,29 @@ function chatPage(value: unknown, at: string): ChatPage {
     card: orNull(card)(o.card, `${at}.card`),
     ask: orNull(ask)(o.ask, `${at}.ask`),
     menu: orNull(menu)(o.menu, `${at}.menu`),
+    dispatched: orNull(dispatched)(o.dispatched, `${at}.dispatched`),
+    dispatch_note: orNull(dispatchNote)(o.dispatch_note, `${at}.dispatch_note`),
   };
+}
+
+function dispatched(value: unknown, at: string): ChatPageDispatched {
+  const d = fields(value, at);
+  const line = (value: unknown, at: string) => {
+    const l = fields(value, at);
+    return { trust: orNull(str)(l.trust, `${at}.trust`), state: str(l.state, `${at}.state`) };
+  };
+  return {
+    state: str(d.state, `${at}.state`),
+    open: bool(d.open, `${at}.open`),
+    held: bool(d.held, `${at}.held`),
+    outcome: bool(d.outcome, `${at}.outcome`),
+    lines: list(line)(d.lines, `${at}.lines`),
+  };
+}
+
+function dispatchNote(value: unknown, at: string): { undo: string | null } {
+  const n = fields(value, at);
+  return { undo: orNull(str)(n.undo, `${at}.undo`) };
 }
 
 function chatPageHead(value: unknown, at: string): ChatPageHead {
@@ -2482,7 +2505,7 @@ function paletteFeature(value: unknown, at: string): PaletteFeature {
 
 function feature(value: unknown, at: string): Feature {
   if (value === "task_names" || value === "pane_tabs" || value === "task_summaries" || value === "suggested_reply") return value;
-  if (value === "place_box" || value === "side_questions" || value === "whisper" || value === "parakeet" || value === "agents" || value === "later" || value === "cookie_import" || value === "history" || value === "curtain") return value;
+  if (value === "place_box" || value === "side_questions" || value === "whisper" || value === "agents" || value === "later" || value === "cookie_import" || value === "history" || value === "curtain") return value;
   throw wrong(at, "a feature", value);
 }
 
@@ -3723,6 +3746,8 @@ export function snapshot(value: unknown): Snapshot {
           escape: bool(keys.escape, `${at}.keys.escape`),
           enter: bool(keys.enter, `${at}.keys.enter`),
           send: bool(keys.send, `${at}.keys.send`),
+          // Absent from an older build's reply: false.
+          hold: bool(keys.hold ?? false, `${at}.keys.hold`),
         }))(fields(bar.keys, `${at}.keys`)),
         // Absent from an older build's reply: none.
         step: orNull((value, at) => {
