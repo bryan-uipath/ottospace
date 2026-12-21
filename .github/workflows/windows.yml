@@ -1,8 +1,10 @@
 name: Windows
 
 # The crates a Windows worker runs, tested on Windows (remote-workers plan, slices 3 and 4b): the
-# worker's unit and loopback tests, and its window built, run and pictured. Pushes to main and by
-# hand only: a pull request takes no Windows runner. Not part of "main is red" yet.
+# worker's unit and loopback tests, and its window built, run and pictured. Then the worker and its
+# window in release, zipped (the artifact `ottospace-worker-windows`); main's replaces the assets of
+# the `worker-windows-latest` prerelease. Pushes to main and by hand only: a pull request takes no
+# Windows runner. Not part of "main is red" yet.
 on:
   push:
     branches: [main]
@@ -22,7 +24,7 @@ env:
 jobs:
   test:
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       # Fixtures as committed: tests compare their bytes, which CRLF would change.
       - name: Line endings
@@ -45,6 +47,9 @@ jobs:
       # Stop, lease expiry and a worker crash), and the window's.
       - name: Worker tests
         run: cargo test -p ottospace-worker -p ottospace-worker-window --locked --no-fail-fast
+      # The window's clippy: Linux's `check` cannot build it for Windows (GPUI needs Windows' tools).
+      - name: Clippy
+        run: cargo clippy -p ottospace-worker -p ottospace-worker-window --locked -- -D unused
       # The window on the runner's desktop, beside a live worker with a job waiting on an approval
       # (`loopback.rs`'s `window_demo`): a screenshot of it, as an artifact.
       - name: Window
@@ -78,3 +83,62 @@ jobs:
         with:
           name: worker-window
           path: shots
+      # The download (docs/development.md, "The worker on Windows"): both programs side by side,
+      # the window finds the worker beside it. Unsigned.
+      - name: Package
+        shell: pwsh
+        run: |
+          cargo build --release -p ottospace-worker -p ottospace-worker-window --locked
+          New-Item -ItemType Directory -Force dist | Out-Null
+          $zip = "dist/ottospace-worker-windows-x86_64.zip"
+          Compress-Archive -Force -DestinationPath $zip -Path target/release/ottospace-worker.exe, target/release/ottospace-worker-window.exe
+          "$env:GITHUB_SHA" | Out-File -Encoding ascii -NoNewline dist/BUILD-worker-windows
+          $sum = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLower()
+          "$sum  ottospace-worker-windows-x86_64.zip" | Out-File -Encoding ascii dist/SHA256SUMS-worker-windows
+          Get-ChildItem dist | Format-Table Name, Length
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ottospace-worker-windows
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    # Main's build only, after its tests. The only job with a write token; it runs no code from the
+    # repository: it uploads what `test` made.
+    needs: test
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    concurrency:
+      group: publish-worker-windows
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ottospace-worker-windows
+          path: dist
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: worker-windows-latest
+        run: |
+          set -euo pipefail
+          notes="The remote worker for Windows, built from main at $GITHUB_SHA: unzip, run ottospace-worker-window.exe. Unsigned. See docs/development.md (The worker on Windows)."
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            # Only a commit ahead of the published one (or a re-run of it) replaces it.
+            rel="$(gh api "repos/$GITHUB_REPOSITORY/compare/$TAG...$GITHUB_SHA" --jq .status)"
+            if [ "$rel" != ahead ] && [ "$rel" != identical ]; then
+              echo "$GITHUB_SHA is $rel $TAG: not publishing."
+              exit 0
+            fi
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/$TAG" -f sha="$GITHUB_SHA" -F force=true --silent
+            gh release upload "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --prerelease --notes "$notes"
+          else
+            # A prerelease: never "latest", so `osi install stable` does not see it.
+            gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --prerelease --title "Remote worker for Windows (rolling build)" --notes "$notes"
+          fi

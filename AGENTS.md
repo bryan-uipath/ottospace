@@ -590,9 +590,11 @@ Design note: `docs/ai/attention/plan.md`.
 - `.github/workflows/windows.yml`, on pushes to `main` and by hand, on `windows-latest`: `cargo test`
   of the seven pure crates, those a Windows worker runs (`ottospace-agents`' fakes there:
   `tests/fakes/fake.rs`, a native program), and of the worker (its unit and loopback tests; its
-  fake `claude` is `ottospace-worker-fake`) and its window; then the window, beside a live worker,
-  launched and pictured (the artifact `worker-window`). Never on pull requests; not in "main is red"
-  yet.
+  fake `claude` is `ottospace-worker-fake`) and its window, their clippy (`-D unused`); then the
+  window, beside a live worker, launched and pictured (the artifact `worker-window`); then both in
+  release, zipped (`ottospace-worker-windows`), which a run on `main` publishes as the
+  `worker-windows-latest` prerelease's assets (its `publish` job, the only one with a write token).
+  Never on pull requests; not in "main is red" yet.
 - `.github/workflows/app-windows.yml`, by hand only: `cargo e2e-apps` once, or one test repeated
   (`repeat`, `test`), on a hosted runner, whose image grants bash Accessibility and Screen Recording.
   Prefer it, or `pr-e2e-apps`, to a local run, which takes the keyboard.
