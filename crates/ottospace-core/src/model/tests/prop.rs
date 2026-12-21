@@ -6228,12 +6228,14 @@ impl Run {
         }
         // Pinned, no client or timer moves the panes by opening or closing the sidebar, a section or
         // the transcript (swapping one for another moves none); a restore may, and a section gone
-        // (its flag off, no feed) closes it, as tabs in panes turned off takes the transcript to the drawer.
+        // (its flag off, no feed) closes it, as tabs in panes turned off takes the transcript to the drawer
+        // (and turned on, from it).
         let gone = section_was.is_some_and(|section| !m.sections().contains(&section));
         let open_was = sidebar_was || transcript_was;
         if origin != Origin::User && !m.restores_pinned(&action) && pinned_was && m.sidebar_pinned && !gone {
             ensure!(
-                open_was == m.on_left.is_some() || (transcript_was && tabs_were != m.tools_left()),
+                open_was == m.on_left.is_some()
+                    || ((transcript_was || m.transcript_left()) && tabs_were != m.tools_left()),
                 "{action:?} from {origin:?} opened or closed the pinned sidebar"
             );
         }
@@ -14754,6 +14756,30 @@ fn seed_791_a_routed_failure_is_told() {
         Action::AskBarSubmit { text: "tile slack and zoom".into() }.sent_by(Origin::User),
         Action::SayToggle { id: "d".into(), at: 60000 }.sent_by(Origin::User),
         Action::AskBarRouted { id: 1, answer: Err("it took too long".into()) }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// Pinned, the transcript in the drawer: tabs in panes turned on takes it to the left rail, as
+/// turned off takes it back. The check allowed only the way back (the lander, on #1149).
+#[test]
+fn tabs_in_panes_turned_on_takes_the_transcript_beside_the_pinned_panes() {
+    replay(&[
+        Action::ListenFixture.sent_by(Origin::System),
+        Action::Adopt { kind: Kind::Empty, beside: None, seen: None }.into(),
+        Action::TalkToggle.into(),
+        Action::SidebarPin.into(),
+        set_features(&[
+            "pane_tabs",
+            "side_questions",
+            "remote",
+            "cookie_import",
+            "ask",
+            "history",
+            "native_editing",
+            "web_devtools",
+        ])
+        .sent_by(Origin::System),
     ])
     .unwrap();
 }
