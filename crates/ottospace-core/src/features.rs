@@ -43,10 +43,11 @@ pub enum Feature {
     Workers,
     GhostCursor,
     ChangeDots,
+    WarmTarget,
 }
 
 /// Every flag, in the order the docs and the palette list them.
-pub const ALL: [Feature; 14] = [
+pub const ALL: [Feature; 15] = [
     Feature::PaneTabs,
     Feature::SideQuestions,
     Feature::Whisper,
@@ -61,6 +62,7 @@ pub const ALL: [Feature; 14] = [
     Feature::Workers,
     Feature::GhostCursor,
     Feature::ChangeDots,
+    Feature::WarmTarget,
 ];
 
 /// Flags whose feature is stable now or removed (`REMOVED`): a setting of one is ignored, with a warning.
@@ -133,6 +135,7 @@ impl Feature {
             Feature::Workers => "workers",
             Feature::GhostCursor => "ghost_cursor",
             Feature::ChangeDots => "change_dots",
+            Feature::WarmTarget => "warm_target",
         }
     }
 
@@ -150,7 +153,8 @@ impl Feature {
             | Feature::Editor
             | Feature::Workers
             | Feature::GhostCursor
-            | Feature::ChangeDots => Stage::Experimental,
+            | Feature::ChangeDots
+            | Feature::WarmTarget => Stage::Experimental,
             Feature::PaneTabs => Stage::Preview,
         }
     }
@@ -177,6 +181,7 @@ impl Feature {
             Feature::Workers => "Remote workers",
             Feature::GhostCursor => "Ghost cursor",
             Feature::ChangeDots => "Change dots in the city",
+            Feature::WarmTarget => "Warm Cargo target in new worktrees",
         }
     }
 
@@ -230,6 +235,9 @@ impl Feature {
             Feature::ChangeDots => {
                 "In a review's code city, a changed file too small to see, or in a closed folder, is a dot at its own footprint, the same at every zoom; large enough, its building shows it at its base, its footprint glowing. Off: a closed folder glows whole for the change under it"
             }
+            Feature::WarmTarget => {
+                "A new worktree of a Rust repository starts with its checkout's `target/`, cloned copy-on-write, so its first build reuses the dependencies built there and stores them once. Skipped while a build runs in that checkout (design: docs/ai/warm-target.md)"
+            }
         }
     }
 
@@ -254,6 +262,7 @@ impl Feature {
             Feature::Workers => "feature off: workers",
             Feature::GhostCursor => "feature off: ghost_cursor",
             Feature::ChangeDots => "feature off: change_dots",
+            Feature::WarmTarget => "feature off: warm_target",
         }
     }
 }
@@ -387,6 +396,7 @@ mod tests {
             Feature::Workers,
             Feature::GhostCursor,
             Feature::ChangeDots,
+            Feature::WarmTarget,
         ];
         assert_eq!(Features::default(), Features::all().only(|f| !experimental.contains(&f)), "the previews today");
     }
@@ -414,7 +424,8 @@ mod tests {
                 Feature::Editor,
                 Feature::Workers,
                 Feature::GhostCursor,
-                Feature::ChangeDots
+                Feature::ChangeDots,
+                Feature::WarmTarget
             ])
         );
         assert_eq!(
@@ -432,10 +443,11 @@ mod tests {
                 .with(Feature::Editor, true)
                 .with(Feature::Workers, true)
                 .with(Feature::GhostCursor, true)
-                .with(Feature::ChangeDots, true),
+                .with(Feature::ChangeDots, true)
+                .with(Feature::WarmTarget, true),
             Features::all()
         );
-        let list = " change_dots,ghost_cursor,workers,editor,web_devtools,native_editing,ask,cookie_import,awake,desktop_tools,remote,whisper,side_questions,pane_tabs ";
+        let list = " warm_target,change_dots,ghost_cursor,workers,editor,web_devtools,native_editing,ask,cookie_import,awake,desktop_tools,remote,whisper,side_questions,pane_tabs ";
         assert_eq!(Features::parse_list(list).unwrap(), Features::all());
         assert_eq!(Features::parse_list("").unwrap(), Features(Vec::new()));
         assert_eq!(Features::parse_list("code_city,place_box,whisper").unwrap(), Features(vec![Feature::Whisper]));
@@ -486,7 +498,8 @@ mod tests {
                     ("editor", false),
                     ("workers", false),
                     ("ghost_cursor", false),
-                    ("change_dots", false)
+                    ("change_dots", false),
+                    ("warm_target", false)
                 ]
             );
             assert_eq!(m.palette.as_ref().map(|p| p.matches()), Some(Vec::new()), "flags, not commands");
@@ -511,7 +524,7 @@ mod tests {
         assert_eq!(wrong("whisper", &yes), None);
         assert_eq!(
             wrong("bookmarks", &yes).unwrap(),
-            "\"bookmarks\" is not a feature: the features are pane_tabs, side_questions, whisper, remote, desktop_tools, awake, cookie_import, ask, native_editing, web_devtools, editor, workers, ghost_cursor, change_dots"
+            "\"bookmarks\" is not a feature: the features are pane_tabs, side_questions, whisper, remote, desktop_tools, awake, cookie_import, ask, native_editing, web_devtools, editor, workers, ghost_cursor, change_dots, warm_target"
         );
         assert_eq!(wrong("whisper", &serde_json::json!("on")).unwrap(), "\"whisper\" must be true or false");
         assert!(retired("tabs", &["tabs"]).unwrap().contains("stable now") && retired("routines", RETIRED).is_some());

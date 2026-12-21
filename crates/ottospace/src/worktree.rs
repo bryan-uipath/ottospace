@@ -13,6 +13,8 @@ use std::{fs, io};
 
 use ottospace_core::repos::git_said;
 
+use crate::warm_target::Warm;
+
 /// How long git may take: a checkout of a large repository.
 const TIMEOUT: Duration = Duration::from_secs(120);
 /// The most of git's output read.
@@ -35,6 +37,8 @@ pub struct Made {
 /// `fresh`: a new task's, on a branch no local or remote ref has (else nothing is made).
 /// `restore`: a done task's, added back where it was (`add`).
 /// `root` `None`: not `worktrees_dir`, nothing is made.
+/// `warm`: its `target/` cloned from the checkout at `repo` (`warm_target`).
+#[allow(clippy::too_many_arguments)] // reason: one effect's fields, and where its end goes
 pub fn start(
     repo: String,
     branch: String,
@@ -42,13 +46,19 @@ pub fn start(
     root: Option<String>,
     fresh: bool,
     restore: bool,
+    warm: bool,
     done: mpsc::Sender<Made>,
 ) {
     std::thread::spawn(move || {
+        // Held from before the checkout until its `target/` is cloned.
+        let warm = warm.then(|| Warm::hold(Path::new(&repo))).flatten();
         let made = match &root {
             Some(root) => add(Path::new(&repo), &branch, Path::new(&path), Path::new(root), fresh, restore),
             None => Err(format!("{path} is not inside worktrees_dir")),
         };
+        if let (Some(warm), Ok(target)) = (warm, &made) {
+            warm.clone_into(target);
+        }
         let taken = fresh && made.as_ref().is_err_and(|why| *why == taken_said(&branch));
         let result = made.map(|target| target.to_string_lossy().into_owned());
         let _ = done.send(Made { repo, asked: path, fresh, taken, result });
@@ -315,7 +325,7 @@ pub(crate) fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
 
 /// Runs `git -C <repo> <args>`: no prompt, no environment that points it at another repository.
 /// Whether it succeeded, and what it said.
-fn git<S: AsRef<OsStr>>(repo: &Path, args: &[S]) -> Result<(bool, String), String> {
+pub(crate) fn git<S: AsRef<OsStr>>(repo: &Path, args: &[S]) -> Result<(bool, String), String> {
     let mut command = crate::child::git(repo);
     command.args(args);
     let said = crate::child::run(command, TIMEOUT, MAX_OUTPUT)?;

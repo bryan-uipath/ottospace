@@ -2687,6 +2687,15 @@ fn a_repository_folds_and_the_users_plus_makes_a_worktree_there() {
     git(&app, &["init", "-q", "-b", "main"]);
     git(&app, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "one"]);
     git(&app, &["branch", "feat/map"]);
+    // On `main`, a Rust project that was built: a worktree from it starts with its `target/`.
+    std::fs::write(app.join("Cargo.toml"), "").unwrap();
+    std::fs::write(app.join(".gitignore"), "/target/\n").unwrap();
+    git(&app, &["add", "."]);
+    git(&app, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "two"]);
+    std::fs::create_dir_all(app.join("target/debug")).unwrap();
+    for (file, text) in [(".rustc_info.json", "{}"), ("debug/.cargo-lock", ""), ("debug/lib.rlib", "built")] {
+        std::fs::write(app.join("target").join(file), text).unwrap();
+    }
     fake_repo(&root.join("repos/web"));
     let root = root.canonicalize().unwrap();
     let app = root.join("repos/app").to_string_lossy().into_owned();
@@ -2696,7 +2705,12 @@ fn a_repository_folds_and_the_users_plus_makes_a_worktree_there() {
     // New worktrees go in `<home>/worktrees/<repo>/<branch>`; git reads none of the user's settings.
     let otto = Otto::launch_with(
         "worktrees",
-        &[("OTTOSPACE_HOME", home.to_str().unwrap()), ("GIT_CONFIG_GLOBAL", "/dev/null"), ("GIT_CONFIG_NOSYSTEM", "1")],
+        &[
+            ("OTTOSPACE_HOME", home.to_str().unwrap()),
+            ("OTTOSPACE_FEATURES", "warm_target"),
+            ("GIT_CONFIG_GLOBAL", "/dev/null"),
+            ("GIT_CONFIG_NOSYSTEM", "1"),
+        ],
     );
     let worktree =
         |name: &str| home.canonicalize().unwrap().join("worktrees/app").join(name).to_string_lossy().into_owned();
@@ -2774,12 +2788,15 @@ fn a_repository_folds_and_the_users_plus_makes_a_worktree_there() {
     let reply = otto.wait_for("the new worktree", made(worktree("fix-zoom")));
     let listed = reply["state"]["repos"][0]["worktrees"].as_array().unwrap().clone();
     assert!(listed.iter().any(|w| w["branch"] == "fix/zoom" && w["name"] == "fix-zoom"), "{listed:?}");
+    let built = |name: &str| std::fs::read_to_string(Path::new(&worktree(name)).join("target/debug/lib.rlib")).ok();
+    assert_eq!(built("fix-zoom").as_deref(), Some("built"), "its target/ is not a clone");
     // A branch there is: checked out, not made again.
     open_field();
     otto.user_key("f e a t / m a p enter");
     let reply = otto.wait_for("the worktree on feat/map", made(worktree("feat-map")));
     let listed = reply["state"]["repos"][0]["worktrees"].as_array().unwrap().clone();
     assert!(listed.iter().any(|w| w["branch"] == "feat/map"), "{listed:?}");
+    assert_eq!(built("feat-map"), None, "a branch with no Cargo.toml has a target/");
 
     // A name git does not take is said, and the field stays to fix it.
     open_field();
