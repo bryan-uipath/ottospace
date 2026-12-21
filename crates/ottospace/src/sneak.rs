@@ -374,6 +374,17 @@ impl Workspace {
             ("machines", "add" | "again") => Some(Action::MachinesPair),
             ("machines", "pair") => Some(Action::MachinesPairConfirm),
             ("machines", "cancel" | "reject" | "close") => Some(Action::MachinesPairCancel),
+            ("machines", "copy" | "copy-pair") => {
+                if let Some(addr) = self.workers.reach(&self.model.workers_reach).first() {
+                    self.copy_text(addr.to_string(), None, ottospace_core::clip::Verb::Copied, cx);
+                }
+                return;
+            }
+            ("machines", net) if net.starts_with("net:") => {
+                let interface = net.trim_start_matches("net:").to_string();
+                let on = !self.model.workers_reach.interfaces.contains(&interface);
+                Some(Action::MachinesReach { interface, on })
+            }
             ("machine" | "machine-remove", _) => {
                 let worker = number.and_then(|at| self.model.workers.get(at as usize)).map(|w| w.id);
                 worker.map(|worker| match kind {

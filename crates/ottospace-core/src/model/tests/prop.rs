@@ -1924,6 +1924,7 @@ const MAKERS: &[Make] = &[
     |_| Action::MachinesPairConfirm,
     |_| Action::MachinesPairCancel,
     |g| Action::MachineOpen { worker: g.worker_id() },
+    |g| Action::MachinesReach { interface: g.rng.pick(&["en0", "utun4", "en 0"]).into(), on: g.rng.coin() },
     |g| Action::WorkersRestore { workers: (0..g.rng.below(3)).map(|_| g.worker()).collect() },
     |g| Action::TaskMachine { task: g.task(), machine: g.rng.coin().then(|| g.worker_id()) },
     |g| {
@@ -8796,6 +8797,14 @@ impl Run {
                     ensure!(
                         user && matches!(action, Action::ComposePen) && m.compose_pen,
                         "{origin:?}'s {action:?} started the pen"
+                    )
+                }
+                // Only the user's check of a network writes the interfaces, one changed from those held.
+                Effect::SaveWorkersInterfaces { interfaces } => {
+                    let one = interfaces.len().abs_diff(m.workers_reach.interfaces.len()) == 1;
+                    ensure!(
+                        user && matches!(action, Action::MachinesReach { .. }) && one,
+                        "{origin:?}'s {action:?} wrote workers.interfaces {interfaces:?}"
                     )
                 }
                 Effect::SaveDefaultAgent { agent } => {

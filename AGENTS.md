@@ -170,6 +170,9 @@ Design note: `docs/ai/attention/plan.md`.
   bytes) is the Mac's load the status bar says, read only under `OTTOSPACE_E2E`; a
   test run that names none says none, and never samples the real Mac. The state's `status_bar.usage`
   (its `text` and `rect`) is null while none shows.
+- `OTTOSPACE_INTERFACES` (made-up JSON: `[{"name":"en0","ip":"192.0.2.10","kind":"Wi-Fi"}]`) are the
+  network interfaces the Machines pane lists and workers' listener binds, read only under
+  `OTTOSPACE_E2E`; a test run that names none has none (loopback alone), and never reads the Mac's.
 - `OTTOSPACE_POWER` (`{"source":"battery","level":15}`, else the adapter; `level`, the battery's charge in
   percent, optional) is what powers the Mac for Stay awake and the Curtain's battery floor,
   read only under `OTTOSPACE_E2E`; a test run never reads the real power source and holds no power

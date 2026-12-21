@@ -174,7 +174,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
     projects_bar: { on: false, rows: [] },
     routines_bar: { on: false, paused: false, rows: [] },
     skills_bar: { on: false, workspace: false, rows: [] },
-    machines: { listening: false, pairing: null, typed: 0, workers: [] },
+    machines: { listening: false, pairing: null, typed: 0, networks: [{ name: "en0", kind: "Wi-Fi", up: true, on: false }], reachable: false, workers: [] },
     history_bar: { on: false, rows: [] },
     history_usage: null,
     agents_bar: { rows: [] },
