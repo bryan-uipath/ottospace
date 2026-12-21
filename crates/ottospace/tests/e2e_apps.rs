@@ -3305,3 +3305,38 @@ fn a_killed_ottospace_has_its_guardian_turn_off_the_accessibility_mode_it_turned
     wait_for("the record to be cleared", || (record() == "[]").then_some(()));
     let _ = std::fs::remove_dir_all(&home);
 }
+
+/// Desktop tools: an agent's `window_place` moves a real canary window (in no pane) to a rect of
+/// its display's `visible` area, clamped to it, and `layout_undo` puts it back where it was.
+#[test]
+#[ignore = "moves real windows of the canary app; run with `cargo e2e-apps`"]
+fn an_agent_places_a_real_window_and_undo_puts_it_back() {
+    let canary = Proc::launch(env!("CARGO_BIN_EXE_ottospace-canary"), "canary-place", "CANARY_SOCKET", &[]);
+    // Each canary window's frame, as Accessibility has it.
+    let frames = || -> Vec<[f64; 4]> {
+        let windows = canary.call(json!({"cmd": "state"}))["windows"].as_array().cloned().unwrap_or_default();
+        windows.iter().filter_map(|w| rect(&w["frame"])).collect()
+    };
+    wait_for("the canary window", || frames().first().copied());
+    // A second one: whichever is in front, the other is one the user is not in.
+    canary.call(json!({"cmd": "open_window"}));
+    wait_for("two canary windows", || (frames().len() == 2).then_some(()));
+    let otto = otto_for(&canary, "otto-place", &[("OTTOSPACE_FEATURES", "desktop_tools")]);
+    let listed = wait_for("the canary's windows listed", || {
+        let windows = otto.call(json!({"cmd": "windows"}))["windows"].as_array().cloned().unwrap_or_default();
+        windows.into_iter().filter(|w| w["front"] == json!(false)).last().filter(|w| w["display"].is_u64())
+    });
+    let at = |v: &Value| [v["x"].as_f64(), v["y"].as_f64(), v["w"].as_f64(), v["h"].as_f64()].map(Option::unwrap);
+    let was = at(&listed["frame"]);
+    let displays = otto.call(json!({"cmd": "displays"}));
+    let visible = at(&displays["displays"][listed["display"].as_u64().unwrap() as usize]["visible"]);
+    let has = |want: [f64; 4]| frames().iter().any(|f| (0..4).all(|i| close(f[i], want[i])));
+    // Too tall: as tall as the area, at its top.
+    let placed = otto.call(json!({"cmd": "window_place", "window": listed["id"], "rect": [40, 30, 520, 99999]}));
+    let to = [visible[0] + 40.0, visible[1], 520.0, visible[3]];
+    assert_eq!(at(&placed["moves"][0]["frame"]), to, "{placed}");
+    wait_or("the canary window moved", || format!("{:?}", frames()), || has(to).then_some(()));
+    let undone = otto.call(json!({"cmd": "layout_undo"}));
+    assert_eq!(at(&undone["moves"][0]["frame"]), was, "{undone}");
+    wait_or("the canary window back", || format!("{:?}", frames()), || has(was).then_some(()));
+}

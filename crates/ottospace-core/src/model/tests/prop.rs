@@ -283,7 +283,12 @@ impl Gen<'_> {
         let mut displays: Vec<Display> = Vec::new();
         for (uid, x) in pool {
             if displays.len() < n && (uid == "d1" || uid == "d2" || self.rng.coin()) {
-                displays.push(Display { uid: uid.into(), frame: Frame::new(x, 0., 1728., 1117.), scale: 2. });
+                displays.push(Display {
+                    uid: uid.into(),
+                    frame: Frame::new(x, 0., 1728., 1117.),
+                    scale: 2.,
+                    visible: None,
+                });
             }
         }
         let main = match self.rng.below(4) {
@@ -329,7 +334,15 @@ impl Gen<'_> {
     }
 
     fn region(&mut self) -> Region {
-        self.rng.pick(&[Region::Left, Region::Right, Region::Full])
+        // A rect: one that fits, one clamped, one with no size.
+        self.rng.pick(&[
+            Region::Left,
+            Region::Right,
+            Region::Full,
+            Region::Rect(Frame::new(40., 30., 640., 480.)),
+            Region::Rect(Frame::new(-50., 9000., 5000., 300.)),
+            Region::Rect(Frame::new(0., 0., 0., 480.)),
+        ])
     }
 
     fn tab_id(&mut self) -> u32 {
@@ -13116,8 +13129,18 @@ fn seed_3397_a_clients_adopt_adds_nothing_to_a_closing_workspace() {
         Action::SpaceHide { index: None }.sent_by(Origin::User),
         Action::SetDisplays {
             displays: vec![
-                Display { uid: "d1".into(), frame: Frame { x: 0.0, y: 0.0, w: 1728.0, h: 1117.0 }, scale: 2.0 },
-                Display { uid: "d2".into(), frame: Frame { x: 1728.0, y: 0.0, w: 1728.0, h: 1117.0 }, scale: 2.0 },
+                Display {
+                    uid: "d1".into(),
+                    frame: Frame { x: 0.0, y: 0.0, w: 1728.0, h: 1117.0 },
+                    scale: 2.0,
+                    visible: None,
+                },
+                Display {
+                    uid: "d2".into(),
+                    frame: Frame { x: 1728.0, y: 0.0, w: 1728.0, h: 1117.0 },
+                    scale: 2.0,
+                    visible: None,
+                },
             ],
             main: Some("d1".into()),
         }
