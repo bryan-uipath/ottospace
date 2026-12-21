@@ -1545,6 +1545,21 @@ pub enum Action {
         task: TaskId,
         machine: Option<crate::workers::WorkerId>,
     },
+    /// The user's *Pair a worker…*: the code field opens (the code itself is the shell's alone).
+    /// A pairing under way ends.
+    MachinesPair,
+    /// How the pairing goes (`workers::PairStep`). The shell's alone.
+    MachinesPairing {
+        step: crate::workers::PairStep,
+    },
+    /// The user's Pair, once the worker's user allowed: the shell writes its pin.
+    MachinesPairConfirm,
+    /// The user's Cancel or Reject: the pairing ends, its code burned.
+    MachinesPairCancel,
+    /// The paired workers as the shell keeps them, read at start. The shell's alone.
+    WorkersRestore {
+        workers: Vec<crate::workers::Worker>,
+    },
     /// Open the new-task box, with `text` already in it (an agent's draft for the user to edit).
     OpenCompose {
         text: String,
@@ -4200,6 +4215,11 @@ impl Action {
             | Action::WorkerSaid { .. }
             | Action::WorkerLost { .. }
             | Action::TaskMachine { .. }
+            | Action::MachinesPair
+            | Action::MachinesPairing { .. }
+            | Action::MachinesPairConfirm
+            | Action::MachinesPairCancel
+            | Action::WorkersRestore { .. }
             | Action::ActStarted { .. }
             | Action::ActEnded { .. } => false,
             | Action::SetAgents { .. }
@@ -4515,7 +4535,12 @@ impl Action {
             | Action::WorkerRemove { .. }
             | Action::WorkerSaid { .. }
             | Action::WorkerLost { .. }
-            | Action::TaskMachine { .. } => Some(Feature::Workers),
+            | Action::TaskMachine { .. }
+            | Action::MachinesPair
+            | Action::MachinesPairing { .. }
+            | Action::MachinesPairConfirm
+            | Action::MachinesPairCancel
+            | Action::WorkersRestore { .. } => Some(Feature::Workers),
             Action::ActStarted { .. } | Action::ActEnded { .. } => Some(Feature::GhostCursor),
             Action::RemoteAnswer { .. }
             | Action::RemoteInput { .. }
@@ -5188,6 +5213,12 @@ pub struct Card {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Effect {
     Opened(PaneId),
+    /// The user pressed Pair (`Action::MachinesPairConfirm`): send the worker the confirm.
+    WorkerPairConfirm,
+    /// The user ended the pairing: reject it and burn its code.
+    WorkerPairCancel,
+    /// The user removed a worker: forget its pin, and revoke it at its next connection.
+    WorkerForget(crate::workers::WorkerId),
     /// City pane `0` just opened beside a new task's conversation (`city_beside_task`): its camera
     /// glides in from where the city stood across the workspace. Draw-only; none under Reduce Motion.
     CityGlide(PaneId),
@@ -6476,6 +6507,9 @@ pub struct Model {
     /// The paired workers (`workers` flag), in pairing order.
     #[serde(skip)]
     pub workers: Vec<crate::workers::Worker>,
+    /// The Machines pane's pairing under way, if any.
+    #[serde(skip)]
+    pub pairing: Option<crate::workers::Pairing>,
     /// Each pane's last act, replayed by the ghost cursor (`ghost_cursor`).
     #[serde(skip)]
     pub acts: std::collections::BTreeMap<PaneId, crate::act::Act>,
@@ -6938,6 +6972,7 @@ impl Default for Model {
             clone: None,
             cookie_import: None,
             workers: Vec::new(),
+            pairing: None,
             acts: std::collections::BTreeMap::new(),
             cookie_import_asks: 0,
             cloning: None,
@@ -11320,7 +11355,12 @@ impl Model {
             | Action::WorkerRemove { .. }
             | Action::WorkerSaid { .. }
             | Action::WorkerLost { .. }
-            | Action::TaskMachine { .. }) => self.worker_act(action),
+            | Action::TaskMachine { .. }
+            | Action::MachinesPair
+            | Action::MachinesPairing { .. }
+            | Action::MachinesPairConfirm
+            | Action::MachinesPairCancel
+            | Action::WorkersRestore { .. }) => self.worker_act(action, effects),
             action @ (Action::ActStarted { .. } | Action::ActEnded { .. }) => self.act_act(action),
             // Only the instance that runs routines (it holds their folder) pauses them.
             Action::RoutinesPause { on, now } => {
@@ -11498,6 +11538,10 @@ impl Model {
     fn set_features(&mut self, features: Features, effects: &mut Vec<Effect>) {
         let editor = self.features.on(Feature::Editor);
         self.features = features;
+        if !self.features.on(Feature::Workers) {
+            self.end_pairing(effects);
+            self.pairing = None;
+        }
         if !editor && self.features.on(Feature::Editor) {
             self.editor_on(effects);
         }
@@ -16782,6 +16826,11 @@ mod tests {
         Action::WorkerSaid { .. },
         Action::WorkerLost { .. },
         Action::TaskMachine { .. },
+        Action::MachinesPair,
+        Action::MachinesPairing { .. },
+        Action::MachinesPairConfirm,
+        Action::MachinesPairCancel,
+        Action::WorkersRestore { .. },
         Action::ActStarted { .. },
         Action::ActEnded { .. },
         Action::RoutineArmsChanged,
@@ -17443,6 +17492,11 @@ mod tests {
             },
             Action::WorkerLost { worker: crate::workers::WorkerId(1), at: 0 },
             Action::TaskMachine { task: 1, machine: None },
+            Action::MachinesPair,
+            Action::MachinesPairing { step: crate::workers::PairStep::Allowed },
+            Action::MachinesPairConfirm,
+            Action::MachinesPairCancel,
+            Action::WorkersRestore { workers: vec![sample_worker()] },
             Action::ActStarted {
                 pane: 1,
                 act: 1,

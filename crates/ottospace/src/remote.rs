@@ -117,7 +117,7 @@ fn addresses(remote: &settings::Remote) -> Vec<SocketAddr> {
 }
 
 /// Every up interface's IPv4 addresses, by name (`getifaddrs`).
-fn interface_ips() -> Vec<(String, Ipv4Addr)> {
+pub(crate) fn interface_ips() -> Vec<(String, Ipv4Addr)> {
     let mut found = Vec::new();
     let mut first: *mut libc::ifaddrs = std::ptr::null_mut();
     // SAFETY: getifaddrs fills `first` with a list freed below; each entry is read before then.

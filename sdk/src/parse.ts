@@ -213,6 +213,8 @@ import type {
   ProjectRow,
   RoutinesBar,
   SkillsBar,
+  Machines,
+  MachineRow,
   HistoryBar,
   HistoryUsage,
   HistoryRow,
@@ -2289,6 +2291,27 @@ function routineRow(value: unknown, at: string): RoutineRow {
   };
 }
 
+const PAIRING_STEPS = ["code", "mistyped", "waiting", "compare", "allowed", "confirmed", "failed"] as const;
+const MACHINE_STATES = ["online", "busy", "reconnecting", "offline"] as const;
+
+function machines(value: unknown, at: string): Machines {
+  const o = fields(value, at);
+  return {
+    listening: bool(o.listening, `${at}.listening`),
+    pairing: orNull(oneOf(PAIRING_STEPS, "a pairing step"))(o.pairing, `${at}.pairing`),
+    typed: num(o.typed, `${at}.typed`),
+    workers: list(machineRow)(o.workers, `${at}.workers`),
+  };
+}
+
+function machineRow(value: unknown, at: string): MachineRow {
+  const o = fields(value, at);
+  return {
+    name: str(o.name, `${at}.name`),
+    state: oneOf(MACHINE_STATES, "a worker's state")(o.state, `${at}.state`),
+  };
+}
+
 function skillsBar(value: unknown, at: string): SkillsBar {
   const o = fields(value, at);
   return {
@@ -3718,6 +3741,7 @@ export function snapshot(value: unknown): Snapshot {
     projects_bar: projectsBar(o.projects_bar, "projects_bar"),
     routines_bar: routinesBar(o.routines_bar, "routines_bar"),
     skills_bar: skillsBar(o.skills_bar, "skills_bar"),
+    machines: machines(o.machines, "machines"),
     history_bar: historyBar(o.history_bar, "history_bar"),
     history_usage: orNull(historyUsage)(o.history_usage, "history_usage"),
     agents_bar: agentsBar(o.agents_bar, "agents_bar"),

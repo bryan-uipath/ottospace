@@ -497,6 +497,19 @@ impl Gen<'_> {
     }
 
     /// A worker to pair: its name a plain one or any text, its id a paired one's now and then.
+    fn pair_step(&mut self) -> crate::workers::PairStep {
+        use crate::workers::{PairStep, Peer};
+        let peer = Peer { name: "atlas".into(), os: Os::Windows, arch: "x86_64".into(), policy: Vec::new() };
+        match self.rng.below(6) {
+            0 => PairStep::Waiting { closes: self.time() },
+            1 => PairStep::Mistyped { why: "typo".into() },
+            2 => PairStep::Compare { peer, digits: "123456".into() },
+            3 => PairStep::Allowed,
+            4 => PairStep::Paired { worker: self.worker() },
+            _ => PairStep::Failed { why: "gone".into() },
+        }
+    }
+
     fn worker(&mut self) -> Worker {
         let link = if self.rng.coin() { WorkerLink::Up } else { WorkerLink::Lost { since: self.time() } };
         let (id, name, os) = (self.worker_id(), self.name(&["atlas", "mini", "Atlas"]), self.os());
@@ -1904,6 +1917,11 @@ const MAKERS: &[Make] = &[
     |g| Action::WorkerRemove { worker: g.worker_id() },
     |g| Action::WorkerSaid { worker: g.worker_id(), said: g.said() },
     |g| Action::WorkerLost { worker: g.worker_id(), at: g.time() },
+    |_| Action::MachinesPair,
+    |g| Action::MachinesPairing { step: g.pair_step() },
+    |_| Action::MachinesPairConfirm,
+    |_| Action::MachinesPairCancel,
+    |g| Action::WorkersRestore { workers: (0..g.rng.below(3)).map(|_| g.worker()).collect() },
     |g| Action::TaskMachine { task: g.task(), machine: g.rng.coin().then(|| g.worker_id()) },
     |g| {
         let named: Vec<Option<String>> = g.m.tasks.list.iter().map(|t| t.project.clone()).collect();
@@ -7674,6 +7692,18 @@ impl Run {
         // The effects: each names what is there, and after them the shell holds what the model does.
         for effect in &effects {
             match effect {
+                // A pairing's confirm, end, or a worker forgotten: the user's own act, or the flag off.
+                Effect::WorkerPairConfirm => {
+                    ensure!(origin == Origin::User, "{origin:?}'s {action:?} confirmed a pairing");
+                }
+                Effect::WorkerPairCancel => {
+                    let flag = matches!(action, Action::SetFeatures { .. });
+                    ensure!(origin == Origin::User || flag, "{origin:?}'s {action:?} ended a pairing");
+                }
+                Effect::WorkerForget(worker) => {
+                    let removed = matches!(action, Action::WorkerRemove { worker: w } if w == *worker);
+                    ensure!(origin == Origin::User && removed, "{origin:?}'s {action:?} forgot {worker:?}");
+                }
                 // Streams open for the transcript just started, close for one that was on.
                 Effect::ListenOpen { id, .. } => {
                     let on = m.listen.on.as_ref().map(|on| &on.id);
