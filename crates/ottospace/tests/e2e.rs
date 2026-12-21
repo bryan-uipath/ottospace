@@ -31760,13 +31760,14 @@ fn the_machines_pane_pairs_a_real_worker_by_its_code_then_it_connects_and_is_rem
 
 /// A task tagged `%atlas` runs on that paired worker (the real `ottospace-worker` over loopback,
 /// the fake `claude` on its `PATH`): its `Start` names the folder by its alias, never a path; the
-/// worker runs it and its reply shows in the conversation here.
+/// worker runs it and its reply shows in the conversation here, drawn natively whatever the
+/// conversation view (it has no terminal here).
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_task_tagged_for_a_paired_worker_runs_there_and_its_reply_shows_here() {
     use std::process::Stdio;
     let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-    let settings = json!({"features": {"workers": true}, "workers": {"port": port}, "conversation_view": "native"});
+    let settings = json!({"features": {"workers": true}, "workers": {"port": port}, "conversation_view": "terminal"});
     let home = user_folder("machines-task", &settings.to_string());
     let otto = Otto::launch_with("machines-task", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
     // The worker's own folder: its home, the granted `app`, the fake's record and fixtures.
