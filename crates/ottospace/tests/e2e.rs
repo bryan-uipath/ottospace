@@ -26408,6 +26408,36 @@ fn reduce_motion_has_no_editor_frames() {
     assert_eq!(editor_rest(&otto), 0);
 }
 
+/// Slow springs in `developer` (`editor`): ⌘↓ still glides 600 ms on, where the defaults have
+/// landed, then lands where the model put it.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn tuned_springs_reach_the_glide() {
+    let dir = support::temp(&format!("ottospace-e2e-editor-springs-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("long.rs");
+    std::fs::write(&file, numbered(3000, true)).unwrap();
+    let slow = json!({"editor_caret_spring": 5, "editor_view_spring": 5, "editor_trail_spring": 5});
+    let settings = json!({"restore_layout": false, "developer": slow});
+    std::fs::write(dir.join("settings.json"), settings.to_string()).unwrap();
+    let env = [("OTTOSPACE_FEATURES", "editor"), ("OTTOSPACE_HOME", dir.to_str().unwrap())];
+    let otto = Otto::launch_with("editor-springs", &env);
+    otto.call(json!({"cmd": "split"}));
+    otto.call(json!({"cmd": "open_file", "path": file.to_str().unwrap()}));
+    viewer_read(&otto, 2, 3000);
+    otto.wait_for("the caret drawn", |o| o.drawn()["viewers"]["2"]["caret_rect"].is_array().then_some(()));
+    let before = editor_frames(&otto);
+    otto.user_key("cmd-down");
+    std::thread::sleep(Duration::from_millis(600));
+    let v = otto.drawn()["viewers"]["2"].clone();
+    assert_ne!(rect(&v["caret_rect"]), rect(&v["drawn_caret_rect"]), "still gliding at 600 ms");
+    otto.wait_for("landed", |o| {
+        let v = o.drawn()["viewers"]["2"].clone();
+        (rect(&v["caret_rect"]) == rect(&v["drawn_caret_rect"])).then_some(())
+    });
+    assert!(editor_rest(&otto) > before + 36, "frames all the way");
+}
+
 /// The caret at a long line's end, then its pane narrowed by a split (`editor`): the view follows
 /// it sideways again, the caret whole in the narrower lines.
 #[test]

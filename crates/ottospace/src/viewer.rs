@@ -849,8 +849,9 @@ impl Workspace {
                 if m.set.get() != Some(drawn) {
                     glide.snap(drawn);
                 }
-                let zeta = glide::damping((to - drawn).abs(), NEAR, height);
-                glide.aim(to, crate::loop_ms(), height, glide::SCROLL, zeta);
+                let springs = crate::config::live().developer.springs();
+                let zeta = springs.damping((to - drawn).abs(), NEAR, height);
+                glide.aim(to, crate::loop_ms(), height, springs.scroll, zeta);
                 m.top.set(glide);
                 m.set.set(Some(drawn));
             }
@@ -930,6 +931,7 @@ impl Workspace {
             left.snap(left.to());
             m.left.set(left);
         }
+        let springs = crate::config::live().developer.springs();
         if width > 0. && (moved || keyed || wide || remeasure) {
             let goal = glide::across(left.to(), width, m.x.get());
             if goal != left.to() {
@@ -939,8 +941,8 @@ impl Workspace {
                         goal,
                         now,
                         width,
-                        glide::SCROLL,
-                        glide::damping((goal - left.at(now)).abs(), NEAR, width),
+                        springs.scroll,
+                        springs.damping((goal - left.at(now)).abs(), NEAR, width),
                     ),
                 }
                 m.left.set(left);
@@ -955,7 +957,7 @@ impl Workspace {
         } else if to != ride.to() {
             // A key's move glides, as does a correction mid-way; the wheel carries it at once.
             match moved || keyed || (remeasure && ride.moving(now)) {
-                true => ride.aim(to, now, NEAR, m.area.get()),
+                true => ride.aim(to, now, NEAR, m.area.get(), &springs),
                 false => ride.snap(to),
             }
         }
@@ -1449,6 +1451,7 @@ impl Workspace {
                 let drawn = bar(m.head());
                 // The trail: a streak from its tail, thin and faint, to the caret, as thick as it.
                 let trail = m.ride.get().trail(now, m.area.get(), [CARET_W, LINE]);
+                let strength = crate::config::live().developer.springs().trail;
                 window.with_content_mask(Some(gpui::ContentMask { bounds: clip }), |window| {
                     for (at, t) in &trail {
                         let step = bar(*at);
@@ -1459,7 +1462,8 @@ impl Workspace {
                         );
                         window.paint_quad(gpui::fill(
                             step,
-                            gpui::Hsla::from(rgb(theme::PRIMARY)).opacity(0.08 + 0.3 * t),
+                            gpui::Hsla::from(rgb(theme::PRIMARY))
+                                .opacity(strength * (glide::TRAIL_FAINT + (1. - glide::TRAIL_FAINT) * t)),
                         ));
                     }
                     window.paint_quad(gpui::fill(drawn, rgb(theme::PRIMARY)));
