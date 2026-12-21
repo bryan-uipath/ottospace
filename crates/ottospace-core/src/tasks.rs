@@ -1102,11 +1102,12 @@ impl Tasks {
         }
     }
 
-    /// Its run's verdict: `critical` makes it P2, `immediate` P1.
+    /// Its run's verdict: `critical` raises it to P2, `immediate` to P1. Never lowers it: a
+    /// priority the user set stays over a later turn's verdict.
     pub fn set_verdict(&mut self, id: TaskId, verdict: crate::routines::Verdict) {
         let Some(task) = self.list.iter_mut().find(|t| t.id == id) else { return };
         match verdict.level {
-            crate::routines::Level::Critical => task.priority = 2,
+            crate::routines::Level::Critical => task.priority = task.priority.min(2),
             crate::routines::Level::Immediate => task.priority = 1,
             _ => {}
         }
@@ -1797,6 +1798,22 @@ mod tests {
         let ages = [0, 59_999, minute, 59 * minute, 60 * minute, 23 * 60 * minute, 24 * 60 * minute, 9 * 1440 * minute];
         assert_eq!(ages.map(|ms| age(1_000, 1_000 + ms)), ["now", "now", "1m", "59m", "1h", "23h", "1d", "9d"]);
         assert_eq!(age(5_000, 1_000), "now", "a clock that went back");
+    }
+
+    #[test]
+    fn a_verdict_raises_priority_never_lowers_it() {
+        let mut tasks = Tasks::default();
+        let id = tasks.add("run".into(), 3, State::Running);
+        let critical = crate::routines::Verdict {
+            level: crate::routines::Level::Critical,
+            ..crate::routines::Verdict::unassessed()
+        };
+        tasks.set_verdict(id, critical.clone());
+        assert_eq!(tasks.get(id).map(|t| t.priority), Some(2));
+        // P1 set by the user: a later turn's `critical` keeps it.
+        tasks.set_priority(id, 1);
+        tasks.set_verdict(id, critical);
+        assert_eq!(tasks.get(id).map(|t| t.priority), Some(1));
     }
 
     #[test]
