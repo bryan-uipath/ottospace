@@ -21847,12 +21847,20 @@ fn a_handoffs_continue_hands_the_task_to_the_other_runner_on_the_users_click_alo
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn an_agent_picked_in_the_model_menu_takes_the_task_at_the_next_message() {
     let extra = [("FAKE_SAY_PASS", "1"), ("OTTOSPACE_FEATURES", "agents")];
-    let (root, record, env) = native_setup("agent-pick", &[], &extra);
+    // Claude's turns end (a reply, a result); the stand-ins share one folder, so its first turn
+    // also holds Codex's, each runner reading its own lines.
+    const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003""#;
+    let said = format!(
+        r#"{{"type":"assistant",{S},"parent_tool_use_id":null,"message":{{"content":[{{"type":"text","text":"Made-up reply."}}]}}}}"#
+    );
+    let done = r#"{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.01}"#;
     let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ottospace-agents/tests");
+    let codex_turn = std::fs::read_to_string(tests.join("fixtures/codex/turn1.jsonl")).unwrap();
+    let turns =
+        [("turn1.jsonl", format!("{said}\n{done}\n{codex_turn}")), ("turn2.jsonl", format!("{said}\n{done}\n"))];
+    let (root, record, env) = native_setup("agent-pick", &turns, &extra);
     std::fs::copy(tests.join("fakes/codex"), root.join("bin/codex")).unwrap();
-    for file in ["thread.jsonl", "turn1.jsonl"] {
-        std::fs::copy(tests.join("fixtures/codex").join(file), root.join("fixtures").join(file)).unwrap();
-    }
+    std::fs::copy(tests.join("fixtures/codex/thread.jsonl"), root.join("fixtures/thread.jsonl")).unwrap();
     std::fs::create_dir_all(root.join("home/agents")).unwrap();
     std::fs::write(root.join("home/agents/bob.md"), "---\nrunner: codex\n---\nMade-up Bob.\n").unwrap();
     let otto = launch_env("agent-pick", &env);
