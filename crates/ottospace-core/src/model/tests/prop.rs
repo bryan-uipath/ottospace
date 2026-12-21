@@ -2320,7 +2320,7 @@ const MAKERS: &[Make] = &[
         };
         let files: Vec<String> = g.m.buffers.keys().cloned().collect();
         let file = if files.is_empty() || g.rng.one_in(8) { g.file_path() } else { g.rng.pick(&files) };
-        Action::ViewerSaved { file, revision: g.rng.below(12) as u64, saved }
+        Action::ViewerSaved { file, save: g.rng.below(12) as u64, saved }
     },
     |g| {
         use crate::caret::Choice;
@@ -7921,14 +7921,12 @@ impl Run {
                     ensure!(drawn && !m.viewer_comments(*pane).is_empty(), "{action:?} anchors comments in {pane}");
                 }
                 // A file is written by the user's ⌘S or Keep mine alone, its viewer's, of its text as it is.
-                Effect::SaveFile { file, path, text, .. } => {
+                Effect::SaveFile { file, text, .. } => {
                     let asked = matches!(&action, Action::ViewerKey { key } if key == "cmd-s")
                         || matches!(&action, Action::ViewerConflict { choice: crate::caret::Choice::Mine, .. });
-                    let panes = m.file_viewers(file);
-                    let shows =
-                        panes.iter().any(|id| m.pane(*id).is_some_and(|p| p.kind == Kind::File { path: path.clone() }));
+                    let shows = !m.file_viewers(file).is_empty();
                     let same = m.buffers.get(file).is_some_and(|doc| doc.buffer.text() == &**text);
-                    ensure!(user && asked && shows && same, "{origin:?}'s {action:?} wrote {path:?}");
+                    ensure!(user && asked && shows && same, "{origin:?}'s {action:?} wrote {file:?}");
                 }
                 Effect::ViewFile { pane } => {
                     let file = m.pane(*pane).is_some_and(|p| matches!(p.kind, Kind::File { .. }));

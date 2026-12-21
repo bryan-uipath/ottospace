@@ -211,7 +211,7 @@ impl Caret {
 
     /// Another pane's caret after `splices` changed their shared `buffer`: an end before a change
     /// stays, one after it moves with it, one inside a span replaced stays within what took its
-    /// place. Snapped to whole graphemes.
+    /// place. Snapped to whole graphemes; its column for ↑↓ kept.
     pub fn shifted(&self, splices: &[Splice], buffer: &Buffer) -> Caret {
         let shift = |p: usize| {
             let p = splices.iter().fold(p, |p, s| match p {
@@ -222,7 +222,7 @@ impl Caret {
             buffer.snap(p)
         };
         let marked = self.marked.as_ref().map(|r| shift(r.start)..shift(r.end)).filter(|r| !r.is_empty());
-        Caret { anchor: shift(self.anchor), head: shift(self.head), marked, ..Caret::default() }
+        Caret { anchor: shift(self.anchor), head: shift(self.head), goal: self.goal, pressed: None, marked }
     }
 
     /// The whole text selected, the caret at its end.

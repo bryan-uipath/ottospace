@@ -1190,7 +1190,7 @@ struct Workspace {
     terminals: HashMap<PaneId, Terminal>,
     /// Each file viewer's file as read and drawn (`viewer`), by pane.
     viewers: HashMap<PaneId, viewer::FileView>,
-    /// Saves being written (`editing`): the file (real path), its text's revision, and what the write did.
+    /// Saves being written (`editing`): the file (real path), its save's id, and what the write did.
     saves: Vec<(String, u64, std::sync::mpsc::Receiver<ottospace_core::caret::Saved>)>,
     /// Each web pane's page (`web`), Chromium started on the first.
     web: web::Pages,
@@ -3253,9 +3253,7 @@ impl Workspace {
                 Effect::CommentQuote { pane, rows } => agents.extend(self.comment_quote(*pane, *rows)),
                 Effect::CommentsAnchor { pane } => agents.extend(self.comments_anchor(*pane)),
                 Effect::ViewerScroll { pane, top } => self.viewer_scroll(*pane, *top, cx),
-                Effect::SaveFile { file, path, text, revision, expect } => {
-                    self.save_file(file, path, text.clone(), *revision, *expect)
-                }
+                Effect::SaveFile { file, text, save, expect } => self.save_file(file, text.clone(), *save, *expect),
                 Effect::ChooseFile { axis, new_tab } => self.choose_file(*axis, *new_tab, window, cx),
                 Effect::OpenEditor { text } => {
                     if let Err(why) = self.open_editor(text) {

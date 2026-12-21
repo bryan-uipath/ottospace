@@ -116,8 +116,7 @@ A pane that shows a file, read only. Owner-approved plan: A the viewer, B a mark
     no editor (two writers on one file).
   - A displaced write that is not text (binary, too large) is swapped back and comes back as
     `Changed`; a save's stamp is the written file's own (`fstat`), so a write after it is read.
-  - Deferred: one buffer per file across panes (two viewers of one file edit separately) and a
-    three-way merge.
+  - Deferred: a three-way merge.
   - Letters type; the gutter's + (`ViewerComment`) comments on the caret's
     lines through the same composer.
 

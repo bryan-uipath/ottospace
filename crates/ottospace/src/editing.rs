@@ -170,29 +170,29 @@ pub(crate) fn edit_name(event: &KeyDownEvent) -> Option<String> {
 }
 
 impl Workspace {
-    /// `Effect::SaveFile`: file `file`'s `text` written to `path` on a thread; `ViewerSaved` once done.
-    pub(crate) fn save_file(&mut self, file: &str, path: &str, text: Arc<str>, revision: u64, expect: caret::Stamp) {
+    /// `Effect::SaveFile`: `text` written to file `file` on a thread; `ViewerSaved` once done.
+    pub(crate) fn save_file(&mut self, file: &str, text: Arc<str>, save: u64, expect: caret::Stamp) {
         let (send, saving) = channel();
-        let path = path.to_string();
+        let path = file.to_string();
         std::thread::spawn(move || {
             let _ = send.send(write_safely(&path, &text, expect, || {}));
             ottospace_mac::wake::post();
         });
-        self.saves.push((file.to_string(), revision, saving));
+        self.saves.push((file.to_string(), save, saving));
     }
 
     /// Each tick: the saves done, said to the core. One that found the file changed reads it again.
     pub(crate) fn sync_saves(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mut done = Vec::new();
-        self.saves.retain(|(file, revision, saving)| match saving.try_recv() {
+        self.saves.retain(|(file, save, saving)| match saving.try_recv() {
             Ok(saved) => {
-                done.push((file.clone(), *revision, saved));
+                done.push((file.clone(), *save, saved));
                 false
             }
             Err(std::sync::mpsc::TryRecvError::Empty) => true,
             Err(std::sync::mpsc::TryRecvError::Disconnected) => false,
         });
-        for (file, revision, saved) in done {
+        for (file, save, saved) in done {
             // Every pane on the file.
             for pane in self.model.file_viewers(&file) {
                 match &saved {
@@ -202,7 +202,7 @@ impl Workspace {
                     Saved::Failed { .. } => {}
                 }
             }
-            self.dispatch(Action::ViewerSaved { file, revision, saved }, Origin::System, window, cx);
+            self.dispatch(Action::ViewerSaved { file, save, saved }, Origin::System, window, cx);
             cx.notify();
         }
     }

@@ -2187,11 +2187,11 @@ pub enum Action {
         input: crate::caret::Input,
         at: u64,
     },
-    /// What the shell's write of file `file`'s text at `revision` did (`Effect::SaveFile`).
+    /// What the shell's write `save` of file `file`'s text did (`Effect::SaveFile`).
     /// The shell's alone.
     ViewerSaved {
         file: String,
-        revision: u64,
+        save: u64,
         saved: crate::caret::Saved,
     },
     /// The user's answer to viewer `pane`'s conflict foot: Keep mine, Take theirs, Show diff.
@@ -5441,14 +5441,13 @@ pub enum Effect {
     ViewFile {
         pane: PaneId,
     },
-    /// Write file `file`'s `text` (at `revision`) to `path`, its viewer's (`editor`, the user's ⌘S):
-    /// only if the file is as `expect` says, safely (`docs/ai/editor/plan.md`, "Writing safely");
-    /// then `ViewerSaved`.
+    /// Write `text` to file `file` (a real path; `editor`, the user's ⌘S), as save `save` (an id
+    /// of its own): only if the file is as `expect` says, safely (`docs/ai/editor/plan.md`,
+    /// "Writing safely"); then `ViewerSaved`.
     SaveFile {
         file: String,
-        path: String,
         text: std::sync::Arc<str>,
-        revision: u64,
+        save: u64,
         expect: crate::caret::Stamp,
     },
     /// Scroll viewer `pane` so line `top` is the first on show.
@@ -6683,6 +6682,9 @@ pub struct Model {
     /// `Viewer::file`), shared by every viewer on it: never in the state.
     #[serde(skip)]
     pub(crate) buffers: std::collections::BTreeMap<String, editing::Doc>,
+    /// The last save's id (`Effect::SaveFile`): a late answer to an older one is told apart.
+    #[serde(skip)]
+    pub(crate) saves: u64,
     /// Comments on viewers' rows (`diff_comments`), every workspace's.
     pub diff_comments: Vec<diff_comments::DiffComment>,
     #[serde(skip)]
@@ -7014,6 +7016,7 @@ impl Default for Model {
             cameras: city::Cameras::default(),
             viewers: Default::default(),
             buffers: Default::default(),
+            saves: 0,
             diff_comments: Vec::new(),
             next_comment: 0,
             comment_quote: None,
@@ -10685,7 +10688,7 @@ impl Model {
             Action::ViewerScrolled { pane, top, most, page } => self.viewer_scrolled(pane, top, most, page),
             Action::ViewerText { pane, path, file, text, stamp } => self.viewer_text(pane, &path, &file, &text, stamp),
             Action::ViewerInput { input, at } => self.viewer_input(input, at, effects),
-            Action::ViewerSaved { file, revision, saved } => self.viewer_saved(&file, revision, saved, effects),
+            Action::ViewerSaved { file, save, saved } => self.viewer_saved(&file, save, saved, effects),
             Action::ViewerConflict { pane, choice } => self.viewer_conflict(pane, choice, effects),
             Action::ViewerComment { pane, line } => self.viewer_comment(pane, line, effects),
             Action::ViewerPoint { pane, line, column, pointer } => self.viewer_point(pane, line, column, pointer),
@@ -17273,7 +17276,7 @@ mod tests {
             Action::ViewerInput { input: crate::caret::Input::Unmark, at: 0 },
             Action::ViewerSaved {
                 file: "/w/a.rs".into(),
-                revision: 0,
+                save: 0,
                 saved: crate::caret::Saved::Written { stamp: None },
             },
             Action::ViewerConflict { pane: 1, choice: crate::caret::Choice::Mine },

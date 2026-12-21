@@ -53,8 +53,8 @@ pub(crate) struct Doc {
     disk: Stamp,
     /// Their text: the file's, read under unsaved changes, or a write a save displaced.
     theirs: Option<Arc<str>>,
-    /// A save on its way: the revision it writes.
-    saving: Option<u64>,
+    /// A save on its way: its id (`Model::saves`) and the revision it writes.
+    saving: Option<(u64, u64)>,
     /// Why every pane on it asks: the file and its unsaved text disagree.
     pub(super) conflict: Option<Conflict>,
 }
@@ -142,17 +142,33 @@ impl Model {
     pub(super) fn losing(&self, panes: &[PaneId]) -> Vec<PaneId> {
         let mut files: Vec<&str> = Vec::new();
         let mut lost = Vec::new();
+        let closing = self.undoable_panes();
         for pane in panes {
             let Some(file) = self.viewers.get(pane).and_then(|view| view.file.as_deref()) else { continue };
             if files.contains(&file) || !self.buffers.get(file).is_some_and(Doc::unsaved) {
                 continue;
             }
             files.push(file);
-            if self.file_viewers(file).iter().all(|id| panes.contains(id)) {
+            // Another pane keeps it while it can hold a caret and is not in a closing workspace.
+            let keeps = |id: &PaneId| {
+                !panes.contains(id)
+                    && !closing.contains(id)
+                    && self.viewers.get(id).is_some_and(|v| v.caret.is_some() || super::caret::takes_caret(v))
+            };
+            if !self.file_viewers(file).iter().any(keeps) {
                 lost.push(*pane);
             }
         }
         lost
+    }
+
+    /// The panes of workspaces closing (their Undo running out): none of them keeps a file's text.
+    fn undoable_panes(&self) -> Vec<PaneId> {
+        let closing = |of: &super::spaces::Owner| matches!(of, super::spaces::Owner::Workbook { id } if self.workbooks.closing(*id));
+        (self.tabs.iter().zip(self.tab_panes()))
+            .filter(|(tab, _)| closing(&tab.space))
+            .flat_map(|(_, panes)| panes)
+            .collect()
     }
 
     /// True if viewer `pane`'s conflict has their text to take (none: the file is gone or not text).
@@ -300,25 +316,25 @@ impl Model {
     /// read or saved (Keep mine: as last seen). Not while a conflict asks, a save is on its way,
     /// or nothing changed.
     fn save(&mut self, id: PaneId, anyway: bool, effects: &mut Vec<Effect>) {
-        let Some(Kind::File { path }) = self.pane(id).map(|pane| pane.kind.clone()) else { return };
+        let save = self.saves + 1;
         let Some((view, doc)) = self.view_doc(id) else { return };
         if doc.saving.is_some() || (!anyway && (doc.conflict.is_some() || !doc.buffer.dirty())) {
             return;
         }
-        let Some(file) = view.file.clone() else { return };
+        // Written to the file's real path, never a link the pane was opened by (it may be gone).
+        let file = view.file.clone().unwrap_or_default();
         let revision = doc.buffer.revision();
-        doc.saving = Some(revision);
+        doc.saving = Some((save, revision));
         let expect = if anyway { doc.disk } else { doc.base };
         let text = Arc::from(doc.buffer.text());
-        effects.push(Effect::SaveFile { file, path, text, revision, expect });
+        self.saves = save;
+        effects.push(Effect::SaveFile { file, text, save, expect });
     }
 
-    /// What the shell's write of file `file`'s `revision` did.
-    pub(super) fn viewer_saved(&mut self, file: &str, revision: u64, saved: Saved, effects: &mut Vec<Effect>) {
+    /// What the shell's write `save` of file `file` did.
+    pub(super) fn viewer_saved(&mut self, file: &str, save: u64, saved: Saved, effects: &mut Vec<Effect>) {
         let Some(doc) = self.buffers.get_mut(file) else { return };
-        if doc.saving != Some(revision) {
-            return;
-        }
+        let Some((_, revision)) = doc.saving.filter(|(id, _)| *id == save) else { return };
         doc.saving = None;
         match saved {
             Saved::Written { stamp } => {
@@ -386,6 +402,10 @@ impl Model {
         // Its real path moved (a link changed) under unsaved text only it holds: kept.
         let moved = self.viewers.get(&pane).and_then(|view| view.file.as_deref()).is_some_and(|was| was != file);
         if moved && self.viewer_unsaved(pane) {
+            // Its rows are its text's, not the new file's (`ViewerRead` counted those).
+            if let Some((view, doc)) = self.view_doc(pane) {
+                recounted(view, &doc.buffer);
+            }
             return;
         }
         let Some(view) = self.viewers.get_mut(&pane).filter(|view| shows && super::caret::takes_caret(view)) else {
@@ -395,7 +415,6 @@ impl Model {
         view.file = Some(file.to_string());
         let (doc, fresh) = match self.buffers.remove(file) {
             None => (Doc::new(text, stamp), true),
-            Some(doc) if joins && doc.disk == stamp => (doc, false),
             Some(mut doc) if doc.buffer.text() == text => {
                 doc.disk = stamp;
                 if doc.saving.is_none() {
@@ -406,6 +425,15 @@ impl Model {
                         (doc.conflict, doc.theirs) = (None, None);
                     }
                 }
+                (doc, false)
+            }
+            // The disk as last seen (another pane's read of it, or one joining): nothing new. A
+            // save that found it changed waits for this read for their text.
+            Some(doc)
+                if stamp.is_some()
+                    && doc.disk == stamp
+                    && (joins || !(doc.conflict.is_some() && doc.theirs.is_none())) =>
+            {
                 (doc, false)
             }
             Some(doc) if !doc.buffer.dirty() && doc.saving.is_none() && doc.conflict.is_none() => {
@@ -506,14 +534,14 @@ mod tests {
 
     fn save(m: &mut Model) -> Option<(u64, Stamp)> {
         keys(m, &["cmd-s"]).into_iter().find_map(|e| match e {
-            Effect::SaveFile { revision, expect, .. } => Some((revision, expect)),
+            Effect::SaveFile { save, expect, .. } => Some((save, expect)),
             _ => None,
         })
     }
 
     fn saved(m: &mut Model, id: PaneId, revision: u64, saved: Saved) -> Vec<Effect> {
         m.update(
-            Action::ViewerSaved { file: m.viewers[&id].file.clone().unwrap_or_default(), revision, saved }
+            Action::ViewerSaved { file: m.viewers[&id].file.clone().unwrap_or_default(), save: revision, saved }
                 .sent_by(Origin::System),
         )
     }
@@ -620,7 +648,7 @@ mod tests {
         assert_eq!(m.refusal(&typed, Origin::Socket), Some(USERS_ALONE));
         assert_eq!(m.refusal(&Action::ViewerKey { key: "cmd-s".into() }, Origin::Socket), Some(USERS_ALONE));
         assert_eq!(m.refusal(&Action::ViewerKey { key: "cmd-down".into() }, Origin::Socket), None);
-        let saved = Action::ViewerSaved { file: PATH.into(), revision, saved: Saved::Written { stamp: None } };
+        let saved = Action::ViewerSaved { file: PATH.into(), save: revision, saved: Saved::Written { stamp: None } };
         assert_eq!(m.refusal(&saved, Origin::Socket), Some(SHELLS_ALONE));
     }
 
@@ -669,7 +697,7 @@ mod tests {
         m.update(Action::ViewerRead { pane: id, path: PATH.into(), read: Read::Binary }.sent_by(Origin::System));
         let effects = m.update(Action::ViewerConflict { pane: id, choice: Choice::Mine });
         let revision = effects.iter().find_map(|e| match e {
-            Effect::SaveFile { revision, .. } => Some(*revision),
+            Effect::SaveFile { save, .. } => Some(*save),
             _ => None,
         });
         saved(&mut m, id, revision.unwrap_or_default(), Saved::Changed { stamp: Some([9, 0, 0]) });
@@ -821,7 +849,7 @@ mod tests {
         assert_eq!((text(&m, a), head(&m, a), head(&m, b)), ("two\n".into(), Some(0), Some(0)));
         // One save, from either; written, both clean.
         let effects = keys(&mut m, &["cmd-s"]);
-        let Some(Effect::SaveFile { file, revision, .. }) =
+        let Some(Effect::SaveFile { file, save: revision, .. }) =
             effects.into_iter().find(|e| matches!(e, Effect::SaveFile { .. }))
         else {
             panic!("no save")
@@ -870,5 +898,70 @@ mod tests {
         assert_eq!((text(&m, b), m.viewer(b).map(|v| v.dirty)), ("ba\n".into(), Some(true)));
         m.update(Action::Close { pane: Some(b) });
         assert_eq!(m.confirm.as_ref().and_then(|c| c.edited), Some(b), "the last asks");
+    }
+
+    #[test]
+    fn a_second_panes_read_of_a_reload_already_taken_asks_nothing_and_a_late_save_answer_is_dropped() {
+        let (mut m, a) = opened("a\n");
+        let b = beside(&mut m, a, PATH, PATH, "a\n", STAMP);
+        // Changed on disk: A's read takes it, the user types, then B's read of the same comes.
+        read_text(&mut m, a, "b\n", Some([2, 0, 0]));
+        typed(&mut m, "x", 0);
+        read_text(&mut m, b, "b\n", Some([2, 0, 0]));
+        assert_eq!((m.viewer(b).and_then(|v| v.conflict), text(&m, b)), (None, "xb\n".into()));
+        // An answer to a save not on its way changes nothing.
+        let (first, _) = save(&mut m).expect("a write");
+        saved(&mut m, b, first, Saved::Written { stamp: Some([3, 0, 0]) });
+        typed(&mut m, "y", 10);
+        let (second, _) = save(&mut m).expect("a second write");
+        assert_ne!(first, second);
+        saved(&mut m, b, first, Saved::Written { stamp: Some([3, 0, 0]) });
+        assert!(m.viewer(b).is_some_and(|v| v.dirty), "cleaned by an older save");
+    }
+
+    #[test]
+    fn a_pane_that_no_longer_shows_the_text_keeps_nothing_on_its_close() {
+        let (mut m, a) = opened("a\n");
+        let b = beside(&mut m, a, "/w/app/link.rs", PATH, "a\n", STAMP);
+        typed(&mut m, "b", 0);
+        let (save, _) = save(&mut m).expect("a write");
+        saved(&mut m, b, save, Saved::Displaced { theirs: Arc::from("theirs\n"), stamp: Some([4, 0, 0]) });
+        // The link is gone: B shows that, and no longer holds the text.
+        let gone = Action::ViewerRead { pane: b, path: "/w/app/link.rs".into(), read: Read::Missing };
+        m.update(gone.sent_by(Origin::System));
+        assert!(m.viewer(b).is_some_and(|v| v.caret.is_none()));
+        m.update(Action::Close { pane: Some(a) });
+        assert_eq!(m.confirm.as_ref().and_then(|c| c.edited), Some(a), "theirs would go unasked");
+    }
+
+    #[test]
+    fn a_workspace_closing_keeps_no_text_for_the_next_close() {
+        use crate::model::spaces::Owner;
+        let mut m = Model::default();
+        let open = |m: &mut Model, uid: &str| {
+            m.update(Action::WorkbookNew { uid: uid.into() });
+            m.update(Action::OpenFile {
+                path: PATH.into(),
+                axis: Axis::Right,
+                beside: None,
+                reuse: false,
+                at: None,
+                owner: None,
+            });
+            let id = m.focused.unwrap_or_default();
+            let read = Read::Shown { lines: 1 };
+            m.update(Action::ViewerRead { pane: id, path: PATH.into(), read }.sent_by(Origin::System));
+            read_text(m, id, "a\n", STAMP);
+        };
+        open(&mut m, "9f3a61c2d4e5b708");
+        open(&mut m, "1b7c0e9a55d2f346");
+        typed(&mut m, "b", 0);
+        // The second closed: the first keeps its text, so nothing asks.
+        m.update(Action::SpaceHideAsked { index: None, running: Vec::new() });
+        assert!(m.confirm.is_none(), "asked while another pane holds it");
+        // The first closed while the second's Undo runs: the text would go with both.
+        m.update(Action::SpaceOpen { space: Owner::Workbook { id: 1 } });
+        m.update(Action::SpaceHideAsked { index: None, running: Vec::new() });
+        assert!(m.confirm.as_ref().is_some_and(|c| c.close == Some(1)), "{:?}", m.confirm);
     }
 }
