@@ -222,7 +222,6 @@ export type Feature =
   | "suggested_reply"
   | "side_questions"
   | "whisper"
-  | "agents"
   | "later"
   | "cookie_import"
   | "history"
@@ -1443,8 +1442,6 @@ export interface HistoryRow {
 }
 
 export interface AgentsBar {
-  /** The `agents` flag is on. */
-  on: boolean;
   /** The worker, the briefer, then each saved agent. */
   rows: AgentRow[];
 }
@@ -2263,6 +2260,8 @@ export interface Model {
   focus_edit: FocusEdit | null;
   /** Zoomed out: the tab it opened on and the selected tile, by tab id; else null. Only the user zooms. */
   zoom: Zoom | null;
+  /** Each terminal a task records (`pane_record_start`), by pane id. */
+  recordings: Record<string, Recording>;
 }
 
 /** The overview of the space's tabs while zoomed out. */
@@ -3764,6 +3763,30 @@ export interface WebConsoleReply {
 }
 
 /** `appLook`: where the picture of the pane was written. */
+/** A task's recording of a terminal: its task and when its cap stops it (ms, the model's clock). */
+export interface Recording {
+  task: TaskId;
+  until: number;
+}
+
+/** `pane_record_start`'s reply: where its mp4 is being written. */
+export interface PaneRecordStartReply {
+  ok: true;
+  pane: number;
+  task: TaskId;
+  until: number;
+  path: string;
+}
+
+/** `pane_record_stop`'s reply: the mp4, written, and why it ended. */
+export interface PaneRecordStopReply {
+  ok: true;
+  pane: number;
+  task: TaskId;
+  why: "agent" | "user" | "cap" | "gone";
+  captured: Untrusted & { path: string; ms: number; frames: number };
+}
+
 export interface AppLookReply {
   ok: true;
   pane: PaneId;

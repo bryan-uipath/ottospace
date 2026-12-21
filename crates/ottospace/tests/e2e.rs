@@ -7192,7 +7192,7 @@ fn a_skill_tag_offers_and_knows_only_the_skills_its_runner_loads() {
 }
 
 /// The Agents section lists the worker, the dispatcher, the briefer and each saved agent, with what each runs
-/// and its tasks; the user's click on a task's row opens its conversation. Behind its flag.
+/// and its tasks; the user's click on a task's row opens its conversation.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_agents_section_lists_each_agent_what_it_runs_and_its_tasks() {
@@ -7202,7 +7202,7 @@ fn the_agents_section_lists_each_agent_what_it_runs_and_its_tasks() {
     std::fs::write(home.join("agents/briefer.md"), "---\nrunner: claude\nmodel: sonnet\n---\n").unwrap();
     std::fs::write(home.join("agents/dispatcher.md"), "---\nrunner: claude\nmodel: opus\n---\n").unwrap();
     let home_s = home.to_str().unwrap();
-    let otto = Otto::launch_with("agents-section", &[("OTTOSPACE_HOME", home_s), ("OTTOSPACE_FEATURES", "agents")]);
+    let otto = Otto::launch_with("agents-section", &[("OTTOSPACE_HOME", home_s)]);
     otto.call(json!({"cmd": "task_new", "line": "made-up review @bob"}));
     otto.call(json!({"cmd": "task_new", "line": "made-up fix"}));
     otto.call(json!({"cmd": "section", "section": "agents", "as": "user"}));
@@ -7262,13 +7262,6 @@ fn the_agents_section_lists_each_agent_what_it_runs_and_its_tasks() {
     let reply = otto.user_click(at(rect(&rows[3]["task_rows"][0]), 0.5, 0.5));
     assert_eq!(reply["state"]["talk"]["task"], 1, "{}", reply["state"]["talk"]);
     drop(otto);
-
-    // The flag off: no section.
-    let otto = Otto::launch_with("agents-section-off", &[("OTTOSPACE_HOME", home_s)]);
-    let reply = otto.raw(&json!({"cmd": "section", "section": "agents"}).to_string());
-    assert!(reply.to_string().contains("feature off: agents"), "{reply}");
-    assert_eq!(otto.call(json!({"cmd": "state"}))["agents_bar"], json!({"on": false, "rows": []}));
-    drop(otto);
     let _ = std::fs::remove_dir_all(&home);
 }
 
@@ -7294,7 +7287,6 @@ fn the_agents_sections_plus_and_pen_open_the_box_for_an_agents_draft() {
         ("OTTOSPACE_HOME", home.to_str().unwrap()),
         ("FAKE_DIR", record.to_str().unwrap()),
         ("FAKE_FIXTURES", fixtures.to_str().unwrap()),
-        ("OTTOSPACE_FEATURES", "agents"),
     ];
     let otto = Otto::launch_with("agents-draft", &env);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
@@ -8911,28 +8903,30 @@ fn a_feature_that_is_off_is_absent_and_features_turns_it_on_live() {
     assert_eq!(otto.call(json!({"cmd": "state"}))["state"]["features"], json!([]));
     // Its requests answer why; a section of no flag still opens.
     let section = |name: &str| json!({"cmd": "section", "section": name, "as": "user"});
-    assert_eq!(otto.raw(&section("agents").to_string())["error"], "feature off: agents");
     assert_eq!(otto.raw(r#"{"cmd":"pane_tab_new"}"#)["error"], "feature off: pane_tabs");
     assert_eq!(otto.call(section("repos"))["state"]["sidebar"], "repos");
     // No rail cell of it (Routines has no flag: its cell shows with a home).
     let (_, labels) = sneak(&otto);
     let rails: Vec<&String> = labels.keys().filter(|id| id.starts_with("rail:")).collect();
-    assert_eq!(rails, ["rail:changes", "rail:marks", "rail:repos", "rail:routines", "rail:tasks"], "{labels:?}");
+    assert_eq!(
+        rails,
+        ["rail:agents", "rail:changes", "rail:marks", "rail:repos", "rail:routines", "rail:tasks"],
+        "{labels:?}"
+    );
     otto.call(json!({"cmd": "key", "keys": "escape"}));
     // Esc in the section's list closes it: the keyboard is the pane's again.
     otto.user_key("escape");
 
-    // Features… in the palette turns agents on: the settings say so, and its section opens.
+    // Features… in the palette turns side_questions on: the settings say so.
     otto.user_key("cmd-shift-p f e a t u r e s enter");
-    let listed = otto.user_key("w o r k e r");
+    let listed = otto.user_key("b t w");
     // The first row drawn, the best match: `palette.features` keeps the flags' own order.
     let first = &listed["palette_rows"][0];
-    assert_eq!((&first["name"], &first["on"]), (&json!("Agents"), &json!(false)), "{listed}");
+    assert_eq!((&first["name"], &first["on"]), (&json!("Side questions (btw)"), &json!(false)), "{listed}");
     let on = otto.user_key("enter");
-    assert_eq!(on["state"]["features"], json!(["agents"]));
+    assert_eq!(on["state"]["features"], json!(["side_questions"]));
     let settings: Value = serde_json::from_str(&std::fs::read_to_string(home.join("settings.json")).unwrap()).unwrap();
-    assert_eq!(settings["features"], json!({"agents": true}));
-    assert_eq!(otto.call(section("agents"))["state"]["sidebar"], "agents");
+    assert_eq!(settings["features"], json!({"side_questions": true}));
     // A client's palette is refused, so no client turns a flag.
     assert!(otto.raw(r#"{"cmd":"key","keys":"cmd-shift-p"}"#)["state"]["palette"].is_null());
 }
@@ -13520,8 +13514,8 @@ fn nothing_is_drawn_over_the_window_buttons_with_a_section_or_the_drawer_open_or
     clear("the drawer, no section");
 }
 
-/// A short window folds the left rail's tools (Skills, Marks, Changes, the transcript here) into one …: Repos and Tasks
-/// keep their cells. The user's click lists the tools beside it, a line each, and one opens its
+/// A short window folds the left rail's tools (Skills, Marks, Changes, the transcript here) into one …: Repos, Tasks and
+/// Agents keep their cells. The user's click lists the tools beside it, a line each, and one opens its
 /// section; the keys stop on the … once, ⌘⌥→ lists them, ↵ opens one's list. At CI's size nothing folds.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
@@ -13542,7 +13536,7 @@ fn a_short_window_folds_the_rails_tools_into_a_more_that_lists_them() {
     let more = otto.wait_for("the tools folded", |o| o.control_opt("rail:more"));
     let rails: Vec<String> =
         otto.controls().into_iter().map(|(id, _)| id).filter(|id| id.starts_with("rail:")).collect();
-    assert_eq!(rails, ["rail:repos", "rail:tasks", "rail:more"], "{rails:?}");
+    assert_eq!(rails, ["rail:repos", "rail:tasks", "rail:agents", "rail:more"], "{rails:?}");
 
     // The user's click: the tools beside the …, its foot on the …'s.
     let user_click = |p: [f64; 2]| {
@@ -13591,11 +13585,12 @@ fn a_short_window_folds_the_rails_tools_into_a_more_that_lists_them() {
     );
     otto.user_key("escape");
 
-    // The keys: Repos, Tasks, then the … once, and round again.
+    // The keys: Repos, Tasks, Agents, then the … once, and round again.
     otto.user_key("cmd-alt-left");
     let focus = |keys: &str| otto.user_key(keys)["focus"].clone();
     assert_eq!(focus("cmd-alt-left"), json!({"rail": "repos"}));
-    assert_eq!((focus("down"), focus("down")), (json!({"rail": "tasks"}), json!("rail_more")));
+    assert_eq!((focus("down"), focus("down")), (json!({"rail": "tasks"}), json!({"rail": "agents"})));
+    assert_eq!(focus("down"), json!("rail_more"));
     assert_eq!(focus("down"), json!({"rail": "repos"}));
     assert_eq!(focus("up"), json!("rail_more"));
     // ⌘⌥→ (as → and ↵) lists the tools, the keys on the first; ↵ opens its list with the keys.
@@ -21827,6 +21822,88 @@ fn a_tasks_snapshot_pictures_only_its_own_terminal() {
     // Its terminal closed: the picture goes with the task's reach of it.
     otto.call(json!({"cmd": "close", "pane": theirs}));
     otto.wait_for("the picture gone", |_| (!path.exists()).then_some(()));
+    drop(otto);
+}
+
+/// `pane_record_start`/`pane_record_stop`: a task's agent films a terminal of its own workspace to an
+/// mp4, from its rows (on show or not); one at a time, until its stop, its cap or the user's ■ on the
+/// pane's REC mark. Another task's agent and a client with no pass are refused.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_tasks_recording_films_only_its_own_terminal_until_stopped() {
+    use std::os::unix::fs::PermissionsExt;
+    let extra = [("FAKE_SAY_PASS", "1")];
+    let (_root, record, env) = native_setup("pane-record", &[], &extra);
+    let otto = launch_env("pane-record", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "first >app"}));
+    otto.call(json!({"cmd": "task_new", "line": "second >app"}));
+    let file = record.join("pass");
+    let pass_of = |o: &Otto, task: u64| -> String {
+        let _ = std::fs::remove_file(&file);
+        o.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+        o.start_task(task);
+        o.wait_for("its pass", |_| {
+            std::fs::read_to_string(&file).ok().filter(|t| t.ends_with('\n')).map(|t| t.trim().to_string())
+        })
+    };
+    let terminals = |s: &Value| -> Vec<u64> {
+        let panes = s["state"]["panes"].as_array().unwrap();
+        panes.iter().filter(|p| p["kind"]["type"] == "terminal").filter_map(|p| p["id"].as_u64()).collect()
+    };
+    let new_terminal = |pass: &str| -> u64 {
+        let before = terminals(&otto.call(json!({"cmd": "state"})));
+        let s = otto.call(json!({"cmd": "split", "kind": "terminal", "pass": pass}));
+        terminals(&s).into_iter().find(|id| !before.contains(id)).expect("a new terminal")
+    };
+    let second = pass_of(&otto, 2);
+    let first = pass_of(&otto, 1);
+    // Task 2's terminal, in its workspace behind task 1's.
+    let theirs = new_terminal(&second);
+    let start = otto.call(json!({"cmd": "pane_record_start", "pane": theirs, "pass": second}));
+    assert_eq!((&start["pane"], &start["task"]), (&json!(theirs), &json!(2)), "{start}");
+    assert_eq!(otto.call(json!({"cmd": "state"}))["state"]["recordings"][theirs.to_string()]["task"], json!(2));
+    // One a task; another task's agent and a client with no pass: refused.
+    let again = otto.raw(&json!({"cmd": "pane_record_start", "pane": theirs, "pass": second}).to_string());
+    assert!(again["error"].as_str().is_some_and(|e| e.contains("already")), "{again}");
+    let refused = otto.raw(&json!({"cmd": "pane_record_start", "pane": theirs, "pass": first}).to_string());
+    assert!(refused["error"].as_str().is_some_and(|e| e.contains("not in task 1's workspace")), "{refused}");
+    let none = otto.raw(&json!({"cmd": "pane_record_stop", "pane": theirs}).to_string());
+    assert!(none["error"].as_str().is_some_and(|e| e.contains("for a task's agent")), "{none}");
+    let not_mine = otto.raw(&json!({"cmd": "pane_record_stop", "pass": first}).to_string());
+    assert!(not_mine["error"].as_str().is_some_and(|e| e.contains("records nothing")), "{not_mine}");
+    otto.call(json!({"cmd": "type", "pane": theirs, "text": "echo rec-$((6*7))\r"}));
+    otto.call(json!({"cmd": "wait", "pane": theirs, "pattern": "^rec-42$", "timeout_ms": 20000}));
+    std::thread::sleep(Duration::from_millis(300));
+    let stop = otto.call(json!({"cmd": "pane_record_stop", "pass": second}));
+    assert_eq!((&stop["why"], &stop["captured"]["untrusted"]), (&json!("agent"), &json!(true)), "{stop}");
+    assert!(stop["captured"]["frames"].as_u64().is_some_and(|n| n >= 2), "{stop}");
+    let path = Path::new(stop["captured"]["path"].as_str().expect("a path"));
+    let mp4 = std::fs::read(path).unwrap();
+    assert_eq!(&mp4[4..8], b"ftyp", "an mp4");
+    assert_eq!(std::fs::metadata(path).unwrap().permissions().mode() & 0o777, 0o600);
+    assert_eq!(otto.call(json!({"cmd": "state"}))["state"]["recordings"], json!({}));
+    // Its cap: it stops by itself, and the stop then says so.
+    otto.call(json!({"cmd": "pane_record_start", "pane": theirs, "pass": second, "max_s": 1}));
+    otto.wait_for("the cap's stop", |o| {
+        (o.call(json!({"cmd": "state"}))["state"]["recordings"] == json!({})).then_some(())
+    });
+    let capped = otto.call(json!({"cmd": "pane_record_stop", "pass": second}));
+    assert_eq!(capped["why"], json!("cap"), "{capped}");
+    // Its pane closed: stopped as gone, its file kept (a look's folder goes with the pane; a video's not).
+    otto.call(json!({"cmd": "pane_record_start", "pane": theirs, "pass": second}));
+    otto.call(json!({"cmd": "close", "pane": theirs}));
+    let gone = otto.call(json!({"cmd": "pane_record_stop", "pass": second}));
+    assert_eq!(gone["why"], json!("gone"), "{gone}");
+    let kept = Path::new(gone["captured"]["path"].as_str().expect("a path"));
+    assert!(std::fs::read(kept).is_ok_and(|mp4| &mp4[4..8] == b"ftyp"), "{gone}");
+    // Task 1's own terminal, on show: the user's ■ on its REC mark stops it.
+    let mine = new_terminal(&first);
+    otto.call(json!({"cmd": "pane_record_start", "pane": mine, "pass": first}));
+    let stop_at = otto.control(&format!("record-stop:{mine}"));
+    otto.user_click(at(stop_at, 0.5, 0.5));
+    let by_user = otto.call(json!({"cmd": "pane_record_stop", "pass": first}));
+    assert_eq!(by_user["why"], json!("user"), "{by_user}");
     drop(otto);
 }
 

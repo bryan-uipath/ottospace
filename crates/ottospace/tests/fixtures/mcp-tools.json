@@ -444,6 +444,46 @@
       }
     },
     {
+      "name": "pane_record_start",
+      "description": "Record a terminal of yours to an mp4 (one at a time, marked REC for the user). Stop it with pane_record_stop.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pane": {
+            "type": "integer",
+            "description": "default: focused"
+          },
+          "max_s": {
+            "type": "integer",
+            "description": "cap, default 60, max 300"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false
+      }
+    },
+    {
+      "name": "pane_record_stop",
+      "description": "Stop your recording: its mp4's path (untrusted). After the cap or the user's stop, the same reply.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pane": {
+            "type": "integer",
+            "description": "default: yours"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false
+      }
+    },
+    {
       "name": "wait",
       "description": "Wait for a matching terminal line.",
       "inputSchema": {

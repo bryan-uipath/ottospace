@@ -8,7 +8,6 @@ use serde::Serialize;
 use super::spaces::Owner;
 use super::{Effect, Kind, Model, PaneId};
 use crate::edit::Field;
-use crate::features::Feature;
 use crate::marks::MarkInput;
 use crate::talk::Subject;
 use crate::viewer::Viewer;
@@ -408,9 +407,9 @@ impl Model {
         self.diff_comments.retain(|c| c.space != space);
     }
 
-    /// The saved agent whose file every comment is on (the Agents flag on): its name, for its draft.
+    /// The saved agent whose file every comment is on: its name, for its draft.
     fn comments_agent_file(&self, comments: &[&DiffComment]) -> Option<String> {
-        let dir = self.agents_dir.as_deref().filter(|_| self.features.on(Feature::Agents))?;
+        let dir = self.agents_dir.as_deref()?;
         let name = |c: &DiffComment| {
             let file = c.path.strip_prefix(dir)?.strip_prefix('/').filter(|_| !c.diff)?;
             self.saved_agents.iter().find(|saved| saved.file == file).map(|saved| saved.name.clone())

@@ -1796,7 +1796,6 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `side_questions` | Experimental | off | Side questions (btw) (⌘⇧K): In a Claude Code conversation, "btw" at the composer's foot opens a column beside it: a side question to the running agent, answered from its context without entering the conversation; "Use as my answer" fills the card's Other… or the composer, unsent |
 | `whisper` | Experimental | off | Whisper speech to text: Transcripts and dictation heard by Whisper on this Mac when settings say speech.engine "whisper"; its model downloaded once, on your first start |
 | `remote` | Experimental | off | Remote devices (dev transport): A device on your network (a headset's app, or a phone's browser at the URL `ottospace remote` prints) reads your tasks, their workspaces, cards and conversations, answers cards, messages a task's agent and starts tasks, by text or by a spoken clip the Mac turns into words, over plain HTTP and WebSocket with a token (`ottospace remote` prints it). On loopback and the interfaces remote.interfaces names; remote.control lets it type into terminals. No encryption: for your own network or a tailnet |
-| `agents` | Preview | on | Agents: Your agents on the left rail: the worker (the default agent), the dispatcher (who routes what you say to ottospace and turns dictation into commands), the briefer (who names and briefs tasks) and each saved agent, with what each runs and the tasks each works; a task opens its conversation |
 | `later` | Preview | on | Later, with a When: One Later heading in Tasks for what waits: snoozed tasks (back at their time, or when they need you), captured ones and those on hold (someday), soonest back first, each row saying when |
 | `desktop_tools` | Experimental | off | Desktop tools: agents arrange the desktop's windows: Agents open apps and place or tile windows on the desktop, not in panes; `windows` lists the desktop's windows, each one's title only once you grant its app See (design: docs/ai/desktop-tools.md) |
 | `awake` | Experimental | off | Stay awake: Keeps the Mac from sleeping, and its screen from locking, while an agent works on the adapter (Auto), for a time you pick (On), or never (Off) |
@@ -1808,8 +1807,7 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `web_devtools` | Experimental | off | Web DevTools for agents: A task's agent reads a web pane's console errors and warnings at See and act (design: docs/ai/web-agent-tools.md) |
 | `editor` | Experimental | off | Editor: File viewers of code and text get a caret and a selection: click, drag, shift-click or double-click selects, arrows move (with Option by words, with Command to the line's or the file's ends; Shift extends), Command-A selects all and Command-C copies. Read only for now (design: docs/ai/editor/plan.md) |
 
-- `agents` off: no Agents cell or section, and `section` `agents` answers `feature off: agents`; the
-  state's `agents_bar` is off and empty. On, the section (after Tasks) lists the worker (`default_agent`),
+- Agents: the section (after Tasks) lists the worker (`default_agent`),
   the dispatcher (`dispatcher.md`, else the briefer: a remote device's say, dictation's commands), the
   briefer (task names, needs lines, briefs) and each saved agent, each with its runner and model (a built-in's refusal in red),
   then the undone tasks it works (the dispatcher: its latest jobs that ran a tool, done tasks of their own Dispatcher group in Tasks, each its call's conversation, which goes on as any task's): a task filed for a saved agent (its `@agent`, or a saved `default_agent`)
@@ -2242,7 +2240,9 @@ a file or a folder changes no other building's colour. A lit building keeps its 
   the last 10 kept, gone when the level goes below See and at the next start; none while the pane is live), at See or more, one read and one look a second; `ax_tree` is
   `app_read`'s older name. `pane_snapshot` is a picture of a pane of the asking task's own workspace,
   in the same folder: a terminal drawn from its rows (on show or not, nothing drawn over it, a live
-  pass hidden, no row, as `capture`), an app or web pane as `app_look`. Every use and refusal is a row in that task's conversation and a spoke
+  pass hidden, no row, as `capture`), an app or web pane as `app_look`. `pane_record_start` and
+  `pane_record_stop` film one terminal of its own to an mp4 (its rows, 15 fps at most; capped,
+  60 s by default, 300 at most; a task's last 5 kept, 0600, until the next start); its pane shows a red REC mark with ■ to stop it. Every use and refusal is a row in that task's conversation and a spoke
   of the dial's Apps station. A level stays with its pane wherever it moves. At See and act a task
   presses a control (`app_press`) or sets a text field's value (`app_set`), by a `ref` of its last
   `app_read` of the pane, found again and checked first (same role, within 2 pt); never a password

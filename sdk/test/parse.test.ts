@@ -86,6 +86,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
       decisions: null,
       focus_edit: null,
       zoom: null,
+      recordings: {},
     },
     bounds: {},
     frames: {},
@@ -175,7 +176,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
     skills_bar: { on: false, workspace: false, rows: [] },
     history_bar: { on: false, rows: [] },
     history_usage: null,
-    agents_bar: { on: false, rows: [] },
+    agents_bar: { rows: [] },
     changes_bar: {
       checkout: false,
       pr: false,
