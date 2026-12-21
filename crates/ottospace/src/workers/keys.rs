@@ -38,7 +38,9 @@ pub(crate) fn load(home: &Path) -> Result<Keypair, String> {
         None => {
             let key = random().ok_or("no random bytes for a key")?;
             let kept = match test {
-                true => crate::config::write_private(&home.join("workers"), "test-key", &key).map_err(|e| e.to_string()),
+                true => {
+                    crate::config::write_private(&home.join("workers"), "test-key", &key).map_err(|e| e.to_string())
+                }
                 false => security_framework::passwords::set_generic_password(SERVICE, ACCOUNT, &key)
                     .map_err(|e| format!("the Keychain refused ({e})")),
             };

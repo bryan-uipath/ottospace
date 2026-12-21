@@ -48,10 +48,18 @@ fn left(closes: u64, now: u64) -> String {
 
 impl Workspace {
     /// A button of the pane: its click is the user's act, refused in the core from anyone else.
-    fn machines_button(&self, id: &'static str, kind: ui::Button, action: Action, cx: &mut Context<Self>) -> gpui::AnyElement {
+    fn machines_button(
+        &self,
+        id: &'static str,
+        kind: ui::Button,
+        action: Action,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
         ui::button(id, kind, ui::State::Rest)
             .child(self.controls.mark(id))
-            .on_click(cx.listener(move |this, _, window, cx| drop(this.dispatch(action.clone(), this.input, window, cx))))
+            .on_click(
+                cx.listener(move |this, _, window, cx| drop(this.dispatch(action.clone(), this.input, window, cx))),
+            )
             .into_any_element()
     }
 
@@ -95,10 +103,21 @@ impl Workspace {
             Pairing::Compare { peer, digits, allowed, closes } => {
                 let (a, b) = digits.split_at(digits.len() / 2);
                 let pair = match allowed {
-                    true => self.machines_button("machines:pair", ui::Button::Primary("Pair".into()), Action::MachinesPairConfirm, cx),
-                    false => ui::button("machines:pair", ui::Button::Primary("Pair".into()), ui::State::Disabled).into_any_element(),
+                    true => self.machines_button(
+                        "machines:pair",
+                        ui::Button::Primary("Pair".into()),
+                        Action::MachinesPairConfirm,
+                        cx,
+                    ),
+                    false => ui::button("machines:pair", ui::Button::Primary("Pair".into()), ui::State::Disabled)
+                        .into_any_element(),
                 };
-                let reject = self.machines_button("machines:reject", ui::Button::Danger("Reject".into()), Action::MachinesPairCancel, cx);
+                let reject = self.machines_button(
+                    "machines:reject",
+                    ui::Button::Danger("Reject".into()),
+                    Action::MachinesPairCancel,
+                    cx,
+                );
                 body.child(div().text_sm().child(format!("{} · {} {}", peer.name, os_name(peer.os), peer.arch)))
                     .children(peer.policy.iter().map(|p| line(p.clone())))
                     .child(div().text_size(px(22.)).child(format!("{a} {b}")))
@@ -110,9 +129,15 @@ impl Workspace {
             }
             Pairing::Confirmed { peer, .. } => body.child(line(format!("Pairing {}…", peer.name))),
             Pairing::Failed { why } => {
-                let again = self.machines_button("machines:again", ui::Button::Secondary("Pair again".into()), Action::MachinesPair, cx);
+                let again = self.machines_button(
+                    "machines:again",
+                    ui::Button::Secondary("Pair again".into()),
+                    Action::MachinesPair,
+                    cx,
+                );
                 let close = self.machines_button("machines:close", ghost("Close"), Action::MachinesPairCancel, cx);
-                body.child(div().text_xs().text_color(rgb(theme::ERROR)).child(why.clone())).child(buttons(vec![again, close]))
+                body.child(div().text_xs().text_color(rgb(theme::ERROR)).child(why.clone()))
+                    .child(buttons(vec![again, close]))
             }
         };
         ui::well(body).into_any_element()
@@ -127,11 +152,15 @@ impl Workspace {
             .enumerate()
             .map(|(at, worker)| {
                 let id = worker.id;
-                let remove = ui::button(("machine-remove", at), ui::Button::Ghost(ui::Face::Label("Remove".into())), ui::State::Rest)
-                    .child(self.controls.mark(format!("machine-remove:{at}")))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        drop(this.dispatch(Action::WorkerRemove { worker: id }, this.input, window, cx));
-                    }));
+                let remove = ui::button(
+                    ("machine-remove", at),
+                    ui::Button::Ghost(ui::Face::Label("Remove".into())),
+                    ui::State::Rest,
+                )
+                .child(self.controls.mark(format!("machine-remove:{at}")))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    drop(this.dispatch(Action::WorkerRemove { worker: id }, this.input, window, cx));
+                }));
                 sidebar_row(("machine", at), false)
                     .child(cut_text(worker.name.clone()).flex_1())
                     .child(row_meta(format!("{} · {}", os_name(worker.os), state_text(worker, now))))
@@ -140,8 +169,10 @@ impl Workspace {
             })
             .collect();
         let add = ui::Button::Ghost(ui::Face::Label("Pair a worker…".into()));
-        let pair = (self.model.pairing.is_none()).then(|| self.machines_button("machines:add", add, Action::MachinesPair, cx));
-        let heading = div().flex().items_center().justify_between().child(sub_heading("Workers", workers.len())).children(pair);
+        let pair =
+            (self.model.pairing.is_none()).then(|| self.machines_button("machines:add", add, Action::MachinesPair, cx));
+        let heading =
+            div().flex().items_center().justify_between().child(sub_heading("Workers", workers.len())).children(pair);
         let mut children = vec![heading.into_any_element()];
         children.extend(self.model.pairing.as_ref().map(|p| self.render_pairing(p, cx)));
         if rows.is_empty() && self.model.pairing.is_none() {
@@ -156,7 +187,9 @@ impl Workspace {
         children.push(sub_heading("Trusted networks", 0).into_any_element());
         let addrs = self.workers.addresses();
         children.push(match addrs.iter().any(|a| !a.ip().is_loopback()) {
-            true => hint(format!("Workers reach {}", addrs.iter().map(|a| a.to_string()).collect::<Vec<_>>().join(", "))),
+            true => {
+                hint(format!("Workers reach {}", addrs.iter().map(|a| a.to_string()).collect::<Vec<_>>().join(", ")))
+            }
             false => hint("None yet: workers.interfaces in settings names them."),
         });
         let list = div().id("machines").flex_1().flex().flex_col().p_2().gap(px(2.)).overflow_y_scroll();

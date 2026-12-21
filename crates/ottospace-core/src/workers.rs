@@ -96,28 +96,53 @@ pub struct Peer {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Pairing {
     /// The code field is open. `error`: why the last code was not taken.
-    Code { error: Option<String> },
+    Code {
+        error: Option<String>,
+    },
     /// The window is open until `closes` (ms): waiting for the worker's handshake.
-    Waiting { closes: u64 },
+    Waiting {
+        closes: u64,
+    },
     /// The worker proved the code: compare the digits. `allowed`: its user pressed Allow.
-    Compare { peer: Peer, digits: String, allowed: bool, closes: u64 },
+    Compare {
+        peer: Peer,
+        digits: String,
+        allowed: bool,
+        closes: u64,
+    },
     /// The user pressed Pair: the pins are being written.
-    Confirmed { peer: Peer, digits: String },
-    Failed { why: String },
+    Confirmed {
+        peer: Peer,
+        digits: String,
+    },
+    Failed {
+        why: String,
+    },
 }
 
 /// The shell's word on the pairing under way.
 #[derive(Clone, Debug, PartialEq)]
 pub enum PairStep {
     /// The code parsed and the window opened.
-    Waiting { closes: u64 },
+    Waiting {
+        closes: u64,
+    },
     /// The code was not taken (a typo): the field stays.
-    Mistyped { why: String },
-    Compare { peer: Peer, digits: String },
+    Mistyped {
+        why: String,
+    },
+    Compare {
+        peer: Peer,
+        digits: String,
+    },
     Allowed,
     /// Both pins written: the worker joins the list.
-    Paired { worker: Worker },
-    Failed { why: String },
+    Paired {
+        worker: Worker,
+    },
+    Failed {
+        why: String,
+    },
 }
 
 /// `name` as a `%` tag can name it: lower case, a run of anything else one `-`, a letter first,
@@ -420,7 +445,7 @@ mod tests {
         assert_eq!((refusal(&lost, Origin::System), refusal(&lost, Origin::User)), (None, Some(SHELLS_ALONE)));
         let pair = Action::MachinesPairConfirm;
         assert_eq!((refusal(&pair, Origin::User), refusal(&pair, Origin::Socket)), (None, Some(PAIRS_ALONE)));
-        let step = Action::MachinesPairing { step: PairStep::Allowed };
+        let step = Action::MachinesPairing { pair: PairStep::Allowed };
         assert_eq!((refusal(&step, Origin::System), refusal(&step, Origin::User)), (None, Some(LINKS_ALONE)));
     }
 }

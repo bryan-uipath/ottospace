@@ -14,7 +14,9 @@ use std::time::{Duration, Instant};
 use gpui::{Context, Window};
 use ottospace_core::features::Feature;
 use ottospace_core::runner::RunnerId;
-use ottospace_core::workers::{self as core_workers, Link as WorkerLink, Os, PairStep, Peer, Said, Vitals, Worker, WorkerId};
+use ottospace_core::workers::{
+    self as core_workers, Link as WorkerLink, Os, PairStep, Peer, Said, Vitals, Worker, WorkerId,
+};
 use ottospace_core::{Action, Origin};
 use ottospace_link::code::PairingCode;
 use ottospace_link::frame::Decoder;
@@ -59,9 +61,18 @@ enum State {
     New,
     /// `frames`: read so far; the handshake has passed after the second. `name`: the tag the
     /// worker will have, once it has said its own; `key`: its pin's, once written.
-    Pairing { pairing: Box<MainPairing>, frames: u32, name: Option<(String, WorkerHello)>, key: Option<Key> },
+    Pairing {
+        pairing: Box<MainPairing>,
+        frames: u32,
+        name: Option<(String, WorkerHello)>,
+        key: Option<Key>,
+    },
     Greeting(Box<Greeting>),
-    Up { key: Key, worker: WorkerId, session: Box<Session> },
+    Up {
+        key: Key,
+        worker: WorkerId,
+        session: Box<Session>,
+    },
 }
 
 struct Conn {
@@ -311,7 +322,9 @@ impl Workspace {
         }
         let _ = stream.set_nodelay(true);
         match spawn_conn(id, &stream, link.tx.clone()) {
-            Ok(out) => drop(link.conns.insert(id, Conn { stream, out, decoder: Decoder::default(), state: State::New })),
+            Ok(out) => {
+                drop(link.conns.insert(id, Conn { stream, out, decoder: Decoder::default(), state: State::New }))
+            }
             Err(_) => link.gate.failed(id, now_ms()),
         }
     }
@@ -351,7 +364,8 @@ impl Workspace {
                 // `XXpsk3`'s first message: its ephemeral key and an empty payload's tag (a PSK
                 // handshake keys from `e` on), 48 bytes. `IK`'s also carries its static key: 96.
                 if frame.len() == PAIR_MSG1 {
-                    let open = self.workers.window.as_ref().is_some_and(|w| w.is_open(now) && self.workers.held.is_none());
+                    let open =
+                        self.workers.window.as_ref().is_some_and(|w| w.is_open(now) && self.workers.held.is_none());
                     let accepted = (self.workers.window.as_ref())
                         .filter(|_| open)
                         .map(|w| w.accept(conn, &keys, ephemeral, nonce, &this_mac(), now));
@@ -467,7 +481,12 @@ impl Workspace {
                 jobs: v.jobs.len().try_into().unwrap_or(u32::MAX),
                 at: now_ms(),
             };
-            self.dispatch(Action::WorkerSaid { worker, said: Said::Vitals(vitals) }, Origin::Worker(worker), window, cx);
+            self.dispatch(
+                Action::WorkerSaid { worker, said: Said::Vitals(vitals) },
+                Origin::Worker(worker),
+                window,
+                cx,
+            );
         }
     }
 
@@ -482,15 +501,26 @@ impl Workspace {
                     let book = self.workers.book.as_ref();
                     taken.extend(book.iter().flat_map(|b| b.paired.iter().map(|p| p.name.as_str())));
                     let name = core_workers::unique_name(&core_workers::tag_name(&hello.name), &taken);
-                    let peer =
-                        Peer { name: name.clone(), os: os_of(&hello.os), arch: hello.arch.clone(), policy: hello.policy.clone() };
-                    if let Some(Conn { state: State::Pairing { name: kept, .. }, .. }) = self.workers.conns.get_mut(&conn) {
+                    let peer = Peer {
+                        name: name.clone(),
+                        os: os_of(&hello.os),
+                        arch: hello.arch.clone(),
+                        policy: hello.policy.clone(),
+                    };
+                    if let Some(Conn { state: State::Pairing { name: kept, .. }, .. }) =
+                        self.workers.conns.get_mut(&conn)
+                    {
                         *kept = Some((name, hello));
                     }
-                    self.dispatch(Action::MachinesPairing { step: PairStep::Compare { peer, digits } }, Origin::System, window, cx);
+                    self.dispatch(
+                        Action::MachinesPairing { pair: PairStep::Compare { peer, digits } },
+                        Origin::System,
+                        window,
+                        cx,
+                    );
                 }
                 Some(Notice::Allowed) => {
-                    self.dispatch(Action::MachinesPairing { step: PairStep::Allowed }, Origin::System, window, cx);
+                    self.dispatch(Action::MachinesPairing { pair: PairStep::Allowed }, Origin::System, window, cx);
                 }
                 Some(Notice::Commit(pin)) => {
                     let Some(Conn { state: State::Pairing { name: Some((name, hello)), key, .. }, .. }) =
@@ -499,8 +529,13 @@ impl Workspace {
                         return self.pair_end(Some("The worker said nothing of itself."), window, cx);
                     };
                     *key = Some(pin.peer);
-                    let paired =
-                        Paired { name: name.clone(), os: hello.os.clone(), arch: hello.arch.clone(), pin, revoked: false };
+                    let paired = Paired {
+                        name: name.clone(),
+                        os: hello.os.clone(),
+                        arch: hello.arch.clone(),
+                        pin,
+                        revoked: false,
+                    };
                     let Some(book) = self.workers.book.as_mut() else { return };
                     book.remove(&paired.pin.peer);
                     book.paired.push(paired);
@@ -531,7 +566,7 @@ impl Workspace {
                     (self.workers.window, self.workers.held) = (None, None);
                     if let Some(worker) = worker {
                         let step = PairStep::Paired { worker };
-                        self.dispatch(Action::MachinesPairing { step }, Origin::System, window, cx);
+                        self.dispatch(Action::MachinesPairing { pair: step }, Origin::System, window, cx);
                     }
                 }
                 Some(Notice::Main { .. }) | None => {}
@@ -550,7 +585,7 @@ impl Workspace {
             }
             Err(_) => PairStep::Mistyped { why: "That is not the code: check each character.".into() },
         };
-        self.dispatch(Action::MachinesPairing { step }, Origin::System, window, cx);
+        self.dispatch(Action::MachinesPairing { pair: step }, Origin::System, window, cx);
     }
 
     /// `Effect::WorkerPairConfirm`: the user's Pair, sent.
@@ -588,7 +623,7 @@ impl Workspace {
         self.pair_cancel();
         if let Some(why) = why {
             let step = PairStep::Failed { why: why.into() };
-            self.dispatch(Action::MachinesPairing { step }, Origin::System, window, cx);
+            self.dispatch(Action::MachinesPairing { pair: step }, Origin::System, window, cx);
         }
     }
 
@@ -601,7 +636,9 @@ impl Workspace {
         book.paired.iter_mut().filter(|p| p.pin.peer == key).for_each(|p| p.revoked = true);
         let up = self.workers.conns.iter_mut().find(|(_, c)| matches!(&c.state, State::Up { key: k, .. } if *k == key));
         let told = match up {
-            Some((id, Conn { state: State::Up { session, .. }, .. })) => Some((*id, session.seal(&ToWorker::Revoke).ok())),
+            Some((id, Conn { state: State::Up { session, .. }, .. })) => {
+                Some((*id, session.seal(&ToWorker::Revoke).ok()))
+            }
             _ => None,
         };
         if let Some((id, revoke)) = told {
@@ -641,7 +678,13 @@ impl Workspace {
 
     /// The code field's keys (the user's alone, while the Machines section shows it): Crockford
     /// characters, ⌫, ↵ to pair, Esc to cancel. True: taken.
-    pub(crate) fn pair_code_key(&mut self, key: &str, ch: Option<&str>, window: &Window, cx: &mut Context<Self>) -> bool {
+    pub(crate) fn pair_code_key(
+        &mut self,
+        key: &str,
+        ch: Option<&str>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let typing = matches!(self.model.pairing, Some(core_workers::Pairing::Code { .. }));
         let shown = self.model.sidebar() == Some(ottospace_core::Section::Machines) && self.model.sneak.is_none();
         if !typing || self.input != Origin::User || !shown {
@@ -668,7 +711,13 @@ impl Workspace {
     pub(crate) fn machines_state(&self) -> serde_json::Value {
         use core_workers::Pairing;
         let pairing = self.model.pairing.as_ref().map(|p| match p {
-            Pairing::Code { error } => if error.is_some() { "mistyped" } else { "code" },
+            Pairing::Code { error } => {
+                if error.is_some() {
+                    "mistyped"
+                } else {
+                    "code"
+                }
+            }
             Pairing::Waiting { .. } => "waiting",
             Pairing::Compare { allowed: false, .. } => "compare",
             Pairing::Compare { allowed: true, .. } => "allowed",

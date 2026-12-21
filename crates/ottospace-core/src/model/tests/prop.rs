@@ -1918,7 +1918,7 @@ const MAKERS: &[Make] = &[
     |g| Action::WorkerSaid { worker: g.worker_id(), said: g.said() },
     |g| Action::WorkerLost { worker: g.worker_id(), at: g.time() },
     |_| Action::MachinesPair,
-    |g| Action::MachinesPairing { step: g.pair_step() },
+    |g| Action::MachinesPairing { pair: g.pair_step() },
     |_| Action::MachinesPairConfirm,
     |_| Action::MachinesPairCancel,
     |g| Action::WorkersRestore { workers: (0..g.rng.below(3)).map(|_| g.worker()).collect() },
@@ -9487,6 +9487,7 @@ fn explore(bases: &'static [(&'static str, Setup)], sequences: u64, actions: usi
 /// (`ENUM_OF`). `UNKNOWN::` marks a variant in a field not listed there.
 fn code(sent: &Envelope) -> String {
     const STRUCTS: &[&str] = &[
+        "Peer",
         "SourceProfile",
         "Row",
         "Amount",
@@ -9603,6 +9604,7 @@ fn code(sent: &Envelope) -> String {
         ("dots", "Rect"),
         ("show", "Show"),
         ("step", "DayStep"),
+        ("pair", "crate::workers::PairStep"),
         ("failure", "Failure"),
         ("failed", "crate::cookie_import::Failure"),
         ("same_site", "crate::cookie_import::SameSite"),

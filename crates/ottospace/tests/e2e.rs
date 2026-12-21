@@ -31445,7 +31445,10 @@ fn the_machines_pane_pairs_a_real_worker_by_its_code_then_it_connects_and_is_rem
     assert_eq!(otto.drawn()["machines"]["typed"], 0);
     otto.call(json!({"cmd": "key", "keys": spelled.join(" "), "as": "user"}));
     let r = otto.call(json!({"cmd": "key", "keys": "enter", "as": "user"}));
-    assert!(!r.to_string().contains(&code.replace('-', "")) && !r.to_string().contains(&code), "the code never in the state");
+    assert!(
+        !r.to_string().contains(&code.replace('-', "")) && !r.to_string().contains(&code),
+        "the code never in the state"
+    );
     assert_eq!(otto.drawn()["machines"]["listening"], true);
     otto.wait_for("the digits to compare", |o| (o.drawn()["machines"]["pairing"] == "compare").then_some(()));
     let digits = lines.find_map(|l| l.strip_prefix("Digits: ").map(|d| d[..6].to_string())).unwrap();

@@ -2057,6 +2057,14 @@ Machines (`workers` flag), below History, is where other machines are managed: W
 worker machines), Remote UIs (a phone or headset) and Trusted networks. Unfinished: each part comes
 with its slice ([the plan](ai/remote-workers/plan.md#7-the-main-app)).
 
+To pair a worker: run `ottospace-worker pair <this Mac's address>:7879` on it, which prints a code;
+here, Pair a worker…, type the code, ↵. Both show six digits: when they match, allow on the worker,
+then Pair here. The code is good for one pairing within two minutes. The listener takes `workers.port`
+on loopback and the `workers.interfaces` only while a worker is paired or a pairing is open. A
+worker's row says online, busy, reconnecting or offline; Remove forgets its key (and tells it, if
+connected). The state's `machines` gives `listening`, the `pairing` step, how many characters are
+`typed` and each worker's `name` and `state`: never the code or the digits.
+
 ### Changes
 
 Changes, last at the rail's foot (⌘⇧G, or Show Changes in the View menu and the

@@ -199,11 +199,11 @@ mod watchdog;
 mod web;
 #[cfg(feature = "web")]
 mod web_scheme;
-mod workers;
 mod week_focus;
 mod whisper;
 mod words;
 mod workbook;
+mod workers;
 mod worktree;
 mod zoom;
 use control::{Call, MouseAction, PaneKind, Request};

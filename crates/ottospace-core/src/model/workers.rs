@@ -30,7 +30,7 @@ impl Model {
                 }
                 other => self.pairing = other,
             },
-            Action::MachinesPairing { step } => self.pair_step(step),
+            Action::MachinesPairing { pair } => self.pair_step(pair),
             // Its tasks not yet started run here again: none waits for a worker that is gone. Their
             // alias stays: the repository the user named.
             Action::WorkerRemove { worker } => {
@@ -238,7 +238,12 @@ mod tests {
     }
 
     fn peer() -> workers::Peer {
-        workers::Peer { name: "atlas".into(), os: Os::Windows, arch: "x86_64".into(), policy: vec!["Folders: app".into()] }
+        workers::Peer {
+            name: "atlas".into(),
+            os: Os::Windows,
+            arch: "x86_64".into(),
+            policy: vec!["Folders: app".into()],
+        }
     }
 
     /// Code, waiting, the digits, the worker's Allow, the user's Pair, both pins: in that order
@@ -246,7 +251,7 @@ mod tests {
     #[test]
     fn a_pairing_goes_code_digits_allow_pair_in_order() {
         let mut m = Model::default();
-        let step = |m: &mut Model, step| m.update(Action::MachinesPairing { step }.sent_by(Origin::System));
+        let step = |m: &mut Model, step| m.update(Action::MachinesPairing { pair: step }.sent_by(Origin::System));
         assert!(m.update(Action::MachinesPair.sent_by(Origin::Socket)).is_empty());
         assert_eq!(m.pairing, None, "only the user pairs");
         m.update(Action::MachinesPair.sent_by(Origin::User));
@@ -263,7 +268,10 @@ mod tests {
         let effects = m.update(Action::MachinesPairConfirm.sent_by(Origin::User));
         assert_eq!(effects, [Effect::WorkerPairConfirm]);
         // The worker joins only from the shell, only once confirmed.
-        assert!(m.update(Action::MachinesPairing { step: PairStep::Paired { worker: atlas() } }.sent_by(Origin::User)).is_empty());
+        assert!(
+            m.update(Action::MachinesPairing { pair: PairStep::Paired { worker: atlas() } }.sent_by(Origin::User))
+                .is_empty()
+        );
         step(&mut m, PairStep::Paired { worker: atlas() });
         assert_eq!((m.pairing.clone(), m.workers.len()), (None, 1));
         step(&mut m, PairStep::Paired { worker: Worker { id: WorkerId(2), name: "b".into(), ..atlas() } });
@@ -273,9 +281,12 @@ mod tests {
     #[test]
     fn cancel_a_new_pairing_or_the_flag_off_ends_the_one_under_way() {
         let mut m = Model::default();
-        let step = |m: &mut Model, step| m.update(Action::MachinesPairing { step }.sent_by(Origin::System));
+        let step = |m: &mut Model, step| m.update(Action::MachinesPairing { pair: step }.sent_by(Origin::System));
         m.update(Action::MachinesPair.sent_by(Origin::User));
-        assert!(m.update(Action::MachinesPairCancel.sent_by(Origin::User)).is_empty(), "no window yet: nothing to burn");
+        assert!(
+            m.update(Action::MachinesPairCancel.sent_by(Origin::User)).is_empty(),
+            "no window yet: nothing to burn"
+        );
         m.update(Action::MachinesPair.sent_by(Origin::User));
         step(&mut m, PairStep::Waiting { closes: 1 });
         assert_eq!(m.update(Action::MachinesPair.sent_by(Origin::User)), [Effect::WorkerPairCancel]);
@@ -293,7 +304,10 @@ mod tests {
     #[test]
     fn removing_a_worker_forgets_its_pin_and_restore_keeps_tags_apart() {
         let mut m = paired();
-        assert_eq!(m.update(Action::WorkerRemove { worker: WorkerId(9) }.sent_by(Origin::User)), [Effect::WorkerForget(WorkerId(9))]);
+        assert_eq!(
+            m.update(Action::WorkerRemove { worker: WorkerId(9) }.sent_by(Origin::User)),
+            [Effect::WorkerForget(WorkerId(9))]
+        );
         assert!(m.update(Action::WorkerRemove { worker: WorkerId(9) }.sent_by(Origin::User)).is_empty());
         let twin = Worker { id: WorkerId(10), name: "ATLAS".into(), ..atlas() };
         assert!(m.update(Action::WorkersRestore { workers: vec![atlas()] }.sent_by(Origin::User)).is_empty());

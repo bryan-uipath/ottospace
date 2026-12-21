@@ -1550,7 +1550,7 @@ pub enum Action {
     MachinesPair,
     /// How the pairing goes (`workers::PairStep`). The shell's alone.
     MachinesPairing {
-        step: crate::workers::PairStep,
+        pair: crate::workers::PairStep,
     },
     /// The user's Pair, once the worker's user allowed: the shell writes its pin.
     MachinesPairConfirm,
@@ -17493,7 +17493,7 @@ mod tests {
             Action::WorkerLost { worker: crate::workers::WorkerId(1), at: 0 },
             Action::TaskMachine { task: 1, machine: None },
             Action::MachinesPair,
-            Action::MachinesPairing { step: crate::workers::PairStep::Allowed },
+            Action::MachinesPairing { pair: crate::workers::PairStep::Allowed },
             Action::MachinesPairConfirm,
             Action::MachinesPairCancel,
             Action::WorkersRestore { workers: vec![sample_worker()] },
@@ -18260,6 +18260,14 @@ mod tests {
                         Some(crate::workers::USERS_ALONE)
                     }
                     Action::WorkerLost { .. } if origin != Origin::System => Some(crate::workers::SHELLS_ALONE),
+                    Action::MachinesPair | Action::MachinesPairConfirm | Action::MachinesPairCancel
+                        if origin != Origin::User =>
+                    {
+                        Some(crate::workers::PAIRS_ALONE)
+                    }
+                    Action::MachinesPairing { .. } | Action::WorkersRestore { .. } if origin != Origin::System => {
+                        Some(crate::workers::LINKS_ALONE)
+                    }
                     Action::TaskNamed { .. } | Action::TaskNeeds { .. } | Action::TaskSummarized { .. }
                         if origin == Origin::Socket =>
                     {
@@ -28670,6 +28678,14 @@ mod tests {
                         Some(crate::workers::USERS_ALONE)
                     }
                     Action::WorkerLost { .. } if origin != Origin::System => Some(crate::workers::SHELLS_ALONE),
+                    Action::MachinesPair | Action::MachinesPairConfirm | Action::MachinesPairCancel
+                        if origin != Origin::User =>
+                    {
+                        Some(crate::workers::PAIRS_ALONE)
+                    }
+                    Action::MachinesPairing { .. } | Action::WorkersRestore { .. } if origin != Origin::System => {
+                        Some(crate::workers::LINKS_ALONE)
+                    }
                     Action::TaskNamed { .. } | Action::TaskNeeds { .. } | Action::TaskSummarized { .. }
                         if origin == Origin::Socket =>
                     {
