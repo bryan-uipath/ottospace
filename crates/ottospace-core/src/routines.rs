@@ -1875,6 +1875,35 @@ mod tests {
     }
 
     #[test]
+    fn a_report_opens_in_its_runs_own_workspace_which_closes_with_its_last_pane() {
+        use crate::model::spaces::Owner;
+        use crate::model::web::Page;
+        use crate::model::{Action, Effect, Kind, Model, Origin};
+        use crate::tasks::State;
+        let mut m = Model::default();
+        m.update(Action::SetFeatures { features: crate::features::Features::all() });
+        m.update(Action::Split { axis: crate::layout::Axis::Right, kind: Kind::Terminal });
+        let before = m.space().clone();
+        let run = m.tasks.add("made-up-ci".into(), 3, State::NeedsYou);
+        m.tasks.set_routine(run, "made-up-ci");
+        m.update(Action::RoutineVerdict { task: run, text: None, report: Some(Report::Html) }.sent_by(Origin::System));
+        m.tasks.set_state(run, State::Done);
+        // ▤: the run's workspace, made and selected; the one on show keeps its panes.
+        let ask = Action::RoutineReport { name: "made-up-ci".into() };
+        assert!(m.update(ask.clone()).contains(&Effect::OpenReport { task: run, report: Report::Html }));
+        assert_eq!(m.space(), &Owner::Task { id: run });
+        // The shell opens its page there; ▤ again from elsewhere: that page, no second workspace.
+        m.update(Action::PageOpen { page: Page::Report { task: run } });
+        let pane = m.page_pane(&Page::Report { task: run });
+        m.update(Action::SpaceOpen { space: before.clone() });
+        assert!(!m.update(ask).iter().any(|e| matches!(e, Effect::OpenReport { .. })));
+        assert_eq!((m.space(), m.focused), (&Owner::Task { id: run }, pane));
+        // Its last pane closed by the user: the workspace goes.
+        m.update(Action::Close { pane: None });
+        assert!(!m.spaces.iter().any(|space| space.of == Owner::Task { id: run }));
+    }
+
+    #[test]
     fn a_later_run_on_an_incident_updates_its_task_and_only_a_higher_level_brings_it_back() {
         use crate::model::{Action, Model, Origin};
         use crate::tasks::State;

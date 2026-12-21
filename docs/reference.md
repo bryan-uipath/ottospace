@@ -1997,9 +1997,9 @@ done, out of the inbox (its conversation stays open if it is on show); `critical
 `immediate` at P1; a missing or invalid verdict needs you, ? on its row. The row shows
 the level's icon while the run needs you, and its hover starts with the last verdict's level and headline,
 as plain text. Only ottospace reads a verdict: a client's is refused. Once a run writes a report
-(`report.html`, else `report.md`, in its folder), its row's ▤ opens the latest one, done or not:
-Markdown in a viewer beside the focused pane (the same viewer next time); HTML in a page pane beside
-it (`report · <routine>` in its header; the same pane next time) in the web build, which loads that
+(`report.html`, else `report.md`, in its folder), its row's ▤ opens the latest one, done or not, in
+the run's own workspace (made if none; a done run's closes with its last pane), not the one on show:
+Markdown in a viewer (the same viewer next time); HTML in a page pane (`report · <routine>` in its header; the same pane next time) in the web build, which loads that
 file alone, read once: no other file, and of the network only images, stylesheets, fonts and media over `https:` from public hosts on port 443 (never this Mac's or its network's, never a script, fetch, WebSocket or WebRTC), its links open in your browser. If WebRTC cannot be taken out of it, it is never run: the pane says "Stopped for safety", with no Reload; a crash says "This page crashed", with Reload. Without Chromium, HTML opens in your browser.
 A verdict's `incident_key` keeps one open task an incident: a later run on the same key updates the
 open one (its headline, its priority) and is done itself; put away, it stays so unless the level is
