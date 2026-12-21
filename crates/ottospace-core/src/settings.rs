@@ -129,8 +129,8 @@ pub struct Settings {
     /// wheel there does nothing.
     #[serde(default)]
     pub wheel_to_apps: Option<bool>,
-    /// A task's `web_go` may send its web pane to this Mac (`localhost`, `127.x`, `::1`), never
-    /// the local network (`ax_web::agent_address`). Default: true. False: the internet only.
+    /// The older switch for where a task's pages may go, now each profile's `reach`
+    /// (`web_profiles`, `ax_web::agent_address`). Default: true. False: every profile `public`.
     #[serde(default)]
     pub web_go_loopback: Option<bool>,
     /// List the agent sessions (Claude Code, Codex) of the listed repositories in the Tasks

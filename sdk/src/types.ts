@@ -885,11 +885,14 @@ export interface WorkspacePane {
 }
 
 /** A web profile as the user set it for agents (`web_profiles`): the most its panes are granted,
- * whether the Develop tools answer (`local`: pages on this Mac), and the user's words on its logins. */
+ * whether the Develop tools answer (`local`: pages on this Mac), where a task may send its pages
+ * (`reach`: `public` the internet, `local` also this Mac, `network` also the local network), and
+ * the user's words on its logins. */
 export interface WebProfile {
   name: string;
   agents: AgentLevel;
   devtools: "off" | "local" | "on";
+  reach: "public" | "local" | "network";
   about?: string;
 }
 
