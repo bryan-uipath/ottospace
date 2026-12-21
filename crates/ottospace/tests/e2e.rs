@@ -31404,11 +31404,17 @@ fn the_machines_section_shows_with_the_workers_flag_alone() {
 
 /// The worker binary, built if it is not: `cargo test --workspace` builds it before CI's e2e step.
 fn worker_bin() -> PathBuf {
-    let dir = std::env::current_exe().unwrap().parent().unwrap().parent().unwrap().to_path_buf();
+    // Beside the app's binary: `<target>/debug/ottospace`, whatever the target dir.
+    let app = Path::new(env!("CARGO_BIN_EXE_ottospace"));
+    let target = app.parent().and_then(Path::parent).unwrap();
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
-    let built = Command::new(cargo).args(["build", "--locked", "-p", "ottospace-worker"]).status().unwrap();
+    let built = Command::new(cargo)
+        .args(["build", "--locked", "-p", "ottospace-worker", "--target-dir"])
+        .arg(target)
+        .status()
+        .unwrap();
     assert!(built.success(), "the worker built");
-    dir.join("ottospace-worker")
+    app.with_file_name("ottospace-worker")
 }
 
 /// The real `ottospace-worker` over loopback, as Bryan's laptop pairs: it shows a code, the user
