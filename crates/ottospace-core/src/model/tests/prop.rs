@@ -1682,7 +1682,14 @@ const MAKERS: &[Make] = &[
         question: Box::new(crate::ask::task_question("What?", "Now", "Wait", vec![], true).unwrap()),
     },
     |g| Action::HandoffFold { id: g.task() },
-    |g| Action::HandoffContinue { id: g.task() },
+    |g| {
+        let agent = match g.rng.below(3) {
+            0 => None,
+            1 => Some(crate::model::personas::WORKER.to_string()),
+            _ => Some(g.name(&["@bob", "@made-up", "dispatcher"])),
+        };
+        Action::HandoffContinue { id: g.task(), agent }
+    },
     |g| Action::TaskHandoff {
         id: g.task(),
         // Now and then empty: saves nothing.
@@ -14334,7 +14341,7 @@ fn a_continue_of_a_running_agent_starts_the_next_runner_once_it_exits() {
         Action::TalkStart.sent_by(Origin::User),
         Action::AgentStarted { task: Subject::Task(1), session: None, at: 1 }.sent_by(Origin::System),
         Action::TaskHandoff { id: 1, given: Box::new(given), at: 1 }.sent_by(Origin::Socket),
-        Action::HandoffContinue { id: 1 }.sent_by(Origin::User),
+        Action::HandoffContinue { id: 1, agent: None }.sent_by(Origin::User),
         Action::AgentExited { task: Subject::Task(1) }.sent_by(Origin::System),
     ])
     .unwrap();
@@ -14362,7 +14369,7 @@ fn seed_162_a_continue_while_its_agent_ends_switches_nothing() {
             at: 1,
         }
         .sent_by(Origin::User),
-        Action::HandoffContinue { id: 2 }.sent_by(Origin::User),
+        Action::HandoffContinue { id: 2, agent: None }.sent_by(Origin::User),
     ])
     .unwrap();
 }

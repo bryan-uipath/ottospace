@@ -485,10 +485,22 @@
     h.appendChild(el("span", null, "Model"));
     d.appendChild(h);
     m.rows.forEach((r, n) => {
-      const i = ctl(el("div", "c8-mi" + (n === m.selected ? " cur" : "")), "row-menu:" + n);
+      // The agents to go on with, under their own heading, each with its colour; dimmed with why.
+      if (r.colour && !(n > 0 && m.rows[n - 1].colour)) {
+        const a = el("div", "h");
+        a.appendChild(el("span", null, "Agent"));
+        d.appendChild(a);
+      }
+      const i = ctl(el("div", "c8-mi" + (n === m.selected ? " cur" : "") + (r.why ? " off" : "")), "row-menu:" + n);
       i.dataset.menu = n;
+      if (r.why) i.title = r.why;
       i.appendChild(el("span", "ck", r.on ? "✓" : null));
       const nm = el("span", "nm", r.name);
+      if (r.colour) {
+        const dot = el("span", "c8-dot");
+        dot.style.background = r.colour;
+        nm.prepend(dot);
+      }
       if (r.next) nm.appendChild(el("small", null, "Next turn"));
       i.appendChild(nm);
       i.appendChild(el("span"));

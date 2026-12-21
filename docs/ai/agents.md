@@ -98,9 +98,11 @@ mediates them to one refined answer. Each agent's conversation is visible in the
    well; each agent a row (chevron, colour, name, task count, what it runs); ✎ and ⋯ on hover. ⋯
    picks one of the tasks' eight colours, written to `agent_colors` (settings, not the agent's file:
    the core writes no agent file but a seed). With none picked, each takes the first no other has.
-10. `feat(agents): a saved agent in the conversation's model menu`. `Model::talk_models` lists the
-    saved agents first, in their colours; a pick sets `Task.persona` and its agent for the next turn,
-    as a model pick does.
+10. `feat(agents): an agent in the conversation's model menu, from the handoff`. The menu lists the
+    worker and the saved agents after the models (`Model::talk_agents`), in their colours; the
+    dispatcher and briefer never (ottospace's own short jobs). A pick is the handoff's Continue with
+    that agent (`HandoffContinue { agent }`): its agent ends, the picked one starts, told the
+    checkpoint. No handoff yet: dimmed, saying so. The new-task picker's default row says `worker`.
 11. `feat(agents): @ in the conversation's composer`. The new-task box's `@` picker in the composer;
     one tag sends that turn to that agent.
 12. Several agents: a call. Proposed, to settle before code:

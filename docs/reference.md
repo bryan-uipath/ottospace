@@ -2443,7 +2443,9 @@ replaces the last, is kept in the task's file over a restart, and is read back w
 untrusted; the state has only when, whose and how many it replaced; the task's conversation shows it as one folded
 row, Handoff, its runner, age and count, and your click opens its parts; its Continue with Codex (or Claude Code)
 ends the task's agent and starts the other runner on it, a new session told the checkpoint, fenced and labelled
-another agent's), and `task_evidence` (attaches
+another agent's; with the `agents` flag the model menu under the conversation lists the worker and your saved agents
+after the models, each in its colour, dimmed until a handoff is saved: a pick goes on from it the same way, with that
+agent), and `task_evidence` (attaches
 a test run's output, a screenshot or a demo to the agent's own task, or lists it: see [Task evidence](#task-evidence)), and `task_rename` (a task's
 name as Rename in its row gives it, when you ask, e.g. by voice; `""` gives its title back; the reply is `ok`, not the
 state), each one socket request on the

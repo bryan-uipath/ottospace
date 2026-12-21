@@ -2837,7 +2837,7 @@ impl Workspace {
                     let tip = "A new session of the other runner, told this checkpoint";
                     let button = self.talk_action("handoff-continue", &label, tip).on_click(cx.listener(
                         move |this, _, window, cx| {
-                            this.dispatch(Action::HandoffContinue { id }, this.input, window, cx);
+                            this.dispatch(Action::HandoffContinue { id, agent: None }, this.input, window, cx);
                             cx.notify();
                         },
                     ));

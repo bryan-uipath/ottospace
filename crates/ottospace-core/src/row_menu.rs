@@ -95,6 +95,9 @@ pub enum Item {
     Task(crate::tasks::TaskId),
     /// An agent's ⋯ in the Agents section: its colour, a place in `theme::IDENTITY`.
     AgentColour(u8),
+    /// The conversation's model menu: the task goes on with the agent at this place of
+    /// `Model::talk_agents`, from its handoff.
+    Persona(u8),
     /// The ‹ button's list: the space that many places back, 0 the nearest (`SpaceHistory`).
     Back(u8),
 }
@@ -168,6 +171,7 @@ impl Item {
             Item::Awake(_) => "awake",
             Item::Task(_) => "task",
             Item::AgentColour(_) => "agent_colour",
+            Item::Persona(_) => "agent",
             Item::Back(_) => "back",
         }
     }
@@ -217,6 +221,7 @@ impl Item {
             Item::Awake(_) => "Stay awake",
             Item::Task(_) => "Task",
             Item::AgentColour(_) => "Colour",
+            Item::Persona(_) => "Agent",
             Item::Back(_) => "Back",
         }
     }
@@ -372,7 +377,9 @@ impl Model {
             MenuOf::Model(subject) => {
                 let shown = self.talk.as_ref().is_some_and(|talk| talk.open && talk.task == *subject);
                 let count = if shown { self.talk_models(subject).len().min(u8::MAX.into()) } else { 0 };
-                return (0..count as u8).map(Item::Model).collect();
+                // Then the agents it may go on with, from its handoff.
+                let agents = if shown { self.talk_agents(subject).len().min(u8::MAX.into()) } else { 0 };
+                return (0..count as u8).map(Item::Model).chain((0..agents as u8).map(Item::Persona)).collect();
             }
             // A slot's acts, with Swap and Re-sort among its app's; an app pane's: keep it as one.
             MenuOf::Pane(id) if self.slots.contains_key(id) => return self.slot_items(*id),
@@ -486,6 +493,13 @@ impl Model {
                 let on = self.personas().iter().any(|p| p.key() == *key && p.colour == colour);
                 if on { format!("✓ {name}") } else { name.to_string() }
             }
+            // An agent's name, the task's own checked: `✓ worker`, `bob`.
+            Item::Persona(at) => {
+                let MenuOf::Model(subject @ crate::talk::Subject::Task(id)) = &menu.row else { return String::new() };
+                let Some(agent) = self.talk_agents(subject).into_iter().nth(usize::from(at)) else { return String::new() };
+                let check = if self.task_agent_key(*id) == Some(agent.key()) { "✓ " } else { "" };
+                format!("{check}{}", agent.name)
+            }
             // The space's name: `bug-we-should-consider`.
             Item::Back(at) => {
                 self.history_back().nth(usize::from(at)).map(|of| self.space_title(of)).unwrap_or_default()
@@ -567,6 +581,7 @@ impl Model {
             Action::ChangesPr { number } if !self.changes_pr_readable(number) => {
                 Some("Its commit is unknown: Repos reads it with the pull requests")
             }
+            Action::HandoffContinue { id, agent: Some(key) } => self.agent_switch_why(id, &key),
             _ => None,
         }
     }
@@ -594,6 +609,10 @@ impl Model {
             (MenuOf::Model(subject), Item::Model(at)) => {
                 let model = self.talk_models(subject).get(usize::from(*at))?.clone();
                 return Some(Action::TalkModel { model });
+            }
+            (MenuOf::Model(subject @ crate::talk::Subject::Task(id)), Item::Persona(at)) => {
+                let agent = self.talk_agents(subject).get(usize::from(*at))?.key();
+                return Some(Action::HandoffContinue { id: *id, agent: Some(agent) });
             }
             (MenuOf::ChangesBase, Item::Base(at)) => {
                 let base = self.changes_choices().into_iter().nth(usize::from(*at))?.base;
@@ -754,6 +773,7 @@ impl Model {
             Action::CookieImportOpen { pane } => self.cookie_import_open(pane, effects),
             action @ (Action::Awake { .. } | Action::AwakeUnlocked { .. }) => self.act(action, effects),
             action @ (Action::RailSelect { .. } | Action::RowSnooze { .. }) => self.act(action, effects),
+            Action::HandoffContinue { id, agent } => self.handoff_continue(id, agent, effects),
             _ => {}
         }
     }

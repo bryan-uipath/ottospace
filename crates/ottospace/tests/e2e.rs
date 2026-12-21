@@ -21840,6 +21840,59 @@ fn a_handoffs_continue_hands_the_task_to_the_other_runner_on_the_users_click_alo
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// The conversation's model menu lists the saved agents (`agents` flag), dimmed until a handoff is
+/// saved; the user's pick of one then goes on from it with that agent: a made-up Bob on Codex.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn an_agent_picked_in_the_model_menu_goes_on_from_the_handoff() {
+    let extra = [("FAKE_SAY_PASS", "1"), ("OTTOSPACE_FEATURES", "agents")];
+    let (root, record, env) = native_setup("agent-pick", &[], &extra);
+    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ottospace-agents/tests");
+    std::fs::copy(tests.join("fakes/codex"), root.join("bin/codex")).unwrap();
+    for file in ["thread.jsonl", "turn1.jsonl"] {
+        std::fs::copy(tests.join("fixtures/codex").join(file), root.join("fixtures").join(file)).unwrap();
+    }
+    std::fs::create_dir_all(root.join("home/agents")).unwrap();
+    std::fs::write(root.join("home/agents/bob.md"), "---\nrunner: codex\n---\nMade-up Bob.\n").unwrap();
+    let otto = launch_env("agent-pick", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "first >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.start_task(1);
+    let pass = otto.wait_for("its pass", |_| {
+        std::fs::read_to_string(record.join("pass")).ok().filter(|t| t.ends_with('\n')).map(|t| t.trim().to_string())
+    });
+    let middle = |r: [f64; 4]| [r[0] + r[2] / 2., r[1] + r[3] / 2.];
+    // Bob's row in the menu: dimmed, why said, before any handoff.
+    let bob = |o: &Otto| {
+        let items = o.call(json!({"cmd": "state"}))["row_menu"]["items"].as_array()?.clone();
+        items.into_iter().find(|item| item["item"] == "agent" && item["label"] == "bob")
+    };
+    let chip = otto.wait_for("the foot's model", |o| o.control_opt("talk:talk-model"));
+    otto.user_click(middle(chip));
+    let row = otto.wait_for("bob in the menu", |o| bob(o).filter(|row| row["rect"].is_array()));
+    assert!(row["why"].as_str().is_some_and(|why| why.contains("handoff")), "{row}");
+    otto.user_key("escape");
+    otto.call(json!({"cmd": "task_handoff", "pass": pass, "summary": "tests pass-7f3a"}));
+    otto.user_click(middle(otto.control("talk:talk-model")));
+    let row = otto.wait_for("bob to pick", |o| bob(o).filter(|row| row["why"].is_null() && row["rect"].is_array()));
+    let rect: Vec<f64> = row["rect"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect();
+    otto.user_click(middle([rect[0], rect[1], rect[2], rect[3]]));
+    let codex = |_: &Otto| std::fs::read_to_string(record.join("argv")).ok().filter(|a| a.starts_with("app-server"));
+    otto.wait_for("Bob's Codex to start", codex);
+    let stdin = otto.wait_for("its first message", |_| {
+        std::fs::read_to_string(record.join("stdin")).ok().filter(|s| s.contains("turn/start"))
+    });
+    assert!(stdin.contains("<handoff>") && stdin.contains("tests pass-7f3a"), "{stdin}");
+    // The task is now Bob's: his row in the Agents section counts it.
+    otto.wait_for("the task under Bob", |o| {
+        let rows = o.call(json!({"cmd": "state"}))["agents_bar"]["rows"].as_array()?.clone();
+        rows.iter().any(|r| r["name"] == "bob" && r["tasks"].as_array().is_some_and(|t| t.len() == 1)).then_some(())
+    });
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// `ottospace mcp`, driven by a stand-in client over its stdio: the task's agent's pass (its
 /// file) makes `workspace` that task's; an app pane at Off answers with the fix (choose See), one
 /// at See or more is read (a test run hosts no window: "no window"); a terminal of another

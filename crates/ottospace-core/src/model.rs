@@ -1430,9 +1430,11 @@ pub enum Action {
         id: TaskId,
     },
     /// The user's Continue on task `id`'s handoff card: the other runner takes the task over, a
-    /// new session whose first message carries the checkpoint. Only the user's.
+    /// new session whose first message carries the checkpoint. `agent`: an agent picked in the
+    /// conversation's model menu instead (`worker`, `@bob`: `Persona::key`), on its own runner. Only the user's.
     HandoffContinue {
         id: TaskId,
+        agent: Option<String>,
     },
     TaskSetState {
         id: TaskId,
@@ -8838,7 +8840,7 @@ impl Model {
                 None if self.tasks.get(id).is_some_and(|task| task.handoff.is_some()) => self.handoffs_open.push(id),
                 None => {}
             },
-            Action::HandoffContinue { id } => self.handoff_continue(id, effects),
+            Action::HandoffContinue { id, agent } => self.handoff_continue(id, agent, effects),
             Action::TaskSetState { id, state } => self.tasks.set_state(id, state),
             Action::TaskSnooze { id, until } => self.tasks.snooze(id, until),
             Action::TaskHold { id } => self.tasks.hold(id),
@@ -16775,7 +16777,7 @@ mod tests {
                 at: 1,
             },
             Action::HandoffFold { id: 1 },
-            Action::HandoffContinue { id: 1 },
+            Action::HandoffContinue { id: 1, agent: None },
             Action::TaskSetState { id: 1, state: State::Done },
             Action::TaskSnooze { id: 1, until: 0 },
             Action::TaskHold { id: 1 },

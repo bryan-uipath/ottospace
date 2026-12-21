@@ -20,6 +20,9 @@ pub(crate) const USERS_ALONE: &str = "only the user opens or folds a handoff car
 /// Why a client's Continue is refused: only the user moves a task to another runner.
 pub(crate) const USERS_SWITCH: &str = "only the user continues a task with another runner";
 
+/// Why an agent in the model menu is dimmed: it goes on from a handoff, and there is none yet.
+pub const NO_HANDOFF: &str = "No handoff yet: ask its agent to save one (task_handoff)";
+
 /// Why a task's agent may not read another task's handoff.
 pub(crate) const OWN_ALONE: &str = "a task's agent reads its own task's handoff alone";
 

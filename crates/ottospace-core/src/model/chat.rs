@@ -3,6 +3,7 @@
 //! the user sends, answers, interrupts or switches, and only in the conversation shown.
 //! Design: `docs/ai/agent-runners.md`.
 
+use super::personas::{Kind, Persona, WORKER};
 use super::{Action, Effect, Model};
 use crate::activity::Pulse;
 use crate::agents;
@@ -393,12 +394,52 @@ impl Model {
     /// The runner a Continue on task `id`'s handoff hands it to: the first other than its own.
     /// `None`: no handoff, the task is not live, or its agent is being stopped.
     pub fn handoff_next(&self, id: crate::tasks::TaskId) -> Option<RunnerId> {
-        self.tasks.live(id)?.handoff.as_ref()?;
-        if self.ending.contains(&Subject::Task(id)) || self.session_away(id) {
+        if !self.handoff_ready(id) {
             return None;
         }
         let now = self.runner_of(&Subject::Task(id));
         RunnerId::ALL.into_iter().find(|runner| Some(*runner) != now)
+    }
+
+    /// Task `id` may go on from its handoff now: it has one, its agent is not being stopped, and
+    /// its session is not at work or held elsewhere. One writer at a time.
+    fn handoff_ready(&self, id: crate::tasks::TaskId) -> bool {
+        let saved = self.tasks.live(id).is_some_and(|task| task.handoff.is_some());
+        saved && !self.ending.contains(&Subject::Task(id)) && !self.session_away(id)
+    }
+
+    /// The agents a task's model menu offers to go on with (`agents` on): the worker, then each
+    /// saved agent that runs something. Never the dispatcher or the briefer: theirs are ottospace's
+    /// jobs. None while the task's own is the only one: there is no other to go on with.
+    pub fn talk_agents(&self, subject: &Subject) -> Vec<Persona> {
+        let Subject::Task(id) = subject else { return Vec::new() };
+        if !self.features.on(crate::features::Feature::Agents) {
+            return Vec::new();
+        }
+        let offered = |p: &Persona| matches!(p.kind, Kind::Worker | Kind::Saved) && !p.broken;
+        let agents: Vec<Persona> = self.personas().into_iter().filter(offered).collect();
+        let own = self.task_agent_key(*id);
+        if agents.iter().all(|p| Some(p.key()) == own) { Vec::new() } else { agents }
+    }
+
+    /// The model chip opens a menu: a model to switch to, or an agent to go on with.
+    pub fn talk_switch(&self, subject: &Subject) -> bool {
+        !self.talk_models(subject).is_empty() || !self.talk_agents(subject).is_empty()
+    }
+
+    /// The agent task `id` works under, as its row's key: a saved agent's (`@bob`), else the worker.
+    pub fn task_agent_key(&self, id: crate::tasks::TaskId) -> Option<String> {
+        let task = self.tasks.get(id)?;
+        let saved = task.who().filter(|name| self.is_saved(name));
+        Some(saved.map_or_else(|| WORKER.to_string(), |name| format!("@{}", name.to_lowercase())))
+    }
+
+    /// Why task `id` may not go on with agent `key` now; none: it may.
+    pub fn agent_switch_why(&self, id: crate::tasks::TaskId, key: &str) -> Option<&'static str> {
+        if self.task_agent_key(id).as_deref() == Some(key) {
+            return Some("Its agent already");
+        }
+        (!self.handoff_ready(id)).then_some(crate::handoff::NO_HANDOFF)
     }
 
     /// True if task `id`'s session is at work or held outside ottospace's drawer: a terminal of
@@ -413,10 +454,25 @@ impl Model {
 
     /// The user's Continue: the task is the next runner's from now on. A running agent ends first,
     /// as for a switch of view (`chat_restart`): one writer at a time.
-    pub(crate) fn handoff_continue(&mut self, id: crate::tasks::TaskId, effects: &mut Vec<Effect>) {
-        let Some(next) = self.handoff_next(id) else { return };
+    pub(crate) fn handoff_continue(
+        &mut self,
+        id: crate::tasks::TaskId,
+        agent: Option<String>,
+        effects: &mut Vec<Effect>,
+    ) {
+        // The other runner; or the agent picked, on its own runner, model and instructions.
+        let tag = match agent {
+            None => self.handoff_next(id).map(|next| next.spec().name.to_string()),
+            Some(key) if self.agent_switch_why(id, &key).is_none() => {
+                let picked = self.talk_agents(&Subject::Task(id)).into_iter().find(|p| p.key() == key);
+                picked.map(|p| if p.kind == Kind::Worker { self.default_agent().to_string() } else { p.name })
+            }
+            Some(_) => None,
+        };
+        let Some(tag) = tag else { return };
         self.tasks.set_persona(id, None);
-        self.tasks.set_agent(id, next.spec().name.to_string());
+        self.tasks.set_agent(id, tag.clone());
+        self.file_persona(id, tag);
         self.continuing.retain(|task| *task != id);
         self.continuing.push(id);
         let subject = Subject::Task(id);
@@ -3263,9 +3319,9 @@ pub(in crate::model) mod tests {
         let given = Given { summary: "tests pass".into(), open: vec!["docs".into()], ..Given::default() };
         m.update(Action::TaskHandoff { id, given: Box::new(given), at: 1 }.sent_by(Origin::Socket));
         assert_eq!(m.handoff_next(id), Some(RunnerId::Codex));
-        assert_eq!(m.update(Action::HandoffContinue { id }.sent_by(Origin::Socket)), [], "a client's: refused");
+        assert_eq!(m.update(Action::HandoffContinue { id, agent: None }.sent_by(Origin::Socket)), [], "a client's: refused");
         // Its agent runs: it ends first, one writer at a time; then the next runner starts.
-        assert_eq!(m.update(Action::HandoffContinue { id }), [Effect::StopAgent { task: two.clone() }]);
+        assert_eq!(m.update(Action::HandoffContinue { id, agent: None }), [Effect::StopAgent { task: two.clone() }]);
         let effects = m.update(Action::AgentExited { task: two.clone() }.sent_by(Origin::System));
         let new = effects.iter().find_map(|effect| match effect {
             Effect::StartAgent { start: agents::Start::New(launch), .. } => Some(launch),
@@ -3286,12 +3342,54 @@ pub(in crate::model) mod tests {
         m.update(Action::TaskStop { id: two.clone() });
         m.update(Action::AgentExited { task: two.clone() }.sent_by(Origin::System));
         assert_eq!(m.handoff_next(id), Some(RunnerId::Claude));
-        let effects = m.update(Action::HandoffContinue { id });
+        let effects = m.update(Action::HandoffContinue { id, agent: None });
         assert!(
             effects.iter().any(|effect| matches!(effect,
                 Effect::StartAgent { start: agents::Start::New(launch), .. } if launch.runner == RunnerId::Claude)),
             "{effects:?}"
         );
+    }
+
+    /// The model menu's agents: the worker and the saved ones (never the dispatcher or the briefer),
+    /// dimmed until a handoff is saved; a pick goes on with that agent, on its own runner, from it.
+    #[test]
+    fn an_agent_picked_in_the_model_menu_goes_on_from_the_handoff() {
+        use crate::row_menu::{Item, MenuOf};
+        use crate::{agents, handoff::Given, runner::RunnerId};
+        let mut m = two_live();
+        let saved = vec![agents::Saved::new("bob".into(), Some("codex"), None, "Be Bob.")];
+        m.update(Action::SetSavedAgents { saved, dir: None }.sent_by(Origin::System));
+        let two = second(&m);
+        let id = two.task().unwrap();
+        m.update(Action::TaskTalk { id });
+        let names: Vec<String> = m.talk_agents(&two).into_iter().map(|p| p.key()).collect();
+        assert_eq!(names, ["worker", "@bob"]);
+        m.update(Action::RowMenu { row: MenuOf::Model(two.clone()), dots: None, keys: true });
+        let items = m.row_menu().map(|(_, items)| items).unwrap_or_default();
+        let bob = items.iter().position(|item| *item == Item::Persona(1)).unwrap();
+        assert_eq!(m.menu_label(items[bob]), "bob");
+        // No handoff yet: dimmed, saying why; taken, nothing moves.
+        assert_eq!(m.row_menu_why(bob), Some(crate::handoff::NO_HANDOFF));
+        assert!(m.update(Action::RowMenuChoose { index: Some(bob) }).is_empty());
+        assert_eq!(m.task_agent_key(id).as_deref(), Some("worker"));
+        // Saved: Bob's pick ends the running agent, then Bob starts on Codex with the checkpoint.
+        let given = Given { summary: "tests pass".into(), ..Given::default() };
+        m.update(Action::TaskHandoff { id, given: Box::new(given), at: 1 }.sent_by(Origin::Socket));
+        m.update(Action::RowMenu { row: MenuOf::Model(two.clone()), dots: None, keys: true });
+        assert_eq!(m.row_menu_why(bob), None);
+        assert_eq!(m.update(Action::RowMenuChoose { index: Some(bob) }), [Effect::StopAgent { task: two.clone() }]);
+        assert_eq!(m.task_agent_key(id).as_deref(), Some("@bob"));
+        let effects = m.update(Action::AgentExited { task: two.clone() }.sent_by(Origin::System));
+        let launch = effects.iter().find_map(|effect| match effect {
+            Effect::StartAgent { start: agents::Start::New(launch), .. } => Some(launch),
+            _ => None,
+        });
+        let launch = launch.unwrap_or_else(|| panic!("{effects:?}"));
+        assert_eq!(launch.runner, RunnerId::Codex);
+        assert!(launch.body.as_deref().is_some_and(|body| body.contains("<handoff>")));
+        // Its own agent, or one not offered (the dispatcher): nothing.
+        assert_eq!(m.agent_switch_why(id, "@bob"), Some("Its agent already"));
+        assert!(m.update(Action::HandoffContinue { id, agent: Some("dispatcher".into()) }).is_empty());
     }
 
     #[test]
@@ -3304,7 +3402,7 @@ pub(in crate::model) mod tests {
         m.update(Action::TaskHandoff { id, given: Box::new(given), at: 1 }.sent_by(Origin::Socket));
         // A model picked mid-turn is the outgoing runner's: it never tags the task back.
         m.chat_mut(&two).unwrap().model_next = Some("claude-haiku-5-5".into());
-        m.update(Action::HandoffContinue { id });
+        m.update(Action::HandoffContinue { id, agent: None });
         assert!(m.chat(&two).unwrap().model_next.is_none());
         // Stopped before it exited: no switch, and nothing left armed for a later one.
         m.update(Action::TaskStop { id: two.clone() });
@@ -3314,7 +3412,7 @@ pub(in crate::model) mod tests {
         // Its session at work in a terminal of the user's: no Continue, one writer at a time.
         m.tasks.link(id, Link { runner: "claude".into(), id: "s1".into(), state: Some(State::Running) });
         assert_eq!(m.handoff_next(id), None);
-        assert!(m.update(Action::HandoffContinue { id }).is_empty());
+        assert!(m.update(Action::HandoffContinue { id, agent: None }).is_empty());
     }
 
     #[test]
@@ -3523,6 +3621,7 @@ pub(in crate::model) mod tests {
         events(&mut m, &one, vec![Event::Started { session: None, model, mode: None }]);
         m.update(Action::RowMenu { row: MenuOf::Model(one.clone()), dots: None, keys: true });
         let items = m.row_menu().map(|(_, items)| items).unwrap_or_default();
+        // No agent but its own (the worker): no agent to go on with listed.
         assert_eq!(items, (0..4).map(Item::Model).collect::<Vec<_>>());
         let labels: Vec<String> = items.iter().map(|item| m.menu_label(*item)).collect();
         assert_eq!(labels, ["fable-5.2", "✓ opus-5.5", "sonnet-5.5", "haiku-5.5"]);

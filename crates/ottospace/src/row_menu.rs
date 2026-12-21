@@ -59,6 +59,12 @@ impl Workspace {
         Some(format!("routine-menu:{at}"))
     }
 
+    /// The colour of the agent at `at` of a conversation's model menu.
+    fn persona_colour(&self, row: &MenuOf, at: u8) -> Option<u8> {
+        let MenuOf::Model(subject) = row else { return None };
+        self.model.talk_agents(subject).get(usize::from(at)).map(|agent| agent.colour)
+    }
+
     /// Where a right click opened `row`'s menu, when its … is not drawn: the item itself.
     fn clicked_control(&self, row: &MenuOf) -> Option<String> {
         let MenuOf::Space(id) = row else { return None };
@@ -264,9 +270,12 @@ impl Workspace {
         let longest = longest + if menu.row == MenuOf::Back { 16. } else { 0. };
         let room = f32::from(view.width) - 8.;
         // An icon or a task's badge beside the label: its 18 points and the gap.
-        let icons = items
-            .iter()
-            .any(|item| matches!(item, Item::Tool(_) | Item::TranscriptShow | Item::Task(_) | Item::AgentColour(_)));
+        let icons = items.iter().any(|item| {
+            matches!(
+                item,
+                Item::Tool(_) | Item::TranscriptShow | Item::Task(_) | Item::AgentColour(_) | Item::Persona(_)
+            )
+        });
         let longest = longest + if icons { 26. } else { 0. };
         let (width, cut) = (WIDTH.max(longest + PAD).min(room), longest + PAD > room);
         let left = dots.x.min(f32::from(view.width) - width - 4.).max(4.);
@@ -295,6 +304,10 @@ impl Workspace {
                 Item::AgentColour(colour) => {
                     Some(crate::home::dot(theme::identity(Some(colour))).size(px(10.)).into_any_element())
                 }
+                // An agent to go on with: its own colour.
+                Item::Persona(at) => self
+                    .persona_colour(&menu.row, at)
+                    .map(|colour| crate::home::dot(theme::identity(Some(colour))).size(px(10.)).into_any_element()),
                 Item::Task(id) => self
                     .activity_badge(id, 18., idle, None, &std::cell::Cell::new(false))
                     .map(IntoElement::into_any_element),
@@ -380,7 +393,8 @@ impl Workspace {
                 ottospace_core::row_menu::Item::Model(_)
                 | ottospace_core::row_menu::Item::Snooze(_)
                 | ottospace_core::row_menu::Item::Awake(_)
-                | ottospace_core::row_menu::Item::AgentColour(_) => self.model.menu_label(*item),
+                | ottospace_core::row_menu::Item::AgentColour(_)
+                | ottospace_core::row_menu::Item::Persona(_) => self.model.menu_label(*item),
                 item => item.label().into(),
             };
             serde_json::json!({"item": item, "label": label, "why": why, "rect": drawn})
