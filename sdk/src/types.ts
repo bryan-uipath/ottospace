@@ -215,11 +215,7 @@ export type Dir = "left" | "right" | "up" | "down";
 export type Section = "tasks" | "repos" | "marks" | "calendar" | "projects" | "agents" | "routines" | "skills" | "changes" | "history";
 /** A feature flag (`features` in `settings.json`). Off, its requests answer "feature off: <name>". */
 export type Feature =
-  | "task_names"
   | "pane_tabs"
-  | "task_summaries"
-  | "place_box"
-  | "suggested_reply"
   | "side_questions"
   | "whisper"
   | "cookie_import"
@@ -664,7 +660,7 @@ export interface Task {
   session: { runner: string; id: string } | null;
   /** Nobody typed its title: it was filed from captures alone, in fixed words. */
   title_generated: boolean;
-  /** A few words for a title too long for its row (`task_names`), the summarizer's, or the user's own (`renamed`): the row draws it. Absent: none. */
+  /** A few words for a title too long for its row (`summarize.task_names`), the summarizer's, or the user's own (`renamed`): the row draws it. Absent: none. */
   name?: string;
   /** The user chose its name (Rename on its row's menu; `name` absent: its title): drawn with `task_names` off too, never named over. Absent: not. */
   renamed?: boolean;
@@ -889,11 +885,14 @@ export interface WorkspacePane {
 }
 
 /** A web profile as the user set it for agents (`web_profiles`): the most its panes are granted,
- * whether the Develop tools answer (`local`: pages on this Mac), and the user's words on its logins. */
+ * whether the Develop tools answer (`local`: pages on this Mac), where a task may send its pages
+ * (`reach`: `public` the internet, `local` also this Mac, `network` also the local network), and
+ * the user's words on its logins. */
 export interface WebProfile {
   name: string;
   agents: AgentLevel;
   devtools: "off" | "local" | "on";
+  reach: "public" | "local" | "network";
   about?: string;
 }
 
@@ -2497,6 +2496,18 @@ export interface StyledSpan {
 /** `[x, y, w, h]` in points. */
 export type Rect = [number, number, number, number];
 
+/** Where a ghost cursor is bound, and what it marks there. */
+export type ActTo = "robot" | "target" | "header";
+export type ActMark = "ring" | "caret" | "sweep" | "key_cap" | "address" | "words" | "cross";
+
+/** A ghost cursor drawn over a pane (`act_rects`). */
+export interface ActRect {
+  cursor: [number, number];
+  target: Rect | null;
+  to: ActTo;
+  mark: ActMark | null;
+}
+
 /** A display, by its place left to right. `frame` is global, top-left origin, in points. */
 export interface Display {
   id: number;
@@ -3071,7 +3082,7 @@ export interface Snapshot {
   compose_host: "drawer" | "bar" | null;
   /** The user's box is drawn centred over the dimmed panes, not in the drawer. */
   compose_centred: boolean;
-  /** The user's box is drawn at the foot of the empty tab on show (`place_box`); `compose_centred` too. */
+  /** The user's box is drawn at the foot of the empty tab on show; `compose_centred` too. */
   compose_placed: boolean;
   /** The box's line is a new routine's (the Routines section's +): its task's agent writes the file. */
   compose_routine: boolean;
@@ -3160,6 +3171,9 @@ export interface Snapshot {
   dictate_rects: Record<string, Rect> | null;
   /** Test runs only: where an offer chip's words (`words:<pane>`) and their tooltip (`tip`, while it shows) were drawn. Else null. */
   offer_rects: Record<string, Rect> | null;
+  /** Test runs only: each pane's ghost cursor drawn (`ghost_cursor`), by pane: its tip, its act's
+   * target (null: the header), where it is bound and its mark (null while it moves). Else null. */
+  act_rects: Record<string, ActRect> | null;
   /** Test runs only: where each app pane's accessibility icon was drawn, by pane. */
   ax_mode_rects: Record<string, Rect> | null;
   /** Test runs only: where each Tasks heading's fold mark, name and count were drawn

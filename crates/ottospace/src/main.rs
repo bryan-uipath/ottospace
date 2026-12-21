@@ -124,6 +124,7 @@ mod finish;
 mod float_panel;
 mod fly;
 mod freeze;
+mod ghost;
 mod give_back;
 mod go_back;
 mod goto;
@@ -1189,8 +1190,8 @@ struct Workspace {
     terminals: HashMap<PaneId, Terminal>,
     /// Each file viewer's file as read and drawn (`viewer`), by pane.
     viewers: HashMap<PaneId, viewer::FileView>,
-    /// Saves being written (`editing`): the viewer, its text's revision, and what the write did.
-    saves: Vec<(PaneId, u64, std::sync::mpsc::Receiver<ottospace_core::caret::Saved>)>,
+    /// Saves being written (`editing`): the file (real path), its save's id, and what the write did.
+    saves: Vec<(String, u64, std::sync::mpsc::Receiver<ottospace_core::caret::Saved>)>,
     /// Each web pane's page (`web`), Chromium started on the first.
     web: web::Pages,
     /// "File…" choices that would have shown the open panel: a test run shows none.
@@ -1363,6 +1364,8 @@ struct Workspace {
     sweep: ui::Sweep,
     /// The seal, fold and land of the user's Done, while it plays.
     seals: seal::Seals,
+    /// The ghost cursors' frames and wake (`ghost_cursor`).
+    ghosts: ghost::Ghosts,
     /// The centred new-task box leaving: its ghost while it plays.
     fly: fly::Fly,
     /// The side overlays' slides in.
@@ -2370,6 +2373,7 @@ impl Workspace {
             rail_cells: Rc::default(),
             sweep: ui::Sweep::default(),
             seals: seal::Seals::default(),
+            ghosts: ghost::Ghosts::default(),
             fly: fly::Fly::default(),
             slides: overlays::Slides::default(),
             zooming: zoom::Zooming::default(),
@@ -3249,9 +3253,7 @@ impl Workspace {
                 Effect::CommentQuote { pane, rows } => agents.extend(self.comment_quote(*pane, *rows)),
                 Effect::CommentsAnchor { pane } => agents.extend(self.comments_anchor(*pane)),
                 Effect::ViewerScroll { pane, top } => self.viewer_scroll(*pane, *top, cx),
-                Effect::SaveFile { pane, path, text, revision, expect } => {
-                    self.save_file(*pane, path, text.clone(), *revision, *expect)
-                }
+                Effect::SaveFile { file, text, save, expect } => self.save_file(file, text.clone(), *save, *expect),
                 Effect::ChooseFile { axis, new_tab } => self.choose_file(*axis, *new_tab, window, cx),
                 Effect::OpenEditor { text } => {
                     if let Err(why) = self.open_editor(text) {
@@ -5124,11 +5126,11 @@ impl Workspace {
 
     /// The inbox as JSON rows: each task with the group it is listed under.
     fn inbox(&self) -> Vec<serde_json::Value> {
-        let named = self.on(Feature::TaskNames);
+        let named = self.model.briefing().names;
         let row = |(group, task): (Group, &Task)| {
             let mut row = serde_json::json!(task);
             row["group"] = serde_json::json!(group);
-            // `name`: as drawn. A summarizer's name the row does not show (`task_names` off) is left out.
+            // `name`: as drawn. A summarizer's name the row does not show (`summarize.task_names` off) is left out.
             let shown = task.shown_name(named);
             if shown == task.title {
                 if let Some(row) = row.as_object_mut() {
@@ -6012,6 +6014,8 @@ impl Workspace {
                 // Frames the zoom out or back in asked for (`zoom_out`): none at rest, none under Reduce Motion.
                 "zoom_frames": self.zooming.frames,
                 "seal_spark_frames": self.seals.spark_frames,
+                // Frames the ghost cursors asked for as they glided: none at rest, none under Reduce Motion.
+                "ghost_frames": self.ghosts.frames.get(),
                 // Commits that pulsed a checkout's dot, and the frames the pulses asked for: none
                 // at rest, none under Reduce Motion.
                 "repo_pulses": self.model.head_pulses(),
@@ -6127,6 +6131,12 @@ impl Workspace {
                     _ => None,
                 };
                 marks.iter().filter_map(named).collect::<BTreeMap<_, _>>()
+            }),
+            // Test runs only: each pane's ghost cursor drawn this frame (`ghost_cursor`): its tip,
+            // its act's target, where it is bound and its mark. Null outside a test run.
+            "act_rects": std::env::var_os("OTTOSPACE_E2E").map(|_| {
+                let drawn = self.ghosts.drawn.borrow();
+                drawn.iter().map(|(pane, ghost)| (pane.to_string(), ghost.clone())).collect::<BTreeMap<_, _>>()
             }),
             // Test runs only: where each app pane's accessibility icon was drawn, by pane. Null
             // outside a test run.
@@ -9214,7 +9224,7 @@ impl Workspace {
                                 let field = div().flex().flex_1().min_w_0().text_color(rgb(theme::MARK));
                                 d.child(field.child(self.render_field("name", cx)))
                             })
-                            .when(!renaming, |d| d.children(task_title_cells(task, self.on(Feature::TaskNames))))
+                            .when(!renaming, |d| d.children(task_title_cells(task, self.model.briefing().names)))
                             .children(row.worktree.clone().map(|name| muted().flex_none().child(name)))
                             .children(row.fact.clone().map(|fact| muted().flex_none().child(fact)))
                             .children(pr.map(|(marker, _)| marker.flex_none())),
@@ -10334,6 +10344,8 @@ impl Workspace {
                 let border = div().absolute().inset_0().border_2().border_color(color.opacity(ring));
                 d.child(border.when(tint, |b| b.bg(color.opacity(ring * 0.1))))
             })
+            // An agent's act replayed over the pane (`ghost_cursor`): under the overlays, taking no click.
+            .children(self.ghosts.layers.borrow_mut().remove(&id))
             .on_drop(cx.listener(move |this, dragged: &DraggedPane, window, cx| {
                 let zone = this.drop_zone(dragged.0, window.mouse_position()).filter(|(target, _)| *target == id);
                 if let Some((target, zone)) = zone {
@@ -12381,6 +12393,8 @@ impl Render for Workspace {
             self.cells.entry(pane.id).or_default();
             self.frames.entry(pane.id).or_default();
         }
+        // Where the robots, headers and pages were is last frame's: read before it is cleared.
+        self.render_ghosts(window, cx);
         self.controls.begin();
         self.chip_line.set(None);
         // Before anything is drawn this frame: where the drawer and the rail were is last frame's.

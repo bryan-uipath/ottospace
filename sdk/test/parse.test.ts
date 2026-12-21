@@ -216,6 +216,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
     listen_rects: null,
     dictate_rects: null,
     offer_rects: null,
+    act_rects: null,
     ax_mode_rects: null,
     curtain_covers: null,
     curtain_guard: null,
@@ -481,9 +482,9 @@ test("the field of each owner parses", () => {
 test("a web pane parses: never a URL", () => {
   const reply = replyWith(null);
   const state = reply.state as Record<string, unknown>;
-  const parsed = snapshot({ ...reply, state: { ...state, features: ["place_box", "side_questions"], panes: [{ id: 1, kind: { type: "web" } }] } });
+  const parsed = snapshot({ ...reply, state: { ...state, features: ["whisper", "side_questions"], panes: [{ id: 1, kind: { type: "web" } }] } });
   assert.deepEqual(parsed.state.panes[0]?.kind, { type: "web" });
-  assert.deepEqual(parsed.state.features, ["place_box", "side_questions"]);
+  assert.deepEqual(parsed.state.features, ["whisper", "side_questions"]);
 });
 
 test("an inspector pane parses: the pane it reads", () => {
@@ -513,12 +514,12 @@ test("a conversation pane parses: whose it is", () => {
   assert.deepEqual(parsed.state.panes.map((p) => p.kind), panes.map((p) => p.kind));
 });
 
-test("task_names parses as a flag, and a task's name as its row's words", () => {
+test("whisper parses as a flag, and a task's name as its row's words", () => {
   const reply = replyWith(null);
   const state = reply.state as Record<string, unknown>;
   const task = { id: 1, title: "hi, can you help me with the made-up thing", state: "needs_you", priority: 3, dismissed: false, project: null, repo: null, agent: null, paths: [], resolved: [], skills: [], created: null, session: null, refs: [], title_generated: false, materials: [], name: "Made-up thing" };
-  const parsed = snapshot({ ...reply, state: { ...state, features: ["task_names"], tasks: { ...(state.tasks as object), list: [task] } } });
-  assert.deepEqual(parsed.state.features, ["task_names"]);
+  const parsed = snapshot({ ...reply, state: { ...state, features: ["whisper"], tasks: { ...(state.tasks as object), list: [task] } } });
+  assert.deepEqual(parsed.state.features, ["whisper"]);
   assert.equal(parsed.state.tasks.list[0]?.name, "Made-up thing");
 });
 

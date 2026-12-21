@@ -1,6 +1,7 @@
 //! Functional core: workspace state and the rules that change it. No I/O, no UI, no clock.
 //! The shell (`ottospace`) turns input into [`Action`]s and carries out the [`Effect`]s.
 
+pub mod act;
 pub mod activity;
 pub mod agent_mode;
 pub mod agents;
@@ -76,6 +77,7 @@ pub mod model;
 pub mod new_window;
 pub mod notice;
 pub mod palette;
+pub mod paths;
 pub mod progress;
 pub mod projects;
 pub mod prs;

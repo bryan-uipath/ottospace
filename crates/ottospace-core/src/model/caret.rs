@@ -16,14 +16,14 @@ pub(super) fn takes_caret(view: &Viewer) -> bool {
 impl Model {
     /// Viewer `pane`'s text, as the editor holds it (`editor`).
     pub fn viewer_buffer(&self, pane: PaneId) -> Option<&Buffer> {
-        self.buffers.get(&pane).map(|doc| &doc.buffer)
+        self.doc(pane).map(|doc| &doc.buffer)
     }
 
     /// What ⌘C copies: the focused viewer's selection, while not empty.
     pub fn viewer_copy(&self) -> Option<(PaneId, &str)> {
         let id = self.keyboard_viewer()?;
         let range = self.viewer(id)?.caret.as_ref()?.selection();
-        let text = self.buffers.get(&id)?.buffer.text().get(range)?;
+        let text = self.doc(id)?.buffer.text().get(range)?;
         (!text.is_empty()).then_some((id, text))
     }
 
@@ -36,7 +36,7 @@ impl Model {
 
     /// The caret's key in viewer `id`, if it is one: moved, and the view follows it.
     pub(super) fn caret_key(&mut self, id: PaneId, key: &str, effects: &mut Vec<Effect>) -> bool {
-        let (Some(view), Some(doc)) = (self.viewers.get_mut(&id), self.buffers.get_mut(&id)) else { return false };
+        let Some((view, doc)) = self.view_doc(id) else { return false };
         doc.after = None;
         let buffer = &doc.buffer;
         if !Self::caret_takes(view, key) {
@@ -61,7 +61,7 @@ impl Model {
 
     /// The pointer over viewer `pane`'s `line` at byte `column` of it.
     pub(super) fn viewer_point(&mut self, pane: PaneId, line: u32, column: u32, pointer: Pointer) {
-        let (Some(view), Some(doc)) = (self.viewers.get_mut(&pane), self.buffers.get_mut(&pane)) else { return };
+        let Some((view, doc)) = self.view_doc(pane) else { return };
         doc.after = None;
         let (Some(was), buffer) = (&view.caret, &doc.buffer) else { return };
         // Past the line's end: its end; past the last line: the last.
@@ -74,34 +74,39 @@ impl Model {
         });
     }
 
-    /// After every step: a caret and a buffer only for a view that takes one, while `editor` is on;
-    /// an unsaved buffer kept while it is off.
+    /// After every step: a caret only for a view that takes one, while `editor` is on; a file's
+    /// text only while a caret is in it, or unsaved while a view of it takes one. Each pane on a
+    /// file shows its dirty dot and its conflict.
     pub(super) fn settle_carets(&mut self) {
         let on = self.features.on(Feature::Editor);
-        for (id, view) in &mut self.viewers {
-            if on && takes_caret(view) && self.buffers.contains_key(id) {
+        let buffers = &self.buffers;
+        for view in self.viewers.values_mut() {
+            if on && takes_caret(view) && view.file.as_ref().is_some_and(|file| buffers.contains_key(file)) {
                 view.caret.get_or_insert_default();
             } else {
                 view.caret = None;
             }
         }
         // Unsaved text outlives `editor` turned off: back, with a caret, when it is on again.
-        let unsaved: Vec<PaneId> = self.buffers.keys().copied().filter(|id| self.viewer_unsaved(*id)).collect();
         let viewers = &self.viewers;
-        self.buffers.retain(|id, _| {
-            viewers.get(id).is_some_and(|view| view.caret.is_some() || (unsaved.contains(id) && takes_caret(view)))
+        self.buffers.retain(|file, doc| {
+            let keeps = |view: &Viewer| view.caret.is_some() || (doc.unsaved() && takes_caret(view));
+            viewers.values().any(|view| view.file.as_ref() == Some(file) && keeps(view))
         });
-        for (id, view) in &mut self.viewers {
-            let doc = self.buffers.get(id);
+        for view in self.viewers.values_mut() {
+            let doc = view.file.as_ref().and_then(|file| self.buffers.get(file));
+            if doc.is_none() {
+                view.file = None;
+            }
             view.dirty = doc.is_some_and(|doc| doc.buffer.dirty());
-            view.conflict = view.conflict.filter(|_| doc.is_some());
+            view.conflict = doc.and_then(|doc| doc.conflict);
         }
     }
 
     /// `editor` turned on: each view that takes a caret is read again, for its text.
     pub(super) fn editor_on(&mut self, effects: &mut Vec<Effect>) {
         let read: Vec<PaneId> = (self.viewers.iter())
-            .filter(|(id, view)| takes_caret(view) && !self.buffers.contains_key(id))
+            .filter(|(id, view)| takes_caret(view) && self.doc(**id).is_none())
             .map(|(id, _)| *id)
             .collect();
         effects.extend(read.into_iter().map(|pane| Effect::ViewFile { pane }));
@@ -139,7 +144,7 @@ mod tests {
 
     fn text(m: &mut Model, id: PaneId, text: &str) {
         m.update(
-            Action::ViewerText { pane: id, path: PATH.into(), text: Arc::from(text), stamp: None }
+            Action::ViewerText { pane: id, path: PATH.into(), file: PATH.into(), text: Arc::from(text), stamp: None }
                 .sent_by(Origin::System),
         );
     }
@@ -169,7 +174,8 @@ mod tests {
         keys(&mut m, &["cmd-a"]);
         assert_eq!((at(&m, id), m.viewer_copy()), (Some((0, TEXT.len())), Some((id, TEXT))));
         // Only text and code, never a diff or markdown drawn; a client may not hand the text.
-        let refused = Action::ViewerText { pane: id, path: PATH.into(), text: Arc::from(""), stamp: None };
+        let refused =
+            Action::ViewerText { pane: id, path: PATH.into(), file: PATH.into(), text: Arc::from(""), stamp: None };
         assert_eq!(m.refusal(&refused, Origin::Socket), Some(super::super::viewer::SHELLS_ALONE));
     }
 

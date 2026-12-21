@@ -81,8 +81,8 @@ enum Loaded {
     /// Markdown parsed, or text split into lines, off the main thread: a large file does not
     /// stall the window.
     Markdown(Vec<Block>),
-    /// And the text whole, for the editor's caret (`editor`).
-    Lines(Vec<String>, Vec<Vec<Mark>>, Option<Colours>, Option<Arc<str>>),
+    /// And the text whole and the file's real path, for the editor's caret (`editor`).
+    Lines(Vec<String>, Vec<Vec<Mark>>, Option<Colours>, Option<(Arc<str>, String)>),
     Picture(Picture),
     Diff(review::Patch, Vec<Vec<Mark>>),
 }
@@ -216,7 +216,9 @@ impl FileView {
 /// be (`jsonl`): the lexer, also for a parse too large or slow. `keep`: the text too, whole.
 fn lines_of(path: &str, shows: Shows, text: String, keep: bool) -> Loaded {
     let lines = text.lines().map(str::to_string).collect();
-    let kept = keep.then(|| Arc::from(text.as_str()));
+    // Its real path, links followed: panes on one file share its text. Gone: its own.
+    let real = |path: &str| fs::canonicalize(path).map_or_else(|_| path.to_string(), |p| p.to_string_lossy().into());
+    let kept = keep.then(|| (Arc::from(text.as_str()), real(path)));
     let lang = ottospace_core::viewer::lang_of(path).filter(|_| shows == Shows::Code);
     let tree = lang.and_then(|lang| Some((lang, syntax::parse(lang, &text, syntax::deadline(syntax::BUDGET))?)));
     match tree {
@@ -595,11 +597,11 @@ impl Workspace {
                 }
                 view.place = true;
                 actions.push(Action::ViewerRead { pane: *id, path: path.clone(), read });
-                if let Some(text) = text {
+                if let Some((text, file)) = text {
                     let stamp = core_stamp(view.stamp);
                     // A text read anew may be a new buffer, its versions counted from 0 again.
                     view.relexed = None;
-                    actions.push(Action::ViewerText { pane: *id, path: path.clone(), text, stamp });
+                    actions.push(Action::ViewerText { pane: *id, path: path.clone(), file, text, stamp });
                 } else if view.keep && !kept && matches!(view.body, Body::Lines(..)) {
                     // Read before `editor` was on: again, for its text.
                     view.read(*shows);

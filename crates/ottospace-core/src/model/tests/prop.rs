@@ -2291,7 +2291,9 @@ const MAKERS: &[Make] = &[
         };
         let text = std::sync::Arc::from(g.rng.pick(VIEWER_TEXTS));
         let stamp = g.rng.coin().then(|| [g.rng.below(3) as u64, 0, 0]);
-        Action::ViewerText { pane: g.file_pane(), path, text, stamp }
+        // Its real path: its own, or a link's target another path shares.
+        let file = if g.rng.one_in(4) { "/w/real.rs".to_string() } else { path.clone() };
+        Action::ViewerText { pane: g.file_pane(), path, file, text, stamp }
     },
     |g| {
         use crate::caret::Input;
@@ -2315,7 +2317,9 @@ const MAKERS: &[Make] = &[
             2 => Saved::Displaced { theirs: std::sync::Arc::from(g.rng.pick(VIEWER_TEXTS)), stamp },
             _ => Saved::Failed { why: "made-up".into() },
         };
-        Action::ViewerSaved { pane: g.file_pane(), revision: g.rng.below(12) as u64, saved }
+        let files: Vec<String> = g.m.buffers.keys().cloned().collect();
+        let file = if files.is_empty() || g.rng.one_in(8) { g.file_path() } else { g.rng.pick(&files) };
+        Action::ViewerSaved { file, save: g.rng.below(12) as u64, saved }
     },
     |g| {
         use crate::caret::Choice;
@@ -2508,6 +2512,8 @@ const MAKERS: &[Make] = &[
                 r#"{"x": 1}"#,
                 r#"{"opacity": 0.1}"#,
                 r#"{"city_beside_task": true}"#,
+                r#"{"summarize": {"task_names": false, "suggested_reply": false}}"#,
+                r#"{"summarize": {"task_summaries": false}}"#,
                 r#"{"web_profiles": {"Default": {"agents": "see"}, "work": {"agents": "off"}}}"#,
                 r#"{"web_profiles": {"default": {"agents": "nope"}}}"#,
             ])
@@ -3331,6 +3337,32 @@ const MAKERS: &[Make] = &[
     |g| Action::AgentMenuMove { delta: g.delta() },
     |g| Action::AgentMenuChoose { index: g.rng.coin().then(|| g.rng.below(4)) },
     |_| Action::AgentMenuClose,
+    |g| {
+        // A target in the pane, none, or one no cursor can aim at.
+        let target = g.rng.pick(&[
+            None,
+            Some(Rect { x: 10., y: 20., w: 100., h: 30. }),
+            Some(Rect { x: -5., y: 1e9, w: 0., h: 0. }),
+            Some(Rect { x: f32::NAN, y: 0., w: 1., h: 1. }),
+            Some(Rect { x: 0., y: 0., w: -1., h: f32::INFINITY }),
+        ]);
+        let kind = g.rng.pick(&[AppUse::Click, AppUse::Type, AppUse::Key, AppUse::Scroll, AppUse::Go, AppUse::Read]);
+        Action::ActStarted {
+            pane: g.app_pane(),
+            act: g.rng.pick(&[0, 1, 2, u64::MAX]),
+            task: g.task(),
+            what: kind,
+            target,
+            at: g.time(),
+        }
+    },
+    |g| {
+        // Mostly the end of the pane's act, now and then an older one's.
+        let pane = g.app_pane();
+        let id = g.m.acts.get(&pane).map(|act| act.id);
+        let act = id.filter(|_| g.rng.below(4) > 0).unwrap_or_else(|| g.rng.pick(&[0, 1, 2]));
+        Action::ActEnded { pane, act, ok: g.rng.coin(), at: g.time() }
+    },
     |g| Action::AppUsed {
         task: g.task(),
         pane: g.app_pane(),
@@ -3746,7 +3778,7 @@ fn check_ax_mode(m: &Model) -> Result<(), String> {
 /// it has.
 fn check_briefs(m: &Model) -> Result<(), String> {
     for (task, item, brief) in &m.briefs {
-        ensure!(m.features.on(Feature::TaskSummaries), "task {task}'s brief with the flag off");
+        ensure!(m.briefing.briefs, "task {task}'s brief with the setting off");
         if let Some(brief) = brief {
             ensure!(brief.choices.len() <= crate::summary::CHOICES_MAX, "task {task}'s brief has too many choices");
             ensure!(brief.recommended.is_none_or(|n| n < brief.choices.len()), "task {task} recommends no choice");
@@ -4106,6 +4138,29 @@ fn check_recordings(m: &Model) -> Result<(), String> {
     Ok(())
 }
 
+/// An act shows only on a pane at See and act, with the flag on; its cursor, at any moment and
+/// either way of motion, is somewhere real, and marks only at rest.
+fn check_acts(m: &Model) -> Result<(), String> {
+    let spots = crate::act::Spots {
+        robot: crate::act::Point { x: 300., y: -12. },
+        header: crate::act::Point { x: 40., y: -12. },
+    };
+    for (pane, act) in &m.acts {
+        let at = m.agent.panes.get(pane).map(|grant| grant.level);
+        ensure!(m.features.on(Feature::GhostCursor), "an act on pane {pane} with ghost_cursor off");
+        ensure!(at == Some(Level::Act), "an act on pane {pane} at {at:?}");
+        ensure!(act.kind.acts(), "a {:?} replayed on pane {pane}", act.kind);
+        ensure!(crate::act::aimable(act.target) == act.target, "pane {pane}'s act aims at {:?}", act.target);
+        let times = [0, act.at, act.at.saturating_add(150), act.at.saturating_add(crate::act::GLIDE_MS), u64::MAX];
+        for (now, calm) in times.into_iter().flat_map(|now| [(now, false), (now, true)]) {
+            let Some(ghost) = crate::act::ghost(act, now, calm, spots) else { continue };
+            ensure!(ghost.at.x.is_finite() && ghost.at.y.is_finite(), "pane {pane}'s cursor at {:?}", ghost.at);
+            ensure!(!(ghost.moving && (calm || ghost.mark.is_some())), "pane {pane}'s cursor {ghost:?} (calm {calm})");
+        }
+    }
+    Ok(())
+}
+
 /// Each paired worker once, by id and by name: a `%name` tag names one.
 fn check_workers(m: &Model) -> Result<(), String> {
     for (at, w) in m.workers.iter().enumerate() {
@@ -4144,6 +4199,7 @@ fn check(m: &Model) -> Result<(), String> {
         "Ask holds the keyboard: {keys:?}"
     );
     check_workers(m)?;
+    check_acts(m)?;
     // A row is marked for what opened behind: never the workspace on show's.
     ensure!(!m.opened_behind.iter().any(|(of, _)| of == m.space()), "the workspace on show is marked opened");
     // A snooze is no start: never missed.
@@ -5360,6 +5416,10 @@ fn check_explorers(m: &Model) -> Result<(), String> {
 }
 
 fn check_viewers(m: &Model) -> Result<(), String> {
+    // A file's text is kept only while a viewer is on it.
+    for file in m.buffers.keys() {
+        ensure!(!m.file_viewers(file).is_empty(), "the text of {file} kept with no viewer on it");
+    }
     for pane in &m.panes {
         if let Kind::File { path } = &pane.kind {
             ensure!(crate::viewer::sound(path), "pane {} shows a file by {path:?}", pane.id);
@@ -5406,6 +5466,18 @@ fn check_viewers(m: &Model) -> Result<(), String> {
         // The dot says unsaved, and a conflict asks only of a text.
         ensure!(view.dirty == m.viewer_dirty(*id), "viewer {id} dirty {}, its text says otherwise", view.dirty);
         ensure!(view.conflict.is_none() || buffer.is_some(), "viewer {id} asks with no text");
+        // Every pane on a file shows its one text, dot and conflict; each caret on its boundaries.
+        if let Some(file) = &view.file {
+            for other in m.file_viewers(file) {
+                let theirs = m.viewer(other);
+                let ptr = |b: Option<&crate::buffer::Buffer>| b.map(|b| b as *const crate::buffer::Buffer);
+                ensure!(
+                    ptr(m.viewer_buffer(other)) == ptr(buffer)
+                        && theirs.is_some_and(|v| v.dirty == view.dirty && v.conflict == view.conflict),
+                    "viewers {id} and {other} on {file} disagree"
+                );
+            }
+        }
         // A zoom only of a picture, within its bounds; a pan only of a zoomed one, finite and bounded.
         use crate::viewer::{MAX_PAN, MAX_ZOOM, MIN_ZOOM};
         ensure!(view.zoom.is_none_or(|z| (MIN_ZOOM..=MAX_ZOOM).contains(&z)), "viewer {id} zoomed to {:?}", view.zoom);
@@ -7488,7 +7560,7 @@ impl Run {
                     "a line with no title filed a task, or closed the box"
                 );
             } else {
-                // Closed, or `place_box`'s box at the empty place it arrived at: fresh, or with the
+                // Closed, or the box at the empty place it arrived at: fresh, or with the
                 // line put aside before, a client's too (seed 1522).
                 let placed = |l: &String| l.is_empty() || kept_any.as_ref() == Some(l);
                 let closed = m.compose.is_none() || (m.compose_placed() && m.compose_line().is_some_and(placed));
@@ -7626,7 +7698,7 @@ impl Run {
                     let task = m.tasks.get(*id);
                     let wants =
                         task.is_some_and(|task| task.name.is_none() && &task.title == title && task.needs_name());
-                    ensure!(wants && m.features.on(Feature::TaskNames), "{action:?} asked to name {id} ({title:?})");
+                    ensure!(wants && m.briefing.names, "{action:?} asked to name {id} ({title:?})");
                 }
                 // A needs line is asked for only of a task that needs you for that very reply.
                 Effect::SummarizeNeeds { id, item, .. } => {
@@ -7634,7 +7706,7 @@ impl Run {
                     let asked = m.needs_asked.contains(&(*id, *item));
                     // Its key is the reply the task needs you for now, read apart from what was asked.
                     let last = m.last_reply(*id).is_some_and(|(at, _)| at == *item);
-                    let line = m.features.on(Feature::TaskNames) && !m.features.on(Feature::TaskSummaries);
+                    let line = m.briefing.names && !m.briefing.briefs;
                     ensure!(asked && !wants && last && line, "{action:?} asked what {id} needs");
                 }
                 // A brief likewise, with `task_summaries`, its input's links kept to judge its answer;
@@ -7648,12 +7720,7 @@ impl Run {
                         .iter()
                         .any(|(task, at, urls)| (*task, *at) == (*id, *item) && *urls == crate::summary::urls(input));
                     ensure!(
-                        asked
-                            && !wants
-                            && last
-                            && urls
-                            && m.features.on(Feature::TaskSummaries)
-                            && *suggest == m.features.on(Feature::SuggestedReply),
+                        asked && !wants && last && urls && m.briefing.briefs && *suggest == m.briefing.suggest,
                         "{action:?} asked for {id}'s brief"
                     );
                 }
@@ -7852,12 +7919,12 @@ impl Run {
                     ensure!(drawn && !m.viewer_comments(*pane).is_empty(), "{action:?} anchors comments in {pane}");
                 }
                 // A file is written by the user's ⌘S or Keep mine alone, its viewer's, of its text as it is.
-                Effect::SaveFile { pane, path, text, .. } => {
+                Effect::SaveFile { file, text, .. } => {
                     let asked = matches!(&action, Action::ViewerKey { key } if key == "cmd-s")
                         || matches!(&action, Action::ViewerConflict { choice: crate::caret::Choice::Mine, .. });
-                    let shows = m.pane(*pane).is_some_and(|p| p.kind == Kind::File { path: path.clone() });
-                    let same = m.viewer_buffer(*pane).is_some_and(|b| b.text() == &**text);
-                    ensure!(user && asked && shows && same, "{origin:?}'s {action:?} wrote {path:?}");
+                    let shows = !m.file_viewers(file).is_empty();
+                    let same = m.buffers.get(file).is_some_and(|doc| doc.buffer.text() == &**text);
+                    ensure!(user && asked && shows && same, "{origin:?}'s {action:?} wrote {file:?}");
                 }
                 Effect::ViewFile { pane } => {
                     let file = m.pane(*pane).is_some_and(|p| matches!(p.kind, Kind::File { .. }));
@@ -9152,6 +9219,8 @@ const BASES: &[(&str, Setup)] = &[
             |_| mark(MarkOf::Pane(None), 'b', "u2"),
             |_| mark(MarkOf::Tab(None), 'c', "u3"),
             |_| Action::NewTab,
+            // The box its empty tab opened put aside.
+            |_| Action::ComposeEscape,
             |_| terminal(),
             |_| mark(MarkOf::Tab(None), 'd', "u4"),
             |_| Action::CloseTab { index: Some(0) },
@@ -9429,6 +9498,7 @@ fn code(sent: &Envelope) -> String {
         "ModelTokens",
         "Worker",
         "Vitals",
+        "Rect",
     ];
     const ENUM_OF: &[(&str, &str)] = &[
         ("when", "crate::later::When"),
@@ -10754,6 +10824,8 @@ fn seed_50_back_to_app_keeps_the_app_live() {
             }
             .sent_by(Origin::User),
             Action::TaskTalk { id: 1 }.sent_by(Origin::User),
+            // The box its empty space opened put aside.
+            Action::ComposeEscape.sent_by(Origin::User),
             Action::Open { kind: app, axis: Axis::Right, beside: None }.sent_by(Origin::User),
         ];
         if beside {
@@ -14347,6 +14419,8 @@ fn seed_1383_an_empty_panes_inspector_opens_beside_it() {
         Action::CloseTab { index: Some(0) }.into(),
         Action::MarkGo { mark: MarkRef::Key('c'), axis: Axis::Right }.into(),
         set_features(&["pane_tabs"]).into(),
+        // The box the empty pane's arrival opened put aside: the inspector is the user's.
+        Action::ComposeEscape.into(),
         Action::InspectorOpen { pane: 2, app: "Slack".into() }.into(),
     ] {
         run.step(sent).unwrap();

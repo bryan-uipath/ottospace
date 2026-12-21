@@ -2,6 +2,7 @@
 {"env":{"OTTOSPACE_FEATURES":"pane_tabs","OTTOSPACE_LISTEN_FIXTURE":"{REPO}/scripts/shots/drawer-rail-many/fixture.jsonl"}}
 {"cmd":"open_space","space":{"kind":"home"}}
 {"cmd":"key","keys":"cmd-t","as":"user"}
+{"cmd":"key","keys":"escape","as":"user"}
 {"cmd":"split"}
 {"shot":"rail"}
 {"click":"rail:transcript"}

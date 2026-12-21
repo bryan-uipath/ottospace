@@ -44,6 +44,9 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 ^crates/ottospace-(agents|sessions)/tests/(?!fakes/)                         -
 ^crates/ottospace-mac/(examples|swift)/                                      -
 ^crates/ottospace-link/                                                       -
+^crates/ottospace-worker-core/                                                -
+^crates/ottospace-worker/                                                     -
+^crates/ottospace-worker-window/                                              -
 
 # Reaches every test.
 ^Cargo\.(toml|lock)$|/Cargo\.toml$|^\.cargo/|^\.config/nextest\.toml$|^rust-toolchain   ALL
@@ -73,6 +76,7 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 /src/model/remote_say\.rs|^crates/ottospace-agents/src/say\.rs                a_remote_device_says
 /src/(.*/)?working(\.rs|/)                                                   working_line|tasks_are_listed
 ^crates/ottospace-agents/(src|tests/fakes)/                                  conversation|(?<!quit_)question|btw|cards|tool_rows|talked|stopped_agent|later_asks|real_cli|agent_chip|agent_that_ends|message_|dial|follows_its_agent
+^crates/ottospace-core/src/paths\.rs$                                        conversation|(?<!quit_)question|btw|cards|tool_rows|talked|stopped_agent|later_asks|real_cli|agent_chip|agent_that_ends|message_|dial|follows_its_agent
 /src/(.*/)?(sessions|strays|activity|cadence|station|snapshot|claude|codex|spent)(\.rs|/) session|dial|watched|stray|tool_rows|native_conversation|page_header
 /src/(.*/)?(tasks|new_task|pickers|progress|list|later|later_start)(\.rs|/)                    tasks_|task_|new_task|boxs_pickers|a_done_row|inbox|later_asks|with_later
 /src/(.*/)?awake(\.rs|/)|^crates/ottospace-mac/src/power\.rs$                 keeps_the_mac_awake
@@ -129,6 +133,7 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 /src/(.*/)?(pick|apps|new_window|slot|slots|slot_panes|slot_icon|pop_ups|offers|rules|hosted|dialog|app_wheel|same_title)(\.rs|/)   picker|app_pane|slot|new_window|_window_floats|an_offer_splits|offer_chips|told_apart_in_the_offer_list
 /src/(.*/)?(agent_mode|ax|ax_web|ax_debug|ax_mode|inspect|inspector|inspector_pane)(\.rs|/) agent_mode|inspector|sneak_labels_an_apps|accessibility_mode
 ^crates/ottospace/src/desktop\.rs$                                         windows_lists_the_desktop
+/src/(.*/)?(ghost|act)(\.rs|/)                                            ghost_cursor
 /src/(.*/)?mcp(\.rs|/)|^crates/ottospace/tests/fixtures/mcp-tools\.json$   mcp_server|a_task_agents_pass
 ^crates/ottospace-core/src/handoff\.rs$                                     a_handoff
 /src/(.*/)?evidence(\.rs|/)                                                  task_evidence

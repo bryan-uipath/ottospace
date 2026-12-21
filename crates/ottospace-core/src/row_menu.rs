@@ -1061,6 +1061,8 @@ mod tests {
         let mut m = Model::default();
         m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
         m.update(Action::NewTab);
+        // The box its empty tab opened put aside.
+        m.update(Action::ComposeEscape);
         let tab = m.tabs[m.active].id;
         let assign = crate::tasks::Assign::default();
         let state = crate::tasks::State::NeedsYou;

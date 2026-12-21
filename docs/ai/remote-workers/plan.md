@@ -170,7 +170,9 @@ write while `main_approves_shell` is on.
 | App control | The allowed app | Same | Same |
 
 A restriction the OS cannot enforce is refused, never shown as on. `AskMain` is the drawer's card;
-`AskLocal` is Later, so refused.
+`AskLocal` is Later, so refused. A request is decided by its station (a command is the shell's)
+and by each path it names; the strictest stands. The main is shown the whole request it approves
+(over 32 KB: denied). A policy change stops a job whose folder it no longer grants as bound.
 
 ## 6. The worker's overlay
 
@@ -228,7 +230,8 @@ Linux `check` runs clippy for `x86_64-pc-windows-msvc` too; main's run has a Win
 4a. **Worker over loopback** (macOS): policy, journal, leases, stop, forget (#1160, #1164); a
    minimal window (#1167).
 4b. **Windows port, running as you:** Job Objects, paths, DPAPI, start at login, the user's
-   sign-in (#1172).
+   sign-in (#1172). Claude Code from its native installer (`claude.exe` on `PATH`); npm's
+   `claude.cmd` is not found.
 5. **Main:** listener, SSH carrier, pairing, the Workers tool; a first task on the Windows laptop.
 6. **The worker's overlay** (Windows first); then routines.
 7. **macOS and Linux workers:** Seatbelt, Landlock or bubblewrap, their overlays; app control per

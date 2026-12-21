@@ -1,4 +1,4 @@
-//! Short task names (`task_names` flag): a title too long for its row is named in a few words by
+//! Short task names (`summarize.task_names`): a title too long for its row is named in a few words by
 //! the summarizer, once; the row draws the name, its card the title. And under a task that needs
 //! you with no card waiting, a line of what its agent's last reply asks of you, once a reply.
 //! With `task_summaries`, that one call is a brief instead (`summary`, `docs/ai/task-summaries.md`):
@@ -7,7 +7,6 @@
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use super::{Action, Effect, Model};
-use crate::features::Feature;
 use crate::talk::Subject;
 use crate::tasks::{self, Group, Heading, TaskId};
 use crate::transcript::{Entry, View};
@@ -24,9 +23,9 @@ const TITLE_MOST: usize = 2000;
 impl Model {
     /// Each task on show whose title is too long for its row, not yet asked for this run: what
     /// needs you, runs, waits, or was done today (an older done task is not drawn). None while
-    /// the flag is off.
+    /// the setting is off.
     pub(super) fn names_wanted(&self) -> impl Iterator<Item = (TaskId, String)> {
-        let on = self.features.on(Feature::TaskNames);
+        let on = self.briefing.names;
         let places = if on { self.task_places() } else { Vec::new() };
         let wanted = places.into_iter().filter(|place| place.heading != Heading::Done && place.task.needs_name());
         let wanted: Vec<(TaskId, String)> = wanted
@@ -37,9 +36,9 @@ impl Model {
     }
 
     /// On a tick, which every path carries out (`due` asks for one), asks once a run for each
-    /// wanted name. The flag off: what was asked and not answered may be asked again.
+    /// wanted name. The setting off: what was asked and not answered may be asked again.
     pub(super) fn settle_names(&mut self, ticked: bool, effects: &mut Vec<Effect>) {
-        if !self.features.on(Feature::TaskNames) {
+        if !self.briefing.names {
             let tasks = &self.tasks;
             self.naming.retain(|id| tasks.get(*id).is_some_and(|task| task.name.is_some()));
             return;
@@ -110,13 +109,13 @@ impl Model {
 
     /// Whether a needs line is wanted: by `task_names`, or as a brief's (`task_summaries`).
     fn needs_on(&self) -> bool {
-        self.features.on(Feature::TaskNames) || self.features.on(Feature::TaskSummaries)
+        self.briefing.names || self.briefing.briefs
     }
 
     /// On a tick, as `settle_names`: asks once a reply, for a brief with `task_summaries`, else a
-    /// line. A flag off: what it made and asked is forgotten.
+    /// line. A setting off: what it made and asked is forgotten.
     pub(super) fn settle_needs(&mut self, ticked: bool, effects: &mut Vec<Effect>) {
-        if !self.features.on(Feature::TaskSummaries) {
+        if !self.briefing.briefs {
             // A brief asked and not answered: its reply may be asked for a line instead.
             let (asked, briefs) = (std::mem::take(&mut self.brief_urls), std::mem::take(&mut self.briefs));
             (self.briefs_folded, self.briefs_before) = (Vec::new(), Vec::new());
@@ -126,7 +125,7 @@ impl Model {
             };
             self.needs_asked.retain(|at| !open(at));
         } else {
-            // A reply asked for a line only, before the flag was on: asked again, for a brief.
+            // A reply asked for a line only, before the setting was on: asked again, for a brief.
             let briefed = &self.brief_urls;
             self.needs_asked.retain(|at| briefed.iter().any(|(t, i, _)| (*t, *i) == *at));
         }
@@ -139,7 +138,7 @@ impl Model {
         }
         for (id, item, reply) in self.needs_wanted().collect::<Vec<_>>() {
             self.needs_asked.push((id, item));
-            if !self.features.on(Feature::TaskSummaries) {
+            if !self.briefing.briefs {
                 effects.push(Effect::SummarizeNeeds { id, item, reply });
                 continue;
             }
@@ -154,7 +153,7 @@ impl Model {
             }
             self.briefs.retain(|(task, _, _)| *task != id);
             self.brief_urls.push((id, item, urls));
-            let suggest = self.features.on(Feature::SuggestedReply);
+            let suggest = self.briefing.suggest;
             effects.push(Effect::SummarizeTask { id, item, input, suggest });
             // The turn's end: its shelf checked against what the turn left.
             if self.evidence.of(id).next().is_some() {
@@ -213,8 +212,8 @@ impl Model {
             }
             return;
         };
-        // Not asked for with the flag off: dropped if it came.
-        if !self.features.on(Feature::SuggestedReply) {
+        // Not asked for with the setting off: dropped if it came.
+        if !self.briefing.suggest {
             brief = brief.unsuggested();
         }
         let line = brief.needs_you.as_deref().and_then(tasks::needs_from);
@@ -351,7 +350,7 @@ impl Model {
     /// What task `id`'s brief suggests the user answer (`suggested_reply`), while its composer is
     /// the one on show, empty and free to write in. Model text: drawn only, never in the state.
     pub fn suggestion(&self, id: TaskId) -> Option<crate::summary::Suggestion<'_>> {
-        if !self.features.on(Feature::SuggestedReply) {
+        if !self.briefing.suggest {
             return None;
         }
         let chat = self.shown_draft_chat().filter(|chat| chat.subject == Subject::Task(id))?;
@@ -411,7 +410,7 @@ impl Model {
     /// The row at the foot of task `id`'s chat (`task_summaries`), while it needs you for a
     /// reply: its brief, one on its way, or none coming. `None`: no row.
     pub fn brief_row(&self, id: TaskId) -> Option<crate::summary::Row<'_>> {
-        if !self.features.on(Feature::TaskSummaries) {
+        if !self.briefing.briefs {
             return None;
         }
         let (item, _) = self.last_reply(id)?;
@@ -475,7 +474,6 @@ fn tail(text: &str, most: usize) -> &str {
 #[cfg(test)]
 pub(in crate::model) mod tests {
     use crate::agents::Saved;
-    use crate::features::{Feature, Features};
     use crate::model::{Action, Effect, Model, Origin};
     use crate::tasks::{Assign, State};
 
@@ -538,18 +536,34 @@ pub(in crate::model) mod tests {
     }
 
     #[test]
-    fn a_short_title_an_old_done_task_and_a_flag_off_ask_for_none() {
+    fn a_short_title_an_old_done_task_and_a_setting_off_ask_for_none() {
         let mut m = Model::default();
         add(&mut m, "Fix login", State::NeedsYou);
         add(&mut m, LONG, State::Done);
         assert!(tick(&mut m).is_empty());
-        m.update(Action::SetFeatures { features: Features::default().with(Feature::TaskNames, false) });
+        summarize(&mut m, r#"{"task_names": false}"#);
         add(&mut m, LONG, State::Running);
         assert!(!m.due(5) && tick(&mut m).is_empty());
         // On again: the running one is asked for, the done one still not.
-        m.update(Action::SetFeatures { features: Features::all() });
-        assert!(m.features.on(Feature::TaskNames));
+        summarize(&mut m, "{}");
+        assert!(m.briefing.names);
         assert_eq!(tick(&mut m), [3]);
+    }
+
+    /// An opt-out holds: the retired flag's `false`, and one beside a wrong `summarize.hosts` at start.
+    #[test]
+    fn an_old_flags_opt_out_holds_and_a_wrong_sibling_turns_none_back_on() {
+        use crate::settings::Briefing;
+        assert!(!Briefing::of(r#"{"features": {"task_summaries": false}}"#).briefs);
+        let both = r#"{"features": {"task_summaries": false}, "summarize": {"task_summaries": true}}"#;
+        assert!(Briefing::of(both).briefs, "the setting wins");
+        let mut m = Model::default();
+        let text = r#"{"summarize": {"task_names": false, "hosts": ["not a host"]}}"#;
+        m.update(Action::SettingsRead { text: text.into(), written: false }.sent_by(Origin::System));
+        assert!(m.settings_line().is_some(), "the file is wrong");
+        add(&mut m, LONG, State::NeedsYou);
+        assert!(tick(&mut m).is_empty());
+        assert!(m.briefing.briefs);
     }
 
     #[test]
@@ -557,10 +571,10 @@ pub(in crate::model) mod tests {
         let mut m = Model::default();
         add(&mut m, LONG, State::NeedsYou);
         assert_eq!(tick(&mut m), [1]);
-        m.update(Action::SetFeatures { features: Features::default().with(Feature::TaskNames, false) });
-        // Its answer while off is dropped (the flag's action).
+        summarize(&mut m, r#"{"task_names": false}"#);
+        // Its answer while off is dropped.
         named(&mut m, 1, Ok("Snooze loses focus".into()));
-        m.update(Action::SetFeatures { features: Features::all() });
+        summarize(&mut m, "{}");
         assert_eq!(tick(&mut m), [1]);
     }
 
@@ -595,15 +609,21 @@ pub(in crate::model) mod tests {
         asked.collect()
     }
 
+    /// `summarize`'s settings as `settings.json` says them, e.g. `{"task_names": false}`.
+    pub(in crate::model) fn summarize(m: &mut Model, keys: &str) {
+        let text = format!(r#"{{"summarize": {keys}}}"#);
+        m.update(Action::SettingsRead { text, written: false }.sent_by(Origin::System));
+    }
+
     /// `task_names` alone: a line, no brief.
-    fn lines_only() -> Features {
-        Features::all().with(Feature::TaskSummaries, false)
+    fn lines_only(m: &mut Model) {
+        summarize(m, r#"{"task_summaries": false}"#);
     }
 
     #[test]
     fn a_reply_that_needs_you_gets_one_line_until_the_next_reply() {
         let mut m = crate::model::chat::tests::two_live();
-        m.update(Action::SetFeatures { features: lines_only() });
+        lines_only(&mut m);
         let id = m.tasks.list[0].id;
         said(&mut m, id, "Done. Shall I merge #12, or keep the made-up flag?");
         assert_eq!(m.tasks.get(id).and_then(|t| t.group()), Some(crate::tasks::Group::NeedsYou));
@@ -630,15 +650,13 @@ pub(in crate::model) mod tests {
     }
 
     #[test]
-    fn a_running_task_or_a_flag_off_asks_for_no_line() {
+    fn a_running_task_or_a_setting_off_asks_for_no_line() {
         let mut m = crate::model::chat::tests::two_live();
-        m.update(Action::SetFeatures {
-            features: Features::default().with(Feature::TaskNames, false).with(Feature::TaskSummaries, false),
-        });
+        summarize(&mut m, r#"{"task_names": false, "task_summaries": false}"#);
         let id = m.tasks.list[0].id;
         said(&mut m, id, "Shall I merge?");
         assert!(needs_asked(&m.update(Action::Tick { now: 6 })).is_empty());
-        m.update(Action::SetFeatures { features: lines_only() });
+        lines_only(&mut m);
         m.update(Action::TaskSetState { id, state: State::Running }.sent_by(Origin::System));
         assert!(needs_asked(&m.update(Action::Tick { now: 7 })).iter().all(|(task, _)| *task != id));
     }
@@ -724,8 +742,8 @@ pub(in crate::model) mod tests {
         summarized(&mut m, id, item, &answer, &[], Origin::System);
         assert_eq!(m.brief(id), None);
         assert_eq!(brief_asked(&m.update(Action::Tick { now: 8 })).iter().filter(|(t, _, _)| *t == id).count(), 1);
-        // The flag off forgets them; `task_names` alone asks for a line again.
-        m.update(Action::SetFeatures { features: lines_only() });
+        // The setting off forgets them; `task_names` alone asks for a line again.
+        lines_only(&mut m);
         assert!(m.briefs.is_empty() && m.brief_urls.is_empty());
         // The brief of that reply was never answered: a line is asked for it.
         assert_eq!(needs_asked(&m.update(Action::Tick { now: 9 })).iter().filter(|(t, _)| *t == id).count(), 1);
@@ -749,8 +767,8 @@ pub(in crate::model) mod tests {
         assert!(matches!(m.brief_row(id), Some(Row::Ready(brief)) if brief.status == "Done"));
         summarized(&mut m, id, item, "no JSON", &[], Origin::System);
         assert!(matches!(m.brief_row(id), Some(Row::Ready(_))), "a failure after keeps the brief");
-        m.update(Action::SetFeatures { features: lines_only() });
-        assert_eq!(m.brief_row(id), None, "the flag off");
+        lines_only(&mut m);
+        assert_eq!(m.brief_row(id), None, "the setting off");
     }
 
     /// A bare `#N` with no URL read links to the task's GitHub repository; none off GitHub.
@@ -955,15 +973,15 @@ pub(in crate::model) mod tests {
         assert!(m.brief_open(id), "the next comes open");
     }
 
-    /// A reply that had its line before the flag was on is briefed once it is: never a `…` for ever.
+    /// A reply that had its line before the setting was on is briefed once it is: never a `…` for ever.
     #[test]
-    fn a_reply_lined_before_the_flag_is_briefed_once_it_is_on() {
+    fn a_reply_lined_before_the_setting_is_briefed_once_it_is_on() {
         let mut m = crate::model::chat::tests::two_live();
-        m.update(Action::SetFeatures { features: lines_only() });
+        lines_only(&mut m);
         let id = m.tasks.list[0].id;
         said(&mut m, id, "Done. Merge?");
         assert_eq!(needs_asked(&m.update(Action::Tick { now: 6 })).iter().filter(|(t, _)| *t == id).count(), 1);
-        m.update(Action::SetFeatures { features: Features::all() });
+        summarize(&mut m, "{}");
         let asked = brief_asked(&m.update(Action::Tick { now: 7 }));
         assert_eq!(asked.iter().filter(|(t, _, _)| *t == id).count(), 1, "briefed");
         assert!(brief_asked(&m.update(Action::Tick { now: 8 })).is_empty(), "once");
@@ -1088,18 +1106,18 @@ pub(in crate::model) mod tests {
 
     /// `suggested_reply` off: not asked for, dropped if it came, no take; on, with `task_summaries` off: none.
     #[test]
-    fn no_suggestion_without_both_flags() {
+    fn no_suggestion_without_both_settings() {
         use crate::summary::Act;
         let mut m = crate::model::chat::tests::two_live();
-        m.update(Action::SetFeatures { features: Features::all().with(Feature::SuggestedReply, false) });
+        summarize(&mut m, r#"{"suggested_reply": false}"#);
         let id = m.tasks.list[0].id;
         let effects = briefed(&mut m, id, SUGGESTS);
         assert!(effects.iter().any(|e| matches!(e, Effect::SummarizeTask { suggest: false, .. })));
         assert_eq!(m.brief(id).map(|b| b.reply.clone()), Some(None), "dropped");
-        m.update(Action::SetFeatures { features: Features::all() });
+        summarize(&mut m, "{}");
         assert_eq!(m.suggestion(id), None);
         assert!(m.update(Action::Brief { id, does: Act::Take(None) }).is_empty());
-        m.update(Action::SetFeatures { features: Features::all().with(Feature::TaskSummaries, false) });
+        summarize(&mut m, r#"{"task_summaries": false}"#);
         assert_eq!(m.suggestion(id), None);
     }
 }

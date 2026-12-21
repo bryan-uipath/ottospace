@@ -129,8 +129,8 @@ pub struct Settings {
     /// wheel there does nothing.
     #[serde(default)]
     pub wheel_to_apps: Option<bool>,
-    /// A task's `web_go` may send its web pane to this Mac (`localhost`, `127.x`, `::1`), never
-    /// the local network (`ax_web::agent_address`). Default: true. False: the internet only.
+    /// The older switch for where a task's pages may go, now each profile's `reach`
+    /// (`web_profiles`, `ax_web::agent_address`). Default: true. False: every profile `public`.
     #[serde(default)]
     pub web_go_loopback: Option<bool>,
     /// List the agent sessions (Claude Code, Codex) of the listed repositories in the Tasks
@@ -171,7 +171,7 @@ pub struct Settings {
     /// What hears transcripts and dictation (Whisper only with its flag on): `{"engine": "whisper", "whisper_model": "base.en"}`.
     #[serde(default)]
     pub speech: Option<crate::speech::Speech>,
-    /// Short task names (`task_names` flag): `{"runner": "claude", "model": "haiku"}`.
+    /// The briefer's names and briefs: `{"model": "haiku", "task_summaries": false}`.
     #[serde(default)]
     pub summarize: Option<Summarize>,
     /// The dispatcher (a device's say, dictation): `{"permission_mode": "default"}`. Yours alone:
@@ -299,7 +299,7 @@ pub struct Settings {
     /// right (`pane_tabs`). Default: true.
     #[serde(default)]
     pub city_beside_task: Option<bool>,
-    /// Feature flags by name, e.g. `{ "place_box": true }`: see `features`. One not named keeps its default.
+    /// Feature flags by name, e.g. `{ "whisper": true }`: see `features`. One not named keeps its default.
     #[serde(default)]
     pub features: std::collections::BTreeMap<String, bool>,
     /// Retired: ⌘V never asks. Still read, so a file that has it is not refused; a toast says to
@@ -901,8 +901,8 @@ impl Remote {
     }
 }
 
-/// What names tasks (`task_names` flag): a few words for a long title; and briefs them
-/// (`task_summaries` flag).
+/// What names tasks (`task_names`): a few words for a long title; and briefs them
+/// (`task_summaries`). Each sends the task's text to the briefer.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Summarize {
@@ -915,12 +915,47 @@ pub struct Summarize {
     /// Hosts a brief's links may go to beside `github.com`, exactly: `["uipath.atlassian.net"]`.
     #[serde(default)]
     pub hosts: Vec<String>,
+    /// A long title named in a few words, and a needs line under a task that needs you. Default: true.
+    #[serde(default)]
+    pub task_names: Option<bool>,
+    /// A task that waits for you briefed: its title, last exchanges and pull request read. Default: true.
+    #[serde(default)]
+    pub task_summaries: Option<bool>,
+    /// A brief also drafts your likely answer, with `task_summaries` on. Default: true.
+    #[serde(default)]
+    pub suggested_reply: Option<bool>,
 }
 
 impl Summarize {
     /// The model to name with.
     pub fn model(&self) -> &str {
         self.model.as_deref().unwrap_or("haiku")
+    }
+}
+
+/// What the briefer is asked for (`summarize`): names and needs lines, briefs, suggested replies.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Briefing {
+    pub names: bool,
+    pub briefs: bool,
+    pub suggest: bool,
+}
+
+impl Default for Briefing {
+    fn default() -> Self {
+        Self { names: true, briefs: true, suggest: true }
+    }
+}
+
+impl Briefing {
+    /// As the file's text says, each key alone: `summarize.<key>`, else the retired flag
+    /// `features.<key>` (an old opt-out holds), else on. A wrong sibling key (a bad
+    /// `summarize.hosts`) does not turn an opt-out back on.
+    pub fn of(text: &str) -> Self {
+        let keys = object(text).unwrap_or_default();
+        let at = |object: &str, key: &str| keys.get(object).and_then(|o| o.get(key)).and_then(|v| v.as_bool());
+        let on = |key: &str| at("summarize", key).or_else(|| at("features", key)).unwrap_or(true);
+        Self { names: on("task_names"), briefs: on("task_summaries"), suggest: on("suggested_reply") }
     }
 }
 
@@ -1125,12 +1160,12 @@ pub fn with_dictation_translate(text: &str, on: bool) -> Result<String, String> 
 }
 
 /// `text` with `features.<name>` set to `on`: the other flags, and every other key, as they were.
-/// e.g. `{"features": {"place_box": true}}` and `task_names` on → both named.
+/// e.g. `{"features": {"whisper": true}}` and `remote` on → both named.
 pub fn with_feature(text: &str, name: &str, on: bool) -> Result<String, String> {
     let mut flags = match object(text)?.remove("features") {
         None => serde_json::Map::new(),
         Some(serde_json::Value::Object(flags)) => flags,
-        Some(_) => return Err("`features` is not an object: { \"place_box\": true }".into()),
+        Some(_) => return Err("`features` is not an object: { \"whisper\": true }".into()),
     };
     flags.insert(name.to_string(), on.into());
     with_value(text, "features", &serde_json::Value::Object(flags))
@@ -1803,15 +1838,15 @@ mod tests {
             wrong,
             [
                 "features: \"pane_tabs\" must be true or false",
-                "features: \"tabs\" is not a feature: the features are place_box, task_names, pane_tabs, task_summaries, suggested_reply, side_questions, whisper, remote, desktop_tools, awake, cookie_import, ask, native_editing, web_devtools, editor, workers"
+                "features: \"tabs\" is not a feature: the features are pane_tabs, side_questions, whisper, remote, desktop_tools, awake, cookie_import, ask, native_editing, web_devtools, editor, workers, ghost_cursor"
             ]
         );
-        assert!(Settings::parse(r#"{"features": {"tabs": true}}"#).unwrap_err().contains("place_box, task_names"));
-        assert!(Settings::parse(r#"{"features": {"place_box": 1}}"#).is_err());
+        assert!(Settings::parse(r#"{"features": {"tabs": true}}"#).unwrap_err().contains("side_questions, whisper"));
+        assert!(Settings::parse(r#"{"features": {"whisper": 1}}"#).is_err());
         assert_eq!(Settings::parse("{}").unwrap().features(), crate::features::Features::default());
         // A test run's: a preview flag the file does not name is off.
-        let named = Settings::read(r#"{"features": {"place_box": true, "task_names": false}}"#).0.features_named();
-        assert_eq!(named, crate::features::Features::parse_list("place_box").unwrap());
+        let named = Settings::read(r#"{"features": {"whisper": true, "pane_tabs": false}}"#).0.features_named();
+        assert_eq!(named, crate::features::Features::parse_list("whisper").unwrap());
         // Features… writes one flag: the others, and the rest of the file, stay.
         let text = "{\n  \"tasks\": \"t\",\n  \"features\": {\"whisper\": true}\n}\n";
         let set = with_feature(text, "remote", true).unwrap();
@@ -1821,12 +1856,12 @@ mod tests {
             .with(crate::features::Feature::Remote, true);
         assert_eq!(Settings::read(&set).0.features(), both);
         assert_eq!(
-            with_feature("", "place_box", false).unwrap(),
-            "{\n  \"features\": {\n    \"place_box\": false\n  }\n}\n"
+            with_feature("", "whisper", false).unwrap(),
+            "{\n  \"features\": {\n    \"whisper\": false\n  }\n}\n"
         );
-        assert!(with_feature(r#"{"features": true}"#, "place_box", true).unwrap_err().contains("not an object"));
+        assert!(with_feature(r#"{"features": true}"#, "whisper", true).unwrap_err().contains("not an object"));
         // A retired flag only warns: the rest of the file still applies.
-        let text = r#"{"features": {"tabs": true, "place_box": true}}"#;
+        let text = r#"{"features": {"tabs": true, "whisper": true}}"#;
         assert_eq!(retired_flags(text, &["tabs"]).len(), 1);
         assert!(retired_flags(text, crate::features::RETIRED).is_empty());
         // A removed feature's flag too.

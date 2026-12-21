@@ -4721,6 +4721,7 @@ dependencies = [
  "ottospace-core",
  "ottospace-sessions",
  "serde_json",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4783,6 +4784,42 @@ name = "ottospace-sessions"
 version = "0.1.0"
 dependencies = [
  "ottospace-core",
+ "serde_json",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "ottospace-worker"
+version = "0.1.0"
+dependencies = [
+ "core-foundation 0.10.0",
+ "libc",
+ "ottospace-agents",
+ "ottospace-core",
+ "ottospace-link",
+ "ottospace-worker-core",
+ "security-framework",
+ "serde",
+ "serde_json",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "ottospace-worker-core"
+version = "0.1.0"
+dependencies = [
+ "ottospace-core",
+ "ottospace-link",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "ottospace-worker-window"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "ottospace-worker-core",
  "serde_json",
 ]
 

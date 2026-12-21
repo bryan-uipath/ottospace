@@ -8,11 +8,14 @@ macOS agent multiplexer: terminals and real app windows tiled in one workspace. 
 |---|---|---|
 | `ottospace-core` | State and rules. `Model::update(Envelope { action, origin }) -> Vec<Effect>` | std, serde, unicode-segmentation. No I/O, UI, clock, threads |
 | `ottospace-mac` | macOS calls: AX, ScreenCaptureKit, displays, input; Parakeet's recogniser | system APIs; FluidAudio (Swift, pinned by `Package.resolved`), its local loader only: never its downloader |
-| `ottospace-sessions` | Reads Claude Code and Codex session files: sessions of a directory, events, snapshot. A `SessionReader` per `RunnerId` | std, serde, read-only files, `ottospace-core` (pure: for `runner::RunnerId`, `activity::Station`, `sessions::WaitsFor`). No network, clock, writes |
-| `ottospace-agents` | Speaks to agent CLIs in their structured modes: starts, sends, reads events. A `Wire` per `RunnerId` | std, serde_json, the two crates above; spawns child processes. No network of its own, clock decisions, or reading other apps |
-| `ottospace-routines` | Reads routine files (ottobot's skill format) and their cron triggers: the fires either side of a time it is given, and each file's hash. Reads skills (`skills`): each runner's `SKILL.md` folders and installed plugins'. Reads saved agents (`agents`): each `~/.ottospace/agents/<name>.md`'s runner, model and instructions | std, serde, serde_norway, croner, jiff, libc (to open a file plain), sha2 (the hash arming records), read-only files, `ottospace-core` (pure: for `routines::Routine`). No network, writes, child processes; the clock only as the caller passes it, the time zone the system's |
+| `ottospace-sessions` | Reads Claude Code and Codex session files: sessions of a directory, events, snapshot. A `SessionReader` per `RunnerId` | std, serde, read-only files, `ottospace-core` (pure: for `runner::RunnerId`, `activity::Station`, `sessions::WaitsFor`), windows-sys on Windows (a file's identity). No network, clock, writes |
+| `ottospace-agents` | Speaks to agent CLIs in their structured modes: starts, sends, reads events. A `Wire` per `RunnerId` | std, serde_json, the two crates above, libc (unix) or windows-sys (Windows: a Job Object); spawns child processes. No network of its own, clock decisions, or reading other apps |
+| `ottospace-routines` | Reads routine files (ottobot's skill format) and their cron triggers: the fires either side of a time it is given, and each file's hash. Reads skills (`skills`): each runner's `SKILL.md` folders and installed plugins'. Reads saved agents (`agents`): each `~/.ottospace/agents/<name>.md`'s runner, model and instructions | std, serde, serde_norway, croner, jiff, libc on unix (to open a file plain), sha2 (the hash arming records), read-only files, `ottospace-core` (pure: for `routines::Routine`). No network, writes, child processes; the clock only as the caller passes it, the time zone the system's |
 | `ottospace-remote` | Remote devices' dev transport (`remote` flag): plain HTTP/1.1 and WebSocket on the addresses the shell gives, its routes (the token in the path), the change feed, a phone's page (static, built in), and a CLI client. Every request is a `Call` the shell answers from the model | std (TCP, threads), serde_json. No TLS, async runtime, model or files |
 | `ottospace-link` | Remote workers' link (`docs/ai/remote-workers/plan.md`): frames and their limits, the Noise handshakes (`XXpsk3` to pair, `IK` after), the pairing rules and code, the wire messages. Not wired into the app yet | std, serde, serde_json, snow (no getrandom). No sockets, clock or randomness of its own: the time and every random byte are passed in |
+| `ottospace-worker-core` | A remote worker's rules (`docs/ai/remote-workers/plan.md` §1, §5): its policy and `Policy::decide` (origins `Local`, `Main(key)`; every policy change from a main refused), the job table its journal replays, leases, pending approvals, its control socket's messages (`control`: what its window asks and is shown). `ottospace-worker` runs on it | std, serde, `ottospace-link` (pure: its `Key`, `JobId`, `Ticket`), `ottospace-core` (pure: `paths::inside`, shared with Codex's reader). No I/O, clock or randomness of its own: the time is passed in |
+| `ottospace-worker` | The remote worker (bin, macOS and Windows; elsewhere it says so and exits): pairs at its own console, dials paired mains with `IK` (it opens no port), journals and runs their jobs through `ottospace-agents`' `Driver` under a guard (`guard.rs`; Windows: the driver's Job Object), ends a job's every process it can find (`tree.rs`), a control socket in its home for `status`, `stop`, `forget`, `policy` (Windows: a named pipe, `pipe.rs`; `client.rs`, shared with the window); `start-at-login` (a LaunchAgent in `~/Library/LaunchAgents`; Windows: an `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` value; a test run's in its home); the screen's lock (`screen.rs`, `CGSessionCopyCurrentDictionary`; Windows `screen_windows.rs`). Its rules are `ottospace-worker-core`'s | std (TCP to the mains it paired with, a Unix socket in its 0700 home), serde, serde_json, libc, core-foundation (the lock), security-framework (its key in the Keychain; files only in a test run: `OTTOSPACE_E2E` and its own `OTTOSPACE_HOME`); on Windows windows-sys (its key sealed by DPAPI, user scope; its home `%LOCALAPPDATA%\ottospace\worker` under a protected DACL; the pipe, this user only, no remote clients), the link, worker-core, `ottospace-agents`, `ottospace-core`. Spawns the runner CLIs, each with a config folder of its own: signed in there on its own (`login`), else given the user's stored access token alone in a file there (`signin.rs`; read on macOS through a fixed `/usr/bin/security` argv, on Windows from `.credentials.json` in the user's Claude folder; a test run only `OTTOSPACE_SIGN_IN`'s made-up store), never in a job's environment; no listener, no other network |
+| `ottospace-worker-window` | The remote worker's window on its own screen (bin, macOS and Windows; elsewhere it says so and exits): pairing (the code, the six digits, Allow or Reject, what it allows), the policy editor (the local user is the only one who changes policy; the pairing screen's box for the main approving commands), start at login (a box, checked on first run), jobs with Stop and Stop all, Remove a main, the lock. Holds nothing: it asks the running worker over its control socket (the worker's `client.rs`, compiled in) | gpui (the workspace's fork), worker-core (its `control` and `policy` types), serde_json. Spawns `ottospace-worker pair`, `run` and `start-at-login`; no network, no files beyond the worker's control socket and `worker.log` |
 | `ottospace` | Shell: GPUI views, control socket. Turns input into `Action`s, carries out `Effect`s | everything; the network only to read the calendar feed (`calendar_ics`), through `/usr/bin/curl`, `https:` only, and the open and closed pull requests of listed GitHub repositories, through the user's `gh` (`repos_prs`; `prs.rs`), read-only, a fixed argv; and, started only by the user, listing the user's repositories and cloning one the user chose, through the user's `gh` (`clone.rs`), each a fixed argv; and, started only by the user (a transcript's or dictation's start), downloading a Whisper model of a fixed list, or Parakeet's pinned files, from Hugging Face, through `/usr/bin/curl`, `https:` only, each SHA-256 checked (`model_files.rs`; Whisper's with the `whisper` flag); and a listener on 127.0.0.1 only, for a web pane's DevTools the user opened, one secret path each (`devtools_bridge.rs`, `--features web`); and, with the `remote` flag on, `ottospace-remote`'s listener on 127.0.0.1 and the interfaces the user named, the token in each path (`remote.rs`) |
 
 Rules:
@@ -191,7 +194,7 @@ Design note: `docs/ai/attention/plan.md`.
   (`Effect::OpenFileInBrowser`); a test run opens none.
 - Feature flags (`ottospace-core/src/features.rs`) are off in an E2E run, a preview one too, unless its
   `settings.json` turns one on. A test
-  of a feature behind one names it: `OTTOSPACE_FEATURES=place_box,task_names` (read only under
+  of a feature behind one names it: `OTTOSPACE_FEATURES=whisper,remote` (read only under
   `OTTOSPACE_E2E`; it wins over `settings.json`), `SKILLS` in `e2e.rs`. In
   the core's unit tests every flag is on (`Model::default`); a test of one off sends
   `SetFeatures`. A new action names its feature in `Action::feature`.
@@ -450,11 +453,11 @@ Design note: `docs/ai/attention/plan.md`.
   (`{"command","why","risk"}`). A test run that names none translates nothing: never the user's
   `claude`.
 - `OTTOSPACE_SUMMARIZE=<program>` (read only under `OTTOSPACE_E2E`) stands for the summarizer that
-  names tasks (`task_names` flag): given `<title>…</title>` on its stdin, it prints the name; given
+  names tasks (`summarize.task_names`): given `<title>…</title>` on its stdin, it prints the name; given
   `<reply>…</reply>` (a needs line), what the agent needs. A test run that names none names nothing:
   never the user's `claude`. A row's `needs` says a line shows; its words are never in the state.
 - `OTTOSPACE_TASK_SUMMARY=<program>` (read only under `OTTOSPACE_E2E`) stands for the summarizer that
-  briefs a task (`task_summaries` flag): given `<task>…</task>` on its stdin, it prints the brief's one
+  briefs a task (`summarize.task_summaries`): given `<task>…</task>` on its stdin, it prints the brief's one
   line of JSON. A test run that names none briefs nothing: never the user's `claude`.
 - `OTTOSPACE_SAY=<program>` (read only under `OTTOSPACE_E2E`) stands for the router of a remote
   device's `POST say`: given the fenced words, context and candidates on its stdin
@@ -517,7 +520,9 @@ Design note: `docs/ai/attention/plan.md`.
   `counts.zoom_frames` for zoom-out's zoom both ways (`zoom.rs`);
   `counts.shimmer_frames` for a working line's sweep (`ui::shimmer`): none at rest;
   `counts.space_pulse_frames` for a working space's mark breathing on the top row (none while none
-  works).
+  works); `counts.ghost_frames` for the ghost cursor's glides (`ghost.rs`, `ghost_cursor`: none at
+  rest). The state's `act_rects` (null outside a test run) gives each pane's ghost cursor drawn:
+  its tip (`cursor`), its act's `target` (null: the header), where it is bound (`to`) and its `mark`.
 - A feature is done when both loops cover it. Extend `Request` and the state snapshot when a test
   needs to drive or read something new.
 
@@ -526,9 +531,9 @@ Design note: `docs/ai/attention/plan.md`.
 - A pull request takes no macOS runner by default (an installer change still runs `scripts.yml` on
   one): they are scarce. `.github/workflows/ci.yml`'s
   `check`, on pull requests, `merge_group` and pushes to `main`, on `ubuntu-latest`: `cargo fmt -p
-  ottospace -p ottospace-core -p ottospace-sessions -p ottospace-agents -p ottospace-routines -p ottospace-remote -p ottospace-link --check`, `cargo clippy --
-  -D unused -D unreachable_pub` on the six pure crates, for Linux and again with `--target
-  aarch64-apple-darwin` (no link, no Apple SDK), and for `x86_64-pc-windows-msvc` on core, remote and link (no link; the rest join when ported) (errors and unused code fail, other warnings do not;
+  ottospace -p ottospace-core -p ottospace-sessions -p ottospace-agents -p ottospace-routines -p ottospace-remote -p ottospace-link -p ottospace-worker-core -p ottospace-worker -p ottospace-worker-window --check`, `cargo clippy --
+  -D unused -D unreachable_pub` on the seven pure crates, for Linux and again with `--target
+  aarch64-apple-darwin` (no link, no Apple SDK; there `ottospace-worker` too), and for `x86_64-pc-windows-msvc` (no link; there `ottospace-worker` too, not its window, whose GPUI build needs Windows' tools) (errors and unused code fail, other warnings do not;
   locally unused code only warns; a `pub` the crate root cannot reach: make it `pub(crate)`),
   `cargo machete --with-metadata` (an unused dependency fails), `cargo test` of the pure crates, and
   the SDK's type check and request-fixture tests (`sdk/`, Node).
@@ -538,7 +543,8 @@ Design note: `docs/ai/attention/plan.md`.
   `.github/workflows/macos.yml`, the one macOS job, on every push to `main` and on a pull request
   that asks.
 - `macos.yml`, one build: clippy `-D unused` over the workspace and `-D unreachable_pub` on
-  `ottospace-mac`, `cargo test --workspace`, `cargo e2e` under cargo-nextest (`.config/nextest.toml`:
+  `ottospace-mac`, `cargo test --workspace`, the remote worker's tests as their own step (worker-core,
+  its unit tests and `tests/loopback.rs`: macOS only, so on `main`, not on a pull request), `cargo e2e` under cargo-nextest (`.config/nextest.toml`:
   up to three tries, a test that passes on a retry is listed as flaky), the SDK's tests against a
   private instance, then `cargo e2e-apps` (after e2e, never beside it: it takes the keyboard). Each
   suite is a step that does not stop the next; the last step fails the job if any failed, and the
@@ -572,6 +578,12 @@ Design note: `docs/ai/attention/plan.md`.
   queue tests every pull request, on Linux only (`check`). Its ref (`gh-readonly-queue/...`) is its
   own concurrency group; it saves no cache. A label-gated workflow (`build`, `build-web`, `bench`, `e2e`, `e2e-web`)
   skips its jobs without the label, before a runner is taken; a skipped job is not a failure.
+- `.github/workflows/windows.yml`, on pushes to `main` and by hand, on `windows-latest`: `cargo test`
+  of the seven pure crates, those a Windows worker runs (`ottospace-agents`' fakes there:
+  `tests/fakes/fake.rs`, a native program), and of the worker (its unit and loopback tests; its
+  fake `claude` is `ottospace-worker-fake`) and its window; then the window, beside a live worker,
+  launched and pictured (the artifact `worker-window`). Never on pull requests; not in "main is red"
+  yet.
 - `.github/workflows/app-windows.yml`, by hand only: `cargo e2e-apps` once, or one test repeated
   (`repeat`, `test`), on a hosted runner, whose image grants bash Accessibility and Screen Recording.
   Prefer it, or `pr-e2e-apps`, to a local run, which takes the keyboard.

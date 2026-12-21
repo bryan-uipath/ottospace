@@ -29,11 +29,7 @@ impl Stage {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Feature {
-    PlaceBox,
-    TaskNames,
     PaneTabs,
-    TaskSummaries,
-    SuggestedReply,
     SideQuestions,
     Whisper,
     Remote,
@@ -45,15 +41,12 @@ pub enum Feature {
     WebDevtools,
     Editor,
     Workers,
+    GhostCursor,
 }
 
 /// Every flag, in the order the docs and the palette list them.
-pub const ALL: [Feature; 16] = [
-    Feature::PlaceBox,
-    Feature::TaskNames,
+pub const ALL: [Feature; 13] = [
     Feature::PaneTabs,
-    Feature::TaskSummaries,
-    Feature::SuggestedReply,
     Feature::SideQuestions,
     Feature::Whisper,
     Feature::Remote,
@@ -65,6 +58,7 @@ pub const ALL: [Feature; 16] = [
     Feature::WebDevtools,
     Feature::Editor,
     Feature::Workers,
+    Feature::GhostCursor,
 ];
 
 /// Flags whose feature is stable now or removed (`REMOVED`): a setting of one is ignored, with a warning.
@@ -104,6 +98,10 @@ pub const RETIRED: &[&str] = &[
     "later",
     "history",
     "curtain",
+    "place_box",
+    "task_names",
+    "task_summaries",
+    "suggested_reply",
 ];
 
 /// Flags of removed features: a setting of one is ignored, never said. e.g. `apps_section`.
@@ -112,15 +110,14 @@ pub const ORPHANED: &[&str] = &["apps_section"];
 /// Of `RETIRED`, the flags whose feature was removed.
 const REMOVED: &[&str] = &["multi_monitor"];
 
+/// Of `RETIRED`, the flags that are settings now, under `summarize`; until it names one, the flag holds (`settings::Briefing::of`).
+const SETTINGS: &[&str] = &["task_names", "task_summaries", "suggested_reply"];
+
 impl Feature {
     /// Its key under `features` in `settings.json`.
     pub fn name(self) -> &'static str {
         match self {
-            Feature::PlaceBox => "place_box",
-            Feature::TaskNames => "task_names",
             Feature::PaneTabs => "pane_tabs",
-            Feature::TaskSummaries => "task_summaries",
-            Feature::SuggestedReply => "suggested_reply",
             Feature::SideQuestions => "side_questions",
             Feature::Whisper => "whisper",
             Feature::Remote => "remote",
@@ -132,6 +129,7 @@ impl Feature {
             Feature::WebDevtools => "web_devtools",
             Feature::Editor => "editor",
             Feature::Workers => "workers",
+            Feature::GhostCursor => "ghost_cursor",
         }
     }
 
@@ -147,12 +145,9 @@ impl Feature {
             | Feature::NativeEditing
             | Feature::WebDevtools
             | Feature::Editor
-            | Feature::Workers => Stage::Experimental,
-            Feature::PlaceBox
-            | Feature::TaskNames
-            | Feature::PaneTabs
-            | Feature::TaskSummaries
-            | Feature::SuggestedReply => Stage::Preview,
+            | Feature::Workers
+            | Feature::GhostCursor => Stage::Experimental,
+            Feature::PaneTabs => Stage::Preview,
         }
     }
 
@@ -161,14 +156,10 @@ impl Feature {
         self.stage() == Stage::Preview
     }
 
-    /// Its name as the palette shows it, e.g. "Short task names" for `task_names`.
+    /// Its name as the palette shows it, e.g. "Whisper speech to text" for `whisper`.
     pub fn title(self) -> &'static str {
         match self {
-            Feature::PlaceBox => "New task in an empty place",
-            Feature::TaskNames => "Short task names",
             Feature::PaneTabs => "Tabs in panes",
-            Feature::TaskSummaries => "Task summaries",
-            Feature::SuggestedReply => "Suggested reply",
             Feature::SideQuestions => "Side questions (btw)",
             Feature::Whisper => "Whisper speech to text",
             Feature::Remote => "Remote devices (dev transport)",
@@ -180,6 +171,7 @@ impl Feature {
             Feature::WebDevtools => "Web DevTools for agents",
             Feature::Editor => "Editor",
             Feature::Workers => "Remote workers",
+            Feature::GhostCursor => "Ghost cursor",
         }
     }
 
@@ -191,20 +183,8 @@ impl Feature {
     /// What it does, after its title: no name, no key.
     pub fn description(self) -> &'static str {
         match self {
-            Feature::PlaceBox => {
-                "An empty tab keeps the new-task box at its foot, open and typing when you arrive; Esc puts it aside"
-            }
-            Feature::TaskNames => {
-                "A task whose title is too long for its row is named in a few words by your claude (the briefer: agents/briefer.md, else summarize.model, haiku by default), its card keeps the title; a task that needs you says what under its row, from its agent's last reply"
-            }
             Feature::PaneTabs => {
                 "Each pane holds tabs of its own, one shown at a time: the new-tab key opens one in the focused pane, the tab keys step through its tabs"
-            }
-            Feature::TaskSummaries => {
-                "When a task's agent ends its turn and waits for you, your claude (the briefer, as for names) reads its title, its last exchanges and its pull request into a brief: where it is and what is next, in a row under its chat; what it needs from you, its row's line; and its links. A new brief comes open, a click on its row folds it: its links (on GitHub or summarize.hosts) open in a web pane, in the browser with Command held, Copy puts it as Markdown, ↻ asks again. Sends the task's text to that model"
-            }
-            Feature::SuggestedReply => {
-                "With task_summaries on, its brief also drafts your likely answer: ghost text in the empty composer that ⇥ takes, or up to three choices over it that ⌥1–3 or a click takes. Only fills the composer, never sends; typing hides it"
             }
             Feature::SideQuestions => {
                 "In a Claude Code conversation, \"btw\" at the composer's foot opens a column beside it: a side question to the running agent, answered from its context without entering the conversation; \"Use as my answer\" fills the card's Other… or the composer, unsent"
@@ -239,6 +219,9 @@ impl Feature {
             Feature::Workers => {
                 "Other machines paired with this Mac run its tasks; a %name tag picks one. Unfinished: no link, pairing or Workers tool yet (design: docs/ai/remote-workers/plan.md)"
             }
+            Feature::GhostCursor => {
+                "A cursor with the task's badge glides from the robot to what an agent clicked, typed into, keyed or scrolled on a web page, and marks it. A replay: never your pointer or keyboard (design: docs/ai/remote-workers/plan.md)"
+            }
         }
     }
 
@@ -249,11 +232,7 @@ impl Feature {
     /// What a socket request of a feature that is off answers.
     pub fn off(self) -> &'static str {
         match self {
-            Feature::PlaceBox => "feature off: place_box",
-            Feature::TaskNames => "feature off: task_names",
             Feature::PaneTabs => "feature off: pane_tabs",
-            Feature::TaskSummaries => "feature off: task_summaries",
-            Feature::SuggestedReply => "feature off: suggested_reply",
             Feature::SideQuestions => "feature off: side_questions",
             Feature::Whisper => "feature off: whisper",
             Feature::Remote => "feature off: remote",
@@ -265,6 +244,7 @@ impl Feature {
             Feature::WebDevtools => "feature off: web_devtools",
             Feature::Editor => "feature off: editor",
             Feature::Workers => "feature off: workers",
+            Feature::GhostCursor => "feature off: ghost_cursor",
         }
     }
 }
@@ -291,7 +271,7 @@ impl Features {
         Self(ALL.into_iter().filter(|f| set.get(f.name()).copied().unwrap_or(f.default_on())).collect())
     }
 
-    /// e.g. `OTTOSPACE_FEATURES=place_box,task_names`: these on, the others off. A retired name is
+    /// e.g. `OTTOSPACE_FEATURES=whisper,remote`: these on, the others off. A retired name is
     /// skipped (a bench names one for an older build). `Err`: a name no flag has.
     pub fn parse_list(list: &str) -> Result<Self, String> {
         let mut on = Vec::new();
@@ -317,9 +297,14 @@ impl Features {
 
 /// The warning for a flag in `retired` (`RETIRED`, given so a test can name one): no error.
 pub fn retired(name: &str, retired: &[&str]) -> Option<String> {
-    retired.contains(&name).then(|| match REMOVED.contains(&name) {
-        true => format!("{name:?}'s feature was removed: the setting does nothing"),
-        false => format!("{name:?} is stable now and has no flag: the setting does nothing"),
+    retired.contains(&name).then(|| {
+        if REMOVED.contains(&name) {
+            format!("{name:?}'s feature was removed: the setting does nothing")
+        } else if SETTINGS.contains(&name) {
+            format!("{name:?} is a setting now: set summarize.{name} instead")
+        } else {
+            format!("{name:?} is stable now and has no flag: the setting does nothing")
+        }
     })
 }
 
@@ -391,6 +376,7 @@ mod tests {
             Feature::WebDevtools,
             Feature::Editor,
             Feature::Workers,
+            Feature::GhostCursor,
         ];
         assert_eq!(Features::default(), Features::all().only(|f| !experimental.contains(&f)), "the previews today");
     }
@@ -402,17 +388,10 @@ mod tests {
             Features::from_settings(&set(&[("whisper", true)])),
             Features::default().with(Feature::Whisper, true)
         );
+        assert_eq!(Features::from_settings(&set(&[("pane_tabs", false)])).0, Vec::<Feature>::new());
         assert_eq!(
-            Features::from_settings(&set(&[("place_box", false), ("pane_tabs", false)])).0,
-            [Feature::TaskNames, Feature::TaskSummaries, Feature::SuggestedReply]
-        );
-        assert_eq!(
-            Features::all().with(Feature::PlaceBox, false),
+            Features::all().with(Feature::PaneTabs, false),
             Features(vec![
-                Feature::TaskNames,
-                Feature::PaneTabs,
-                Feature::TaskSummaries,
-                Feature::SuggestedReply,
                 Feature::SideQuestions,
                 Feature::Whisper,
                 Feature::Remote,
@@ -423,16 +402,13 @@ mod tests {
                 Feature::NativeEditing,
                 Feature::WebDevtools,
                 Feature::Editor,
-                Feature::Workers
+                Feature::Workers,
+                Feature::GhostCursor
             ])
         );
         assert_eq!(
             Features::default()
-                .with(Feature::PlaceBox, true)
-                .with(Feature::TaskNames, true)
                 .with(Feature::PaneTabs, true)
-                .with(Feature::TaskSummaries, true)
-                .with(Feature::SuggestedReply, true)
                 .with(Feature::SideQuestions, true)
                 .with(Feature::Whisper, true)
                 .with(Feature::Remote, true)
@@ -443,14 +419,15 @@ mod tests {
                 .with(Feature::NativeEditing, true)
                 .with(Feature::WebDevtools, true)
                 .with(Feature::Editor, true)
-                .with(Feature::Workers, true),
+                .with(Feature::Workers, true)
+                .with(Feature::GhostCursor, true),
             Features::all()
         );
-        let list = " workers,editor,web_devtools,native_editing,ask,cookie_import,awake,desktop_tools,remote,whisper,side_questions,suggested_reply,task_summaries,pane_tabs,task_names,place_box ";
+        let list = " ghost_cursor,workers,editor,web_devtools,native_editing,ask,cookie_import,awake,desktop_tools,remote,whisper,side_questions,pane_tabs ";
         assert_eq!(Features::parse_list(list).unwrap(), Features::all());
         assert_eq!(Features::parse_list("").unwrap(), Features(Vec::new()));
-        assert_eq!(Features::parse_list("code_city,routines,place_box").unwrap(), Features(vec![Feature::PlaceBox]));
-        assert!(Features::parse_list("place_box,tabs").unwrap_err().contains("place_box, task_names"));
+        assert_eq!(Features::parse_list("code_city,place_box,whisper").unwrap(), Features(vec![Feature::Whisper]));
+        assert!(Features::parse_list("whisper,tabs").unwrap_err().contains("side_questions, whisper"));
     }
 
     /// What the model does with a feature off, and on again.
@@ -484,11 +461,7 @@ mod tests {
             assert_eq!(
                 names,
                 [
-                    ("place_box", true),
-                    ("task_names", true),
                     ("pane_tabs", true),
-                    ("task_summaries", true),
-                    ("suggested_reply", true),
                     ("side_questions", false),
                     ("whisper", false),
                     ("remote", false),
@@ -499,21 +472,22 @@ mod tests {
                     ("native_editing", false),
                     ("web_devtools", false),
                     ("editor", false),
-                    ("workers", false)
+                    ("workers", false),
+                    ("ghost_cursor", false)
                 ]
             );
             assert_eq!(m.palette.as_ref().map(|p| p.matches()), Some(Vec::new()), "flags, not commands");
             // Its id or its title finds it, first.
-            for query in ["place_box", "empty pl", "New task in"] {
+            for query in ["side_questions", "Side quest"] {
                 m.update(Action::FieldEdit { edit: crate::edit::Edit::SelectAll });
                 m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert(query.into()) });
                 let first = m.palette.as_ref().and_then(|p| p.feature_matches().first().map(|c| c.feature));
-                assert_eq!(first, Some(Feature::PlaceBox), "{query}");
+                assert_eq!(first, Some(Feature::SideQuestions), "{query}");
             }
             m.update(Action::FieldEdit { edit: crate::edit::Edit::SelectAll });
-            m.update(crate::model::Action::FieldEdit { edit: crate::edit::Edit::Insert("task_names".into()) });
+            m.update(crate::model::Action::FieldEdit { edit: crate::edit::Edit::Insert("whisper".into()) });
             let effects = m.update(Action::PaletteChoose { index: None });
-            assert_eq!(effects, [Effect::SaveFeature { feature: Feature::TaskNames, on: false }]);
+            assert_eq!(effects, [Effect::SaveFeature { feature: Feature::Whisper, on: true }]);
             assert!(m.palette.is_none());
         }
     }
@@ -521,13 +495,14 @@ mod tests {
     #[test]
     fn an_unknown_name_lists_the_flags_and_a_retired_one_only_warns() {
         let yes = serde_json::json!(true);
-        assert_eq!(wrong("place_box", &yes), None);
+        assert_eq!(wrong("whisper", &yes), None);
         assert_eq!(
             wrong("bookmarks", &yes).unwrap(),
-            "\"bookmarks\" is not a feature: the features are place_box, task_names, pane_tabs, task_summaries, suggested_reply, side_questions, whisper, remote, desktop_tools, awake, cookie_import, ask, native_editing, web_devtools, editor, workers"
+            "\"bookmarks\" is not a feature: the features are pane_tabs, side_questions, whisper, remote, desktop_tools, awake, cookie_import, ask, native_editing, web_devtools, editor, workers, ghost_cursor"
         );
-        assert_eq!(wrong("place_box", &serde_json::json!("on")).unwrap(), "\"place_box\" must be true or false");
+        assert_eq!(wrong("whisper", &serde_json::json!("on")).unwrap(), "\"whisper\" must be true or false");
         assert!(retired("tabs", &["tabs"]).unwrap().contains("stable now") && retired("routines", RETIRED).is_some());
         assert!(retired("multi_monitor", RETIRED).unwrap().contains("was removed"));
+        assert!(retired("task_names", RETIRED).unwrap().contains("a setting now: set summarize.task_names"));
     }
 }

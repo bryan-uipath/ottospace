@@ -2781,6 +2781,10 @@ fn a_task_reads_looks_and_acts_on_the_canary_until_the_user_turns_it_off() {
     let user_key = |keys: &str| otto.call(json!({"cmd": "key", "keys": keys, "as": "user"}));
     // A point of a labelled control (`fx`, `fy` of its frame), from one pass of sneak mode.
     let control = |id: &str, fx: f64, fy: f64| -> [f64; 2] {
+        // A client's sneak is refused over an empty place's box: the user's Esc puts it aside.
+        if state()["compose_placed"] == true {
+            user_key("escape");
+        }
         let reply = otto.call(json!({"cmd": "sneak"}));
         otto.call(json!({"cmd": "key", "keys": "escape"}));
         let targets = reply["sneak"]["targets"].as_array().cloned().unwrap_or_default();

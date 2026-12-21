@@ -4,6 +4,7 @@
 
 import type {
   CurtainFace,
+  ActRect,
   ChatPage,
   PageStopped,
   ChatPageFoot,
@@ -336,6 +337,18 @@ function range(value: unknown, at: string): [[number, number], [number, number]]
 function rect(value: unknown, at: string): Rect {
   if (!Array.isArray(value) || value.length !== 4) throw wrong(at, "[x, y, w, h]", value);
   return [num(value[0], at), num(value[1], at), num(value[2], at), num(value[3], at)];
+}
+
+const ACT_MARKS = ["ring", "caret", "sweep", "key_cap", "address", "words", "cross"] as const;
+
+function actRect(value: unknown, at: string): ActRect {
+  const o = fields(value, at);
+  return {
+    cursor: pair(o.cursor, `${at}.cursor`),
+    target: orNull(rect)(o.target, `${at}.target`),
+    to: oneOf(["robot", "target", "header"] as const, "robot, target or header")(o.to, `${at}.to`),
+    mark: orNull(oneOf(ACT_MARKS, "a ghost cursor's mark"))(o.mark, `${at}.mark`),
+  };
 }
 
 function display(value: unknown, at: string): Display {
@@ -1165,6 +1178,7 @@ export function workspaceReply(value: unknown): WorkspaceReply {
       name: str(p.name, `${at}.name`),
       agents: agentLevel(p.agents, `${at}.agents`),
       devtools: oneOf(["off", "local", "on"] as const, "a profile's devtools")(p.devtools, `${at}.devtools`),
+      reach: oneOf(["public", "local", "network"] as const, "a profile's reach")(p.reach, `${at}.reach`),
       ...(p.about === undefined ? {} : { about: str(p.about, `${at}.about`) }),
     };
   };
@@ -2523,8 +2537,8 @@ function paletteFeature(value: unknown, at: string): PaletteFeature {
 }
 
 function feature(value: unknown, at: string): Feature {
-  if (value === "task_names" || value === "pane_tabs" || value === "task_summaries" || value === "suggested_reply") return value;
-  if (value === "place_box" || value === "side_questions" || value === "whisper" || value === "cookie_import" || value === "desktop_tools" || value === "editor" || value === "workers") return value;
+  if (value === "pane_tabs") return value;
+  if (value === "side_questions" || value === "whisper" || value === "cookie_import" || value === "desktop_tools" || value === "editor" || value === "workers") return value;
   throw wrong(at, "a feature", value);
 }
 
@@ -3726,6 +3740,7 @@ export function snapshot(value: unknown): Snapshot {
     listen_rects: orNull(map(rect))(o.listen_rects, "listen_rects"),
     dictate_rects: orNull(map(rect))(o.dictate_rects, "dictate_rects"),
     offer_rects: orNull(map(rect))(o.offer_rects, "offer_rects"),
+    act_rects: orNull(map(actRect))(o.act_rects, "act_rects"),
     ax_mode_rects: orNull(map(rect))(o.ax_mode_rects, "ax_mode_rects"),
     heading_rects: orNull(map(rect))(o.heading_rects, "heading_rects"),
     curtain_covers: orNull(

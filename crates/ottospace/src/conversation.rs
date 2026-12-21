@@ -24,7 +24,6 @@ use ottospace_core::activity::Station;
 use ottospace_core::agents::{self, Start};
 use ottospace_core::ask::{Act, Form};
 use ottospace_core::diff::{self, Change, Diff, Sign};
-use ottospace_core::features::Feature;
 use ottospace_core::gist;
 use ottospace_core::links::Target;
 use ottospace_core::model::chat::{self, Key, Primary};
@@ -69,7 +68,9 @@ enum Part {
 
 /// A native agent: its process, the requests it waits on by our number, and when it started.
 pub struct Native {
-    driver: Driver,
+    driver: Box<dyn Process>,
+    /// Its CLI's process id, read before the driver was boxed.
+    pid: i32,
     tickets: Vec<(u64, Ticket)>,
     // MCP answers return over the requesting socket, never the runner's permission channel.
     decision: Option<(u64, Sender<String>, std::os::unix::net::UnixStream)>,
@@ -658,13 +659,26 @@ impl Workspace {
         }
         let name = runner.name();
         let driver = Driver::spawn(command, wire).map_err(|err| format!("{name}: {err}"))?;
+        // Fits: `spawn` refused a unix pid past `i32`.
+        let pid = driver.pid() as i32;
         if let Some(text) = prompt {
             driver.send(Input::Send { text, images }).map_err(|err| format!("{name}: {err}"))?;
         }
         let model = model.unwrap_or_else(|| name.into());
         let given = session.clone().map(|id| (runner, id));
         let (tickets, since, cwd) = (Vec::new(), Instant::now(), dir.map(str::to_string));
-        let native = Native { driver, tickets, decision: None, next: 0, since, model, session: given, cwd, pass };
+        let native = Native {
+            driver: Box::new(driver),
+            pid,
+            tickets,
+            decision: None,
+            next: 0,
+            since,
+            model,
+            session: given,
+            cwd,
+            pass,
+        };
         self.drawer.native.insert(subject.clone(), native);
         Ok(session)
     }
@@ -2656,7 +2670,7 @@ impl Workspace {
     fn chat_summary(&self, subject: &Subject, chat: &chat::Chat, cx: &mut Context<Self>) -> Option<Div> {
         let id = subject.task()?;
         let t = &chat.transcript;
-        if !self.on(Feature::TaskSummaries) || t.turn.is_some() || t.items().next().is_none() {
+        if !self.model.briefing().briefs || t.turn.is_some() || t.items().next().is_none() {
             return None;
         }
         // `Summary::parse` cleaned its text. A click opens a brief, or asks again for a failed one.
@@ -3964,7 +3978,7 @@ pub enum NativeInput {
 impl Native {
     /// Its CLI's process id.
     pub(crate) fn pid(&self) -> i32 {
-        self.driver.pid()
+        self.pid
     }
 
     /// Its process has exited.

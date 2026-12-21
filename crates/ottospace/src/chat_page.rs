@@ -15,7 +15,6 @@ use gpui::{
 };
 use ottospace_core::chat_page::{self, Ask, CardAct, CopyOf, DispatchAct, Reach, Row, View};
 use ottospace_core::edit::Edit;
-use ottospace_core::features::Feature;
 use ottospace_core::links::Target;
 use ottospace_core::model::web::PageStop;
 use ottospace_core::model::{Kind, PaneId, chat};
@@ -848,7 +847,7 @@ impl Workspace {
             _ => Vec::new(),
         };
         // As the native row (`chat_summary`): only while no turn runs, the queue's slot.
-        let briefed = self.on(Feature::TaskSummaries) && t.turn.is_none() && t.items().next().is_some();
+        let briefed = self.model.briefing().briefs && t.turn.is_none() && t.items().next().is_some();
         let brief = task.filter(|_| briefed).and_then(|id| chat_page::brief(&self.model, id));
         let handoff = task.and_then(|id| chat_page::handoff(&self.model, id));
         let line = self.agent_line(subject);

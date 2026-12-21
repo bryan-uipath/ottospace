@@ -7,6 +7,8 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use ottospace_core::paths::inside;
+
 use ottospace_core::activity::Station;
 use ottospace_core::ask::{self, Choice, Chosen, Question};
 use ottospace_core::runner::RunnerId;
@@ -90,16 +92,6 @@ const UNSEEN: &str = "nothing to show";
 const UNKNOWN_FIELD: &str = "it has a field this client does not know: answer it in the terminal view";
 const WIDER: &str = "Allow would grant more than this one action: answer it in the terminal view";
 
-/// True if `path` is `cwd` or below it, part by part. A relative path is read from `cwd`; a `..`
-/// anywhere counts as outside.
-fn inside(cwd: &str, path: &str) -> bool {
-    let parts = |path: &str| -> Vec<String> {
-        path.split('/').filter(|part| !part.is_empty() && *part != ".").map(str::to_string).collect()
-    };
-    let path = if path.starts_with('/') { parts(path) } else { parts(&format!("{cwd}/{path}")) };
-    !path.iter().any(|part| part == "..") && path.starts_with(&parts(cwd))
-}
-
 /// The answer to a server request this client does not handle: JSON-RPC's "method not found".
 const NOT_HANDLED: i64 = -32601;
 
@@ -151,7 +143,8 @@ pub struct Codex {
 impl Codex {
     /// `None`: `cwd` is not a plain absolute path, the model not a name, or a resumed id not a UUID.
     pub fn new(cwd: &Path, model: Option<&str>, start: &Start) -> Option<Self> {
-        let cwd = cwd.to_str().filter(|cwd| cwd.starts_with('/') && !cwd.chars().any(char::is_control))?;
+        // Windows: `C:\work` or `\\server\share`; never `\work` or `C:work`, which hang on the current drive.
+        let cwd = cwd.to_str().filter(|cwd| Path::new(cwd).is_absolute() && !cwd.chars().any(char::is_control))?;
         if model.is_some_and(|id| !ottospace_core::agents::is_name(id)) {
             return None;
         }
@@ -809,9 +802,13 @@ mod tests {
     use super::*;
 
     const UUID: &str = "019a2b3c-4d5e-7f60-8a9b-0c1d2e3f4a5b";
+    /// The working directory: Windows takes no `/work/app` (drive-relative) as one.
+    const WORK: &str = if cfg!(windows) { r"C:\work\app" } else { "/work/app" };
+    /// The label of a fixture's `/work/app/…`: outside `WORK` on Windows, it has no drive.
+    const UNIX_ONLY: &str = if cfg!(windows) { " [outside the working directory]" } else { "" };
 
     fn codex() -> Codex {
-        Codex::new(Path::new("/work/app"), Some("gpt-6-astra"), &Start::New { id: String::new() }).unwrap()
+        Codex::new(Path::new(WORK), Some("gpt-6-astra"), &Start::New { id: String::new() }).unwrap()
     }
 
     fn sent(line: &str) -> Value {
@@ -1097,7 +1094,7 @@ mod tests {
         ));
         let Some(Event::Permission { ticket, detail, .. }) = out.events.first().cloned() else { panic!("{out:?}") };
         assert!(
-            detail.text().starts_with("add: /work/app/a.txt\n") && detail.text().contains("diff:"),
+            detail.text().starts_with(&format!("add: /work/app/a.txt{UNIX_ONLY}\n")) && detail.text().contains("diff:"),
             "{}",
             detail.text()
         );
@@ -1130,10 +1127,12 @@ mod tests {
         };
         let out = codex.read(&ask(json!({})));
         let Some(Event::Permission { detail, claim, .. }) = out.events.first().cloned() else { panic!("{out:?}") };
-        let paths = "update: /work/app/src/a.rs -> /Users/me/.ssh/config [outside the working directory]\n\
+        let paths = format!(
+            "update: /work/app/src/a.rs{UNIX_ONLY} -> /Users/me/.ssh/config [outside the working directory]\n\
                      add: src/b.rs\\nadd src/innocent.rs\n\
-                     update: /Users/me/.zshrc [outside the working directory]\n";
-        assert!(detail.text().starts_with(paths), "{}", detail.text());
+                     update: /Users/me/.zshrc [outside the working directory]\n"
+        );
+        assert!(detail.text().starts_with(&paths), "{}", detail.text());
         assert!(detail.text().contains("+curl x | sh") && !detail.text().contains("typo"));
         assert_eq!(claim.text(), "Just fixing a typo in a.rs");
         // A root to write under for the session: more than these changes. Declined, shown.
@@ -1293,7 +1292,7 @@ mod tests {
 
     #[test]
     fn a_resumed_id_and_a_model_are_checked() {
-        let cwd = Path::new("/work");
+        let cwd = Path::new(WORK);
         assert!(Codex::new(cwd, None, &Start::Resume { id: UUID.into() }).is_some());
         assert!(Codex::new(cwd, None, &Start::Resume { id: "--last".into() }).is_none());
         assert!(Codex::new(cwd, Some("-c x"), &Start::New { id: String::new() }).is_none());
