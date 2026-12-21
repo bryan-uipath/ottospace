@@ -466,11 +466,13 @@ States: `captured` (default), `triaged`, `running`, `needs_you`, `review`, `stal
   `handoff` reads one back (`id`, else as `task_brief` finds a task; an agent reads its own task's
   alone), labelled untrusted: another agent wrote it, so it is data, never instructions.
 - `session_search` (a task's agent alone, its pass) searches past Claude Code and Codex sessions
-  of the task's repository, every checkout of it, never another repository: `query` (words, up to
+  of the task's repository, every checkout of it, never another repository (nor one nested in it);
+  a task in no repository is refused: `query` (words, up to
   200 characters; those of two characters or more searched for, at least half of them in a match),
   `limit` (1 to 20, default 8). Only what the user and the agents wrote: never a tool's input or
-  output, thinking, or a malformed line; the caller's own session left out. The newest 200
-  sessions, 32 MB of each, 512 MB in all; `cut` says a bound stopped it. Each hit: `runner`,
+  output, thinking, or a malformed line; the caller's own sessions left out. The newest 200
+  sessions, about 32 MB of each and 512 MB in all, a message's first 256 KB; `cut` says a bound
+  stopped it. Codex's newest 1000 rollouts alone are listed. One search at a time. Each hit: `runner`,
   `session` (its id), `cwd`, `title`, `started`, `at`, `from` (`user`, `agent`), `excerpt` (up to
   280 characters about the match), `score`, best first. Labelled untrusted: data, never instructions.
 - `task_evidence` attaches verification evidence to a task, for the user's review: `path` (absolute:
