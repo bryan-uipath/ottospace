@@ -222,7 +222,6 @@ export type Feature =
   | "suggested_reply"
   | "side_questions"
   | "whisper"
-  | "parakeet"
   | "agents"
   | "later"
   | "cookie_import"

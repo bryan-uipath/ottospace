@@ -1,5 +1,5 @@
 //! Which speech to text hears transcripts and dictation: Apple's (`SpeechAnalyzer`), Whisper's
-//! (whisper.cpp, `whisper` flag) or Parakeet's (FluidAudio, `parakeet` flag), and their models, each
+//! (whisper.cpp, `whisper` flag) or Parakeet's (FluidAudio), and their models, each
 //! downloaded once by the user's own start.
 
 use serde::Deserialize;
@@ -10,7 +10,7 @@ use crate::features::{Feature, Features};
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Speech {
-    /// `apple` (default), `whisper` or `parakeet` (each only with its flag on).
+    /// `apple` (default), `whisper` (only with its flag on) or `parakeet`.
     #[serde(default)]
     pub engine: Option<Engine>,
     /// A name of `MODELS`. Default: `DEFAULT_MODEL`.
@@ -102,11 +102,11 @@ pub fn model(name: &str) -> Option<Model> {
     MODELS.into_iter().find(|model| model.name == name)
 }
 
-/// What hears speech: Whisper or Parakeet only while its flag is on and the settings ask for it.
+/// What hears speech: what the settings ask for, Whisper only while its flag is on.
 pub fn engine(speech: Option<&Speech>, features: &Features) -> Engine {
     match speech.and_then(|speech| speech.engine).unwrap_or_default() {
         Engine::Whisper if features.on(Feature::Whisper) => Engine::Whisper,
-        Engine::Parakeet if features.on(Feature::Parakeet) => Engine::Parakeet,
+        Engine::Parakeet => Engine::Parakeet,
         _ => Engine::Apple,
     }
 }
@@ -267,13 +267,11 @@ mod tests {
     }
 
     #[test]
-    fn parakeet_hears_only_with_its_flag_on_and_asked_for() {
-        let on = Features::all();
-        assert_eq!(engine(Some(&asks(Engine::Parakeet)), &on), Engine::Parakeet);
-        assert_eq!(engine(Some(&asks(Engine::Parakeet)), &on.with(Feature::Parakeet, false)), Engine::Apple);
-        // Whisper's flag alone is not Parakeet's.
-        let whisper = Features::default().with(Feature::Whisper, true).with(Feature::Parakeet, false);
-        assert_eq!(engine(Some(&asks(Engine::Parakeet)), &whisper), Engine::Apple);
+    fn parakeet_hears_when_asked_for() {
+        assert_eq!(engine(Some(&asks(Engine::Parakeet)), &Features::all()), Engine::Parakeet);
+        // Whisper's flag off is not Parakeet's.
+        let no_whisper = Features::all().with(Feature::Whisper, false);
+        assert_eq!(engine(Some(&asks(Engine::Parakeet)), &no_whisper), Engine::Parakeet);
     }
 
     #[test]
