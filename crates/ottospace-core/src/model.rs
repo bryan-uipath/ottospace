@@ -12725,11 +12725,13 @@ impl Model {
         }
         // A workspace with something in it is about to be the task's: said, whatever else is.
         // Not "this workspace" while the box goes to another: its pinned line names that one.
+        // Where the box offers the worktree choice, always one or the other: it is what differs.
         let takes = match self.compose_worktree() {
+            Some(_) if self.compose_joined().is_none() => OWN_TOO,
             _ if self.compose_elsewhere() => "",
-            Some(choice) if choice.new => OWN_TOO,
-            _ if self.compose_binds() => BINDS_TOO,
-            _ => "",
+            Some(_) => BINDS_TOO,
+            None if self.compose_binds() => BINDS_TOO,
+            None => "",
         };
         // ⌃G only where it edits this line: not a capture's title in the bar.
         let editor = if self.compose_modal() { " · ⌃G editor" } else { "" };
@@ -21377,8 +21379,8 @@ mod tests {
     }
 
     /// The owner: the new-task box is pinned to where it was opened. The user's switch of space
-    /// keeps it open there (a client's waits): ↵ starts the task in that workspace, with its new
-    /// worktree. The user's Switch (or ⌘N) brings it to the one on show, the worktree choice
+    /// keeps it open there (a client's waits): ↵ starts the task in that workspace, or, with a new
+    /// worktree, in its own, of that workspace's repository. The user's Switch (or ⌘N) brings it to the one on show, the worktree choice
     /// checked again there. Its space hidden: it goes where the user is.
     #[test]
     fn the_new_task_box_is_pinned_to_the_workspace_it_was_opened_in() {
@@ -21402,6 +21404,7 @@ mod tests {
         assert_eq!(m.refusal(&Action::ComposeHere, Origin::Socket), Some(spaces::PIN_USERS));
         m.update(Action::ComposeHere.sent_by(Origin::Socket));
         assert_eq!(m.compose_space(), Some(a.clone()));
+        assert!(m.compose_status().is_some_and(|s| s.starts_with("↵ start in its own workspace")), "said there too");
         // ↵: its new worktree asked for, of A's repository; the view goes with it.
         let effects = m.update(Action::ComposeEnter);
         assert!(effects.iter().any(|e| matches!(e, Effect::AddWorktree { repo, .. } if repo == "/code/app")));
@@ -21446,9 +21449,19 @@ mod tests {
         m.update(Action::SetRepos { repos: branched() });
         let dirs = repos::RepoDirs { worktrees: Some("/w".into()), ..Default::default() };
         m.update(Action::SetRepoDirs { dirs });
-        m.update(Action::RepoClick { path: "/code/app".into(), axis: Right });
-        m.update(Action::Split { axis: Right, kind: Kind::Terminal });
         let says = |m: &Model| m.compose_status().and_then(|s| s.split(" · ").next().map(String::from));
+        // From Home either choice gets its own; an empty workspace is joined, and said.
+        m.update(Action::OpenCompose { text: "x >app".into() });
+        m.update(Action::ComposeWorktree { new: Some(false) });
+        assert_eq!(says(&m).as_deref(), Some("↵ start in its own workspace"));
+        m.update(Action::ComposeEscape);
+        m.update(Action::RepoClick { path: "/code/app".into(), axis: Right });
+        m.update(Action::ComposeEscape);
+        m.update(Action::OpenCompose { text: "x".into() });
+        m.update(Action::ComposeWorktree { new: Some(false) });
+        assert_eq!(says(&m).as_deref(), Some("↵ start in this workspace"));
+        m.update(Action::ComposeEscape);
+        m.update(Action::Split { axis: Right, kind: Kind::Terminal });
         m.update(Action::OpenCompose { text: "use this page".into() });
         assert_eq!(says(&m).as_deref(), Some("↵ start in its own workspace"), "the default");
         m.update(Action::ComposeWorktree { new: Some(false) });

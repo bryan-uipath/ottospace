@@ -247,7 +247,7 @@ main checkout.
   worktree as the other choice". Offered (`compose_worktree`) while the box is the drawer's, the
   task would start an agent in a listed checkout (the line's `>repo`, else the workspace's default
   or its front task's repository), not in a folder taken in the box, and `worktrees_dir` is set.
-  Picks `this checkout` (default) / `new worktree`, ⌥⌘N switches; reset when the box closes. The
+  Picks `new worktree` (default) / `this checkout`, ⌥⌘N switches; reset when the box closes. The
   user's ↵ (`ComposeSubmit { open }` by the user alone) files the task in a workspace of its own,
   selected (#584; #1145 made it join, 2026-12-18, after a browser pane the task was meant to use
   stayed behind; the owner, 2026-12-21, after unrelated tasks piled into one workspace: back to its
@@ -353,7 +353,7 @@ could add a note 'This task will be dispatched in Workspace A. Switch To B?'"
 
 - **Its target** (`Model::compose_to`, `compose_space`): opening the box records the space on
   show, by one of its tabs (so a rename, a workspace bound to its task, keeps it). ↵ starts the
-  task there (`joins`, and with it the folder and the new-worktree offer), whatever the view shows
+  task there, or in its own workspace with a new worktree (`compose_joined`; `joins`, and with it the folder and the new-worktree offer), whatever the view shows
   later; the view then goes to it, as for any task started. Its space gone (closed or hidden),
   the box goes where the user is, and says nothing (the new-worktree choice checked again there).
   A capture's draft (its title in the bar) is not pinned: its task goes where the user is.
