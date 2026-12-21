@@ -332,6 +332,9 @@ body.ask #slip { display: flex; justify-content: center; }
 .slip .c8-head { padding-bottom: 6px; }
 .slip > .slip-lines { margin: 2px 12px 0; row-gap: 9px; }
 .slip-lines .heard i { font-style: normal; color: var(--subtle); }
+/* A long dictation or answer scrolls in its line: Send and Drop stay on the card. */
+.slip-lines .heard { max-height: 84px; overflow-y: auto; }
+.slip-lines .said { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 168px; overflow-y: auto; }
 .slip .c8-foot { margin-top: 10px; }
 .slip .c8-acts { padding-top: 12px; }
 .slip .c8-more .ib { margin: -2px -4px -2px 0; }

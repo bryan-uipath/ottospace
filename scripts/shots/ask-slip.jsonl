@@ -11,7 +11,8 @@
 {"until":"drawer.page.rows.says","is":2}
 {"until":"drawer.page.ready","is":true}
 {"cmd":"ask_bar","text":"hurry up, the release is at five"}
-{"until":"ask_rects.slip.step","is":"asking"}
+{"until":"ask_bar.waiting","is":true}
+{"settle":400}
 {"click":{"rect":"ask_rects.close"}}
 {"until":"drawer.page.dispatched.state","is":"done"}
 {"settle":1200}
@@ -21,7 +22,8 @@
 {"settle":600}
 {"shot":"folded"}
 {"cmd":"ask_bar","text":"tell it to keep the return path"}
-{"until":"ask_rects.slip.step","is":"asking"}
+{"until":"ask_bar.waiting","is":true}
+{"settle":400}
 {"click":{"rect":"ask_rects.close"}}
 {"until":"drawer.page.dispatched.state","is":"held"}
 {"settle":1000}

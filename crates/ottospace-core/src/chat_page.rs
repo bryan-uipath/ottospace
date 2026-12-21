@@ -93,7 +93,8 @@ fn slip_act(view: &View, ask: Option<u64>, act: &str) -> Option<SlipAct> {
 /// line drawn (`ask-slip:heard`, `here`, `will`, `held`, `outcome`, `seal`).
 fn slip_part(slip: &AskSlip, part: &str) -> bool {
     match part {
-        "heard" => !slip.heard.is_empty() || !slip.guess.is_empty(),
+        // Listening, its line is drawn before a word comes.
+        "heard" => !slip.heard.is_empty() || !slip.guess.is_empty() || slip.step == "listening",
         "here" => slip.here.is_some(),
         "will" => !slip.wills.is_empty(),
         "held" => slip.held.is_some(),
@@ -2825,6 +2826,16 @@ mod tests {
         }
         assert!(
             rects(&done, "ask-slip:seal") && !rects(&done, "ask-slip:send") && !rects(&View::default(), "ask-slip")
+        );
+        // Listening before a word: its Heard line is drawn, empty.
+        let quiet = AskSlip { step: "listening", heard: String::new(), outcome: None, ..slip(None) };
+        let quiet = View { slip: Some(quiet), ..View::default() };
+        assert!(
+            rects(&quiet, "ask-slip:heard")
+                && !rects(
+                    &View { slip: Some(AskSlip { heard: String::new(), ..slip(None) }), ..View::default() },
+                    "ask-slip:heard"
+                )
         );
     }
 

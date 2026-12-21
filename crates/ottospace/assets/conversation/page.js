@@ -422,7 +422,7 @@
     const head = el("div", "c8-head");
     head.appendChild(el("span", "dmark" + (listening ? " rec" : ""), listening ? "●" : "↳"));
     head.appendChild(el("span", "c8-what", "Dispatcher"));
-    head.appendChild(el("span", "c8-tool", s.status));
+    head.appendChild(el("span", "c8-tool", a.loading ? s.status + " · loading " + a.loading : s.status));
     const more = el("span", "c8-more");
     if (listening && a.meter != null) { more.appendChild(slipMeter(a)); if (a.clock) more.appendChild(document.createTextNode(a.clock)); }
     else if (s.time) more.appendChild(document.createTextNode(s.time));
@@ -442,15 +442,20 @@
     if (held) slipPart(lines.querySelector(".c8-req") || el("i"), "held");
     if (s.outcome != null) {
       const v = el("span", "v");
-      const no = s.step !== "done";
-      // The one reward: an outcome that did something, the first time it is drawn.
-      const fresh = !no && !sealed.has("a" + s.id) && !reduced();
-      sealed.add("a" + s.id);
-      v.appendChild(slipPart(el("span", "seal" + (no ? " no" : "") + (fresh ? " in" : ""), no ? "×" : "✓"), "seal"));
-      v.appendChild(document.createTextNode(s.outcome));
+      // The one reward: an outcome that did something, the first time it is drawn. Not done: ×; a
+      // filing on its way or an answer: none.
+      const no = s.step === "failed";
+      if (no || s.step === "done") {
+        const fresh = !no && !sealed.has("a" + s.id) && !reduced();
+        if (!no) sealed.add("a" + s.id);
+        v.appendChild(slipPart(el("span", "seal" + (no ? " no" : "") + (fresh ? " in" : ""), no ? "×" : "✓"), "seal"));
+      }
+      v.appendChild(el("span", "said", s.outcome));
       field("Outcome", v, "outcome");
     }
     if (lines.children.length) card.appendChild(lines);
+    // Its newest words in view while it listens (the line scrolls past its cap).
+    const heard = listening && lines.querySelector(".heard");
     if (held) {
       const acts = el("div", "c8-acts");
       acts.appendChild(slipCtl(el("button", "c8-btn prim", "Send"), s, "send"));
@@ -463,6 +468,7 @@
       card.appendChild(f);
     }
     slipBox.appendChild(card);
+    if (heard) heard.scrollTop = heard.scrollHeight;
   }
   slipBox.addEventListener("mousedown", e => {
     const t = e.button === 0 && e.target.closest("[data-slip]");

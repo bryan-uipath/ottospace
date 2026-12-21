@@ -440,10 +440,14 @@ impl Model {
         }
     }
 
-    /// Send or Drop clicked on the card's proposal of ask `ask`: only while it still shows that one,
-    /// and Send only once armed (`ARM_MS`), as ↵: a click on its way as it appeared sends nothing.
+    /// Send or Drop clicked on the card's proposal of ask `ask`: only while it still shows that one
+    /// (not listening again, no curtain over it), and Send only once armed (`ARM_MS`), as ↵: a click
+    /// on its way as it appeared sends nothing.
     fn ask_bar_answer(&mut self, ask: u64, send: bool, effects: &mut Vec<Effect>) {
-        let Some(bar) = self.ask_bar.as_ref().filter(|bar| bar.proposal.is_some() && bar.id == ask) else { return };
+        let shows = self.curtain.is_none() && self.ask_listening().is_none();
+        let Some(bar) = self.ask_bar.as_ref().filter(|bar| shows && bar.proposal.is_some() && bar.id == ask) else {
+            return;
+        };
         let armed = bar.shown.is_some_and(|at| at.saturating_add(ARM_MS) <= self.now);
         match send {
             true if armed => self.ask_bar_confirm(effects),
@@ -952,9 +956,16 @@ impl Model {
             }
             Step::Outcome { words, said, here: false } => {
                 let decided = bar.decided.as_ref();
-                let failed = decided.is_none_or(|(d, _)| matches!(d, Decision::Nothing { .. }));
-                let mut s =
-                    slip(if failed { "failed" } else { "done" }, if failed { "Not done" } else { "Done" }, words);
+                // Done, with its seal, only for what was carried out: a filing still on its way, an
+                // answer or a question back is not.
+                let (step, status) = match decided.map(|(d, _)| d) {
+                    None | Some(Decision::Nothing { .. }) => ("failed", "Not done"),
+                    Some(Decision::NewTask { .. }) => ("sent", "Filing"),
+                    Some(Decision::Reply { .. }) => ("answer", "Answer"),
+                    Some(Decision::Ask { .. }) => ("answer", "Asks you"),
+                    Some(Decision::Message { .. } | Decision::Snooze { .. }) => ("done", "Done"),
+                };
+                let mut s = slip(step, status, words);
                 s.wills = decided.and_then(|(d, by)| self.will_line(d, false, Some(*by))).into_iter().collect();
                 s.outcome = Some(said.into());
                 s
@@ -1575,6 +1586,13 @@ mod tests {
         m.update(Action::AskBarRouted { id: 2, answer: Err("timed out".into()) }.sent_by(Origin::System));
         let slip = m.ask_slip().unwrap();
         assert_eq!((slip.step, slip.outcome.as_deref()), ("failed", Some("The dispatcher: timed out")));
+        // A filing on its way, an answer or a question back: not done, no seal.
+        submit(&mut m, "fix the flaky test");
+        routed(&mut m, 3, r#"{"do":"new_task","title":"Fix the flaky test","text":"fix the flaky test"}"#);
+        assert_eq!(m.ask_slip().map(|s| (s.step, s.status)), Some(("sent", "Filing".into())));
+        submit(&mut m, "what waits");
+        routed(&mut m, 4, r#"{"do":"reply","task":1,"text":"Rebase it waits on you."}"#);
+        assert_eq!(m.ask_slip().map(|s| (s.step, s.status)), Some(("answer", "Answer".into())));
         m.update(Action::AskBarClose.sent_by(Origin::User));
         assert_eq!(m.ask_slip(), None);
     }
@@ -1597,6 +1615,10 @@ mod tests {
         let refused = m.update(Action::AskBarAnswer { ask: 1, send: true }.sent_by(Origin::Socket));
         assert!(refused.iter().all(|e| !matches!(e, Effect::AgentSend { .. })));
         assert!(m.ask_bar.as_ref().is_some_and(|bar| bar.proposal.is_some()));
+        // Under the curtain: nothing.
+        m.update(Action::CurtainDraw { now: 1_700, seed: 7 }.sent_by(Origin::User));
+        assert_eq!(answer(&mut m, 1, true), []);
+        m.curtain = None;
         assert!(!answer(&mut m, 1, true).is_empty(), "sent");
         assert_eq!(said(&m), Some("Sent to Rebase it"));
         // Drop: closed, nothing sent.

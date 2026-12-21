@@ -40,7 +40,10 @@ impl Workspace {
         let listening = slip.as_ref().is_some_and(|slip| slip.step == "listening");
         let meter = self.dictate_meter().filter(|_| listening);
         let lit = meter.as_ref().map(|(_, level)| (level.clamp(0., 1.) * 5.).ceil() as u8);
-        let body = json!({ "slip": slip, "keys": self.ask_hint(), "meter": lit, "clock": meter.map(|(t, _)| t) });
+        let loading = self.model.dictation.as_ref().filter(|_| listening).and_then(|on| self.dictate_loading(on));
+        let body = json!({
+            "slip": slip, "keys": self.ask_hint(), "meter": lit, "clock": meter.map(|(t, _)| t), "loading": loading,
+        });
         let text = body.to_string();
         let mut sent = self.ask.page.borrow_mut();
         if !sent.ready || sent.foot == text {
@@ -147,10 +150,25 @@ impl Workspace {
             match asked {
                 // Kept until the push they measured is painted: the panel's size and its picture agree.
                 Ok(Ask::Controls(rects)) => self.ask.rects_due = Some((seen.unwrap_or_default(), rects)),
-                Ok(Ask::Drew(serial)) => self.page_drew(ChatHost::Ask, serial),
+                Ok(Ask::Drew(serial)) => {
+                    self.page_drew(ChatHost::Ask, serial);
+                    // Its paint may have come first, and an idle page paints no other: one more, so
+                    // the rects it measured apply.
+                    let painted = self.ask.page.borrow().painted;
+                    if self.ask.rects_due.as_ref().is_some_and(|(seen, _)| *seen > painted) {
+                        self.web.chat_repaint(ChatHost::Ask);
+                    }
+                }
                 Ok(Ask::Moving(on)) => self.web.chat_moving(ChatHost::Ask, on),
-                // The user's click, on the card on show: the core checks it again.
-                Ok(Ask::Slip { ask, act }) if self.ask_page_shown() => {
+                // The user's click, on the card painted, checked again by the core: a click on an old
+                // step's picture (the pill's ×, as ⌘⌘ listens again) is for a card gone.
+                Ok(Ask::Slip { ask, act })
+                    if self.ask_page_shown()
+                        && self
+                            .model
+                            .ask_slip()
+                            .is_some_and(|s| s.id == ask && Some(s.step) == self.ask.step_drawn) =>
+                {
                     let action = match act {
                         SlipAct::Send => Action::AskBarAnswer { ask, send: true },
                         SlipAct::Drop => Action::AskBarAnswer { ask, send: false },

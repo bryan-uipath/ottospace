@@ -533,18 +533,21 @@ impl Workspace {
 
     /// ● Listening (Finishing), the meter, and the words heard, unsure ones dim and italic, the
     /// latest in view: the strip's and Ask's panel's.
+    /// A cold model loading for `on`: the meter moves, the words come once it is in.
+    pub(crate) fn dictate_loading(&self, on: &On) -> Option<&'static str> {
+        match &self.dictate_sound {
+            Some(Sound::Open(live)) if live.id == on.id => live.making.loading(),
+            Some(Sound::Closing(closing)) if closing.id == on.id => closing.making.loading(),
+            _ => None,
+        }
+    }
+
     pub(crate) fn dictate_listening_row(&self, on: &On) -> Div {
         let closing = on.press == Press::Closing;
         let dot = div().flex_none().size(px(8.)).rounded_full().bg(rgb(theme::RECORDING));
         let label = div().flex_none().text_xs().text_color(rgb(theme::RECORDING));
         let state = if closing { "Finishing" } else { "Listening" };
-        // A cold model loading: the meter moves, the words come once it is in.
-        let loading = match &self.dictate_sound {
-            Some(Sound::Open(live)) if live.id == on.id => live.making.loading(),
-            Some(Sound::Closing(closing)) if closing.id == on.id => closing.making.loading(),
-            _ => None,
-        };
-        let label = label.child(match loading {
+        let label = label.child(match self.dictate_loading(on) {
             Some(model) => format!("{state} · loading {model}"),
             None => state.to_string(),
         });
