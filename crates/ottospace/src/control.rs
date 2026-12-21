@@ -308,6 +308,9 @@ pub enum Request {
         options: Vec<String>,
         #[serde(default)]
         critical: bool,
+        /// Up to two of the task's pieces of evidence the choice turns on, drawn on its card.
+        #[serde(default)]
+        proof: Vec<u32>,
     },
     /// Saves a checkpoint on the live task named by the caller's pass, for the next runner: a
     /// `summary`, and lists of `decisions`, `open` work, how to `verify`, relevant `files`. It

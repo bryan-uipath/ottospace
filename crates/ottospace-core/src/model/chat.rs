@@ -1373,8 +1373,14 @@ impl Model {
                     },
                     now,
                 );
+                let proof = !question.proof.is_empty();
                 if let Some(form) = t.form_mut() {
                     form.panes = question.panes;
+                    form.proof = question.proof;
+                }
+                // Its pieces as they are now: a copy gone or code changed since the last look.
+                if proof {
+                    self.evidence_check(id, effects);
                 }
                 self.chat_state(&subject);
             }
@@ -3349,6 +3355,71 @@ pub(in crate::model) mod tests {
         m.update(Action::Tick { now: now + 2 * 3_600_000 }.sent_by(Origin::System));
         let card = crate::chat_page::handoff(&m, two).unwrap();
         assert_eq!((card.open, card.when.as_str(), card.replaced), (false, "2h ago", 1));
+    }
+
+    /// `task_decision`'s `proof`: up to two pieces the task kept, drawn on its card, a before
+    /// and its after one tile; old or gone said on the tile, a gone copy not opened.
+    #[test]
+    fn a_task_decision_carries_the_proof_it_names() {
+        use crate::ask::task_question;
+        use crate::evidence::{Kind, Proof, Role};
+        let mut m = two_live();
+        let two = second(&m);
+        let id = two.task().unwrap();
+        let piece = |kind, subject: &str, role| Proof {
+            task: id,
+            n: 0,
+            kind,
+            summary: format!("the {subject}"),
+            name: format!("{subject}.{}", if kind == Kind::Html { "html" } else { "png" }),
+            file: format!("{subject}"),
+            commit: Some("abc".into()),
+            dirty: false,
+            tree: Some("t1".into()),
+            at: 5,
+            created: None,
+            subject: Some(subject.into()),
+            role,
+            verdict: None,
+            text: None,
+        };
+        for p in [
+            piece(Kind::Screenshot, "chart", Some(Role::Before)),
+            piece(Kind::Html, "paths", None),
+            piece(Kind::Screenshot, "chart", Some(Role::After)),
+        ] {
+            m.update(Action::EvidenceAdd { proof: Box::new(p) }.sent_by(Origin::Socket));
+        }
+        let q =
+            || task_question("Honor Retry-After?", "They differ", "Honor it", vec!["Yes".into(), "No".into()], false);
+        let asked = |m: &Model, proof: Vec<u32>| m.proof_question(id, q().unwrap(), proof).map(|q| q.proof);
+        assert_eq!(asked(&m, vec![1, 2, 3]), Err("proof: 3 named, at most 2".into()));
+        assert_eq!(asked(&m, vec![2, 2]), Err("proof: piece 2 named twice".into()));
+        assert!(asked(&m, vec![9]).unwrap_err().contains("piece 9"));
+        assert_eq!(asked(&m, vec![]), Ok(vec![]), "none: the card as before");
+        events(&mut m, &two, vec![Event::TurnStarted]);
+        let question = m.proof_question(id, q().unwrap(), vec![2, 1]).unwrap();
+        let effects =
+            m.update(Action::TaskDecision { id, ticket: 1, question: Box::new(question) }.sent_by(Origin::Socket));
+        assert!(effects.iter().any(|e| matches!(e, Effect::CheckEvidence { .. })), "its pieces looked at again");
+        let shelf = crate::chat_page::card_shelf(&m, id).expect("its proof");
+        let tiles: Vec<_> = shelf.tiles.iter().map(|t| (t.n, t.before, t.old, t.gone)).collect();
+        assert_eq!(tiles, [(2, None, false, false), (3, Some(1), false, false)], "the before named: its after's tile");
+        assert_eq!(shelf.glyphs, "▤ ◧");
+        // Code changed since: the page is old; a before always counts as current, its after not.
+        let check = |m: &mut Model, tree: &str, gone: Vec<u32>| {
+            let check = m.evidence.checks;
+            m.update(Action::EvidenceChecked { task: id, check, tree: Some(tree.into()), gone }.sent_by(Origin::System))
+        };
+        check(&mut m, "t2", vec![]);
+        let old: Vec<_> = crate::chat_page::card_shelf(&m, id).unwrap().tiles.iter().map(|t| t.old).collect();
+        assert_eq!(old, [true, true]);
+        check(&mut m, "t1", vec![1]);
+        let gone: Vec<_> = crate::chat_page::card_shelf(&m, id).unwrap().tiles.iter().map(|t| t.gone).collect();
+        assert_eq!(gone, [false, true], "the pair's before, named, gone");
+        let said: Vec<_> = crate::chat_page::card_shelf(&m, id).unwrap().tiles.iter().map(|t| t.said.clone()).collect();
+        assert_eq!(said, [None, Some("its copy is gone".into())]);
+        assert!(m.proof_question(id, q().unwrap(), vec![1]).is_err(), "a gone copy is no proof");
     }
 
     #[test]

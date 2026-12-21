@@ -550,6 +550,14 @@ impl Workspace {
                     }
                 }
             }
+            // A task decision's proof tile: its piece, beside.
+            ("talk" | "decision", _, _)
+                if let Some(n) = name.strip_prefix("card-proof:").and_then(|n| n.parse().ok()) =>
+            {
+                let host = self.model.decisions.as_ref().and_then(|run| run.task).filter(|_| kind == "decision");
+                let Some(task) = host.or(task) else { return true };
+                Action::EvidenceOpen { task, n }
+            }
             // A question card's rows and buttons: `chat-ask:<question>:<row>`. The drawer's, or the
             // Decisions card's (`decision:`), whose card is the run's.
             ("talk" | "decision", _, _) if name.starts_with("chat-ask") => {

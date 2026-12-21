@@ -15,7 +15,7 @@ export interface NativeChat {
     groups: { at: number; entries: number; calls: number; running: number; failed: number; took_ms: number | null; expanded: boolean }[];
     /** Entries no longer kept here; the session's file has them. */
     dropped: number;
-    /** Permission requests waiting, the first shown. `ask`: a question card's shape (the agent asks the user: each question's option count, `multi`, the rows `picked` by index, `options` being "Other…", and `answered`; the `cursor` as [tab, row], the tab `questions.length` being Review; `tabs`: each question and Review, 0 with one question), else null. Never a word of it. */
+    /** Permission requests waiting, the first shown. `ask`: a question card's shape (the agent asks the user: each question's option count, `multi`, the rows `picked` by index, `options` being "Other…", and `answered`; the `cursor` as [tab, row], the tab `questions.length` being Review; `tabs`: each question and Review, 0 with one question), else null; in a test run the first's `proof`, a task decision's tiles `{n, before, old, gone}`. Never a word of it. */
     cards: {
       tool: string;
       label: string;
@@ -3568,7 +3568,8 @@ export interface EvidenceShelf {
 /** `task_evidence`'s reply with `path` or `text`: what was kept, and where it landed. */
 export interface EvidenceAttachReply {
   ok: true;
-  evidence: EvidenceRow & { shelf: EvidencePlace; replaced: number[] };
+  /** `same`: the same bytes as a piece kept (kind, subject, role, unchanged code): that piece, no new copy. */
+  evidence: EvidenceRow & { shelf: EvidencePlace; replaced: number[]; same: boolean };
 }
 
 /** `task_evidence`'s reply without `path`: the task's, each with its status. */

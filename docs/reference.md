@@ -2438,6 +2438,9 @@ shows the question, why it matters now and a recommendation. A critical request 
 Esc closes Decisions without answering. In the task drawer, Esc declines. With no choices, Acknowledge confirms you saw it and grants no permission.
 Only the agent's own live turn can ask. A second request while a card waits is refused.
 The answer goes back to the caller. Ending the turn closes any unanswered card.
+An agent may name up to two pieces of its task's evidence the choice turns on (`proof`): the card
+draws them as tiles above its choices (a before and its after one tile; "older code" when the code
+changed since), and your click opens one beside the conversation.
 
 `ottospace mcp` is a stdio MCP server over the same socket: read-only tools `workspace`,
 `app_read`, `app_look`, `capture`, `pane_snapshot`, `wait`, `task_brief`, `tasks` (the inbox, no snoozed or dismissed task: where each is, never its body or paths), `calendar` (your meetings: times, titles, places, busy/free; never a link, description, attendees or the feed), `settings` (your `settings.json`, without

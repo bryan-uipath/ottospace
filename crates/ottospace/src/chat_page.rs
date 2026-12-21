@@ -994,7 +994,11 @@ impl Workspace {
             .model
             .chat(subject)
             .filter(|_| foot.is_some())
-            .and_then(|chat| chat_page::ask_view(chat, &|field, keyed| self.page_draft(field, keyed)));
+            .and_then(|chat| chat_page::ask_view(chat, &|field, keyed| self.page_draft(field, keyed)))
+            .map(|ask| chat_page::AskView {
+                proof: subject.task().and_then(|t| chat_page::card_shelf(&self.model, t)),
+                ..ask
+            });
         let ask_json = serde_json::to_value(&ask).unwrap_or(Value::Null);
         let menu = foot.as_ref().and_then(|_| chat_page::model_menu(&self.model, subject));
         let menu_json = serde_json::to_value(&menu).unwrap_or(Value::Null);
@@ -1120,7 +1124,8 @@ impl Workspace {
         // The shelf's pictures and the proof rows'.
         let screenshot = ottospace_core::evidence::Kind::Screenshot;
         let shelf = view.foot.as_ref().and_then(|foot| foot.brief.as_ref()).and_then(|b| b.shelf.as_ref());
-        let tiles = shelf.into_iter().flat_map(|shelf| &shelf.tiles).filter(|t| t.kind == screenshot);
+        let card = view.ask.as_ref().and_then(|ask| ask.proof.as_ref());
+        let tiles = shelf.into_iter().chain(card).flat_map(|shelf| &shelf.tiles).filter(|t| t.kind == screenshot);
         let mut pictures: Vec<u32> = tiles.flat_map(|t| t.before.into_iter().chain([t.n])).collect();
         pictures.extend(view.rows.iter().filter_map(|row| match row {
             Row::Call(call) => call.proof.as_ref().filter(|p| p.kind == screenshot).map(|p| p.n),
@@ -1612,6 +1617,12 @@ impl Workspace {
             Ask::Group(id) => {
                 self.toggle_group(subject, id, cx);
                 crate::chat_trace::mark("toggled", || json!({}));
+            }
+            // A piece on the question card, beside.
+            Ask::Proof(n) => {
+                if let Some(task) = task {
+                    self.dispatch(Action::EvidenceOpen { task, n }, self.input, window, cx);
+                }
             }
             // A proof row's click opens its piece beside.
             Ask::Row(id) => match self.proof_row(subject, id) {

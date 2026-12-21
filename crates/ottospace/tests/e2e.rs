@@ -22167,6 +22167,86 @@ fn a_task_decision_answers_only_its_agent_and_only_on_user_input() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// `task_decision`'s `proof`: the pieces named are drawn on its card, a before and its after one
+/// tile; a number the task never kept, or a third, is refused. The same file again, on the same
+/// code, is the piece kept. Only the user's click on a tile opens its piece beside.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_task_decision_carries_the_proof_it_names_and_the_users_click_opens_it() {
+    let (root, record, env) = native_setup("decision-proof", &[], &[("FAKE_SAY_PASS", "1")]);
+    let otto = launch_env("decision-proof", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "first >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.start_task(1);
+    let pass =
+        otto.wait_for("its pass", |_| std::fs::read_to_string(record.join("pass")).ok().filter(|t| t.ends_with('\n')));
+    let pass = pass.trim().to_string();
+    let picture = |name: &str, rgb: [u8; 3]| {
+        let path = root.join(name);
+        image::RgbaImage::from_pixel(64, 40, image::Rgba([rgb[0], rgb[1], rgb[2], 255])).save(&path).unwrap();
+        path
+    };
+    let attach = |extra: Value| {
+        let mut ask = json!({"cmd": "task_evidence", "pass": pass, "summary": "made-up words of the agent"});
+        ask.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        otto.call(ask)
+    };
+    let (before, after) = (picture("before.png", [200, 60, 60]), picture("after.png", [60, 200, 90]));
+    let page = root.join("paths.html");
+    std::fs::write(&page, "<p>made-up paths</p>").unwrap();
+    for ask in [
+        json!({"path": before, "kind": "screenshot", "subject": "chart", "role": "before"}),
+        json!({"path": after, "kind": "screenshot", "subject": "chart", "role": "after"}),
+        json!({"path": page, "kind": "html"}),
+    ] {
+        attach(ask);
+    }
+    // The page again, unchanged: the piece kept, no third copy.
+    let again = otto.raw(
+        &json!({"cmd": "task_evidence", "pass": pass, "path": page, "kind": "html", "summary": "made-up"}).to_string(),
+    );
+    assert_eq!((again["evidence"]["n"].clone(), again["evidence"]["same"].clone()), (json!(3), json!(true)), "{again}");
+    let line = |proof: Value| {
+        json!({"cmd":"task_decision", "pass": pass, "question":"Honor Retry-After?", "why":"They differ",
+            "recommend":"Honor it", "options":["Yes", "No"], "proof": proof})
+    };
+    let refused = otto.raw(&line(json!([9])).to_string());
+    assert!(refused["error"].as_str().is_some_and(|e| e.contains("piece 9")), "{refused}");
+    assert_eq!(otto.raw(&line(json!([1, 2, 3])).to_string())["ok"], false, "three");
+    let mut stream = UnixStream::connect(&otto.socket).unwrap();
+    stream.set_read_timeout(Some(std::time::Duration::from_secs(10))).unwrap();
+    writeln!(stream, "{}", line(json!([3, 1]))).unwrap();
+    let tiles = otto.wait_for("the card's proof", |o| {
+        let state = o.call(json!({"cmd": "state"}));
+        let card = &state["drawer"]["native"]["chats"]["1"]["transcript"]["cards"][0];
+        card["proof"].as_array().cloned()
+    });
+    let tiles: Vec<_> = tiles.iter().map(|t| (t["n"].clone(), t["before"].clone())).collect();
+    assert_eq!(tiles, [(json!(3), Value::Null), (json!(2), json!(1))], "the before named: its pair's tile");
+    let state = otto.call(json!({"cmd": "state"}));
+    assert!(!state.to_string().contains("made-up words of the agent"), "the agent's words in the state");
+    // A client's click opens nothing; the user's opens the page beside.
+    let middle = |r: [f64; 4]| [r[0] + r[2] / 2., r[1] + r[3] / 2.];
+    let viewers = |o: &Otto| -> Vec<Value> {
+        let state = o.call(json!({"cmd": "state"}));
+        let viewers = state["state"]["viewers"].as_object().cloned().unwrap_or_default();
+        viewers.values().map(|v| v["shows"].clone()).collect()
+    };
+    let tile = otto.control("talk:card-proof:3");
+    otto.click(middle(tile), 1);
+    assert!(viewers(&otto).is_empty(), "a client's click");
+    otto.user_click(middle(tile));
+    otto.wait_for("the page beside", |o| Some(viewers(o)).filter(|v| !v.is_empty()));
+    // The card is still the user's to answer, beside the piece.
+    otto.user_click(middle(otto.control("talk:chat-ask-decline")));
+    let mut reply = String::new();
+    BufReader::new(stream).read_line(&mut reply).unwrap();
+    assert_eq!(serde_json::from_str::<Value>(&reply).unwrap(), json!({"ok":true, "declined":true}));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// `task_handoff` saves a checkpoint on the task its pass names alone; a second replaces the
 /// first; another task's agent neither reads nor writes it; the words are never in the state; it
 /// outlives a restart.

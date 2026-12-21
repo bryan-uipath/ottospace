@@ -60,6 +60,32 @@ impl Model {
         effects.push(Effect::SaveEvidence { task, kept: self.evidence.of(task).cloned().collect(), gone });
     }
 
+    /// Task `task`'s question, with the pieces of evidence it turns on (`task_decision`'s `proof`):
+    /// at most `MAX_ON_CARD`, each a piece it kept, its copy there. An error names the number.
+    pub fn proof_question(
+        &self,
+        task: crate::tasks::TaskId,
+        mut question: crate::ask::TaskQuestion,
+        proof: Vec<u32>,
+    ) -> Result<crate::ask::TaskQuestion, String> {
+        use crate::evidence::{MAX_ON_CARD, Status};
+        if let Some((_, n)) = proof.iter().enumerate().find(|(i, n)| proof[..*i].contains(n)) {
+            return Err(format!("proof: piece {n} named twice"));
+        }
+        if proof.len() > MAX_ON_CARD {
+            return Err(format!("proof: {} named, at most {MAX_ON_CARD}", proof.len()));
+        }
+        let gone = |n: u32| {
+            let statuses = self.evidence.statuses(task);
+            statuses.is_some_and(|all| all.iter().any(|(p, s)| p.n == n && *s == Status::Missing))
+        };
+        if let Some(n) = proof.iter().find(|&&n| gone(n) || !self.evidence.of(task).any(|p| p.n == n)) {
+            return Err(format!("proof: task {task} keeps no piece {n} (task_evidence lists them)"));
+        }
+        question.proof = proof;
+        Ok(question)
+    }
+
     /// Asks the shell to look at task `task`'s evidence again; only this check's answer is taken.
     pub(super) fn evidence_check(&mut self, task: crate::tasks::TaskId, effects: &mut Vec<Effect>) {
         self.evidence.checks += 1;

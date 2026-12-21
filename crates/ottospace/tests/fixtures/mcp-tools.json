@@ -562,6 +562,13 @@
           "critical": {
             "type": "boolean",
             "description": "Only for urgent blockers"
+          },
+          "proof": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            },
+            "description": "1-2 task_evidence n it turns on"
           }
         },
         "required": [
