@@ -7,11 +7,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
-use ottospace_agents::{Event, Input, Process, Untrusted};
+use ottospace_agents::{Event, Input, MAX_DETAIL, MAX_TEXT, Process, Untrusted};
 use ottospace_core::activity::Station;
 use ottospace_core::transcript::{By, Outcome, Status};
 use ottospace_core::workers::WorkerId;
 use ottospace_link::msg::{self, JobId, Rejection, ToWorker};
+use ottospace_sessions::station;
 
 /// The conversation's end of a job: what it sends goes to the link, which sends it on.
 pub(crate) struct Remote {
@@ -146,10 +147,7 @@ impl Jobs {
         match msg {
             M::Accepted { .. } => j.answered = true,
             M::Rejected { reason, .. } => {
-                say(
-                    j,
-                    Event::Note { text: Untrusted::carried(&format!("The worker refused it: {}.", refused(&reason))) },
-                );
+                say(j, Event::Note { text: note(&format!("The worker refused it: {}.", refused(&reason))) });
                 return self.end(&job, None);
             }
             M::Ev { seq, event, .. } => {
@@ -164,14 +162,14 @@ impl Jobs {
             }
             M::Pending { .. } => {
                 let text = "It waits for an approval on the worker: answering it here comes next.";
-                say(j, Event::Note { text: Untrusted::carried(text) });
+                say(j, Event::Note { text: note(text) });
             }
             M::Gap { .. } | M::Snapshot { .. } => {
-                say(j, Event::Note { text: Untrusted::carried("Some of its output was lost while away.") });
+                say(j, Event::Note { text: note("Some of its output was lost while away.") });
             }
             M::Survivors { pids, .. } => {
                 let text = format!("{} of its processes outlived it on the worker.", pids.len());
-                say(j, Event::Note { text: Untrusted::carried(&text) });
+                say(j, Event::Note { text: note(&text) });
             }
             M::Exited { code, signal, .. } => {
                 j.answered = true;
@@ -190,7 +188,7 @@ impl Jobs {
         for job in gone {
             if let Some(j) = self.jobs.get(&job) {
                 let text = "Its worker was removed.";
-                drop(j.tx.send(Event::Note { text: Untrusted::carried(text) }));
+                drop(j.tx.send(Event::Note { text: note(text) }));
             }
             self.end(&job, None);
         }
@@ -223,38 +221,57 @@ fn refused(reason: &Rejection) -> &'static str {
     }
 }
 
-/// A worker's event as the conversation reads it: its text untrusted, names checked again.
+/// A note of ours on a job, in its conversation.
+fn note(text: &str) -> Untrusted {
+    Untrusted::carried(text, MAX_DETAIL)
+}
+
+/// A worker's event as the conversation reads it, checked as the local parsers check a runner's
+/// (`ottospace-agents`): names by their shape, ids made opaque, a tool by its label, text untrusted
+/// and capped. A worker's words are no more trusted than a CLI's.
 fn event_of(event: msg::Event) -> Option<Event> {
     use msg::Event as E;
-    let text = |t: &str| Untrusted::carried(t);
+    let (text, detail) = (|t: &str| Untrusted::carried(t, MAX_TEXT), |t: &str| Untrusted::carried(t, MAX_DETAIL));
+    let id = |id: &str| ottospace_sessions::opaque(id);
+    let model = |m: Option<String>| m.as_deref().and_then(ottospace_agents::model_name);
+    let kind = |k: &str| station::name(k, "other");
     Some(match event {
-        E::Started { model, mode } => Event::Started { session: None, model, mode },
+        E::Started { model: m, mode } => {
+            Event::Started { session: None, model: model(m), mode: mode.filter(|m| station::is_name(m)) }
+        }
         E::TurnStarted => Event::TurnStarted,
         E::TextDelta { text: t } => Event::TextDelta { text: text(&t) },
         E::Text { text: t } => Event::Text { text: text(&t) },
-        E::ToolStart { id, parent, tool, station, label, detail } => Event::ToolStart {
-            id,
-            parent,
-            tool,
-            station: Station::named(&station).unwrap_or(Station::Other),
-            label,
-            detail: text(&detail),
+        E::ToolStart { id: i, parent, tool, station: at, label: l, detail: d } => Event::ToolStart {
+            id: id(&i)?,
+            parent: parent.as_deref().and_then(id),
+            tool: station::tool_label(&tool),
+            station: Station::named(&at).unwrap_or(Station::Other),
+            label: label(&l),
+            detail: detail(&d),
             diff: None,
             gist: None,
         },
-        E::ToolEnd { id, failed, output } => Event::ToolEnd { id, failed, output: text(&output) },
-        E::Subtask { id, description } => Event::Subtask { id, description: text(&description) },
-        E::SubtaskEnded { id, status, summary } => {
-            Event::SubtaskEnded { id, status: Status::named(Some(&status)), summary: text(&summary) }
+        E::ToolEnd { id: i, failed, output } => Event::ToolEnd { id: id(&i)?, failed, output: detail(&output) },
+        E::Subtask { id: i, description } => {
+            Event::Subtask { id: i.as_deref().and_then(id), description: detail(&description) }
         }
-        E::Note { text: t } => Event::Note { text: text(&t) },
-        E::DeniedBy { tool, by } => Event::DeniedBy { tool, by: by_named(&by) },
-        E::ModelFallback { from, to } => Event::ModelFallback { from, to },
+        E::SubtaskEnded { id: i, status, summary } => Event::SubtaskEnded {
+            id: i.as_deref().and_then(id),
+            status: Status::named(Some(&status)),
+            summary: detail(&summary),
+        },
+        E::Note { text: t } => Event::Note { text: detail(&t) },
+        E::DeniedBy { tool, by } => Event::DeniedBy { tool: station::tool_label(&tool), by: by_named(&by) },
+        E::ModelFallback { from, to } => Event::ModelFallback { from: model(from), to: model(Some(to))? },
         // Its approval comes as `Pending`.
         E::Permission { .. } | E::PermissionClosed { .. } => return None,
-        E::AutoDenied { tool, label, reason: _, detail } => {
-            Event::AutoDenied { tool, label, reason: "denied on the worker", detail: text(&detail) }
-        }
+        E::AutoDenied { tool, label: l, reason: _, detail: d } => Event::AutoDenied {
+            tool: station::tool_label(&tool),
+            label: label(&l),
+            reason: "denied on the worker",
+            detail: detail(&d),
+        },
         E::Usage { context, window, cost_micro_usd, output } => {
             Event::Usage { context, window, cost_micro_usd, output }
         }
@@ -263,11 +280,11 @@ fn event_of(event: msg::Event) -> Option<Event> {
             outcome: match outcome.as_str() {
                 "completed" => Outcome::Completed,
                 "interrupted" => Outcome::Interrupted,
-                other => Outcome::Failed { kind: other.strip_prefix("failed:").unwrap_or("other").into() },
+                other => Outcome::Failed { kind: kind(other.strip_prefix("failed:").unwrap_or(other)) },
             },
         },
-        E::Error { kind, retrying } => Event::Error { kind, retrying },
-        E::Unknown { kind } => Event::Unknown { kind },
+        E::Error { kind: k, retrying } => Event::Error { kind: kind(&k), retrying },
+        E::Unknown { kind: k } => Event::Unknown { kind: kind(&k) },
     })
 }
 
@@ -283,6 +300,16 @@ fn by_named(name: &str) -> By {
         "nobody" => By::Nobody,
         _ => By::Other,
     }
+}
+
+/// The most of a tool's label kept: a path's end, a host, a command's first words.
+const MAX_LABEL: usize = 120;
+
+/// A tool's label as a worker said it: one line, no control characters, nothing credential-shaped,
+/// at most `MAX_LABEL` characters.
+fn label(text: &str) -> String {
+    let line: String = text.chars().map(|c| if c.is_control() { ' ' } else { c }).take(MAX_LABEL).collect();
+    ottospace_core::secrets::hide(line.trim())
 }
 
 #[cfg(test)]
@@ -333,6 +360,33 @@ mod tests {
         assert_eq!(jobs.heard(WorkerId(1), exited), [ToWorker::Ack { job: JobId("a".into()), seq: 1 }]);
         assert!(matches!(remote.events().try_recv(), Ok(Event::Exited { code: Some(0), .. })));
         assert!(remote.reaped() && !jobs.has(&JobId("a".into())));
+    }
+
+    #[test]
+    fn a_workers_hostile_names_and_text_are_checked_as_a_local_runners() {
+        let secret = "ghp_0123456789abcdef0123456789abcdef0123";
+        let started = event_of(msg::Event::Started { model: Some(secret.into()), mode: Some("\u{1b}[31mx".into()) });
+        assert!(matches!(started, Some(Event::Started { model: None, mode: None, .. })), "{started:?}");
+        let long = "x".repeat(10_000);
+        let tool = msg::Event::ToolStart {
+            id: long.clone(),
+            parent: Some("p".into()),
+            tool: "rm -rf /\n".into(),
+            station: "nowhere".into(),
+            label: format!("a\u{1b}[2J\r\nb{long}"),
+            detail: long.repeat(10),
+        };
+        let Some(Event::ToolStart { id, tool, station, label: shown, detail, .. }) = event_of(tool) else { panic!() };
+        assert_eq!((id.len(), tool.as_str(), station), (16, "tool", Station::Other));
+        assert!(shown.chars().count() <= MAX_LABEL && !shown.chars().any(char::is_control), "{shown}");
+        assert!(detail.text().len() <= MAX_DETAIL);
+        let error = event_of(msg::Event::Error { kind: "bad\u{7}kind with spaces".into(), retrying: false });
+        assert!(matches!(error, Some(Event::Error { kind, .. }) if kind == "other"));
+        let failed = event_of(msg::Event::TurnFinished { outcome: format!("failed:{long}") });
+        assert!(matches!(failed, Some(Event::TurnFinished { outcome: Outcome::Failed { kind } }) if kind == "other"));
+        let fallback = event_of(msg::Event::ModelFallback { from: None, to: "--dangerously".into() });
+        assert!(fallback.is_none(), "{fallback:?}");
+        assert_eq!(label(&format!("token {secret}")), ottospace_core::secrets::hide(&format!("token {secret}")));
     }
 
     #[test]
