@@ -336,6 +336,10 @@ struct TextGpu {
 struct Kept {
     targets: Option<Targets>,
     instances: Option<wgpu::Buffer>,
+    /// What `instances` holds: a picture writes only the instances that differ.
+    uploaded: Vec<[f32; 21]>,
+    /// The last picture's glass, far first: nearly the next one's order, sorted again cheaply.
+    order: Vec<u32>,
 }
 
 struct Targets {
@@ -879,7 +883,9 @@ impl Gpu {
         };
         // A failed one may leave its read buffer mapped: the next makes its targets again.
         if picture.is_err() {
-            self.kept.borrow_mut().targets = None;
+            let mut kept = self.kept.borrow_mut();
+            kept.targets = None;
+            kept.uploaded.clear();
         }
         picture
     }
@@ -934,10 +940,10 @@ impl Gpu {
         // it. Each as made once (`Boxes`), standing where the scene has it (a lit one's line of
         // sight may cut others down).
         let boxing = std::time::Instant::now();
-        let far = |i: &u32| {
-            let top = scene.blocks[boxes.owner[*i as usize] as usize].top();
-            // Farthest first: a distance's bits order as it does (never negative).
-            std::cmp::Reverse((0..3).map(|k| (top[k] - camera.eye[k]).powi(2)).sum::<f32>().to_bits())
+        let far = |i: u32| {
+            let top = scene.blocks[boxes.owner[i as usize] as usize].top();
+            // Farthest first: a distance's bits order as it does (never negative); ties by index.
+            (std::cmp::Reverse((0..3).map(|k| (top[k] - camera.eye[k]).powi(2)).sum::<f32>().to_bits()), i)
         };
         // Only the boxes drawn at this level of detail (`Scene::shown`), and a stratum only below
         // its building's top (a lit building's line of sight may cut it down).
@@ -946,8 +952,21 @@ impl Gpu {
             let below = boxes.layer[**i as usize].is_none_or(|y| y[0] < scene.blocks[block].max[1]);
             below && scene.is_shown(block)
         };
-        let mut clear: Vec<u32> = boxes.glass.iter().filter(shown).copied().collect();
-        clear.sort_by_cached_key(far);
+        // In the last picture's order, then the newly shown: a camera move leaves it nearly
+        // sorted, which a stable sort takes in one pass. Keys are unique: the same order as anew.
+        let mut wanted = vec![false; boxes.base.len()];
+        for &i in boxes.glass.iter().filter(shown) {
+            wanted[i as usize] = true;
+        }
+        let mut keyed = Vec::with_capacity(boxes.glass.len());
+        for &i in kept.order.iter().chain(&boxes.glass) {
+            if let Some(w) = wanted.get_mut(i as usize).filter(|w| **w) {
+                *w = false;
+                keyed.push(far(i));
+            }
+        }
+        keyed.sort();
+        let clear: Vec<u32> = keyed.into_iter().map(|(_, i)| i).collect();
         let solid: Vec<u32> = boxes.solid.iter().filter(shown).copied().collect();
         let solid_count = solid.len() as u32;
         let placed = |i: &u32| {
@@ -981,18 +1000,30 @@ impl Gpu {
             (inset[4] > inset[1]).then_some(inset)
         }));
         let solid_count = solid_count + perches.len() as u32;
-        let data: Vec<f32> =
-            (solid.iter().map(placed)).chain(perches).chain(clear.iter().map(placed)).flatten().collect();
-        let bytes_of = bytes(&data);
+        let mut data = Vec::with_capacity(solid.len() + perches.len() + clear.len());
+        data.extend(solid.iter().map(placed));
+        data.extend(perches);
+        data.extend(clear.iter().map(placed));
+        let filled = bytes(data.as_flattened()).len() as u64;
         let boxes_us = boxing.elapsed().as_micros() as u64;
         let allocating = std::time::Instant::now();
-        if kept.instances.as_ref().is_none_or(|b| b.size() < bytes_of.len() as u64) {
-            kept.instances = Some(buffer(device, &data, wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST));
+        if kept.instances.as_ref().is_none_or(|b| b.size() < filled) {
+            let usage = wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST;
+            kept.instances = Some(buffer(device, data.as_flattened(), usage));
+            kept.uploaded.clear();
         }
         alloc_us += allocating.elapsed().as_micros() as u64;
+        // Only what changed since the last picture: a camera move changes a few boxes.
+        if let Some(instances) = &kept.instances {
+            for run in changed(&kept.uploaded, &data) {
+                let at = (run.start * std::mem::size_of::<[f32; 21]>()) as u64;
+                self.queue.write_buffer(instances, at, bytes(data[run].as_flattened()));
+            }
+        }
+        let glass_count = clear.len() as u32;
+        (kept.uploaded, kept.order) = (data, clear);
         let (Some(t), Some(instances)) = (&kept.targets, &kept.instances) else { return Err("no targets".into()) };
         let resolve = into.or(t.back.as_ref().map(|b| &b.into)).ok_or("no target to resolve into")?;
-        self.queue.write_buffer(instances, 0, bytes_of);
         let (under, over) = self.text_instances(labels);
         let text = self.text.borrow();
         let text = text.as_ref().and_then(Option::as_ref).filter(|_| under + over > 0);
@@ -1021,7 +1052,7 @@ impl Gpu {
             });
             pass.set_bind_group(0, &self.group, &[]);
             // An empty plan (the grid alone, while a folder is read) has no box: no slice of none.
-            let instances_all = (!bytes_of.is_empty()).then(|| instances.slice(..bytes_of.len() as u64));
+            let instances_all = (filled > 0).then(|| instances.slice(..filled));
             if let Some(all) = instances_all {
                 pass.set_pipeline(&self.pipeline);
                 pass.set_vertex_buffer(0, all);
@@ -1029,7 +1060,7 @@ impl Gpu {
             }
             pass.set_pipeline(&self.grid);
             pass.draw(0..6, 0..1);
-            let glass = solid_count..solid_count + clear.len() as u32;
+            let glass = solid_count..solid_count + glass_count;
             // Text over the solid boxes, under the glass.
             if let Some(TextGpu { pipeline, group, instances: Some(instances), .. }) = text.filter(|_| under > 0) {
                 pass.set_pipeline(pipeline);
@@ -1206,6 +1237,21 @@ const SHAFT: f32 = 0.16;
 fn cap(block: &Block) -> f32 {
     let side = (block.max[0] - block.min[0]).min(block.max[2] - block.min[2]);
     (side * 0.25).min((block.max[1] - block.min[1]) / 3.)
+}
+
+/// The runs of instances in `new` that differ from `old` (what the buffer holds), as index ranges:
+/// runs fewer than `GAP` apart merged, one write each.
+fn changed(old: &[[f32; 21]], new: &[[f32; 21]]) -> Vec<std::ops::Range<usize>> {
+    const GAP: usize = 64;
+    let same = |i: usize| old.get(i).is_some_and(|o| bytes(o) == bytes(&new[i]));
+    let mut runs: Vec<std::ops::Range<usize>> = Vec::new();
+    for i in (0..new.len()).filter(|&i| !same(i)) {
+        match runs.last_mut() {
+            Some(run) if i - run.end < GAP => run.end = i + 1,
+            _ => runs.push(i..i + 1),
+        }
+    }
+    runs
 }
 
 /// `values` as the GPU reads them, in place: no copy (a byte at a time cost half a dev build's picture).
@@ -1451,6 +1497,19 @@ pub(crate) mod tests {
             let [r, g, bl] = [p.bgra[at + 2], p.bgra[at + 1], p.bgra[at]];
             assert!(r > bl && bl > g, "{w}x{h}: {:?}", [r, g, bl]);
         }
+    }
+
+    /// A picture writes only the instances that changed: runs close together as one, a longer
+    /// list's tail, nothing when none changed.
+    #[test]
+    fn only_changed_instances_are_written() {
+        let old = vec![[0.; 21]; 200];
+        assert!(changed(&old, &old).is_empty());
+        let mut new = old.clone();
+        (new[3][0], new[10][5], new[150][20]) = (1., 1., 1.);
+        new.push([0.; 21]);
+        assert_eq!(changed(&old, &new), vec![3..11, 150..201]);
+        assert_eq!(changed(&[], &new[..2]), vec![0..2]);
     }
 
     /// Kept targets and boxes draw what fresh ones do: a view, another size and view, then the
