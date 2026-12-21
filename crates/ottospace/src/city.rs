@@ -2701,6 +2701,18 @@ impl Workspace {
     /// over the hints, the ground or no picture.
     fn city_target(&self, floor: Floor, at: Point<Pixels>) -> Option<(String, bool)> {
         let drawn = self.city_drawn.borrow();
+        // A dot's file, as its hover names it: never the box under it. A removed file's, none.
+        if let Some(place) = drawn.places.get(&floor)
+            && let Some(d) = dot_under(&place.change_dots, at)
+            && let Some(made) = drawn.picture(place)
+        {
+            let file = place.change_dots[d].0.members.iter().find_map(|m| match m {
+                lod::Member::File(i) => Some(*i),
+                lod::Member::Removed(_) => None,
+            })?;
+            let place = made.plan.places.get(made.scene.blocks.get(file)?.place?)?;
+            return Some((place.id.clone(), place.group));
+        }
         let block = drawn.under(floor, at, self.home.borrow().hints_at(floor))?;
         let made = drawn.picture(drawn.places.get(&floor)?)?;
         let place = made.plan.places.get(made.scene.blocks.get(block)?.place?)?;
@@ -3677,29 +3689,34 @@ fn paint(
     // file's from its folder's middle.
     let mut cursor_beam = None;
     // A file that shares a folder's name has `/` after its id (`atlas::repo`).
-    let own = cursor.and_then(|id| {
-        let file = box_of(made, id).or_else(|| box_of(made, &format!("{id}/")));
-        let removed = || (0..).map_while(|k| made.tree.removed_path(k).map(|p| (k, p))).find(|(_, p)| *p == id);
-        match file {
-            Some(i) => Some((i, made.scene.changes.get(i).copied().flatten())),
-            None => removed()
-                .and_then(|(k, _)| Some((made.tree.removed_block(k)?, Some(ottospace_core::review::Status::Removed)))),
-        }
-    });
-    if let Some((i, status)) = own
-        && let Some(shown) = shown_for(made, i)
-        && let Some(b) = made.scene.blocks.get(i)
-        && let Some((_, top)) = made.scene.beam_at(shown, made.scene.beam_height())
-    {
-        let colour = status.map_or(theme::TEXT, |s| s.colour());
+    // With `change_dots` off, or its base out of sight, on the box standing for it, as before.
+    let removed = |id: &str| (0..).map_while(|k| made.tree.removed_path(k).map(|p| (k, p))).find(|(_, p)| *p == id);
+    let based = cursor.filter(|_| made.key.dots).and_then(|id| {
+        let (b, status, top) = match box_of(made, id).or_else(|| box_of(made, &format!("{id}/"))) {
+            Some(i) => {
+                let (_, top) = made.scene.beam_at(shown_for(made, i)?, made.scene.beam_height())?;
+                (*made.scene.blocks.get(i)?, made.scene.changes.get(i).copied().flatten(), top[1])
+            }
+            None => {
+                let b = made.tree.removed_ground(&made.scene, removed(id)?.0)?;
+                (b, Some(ottospace_core::review::Status::Removed), b.min[1] + made.scene.beam_height())
+            }
+        };
         let middle = |y: f32| [(b.min[0] + b.max[0]) / 2., y, (b.min[2] + b.max[2]) / 2.];
-        if let Some(foot) = to_window(middle(b.min[1]))
-            && let Some(end) = to_window(middle(top[1]))
-            && let Some((end, _)) = fit_beam(foot, end, None, bounds, Bounds::default())
-        {
-            paint_beam(window, foot, end, Hsla::from(rgb(colour)), 1.5, 3., true);
-            cursor_beam = Some([foot.x, foot.y, end.x, end.y].map(f32::from));
-        }
+        let foot = to_window(middle(b.min[1]))?;
+        let (end, _) = fit_beam(foot, to_window(middle(top))?, None, bounds, Bounds::default())?;
+        Some((foot, end, status))
+    });
+    let roofed = || {
+        let i = cursor.and_then(|id| block_of(made, id).or_else(|| block_of(made, &format!("{id}/"))))?;
+        let (foot, end) = beam_of(i)?;
+        let (end, _) = fit_beam(foot, end, None, bounds, Bounds::default())?;
+        Some((foot, end, made.scene.changes.get(i).copied().flatten()))
+    };
+    if let Some((foot, end, status)) = based.or_else(roofed) {
+        let colour = status.map_or(theme::TEXT, |s| s.colour());
+        paint_beam(window, foot, end, Hsla::from(rgb(colour)), 1.5, 3., true);
+        cursor_beam = Some([foot.x, foot.y, end.x, end.y].map(f32::from));
     }
     // Overlay the existing roofs. A tour never raises a building or invalidates the layout.
     for (n, (path, index)) in markers.iter().enumerate().rev() {
@@ -4020,7 +4037,6 @@ fn goto_lights(
     (drawn.len(), beams, chosen)
 }
 
-/// The hovered icon's name: its task's title beside it, right of it or else left, on a backing.
 /// A change dot's radius (points), by its lines changed on a log scale: 1 line 3, 40 about
 /// 6.5, a thousand 9.
 fn dot_radius(dot: &lod::Dot) -> f32 {
@@ -4052,11 +4068,15 @@ fn dot_names(made: &Made, dot: &lod::Dot) -> String {
         [one] => one.clone(),
         _ => {
             let short: Vec<&str> = names.iter().map(|n| n.rsplit('/').next().unwrap_or(n)).collect();
-            format!("{} files: {}", names.len(), short.join(", "))
+            // Two `index.ts`: their paths, so each is told apart.
+            let same = short.iter().enumerate().any(|(i, a)| short[..i].contains(a));
+            let shown: Vec<&str> = if same { names.iter().map(String::as_str).collect() } else { short };
+            format!("{} files: {}", names.len(), shown.join(", "))
         }
     }
 }
 
+/// The hovered icon's name: its task's title beside it, right of it or else left, on a backing.
 fn name_agent(
     icon: Bounds<Pixels>,
     title: &str,
