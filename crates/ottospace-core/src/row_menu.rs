@@ -27,9 +27,6 @@ pub const TITLE_USERS: &str = "a file pane's title menu is the user's alone";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Item {
     Rename,
-    /// The transcript on: its streams stop, or start again.
-    Pause,
-    Resume,
     /// A linked worktree's directory, after a question (`Confirm::delete`). Its branch stays.
     DeleteWorktree,
     /// A linked worktree `git worktree lock`ed, or unlocked: a locked one is never deleted.
@@ -127,8 +124,6 @@ impl Item {
     pub fn name(self) -> &'static str {
         match self {
             Item::Rename => "rename",
-            Item::Pause => "pause",
-            Item::Resume => "resume",
             Item::DeleteWorktree => "delete_worktree",
             Item::LockWorktree => "lock_worktree",
             Item::UnlockWorktree => "unlock_worktree",
@@ -176,8 +171,6 @@ impl Item {
     pub fn label(self) -> &'static str {
         match self {
             Item::Rename => "Rename",
-            Item::Pause => "Pause",
-            Item::Resume => "Resume",
             Item::DeleteWorktree => "Delete worktree…",
             Item::LockWorktree => "Lock worktree",
             Item::UnlockWorktree => "Unlock worktree",
@@ -225,13 +218,11 @@ impl Item {
 /// How much of a pull request's title its menu row draws.
 const MENU_TITLE: usize = 48;
 
-/// Whose menu it is: a row of the bar's, a workspace's item on the top row, or the drawer's
-/// transcript header's.
+/// Whose menu it is: a row of the bar's, a workspace's item on the top row, …
 #[derive(Clone, Debug, PartialEq)]
 pub enum MenuOf {
     Row(ListRow),
     Space(WorkbookId),
-    Transcript,
     /// The Repos section's +.
     ReposAdd,
     /// An app pane's or a slot's ⋯ (`slots` on).
@@ -389,12 +380,6 @@ impl Model {
                 Some((_, false)) => &[Item::CopyPath, Item::Reveal],
                 None => &[],
             },
-            // One decision with the palette's and the menu bar's (`listen_pause_action`).
-            MenuOf::Transcript => match self.listen_pause_action(0).filter(|_| self.listen_shown()) {
-                Some(Action::ListenPause { .. }) => &[Item::Pause],
-                Some(Action::ListenResume { .. }) => &[Item::Resume],
-                _ => &[],
-            },
         };
         items.to_vec()
     }
@@ -500,7 +485,7 @@ impl Model {
             MenuOf::Row(row) => self.list_rows().contains(row),
             MenuOf::RowSnooze(id) => self.list_rows().contains(&ListRow::Task(*id)),
             MenuOf::Space(id) => self.shown_spaces().iter().any(|space| space.of == Owner::Workbook { id: *id }),
-            MenuOf::Transcript | MenuOf::Model(_) | MenuOf::Snooze(_) | MenuOf::Back => true,
+            MenuOf::Model(_) | MenuOf::Snooze(_) | MenuOf::Back => true,
             // A link is not the model's: it may be open over whatever drew it.
             MenuOf::Link(..) => true,
             // `OTTOSPACE_REPOS` names the list: nothing is added to it.
@@ -588,8 +573,6 @@ impl Model {
         let item = items.get(index.or(menu.selected)?)?;
         let at = self.now;
         let workbook = match (&menu.row, item) {
-            (_, Item::Pause) => return Some(Action::ListenPause { at }),
-            (_, Item::Resume) => return Some(Action::ListenResume { at }),
             (_, Item::LocalFolder) => return Some(Action::RepoPickFolder),
             (MenuOf::Model(subject), Item::Model(at)) => {
                 let model = self.talk_models(subject).get(usize::from(*at))?.clone();

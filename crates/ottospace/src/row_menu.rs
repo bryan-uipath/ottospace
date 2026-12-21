@@ -23,11 +23,10 @@ fn item_control(index: usize) -> String {
     format!("row-menu:{index}")
 }
 
-/// The control that opens a menu: its … (the transcript header's ⋯).
+/// The control that opens a menu: its ….
 fn dots_control(row: &MenuOf) -> Option<String> {
     match row {
         MenuOf::Space(id) => Some(format!("space-menu:{id}")),
-        MenuOf::Transcript => Some("listen-menu".into()),
         MenuOf::ReposAdd => Some("bar:add".into()),
         MenuOf::RailTools => Some("rail:more".into()),
         MenuOf::Model(_) => Some("talk:talk-model".into()),
@@ -347,7 +346,7 @@ impl Workspace {
             MenuOf::Space(id) => Some(id),
             _ => None,
         };
-        let (transcript, space) = (menu.row == MenuOf::Transcript, matches!(menu.row, MenuOf::Space(_)));
+        let space = matches!(menu.row, MenuOf::Space(_));
         let rail_tools = menu.row == MenuOf::RailTools;
         let space_tasks = matches!(menu.row, MenuOf::SpaceTasks(_));
         let back = menu.row == MenuOf::Back;
@@ -387,7 +386,7 @@ impl Workspace {
         };
         let items: Vec<serde_json::Value> = items.iter().enumerate().map(item).collect();
         serde_json::json!({
-            "workbook": workbook, "space": space, "transcript": transcript, "worktree": worktree, "pane": pane,
+            "workbook": workbook, "space": space, "worktree": worktree, "pane": pane,
             "open_tab": open_tab, "explorer": explorer, "title": title, "rail_tools": rail_tools,
             "space_tasks": space_tasks, "back": back,
             "selected": menu.selected, "items": items
