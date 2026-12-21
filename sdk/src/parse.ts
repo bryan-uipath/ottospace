@@ -107,6 +107,7 @@ import type {
   WebNetworkReply,
   NetRequest,
   WebWaitReply,
+  WebWaitQuietReply,
   WebOpenReply,
   WebProfile,
   ConsoleLine,
@@ -4409,10 +4410,12 @@ export function webNetworkReply(value: unknown): WebNetworkReply {
 export function webWaitReply(value: unknown): WebWaitReply {
   const o = fields(value, "reply");
   if (o.gone === true) return { ok: true, pane: num(o.pane, "pane"), task: num(o.task, "task"), gone: true };
-  if (o.quiet === true) {
-    return { ok: true, pane: num(o.pane, "pane"), task: num(o.task, "task"), quiet: true, waited_ms: num(o.waited_ms, "waited_ms") };
-  }
   return appReadReply(value);
+}
+
+export function webWaitQuietReply(value: unknown): WebWaitQuietReply {
+  const o = fields(value, "reply");
+  return { ok: true, pane: num(o.pane, "pane"), task: num(o.task, "task"), quiet: true, waited_ms: num(o.waited_ms, "waited_ms") };
 }
 
 function recording(value: unknown, at: string): Recording {

@@ -829,12 +829,10 @@ impl Workspace {
     ) {
         let at = now_ms();
         let caller = self.caller(pass.as_ref());
-        // Quiet names the page's requests: `web_network`'s, at See and act.
-        let what = if matches!(until, Until::Quiet { .. }) { AppUse::Network } else { AppUse::Wait };
-        let access = self.model.app_access(pane, caller, what, at);
+        let access = self.model.app_access(pane, caller, AppUse::Wait, at);
         if let Caller::Task(task) = caller {
             let refused = access.as_ref().err().cloned();
-            self.dispatch(Action::AppUsed { task, pane, what, refused, at }, Origin::System, window, cx);
+            self.dispatch(Action::AppUsed { task, pane, what: AppUse::Wait, refused, at }, Origin::System, window, cx);
         }
         let task = match access {
             Ok(task) => task,
@@ -842,6 +840,12 @@ impl Workspace {
         };
         let (pick, gone) = match until {
             Until::Node { pick, gone } => (pick, gone),
+            // On the page's requests, `web_network`'s: at See and act.
+            Until::Quiet { .. }
+                if !self.model.agent.panes.get(&pane).is_some_and(|grant| grant.level >= Level::Act) =>
+            {
+                return drop(reply.send(control::error("`quiet` waits on the page's requests: at See and act only")));
+            }
             Until::Quiet { quiet_ms, requests } => {
                 return self.wait_quiet(pane, (task, pass), (quiet_ms, requests), timeout_ms, reply, cx);
             }
@@ -905,7 +909,7 @@ impl Workspace {
     }
 
     /// `web_wait`'s `quiet`, at See and act: the page's requests looked at every 100 ms until none counted has been
-    /// in flight for `quiet_ms` (`ax_web::Quiet`); past the timeout, an error naming those in flight.
+    /// in flight for `quiet_ms` (`ax_web::Quiet`); past the timeout, an error counting those in flight.
     fn wait_quiet(
         &mut self,
         pane: PaneId,
@@ -944,15 +948,17 @@ impl Workspace {
                     }
                     Err(pending) => pending,
                 };
-                if now + 100 >= limit {
-                    let some: Vec<&str> = pending.iter().take(5).map(String::as_str).collect();
-                    let still = match some.is_empty() {
-                        true => String::new(),
-                        false => format!(": still in flight {} (`requests` waits on some alone)", some.join(", ")),
+                // How many, never which: their addresses are the page's (`web_network` lists them).
+                if now >= limit {
+                    let still = match pending.len() {
+                        0 => String::new(),
+                        n => format!(": {n} still in flight (`web_network` lists them; `requests` waits on some alone)"),
                     };
                     break control::error(&format!("the page's network was not quiet after {limit} ms{still}"));
                 }
-                cx.background_executor().timer(std::time::Duration::from_millis(100)).await;
+                // The last look at the limit itself.
+                let next = (limit - now).min(100);
+                cx.background_executor().timer(std::time::Duration::from_millis(next)).await;
             };
             WAITING.with_borrow_mut(|waiting| waiting.remove(&pane));
             let _ = reply.send(answer);

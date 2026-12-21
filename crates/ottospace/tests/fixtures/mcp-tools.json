@@ -364,7 +364,7 @@
           },
           "requests": {
             "type": "string",
-            "description": "URL part counted"
+            "description": "URL part, no query"
           },
           "timeout_ms": {
             "type": "integer",

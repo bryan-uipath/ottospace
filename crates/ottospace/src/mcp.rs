@@ -143,7 +143,7 @@ const TOOLS: [Tool; 40] = [
             ("gone", "boolean", "until none", false),
             ("quiet", "boolean", "until no request", false),
             ("quiet_ms", "integer", "default 500", false),
-            ("requests", "string", "URL part counted", false),
+            ("requests", "string", "URL part, no query", false),
             ("timeout_ms", "integer", "max 60000", false),
         ],
     },

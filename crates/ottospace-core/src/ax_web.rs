@@ -640,8 +640,10 @@ pub struct NetRow {
 /// `NET_KEPT`, the oldest dropped first. A redirect ends its row (its status) and starts the next.
 #[derive(Clone, Debug, Default)]
 pub struct Net {
-    /// Each row's request id (none once a redirect ended it) and start, in Chromium's seconds.
-    rows: Vec<(Option<String>, f64, NetRow)>,
+    /// Each row's request id (none once a redirect ended it or it ended), start, in Chromium's
+    /// seconds, and number in the order heard (`Quiet`: a new one is activity).
+    rows: Vec<(Option<String>, f64, NetRow, u64)>,
+    heard: u64,
 }
 
 /// The most requests a page keeps, and a reply lists (`web_network`'s `limit`, default 50).
@@ -674,19 +676,22 @@ impl Net {
             let scheme = url.split_once(':').map(|(s, _)| s.to_ascii_lowercase()).unwrap_or_default();
             matches!(scheme.as_str(), "http" | "https" | "ws" | "wss")
         };
-        let push = |rows: &mut Vec<(Option<String>, f64, NetRow)>, url: &str, method: &str, kind: &str| {
+        let push = |net: &mut Net, url: &str, method: &str, kind: &str| {
             let Some(url) = bare_url(url).filter(|_| web(url)) else { return };
             let (method, kind) = (method.chars().take(16).collect(), kind.chars().take(32).collect());
             let row = NetRow { url, method, kind, status: None, failed: None, bytes: None, ms: None };
-            if rows.len() >= NET_KEPT {
-                rows.remove(0);
+            // Full: the oldest ended row goes, one in flight only if none has ended (`Quiet` counts them).
+            if net.rows.len() >= NET_KEPT {
+                let ended = net.rows.iter().position(|(of, ..)| of.is_none()).unwrap_or(0);
+                net.rows.remove(ended);
             }
-            rows.push((Some(id.to_string()), at, row));
+            net.heard += 1;
+            net.rows.push((Some(id.to_string()), at, row, net.heard));
         };
         match method {
             "Network.requestWillBeSent" => {
                 // A redirect: the row it ends takes the redirect's status and size.
-                if let Some((of, start, row)) = row
+                if let Some((of, start, row, _)) = row
                     && let Some(status) = params["redirectResponse"]["status"].as_f64()
                 {
                     let bytes = params["redirectResponse"]["encodedDataLength"].as_f64().map(|b| b as u64);
@@ -695,18 +700,18 @@ impl Net {
                 let request = &params["request"];
                 let url = request["url"].as_str().unwrap_or_default();
                 let method = request["method"].as_str().unwrap_or("GET");
-                push(&mut self.rows, url, method, params["type"].as_str().unwrap_or("Other"));
+                push(self, url, method, params["type"].as_str().unwrap_or("Other"));
             }
             // A WebSocket's handshake (its frames never).
             "Network.webSocketCreated" => {
-                push(&mut self.rows, params["url"].as_str().unwrap_or_default(), "GET", "WebSocket");
+                push(self, params["url"].as_str().unwrap_or_default(), "GET", "WebSocket");
                 // Its start: the handshake's time, once sent.
-                if let Some((_, start, _)) = self.rows.last_mut().filter(|(of, ..)| of.as_deref() == Some(id)) {
+                if let Some((_, start, ..)) = self.rows.last_mut().filter(|(of, ..)| of.as_deref() == Some(id)) {
                     *start = 0.;
                 }
             }
             "Network.webSocketHandshakeResponseReceived" => {
-                if let Some((_, start, row)) = row {
+                if let Some((_, start, row, _)) = row {
                     row.status = params["response"]["status"].as_f64().map(|status| status as u16);
                     if *start == 0. {
                         *start = at;
@@ -714,24 +719,24 @@ impl Net {
                 }
             }
             "Network.webSocketClosed" => {
-                if let Some((of, start, row)) = row {
+                if let Some((of, start, row, _)) = row {
                     row.ms = (*start > 0.).then(|| ms(*start));
                     *of = None;
                 }
             }
             "Network.responseReceived" => {
-                if let Some((_, _, row)) = row {
+                if let Some((_, _, row, _)) = row {
                     row.status = params["response"]["status"].as_f64().map(|status| status as u16);
                 }
             }
             "Network.loadingFinished" => {
-                if let Some((of, start, row)) = row {
+                if let Some((of, start, row, _)) = row {
                     (row.bytes, row.ms) = (params["encodedDataLength"].as_f64().map(|b| b as u64), Some(ms(*start)));
                     *of = None;
                 }
             }
             "Network.loadingFailed" => {
-                if let Some((of, start, row)) = row {
+                if let Some((of, start, row, _)) = row {
                     let why = match params["canceled"].as_bool() {
                         Some(true) => "canceled",
                         _ => params["errorText"].as_str().unwrap_or("failed"),
@@ -747,14 +752,17 @@ impl Net {
     /// The last `limit` (at most `NET_LISTED`) requests whose address has `pattern` (any case),
     /// oldest first, and how many have it.
     pub fn list(&self, pattern: Option<&str>, limit: Option<usize>) -> (Vec<NetRow>, usize) {
-        let pattern = pattern.map(str::to_lowercase);
-        let matched: Vec<&NetRow> = (self.rows.iter().map(|(_, _, row)| row))
-            .filter(|row| pattern.as_deref().is_none_or(|p| row.url.to_lowercase().contains(p)))
-            .collect();
+        let matched: Vec<&NetRow> =
+            (self.rows.iter().map(|(_, _, row, _)| row)).filter(|row| holds(&row.url, pattern)).collect();
         let limit = limit.unwrap_or(50).min(NET_LISTED);
         let shown = matched[matched.len().saturating_sub(limit)..].iter().map(|row| (*row).clone()).collect();
         (shown, matched.len())
     }
+}
+
+/// Whether address `url` holds `pattern` (any case); none: every address.
+fn holds(url: &str, pattern: Option<&str>) -> bool {
+    pattern.is_none_or(|p| url.to_lowercase().contains(&p.to_lowercase()))
 }
 
 /// A wait for a page's network to go quiet (`web_wait`'s `quiet`): no request in flight for
@@ -765,10 +773,10 @@ impl Net {
 pub struct Quiet {
     /// Since when nothing counted was in flight (ms, the caller's clock).
     since: Option<u64>,
-    /// The newest counted request's start: a later one is activity.
-    newest: f64,
-    /// When each request in flight was first seen.
-    seen: std::collections::HashMap<String, u64>,
+    /// The newest counted request's number (`Net::rows`): a later one is activity.
+    newest: u64,
+    /// When each request in flight was first seen, by its id and start (a redirect's next leg anew).
+    seen: std::collections::HashMap<(String, u64), u64>,
 }
 
 /// How long a request may be in flight and still keep a wait from quiet.
@@ -778,20 +786,18 @@ impl Quiet {
     /// At `now`: quiet for `quiet_ms` (Ok), or not yet: the addresses still in flight (Err, none
     /// while it is only waiting out `quiet_ms`).
     pub fn look(&mut self, net: &Net, pattern: Option<&str>, now: u64, quiet_ms: u64) -> Result<(), Vec<String>> {
-        let pattern = pattern.map(str::to_lowercase);
-        let counted = net.rows.iter().filter(|(_, _, row)| {
-            !matches!(row.kind.as_str(), "WebSocket" | "EventSource")
-                && pattern.as_deref().is_none_or(|p| row.url.to_lowercase().contains(p))
+        let counted = net.rows.iter().filter(|(_, _, row, _)| {
+            !matches!(row.kind.as_str(), "WebSocket" | "EventSource") && holds(&row.url, pattern)
         });
         let mut pending = Vec::new();
         let mut fresh = false;
         let newest = self.newest;
-        for (id, start, row) in counted {
-            if *start > newest {
-                (fresh, self.newest) = (true, self.newest.max(*start));
+        for (id, start, row, number) in counted {
+            if *number > newest {
+                (fresh, self.newest) = (true, self.newest.max(*number));
             }
             let Some(id) = id else { continue };
-            let first = *self.seen.entry(id.clone()).or_insert(now);
+            let first = *self.seen.entry((id.clone(), start.to_bits())).or_insert(now);
             if now.saturating_sub(first) < LONG_MS {
                 pending.push(row.url.clone());
             }
@@ -1311,6 +1317,24 @@ mod tests {
         assert_eq!(quiet.look(&net, None, LONG_MS - 1, 500).unwrap_err(), ["https://made-up.example/poll"]);
         assert_eq!(quiet.look(&net, None, LONG_MS, 500), Err(vec![]));
         assert_eq!(quiet.look(&net, None, LONG_MS + 500, 500), Ok(()));
+        // A request at the same time as the last, heard and done between looks: activity still.
+        hear(&mut net, sent("5", "https://made-up.example/api/same", "Fetch", 3.));
+        hear(&mut net, done("5", 3.2));
+        assert_eq!(api.look(&net, Some("/api/"), 1300, 500), Err(vec![]));
+        // A redirect's next leg is new: its age starts when this wait first sees it.
+        hear(&mut net, sent("6", "https://made-up.example/api/start", "Fetch", 4.));
+        assert!(api.look(&net, Some("/api/"), 1400, 500).is_err());
+        let next = serde_json::json!({"requestId": "6", "timestamp": 9., "type": "Fetch",
+            "redirectResponse": {"status": 302}, "request": {"url": "https://made-up.example/api/finish", "method": "GET"}});
+        hear(&mut net, ("Network.requestWillBeSent", next));
+        let at = 1400 + LONG_MS - 100;
+        assert_eq!(api.look(&net, Some("/api/"), at, 500).unwrap_err(), ["https://made-up.example/api/finish"]);
+        // Full, the ended rows go first: one still in flight stays counted.
+        for n in 0..NET_KEPT {
+            hear(&mut net, sent(&format!("img{n}"), "https://made-up.example/i.png", "Image", 10.));
+            hear(&mut net, done(&format!("img{n}"), 10.1));
+        }
+        assert_eq!(api.look(&net, Some("/api/"), at + 1, 500).unwrap_err(), ["https://made-up.example/api/finish"]);
     }
 
     #[test]

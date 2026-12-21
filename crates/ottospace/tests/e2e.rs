@@ -18390,13 +18390,13 @@ fn a_tasks_web_wait_returns_once_its_pages_requests_go_quiet_in_chromium() {
         ask.as_object_mut().unwrap().extend(extra.as_object().cloned().unwrap_or_default());
         otto.raw(&ask.to_string())
     };
-    // `/slow` alone: quiet once it is answered, the long poll not counted.
-    let slow = wait(json!({"requests": "/SLOW", "timeout_ms": 10000}));
+    // `/slow` alone: quiet once it is answered, within the long poll's 5 s (the filter reached it).
+    let slow = wait(json!({"requests": "/SLOW", "timeout_ms": 4000}));
     assert_eq!(slow["quiet"], true, "{slow}");
-    // All of them, briefly: the long poll is still in flight, named without its query.
+    // All of them, briefly: the long poll is still in flight, counted, never named.
     let busy = wait(json!({"timeout_ms": 2000}));
     let why = busy["error"].as_str().unwrap_or_default();
-    assert!(why.contains(&format!("http://127.0.0.1:{port}/never")) && !why.contains("made-up"), "{busy}");
+    assert!(why.contains("1 still in flight") && !why.contains("never"), "{busy}");
     // Given longer: the long poll stops counting 5 s after the wait first saw it.
     let all = wait(json!({"timeout_ms": 15000}));
     assert_eq!(all["quiet"], true, "{all}");
