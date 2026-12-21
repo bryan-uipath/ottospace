@@ -6,9 +6,11 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use super::{Action, Effect, Model, Origin};
+use super::{Action, Effect, Kind, Model, Origin, STALE_PASS};
 use crate::agent_mode::Level;
 use crate::ax::Frame;
+use crate::features::Feature;
+use crate::tasks::Caller;
 
 /// Why a client may not say what the desktop's windows are.
 pub const SHELLS_ALONE: &str = "only ottospace reads the desktop's windows";
@@ -63,6 +65,31 @@ pub struct Move {
     pub frame: Frame,
 }
 
+/// A window as an agent's `windows` gives it: its title only while its app grants See or more.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct WindowView {
+    pub id: u32,
+    pub app: String,
+    pub name: String,
+    /// The display under its middle, as `displays` numbers them.
+    pub display: Option<usize>,
+    pub frame: Frame,
+    /// The window the user is in: only the user moves it.
+    pub front: bool,
+    /// What its app grants agents.
+    pub level: Level,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+}
+
+/// A display as `displays` gives it: windows are placed by its index.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct DisplayView {
+    pub index: usize,
+    pub frame: Frame,
+    pub main: bool,
+}
+
 /// The desktop as the core knows it.
 #[derive(Clone, Debug)]
 pub struct Desktop {
@@ -98,6 +125,18 @@ struct Pending {
 impl Default for Desktop {
     fn default() -> Self {
         Desktop { windows: Vec::new(), grants: BTreeMap::new(), arrange: true, undo: Vec::new(), pending: Vec::new() }
+    }
+}
+
+impl Desktop {
+    /// The windows as last read.
+    pub fn windows(&self) -> &[Window] {
+        &self.windows
+    }
+
+    /// Whether an opened app's placement waits on the next reads.
+    pub fn waits(&self) -> bool {
+        !self.pending.is_empty()
     }
 }
 
@@ -137,6 +176,65 @@ impl Model {
     /// The level `app` grants agents: Off until the user grants it.
     pub fn desktop_level(&self, app: &str) -> Level {
         self.desktop.grants.get(app).copied().unwrap_or(Level::Off)
+    }
+
+    /// The desktop's windows for `caller`, front to back: a title only to a task's agent, of an
+    /// app at See or more; a dead pass nothing.
+    pub fn windows_view(&self, caller: Caller) -> Result<Vec<WindowView>, &'static str> {
+        if !self.features.on(Feature::DesktopTools) {
+            return Err(Feature::DesktopTools.off());
+        }
+        if caller == Caller::Unknown {
+            return Err(STALE_PASS);
+        }
+        let task = matches!(caller, Caller::Task(_));
+        let view = |w: &Window| {
+            let level = self.desktop_level(&w.app);
+            WindowView {
+                id: w.id,
+                app: w.app.clone(),
+                name: w.name.clone(),
+                display: self.display_under(w.frame),
+                frame: w.frame,
+                front: w.front,
+                level,
+                title: (task && level >= Level::See).then(|| w.title.clone()),
+            }
+        };
+        Ok(self.desktop.windows.iter().filter(|w| !self.holds(w.id)).map(view).collect())
+    }
+
+    /// The displays, numbered as `window_place` takes them.
+    pub fn displays_view(&self) -> Result<Vec<DisplayView>, &'static str> {
+        if !self.features.on(Feature::DesktopTools) {
+            return Err(Feature::DesktopTools.off());
+        }
+        let main = self.main_display();
+        let view = |(index, d): (usize, &crate::model::displays::Display)| DisplayView {
+            index,
+            frame: d.frame,
+            main: main == Some(index),
+        };
+        Ok(self.displays.iter().enumerate().map(view).collect())
+    }
+
+    /// Whether an app pane holds window `id`: a pane's, not the desktop's.
+    fn holds(&self, id: u32) -> bool {
+        self.panes.iter().any(|pane| matches!(pane.kind, Kind::App { window, .. } if window == id))
+    }
+
+    /// The apps granted See or more: only their windows' titles are read.
+    pub fn titled_apps(&self) -> Vec<String> {
+        (self.desktop.grants.iter()).filter(|(_, level)| **level >= Level::See).map(|(app, _)| app.clone()).collect()
+    }
+
+    /// The display under `frame`'s middle.
+    fn display_under(&self, frame: Frame) -> Option<usize> {
+        let (x, y) = (frame.x + frame.w / 2., frame.y + frame.h / 2.);
+        self.displays.iter().position(|d| {
+            let f = d.frame;
+            (f.x..f.x + f.w).contains(&x) && (f.y..f.y + f.h).contains(&y)
+        })
     }
 
     /// Why `origin` may not send `action`, a desktop one. The user's own may always.
@@ -182,7 +280,9 @@ impl Model {
     pub(super) fn desktop_act(&mut self, action: Action, origin: Origin, effects: &mut Vec<Effect>) {
         let by_user = origin == Origin::User;
         match action {
-            Action::DesktopWindows { windows } => {
+            Action::DesktopWindows { mut windows } => {
+                // A window a pane took meanwhile is the pane's.
+                windows.retain(|w| !self.holds(w.id));
                 self.desktop.windows = windows;
                 self.place_pending(effects);
             }
@@ -242,12 +342,8 @@ impl Model {
             return self.displays.get(at).map(|d| d.frame);
         }
         let frame = self.desktop.windows.iter().find(|w| w.id == window)?.frame;
-        let (x, y) = (frame.x + frame.w / 2., frame.y + frame.h / 2.);
-        let under = self.displays.iter().find(|d| {
-            let f = d.frame;
-            (f.x..f.x + f.w).contains(&x) && (f.y..f.y + f.h).contains(&y)
-        });
-        under.or_else(|| self.main_display().map(|at| &self.displays[at])).or(self.displays.first()).map(|d| d.frame)
+        let at = self.display_under(frame).or_else(|| self.main_display());
+        at.and_then(|at| self.displays.get(at)).or(self.displays.first()).map(|d| d.frame)
     }
 
     /// Moves each window to its frame, keeping where they were for Undo.
@@ -310,7 +406,7 @@ impl Model {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::features::{Feature, Features};
+    use crate::features::Features;
     use crate::model::displays::Display;
 
     fn window(id: u32, name: &str, x: f64, front: bool) -> Window {
@@ -332,6 +428,39 @@ mod tests {
 
     fn frame(m: &Model, id: u32) -> Frame {
         m.desktop().windows.iter().find(|w| w.id == id).map(|w| w.frame).unwrap_or_default()
+    }
+
+    #[test]
+    fn an_agent_sees_every_window_and_a_title_only_of_an_app_at_see() {
+        let mut m = model();
+        let grant = Action::DesktopGrant { app: "com.example.slack".into(), level: Level::See };
+        m.update(grant.sent_by(Origin::User));
+        let task = 1;
+        let view = m.windows_view(Caller::Task(task)).unwrap_or_default();
+        let seen: Vec<_> = view.iter().map(|w| (w.id, w.display, w.front, w.title.as_deref())).collect();
+        assert_eq!(seen, [(1, Some(0), false, Some("Slack window")), (2, Some(0), true, None)]);
+        let text = serde_json::to_string(&view).unwrap_or_default();
+        assert!(!text.contains("Zoom window"), "{text}");
+        // No task's pass: no title at all; a dead one: nothing.
+        let anyone = m.windows_view(Caller::Anyone).unwrap_or_default();
+        assert!(anyone.iter().all(|w| w.title.is_none()) && anyone.len() == 2);
+        assert_eq!(m.windows_view(Caller::Unknown), Err(STALE_PASS));
+        // A window a pane took is the pane's: not listed, nor kept from the next read.
+        let kind = Kind::App { window: 2, title: String::new(), bundle: None, name: "Zoom".into() };
+        m.update(Action::Open { kind, axis: crate::layout::Axis::Right, beside: None });
+        let ids: Vec<u32> = m.windows_view(Caller::Anyone).unwrap_or_default().iter().map(|w| w.id).collect();
+        assert_eq!(ids, [1]);
+        let windows = vec![window(1, "Slack", 0., false), window(2, "Zoom", 700., true)];
+        m.update(Action::DesktopWindows { windows }.sent_by(Origin::System));
+        assert_eq!(m.desktop().windows().len(), 1);
+        let displays = m.displays_view().unwrap_or_default();
+        assert_eq!(displays.iter().map(|d| (d.index, d.main)).collect::<Vec<_>>(), [(0, true), (1, false)]);
+        m.update(
+            Action::SetFeatures { features: Features::all().with(Feature::DesktopTools, false) }
+                .sent_by(Origin::System),
+        );
+        assert_eq!(m.windows_view(Caller::Anyone), Err(Feature::DesktopTools.off()));
+        assert_eq!(m.displays_view(), Err(Feature::DesktopTools.off()));
     }
 
     #[test]

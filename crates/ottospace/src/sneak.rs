@@ -434,6 +434,12 @@ impl Workspace {
             }
             ("repo-fold", _) => Some(Action::RepoFold { path: name.into(), fold: None }),
             ("agent-fold", _) => Some(Action::AgentFold { name: name.into(), fold: None }),
+            // An agent's ⋯, by its row's key: its colours.
+            ("agent-menu", _) => {
+                let row = ottospace_core::row_menu::MenuOf::Row(ottospace_core::list::ListRow::Agent(name.into()));
+                self.open_row_menu(row, true, window, cx);
+                None
+            }
             ("repo-add", _) => {
                 self.add_worktree(name, window, cx);
                 None

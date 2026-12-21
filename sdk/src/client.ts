@@ -12,6 +12,8 @@ import {
   appReadReply,
   webActReply,
   appActReply,
+  windowsReply,
+  displaysReply,
   webConsoleReply,
   webWaitReply,
   webOpenReply,
@@ -59,6 +61,8 @@ import type {
   PaneRecordStopReply,
   WebActReply,
   AppActReply,
+  WindowsReply,
+  DisplaysReply,
   WebConsoleReply,
   WebWaitArgs,
   WebWaitReply,
@@ -673,6 +677,14 @@ export class Client {
   async appLook(args: { pane: number }): Promise<AppLookReply> {
     return appLookReply(await this.send({ cmd: "app_look", ...args }));
   }
+  /** The desktop's windows (`desktop_tools` flag), front to back; a title only of an app at See. */
+  async windows(): Promise<WindowsReply> {
+    return windowsReply(await this.send({ cmd: "windows" }));
+  }
+  /** The displays, by the index `windows` gives. */
+  async displays(): Promise<DisplaysReply> {
+    return displaysReply(await this.send({ cmd: "displays" }));
+  }
   /** At See and act on an app pane, for any task's pass: `AXPress` on control `ref` of its last `appRead`. */
   async appPress(args: { pane: number; ref: number }): Promise<AppActReply> {
     return appActReply(await this.send({ cmd: "app_press", ...args }));
@@ -793,6 +805,15 @@ export class Client {
    */
   appFixture(args: { name: string; user?: boolean }): Promise<Snapshot> {
     return this.snapshot({ cmd: "app_fixture", ...args });
+  }
+  /**
+   * For tests (`OTTOSPACE_E2E`): made-up windows of the desktop, as if read. Rejects outside a
+   * test run: only ottospace reads the desktop.
+   */
+  desktopFixture(args: {
+    windows: { id: number; pid: number; app: string; name: string; frame: Frame; title: string; front: boolean }[];
+  }): Promise<Snapshot> {
+    return this.snapshot({ cmd: "desktop_fixture", ...args });
   }
   /**
    * For tests (`OTTOSPACE_E2E`): `pane` (an `appFixture` pane) as an Electron app's, of a made-up

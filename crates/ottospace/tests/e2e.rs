@@ -21,6 +21,7 @@ const LATER: (&str, &str) = ("OTTOSPACE_FEATURES", "later");
 const AWAKE: (&str, &str) = ("OTTOSPACE_FEATURES", "awake");
 const HISTORY: (&str, &str) = ("OTTOSPACE_FEATURES", "history");
 const CURTAIN: (&str, &str) = ("OTTOSPACE_FEATURES", "curtain");
+const DESKTOP_TOOLS: (&str, &str) = ("OTTOSPACE_FEATURES", "desktop_tools");
 
 /// A running ottospace on a private socket. Killed on drop, so a failed assert leaves no window.
 struct Otto {
@@ -7241,6 +7242,22 @@ fn the_agents_section_lists_each_agent_what_it_runs_and_its_tasks() {
     assert_eq!(folded["task_rows"], json!([]));
     otto.user_click(at(rect(&rows[3]["row"]), 0.3, 0.5));
     otto.wait_for("bob open", |o| (bob(o)["task_rows"].as_array()?.len() == 1).then_some(()));
+    // Each its own colour; Bob's ⋯ on hover picks teal, written to the settings.
+    let colours: Vec<&Value> = rows.iter().map(|r| &r["colour"]).collect();
+    assert_eq!(colours, [&json!(0), &json!(1), &json!(2), &json!(3)]);
+    let row = at(rect(&rows[3]["row"]), 0.3, 0.5);
+    otto.call(json!({"cmd": "mouse", "action": "move", "x": row[0], "y": row[1], "as": "user"}));
+    otto.user_click(at(otto.control("agent-menu:@bob"), 0.5, 0.5));
+    let item = otto.wait_for("its colours", |o| {
+        let item = o.call(json!({"cmd": "state"}))["row_menu"]["items"][7].clone();
+        item["rect"].is_array().then_some(item)
+    });
+    assert_eq!(item["label"], "teal", "{item}");
+    otto.user_click(at(rect(&item["rect"]), 0.5, 0.5));
+    otto.wait_for("bob teal", |o| (bob(o)["colour"] == 7).then_some(()));
+    let written = std::fs::read_to_string(home.join("settings.json")).unwrap();
+    let written: Value = serde_json::from_str(&written).unwrap();
+    assert_eq!(written["agent_colors"], json!({"@bob": "teal"}), "{written}");
     // Bob's task: its conversation, as a click in Tasks.
     let reply = otto.user_click(at(rect(&rows[3]["task_rows"][0]), 0.5, 0.5));
     assert_eq!(reply["state"]["talk"]["task"], 1, "{}", reply["state"]["talk"]);
@@ -21707,6 +21724,43 @@ fn a_tasks_split_opens_in_its_own_workspace_never_beside_the_users_pane() {
     let missing = otto.raw(&json!({"cmd": "split", "pane": 9999}).to_string());
     assert!(missing["error"].as_str().is_some_and(|e| e.contains("no pane 9999")), "{missing}");
     drop(otto);
+}
+
+/// `windows` lists the desktop's windows (a test run's made-up ones), a title of none until its app
+/// is granted See; `displays` numbers the displays. With the flag off, both are refused.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn windows_lists_the_desktop_with_no_title_of_an_app_not_granted() {
+    let otto = Otto::launch_with("desktop-windows", &[DESKTOP_TOOLS]);
+    let built_in = json!({"uid": "built-in", "frame": [0, 0, 1600, 1000], "scale": 2});
+    let right = json!({"uid": "right", "frame": [1600, 0, 1600, 1000], "scale": 1});
+    otto.call(json!({"cmd": "displays_set", "displays": [built_in, right], "main": "built-in"}));
+    let window = |id: u32, name: &str, x: f64, front: bool| {
+        let (app, frame) =
+            (format!("com.example.{}", name.to_lowercase()), json!({"x": x, "y": 100.0, "w": 600.0, "h": 400.0}));
+        json!({"id": id, "pid": id * 10, "app": app, "name": name, "frame": frame, "title": "Made-up secret", "front": front})
+    };
+    let windows = [window(1, "Notes", 0.0, true), window(2, "Mail", 2000.0, false)];
+    otto.call(json!({"cmd": "desktop_fixture", "windows": windows}));
+    let listed = otto.call(json!({"cmd": "windows"}));
+    let seen: Vec<_> = (listed["windows"].as_array().cloned().unwrap_or_default().iter())
+        .map(|w| (w["id"].clone(), w["display"].clone(), w["front"].clone(), w["level"].clone()))
+        .collect();
+    let off = json!("off");
+    assert_eq!(seen, [(json!(1), json!(0), json!(true), off.clone()), (json!(2), json!(1), json!(false), off)]);
+    assert!(!listed.to_string().contains("Made-up secret"), "no title unasked: {listed}");
+    assert!(!otto.call(json!({"cmd": "state"})).to_string().contains("Made-up secret"), "nor in the state");
+    let displays = otto.call(json!({"cmd": "displays"}));
+    let main: Vec<_> = (displays["displays"].as_array().cloned().unwrap_or_default().iter())
+        .map(|d| (d["index"].clone(), d["main"].clone()))
+        .collect();
+    assert_eq!(main, [(json!(0), json!(true)), (json!(1), json!(false))], "{displays}");
+    drop(otto);
+    let otto = Otto::launch("desktop-windows-off");
+    for cmd in ["windows", "displays"] {
+        let refused = otto.raw(&json!({"cmd": cmd}).to_string());
+        assert!(refused["error"].as_str().is_some_and(|e| e.contains("desktop_tools")), "{refused}");
+    }
 }
 
 /// `pane_snapshot`: a task's agent pictures a terminal of its own workspace, behind and not on show

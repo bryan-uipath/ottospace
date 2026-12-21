@@ -96,6 +96,9 @@ import type {
   Recording,
   WebActReply,
   AppActReply,
+  DesktopWindow,
+  WindowsReply,
+  DisplaysReply,
   WebConsoleReply,
   WebWaitReply,
   WebOpenReply,
@@ -2311,6 +2314,7 @@ function agentRow(value: unknown, at: string): AgentRow {
     broken: bool(o.broken, `${at}.broken`),
     tasks: list(num)(o.tasks, `${at}.tasks`),
     folded: bool(o.folded, `${at}.folded`),
+    colour: num(o.colour, `${at}.colour`),
     row: orNull(rect)(o.row, `${at}.row`),
     task_rows: list(orNull(rect))(o.task_rows, `${at}.task_rows`),
   };
@@ -2505,7 +2509,7 @@ function paletteFeature(value: unknown, at: string): PaletteFeature {
 
 function feature(value: unknown, at: string): Feature {
   if (value === "task_names" || value === "pane_tabs" || value === "task_summaries" || value === "suggested_reply") return value;
-  if (value === "place_box" || value === "side_questions" || value === "whisper" || value === "agents" || value === "later" || value === "cookie_import" || value === "history" || value === "curtain") return value;
+  if (value === "place_box" || value === "side_questions" || value === "whisper" || value === "agents" || value === "later" || value === "cookie_import" || value === "history" || value === "curtain" || value === "desktop_tools") return value;
   throw wrong(at, "a feature", value);
 }
 
@@ -2821,7 +2825,7 @@ function rowMenu(value: unknown, at: string): RowMenu {
       "terminal_here", "open_link", "copy_link", "model", "base", "pr", "skills", "calendar", "marks", "transcript", "history",
       "open_in_browser",
       "snooze_needs_you", "snooze_hour", "snooze_3_hours", "snooze_tomorrow", "awake",
-      "task", "back",
+      "task", "back", "agent_colour",
     ] as const;
     const known = kinds.find((k) => k === kind);
     if (known === undefined) throw wrong(`${at}.item`, "a menu item", kind);
@@ -4145,6 +4149,34 @@ export function appReadReply(value: unknown): AppReadReply {
       ...(captured.url !== undefined ? { url: str(captured.url, "captured.url") } : {}),
     },
   };
+}
+
+function desktopWindow(value: unknown, at: string): DesktopWindow {
+  const o = fields(value, at);
+  return {
+    id: num(o.id, `${at}.id`),
+    app: str(o.app, `${at}.app`),
+    name: str(o.name, `${at}.name`),
+    display: orNull(num)(o.display, `${at}.display`),
+    frame: frame(o.frame, `${at}.frame`),
+    front: bool(o.front, `${at}.front`),
+    level: agentLevel(o.level, `${at}.level`),
+    ...(o.title === undefined ? {} : { title: str(o.title, `${at}.title`) }),
+  };
+}
+
+export function windowsReply(value: unknown): WindowsReply {
+  const o = fields(value, "reply");
+  return { ok: true, windows: list(desktopWindow)(o.windows, "windows") };
+}
+
+export function displaysReply(value: unknown): DisplaysReply {
+  const o = fields(value, "reply");
+  const display = (value: unknown, at: string) => {
+    const d = fields(value, at);
+    return { index: num(d.index, `${at}.index`), frame: frame(d.frame, `${at}.frame`), main: bool(d.main, `${at}.main`) };
+  };
+  return { ok: true, displays: list(display)(o.displays, "displays") };
 }
 
 export function webOpenReply(value: unknown): WebOpenReply {

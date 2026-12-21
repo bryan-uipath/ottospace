@@ -144,6 +144,11 @@ pub const IDENTITY: [u32; crate::tasks::COLOURS as usize] =
 pub const IDENTITY_NAMES: [&str; crate::tasks::COLOURS as usize] =
     ["red", "indigo", "orange", "pink", "lime", "purple", "tan", "teal"];
 
+/// The place in `IDENTITY` of a colour named as `IDENTITY_NAMES` names it, case and spaces ignored.
+pub fn identity_named(name: &str) -> Option<u8> {
+    IDENTITY_NAMES.iter().position(|n| n.eq_ignore_ascii_case(name.trim())).map(|at| at as u8)
+}
+
 /// A meeting with a call link, on the band and in the Calendar section.
 pub const MEETING: u32 = SNEAK;
 /// A meeting with no call link: time held, drawn under the calls.

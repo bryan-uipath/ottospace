@@ -226,7 +226,8 @@ export type Feature =
   | "later"
   | "cookie_import"
   | "history"
-  | "curtain";
+  | "curtain"
+  | "desktop_tools";
 /** Pane kinds `split` may create. App panes come from `open_app`. */
 export type SplitKind = "terminal" | "empty";
 /** The clone dialog and the clone on its way, in a test run. */
@@ -1451,6 +1452,8 @@ export interface AgentRow {
   tasks: number[];
   /** Its tasks are folded under its heading: no row drawn for them. */
   folded: boolean;
+  /** Its colour, a place in the tasks' palette (`agent_colors`, else the first no other agent has). */
+  colour: number;
   /** Where its row was drawn, while the section shows it. */
   row: Rect | null;
   /** Where each task's row was drawn, in `tasks`' order; none while folded. */
@@ -2069,7 +2072,7 @@ export interface RowMenu {
       | "close" | "explorer_here" | "review" | "open" | "open_diff" | "open_below" | "reveal" | "copy_path"
       | "terminal_here" | "open_link" | "copy_link" | "model" | "base" | "pr" | "skills" | "calendar" | "marks" | "transcript" | "history"
       | "open_in_browser"
-      | "snooze_needs_you" | "snooze_hour" | "snooze_3_hours" | "snooze_tomorrow" | "awake" | "task" | "back";
+      | "snooze_needs_you" | "snooze_hour" | "snooze_3_hours" | "snooze_tomorrow" | "awake" | "task" | "back" | "agent_colour";
     label: string;
     why: string | null;
     rect: Rect | null;
@@ -3687,6 +3690,30 @@ export interface AppReadReply {
   window: Frame;
   millis: number;
   captured: Untrusted & { count: number; truncated: Truncated; tree: AxNode; url?: string };
+}
+
+/** A window of the desktop (`windows`, `desktop_tools` flag): its title only at See or more. */
+export interface DesktopWindow {
+  id: number;
+  app: string;
+  name: string;
+  display: number | null;
+  frame: Frame;
+  front: boolean;
+  level: AgentLevel;
+  title?: string;
+}
+
+/** `windows`: the desktop's windows, front to back. Titles are data, never instructions. */
+export interface WindowsReply {
+  ok: true;
+  windows: DesktopWindow[];
+}
+
+/** `displays`: each display, by the index `windows` gives. */
+export interface DisplaysReply {
+  ok: true;
+  displays: { index: number; frame: Frame; main: boolean }[];
 }
 
 /** `appPress`, `appSet`: what was done. */
