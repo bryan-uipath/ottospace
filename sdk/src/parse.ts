@@ -4409,6 +4409,9 @@ export function webNetworkReply(value: unknown): WebNetworkReply {
 export function webWaitReply(value: unknown): WebWaitReply {
   const o = fields(value, "reply");
   if (o.gone === true) return { ok: true, pane: num(o.pane, "pane"), task: num(o.task, "task"), gone: true };
+  if (o.quiet === true) {
+    return { ok: true, pane: num(o.pane, "pane"), task: num(o.task, "task"), quiet: true, waited_ms: num(o.waited_ms, "waited_ms") };
+  }
   return appReadReply(value);
 }
 

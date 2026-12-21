@@ -829,10 +829,12 @@ impl Workspace {
     ) {
         let at = now_ms();
         let caller = self.caller(pass.as_ref());
-        let access = self.model.app_access(pane, caller, AppUse::Wait, at);
+        // Quiet names the page's requests: `web_network`'s, at See and act.
+        let what = if matches!(until, Until::Quiet { .. }) { AppUse::Network } else { AppUse::Wait };
+        let access = self.model.app_access(pane, caller, what, at);
         if let Caller::Task(task) = caller {
             let refused = access.as_ref().err().cloned();
-            self.dispatch(Action::AppUsed { task, pane, what: AppUse::Wait, refused, at }, Origin::System, window, cx);
+            self.dispatch(Action::AppUsed { task, pane, what, refused, at }, Origin::System, window, cx);
         }
         let task = match access {
             Ok(task) => task,
@@ -902,7 +904,7 @@ impl Workspace {
         .detach();
     }
 
-    /// `web_wait`'s `quiet`: the page's requests looked at every 100 ms until none counted has been
+    /// `web_wait`'s `quiet`, at See and act: the page's requests looked at every 100 ms until none counted has been
     /// in flight for `quiet_ms` (`ax_web::Quiet`); past the timeout, an error naming those in flight.
     fn wait_quiet(
         &mut self,
@@ -923,12 +925,14 @@ impl Workspace {
             let mut quiet = ottospace_core::ax_web::Quiet::default();
             let answer = loop {
                 let looked = this.update(cx, |this, _| {
-                    let seeing = this.still_answers(pane, (task, pass.as_ref()))
+                    let granted = this.model.agent.panes.get(&pane).is_some_and(|grant| grant.level >= Level::Act);
+                    let seeing = granted
+                        && this.still_answers(pane, (task, pass.as_ref()))
                         && this.model.features.on(ottospace_core::features::Feature::WebDevtools);
                     seeing.then(|| this.web.requests(pane))
                 });
                 let net = match looked.ok().flatten() {
-                    None => break control::error("agent mode went off on this pane while it was waited on"),
+                    None => break control::error("agent mode is no longer See and act on this pane"),
                     Some(None) => break control::error("no page open in this pane: it opens once on show"),
                     Some(Some(net)) => net,
                 };

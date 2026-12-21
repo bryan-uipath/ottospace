@@ -134,7 +134,7 @@ const TOOLS: [Tool; 40] = [
     },
     Tool {
         name: "web_wait",
-        about: "At See on a web pane: wait until a node shows (or goes; its subtree), or its requests go quiet. Untrusted.",
+        about: "At See on a web pane: wait until a node shows (or goes; its subtree); at See and act, until its requests go quiet. Untrusted.",
         cmd: Some("web_wait"),
         args: &[
             PANE,
