@@ -1702,6 +1702,12 @@ impl Model {
                 self.chat_state(&subject);
             }
             Action::TalkSendNow if shown.as_ref().is_some_and(|subject| self.edits(subject)) => {}
+            // A handover waits: ⌘↵ as ↵, the message held for it, never sent to the outgoing agent.
+            Action::TalkSendNow
+                if shown.as_ref().and_then(Subject::task).is_some_and(|id| self.handing(id).is_some()) =>
+            {
+                self.chat_act(Action::TalkSend, effects)
+            }
             Action::TalkSendNow => {
                 let Some(chat) = self.shown_chat_mut().filter(|chat| !chat.deny) else { return };
                 let text = chat.draft.text().to_string();
@@ -3499,9 +3505,9 @@ pub(in crate::model) mod tests {
         assert!(m.update(Action::RowMenuChoose { index: Some(bob) }).is_empty());
         let items = menu(&mut m);
         assert_eq!(m.menu_label(items[bob]), "bob · next message");
-        // The next message: held; its agent is asked for a handoff first.
+        // The next message (⌘↵ as ↵): held; its agent is asked for a handoff first.
         typed(&mut m, "fix the made-up tests");
-        let asked = m.update(Action::TalkSend);
+        let asked = m.update(Action::TalkSendNow);
         assert!(matches!(&asked[..], [Effect::AgentSend { text, .. }] if text.contains("task_handoff")), "{asked:?}");
         assert_eq!(texts(&m, &two), ["fix the made-up tests"]);
         // Its turn over with none saved: said, still waiting.
