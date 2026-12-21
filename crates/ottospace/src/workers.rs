@@ -338,7 +338,11 @@ impl Workspace {
         }
         // Its clocks count down in the pane: once a second while one runs and it shows.
         let shown = self.model.sidebar() == Some(ottospace_core::Section::Machines);
-        let clocks = self.model.pairing.is_some() || self.model.workers.iter().any(|w| w.link != WorkerLink::Up);
+        let counting = matches!(
+            self.model.pairing,
+            Some(core_workers::Pairing::Waiting { .. } | core_workers::Pairing::Compare { .. })
+        );
+        let clocks = counting || self.model.workers.iter().any(|w| w.link != WorkerLink::Up);
         if shown && clocks && self.workers.drawn.is_none_or(|at| at.elapsed() >= Duration::from_secs(1)) {
             self.workers.drawn = Some(Instant::now());
             cx.notify();
@@ -814,11 +818,13 @@ impl Workspace {
         let workers: Vec<serde_json::Value> = (self.model.workers.iter())
             .map(|w| {
                 let tasks = self.model.worker_tasks(w.id).len();
+                // Its load while up only: the last reading is stale once its link is lost.
+                let up = w.vitals.filter(|_| w.link == WorkerLink::Up);
                 serde_json::json!({
                     "name": w.name,
                     "state": crate::machines::state_word(w, now),
-                    "cpu": w.vitals.map(|v| v.cpu),
-                    "memory": w.vitals.map(|v| v.memory),
+                    "cpu": up.map(|v| v.cpu),
+                    "memory": up.map(|v| v.memory),
                     "lease_left": w.lease_left(now),
                     "open": self.model.machines_open.contains(&w.id),
                     "tasks": tasks,

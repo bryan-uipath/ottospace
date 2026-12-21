@@ -3,7 +3,7 @@
 
 use gpui::{Context, IntoElement, ParentElement, SharedString, Styled, div, prelude::*, px, rgb};
 use ottospace_core::workers::{Pairing, State, Worker, os_name};
-use ottospace_core::{Action, theme};
+use ottospace_core::{Action, progress, theme};
 
 use crate::skills::sub_heading;
 use crate::{Workspace, cut_text, now_ms, row_meta, sidebar_row, ui, well};
@@ -27,8 +27,9 @@ fn detail_line(worker: &Worker, now: u64) -> String {
     let os = format!("{} {}", os_name(worker.os), worker.arch);
     if let Some(left) = worker.lease_left(now) {
         return match left {
-            0 => format!("{os} · its jobs stopped: this Mac was gone past its offline limit"),
-            ms => format!("{os} · its jobs stop in {} unless this Mac is back", self::left(now + ms, now)),
+            0 => format!("{os} · past its offline limit: its jobs are being stopped"),
+            // Counted from when this Mac saw it go: the worker's own clock may run a little ahead.
+            ms => format!("{os} · its jobs stop in about {} unless this Mac is back", progress::duration(ms)),
         };
     }
     match worker.vitals.filter(|_| worker.link == ottospace_core::workers::Link::Up) {

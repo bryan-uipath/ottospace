@@ -7,14 +7,20 @@ use crate::tasks::{MAX_TAG, TaskId};
 use crate::workers::{self, Ask, Choice, Link, PairStep, Pairing, Said, Worker, WorkerId};
 
 impl Model {
+    /// A row the user opened stays open while its worker is still here (a restore, a re-pair).
+    fn prune_open(&mut self) {
+        let here: Vec<WorkerId> = self.workers.iter().map(|w| w.id).collect();
+        self.machines_open.retain(|id| here.contains(id));
+    }
+
     /// A worker's, or the user's, action on the list or a task's machine.
     pub(super) fn worker_act(&mut self, action: Action, effects: &mut Vec<Effect>) {
         match action {
             Action::WorkerPaired { worker } => self.add_worker(worker),
             Action::WorkersRestore { workers } => {
                 self.workers.clear();
-                self.machines_open.clear();
                 workers.into_iter().for_each(|w| self.add_worker(w));
+                self.prune_open();
             }
             // The code field takes the keyboard: the section's, as list mode's.
             Action::MachinesPair => {
@@ -128,6 +134,7 @@ impl Model {
             (Some(Pairing::Confirmed { .. }), PairStep::Paired { worker }) => {
                 self.workers.retain(|w| w.id != worker.id);
                 self.add_worker(worker);
+                self.prune_open();
                 None
             }
             (Some(Pairing::Code { error }), PairStep::Failed { .. }) => Some(Pairing::Code { error }),
@@ -352,6 +359,17 @@ mod tests {
         m.update(open.clone().sent_by(Origin::User));
         assert!(m.machines_open.is_empty(), "again: closed");
         m.update(open.sent_by(Origin::User));
+        m.update(Action::WorkersRestore { workers: vec![atlas()] }.sent_by(Origin::System));
+        assert_eq!(m.machines_open, [WorkerId(9)], "a restore keeps a row its worker still has");
+        // Re-paired under a name another worker has: refused, and its row goes with it.
+        let mini = Worker { id: WorkerId(10), name: "mini".into(), ..atlas() };
+        m.update(Action::WorkersRestore { workers: vec![atlas(), mini] }.sent_by(Origin::System));
+        m.pairing = Some(Pairing::Confirmed { peer: peer() });
+        let renamed = Worker { name: "mini".into(), ..atlas() };
+        m.update(Action::MachinesPairing { pair: PairStep::Paired { worker: renamed } }.sent_by(Origin::System));
+        assert!(m.machines_open.is_empty(), "{:?}", m.workers);
+        m.update(Action::WorkersRestore { workers: vec![atlas()] }.sent_by(Origin::System));
+        m.update(Action::MachineOpen { worker: WorkerId(9) }.sent_by(Origin::User));
         m.update(Action::WorkerRemove { worker: WorkerId(9) }.sent_by(Origin::User));
         assert!(m.machines_open.is_empty());
     }
