@@ -430,7 +430,7 @@ Design note: `docs/ai/attention/plan.md`.
     (`docs/ai/ui.md`), for `scripts/shot ui-gallery`; `"page":"dialogs"` or `"examples"`: the
     dialogs' parts, or a question and a form whole (`ui-dialogs`). Outside a test run no client covers the
     user's workspace.
-  - `displays_set` (`"displays": [{"uid", "frame": [x, y, w, h], "scale"}]`, `"main"`: a uid, default
+  - `displays_set` (`"displays": [{"uid", "frame": [x, y, w, h], "scale", "visible"}]`, `visible` optional: below a made-up menu bar and Dock, `"main"`: a uid, default
     the first): made-up displays in place of the real ones from then on, sent to the core as the
     display watcher would (`Action::SetDisplays`). Leaving one out unplugs it, putting it back
     plugs it in again (`model/displays.rs`). Outside a test run only ottospace reads the displays.

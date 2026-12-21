@@ -777,8 +777,21 @@ pub const MCP_TOOLS: [&str; 26] = [
 
 /// Tools acting on an app or a web page or moving a city camera are served, never let run unasked,
 /// so the runner asks the user before each, as its own permission mode says.
-pub const MCP_ACTS: [&str; 9] =
-    ["city_focus", "app_press", "app_set", "web_click", "web_type", "web_key", "web_scroll", "web_go", "web_open"];
+pub const MCP_ACTS: [&str; 13] = [
+    "city_focus",
+    "app_press",
+    "app_set",
+    "web_click",
+    "web_type",
+    "web_key",
+    "web_scroll",
+    "web_go",
+    "web_open",
+    "window_place",
+    "window_tile",
+    "layout_undo",
+    "app_open",
+];
 
 /// What ottospace's MCP server tells an agent at its start (`initialize`'s `instructions`): the
 /// guidance with its tools.

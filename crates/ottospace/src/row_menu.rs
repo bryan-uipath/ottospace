@@ -23,11 +23,10 @@ fn item_control(index: usize) -> String {
     format!("row-menu:{index}")
 }
 
-/// The control that opens a menu: its … (the transcript header's ⋯).
+/// The control that opens a menu: its ….
 fn dots_control(row: &MenuOf) -> Option<String> {
     match row {
         MenuOf::Space(id) => Some(format!("space-menu:{id}")),
-        MenuOf::Transcript => Some("listen-menu".into()),
         MenuOf::ReposAdd => Some("bar:add".into()),
         MenuOf::RailTools => Some("rail:more".into()),
         MenuOf::Model(_) => Some("talk:talk-model".into()),
@@ -139,8 +138,9 @@ impl Workspace {
     /// (a name cannot be typed in visual mode): the menu closes and the status bar says why.
     pub(crate) fn row_menu_choose(&mut self, index: Option<usize>, window: &Window, cx: &mut Context<Self>) {
         let stood = self.model.row_menu_action(index);
-        let why =
-            stood.and_then(|stood| self.model.refusal(&stood, self.input).or(self.model.waits_for(&stood, self.input)));
+        let why = stood
+            .as_ref()
+            .and_then(|stood| self.model.refusal(stood, self.input).or(self.model.waits_for(stood, self.input)));
         match why.filter(|_| self.input == Origin::User) {
             Some(why) => {
                 self.dispatch(Action::RowMenuClose, self.input, window, cx);
@@ -148,13 +148,8 @@ impl Workspace {
                 cx.notify();
             }
             None => {
-                // An undo it offers counts its seconds from now; a pause pauses now.
+                // An undo it offers counts its seconds from now.
                 self.tick_now();
-                // What was heard before the user's pause is kept.
-                let stood = self.model.row_menu_action(index);
-                if matches!(stood, Some(Action::ListenPause { .. })) && self.input == Origin::User {
-                    self.listen_flush(window, cx);
-                }
                 // A routine's Open file: its viewer, as its ≡ opened it (the shell knows the notes' path).
                 let routine_file = self.model.row_menu().and_then(|(menu, items)| {
                     match (&menu.row, items.get(index.or(menu.selected)?)) {
@@ -347,7 +342,7 @@ impl Workspace {
             MenuOf::Space(id) => Some(id),
             _ => None,
         };
-        let (transcript, space) = (menu.row == MenuOf::Transcript, matches!(menu.row, MenuOf::Space(_)));
+        let space = matches!(menu.row, MenuOf::Space(_));
         let rail_tools = menu.row == MenuOf::RailTools;
         let space_tasks = matches!(menu.row, MenuOf::SpaceTasks(_));
         let back = menu.row == MenuOf::Back;
@@ -380,14 +375,15 @@ impl Workspace {
                 ottospace_core::row_menu::Item::Model(_)
                 | ottospace_core::row_menu::Item::Snooze(_)
                 | ottospace_core::row_menu::Item::Awake(_)
-                | ottospace_core::row_menu::Item::AgentColour(_) => self.model.menu_label(*item),
+                | ottospace_core::row_menu::Item::AgentColour(_)
+                | ottospace_core::row_menu::Item::Priority(_) => self.model.menu_label(*item),
                 item => item.label().into(),
             };
             serde_json::json!({"item": item, "label": label, "why": why, "rect": drawn})
         };
         let items: Vec<serde_json::Value> = items.iter().enumerate().map(item).collect();
         serde_json::json!({
-            "workbook": workbook, "space": space, "transcript": transcript, "worktree": worktree, "pane": pane,
+            "workbook": workbook, "space": space, "worktree": worktree, "pane": pane,
             "open_tab": open_tab, "explorer": explorer, "title": title, "rail_tools": rail_tools,
             "space_tasks": space_tasks, "back": back,
             "selected": menu.selected, "items": items

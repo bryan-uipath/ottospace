@@ -185,6 +185,21 @@ mod tests {
     }
 
     #[test]
+    fn the_machines_section_shows_with_the_flag_alone() {
+        let mut m = Model::default();
+        m.update(Action::ToggleSection { section: crate::model::Section::Machines });
+        assert_eq!(m.sidebar(), Some(crate::model::Section::Machines));
+        assert!(crate::model::Section::Machines.tool());
+        m.update(
+            Action::SetFeatures { features: Features::all().with(Feature::Workers, false) }.sent_by(Origin::System),
+        );
+        assert_eq!(m.sidebar(), None, "the flag off closes it");
+        assert!(!m.sections().contains(&crate::model::Section::Machines));
+        m.update(Action::ToggleSection { section: crate::model::Section::Machines });
+        assert_eq!(m.sidebar(), None, "no cell, no section");
+    }
+
+    #[test]
     fn a_started_task_is_never_re_routed() {
         let mut m = paired();
         let id = m.file("fix it".into(), 3, crate::tasks::State::Captured);

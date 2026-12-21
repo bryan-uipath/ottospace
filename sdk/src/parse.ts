@@ -102,6 +102,7 @@ import type {
   DesktopWindow,
   WindowsReply,
   DisplaysReply,
+  MovesReply,
   WebConsoleReply,
   WebWaitReply,
   WebOpenReply,
@@ -386,6 +387,7 @@ function section(value: unknown, at: string): Section {
   if (value === "tasks" || value === "repos") return value;
   if (value === "marks" || value === "calendar" || value === "projects" || value === "routines") return value;
   if (value === "skills" || value === "changes" || value === "agents" || value === "history") return value;
+  if (value === "machines") return value;
   throw wrong(at, "a section", value);
 }
 
@@ -2879,10 +2881,10 @@ function rowMenu(value: unknown, at: string): RowMenu {
     const i = fields(value, at);
     const kind = i.item;
     const kinds = [
-      "rename", "pause", "resume", "routine_file", "delete_routine", "cookie_import", "delete_worktree", "lock_worktree", "unlock_worktree", "local_folder", "from_github",
+      "rename", "routine_file", "delete_routine", "cookie_import", "delete_worktree", "lock_worktree", "unlock_worktree", "local_folder", "from_github",
       "slot_keep", "slot_edit", "slot_look_again", "slot_give_back", "slot_swap", "slot_resort", "slot_clear",
       "close", "explorer_here", "review", "open", "open_diff", "open_below", "reveal", "copy_path",
-      "terminal_here", "open_link", "copy_link", "model", "base", "pr", "skills", "calendar", "marks", "transcript", "history",
+      "terminal_here", "open_link", "copy_link", "model", "base", "pr", "skills", "calendar", "marks", "transcript", "history", "changes", "machines",
       "open_in_browser",
       "snooze_needs_you", "snooze_hour", "snooze_3_hours", "snooze_tomorrow", "awake",
       "task", "back", "agent_colour",
@@ -2899,7 +2901,6 @@ function rowMenu(value: unknown, at: string): RowMenu {
   return {
     workbook: orNull(num)(o.workbook, `${at}.workbook`),
     space: bool(o.space, `${at}.space`),
-    transcript: bool(o.transcript, `${at}.transcript`),
     worktree: orNull(str)(o.worktree, `${at}.worktree`),
     pane: orNull(num)(o.pane, `${at}.pane`),
     open_tab: orNull(num)(o.open_tab, `${at}.open_tab`),
@@ -4209,6 +4210,7 @@ export function appReadReply(value: unknown): AppReadReply {
       truncated: truncated(captured.truncated, "captured.truncated"),
       tree: axNode(captured.tree, "captured.tree"),
       ...(captured.url !== undefined ? { url: str(captured.url, "captured.url") } : {}),
+      ...(captured.stopped !== undefined ? { stopped: str(captured.stopped, "captured.stopped") } : {}),
     },
   };
 }
@@ -4236,9 +4238,28 @@ export function displaysReply(value: unknown): DisplaysReply {
   const o = fields(value, "reply");
   const display = (value: unknown, at: string) => {
     const d = fields(value, at);
-    return { index: num(d.index, `${at}.index`), frame: frame(d.frame, `${at}.frame`), main: bool(d.main, `${at}.main`) };
+    return {
+      index: num(d.index, `${at}.index`),
+      frame: frame(d.frame, `${at}.frame`),
+      visible: frame(d.visible, `${at}.visible`),
+      main: bool(d.main, `${at}.main`),
+    };
   };
-  return { ok: true, displays: list(display)(o.displays, "displays") };
+  const own = o.ottospace === null ? null : fields(o.ottospace, "ottospace");
+  const ottospace = own && {
+    display: own.display === null ? null : num(own.display, "ottospace.display"),
+    frame: frame(own.frame, "ottospace.frame"),
+  };
+  return { ok: true, displays: list(display)(o.displays, "displays"), ottospace };
+}
+
+export function movesReply(value: unknown): MovesReply {
+  const o = fields(value, "reply");
+  const move = (value: unknown, at: string) => {
+    const m = fields(value, at);
+    return { window: num(m.window, `${at}.window`), frame: frame(m.frame, `${at}.frame`) };
+  };
+  return { ok: true, moves: list(move)(o.moves, "moves") };
 }
 
 export function webOpenReply(value: unknown): WebOpenReply {

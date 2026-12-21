@@ -101,6 +101,11 @@
 {"cmd":"app_look","pane":1}
 {"cmd":"windows"}
 {"cmd":"displays"}
+{"cmd":"window_place","window":41,"region":"left"}
+{"cmd":"window_place","window":41,"display":1,"rect":[0,0,1200,800]}
+{"cmd":"window_tile","windows":[41,42]}
+{"cmd":"layout_undo"}
+{"cmd":"app_open","app":"Notes","region":"right"}
 {"cmd":"app_press","pane":1,"ref":3}
 {"cmd":"app_set","pane":1,"ref":5,"value":"made-up words"}
 {"cmd":"web_click","pane":1,"ref":12}

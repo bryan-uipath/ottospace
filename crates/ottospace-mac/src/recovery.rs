@@ -4,8 +4,7 @@
 
 use std::ffi::c_void;
 
-use objc2::MainThreadMarker;
-use objc2_app_kit::{NSApplicationActivationPolicy, NSScreen, NSWorkspace};
+use objc2_app_kit::{NSApplicationActivationPolicy, NSWorkspace};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use ottospace_core::ax::Frame;
 use ottospace_core::restore;
@@ -35,20 +34,12 @@ pub struct Screens {
 
 pub fn screens() -> Screens {
     let displays: Vec<Frame> = display::all().into_iter().map(to_frame).collect();
-    // AppKit counts from the main screen's bottom left; Accessibility from its top left.
-    let visible: Vec<Frame> = match MainThreadMarker::new() {
-        Some(mtm) => {
-            let all = NSScreen::screens(mtm);
-            let height = all.firstObject().map_or(0.0, |s| s.frame().size.height);
-            all.iter()
-                .map(|s| {
-                    let v = s.visibleFrame();
-                    Frame::new(v.origin.x, height - v.origin.y - v.size.height, v.size.width, v.size.height)
-                })
-                .collect()
-        }
+    let screens = display::screens_visible();
+    let visible: Vec<Frame> = if screens.is_empty() {
         // Off the main thread AppKit cannot be asked: whole displays, less a menu bar's height.
-        None => displays.iter().map(|d| Frame::new(d.x, d.y + 25.0, d.w, d.h - 25.0)).collect(),
+        displays.iter().map(|d| Frame::new(d.x, d.y + 25.0, d.w, d.h - 25.0)).collect()
+    } else {
+        screens.into_iter().map(|(_, visible)| visible).collect()
     };
     let fallback = Frame::new(0.0, 25.0, 1280.0, 775.0);
     let main = visible.first().copied().unwrap_or(fallback);

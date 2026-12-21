@@ -11,7 +11,7 @@ use crate::model::PaneId;
 
 /// The left rail's sections, top to bottom, as the shell draws them; the tools (`Section::tool`)
 /// last, in its foot. Calendar only while a feed is set: `Model::sections`.
-pub const SECTIONS: [Section; 10] = [
+pub const SECTIONS: [Section; 11] = [
     Section::Repos,
     Section::Projects,
     Section::Tasks,
@@ -22,6 +22,7 @@ pub const SECTIONS: [Section; 10] = [
     Section::Marks,
     Section::Changes,
     Section::History,
+    Section::Machines,
 ];
 
 /// The fewest cells the left rail's scrolling sections keep before its tools fold (`rail_folded`).
@@ -415,6 +416,8 @@ mod tests {
         let mut m = Model::default();
         m.skills.on = true;
         m.calendar.on = true;
+        // Without Machines: four tools.
+        m.features = m.features.with(crate::features::Feature::Workers, false);
         m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
         m.update(Action::RailRoom { cells });
         m
