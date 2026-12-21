@@ -385,12 +385,7 @@ impl Workspace {
 
     /// `floor` keeps the new-task box at its foot (`Model::empty_place`).
     pub(crate) fn has_foot(&self, floor: Floor) -> bool {
-        self.foot_of(floor, self.model.empty_place())
-    }
-
-    /// `floor` is the empty place `tab`, by id.
-    fn foot_of(&self, floor: Floor, tab: Option<u32>) -> bool {
-        let Some(tab) = tab else { return false };
+        let Some(tab) = self.model.empty_place() else { return false };
         match floor {
             Floor::Main => self.model.layout.as_ref().is_none(),
             Floor::Pane(id) => self.model.tab_of(id) == Some(tab),

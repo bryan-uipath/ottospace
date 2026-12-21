@@ -234,6 +234,7 @@ fn splits_are_drawn_where_the_layout_says() {
 fn a_panes_tab_strip_shows_and_closes_its_tabs() {
     let otto = Otto::launch_with("pane-tab-strip", &[("OTTOSPACE_FEATURES", "pane_tabs")]);
     otto.user_key("cmd-t");
+    otto.user_key("escape");
     otto.call(json!({"cmd": "split", "axis": "right"}));
     let reply = otto.call(json!({"cmd": "pane_tab_new"}));
     assert_eq!(reply["state"]["stacks"], json!([{"tabs": [1, 2], "shown": 2}]));
@@ -286,6 +287,7 @@ fn files_opened_as_tabs_share_one_pane() {
         path.to_str().unwrap().to_string()
     };
     otto.user_key("cmd-t");
+    otto.user_key("escape");
     otto.call(json!({"cmd": "split", "axis": "right"}));
     // Nothing to join: a split, as without.
     otto.call(json!({"cmd": "open_file", "path": doc("a.md"), "tab": true}));
@@ -313,6 +315,7 @@ fn the_tab_keys_act_on_the_focused_panes_tabs() {
     };
     // On Home ⌘T is a workspace, as without the flag: its pane 1, then 2 beside it.
     otto.user_key("cmd-t");
+    otto.user_key("escape");
     otto.call(json!({"cmd": "split", "axis": "right"}));
     otto.call(json!({"cmd": "split", "axis": "right"}));
     otto.bounds(&[1, 2]);
@@ -476,6 +479,7 @@ fn a_tab_kept_behind_is_kept_behind_after_a_restart() {
     {
         let mut otto = Otto::launch_with("pane-tabs-kept-1", &env);
         otto.user_key("cmd-t");
+        otto.user_key("escape");
         otto.call(json!({"cmd": "split", "axis": "right"}));
         otto.call(json!({"cmd": "split", "axis": "right"}));
         let reply = otto.user_key("cmd-t");
@@ -719,8 +723,10 @@ fn with_tabs_in_panes_a_workspaces_second_tab_folds_into_its_pane() {
     {
         let mut otto = Otto::launch_with("pane-tabs-fold-1", &[home_env, ("OTTOSPACE_FEATURES", "")]);
         otto.user_key("cmd-t");
+        otto.user_key("escape");
         otto.call(json!({"cmd": "split", "axis": "right"}));
         otto.user_key("cmd-t");
+        otto.user_key("escape");
         let reply = otto.call(json!({"cmd": "split", "axis": "right"}));
         assert_eq!((pane_ids(&reply).len(), workbook_tabs(&reply)), (2, 2), "{reply}");
         otto.call(json!({"cmd": "quit"}));
@@ -5338,6 +5344,8 @@ fn the_new_task_box_files_a_line() {
     // last.
     let reply = otto.user_key("cmd-t");
     assert_eq!((&reply["state"]["tabs"][3]["space"]["id"], &reply["state"]["active"]), (&json!(1), &json!(3)));
+    // The box its empty tab opened put aside: a client's tab waits behind it.
+    otto.user_key("escape");
     let reply = otto.call(json!({"cmd": "new_tab"}));
     assert_eq!(
         (&reply["state"]["tabs"][4]["space"], &reply["state"]["active"]),
@@ -24306,7 +24314,10 @@ fn go_home(otto: &Otto) -> Value {
 /// With tabs in panes, which draw no +: the user's ⌘T on Welcome, a new workspace.
 fn new_workspace_from_home(otto: &Otto) -> Value {
     go_home(otto);
-    otto.user_key("cmd-t")
+    let reply = otto.user_key("cmd-t");
+    // The box its empty tab opened put aside: the next key is the test's.
+    otto.user_key("escape");
+    reply
 }
 
 /// The kept workspaces' names, as the state lists them.
@@ -24369,6 +24380,7 @@ fn a_terminal_opened_on_home_is_in_a_new_workspace_and_home_holds_none() {
         (1, &empty, vec!["Workspace 2".to_string()])
     );
     assert!(tab["home"].is_null(), "a workspace is not Home: {tab}");
+    otto.user_key("escape");
     otto.user_key("cmd-shift-p g o space t o space w e l c o m e");
     assert_eq!(otto.call(json!({"cmd": "state"}))["palette_rows"][0]["name"], "Go to Welcome");
     let back = otto.user_key("enter");

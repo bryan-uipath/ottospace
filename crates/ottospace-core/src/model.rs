@@ -19319,6 +19319,8 @@ mod tests {
         // No one's keys anywhere (its conversation collapsed, no pane): behind, the keyboard to no page.
         let third = add_task(&mut m, "pay", State::Triaged);
         m.update(Action::SpaceOpen { space: task_space(third) });
+        // The box its empty space opened put aside.
+        m.update(Action::ComposeEscape);
         m.talk = None;
         let active = m.active;
         let action = Action::WebOpen { task: third, url: "https://example.com/".into(), profile: None };
@@ -26588,11 +26590,12 @@ mod tests {
         m.update(Action::OpenCompose { text: String::new() });
         assert_eq!(m.compose_line().map(String::as_str), Some("half"));
         started(&mut m, Action::TaskTalk { id: 1 });
+        // A pane in the task's space: ⌘N's box over it, not the one at an empty place's foot.
+        term(&mut m);
         m.update(Action::OpenCompose { text: "other".into() });
-        // At the task's empty place's foot, Esc puts its own line aside in place of "half".
         m.update(Action::ComposeEscape);
         m.update(Action::OpenCompose { text: String::new() });
-        assert_eq!(m.compose_line().map(String::as_str), Some("other"));
+        assert_eq!(m.compose_line().map(String::as_str), Some("half"));
         // A repository whose name no tag can hold is no pick.
         let repo =
             |name: &str| Repo { name: name.into(), path: format!("/code/{name}"), branch: None, worktrees: Vec::new() };
