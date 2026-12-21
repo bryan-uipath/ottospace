@@ -21390,7 +21390,8 @@ fn an_agent_that_ends_before_replying_says_why() {
     }
     assert_eq!((starts(), entries(&otto)), (1, before), "a selection starts nothing");
     // Resume session: its session was never written, so it starts afresh, its prompt once. (The
-    // click on a space folded the drawer: the user's ⌘⇧R opens it again.)
+    // click on a space folded the drawer: the user's ⌘⇧R opens it again, its box put aside first.)
+    otto.aside();
     if otto.call(json!({"cmd": "state"}))["drawer"]["collapsed"] == true {
         otto.user_key("cmd-shift-r");
     }
@@ -29640,7 +29641,7 @@ fn a_tasks_empty_tab_draws_its_checkout_as_a_city_and_lights_the_file_its_agent_
     let foot = a[1] + a[3] - 160.;
     let (low, high) = (below + (foot - below) * 0.4, foot - 8.);
     let lit = if !(low..high).contains(&top[1]) {
-        let (x, y, by) = (top[0], below + 10., (low + high) / 2. - top[1]);
+        let (x, y, by) = (top[0], below + 30., (low + high) / 2. - top[1]);
         let drag = |action: &str, y: f64| json!({"cmd": "mouse", "action": action, "x": x, "y": y, "button": "middle", "as": "user"});
         otto.call(drag("down", y));
         otto.call(json!({"cmd": "mouse", "action": "move", "x": x, "y": y + by / 2., "as": "user"}));
