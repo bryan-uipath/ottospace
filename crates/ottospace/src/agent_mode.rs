@@ -1049,7 +1049,7 @@ impl Workspace {
     /// The folder of looks for `pane` and `task`, under the materials folder: one a pane and
     /// task (every task may look at a pane), a word nobody can guess in its name; and the next
     /// picture's number in it. The first picture written makes it, 0700.
-    fn look_dir(&mut self, pane: PaneId, task: TaskId) -> Option<(PathBuf, u32)> {
+    pub(crate) fn look_dir(&mut self, pane: PaneId, task: TaskId) -> Option<(PathBuf, u32)> {
         if let Some((dir, count)) = self.looks.folders.get_mut(&(pane, task)) {
             *count += 1;
             return Some((dir.clone(), *count));

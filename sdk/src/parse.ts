@@ -90,6 +90,9 @@ import type {
   AxModeApp,
   Comment,
   AppLookReply,
+  PaneRecordStartReply,
+  PaneRecordStopReply,
+  Recording,
   WebActReply,
   AppActReply,
   WebConsoleReply,
@@ -2910,6 +2913,7 @@ function model(value: unknown, at: string): Model {
     focus_edit: o.focus_edit === undefined ? null : orNull(focusEdit)(o.focus_edit, `${at}.focus_edit`),
     // Absent from an older build's reply: not zoomed out.
     zoom: o.zoom === undefined ? null : orNull(zoom)(o.zoom, `${at}.zoom`),
+    recordings: map(recording)(o.recordings, `${at}.recordings`),
   };
 }
 
@@ -4177,6 +4181,39 @@ export function webWaitReply(value: unknown): WebWaitReply {
   const o = fields(value, "reply");
   if (o.gone === true) return { ok: true, pane: num(o.pane, "pane"), task: num(o.task, "task"), gone: true };
   return appReadReply(value);
+}
+
+function recording(value: unknown, at: string): Recording {
+  const o = fields(value, at);
+  return { task: num(o.task, `${at}.task`), until: num(o.until, `${at}.until`) };
+}
+
+export function paneRecordStartReply(value: unknown): PaneRecordStartReply {
+  const o = fields(value, "reply");
+  return {
+    ok: true,
+    pane: num(o.pane, "pane"),
+    task: num(o.task, "task"),
+    until: num(o.until, "until"),
+    path: str(o.path, "path"),
+  };
+}
+
+export function paneRecordStopReply(value: unknown): PaneRecordStopReply {
+  const o = fields(value, "reply");
+  const captured = fields(o.captured, "captured");
+  return {
+    ok: true,
+    pane: num(o.pane, "pane"),
+    task: num(o.task, "task"),
+    why: oneOf(["agent", "user", "cap", "gone"] as const, "why a recording ended")(o.why, "why"),
+    captured: {
+      ...untrusted(captured, "captured"),
+      path: str(captured.path, "captured.path"),
+      ms: num(captured.ms, "captured.ms"),
+      frames: num(captured.frames, "captured.frames"),
+    },
+  };
 }
 
 export function appLookReply(value: unknown): AppLookReply {

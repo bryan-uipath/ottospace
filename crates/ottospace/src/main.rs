@@ -144,6 +144,7 @@ mod model_files;
 mod new_task;
 mod notices;
 mod overlays;
+mod pane_record;
 mod pane_tabs;
 mod parakeet;
 mod pass;
@@ -1632,6 +1633,8 @@ struct Workspace {
     dictate_ears: Option<dictate::Ears>,
     /// Agent mode's pictures of app panes, by pane: their folders (`agent_mode::Looks`).
     looks: agent_mode::Looks,
+    /// Recordings of terminals a task's agent asked for (`pane_record_start`).
+    recordings: pane_record::Recordings,
     /// Each web pane's last `web_go`, counted: one waiting on its lookup goes only if still the last.
     web_goes: HashMap<PaneId, u64>,
     /// Panes whose window is gone while their app runs, since when (`drop_closed`).
@@ -2498,6 +2501,7 @@ impl Workspace {
             dictate_sound: None,
             dictate_ears: None,
             looks: agent_mode::Looks::default(),
+            recordings: pane_record::Recordings::default(),
             web_goes: HashMap::new(),
             offer_fixtures: HashMap::new(),
             offer_thumbs: HashMap::new(),
@@ -3029,6 +3033,8 @@ impl Workspace {
                     }
                 }
                 Effect::CheckEvidence { task, check } => self.check_evidence(*task, *check, window, cx),
+                Effect::PaneRecord { pane, task } => self.record_begin(*pane, *task, window, cx),
+                Effect::PaneRecordEnd { pane, task, why } => self.record_end(*pane, *task, *why, cx),
                 Effect::OpenEvidence { task, n } => self.open_evidence(*task, *n, window, cx),
                 Effect::SaveDecision { decision } => {
                     if let Err(err) = config::save_decision(decision) {
@@ -4544,6 +4550,14 @@ impl Workspace {
                             self.serve_app(pane, AppUse::Read, pass, (depth, nodes), Pick::default(), reply, window, cx)
                         }
                     }
+                    continue;
+                }
+                Request::PaneRecordStart { pane, max_s } => {
+                    let _ = reply.send(self.serve_record_start(pane, max_s, pass, window, cx));
+                    continue;
+                }
+                Request::PaneRecordStop { pane } => {
+                    self.serve_record_stop(pane, pass, reply, window, cx);
                     continue;
                 }
                 Request::PaneSnapshot { pane } => {
@@ -9903,6 +9917,8 @@ impl Workspace {
             .child(self.controls.mark(format!("header:{id}")))
             // A transcript's indicator never shrinks: it shows while one is on.
             .children(self.listen_header(id, cx))
+            // A task's agent records this terminal: the dot, the time and ■ (the user's stop).
+            .children(self.record_header(id, cx))
             // Agent mode's robot: what the workspace's task may do here. Shrinks to its glyph.
             .children(self.agent_header(id, cx))
             // The app's fuller accessibility tree, while ottospace (or someone) has it on.
@@ -13003,7 +13019,13 @@ mod tests {
             "app_activated",
             "ask_bar",
         ];
-        assert!(TESTS_ONLY.iter().all(|name| !SKILL_GUIDE.contains(name)));
+        // As a word: `pane_record_start` is not `record_start`.
+        let word = |name: &str| {
+            SKILL_GUIDE
+                .match_indices(name)
+                .any(|(at, _)| !SKILL_GUIDE[..at].ends_with(|c: char| c.is_alphanumeric() || c == '_'))
+        };
+        assert!(TESTS_ONLY.iter().all(|name| !word(name)));
         for name in request_names().into_iter().filter(|name| !TESTS_ONLY.contains(&name.as_str())) {
             assert!(SKILL_GUIDE.contains(&format!(r#""cmd":"{name}""#)), "the guide has no example of `{name}`");
         }

@@ -21632,6 +21632,82 @@ fn a_tasks_snapshot_pictures_only_its_own_terminal() {
     drop(otto);
 }
 
+/// `pane_record_start`/`pane_record_stop`: a task's agent films a terminal of its own workspace to an
+/// mp4, from its rows (on show or not); one at a time, until its stop, its cap or the user's ■ on the
+/// pane's REC mark. Another task's agent and a client with no pass are refused.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_tasks_recording_films_only_its_own_terminal_until_stopped() {
+    use std::os::unix::fs::PermissionsExt;
+    let extra = [("FAKE_SAY_PASS", "1")];
+    let (_root, record, env) = native_setup("pane-record", &[], &extra);
+    let otto = launch_env("pane-record", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "first >app"}));
+    otto.call(json!({"cmd": "task_new", "line": "second >app"}));
+    let file = record.join("pass");
+    let pass_of = |o: &Otto, task: u64| -> String {
+        let _ = std::fs::remove_file(&file);
+        o.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+        o.start_task(task);
+        o.wait_for("its pass", |_| {
+            std::fs::read_to_string(&file).ok().filter(|t| t.ends_with('\n')).map(|t| t.trim().to_string())
+        })
+    };
+    let terminals = |s: &Value| -> Vec<u64> {
+        let panes = s["state"]["panes"].as_array().unwrap();
+        panes.iter().filter(|p| p["kind"]["type"] == "terminal").filter_map(|p| p["id"].as_u64()).collect()
+    };
+    let new_terminal = |pass: &str| -> u64 {
+        let before = terminals(&otto.call(json!({"cmd": "state"})));
+        let s = otto.call(json!({"cmd": "split", "kind": "terminal", "pass": pass}));
+        terminals(&s).into_iter().find(|id| !before.contains(id)).expect("a new terminal")
+    };
+    let second = pass_of(&otto, 2);
+    let first = pass_of(&otto, 1);
+    // Task 2's terminal, in its workspace behind task 1's.
+    let theirs = new_terminal(&second);
+    let start = otto.call(json!({"cmd": "pane_record_start", "pane": theirs, "pass": second}));
+    assert_eq!((&start["pane"], &start["task"]), (&json!(theirs), &json!(2)), "{start}");
+    assert_eq!(otto.call(json!({"cmd": "state"}))["state"]["recordings"][theirs.to_string()]["task"], json!(2));
+    // One a task; another task's agent and a client with no pass: refused.
+    let again = otto.raw(&json!({"cmd": "pane_record_start", "pane": theirs, "pass": second}).to_string());
+    assert!(again["error"].as_str().is_some_and(|e| e.contains("already")), "{again}");
+    let refused = otto.raw(&json!({"cmd": "pane_record_start", "pane": theirs, "pass": first}).to_string());
+    assert!(refused["error"].as_str().is_some_and(|e| e.contains("not in task 1's workspace")), "{refused}");
+    let none = otto.raw(&json!({"cmd": "pane_record_stop", "pane": theirs}).to_string());
+    assert!(none["error"].as_str().is_some_and(|e| e.contains("for a task's agent")), "{none}");
+    let not_mine = otto.raw(&json!({"cmd": "pane_record_stop", "pass": first}).to_string());
+    assert!(not_mine["error"].as_str().is_some_and(|e| e.contains("records nothing")), "{not_mine}");
+    otto.call(json!({"cmd": "type", "pane": theirs, "text": "echo rec-$((6*7))\r"}));
+    otto.call(json!({"cmd": "wait", "pane": theirs, "pattern": "^rec-42$", "timeout_ms": 20000}));
+    std::thread::sleep(Duration::from_millis(300));
+    let stop = otto.call(json!({"cmd": "pane_record_stop", "pass": second}));
+    assert_eq!((&stop["why"], &stop["captured"]["untrusted"]), (&json!("agent"), &json!(true)), "{stop}");
+    assert!(stop["captured"]["frames"].as_u64().is_some_and(|n| n >= 2), "{stop}");
+    let path = Path::new(stop["captured"]["path"].as_str().expect("a path"));
+    let mp4 = std::fs::read(path).unwrap();
+    assert_eq!(&mp4[4..8], b"ftyp", "an mp4");
+    assert_eq!(std::fs::metadata(path).unwrap().permissions().mode() & 0o777, 0o600);
+    if let Some(keep) = std::env::var_os("OTTOSPACE_E2E_KEEP_RECORDING") {
+        std::fs::copy(path, keep).unwrap();
+    }
+    assert_eq!(otto.call(json!({"cmd": "state"}))["state"]["recordings"], json!({}));
+    // Its cap: it stops by itself, and the stop then says so.
+    otto.call(json!({"cmd": "pane_record_start", "pane": theirs, "pass": second, "max_s": 1}));
+    otto.wait_for("the cap's stop", |s| (s["state"]["recordings"] == json!({})).then_some(()));
+    let capped = otto.call(json!({"cmd": "pane_record_stop", "pass": second}));
+    assert_eq!(capped["why"], json!("cap"), "{capped}");
+    // Task 1's own terminal, on show: the user's ■ on its REC mark stops it.
+    let mine = new_terminal(&first);
+    otto.call(json!({"cmd": "pane_record_start", "pane": mine, "pass": first}));
+    let stop_at = otto.control(&format!("record-stop:{mine}"));
+    otto.user_click(at(stop_at, 0.5, 0.5));
+    let by_user = otto.call(json!({"cmd": "pane_record_stop", "pass": first}));
+    assert_eq!(by_user["why"], json!("user"), "{by_user}");
+    drop(otto);
+}
+
 /// Agent mode: every app pane is at the default (Act) for every task, whoever
 /// opened it and in whatever workspace. `app_read`, `app_look` and `ax_tree` answer any task's
 /// agent (its pass) at See or more, each one a row in its conversation; refused with no pass, a

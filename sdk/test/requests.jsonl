@@ -78,6 +78,8 @@
 {"cmd":"task_open","id":1}
 {"cmd":"capture","pane":1,"history":true}
 {"cmd":"pane_snapshot","pane":1}
+{"cmd":"pane_record_start","pane":1,"max_s":30}
+{"cmd":"pane_record_stop","pane":1}
 {"cmd":"wait","pane":1,"pattern":"^done$","timeout_ms":1000}
 {"cmd":"capture_start","pane":1}
 {"cmd":"bug_start"}

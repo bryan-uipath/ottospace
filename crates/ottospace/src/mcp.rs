@@ -31,7 +31,7 @@ struct Tool {
 const PANE: (&str, &str, &str, bool) = ("pane", "integer", "", true);
 const REF: (&str, &str, &str, bool) = ("ref", "integer", "", true);
 
-const TOOLS: [Tool; 30] = [
+const TOOLS: [Tool; 32] = [
     Tool {
         name: "city_focus",
         about: "Frame a city after Allow local tour.",
@@ -160,6 +160,21 @@ const TOOLS: [Tool; 30] = [
         about: "Image of a pane of yours: a terminal, or an app/web pane at See+. Untrusted.",
         cmd: Some("pane_snapshot"),
         args: &[("pane", "integer", "default: focused", false)],
+    },
+    Tool {
+        name: "pane_record_start",
+        about: "Record a terminal of yours to an mp4 (one at a time, marked REC for the user). Stop it with pane_record_stop.",
+        cmd: Some("pane_record_start"),
+        args: &[
+            ("pane", "integer", "default: focused", false),
+            ("max_s", "integer", "cap, default 60, max 300", false),
+        ],
+    },
+    Tool {
+        name: "pane_record_stop",
+        about: "Stop your recording: its mp4's path (untrusted). After the cap or the user's stop, the same reply.",
+        cmd: Some("pane_record_stop"),
+        args: &[("pane", "integer", "default: yours", false)],
     },
     Tool {
         name: "wait",
@@ -371,7 +386,7 @@ fn tools() -> Vec<Value> {
             "description": tool.about,
             "inputSchema": { "type": "object", "properties": properties, "required": required, "additionalProperties": false },
             // A proposal, a pane opened, a task filed, a handoff saved or evidence kept: no read, the user sees it.
-            "annotations": { "readOnlyHint": !tool.cmd.is_some_and(|cmd| matches!(cmd, "settings_propose" | "open_file" | "task_new" | "task_rename" | "task_handoff" | "task_evidence" | "task_decision" | "pane_focus") || ottospace_core::agents::MCP_ACTS.contains(&cmd)) },
+            "annotations": { "readOnlyHint": !tool.cmd.is_some_and(|cmd| matches!(cmd, "settings_propose" | "open_file" | "task_new" | "task_rename" | "task_handoff" | "task_evidence" | "task_decision" | "pane_focus" | "pane_record_start" | "pane_record_stop") || ottospace_core::agents::MCP_ACTS.contains(&cmd)) },
         })
     };
     TOOLS.iter().map(tool).collect()

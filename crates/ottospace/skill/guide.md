@@ -802,6 +802,8 @@ Reading a terminal pane:
 ottospace ctl '{"cmd":"capture","pane":3}'
 ottospace ctl '{"cmd":"capture","pane":3,"history":true}'
 ottospace ctl '{"cmd":"pane_snapshot","pane":3}'
+ottospace ctl '{"cmd":"pane_record_start","pane":3,"max_s":30}'
+ottospace ctl '{"cmd":"pane_record_stop"}'
 ottospace ctl '{"cmd":"wait","pane":3,"pattern":"^done-7f3a$"}'
 ottospace ctl '{"cmd":"wait","pane":3,"pattern":"^done-7f3a-[0-9]+$","timeout_ms":60000}'
 ```
@@ -815,6 +817,13 @@ app or web pane as `app_look` gives it, at See or more. It replies
 `{"ok":true,"pane":3,"task":7,"captured":{"untrusted":true,"warning":"..","path":"/…/look-1.png"}}`:
 a PNG at most 1600 pixels on its long side, readable by the user alone, gone once the pane leaves
 your workspace. Copy it elsewhere to keep it. Only a task's agent (its pass) takes one.
+`pane_record_start` films a terminal of your task's workspace to an mp4, from its rows as
+`pane_snapshot` draws them (15 frames a second at most), until `pane_record_stop`, the cap
+(`max_s`, default 60, at most 300), the user's ■ on the pane's REC mark, or the pane leaving your
+workspace. One recording a task. Start replies `{"ok":true,"pane":3,"task":7,"until":..,"path":".."}`;
+stop replies when the file is written, `{"ok":true,"pane":3,"task":7,"why":"agent","captured":{"untrusted":true,
+"warning":"..","path":"/…/record-1.mp4","ms":..,"frames":..}}` (`why`: `agent`, `user`, `cap`, `gone`),
+and after it ended by itself, the same reply again. Its file is kept as a `pane_snapshot`'s is.
 `wait` replies `{"ok":true,"pane":3,"line":".."}` with the first line that matches the regular
 expression `pattern`, and fails after `timeout_ms` (default 10000, at most 600000) or if the pane
 closes. Each line is matched alone, so `^` and `$` are the ends of a line and a pattern cannot
@@ -1039,11 +1048,11 @@ and `about` (the user's words on its logins). The user sets them; a profile they
 is in no reply, nor its panes' `profile`.
 
 `ottospace mcp` is the same as an MCP server (stdio), for an agent's CLI: tools `workspace`,
-`app_read`, `app_look` and `pane_snapshot` (the picture itself), `capture`, `wait`, `task_brief`, `tasks` (`task_list`, cut to where each task is),
+`app_read`, `app_look` and `pane_snapshot` (the picture itself), `pane_record_start` and `pane_record_stop`, `capture`, `wait`, `task_brief`, `tasks` (`task_list`, cut to where each task is),
 `calendar`, `task_new` (`line`, `body`; never `open`: a captured task, its agent not started) and
 `task_evidence` (`path`, `kind`, `summary`, `subject`, `role`, `text`; no `id`: your own task's), each one request on
 the socket on the same terms, with the same pass, and `guide` (a part of this guide, from the
-server's own copy). Read only but `task_new` and `task_evidence`.
+server's own copy). Read only but `task_new`, `task_evidence` and the recording's two.
 
 Captures and briefs:
 

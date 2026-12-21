@@ -1164,7 +1164,22 @@ impl Screen {
     /// The rows as a picture of a pane `size` points large, `scale` pixels a point: a PNG.
     /// Plain data in and out: for a thread of its own.
     pub fn picture(&self, size: [f64; 2], cell: [f64; 2], scale: f64) -> Option<Vec<u8>> {
-        use ottospace_mac::image::{Grid, Run, grid_png};
+        self.with_grid(size, cell, scale, ottospace_mac::image::grid_png)
+    }
+
+    /// The rows as a video's frame (`pane_record`): RGBA on a canvas of `canvas` pixels.
+    pub fn frame(&self, size: [f64; 2], cell: [f64; 2], scale: f64, canvas: (usize, usize)) -> Option<Vec<u8>> {
+        self.with_grid(size, cell, scale, |grid| ottospace_mac::image::grid_rgba(grid, canvas))
+    }
+
+    fn with_grid<T>(
+        &self,
+        size: [f64; 2],
+        cell: [f64; 2],
+        scale: f64,
+        draw: impl FnOnce(&ottospace_mac::image::Grid) -> Option<T>,
+    ) -> Option<T> {
+        use ottospace_mac::image::{Grid, Run};
         // The picture counts a cell a character: a gap before a span is spaces, a wide character
         // has a space after it, and zero-width characters are left out.
         let runs = |row: &Vec<Span>| {
@@ -1187,7 +1202,7 @@ impl Screen {
         let rows: Vec<Vec<Run>> = self.rows.iter().map(runs).collect();
         let font = terminal_font();
         let (font_size, background) = (f64::from(font.font_size), palette::BACKGROUND);
-        grid_png(&Grid { rows: &rows, size, cell, font: &font.font, font_size, background, scale })
+        draw(&Grid { rows: &rows, size, cell, font: &font.font, font_size, background, scale })
     }
 }
 
