@@ -41,7 +41,6 @@ pub enum Feature {
     Awake,
     CookieImport,
     Ask,
-    History,
     Curtain,
     NativeEditing,
     WebDevtools,
@@ -50,7 +49,7 @@ pub enum Feature {
 }
 
 /// Every flag, in the order the docs and the palette list them.
-pub const ALL: [Feature; 18] = [
+pub const ALL: [Feature; 17] = [
     Feature::PlaceBox,
     Feature::TaskNames,
     Feature::PaneTabs,
@@ -63,7 +62,6 @@ pub const ALL: [Feature; 18] = [
     Feature::Awake,
     Feature::CookieImport,
     Feature::Ask,
-    Feature::History,
     Feature::Curtain,
     Feature::NativeEditing,
     Feature::WebDevtools,
@@ -106,6 +104,7 @@ pub const RETIRED: &[&str] = &[
     "parakeet",
     "agents",
     "later",
+    "history",
 ];
 
 /// Flags of removed features: a setting of one is ignored, never said. e.g. `apps_section`.
@@ -130,7 +129,6 @@ impl Feature {
             Feature::Awake => "awake",
             Feature::CookieImport => "cookie_import",
             Feature::Ask => "ask",
-            Feature::History => "history",
             Feature::NativeEditing => "native_editing",
             Feature::WebDevtools => "web_devtools",
             Feature::Curtain => "curtain",
@@ -157,7 +155,6 @@ impl Feature {
             | Feature::PaneTabs
             | Feature::TaskSummaries
             | Feature::SuggestedReply
-            | Feature::History
             | Feature::Curtain => Stage::Preview,
         }
     }
@@ -182,7 +179,6 @@ impl Feature {
             Feature::Awake => "Stay awake",
             Feature::CookieImport => "Import sign-ins from Chrome",
             Feature::Ask => "Ask: quick asks from any app",
-            Feature::History => "History",
             Feature::NativeEditing => "Native editing",
             Feature::WebDevtools => "Web DevTools for agents",
             Feature::Curtain => "The Curtain",
@@ -247,9 +243,6 @@ impl Feature {
             Feature::Editor => {
                 "File viewers of code and text are editable: click, drag, shift-click or double-click selects, arrows move (with Option by words, with Command to the line's or the file's ends; Shift extends), typing inserts, Command-Z undoes, Command-S saves; a dot in the title marks unsaved changes, and a change on disk under them asks (design: docs/ai/editor/plan.md)"
             }
-            Feature::History => {
-                "The past Claude Code and Codex sessions of your listed repositories on the left rail, newest first; a row shows its transcript, read-only (design: docs/ai/history.md)"
-            }
             Feature::Workers => {
                 "Other machines paired with this Mac run its tasks; a %name tag picks one. Unfinished: no link, pairing or Workers tool yet (design: docs/ai/remote-workers/plan.md)"
             }
@@ -275,7 +268,6 @@ impl Feature {
             Feature::Awake => "feature off: awake",
             Feature::CookieImport => "feature off: cookie_import",
             Feature::Ask => "feature off: ask",
-            Feature::History => "feature off: history",
             Feature::NativeEditing => "feature off: native_editing",
             Feature::WebDevtools => "feature off: web_devtools",
             Feature::Curtain => "feature off: curtain",
@@ -420,7 +412,7 @@ mod tests {
         );
         assert_eq!(
             Features::from_settings(&set(&[("place_box", false), ("pane_tabs", false)])).0,
-            [Feature::TaskNames, Feature::TaskSummaries, Feature::SuggestedReply, Feature::History, Feature::Curtain]
+            [Feature::TaskNames, Feature::TaskSummaries, Feature::SuggestedReply, Feature::Curtain]
         );
         assert_eq!(
             Features::all().with(Feature::PlaceBox, false),
@@ -436,7 +428,6 @@ mod tests {
                 Feature::Awake,
                 Feature::CookieImport,
                 Feature::Ask,
-                Feature::History,
                 Feature::Curtain,
                 Feature::NativeEditing,
                 Feature::WebDevtools,
@@ -458,7 +449,6 @@ mod tests {
                 .with(Feature::Awake, true)
                 .with(Feature::CookieImport, true)
                 .with(Feature::Ask, true)
-                .with(Feature::History, true)
                 .with(Feature::Curtain, true)
                 .with(Feature::NativeEditing, true)
                 .with(Feature::WebDevtools, true)
@@ -466,7 +456,7 @@ mod tests {
                 .with(Feature::Workers, true),
             Features::all()
         );
-        let list = " workers,editor,web_devtools,native_editing,curtain,history,ask,cookie_import,awake,desktop_tools,remote,whisper,side_questions,suggested_reply,task_summaries,pane_tabs,task_names,place_box ";
+        let list = " workers,editor,web_devtools,native_editing,curtain,ask,cookie_import,awake,desktop_tools,remote,whisper,side_questions,suggested_reply,task_summaries,pane_tabs,task_names,place_box ";
         assert_eq!(Features::parse_list(list).unwrap(), Features::all());
         assert_eq!(Features::parse_list("").unwrap(), Features(Vec::new()));
         assert_eq!(Features::parse_list("code_city,routines,place_box").unwrap(), Features(vec![Feature::PlaceBox]));
@@ -516,7 +506,6 @@ mod tests {
                     ("awake", false),
                     ("cookie_import", false),
                     ("ask", false),
-                    ("history", true),
                     ("curtain", true),
                     ("native_editing", false),
                     ("web_devtools", false),
@@ -546,7 +535,7 @@ mod tests {
         assert_eq!(wrong("place_box", &yes), None);
         assert_eq!(
             wrong("bookmarks", &yes).unwrap(),
-            "\"bookmarks\" is not a feature: the features are place_box, task_names, pane_tabs, task_summaries, suggested_reply, side_questions, whisper, remote, desktop_tools, awake, cookie_import, ask, history, curtain, native_editing, web_devtools, editor, workers"
+            "\"bookmarks\" is not a feature: the features are place_box, task_names, pane_tabs, task_summaries, suggested_reply, side_questions, whisper, remote, desktop_tools, awake, cookie_import, ask, curtain, native_editing, web_devtools, editor, workers"
         );
         assert_eq!(wrong("place_box", &serde_json::json!("on")).unwrap(), "\"place_box\" must be true or false");
         assert!(retired("tabs", &["tabs"]).unwrap().contains("stable now") && retired("routines", RETIRED).is_some());

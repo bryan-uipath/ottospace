@@ -740,22 +740,6 @@ pub enum Section {
 }
 
 impl Section {
-    /// The flag the section is behind, if any.
-    pub fn feature(self) -> Option<Feature> {
-        match self {
-            Section::History => Some(Feature::History),
-            Section::Agents
-            | Section::Projects
-            | Section::Marks
-            | Section::Tasks
-            | Section::Repos
-            | Section::Calendar
-            | Section::Routines
-            | Section::Skills
-            | Section::Changes => None,
-        }
-    }
-
     /// Its name in the state: `skills`.
     pub fn name(self) -> &'static str {
         match self {
@@ -4523,9 +4507,6 @@ impl Action {
             | Action::CookieImportFailed { .. }
             | Action::CookieImportClose => Some(Feature::CookieImport),
             Action::PaneTabNew | Action::PaneTabStep { .. } | Action::PaneTabAt { .. } => Some(Feature::PaneTabs),
-            Action::ToggleSection { section: Section::History }
-            | Action::HistoryOpen { .. }
-            | Action::HistoryUsage { .. } => Some(Feature::History),
             Action::ViewerText { .. }
             | Action::ViewerPoint { .. }
             | Action::ViewerInput { .. }
@@ -4544,6 +4525,8 @@ impl Action {
             Action::TaskSummarized { .. } | Action::Brief { .. } => Some(Feature::TaskSummaries),
             // Every pane's window going, a slot's or not: of no flag. Nor a new window's offer.
             Action::AgentDraft { .. }
+            | Action::HistoryOpen { .. }
+            | Action::HistoryUsage { .. }
             | Action::AgentOpen { .. }
             | Action::AgentFold { .. }
             | Action::WindowGone { .. }
@@ -4592,18 +4575,7 @@ impl Action {
             | Action::Titles { .. }
             | Action::Fill { .. }
             | Action::Unfilled { .. } => None,
-            Action::ToggleSection {
-                section:
-                    Section::Agents
-                    | Section::Projects
-                    | Section::Marks
-                    | Section::Tasks
-                    | Section::Repos
-                    | Section::Calendar
-                    | Section::Routines
-                    | Section::Skills
-                    | Section::Changes,
-            }
+            Action::ToggleSection { .. }
             | Action::SkillGroupFold { .. }
             | Action::ChangesBase { .. }
             | Action::ChangesPr { .. }
@@ -13061,10 +13033,8 @@ impl Model {
         Some(id)
     }
 
-    /// The left rail's sections, as drawn: Calendar only while a calendar feed is set, and one
-    /// behind a flag only while it is on.
+    /// The left rail's sections, as drawn: Calendar only while a calendar feed is set.
     pub fn sections(&self) -> Vec<Section> {
-        let flagged = |s: &Section| s.feature().is_none_or(|feature| self.features.on(feature));
         let set = |s: &Section| match s {
             Section::Calendar => self.calendar.on,
             Section::Projects => self.projects.on,
@@ -13073,7 +13043,7 @@ impl Model {
             Section::History => self.history.on,
             _ => true,
         };
-        zones::SECTIONS.into_iter().filter(|s| set(s) && flagged(s)).collect()
+        zones::SECTIONS.into_iter().filter(set).collect()
     }
 
     /// Run now: the routine's run filed as a task (its name the title, its instructions the body,

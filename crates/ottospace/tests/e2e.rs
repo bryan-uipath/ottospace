@@ -18,7 +18,6 @@ const TIMEOUT: Duration = Duration::from_secs(40);
 /// The flags a test that needs a feature behind one names: off by default, as for the user.
 const SIDE_QUESTIONS: (&str, &str) = ("OTTOSPACE_FEATURES", "side_questions");
 const AWAKE: (&str, &str) = ("OTTOSPACE_FEATURES", "awake");
-const HISTORY: (&str, &str) = ("OTTOSPACE_FEATURES", "history");
 const CURTAIN: (&str, &str) = ("OTTOSPACE_FEATURES", "curtain");
 const DESKTOP_TOOLS: (&str, &str) = ("OTTOSPACE_FEATURES", "desktop_tools");
 
@@ -30925,7 +30924,7 @@ fn the_history_section_lists_a_repositorys_past_sessions_newest_first() {
     let settings = json!({"repos": [app], "sessions": true, "session_dirs": dirs, "restore_layout": false});
     std::fs::write(home.join("settings.json"), settings.to_string()).unwrap();
     // No slide: the rows are read where they come to rest.
-    let otto = Otto::launch_with("history-1", &[("OTTOSPACE_HOME", home.to_str().unwrap()), HISTORY, OVERLAYS[0]]);
+    let otto = Otto::launch_with("history-1", &[("OTTOSPACE_HOME", home.to_str().unwrap()), OVERLAYS[0]]);
 
     // On, nothing read before the section opens.
     assert_eq!(otto.call(json!({"cmd": "state"}))["history_bar"], json!({"on": true, "rows": []}));
@@ -30974,15 +30973,9 @@ fn the_history_section_lists_a_repositorys_past_sessions_newest_first() {
         o.call(json!({"cmd": "state"}))["history_usage"].is_null().then_some(())
     });
     drop(otto);
-
-    // The flag off: no cell, and the section answers so.
-    let otto = Otto::launch_with("history-2", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
-    let reply = otto.raw(&json!({"cmd": "section", "section": "history"}).to_string());
-    assert!(reply.to_string().contains("feature off: history"), "{reply}");
-    drop(otto);
     // Sessions off: none read, no cell.
     std::fs::write(home.join("settings.json"), json!({"repos": [app], "sessions": false}).to_string()).unwrap();
-    let otto = Otto::launch_with("history-3", &[("OTTOSPACE_HOME", home.to_str().unwrap()), HISTORY]);
+    let otto = Otto::launch_with("history-3", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
     assert_eq!(otto.call(json!({"cmd": "state"}))["history_bar"], json!({"on": false, "rows": []}));
     drop(otto);
     let _ = std::fs::remove_dir_all(&home);

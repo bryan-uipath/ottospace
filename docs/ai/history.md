@@ -10,7 +10,7 @@ gpt-6.3-astra, then cross-checked against the code.
 
 | Question | Decision |
 |---|---|
-| Where | A foot tool of the left rail, `Section::History`, behind the `history` flag. Not a place of work: it never interrupts, badges or joins ⌘J |
+| Where | A foot tool of the left rail, `Section::History` (the `history` flag until 2026-12-20). Not a place of work: it never interrupts, badges or joins ⌘J |
 | Not Elsewhere | Elsewhere (Tasks) is what's next: unadopted, recent, at most 200, a resume. History is everything of the listed repositories, task-owned too, inspect only. They coexist |
 | Not cc-inspect | No web app: the lite build has no Chromium, and words would leave the process behind a listener |
 | Which sessions | Of the listed repositories and their worktrees, Claude Code and Codex alike, newest first, at most 500. Hidden ones stay hidden. All of `~/.claude/projects`: later, opt-in |

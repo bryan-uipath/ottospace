@@ -223,7 +223,6 @@ export type Feature =
   | "side_questions"
   | "whisper"
   | "cookie_import"
-  | "history"
   | "curtain"
   | "desktop_tools"
   | "editor"
@@ -1413,7 +1412,7 @@ export interface SkillRow {
 }
 
 export interface HistoryBar {
-  /** Sessions are read and the `history` flag is on. */
+  /** Sessions are read. */
   on: boolean;
   /** The listed repositories' past sessions, newest first. Never a title, model or path. */
   rows: HistoryRow[];
