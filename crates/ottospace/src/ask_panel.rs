@@ -44,6 +44,22 @@ pub(crate) struct AskPanel {
     take: bool,
     /// ↵ (true) or Esc pressed in the panel, for the next tick: dispatched from the main window.
     pressed: Option<bool>,
+    /// What the card's page was sent (the web build, `chat_page::ask_slip`); where it drew, kept until
+    /// the push they measured is painted; its paints seen.
+    pub(crate) page: std::cell::RefCell<crate::chat_page::Sent>,
+    pub(crate) rects_due: Option<(u64, Vec<(String, [f32; 4])>)>,
+    pub(crate) seq: u64,
+    /// Each push's step since the drawn rects' (its serial: where the step changed), and the step of
+    /// the rects drawn: the step a test reads is the one painted.
+    pub(crate) steps: std::cell::RefCell<Vec<(u64, Option<&'static str>)>>,
+    pub(crate) step_drawn: Option<&'static str>,
+}
+
+impl AskPanel {
+    /// The panel's window, while open.
+    pub(crate) fn panel_handle(&self) -> Option<gpui::AnyWindowHandle> {
+        self.panel.handle()
+    }
 }
 
 fn test_run() -> bool {
@@ -61,13 +77,8 @@ impl Workspace {
         let body = match step {
             Step::Listening => {
                 let on = self.model.dictation.as_ref()?;
-                let closing = on.press == Press::Closing;
                 let row = self.dictate_listening_row(on);
-                // ↵ and Esc reach it in ottospace's window, or while its panel holds the keyboard.
-                let hint =
-                    if self.ask.away && self.ask.held.is_none() { "⌘⌘ ask" } else { "↵ send · esc cancel" };
-                let hint = (!closing).then(|| muted(hint.into()));
-                div().flex().flex_col().gap_1().child(row).children(hint)
+                div().flex().flex_col().gap_1().child(row).children(self.ask_hint().map(muted))
             }
             // One line, out of the way: what it does, for how long, the words it has.
             Step::Asking { words, secs, said } => {
@@ -101,17 +112,8 @@ impl Workspace {
             Step::Proposal { words, decision } => {
                 let shown = self.model.remote_say_shown(decision, USER);
                 let (what, action) = self.model.ask_proposal_what(decision);
-                let (what, key) = match action {
-                    "message" => (format!("{what}?"), "send"),
-                    "new_task" => (format!("{what}?"), "file"),
-                    "snooze" => (format!("{what}?"), "snooze"),
-                    _ => (what, "do it"),
-                };
-                let keys = if self.ask.away {
-                    format!("⌘↵ {key} · ⌘⌘ say again")
-                } else {
-                    format!("↵ {key} · esc drop")
-                };
+                let what = if matches!(action, "message" | "new_task" | "snooze") { format!("{what}?") } else { what };
+                let keys = self.ask_hint().unwrap_or_default();
                 // A long one scrolls: the card stays on the display.
                 let quoted = div()
                     .id("ask-quoted")
@@ -140,6 +142,33 @@ impl Workspace {
         };
         let card = div().relative().w(px(WIDTH)).p_3().rounded_md().bg(rgb(theme::RAISED));
         Some(card.border_1().border_color(rgb(theme::BORDER_STRONG)).child(mark(marks, Mark::AskPanel)).child(body))
+    }
+
+    /// The keys the card says it takes now: ↵ and Esc in ottospace or while its panel holds the
+    /// keyboard, ⌘↵ and ⌘⌘ from another app. None while it waits, finishes or shows a line.
+    pub(crate) fn ask_hint(&self) -> Option<String> {
+        match self.model.ask_step()? {
+            Step::Listening => {
+                let closing = self.model.dictation.as_ref().is_some_and(|on| on.press == Press::Closing);
+                let hint =
+                    if self.ask.away && self.ask.held.is_none() { "⌘⌘ ask" } else { "↵ send · esc cancel" };
+                (!closing).then(|| hint.into())
+            }
+            Step::Proposal { decision, .. } => {
+                let key = match self.model.ask_proposal_what(decision).1 {
+                    "message" => "send",
+                    "new_task" => "file",
+                    "snooze" => "snooze",
+                    _ => "do it",
+                };
+                Some(if self.ask.away {
+                    format!("⌘↵ {key} · ⌘⌘ say again")
+                } else {
+                    format!("↵ {key} · esc drop")
+                })
+            }
+            Step::Asking { .. } | Step::Outcome { .. } => None,
+        }
     }
 
     /// A moved ask's task, in its conversation's place (`Model::ask_preamble`): the words, the
@@ -181,17 +210,27 @@ impl Workspace {
         if !test_run() {
             return None;
         }
-        let card = self.ask_panel_card(&self.marks, cx)?;
+        let at = div().absolute().top(px(48.)).left_0().right_0().flex().justify_center();
+        // The page's slip, once it painted the card (the web build); else the native card.
+        if let Some(page) = self.ask_page_card(&self.marks, cx) {
+            return Some(at.child(page));
+        }
+        let card = self.ask_panel_card(&self.marks, cx)?.children(self.ask_page_unseen());
         // The pill takes no clicks: the workspace under it goes on taking them.
         let pill = matches!(self.model.ask_step(), Some(Step::Asking { .. }));
         let card = if pill { card } else { card.occlude() };
-        Some(div().absolute().top(px(48.)).left_0().right_0().flex().justify_center().child(card))
+        Some(at.child(card))
     }
 
     fn draw_ask_panel(&mut self, _: usize, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let marks = self.ask.panel.marks.clone();
         marks.borrow_mut().clear();
-        self.ask_panel_card(&marks, cx).map_or_else(|| div().into_any_element(), IntoElement::into_any_element)
+        if let Some(page) = self.ask_page_card(&marks, cx) {
+            return page;
+        }
+        let unseen = self.ask_page_unseen();
+        let card = self.ask_panel_card(&marks, cx).map(|card| card.children(unseen));
+        card.map_or_else(|| div().into_any_element(), IntoElement::into_any_element)
     }
 
     /// Each tick: the keyboard taken while Ask listens from another app, and given back after;
@@ -245,6 +284,7 @@ impl Workspace {
         if hotkey::take_ask_send() {
             self.dispatch(Action::AskBarKey { enter: true, chord: true }, Origin::User, window, cx);
         }
+        self.ask_page_sync();
         if test_run() {
             return;
         }
@@ -259,14 +299,20 @@ impl Workspace {
         }
         let height = self.ask.panel.marks.borrow().get(&Mark::AskPanel).map_or(REST, |b| f32::from(b.size.height));
         let pill = matches!(self.model.ask_step(), Some(Step::Asking { .. }));
+        // The page's slip: its box's size, as it painted it.
+        let page = self.ask_page_box();
+        let (w, height) = page.map_or((if pill { PILL } else { WIDTH }, height), |[_, _, w, h]| (w, h));
         let want = self.ask.display.filter(|_| open).map(|d| {
-            let w = f64::from(if pill { PILL } else { WIDTH });
+            let w = f64::from(w);
             Frame::new(d.x + (d.w - w) / 2., d.y + d.h * DOWN, w, f64::from(height))
         });
         // The meter moves while it listens: drawn each tick then.
         let listening = self.model.dictation.as_ref().is_some_and(|on| on.target == Target::Ask);
-        let drawn =
-            if open && !listening { format!("{:?}{}", self.model.ask_step(), self.ask.away) } else { String::new() };
+        let drawn = if open && !listening {
+            format!("{:?}{}{page:?}", self.model.ask_step(), self.ask.away)
+        } else {
+            String::new()
+        };
         let redraw = listening || drawn != self.ask.drawn;
         self.ask.drawn = drawn;
         let slot: float_panel::Slot = |ws, _| &mut ws.ask.panel;
@@ -312,6 +358,10 @@ impl Workspace {
         self.model.ask_bar().filter(|_| test_run())?;
         let marks = self.marks.borrow();
         let (panel, close) = (marks.get(&Mark::AskPanel).copied(), marks.get(&Mark::AskPillClose).copied());
-        Some(serde_json::json!({ "panel": panel.map(crate::rect), "close": close.map(crate::rect) }))
+        let slip = self.ask_page_rects();
+        // The page's ×, while it draws the card.
+        let close =
+            if slip["shown"] == true { slip["close"].clone() } else { serde_json::json!(close.map(crate::rect)) };
+        Some(serde_json::json!({ "panel": panel.map(crate::rect), "close": close, "slip": slip }))
     }
 }

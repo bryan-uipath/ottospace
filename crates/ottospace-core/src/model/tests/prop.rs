@@ -2566,10 +2566,15 @@ const MAKERS: &[Make] = &[
     |_| Action::RowMenuClose,
     |_| Action::WorkbookUndo,
     |g| Action::SetAgents {
-        claude: g.names(AGENTS, 2),
-        codex: Vec::new(),
+        claude: g.rng.coin().then(|| g.names(AGENTS, 2)),
+        codex: Some(Vec::new()),
         default: g.rng.coin().then(|| g.name(AGENTS)),
         shows: g.rng.pick(&[View::Native, View::Native, View::Terminal]),
+    },
+    |g| Action::RecheckModels { told: g.rng.coin() },
+    |g| Action::ModelsRead {
+        asked: if g.rng.one_in(4) { 0 } else { g.m.models_asked },
+        models: vec![(RunnerId::Claude, g.names(AGENTS, 3)), (RunnerId::Codex, Vec::new())],
     },
     |g| {
         // Mostly the conversation on show, so its cards and turns come and go.
@@ -2990,6 +2995,11 @@ const MAKERS: &[Make] = &[
     },
     |_| Action::AskBarConfirm,
     |g| Action::AskBarKey { enter: g.rng.coin(), chord: g.rng.coin() },
+    |g| {
+        // Mostly the card's own ask, so its Send and Drop run.
+        let ask = g.m.ask_bar().map(|bar| bar.id).filter(|_| g.rng.below(4) > 0);
+        Action::AskBarAnswer { ask: ask.unwrap_or_else(|| g.rng.below(4) as u64), send: g.rng.coin() }
+    },
     |g| {
         // Mostly a moved ask's task with a proposal.
         let proposed = g.m.dispatches.iter().filter(|d| d.proposal.is_some()).map(|d| d.task).last();
@@ -3830,6 +3840,14 @@ fn check_briefs(m: &Model) -> Result<(), String> {
     Ok(())
 }
 
+/// Each runner's models are the settings', else its CLI's (never empty), else its own.
+fn check_models(m: &Model) -> Result<(), String> {
+    ensure!(m.models_found.values().all(|ids| !ids.is_empty()), "an empty list kept: {:?}", m.models_found);
+    let want = agents::Models::with(Some(&m.models_named), &m.models_found);
+    ensure!(m.models == want, "models {:?}, not {want:?}", m.models);
+    Ok(())
+}
+
 /// The selection history names the tab on show.
 fn check_selected(m: &Model) -> Result<(), String> {
     let main = m.tabs[m.active].id;
@@ -4229,6 +4247,7 @@ fn check(m: &Model) -> Result<(), String> {
     check_ax_mode(m)?;
     check_comment(m)?;
     check_briefs(m)?;
+    check_models(m)?;
     check_decisions(m)?;
     check_focus(m)?;
     check_filed(m)?;
@@ -4924,6 +4943,8 @@ fn check(m: &Model) -> Result<(), String> {
             "mark" | "workbook" | "tab" => marks::MAX_NAME,
             "worktree" => crate::repos::MAX_BRANCH,
             "note" => capture::MAX_NOTE,
+            // Whole: a window's title or a kept pattern (`slot_dialog_open`).
+            "slot" => usize::MAX,
             _ => MAX_FILTER,
         };
         let text = field.text();
@@ -6268,7 +6289,8 @@ impl Run {
         // Of a feature off, a device's or worker's action from anyone else, or one it may not send: no move at all.
         let foreign =
             crate::model::remote::refusal(&action, origin).or(crate::workers::refusal(&action, origin)).is_some();
-        let gated = (m.disabled(&action).is_some() || foreign).then(|| format!("{m:?}"));
+        // Off: a feature's, or the briefer's setting's (`briefing_allows`): the action changes nothing.
+        let gated = (m.disabled(&action).is_some() || !m.briefing_allows(&action) || foreign).then(|| format!("{m:?}"));
         let listed_flags: Vec<(Feature, bool)> =
             m.palette.iter().flat_map(|p| p.feature_matches()).map(|c| (c.feature, c.on)).collect();
         let key_use = m.key_use.clone();
@@ -6377,7 +6399,9 @@ impl Run {
             Action::AskBarRouted { answer: Ok(answer), .. } if origin == Origin::System => {
                 matches!(Routed::parse(answer), Routed::Message { task, .. } if task == t)
             }
-            Action::AskBarConfirm | Action::AskBarKey { enter: true, .. } if origin == Origin::User => {
+            Action::AskBarConfirm | Action::AskBarKey { enter: true, .. } | Action::AskBarAnswer { send: true, .. }
+                if origin == Origin::User =>
+            {
                 matches!(&ask_proposal_before, Some(Routed::Message { task, .. }) if *task == t)
             }
             // Send on a moved ask's proposal, in its task.
@@ -6960,7 +6984,12 @@ impl Run {
         // their undo of its dismissal) puts a task in a workspace that has one.
         if origin != Origin::User && !matches!(action, Action::RestoreLayout { .. }) {
             let on_row = |of: &Owner| m.spaces().iter().any(|space| space.of == *of);
-            for (was, id) in fronts_before.iter().filter(|(_, id)| m.tasks.live(*id).is_some()) {
+            // A routine run its own `normal` verdict made done is set aside, as Done does (`verdict_done`).
+            let verdict_done = |id: TaskId| {
+                matches!(action, Action::RoutineVerdict { task, .. } if task == id)
+                    && m.tasks.get(id).is_some_and(|t| t.state == State::Done)
+            };
+            for (was, id) in fronts_before.iter().filter(|(_, id)| m.tasks.live(*id).is_some() && !verdict_done(*id)) {
                 // The space it was in front of, or the one that space became (its own task gone).
                 let of = if on_row(was) { was.clone() } else { m.task_space(*id) };
                 let front = m.front(&of);
@@ -8106,6 +8135,7 @@ impl Run {
                             action,
                             Action::AskBarConfirm
                                 | Action::AskBarKey { enter: true, .. }
+                                | Action::AskBarAnswer { send: true, .. }
                                 | Action::AskTaskAnswer { send: true, .. }
                         );
                     ensure!(answered || confirmed, "{origin:?}'s {action:?} filed a task from Ask")
@@ -8241,6 +8271,7 @@ impl Run {
                             Action::AskBarRouted { .. }
                                 | Action::AskBarConfirm
                                 | Action::AskBarKey { enter: true, .. }
+                                | Action::AskBarAnswer { send: true, .. }
                                 | Action::AskTaskAnswer { send: true, .. }
                         );
                     ensure!(
@@ -8248,6 +8279,13 @@ impl Run {
                         "{origin:?} read {runner} {id}: no resume waits on it"
                     );
                 }
+                // Asked by a recheck alone, of every runner.
+                Effect::ReadModels { asked, runners } => ensure!(
+                    matches!(action, Action::RecheckModels { .. })
+                        && runners.len() == RunnerId::ALL.len()
+                        && *asked == m.models_asked,
+                    "{origin:?}'s {action:?} read the models of {runners:?}"
+                ),
                 Effect::StopAgent { task } => {
                     // Or a run's verdict, read by ottospace: it is done (`normal`, or an earlier run's
                     // alert speaks for it); or its `normal` clears an earlier run on its key.
@@ -8764,7 +8802,8 @@ impl Run {
                             ))
                             || answered
                             || cloned
-                            || asked,
+                            || asked
+                            || matches!(action, Action::ModelsRead { .. }),
                         "{origin:?} is told {text:?}"
                     )
                 }
@@ -9598,6 +9637,7 @@ fn code(sent: &Envelope) -> String {
         ("range", "sessions::Range"),
         ("waits_for", "WaitsFor"),
         ("runner", "RunnerId"),
+        ("models", "RunnerId"),
         ("marks", "crate::explorer::Mark"),
         // A conversation's: `TaskStop { id: Task(1) }`.
         ("task", "Subject"),
@@ -10300,6 +10340,35 @@ fn random_actions_keep_the_model_sound_for_long() {
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
 
+/// The briefer's answer while its setting is off changes nothing (`briefing_allows`), so the user's
+/// is no act of theirs: a mark's wait goes on, as under a feature off (seed 44, with Ask's slip maker).
+#[test]
+fn a_briefers_answer_with_briefs_off_leaves_a_marks_wait() {
+    replay(&[
+        Action::SettingsRead { text: r#"{"summarize": {"task_summaries": false}}"#.into(), written: true }.into(),
+        Action::MarkPrefix.into(),
+        Action::TaskSummarized { id: 1000000000, item: 31, answer: Ok("not a brief".into()) }.into(),
+    ])
+    .unwrap();
+}
+
+/// A routine run's `normal` verdict makes it done and sets it aside, as Done does: its workspace's
+/// front goes with it (seed 703, with Ask's slip maker).
+#[test]
+fn a_routine_runs_normal_verdict_sets_it_aside_from_the_front() {
+    let run = r#"[{"id":56,"title":"flicker","state":"needs_you","priority":0,"dismissed":false,"project":null,
+        "repo":null,"agent":null,"paths":[],"resolved":[],"skills":[],"created":null,"session":null,
+        "title_generated":false,"materials":[],"refs":[],"routine":"routine-0"}]"#;
+    replay(&[
+        restore_tasks(run, 100).sent_by(Origin::System),
+        Action::OpenOwned { kind: Kind::Terminal, axis: Axis::Down, beside: None, cwd: None, owner: 56 }
+            .sent_by(Origin::System),
+        Action::RoutineVerdict { task: 56, text: Some(r#"{"level":"normal"}"#.into()), report: None }
+            .sent_by(Origin::System),
+    ])
+    .unwrap();
+}
+
 /// TalkCycle in Decisions, a new empty tab kept in front of the card: the card's pane, stacked
 /// behind, took the focus, a pane in no layout (seed 179, with a limit maker). Its tab in front does.
 #[test]
@@ -10975,8 +11044,8 @@ fn seed_1310_filing_arrives_at_an_empty_place_that_opens_its_box() {
     replay(&[
         Action::OpenCompose { text: "fix zoom >ap".into() }.sent_by(Origin::User),
         Action::SetAgents {
-            claude: vec![],
-            codex: vec![],
+            claude: Some(vec![]),
+            codex: Some(vec![]),
             default: Some(">\u{feff}\0\u{7f}".into()),
             shows: View::Native,
         }
@@ -14642,8 +14711,8 @@ fn seed_1522_the_box_filed_reopens_with_the_line_put_aside() {
         Action::TalkCycle { delta: 1 }.sent_by(Origin::User),
         Action::OpenCompose { text: "P9 x".into() }.sent_by(Origin::Socket),
         Action::SetAgents {
-            claude: vec!["claude".into()],
-            codex: vec![],
+            claude: Some(vec!["claude".into()]),
+            codex: Some(vec![]),
             default: Some("ap1p1".into()),
             shows: View::Terminal,
         }
@@ -15078,6 +15147,45 @@ fn tabs_in_panes_on_moves_the_pinned_transcript_left() {
         Action::TalkToggle.sent_by(Origin::User),
         Action::SidebarPin.sent_by(Origin::User),
         set_features(&["pane_tabs"]).sent_by(Origin::System),
+    ])
+    .unwrap();
+}
+
+/// A slot's dialog by title, its window's title longer than a filter: the check held the field to
+/// one, but its words are the title whole, as a kept pattern is (seed 1426, after `ModelsRead`).
+#[test]
+fn a_slots_words_are_its_windows_title_whole() {
+    let title = "#123".repeat(60);
+    let look = serde_json::json!({"bundle": null, "name": "app", "running": true, "windows": [{"pid": 1, "window": 1,
+        "title": title, "identifier": null, "subrole": "AXDialog", "frame": {"x": 0.0, "y": 0.0, "w": 400.0, "h": 300.0},
+        "sheet": false}], "displays": [{"x": 0.0, "y": 0.0, "w": 1920.0, "h": 1080.0}], "frontmost": null});
+    replay(&[
+        Action::Split { axis: Axis::Right, kind: Kind::Terminal }.sent_by(Origin::User),
+        Action::Open {
+            kind: Kind::App { window: 1, title: "w1".into(), bundle: None, name: "app".into() },
+            axis: Axis::Right,
+            beside: None,
+        }
+        .sent_by(Origin::User),
+        slot_dialog_open(2, &look.to_string()).sent_by(Origin::User),
+        Action::SlotDialogSet { choice: crate::model::slots::Choice::By(crate::model::slots::By::Title) }
+            .sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// A user's place of a window in an unsized rect, while a mark waited: refused, yet the user's move
+/// had ended the wait (seed 1822, after `ModelsRead`). The user's own is a step that does nothing.
+#[test]
+fn a_users_unsized_place_is_a_step_that_does_nothing() {
+    replay(&[
+        Action::MarkPrefix.sent_by(Origin::User),
+        Action::WindowPlace {
+            window: 2,
+            display: Some(0),
+            region: Region::Rect(Frame { x: 0.0, y: 0.0, w: 0.0, h: 480.0 }),
+        }
+        .sent_by(Origin::User),
     ])
     .unwrap();
 }

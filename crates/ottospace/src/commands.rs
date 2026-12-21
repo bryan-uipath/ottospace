@@ -50,7 +50,8 @@ actions!(
         CalendarForward,
         CalendarToday,
         PauseRoutines,
-        DrawCurtain
+        DrawCurtain,
+        RecheckModels
     ]
 );
 
@@ -117,6 +118,7 @@ pub fn action(command: Command) -> Box<dyn gpui::Action> {
         Command::SidebarPin => Box::new(SidebarPin),
         Command::StopAgent => Box::new(StopAgent),
         Command::DialToggle => Box::new(DialToggle),
+        Command::RecheckModels => Box::new(RecheckModels),
         Command::AddToRepos => Box::new(AddToRepos),
         Command::DeleteDoneWorktrees => Box::new(DeleteDoneWorktrees),
         Command::StartFresh => Box::new(StartFresh),
@@ -234,6 +236,9 @@ impl Workspace {
             }))
             .on_action(cx.listener(|this, _: &EditSettings, window, cx| this.edit_settings(window, cx)))
             .on_action(cx.listener(|this, _: &ResetKeyCounts, window, cx| this.reset_key_use(window, cx)))
+            .on_action(cx.listener(|this, _: &RecheckModels, window, cx| {
+                this.dispatch(Action::RecheckModels { told: true }, this.input, window, cx);
+            }))
             .on_action(cx.listener(|this, _: &CalendarBack, window, cx| this.calendar_step(DayStep::Back, window, cx)))
             .on_action(
                 cx.listener(|this, _: &CalendarForward, window, cx| this.calendar_step(DayStep::Forward, window, cx)),

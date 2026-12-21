@@ -30,6 +30,7 @@ use crate::markdown::{self, Block, Span};
 use crate::ui;
 use crate::web::{ChatHost, Pointer};
 
+mod ask_slip;
 mod task_box;
 
 /// The page: its HTML with the mockup's look (`mockup.css`, verbatim), its layout and its script,
@@ -568,6 +569,7 @@ impl Workspace {
             ChatHost::Talk => Some(self.drawer.page.borrow_mut()),
             ChatHost::Pane(pane) => RefMut::filter_map(self.drawer.kept.borrow_mut(), |kept| kept.get_mut(&pane)).ok(),
             ChatHost::Compose => Some(self.drawer.task_box.borrow_mut()),
+            ChatHost::Ask => Some(self.ask.page.borrow_mut()),
         }
     }
 
@@ -704,7 +706,7 @@ impl Workspace {
         match host {
             ChatHost::Talk => self.talk_clear(subject),
             ChatHost::Pane(pane) => self.model.pane_opacity(pane) < 1.,
-            ChatHost::Compose => true,
+            ChatHost::Compose | ChatHost::Ask => true,
         }
     }
 
@@ -714,7 +716,7 @@ impl Workspace {
         let drawn = match host {
             ChatHost::Talk => self.chat_page_heads(subject) && self.chat_page_shown(),
             ChatHost::Pane(_) => self.page_shown(host),
-            ChatHost::Compose => false,
+            ChatHost::Compose | ChatHost::Ask => false,
         };
         if !drawn {
             return None;
@@ -1824,6 +1826,8 @@ impl Workspace {
                     self.dispatch(Action::PrOpen { path, browser }, Origin::User, window, cx);
                 }
             }
+            // Ask's card's alone (`ask_slip`): a conversation's page draws none.
+            Ask::Slip { .. } => {}
             Ask::Dispatch { ask, act } => {
                 let task = self.sent_at(host).and_then(|sent| Some(sent.view.as_ref()?.dispatched.as_ref()?.task));
                 let action = match act {

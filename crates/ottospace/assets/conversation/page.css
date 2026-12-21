@@ -327,3 +327,31 @@ body.still .seal.in { animation: none; }
 #dnote { padding: 8px 12px 0; }
 #dnote .rule.said b { font-weight: 400; color: var(--brand-hi); }
 #dnote .act.undo { text-transform: none; letter-spacing: 0; }
+/* Ask's card (`body.ask`, `Model::ask_slip`): the slip alone on a clear page, at its top, centred.
+   The panel shows its box (`ask-slip`) and nothing round it. Its lines are the preamble's. */
+body:not(.ask) #slip, body.ask .drawer { display: none; }
+body.ask #slip { display: flex; justify-content: center; }
+.slip { margin: 0; width: 520px; }
+.slip .c8-head { padding-bottom: 6px; }
+.slip > .slip-lines { margin: 2px 12px 0; row-gap: 9px; }
+.slip-lines .heard i { font-style: normal; color: var(--subtle); }
+/* A long dictation or answer scrolls in its line: Send and Drop stay on the card. */
+.slip-lines .heard { max-height: 84px; overflow-y: auto; }
+.slip-lines .said { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 168px; overflow-y: auto; }
+.slip .c8-foot { margin-top: 10px; }
+.slip .c8-acts { padding-top: 12px; }
+.slip .c8-more .ib { margin: -2px -4px -2px 0; }
+.dmark { flex: none; width: 18px; height: 18px; border-radius: 5px; display: grid; place-items: center; font: 600 12px/1 var(--mono);
+  color: var(--brand-hi); background: var(--brand-subtle); border: 1px solid rgba(34,211,238,.25); }
+.dmark.rec { color: var(--err); background: rgba(248,113,113,.1); border-color: rgba(248,113,113,.3); font-size: 9px; }
+/* The meter while it listens: five bars, lit as loud. */
+.slip .lvl { display: inline-flex; align-items: flex-end; gap: 1.5px; height: 12px; }
+.slip .lvl i { width: 3px; border-radius: 1px; background: var(--border-2); }
+.slip .lvl i.on { background: var(--err); }
+/* Waiting: one line (`.collapsed`'s row), over nothing. */
+.slip-pill { display: inline-flex; width: 360px; height: 34px; border: 1px solid var(--border-2); border-radius: 999px; background: var(--raised); }
+.slip-pill.wait { border-color: rgba(251,191,36,.45); }
+.slip-pill .collapsed { flex: 1; min-width: 0; padding: 0 8px 0 6px; gap: 8px; font-size: 12px; cursor: default; }
+.slip-pill .dmark { width: 20px; height: 20px; font-size: 11px; border-radius: 50%; }
+.slip-pill .line { flex: none; font-size: 13px; }
+.slip-pill .ib { flex: none; cursor: pointer; }
