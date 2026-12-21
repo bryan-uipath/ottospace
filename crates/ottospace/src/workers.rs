@@ -41,6 +41,8 @@ const NEWS: usize = 256;
 const COMMIT_WAIT: Duration = Duration::from_secs(30);
 /// How often the interfaces' addresses are read again.
 const ADDRESSES_EVERY: Duration = Duration::from_secs(5);
+/// A refused key is asked for again this long after, or at the user's Pair.
+const KEY_RETRY: Duration = Duration::from_secs(10 * 60);
 
 /// What the threads tell the link.
 enum In {
@@ -97,7 +99,10 @@ pub(crate) struct Link {
     conns: HashMap<ConnId, Conn>,
     next: ConnId,
     gate: Gate,
-    keys: Option<Result<Keypair, String>>,
+    /// This Mac's key, loaded at start or on the user's Pair, never on a peer's connection.
+    keys: Option<Keypair>,
+    /// When loading it last failed: tried again on the user's Pair, or after `KEY_RETRY`.
+    key_failed: Option<Instant>,
     book: Option<Book>,
     /// The window the user's code opened, and the connection holding it once one does.
     window: Option<PairingWindow>,
@@ -122,6 +127,7 @@ impl Default for Link {
             // A pinned worker's hello may list 64 aliases: more than a stranger's 4 KiB.
             gate: Gate::new(Limits { handshake_bytes: 64 * 1024, ..Limits::default() }),
             keys: None,
+            key_failed: None,
             book: None,
             window: None,
             held: None,
@@ -130,6 +136,11 @@ impl Default for Link {
             confirmed: None,
         }
     }
+}
+
+/// Whether to load this Mac's key now: not loaded, and the user asked or the last refusal is old.
+fn key_due(loaded: bool, failed: Option<Instant>, asked: bool) -> bool {
+    !loaded && (asked || failed.is_none_or(|at| at.elapsed() >= KEY_RETRY))
 }
 
 /// A worker's id: its key's first bytes, below 2^53 (the SDK's number).
@@ -216,19 +227,28 @@ fn spawn_conn(id: ConnId, stream: &TcpStream, tx: SyncSender<In>) -> std::io::Re
 }
 
 impl Link {
-    /// This Mac's key. A failure (the Keychain's prompt denied) is said, and tried again next time.
-    fn keys(&mut self, home: &std::path::Path) -> Result<Keypair, String> {
-        let got = self.keys.get_or_insert_with(|| keys::load(home)).clone();
-        if got.is_err() {
-            self.keys = None;
+    /// This Mac's key, loaded when due (`key_due`). A failure (the Keychain's prompt denied) is said.
+    fn load_keys(&mut self, home: &std::path::Path, asked: bool) -> Result<(), String> {
+        if !key_due(self.keys.is_some(), self.key_failed, asked) {
+            return match self.keys {
+                Some(_) => Ok(()),
+                None => Err("not loaded".into()),
+            };
         }
-        got
+        let loaded = keys::load(home);
+        self.key_failed = loaded.is_err().then(Instant::now);
+        self.keys = loaded.as_ref().ok().cloned();
+        loaded.map(drop)
     }
 
     /// Whether anything needs the port: a worker paired, or a pairing. A removed one is told when
-    /// it next reaches an open port.
+    /// it next reaches an open port. Without this Mac's key it stays closed.
     fn wanted(&self) -> bool {
-        self.window.is_some() || self.book.as_ref().is_some_and(|b| b.paired.iter().any(|p| !p.revoked))
+        self.keys.is_some() && (self.window.is_some() || self.paired())
+    }
+
+    fn paired(&self) -> bool {
+        self.book.as_ref().is_some_and(|b| b.paired.iter().any(|p| !p.revoked))
     }
 
     /// Where it listens now, for the pane: `192.168.1.20:7879`, loopback last.
@@ -281,12 +301,16 @@ impl Workspace {
             self.workers.book = Some(book);
             self.dispatch(Action::WorkersRestore { workers }, Origin::System, window, cx);
         }
+        // A worker paired: the key now, not on a peer's connection (a stranger's can't prompt).
+        if self.workers.paired() {
+            let _ = self.workers.load_keys(&home, false);
+        }
         self.keep_listening();
         let news: Vec<In> = self.workers.rx.try_iter().collect();
         for news in news {
             match news {
                 In::Accepted(stream, peer) => self.accepted(stream, peer),
-                In::Bytes(conn, bytes) => self.bytes(&home, conn, &bytes, window, cx),
+                In::Bytes(conn, bytes) => self.bytes(conn, &bytes, window, cx),
                 In::Closed(conn) => self.closed(conn, window, cx),
             }
         }
@@ -352,7 +376,7 @@ impl Workspace {
         }
     }
 
-    fn bytes(&mut self, home: &std::path::Path, conn: ConnId, bytes: &[u8], window: &Window, cx: &mut Context<Self>) {
+    fn bytes(&mut self, conn: ConnId, bytes: &[u8], window: &Window, cx: &mut Context<Self>) {
         let now = now_ms();
         let Some(up) = self.workers.conns.get(&conn).map(|c| matches!(c.state, State::Up { .. })) else { return };
         // Pairing past its handshake waits on the users: no longer the gate's.
@@ -370,22 +394,21 @@ impl Workspace {
             if !self.workers.conns.contains_key(&conn) {
                 return;
             }
-            self.frame(home, conn, &frame, window, cx);
+            self.frame(conn, &frame, window, cx);
         }
     }
 
     /// One frame of `conn`, by where it stands.
-    fn frame(&mut self, home: &std::path::Path, conn: ConnId, frame: &[u8], window: &Window, cx: &mut Context<Self>) {
+    fn frame(&mut self, conn: ConnId, frame: &[u8], window: &Window, cx: &mut Context<Self>) {
         let now = now_ms();
         let Some(c) = self.workers.conns.get_mut(&conn) else { return };
         match std::mem::replace(&mut c.state, State::New) {
             State::New => {
-                // No key here (the Keychain refused): not the peer's fault.
-                let (Ok(keys), Some(ephemeral), Some(nonce)) =
-                    (self.workers.keys(home), keys::random(), keys::random())
+                // The listener is closed without a key; the key is never loaded here.
+                let (Some(keys), Some(ephemeral), Some(nonce)) =
+                    (self.workers.keys.clone(), keys::random(), keys::random())
                 else {
-                    self.workers.gate.release(conn);
-                    return drop(self.workers.close(conn));
+                    return self.failed(conn, window, cx);
                 };
                 // `XXpsk3`'s first message: its ephemeral key and an empty payload's tag (a PSK
                 // handshake keys from `e` on), 48 bytes. `IK`'s also carries its static key: 96.
@@ -402,7 +425,7 @@ impl Workspace {
                     };
                     let pairing = Box::new(pairing);
                     self.set_state(conn, State::Pairing { pairing, frames: 0, name: None, key: None });
-                    return self.frame(home, conn, frame, window, cx);
+                    return self.frame(conn, frame, window, cx);
                 }
                 let book = self.workers.book.as_ref();
                 let read = Accept::new(&keys, ephemeral)
@@ -615,7 +638,7 @@ impl Workspace {
         let code = std::mem::take(&mut self.workers.code);
         // This Mac's key first: a Keychain prompt now, when the user asked, and its refusal said.
         let home = config::get().home.clone();
-        if let Some(Err(e)) = home.map(|home| self.workers.keys(&home)) {
+        if let Some(Err(e)) = home.map(|home| self.workers.load_keys(&home, true)) {
             let step = PairStep::Failed { why: format!("This Mac's key: {e}") };
             return drop(self.dispatch(Action::MachinesPairing { pair: step }, Origin::System, window, cx));
         }
@@ -691,7 +714,9 @@ impl Workspace {
         if let Some((id, revoke)) = told {
             if let Some(bytes) = revoke {
                 self.workers.send(id, bytes);
-                self.workers.book.as_mut().map(|b| b.remove(&key));
+                if let Some(b) = self.workers.book.as_mut() {
+                    b.remove(&key);
+                }
             }
             self.workers.close_sent(id);
         }
@@ -811,5 +836,31 @@ fn pair_failure(e: ottospace_link::Error) -> String {
         Error::Noise => "The worker's code is not the one typed here.".into(),
         Error::HashMismatch => "The two sides saw different handshakes: pair again.".into(),
         _ => "The pairing failed: pair again.".into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_key_is_loaded_once_and_a_refusal_waits_for_the_user_or_the_retry() {
+        assert!(key_due(false, None, false));
+        assert!(!key_due(true, None, true));
+        let refused = Some(Instant::now());
+        assert!(!key_due(false, refused, false));
+        assert!(key_due(false, refused, true));
+        let old = Instant::now().checked_sub(KEY_RETRY);
+        assert!(old.is_none() || key_due(false, old, false));
+    }
+
+    #[test]
+    fn without_this_macs_key_the_port_stays_closed() {
+        let code = PairingCode::from_random([1; 13]);
+        let mut link = Link { window: Some(PairingWindow::open(&code, 0)), ..Link::default() };
+        assert!(link.window.is_some());
+        assert!(!link.wanted());
+        link.keys = Some(Keypair::from_private([7; 32]));
+        assert!(link.wanted());
     }
 }
