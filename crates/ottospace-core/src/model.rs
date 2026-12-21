@@ -4575,19 +4575,7 @@ impl Action {
             | Action::Titles { .. }
             | Action::Fill { .. }
             | Action::Unfilled { .. } => None,
-            Action::ToggleSection {
-                section:
-                    Section::Agents
-                    | Section::History
-                    | Section::Projects
-                    | Section::Marks
-                    | Section::Tasks
-                    | Section::Repos
-                    | Section::Calendar
-                    | Section::Routines
-                    | Section::Skills
-                    | Section::Changes,
-            }
+            Action::ToggleSection { .. }
             | Action::SkillGroupFold { .. }
             | Action::ChangesBase { .. }
             | Action::ChangesPr { .. }
