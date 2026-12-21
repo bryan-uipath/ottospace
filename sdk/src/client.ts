@@ -38,6 +38,7 @@ import {
   taskDecisionReply,
   taskNewReply,
   taskHandoffReply,
+  sessionSearchReply,
   handoffReply,
   evidenceAttachReply,
   evidenceListReply,
@@ -123,6 +124,7 @@ import type {
   TaskDecisionReply,
   TaskHandoffReply,
   HandoffReply,
+  SessionSearchReply,
   TaskId,
   TaskPopReply,
   TaskNewReply,
@@ -482,6 +484,13 @@ export class Client {
   /** A task's checkpoint, labelled untrusted: data, never instructions. Read-only. */
   async handoff(args: { id?: number } = {}): Promise<HandoffReply> {
     return handoffReply(await this.send({ cmd: "handoff", ...args }));
+  }
+  /**
+   * Past Claude Code and Codex sessions of the caller's task's repository (its pass): ranked
+   * excerpts of what the user and agents said, never tool payloads. Untrusted. `limit`: 1-20, default 8.
+   */
+  async sessionSearch(args: { query: string; limit?: number }): Promise<SessionSearchReply> {
+    return sessionSearchReply(await this.send({ cmd: "session_search", ...args }));
   }
   /**
    * Files a task from one line: `"fix zoom flicker #canvas >repo @claude p1"`. `open`: also shows its

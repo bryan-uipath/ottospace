@@ -62,6 +62,7 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 ^crates/ottospace/src/(main|control|ui/.*|child|trace|running|signal_pipe|scratch|stall|watchdog|freeze)\.rs$   BROAD
 ^crates/ottospace/assets/                                                    BROAD
 ^crates/ottospace-sessions/src/(lib|jsonl|cache|git|report|tally)\.rs$       BROAD
+^crates/ottospace-sessions/src/search\.rs$                                   session_search
 
 # By area. Paths are the shell's (crates/ottospace/src) and the core's (crates/ottospace-core/src).
 /src/(.*/)?(layout|layout_file|restore|workbook|motion|divider|reorder)(\.rs|/)      split|layout|resize|divider|swap|drop|dragged|drag_|header|workbook|restart|quitting|restored|tabs_keep|kept_between|dragged_along|row_dragged

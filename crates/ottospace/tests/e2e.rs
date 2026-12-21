@@ -21622,6 +21622,93 @@ fn a_task_agents_pass_finds_its_task_until_it_ends() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// A task's agent's `session_search` finds made-up Claude Code and Codex sessions of its own
+/// repository: the user's and agents' words, labelled untrusted, never a tool's payload, a
+/// malformed line, another repository's or its own session's. No pass: refused.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_tasks_session_search_finds_both_runners_in_its_repository_alone() {
+    let (root, record, env) = native_setup("session-search", &[], &[("FAKE_SAY_PASS", "1")]);
+    let (sessions, home) = (root.join("sessions"), root.join("home"));
+    // Runners record the resolved path (`/private/var/..`).
+    let app = root.join("repos/app").canonicalize().unwrap();
+    let other = root.join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    let wrecked = "{\"type\":\"user\",\"message\":{\"content\":\"zebracorn cut\n{not json\n";
+    let claude = |cwd: &Path, id: &str, prompt: &str| {
+        let dir = sessions.join("claude/projects").join(ottospace_sessions::claude::slug(cwd));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cwd = cwd.to_str().unwrap();
+        let lines = [
+            json!({"type":"user","message":{"role":"user","content":prompt},"timestamp":"2026-12-01T09:00:00Z","cwd":cwd,"sessionId":id}),
+            json!({"type":"assistant","message":{"id":"m1","role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"grep zebracorn"}}]},"timestamp":"2026-12-01T09:00:01Z","cwd":cwd,"sessionId":id}),
+            json!({"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"zebracorn tool output"}]},"timestamp":"2026-12-01T09:00:02Z","cwd":cwd,"sessionId":id}),
+            json!({"type":"assistant","message":{"id":"m2","role":"assistant","content":[{"type":"text","text":"The zebracorn login token expires early."}]},"timestamp":"2026-12-01T09:00:03Z","cwd":cwd,"sessionId":id}),
+        ];
+        let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
+        std::fs::write(dir.join(format!("{id}.jsonl")), text + wrecked).unwrap();
+    };
+    let codex = |cwd: &Path, id: &str, prompt: &str| {
+        let dir = sessions.join("codex/sessions/2026/12/01");
+        std::fs::create_dir_all(&dir).unwrap();
+        let rec =
+            |kind: &str, payload: Value| json!({"timestamp":"2026-12-01T10:00:00Z","type":kind,"payload":payload});
+        let lines = [
+            rec("session_meta", json!({"id":id,"timestamp":"2026-12-01T10:00:00Z","cwd":cwd})),
+            rec("event_msg", json!({"type":"user_message","message":prompt})),
+            rec(
+                "response_item",
+                json!({"type":"function_call_output","call_id":"c1","output":"zebracorn exec output"}),
+            ),
+            rec("event_msg", json!({"type":"agent_message","message":"Fixed: the zebracorn login refreshes."})),
+        ];
+        let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
+        std::fs::write(dir.join(format!("rollout-2026-12-01T10-00-00-{id}.jsonl")), text + wrecked).unwrap();
+    };
+    claude(&app, "aaaaaaaa-0000-4000-8000-000000000001", "Why does the zebracorn login fail?");
+    claude(&other, "aaaaaaaa-0000-4000-8000-000000000002", "zebracorn login elsewhere");
+    codex(&app, "bbbbbbbb-0000-4000-8000-000000000001", "Find the zebracorn login bug");
+    codex(&other, "bbbbbbbb-0000-4000-8000-000000000002", "zebracorn login elsewhere");
+    let settings = json!({ "repos": repos_in(&root.join("repos")), "conversation_view": "native",
+        "session_dirs": {"claude": [sessions.join("claude")], "codex": sessions.join("codex")} });
+    std::fs::write(home.join("settings.json"), settings.to_string()).unwrap();
+    let otto = launch_env("session-search", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "first >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.start_task(1);
+    let file = record.join("pass");
+    let pass = otto.wait_for("its pass", |_| {
+        std::fs::read_to_string(&file).ok().filter(|t| t.ends_with('\n')).map(|t| t.trim().to_string())
+    });
+    // The task's own session: the id ottospace started its agent with, written as its runner would.
+    let own = otto.wait_for("its session", |o| {
+        let task = o.call(json!({"cmd": "state"}))["state"]["tasks"]["list"][0].clone();
+        task["session"]["id"].as_str().map(str::to_string)
+    });
+    claude(&app, &own, "zebracorn login: my own prompt");
+    let ask = json!({"cmd": "session_search", "query": "zebracorn login", "limit": 20});
+    let none = otto.raw(&ask.to_string());
+    assert_eq!(none["ok"], false, "no pass: {none}");
+    let mut with = ask.clone();
+    with["pass"] = json!(pass);
+    let found = otto.raw(&with.to_string());
+    assert_eq!((found["ok"].clone(), found["untrusted"].clone()), (json!(true), json!(true)), "{found}");
+    let hits = found["hits"].as_array().unwrap();
+    let ids: Vec<&str> = hits.iter().filter_map(|h| h["session"].as_str()).collect();
+    assert!(ids.contains(&"aaaaaaaa-0000-4000-8000-000000000001"), "{found}");
+    assert!(ids.contains(&"bbbbbbbb-0000-4000-8000-000000000001"), "{found}");
+    assert!(!ids.iter().any(|id| id.ends_with("000000000002")), "another repository's: {found}");
+    assert!(!ids.contains(&own.as_str()), "its own session: {found}");
+    for hit in hits {
+        assert_eq!(hit["cwd"], json!(app), "{hit}");
+        let excerpt = hit["excerpt"].as_str().unwrap();
+        assert!(!["tool output", "exec output", "grep", "cut"].iter().any(|n| excerpt.contains(n)), "{hit}");
+    }
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// The same pass in the terminal view: the TUI's environment has it, and its end kills it.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]

@@ -110,6 +110,7 @@ const CALLS: Array<(client: Client) => Promise<unknown>> = [
   (c) => c.taskNew({ line: "fix the retry #api", body: "It retries at once on 429." }),
   (c) => c.taskHandoff({ summary: "Tests pass", open: ["docs"], verify: ["cargo test"], files: ["src/a.rs"] }),
   (c) => c.handoff({ id: 1 }),
+  (c) => c.sessionSearch({ query: "login token", limit: 5 }),
   (c) => c.taskEvidence({ id: 1, path: "/w/app/target/after.png", kind: "screenshot", summary: "after: no flicker", subject: "chart", role: "after" }),
   (c) => c.taskEvidence({ id: 1, kind: "snippet", summary: "the 429 path", text: "if status == 429 {\n  retry();\n}", subject: "429" }),
   (c) => c.taskEvidence({ id: 1 }),

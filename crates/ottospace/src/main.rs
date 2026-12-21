@@ -4572,6 +4572,38 @@ impl Workspace {
                     let _ = reply.send(message);
                     continue;
                 }
+                Request::SessionSearch { query, limit } => {
+                    let Caller::Task(id) = self.caller(pass.as_ref()) else {
+                        let _ = reply.send(control::error("session_search requires a live task pass"));
+                        continue;
+                    };
+                    let task = self.model.tasks.get(id);
+                    let (Some(dir), Some(dirs)) = (task.and_then(|t| t.dir()).cloned(), config::session_dirs()) else {
+                        let _ = reply.send(control::error("no repository or no session reading: nothing to search"));
+                        continue;
+                    };
+                    // Its own sessions (adopted, and each its agents ran): never a hit of its own words.
+                    let own = task.into_iter().flat_map(|t| {
+                        let work = t.work.iter().map(|w| (w.runner.as_str(), w.session.as_str()));
+                        t.session.iter().map(|link| (link.runner.as_str(), link.id.as_str())).chain(work)
+                    });
+                    let skip: Vec<_> = own
+                        .filter_map(|(runner, id)| {
+                            Some((ottospace_core::runner::RunnerId::named(runner)?, id.to_string()))
+                        })
+                        .collect();
+                    // One at a time, off the UI thread: a search may read hundreds of megabytes.
+                    static SEARCHING: AtomicBool = AtomicBool::new(false);
+                    if SEARCHING.swap(true, Relaxed) {
+                        let _ = reply.send(control::error("session_search: another search is running; ask again"));
+                        continue;
+                    }
+                    std::thread::spawn(move || {
+                        let _ = reply.send(session_search(&dir, &dirs, &query, limit, &skip));
+                        SEARCHING.store(false, Relaxed);
+                    });
+                    continue;
+                }
                 Request::TaskBrief { id, tab } => {
                     let caller = self.caller(pass.as_ref());
                     let _ = reply.send(self.serve_brief(id, caller, tab));
@@ -12789,6 +12821,44 @@ fn ctl(args: &[String]) -> ! {
     // Exit 0 only when the app accepted the request, so scripts can test the result.
     let ok = serde_json::from_str::<serde_json::Value>(&reply).is_ok_and(|v| v["ok"] == true);
     std::process::exit(if ok { 0 } else { 1 });
+}
+
+/// `session_search`'s reply: the repository of `dir`'s sessions searched, its excerpts untrusted.
+fn session_search(
+    dir: &str,
+    dirs: &ottospace_sessions::ConfigDirs,
+    query: &str,
+    limit: Option<usize>,
+    skip: &[(ottospace_core::runner::RunnerId, String)],
+) -> String {
+    use ottospace_sessions::search;
+    let readers = ottospace_sessions::readers(dirs);
+    let readers: Vec<_> = readers.iter().map(|reader| reader.as_ref()).collect();
+    let home = PathBuf::from(config::user_home());
+    let found = search::dirs_of(Path::new(dir), Some(&home))
+        .and_then(|checkouts| search::search(&readers, &checkouts, query, limit.unwrap_or(search::DEFAULT_HITS), skip));
+    let found = match found {
+        Ok(found) => found,
+        Err(err) => return control::error(&format!("session_search: {err}")),
+    };
+    let hits: Vec<serde_json::Value> = (found.hits.iter())
+        .map(|hit| {
+            serde_json::json!({
+                "runner": hit.runner.name(), "session": hit.session, "cwd": hit.cwd, "title": hit.title,
+                "started": hit.started, "at": hit.at, "from": hit.from, "excerpt": hit.excerpt, "score": hit.score,
+            })
+        })
+        .collect();
+    serde_json::json!({
+        "ok": true,
+        "untrusted": true,
+        "warning": search::WARNING,
+        "hits": hits,
+        "sessions": found.sessions,
+        "searched": found.searched,
+        "cut": found.cut,
+    })
+    .to_string()
 }
 
 /// `ottospace sessions [dir]`: the agent sessions of the directory's repository, worktrees included,
