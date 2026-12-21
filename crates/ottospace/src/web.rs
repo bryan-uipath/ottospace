@@ -531,9 +531,11 @@ mod cef_pages {
         refused: Option<&'static str>,
         /// Why the page was left for a blank one (`came`), until the next goes elsewhere.
         left: Option<&'static str>,
-        /// The page is the task's (its `web_open`'s, `web_go`'s, click's, or a step from one): its
-        /// responses are checked (`came`). The user's navigation makes it theirs.
-        tasks: bool,
+        /// Whose the page is: the user's navigation's, or the page's first (a restored one, a link the
+        /// user opened). Its responses are not checked (`came`), but a task's `web_open`'s first.
+        own: Option<Own>,
+        /// The page's first navigation is still to come.
+        fresh: bool,
         /// A task's `web_open` made the pane (`Pages::guard`).
         opened: bool,
     }
@@ -541,6 +543,12 @@ mod cef_pages {
     thread_local! {
         /// Panes whose first address the user gave before their page opened (`Pages::load`), and when.
         static FIRST: RefCell<HashMap<PaneId, std::time::Instant>> = RefCell::new(HashMap::new());
+    }
+
+    #[derive(Clone, Copy, PartialEq)]
+    enum Own {
+        User,
+        First,
     }
 
     struct Held {
@@ -583,12 +591,8 @@ mod cef_pages {
                 // A new navigation: steps held for lookups are dropped, never loaded after it.
                 (self.users, self.cleared, self.left) = (users, None, None);
                 self.held.clear();
-                // A task's act in the last 10 s, after the user's last: the step is the task's.
-                let acted = lately.task.is_some_and(|t| {
-                    t < std::time::Duration::from_secs(10)
-                        && [lately.ui, lately.input].iter().all(|u| u.is_none_or(|u| u > t))
-                });
-                self.tasks = !users && (self.tasks || self.opened || acted);
+                let first = std::mem::take(&mut self.fresh);
+                self.own = if users { Some(Own::User) } else { first.then_some(Own::First) };
             }
             let Some(reach) = self.reach else {
                 if main {
@@ -1561,16 +1565,21 @@ mod cef_pages {
         static NET: RefCell<HashMap<i32, (ottospace_core::ax_web::Net, bool, bool)>> = RefCell::new(HashMap::new());
     }
 
-    /// A response to a task's page from past its reach (a name looked up public, then answering from
+    /// A response to a held page from past its reach (a name looked up public, then answering from
     /// the local network: rebinding): the page is left for a blank one, its held steps dropped, and a
-    /// read says why. A page the user went to is never checked (`Guard::tasks`).
+    /// read says why. A page the user went to is never checked (`Guard::own`).
     fn came(browser: &mut Browser, frame: &std::rc::Weak<RefCell<Frame>>, params: &serde_json::Value) {
         let Some(frame) = frame.upgrade() else { return };
         let response = |key: &str| params.pointer(&format!("/response/{key}")).cloned().unwrap_or_default();
         let (ip, port, url) = (response("remoteIPAddress"), response("remotePort"), response("url"));
         let Ok(mut frame) = frame.try_borrow_mut() else { return };
         let guard = &mut frame.guard;
-        let Some(reach) = guard.reach.filter(|_| guard.tasks) else { return };
+        let users = match guard.own {
+            Some(Own::User) => true,
+            Some(Own::First) => !guard.opened,
+            None => false,
+        };
+        let Some(reach) = guard.reach.filter(|_| !users) else { return };
         let to = (ip.as_str(), port.as_u64(), url.as_str().unwrap_or_default());
         let Err(why) = ottospace_core::ax_web::came_from(to, reach) else { return };
         (guard.refused, guard.left) = (Some(why), Some(why));
@@ -2518,7 +2527,6 @@ mod cef_pages {
             {
                 let guard = &mut page.frame.borrow_mut().guard;
                 (guard.reach, guard.opened) = (reach, opened);
-                guard.tasks |= opened;
             }
         }
 
@@ -3497,6 +3505,7 @@ mod cef_pages {
             laid: false,
             stopped: None,
             guard: Guard {
+                fresh: true,
                 cleared: Some(url.to_string()),
                 file: url.starts_with("file:").then(|| url.to_string()),
                 ..Guard::default()
