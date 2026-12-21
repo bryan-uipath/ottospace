@@ -104,8 +104,7 @@ impl Workspace {
                     .when(typed == 0, |d| d.text_color(rgb(theme::MUTED)))
                     .child(if typed == 0 { "Type the code the worker shows".to_string() } else { dots });
                 let cancel = self.machines_button("machines:cancel", ghost("Cancel"), Action::MachinesPairCancel, cx);
-                body.child(line("On the worker: Pair, with this Mac's address.".into()))
-                    .child(self.reach_line(&reach, cx))
+                body.child(self.reach_line(&reach, cx))
                     .child(field)
                     .children(error.clone().map(|e| div().text_xs().text_color(rgb(theme::ERROR)).child(e)))
                     .child(buttons(vec![cancel]))
@@ -175,9 +174,10 @@ impl Workspace {
         let text = reach.iter().map(|a| a.to_string()).collect::<Vec<_>>().join(" or ");
         div()
             .flex()
+            .flex_wrap()
             .items_center()
-            .gap_2()
-            .child(div().text_sm().child(format!("On the worker: {text}")))
+            .gap_x_2()
+            .child(div().text_xs().child(format!("On the worker, pair with {text}")))
             .child(copy)
             .into_any_element()
     }

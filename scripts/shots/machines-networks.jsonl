@@ -1,0 +1,14 @@
+{"env": {"OTTOSPACE_INTERFACES": "[{\"name\":\"en0\",\"ip\":\"192.0.2.10\",\"kind\":\"Wi-Fi\"},{\"name\":\"utun4\",\"ip\":\"100.100.1.2\",\"kind\":\"tailnet\"}]"}}
+# Machines' Trusted networks (`workers` flag): made-up interfaces, none checked; Wi-Fi checked, the
+# address a worker types with Copy; then Pair a worker…, the code field over the address.
+{"cmd": "split", "kind": "empty"}
+{"section": "machines"}
+{"until": "machines.networks", "len": 2}
+{"settle": 300}
+{"shot": "none"}
+{"click": "machines:net:en0"}
+{"settle": 300}
+{"shot": "checked"}
+{"click": "machines:add"}
+{"settle": 300}
+{"shot": "pairing"}
