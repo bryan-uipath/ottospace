@@ -463,9 +463,10 @@ pub enum Request {
         #[serde(default)]
         pane: Option<PaneId>,
     },
-    /// Records a terminal of the asking task's workspace (default: the focused pane) into an mp4, for
-    /// its agent only: its frames drawn from its rows (on show or not, nothing drawn over it, a live
-    /// pass hidden), at most 15 a second. One recording a task; it stops at `max_s` (default 60, at
+    /// Records a terminal or web pane of the asking task's workspace (default: the focused pane) into
+    /// an mp4, for its agent only: a terminal's frames drawn from its rows (on show or not, nothing
+    /// drawn over it, a live pass hidden), a page's its own paint (at See or more, while on show),
+    /// at most 15 a second. One recording a task; it stops at `max_s` (default 60, at
     /// most 300), at `pane_record_stop`, at the user's ■ on the pane's mark, or once the pane leaves
     /// the workspace. The reply is `{"ok":true,"pane":3,"task":2,"until":..,"path":"/…/record-1.mp4"}`.
     PaneRecordStart {

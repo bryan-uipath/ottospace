@@ -100,7 +100,9 @@ impl Workspace {
             match (self.web.hidden(pane), self.web.latest(pane)) {
                 (false, Some(_)) => {}
                 _ => {
-                    return control::error("the page is not on show, or has painted nothing yet: no frames until it is");
+                    return control::error(
+                        "the page is not on show, or has painted nothing yet: no frames until it is",
+                    );
                 }
             }
         }

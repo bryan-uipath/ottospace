@@ -170,7 +170,7 @@ const TOOLS: [Tool; 34] = [
     },
     Tool {
         name: "pane_record_start",
-        about: "Record a terminal of yours to an mp4 (one at a time, marked REC for the user). Stop it with pane_record_stop.",
+        about: "Record a terminal or web pane (See+) of yours to an mp4 (one at a time, marked REC for the user). Stop it with pane_record_stop.",
         cmd: Some("pane_record_start"),
         args: &[
             ("pane", "integer", "default: focused", false),

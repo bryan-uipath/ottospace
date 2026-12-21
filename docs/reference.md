@@ -2245,7 +2245,7 @@ a file or a folder changes no other building's colour. A lit building keeps its 
   `app_read`'s older name. `pane_snapshot` is a picture of a pane of the asking task's own workspace,
   in the same folder: a terminal drawn from its rows (on show or not, nothing drawn over it, a live
   pass hidden, no row, as `capture`), an app or web pane as `app_look`. `pane_record_start` and
-  `pane_record_stop` film one terminal of its own to an mp4 (its rows, 15 fps at most; capped,
+  `pane_record_stop` film one terminal of its own, or web pane at See or more (the page's own paint), to an mp4 (15 fps at most; capped,
   60 s by default, 300 at most; a task's last 5 kept, 0600, until the next start); its pane shows a red REC mark with ■ to stop it. Every use and refusal is a row in that task's conversation and a spoke
   of the dial's Apps station. A level stays with its pane wherever it moves. At See and act a task
   presses a control (`app_press`) or sets a text field's value (`app_set`), by a `ref` of its last

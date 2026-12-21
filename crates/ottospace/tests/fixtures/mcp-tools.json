@@ -445,7 +445,7 @@
     },
     {
       "name": "pane_record_start",
-      "description": "Record a terminal of yours to an mp4 (one at a time, marked REC for the user). Stop it with pane_record_stop.",
+      "description": "Record a terminal or web pane (See+) of yours to an mp4 (one at a time, marked REC for the user). Stop it with pane_record_stop.",
       "inputSchema": {
         "type": "object",
         "properties": {
