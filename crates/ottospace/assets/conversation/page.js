@@ -184,7 +184,7 @@
     const p = c.proof;
     const r = el("div", "call proof" + (c.sub ? " sub" : ""));
     r.dataset.row = c.id;
-    ctl(r, "chat-row:" + key + ":" + c.id);
+    ctl(r, "chat-proof:" + key + ":" + c.id);
     const lead = el("span", "plead" + (p.failing ? " fail" : p.verdict ? " pass" : ""), p.lead);
     if (p.kind === "screenshot") lead.dataset.proof = p.task + ":" + p.n;
     r.appendChild(lead);

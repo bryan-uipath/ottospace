@@ -2854,11 +2854,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Div {
         use ottospace_core::evidence::Kind;
-        let dir = crate::config::evidence_dir().map(|dir| dir.join(id.to_string()));
-        let copy = |n: u32| {
-            let file = self.model.evidence.of(id).find(|p| p.n == n)?.file.clone();
-            Some(dir.as_ref()?.join(file))
-        };
+        let copy = |n: u32| crate::evidence::kept_copy(&self.model, id, n);
         // One picture, or a glyph where there is none to draw; its caption under it.
         let face = |n: u32, caption: &str, glyph: Option<(String, u32)>| {
             let picture = match glyph {
@@ -2941,7 +2937,7 @@ impl Workspace {
     }
 
     /// Item `id`'s piece of proof, if it is a `task_evidence` call of a task that kept one.
-    fn proof_row(&self, subject: &Subject, id: u64) -> Option<ottospace_core::chat_page::ProofRow> {
+    pub(crate) fn proof_row(&self, subject: &Subject, id: u64) -> Option<ottospace_core::chat_page::ProofRow> {
         let (task, t) = (subject.task()?, self.model.kept_transcript(subject)?);
         let rows = ottospace_core::chat_page::proof_rows(&self.model, task, t);
         rows.into_iter().find(|(at, _)| *at == id).map(|(_, row)| row)
@@ -2957,10 +2953,11 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         use ottospace_core::evidence::Kind;
-        let picture = (row.kind == Kind::Screenshot)
-            .then(|| self.model.evidence.of(row.task).find(|p| p.n == row.n).map(|p| p.file.clone()))
-            .flatten()
-            .and_then(|file| Some(crate::config::evidence_dir()?.join(row.task.to_string()).join(file)));
+        // Its copy gone: the lead, not a broken picture.
+        let gone = row.place == Some(ottospace_core::evidence::Place::Missing);
+        let picture = (row.kind == Kind::Screenshot && !gone)
+            .then(|| crate::evidence::kept_copy(&self.model, row.task, row.n))
+            .flatten();
         let color = match (row.failing, row.verdict.is_some()) {
             (true, _) => theme::ERROR,
             (false, true) => theme::PICK,

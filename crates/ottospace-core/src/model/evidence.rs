@@ -45,7 +45,12 @@ impl Model {
             }
             // A kept piece of the task, any place on its shelf: the row said it was attached.
             Action::EvidenceOpen { task, n } => {
-                if self.evidence.of(task).any(|p| p.n == n) {
+                // Its copy gone, a viewer would open on nothing.
+                let gone = self
+                    .evidence
+                    .statuses(task)
+                    .is_some_and(|all| all.iter().any(|(p, s)| p.n == n && *s == crate::evidence::Status::Missing));
+                if !gone && self.evidence.of(task).any(|p| p.n == n) {
                     effects.push(Effect::OpenEvidence { task, n });
                 }
                 return;
@@ -279,5 +284,71 @@ mod tests {
         assert!(open(&mut m, 1, Origin::Socket).is_empty());
         assert!(open(&mut m, 9, Origin::User).is_empty());
         assert_eq!(open(&mut m, 1, Origin::User), [Effect::OpenEvidence { task: id, n: 1 }]);
+        // Its copy gone: nothing to open.
+        m.update(
+            Action::EvidenceChecked { task: id, check: m.evidence.checks, tree: Some("def".into()), gone: vec![1] }
+                .sent_by(Origin::System),
+        );
+        assert!(open(&mut m, 1, Origin::User).is_empty());
+    }
+
+    /// A call's reply names its piece: a piece of the same file attached another way (a client's
+    /// `task_evidence`) or a retake replacing another never takes its row.
+    #[test]
+    fn a_proof_rows_piece_is_the_one_its_reply_named() {
+        use crate::evidence::{Role, TOOL};
+        use crate::transcript::{Event, Text, Transcript};
+        let mut m = Model::default();
+        let id = task(&mut m);
+        let add =
+            |m: &mut Model, p: Proof| m.update(Action::EvidenceAdd { proof: Box::new(p) }.sent_by(Origin::Socket));
+        let named = |p: Box<Proof>| Proof { name: "shot.png".into(), ..*p };
+        let shot = |role| Proof { subject: Some("chart".into()), role: Some(role), ..named(proof(id, "shot")) };
+        // All three named /tmp/shot.png: a before, an after, and the after retaken (2 replaced).
+        add(&mut m, shot(Role::Before));
+        add(&mut m, shot(Role::After));
+        add(&mut m, shot(Role::After));
+        // And one a client attached, of the same name.
+        add(&mut m, named(proof(id, "by hand")));
+        let mut t = Transcript::default();
+        let mut call = |id: &str, reply: Option<String>| {
+            let start = Event::ToolStart {
+                id: id.into(),
+                parent: None,
+                tool: TOOL.into(),
+                station: crate::activity::Station::Other,
+                label: TOOL.into(),
+                detail: Text::new("/tmp/shot.png"),
+                diff: None,
+                gist: None,
+            };
+            t.fold(start, 1);
+            t.fold(Event::ToolEnd { id: id.into(), failed: false, output: reply.as_deref().map(Text::new) }, 2);
+        };
+        let reply =
+            |n: u32| Some(format!(r#"[{{"type":"text","text":"{{\"ok\":true,\"evidence\":{{\"n\":{n}}}}}"}}]"#));
+        call("a", reply(1));
+        call("b", reply(2));
+        call("c", reply(3));
+        let rows: Vec<u32> = crate::chat_page::proof_rows(&m, id, &t).into_iter().map(|(_, row)| row.n).collect();
+        assert_eq!(rows, [1, 2, 3], "each its own, never the client's 4");
+        // With no reply kept (a file read again), by name: the newest piece no other call took.
+        let mut t2 = Transcript::default();
+        for id in ["a", "b"] {
+            let start = Event::ToolStart {
+                id: id.into(),
+                parent: None,
+                tool: TOOL.into(),
+                station: crate::activity::Station::Other,
+                label: TOOL.into(),
+                detail: Text::new("/tmp/shot.png"),
+                diff: None,
+                gist: None,
+            };
+            t2.fold(start, 1);
+            t2.fold(Event::ToolEnd { id: id.into(), failed: false, output: None }, 2);
+        }
+        let rows: Vec<u32> = crate::chat_page::proof_rows(&m, id, &t2).into_iter().map(|(_, row)| row.n).collect();
+        assert_eq!(rows, [3, 4]);
     }
 }

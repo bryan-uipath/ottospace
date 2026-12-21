@@ -20,6 +20,7 @@ body { color: var(--fg); font: 14px/1.5 var(--sans); background: var(--surface);
 .group > summary .meta .failed { color: var(--err); }
 .call { cursor: pointer; }
 .call.sub { padding-left: 36px; }
+.call.proof { grid-template-columns: max-content minmax(0, 1fr) auto; }
 .call.proof .plead { flex: none; font: 12px var(--mono); color: var(--muted); }
 .call.proof .plead.pass { color: var(--ok); }
 .call.proof .plead.fail { color: var(--err); }

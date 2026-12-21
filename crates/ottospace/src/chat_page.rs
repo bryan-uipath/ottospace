@@ -303,15 +303,13 @@ fn new_proof_thumbs(
     task: ottospace_core::tasks::TaskId,
     pictures: Vec<u32>,
 ) -> Option<Value> {
-    let dir = crate::config::evidence_dir()?.join(task.to_string());
     let mut new = serde_json::Map::new();
     for n in pictures {
         if !sent.insert((task, n)) {
             continue;
         }
         // Its bytes say what it is, as a paste's do: a name is no proof.
-        let thumb = model.evidence.of(task).find(|p| p.n == n).and_then(|p| {
-            let file = dir.join(&p.file);
+        let thumb = crate::evidence::kept_copy(model, task, n).and_then(|file| {
             (std::fs::metadata(&file).ok()?.len() <= MAX_PICTURE as u64).then_some(())?;
             let bytes = std::fs::read(&file).ok()?;
             let media = crate::conversation::fitting(&bytes, MAX_PICTURE as u64)?;
@@ -1028,17 +1026,20 @@ impl Workspace {
         // Rows unchanged (a key): the last push's, kept.
         let rows = match sent.view.take() {
             Some(last) if !reset && sent.rows_signature == rows_signature => last.rows,
-            _ => chat_page::rows(transcript, &seen),
+            _ => {
+                let mut rows = chat_page::rows(transcript, &seen);
+                // Each `task_evidence` call's piece: its row draws as proof.
+                let proofs = subject.task().map(|task| chat_page::proof_rows(&self.model, task, transcript));
+                for row in &mut rows {
+                    if let Row::Call(call) = row {
+                        let proof = proofs.iter().flatten().find(|(id, _)| *id == call.id);
+                        call.proof = proof.map(|(_, proof)| proof.clone());
+                    }
+                }
+                rows
+            }
         };
         let mut view = chat_page::around(transcript, &seen, rows);
-        // Each `task_evidence` call's piece: its row draws as proof.
-        let task = subject.task();
-        let proofs = task.map(|task| chat_page::proof_rows(&self.model, task, transcript)).unwrap_or_default();
-        for row in &mut view.rows {
-            if let Row::Call(call) = row {
-                call.proof = proofs.iter().find(|(id, _)| *id == call.id).map(|(_, proof)| proof.clone());
-            }
-        }
         view.foot = foot;
         view.head = head;
         view.card = card;
@@ -1600,16 +1601,12 @@ impl Workspace {
                 crate::chat_trace::mark("toggled", || json!({}));
             }
             // A proof row's click opens its piece beside.
-            Ask::Row(id) => {
-                let t = self.model.kept_transcript(subject);
-                let rows = task.zip(t).map(|(task, t)| chat_page::proof_rows(&self.model, task, t)).unwrap_or_default();
-                match rows.into_iter().find(|(at, _)| *at == id) {
-                    Some((_, row)) => {
-                        self.dispatch(Action::EvidenceOpen { task: row.task, n: row.n }, self.input, window, cx);
-                    }
-                    None => self.toggle_row(subject, id, cx),
+            Ask::Row(id) => match self.proof_row(subject, id) {
+                Some(row) => {
+                    self.dispatch(Action::EvidenceOpen { task: row.task, n: row.n }, self.input, window, cx);
                 }
-            }
+                None => self.toggle_row(subject, id, cx),
+            },
             Ask::Link { id, n, rev, cmd } => {
                 let Some(sent) = self.sent_at(host) else { return };
                 let drawn = sent.links.iter().rev().find(|(at, _)| *at == rev).map(|(_, links)| links);

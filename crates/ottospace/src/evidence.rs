@@ -193,8 +193,9 @@ impl Workspace {
     /// in the browser, which plays it. The user's click asked for it.
     pub(crate) fn open_evidence(&mut self, task: TaskId, n: u32, window: &Window, cx: &mut Context<Self>) {
         let Some(p) = self.model.evidence.of(task).find(|p| p.n == n) else { return };
-        let Some(dir) = config::evidence_dir() else { return };
-        let path = dir.join(task.to_string()).join(&p.file).to_string_lossy().into_owned();
+        let Some(path) = kept_copy(&self.model, task, n) else { return };
+        let folder = path.parent().map(Path::to_path_buf).unwrap_or_default();
+        let path = path.to_string_lossy().into_owned();
         let video = p.kind == Kind::Demo && !p.file.to_ascii_lowercase().ends_with(".gif");
         if video {
             match std::env::var_os("OTTOSPACE_E2E") {
@@ -204,7 +205,6 @@ impl Workspace {
             return;
         }
         // A viewer an earlier piece of this task opened takes this one, by its opener or itself.
-        let folder = dir.join(task.to_string());
         let beside = self.model.viewers.iter().find_map(|(id, view)| {
             let shows = |pane: &ottospace_core::Pane| {
                 matches!(&pane.kind, ottospace_core::Kind::File { path } if Path::new(path).starts_with(&folder))
@@ -450,6 +450,12 @@ fn tree(checkout: &Path) -> Option<String> {
     git(&["add", "--update"], Some(&copy.0))?;
     let tree = git(&["write-tree"], Some(&copy.0))?;
     (matches!(tree.len(), 40 | 64) && tree.bytes().all(|b| b.is_ascii_hexdigit())).then_some(tree)
+}
+
+/// Where piece `n` of task `task`'s kept copy is.
+pub(crate) fn kept_copy(model: &ottospace_core::Model, task: TaskId, n: u32) -> Option<std::path::PathBuf> {
+    let file = &model.evidence.of(task).find(|p| p.n == n)?.file;
+    Some(config::evidence_dir()?.join(task.to_string()).join(file))
 }
 
 #[cfg(test)]

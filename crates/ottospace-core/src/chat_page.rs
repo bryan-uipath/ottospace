@@ -850,27 +850,41 @@ fn call_row(item: &Item, look: &Look) -> Option<CallRow> {
     })
 }
 
-/// Each `task_evidence` call of `t` that attached a piece of task `task`, by item id, with it: by
-/// what its detail names (`evidence::link`), the last such call the newest such piece (the
-/// oldest go past `evidence::MAX_PER_TASK`). A failed or running call is an ordinary row.
+/// Each `task_evidence` call of `t` that attached a piece of task `task`, by item id, with it: the
+/// piece its reply names (`evidence::reply_n`); a call with no reply kept, by what its detail names
+/// (`evidence::link`), the newest piece no other call took.
+/// A failed or running call is an ordinary row.
 pub fn proof_rows(m: &crate::model::Model, task: crate::tasks::TaskId, t: &Transcript) -> Vec<(u64, ProofRow)> {
-    use std::collections::HashMap;
     let kept: Vec<&crate::evidence::Proof> = m.evidence.of(task).collect();
     if kept.is_empty() {
         return Vec::new();
     }
+    let calls: Vec<(u64, &transcript::Text, Option<u32>)> = t
+        .items()
+        .filter_map(|item| match &item.entry {
+            Entry::Tool { tool, state: Call::Done, detail, output, .. } if tool == crate::evidence::TOOL => {
+                let n = output.as_ref().and_then(|output| crate::evidence::reply_n(output.text()));
+                Some((item.id, detail, n))
+            }
+            _ => None,
+        })
+        .collect();
+    // Each call, newest first, takes its piece: by its reply's number, else the newest its detail
+    // names that no other call took.
+    let mut taken: Vec<u32> = calls.iter().filter_map(|(_, _, n)| *n).collect();
     let pieces = m.evidence.statuses(task);
     let shelf = pieces.as_ref().map(|pieces| crate::evidence::shelf(pieces));
-    let mut seen: HashMap<crate::evidence::Link, usize> = HashMap::new();
     let mut out = Vec::new();
-    for item in t.items().collect::<Vec<_>>().into_iter().rev() {
-        let Entry::Tool { tool, state: Call::Done, detail, .. } = &item.entry else { continue };
-        let Some(link) = (tool == crate::evidence::TOOL).then(|| crate::evidence::link(detail.text())).flatten() else {
-            continue;
+    for &(id, detail, n) in calls.iter().rev() {
+        let piece = match n {
+            Some(n) => kept.iter().find(|p| p.n == n),
+            None => {
+                let Some(link) = crate::evidence::link(detail.text()) else { continue };
+                let piece = kept.iter().rev().find(|p| !taken.contains(&p.n) && link.names(p));
+                taken.extend(piece.map(|p| p.n));
+                piece
+            }
         };
-        let k = seen.entry(link.clone()).or_default();
-        let piece = kept.iter().rev().filter(|p| link.names(p)).nth(*k);
-        *k += 1;
         let Some(p) = piece else { continue };
         let place =
             pieces.as_ref().zip(shelf.as_ref()).map(|(pieces, shelf)| crate::evidence::place(pieces, shelf, p.n));
@@ -887,7 +901,7 @@ pub fn proof_rows(m: &crate::model::Model, task: crate::tasks::TaskId, t: &Trans
         let said =
             at.into_iter().chain(place.map(|place| place_words(place).to_string())).collect::<Vec<_>>().join(" · ");
         out.push((
-            item.id,
+            id,
             ProofRow {
                 task,
                 n: p.n,
