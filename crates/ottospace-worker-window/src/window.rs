@@ -705,7 +705,10 @@ impl Panel {
         }
         let shell = p.shell.label();
         let by_main = if p.main_approves_shell { "on" } else { "off (asked here: not built, so refused)" };
-        out.child(button("add", "Add folder…").on_click(cx.listener(|this, _, w, cx| this.add_folder(false, w, cx))))
+        // In a row: its own width, not the column's.
+        let add = row()
+            .child(button("add", "Add folder…").on_click(cx.listener(|this, _, w, cx| this.add_folder(false, w, cx))));
+        out.child(add)
             .child(row().child("Shell:").child(button("shell", shell).on_click(cx.listener(|this, _, _, cx| {
                 this.edit(|p| {
                     // Unasked needs a sandbox: not offered.
@@ -877,10 +880,10 @@ impl Render for Panel {
             );
         }
         if state.jobs.iter().any(|j| j.running) {
-            jobs = jobs.child(button("stop-all", "Stop all").on_click(cx.listener(|this, _, _, cx| {
+            jobs = jobs.child(row().child(button("stop-all", "Stop all").on_click(cx.listener(|this, _, _, cx| {
                 this.act(Req::Stop { job: None, main: None }, cx, |_, _| {});
                 cx.notify();
-            })));
+            }))));
         }
         root = root.child(jobs);
         root.child(self.render_policy(&policy, cx))
