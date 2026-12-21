@@ -2473,6 +2473,18 @@ pub enum Action {
         task: TaskId,
         n: u32,
     },
+    /// A task's agent's `pane_record_start` (a client's alone): `task` records terminal `pane` of its
+    /// own workspace for `ms` (default and most: `pane_record`), if `pane_record_check` lets it.
+    PaneRecordStart {
+        pane: PaneId,
+        task: TaskId,
+        ms: Option<u64>,
+    },
+    /// A recording stops: its agent's (a client's), the user's ■ on its mark, or the shell's.
+    PaneRecordStop {
+        pane: PaneId,
+        why: pane_record::Stopped,
+    },
     /// The decisions kept on disk, read at start, and the prefixes the user promoted. The shell's alone.
     RestoreDecisions {
         kept: Vec<crate::filed::Decision>,
@@ -4342,6 +4354,8 @@ impl Action {
             | Action::EvidenceOpen { .. }
             | Action::RestoreEvidence { .. }
             | Action::EvidenceChecked { .. }
+            | Action::PaneRecordStart { .. }
+            | Action::PaneRecordStop { .. }
             | Action::Brief { .. } => false,
         }
     }
@@ -4454,6 +4468,8 @@ impl Action {
             | Action::DiffCommentsDiscard
             | Action::DiffCommentsUndo
             | Action::EvidenceChecked { .. }
+            | Action::PaneRecordStart { .. }
+            | Action::PaneRecordStop { .. }
             | Action::AxFacts { .. }
             | Action::AxModeChecked { .. }
             | Action::AxModeFilled { .. }
@@ -5163,6 +5179,17 @@ pub enum Effect {
         task: TaskId,
         n: u32,
     },
+    /// Start recording terminal `pane` for `task` (`Model::recordings`): its frames into an mp4.
+    PaneRecord {
+        pane: PaneId,
+        task: TaskId,
+    },
+    /// `pane`'s recording stopped: finish its mp4.
+    PaneRecordEnd {
+        pane: PaneId,
+        task: TaskId,
+        why: pane_record::Stopped,
+    },
     /// A filed decision changed: write `<home>/decisions/<id>.json`.
     SaveDecision {
         decision: Box<crate::filed::Decision>,
@@ -5841,6 +5868,7 @@ mod evidence;
 mod filed;
 pub mod focus;
 pub mod inspector_pane;
+pub mod pane_record;
 pub mod rail;
 pub mod remote;
 pub mod remote_agents;
@@ -6499,6 +6527,8 @@ pub struct Model {
     /// words (the `task_evidence` request gives them).
     #[serde(skip)]
     pub evidence: crate::evidence::Evidence,
+    /// Terminals a task's agent records now (`pane_record_start`), by pane: whose, until when.
+    pub recordings: std::collections::BTreeMap<PaneId, pane_record::Recording>,
     /// The week's focus (`decision_sources`). Not in the state: its names are the user's (the
     /// shell's `focus` gives counts; the `focus` request the names).
     #[serde(skip)]
@@ -6835,6 +6865,7 @@ impl Default for Model {
             changes_bar: crate::changes::Changes::default(),
             filed: crate::filed::Filed::default(),
             evidence: crate::evidence::Evidence::default(),
+            recordings: Default::default(),
             focus: crate::focus::Focus::default(),
             focus_edit: None,
             setting_asks: Default::default(),
@@ -7023,7 +7054,7 @@ impl Model {
         if let Action::CloseTabAsked { .. } = action {
             return self.refusal(&self.close_tab_asked(action.clone().sent_by(origin)).action, origin);
         }
-        if let Some(why) = remote::refusal(action, origin) {
+        if let Some(why) = remote::refusal(action, origin).or(pane_record::refusal(action, origin)) {
             return Some(why);
         }
         if let Some(why) = self.desktop_refusal(action, origin).or(self.ask_bar_refusal(action, origin)) {
@@ -8128,6 +8159,7 @@ impl Model {
         self.settle_viewers(&mut effects);
         self.settle_explorers(&mut effects);
         self.settle_reviews();
+        self.settle_recordings(&mut effects);
         // A client's step left a fresh start in a collapsed drawer with nothing to reopen: its box waits for ⌘⇧R.
         // No drawer with tabs in panes.
         if origin != Origin::User
@@ -10656,6 +10688,9 @@ impl Model {
             action @ (Action::DecisionFile { .. }
             | Action::DecisionWithdraw { .. }
             | Action::RestoreDecisions { .. }) => self.filed_act(action, effects),
+            action @ (Action::PaneRecordStart { .. } | Action::PaneRecordStop { .. }) => {
+                self.pane_record_act(action, effects)
+            }
             action @ (Action::EvidenceAdd { .. }
             | Action::RestoreEvidence { .. }
             | Action::EvidenceChecked { .. }
@@ -13277,6 +13312,7 @@ impl Model {
             || self.curtain_ends().is_some_and(|at| at <= now)
             || self.ask_bar_due().is_some_and(|at| at <= now)
             || self.resume_next().is_some_and(|at| at <= now)
+            || self.record_ends().is_some_and(|at| at <= now)
     }
 
     /// When the city's file holds end (`HOLD_MS`) and its agents' sent messages stop showing
@@ -13303,6 +13339,7 @@ impl Model {
         let awake = self.awake_ends();
         let curtain = self.curtain_ends();
         let ask = self.ask_bar_due();
+        let recorded = self.record_ends();
         // A name wanted: due now.
         let names = (self.names_wanted().next().is_some() || self.needs_wanted().next().is_some()).then_some(0);
         let snoozed = self.finish.snoozed.iter().filter_map(|snooze| snooze.until).min();
@@ -13323,6 +13360,7 @@ impl Model {
             awake,
             curtain,
             ask,
+            recorded,
             self.resume_next(),
         ]
         .into_iter()
@@ -16505,6 +16543,8 @@ mod tests {
         Action::RestoreEvidence { .. },
         Action::EvidenceChecked { .. },
         Action::EvidenceOpen { .. },
+        Action::PaneRecordStart { .. },
+        Action::PaneRecordStop { .. },
         Action::RestoreDecisions { .. },
         Action::SortStart,
         Action::SortSkip,
@@ -17258,6 +17298,8 @@ mod tests {
             Action::RestoreEvidence { kept: Vec::new() },
             Action::EvidenceChecked { task: 1, check: 1, tree: None, gone: Vec::new() },
             Action::EvidenceOpen { task: 1, n: 1 },
+            Action::PaneRecordStart { pane: 1, task: 1, ms: None },
+            Action::PaneRecordStop { pane: 1, why: pane_record::Stopped::User },
         ];
         let mut places: Vec<usize> = samples.iter().map(index).collect();
         places.sort_unstable();
@@ -18065,6 +18107,9 @@ mod tests {
                     Action::EvidenceOpen { .. } => Some(crate::evidence::USERS_ALONE),
                     Action::LocalDay { .. } if origin == Origin::Socket => Some(finish::DAY_SHELLS),
                     Action::WebOpen { .. } if origin == Origin::System => Some(crate::agent_mode::AGENTS_OPEN),
+                    Action::PaneRecordStart { .. } | Action::PaneRecordStop { .. } => {
+                        pane_record::refusal(action, origin)
+                    }
                     Action::TalkKeys { on: true } if m.talk.as_ref().is_some_and(|t| !t.open) => {
                         Some(rail::DRAWER_USERS)
                     }
@@ -28399,6 +28444,9 @@ mod tests {
                     Action::EvidenceOpen { .. } => Some(crate::evidence::USERS_ALONE),
                     Action::LocalDay { .. } if origin == Origin::Socket => Some(finish::DAY_SHELLS),
                     Action::WebOpen { .. } if origin == Origin::System => Some(crate::agent_mode::AGENTS_OPEN),
+                    Action::PaneRecordStart { .. } | Action::PaneRecordStop { .. } => {
+                        pane_record::refusal(action, origin)
+                    }
                     Action::TalkKeys { on: true } if m.talk.as_ref().is_some_and(|t| !t.open) => {
                         Some(rail::DRAWER_USERS)
                     }
