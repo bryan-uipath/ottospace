@@ -2366,6 +2366,8 @@ Only you can read it (0600). At 1 MB it becomes `log.1` and the one before goes:
 | `main_waits` | Each hour: the `pings`, how many waited past 50, 100, 250 and 750 ms (`over_50`..), the longest (`max_ms`) |
 | `host_failed` | A window could not be hosted: its number |
 | `give_back_failed` | A hosted window could not be put back on a screen: its number |
+| `window_move_failed` | An agent's place or tile (`desktop_tools` flag): the app would not move the window: its number and `why` |
+| `app_open_failed` | An agent's `app_open` could not start the app: `by` (`-a` a name, `-b` a bundle id) |
 | `remote_listening` | Remote devices' listener started or its addresses moved (`remote` flag): how many `addresses`, the `port`, whether `control` is on, how many did not bind (`missing`, tried again in 5 s). Never an address or the token |
 | `remote_failed` | It could not start: the `error`'s kind (`AddrInUse`) |
 | `slot_miss` | A waiting slot offers nothing, and why changed: `pane`, `bundle`, `why` (each reason's count: `rules`, `no_id`, `other_id`, `other_title`, `other_kind`, `other_display`, `in_pane`, `passed_over`, `bigger_pane`, `other_slot`). Never a title or id |
