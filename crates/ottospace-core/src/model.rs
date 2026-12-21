@@ -19251,12 +19251,13 @@ mod tests {
     /// `off`, and the `settings` request withholds the rules.
     #[test]
     fn a_web_profiles_rule_caps_its_panes_and_hides_an_off_one() {
-        use crate::agent_mode::{Devtools, Level};
+        use crate::agent_mode::{Devtools, Level, WebReach};
         let mut m = Model::default();
         let task = add_task(&mut m, "book the flight", State::Running);
         m.update(Action::SpaceOpen { space: task_space(task) });
         let rules = r#"{"web_profiles": {"default": {"about": "made-up test tenants"},
-            "personal": {"agents": "off"}, "work": {"agents": "see", "devtools": "on"}}}"#;
+            "personal": {"agents": "off"}, "work": {"agents": "see", "devtools": "on", "reach": "network"},
+            "Work": {"reach": "public"}}}"#;
         m.update(Action::SettingsRead { text: rules.into(), written: false }.sent_by(Origin::System));
         m.update(Action::LinkOpen { url: "https://example.com/a".into(), pane: None, browser: false });
         let page = m.panes.iter().find(|p| matches!(p.kind, Kind::Web { .. })).map(|p| p.id).unwrap_or_default();
@@ -19268,9 +19269,13 @@ mod tests {
         let said = |e: &Effect| matches!(e, Effect::Notice { text } if text.contains("web_profiles") && !text.contains("work"));
         assert!(effects.iter().any(said), "says where, names no profile: {effects:?}");
         let view = m.workspace_view(Caller::Task(task), None).expect("its workspace");
-        let names: Vec<(&str, Level, Devtools)> =
-            view.profiles.iter().map(|p| (p.name.as_str(), p.agents, p.devtools)).collect();
-        assert_eq!(names, [("default", Level::Act, Devtools::Local), ("work", Level::See, Devtools::On)]);
+        let names: Vec<(&str, Level, Devtools, WebReach)> =
+            view.profiles.iter().map(|p| (p.name.as_str(), p.agents, p.devtools, p.reach)).collect();
+        // Two keys for `work`: the stricter reach. Unset, `local`.
+        let work = ("work", Level::See, Devtools::On, WebReach::Public);
+        assert_eq!(names, [("default", Level::Act, Devtools::Local, WebReach::Local), work]);
+        // `web_go_loopback: false` caps every profile at `public`.
+        assert_eq!((m.web_reach("default", true), m.web_reach("default", false)), (WebReach::Local, WebReach::Public));
         assert_eq!(view.profiles[0].about.as_deref(), Some("made-up test tenants"));
         let pane = view.tabs.iter().flat_map(|t| &t.panes).find(|p| p.id == page).expect("the page");
         assert_eq!(pane.profile.as_deref(), Some("work"));

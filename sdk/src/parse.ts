@@ -1178,6 +1178,7 @@ export function workspaceReply(value: unknown): WorkspaceReply {
       name: str(p.name, `${at}.name`),
       agents: agentLevel(p.agents, `${at}.agents`),
       devtools: oneOf(["off", "local", "on"] as const, "a profile's devtools")(p.devtools, `${at}.devtools`),
+      reach: oneOf(["public", "local", "network"] as const, "a profile's reach")(p.reach, `${at}.reach`),
       ...(p.about === undefined ? {} : { about: str(p.about, `${at}.about`) }),
     };
   };

@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 
 use gpui::{AnyElement, AnyView, Context, MouseDownEvent, Window, actions, div, prelude::*, px, rgb, svg};
-use ottospace_core::agent_mode::{self, AppUse, Level, menu_key};
+use ottospace_core::agent_mode::{self, AppUse, Level, WebReach, menu_key};
 use ottospace_core::ax::{Frame, Limits, Pick, Tree};
 use ottospace_core::features::Feature;
 use ottospace_core::tasks::{Caller, TaskId};
@@ -67,7 +67,7 @@ impl WebAct {
 
     /// What is wrong with it before any page is asked: an unknown key, too long a text, an address
     /// that is not a web page's, too far a scroll.
-    fn check(&self) -> Result<(), String> {
+    fn check(&self, reach: WebReach) -> Result<(), String> {
         match self {
             WebAct::Type(_, text) if text.chars().count() > ottospace_core::ax_web::MAX_TYPED => {
                 Err(format!("at most {} characters at once", ottospace_core::ax_web::MAX_TYPED))
@@ -78,15 +78,28 @@ impl WebAct {
             WebAct::Scroll(dy) if !(-SCROLL_MOST..=SCROLL_MOST).contains(dy) => {
                 Err(format!("at most {SCROLL_MOST} points at once"))
             }
-            WebAct::Go(url) => ottospace_core::ax_web::agent_address(url, loopback()).map(drop).map_err(str::to_string),
+            WebAct::Go(url) => ottospace_core::ax_web::agent_address(url, reach).map(drop).map_err(str::to_string),
             _ => Ok(()),
         }
     }
 }
 
-/// Whether a task's `web_go` may reach this Mac (`web_go_loopback`, on by default).
+/// Whether a task's `web_go` may reach past the internet (`web_go_loopback`, on by default): off,
+/// every profile's reach is `public`.
 fn loopback() -> bool {
     crate::config::live().web_go_loopback != Some(false)
+}
+
+impl Workspace {
+    /// How far a task may send a page of `profile` (none: `default`): its `reach` (`web_profiles`).
+    fn web_reach(&self, profile: Option<&str>) -> WebReach {
+        self.model.web_reach(profile.unwrap_or(agent_mode::DEFAULT_PROFILE), loopback())
+    }
+
+    /// How far a task may send web pane `pane`'s page: its profile's reach.
+    fn pane_reach(&self, pane: PaneId) -> WebReach {
+        self.web_reach(self.model.profile_of(pane).as_deref())
+    }
 }
 
 /// How a DevTools step the page did not do starts its error.
@@ -459,7 +472,9 @@ impl Workspace {
     ) {
         let at = now_ms();
         let caller = self.caller(pass.as_ref());
-        let access = self.model.app_access(pane, caller, act.used(), at).and_then(|task| act.check().map(|_| task));
+        let reach = self.pane_reach(pane);
+        let access =
+            self.model.app_access(pane, caller, act.used(), at).and_then(|task| act.check(reach).map(|_| task));
         if let Caller::Task(task) = caller {
             let refused = access.as_ref().err().cloned();
             self.dispatch(Action::AppUsed { task, pane, what: act.used(), refused, at }, Origin::System, window, cx);
@@ -663,11 +678,13 @@ impl Workspace {
         if !OPENING.with_borrow_mut(|opening| opening.insert(task)) {
             return drop(reply.send(control::error("your task's last web_open is still on its way: try again")));
         }
-        let checked = self
-            .model
-            .web_open_check(task, profile.as_deref())
-            .and_then(|_| ottospace_core::ax_web::agent_address(&url, loopback()).map_err(str::to_string));
-        let (url, lookup) = match checked {
+        // As far as the profile's reach lets (`web_profiles`).
+        let checked = self.model.web_open_check(task, profile.as_deref()).and_then(|named| {
+            let reach = self.web_reach(named.as_deref());
+            let checked = ottospace_core::ax_web::agent_address(&url, reach).map_err(str::to_string)?;
+            Ok((checked, reach, named))
+        });
+        let ((url, lookup), reach, named) = match checked {
             Ok(checked) => checked,
             Err(why) => {
                 OPENING.with_borrow_mut(|opening| opening.remove(&task));
@@ -689,7 +706,7 @@ impl Workspace {
                     })
                     .await
                     .unwrap_or_default();
-                if let Err(why) = ottospace_core::ax_web::agent_resolved(&found, loopback()) {
+                if let Err(why) = ottospace_core::ax_web::agent_resolved(&found, reach) {
                     return reply(control::error(why));
                 }
             }
@@ -698,8 +715,8 @@ impl Workspace {
                 if this.caller(pass.as_ref()) != Caller::Task(task) {
                     return control::error("your task's agent ended meanwhile: nothing opened");
                 }
-                // `web_go_loopback` may have changed during the lookup.
-                if let Err(why) = ottospace_core::ax_web::agent_address(&url, loopback()) {
+                // The profile's reach (or `web_go_loopback`) may have changed during the lookup.
+                if let Err(why) = ottospace_core::ax_web::agent_address(&url, this.web_reach(named.as_deref())) {
                     return control::error(why);
                 }
                 let before: Vec<PaneId> = this.model.agent.opened.keys().copied().collect();
@@ -1364,7 +1381,10 @@ async fn web_act(
             wheeled?;
         }
         WebAct::Go(url) => {
-            let (url, lookup) = ottospace_core::ax_web::agent_address(&url, loopback())?;
+            let reach = |this: &gpui::WeakEntity<Workspace>, cx: &mut gpui::AsyncApp| {
+                this.read_with(cx, |this, _| this.pane_reach(pane)).map_err(|_| "the window is gone".to_string())
+            };
+            let (url, lookup) = ottospace_core::ax_web::agent_address(&url, reach(this, cx)?)?;
             // Newer than any `web_go` before it on this pane: an older one still looking up then sends nothing.
             let go = this
                 .update(cx, |this, _| {
@@ -1383,8 +1403,8 @@ async fn web_act(
                     })
                     .await
                     .unwrap_or_default();
-                // The setting as it is now: the user may have turned it off during the lookup.
-                ottospace_core::ax_web::agent_resolved(&found, loopback())?;
+                // The reach as it is now: the user may have narrowed it during the lookup.
+                ottospace_core::ax_web::agent_resolved(&found, reach(this, cx)?)?;
             }
             if this.read_with(cx, |this, _| this.web_goes.get(&pane) != Some(&go)).unwrap_or(true) {
                 return Err("a newer web_go on this pane came first: not sent".into());

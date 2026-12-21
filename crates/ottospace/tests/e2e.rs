@@ -22371,8 +22371,8 @@ fn a_tasks_workspace_lists_the_web_profiles_it_may_use() {
     let home = root.join("home");
     let mut settings: Value =
         serde_json::from_str(&std::fs::read_to_string(home.join("settings.json")).unwrap()).unwrap();
-    settings["web_profiles"] = json!({"default": {"about": "made-up tenants"}, "hidden-x": {"agents": "off"},
-        "work": {"agents": "see"}});
+    settings["web_profiles"] = json!({"default": {"about": "made-up tenants", "reach": "public"},
+        "hidden-x": {"agents": "off"}, "work": {"agents": "see"}});
     std::fs::write(home.join("settings.json"), settings.to_string()).unwrap();
     let otto = launch_env("web-profiles", &env);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
@@ -22391,10 +22391,26 @@ fn a_tasks_workspace_lists_the_web_profiles_it_may_use() {
     let profiles = workspace["profiles"].clone();
     assert_eq!(
         profiles,
-        json!([{"name": "default", "agents": "act", "devtools": "local", "about": "made-up tenants"},
-            {"name": "work", "agents": "see", "devtools": "off"}]),
+        json!([{"name": "default", "agents": "act", "devtools": "local", "reach": "public", "about": "made-up tenants"},
+            {"name": "work", "agents": "see", "devtools": "off", "reach": "local"}]),
         "{workspace}"
     );
+    // At reach `public` this Mac is past it, and the refusal says which setting; at `network`, a
+    // `.local` host is not refused for where it is.
+    let go = |url: &str| otto.raw(&json!({"cmd": "web_go", "pane": page, "url": url, "pass": pass}).to_string());
+    let refused = go("http://127.0.0.1:9/");
+    assert!(
+        refused["error"].as_str().is_some_and(|e| e.contains("reach public") && e.contains("web_profiles")),
+        "{refused}"
+    );
+    settings["web_profiles"]["default"]["reach"] = json!("network");
+    std::fs::write(home.join("settings.json"), settings.to_string()).unwrap();
+    otto.wait_for("reach network", |o| {
+        let workspace = o.raw(&json!({"cmd": "workspace", "pass": pass}).to_string());
+        (workspace["profiles"][0]["reach"] == "network").then_some(())
+    });
+    let went = go("http://made-up.local/");
+    assert!(!went["error"].as_str().is_some_and(|e| e.contains("reach")), "{went}");
     let panes = workspace["tabs"].as_array().unwrap().iter().flat_map(|t| t["panes"].as_array().unwrap().clone());
     let listed = panes.clone().find(|p| p["id"] == page).expect("the page");
     assert_eq!(listed["profile"], "default", "{workspace}");

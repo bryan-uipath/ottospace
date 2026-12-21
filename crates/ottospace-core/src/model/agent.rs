@@ -57,9 +57,16 @@ impl Model {
         }
     }
 
-    /// A profile's `agents` and `devtools`, as the settings say or by default.
-    pub fn profile_rule(&self, name: &str) -> (Level, agent_mode::Devtools) {
+    /// A profile's `agents`, `devtools` and `reach`, as the settings say or by default.
+    pub fn profile_rule(&self, name: &str) -> (Level, agent_mode::Devtools, agent_mode::WebReach) {
         agent_mode::profile_rule(&self.agent.profiles, self.agent.profiles_unread, name)
+    }
+
+    /// Where a task may send a page of profile `name` (`web_go`, `web_open`): its `reach`, at most
+    /// `public` while `loopback` is off (`web_go_loopback: false`, the older switch).
+    pub fn web_reach(&self, name: &str, loopback: bool) -> agent_mode::WebReach {
+        let cap = if loopback { agent_mode::WebReach::Network } else { agent_mode::WebReach::Public };
+        self.profile_rule(name).2.min(cap)
     }
 
     /// The profiles agents may use (`workspace`): `default`, those listed and those of open web
@@ -69,9 +76,9 @@ impl Model {
         names.insert(agent_mode::DEFAULT_PROFILE.into());
         names.extend(self.panes.iter().filter_map(|pane| self.profile_of(pane.id)));
         let views = names.into_iter().map(|name| {
-            let (agents, devtools) = self.profile_rule(&name);
+            let (agents, devtools, reach) = self.profile_rule(&name);
             let about = self.agent.profiles.get(&name).and_then(|rule| rule.about.clone());
-            agent_mode::ProfileView { name, agents, devtools, about }
+            agent_mode::ProfileView { name, agents, devtools, reach, about }
         });
         views.filter(|view| view.agents > Level::Off).collect()
     }
