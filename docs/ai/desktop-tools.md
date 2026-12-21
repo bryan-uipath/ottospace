@@ -203,10 +203,15 @@ come first.
    ⌘⌘ no longer returns (F18 does); it is heard in ottospace's window too (`right_option`'s local
    monitor hands its changes to `modifiers`), and never brings the window forward. Its panel
    (`ask_panel.rs`): a float panel on the display with the pointer, its card listening (the words
-   and the meter), waiting, the proposal (what, to which task, the exact words) or the line. It
-   never takes the keyboard; Esc and ↵ reach it only while it has something to answer, and only in
-   ottospace's window (`Model::ask_keys`, `Action::AskBarKey`). From another app no plain key is
-   taken (that app may be typing it): ⌘↵ sends a proposal, a hot key held just then, and ⌘⌘
+   and the meter), waiting, the proposal (what, to which task, the exact words) or the line. Esc
+   and ↵ reach it only while it has something to answer (`Model::ask_keys`, `Action::AskBarKey`):
+   in ottospace's window; from another app only while it listens, when the panel takes the
+   keyboard (`AskKeys::hold`): a non-activating panel made key, as Spotlight's, ottospace's window
+   left where it is (`ottospace_mac::window::take_keys`). ↵ asks, Esc cancels. The moment it stops
+   listening (asked, cancelled, failed, the Curtain drawn, other dictation taking the keys) the
+   keyboard goes back to the app in front before ⌘⌘, if it still is (`give_keys`; under the
+   Curtain none is brought forward). Through a wait or a proposal no plain key is taken (that app
+   may be typing it): ⌘↵ sends a proposal, a hot key held just then, and ⌘⌘
    always listens at once, in place of what the card shows (a proposal dropped, a notice saying so). A proposal's ↵ and ⌘↵ wait 500 ms after it shows (`ask_bar::ARM_MS`), and
    one unanswered 30 s (`PROPOSAL_MS`) is dropped, a notice saying so. Ask takes no key while other
    dictation or its command card has them. A line alone takes no key and closes by itself

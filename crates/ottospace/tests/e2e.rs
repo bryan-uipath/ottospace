@@ -4593,7 +4593,7 @@ done
     // Asking: a pill, narrower than the card, Esc its only key; its seconds counted.
     let asked = otto.call(json!({"cmd": "ask_bar", "text": "a slow question"}));
     assert_eq!(asked["ask_bar"]["step"]["name"], "asking", "{}", asked["ask_bar"]);
-    assert_eq!(asked["ask_bar"]["keys"], json!({"escape": true, "enter": false, "send": false}));
+    assert_eq!(asked["ask_bar"]["keys"], json!({"escape": true, "enter": false, "send": false, "hold": false}));
     let pill = otto.wait_for("the pill drawn", |o| {
         let s = state(o);
         let width = s["ask_rects"]["panel"].as_array().and_then(|r| r.get(2)?.as_f64())?;
@@ -25109,7 +25109,12 @@ fn a_double_tap_of_cmd_says_anything_into_ask() {
     assert_eq!(on["counts"]["double_cmds"], 1);
     let dictation = &on["state"]["dictation"];
     assert_eq!((&dictation["target"], &dictation["press"]), (&json!("ask"), &json!("hands_free")), "{dictation}");
-    assert_eq!(on["ask_bar"]["keys"], json!({"escape": true, "enter": true, "send": false}), "{}", on["ask_bar"]);
+    assert_eq!(
+        on["ask_bar"]["keys"],
+        json!({"escape": true, "enter": true, "send": false, "hold": true}),
+        "{}",
+        on["ask_bar"]
+    );
     let card = on["ask_rects"]["panel"].as_array().cloned().unwrap_or_default();
     assert!(card.len() == 4 && card[2].as_f64() > Some(300.), "the card is drawn: {}", on["ask_rects"]);
     std::thread::sleep(Duration::from_millis(300));
@@ -25119,17 +25124,26 @@ fn a_double_tap_of_cmd_says_anything_into_ask() {
     // A line alone takes no key, and closes by itself.
     assert_eq!(
         (&said["waiting"], &said["keys"]),
-        (&json!(false), &json!({"escape": false, "enter": false, "send": false})),
+        (&json!(false), &json!({"escape": false, "enter": false, "send": false, "hold": false})),
         "{said}"
     );
     otto.wait_for("the line to close", |o| ask(o).is_null().then_some(()));
     assert!(otto.call(json!({"cmd": "state"}))["ask_rects"].is_null());
 
-    // The router's words: proposed; ⌘↵ from another app armed once it has shown; filed on ↵.
+    // ↵ ends listening and asks; the router's words: proposed, the keyboard no longer held; ⌘↵ from
+    // another app armed once it has shown; filed on ↵. (A test run's panel is in the window: that
+    // the float panel takes and gives back the keyboard is the core's `hold`, unit-tested.)
     double(10_000);
-    double(12_000);
+    std::thread::sleep(Duration::from_millis(300));
+    let asked = otto.call(json!({"cmd": "key", "keys": "enter", "as": "user"}));
+    assert!(
+        asked["state"]["dictation"].is_null() || asked["state"]["dictation"]["press"] == "closing",
+        "{}",
+        asked["state"]["dictation"]
+    );
+    assert_eq!(asked["ask_bar"]["keys"]["hold"], false, "{}", asked["ask_bar"]);
     let proposed = otto.wait_for("the proposal armed", |o| Some(ask(o)).filter(|a| a["keys"]["send"] == true));
-    assert_eq!(proposed["keys"], json!({"escape": true, "enter": true, "send": true}), "{proposed}");
+    assert_eq!(proposed["keys"], json!({"escape": true, "enter": true, "send": true, "hold": false}), "{proposed}");
     // A client's ↵ sends nothing: it goes on, as to any terminal.
     let client = otto.call(json!({"cmd": "key", "keys": "enter"}));
     assert!(!client["ask_bar"]["proposal"].is_null(), "{}", client["ask_bar"]);

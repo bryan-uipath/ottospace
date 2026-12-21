@@ -44,6 +44,9 @@ pub struct AskKeys {
     pub escape: bool,
     pub enter: bool,
     pub send: bool,
+    /// The panel holds the keyboard (say anything listens), from any app: ↵ and Esc reach it. Once
+    /// false the shell gives the keyboard back to the app in front before ⌘⌘.
+    pub hold: bool,
 }
 
 /// The user, as strong as every grant a device may hold.
@@ -311,7 +314,8 @@ impl Model {
 
     /// The keys Ask's panel takes: Esc while it listens or proposes; ↵ to ask the words heard
     /// hands-free; ↵ or ⌘↵ to send a proposal shown `ARM_MS`. A line or a wait takes none. Under
-    /// the curtain, or while other dictation or its command card has the keys, none.
+    /// the curtain, or while other dictation or its command card has the keys, none. It holds the
+    /// keyboard only while it listens: never through a wait or a proposal (⌘↵ there).
     pub fn ask_keys(&self) -> AskKeys {
         let others = self.dictate_card.is_some() || self.dictation.as_ref().is_some_and(|on| on.target != Target::Ask);
         let Some(bar) = self.ask_bar.as_ref().filter(|_| self.curtain.is_none() && !others) else {
@@ -329,6 +333,7 @@ impl Model {
             escape: listening.is_some() || bar.proposal.is_some() || (bar.asked.is_some() && free),
             enter: listening == Some(Press::HandsFree) || armed,
             send: armed,
+            hold: listening == Some(Press::HandsFree),
         }
     }
 
@@ -946,6 +951,54 @@ mod tests {
         assert!(m.ask_bar.is_some());
         m.update(Action::AskBarClose.sent_by(Origin::User));
         assert_eq!(keys(&m), (false, false), "closed");
+    }
+
+    #[test]
+    fn the_panel_holds_the_keyboard_only_while_say_anything_listens() {
+        let hold = |m: &Model| m.ask_keys().hold;
+        let toggle = |m: &mut Model| m.update(Action::SayToggle { id: "d2".into(), at: 0 }.sent_by(Origin::User));
+        // ↵ ends listening: the keyboard goes back while it asks.
+        let mut m = listening("tell the rebase to hurry");
+        assert!(hold(&m), "listening");
+        key(&mut m, true);
+        assert!(!hold(&m), "closing");
+        mic_closed(&mut m);
+        assert!(!hold(&m), "waiting");
+        routed(&mut m, 1, r#"{"do":"message","task":1,"text":"hurry up"}"#);
+        // A ↵ still held as the proposal lands sends nothing.
+        assert_eq!(key(&mut m, true), []);
+        assert!(m.ask_bar.as_ref().is_some_and(|bar| bar.proposal.is_some()));
+        tick(&mut m, 1_000);
+        tick(&mut m, 1_000 + ARM_MS);
+        let keys = m.ask_keys();
+        assert!(keys.send && !keys.hold, "a proposal: ⌘↵ from another app, no keyboard held");
+        // ⌘⌘ listens anew and holds it; ⌘⌘ again stops and sends.
+        toggle(&mut m);
+        assert!(hold(&m));
+        toggle(&mut m);
+        assert!(!hold(&m));
+        // Esc cancels, Ask closed.
+        let mut m = listening("open slack");
+        key(&mut m, false);
+        assert!(!hold(&m) && m.ask_bar.is_none());
+        // ↵ with nothing heard closes it.
+        let mut m = listening("");
+        key(&mut m, true);
+        mic_closed(&mut m);
+        assert!(!hold(&m) && m.ask_bar.is_none());
+        // The mic failed.
+        let mut m = listening("open slack");
+        let failed = Action::DictateEnded { id: "d1".into(), why: crate::dictation::Ended::Failed };
+        m.update(failed.sent_by(Origin::System));
+        assert!(!hold(&m));
+        // The curtain drawn, or the dictation command card taking over: never.
+        let mut m = listening("open slack");
+        m.update(Action::CurtainDraw { now: 2_000, seed: 7 }.sent_by(Origin::User));
+        assert!(!hold(&m));
+        let mut m = listening("open slack");
+        let stage = crate::dictation::Stage::Ask;
+        m.dictate_card = Some(crate::dictation::Card { id: 0, pane: 1, words: "ls".into(), stage });
+        assert!(!hold(&m));
     }
 
     #[test]

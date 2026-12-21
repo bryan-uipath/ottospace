@@ -3719,6 +3719,8 @@ export function snapshot(value: unknown): Snapshot {
           escape: bool(keys.escape, `${at}.keys.escape`),
           enter: bool(keys.enter, `${at}.keys.enter`),
           send: bool(keys.send, `${at}.keys.send`),
+          // Absent from an older build's reply: false.
+          hold: bool(keys.hold ?? false, `${at}.keys.hold`),
         }))(fields(bar.keys, `${at}.keys`)),
         // Absent from an older build's reply: none.
         step: orNull((value, at) => {
