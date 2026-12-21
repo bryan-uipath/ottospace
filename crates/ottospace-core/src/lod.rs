@@ -18,9 +18,9 @@ pub const HOLD_MS: u64 = 300;
 /// A level change grows children out of (or sinks them into) their box over this long; at once
 /// under Reduce Motion.
 pub const FADE_MS: u64 = 200;
-/// A changed file's own highlight shows once its footprint is this many points across on screen:
+/// A changed file's own highlight shows once its footprint is this many points across on screen (its inset and glow are seen):
 /// smaller, or inside a closed box, it is a dot (`Tree::change_dots`).
-pub const DOT_HIDE_PT: f32 = 12.;
+pub const DOT_HIDE_PT: f32 = 5.;
 /// Dots closer than this many points merge into one, the strongest change's.
 pub const DOT_MERGE_PT: f32 = 8.;
 
@@ -187,6 +187,11 @@ impl Tree {
     /// The path of the removed file a dot's `Member::Removed` names.
     pub fn removed_path(&self, k: usize) -> Option<&str> {
         self.removed.get(k).map(|(.., path)| path.as_str())
+    }
+
+    /// The folder a removed file's dot stands on (`Member::Removed`), by block.
+    pub fn removed_block(&self, k: usize) -> Option<usize> {
+        self.removed.get(k).map(|(i, ..)| *i)
     }
 
     pub fn with_changes(mut self, changes: &[Option<Status>]) -> Tree {
@@ -648,12 +653,20 @@ mod tests {
     #[test]
     fn dots_merge_by_distance() {
         let at = |x: f32, y: f32| [x / 100., y / 100.];
-        let merged =
-            merge_dots(vec![(Status::Modified, at(8.1, 4.), 3, Member::File(1)), (Status::Added, at(7.9, 4.), 40, Member::File(2))], [100., 100.]);
+        let merged = merge_dots(
+            vec![
+                (Status::Modified, at(8.1, 4.), 3, Member::File(1)),
+                (Status::Added, at(7.9, 4.), 40, Member::File(2)),
+            ],
+            [100., 100.],
+        );
         assert_eq!(merged.len(), 1);
         assert_eq!((merged[0].status, merged[0].files, merged[0].lines), (Status::Added, 2, 43));
         assert_eq!(merged[0].members, [Member::File(2), Member::File(1)], "strongest first");
-        let apart = merge_dots(vec![(Status::Added, at(0.1, 0.1), 1, Member::File(1)), (Status::Added, at(7.9, 7.9), 1, Member::File(2))], [100., 100.]);
+        let apart = merge_dots(
+            vec![(Status::Added, at(0.1, 0.1), 1, Member::File(1)), (Status::Added, at(7.9, 7.9), 1, Member::File(2))],
+            [100., 100.],
+        );
         assert_eq!(apart.len(), 2);
     }
 }

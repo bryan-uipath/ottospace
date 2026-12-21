@@ -3672,14 +3672,29 @@ fn paint(
             lit_beams.push([foot.x, foot.y, end.x, end.y].map(f32::from));
         }
     }
-    // A review list's cursor: its file's beam, in its change's colour (on the box standing for it).
+    // A review list's cursor: its file's beam, in its change's colour, from its own footprint (its
+    // dot's place, also inside a closed box), as high as the box standing for it; a removed
+    // file's from its folder's middle.
     let mut cursor_beam = None;
     // A file that shares a folder's name has `/` after its id (`atlas::repo`).
-    if let Some(i) = cursor.and_then(|id| block_of(made, id).or_else(|| block_of(made, &format!("{id}/")))) {
-        let colour = made.scene.changes.get(i).copied().flatten().map_or(theme::TEXT, |s| s.colour());
-        let ground = made.scene.blocks.get(i).map(|b| [b.top()[0], b.min[1], b.top()[2]]);
-        if let Some((_, end)) = beam_of(i)
-            && let Some(foot) = ground.and_then(to_window)
+    let own = cursor.and_then(|id| {
+        let file = box_of(made, id).or_else(|| box_of(made, &format!("{id}/")));
+        let removed = || (0..).map_while(|k| made.tree.removed_path(k).map(|p| (k, p))).find(|(_, p)| *p == id);
+        match file {
+            Some(i) => Some((i, made.scene.changes.get(i).copied().flatten())),
+            None => removed()
+                .and_then(|(k, _)| Some((made.tree.removed_block(k)?, Some(ottospace_core::review::Status::Removed)))),
+        }
+    });
+    if let Some((i, status)) = own
+        && let Some(shown) = shown_for(made, i)
+        && let Some(b) = made.scene.blocks.get(i)
+        && let Some((_, top)) = made.scene.beam_at(shown, made.scene.beam_height())
+    {
+        let colour = status.map_or(theme::TEXT, |s| s.colour());
+        let middle = |y: f32| [(b.min[0] + b.max[0]) / 2., y, (b.min[2] + b.max[2]) / 2.];
+        if let Some(foot) = to_window(middle(b.min[1]))
+            && let Some(end) = to_window(middle(top[1]))
             && let Some((end, _)) = fit_beam(foot, end, None, bounds, Bounds::default())
         {
             paint_beam(window, foot, end, Hsla::from(rgb(colour)), 1.5, 3., true);
@@ -4012,10 +4027,11 @@ fn dot_radius(dot: &lod::Dot) -> f32 {
     (2.5 + 1.1 * (1. + dot.lines as f32).ln()).clamp(3., 9.)
 }
 
-/// The dot (index into `dots`, window points) under `at`, the last drawn first; a little slack.
+/// The dot (index into `dots`, window points) under `at`, the last drawn first: 10 points at the least.
 fn dot_under(dots: &[(lod::Dot, [f32; 2])], at: Point<Pixels>) -> Option<usize> {
     let (x, y) = (f32::from(at.x), f32::from(at.y));
-    dots.iter().rposition(|(d, p)| (x - p[0]).powi(2) + (y - p[1]).powi(2) <= (dot_radius(d) + 3.).powi(2))
+    let reach = |d: &lod::Dot| (dot_radius(d) + 6.).max(10.);
+    dots.iter().rposition(|(d, p)| (x - p[0]).powi(2) + (y - p[1]).powi(2) <= reach(d).powi(2))
 }
 
 /// What a dot stands for: one file's path, else how many and their names, strongest first.
