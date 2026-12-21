@@ -283,6 +283,9 @@ enum Reach {
     Local,
     /// A host that cannot be read (escapes, not ASCII, a bad number): refused whatever the reach.
     Unread,
+    /// No machine to send a page to: unspecified (`0.0.0.0`, `::`), multicast, broadcast, a cloud
+    /// metadata service (`169.254.169.254`, `fd00:ec2::254`). Refused whatever the reach.
+    Never,
 }
 
 /// Refused at reach `public`.
@@ -292,14 +295,17 @@ const NOT_INTERNET: &str =
 const NOT_LOOPBACK: &str = "on the local network: this page's profile has reach local, not network (web_profiles in the settings, the user's to change)";
 /// Refused at any reach.
 const UNREAD: &str = "a host that cannot be read as an address";
+/// Refused at any reach.
+const NEVER: &str = "an address no task may reach: unspecified, multicast, broadcast or a cloud metadata service";
 
 /// Where a task may send its page (`web_go`, `web_open`): a web address (`model::web::address`) as
 /// far as its profile's `reach` lets: the internet; this Mac (`localhost`, `127.x`, `::1`) from
 /// `local`; the local network (a `.local` or one-word host, `10.x`, `172.16-31.x`, `192.168.x`,
 /// `169.254.x`, `0.x`, IPv6 link-local or unique-local) only at `network`: with the user's logins
 /// there, the page reaches what the agent's shell cannot. An address is read as a browser reads it
-/// (`reach`). Also the name the shell must look up before going (`agent_resolved`): none for an
-/// address, `localhost`, or at `network` (every answer allowed).
+/// (`reach`). Also the name the shell must look up before going (`agent_resolved`), at every
+/// reach: none for an address or `localhost`. `network` is any machine that answers but those
+/// `Reach::Never` names, the internet's and this Mac's too.
 pub fn agent_address(typed: &str, allow: WebReach) -> Result<(String, Option<String>), &'static str> {
     // A file is the user's to open, never a task's (`file:` is no web address).
     let url = crate::model::web::address(typed)
@@ -308,7 +314,7 @@ pub fn agent_address(typed: &str, allow: WebReach) -> Result<(String, Option<Str
     let host = host_of(&url);
     let (reach, named) = reach(&host);
     allowed(reach, allow)?;
-    let lookup = (named && reach == Reach::Internet && allow != WebReach::Network).then_some(host);
+    let lookup = (named && reach != Reach::Loopback).then_some(host);
     Ok((url, lookup))
 }
 
@@ -365,6 +371,7 @@ pub fn agent_resolved(found: &[std::net::IpAddr], allow: WebReach) -> Result<(),
 fn allowed(reach: Reach, allow: WebReach) -> Result<(), &'static str> {
     match (reach, allow) {
         (Reach::Unread, _) => Err(UNREAD),
+        (Reach::Never, _) => Err(NEVER),
         (Reach::Internet, _) | (Reach::Loopback, WebReach::Local | WebReach::Network) => Ok(()),
         (Reach::Local, WebReach::Network) => Ok(()),
         (_, WebReach::Public) => Err(NOT_INTERNET),
@@ -380,8 +387,32 @@ fn ip_reach(ip: std::net::IpAddr) -> Reach {
         std::net::IpAddr::V6(v6) => v6.segments()[..2] == [0x64, 0xff9b] && v6.segments()[2..6] != [0; 4],
         std::net::IpAddr::V4(_) => false,
     };
+    // IPv4 inside IPv6 is that IPv4's, but never this Mac (`::ffff:127.0.0.1` is local).
+    if let std::net::IpAddr::V6(v6) = ip
+        && let Some(v4) = v6.to_ipv4_mapped()
+    {
+        return match ip_reach(v4.into()) {
+            Reach::Loopback => Reach::Local,
+            reach => reach,
+        };
+    }
+    let never = match ip {
+        std::net::IpAddr::V4(v4) => {
+            v4.octets()[0] == 0
+                || v4.is_multicast()
+                || v4.is_broadcast()
+                || v4 == std::net::Ipv4Addr::new(169, 254, 169, 254)
+        }
+        std::net::IpAddr::V6(v6) => {
+            v6.is_unspecified()
+                || v6.is_multicast()
+                || v6 == std::net::Ipv6Addr::new(0xfd00, 0xec2, 0, 0, 0, 0, 0, 0x254)
+        }
+    };
     if nat64_elsewhere {
         Reach::Unread
+    } else if never {
+        Reach::Never
     } else if ip.is_loopback() {
         Reach::Loopback
     } else if crate::calendar::public_address(ip) {
@@ -898,10 +929,7 @@ mod tests {
             &["10.0.0.1"][..],
             &["192.168.1.1"],
             &["172.16.0.1"],
-            &["169.254.169.254"],
-            &["0.0.0.0"],
             &["198.18.0.1"],
-            &["224.0.0.1"],
             &["fd00::1"],
             &["::ffff:10.0.0.1"],
             &["93.184.215.14", "10.0.0.1"],
@@ -917,8 +945,8 @@ mod tests {
         assert!(agent_resolved(&[], WebReach::Network).is_err());
     }
 
-    #[test]
-    /// At reach `network` the local network goes too, unlooked-up; a host that cannot be read never does.
+    /// At reach `network` the local network goes too; a host that cannot be read, and an address no
+    /// task may reach, never do.
     #[test]
     fn at_reach_network_the_local_network_goes_and_an_unread_host_never() {
         for lan in [
@@ -931,10 +959,38 @@ mod tests {
             "http://[fe80::1]/",
             "http://localhost:5174/",
         ] {
-            assert_eq!(agent_address(lan, WebReach::Network).map(|(_, lookup)| lookup), Ok(None), "{lan}");
+            assert!(agent_address(lan, WebReach::Network).is_ok(), "{lan}");
         }
-        // A public name is not looked up: any address it answers may go.
-        assert_eq!(agent_address("example.com", WebReach::Network).map(|(_, lookup)| lookup), Ok(None));
+        // A name is looked up at every reach: an answer no task may reach is refused there too.
+        assert_eq!(agent_address("example.com", WebReach::Network).map(|(_, l)| l), Ok(Some("example.com".into())));
+        assert_eq!(agent_address("printer.local", WebReach::Network).map(|(_, l)| l), Ok(Some("printer.local".into())));
+        let ips = |list: &[&str]| list.iter().map(|ip| ip.parse().unwrap()).collect::<Vec<std::net::IpAddr>>();
+        assert_eq!(agent_resolved(&ips(&["10.0.0.1", "93.184.215.14"]), WebReach::Network), Ok(()));
+        for never in [
+            "0.0.0.0",
+            "0.1.2.3",
+            "224.0.0.1",
+            "255.255.255.255",
+            "169.254.169.254",
+            "::",
+            "ff02::1",
+            "fd00:ec2::254",
+            "::ffff:169.254.169.254",
+            "::ffff:0.0.0.0",
+        ] {
+            assert_eq!(agent_resolved(&ips(&[never]), WebReach::Network), Err(NEVER), "{never}");
+        }
+        for never in [
+            "http://0.0.0.0:8080/",
+            "http://169.254.169.254/latest/meta-data",
+            "http://[ff02::1]/",
+            "http://[::]/",
+            "http://224.0.0.1/",
+            "http://[::ffff:169.254.169.254]/",
+        ] {
+            assert_eq!(agent_address(never, WebReach::Network), Err(NEVER), "{never}");
+        }
+        assert!(agent_address("http://169.254.1.1/", WebReach::Network).is_ok(), "link-local, not metadata");
         for unread in [
             "http://１２７．０．０．１/",
             "http://127.0.0.1\u{ad}/",
@@ -946,6 +1002,7 @@ mod tests {
         assert_eq!(agent_address("http://999.1.1.1/", WebReach::Network), Err(UNREAD));
     }
 
+    #[test]
     fn a_large_page_is_cut_at_its_limits() {
         let ids: Vec<String> = (2..50).map(|i| i.to_string()).collect();
         let refs: Vec<&str> = ids.iter().map(String::as_str).collect();

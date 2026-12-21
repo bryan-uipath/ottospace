@@ -15350,6 +15350,7 @@ impl Model {
                 || crate::settings::value_of(text, "web_profiles").is_some_and(|value| value != "null");
             self.agent.profiles_unread = named && started.web_profiles.is_none();
             self.agent.profiles = crate::agent_mode::profile_rules(&started.web_profiles.clone().unwrap_or_default());
+            self.agent.public_only = started.web_go_loopback == Some(false);
         }
         // A dismissed line that is fixed, or says something else now, is dismissed no more.
         let line = self.settings_file.line();
@@ -15374,6 +15375,7 @@ impl Model {
         self.agent.default = settings.agent_mode.unwrap_or(crate::agent_mode::Level::Act);
         self.agent.profiles = crate::agent_mode::profile_rules(&settings.web_profiles.clone().unwrap_or_default());
         self.agent.profiles_unread = false;
+        self.agent.public_only = settings.web_go_loopback == Some(false);
         self.desktop.arrange = settings.desktop_arrange.unwrap_or(true);
         // The models are read only at start (`agent_models`).
         let (claude, codex) = (self.models.claude.clone(), self.models.codex.clone());
@@ -19257,7 +19259,7 @@ mod tests {
         m.update(Action::SpaceOpen { space: task_space(task) });
         let rules = r#"{"web_profiles": {"default": {"about": "made-up test tenants"},
             "personal": {"agents": "off"}, "work": {"agents": "see", "devtools": "on", "reach": "network"},
-            "Work": {"reach": "public"}}}"#;
+            "Work": {}}}"#;
         m.update(Action::SettingsRead { text: rules.into(), written: false }.sent_by(Origin::System));
         m.update(Action::LinkOpen { url: "https://example.com/a".into(), pane: None, browser: false });
         let page = m.panes.iter().find(|p| matches!(p.kind, Kind::Web { .. })).map(|p| p.id).unwrap_or_default();
@@ -19271,11 +19273,16 @@ mod tests {
         let view = m.workspace_view(Caller::Task(task), None).expect("its workspace");
         let names: Vec<(&str, Level, Devtools, WebReach)> =
             view.profiles.iter().map(|p| (p.name.as_str(), p.agents, p.devtools, p.reach)).collect();
-        // Two keys for `work`: the stricter reach. Unset, `local`.
-        let work = ("work", Level::See, Devtools::On, WebReach::Public);
+        // Two keys for `work`: the stricter reach, an unset one `local`.
+        let work = ("work", Level::See, Devtools::On, WebReach::Local);
         assert_eq!(names, [("default", Level::Act, Devtools::Local, WebReach::Local), work]);
-        // `web_go_loopback: false` caps every profile at `public`.
-        assert_eq!((m.web_reach("default", true), m.web_reach("default", false)), (WebReach::Local, WebReach::Public));
+        // `web_go_loopback: false` caps every profile at `public`, and `workspace` says so.
+        let capped = rules.replacen("{\"web_profiles\"", "{\"web_go_loopback\": false, \"web_profiles\"", 1);
+        m.update(Action::SettingsRead { text: capped, written: false }.sent_by(Origin::System));
+        let view = m.workspace_view(Caller::Task(task), None).expect("its workspace");
+        assert!(view.profiles.iter().all(|p| p.reach == WebReach::Public), "{view:?}");
+        assert_eq!(m.web_reach("work"), WebReach::Public);
+        m.update(Action::SettingsRead { text: rules.into(), written: false }.sent_by(Origin::System));
         assert_eq!(view.profiles[0].about.as_deref(), Some("made-up test tenants"));
         let pane = view.tabs.iter().flat_map(|t| &t.panes).find(|p| p.id == page).expect("the page");
         assert_eq!(pane.profile.as_deref(), Some("work"));

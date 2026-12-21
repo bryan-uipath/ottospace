@@ -63,9 +63,9 @@ impl Model {
     }
 
     /// Where a task may send a page of profile `name` (`web_go`, `web_open`): its `reach`, at most
-    /// `public` while `loopback` is off (`web_go_loopback: false`, the older switch).
-    pub fn web_reach(&self, name: &str, loopback: bool) -> agent_mode::WebReach {
-        let cap = if loopback { agent_mode::WebReach::Network } else { agent_mode::WebReach::Public };
+    /// `public` with `web_go_loopback: false` (the older switch).
+    pub fn web_reach(&self, name: &str) -> agent_mode::WebReach {
+        let cap = if self.agent.public_only { agent_mode::WebReach::Public } else { agent_mode::WebReach::Network };
         self.profile_rule(name).2.min(cap)
     }
 
@@ -76,7 +76,9 @@ impl Model {
         names.insert(agent_mode::DEFAULT_PROFILE.into());
         names.extend(self.panes.iter().filter_map(|pane| self.profile_of(pane.id)));
         let views = names.into_iter().map(|name| {
-            let (agents, devtools, reach) = self.profile_rule(&name);
+            let (agents, devtools, _) = self.profile_rule(&name);
+            // The reach that holds: `web_go_loopback: false` caps it.
+            let reach = self.web_reach(&name);
             let about = self.agent.profiles.get(&name).and_then(|rule| rule.about.clone());
             agent_mode::ProfileView { name, agents, devtools, reach, about }
         });

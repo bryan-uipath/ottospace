@@ -84,16 +84,10 @@ impl WebAct {
     }
 }
 
-/// Whether a task's `web_go` may reach past the internet (`web_go_loopback`, on by default): off,
-/// every profile's reach is `public`.
-fn loopback() -> bool {
-    crate::config::live().web_go_loopback != Some(false)
-}
-
 impl Workspace {
     /// How far a task may send a page of `profile` (none: `default`): its `reach` (`web_profiles`).
     fn web_reach(&self, profile: Option<&str>) -> WebReach {
-        self.model.web_reach(profile.unwrap_or(agent_mode::DEFAULT_PROFILE), loopback())
+        self.model.web_reach(profile.unwrap_or(agent_mode::DEFAULT_PROFILE))
     }
 
     /// How far a task may send web pane `pane`'s page: its profile's reach.
@@ -697,26 +691,33 @@ impl Workspace {
                 drop(reply.send(answer));
             };
             // A name is looked up first, as for `web_go`: one rebinding to `10.x` is refused.
-            if let Some(host) = lookup {
-                let found = cx
-                    .background_executor()
-                    .spawn(async move {
-                        use std::net::ToSocketAddrs;
-                        (host.as_str(), 0).to_socket_addrs().map(|found| found.map(|a| a.ip()).collect::<Vec<_>>())
-                    })
-                    .await
-                    .unwrap_or_default();
-                if let Err(why) = ottospace_core::ax_web::agent_resolved(&found, reach) {
-                    return reply(control::error(why));
-                }
+            let found = match lookup {
+                Some(host) => Some(
+                    cx.background_executor()
+                        .spawn(async move {
+                            use std::net::ToSocketAddrs;
+                            (host.as_str(), 0).to_socket_addrs().map(|found| found.map(|a| a.ip()).collect::<Vec<_>>())
+                        })
+                        .await
+                        .unwrap_or_default(),
+                ),
+                None => None,
+            };
+            if let Some(Err(why)) = found.as_ref().map(|found| ottospace_core::ax_web::agent_resolved(found, reach)) {
+                return reply(control::error(why));
             }
             let answer = this.update_in(cx, |this, window, cx| {
                 // The pass may have ended during the lookup.
                 if this.caller(pass.as_ref()) != Caller::Task(task) {
                     return control::error("your task's agent ended meanwhile: nothing opened");
                 }
-                // The profile's reach (or `web_go_loopback`) may have changed during the lookup.
-                if let Err(why) = ottospace_core::ax_web::agent_address(&url, this.web_reach(named.as_deref())) {
+                // The profile's reach (or `web_go_loopback`) may have changed during the lookup: the
+                // address and its answers again, at the reach that holds now.
+                let now = this.web_reach(named.as_deref());
+                let again = ottospace_core::ax_web::agent_address(&url, now).map(drop).and_then(|()| {
+                    found.as_ref().map_or(Ok(()), |found| ottospace_core::ax_web::agent_resolved(found, now))
+                });
+                if let Err(why) = again {
                     return control::error(why);
                 }
                 let before: Vec<PaneId> = this.model.agent.opened.keys().copied().collect();
@@ -1404,7 +1405,9 @@ async fn web_act(
                     .await
                     .unwrap_or_default();
                 // The reach as it is now: the user may have narrowed it during the lookup.
-                ottospace_core::ax_web::agent_resolved(&found, reach(this, cx)?)?;
+                let now = reach(this, cx)?;
+                ottospace_core::ax_web::agent_address(&url, now)?;
+                ottospace_core::ax_web::agent_resolved(&found, now)?;
             }
             if this.read_with(cx, |this, _| this.web_goes.get(&pane) != Some(&go)).unwrap_or(true) {
                 return Err("a newer web_go on this pane came first: not sent".into());

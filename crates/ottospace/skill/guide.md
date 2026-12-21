@@ -998,9 +998,10 @@ and types (at most 4000 characters; a password field is refused: ask the user to
 `web_key` presses `enter`, `tab`, `escape`, `backspace`, `delete`, `space` (these three only in a text field), an arrow, `home`,
 `end`, `pageup` or `pagedown`; `web_scroll` scrolls by `dy` points (down positive, at most
 5000); `web_go` sends the page to an `http` or `https` address as far as its profile's `reach`
-lets (`workspace`'s `profiles`): `public`, the internet; `local` (the default), also this Mac
-(`localhost`, `127.x`, `::1`); `network`, also the local network (`10.x`, `192.168.x`, a `.local`
-host, a name that looks up to one when checked). Past it: ask the user to open it, or to widen the
+lets (`workspace`'s `profiles`; `web_open`'s, the profile it opens in): `public`, the internet;
+`local` (the default), also this Mac (`localhost`, `127.x`, `::1`); `network`, also the local
+network (`10.x`, `192.168.x`, a `.local` host, a name that looks up to one when checked). Never
+`0.0.0.0`, multicast or a cloud metadata address. Past it: ask the user to open it, or to widen the
 profile's reach). Each replies
 `{"ok":true,"pane":4,"task":7,"done":"click"}`. Refused at See ("it lets your task see it, not
 act on it"), and on an app pane (`app_press`, `app_set`). Every act is a row in your task's conversation. Act only as the

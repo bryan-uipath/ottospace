@@ -249,7 +249,8 @@ pub fn profile_rules(given: &BTreeMap<String, ProfileRule>) -> BTreeMap<String, 
         let kept = rules.entry(name).or_insert_with(|| rule.clone());
         kept.agents = least(kept.agents, rule.agents);
         kept.devtools = least(kept.devtools, rule.devtools);
-        kept.reach = least(kept.reach, rule.reach);
+        // Unset is `local`: it never loses to a wider one.
+        kept.reach = Some(kept.reach.unwrap_or_default().min(rule.reach.unwrap_or_default()));
     }
     rules
 }
@@ -344,6 +345,9 @@ pub struct AgentMode {
     /// The settings have `web_profiles` but it could not be read: every profile Off (fails closed).
     #[serde(skip)]
     pub profiles_unread: bool,
+    /// `web_go_loopback: false`, the older switch: every profile's reach `public`.
+    #[serde(skip)]
+    pub public_only: bool,
     /// The web panes a task's agent opened (`web_open`), by the task: their pages load unseen.
     #[serde(skip)]
     pub opened: BTreeMap<PaneId, TaskId>,
@@ -362,6 +366,7 @@ impl Default for AgentMode {
             restored,
             profiles: BTreeMap::new(),
             profiles_unread: false,
+            public_only: false,
             opened: BTreeMap::new(),
         }
     }
