@@ -161,6 +161,7 @@ import type {
   CityKinds,
   CityChanges,
   ChangeCounts,
+  ChangeDot,
   ChangeSpot,
   ChangeStatus,
   CityName,
@@ -2540,7 +2541,7 @@ function paletteFeature(value: unknown, at: string): PaletteFeature {
 
 function feature(value: unknown, at: string): Feature {
   if (value === "pane_tabs") return value;
-  if (value === "side_questions" || value === "whisper" || value === "cookie_import" || value === "desktop_tools" || value === "editor" || value === "workers") return value;
+  if (value === "side_questions" || value === "whisper" || value === "cookie_import" || value === "desktop_tools" || value === "editor" || value === "workers" || value === "change_dots") return value;
   throw wrong(at, "a feature", value);
 }
 
@@ -3555,10 +3556,15 @@ function cityChanges(value: unknown, at: string): CityChanges {
     const s = fields(value, at);
     return { kind: oneOf(CHANGE_STATUSES, "a change")(s.kind, `${at}.kind`), at: point(s.at, `${at}.at`) };
   };
+  const dot = (value: unknown, at: string): ChangeDot => {
+    const d = fields(value, at);
+    return { ...spot(value, at), files: num(d.files, `${at}.files`) };
+  };
   return {
     listed: changeCounts(o.listed, `${at}.listed`),
     lit: changeCounts(o.lit, `${at}.lit`),
     glows: num(o.glows, `${at}.glows`),
+    dots: list(dot)(o.dots, `${at}.dots`),
     spots: list(spot)(o.spots, `${at}.spots`),
     cursor: orNull(segment)(o.cursor, `${at}.cursor`),
   };

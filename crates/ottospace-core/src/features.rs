@@ -42,10 +42,11 @@ pub enum Feature {
     Editor,
     Workers,
     GhostCursor,
+    ChangeDots,
 }
 
 /// Every flag, in the order the docs and the palette list them.
-pub const ALL: [Feature; 13] = [
+pub const ALL: [Feature; 14] = [
     Feature::PaneTabs,
     Feature::SideQuestions,
     Feature::Whisper,
@@ -59,6 +60,7 @@ pub const ALL: [Feature; 13] = [
     Feature::Editor,
     Feature::Workers,
     Feature::GhostCursor,
+    Feature::ChangeDots,
 ];
 
 /// Flags whose feature is stable now or removed (`REMOVED`): a setting of one is ignored, with a warning.
@@ -130,6 +132,7 @@ impl Feature {
             Feature::Editor => "editor",
             Feature::Workers => "workers",
             Feature::GhostCursor => "ghost_cursor",
+            Feature::ChangeDots => "change_dots",
         }
     }
 
@@ -146,7 +149,8 @@ impl Feature {
             | Feature::WebDevtools
             | Feature::Editor
             | Feature::Workers
-            | Feature::GhostCursor => Stage::Experimental,
+            | Feature::GhostCursor
+            | Feature::ChangeDots => Stage::Experimental,
             Feature::PaneTabs => Stage::Preview,
         }
     }
@@ -172,6 +176,7 @@ impl Feature {
             Feature::Editor => "Editor",
             Feature::Workers => "Remote workers",
             Feature::GhostCursor => "Ghost cursor",
+            Feature::ChangeDots => "Change dots in the city",
         }
     }
 
@@ -222,6 +227,9 @@ impl Feature {
             Feature::GhostCursor => {
                 "A cursor with the task's badge glides from the robot to what an agent clicked, typed into, keyed or scrolled on a web page, and marks it. A replay: never your pointer or keyboard (design: docs/ai/remote-workers/plan.md)"
             }
+            Feature::ChangeDots => {
+                "In a review's code city, a changed file too small to see, or in a closed folder, is a dot at its own footprint, the same at every zoom; large enough, its building shows it at its base, its footprint glowing. Off: a closed folder glows whole for the change under it"
+            }
         }
     }
 
@@ -245,6 +253,7 @@ impl Feature {
             Feature::Editor => "feature off: editor",
             Feature::Workers => "feature off: workers",
             Feature::GhostCursor => "feature off: ghost_cursor",
+            Feature::ChangeDots => "feature off: change_dots",
         }
     }
 }
@@ -377,6 +386,7 @@ mod tests {
             Feature::Editor,
             Feature::Workers,
             Feature::GhostCursor,
+            Feature::ChangeDots,
         ];
         assert_eq!(Features::default(), Features::all().only(|f| !experimental.contains(&f)), "the previews today");
     }
@@ -403,7 +413,8 @@ mod tests {
                 Feature::WebDevtools,
                 Feature::Editor,
                 Feature::Workers,
-                Feature::GhostCursor
+                Feature::GhostCursor,
+                Feature::ChangeDots
             ])
         );
         assert_eq!(
@@ -420,10 +431,11 @@ mod tests {
                 .with(Feature::WebDevtools, true)
                 .with(Feature::Editor, true)
                 .with(Feature::Workers, true)
-                .with(Feature::GhostCursor, true),
+                .with(Feature::GhostCursor, true)
+                .with(Feature::ChangeDots, true),
             Features::all()
         );
-        let list = " ghost_cursor,workers,editor,web_devtools,native_editing,ask,cookie_import,awake,desktop_tools,remote,whisper,side_questions,pane_tabs ";
+        let list = " change_dots,ghost_cursor,workers,editor,web_devtools,native_editing,ask,cookie_import,awake,desktop_tools,remote,whisper,side_questions,pane_tabs ";
         assert_eq!(Features::parse_list(list).unwrap(), Features::all());
         assert_eq!(Features::parse_list("").unwrap(), Features(Vec::new()));
         assert_eq!(Features::parse_list("code_city,place_box,whisper").unwrap(), Features(vec![Feature::Whisper]));
@@ -473,7 +485,8 @@ mod tests {
                     ("web_devtools", false),
                     ("editor", false),
                     ("workers", false),
-                    ("ghost_cursor", false)
+                    ("ghost_cursor", false),
+                    ("change_dots", false)
                 ]
             );
             assert_eq!(m.palette.as_ref().map(|p| p.matches()), Some(Vec::new()), "flags, not commands");
@@ -498,7 +511,7 @@ mod tests {
         assert_eq!(wrong("whisper", &yes), None);
         assert_eq!(
             wrong("bookmarks", &yes).unwrap(),
-            "\"bookmarks\" is not a feature: the features are pane_tabs, side_questions, whisper, remote, desktop_tools, awake, cookie_import, ask, native_editing, web_devtools, editor, workers, ghost_cursor"
+            "\"bookmarks\" is not a feature: the features are pane_tabs, side_questions, whisper, remote, desktop_tools, awake, cookie_import, ask, native_editing, web_devtools, editor, workers, ghost_cursor, change_dots"
         );
         assert_eq!(wrong("whisper", &serde_json::json!("on")).unwrap(), "\"whisper\" must be true or false");
         assert!(retired("tabs", &["tabs"]).unwrap().contains("stable now") && retired("routines", RETIRED).is_some());

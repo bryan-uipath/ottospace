@@ -1416,8 +1416,11 @@ says so.
   using the checkout's line count). Tiny changes keep a minimum mark. Its height shows non-merge commits
   touching that path on the branch, up to the visible history. A missing count gets one level.
   Hover for counts. A closed
-  folder glows in the strongest kind under it (added over modified). A review list's cursor puts
-  a beam on its file in the city on its tab. A click on a lit building opens its diff, through
+  folder glows in the strongest kind under it (added over modified). With `change_dots` on, a
+  changed file too small to see, or in a closed folder, is a dot at its own footprint in its kind's
+  colour instead (sized by its lines changed; close ones merge, added over modified); large enough, its building shows it:
+  its footprint glows faintly and its inset is lit, at its base, where new work is. A removed file, with no building, is a red dot at its nearest folder's middle. A review list's cursor puts
+  a beam from its file's base in the city on its tab. A click on a lit building opens its diff, through
   that list if there is one (ticked), else in the city's place. Changed files are named first.
   One read serves the list and the city.
 - The state has its shape (rows, selected, open folders), never a name.
@@ -1814,6 +1817,7 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `editor` | Experimental | off | Editor: File viewers of code and text are editable: click, drag, shift-click or double-click selects, arrows move (with Option by words, with Command to the line's or the file's ends; Shift extends), typing inserts, Command-Z undoes, Command-S saves; a dot in the title marks unsaved changes, and a change on disk under them asks (design: docs/ai/editor/plan.md) |
 | `workers` | Experimental | off | Remote workers: Other machines paired with this Mac run its tasks; a %name tag picks one. Unfinished: no link, pairing or Workers tool yet (design: docs/ai/remote-workers/plan.md) |
 | `ghost_cursor` | Experimental | off | Ghost cursor: A cursor with the task's badge glides from the robot to what an agent clicked, typed into, keyed or scrolled on a web page, and marks it. A replay: never your pointer or keyboard (design: docs/ai/remote-workers/plan.md) |
+| `change_dots` | Experimental | off | Change dots in the city: In a review's code city, a changed file too small to see, or in a closed folder, is a dot at its own footprint, the same at every zoom; large enough, its building shows it at its base, its footprint glowing. Off: a closed folder glows whole for the change under it |
 
 - Agents: the section (after Tasks) lists the worker (`default_agent`),
   the dispatcher (`dispatcher.md`, else the briefer: a remote device's say, dictation's commands), the

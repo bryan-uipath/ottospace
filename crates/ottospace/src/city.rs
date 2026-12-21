@@ -595,6 +595,9 @@ struct Key {
     walls: Option<u32>,
     /// Roof caps by kind of file (`city_kinds`).
     kinds: bool,
+    /// A change too small to see is a dot, and a changed building's footprint glows (`change_dots` flag);
+    /// off, a closed folder glows for the change under it.
+    dots: bool,
     /// Its checkout's change from its base (`review`): changed files lit by kind, the rest glass.
     changes: Changes,
     /// The places its agents are over (place ids) and their colours: each a beam from its roof
@@ -789,6 +792,8 @@ struct Place {
     lit_beams: Vec<[f32; 4]>,
     /// A review list's cursor's beam as drawn (foot and end), if any.
     cursor_beam: Option<[f32; 4]>,
+    /// The changes layer's dots the last paint drew (`lod::Tree::change_dots`), window points.
+    change_dots: Vec<(lod::Dot, [f32; 2])>,
     /// Go-to's lit boxes (`city_goto`), their beams as drawn, and its highlighted one's.
     goto_lit: usize,
     goto_beams: Vec<[f32; 4]>,
@@ -1432,11 +1437,12 @@ fn make(
     let boxes = boxes.unwrap_or_else(|| {
         scene.tints = tints.clone();
         scene.caps = if key.kinds { city_kinds::caps(plan, &scene.blocks) } else { Vec::new() };
-        Arc::new(Boxes::for_city(&scene, key.glass, plan, &key.changes, &layout.blocks))
+        Arc::new(Boxes::for_city(&scene, key.glass, plan, &key.changes, &layout.blocks, key.dots))
     });
     let tree = tree.unwrap_or_else(|| {
-        let tree = lod::Tree::new(plan, &layout.blocks);
-        Arc::new(if scene.changes.is_empty() { tree } else { tree.with_changes(&scene.changes) })
+        let tree = lod::Tree::new(plan, &layout.blocks).with_files(plan, &layout.blocks, &key.changes.files);
+        // Flag off: a closed folder glows for the change under it, as before dots.
+        Arc::new(if key.dots || scene.changes.is_empty() { tree } else { tree.with_changes(&scene.changes) })
     });
     // Its levels of detail for this camera: boxes too small on screen stand for their contents.
     let (now, fade) = (crate::loop_ms(), if key.calm { 0 } else { lod::FADE_MS });
@@ -1728,16 +1734,22 @@ impl Drawn {
                 serde_json::json!({ "lit": place.goto_lit, "beams": place.goto_beams, "selected": place.goto_selected })
             }),
             "changes": made.filter(|made| !made.key.changes.is_empty()).map(|made| {
-                changes(made, [x, y, w, h], place.and_then(|place| place.cursor_beam))
+                let painted = place.map_or(&[][..], |place| &place.change_dots[..]);
+                changes(made, [x, y, w, h], place.and_then(|place| place.cursor_beam), painted)
             }),
         })
     }
 }
 
 /// The changes layer as drawn (`review`), never a path: the change's files by kind, the buildings
-/// lit by kind, the closed boxes glowing for one, a point over each lit building's top (window
+/// lit by kind, the dots of those too small to see (`lod::Tree::change_dots`), a point over each lit building's top (window
 /// points, for a test's click) and the list's cursor's beam.
-fn changes(made: &Made, [x, y, w, h]: [f32; 4], cursor: Option<[f32; 4]>) -> serde_json::Value {
+fn changes(
+    made: &Made,
+    [x, y, w, h]: [f32; 4],
+    cursor: Option<[f32; 4]>,
+    painted: &[(lod::Dot, [f32; 2])],
+) -> serde_json::Value {
     use ottospace_core::review::Status;
     let count = |of: &[Status], status: Status| of.iter().filter(|s| **s == status).count();
     let listed: Vec<Status> = made.key.changes.files.iter().map(|f| f.status).collect();
@@ -1753,9 +1765,11 @@ fn changes(made: &Made, [x, y, w, h]: [f32; 4], cursor: Option<[f32; 4]>) -> ser
     let glows = (0..made.scene.blocks.len())
         .filter(|i| made.scene.is_shown(*i) && made.scene.glows(*i).is_some_and(ottospace_core::review::change_colour))
         .count();
+    let dots: Vec<serde_json::Value> =
+        (painted.iter()).map(|(d, at)| serde_json::json!({ "kind": d.status, "at": at, "files": d.files })).collect();
     let by = |of: &[Status]| serde_json::json!({ "added": count(of, Status::Added), "modified": count(of, Status::Modified), "renamed": count(of, Status::Renamed), "removed": count(of, Status::Removed) });
     serde_json::json!({
-        "listed": by(&listed), "lit": by(&drawn), "glows": glows,
+        "listed": by(&listed), "lit": by(&drawn), "glows": glows, "dots": dots,
         "spots": lit.iter().map(|(s, at)| serde_json::json!({ "kind": s, "at": at })).collect::<Vec<_>>(),
         "cursor": cursor,
     })
@@ -2010,6 +2024,7 @@ impl Workspace {
             changes
         };
         let cursor = city.cursor.map(String::from);
+        let dots = self.on(ottospace_core::features::Feature::ChangeDots);
         let goto: Vec<String> = city.goto.files.iter().map(|file| file.to_string()).collect();
         let goto_selected = city.goto.selected.map(String::from);
         let badges = self.badges.borrow();
@@ -2266,6 +2281,7 @@ impl Workspace {
                     // None behind panes.
                     walls: (!behind).then(|| (scale * 100.).round() as u32),
                     kinds: true,
+                    dots,
                     changes: changes.clone(),
                     perched: perched.clone(),
                 });
@@ -2685,6 +2701,18 @@ impl Workspace {
     /// over the hints, the ground or no picture.
     fn city_target(&self, floor: Floor, at: Point<Pixels>) -> Option<(String, bool)> {
         let drawn = self.city_drawn.borrow();
+        // A dot's file, as its hover names it: never the box under it. A removed file's, none.
+        if let Some(place) = drawn.places.get(&floor)
+            && let Some(d) = dot_under(&place.change_dots, at)
+            && let Some(made) = drawn.picture(place)
+        {
+            let file = place.change_dots[d].0.members.iter().find_map(|m| match m {
+                lod::Member::File(i) => Some(*i),
+                lod::Member::Removed(_) => None,
+            })?;
+            let place = made.plan.places.get(made.scene.blocks.get(file)?.place?)?;
+            return Some((place.id.clone(), place.group));
+        }
         let block = drawn.under(floor, at, self.home.borrow().hints_at(floor))?;
         let made = drawn.picture(drawn.places.get(&floor)?)?;
         let place = made.plan.places.get(made.scene.blocks.get(block)?.place?)?;
@@ -2878,7 +2906,10 @@ impl Workspace {
                 at.and_then(|at| place.icons.iter().rev().position(|icon| icon.rect.contains(&at)))
             };
             let tile = |p: Option<Point<Pixels>>| p.and_then(|p| place.tiles.iter().rposition(|t| t.contains(p)));
-            let icon_changed = icon(place.pointer) != icon(pointer) || tile(place.pointer) != tile(pointer);
+            let dot = |p: Option<Point<Pixels>>| p.and_then(|p| dot_under(&place.change_dots, p));
+            let icon_changed = icon(place.pointer) != icon(pointer)
+                || tile(place.pointer) != tile(pointer)
+                || dot(place.pointer) != dot(pointer);
             let hovered = pointer.and_then(|at| drawn.under(floor, at, home.borrow().hints_at(floor)));
             if let Some(place) = drawn.places.get_mut(&floor) {
                 place.pointer = pointer;
@@ -3617,6 +3648,22 @@ fn paint(
         let (foot, end) = made.scene.beam_at(i, *height.get_or_init(|| made.scene.beam_height()))?;
         Some((to_window(foot)?, to_window(end)?))
     };
+    // The changes layer's dots: each changed file too small to see, or in a closed folder, at its
+    // own place (`lod::Tree::change_dots`); under the agents' beams. Sized by lines changed.
+    // None while the city rises: its boxes grow on the GPU, the dots would float over them.
+    let mut change_dots = Vec::new();
+    let dots =
+        if !made.key.dots || made.key.rise < 1000 { Vec::new() } else { made.tree.change_dots(&made.scene, [w, h]) };
+    for dot in dots {
+        let at = bounds.origin + point(px(dot.at[0] * w), px(dot.at[1] * h));
+        let r = dot_radius(&dot);
+        // The bigger, the more see-through: a large one never hides the city under it.
+        let alpha = 0.95 - (r - 3.) / 6. * 0.45;
+        let colour = Hsla::from(rgb(dot.status.colour()));
+        crate::dial::disc(window, at, r * 2.6, colour.opacity(0.22 * alpha));
+        crate::dial::disc(window, at, r, colour.opacity(alpha));
+        change_dots.push((dot, [f32::from(at.x), f32::from(at.y)]));
+    }
     // Each lit building's beam, steady and thin in its task's colour (a hovered one's over it).
     let mut lit_beams = Vec::new();
     for (i, block) in made.scene.blocks.iter().enumerate().filter(|(i, _)| made.scene.is_shown(*i)) {
@@ -3637,17 +3684,39 @@ fn paint(
             lit_beams.push([foot.x, foot.y, end.x, end.y].map(f32::from));
         }
     }
-    // A review list's cursor: its file's beam, in its change's colour (on the box standing for it).
+    // A review list's cursor: its file's beam, in its change's colour, from its own footprint (its
+    // dot's place, also inside a closed box), as high as the box standing for it; a removed
+    // file's from its folder's middle.
     let mut cursor_beam = None;
     // A file that shares a folder's name has `/` after its id (`atlas::repo`).
-    if let Some(i) = cursor.and_then(|id| block_of(made, id).or_else(|| block_of(made, &format!("{id}/")))) {
-        let colour = made.scene.changes.get(i).copied().flatten().map_or(theme::TEXT, |s| s.colour());
-        if let Some((foot, end)) = beam_of(i)
-            && let Some((end, _)) = fit_beam(foot, end, None, bounds, Bounds::default())
-        {
-            paint_beam(window, foot, end, Hsla::from(rgb(colour)), 1.5, 3., true);
-            cursor_beam = Some([foot.x, foot.y, end.x, end.y].map(f32::from));
-        }
+    // With `change_dots` off, or its base out of sight, on the box standing for it, as before.
+    let removed = |id: &str| (0..).map_while(|k| made.tree.removed_path(k).map(|p| (k, p))).find(|(_, p)| *p == id);
+    let based = cursor.filter(|_| made.key.dots).and_then(|id| {
+        let (b, status, top) = match box_of(made, id).or_else(|| box_of(made, &format!("{id}/"))) {
+            Some(i) => {
+                let (_, top) = made.scene.beam_at(shown_for(made, i)?, made.scene.beam_height())?;
+                (*made.scene.blocks.get(i)?, made.scene.changes.get(i).copied().flatten(), top[1])
+            }
+            None => {
+                let b = made.tree.removed_ground(&made.scene, removed(id)?.0)?;
+                (b, Some(ottospace_core::review::Status::Removed), b.min[1] + made.scene.beam_height())
+            }
+        };
+        let middle = |y: f32| [(b.min[0] + b.max[0]) / 2., y, (b.min[2] + b.max[2]) / 2.];
+        let foot = to_window(middle(b.min[1]))?;
+        let (end, _) = fit_beam(foot, to_window(middle(top))?, None, bounds, Bounds::default())?;
+        Some((foot, end, status))
+    });
+    let roofed = || {
+        let i = cursor.and_then(|id| block_of(made, id).or_else(|| block_of(made, &format!("{id}/"))))?;
+        let (foot, end) = beam_of(i)?;
+        let (end, _) = fit_beam(foot, end, None, bounds, Bounds::default())?;
+        Some((foot, end, made.scene.changes.get(i).copied().flatten()))
+    };
+    if let Some((foot, end, status)) = based.or_else(roofed) {
+        let colour = status.map_or(theme::TEXT, |s| s.colour());
+        paint_beam(window, foot, end, Hsla::from(rgb(colour)), 1.5, 3., true);
+        cursor_beam = Some([foot.x, foot.y, end.x, end.y].map(f32::from));
     }
     // Overlay the existing roofs. A tour never raises a building or invalidates the layout.
     for (n, (path, index)) in markers.iter().enumerate().rev() {
@@ -3680,9 +3749,17 @@ fn paint(
         let title = floating.iter().find(|f| f.key == icon.key).map(|f| f.title.as_str()).unwrap_or_default();
         name_agent(icon.rect, title, bounds, window, cx, &shape);
     }
+    // A dot under the pointer names its files, over the box under it.
+    let over_dot = pointer.and_then(|p| dot_under(&change_dots, p)).filter(|_| hovered_agent.is_none());
+    if let Some((dot, at)) = over_dot.and_then(|k| change_dots.get(k)) {
+        let r = px(dot_radius(dot));
+        let rect = Bounds::from_corners(point(px(at[0]) - r, px(at[1]) - r), point(px(at[0]) + r, px(at[1]) + r));
+        name_agent(rect, &dot_names(made, dot), bounds, window, cx, &shape);
+    }
     // An icon under the pointer wins over the box under it.
-    let hovered =
-        hovered.filter(|_| hovered_agent.is_none() && !pointer.is_some_and(|p| tiles.iter().any(|t| t.contains(p))));
+    let hovered = hovered.filter(|_| {
+        hovered_agent.is_none() && over_dot.is_none() && !pointer.is_some_and(|p| tiles.iter().any(|t| t.contains(p)))
+    });
     // The hovered box's beam fades in, at once under Reduce Motion.
     let since = match (hovered, drawn.places.get(&floor).and_then(|place| place.fading)) {
         (Some(i), Some((was, since))) if was == i => Some((i, since)),
@@ -3744,6 +3821,7 @@ fn paint(
         place.tiles = tiles;
         (place.names, place.beacon, place.shown) = (names, beacon, Some(shown));
         (place.fading, place.lit_beams, place.cursor_beam) = (since, lit_beams, cursor_beam);
+        place.change_dots = change_dots;
         (place.goto_lit, place.goto_beams, place.goto_selected) = (goto_lit, goto_beams, goto_selected);
         (place.fade, place.first_ms, place.fell_back) = (fade, first_ms, false);
         (place.icons, place.hovered_agent, place.glimmer) = (icons, hovered_agent, glimmer);
@@ -3957,6 +4035,45 @@ fn goto_lights(
         beams.push(beam);
     }
     (drawn.len(), beams, chosen)
+}
+
+/// A change dot's radius (points), by its lines changed on a log scale: 1 line 3, 40 about
+/// 6.5, a thousand 9.
+fn dot_radius(dot: &lod::Dot) -> f32 {
+    (2.5 + 1.1 * (1. + dot.lines as f32).ln()).clamp(3., 9.)
+}
+
+/// The dot (index into `dots`, window points) under `at`: the nearest within its reach, 10 points
+/// at the least (the last drawn on a tie).
+fn dot_under(dots: &[(lod::Dot, [f32; 2])], at: Point<Pixels>) -> Option<usize> {
+    let (x, y) = (f32::from(at.x), f32::from(at.y));
+    let reach = |d: &lod::Dot| (dot_radius(d) + 6.).max(10.);
+    let far = |p: &[f32; 2]| (x - p[0]).powi(2) + (y - p[1]).powi(2);
+    (dots.iter().enumerate())
+        .filter(|(_, (d, p))| far(p) <= reach(d).powi(2))
+        .min_by(|(i, (_, a)), (j, (_, b))| far(a).total_cmp(&far(b)).then(j.cmp(i)))
+        .map(|(i, _)| i)
+}
+
+/// What a dot stands for: one file's path, else how many and their names, strongest first.
+fn dot_names(made: &Made, dot: &lod::Dot) -> String {
+    let name = |m: &lod::Member| match *m {
+        lod::Member::File(i) => (made.scene.blocks.get(i).and_then(|b| b.place))
+            .and_then(|p| made.plan.places.get(p))
+            .map(|p| p.id.trim_end_matches('/').to_string()),
+        lod::Member::Removed(k) => made.tree.removed_path(k).map(|p| format!("deleted {p}")),
+    };
+    let names: Vec<String> = dot.members.iter().filter_map(name).collect();
+    match &names[..] {
+        [one] => one.clone(),
+        _ => {
+            let short: Vec<&str> = names.iter().map(|n| n.rsplit('/').next().unwrap_or(n)).collect();
+            // Two `index.ts`: their paths, so each is told apart.
+            let same = short.iter().enumerate().any(|(i, a)| short[..i].contains(a));
+            let shown: Vec<&str> = if same { names.iter().map(String::as_str).collect() } else { short };
+            format!("{} files: {}", names.len(), shown.join(", "))
+        }
+    }
 }
 
 /// The hovered icon's name: its task's title beside it, right of it or else left, on a backing.
@@ -4707,6 +4824,7 @@ mod tests {
             live: false,
             walls: None,
             kinds: false,
+            dots: false,
             changes: Changes::default(),
             perched: Vec::new(),
         };
@@ -4818,6 +4936,7 @@ mod tests {
             // As the app draws it: names in the picture, at 2×, and roof caps by kind of file.
             walls: Some(200),
             kinds: true,
+            dots: false,
             changes: Changes::default(),
             perched: Vec::new(),
         };
@@ -5009,6 +5128,7 @@ mod tests {
             live: false,
             walls: Some(200),
             kinds: true,
+            dots: false,
             changes: Changes::default(),
             perched: Vec::new(),
         };
@@ -5050,6 +5170,7 @@ mod tests {
             live: false,
             walls: None,
             kinds: false,
+            dots: false,
             changes: Changes::default(),
             perched: Vec::new(),
         };

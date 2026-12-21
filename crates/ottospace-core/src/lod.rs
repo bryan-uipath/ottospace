@@ -6,7 +6,8 @@
 //! what it hides. Design: `docs/ai/code-city/zoom-detail.md`.
 
 use crate::atlas::Atlas;
-use crate::scene::{Block, Camera, Kind};
+use crate::review::Status;
+use crate::scene::{Block, Camera, Kind, Scene};
 
 /// A box opens when its children's lots would be this many pixels a side on screen, and closes
 /// again below `CLOSE_PX`: between the two it keeps its level (hysteresis).
@@ -17,6 +18,31 @@ pub const HOLD_MS: u64 = 300;
 /// A level change grows children out of (or sinks them into) their box over this long; at once
 /// under Reduce Motion.
 pub const FADE_MS: u64 = 200;
+/// A changed file's own highlight shows once its footprint is this many points across on screen (its inset and glow are seen):
+/// smaller, or inside a closed box, it is a dot (`Tree::change_dots`).
+pub const DOT_HIDE_PT: f32 = 5.;
+/// Dots closer than this many points merge into one, the strongest change's.
+pub const DOT_MERGE_PT: f32 = 8.;
+
+/// A changed file, or several merged, too small to see: where (shares of the picture), the
+/// strongest change among them (`Status::strength`), how many files, and their lines changed
+/// (added and removed: its size).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Dot {
+    pub at: [f32; 2],
+    pub status: Status,
+    pub files: usize,
+    pub lines: u32,
+    /// The files it stands for, strongest first: a hover names them.
+    pub members: Vec<Member>,
+}
+
+/// A file a dot stands for: a changed file's block, or a removed file (`Tree::removed_path`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Member {
+    File(usize),
+    Removed(usize),
+}
 
 /// The ladder of a laid-out city: each box's parent (the box it stands in), and for each box
 /// with children what it needs to open and to stand for them closed.
@@ -31,7 +57,13 @@ pub struct Tree {
     /// Closed, the colour of a lit leaf in it (the first), if any.
     lit: Vec<Option<u32>>,
     /// Closed, the strongest change of the leaves in it (`with_changes`), if any.
-    changed: Vec<Option<crate::review::Status>>,
+    changed: Vec<Option<Status>>,
+    /// Each changed file's lines added and removed, by block (`with_files`): its dot's size.
+    lines: Vec<u32>,
+    /// Each removed file's nearest folder still there, by block (none: the top, the city's
+    /// middle), its lines and path (`with_files`): it has no building of its own, so its dot
+    /// stands at that folder's middle.
+    removed: Vec<(Vec<usize>, u32, String)>,
 }
 
 /// Each box's level: open or not, and when it last changed (ms; none: settled long ago).
@@ -39,6 +71,48 @@ pub struct Tree {
 pub struct Detail {
     pub open: Vec<bool>,
     pub since: Vec<Option<u64>>,
+}
+
+/// `wanted` merged: strongest first, each into the first dot under `DOT_MERGE_PT` from it, by
+/// distance on screen (`size` points), else a dot of its own.
+/// The box round `blocks`, if any.
+fn span<'a>(mut blocks: impl Iterator<Item = &'a Block>) -> Option<Block> {
+    let first = *blocks.next()?;
+    Some(blocks.fold(first, |a, b| Block {
+        min: std::array::from_fn(|k| a.min[k].min(b.min[k])),
+        max: std::array::from_fn(|k| a.max[k].max(b.max[k])),
+        ..a
+    }))
+}
+
+fn merge_dots(mut wanted: Vec<(Status, [f32; 2], u32, Member)>, size: [f32; 2]) -> Vec<Dot> {
+    wanted.sort_by_key(|(s, ..)| std::cmp::Reverse(s.strength()));
+    let pt = |at: [f32; 2]| [at[0] * size[0], at[1] * size[1]];
+    let cell = |p: [f32; 2]| ((p[0] / DOT_MERGE_PT).floor() as i64, (p[1] / DOT_MERGE_PT).floor() as i64);
+    // Each cell's dots: a dot within `DOT_MERGE_PT` is in its own cell or one beside it.
+    let mut cells: std::collections::HashMap<(i64, i64), Vec<usize>> = Default::default();
+    let mut dots: Vec<Dot> = Vec::new();
+    for (status, at, lines, member) in wanted {
+        let p = pt(at);
+        let (cx, cy) = cell(p);
+        let near = (-1..=1).flat_map(|dx| (-1..=1).map(move |dy| (cx + dx, cy + dy))).find_map(|c| {
+            cells.get(&c)?.iter().copied().find(|&d| {
+                let q = pt(dots[d].at);
+                (p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) < DOT_MERGE_PT * DOT_MERGE_PT
+            })
+        });
+        match near {
+            Some(d) => {
+                (dots[d].files, dots[d].lines) = (dots[d].files + 1, dots[d].lines + lines);
+                dots[d].members.push(member);
+            }
+            None => {
+                cells.entry((cx, cy)).or_default().push(dots.len());
+                dots.push(Dot { at, status, files: 1, lines, members: vec![member] });
+            }
+        }
+    }
+    dots
 }
 
 impl Tree {
@@ -88,14 +162,67 @@ impl Tree {
         }
         let merged = (0..n).map(|i| if weight[i] > 0. { weighed[i] / weight[i] } else { 0. }).collect();
         let changed = vec![None; n];
-        Tree { parent, child_side, centre, merged, lit, changed }
+        Tree { parent, child_side, centre, merged, lit, changed, lines: Vec::new(), removed: Vec::new() }
     }
 
     /// The tree with each box that has children glowing, closed, in the strongest change under it
     /// (`review::Status::strength`), by block (`review::block_changes`); a lit leaf's colour first.
-    pub fn with_changes(mut self, changes: &[Option<crate::review::Status>]) -> Tree {
+    /// Only with `change_dots` off: on, a change is a dot (`change_dots`), never a glow.
+    /// `files`' sizes, by block; and their removed ones, each at its nearest folder `atlas` still
+    /// has (at the top: the city's middle).
+    pub fn with_files(mut self, atlas: &Atlas, blocks: &[Block], files: &[crate::review::File]) -> Tree {
+        let size = |f: &crate::review::File| f.added + f.removed;
+        let by_path: std::collections::HashMap<&str, u32> = files.iter().map(|f| (f.path.as_str(), size(f))).collect();
+        let place = |b: &Block| atlas.places.get(b.place?);
+        self.lines = (blocks.iter())
+            .map(|b| place(b).filter(|p| !p.group).and_then(|p| by_path.get(p.id.trim_end_matches('/')).copied()))
+            .map(Option::unwrap_or_default)
+            .collect();
+        let folders: std::collections::HashMap<&str, usize> = (blocks.iter().enumerate())
+            .filter_map(|(i, b)| Some((place(b).filter(|p| p.group)?.id.trim_end_matches('/'), i)))
+            .collect();
+        // A folder of one child has no plinth: its place is what stands in it (`Tree::new`).
+        let mut under: std::collections::HashMap<&str, Vec<usize>> = Default::default();
+        for (i, b) in blocks.iter().enumerate() {
+            let Some(mut path) = place(b).filter(|p| !p.group).map(|p| p.id.trim_end_matches('/')) else { continue };
+            while let Some((up, _)) = path.rsplit_once('/') {
+                path = up;
+                if folders.contains_key(path) {
+                    break;
+                }
+                under.entry(path).or_default().push(i);
+            }
+        }
+        self.removed = (files.iter().filter(|f| f.status == Status::Removed))
+            .map(|f| {
+                let mut path = f.path.as_str();
+                let on = std::iter::from_fn(|| {
+                    path = path.rsplit_once('/')?.0;
+                    Some(path)
+                })
+                .find_map(|p| folders.get(p).map(|i| vec![*i]).or_else(|| under.get(p).cloned()))
+                .unwrap_or_default();
+                (on, size(f), f.path.clone())
+            })
+            .collect();
+        self
+    }
+
+    /// The path of the removed file a dot's `Member::Removed` names.
+    pub fn removed_path(&self, k: usize) -> Option<&str> {
+        self.removed.get(k).map(|(.., path)| path.as_str())
+    }
+
+    /// Where a removed file's dot stands (`Member::Removed`): its nearest folder's box (at the
+    /// top, the city's).
+    pub fn removed_ground(&self, scene: &Scene, k: usize) -> Option<Block> {
+        let on = &self.removed.get(k)?.0;
+        if on.is_empty() { span(scene.blocks.iter()) } else { span(on.iter().filter_map(|i| scene.blocks.get(*i))) }
+    }
+
+    pub fn with_changes(mut self, changes: &[Option<Status>]) -> Tree {
         let n = self.parent.len();
-        let mut up: Vec<Option<crate::review::Status>> = vec![None; n];
+        let mut up: Vec<Option<Status>> = vec![None; n];
         // Children come after their parents: from the last, each hands its own up.
         for i in (0..n).rev() {
             let own = if self.child_side[i] > 0. { up[i] } else { changes.get(i).copied().flatten() };
@@ -107,6 +234,67 @@ impl Tree {
         }
         self.changed = (0..n).map(|i| up[i].filter(|_| self.child_side[i] > 0.)).collect();
         self
+    }
+
+    /// The dots of `scene`'s changes (`Scene::changes`), the picture `size` points: one for each
+    /// changed file inside a closed box, or whose footprint is under `DOT_HIDE_PT` across, at its
+    /// footprint's middle on the ground; open and large enough, its own
+    /// highlight shows and it has none. Dots under `DOT_MERGE_PT` apart merge, strongest first.
+    /// The same file is at the same place open or closed: zooming never moves or drops one. Only
+    /// those in the picture.
+    pub fn change_dots(&self, scene: &Scene, size: [f32; 2]) -> Vec<Dot> {
+        let Some(camera) = scene.camera else { return Vec::new() };
+        // One matrix for every point: a change of thousands of files is projected each frame.
+        let m = camera.matrix();
+        let project = |p: [f32; 3]| camera.project_by(&m, p);
+        let mut wanted: Vec<(Status, [f32; 2], u32, Member)> = Vec::new();
+        for (i, status) in scene.changes.iter().enumerate().filter_map(|(i, s)| Some((i, (*s)?))) {
+            let Some(b) = scene.blocks.get(i) else { continue };
+            let mut on = i;
+            while !scene.is_shown(on) {
+                let Some(p) = self.parent(on) else { break };
+                on = p;
+            }
+            // At its foot, where new work is (a building grows up from its base). Open: no dot once
+            // its footprint is `DOT_HIDE_PT` across, its own highlight shows.
+            let y = b.min[1];
+            let corners =
+                [[b.min[0], y, b.min[2]], [b.max[0], y, b.min[2]], [b.max[0], y, b.max[2]], [b.min[0], y, b.max[2]]];
+            if on == i
+                && let [Some(p0), Some(p1), Some(p2), Some(p3)] = corners.map(project)
+            {
+                let span = |k: fn(&(f32, f32)) -> f32, s: f32| {
+                    let v = [p0, p1, p2, p3].map(|p| k(&p));
+                    (v.iter().copied().fold(f32::MIN, f32::max) - v.iter().copied().fold(f32::MAX, f32::min)) * s
+                };
+                // Its sides' mean (a thin sliver seen edge-on is not seen).
+                if (span(|p| p.0, size[0]) * span(|p| p.1, size[1])).sqrt() >= DOT_HIDE_PT {
+                    continue;
+                }
+            }
+            let middle = [(b.min[0] + b.max[0]) / 2., y, (b.min[2] + b.max[2]) / 2.];
+            if let Some(at) = project(middle).filter(|(x, y)| (0. ..=1.).contains(x) && (0. ..=1.).contains(y)) {
+                wanted.push((status, [at.0, at.1], self.lines.get(i).copied().unwrap_or_default(), Member::File(i)));
+            }
+        }
+        // A removed file: at its folder's middle on the ground, however near.
+        // The city's middle on the ground: a removed file at the top has no folder.
+        // Once, not per file: a change may remove thousands.
+        let whole = std::cell::OnceCell::new();
+        for (k, (on, lines, _)) in self.removed.iter().enumerate() {
+            let lines = *lines;
+            let b = if on.is_empty() {
+                *whole.get_or_init(|| span(scene.blocks.iter()))
+            } else {
+                span(on.iter().filter_map(|i| scene.blocks.get(*i)))
+            };
+            let Some(b) = b else { continue };
+            let middle = [(b.min[0] + b.max[0]) / 2., b.min[1], (b.min[2] + b.max[2]) / 2.];
+            if let Some(at) = project(middle).filter(|(x, y)| (0. ..=1.).contains(x) && (0. ..=1.).contains(y)) {
+                wanted.push((Status::Removed, [at.0, at.1], lines, Member::Removed(k)));
+            }
+        }
+        merge_dots(wanted, size)
     }
 
     /// The box `i` stands in, if any.
@@ -197,7 +385,7 @@ impl Tree {
             }
             blocks[i].max[1] = top;
             if open[i] < 1. {
-                glow[i] = self.lit[i].or(self.changed[i].map(crate::review::Status::colour));
+                glow[i] = self.lit[i].or(self.changed[i].map(Status::colour));
             }
         }
         (shown, glow)
@@ -400,5 +588,124 @@ mod tests {
         // Open, nothing glows.
         let open = Detail { open: vec![true; layout.blocks.len()], since: vec![None; layout.blocks.len()] };
         assert!(tree.apply(&mut layout.blocks.clone(), &open, 0, 0).1.iter().all(Option::is_none));
+    }
+
+    /// A changed file inside a closed box is a dot at its own place, and so is one too small to
+    /// see open; open and large enough it has none. Close dots merge, the strongest's colour; a
+    /// closed box never glows for a change.
+    #[test]
+    fn a_changed_file_too_small_to_see_is_a_dot_at_its_own_place() {
+        use crate::review::{Status, block_changes};
+        let files: Vec<(String, u64)> = (0..400).map(|i| (format!("a/b{}/f{i}.rs", i % 4), 2000)).collect();
+        let plan = atlas::atlas(&atlas::repo(&files));
+        let layout = scene::layout(&plan, &[], 1.6, scene::LOWER);
+        let file = |path: &str, status| crate::review::File {
+            path: path.into(),
+            from: None,
+            status,
+            added: 1,
+            removed: 0,
+            commits: 0,
+            binary: false,
+        };
+        let changes = vec![
+            file("a/b1/f5.rs", Status::Modified),
+            file("a/b1/f9.rs", Status::Added),
+            file("a/b2/f6.rs", Status::Modified),
+        ];
+        let tree = Tree::new(&plan, &layout.blocks);
+        let n = layout.blocks.len();
+        let dots = |open: bool, size: f32| {
+            let mut scene = layout.scene(&View::default());
+            scene.changes = block_changes(&plan, &scene.blocks, &changes);
+            let detail = Detail { open: vec![open; n], since: vec![None; n] };
+            let glow;
+            (scene.shown, glow) = tree.apply(&mut scene.blocks, &detail, 0, 0);
+            assert!(glow.iter().all(Option::is_none), "no glow for a change");
+            tree.change_dots(&scene, [size, size])
+        };
+        // Small on screen, open or closed: a dot each, at the same places.
+        let (closed, open) = (dots(false, 100.), dots(true, 100.));
+        let files_of = |d: &[Dot]| d.iter().map(|d| d.files).sum::<usize>();
+        assert_eq!((files_of(&closed), files_of(&open)), (3, 3));
+        for (a, b) in closed.iter().zip(&open) {
+            assert!((a.at[0] - b.at[0]).abs() < 0.02 && a.status == b.status, "{a:?} {b:?}");
+        }
+        // Large enough on screen, open: each file's own highlight, no dot.
+        assert!(dots(true, 100_000.).is_empty());
+        // Closed, each at its own footprint's middle on the ground: new work is at the base.
+        let mut scene = layout.scene(&View::default());
+        scene.changes = block_changes(&plan, &scene.blocks, &changes);
+        (scene.shown, _) = tree.apply(&mut scene.blocks, &Detail { open: vec![false; n], since: vec![None; n] }, 0, 0);
+        let camera = scene.camera.unwrap_or_else(|| unreachable!("a scene has a camera"));
+        for (i, _) in scene.changes.iter().enumerate().filter(|(_, c)| c.is_some()) {
+            let b = &scene.blocks[i];
+            let at = camera.project([(b.min[0] + b.max[0]) / 2., b.min[1], (b.min[2] + b.max[2]) / 2.]);
+            let at = at.map(|(x, y)| [x, y]);
+            assert!(tree.change_dots(&scene, [1000., 1000.]).iter().any(|d| Some(d.at) == at), "file {i}");
+        }
+        // Tiny: all in one dot, in the strongest change's colour.
+        let one = dots(false, 4.);
+        assert_eq!((one.len(), one[0].files, one[0].status), (1, 3, Status::Added));
+    }
+
+    /// A removed file has no building: its dot is red, at its nearest folder still there's middle,
+    /// at any zoom; one at the top at the city's middle.
+    #[test]
+    fn a_removed_file_is_a_dot_at_its_folder() {
+        use crate::review::{File, Status};
+        let mut files: Vec<(String, u64)> = (0..400).map(|i| (format!("a/b{}/f{i}.rs", i % 4), 2000)).collect();
+        files.push(("solo/keep.rs".into(), 2000));
+        let plan = atlas::atlas(&atlas::repo(&files));
+        let layout = scene::layout(&plan, &[], 1.6, scene::LOWER);
+        let gone = |path: &str| File {
+            path: path.into(),
+            from: None,
+            status: Status::Removed,
+            added: 0,
+            removed: 9,
+            commits: 0,
+            binary: false,
+        };
+        let changes = [gone("a/b1/old.rs"), gone("a/b9/x/old.rs"), gone("top.rs"), gone("solo/old.rs")];
+        let tree = Tree::new(&plan, &layout.blocks).with_files(&plan, &layout.blocks, &changes);
+        let folder = |id: &str| {
+            layout.blocks.iter().position(|b| b.place.is_some_and(|p| plan.places[p].id.trim_end_matches('/') == id))
+        };
+        let at: Vec<(Vec<usize>, u32)> = tree.removed.iter().map(|(on, lines, _)| (on.clone(), *lines)).collect();
+        let one = |id: &str| folder(id).into_iter().collect::<Vec<_>>();
+        // `solo` has one child, no plinth: its dot stands on what it holds still.
+        assert_eq!(at, [(one("a/b1"), 9), (one("a"), 9), (vec![], 9), (one("solo/keep.rs"), 9)]);
+        assert_eq!(tree.removed_path(1), Some("a/b9/x/old.rs"));
+        let n = layout.blocks.len();
+        for open in [false, true] {
+            let mut scene = layout.scene(&View::default());
+            (scene.shown, _) =
+                tree.apply(&mut scene.blocks, &Detail { open: vec![open; n], since: vec![None; n] }, 0, 0);
+            let dots = tree.change_dots(&scene, [100_000., 100_000.]);
+            assert_eq!(dots.iter().filter(|d| d.status == Status::Removed).count(), 4, "open {open}");
+        }
+    }
+
+    /// Dots merge by distance on screen, never by a grid's lines: 0.2 pt apart across a line
+    /// merge, the stronger's colour; 11 pt apart within one cell do not.
+    #[test]
+    fn dots_merge_by_distance() {
+        let at = |x: f32, y: f32| [x / 100., y / 100.];
+        let merged = merge_dots(
+            vec![
+                (Status::Modified, at(8.1, 4.), 3, Member::File(1)),
+                (Status::Added, at(7.9, 4.), 40, Member::File(2)),
+            ],
+            [100., 100.],
+        );
+        assert_eq!(merged.len(), 1);
+        assert_eq!((merged[0].status, merged[0].files, merged[0].lines), (Status::Added, 2, 43));
+        assert_eq!(merged[0].members, [Member::File(2), Member::File(1)], "strongest first");
+        let apart = merge_dots(
+            vec![(Status::Added, at(0.1, 0.1), 1, Member::File(1)), (Status::Added, at(7.9, 7.9), 1, Member::File(2))],
+            [100., 100.],
+        );
+        assert_eq!(apart.len(), 2);
     }
 }
