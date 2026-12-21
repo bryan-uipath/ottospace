@@ -39,7 +39,6 @@ jobs:
       - name: Display
         run: |
           mkdir -p "$RUNNER_TEMP/hero"
-          system_profiler SPDisplaysDataType | tee "$RUNNER_TEMP/hero/display.txt"
           HOMEBREW_NO_AUTO_UPDATE=1 brew install displayplacer ffmpeg >/dev/null
           displayplacer list | tee "$RUNNER_TEMP/hero/modes.txt"
       # Raise the display to the widest mode it lists, by mode number (its scaling as listed); says if it cannot.
@@ -51,8 +50,10 @@ jobs:
           line=$(grep -E '^ *mode [0-9]+: res:[0-9]+x' "$modes" | awk -F'res:' '{split($2, r, "x"); print r[1] " " $0}' | sort -n | tail -1 | cut -d' ' -f2-)
           n=$(echo "$line" | grep -oE 'mode [0-9]+' | cut -d' ' -f2)
           echo "screen $id, widest: $line"
-          displayplacer "id:$id mode:$n origin:(0,0) degree:0"
-          system_profiler SPDisplaysDataType | grep -E 'Resolution|UI Looks like' | tee "$RUNNER_TEMP/hero/after.txt"
+          # displayplacer can exit 1 though the mode took: the mode now current is the answer.
+          displayplacer "id:$id mode:$n origin:(0,0) degree:0" || true
+          displayplacer list | grep -- '<-- current mode' | tee "$RUNNER_TEMP/hero/after.txt"
+          grep -q "mode $n:" "$RUNNER_TEMP/hero/after.txt"
       # A whole-display still and 8 s of video: proves Screen Recording for the display, not just a window.
       - name: Whole-display recording
         continue-on-error: true
