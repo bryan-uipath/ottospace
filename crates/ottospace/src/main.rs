@@ -9894,6 +9894,8 @@ impl Workspace {
             )
             .child(mark(&self.marks, Mark::Header(id)))
             .gap_2()
+            // A task's agent records this terminal: the dot, the time and ■, first, so no title hides it.
+            .children(self.record_header(id, cx))
             // The title keeps a minimum; past it the title is cut, then the hint.
             .child(
                 div()
@@ -9917,8 +9919,6 @@ impl Workspace {
             .child(self.controls.mark(format!("header:{id}")))
             // A transcript's indicator never shrinks: it shows while one is on.
             .children(self.listen_header(id, cx))
-            // A task's agent records this terminal: the dot, the time and ■ (the user's stop).
-            .children(self.record_header(id, cx))
             // Agent mode's robot: what the workspace's task may do here. Shrinks to its glyph.
             .children(self.agent_header(id, cx))
             // The app's fuller accessibility tree, while ottospace (or someone) has it on.

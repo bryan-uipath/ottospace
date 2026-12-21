@@ -32,6 +32,8 @@ pub(crate) struct Recordings {
     running: HashMap<PaneId, Recorder>,
     waiting: HashMap<PaneId, Sender<String>>,
     finished: HashMap<TaskId, String>,
+    /// Stops asked while a task's file is still being finished: each hears it once written.
+    ending: HashMap<TaskId, Vec<Sender<String>>>,
     /// Why the last start could not open its file.
     failed: Option<String>,
 }
@@ -113,6 +115,10 @@ impl Workspace {
                 return drop(reply.send(control::error(&format!("task {task} records pane {at}, not {pane}"))));
             }
             (Some(at), _) => at,
+            // Stopped, its file not yet written: told once it is.
+            (None, _) if self.recordings.ending.contains_key(&task) => {
+                return self.recordings.ending.entry(task).or_default().push(reply);
+            }
             // Stopped already: its last, if any.
             (None, _) => {
                 let none = || control::error(&format!("task {task} records nothing"));
@@ -226,6 +232,7 @@ impl Workspace {
             return;
         };
         let ms = rec.started.elapsed().as_millis() as u64;
+        self.recordings.ending.entry(task).or_default().extend(waiting);
         let (done, finished) = mpsc::channel();
         let _ = rec.jobs.send(Job::Finish(ms, done));
         let path = rec.path.clone();
@@ -247,11 +254,11 @@ impl Workspace {
             };
             let _ = this.update(cx, |this, cx| {
                 this.recordings.finished.insert(task, answer.clone());
+                for reply in this.recordings.ending.remove(&task).unwrap_or_default() {
+                    let _ = reply.send(answer.clone());
+                }
                 cx.notify();
             });
-            if let Some(reply) = waiting {
-                let _ = reply.send(answer);
-            }
         })
         .detach();
     }
@@ -283,7 +290,10 @@ impl Workspace {
             .items_center()
             .gap_1()
             .child(div().size(px(7.)).rounded_full().bg(rgb(theme::RECORDING)))
-            .child(div().text_color(rgb(theme::RECORDING)).child(format!("REC {}:{:02}", secs / 60, secs % 60)))
+            // A narrow header keeps the dot and ■ alone: the time would push ■ out of sight.
+            .when(!self.header_narrow(pane), |mark| {
+                mark.child(div().text_color(rgb(theme::RECORDING)).child(format!("REC {}:{:02}", secs / 60, secs % 60)))
+            })
             .child(self.controls.mark(format!("record-mark:{pane}")))
             .tooltip(move |_, cx| gpui::AnyView::from(cx.new(|_| crate::Tooltip(tip.clone().into()))));
         Some(div().flex().flex_none().items_center().gap_1().child(mark).child(stop).into_any_element())

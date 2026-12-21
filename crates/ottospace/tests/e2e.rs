@@ -21695,7 +21695,9 @@ fn a_tasks_recording_films_only_its_own_terminal_until_stopped() {
     assert_eq!(otto.call(json!({"cmd": "state"}))["state"]["recordings"], json!({}));
     // Its cap: it stops by itself, and the stop then says so.
     otto.call(json!({"cmd": "pane_record_start", "pane": theirs, "pass": second, "max_s": 1}));
-    otto.wait_for("the cap's stop", |s| (s["state"]["recordings"] == json!({})).then_some(()));
+    otto.wait_for("the cap's stop", |o| {
+        (o.call(json!({"cmd": "state"}))["state"]["recordings"] == json!({})).then_some(())
+    });
     let capped = otto.call(json!({"cmd": "pane_record_stop", "pass": second}));
     assert_eq!(capped["why"], json!("cap"), "{capped}");
     // Task 1's own terminal, on show: the user's ■ on its REC mark stops it.
