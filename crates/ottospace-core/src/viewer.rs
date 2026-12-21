@@ -400,6 +400,19 @@ impl Viewer {
     }
 
     /// Row `row` put on show, the view moving as little as it can. `Some`: its new top.
+    /// `follow`, and on the text's `last` line the view's end: the room under it shows, so the
+    /// last line rests clear of the bottom edge (`editor`).
+    pub(crate) fn follow_to_end(&mut self, row: u32, last: u32) -> Option<u32> {
+        let moved = self.follow(row);
+        match self.most {
+            Some(most) if row == last && most > self.top && most <= row => {
+                self.top = most;
+                Some(most)
+            }
+            _ => moved,
+        }
+    }
+
     pub(crate) fn follow(&mut self, row: u32) -> Option<u32> {
         let page = self.page.max(1);
         let top = if row < self.top {

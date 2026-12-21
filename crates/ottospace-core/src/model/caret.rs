@@ -53,7 +53,7 @@ impl Model {
         // A count typed before it is dropped, as another key would.
         (view.caret, view.pending) = (Some(now), Default::default());
         // The caret's line on show.
-        if let Some(top) = view.follow(line) {
+        if let Some(top) = view.follow_to_end(line, buffer.lines() as u32 - 1) {
             effects.push(Effect::ViewerScroll { pane: id, top });
         }
         true
@@ -254,6 +254,8 @@ mod tests {
                 keys(&mut m, &["cmd-down"]);
                 let head = m.viewer(id).and_then(|v| v.caret.as_ref()).map(|c| c.head);
                 assert_eq!(head, Some(body.len()), "{n} lines: the end, past its trailing empty row too");
+                // Its view at its end: the room under the last line shows.
+                assert_eq!(m.viewer(id).map(|v| v.top), Some(most), "{n} lines ({newline})");
             }
         }
     }

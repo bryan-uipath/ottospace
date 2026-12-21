@@ -311,7 +311,7 @@ impl Model {
             }
             let line = buffer.line_of(now.head) as u32;
             (view.caret, view.pending) = (Some(now.clone()), Default::default());
-            if let Some(top) = view.follow(line) {
+            if let Some(top) = view.follow_to_end(line, buffer.lines() as u32 - 1) {
                 effects.push(Effect::ViewerScroll { pane: id, top });
             }
         }

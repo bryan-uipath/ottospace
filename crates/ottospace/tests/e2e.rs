@@ -26403,7 +26403,7 @@ fn reduce_motion_has_no_editor_frames() {
         assert_eq!(landed, shown, "{key}: drawn where it lands at once");
         assert!(rect_inside(shown, lines), "{key}: {shown:?} out of {lines:?}");
         assert_eq!(v["trail_rect"], Value::Null, "{key}: a trail");
-        assert_eq!(reply["state"]["counts"]["editor_frames"], 0, "{key}: frames under Reduce Motion");
+        assert_eq!(editor_frames(&otto), 0, "{key}: frames under Reduce Motion");
     }
     assert_eq!(editor_rest(&otto), 0);
 }
