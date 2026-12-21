@@ -26026,7 +26026,7 @@ fn a_viewer_typed_in_keeps_its_code_colours() {
     otto.call(json!({"cmd": "open_file", "path": file.to_str().unwrap()}));
     viewer_read(&otto, 2, 4);
     let spans = |reply: &Value| -> Vec<(u64, String, String)> {
-        let styled = view(reply, 2)["styled"].as_array().cloned().unwrap_or_default();
+        let styled = reply["viewers"]["2"]["styled"].as_array().cloned().expect("styled");
         let span = |s: &Value| {
             (s["row"].as_u64().unwrap(), s["text"].as_str().unwrap().into(), s["token"].as_str().unwrap().into())
         };

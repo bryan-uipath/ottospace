@@ -610,6 +610,8 @@ impl Colours {
             self.line(chunk * CHUNK);
         }
         self.outer.set(None);
+        // One left unfinished is coloured again where it is drawn, with its own deadline.
+        self.chunks.borrow_mut().retain(|_, (_, left)| left.is_none());
     }
 
     /// Line `at`'s runs, by byte within it: its chunk coloured the first time it is asked for, and

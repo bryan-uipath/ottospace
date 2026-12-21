@@ -792,7 +792,6 @@ impl Workspace {
             let (Body::Lines(_, marks, colours), Some(text)) = (&view.body, &view.text) else { return };
             let base = match colours {
                 Some(colours) => Base::Tree(colours.clone()),
-                None if marks.is_empty() => return,
                 None => Base::Lexed(marks.clone(), extension(&view.path).to_string()),
             };
             view.live = Some(Live::new(base, text.clone()));

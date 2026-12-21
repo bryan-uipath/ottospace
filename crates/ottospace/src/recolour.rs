@@ -3,6 +3,7 @@
 //! from the old tree, `Tree::edit`; else the lexer) and swapped in when ready. Edits made
 //! meanwhile are moved into it at the next draw. Design: `docs/ai/editor/plan.md`.
 
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
@@ -15,6 +16,8 @@ use crate::syntax::{self, Colours};
 
 /// Lines either side of an edit coloured on the parse's thread: about a tall screen's.
 const SCREEN: usize = 120;
+/// The most lines an edit's colours are moved over; past it, its changed lines wait for the parse.
+const NEAR: usize = 1000;
 
 /// What the colours are of: a grammar's tree, or the lexer's runs by line and its label.
 pub(crate) enum Base {
@@ -38,6 +41,7 @@ enum Made {
 }
 
 /// A line's colours: the base's line, or moved there by an edit.
+#[derive(Clone)]
 enum Line {
     Base(usize),
     Own(Vec<Mark>),
@@ -53,12 +57,14 @@ pub(crate) struct Live {
     lines: Vec<Line>,
     /// Colours being made for a text.
     making: Option<Receiver<(Option<Made>, Arc<str>)>>,
+    /// The buffer's version being coloured.
+    sent: Option<u64>,
 }
 
 impl Live {
     pub(crate) fn new(base: Base, based: Arc<str>) -> Self {
         let (text, lines) = (based.to_string(), identity(&based));
-        Live { base, based, text, version: None, lines, making: None }
+        Live { base, based, text, version: None, lines, making: None, sent: None }
     }
 
     /// Line `at`'s runs, by byte within it.
@@ -97,8 +103,13 @@ impl Live {
             Err(TryRecvError::Disconnected) => (None, self.based.clone()),
         };
         self.making = None;
-        // None: past its budget. The moved colours stay; the next edit tries again.
-        let Some(made) = made else { return true };
+        // None: past its budget. The moved colours stay; a text changed since is tried.
+        let Some(made) = made else {
+            if self.sent != self.version {
+                self.version = None;
+            }
+            return true;
+        };
         self.base = match (made, &self.base) {
             (Made::Tree(colours), _) => Base::Tree(Rc::new(colours)),
             (Made::Lexed(lines), Base::Lexed(_, label)) => Base::Lexed(Rc::new(lines), label.clone()),
@@ -126,29 +137,52 @@ impl Live {
             let _ = send.send((made, text));
             ottospace_mac::wake::post();
         });
-        self.making = Some(made);
+        (self.making, self.sent) = (Some(made), self.version);
     }
 
-    /// The lines an edit touched, their colours moved with it (`shift`); those after keep theirs.
+    /// The lines an edit touched: one whose text is unchanged keeps its colours (two edits far
+    /// apart seen as one), the others' moved with it (`shift`). Lines after keep theirs.
     fn moved(&mut self, buffer: &Buffer, at: usize, removed: usize, inserted: usize) {
         let (old, new) = (&self.text, buffer.text());
         let first = buffer.line_of(at);
         let start = buffer.line_start(first);
-        let last = first + old[at..at + removed].matches('\n').count();
+        let last = (first + old[at..at + removed].matches('\n').count() + 1).min(self.lines.len());
         let end = old[at + removed..].find('\n').map_or(old.len(), |n| at + removed + n);
-        let mut marks = Vec::new();
-        let mut from = 0;
-        for (n, line) in old[start..end].split('\n').enumerate() {
-            marks
-                .extend(self.line(first + n).into_iter().map(|(run, token)| (run.start + from..run.end + from, token)));
-            from += line.len() + 1;
-        }
         let new_end = end + inserted - removed;
-        let marks = shift(&marks, at - start, removed, &new[at..at + inserted]);
-        let mut lines = highlight::by_line(&new[start..new_end], &marks);
-        lines.resize(new[start..new_end].matches('\n').count() + 1, Vec::new());
-        let last = (last + 1).min(self.lines.len());
-        self.lines.splice(first.min(last)..last, lines.into_iter().map(Line::Own));
+        let olds: Vec<&str> = old[start..end].split('\n').collect();
+        // Moved only near the edit: a whole file replaced is not coloured on the main thread.
+        let mut shifted = Vec::new();
+        if olds.len() <= NEAR {
+            let mut marks = Vec::new();
+            let mut from = 0;
+            for (n, line) in olds.iter().enumerate() {
+                let moved =
+                    self.line(first + n).into_iter().map(|(run, token)| (run.start + from..run.end + from, token));
+                marks.extend(moved);
+                from += line.len() + 1;
+            }
+            let marks = shift(&marks, at - start, removed, &new[at..at + inserted]);
+            shifted = highlight::by_line(&new[start..new_end], &marks);
+        }
+        // Each old line by its text, in order: a new line takes the first unused one after the last taken.
+        let mut by_text: HashMap<&str, Vec<usize>> = HashMap::new();
+        for (n, line) in olds.iter().enumerate() {
+            by_text.entry(line).or_default().push(n);
+        }
+        let mut next = 0;
+        let lines: Vec<Line> = (new[start..new_end].split('\n').enumerate())
+            .map(|(n, line)| {
+                let same = by_text.get(line).and_then(|at| at.get(at.partition_point(|j| *j < next)));
+                match same.and_then(|j| Some((j, self.lines.get(first + j)?))) {
+                    Some((j, kept)) => {
+                        next = j + 1;
+                        kept.clone()
+                    }
+                    None => Line::Own(shifted.get(n).cloned().unwrap_or_default()),
+                }
+            })
+            .collect();
+        self.lines.splice(first.min(last)..last, lines);
     }
 }
 
@@ -274,6 +308,22 @@ mod tests {
         assert_eq!(shift(&marks, 9, 6, ""), [k(0..2, Keyword)]);
         // Replaced inside: the new text takes its colour.
         assert_eq!(shift(&marks, 11, 2, "xyz"), [k(0..2, Keyword), k(10..15, Str)]);
+    }
+
+    /// Two edits far apart seen in one draw (a pane off show, a result for an older text): the
+    /// lines between keep their colours.
+    #[test]
+    fn lines_between_two_edits_keep_their_colours() {
+        let text = "// one\nfn keep() {}\n// two\n";
+        let tree = syntax::parse(Lang::Rust, text, syntax::deadline(syntax::BUDGET)).unwrap();
+        let mut live = Live::new(Base::Tree(Rc::new(Colours::new(Lang::Rust, tree, text.into()))), text.into());
+        let mut buffer = Buffer::new(text);
+        buffer.replace(2..2, "x");
+        let end = buffer.text().len() - 1;
+        buffer.replace(end..end, "y");
+        live.follow(&buffer);
+        let tokens: Vec<Token> = live.line(1).into_iter().map(|(_, t)| t).collect();
+        assert!(tokens.contains(&Keyword) && tokens.contains(&Token::Function), "{tokens:?}");
     }
 
     #[test]

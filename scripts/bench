@@ -683,6 +683,7 @@ def bench(sides, args, scratch):
         if spun.get(9500):
             result[name]["spin_live_9500_repeats"] = result[name]["spin"][9500]["repeats"]
         if edited[name]:
+            result[name]["editor_typing_p50_ms"] = round(edited[name]["p50"], 1)
             result[name]["editor_typing_p95_ms"] = round(edited[name]["p95"], 1)
             result[name]["editor_typing_max_ms"] = round(edited[name]["max"], 1)
         result[name]["release"] = args.release
@@ -718,7 +719,8 @@ ROWS = [
     ("typing_busy_app_p99_ms", "    the app's own share, p99 (ms)"),
     ("typing_full_total_p99_ms", "  a full-screen program: key to painted, p99 (ms)"),
     ("typing_full_app_p99_ms", "    the app's own share, p99 (ms)"),
-    ("editor_typing_p95_ms", "typing in a 2 MB Rust file: key to drawn, p95 (ms)"),
+    ("editor_typing_p50_ms", "typing in a 2 MB Rust file: key to drawn, p50 (ms)"),
+    ("editor_typing_p95_ms", "  p95 (ms)"),
     ("editor_typing_max_ms", "  max (ms)"),
 ]
 
