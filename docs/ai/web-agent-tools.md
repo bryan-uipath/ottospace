@@ -93,9 +93,13 @@ sends requests as the signed-in user. So it is never implied by act.
   metadata address is stopped even then, but where the user typed it. A name not checked in the
   last minute is held, looked up (one at a time, at most 8 held; a newer navigation drops them), and
   loaded again, the page or that frame, once it passes (a GET); a form sent to one is stopped. Of
-  `file:`, only the file the pane shows reloads. A name that looks up
-  differently when Chromium fetches it (rebinding), and a page's own requests (`fetch`, images),
-  wait for slice 4, which sees each page's IP.
+  `file:`, only the file the pane shows reloads.
+- Rebinding (4b): while a task holds a page, `Network` is on and each response's
+  `remoteIPAddress` is checked at the reach (`ax_web::came_from`), the page's own requests too;
+  one past it leaves the page for `about:blank`, `captured.stopped` saying why. After the fact: a
+  script may see that one response first (Chromium's Private Network Access is the inline guard).
+  None for a cached response, a service worker's, or the user's own navigation; nor a cross-site
+  frame's or worker's (their own DevTools targets).
 - `cookie_import` keeps cookies under Chromium's fixed key, not the Keychain
   (`web-sign-in-via-chrome.md`): weightier for a profile agents use.
 

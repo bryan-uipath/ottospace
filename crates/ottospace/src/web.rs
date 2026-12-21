@@ -194,7 +194,7 @@ impl Pages {
         Vec::new()
     }
 
-    pub(crate) fn records(&mut self, _panes: Vec<(PaneId, bool)>) {}
+    pub(crate) fn records(&mut self, _panes: Vec<(PaneId, bool, bool)>) {}
 
     pub(crate) fn requests(&self, _pane: PaneId) -> Option<ottospace_core::ax_web::Net> {
         None
@@ -523,6 +523,8 @@ mod cef_pages {
         file: Option<String>,
         /// Why the main frame's last step was stopped, until one goes: a read says it (`Pages::refused`).
         refused: Option<&'static str>,
+        /// Left for a blank page (`came`): that step keeps `refused`.
+        blanked: bool,
     }
 
     thread_local! {
@@ -563,6 +565,9 @@ mod cef_pages {
             // A frame within the page is never the user's: they navigate the page, not its frames.
             let users = main && users_hop(redirect, self.users, gesture, lately);
             let cleared = main && self.cleared.as_deref().is_some_and(|c| ottospace_core::ax_web::same_address(c, url));
+            if main && std::mem::take(&mut self.blanked) && url == "about:blank" {
+                return 0;
+            }
             if main && !redirect {
                 // A new navigation: steps held for lookups are dropped, never loaded after it.
                 (self.users, self.cleared) = (users, None);
@@ -1536,7 +1541,26 @@ mod cef_pages {
         static HEARD: RefCell<HashMap<i32, Vec<(String, serde_json::Value)>>> = RefCell::new(HashMap::new());
         /// The requests of each page a task holds, by browser (`Pages::records`), and whether its
         /// page's DevTools were open last frame: closing them turns `Network` off, so it is turned on again.
-        static NET: RefCell<HashMap<i32, (ottospace_core::ax_web::Net, bool)>> = RefCell::new(HashMap::new());
+        static NET: RefCell<HashMap<i32, (ottospace_core::ax_web::Net, bool, bool)>> = RefCell::new(HashMap::new());
+        /// Each page's frame, by browser: a response's address is checked at its hold (`came`).
+        static FRAMES: RefCell<HashMap<i32, std::rc::Weak<RefCell<Frame>>>> = RefCell::new(HashMap::new());
+    }
+
+    /// A held page's response from past its reach (a name looked up public, then answering from the
+    /// local network: rebinding): the page is left for a blank one, and a read says why. The user's
+    /// own navigation is never checked.
+    fn came(browser: &mut Browser, id: i32, params: &serde_json::Value) {
+        let Some(frame) = FRAMES.with_borrow(|frames| frames.get(&id).and_then(std::rc::Weak::upgrade)) else { return };
+        let ip = params.pointer("/response/remoteIPAddress").and_then(serde_json::Value::as_str);
+        let Ok(mut frame) = frame.try_borrow_mut() else { return };
+        let guard = &mut frame.guard;
+        let Some(reach) = guard.reach.filter(|_| !guard.users) else { return };
+        let Err(why) = ottospace_core::ax_web::came_from(ip, reach) else { return };
+        (guard.refused, guard.blanked) = (Some(why), true);
+        drop(frame);
+        if let Some(main) = browser.main_frame() {
+            main.load_url(Some(&"about:blank".into()));
+        }
     }
 
     /// The next DevTools message's id.
@@ -1560,15 +1584,19 @@ mod cef_pages {
 
             // Kept only while a read listens to this page.
             fn on_dev_tools_event(&self, browser: Option<&mut Browser>, method: Option<&CefString>, params: Option<&[u8]>) {
-                let Some(id) = browser.map(|browser| browser.identifier()) else { return };
+                let Some(browser) = browser else { return };
+                let id = browser.identifier();
                 let method = method.map(|method| method.to_string()).unwrap_or_default();
                 if method.starts_with("Network.") {
                     if !ottospace_core::ax_web::Net::EVENTS.contains(&method.as_str()) {
                         return;
                     }
+                    let params = params.and_then(|params| serde_json::from_slice(params).ok()).unwrap_or_default();
+                    if method == "Network.responseReceived" {
+                        came(browser, id, &params);
+                    }
                     NET.with_borrow_mut(|net| {
-                        let Some((net, _)) = net.get_mut(&id) else { return };
-                        let params = params.and_then(|params| serde_json::from_slice(params).ok()).unwrap_or_default();
+                        let Some((net, _, true)) = net.get_mut(&id) else { return };
                         net.heard(&method, &params);
                     });
                     return;
@@ -2687,23 +2715,33 @@ mod cef_pages {
             pages.values().any(|page| page.inspects == Some(id))
         }
 
-        /// Each web page's requests recorded while `on` (`Model::web_records`): its `Network` on, its
-        /// requests kept; else off and forgotten. Closing the user's DevTools turns it off (`LEFT_ON`:
-        /// they share its one session), so it is turned on again; never off while they are open.
-        pub(crate) fn records(&mut self, panes: Vec<(PaneId, bool)>) {
+        /// Each web page's `Network` on while `on` (held: its responses' addresses checked, `came`), its
+        /// requests kept while `record` (`Model::web_records`); else off and forgotten. Closing the
+        /// user's DevTools turns it off (`LEFT_ON`: they share its one session), so it is turned on
+        /// again; never off while they are open.
+        pub(crate) fn records(&mut self, panes: Vec<(PaneId, bool, bool)>) {
             let Pages::Running(pages) = self else { return };
             let live: Vec<i32> = pages.values().map(|page| page.browser.identifier()).collect();
             NET.with_borrow_mut(|net| net.retain(|id, _| live.contains(id)));
-            for (pane, on) in panes {
+            FRAMES.with_borrow_mut(|frames| frames.retain(|id, _| live.contains(id)));
+            for (pane, on, record) in panes {
                 let Pages::Running(pages) = &*self else { return };
                 let Some(page) = pages.get(&pane) else { continue };
                 let id = page.browser.identifier();
                 let inspected = self.inspected(pane);
-                let was =
-                    NET.with_borrow_mut(|net| net.get_mut(&id).map(|(_, open)| std::mem::replace(open, inspected)));
+                let was = NET.with_borrow_mut(|net| {
+                    let (net, open, kept) = net.get_mut(&id)?;
+                    if !record {
+                        *net = ottospace_core::ax_web::Net::default();
+                    }
+                    *kept = record;
+                    Some(std::mem::replace(open, inspected))
+                });
                 let method = match (on, was) {
                     (true, None) => {
-                        NET.with_borrow_mut(|net| net.insert(id, (ottospace_core::ax_web::Net::default(), inspected)));
+                        NET.with_borrow_mut(|net| {
+                            net.insert(id, (ottospace_core::ax_web::Net::default(), inspected, record))
+                        });
                         Some("Network.enable")
                     }
                     (true, Some(true)) if !inspected => Some("Network.enable"),
@@ -2723,7 +2761,7 @@ mod cef_pages {
         pub(crate) fn requests(&self, pane: PaneId) -> Option<ottospace_core::ax_web::Net> {
             let Pages::Running(pages) = self else { return None };
             let id = pages.get(&pane)?.browser.identifier();
-            NET.with_borrow(|net| net.get(&id).map(|(net, _)| net.clone()))
+            NET.with_borrow(|net| net.get(&id).filter(|(_, _, kept)| *kept).map(|(net, _, _)| net.clone()))
         }
 
         /// From now, pane `pane`'s page's console events are kept, for `heard`: its browser's id.
@@ -3476,6 +3514,7 @@ mod cef_pages {
             // A profile's own; none: the default one (the browser's folder).
             context.as_mut(),
         )?;
+        FRAMES.with_borrow_mut(|frames| frames.insert(browser.identifier(), Rc::downgrade(&frame)));
         let profile = profile.map(str::to_string);
         Some(Page {
             browser: Live::new(browser),

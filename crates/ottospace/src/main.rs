@@ -12449,9 +12449,13 @@ impl Render for Workspace {
         for pane in self.model.panes.iter().filter(|p| matches!(p.kind, Kind::Web { .. })) {
             self.web.guard(pane.id, self.model.web_guard(pane.id));
         }
-        // A held page's requests, for `web_network`.
+        // A held page's responses checked where they came from; its requests kept for `web_network`.
         let webs = self.model.panes.iter().filter(|p| matches!(p.kind, Kind::Web { .. }));
-        self.web.records(webs.map(|p| (p.id, self.model.web_records(p.id))).collect());
+        let webs = webs.map(|p| {
+            let record = self.model.web_records(p.id);
+            (p.id, record || self.model.web_guard(p.id).is_some(), record)
+        });
+        self.web.records(webs.collect());
         let chat_start = Instant::now();
         // The conversation's page, made warm with the flag, painting only while on show; told what a
         // change outside an action did (a clock, a picture read).

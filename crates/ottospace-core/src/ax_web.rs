@@ -368,6 +368,18 @@ pub fn agent_resolved(found: &[std::net::IpAddr], allow: WebReach) -> Result<(),
     found.iter().try_for_each(|ip| allowed(ip_reach(*ip), allow))
 }
 
+/// Whether a page may stay where its document came from: DevTools' `remoteIPAddress` (`10.0.0.5`,
+/// `::1`, `[::1]`), checked at `allow` as a name's answers are. A name that looked up public when
+/// checked and answered from the local network when fetched (rebinding) is refused. None, or one
+/// that cannot be read (a cached page's, a service worker's): passes, nothing to check.
+pub fn came_from(ip: Option<&str>, allow: WebReach) -> Result<(), &'static str> {
+    let ip = ip.map(|ip| ip.trim_start_matches('[').trim_end_matches(']'));
+    match ip.and_then(|ip| ip.parse::<std::net::IpAddr>().ok()) {
+        Some(ip) => agent_resolved(&[ip], allow),
+        None => Ok(()),
+    }
+}
+
 fn allowed(reach: Reach, allow: WebReach) -> Result<(), &'static str> {
     match (reach, allow) {
         (Reach::Unread, _) => Err(UNREAD),
@@ -1168,6 +1180,17 @@ mod tests {
 
     /// At reach `network` the local network goes too; a host that cannot be read, and an address no
     /// task may reach, never do.
+    #[test]
+    fn a_document_is_checked_where_it_came_from() {
+        assert_eq!(came_from(Some("10.0.0.5"), WebReach::Local), Err(NOT_LOOPBACK), "rebinding");
+        assert_eq!(came_from(Some("[::1]"), WebReach::Public), Err(NOT_INTERNET));
+        assert_eq!(came_from(Some("::1"), WebReach::Local), Ok(()));
+        assert_eq!(came_from(Some("93.184.216.34"), WebReach::Public), Ok(()));
+        assert_eq!(came_from(Some("169.254.169.254"), WebReach::Network), Err(NEVER));
+        assert_eq!(came_from(None, WebReach::Public), Ok(()), "from the cache: nothing to check");
+        assert_eq!(came_from(Some(""), WebReach::Public), Ok(()));
+    }
+
     #[test]
     fn a_step_of_a_tasks_page_is_checked_at_its_reach() {
         assert_eq!(hop("http://127.0.0.1:5174/login", WebReach::Local), Hop::Go);

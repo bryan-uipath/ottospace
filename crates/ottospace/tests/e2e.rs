@@ -18216,11 +18216,37 @@ fn a_tasks_web_network_lists_its_pages_requests_in_chromium() {
 fn a_tasks_page_is_stopped_where_its_reach_ends_in_chromium() {
     use std::io::{BufRead, BufReader, Write};
     let Some(bin) = web_bin() else { return };
-    // `/`: a page; `/jump`: a redirect to the local network; `/script`: a page whose script goes there.
+    // This Mac's own address on its local network (none sent: a UDP socket's route), and a server
+    // there: a page loading from it is what a name rebound to the local network gives.
+    let lan = std::net::UdpSocket::bind("0.0.0.0:0")
+        .and_then(|socket| socket.connect("8.8.8.8:53").and(socket.local_addr()))
+        .ok()
+        .map(|addr| addr.ip())
+        .filter(|ip| !ip.is_loopback() && !ip.is_unspecified())
+        .and_then(|ip| std::net::TcpListener::bind((ip, 0)).ok());
+    let rebound = lan.as_ref().and_then(|lan| lan.local_addr().ok()).map(|addr| format!("http://{addr}/made-up.png"));
+    if let Some(lan) = lan {
+        std::thread::spawn(move || {
+            for stream in lan.incoming().flatten() {
+                let mut line = String::new();
+                let mut reader = BufReader::new(&stream);
+                while reader.read_line(&mut line).is_ok_and(|n| n > 0) && line != "\r\n" {
+                    line.clear();
+                }
+                let head =
+                    "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                let _ = (&stream).write_all(head.as_bytes());
+            }
+        });
+    }
+    let image = rebound.clone().unwrap_or_default();
+    // `/`: a page; `/jump`: a redirect to the local network; `/script`: a page whose script goes
+    // there; `/rebound`: a page loading from it.
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
+            let image = image.clone();
             std::thread::spawn(move || {
                 let (mut line, mut first) = (String::new(), String::new());
                 let mut reader = BufReader::new(&stream);
@@ -18237,6 +18263,9 @@ fn a_tasks_page_is_stopped_where_its_reach_ends_in_chromium() {
                     "/" => ("200 OK", String::new(), "<h1>made-up start page</h1>".to_string()),
                     "/jump" => ("302 Found", format!("Location: {lan}\r\n"), String::new()),
                     "/script" => ("200 OK", String::new(), script),
+                    "/rebound" => {
+                        ("200 OK", String::new(), format!("<h1>made-up rebound page</h1><img src='{image}'>"))
+                    }
                     _ => ("404 Not Found", String::new(), String::new()),
                 };
                 let head = format!(
@@ -18293,6 +18322,19 @@ fn a_tasks_page_is_stopped_where_its_reach_ends_in_chromium() {
     });
     assert_eq!(scripted["captured"]["url"], format!("{start}script"), "{scripted}");
     assert!(!scripted.to_string().contains("10.255.255.1"), "the address is in no reply: {scripted}");
+    // A response from the local network (rebinding): the page is left for a blank one.
+    if let Some(rebound) = rebound {
+        std::thread::sleep(Duration::from_millis(1100));
+        otto.raw(&json!({"cmd": "web_go", "pane": page, "pass": pass, "url": format!("{start}rebound")}).to_string());
+        let blanked = otto.wait_for("the rebound page left", |o| {
+            let reply = o.raw(&json!({"cmd": "app_read", "pane": page, "pass": pass}).to_string());
+            std::thread::sleep(Duration::from_millis(500));
+            (reply["captured"]["url"] == "about:blank").then_some(reply)
+        });
+        let why = blanked["captured"]["stopped"].as_str().unwrap_or_default();
+        assert!(why.contains("reach local"), "{blanked}");
+        assert!(!blanked.to_string().contains(&rebound), "the address is in no reply: {blanked}");
+    }
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }
