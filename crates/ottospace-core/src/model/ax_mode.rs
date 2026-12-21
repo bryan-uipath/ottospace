@@ -6,7 +6,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::{Action, Effect, Kind, Model, Origin, PaneId};
 use crate::ax_mode::{self, App, By, Facts, Mode, Reason};
-use crate::features::Feature;
 
 impl Model {
     /// After every step (`origin`: whose it was; `sneak_was`: sneak mode was on before it): an
@@ -14,7 +13,6 @@ impl Model {
     /// its app's reason, while the mode lasts and the pane is there; a client's is none. So is each
     /// app the user's comment mode went over, while it lasts. A new
     /// reason asks whether the mode is on already; one gone writes off only what ottospace wrote.
-    /// With the flag off there is none.
     pub(super) fn settle_ax_mode(&mut self, origin: Origin, sneak_was: bool, effects: &mut Vec<Effect>) {
         let app_panes: BTreeSet<PaneId> =
             self.panes.iter().filter(|pane| matches!(pane.kind, Kind::App { .. })).map(|pane| pane.id).collect();
@@ -27,8 +25,7 @@ impl Model {
         }
         self.ax_mode.sneak = self.ax_mode.sneak.filter(|pane| app_panes.contains(pane));
         let mut wanted: BTreeMap<i32, (String, Mode, Vec<Reason>)> = BTreeMap::new();
-        if self.features.on(Feature::AxMode)
-            && let Some(pane) = self.ax_mode.sneak
+        if let Some(pane) = self.ax_mode.sneak
             && let Some(Facts { pid, family }) = self.ax_mode.facts.get(&pane).copied()
             && let Some(Kind::App { bundle, name, .. }) = self.pane(pane).map(|pane| &pane.kind)
             && let Some(mode) = ax_mode::profile(bundle.as_deref(), family)
@@ -37,7 +34,7 @@ impl Model {
         }
         // The user's comment mode: each app it went over (comment actions are the user's alone).
         let commented = self.comment.as_ref().map(|comment| &comment.apps).into_iter().flatten();
-        for (&pid, (name, bundle, family)) in commented.filter(|_| self.features.on(Feature::AxMode)) {
+        for (&pid, (name, bundle, family)) in commented {
             if let Some(mode) = ax_mode::profile(bundle.as_deref(), *family) {
                 wanted.entry(pid).or_insert_with(|| (name.clone(), mode, Vec::new())).2.push(Reason::Comment);
             }
@@ -136,7 +133,6 @@ fn write(app: &App, on: bool) -> Effect {
 mod tests {
     use super::*;
     use crate::ax_mode::Attribute;
-    use crate::features::Features;
     use crate::layout::Axis::Right;
 
     const SLACK: i32 = 501;
@@ -267,21 +263,12 @@ mod tests {
     }
 
     #[test]
-    fn its_panes_going_or_the_flag_off_turns_it_off() {
+    fn its_pane_going_turns_it_off() {
         let (mut m, pane) = slack();
         sneak(&mut m, Origin::User);
         checked(&mut m, SLACK, false);
         let effects = m.update(Action::Close { pane: Some(pane) }.sent_by(Origin::Socket));
         assert_eq!((writes(&effects), m.ax_mode.facts.len()), (vec![(SLACK, false)], 0));
-        let (mut m, _) = slack();
-        sneak(&mut m, Origin::User);
-        checked(&mut m, SLACK, false);
-        let off = Features::from_settings(&[("ax_mode".to_string(), false)].into_iter().collect());
-        let effects = m.update(Action::SetFeatures { features: off }.sent_by(Origin::System));
-        assert_eq!(writes(&effects), [(SLACK, false)]);
-        // Off, the user's sneak asks nothing.
-        m.update(Action::LeaveSneak);
-        assert!(!sneak(&mut m, Origin::User).iter().any(|e| matches!(e, Effect::AxModeCheck { .. })));
     }
 
     #[test]
@@ -325,7 +312,7 @@ mod tests {
         use crate::capture::Source;
         use crate::model::comment::ScreenWindow;
         let mut m = Model::default();
-        m.update(Action::CommentStart { draft: "d1".into(), word: "k3f9a2c41b7d".into(), images: true });
+        m.update(Action::CommentStart { draft: "d1".into(), word: "k3f9a2c41b7d".into(), images: true, chat: false });
         let source = Source::App {
             name: "Slack".into(),
             bundle: Some("com.tinyspeck.slackmacgap".into()),
@@ -377,7 +364,7 @@ mod tests {
         use crate::capture::Source;
         use crate::model::comment::ScreenWindow;
         let mut m = Model::default();
-        m.update(Action::CommentStart { draft: "d1".into(), word: "k3f9a2c41b7d".into(), images: true });
+        m.update(Action::CommentStart { draft: "d1".into(), word: "k3f9a2c41b7d".into(), images: true, chat: false });
         let source = Source::App { name: "Slack".into(), bundle: None, title: String::new() };
         let frame = crate::ax::Frame::new(0., 0., 800., 600.);
         let family = ax_mode::Family::Electron;

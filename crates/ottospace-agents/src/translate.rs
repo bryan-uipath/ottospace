@@ -31,6 +31,15 @@ pub fn no_tools(model: &str, system: &str) -> Option<Argv> {
     Some(argv)
 }
 
+/// `no_tools` reading no settings files (`--setting-sources ""`): with no tools there are no rules
+/// to apply, and the user's hooks and plugins cost seconds a start. The dispatcher's router.
+pub fn bare(model: &str, system: &str) -> Option<Argv> {
+    let mut argv = no_tools(model, system)?;
+    let at = argv.args.iter().position(|arg| arg == "--setting-sources")?;
+    argv.args[at + 1] = String::new();
+    Some(argv)
+}
+
 /// `no_tools` with the tools a task's agent has under the user's permission rules (their
 /// settings' allow and deny): what they would ask about is refused, as no card can show mid-call.
 /// `mode`: its `--permission-mode` (`dispatcher.permission_mode`); none, their `defaultMode`. The
@@ -123,6 +132,11 @@ mod tests {
         let none = no_tools("haiku", SYSTEM).unwrap();
         assert_eq!(none.args[..3], ["-p", "--tools", ""]);
         assert_eq!(none.args[3..], argv.args[1..]);
+        // The router's: no settings read either; the rest as `no_tools`.
+        let router = bare("haiku", SYSTEM).unwrap();
+        let sources = router.args.iter().position(|arg| arg == "--setting-sources").unwrap();
+        assert_eq!(router.args[sources + 1], "");
+        assert_eq!((router.args.len(), bare("haiku; rm", SYSTEM)), (none.args.len(), None));
         // A dispatcher job's: its session kept, its events streamed; the rest as it was.
         let kept = kept(argv.clone(), "1b4e28ba-2fa1-11d2-883f-0016d3cca427");
         let at = |args: &[String], flag: &str| args.iter().position(|arg| arg == flag).unwrap();

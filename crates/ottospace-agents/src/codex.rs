@@ -8,8 +8,9 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use ottospace_core::activity::Station;
+use ottospace_core::ask::{self, Choice, Chosen, Question};
 use ottospace_core::runner::RunnerId;
-use ottospace_core::transcript::Outcome;
+use ottospace_core::transcript::{Outcome, Text};
 use ottospace_sessions::station;
 use serde_json::{Value, json};
 
@@ -141,6 +142,10 @@ pub struct Codex {
     /// The thread's output tokens before this turn's first model request: its own are the rest.
     /// A sub-agent's thread is not counted: its usage is its own thread's.
     before: Option<u64>,
+    /// The async question waiting for the user's answer: closed when its turn ends.
+    ask: Option<Ticket>,
+    /// Each quota's last reading (`limitId`): when its used-up window resets, if one is.
+    limits: BTreeMap<String, Option<u64>>,
 }
 
 impl Codex {
@@ -172,6 +177,8 @@ impl Codex {
             steering: Vec::new(),
             steers: BTreeMap::new(),
             before: None,
+            ask: None,
+            limits: BTreeMap::new(),
         })
     }
 
@@ -286,6 +293,10 @@ impl Codex {
                     Some("interrupted") => Outcome::Interrupted,
                     _ => Outcome::Failed { kind: code(&turn["error"]["codexErrorInfo"], "error") },
                 };
+                // Codex stopped waiting (it gave up, or was interrupted): its card goes.
+                if let Some(ticket) = self.ask.take() {
+                    out.events.push(Event::PermissionClosed { ticket });
+                }
                 out.events.push(Event::TurnFinished { outcome });
                 // Messages that waited for its id, now for a turn of their own.
                 self.steer_if_pending(out);
@@ -297,7 +308,12 @@ impl Codex {
             "item/fileChange/patchUpdated" => {
                 self.remember(params["itemId"].as_str().unwrap_or(""), None, &params["changes"])
             }
-            "item/completed" => item_completed(&params["item"], ours, emit),
+            "item/completed" => {
+                item_completed(&params["item"], ours, emit);
+                if ours {
+                    self.async_ask(&params["item"], emit);
+                }
+            }
             "thread/tokenUsage/updated" if ours => {
                 let usage = &params["tokenUsage"];
                 let last = &usage["last"];
@@ -316,6 +332,17 @@ impl Codex {
                 emit.push(Event::Usage { context, window, cost_micro_usd: None, output });
             }
             "thread/compacted" if ours => emit.push(Event::Compaction),
+            // One quota's reading: another quota's healthy one does not clear it.
+            "account/rateLimits/updated" => {
+                let limits = &params["rateLimits"];
+                let id = limits["limitId"].as_str().unwrap_or("").to_string();
+                self.limits.insert(id, limit_resets(limits));
+                // Quotas used up with different resets: which refused the turn is not known, so none.
+                let mut refused = self.limits.values().flatten();
+                let first = refused.next().copied();
+                let resets = first.filter(|at| refused.all(|other| other == at));
+                emit.push(Event::Limit { resets });
+            }
             "error" if ours => emit.push(Event::Error {
                 kind: code(&params["error"]["codexErrorInfo"], "error"),
                 retrying: params["willRetry"] == true,
@@ -356,6 +383,46 @@ impl Codex {
             diff: diff.flatten(),
             gist: None,
         });
+    }
+
+    /// An async question: a question card, its answer a message into the turn. A newer one
+    /// replaces it. Codex waits meanwhile (`sleep` items) with its turn open.
+    fn async_ask(&mut self, item: &Value, emit: &mut Vec<Event>) {
+        if RunnerId::Codex.spec().structured.asks.is_none()
+            || item["type"] != "agentMessage"
+            || item["delivery"] != "async"
+        {
+            return;
+        }
+        // Codex asks again: the card waiting answers nothing now, even if this one is text alone.
+        if let Some(old) = self.ask.take() {
+            emit.push(Event::PermissionClosed { ticket: old });
+        }
+        let (Some(asked), Some(id)) = (async_questions(item), item["id"].as_str()) else { return };
+        let mut payload = Payload::new();
+        for (title, options) in &asked {
+            payload.field("question", title);
+            for option in options {
+                payload.field("option", option);
+            }
+        }
+        let shown = asked
+            .iter()
+            .map(|(title, options)| Question {
+                header: Text::default(),
+                question: Text::new(title),
+                options: options.iter().map(|o| Choice { label: Text::new(o), description: Text::default() }).collect(),
+                multi: false,
+            })
+            .collect();
+        let ticket = Ticket::new(json!(id), TicketKind::CodexAsk { asked });
+        let ask =
+            crate::Ask { tool: "ask".into(), station: Station::You, label: "question".into(), payload, claim: "" };
+        let mut event = ask.event(ticket.clone());
+        let Event::Permission { questions, .. } = &mut event else { return };
+        *questions = shown;
+        self.ask = Some(ticket);
+        emit.push(event);
     }
 
     /// Keeps a file-change item's changes until its approval. A patch update (`label` `None`)
@@ -519,13 +586,78 @@ fn item_completed(item: &Value, ours: bool, emit: &mut Vec<Event>) {
         _ if describe(item).is_some() => {
             let Some(id) = opaque(&item["id"]) else { return };
             let failed = matches!(item["status"].as_str(), Some("failed" | "declined")) || item["success"] == false;
-            emit.push(Event::ToolEnd { id, failed, output: Untrusted::default() });
+            // An MCP call's result: what a `task_evidence` reply says it kept (`evidence::reply_n`).
+            let output = match item["type"].as_str() {
+                Some("mcpToolCall") => {
+                    let output = ottospace_core::gist::output(&item["result"]["content"]);
+                    Untrusted::new(output.text(), ottospace_core::gist::MAX_OUTPUT)
+                }
+                _ => Untrusted::default(),
+            };
+            emit.push(Event::ToolEnd { id, failed, output });
         }
         _ => {}
     }
 }
 
+/// An async question's (an `agentMessage` with `delivery: "async"`, codex-cli 0.179) questions:
+/// each `title` and its plain-string `options`. `None`: not one a card can show whole: none or
+/// too many, too many options, a text empty, too long or not drawn as it is, or two questions alike.
+fn async_questions(item: &Value) -> Option<Vec<(String, Vec<String>)>> {
+    if item["type"] != "agentMessage" || item["delivery"] != "async" {
+        return None;
+    }
+    let all = item["questions"].as_array().filter(|all| (1..=ask::MAX_QUESTIONS).contains(&all.len()))?;
+    // Sent back as drawn: a text the card would draw otherwise (an escape, a hidden mark) is no card's.
+    let text = |v: &Value| {
+        let shown =
+            |t: &&str| !t.trim().is_empty() && t.len() <= MAX_DETAIL && ottospace_core::transcript::clean(t) == *t;
+        v.as_str().filter(shown).map(str::to_string)
+    };
+    let read = |q: &Value| {
+        let options: Vec<String> = match &q["options"] {
+            Value::Null => Vec::new(),
+            options => options.as_array()?.iter().map(text).collect::<Option<_>>()?,
+        };
+        (options.len() <= ask::MAX_OPTIONS).then_some((text(&q["title"])?, options))
+    };
+    let read: Vec<(String, Vec<String>)> = all.iter().map(read).collect::<Option<_>>()?;
+    let alike = read.iter().enumerate().any(|(i, (title, _))| read[..i].iter().any(|(other, _)| other == title));
+    (!alike).then_some(read)
+}
+
+/// What an async question's answer says to Codex: of one question, the option picked or the
+/// user's words (`Green`); of several, a line each, `title: answer`. None answered: declined.
+fn answer_text(asked: &[(String, Vec<String>)], chosen: &[Chosen]) -> Result<String, Refused> {
+    if asked.len() != chosen.len() {
+        return Err(Refused("not one answer per question"));
+    }
+    let mut lines = Vec::new();
+    for ((title, options), chosen) in asked.iter().zip(chosen) {
+        let picked = chosen.options.iter().map(|at| options.get(*at).cloned()).collect::<Option<Vec<String>>>();
+        let mut parts = picked.ok_or(Refused("no such option"))?;
+        parts.extend(chosen.other.clone());
+        if parts.is_empty() {
+            continue;
+        }
+        let answer = parts.join(", ");
+        lines.push(if asked.len() == 1 { answer } else { format!("{title}: {answer}") });
+    }
+    Ok(if lines.is_empty() { ask::DECLINED.to_string() } else { lines.join("\n") })
+}
+
 /// A method as a label: `item/tool/call` → `item.tool.call`, if that is a name.
+/// When the window that refuses turns resets (ms since 1970): one used up (`usedPercent` 100), the
+/// later if both. Credits used up give none: a window's reset brings no credits. `resetsAt`: seconds.
+fn limit_resets(limits: &Value) -> Option<u64> {
+    if limits["rateLimitReachedType"].as_str().is_some_and(|t| t.contains("credits")) {
+        return None;
+    }
+    let full = |w: &&&Value| w["usedPercent"].as_f64().is_some_and(|p| p >= 100.0);
+    let windows = [&limits["primary"], &limits["secondary"]];
+    windows.iter().filter(full).filter_map(|w| w["resetsAt"].as_u64()).max()?.checked_mul(1000)
+}
+
 fn method_kind(method: &str) -> String {
     kind_of(Some(&method.replace('/', ".")))
 }
@@ -625,6 +757,26 @@ impl Wire for Codex {
                 Ok(vec![line])
             }
             Input::Answer { ticket, answer } => {
+                if let TicketKind::CodexAsk { asked } = &ticket.kind {
+                    if self.ask.as_ref() != Some(&ticket) {
+                        return Err(Refused("Codex no longer waits for that answer"));
+                    }
+                    let text = match answer {
+                        Answer::Questions(chosen) => answer_text(asked, &chosen)?,
+                        // The user's Esc. Any other deny is the shell's own (too many cards): no
+                        // words of the user's, so none go; Codex's question stays as its text.
+                        Answer::Deny { message } if message.as_deref() == Some(ask::DECLINED) => {
+                            ask::DECLINED.to_string()
+                        }
+                        Answer::Deny { .. } => {
+                            self.ask = None;
+                            return Ok(Vec::new());
+                        }
+                        Answer::Allow => return Err(Refused("a question is answered with picks")),
+                    };
+                    self.ask = None;
+                    return self.write(Input::Send { text, images: Vec::new() });
+                }
                 let TicketKind::Codex = ticket.kind else {
                     return Err(Refused("not a Codex request"));
                 };
@@ -632,7 +784,7 @@ impl Wire for Codex {
                 let decision = match answer {
                     Answer::Allow => "accept",
                     Answer::Deny { .. } => "decline",
-                    Answer::Questions(_) => return Err(Refused("Codex asks no questions here")),
+                    Answer::Questions(_) => return Err(Refused("a Codex approval takes no picks")),
                 };
                 Ok(vec![json!({"id": ticket.id, "result": {"decision": decision}}).to_string()])
             }
@@ -684,6 +836,158 @@ mod tests {
         assert_eq!(turn["params"]["input"][0]["text"], "hi");
     }
 
+    /// An async question as codex-cli 0.179 sent it (probe of 2026-12-18), in a running turn.
+    fn asking(codex: &mut Codex, questions: Value) -> Output {
+        codex.thread = Some(UUID.into());
+        codex.read(&format!(r#"{{"method":"turn/started","params":{{"threadId":"{UUID}","turn":{{"id":"t1"}}}}}}"#));
+        let item = json!({"type": "agentMessage", "id": "call_d02f", "text": "Which colour?\n- Blue\n- Green\n- Red",
+            "phase": "final_answer", "delivery": "async", "questions": questions});
+        codex.read(
+            &json!({"method": "item/completed", "params": {"item": item, "threadId": UUID, "turnId": "t1"}})
+                .to_string(),
+        )
+    }
+
+    fn colour() -> Value {
+        json!([{"title": "Which colour should I use for the button?", "options": ["Blue", "Green", "Red"]}])
+    }
+
+    fn ticket_of(out: &Output) -> Ticket {
+        let Some(Event::Permission { ticket, .. }) = out.events.last() else { panic!("{out:?}") };
+        ticket.clone()
+    }
+
+    fn pick(options: Vec<usize>, other: Option<&str>) -> Chosen {
+        Chosen { options, other: other.map(str::to_string) }
+    }
+
+    #[test]
+    fn an_async_question_is_a_card_answered_into_its_turn() {
+        let mut codex = codex();
+        let out = asking(&mut codex, colour());
+        let [Event::Text { .. }, Event::Permission { questions, station, .. }] = &out.events[..] else {
+            panic!("{out:?}")
+        };
+        assert_eq!(*station, Station::You);
+        let shown: Vec<_> = questions[0].options.iter().map(|o| o.label.text().to_string()).collect();
+        assert_eq!(
+            (questions[0].question.text(), shown),
+            ("Which colour should I use for the button?", vec!["Blue".to_string(), "Green".into(), "Red".into()])
+        );
+        let ticket = ticket_of(&out);
+        let answer = Input::Answer { ticket: ticket.clone(), answer: Answer::Questions(vec![pick(vec![1], None)]) };
+        let line = sent(&codex.write(answer.clone()).unwrap()[0]);
+        assert_eq!(line["method"], "turn/steer");
+        assert_eq!(
+            (&line["params"]["expectedTurnId"], &line["params"]["input"][0]["text"]),
+            (&json!("t1"), &json!("Green"))
+        );
+        assert_eq!(codex.write(answer), Err(Refused("Codex no longer waits for that answer")), "answered once");
+        // Codex waits in `sleep` items meanwhile: nothing to show.
+        let sleep = json!({"method": "item/started", "params": {"item": {"type": "sleep", "id": "call_9", "durationMs": 60000}, "threadId": UUID}});
+        assert_eq!(codex.read(&sleep.to_string()).events, []);
+    }
+
+    #[test]
+    fn a_declined_async_question_says_so() {
+        let mut codex = codex();
+        let ticket = ticket_of(&asking(&mut codex, colour()));
+        let declined = Answer::Deny { message: Some(ask::DECLINED.into()) };
+        let line = sent(&codex.write(Input::Answer { ticket, answer: declined }).unwrap()[0]);
+        assert_eq!(line["params"]["input"][0]["text"], ask::DECLINED);
+    }
+
+    #[test]
+    fn an_async_question_closes_when_its_turn_ends() {
+        let mut codex = codex();
+        let ticket = ticket_of(&asking(&mut codex, colour()));
+        let out = codex.read(&format!(
+            r#"{{"method":"turn/completed","params":{{"threadId":"{UUID}","turn":{{"id":"t1","status":"interrupted"}}}}}}"#
+        ));
+        let closed = Event::PermissionClosed { ticket: ticket.clone() };
+        assert_eq!(out.events, [closed, Event::TurnFinished { outcome: Outcome::Interrupted }]);
+        let late = Input::Answer { ticket, answer: Answer::Questions(vec![pick(vec![0], None)]) };
+        assert!(codex.write(late).is_err(), "a closed card answers nothing");
+    }
+
+    #[test]
+    fn a_newer_async_question_replaces_the_one_waiting() {
+        let mut codex = codex();
+        let first = ticket_of(&asking(&mut codex, colour()));
+        let item = json!({"type": "agentMessage", "id": "call_e", "text": "Size?", "delivery": "async",
+            "questions": [{"title": "Size?", "options": null}]});
+        let out =
+            codex.read(&json!({"method": "item/completed", "params": {"item": item, "threadId": UUID}}).to_string());
+        assert_eq!(out.events[1], Event::PermissionClosed { ticket: first });
+        let Event::Permission { questions, .. } = &out.events[2] else { panic!("{out:?}") };
+        assert!(questions[0].options.is_empty(), "no options: Other… alone");
+    }
+
+    /// Codex asks again with one no card can show: the card waiting goes, its answer no longer meant.
+    #[test]
+    fn a_newer_question_shown_as_text_closes_the_card_waiting() {
+        let mut codex = codex();
+        let first = ticket_of(&asking(&mut codex, colour()));
+        let item = json!({"type": "agentMessage", "id": "call_f", "text": "Size?", "delivery": "async",
+            "questions": [{"title": "Size?", "options": vec!["x"; ask::MAX_OPTIONS + 1]}]});
+        let out =
+            codex.read(&json!({"method": "item/completed", "params": {"item": item, "threadId": UUID}}).to_string());
+        assert!(matches!(&out.events[..], [Event::Text { .. }, Event::PermissionClosed { .. }]), "{out:?}");
+        let late = Input::Answer { ticket: first, answer: Answer::Questions(vec![pick(vec![0], None)]) };
+        assert!(codex.write(late).is_err());
+    }
+
+    /// The shell's own deny (too many cards at once) says nothing to Codex: no user spoke.
+    #[test]
+    fn a_deny_not_the_users_esc_sends_nothing() {
+        let mut codex = codex();
+        let ticket = ticket_of(&asking(&mut codex, colour()));
+        let shell = Answer::Deny { message: Some("Too many requests at once: ask again.".into()) };
+        assert_eq!(codex.write(Input::Answer { ticket, answer: shell }), Ok(vec![]));
+    }
+
+    #[test]
+    fn several_answers_go_as_a_line_each() {
+        let asked = vec![("Colour?".to_string(), vec!["Blue".to_string(), "Green".into()]), ("Size?".into(), vec![])];
+        assert_eq!(
+            answer_text(&asked, &[pick(vec![0], None), pick(vec![], Some("wide"))]),
+            Ok("Colour?: Blue\nSize?: wide".into())
+        );
+        assert_eq!(answer_text(&asked, &[pick(vec![1], None), pick(vec![], None)]), Ok("Colour?: Green".into()));
+        assert_eq!(answer_text(&asked, &[pick(vec![], None), pick(vec![], None)]), Ok(ask::DECLINED.into()));
+        assert!(answer_text(&asked, &[pick(vec![5], None), pick(vec![], None)]).is_err());
+        assert!(answer_text(&asked, &[pick(vec![0], None)]).is_err());
+    }
+
+    /// A message no card can show whole stays a reply: Codex's own words are still read.
+    #[test]
+    fn an_async_question_no_card_can_show_is_text_alone() {
+        let q = |title: &str, options: Value| json!({"title": title, "options": options});
+        let many = Value::Array(vec![q("a?", json!(null)); ask::MAX_QUESTIONS + 1]);
+        let hidden = json!([q("a?", json!(["Redis", "\u{1b}[31mRedis\u{1b}[0m"]))]);
+        let long = json!([q(&"a".repeat(MAX_DETAIL + 1), json!(null))]);
+        let options = json!([q("a?", json!(vec!["x"; ask::MAX_OPTIONS + 1]))]);
+        for bad in [
+            json!([]),
+            many,
+            long,
+            options,
+            hidden,
+            json!([q("a?", json!(null)), q("a?", json!(null))]),
+            json!([q("", json!(null))]),
+            json!([q("a?", json!([7]))]),
+        ] {
+            let out = asking(&mut codex(), bad.clone());
+            assert!(matches!(&out.events[..], [Event::Text { .. }]), "{bad}: {out:?}");
+        }
+        let mut codex = codex();
+        codex.thread = Some(UUID.into());
+        let plain = json!({"type": "agentMessage", "id": "m", "text": "Which?", "questions": colour()});
+        let out =
+            codex.read(&json!({"method": "item/completed", "params": {"item": plain, "threadId": UUID}}).to_string());
+        assert!(matches!(&out.events[..], [Event::Text { .. }]), "not async: a reply");
+    }
+
     #[test]
     fn an_interrupt_names_the_running_turn() {
         let mut codex = codex();
@@ -696,6 +1000,41 @@ mod tests {
             r#"{{"method":"turn/completed","params":{{"threadId":"{UUID}","turn":{{"id":"t1","status":"interrupted"}}}}}}"#
         ));
         assert_eq!(out.events, [Event::TurnFinished { outcome: Outcome::Interrupted }]);
+    }
+
+    /// `account/rateLimits/updated`: the used-up window's reset; none used up, none.
+    #[test]
+    fn a_used_up_window_says_when_it_resets() {
+        let read = |limits: Value| {
+            codex()
+                .read(&json!({"method": "account/rateLimits/updated", "params": {"rateLimits": limits}}).to_string())
+                .events
+        };
+        let limits = json!({"primary": {"usedPercent": 100, "resetsAt": 100}, "secondary": {"usedPercent": 40, "resetsAt": 900}});
+        assert_eq!(read(limits), [Event::Limit { resets: Some(100_000) }]);
+        let limits = json!({"primary": {"usedPercent": 99, "resetsAt": 100}, "secondary": null, "rateLimitReachedType": "workspace_owner_credits_depleted"});
+        assert_eq!(read(limits), [Event::Limit { resets: None }], "no window explains it");
+        // Quotas by `limitId`: another's healthy reading keeps the used-up one's reset.
+        let mut one = codex();
+        let mut update = |id: &str, used: u64| {
+            let limits = json!({"limitId": id, "primary": {"usedPercent": used, "resetsAt": 100}});
+            one.read(&json!({"method": "account/rateLimits/updated", "params": {"rateLimits": limits}}).to_string())
+                .events
+        };
+        assert_eq!(update("codex", 100), [Event::Limit { resets: Some(100_000) }]);
+        assert_eq!(update("other", 10), [Event::Limit { resets: Some(100_000) }], "kept");
+        assert_eq!(update("codex", 10), [Event::Limit { resets: None }], "its own reading clears it");
+        let mut two = codex();
+        let mut read = |limits: Value| {
+            two.read(&json!({"method": "account/rateLimits/updated", "params": {"rateLimits": limits}}).to_string())
+                .events
+        };
+        read(json!({"limitId": "a", "primary": {"usedPercent": 100.0, "resetsAt": 100}}));
+        let b = json!({"limitId": "b", "primary": {"usedPercent": 100, "resetsAt": 900}});
+        assert_eq!(read(b), [Event::Limit { resets: None }], "two quotas used up: which refused is not known");
+        let credits = json!({"limitId": "a", "rateLimitReachedType": "workspace_owner_credits_depleted", "primary": {"usedPercent": 100, "resetsAt": 100}});
+        read(json!({"limitId": "b", "primary": {"usedPercent": 1, "resetsAt": 900}}));
+        assert_eq!(read(credits), [Event::Limit { resets: None }], "credits: no window brings them back");
     }
 
     /// A turn's output tokens: the thread's `total` less what came before the turn's first
@@ -967,6 +1306,27 @@ mod tests {
         assert_eq!(code(&json!({"httpConnectionFailed": {"httpStatusCode": 502}}), "error"), "httpConnectionFailed");
         assert_eq!(code(&json!("sk-secret made up"), "error"), "error");
         assert_eq!(code(&json!({"sk-secret": 1}), "error"), "error");
+    }
+
+    /// A `task_evidence` call is the proof row's tool, and its end keeps the reply naming its piece.
+    #[test]
+    fn a_task_evidence_calls_end_keeps_its_reply() {
+        let mut codex = codex();
+        let reply = r#"{"ok":true,"evidence":{"n":3}}"#;
+        let item = json!({"type": "mcpToolCall", "id": "call_p", "server": "ottospace_task", "tool": "task_evidence",
+            "arguments": {"path": "/w/after.png"}, "status": "completed",
+            "result": {"content": [{"type": "text", "text": reply}]}});
+        let start =
+            codex.read(&json!({"method": "item/started", "params": {"item": item, "threadId": UUID}}).to_string());
+        let Some(Event::ToolStart { tool, .. }) = start.events.iter().find(|e| matches!(e, Event::ToolStart { .. }))
+        else {
+            panic!("{start:?}")
+        };
+        assert_eq!(tool, ottospace_core::evidence::TOOL);
+        let end =
+            codex.read(&json!({"method": "item/completed", "params": {"item": item, "threadId": UUID}}).to_string());
+        let Some(Event::ToolEnd { output, failed: false, .. }) = end.events.last() else { panic!("{end:?}") };
+        assert_eq!(output.text(), reply);
     }
 
     #[test]

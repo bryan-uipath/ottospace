@@ -1,14 +1,16 @@
 //! Agent mode in the shell (`ottospace_core::agent_mode`): the robot dropdown in an app pane's
-//! header and its menu, ⌘⌃V, the palette's commands, and `app_read`, `app_look` and `ax_tree`
-//! served to any task whose pass asks. What a level grants is the core's.
+//! header and its menu, ⌘⌃V, the palette's commands, and `app_read`, `app_look`, `ax_tree`,
+//! `app_press` and `app_set` served to any task whose pass asks. What a level grants is the core's.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 
 use gpui::{AnyElement, AnyView, Context, MouseDownEvent, Window, actions, div, prelude::*, px, rgb, svg};
 use ottospace_core::agent_mode::{self, AppUse, Level, menu_key};
-use ottospace_core::ax::{Frame, Tree};
+use ottospace_core::ax::{Frame, Limits, Pick, Tree};
 use ottospace_core::tasks::{Caller, TaskId};
 use ottospace_core::{Action, Origin, PaneId, theme};
 
@@ -90,6 +92,16 @@ fn loopback() -> bool {
 const PAGE_FAILED: &str = "the page did not do";
 /// How long a web page's DevTools answer is waited for.
 const WEB_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+/// `web_wait`'s longest wait, and how often it reads the page again: as often as `app_read` may.
+const WAIT_MOST_MS: u64 = 60_000;
+const WAIT_EVERY: std::time::Duration = std::time::Duration::from_millis(agent_mode::EVERY_MS);
+
+thread_local! {
+    /// The tasks whose `web_open` is on its way (a name looked up): one at a time each.
+    static OPENING: std::cell::RefCell<std::collections::HashSet<TaskId>> = Default::default();
+    /// The panes a `web_wait` reads now: one at a time each.
+    static WAITING: std::cell::RefCell<std::collections::HashSet<PaneId>> = Default::default();
+}
 /// The pictures a pane's folder keeps: the oldest goes when another comes.
 const LOOKS_KEPT: u32 = 10;
 
@@ -112,14 +124,27 @@ pub(crate) fn sweep_looks() {
 /// when the pane is no longer at See or more, and at the next start.
 /// Also where the open menu's robot was last painted: a frame's render comes before its paint.
 /// Each folder counts its own pictures.
+/// And each task's last read of each app pane: the window read (pid, id) and the controls its
+/// `ref`s name (`app_press`, `app_set`); the next ref; and each pane's act in flight.
 pub(crate) struct Looks {
     folders: HashMap<(PaneId, TaskId), (PathBuf, u32)>,
     robot: Option<[f32; 4]>,
+    refs: HashMap<(PaneId, TaskId), ((i32, u32), Vec<agent_mode::AppTarget>)>,
+    next_ref: u64,
+    acting: HashMap<PaneId, Acting>,
+}
+
+/// An act in flight on a pane: on that window, while `gate` is open. Closed once the user takes
+/// the pane, the grant goes below Act or the window changes (`gate_app_acts`).
+struct Acting {
+    host: (i32, u32),
+    gate: Arc<AtomicBool>,
 }
 
 impl Default for Looks {
     fn default() -> Self {
-        Self { folders: HashMap::new(), robot: None }
+        let (folders, refs, acting) = (HashMap::new(), HashMap::new(), HashMap::new());
+        Self { folders, robot: None, refs, next_ref: 1, acting }
     }
 }
 
@@ -137,7 +162,7 @@ fn tip(level: Level) -> String {
     match level {
         Level::Off => "Agent mode off: no task can see this window".into(),
         Level::See => "Every task can see this window".into(),
-        Level::Act => format!("Every task can see this window. {}", agent_mode::ACT_LATER),
+        Level::Act => format!("Every task can see this window. {}", agent_mode::ACT_APP),
     }
 }
 
@@ -149,16 +174,43 @@ fn read_answer(
     task: Option<TaskId>,
     (window, millis, tree): (Frame, f64, Tree),
     url: Option<String>,
+    pick: Option<(Pick, Limits)>,
 ) -> String {
+    // Seen first: a pick never reaches under a secure field.
+    let tree = Tree { root: agent_mode::seen(tree.root), ..tree };
+    let tree = match pick {
+        None => tree,
+        Some((pick, limits)) => match ottospace_core::ax::pick(tree, &pick, limits) {
+            Ok(tree) => tree,
+            Err(why) => return control::error(&why),
+        },
+    };
     let mut captured = serde_json::json!({
         "untrusted": true, "warning": ottospace_core::capture::WARNING,
-        "count": tree.count, "truncated": tree.truncated, "tree": agent_mode::seen(tree.root),
+        "count": tree.count, "truncated": tree.truncated, "tree": tree.root,
     });
     if let Some(url) = url {
         captured["url"] = url.into();
     }
     serde_json::json!({ "ok": true, "pane": pane, "task": task, "window": window, "millis": millis, "captured": captured })
         .to_string()
+}
+
+/// A read with a pick reads all it may, and the pick keeps the asked limits from its node.
+fn picked(
+    pick: Pick,
+    (depth, nodes): (Option<usize>, Option<usize>),
+) -> (Option<(Pick, Limits)>, (Option<usize>, Option<usize>)) {
+    if pick.is_none() {
+        return (None, (depth, nodes));
+    }
+    let most = Limits::default();
+    let limits = Limits {
+        depth: depth.map_or(most.depth, |d| d.min(most.depth)),
+        nodes: nodes.map_or(most.nodes, |n| n.min(most.nodes)),
+        ..most
+    };
+    (Some((pick, limits)), (None, None))
 }
 
 fn colour(level: Level) -> u32 {
@@ -287,8 +339,8 @@ impl Workspace {
         let shown = grant.level;
         let rows = Level::ALL.into_iter().enumerate().map(|(index, level)| {
             let ticked = level == shown;
-            let later = (level == Level::Act)
-                .then(|| div().text_xs().text_color(rgb(theme::MUTED)).child(agent_mode::ACT_LATER));
+            let later =
+                (level == Level::Act).then(|| div().text_xs().text_color(rgb(theme::MUTED)).child(agent_mode::ACT_APP));
             div()
                 .id(("agent-item", index))
                 .relative()
@@ -328,6 +380,7 @@ impl Workspace {
         what: AppUse,
         pass: Option<Pass>,
         limits: (Option<usize>, Option<usize>),
+        pick: Pick,
         reply: Sender<String>,
         window: &Window,
         cx: &mut Context<Self>,
@@ -343,11 +396,15 @@ impl Workspace {
             Ok(task) => task,
             Err(why) => return drop(reply.send(control::error(&why))),
         };
+        // A pick that cannot be answered: refused before the read.
+        if let Err(why) = pick.check() {
+            return drop(reply.send(control::error(&why)));
+        }
         let web = matches!(self.model.pane(pane).map(|pane| &pane.kind), Some(ottospace_core::Kind::Web { .. }));
         match (what, web) {
-            (AppUse::Read, false) => self.serve_read(pane, (task, pass), limits, reply, cx),
+            (AppUse::Read, false) => self.serve_read(pane, (task, pass), (limits, pick), reply, cx),
             (AppUse::Look, false) => self.serve_look(pane, (task, pass), reply, cx),
-            (AppUse::Read, true) => self.serve_web_read(pane, (task, pass), limits, reply, cx),
+            (AppUse::Read, true) => self.serve_web_read(pane, (task, pass), (limits, pick), reply, cx),
             (AppUse::Look, true) => self.serve_web_look(pane, (task, pass), reply, cx),
             // An act comes by `serve_web_act`.
             _ => drop(reply.send(control::error("not a read"))),
@@ -371,7 +428,7 @@ impl Workspace {
             .spawn(async move {
                 let answer = match read.await {
                     Err(why) => control::error(&why),
-                    Ok(read) => read_answer(pane, None, read, None),
+                    Ok(read) => read_answer(pane, None, read, None, None),
                 };
                 let _ = reply.send(answer);
             })
@@ -421,30 +478,373 @@ impl Workspace {
         .detach();
     }
 
-    /// As `still_sees`, and the asker's pass still `task`'s: an agent stopped while it waits gets nothing.
+    /// At See and act on an app pane, for the task whose pass asks: `app_press` (`value` none) or
+    /// `app_set` on a control of its last read of this window, found again and checked off the UI
+    /// thread; one act a pane at a time. A row in the task's conversation once it is done.
+    pub(crate) fn serve_app_act(
+        &mut self,
+        pane: PaneId,
+        reference: u64,
+        value: Option<String>,
+        pass: Option<Pass>,
+        reply: Sender<String>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let at = now_ms();
+        let what = if value.is_some() { AppUse::Set } else { AppUse::Press };
+        let caller = self.caller(pass.as_ref());
+        let host = self.hosted.get(&pane).map(|hosted| (hosted.pid, hosted.window_id));
+        let access = self.model.app_access(pane, caller, what, at).and_then(|task| {
+            if self.looks.acting.contains_key(&pane) {
+                return Err(format!("an act on pane {pane} is still running: try again in a moment"));
+            }
+            let last = self.looks.refs.get(&(pane, task));
+            let refs = last.map(|(_, refs)| refs.as_slice());
+            let target = agent_mode::app_target(refs, pane, reference, what, value.as_deref())?;
+            let host = host.ok_or_else(|| "no window in this pane yet".to_string())?;
+            if last.is_some_and(|(read, _)| *read != host) {
+                return Err(format!("the window in pane {pane} changed since your read: app_read it again"));
+            }
+            Ok((task, target.clone(), host))
+        });
+        let (task, target, host) = match access {
+            Ok(got) => got,
+            Err(why) => {
+                if let Caller::Task(task) = caller {
+                    let refused = Some(why.clone());
+                    self.dispatch(Action::AppUsed { task, pane, what, refused, at }, Origin::System, window, cx);
+                }
+                return drop(reply.send(control::error(&why)));
+            }
+        };
+        let gate = Arc::new(AtomicBool::new(true));
+        self.looks.acting.insert(pane, Acting { host, gate: gate.clone() });
+        let acted = cx.background_executor().spawn(async move {
+            let act = value.as_deref().map_or(ottospace_mac::ax_press::Act::Press, ottospace_mac::ax_press::Act::Set);
+            let (role, at) = (target.role.as_str(), target.at);
+            ottospace_mac::ax_press::act(host.0, host.1, &target.path, (role, at), act, &gate)
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let acted = acted.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.looks.acting.remove(&pane);
+                let refused = acted.err().map(str::to_string);
+                this.dispatch(
+                    Action::AppUsed { task, pane, what, refused: refused.clone(), at },
+                    Origin::System,
+                    window,
+                    cx,
+                );
+                let done = if what == AppUse::Set { "set" } else { "press" };
+                let answer = match refused {
+                    None => serde_json::json!({ "ok": true, "pane": pane, "task": task, "done": done }).to_string(),
+                    Some(why) => control::error(&why),
+                };
+                let _ = reply.send(answer);
+            });
+        })
+        .detach();
+    }
+
+    /// At See and act on a web pane, for the task whose pass asks: the page's console errors and
+    /// warnings. Chromium keeps what a page logged; enabling its `Runtime` and `Log` sends them again,
+    /// before its answer, and disabling them after leaves nothing on.
+    pub(crate) fn serve_web_console(
+        &mut self,
+        pane: PaneId,
+        pass: Option<Pass>,
+        reply: Sender<String>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let at = now_ms();
+        let caller = self.caller(pass.as_ref());
+        let access = self.model.app_access(pane, caller, AppUse::Console, at);
+        if let Caller::Task(task) = caller {
+            let refused = access.as_ref().err().cloned();
+            self.dispatch(
+                Action::AppUsed { task, pane, what: AppUse::Console, refused, at },
+                Origin::System,
+                window,
+                cx,
+            );
+        }
+        let task = match access {
+            Ok(task) => task,
+            Err(why) => return drop(reply.send(control::error(&why))),
+        };
+        // One DevTools session: enabling, then disabling, the console would cut the user's DevTools off.
+        if self.web.inspected(pane) {
+            return drop(reply.send(control::error("this page's DevTools is open: its Console is there")));
+        }
+        let browser = match self.web.listen(pane) {
+            Ok(browser) => browser,
+            Err(why) => return drop(reply.send(control::error(why))),
+        };
+        cx.spawn(async move |this, cx| {
+            let who = (task, pass.as_ref(), Level::Act);
+            let mut enabled = Ok(());
+            for method in ["Runtime.enable", "Log.enable"] {
+                if let Err(why) = ask(&this, cx, pane, who, method, serde_json::json!({})).await {
+                    enabled = Err(why);
+                    break;
+                }
+            }
+            let answer = this
+                .update(cx, |this, _| {
+                    let heard = this.web.heard(browser);
+                    // Off again whatever the grant now, unless the user's DevTools came meanwhile: theirs then.
+                    if !this.web.inspected(pane) {
+                        for method in ["Runtime.disable", "Log.disable"] {
+                            drop(this.web.devtools(pane, method, serde_json::json!({})));
+                        }
+                    }
+                    // Still granted, to the same task, flag on: else what was heard goes nowhere.
+                    let granted = this.model.agent.panes.get(&pane).is_some_and(|grant| grant.level >= Level::Act);
+                    let on = this.model.features.on(ottospace_core::features::Feature::WebDevtools);
+                    match enabled {
+                        Err(why) => control::error(&why),
+                        Ok(()) if !(granted && on && this.still_answers(pane, (task, pass.as_ref()))) => {
+                            control::error("agent mode is no longer See and act on this pane")
+                        }
+                        Ok(()) => {
+                            let captured = serde_json::json!({
+                                "untrusted": true, "warning": ottospace_core::capture::WARNING,
+                                "lines": ottospace_core::ax_web::console(&heard),
+                            });
+                            serde_json::json!({ "ok": true, "pane": pane, "task": task, "captured": captured })
+                                .to_string()
+                        }
+                    }
+                })
+                .unwrap_or_else(|_| control::error("ottospace is closing"));
+            let _ = reply.send(answer);
+        })
+        .detach();
+    }
+
+    /// `web_open`: a task's agent's page in its workspace (`Model::web_open_check`), its address as
+    /// `web_go`'s (a name looked up: none on the local network). The reply names the new pane.
+    pub(crate) fn serve_web_open(
+        &mut self,
+        url: String,
+        profile: Option<String>,
+        pass: Option<Pass>,
+        reply: Sender<String>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let task = match self.caller(pass.as_ref()) {
+            Caller::Task(task) => task,
+            Caller::Unknown => return drop(reply.send(control::error("this pass is no running agent's"))),
+            Caller::Anyone => return drop(reply.send(control::error(agent_mode::NO_PASS))),
+        };
+        // No Chromium (a lite build, or it failed to start): no page would load.
+        if !self.web.running() {
+            return drop(reply.send(control::error("no web pages in this build or run: Chromium is not running")));
+        }
+        // One open a task at a time: its name lookup holds a worker until it answers.
+        if !OPENING.with_borrow_mut(|opening| opening.insert(task)) {
+            return drop(reply.send(control::error("your task's last web_open is still on its way: try again")));
+        }
+        let checked = self
+            .model
+            .web_open_check(task, profile.as_deref())
+            .and_then(|_| ottospace_core::ax_web::agent_address(&url, loopback()).map_err(str::to_string));
+        let (url, lookup) = match checked {
+            Ok(checked) => checked,
+            Err(why) => {
+                OPENING.with_borrow_mut(|opening| opening.remove(&task));
+                return drop(reply.send(control::error(&why)));
+            }
+        };
+        cx.spawn_in(window, async move |this, cx| {
+            let reply = |answer: String| {
+                OPENING.with_borrow_mut(|opening| opening.remove(&task));
+                drop(reply.send(answer));
+            };
+            // A name is looked up first, as for `web_go`: one rebinding to `10.x` is refused.
+            if let Some(host) = lookup {
+                let found = cx
+                    .background_executor()
+                    .spawn(async move {
+                        use std::net::ToSocketAddrs;
+                        (host.as_str(), 0).to_socket_addrs().map(|found| found.map(|a| a.ip()).collect::<Vec<_>>())
+                    })
+                    .await
+                    .unwrap_or_default();
+                if let Err(why) = ottospace_core::ax_web::agent_resolved(&found, loopback()) {
+                    return reply(control::error(why));
+                }
+            }
+            let answer = this.update_in(cx, |this, window, cx| {
+                // The pass may have ended during the lookup.
+                if this.caller(pass.as_ref()) != Caller::Task(task) {
+                    return control::error("your task's agent ended meanwhile: nothing opened");
+                }
+                // `web_go_loopback` may have changed during the lookup.
+                if let Err(why) = ottospace_core::ax_web::agent_address(&url, loopback()) {
+                    return control::error(why);
+                }
+                let before: Vec<PaneId> = this.model.agent.opened.keys().copied().collect();
+                let action = Action::WebOpen { task, url, profile };
+                this.dispatch(action, Origin::Socket, window, cx);
+                let opened = this.model.agent.opened.iter().find(|(pane, by)| **by == task && !before.contains(pane));
+                match opened.map(|(pane, _)| *pane) {
+                    Some(pane) => {
+                        let at = now_ms();
+                        let used = Action::AppUsed { task, pane, what: AppUse::Open, refused: None, at };
+                        this.dispatch(used, Origin::System, window, cx);
+                        serde_json::json!({ "ok": true, "pane": pane, "task": task }).to_string()
+                    }
+                    None => control::error("no page opened: its workspace is gone, or a rule changed"),
+                }
+            });
+            reply(answer.unwrap_or_else(|_| control::error("ottospace is closing")));
+        })
+        .detach();
+    }
+
+    /// After every step: an act in flight goes no further once the user is in its pane, their
+    /// sneak labels it, its grant is below Act or its window changed.
+    pub(crate) fn gate_app_acts(&self) {
+        for (pane, acting) in &self.looks.acting {
+            let host = self.hosted.get(pane).map(|hosted| (hosted.pid, hosted.window_id));
+            let sneak = self.model.sneak.as_ref().and_then(|sneak| sneak.app).is_some_and(|app| app.pane == *pane);
+            let open = self.model.agent.level(*pane) >= Level::Act
+                && self.model.live != Some(*pane)
+                && !sneak
+                && host == Some(acting.host);
+            if !open {
+                acting.gate.store(false, Ordering::SeqCst);
+            }
+        }
+    }
+
+    /// `web_wait`: the page's tree read again until the pick finds a node (`gone`: none), each read
+    /// as `app_read`'s, checked again; then `app_read`'s reply of that node.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn serve_web_wait(
+        &mut self,
+        pane: PaneId,
+        pick: Pick,
+        gone: bool,
+        timeout_ms: Option<u64>,
+        pass: Option<Pass>,
+        reply: Sender<String>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let at = now_ms();
+        let caller = self.caller(pass.as_ref());
+        let access = self.model.app_access(pane, caller, AppUse::Wait, at);
+        if let Caller::Task(task) = caller {
+            let refused = access.as_ref().err().cloned();
+            self.dispatch(Action::AppUsed { task, pane, what: AppUse::Wait, refused, at }, Origin::System, window, cx);
+        }
+        let task = match access {
+            Ok(task) => task,
+            Err(why) => return drop(reply.send(control::error(&why))),
+        };
+        if pick.is_none() {
+            return drop(reply.send(control::error("name a root or a query to wait for")));
+        }
+        if let Err(why) = pick.check() {
+            return drop(reply.send(control::error(&why)));
+        }
+        // One wait a pane: each reads the whole page every second.
+        if !WAITING.with_borrow_mut(|waiting| waiting.insert(pane)) {
+            return drop(reply.send(control::error("this page is already waited on: try again when that wait ends")));
+        }
+        let limit = std::time::Duration::from_millis(timeout_ms.unwrap_or(10_000).min(WAIT_MOST_MS));
+        let limits = Limits::default();
+        let window = self.cells.get(&pane).map(|cell| rect(cell.get())).unwrap_or_default();
+        let window = Frame::new(window[0].into(), window[1].into(), window[2].into(), window[3].into());
+        cx.spawn(async move |this, cx| {
+            let started = std::time::Instant::now();
+            let until = started + limit;
+            let answer = loop {
+                // Asked again before each read and after it: the level, the flag, the agent.
+                let seeing = |this: &mut Workspace| {
+                    this.still_answers(pane, (task, pass.as_ref()))
+                        && this.model.features.on(ottospace_core::features::Feature::WebDevtools)
+                };
+                if !this.update(cx, |this, _| seeing(this)).unwrap_or(false) {
+                    break control::error("agent mode went off on this pane while it was waited on");
+                }
+                let read = web_read(&this, cx, pane, (task, pass.as_ref()), limits, Some(until)).await;
+                let (tree, url) = match read {
+                    _ if !this.update(cx, |this, _| seeing(this)).unwrap_or(false) => {
+                        break control::error("agent mode went off on this pane while it was waited on");
+                    }
+                    Err(why) => break control::error(&why),
+                    Ok(read) => read,
+                };
+                let millis = started.elapsed().as_secs_f64() * 1000.;
+                // A tree cut short may hold the node past its cut: a miss there proves nothing.
+                let cut = tree.truncated.nodes || tree.truncated.depth;
+                let seen = Tree { root: agent_mode::seen(tree.root), ..tree };
+                match (ottospace_core::ax::pick(seen, &pick, limits), gone) {
+                    (Ok(node), false) => break read_answer(pane, Some(task), (window, millis, node), url, None),
+                    (Err(_), true) if !cut => {
+                        break serde_json::json!({ "ok": true, "pane": pane, "task": task, "gone": true }).to_string();
+                    }
+                    _ => {}
+                }
+                if std::time::Instant::now() + WAIT_EVERY >= until {
+                    let what = if gone { "still shows" } else { "has not shown" };
+                    let why = if cut { " (the page is larger than a read: its tree was cut)" } else { "" };
+                    break control::error(&format!("the node {what} after {} ms{why}", limit.as_millis()));
+                }
+                cx.background_executor().timer(WAIT_EVERY).await;
+            };
+            WAITING.with_borrow_mut(|waiting| waiting.remove(&pane));
+            let _ = reply.send(answer);
+        })
+        .detach();
+    }
+
+    /// As `may_look`, and the asker's pass still `task`'s: an agent stopped while it waits gets nothing.
     fn still_answers(&self, pane: PaneId, (task, pass): (TaskId, Option<&Pass>)) -> bool {
-        self.still_sees(pane) && self.caller(pass) == Caller::Task(task)
+        self.may_look(pane, task) && self.caller(pass) == Caller::Task(task)
     }
 
     fn serve_read(
         &mut self,
         pane: PaneId,
         (task, pass): (TaskId, Option<Pass>),
-        (depth, nodes): (Option<usize>, Option<usize>),
+        (limits, pick): ((Option<usize>, Option<usize>), Pick),
         reply: Sender<String>,
         cx: &mut Context<Self>,
     ) {
         let Some(source) = self.ax_source(Some(pane)) else {
             return drop(reply.send(control::error("no window in this pane yet")));
         };
+        let Some(host) = self.hosted.get(&pane).map(|hosted| (hosted.pid, hosted.window_id)) else {
+            return drop(reply.send(control::error("no window in this pane yet")));
+        };
+        let (pick, (depth, nodes)) = picked(pick, limits);
         let read = cx.background_executor().spawn(async move { crate::ax_debug::read_hosted(source, depth, nodes) });
         cx.spawn(async move |this, cx| {
-            let read = read.await;
-            let seeing = this.update(cx, |this, _| this.still_answers(pane, (task, pass.as_ref()))).unwrap_or(false);
+            let mut read = read.await;
+            let seeing = this
+                .update(cx, |this, _| {
+                    let seeing = this.still_answers(pane, (task, pass.as_ref()));
+                    // Each control the task may act on gets a `ref`, new for this read, kept as this
+                    // task's last read of this window.
+                    if let (true, Ok((window, _, tree))) = (seeing, read.as_mut()) {
+                        let refs = agent_mode::app_refs(&mut tree.root, *window, this.looks.next_ref);
+                        this.looks.next_ref += refs.len() as u64;
+                        this.looks.refs.insert((pane, task), (host, refs));
+                    }
+                    seeing
+                })
+                .unwrap_or(false);
             let answer = match read {
                 _ if !seeing => control::error("agent mode went off on this pane while it was read"),
                 Err(why) => control::error(&why),
-                Ok(read) => read_answer(pane, Some(task), read, None),
+                Ok(read) => read_answer(pane, Some(task), read, None, pick),
             };
             let _ = reply.send(answer);
         })
@@ -472,16 +872,61 @@ impl Workspace {
         self.keep_look(pane, (task, pass), make, reply, cx);
     }
 
+    /// `pane_snapshot`: a picture of a pane in the asking task's workspace. A terminal's rows drawn as it
+    /// draws them, every live pass hidden, on show or not; an app or web pane is `app_look`.
+    pub(crate) fn serve_pane_snapshot(
+        &mut self,
+        pane: Option<PaneId>,
+        pass: Option<Pass>,
+        reply: Sender<String>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(pane) = pane.or(self.model.focused) else {
+            return drop(reply.send(control::error("no pane to snapshot")));
+        };
+        // Its own workspace's panes only, also an app's or a page's (`app_look` lets any task look).
+        let caller = self.caller(pass.as_ref());
+        let task = self.model.pane_access(pane, caller).and_then(|()| match caller {
+            Caller::Task(task) => Ok(task),
+            _ => Err("pane_snapshot is for a task's agent: its pass says whose panes it may picture".to_string()),
+        });
+        let task = match task {
+            Ok(task) => task,
+            Err(why) => return drop(reply.send(control::error(&why))),
+        };
+        let Some(terminal) = self.terminals.get(&pane) else {
+            return self.serve_app(pane, AppUse::Look, pass, (None, None), Pick::default(), reply, window, cx);
+        };
+        // From the grid, not the window: nothing drawn over the pane is in it.
+        let screen = terminal.screen_hiding();
+        let (cols, rows) = terminal.grid_size();
+        let cell = [f64::from(f32::from(self.cell.width)), f64::from(f32::from(self.cell.height))];
+        let size = [cols as f64 * cell[0], rows as f64 * cell[1]];
+        let scale = f64::from(window.scale_factor()).min(LOOK_MOST as f64 / size[0].max(size[1]).max(1.));
+        let make = move || screen.picture(size, cell, scale).ok_or("the picture could not be made");
+        self.keep_look(pane, (task, pass), make, reply, cx);
+    }
+
+    /// A look folder's pane may still be pictured for `task`: a terminal of its workspace, else at See or more.
+    fn may_look(&self, pane: PaneId, task: TaskId) -> bool {
+        match self.terminals.contains_key(&pane) {
+            true => self.model.pane_access(pane, Caller::Task(task)).is_ok(),
+            false => self.still_sees(pane),
+        }
+    }
+
     /// A web pane's page: its accessibility tree, as Chromium's DevTools give it, made into an app's
     /// (`ax_web::tree`), within the same limits.
     fn serve_web_read(
         &mut self,
         pane: PaneId,
         (task, pass): (TaskId, Option<Pass>),
-        (depth, nodes): (Option<usize>, Option<usize>),
+        (limits, pick): ((Option<usize>, Option<usize>), Pick),
         reply: Sender<String>,
         cx: &mut Context<Self>,
     ) {
+        let (pick, (depth, nodes)) = picked(pick, limits);
         let defaults = ottospace_core::ax::Limits::default();
         let limits = ottospace_core::ax::Limits {
             depth: depth.map_or(defaults.depth, |d| d.min(defaults.depth)),
@@ -493,13 +938,13 @@ impl Workspace {
         let window = Frame::new(window[0].into(), window[1].into(), window[2].into(), window[3].into());
         cx.spawn(async move |this, cx| {
             let started = std::time::Instant::now();
-            let read = web_read(&this, cx, pane, (task, pass.as_ref()), limits).await;
+            let read = web_read(&this, cx, pane, (task, pass.as_ref()), limits, None).await;
             let millis = started.elapsed().as_secs_f64() * 1000.;
             let seeing = this.update(cx, |this, _| this.still_answers(pane, (task, pass.as_ref()))).unwrap_or(false);
             let answer = match read {
                 _ if !seeing => control::error("agent mode went off on this pane while it was read"),
                 Err(why) => control::error(&why),
-                Ok((tree, url)) => read_answer(pane, Some(task), (window, millis, tree), url),
+                Ok((tree, url)) => read_answer(pane, Some(task), (window, millis, tree), url, pick),
             };
             let _ = reply.send(answer);
         })
@@ -562,10 +1007,6 @@ impl Workspace {
             return drop(reply.send(control::error("no folder to keep the picture in")));
         };
         let name = format!("look-{count}.png");
-        // At most `LOOKS_KEPT` a folder: the one that many before goes.
-        if let Some(old) = count.checked_sub(LOOKS_KEPT) {
-            let _ = std::fs::remove_file(dir.join(format!("look-{old}.png")));
-        }
         let folder = dir.clone();
         let work = cx.background_executor().spawn(async move {
             let png = make()?;
@@ -578,10 +1019,13 @@ impl Workspace {
             // See again) is no longer tracked, so it goes, picture and all.
             let seeing = this
                 .update(cx, |this, _| {
-                    let tracked = this.looks.folders.get(&(pane, task)).is_some_and(|(at, _)| *at == folder);
-                    if !tracked {
-                        let _ = std::fs::remove_dir_all(&folder);
+                    let latest = this.looks.folders.get(&(pane, task)).filter(|(at, _)| *at == folder).map(|(_, n)| *n);
+                    match latest {
+                        None => drop(std::fs::remove_dir_all(&folder)),
+                        // At most `LOOKS_KEPT` a folder, once written: one finished late goes too.
+                        Some(latest) => evict_looks(&folder, latest),
                     }
+                    let tracked = latest.is_some();
                     tracked && this.still_answers(pane, (task, pass.as_ref()))
                 })
                 .unwrap_or(false);
@@ -593,7 +1037,7 @@ impl Workspace {
                 }
                 Ok(path) => {
                     let _ = std::fs::remove_file(path);
-                    control::error("agent mode went off on this pane while it was looked at")
+                    control::error("the pane left your reach while it was pictured (agent mode off, or moved)")
                 }
                 Err(why) => control::error(why),
             };
@@ -623,12 +1067,27 @@ impl Workspace {
         if let Some(robot) = robot {
             self.looks.robot = Some(rect(robot));
         }
+        let acts = |pane: &PaneId| self.model.agent.panes.get(pane).is_some_and(|grant| grant.level >= Level::Act);
+        self.looks.refs.retain(|(pane, _), _| acts(pane));
+        self.gate_app_acts();
         let gone: Vec<(PaneId, TaskId)> =
-            self.looks.folders.keys().filter(|(pane, _)| !self.still_sees(*pane)).copied().collect();
+            self.looks.folders.keys().filter(|(pane, task)| !self.may_look(*pane, *task)).copied().collect();
         for key in gone {
             if let Some((dir, _)) = self.looks.folders.remove(&key) {
                 let _ = std::fs::remove_dir_all(dir);
             }
+        }
+    }
+}
+
+/// Removes the pictures in `folder` numbered `LOOKS_KEPT` or more before `latest`.
+fn evict_looks(folder: &std::path::Path, latest: u32) {
+    let Ok(entries) = std::fs::read_dir(folder) else { return };
+    for path in entries.flatten().map(|entry| entry.path()) {
+        let n =
+            path.file_name().and_then(|n| n.to_str()?.strip_prefix("look-")?.strip_suffix(".png")?.parse::<u32>().ok());
+        if n.is_some_and(|n| n + LOOKS_KEPT <= latest) {
+            let _ = std::fs::remove_file(path);
         }
     }
 }
@@ -807,6 +1266,7 @@ async fn web_read(
     pane: PaneId,
     (task, pass): (TaskId, Option<&Pass>),
     limits: ottospace_core::ax::Limits,
+    until: Option<std::time::Instant>,
 ) -> Result<(Tree, Option<String>), String> {
     use serde_json::json;
     let who = (task, pass, Level::See);
@@ -826,7 +1286,9 @@ async fn web_read(
     for (at, id) in
         full.nodes.iter().filter(|node| node.valued()).filter_map(|node| node.backend_dom_node_id).enumerate()
     {
-        let attributes = match at < ottospace_core::ax_web::FIELDS_ASKED {
+        // Past `until` (a wait's end) none is asked: each taken for a credential field.
+        let late = until.is_some_and(|until| std::time::Instant::now() >= until);
+        let attributes = match at < ottospace_core::ax_web::FIELDS_ASKED && !late {
             true => ask(this, cx, pane, who, "DOM.describeNode", json!({ "backendNodeId": id })).await.ok(),
             false => None,
         };

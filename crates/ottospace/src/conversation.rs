@@ -15,8 +15,8 @@ use std::time::Instant;
 
 use gpui::{
     AnyElement, AnyView, Context, Div, ElementId, FontStyle, FontWeight, HighlightStyle, ImageSource, InteractiveText,
-    KeyDownEvent, MouseButton, MouseDownEvent, ScrollHandle, ScrollWheelEvent, StrikethroughStyle, UnderlineStyle,
-    Window, div, img, prelude::*, px, rgb,
+    KeyDownEvent, MouseButton, MouseDownEvent, ObjectFit, ScrollHandle, ScrollWheelEvent, StrikethroughStyle,
+    UnderlineStyle, Window, div, img, prelude::*, px, rgb,
 };
 use ottospace_agents::driver::Driver;
 use ottospace_agents::{Answer, Event as Said, Input, Process, Race, Ticket};
@@ -445,6 +445,8 @@ fn call_time(time: String) -> Div {
 
 /// The largest pasted image, in bytes: what an agent's API takes in one image.
 pub(crate) const MAX_PASTED: u64 = 5 << 20;
+/// The most of a comment's note read: its captured text is capped far below this (`capture::MAX_CAPTURED`).
+const NOTE_MOST: u64 = 64 << 10;
 /// Its largest side, and most pixels: drawn as a thumbnail, it is decoded whole.
 const MAX_SIDE: u32 = 8000;
 const MAX_PIXELS: u64 = 25_000_000;
@@ -458,7 +460,7 @@ const BATCH: usize = 500;
 
 /// What `bytes` are, if an image of at most `most` bytes small enough to draw: header-checked,
 /// nothing decoded here.
-fn fitting(bytes: &[u8], most: u64) -> Option<ottospace_agents::Media> {
+pub(crate) fn fitting(bytes: &[u8], most: u64) -> Option<ottospace_agents::Media> {
     let small = |(w, h): (u32, u32)| w > 0 && h > 0 && w.max(h) <= MAX_SIDE && w as u64 * h as u64 <= MAX_PIXELS;
     let media = ottospace_agents::Media::sniff(bytes)?;
     (bytes.len() as u64 <= most && media.size(bytes).is_some_and(small)).then_some(media)
@@ -508,6 +510,34 @@ impl Workspace {
         pasted.iter().filter_map(|image| ottospace_agents::Image::load(&path(image)?).ok()).collect()
     }
 
+    /// A message as its agent gets it: `pasted`'s images read from their files, and `text` with
+    /// each read comment's note after it, numbered by the images that go (one not read: nor its
+    /// note). A note is read as `image_file` reads a picture: a regular file in the folder itself.
+    pub(crate) fn message_of(
+        &self,
+        text: &str,
+        pasted: &[ottospace_core::tasks::Pasted],
+    ) -> (String, Vec<ottospace_agents::Image>) {
+        let Some(dir) = crate::config::images_dir() else { return (text.to_string(), Vec::new()) };
+        let note = |image: &ottospace_core::tasks::Pasted| {
+            let path = dir.join(image.note_file()?);
+            std::fs::symlink_metadata(&path).ok()?.is_file().then_some(())?;
+            let mut read = String::new();
+            let file = std::fs::File::open(path).ok()?;
+            std::io::Read::read_to_string(&mut std::io::Read::take(file, NOTE_MOST), &mut read).ok()?;
+            Some(read)
+        };
+        let (mut images, mut notes) = (Vec::new(), Vec::new());
+        for image in pasted {
+            let Some(read) = image_file(&dir, image).and_then(|path| ottospace_agents::Image::load(&path).ok()) else {
+                continue;
+            };
+            images.push(read);
+            notes.extend(note(image).map(|note| (images.len(), note)));
+        }
+        (ottospace_core::capture::with_comments(text, &notes), images)
+    }
+
     /// The image on the clipboard, for the message being written: saved under a name made here
     /// (never one from the clipboard) in the private images folder, then offered to the core,
     /// which takes it or says why not. False: no image there, or none could be kept.
@@ -552,6 +582,9 @@ impl Workspace {
                     continue;
                 }
                 let _ = std::fs::remove_file(path);
+                if let Some(note) = image.note_file() {
+                    let _ = std::fs::remove_file(dir.join(note));
+                }
             }
         }
     }
@@ -1080,6 +1113,7 @@ impl Workspace {
                             reuse,
                             at: None,
                             owner: None,
+                            tab: false,
                         };
                         self.dispatch(open, Origin::User, window, cx);
                     }
@@ -1122,6 +1156,7 @@ impl Workspace {
             reuse: false,
             at: None,
             owner: None,
+            tab: false,
         };
         self.dispatch(open, Origin::User, window, cx);
         cx.notify();
@@ -1528,6 +1563,7 @@ impl Workspace {
             .children(watching)
             .children(over)
             .child(list)
+            .children(subject.task().and_then(|id| self.handoff_card(id, cx)))
             .children(brief)
             .children(under)
             .children(self.chat_summary(subject, chat, cx))
@@ -1639,6 +1675,11 @@ impl Workspace {
         // (Claude Code) is ready once quit there; one that doesn't (Codex), once idle.
         let held = self.model.runner_of(subject).is_some_and(|r| r.spec().disk.held);
         let (line, tip) = match (ready, held) {
+            // No terminal to quit it in: Take over stops it.
+            _ if self.model.stray(subject).is_some() => (
+                "Read-only: an earlier ottospace left its agent running. Take over stops it and goes on here.",
+                "Stop the agent an earlier ottospace left running, and go on with it here",
+            ),
             (true, _) => (
                 "Read-only: from another terminal. Take over to go on here.",
                 "Track it as a task and go on with it here",
@@ -1655,6 +1696,12 @@ impl Workspace {
         let subject = subject.clone();
         let take = self.talk_button("chat-take-over", "Take over", tip).when(!ready, |b| b.opacity(0.4)).on_click(
             cx.listener(move |this, _, window, cx| {
+                // Held by an earlier ottospace's agent: stopped, and gone on with once read free.
+                if let Some(stray) = this.model.stray(&subject) {
+                    let (runner, id) = (stray.runner.clone(), stray.id.clone());
+                    this.dispatch(Action::StrayStop { runner, id }, this.input, window, cx);
+                    return;
+                }
                 if this.model.take_over_ready(&subject) {
                     // A session no task has becomes one, gone on with here (as its card's Take over);
                     // one that cannot be tracked now (hidden, not listed) is gone on with as before.
@@ -1718,6 +1765,13 @@ impl Workspace {
 
     fn chat_item(&self, subject: &Subject, key: &str, item: &Item, cx: &mut Context<Self>) -> AnyElement {
         let id = item.id;
+        // A `task_evidence` call: a row of the piece it attached.
+        if let Entry::Tool { tool, .. } = &item.entry
+            && tool == ottospace_core::evidence::TOOL
+            && let Some(row) = self.proof_row(subject, id)
+        {
+            return self.proof_call(key, id, row, cx);
+        }
         match &item.entry {
             Entry::User { text, images } => {
                 let copy = text.text().to_string();
@@ -2618,6 +2672,11 @@ impl Workspace {
         };
         let next = next.map(|next| div().text_color(rgb(theme::MUTED)).child(format!(" · {next}")));
         let line = div().id("chat-summary").flex_1().flex().min_w_0().truncate().child(said.to_string()).children(next);
+        // Folded, its proof as glyphs after its words: `◧ ✓812 ▤`.
+        let glyphs = (!self.model.brief_open(id))
+            .then(|| ottospace_core::chat_page::brief_shelf(&self.model, id))
+            .flatten()
+            .map(|shelf| div().flex_none().pl_2().text_color(rgb(theme::MUTED)).child(shelf.glyphs));
         let line = match click {
             Some((name, act)) => line
                 .cursor_pointer()
@@ -2635,7 +2694,8 @@ impl Workspace {
                 .border_t_1()
                 .border_color(rgb(theme::BORDER))
                 .text_xs()
-                .child(line),
+                .child(line)
+                .children(glyphs),
         )
     }
 
@@ -2650,6 +2710,8 @@ impl Workspace {
                 .child(div().flex_none().text_color(rgb(theme::MUTED)).child(format!("{label}:")))
                 .child(div().flex_1().min_w_0().child(text.to_string()))
         };
+        let shelf =
+            ottospace_core::chat_page::brief_shelf(&self.model, id).map(|shelf| self.proof_shelf(id, shelf, cx));
         let links = self.model.brief_links(id);
         let chips = brief.artifacts.iter().zip(links).enumerate().map(|(n, (artifact, link))| {
             let linked = link.is_some();
@@ -2660,7 +2722,10 @@ impl Workspace {
             );
             if linked {
                 chip.child(self.controls.mark(format!("talk:brief-link:{n}")))
-                    .on_click(cx.listener(move |this, _, window, cx| this.brief(id, summary::Act::Open(n), window, cx)))
+                    .on_click(cx.listener(move |this, e: &gpui::ClickEvent, window, cx| {
+                        let browser = e.modifiers().platform;
+                        this.brief(id, summary::Act::Open { n, browser }, window, cx)
+                    }))
                     .into_any_element()
             } else {
                 div().px_1().text_color(rgb(theme::MUTED)).child(artifact.label.clone()).into_any_element()
@@ -2689,6 +2754,7 @@ impl Workspace {
             .child(brief.status.clone())
             .children((!brief.next.is_empty()).then(|| labelled("Next", &brief.next)))
             .children(brief.needs_you.as_deref().map(|needs| labelled("Needs you", needs)))
+            .children(shelf)
             .child(
                 div()
                     .flex()
@@ -2702,6 +2768,241 @@ impl Workspace {
                     .child(again),
             );
         Some(panel)
+    }
+
+    /// Task `id`'s handoff (`task_handoff`): one row, folded; the user's click opens its parts.
+    /// Another agent's words, drawn as text.
+    fn handoff_card(&self, id: ottospace_core::tasks::TaskId, cx: &mut Context<Self>) -> Option<Div> {
+        let card = ottospace_core::chat_page::handoff(&self.model, id)?;
+        let mut said = vec![card.when.clone()];
+        said.splice(0..0, card.runner.clone());
+        if card.replaced > 0 {
+            said.push(format!("replaced {}", card.replaced));
+        }
+        let first = card.summary.lines().next().unwrap_or_default().to_string();
+        let row = div()
+            .id("handoff-row")
+            .relative()
+            .h(px(FOOT_ROW))
+            .px_3()
+            .flex()
+            .items_center()
+            .gap_1()
+            .min_w_0()
+            .cursor_pointer()
+            .text_xs()
+            .child(div().flex_none().text_color(rgb(theme::MUTED)).child("Handoff"))
+            .child(div().flex_none().child(format!("\u{a0}· {}", said.join(" · "))))
+            .children(
+                (!card.open).then(|| {
+                    div().flex_1().min_w_0().truncate().text_color(rgb(theme::MUTED)).child(format!("· {first}"))
+                }),
+            )
+            .child(div().flex_none().ml_auto().child(crate::ui::fold_mark(card.open).text_color(rgb(theme::MUTED))))
+            .child(self.controls.mark("talk:handoff-toggle"))
+            .tooltip(|_, cx| AnyView::from(cx.new(|_| Tooltip("Saved by the task's agent for the next runner".into()))))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.dispatch(Action::HandoffFold { id }, this.input, window, cx);
+                cx.notify();
+            }));
+        let labelled = |label: &str, items: &[String]| {
+            (!items.is_empty()).then(|| {
+                div()
+                    .flex()
+                    .gap_2()
+                    .child(div().flex_none().w(px(64.)).text_color(rgb(theme::MUTED)).child(label.to_string()))
+                    .child(div().flex_1().min_w_0().flex().flex_col().children(items.iter().map(|item| item.clone())))
+            })
+        };
+        let body = card.open.then(|| {
+            div()
+                .id("handoff-panel")
+                .flex_none()
+                .max_h(gpui::relative(0.5))
+                .overflow_y_scroll()
+                .px_3()
+                .pb_2()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .text_xs()
+                .children(labelled("Summary", std::slice::from_ref(&card.summary)))
+                .children(labelled("Decisions", &card.decisions))
+                .children(labelled("Open", &card.left))
+                .children(labelled("Verify", &card.verify))
+                .children(labelled("Files", &card.files))
+                // The next runner takes the task over, this checkpoint its first message.
+                .children(card.next.as_ref().map(|next| {
+                    let label = format!("Continue with {next}");
+                    let tip = "A new session of the other runner, told this checkpoint";
+                    let button = self.talk_action("handoff-continue", &label, tip).on_click(cx.listener(
+                        move |this, _, window, cx| {
+                            this.dispatch(Action::HandoffContinue { id }, this.input, window, cx);
+                            cx.notify();
+                        },
+                    ));
+                    div().flex().pt_1().child(button)
+                }))
+        });
+        Some(
+            div()
+                .flex_none()
+                .border_t_1()
+                .border_color(rgb(theme::BORDER))
+                .bg(rgb(theme::RAISED))
+                .text_color(rgb(theme::TEXT))
+                .occlude()
+                .child(row)
+                .children(body),
+        )
+    }
+
+    /// The brief's proof (`docs/ai/proof-shelf.md`): its tiles, a pair's two pictures, a run's
+    /// counts; its snippet; how many went stale. A click opens a piece beside.
+    fn proof_shelf(
+        &self,
+        id: ottospace_core::tasks::TaskId,
+        shelf: ottospace_core::chat_page::BriefShelf,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        use ottospace_core::evidence::Kind;
+        let copy = |n: u32| crate::evidence::kept_copy(&self.model, id, n);
+        // One picture, or a glyph where there is none to draw; its caption under it.
+        let face = |n: u32, caption: &str, glyph: Option<(String, u32)>| {
+            let picture = match glyph {
+                Some((glyph, color)) => div()
+                    .h(px(56.))
+                    .flex()
+                    .items_center()
+                    .text_lg()
+                    .text_color(rgb(color))
+                    .child(glyph)
+                    .into_any_element(),
+                None => match copy(n) {
+                    Some(path) => img(path).w(px(96.)).h(px(56.)).object_fit(ObjectFit::Contain).into_any_element(),
+                    None => div().h(px(56.)).into_any_element(),
+                },
+            };
+            div()
+                .id(("proof", n as usize))
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap_0p5()
+                .cursor_pointer()
+                .child(self.controls.mark(format!("talk:proof:{n}")))
+                .child(picture)
+                .child(div().text_xs().text_color(rgb(theme::MUTED)).child(caption.to_string()))
+                .on_click(cx.listener(move |this, _, window, cx| this.brief(id, summary::Act::Proof(n), window, cx)))
+        };
+        let tiles = shelf.tiles.iter().map(|t| {
+            // A video has no picture here: its glyph, a pair's too.
+            let play = || (t.kind == Kind::Demo).then(|| ("▶".to_string(), theme::TEXT));
+            let faces: Vec<_> = match (t.kind, t.before) {
+                (_, Some(before)) => vec![face(before, "before", play()), face(t.n, "after", play())],
+                (Kind::Tests, _) => {
+                    let color = match (&t.verdict, t.failing) {
+                        (None, _) => theme::TEXT,
+                        (_, true) => theme::ERROR,
+                        _ => theme::PICK,
+                    };
+                    vec![face(t.n, "tests", Some((t.verdict.clone().unwrap_or_else(|| t.glyph.clone()), color)))]
+                }
+                (Kind::Demo, _) => vec![face(t.n, "demo", Some(("▶".into(), theme::TEXT)))],
+                (Kind::Html, _) => vec![face(t.n, "page", Some(("▤".into(), theme::TEXT)))],
+                _ => vec![face(t.n, "screenshot", None)],
+            };
+            div()
+                .p_1p5()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .rounded_md()
+                .border_1()
+                .border_color(rgb(if t.failing { theme::ERROR } else { theme::BORDER_STRONG }))
+                .bg(rgb(theme::WELL))
+                .child(div().flex().gap_1p5().children(faces))
+                .child(crate::cut_text(t.label.clone()).max_w(px(200.)).text_xs())
+        });
+        let snippet = shelf.snippet.map(|s| {
+            div()
+                .p_1p5()
+                .rounded_md()
+                .bg(rgb(theme::WELL))
+                .font_family(crate::terminal::font_family())
+                .text_xs()
+                .child(s.text)
+        });
+        let stale = (shelf.stale > 0).then(|| {
+            let what = if shelf.stale == 1 { "1 piece of proof is" } else { "pieces of proof are" };
+            let n = if shelf.stale == 1 { String::new() } else { format!("{} ", shelf.stale) };
+            div().text_xs().text_color(rgb(theme::MUTED)).child(format!("◌ {n}{what} of older code"))
+        });
+        div()
+            .pt_1()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(div().flex().flex_wrap().gap_1p5().children(tiles))
+            .children(snippet)
+            .children(stale)
+    }
+
+    /// Item `id`'s piece of proof, if it is a `task_evidence` call of a task that kept one.
+    pub(crate) fn proof_row(&self, subject: &Subject, id: u64) -> Option<ottospace_core::chat_page::ProofRow> {
+        let (task, t) = (subject.task()?, self.model.kept_transcript(subject)?);
+        let rows = ottospace_core::chat_page::proof_rows(&self.model, task, t);
+        rows.into_iter().find(|(at, _)| *at == id).map(|(_, row)| row)
+    }
+
+    /// A proof row: the piece's picture or lead, its summary, its commit and place. The user's
+    /// click opens it beside.
+    fn proof_call(
+        &self,
+        key: &str,
+        id: u64,
+        row: ottospace_core::chat_page::ProofRow,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        use ottospace_core::evidence::Kind;
+        // Its copy gone: the lead, not a broken picture.
+        let gone = row.place == Some(ottospace_core::evidence::Place::Missing);
+        let picture = (row.kind == Kind::Screenshot && !gone)
+            .then(|| crate::evidence::kept_copy(&self.model, row.task, row.n))
+            .flatten();
+        let color = match (row.failing, row.verdict.is_some()) {
+            (true, _) => theme::ERROR,
+            (false, true) => theme::PICK,
+            _ => theme::MUTED,
+        };
+        let lead = match picture {
+            Some(path) => img(path).w(px(48.)).h(px(28.)).object_fit(ObjectFit::Contain).into_any_element(),
+            None => div().text_color(rgb(color)).child(row.lead.clone()).into_any_element(),
+        };
+        let snippet = row.snippet.clone().map(|line| code_text(&line).truncate().text_color(rgb(theme::MUTED)));
+        let (task, n) = (row.task, row.n);
+        div()
+            .id(ElementId::Name(format!("chat-proof:{key}:{id}").into()))
+            .relative()
+            .flex()
+            .items_center()
+            .gap_1p5()
+            .min_w_0()
+            .text_xs()
+            .cursor_pointer()
+            .child(self.controls.mark(format!("chat-proof:{key}:{id}")))
+            .child(div().flex_none().mr_1().child(lead))
+            .child(crate::cut_text(row.label).min_w_0().text_color(rgb(theme::TEXT)))
+            .children(snippet)
+            .child(div().flex_none().ml_auto().text_color(rgb(theme::MUTED)).child(row.said))
+            .on_click(cx.listener(move |this, e: &gpui::ClickEvent, window, cx| {
+                cx.stop_propagation();
+                if !crate::chat_select::dragged(e) {
+                    this.dispatch(Action::EvidenceOpen { task, n }, this.input, window, cx);
+                    cx.notify();
+                }
+            }))
+            .into_any_element()
     }
 
     /// The user's `act` on task `id`'s summary row.
@@ -2734,7 +3035,8 @@ impl Workspace {
             None => serde_json::Value::Null,
         };
         let open = self.model.brief_open(id);
-        serde_json::json!({ "state": state, "artifacts": artifacts, "open": open, "links": links, "suggestion": suggestion })
+        let shelf = ottospace_core::chat_page::brief_shelf(&self.model, id).as_ref().map(shelf_json);
+        serde_json::json!({ "state": state, "artifacts": artifacts, "open": open, "links": links, "suggestion": suggestion, "shelf": shelf })
     }
 
     /// What the state says of the working line: the verb it shows (null: what it waits on, the
@@ -3419,6 +3721,7 @@ impl Workspace {
                             .children(editing)
                             .children(self.dictate_ring(crate::dictate::Spot::Reply)),
                     )
+                    .children(self.composer_comment(&chat.subject, cx))
                     .children(self.dictate_mic(crate::dictate::Spot::Reply, cx))
                     .children(button.map(|button| button.flex_none())),
             )
@@ -3568,10 +3871,19 @@ impl Workspace {
                 .collect();
             // Each call's row says whether the user opened it.
             let mut transcript = serde_json::to_value(chat.transcript.summary()).unwrap_or_default();
+            // A test run's: each proof row's piece and place, never its words.
+            let proofs = subject
+                .task()
+                .filter(|_| test_run)
+                .map(|task| ottospace_core::chat_page::proof_rows(&self.model, task, &chat.transcript))
+                .unwrap_or_default();
             if let Some(entries) = transcript["entries"].as_array_mut() {
                 for (entry, item) in entries.iter_mut().zip(chat.transcript.items()) {
                     if entry["kind"] == "tool" {
                         entry["expanded"] = look.is_some_and(|look| look.open.contains(&item.id)).into();
+                    }
+                    if let Some((_, row)) = proofs.iter().find(|(at, _)| *at == item.id) {
+                        entry["proof"] = serde_json::json!({ "n": row.n, "place": row.place, "row": item.id });
                     }
                     // A test run's: how many images a message carries, and of them how many are read
                     // (drawn as thumbnails); never their names.
@@ -3616,6 +3928,10 @@ impl Workspace {
                     "working": self.working_snapshot(&subject, chat),
                     // The summary row (`task_summaries`): pending, ready or failed, its links' kinds.
                     "summary": self.summary_snapshot(&subject),
+                    // The handoff card: whose, how many it replaced, open; never its words.
+                    "handoff": subject.task().and_then(|id| Some((id, self.model.tasks.get(id)?.handoff.as_ref()?)))
+                        .map(|(id, h)| serde_json::json!({ "runner": h.runner, "replaced": h.replaced, "open": self.model.handoffs_open.contains(&id),
+                            "next": self.model.handoff_next(id).map(|runner| runner.spec().display) })),
                     // How much of the transcript is selected, never its text; whether it has the keys.
                     "selection": self.selection_snapshot(&subject),
                     "btw": crate::btw::snapshot(&self.model, &subject),
@@ -3745,6 +4061,7 @@ pub(crate) fn event_of(said: Said, details: bool) -> Option<Event> {
             Event::Usage { context, window, cost_micro_usd, output }
         }
         Said::Compaction => Event::Compaction,
+        Said::Limit { resets } => Event::Limit { resets },
         Said::TurnFinished { outcome } => Event::TurnFinished { outcome },
         Said::Error { kind, retrying } => Event::Error { kind, retrying },
         // A side question's: `sync_native` takes them aside; one started is nothing to show.
@@ -3799,6 +4116,15 @@ pub(crate) fn clean_images(tasks: &[ottospace_core::tasks::Task]) {
     let Ok(entries) = std::fs::read_dir(&dir) else { return };
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().to_string();
+        // A comment's note (`<id>.note.txt`) goes with its picture.
+        if let Some(id) = name.strip_suffix(".note.txt") {
+            let picture = ottospace_core::tasks::Pasted::comment(id, "png");
+            let gone = picture.is_some_and(|picture| !named.contains(&picture.file()));
+            if gone && entry.file_type().is_ok_and(|kind| kind.is_file()) {
+                let _ = std::fs::remove_file(entry.path());
+            }
+            continue;
+        }
         let ours = name.split_once('.').and_then(|(id, kind)| ottospace_core::tasks::Pasted::new(id, kind));
         if let Some(image) = ours.filter(|image| !named.contains(&image.file())) {
             if let Some(path) = image_file(&dir, &image) {
@@ -4028,6 +4354,7 @@ impl Workspace {
                 reuse: false,
                 at: None,
                 owner: None,
+                tab: false,
             }
         } else {
             let pictures = checked.into_iter().map(|(_, real)| real).collect();
@@ -4513,4 +4840,14 @@ mod tests {
         append(&file, &format!("{}\n", call(n)));
         assert_eq!(calls(&follow.step(&reader).unwrap().0), 1);
     }
+}
+
+/// A brief's shelf as the state says it: its pieces by number and kind, never their words.
+pub(crate) fn shelf_json(shelf: &ottospace_core::chat_page::BriefShelf) -> serde_json::Value {
+    let tiles: Vec<_> = shelf
+        .tiles
+        .iter()
+        .map(|t| serde_json::json!({ "n": t.n, "before": t.before, "kind": t.kind, "failing": t.failing }))
+        .collect();
+    serde_json::json!({ "tiles": tiles, "snippet": shelf.snippet.as_ref().map(|s| s.n), "stale": shelf.stale })
 }

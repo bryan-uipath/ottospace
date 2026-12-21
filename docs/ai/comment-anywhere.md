@@ -59,7 +59,7 @@ Not built yet: a big text area's paragraph (§2 rule 5 of the pick design: needs
 - Only the user starts, hovers, takes and ends. A client cannot see what is under the pointer:
   the hovered block's text is never in the state, only its frame and role.
 - Read-only: no accessibility action, no mode write except the existing `ax_mode` reason rules.
-  Comment mode is one (`ax_mode::Reason::Comment`, with `ax_mode` on): an Electron or Chromium app
+  Comment mode is one (`ax_mode::Reason::Comment`): an Electron or Chromium app
   (Slack) shows one web area until asked, so each such app whose window the pointer goes over has
   its mode turned on while comment mode lasts, and off when it ends (a take or Esc); a mode already
   on is never written. Such an app is not in the state's `ax_mode` (which windows the pointer
@@ -79,7 +79,7 @@ Not built yet: a big text area's paragraph (§2 rule 5 of the pick design: needs
 ## Slices
 
 1. **Core box rules** (`block.rs`). Built.
-2. **Core mode** (built): `comment_anywhere` flag (Preview since 2026-12-12). `model::comment`:
+2. **Core mode** (built): stable (Preview from 2026-12-12; its `comment_anywhere` flag retired 2026-12-20). `model::comment`:
    `CommentStart` (the shell's draft name and word), `CommentPoint { at, window }` (the window
    under the pointer; a new one asks `Effect::CommentRead`), `CommentTree` (the shell's answer,
    `System` only; a tree of a window no longer under is dropped), `CommentWiden`/`Narrow`,
@@ -92,11 +92,22 @@ Not built yet: a big text area's paragraph (§2 rule 5 of the pick design: needs
    `block::front_at` (the frontmost ordinary window under a point: ottospace's main one, never
    another of its own),
    `hotkey::comment_keys` (Esc, ↑, ↓ from any app while the mode is on), `rules::ignores`.
-4. **Shell** (built): `comment.rs`. 💬 in the top bar and Tasks › Comment on Any Window (both
-   behind the flag); a clear non-activating panel over each display, the outline drawn on it; the
+4. **Shell** (built): `comment.rs`. 💬 in the top bar and Tasks › Comment on Any Window; a clear non-activating panel over each display, the outline drawn on it; the
    pointer polled each tick; the tree read off the main thread, once per window and frame; a
    click takes it, a right click or Esc ends, the wheel sizes. The picture: ScreenCaptureKit, that
    window alone. A test run opens no panel and reads no window: `comment_fixture` and
    `comment_input` (test-only) stand for the screen and the hand.
-5. **Not built yet**: a key from any app, drag-to-draw, saying a missing permission, e2e-apps
+5. **In a conversation** (Bryan, 2026-12-18: "can i add a 'capture' comment button hr too", with
+   "the pid, application, a11y tree if available, and image"): 💬 in the composer, where its agent
+   takes images. `CommentStart { chat: true }` aims the take at the shown conversation; the take is
+   `Effect::CommentPicture` with its note (`capture::comment_note`: app, bundle, pid, title, the
+   block's place, the tree's text under it, fenced); the shell keeps the picture, the block boxed,
+   in the images folder with `<id>.note.txt` beside it and answers `CommentPictured` (System): a
+   comment's image (`Pasted::comment`) in the draft, a Comment chip. Sent, the notes follow the
+   user's words (`capture::with_comments`), the transcript shows only the words and the picture.
+   The draft counts a comment whose picture is still being kept (`Chat::commenting`): ↵ waits,
+   told why, and a failed picture (`CommentPictured { image: None }`) ends the wait. None starts
+   while `capture.keep_images` is off. Read back from its session file, a message drops its notes
+   (`capture::without_comments`).
+6. **Not built yet**: a key from any app, drag-to-draw, saying a missing permission, e2e-apps
    on the canary.

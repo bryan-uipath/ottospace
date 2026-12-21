@@ -1,0 +1,251 @@
+//! Ask's panel (`ask` flag): what say anything (⌘⌘) hears, the wait for the dispatcher, its line
+//! or proposal. A float panel over any app, on the display with the pointer: it never takes the
+//! keyboard nor brings ottospace forward. Its Esc and ↵ are the window's; from another app only
+//! ⌘↵ sends (`Model::ask_keys`); ⌘⌘ listens anew in its place. In a test run the window draws
+//! it: no panel opens on the user's screen. The words are drawn, never in the state.
+
+use gpui::{AnyElement, Context, Div, Window, div, prelude::*, px, rgb};
+use ottospace_core::ax::Frame;
+use ottospace_core::dictation::{Press, Target};
+use ottospace_core::model::ask_bar::{Step, USER};
+use ottospace_core::tasks::TaskId;
+use ottospace_core::{Action, Origin, theme};
+use ottospace_mac::hotkey;
+
+use crate::{Mark, Marks, Workspace, float_panel, mark, ui};
+
+/// The card's width.
+const WIDTH: f32 = 520.;
+/// The pill's, while the dispatcher answers: one line, out of the way.
+const PILL: f32 = 360.;
+const PILL_HIGH: f32 = 34.;
+/// Its height before it has drawn: one line.
+const REST: f32 = 60.;
+/// Its top, down the display: where a glance lands, clear of the menu bar.
+const DOWN: f64 = 0.2;
+
+/// What the shell holds of the panel.
+#[derive(Default)]
+pub(crate) struct AskPanel {
+    panel: float_panel::Panel,
+    /// The display it opened on: it stays there while open.
+    display: Option<Frame>,
+    /// What it drew last: drawn again when that changes.
+    drawn: String,
+    /// ⌘↵ held as a hot key.
+    send: bool,
+    /// Another app in front: the card says ⌘↵ and ⌘⌘, not ↵ and Esc.
+    away: bool,
+}
+
+fn test_run() -> bool {
+    std::env::var_os("OTTOSPACE_E2E").is_some()
+}
+
+impl Workspace {
+    /// The card, by the ask's step (`Model::ask_step`): listening; asking, a one-line pill; the
+    /// proposal; the outcome, under the words it answers. None while Ask is closed.
+    fn ask_panel_card(&self, marks: &Marks, cx: &mut Context<Self>) -> Option<Div> {
+        let step = self.model.ask_step()?;
+        let muted = |text: String| div().text_xs().text_color(rgb(theme::MUTED)).child(text);
+        let text = |text: String| div().text_sm().text_color(rgb(theme::TEXT)).child(text);
+        let you_said = |words: Option<&str>| words.map(|words| muted(format!("You said: “{words}”")).truncate());
+        let body = match step {
+            Step::Listening => {
+                let on = self.model.dictation.as_ref()?;
+                let closing = on.press == Press::Closing;
+                let row = self.dictate_listening_row(on);
+                let hint = if self.ask.away { "⌘⌘ ask" } else { "↵ or ⌘⌘ ask · esc drop" };
+                let hint = (!closing).then(|| muted(hint.into()));
+                div().flex().flex_col().gap_1().child(row).children(hint)
+            }
+            // One line, out of the way: what it does, for how long, the words it has.
+            Step::Asking { words, secs, said } => {
+                let line = said.unwrap_or("Asking the dispatcher…").to_string();
+                let (phase, next) = self.sweep.now(crate::dial::calm() || said.is_some()).unzip();
+                let line = div().flex_none().text_sm().child(ui::shimmer(line, phase)).children(next);
+                let secs = (secs > 0)
+                    .then(|| div().flex_none().text_xs().text_color(rgb(theme::MUTED)).child(format!("{secs}s")));
+                let quoted = div().flex_1().min_w_0().truncate().text_xs().text_color(rgb(theme::MUTED));
+                let quoted = quoted.child(format!("“{words}”"));
+                let card = div().relative().w(px(PILL)).h(px(PILL_HIGH)).px_3().rounded_full().bg(rgb(theme::RAISED));
+                // ×: the card goes, the ask goes on in a task of its own (as Esc, or ⌘⌘ again).
+                let close = div()
+                    .id("ask-pill-close")
+                    .relative()
+                    .flex_none()
+                    .px_1()
+                    .cursor_pointer()
+                    .text_xs()
+                    .text_color(rgb(theme::MUTED))
+                    .child("×")
+                    .child(mark(marks, Mark::AskPillClose))
+                    .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
+                        this.dispatch(Action::AskBarClose, Origin::User, window, cx);
+                        cx.notify();
+                    }));
+                let row = div().size_full().flex().items_center().gap_2().child(line).children(secs);
+                let card = card.border_1().border_color(rgb(theme::BORDER_STRONG)).child(mark(marks, Mark::AskPanel));
+                return Some(card.child(row.child(quoted).child(close)));
+            }
+            Step::Proposal { words, decision } => {
+                let shown = self.model.remote_say_shown(decision, USER);
+                let (what, action) = self.model.ask_proposal_what(decision);
+                let (what, key) = match action {
+                    "message" => (format!("{what}?"), "send"),
+                    "new_task" => (format!("{what}?"), "file"),
+                    "snooze" => (format!("{what}?"), "snooze"),
+                    _ => (what, "do it"),
+                };
+                let keys = if self.ask.away {
+                    format!("⌘↵ {key} · ⌘⌘ say again")
+                } else {
+                    format!("↵ {key} · esc drop")
+                };
+                // A long one scrolls: the card stays on the display.
+                let quoted = div()
+                    .id("ask-quoted")
+                    .max_h(px(280.))
+                    .overflow_y_scroll()
+                    .px_2()
+                    .py_1()
+                    .rounded_sm()
+                    .bg(rgb(theme::BACKGROUND))
+                    .text_sm()
+                    .text_color(rgb(theme::TEXT))
+                    .child(shown.text);
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .children(you_said(words))
+                    .child(text(what))
+                    .child(quoted)
+                    .child(muted(format!("{keys} · the dispatcher's words")))
+            }
+            Step::Outcome { words, said, here } => {
+                let how = here.then(|| muted("Done here, no dispatcher".into()));
+                div().flex().flex_col().gap_1().children(you_said(words)).child(text(said.to_string())).children(how)
+            }
+        };
+        let card = div().relative().w(px(WIDTH)).p_3().rounded_md().bg(rgb(theme::RAISED));
+        Some(card.border_1().border_color(rgb(theme::BORDER_STRONG)).child(mark(marks, Mark::AskPanel)).child(body))
+    }
+
+    /// A moved ask's task, in its conversation's place (`Model::ask_preamble`): the words, the
+    /// dispatcher's step, its proposal with Send and Drop, what it did, the task it went on in.
+    pub(crate) fn ask_preamble_view(&self, task: TaskId, cx: &mut Context<Self>) -> Option<Div> {
+        let p = self.model.ask_preamble(task)?;
+        let muted = |text: String| div().text_xs().text_color(rgb(theme::MUTED)).child(text);
+        let text = |text: String| div().text_sm().text_color(rgb(theme::TEXT)).child(text);
+        let (phase, next) = self.sweep.now(crate::dial::calm() || !p.waiting).unzip();
+        let asking = div().text_sm().child(ui::shimmer(p.asking, phase)).children(next);
+        let answer = |send: bool| {
+            cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, window, cx| {
+                this.dispatch(Action::AskTaskAnswer { task, send }, this.input, window, cx);
+                cx.notify();
+            })
+        };
+        let (on_send, on_drop) = (answer(true), answer(false));
+        let proposal = p.proposal.map(|line| {
+            let send = self.talk_button("ask-send", "Send", "Carry it out as yours").on_click(on_send);
+            let drop = self.talk_button("ask-drop", "Drop", "Send nothing").on_click(on_drop);
+            // Buttons above the line: a long one never pushes them out of reach.
+            div().flex().flex_col().gap_1().child(div().flex().gap_1().child(send).child(drop)).child(text(line))
+        });
+        let target = p.target.map(|(id, name)| {
+            let open = cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, window, cx| {
+                this.dispatch(Action::TaskTalk { id }, this.input, window, cx);
+                cx.notify();
+            });
+            self.talk_button("ask-target", &format!("Open {name} →"), "Its conversation").on_click(open)
+        });
+        let head =
+            div().text_xs().font_weight(gpui::FontWeight::MEDIUM).text_color(rgb(theme::MUTED)).child("Dispatcher");
+        let body = div().p_3().flex().flex_col().gap_2().child(head).child(muted(format!("You said: “{}”", p.words)));
+        Some(body.child(asking).children(proposal).children(p.outcome.map(text)).children(target))
+    }
+
+    /// In a test run: the card over the window's top, centred. Outside one the panel draws it.
+    pub(crate) fn render_ask(&self, cx: &mut Context<Self>) -> Option<Div> {
+        if !test_run() {
+            return None;
+        }
+        let card = self.ask_panel_card(&self.marks, cx)?;
+        // The pill takes no clicks: the workspace under it goes on taking them.
+        let pill = matches!(self.model.ask_step(), Some(Step::Asking { .. }));
+        let card = if pill { card } else { card.occlude() };
+        Some(div().absolute().top(px(48.)).left_0().right_0().flex().justify_center().child(card))
+    }
+
+    fn draw_ask_panel(&mut self, _: usize, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let marks = self.ask.panel.marks.clone();
+        marks.borrow_mut().clear();
+        self.ask_panel_card(&marks, cx).map_or_else(|| div().into_any_element(), IntoElement::into_any_element)
+    }
+
+    /// Each tick: Ask's ⌘↵ from another app, held only while it sends, then the panel opened,
+    /// moved, drawn again or closed.
+    pub(crate) fn ask_tick(&mut self, window: &Window, cx: &mut Context<Self>) {
+        // In front the window's own keys reach it (`ask_key`); a test run takes none from the user.
+        self.ask.away = !window.is_window_active() && !test_run();
+        let want = self.model.ask_keys().send && self.ask.away;
+        // Not held (another app's): tried again next tick.
+        if want != self.ask.send && hotkey::ask_send(want) {
+            self.ask.send = want;
+        }
+        if hotkey::take_ask_send() {
+            self.dispatch(Action::AskBarKey { enter: true, chord: true }, Origin::User, window, cx);
+        }
+        if test_run() {
+            return;
+        }
+        let open = self.model.ask_bar().is_some();
+        if !open {
+            self.ask.display = None;
+        } else if self.ask.display.is_none() {
+            let at = ottospace_mac::wheel::pointer();
+            let inside = |f: &&Frame| f.x <= at.x && at.x < f.x + f.w && f.y <= at.y && at.y < f.y + f.h;
+            let frames: Vec<Frame> = self.model.displays().iter().map(|display| display.frame).collect();
+            self.ask.display = frames.iter().find(inside).or(frames.first()).copied();
+        }
+        let height = self.ask.panel.marks.borrow().get(&Mark::AskPanel).map_or(REST, |b| f32::from(b.size.height));
+        let pill = matches!(self.model.ask_step(), Some(Step::Asking { .. }));
+        let want = self.ask.display.filter(|_| open).map(|d| {
+            let w = f64::from(if pill { PILL } else { WIDTH });
+            Frame::new(d.x + (d.w - w) / 2., d.y + d.h * DOWN, w, f64::from(height))
+        });
+        // The meter moves while it listens: drawn each tick then.
+        let listening = self.model.dictation.as_ref().is_some_and(|on| on.target == Target::Ask);
+        let drawn =
+            if open && !listening { format!("{:?}{}", self.model.ask_step(), self.ask.away) } else { String::new() };
+        let redraw = listening || drawn != self.ask.drawn;
+        self.ask.drawn = drawn;
+        let slot: float_panel::Slot = |ws, _| &mut ws.ask.panel;
+        self.ask.panel.sync(want, redraw, 0, Self::draw_ask_panel, slot, cx);
+    }
+
+    /// Esc or ↵ in ottospace's window, while Ask's panel takes it: true, and it goes no further.
+    /// A client's key is refused by the core, so it goes on to the terminal.
+    pub(crate) fn ask_key(&mut self, key: &str, window: &Window, cx: &mut Context<Self>) -> bool {
+        if self.input != Origin::User {
+            return false;
+        }
+        let keys = self.model.ask_keys();
+        let enter = match key {
+            "enter" if keys.enter => true,
+            "escape" if keys.escape => false,
+            _ => return false,
+        };
+        self.dispatch(Action::AskBarKey { enter, chord: false }, self.input, window, cx);
+        true
+    }
+
+    /// Test runs only: where the panel's card is drawn, while Ask is open. Never its words.
+    pub(crate) fn ask_rects(&self) -> Option<serde_json::Value> {
+        self.model.ask_bar().filter(|_| test_run())?;
+        let marks = self.marks.borrow();
+        let (panel, close) = (marks.get(&Mark::AskPanel).copied(), marks.get(&Mark::AskPillClose).copied());
+        Some(serde_json::json!({ "panel": panel.map(crate::rect), "close": close.map(crate::rect) }))
+    }
+}

@@ -1,6 +1,6 @@
 # The composer as the page (mockup §3; the web bundle: `--bin
 # target/web/ottospace.app/Contents/MacOS/ottospace`): a draft typed, then two messages queued while
-# a turn runs, docked in the composer, one hovered. The stand-in `claude` as chat-stop's.
+# a turn runs, docked in the composer, one hovered; then a draft taller than the field (its scrollbar). The stand-in `claude` as chat-stop's.
 {"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_E2E_WEB":"1"}}
 {"cmd":"split","kind":"empty"}
 {"cmd":"task_new","line":"plan the week >app"}
@@ -24,3 +24,7 @@
 {"hover":"talk:queue-edit:2"}
 {"settle":400}
 {"shot":"queued-hover"}
+{"click":"talk:field"}
+{"cmd":"key","keys":"o n e alt-enter t w o alt-enter t h r e e alt-enter f o u r alt-enter f i v e alt-enter s i x alt-enter s e v e n alt-enter e i g h t alt-enter n i n e alt-enter t e n","as":"user"}
+{"settle":500}
+{"shot":"composer-long"}

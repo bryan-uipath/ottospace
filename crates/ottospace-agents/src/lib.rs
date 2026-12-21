@@ -97,6 +97,9 @@ enum TicketKind {
     Claude { input: Value },
     /// Codex's command and file-change approvals: the decision is all the answer says.
     Codex,
+    /// Codex's async question (an `agentMessage` with `questions`): each question's title and
+    /// options, as it asked them. Answered as a message into its turn (`turn/steer`).
+    CodexAsk { asked: Vec<(String, Vec<String>)> },
     /// A request the CLI withdrew: equal to the one it closes, answered by nothing.
     Closed,
 }
@@ -364,6 +367,11 @@ pub enum Event {
         output: Option<u64>,
     },
     Compaction,
+    /// The account's usage, read again: `resets` is when the window that refuses turns resets (ms
+    /// since 1970); `None`: none refuses. Claude's `rate_limit_event`, Codex's `account/rateLimits/updated`.
+    Limit {
+        resets: Option<u64>,
+    },
     TurnFinished {
         outcome: Outcome,
     },
@@ -400,8 +408,8 @@ pub enum Event {
     },
 }
 
-/// `Unknown` kinds the runners send that are known and read on purpose by nothing: status lines,
-/// rate limits (`docs/ai/agent-runners.md`, "Lines no rule reads"); and the user's hooks, by
+/// `Unknown` kinds the runners send that are known and read on purpose by nothing: status lines
+/// (`docs/ai/agent-runners.md`, "Lines no rule reads"); and the user's hooks, by
 /// `is_quiet`. Every other `Unknown` is a line not understood, and the drawer counts it.
 const QUIET: &[&str] = &[
     "system.status",
@@ -419,12 +427,10 @@ const QUIET: &[&str] = &[
     "system.session_metadata",
     "system.post_turn_summary",
     "system.thinking_tokens",
-    "rate_limit_event",
     "thread.status.changed",
     "account.updated",
     "remoteControl.status.changed",
     "mcpServer.startupStatus.updated",
-    "account.rateLimits.updated",
 ];
 
 /// True if an `Unknown` kind is read by nothing on purpose: one of `QUIET`, or any `system`

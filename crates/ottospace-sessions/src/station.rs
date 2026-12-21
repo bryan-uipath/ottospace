@@ -907,6 +907,12 @@ fn command(words: &[String], depth: u8) -> Vec<String> {
 mod tests {
     use super::*;
 
+    /// Both runners' `mcp__ottospace_task__task_evidence` is the proof row's tool.
+    #[test]
+    fn task_evidence_is_labelled_as_the_proof_rows_tool() {
+        assert_eq!(tool_label("mcp__ottospace_task__task_evidence"), ottospace_core::evidence::TOOL);
+    }
+
     #[test]
     fn tools_go_to_their_stations() {
         let cases: &[(&str, Option<&str>, Station)] = &[

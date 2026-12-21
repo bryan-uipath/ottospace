@@ -39,7 +39,7 @@ Checked against the code, 2026-11-19.
 | Quick note on ⌘⇧N with context pills (§6): ↵ later, ⌘↵ now in its own space; `note` gives what it was filed with | Built | `model/quick.rs`, `capture::Note`, `collect.rs` `keep_note` |
 | New-task box centred over the dimmed panes; ↵ grows it into the drawer (canvas NewTaskFly) | Built | `model.rs` `compose_centred`, `ottospace-core/src/fly.rs`, `ottospace/src/fly.rs` |
 | A task's deadline | **None.** Tasks have no due time (they keep when they started and finished, and a snooze's end) | `tasks.rs` |
-| Ask cards (`AskUserQuestion`): options, Other…, number keys 1–9 pick a row, ↵ answers, Esc declines | Built (Claude Code) | `ottospace-core/src/ask.rs` |
+| Ask cards (`AskUserQuestion`): options, Other…, number keys 1–9 pick a row, ↵ answers, Esc declines | Built (Claude Code; Codex's async questions) | `ottospace-core/src/ask.rs` |
 | btw: a side question to the running agent in a column beside the conversation; "Use as my answer" fills the card's Other… | Built (Claude Code, not Codex) | `model/btw.rs`; agent-runners.md "Side questions" |
 | Done and Later; Done's seal, fold and land: a ghost of the drawer plays over a model that has already moved on, and Undo stops it at once | Built (#278) | `model/finish.rs`, `ottospace-core/src/seal.rs`; [done.md](../done.md) |
 | Calendar feed: busy/free/tentative per entry; focus blocks (a block with no call link whose title starts with the word `Focus` or `Deep Work`) green by default; the next meeting in the status bar | Built | `ottospace-core/src/calendar.rs`; [meeting-timeline.md](../meeting-timeline.md) |

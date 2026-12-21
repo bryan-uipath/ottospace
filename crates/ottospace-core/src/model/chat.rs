@@ -73,6 +73,10 @@ pub struct Chat {
     pub run: u64,
     /// Its process was started asking nothing (`Launch::bypass`).
     pub unasked: bool,
+    /// Comments taken for its draft whose picture the shell is still keeping: ↵ waits for them.
+    pub commenting: u32,
+    /// The user's Resume after a limit: at this time (ms since 1970) its agent is sent `continue`.
+    pub resume_at: Option<u64>,
 }
 
 impl Chat {
@@ -155,6 +159,8 @@ impl Chat {
             model_next: None,
             run: 0,
             unasked: false,
+            commenting: 0,
+            resume_at: None,
         }
     }
 }
@@ -325,6 +331,8 @@ impl Model {
             Some(("btw", _)) => true,
             // A repository's name may be a private one's: drawn, never in the state.
             Some(("clone", _)) => true,
+            // The cookie import's filter names the user's sites: drawn, never in the state.
+            Some(("cookie", _)) => true,
             // A slot's title words are a window's title: drawn, never in the state.
             Some(("slot", _)) => true,
             // A web address may carry a token: drawn, never in the state.
@@ -378,6 +386,62 @@ impl Model {
         if let Some(task) = self.tasks.list.iter_mut().find(|task| task.id == id) {
             task.handoff = Some(crate::handoff::Handoff::over(task.handoff.as_ref(), given, at, runner));
         }
+        // A new one comes folded, as the first: only the user's click opens it.
+        self.handoffs_open.retain(|open| *open != id);
+    }
+
+    /// The runner a Continue on task `id`'s handoff hands it to: the first other than its own.
+    /// `None`: no handoff, the task is not live, or its agent is being stopped.
+    pub fn handoff_next(&self, id: crate::tasks::TaskId) -> Option<RunnerId> {
+        self.tasks.live(id)?.handoff.as_ref()?;
+        if self.ending.contains(&Subject::Task(id)) || self.session_away(id) {
+            return None;
+        }
+        let now = self.runner_of(&Subject::Task(id));
+        RunnerId::ALL.into_iter().find(|runner| Some(*runner) != now)
+    }
+
+    /// True if task `id`'s session is at work or held outside ottospace's drawer: a terminal of
+    /// the user's, one of our panes, a process holding it. One writer at a time.
+    fn session_away(&self, id: crate::tasks::TaskId) -> bool {
+        let Some(link) = self.tasks.get(id).and_then(|task| task.session.as_ref()) else { return false };
+        let ours = self.agent_runs(&Subject::Task(id));
+        let found = self.facts(&link.runner, &link.id).flatten();
+        let away = link.state == Some(State::Running) || found.is_some_and(|s| self.in_use(s));
+        self.pane_runs(&link.runner, &link.id) || (away && !ours)
+    }
+
+    /// The user's Continue: the task is the next runner's from now on. A running agent ends first,
+    /// as for a switch of view (`chat_restart`): one writer at a time.
+    pub(crate) fn handoff_continue(&mut self, id: crate::tasks::TaskId, effects: &mut Vec<Effect>) {
+        let Some(next) = self.handoff_next(id) else { return };
+        self.tasks.set_persona(id, None);
+        self.tasks.set_agent(id, next.spec().name.to_string());
+        self.continuing.retain(|task| *task != id);
+        self.continuing.push(id);
+        let subject = Subject::Task(id);
+        // A model picked mid-turn is the outgoing runner's: it must not tag the task back.
+        if let Some(chat) = self.chat_mut(&subject) {
+            chat.model_next = None;
+        }
+        if !self.agent_runs(&subject) {
+            return self.continue_start(id, effects);
+        }
+        if !self.switching.contains(&subject) {
+            self.switching.push(subject.clone());
+            effects.push(Effect::StopAgent { task: subject });
+        }
+    }
+
+    /// A continued task's new session: the last runner's is followed no more.
+    fn continue_start(&mut self, id: crate::tasks::TaskId, effects: &mut Vec<Effect>) {
+        self.tasks.unlink(id);
+        let subject = Subject::Task(id);
+        if let Some(start) = self.agent_start(&subject) {
+            let brief = self.tasks.get(id).and_then(|task| task.materials_dir().map(str::to_string));
+            self.launch(subject, start, brief, effects);
+        }
+        self.continuing.retain(|task| *task != id);
     }
 
     /// The runner a conversation's agent is or would be: its session's, else its `@agent`'s.
@@ -386,9 +450,15 @@ impl Model {
             Subject::Session { runner, .. } => RunnerId::named(runner),
             Subject::Task(id) => {
                 let task = self.tasks.get(*id)?;
+                // An agent started and not linked yet: its own, though the default changed since.
+                let started = self.starting.iter().filter(|(of, _)| of == subject).find_map(|(_, runner)| *runner);
+                let started =
+                    started.or_else(|| self.seeking.iter().find(|seek| seek.task == *id).map(|seek| seek.runner));
                 match &task.session {
                     Some(link) => RunnerId::named(&link.runner),
-                    None => self.agent(task.agent.as_deref().unwrap_or(self.default_agent())).runner,
+                    None => {
+                        started.or_else(|| self.agent(task.agent.as_deref().unwrap_or(self.default_agent())).runner)
+                    }
                 }
             }
         }
@@ -460,11 +530,61 @@ impl Model {
         self.drawable(subject) && !busy && !self.is_ending(subject)
     }
 
-    /// "Try another account" under a turn that failed on its account's limit (`Structured::limited`):
-    /// its agent runs here, natively, and idles, with no subtask or side question open; its session
-    /// is known; nothing was said since; and `account_switch` names its runner: only a command of
-    /// the user's (`ja`) picks an account, run again by the new process. None: one account.
+    /// "Try another account" under a turn that failed on its account's limit (`limit_stopped`), while
+    /// `account_switch` names its runner: only a command of the user's (`ja`) picks an account, run
+    /// again by the new process. None: one account.
     pub fn restart_offered(&self, subject: &Subject) -> bool {
+        self.limit_stopped(subject) && self.runner_of(subject).is_some_and(|r| self.account_switch.contains_key(&r))
+    }
+
+    /// "Resume at …" under a turn its account's limit refused (`limit_stopped`): when the refusing
+    /// window resets, by the last reading. Not while a resume waits.
+    pub fn resume_offered(&self, subject: &Subject) -> Option<u64> {
+        let chat = self.chat(subject).filter(|chat| chat.resume_at.is_none())?;
+        chat.transcript.limit_resets.filter(|_| self.limit_stopped(subject))
+    }
+
+    /// The time a resume the user chose sends `continue`, while it still waits.
+    pub fn resuming(&self, subject: &Subject) -> Option<u64> {
+        self.chat(subject)?.resume_at.filter(|_| self.limit_stopped(subject))
+    }
+
+    /// When the first resume the user chose is due (`resume_tick`).
+    pub(super) fn resume_next(&self) -> Option<u64> {
+        self.chats.iter().filter_map(|chat| chat.resume_at).min()
+    }
+
+    /// Each resume whose time came: its agent is sent `continue`, as `System` (the user's click is
+    /// its arm, `docs/ai/later.md`), only if the limit still stops it (nothing said since, its
+    /// agent still here and idle). Else it is dropped.
+    pub(super) fn resume_tick(&mut self, now: u64, effects: &mut Vec<Effect>) {
+        let due: Vec<Subject> = self
+            .chats
+            .iter()
+            .filter(|chat| chat.resume_at.is_some_and(|at| at <= now))
+            .map(|chat| chat.subject.clone())
+            .collect();
+        for subject in due {
+            let stopped = self.limit_stopped(&subject);
+            let Some(chat) = self.chat_mut(&subject) else { continue };
+            chat.resume_at = None;
+            if stopped {
+                chat.transcript.send_with(RESUME, Vec::new(), now);
+                effects.push(sent(&subject, RESUME.into(), Vec::new()));
+                self.chat_state(&subject);
+            }
+        }
+    }
+
+    /// The limit stopped it, and no `account_switch` names its runner: the line says how to switch.
+    pub fn restart_unset(&self, subject: &Subject) -> bool {
+        self.limit_stopped(subject) && self.runner_of(subject).is_some_and(|r| !self.account_switch.contains_key(&r))
+    }
+
+    /// Its last turn failed on its account's limit (`Structured::limited`): its agent runs here,
+    /// natively, and idles, with no subtask or side question open; its session is known; nothing
+    /// was said since.
+    fn limit_stopped(&self, subject: &Subject) -> bool {
         use crate::transcript::{Entry, Notice};
         let Some(chat) = self.chat(subject).filter(|_| self.talk_view(subject) == View::Native) else { return false };
         let Some(runner) = self.runner_of(subject) else { return false };
@@ -488,14 +608,17 @@ impl Model {
         });
         let failed = last.is_some_and(|kind| codes.contains(&kind));
         let free = self.agent_runs(subject) && !self.is_ending(subject) && !self.switching.contains(subject);
-        let picks = self.account_switch.contains_key(&runner);
-        idle && failed && free && picks && self.session_of(subject).is_some()
+        idle && failed && free && self.session_of(subject).is_some()
     }
 
     /// An agent started: drawn natively, its conversation gets a live transcript (kept from
     /// before, if it had one), and the message that waited on it is sent. `resumed`: its
     /// session was gone on with.
     pub(super) fn chat_started(&mut self, subject: &Subject, resumed: bool, effects: &mut Vec<Effect>) {
+        // A new process, perhaps another account (`TalkRestart`): the last one's reading is not its.
+        if let Some(chat) = self.chat_mut(subject) {
+            chat.transcript.limit_resets = None;
+        }
         if self.talk_view(subject) != View::Native {
             // In a terminal now: a message that waited is not typed into its TUI; it goes back.
             if let Some(chat) = self.chat_mut(subject) {
@@ -915,6 +1038,9 @@ impl Model {
         if self.agent_runs(&subject) {
             return;
         }
+        if let Some(id) = subject.task().filter(|id| self.continuing.contains(id)) {
+            return self.continue_start(id, effects);
+        }
         if let Some((start @ agents::Start::Resume { .. }, cwd)) = self.agent_start(&subject) {
             self.starting.push((subject.clone(), None));
             effects.push(self.start_effect(subject, start, cwd, None));
@@ -1071,10 +1197,17 @@ impl Model {
     pub fn take_over_ready(&self, subject: &Subject) -> bool {
         let idle =
             self.session_of(subject).and_then(|(r, i)| self.facts(&r, &i).flatten()).is_some_and(|s| !self.in_use(s));
-        // Not listed nor read (the Tasks section closed): the click reads it first.
-        let idle = idle || self.session_unread(subject);
+        // Not listed nor read (the Tasks section closed): the click reads it first. Held by an
+        // earlier ottospace's agent: the click stops it first (`StrayStop`).
+        let idle = idle || self.session_unread(subject) || self.stray(subject).is_some();
         let can = self.runner_of(subject).is_some_and(|r| r.spec().attach.take_over_when_idle == Support::Yes);
         can && idle && !self.agent_runs(subject) && !self.history_inspects(subject)
+    }
+
+    /// True if an agent an earlier ottospace left running holds the session (`sessions::Stray`).
+    pub fn stray(&self, subject: &Subject) -> Option<&crate::sessions::Stray> {
+        let (runner, id) = self.session_of(subject)?;
+        self.strays.iter().find(|s| (&s.runner, &s.id) == (&runner, &id))
     }
 
     /// The views the user picked for tasks' conversations, for the layout file.
@@ -1279,6 +1412,10 @@ impl Model {
                     )
                 });
                 let front = chat.transcript.cards.front().map(|card| card.ticket);
+                // A turn started (the user's, a queue's): a resume chosen before it is spent.
+                if events.iter().any(|event| matches!(event, Event::TurnStarted)) {
+                    chat.resume_at = None;
+                }
                 // A turn's end switches a model picked mid-turn, also with the next turn's start in the batch.
                 let ended = events.iter().any(|event| matches!(event, Event::TurnFinished { .. }));
                 for event in events {
@@ -1302,6 +1439,10 @@ impl Model {
                     self.chat_state(&subject);
                     self.send_queued(&subject, effects);
                 }
+            }
+            // A comment's picture still being kept: sent without it, it would join the next message.
+            Action::TalkSend | Action::TalkSendNow if self.shown_chat().is_some_and(|chat| chat.commenting > 0) => {
+                effects.push(Effect::Notice { text: COMMENT_PENDING.into() })
             }
             // ↵ while the user's editor has the draft: nothing is sent.
             Action::TalkSend if shown.as_ref().is_some_and(|subject| self.edits(subject)) => {}
@@ -1571,10 +1712,23 @@ impl Model {
             }
             // The view's switch, to the same view: its process ends, then its session goes on.
             // Marked stopping as `TaskStop` is: a message written meanwhile goes to the new one.
+            Action::TalkResume { on } => {
+                let Some(subject) = shown else { return };
+                let at = match on {
+                    true => self.resume_offered(&subject).map(|resets| resets.saturating_add(RESUME_MARGIN_MS)),
+                    false if self.resuming(&subject).is_some() => None,
+                    false => return,
+                };
+                if let Some(chat) = self.chat_mut(&subject).filter(|_| !on || at.is_some()) {
+                    chat.resume_at = at;
+                }
+            }
             Action::TalkRestart => {
                 let Some(subject) = shown.filter(|subject| self.restart_offered(subject)) else { return };
                 if let Some(chat) = self.chat_mut(&subject) {
                     chat.transcript.stopping = true;
+                    // Another account now: no resume on this one's reset.
+                    chat.resume_at = None;
                 }
                 self.ending.push(subject.clone());
                 self.switching.push(subject.clone());
@@ -1667,6 +1821,7 @@ pub const MAX_IMAGES: usize = 5;
 pub const IMAGES_NOT_HERE: &str =
     "This agent takes no images here: they go to Claude Code in Chat view. Nothing was attached";
 /// Why: the message has as many as it may.
+pub const COMMENT_PENDING: &str = "A comment's picture is still being kept: send once its chip shows";
 pub const TOO_MANY_IMAGES: &str = "At most 5 images in a message: nothing was attached";
 /// Why: a capture's title in the bar is one line, with no attachments.
 pub const NO_IMAGES_BAR: &str = "A capture's title takes no image: attach it in the new-task box (⌘N)";
@@ -1692,13 +1847,9 @@ impl Model {
         } else if let Some(subject) =
             self.shown_draft_chat().map(|chat| chat.subject.clone()).filter(|_| self.talk_typing())
         {
-            let takes = self.runner_of(&subject).is_some_and(|runner| runner.spec().structured.images)
-                && self.talk_view(&subject) == View::Native;
-            let full = self.chat(&subject).is_some_and(|chat| chat.images.len() >= MAX_IMAGES);
-            match () {
-                _ if !takes => Some(IMAGES_NOT_HERE),
-                _ if full => Some(TOO_MANY_IMAGES),
-                _ => return drop(self.chat_mut(&subject).map(|chat| chat.images.push(image))),
+            match self.chat_room(&subject) {
+                Err(why) => Some(why),
+                Ok(()) => return drop(self.chat_mut(&subject).map(|chat| chat.images.push(image))),
             }
         } else {
             None
@@ -1707,6 +1858,19 @@ impl Model {
             effects.push(Effect::Notice { text: why.into() });
         }
         effects.push(Effect::ImagesDrop { images: vec![image] });
+    }
+
+    /// `subject`'s draft takes one more image: its agent takes images and draws natively, and it
+    /// holds fewer than `MAX_IMAGES`. `Err`: why not.
+    pub fn chat_room(&self, subject: &Subject) -> Result<(), &'static str> {
+        let takes = self.runner_of(subject).is_some_and(|runner| runner.spec().structured.images)
+            && self.talk_view(subject) == View::Native;
+        let full = self.chat(subject).is_some_and(|chat| chat.images.len() + chat.commenting as usize >= MAX_IMAGES);
+        match () {
+            _ if !takes => Err(IMAGES_NOT_HERE),
+            _ if full => Err(TOO_MANY_IMAGES),
+            _ => Ok(()),
+        }
     }
 
     /// The images pasted in the new-task box, for the task it files.
@@ -1758,6 +1922,11 @@ impl Model {
 }
 
 /// The send effect for `text` and its images: `AgentSendWith` only when there are some.
+/// What a resume after a limit sends: the CLI goes on where it stopped.
+const RESUME: &str = "continue";
+/// A resume waits this long past the window's reset: the server's clock may trail.
+pub const RESUME_MARGIN_MS: u64 = 60_000;
+
 fn sent(task: &Subject, text: String, images: Vec<Pasted>) -> Effect {
     match images.is_empty() {
         true => Effect::AgentSend { task: task.clone(), text },
@@ -2582,6 +2751,85 @@ pub(in crate::model) mod tests {
         assert!(!drawn.contains(&ids[0]), "a new id: an old row's click is not this message's");
     }
 
+    /// The composer's 💬: comment mode for the shown conversation; the block clicked is asked as a
+    /// picture with a note (the app, its pid, the tree's text under it, fenced) and joins the draft
+    /// as a comment's image, sent with the message. Only the shell keeps the picture.
+    #[test]
+    fn the_composers_comment_joins_its_draft_as_a_picture_with_its_note() {
+        use crate::ax::{Frame, Node};
+        use crate::model::comment::ScreenWindow;
+        use crate::tasks::Pasted;
+        let mut m = two_live();
+        let one = first(&m);
+        // The user's 💬, a point over a made-up chat window, its tree, a click.
+        let take = |m: &mut Model| {
+            let start =
+                Action::CommentStart { draft: "d1".into(), word: "k3f9a2c41b7d".into(), images: true, chat: true };
+            assert_eq!(m.update(start), [Effect::CommentOverlay { on: true }]);
+            let source = crate::capture::Source::App { name: "Chat".into(), bundle: None, title: "#general".into() };
+            let frame = Frame::new(100., 100., 800., 600.);
+            let window = ScreenWindow {
+                id: 7,
+                pid: 501,
+                frame,
+                source,
+                ignored: false,
+                family: crate::ax_mode::Family::AppKit,
+                live: false,
+            };
+            m.update(Action::CommentPoint { at: [150., 120.], window: Some(window) });
+            let text = Node {
+                role: "AXStaticText".into(),
+                value: Some("made-up words".into()),
+                frame: Some(Frame::new(110., 110., 200., 14.)),
+                ..Node::default()
+            };
+            let group = Node {
+                role: "AXGroup".into(),
+                frame: Some(Frame::new(110., 110., 400., 40.)),
+                children: vec![text],
+                ..Node::default()
+            };
+            let root = Node { role: "AXWindow".into(), frame: Some(frame), children: vec![group], ..Node::default() };
+            m.update(Action::CommentTree { window: 7, read: 1, root, truncated: false }.sent_by(Origin::System));
+            m.update(Action::CommentTake)
+        };
+        // Pictures not kept (`capture.keep_images`): no comment starts, and the user is told why.
+        let off = Action::CommentStart { draft: "d1".into(), word: "k3f9a2c41b7d".into(), images: false, chat: true };
+        assert_eq!(m.update(off), [Effect::Notice { text: crate::model::comment::NO_PICTURES.into() }]);
+        assert!(m.comment.is_none());
+        let taken = take(&mut m);
+        let Some(Effect::CommentPicture { chat, window: 7, rect, note, .. }) = taken.get(1) else {
+            panic!("{taken:?}")
+        };
+        assert_eq!((chat, rect.map(|v| (v * 100.).round())), (&one, [1., 2., 50., 7.]));
+        for said in [
+            "from the app: Chat",
+            "window: #general",
+            "pid: 501",
+            "AXStaticText \"made-up words\"",
+            "<<<end k3f9a2c41b7d>>>",
+        ] {
+            assert!(note.contains(said), "{said} in {note}");
+        }
+        assert!(m.comment.is_none(), "the mode ended");
+        // ↵ while its picture is kept: nothing goes, the words stay; it would join the next message.
+        typed(&mut m, "look");
+        assert_eq!(m.update(Action::TalkSend), [Effect::Notice { text: super::COMMENT_PENDING.into() }]);
+        // None could be kept: the draft sends, as it is.
+        m.update(Action::CommentPictured { chat: one.clone(), image: None }.sent_by(Origin::System));
+        assert!(m.chat(&one).is_some_and(|chat| chat.commenting == 0 && chat.images.is_empty()));
+        take(&mut m);
+        let image = Pasted::comment("00000000000000c1", "png").unwrap_or_else(|| unreachable!());
+        let pictured = Action::CommentPictured { chat: one.clone(), image: Some(image.clone()) };
+        assert_eq!(m.refusal(&pictured, Origin::Socket), Some(crate::model::comment::SHELLS_ALONE));
+        m.update(pictured.clone());
+        assert!(m.chat(&one).is_some_and(|chat| chat.images.is_empty()), "the user's is nothing: only the shell's");
+        m.update(pictured.sent_by(Origin::System));
+        let sent = m.update(Action::TalkSend);
+        assert_eq!(sent, [Effect::AgentSendWith { task: one, text: "look".into(), images: vec![image] }]);
+    }
+
     /// A pasted image joins the message being written: the composer's goes with its message and
     /// shows under it; a client pastes nothing; one nothing holds any more has its file dropped,
     /// once; the state counts a task's, never names them.
@@ -3003,6 +3251,102 @@ pub(in crate::model) mod tests {
         assert_eq!(&read, task);
         let from_state: crate::tasks::Task = serde_json::from_str(&state).unwrap();
         assert!(from_state.handoff.is_none(), "a state's copy brings no words back");
+    }
+
+    #[test]
+    fn a_handoff_continues_with_the_other_runner_on_the_users_word_alone() {
+        use crate::{agents, handoff::Given, runner::RunnerId};
+        let mut m = two_live();
+        let (one, two) = (first(&m), second(&m));
+        let id = two.task().unwrap();
+        assert_eq!(m.handoff_next(id), None, "no handoff: nothing to continue");
+        let given = Given { summary: "tests pass".into(), open: vec!["docs".into()], ..Given::default() };
+        m.update(Action::TaskHandoff { id, given: Box::new(given), at: 1 }.sent_by(Origin::Socket));
+        assert_eq!(m.handoff_next(id), Some(RunnerId::Codex));
+        assert_eq!(m.update(Action::HandoffContinue { id }.sent_by(Origin::Socket)), [], "a client's: refused");
+        // Its agent runs: it ends first, one writer at a time; then the next runner starts.
+        assert_eq!(m.update(Action::HandoffContinue { id }), [Effect::StopAgent { task: two.clone() }]);
+        let effects = m.update(Action::AgentExited { task: two.clone() }.sent_by(Origin::System));
+        let new = effects.iter().find_map(|effect| match effect {
+            Effect::StartAgent { start: agents::Start::New(launch), .. } => Some(launch),
+            _ => None,
+        });
+        let launch = new.unwrap_or_else(|| panic!("{effects:?}"));
+        assert_eq!(launch.runner, RunnerId::Codex);
+        let body = launch.body.as_deref().unwrap();
+        let fenced = "<handoff>\nSummary: tests pass\nOpen:\n- docs\n</handoff>";
+        assert!(body.contains(fenced) && body.contains(crate::handoff::WARNING), "{body}");
+        // Its runner before its session is known, though the default is another.
+        assert_eq!(m.runner_of(&two), Some(RunnerId::Codex));
+        m.update(Action::AgentStarted { task: two.clone(), session: None, at: 2 }.sent_by(Origin::System));
+        assert_eq!(m.runner_of(&two), Some(RunnerId::Codex));
+        assert!(m.continuing.is_empty(), "the next start is its own session's");
+        assert_eq!(m.runner_of(&one), Some(RunnerId::Claude), "another task's is untouched");
+        // Idle: Continue starts the next at once, and back.
+        m.update(Action::TaskStop { id: two.clone() });
+        m.update(Action::AgentExited { task: two.clone() }.sent_by(Origin::System));
+        assert_eq!(m.handoff_next(id), Some(RunnerId::Claude));
+        let effects = m.update(Action::HandoffContinue { id });
+        assert!(
+            effects.iter().any(|effect| matches!(effect,
+                Effect::StartAgent { start: agents::Start::New(launch), .. } if launch.runner == RunnerId::Claude)),
+            "{effects:?}"
+        );
+    }
+
+    #[test]
+    fn a_continue_leaves_a_live_session_alone_and_a_stop_takes_it_back() {
+        use crate::{handoff::Given, sessions::Link, tasks::State};
+        let mut m = two_live();
+        let two = second(&m);
+        let id = two.task().unwrap();
+        let given = Given { summary: "tests pass".into(), ..Given::default() };
+        m.update(Action::TaskHandoff { id, given: Box::new(given), at: 1 }.sent_by(Origin::Socket));
+        // A model picked mid-turn is the outgoing runner's: it never tags the task back.
+        m.chat_mut(&two).unwrap().model_next = Some("claude-haiku-5-5".into());
+        m.update(Action::HandoffContinue { id });
+        assert!(m.chat(&two).unwrap().model_next.is_none());
+        // Stopped before it exited: no switch, and nothing left armed for a later one.
+        m.update(Action::TaskStop { id: two.clone() });
+        assert!(m.continuing.is_empty());
+        let effects = m.update(Action::AgentExited { task: two.clone() }.sent_by(Origin::System));
+        assert!(!effects.iter().any(|effect| matches!(effect, Effect::StartAgent { .. })), "{effects:?}");
+        // Its session at work in a terminal of the user's: no Continue, one writer at a time.
+        m.tasks.link(id, Link { runner: "claude".into(), id: "s1".into(), state: Some(State::Running) });
+        assert_eq!(m.handoff_next(id), None);
+        assert!(m.update(Action::HandoffContinue { id }).is_empty());
+    }
+
+    #[test]
+    fn a_handoff_card_comes_folded_and_only_the_users_click_opens_it() {
+        use crate::handoff::Given;
+        let mut m = two_live();
+        let (one, two) = (first(&m).task().unwrap(), second(&m).task().unwrap());
+        m.update(Action::HandoffFold { id: two });
+        assert!(m.handoffs_open.is_empty(), "no card: nothing to open");
+        let given = Given { summary: "tests pass".into(), files: vec!["src/a.rs".into()], ..Given::default() };
+        let now = m.now();
+        m.update(Action::TaskHandoff { id: two, given: Box::new(given), at: now }.sent_by(Origin::Socket));
+        let card = crate::chat_page::handoff(&m, two).unwrap();
+        assert_eq!(
+            (card.open, card.when.as_str(), card.files.as_slice()),
+            (false, "now", ["src/a.rs".to_string()].as_slice())
+        );
+        assert!(crate::chat_page::handoff(&m, one).is_none());
+        m.update(Action::HandoffFold { id: two }.sent_by(Origin::Socket));
+        assert_eq!(m.refusal(&Action::HandoffFold { id: two }, Origin::Socket), Some(crate::handoff::USERS_ALONE));
+        assert!(!crate::chat_page::handoff(&m, two).unwrap().open, "a client's click opens nothing");
+        m.update(Action::HandoffFold { id: two });
+        assert!(crate::chat_page::handoff(&m, two).unwrap().open);
+        m.update(Action::HandoffFold { id: two });
+        assert!(!crate::chat_page::handoff(&m, two).unwrap().open);
+        // Opened, then replaced: the new one comes folded; an older one says how long ago.
+        m.update(Action::HandoffFold { id: two });
+        let given = Given { summary: "docs left".into(), ..Given::default() };
+        m.update(Action::TaskHandoff { id: two, given: Box::new(given), at: now }.sent_by(Origin::Socket));
+        m.update(Action::Tick { now: now + 2 * 3_600_000 }.sent_by(Origin::System));
+        let card = crate::chat_page::handoff(&m, two).unwrap();
+        assert_eq!((card.open, card.when.as_str(), card.replaced), (false, "2h ago", 1));
     }
 
     #[test]
@@ -3544,12 +3888,14 @@ pub(in crate::model) mod tests {
         let fail = |kind: &str| vec![Event::TurnFinished { outcome: Outcome::Failed { kind: kind.into() } }];
         events(&mut m, &one, fail("rate_limit"));
         assert!(!m.restart_offered(&one), "one account: nothing to switch to");
+        assert!(m.restart_unset(&one), "says how to switch");
         m.account_switch.insert(crate::runner::RunnerId::Claude, "ja".into());
         events(&mut m, &one, fail("overloaded"));
         assert!(!m.restart_offered(&one), "not the account's limit");
         assert_eq!(m.update(Action::TalkRestart), []);
         events(&mut m, &one, fail("rate_limit"));
         assert!(m.restart_offered(&one));
+        assert!(!m.restart_unset(&one), "offered, not explained");
         assert!(!m.restart_offered(&Subject::Task(m.tasks.list[1].id)), "only the one that failed");
         assert_eq!(m.update(Action::TalkRestart.sent_by(Origin::Socket)), [], "the user's alone");
         assert_eq!(m.update(Action::TalkRestart), [Effect::StopAgent { task: one.clone() }]);
@@ -3571,6 +3917,66 @@ pub(in crate::model) mod tests {
         typed(&mut m, "go on");
         m.update(Action::TalkSend);
         assert!(!m.restart_offered(&one), "said since");
+    }
+
+    /// A turn its limit refused, the reset known: Resume, the user's alone, sends `continue` a minute
+    /// after the reset, once, as the system. Cancel, a message of the user's or another account
+    /// drops it; with no reading, none is offered.
+    #[test]
+    fn a_turn_failed_on_its_limit_resumes_after_the_reset() {
+        let mut m = two_live();
+        let one = first(&m);
+        let link = crate::sessions::Link {
+            runner: "claude".into(),
+            id: "8f14e45f-ceea-467f-a8d3-0242ac130003".into(),
+            state: None,
+        };
+        m.tasks.link(one.task().unwrap_or_default(), link);
+        let fail = || Event::TurnFinished { outcome: Outcome::Failed { kind: "rate_limit".into() } };
+        let tick = |m: &mut Model, now: u64| m.update(Action::Tick { now }.sent_by(Origin::System));
+        let continued = |effects: &[Effect]| {
+            effects.iter().filter(|e| matches!(e, Effect::AgentSend { text, .. } if text == "continue")).count()
+        };
+        events(&mut m, &one, vec![fail()]);
+        assert_eq!(m.resume_offered(&one), None, "no reading: no time to resume at");
+        events(&mut m, &one, vec![Event::Limit { resets: Some(1_000_000) }, fail()]);
+        assert_eq!(m.resume_offered(&one), Some(1_000_000));
+        m.update(Action::TalkResume { on: true }.sent_by(Origin::Socket));
+        assert_eq!(m.resuming(&one), None, "the user's alone");
+        m.update(Action::TalkResume { on: true });
+        assert_eq!((m.resuming(&one), m.resume_offered(&one)), (Some(1_060_000), None));
+        m.update(Action::TalkResume { on: false });
+        assert_eq!((m.resuming(&one), m.resume_offered(&one)), (None, Some(1_000_000)), "cancelled");
+        m.update(Action::TalkResume { on: true });
+        assert_eq!(continued(&tick(&mut m, 1_059_999)), 0, "not yet");
+        assert!(m.due(1_060_000) && m.next_due().is_some_and(|at| at <= 1_060_000), "the shell's clock wakes for it");
+        let read = m.update(Action::Tick { now: 1_060_000 }.sent_by(Origin::Socket));
+        assert_eq!(continued(&read), 0, "a client's tick sends nothing");
+        assert_eq!(continued(&tick(&mut m, 1_060_000)), 1);
+        assert_eq!(continued(&tick(&mut m, 1_070_000)), 0, "once");
+        assert_eq!(m.resuming(&one), None);
+        // Limited again with no reading of its own: the old one's reset is not offered.
+        events(&mut m, &one, vec![Event::TurnStarted, fail()]);
+        assert_eq!(m.resume_offered(&one), None, "the last limit's reading");
+        // Limited again; the user writes before the reset: their message goes, the resume does not.
+        events(&mut m, &one, vec![Event::TurnStarted, Event::Limit { resets: Some(2_000_000) }, fail()]);
+        m.update(Action::TalkResume { on: true });
+        assert!(m.resuming(&one).is_some());
+        typed(&mut m, "go on");
+        m.update(Action::TalkSend);
+        assert_eq!(continued(&tick(&mut m, 2_100_000)), 0, "said since");
+        // Limited again; another account: no resume on this one's reset.
+        events(&mut m, &one, vec![Event::TurnStarted, Event::Limit { resets: Some(3_000_000) }, fail()]);
+        m.account_switch.insert(crate::runner::RunnerId::Claude, "ja".into());
+        m.update(Action::TalkResume { on: true });
+        assert!(m.resuming(&one).is_some());
+        m.update(Action::TalkRestart);
+        assert_eq!(m.resuming(&one), None);
+        // The new process, perhaps another account: the old reading is not its.
+        m.update(Action::AgentExited { task: one.clone() }.sent_by(Origin::System));
+        m.update(Action::AgentStarted { task: one.clone(), session: None, at: 3 }.sent_by(Origin::System));
+        events(&mut m, &one, vec![Event::TurnStarted, fail()]);
+        assert_eq!(m.resume_offered(&one), None);
     }
 
     /// A message written while Restart's process ends is the new process's, sent once.

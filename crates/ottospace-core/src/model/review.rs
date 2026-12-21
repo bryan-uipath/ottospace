@@ -183,7 +183,7 @@ impl Model {
         // And each a device follows the city of (`remote_city`).
         cities.extend(self.remote_city_dirs().into_iter().map(String::from));
         // The Changes section's checkout: its branch group and the rail's count.
-        let section = self.changes_root().filter(|_| self.features.on(crate::features::Feature::Changes));
+        let section = self.changes_root();
         let mut wanted: Vec<String> = lists
             .chain(cities)
             .chain(section.map(String::from))

@@ -1,0 +1,7 @@
+# ‹'s list (a right click): the workspaces back, nearest first, each with its dot.
+{"click":"top:new_workspace"}
+{"click":"top:new_workspace"}
+{"click":"top:new_workspace"}
+{"click":"top:back","button":"right"}
+{"settle":500}
+{"shot":"list"}

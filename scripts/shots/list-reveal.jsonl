@@ -1,6 +1,6 @@
-# List mode past the fold (`skills` flag): 40 made-up skills under Global, two runners' names among
+# List mode past the fold: 40 made-up skills under Global, two runners' names among
 # them; `j` steps past the list's bottom edge, and the selected row is scrolled into view.
-{"env": {"OTTOSPACE_FEATURES": "skills", "OTTOSPACE_SKILLS_HOME": "{ROOT}/user"}}
+{"env": {"OTTOSPACE_SKILLS_HOME": "{ROOT}/user"}}
 {"write": "user/.agents/skills/made-up-00/SKILL.md", "text": "---\nname: made-up-00\ndescription: Made up.\n---\n"}
 {"write": "user/.agents/skills/made-up-01/SKILL.md", "text": "---\nname: made-up-01\ndescription: Made up.\n---\n"}
 {"write": "user/.agents/skills/made-up-02/SKILL.md", "text": "---\nname: made-up-02\ndescription: Made up.\n---\n"}

@@ -156,6 +156,10 @@ impl Model {
             self.brief_urls.push((id, item, urls));
             let suggest = self.features.on(Feature::SuggestedReply);
             effects.push(Effect::SummarizeTask { id, item, input, suggest });
+            // The turn's end: its shelf checked against what the turn left.
+            if self.evidence.of(id).next().is_some() {
+                self.evidence_check(id, effects);
+            }
         }
     }
 
@@ -262,14 +266,54 @@ impl Model {
         let slug = prs.iter().find_map(base).or_else(|| branch.and_then(|branch| branch.slug.clone()));
         let link = |artifact: &crate::summary::Artifact| match artifact.url.as_deref() {
             Some(url) => Some(url).filter(allowed).map(str::to_string),
-            None => slug.as_deref().and_then(|slug| crate::summary::repo_link(artifact, slug)),
+            None => match slug.as_deref() {
+                Some(slug) => crate::summary::repo_link(artifact, slug),
+                // No repository at all (a routine's folder): not one whose read is pending.
+                None if self.task_worktree(id).is_none() => self.known_pr(artifact),
+                None => None,
+            },
         };
         brief.artifacts.iter().map(link).collect()
+    }
+
+    /// A bare `#N` pull request of a task with no repository (a routine's folder): the one pull
+    /// request of that number gh read in the listed repositories. Two or none: no link.
+    fn known_pr<'a>(&'a self, artifact: &crate::summary::Artifact) -> Option<String> {
+        let digits = artifact.label.strip_prefix('#')?;
+        let bare = !digits.is_empty() && !digits.starts_with('0') && digits.bytes().all(|b| b.is_ascii_digit());
+        if artifact.kind != crate::summary::Kind::Pr || !bare {
+            return None;
+        }
+        let number: u32 = digits.parse().ok()?;
+        let read = |branch: &'a crate::prs::Branch| branch.prs.as_deref().unwrap_or_default();
+        // Only repositories listed now: an unlisted one's read is kept until its next.
+        let listed = |repo: &&String| self.repos.iter().any(|listed| listed.path == **repo);
+        let mut urls: Vec<&str> = (self.prs.iter())
+            .filter(|(repo, ..)| listed(&repo))
+            .flat_map(|(_, open, branches)| open.iter().chain(branches.iter().flat_map(read)))
+            .filter(|pr| pr.number == number)
+            .filter_map(crate::prs::Pr::link)
+            .filter(|url| url.rsplit('/').next() == Some(digits))
+            .collect();
+        urls.sort_unstable();
+        urls.dedup();
+        match urls[..] {
+            [url] => Some(url.to_string()),
+            _ => None,
+        }
     }
 
     /// The user's `act` on task `id`'s summary row.
     pub(super) fn brief_act(&mut self, id: TaskId, act: crate::summary::Act, effects: &mut Vec<Effect>) {
         use crate::summary::{Act, Row};
+        // The shelf's own: drawn with the brief, its piece opens while on it.
+        if let Act::Proof(n) = act {
+            let shelf = self.evidence.statuses(id).map(|pieces| crate::evidence::shelf(&pieces));
+            if shelf.is_some_and(|shelf| shelf.shows(n)) {
+                effects.push(Effect::OpenEvidence { task: id, n });
+            }
+            return;
+        }
         let Some(row) = self.brief_row(id) else { return };
         match act {
             Act::Toggle if self.briefs_folded.contains(&id) => self.briefs_folded.retain(|folded| *folded != id),
@@ -294,12 +338,13 @@ impl Model {
                 let title = self.tasks.get(id).map(|task| task.title.as_str()).unwrap_or_default();
                 effects.push(Effect::CopyText { text: brief.markdown(title) });
             }
-            Act::Open(n) => {
+            Act::Open { n, browser } => {
                 if let Some(url) = self.brief_link(id, n) {
-                    effects.push(Effect::OpenWeb { url });
+                    self.link_open(url, None, browser, effects);
                 }
             }
             Act::Take(which) => self.suggestion_take(id, which),
+            Act::Proof(_) => {}
         }
     }
 
@@ -739,7 +784,9 @@ pub(in crate::model) mod tests {
         let links = m.brief_links(id);
         let pr = Some("https://github.com/o/app/pull/1001".to_string());
         assert_eq!(links, [pr.clone(), Some("https://github.com/o/app/issues/1010".into()), None]);
-        let opened = m.update(Action::Brief { id, does: crate::summary::Act::Open(0) }.sent_by(Origin::User));
+        let opened = m.update(
+            Action::Brief { id, does: crate::summary::Act::Open { n: 0, browser: true } }.sent_by(Origin::User),
+        );
         assert_eq!(opened, [Effect::OpenWeb { url: pr.unwrap_or_default() }]);
         // Pushed to a fork: its pull request's repository numbers them.
         let upstream = crate::prs::Pr { url: Some("https://github.com/org/app/pull/7".into()), ..Default::default() };
@@ -754,6 +801,56 @@ pub(in crate::model) mod tests {
         let set = Action::SetPrs { repo: "/code/app".into(), prs: Vec::new(), branches: vec![fork] };
         m.update(set.sent_by(Origin::System));
         assert_eq!(m.brief_links(id)[1].as_deref(), Some("https://github.com/org/app/issues/1010"));
+    }
+
+    /// A task with no repository (a routine's folder): a bare `#N` links to the one pull request of
+    /// that number gh read; two of that number, or none: text.
+    #[test]
+    fn a_bare_number_in_a_brief_of_no_repository_links_to_the_one_known_pull_request() {
+        let mut m = crate::model::chat::tests::two_live();
+        let id = m.tasks.list[0].id;
+        said(&mut m, id, "Rebased #1129 and #7.");
+        let (_, item, _) =
+            brief_asked(&m.update(Action::Tick { now: 6 })).into_iter().find(|(t, _, _)| *t == id).unwrap();
+        let answer = r##"{"status":"Rebased","next":"Review","artifacts":[{"kind":"pr","ref":"#1129"},
+            {"kind":"pr","ref":"#7"},{"kind":"issue","ref":"#1129"},{"kind":"pr","ref":"#+1129"}]}"##;
+        summarized(&mut m, id, item, answer, &[], Origin::System);
+        assert_eq!(m.brief_links(id), [None, None, None, None], "no pull request read");
+        let pr = |url: &str, number| crate::prs::Pr { number, url: Some(url.into()), ..Default::default() };
+        let ours = "https://github.com/o/app/pull/1129";
+        let set = |repo: &str, prs| {
+            let branch = crate::prs::Branch { path: repo.into(), name: "main".into(), ..Default::default() };
+            Action::SetPrs { repo: repo.into(), prs, branches: vec![branch] }
+        };
+        m.update(
+            set("/code/app", vec![pr(ours, 1129), pr("https://github.com/o/app/pull/7", 7)]).sent_by(Origin::System),
+        );
+        m.update(set("/code/web", vec![pr("https://github.com/o/web/pull/7", 7)]).sent_by(Origin::System));
+        assert_eq!(m.brief_links(id), [None, None, None, None], "no repository listed");
+        let repo = |path: &str| crate::repos::Repo {
+            name: "r".into(),
+            path: path.into(),
+            branch: Some("main".into()),
+            worktrees: Vec::new(),
+        };
+        m.update(Action::SetRepos { repos: vec![repo("/code/app"), repo("/code/web")] }.sent_by(Origin::System));
+        assert_eq!(
+            m.brief_links(id),
+            [Some(ours.into()), None, None, None],
+            "#7 is in two repositories; an issue and `#+1129` none"
+        );
+        let opened = m.update(
+            Action::Brief { id, does: crate::summary::Act::Open { n: 0, browser: true } }.sent_by(Origin::User),
+        );
+        assert_eq!(opened, [Effect::OpenWeb { url: ours.into() }]);
+        // `web` unlisted: #7 is `app`'s alone.
+        m.update(Action::SetRepos { repos: vec![repo("/code/app")] }.sent_by(Origin::System));
+        assert_eq!(m.brief_links(id)[1].as_deref(), Some("https://github.com/o/app/pull/7"));
+        // A task in a listed repository whose read is not in: none of another's.
+        m.tasks.list[0].worktree = Some("/code/web".into());
+        m.update(Action::SetRepos { repos: vec![repo("/code/app"), repo("/code/web")] }.sent_by(Origin::System));
+        m.update(set("/code/web", Vec::new()).sent_by(Origin::System));
+        assert_eq!(m.brief_links(id), [None, None, None, None], "web's read has no #1129: not app's");
     }
 
     /// The user opens a brief, asks again, copies it and opens its links: only checked ones, on
@@ -782,7 +879,10 @@ pub(in crate::model) mod tests {
         summarized(&mut m, id, item, &answer, &["made-up.atlassian.net"], Origin::System);
         assert!(m.brief_open(id), "a new brief comes open");
         for origin in [Origin::Socket, Origin::System] {
-            assert!(act(&mut m, Act::Open(1), origin).is_empty() && act(&mut m, Act::Copy, origin).is_empty());
+            assert!(
+                act(&mut m, Act::Open { n: 1, browser: true }, origin).is_empty()
+                    && act(&mut m, Act::Copy, origin).is_empty()
+            );
             act(&mut m, Act::Toggle, origin);
             assert!(m.brief_open(id), "a client folds none");
         }
@@ -790,11 +890,20 @@ pub(in crate::model) mod tests {
         assert!(!m.brief_open(id), "the user folds it");
         act(&mut m, Act::Toggle, Origin::User);
         assert!(m.brief_open(id));
-        assert_eq!(act(&mut m, Act::Open(1), Origin::User), [Effect::OpenWeb { url: JIRA.into() }]);
-        assert!(act(&mut m, Act::Open(7), Origin::User).is_empty());
+        assert_eq!(
+            act(&mut m, Act::Open { n: 1, browser: true }, Origin::User),
+            [Effect::OpenWeb { url: JIRA.into() }]
+        );
+        // A plain click: a web pane on it.
+        let pane = act(&mut m, Act::Open { n: 1, browser: false }, Origin::User);
+        assert!(!pane.contains(&Effect::OpenWeb { url: JIRA.into() }), "{pane:?}");
+        assert!(m.panes.iter().any(|p| matches!(&p.kind, crate::model::Kind::Web { url, .. } if url == JIRA)));
+        assert!(act(&mut m, Act::Open { n: 7, browser: true }, Origin::User).is_empty());
         // The host taken out of the settings: its link is text now, opened or copied.
         hosts(&mut m, "");
-        assert!(act(&mut m, Act::Open(1), Origin::User).is_empty() && m.brief_link(id, 1).is_none());
+        assert!(
+            act(&mut m, Act::Open { n: 1, browser: true }, Origin::User).is_empty() && m.brief_link(id, 1).is_none()
+        );
         let copied = act(&mut m, Act::Copy, Origin::User);
         let [Effect::CopyText { text }] = &copied[..] else { panic!("{copied:?}") };
         assert!(text.contains(&format!(r"[\#12]({PR})")) && text.contains("- APP-4") && !text.contains(JIRA), "{text}");

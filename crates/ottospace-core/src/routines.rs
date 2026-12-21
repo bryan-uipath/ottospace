@@ -1,4 +1,4 @@
-//! The Routines section (`routines` flag, `docs/ai/routines.md`): each routine file in
+//! The Routines section (`docs/ai/routines.md`): each routine file in
 //! `<home>/routines` (global) or of a listed repository (`IN_REPO`, `repo_folder`), as the shell
 //! last read it (`ottospace-routines`), grouped by repository. A routine is an agent and a
 //! trigger, in ottobot's skill format. The user's Run now files its run as a task
@@ -476,7 +476,7 @@ pub const SHELLS_ALONE: &str = "only ottospace reads its files";
 pub(crate) const BYPASS: &str = "bypassPermissions";
 
 impl Routines {
-    /// There is a routines folder: the section shows (flag on).
+    /// There is a routines folder: the section shows.
     pub fn on(&self) -> bool {
         self.dir.is_some()
     }
@@ -968,8 +968,7 @@ mod tests {
     }
 
     #[test]
-    fn the_section_shows_only_with_a_folder_and_the_flag_on() {
-        use crate::features::{Feature, Features};
+    fn the_section_shows_only_with_a_folder() {
         use crate::list::ListRow;
         use crate::model::{Action, Model, Origin, Section};
         let mut m = Model::default();
@@ -1013,12 +1012,6 @@ mod tests {
         // The folder gone: the section closes.
         m.update(Action::SetRoutines { dir: None, listed: Vec::new(), broken: Vec::new() }.sent_by(Origin::System));
         assert!(m.sidebar().is_none() && !m.sections().contains(&Section::Routines));
-        // The flag off: no cell.
-        m.update(set(Vec::new(), Vec::new()));
-        let off = Features::all().with(Feature::Routines, false);
-        m.update(Action::SetFeatures { features: off }.sent_by(Origin::System));
-        m.update(open);
-        assert!(!m.sections().contains(&Section::Routines) && m.sidebar().is_none());
     }
 
     #[test]
@@ -1556,6 +1549,7 @@ mod tests {
             reuse: false,
             at: None,
             owner: None,
+            tab: false,
         });
         assert!(!m.viewer_takes("tab"));
     }
@@ -1659,6 +1653,7 @@ mod tests {
             reuse: true,
             at: None,
             owner: None,
+            tab: false,
         });
         let viewer = m.focused;
         m.update(Action::Split { axis: crate::layout::Axis::Down, kind: crate::model::Kind::Terminal });
@@ -1926,10 +1921,9 @@ mod tests {
 
     #[test]
     fn a_routine_lists_five_open_runs_and_folds_the_rest_into_one_row() {
-        use crate::features::{Feature, Features};
         use crate::layout::Axis;
         use crate::list::ListRow;
-        use crate::model::{Action, Model, Origin, Section, TasksView};
+        use crate::model::{Action, Model, Section, TasksView};
         use crate::tasks::{Heading, State};
         let mut m = Model::default();
         let other = m.tasks.add("other".into(), 3, State::NeedsYou);
@@ -1982,13 +1976,6 @@ mod tests {
             m.tasks.set_state(*id, State::Running);
         }
         assert!(!rows(&m).contains(&fold));
-        // Routines off: every task shows.
-        for id in &runs[5..] {
-            m.tasks.set_state(*id, State::NeedsYou);
-        }
-        let off = Features::all().with(Feature::Routines, false);
-        m.update(Action::SetFeatures { features: off }.sent_by(Origin::System));
-        assert_eq!(rows(&m).len(), five.len() + 2);
     }
 
     #[test]

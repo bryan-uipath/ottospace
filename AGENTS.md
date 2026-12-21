@@ -12,6 +12,7 @@ macOS agent multiplexer: terminals and real app windows tiled in one workspace. 
 | `ottospace-agents` | Speaks to agent CLIs in their structured modes: starts, sends, reads events. A `Wire` per `RunnerId` | std, serde_json, the two crates above; spawns child processes. No network of its own, clock decisions, or reading other apps |
 | `ottospace-routines` | Reads routine files (ottobot's skill format) and their cron triggers: the fires either side of a time it is given, and each file's hash. Reads skills (`skills`): each runner's `SKILL.md` folders and installed plugins'. Reads saved agents (`agents`): each `~/.ottospace/agents/<name>.md`'s runner, model and instructions | std, serde, serde_norway, croner, jiff, libc (to open a file plain), sha2 (the hash arming records), read-only files, `ottospace-core` (pure: for `routines::Routine`). No network, writes, child processes; the clock only as the caller passes it, the time zone the system's |
 | `ottospace-remote` | Remote devices' dev transport (`remote` flag): plain HTTP/1.1 and WebSocket on the addresses the shell gives, its routes (the token in the path), the change feed, a phone's page (static, built in), and a CLI client. Every request is a `Call` the shell answers from the model | std (TCP, threads), serde_json. No TLS, async runtime, model or files |
+| `ottospace-link` | Remote workers' link (`docs/ai/remote-workers/plan.md`): frames and their limits, the Noise handshakes (`XXpsk3` to pair, `IK` after), the pairing rules and code, the wire messages. Not wired into the app yet | std, serde, serde_json, snow (no getrandom). No sockets, clock or randomness of its own: the time and every random byte are passed in |
 | `ottospace` | Shell: GPUI views, control socket. Turns input into `Action`s, carries out `Effect`s | everything; the network only to read the calendar feed (`calendar_ics`), through `/usr/bin/curl`, `https:` only, and the open and closed pull requests of listed GitHub repositories, through the user's `gh` (`repos_prs`; `prs.rs`), read-only, a fixed argv; and, started only by the user, listing the user's repositories and cloning one the user chose, through the user's `gh` (`clone.rs`), each a fixed argv; and, started only by the user (a transcript's or dictation's start), downloading a Whisper model of a fixed list, or Parakeet's pinned files, from Hugging Face, through `/usr/bin/curl`, `https:` only, each SHA-256 checked (`model_files.rs`; `whisper` and `parakeet` flags); and a listener on 127.0.0.1 only, for a web pane's DevTools the user opened, one secret path each (`devtools_bridge.rs`, `--features web`); and, with the `remote` flag on, `ottospace-remote`'s listener on 127.0.0.1 and the interfaces the user named, the token in each path (`remote.rs`) |
 
 Rules:
@@ -190,8 +191,8 @@ Design note: `docs/ai/attention/plan.md`.
   (`Effect::OpenFileInBrowser`); a test run opens none.
 - Feature flags (`ottospace-core/src/features.rs`) are off in an E2E run, a preview one too, unless its
   `settings.json` turns one on. A test
-  of a feature behind one names it: `OTTOSPACE_FEATURES=routines,ax_mode` (read only under
-  `OTTOSPACE_E2E`; it wins over `settings.json`), `ROUTINES` in `e2e.rs`. In
+  of a feature behind one names it: `OTTOSPACE_FEATURES=place_box,task_names` (read only under
+  `OTTOSPACE_E2E`; it wins over `settings.json`), `SKILLS` in `e2e.rs`. In
   the core's unit tests every flag is on (`Model::default`); a test of one off sends
   `SetFeatures`. A new action names its feature in `Action::feature`.
 - Requests and fields that answer only under `OTTOSPACE_E2E`, by one gate (`control::test_refusal`).
@@ -223,8 +224,10 @@ Design note: `docs/ai/attention/plan.md`.
     controls are drawn, by id, while a report is open) is null outside a test run.
   - `ask_bar` (`"text"`, `"confirm"`): Ask (`ask` flag) as the user's: `text` opens its panel and asks
     it, `confirm` is ↵ on the dispatcher's proposal (a test run's dispatcher is `OTTOSPACE_SAY`'s
-    stand-in). The state's `ask_bar` (`said`, `waiting`, `proposal`) is null outside a test run.
-    Outside a test run only the user asks.
+    stand-in, its kept router `OTTOSPACE_SAY_WARM`'s). The state's `ask_bar` (`said`, `waiting`, `proposal`, `step`: the card's
+    `name`, `listening`, `asking` with its `secs`, `proposal`, `outcome` with `here`, a local match's; `keys`: the Esc and ↵ its
+    panel takes now, and `send`, ⌘↵ from another app, armed 500 ms after a proposal shows) and `ask_rects` (`panel`: where its card is drawn, `close` its pill's × while it asks; a test run draws it in the
+    window, never a float panel) are null outside a test run. Outside a test run only the user asks.
   - `city_spin`: the Developer command "Spin the City and Time Its Frames", as the user's: the city
     on show turns once round (`CameraStep::Spin`, a step a frame), its camera then back; the numbers
     in the state's `city.spin` (`scripts/bench`'s spin). Outside a test run only the user moves the
@@ -269,7 +272,7 @@ Design note: `docs/ai/attention/plan.md`.
     `city-under` shot: text over the city); `"pane": null` ends it. Outside a test run the city
     behind panes is not built.
   - `comment_fixture` (`"windows"`: each `id`, `frame`, `app`, `title`, `tree`, frontmost first): the
-    windows on screen comment mode (`comment_anywhere`) finds, as if listed and read (a test run reads
+    windows on screen comment mode finds, as if listed and read (a test run reads
     none), and `comment_input` (`"input"`: `{"at": [x, y]}`, `{"key": "up"}`, `{"click": "left"}`) the
     user's pointer, keys and clicks over its overlay (a test run opens none). Outside a test run only
     the user points at a window.
@@ -301,12 +304,15 @@ Design note: `docs/ai/attention/plan.md`.
     `OTTOSPACE_GH` a stand-in that makes a local repository; no request clones.
   - State field `cookie_import`: Import Sign-in from Chrome's dialog (a web pane's ⋯, `cookie_import`
     flag) while open, in counts: `stage` (`listing`, `picking`, `reading`, `writing`), `sources`,
-    `source`, `sites`, `ticked`, `said`. Null outside a test run: a site or a Chrome profile's name is
+    `source`, `sites`, `shown` (those its filter shows), `ticked`, `said`. Null outside a test run: a site or a Chrome profile's name is
     the user's data, never in a reply. Its controls (`cookie:source:<n>`, `cookie:site:<n>`,
-    `cookie:import`, `cookie:cancel`) are by place, never by name.
+    `cookie:tick-shown`, `cookie:import`, `cookie:cancel`) are by place, never by name.
   - State fields `drawer.native.chats[k].transcript.entries[n].images` and `images_read`: how many
     images a user's message carries, and of them how many are read (drawn as thumbnails,
     `chat-image:<key>:<id>:<n>`); never their names or bytes. Absent outside a test run.
+  - State field `drawer.native.chats[k].transcript.entries[n].proof`: a `task_evidence` call's piece
+    (`n`), where it is on the brief (`place`, null before a check) and its item's id (`row`, its
+    control `chat-proof:<key>:<row>`); never the agent's words. Absent outside a test run.
   - State field `reviews[n].rows[m].path`: a review list's file row's path from its checkout's top.
     Null outside a test run.
   - State field `repos_bar[n].name_cut`: a repository's name as drawn in its heading (`cut_text`), its box
@@ -395,7 +401,8 @@ Design note: `docs/ai/attention/plan.md`.
     test's window. Outside a test run only the user's hand fills the display.
   - `modifier_flags` (`"changes": [{"at", "cmd", "others", "input_at"}]`): modifier changes as ⌘⌘'s
     listener would hear them in another app (`double_cmd`; a test run listens to no keyboard); a
-    double tap returns as the return key, without bringing the window forward. The state's
+    double tap returns as the return key, without bringing the window forward (with `ask` on, it says
+    anything: `SayToggle`). The state's
     `counts.double_cmds` counts them. Outside a test run only the user's own ⌘⌘ returns.
   - `option_key` (`"down"`): Right Option alone, down or up, as the user's: dictation's key.
     Outside a test run only the user opens their microphone; a test run never
@@ -448,7 +455,7 @@ Design note: `docs/ai/attention/plan.md`.
   device's `POST say`: given the fenced words, context and candidates on its stdin
   (`Model::remote_say_input`), it prints one decision's line of JSON. A test run that names none
   routes nothing: never the user's `claude`. `OTTOSPACE_SAY_WARM=<program>` stands for the router
-  kept between says (`say_warm` flag): each line it reads (a say, as JSON) it answers with a
+  kept between says: each line it reads (a say, as JSON) it answers with a
   `{"type":"result","result":"<the decision>"}` line; `OTTOSPACE_BRIEFER_MODEL` names the dispatcher's model. With none, a test run keeps no router.
 - `OTTOSPACE_LISTEN_FIXTURE=<file.jsonl>` (read only under `OTTOSPACE_E2E`) is a transcript's sound:
   timed lines (`{"after_ms":300,"from":"them","text":"made-up words","final":true}`) replayed as
@@ -468,7 +475,7 @@ Design note: `docs/ai/attention/plan.md`.
   once granted, finds no window. In an app-window run (`OTTOSPACE_HOST_ONLY`, no user to grant a
   level) `ax_tree` reads the canary's pane as before. See `docs/ai/agent-mode.md`.
 - `ax_mode_fixture` (`"pane"`, `"already"`, `"filled"`): an `app_fixture` pane as an Electron app's,
-  of a made-up process, for the extended accessibility mode (`ax_mode` flag): its mode on already or
+  of a made-up process, for the extended accessibility mode: its mode on already or
   not, its tree filling after a write or not; nothing is written to any app. The state's
   `counts.ax_mode_ons` and `counts.ax_mode_offs` count the writes asked for, and `ax_mode_rects`
   (null outside a test run) where each pane's accessibility icon was drawn. In an app-window run
@@ -482,12 +489,17 @@ Design note: `docs/ai/attention/plan.md`.
 - `OTTOSPACE_E2E_SLOW_PAGE` (read by the e2e tests, set by `e2e-web.yml` alone): the runner cannot
   draw the page at 60 Hz, so its two timing tests measure against a short transcript's scroll there
   (`slow_page`). Unset, 60 Hz's limits hold.
+- `OTTOSPACE_E2E_NO_PRESENT` (read by the e2e tests, set by `macos.yml` and `reliability.yml` alone): the
+  runner's VM Metal gives every frame a presented time of 0 (none shown, all dropped), so the city's
+  frame tests count frames handed there and take no saved freeze (judged by frames shown) as one (`says_shown`). Unset, frames shown count.
 - `OTTOSPACE_E2E_WEBRTC_STAYS` (read only under `OTTOSPACE_E2E`, by the web helper): a page of ours'
   renderer skips taking WebRTC out, as an eval that runs nothing would. Unconfirmed, it quits before
   the page's first script with status 77 (`WEBRTC_EXIT`), and the page says it stopped for safety
   (`bin/web_helper.rs`). It also proves the mark (`web_scheme::OURS`) still reaches the renderer: an
   unmarked page would draw. The state's `page_stops` lists each page of ours whose renderer ended
   (`pane`, null the drawer's; `stop`: `webrtc` or `crashed`; `reload`; `end`), never its address.
+- `scripts/typing-latency --loaded --no-record` measures New Task script delivery, DOM updates,
+  animation callback and Chromium paint.
 - `scripts/chat-latency --bin <web bundle>` times the conversation page
   (clicks, keys, first show, reopen, frames at rest): `OTTOSPACE_CHAT_TRACE=<file>` makes the app and
   the page append each stage there, and `OTTOSPACE_INJECT_NO_DRAW` draws no frame around a `mouse`
@@ -509,9 +521,9 @@ Design note: `docs/ai/attention/plan.md`.
 - A pull request takes no macOS runner by default (an installer change still runs `scripts.yml` on
   one): they are scarce. `.github/workflows/ci.yml`'s
   `check`, on pull requests, `merge_group` and pushes to `main`, on `ubuntu-latest`: `cargo fmt -p
-  ottospace -p ottospace-core -p ottospace-sessions -p ottospace-agents -p ottospace-routines -p ottospace-remote --check`, `cargo clippy --
-  -D unused -D unreachable_pub` on the five pure crates, for Linux and again with `--target
-  aarch64-apple-darwin` (no link, no Apple SDK) (errors and unused code fail, other warnings do not;
+  ottospace -p ottospace-core -p ottospace-sessions -p ottospace-agents -p ottospace-routines -p ottospace-remote -p ottospace-link --check`, `cargo clippy --
+  -D unused -D unreachable_pub` on the six pure crates, for Linux and again with `--target
+  aarch64-apple-darwin` (no link, no Apple SDK), and for `x86_64-pc-windows-msvc` on core, remote and link (no link; the rest join when ported) (errors and unused code fail, other warnings do not;
   locally unused code only warns; a `pub` the crate root cannot reach: make it `pub(crate)`),
   `cargo machete --with-metadata` (an unused dependency fails), `cargo test` of the pure crates, and
   the SDK's type check and request-fixture tests (`sdk/`, Node).
@@ -543,7 +555,8 @@ Design note: `docs/ai/attention/plan.md`.
   is not caught: make `pub(crate)` what only its own crate uses. `#[allow(dead_code)]` only with a one-line
   reason; a machete false positive goes in `[package.metadata.cargo-machete] ignored`, with one.
 - `.github/workflows/reliability.yml`, nightly and by hand: `cargo e2e` and `cargo e2e-apps` five
-  times each, tallied; the nightly run keeps the issue "Flaky tests", one of its own (never one a
+  times each, tallied; each `cargo e2e` run a job on its own runner (a VM loses its GPU about 2 h
+  in), their folders tallied together; `cargo e2e-apps`' runs on one. The nightly run keeps the issue "Flaky tests", one of its own (never one a
   person opened; `issues: write` on that job only); a run by hand writes its body to the summary
   only. Never on pull requests.
 - A change that touches only `docs/`, `site/`, `README.md`, `AGENTS.md` or `LICENSE` runs no
@@ -565,8 +578,9 @@ Design note: `docs/ai/attention/plan.md`.
   artifact. On `main` a third job, the only one with a write token, replaces the assets of the
   `main-latest` prerelease and moves its tag. Not a required check.
 - `.github/workflows/build-web.yml`, on pushes to `main` and on pull requests that carry the label
-  `pr-build-web`: `scripts/package.sh --web` (the web bundle in release, signed ad hoc: its zip,
-  `osi`, `BUILD`, `SHA256SUMS`), the artifact `ottospace-aarch64-apple-darwin-web`, kept 5 days. On
+  `pr-build-web`: `scripts/package.sh --web` (the web bundle in release, signed ad hoc; on `main`, signed again after it with the release certificate, `scripts/ci-sign`, its secrets the `release-signing` environment's (`main` and `v*` tags only): its zip,
+  its DMG, `osi`, `BUILD`, `SHA256SUMS`), the artifact `ottospace-aarch64-apple-darwin-web` (the DMG
+  apart, in `-web-dmg`: `osi install pr` downloads the first whole), kept 5 days. On
   `main` a second job, with a write token, adds them to `main-latest` (`BUILD-web`, `SHA256SUMS-web`:
   not build.yml's). A workflow of its own, so its result never touches `build.yml`'s.
   CEF's binaries are cached by the archive's SHA-1 in `scripts/web-bundle`, saved on `main` only.
@@ -609,7 +623,7 @@ Design note: `docs/ai/attention/plan.md`.
   github-actions and `sdk/` npm, weekly, 7-day cooldown, minor and patch grouped, at most 2 open
   pull requests each (each takes macOS runners).
 - `.github/workflows/release.yml`, on a `v*` tag: `scripts/package.sh` and `--web` (the web files
-  named as `main-latest`'s: `BUILD-web`, `SHA256SUMS-web`), GitHub Release.
+  named as `main-latest`'s: the zip, the DMG, `BUILD-web`, `SHA256SUMS-web`), GitHub Release.
 - `.github/workflows/pages.yml`, on pushes to `main` that touch `site/**`: deploys `site/` to GitHub
   Pages. Never on pull requests. Only its deploy job has `pages: write` and `id-token: write`.
 - Workflows use `pull_request`, never `pull_request_target`, and name their `permissions:`. Pin
@@ -760,6 +774,9 @@ separate trust decision: see `docs/ai/1-initial-brainstorm/accessibility.md`.
   and its helper apps (`ottospace-web-helper`) beside the app, `target/web/ottospace.app`. CEF comes from `CEF_PATH`, or
   is downloaded once, checked by SHA-1, into `~/.cache/ottospace/cef-158`. `--release` builds what
   `build-web.yml` and `release.yml` zip.
+- `scripts/dmg/build <app> <out.dmg>` packs the web app into the DMG `package.sh --web` publishes
+  (dmgbuild, pinned by hash). Its window's picture is generated: change `scripts/dmg/background.svg`
+  and run `scripts/dmg/background.sh`.
 - `crates/ottospace/assets/ottospace.icns` is generated: change `assets/icon.svg` (and `icon-small.svg`, the 16 and 32 pixel sizes) and run `scripts/icon.sh`, do not edit it.
 
 ## Docs

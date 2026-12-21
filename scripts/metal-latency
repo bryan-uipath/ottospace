@@ -1,0 +1,59 @@
+#!/usr/bin/env python3
+"""Compare sparse Metal updates on macOS 14+. Pass --csv for raw timestamps in seconds."""
+import argparse
+import csv
+from pathlib import Path
+import runpy
+import subprocess
+import tempfile
+
+pct = runpy.run_path(str(Path(__file__).with_name("chat-latency")))["pct"]
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--csv", type=Path)
+parser.add_argument("--reverse", action="store_true", help="run modes in reverse order")
+parser.add_argument("--compare-sync", action="store_true",
+                    help="compare immediate draws with display sync on and off")
+args = parser.parse_args()
+
+
+def report(mode, rows):
+    samples = [r for r in rows if r[0] > 4]
+    shown = [r for r in samples if r[6] > 0]
+    if not shown:
+        raise SystemExit(f"{mode}: no visible samples")
+
+    def duration(start, end):
+        values = [1000 * (r[end] - r[start]) for r in shown]
+        return f"{pct(values, .5):5.2f}/{pct(values, .95):5.2f}"
+
+    late = sum(r[4] >= r[7] for r in samples)
+    missed = sum(r[6] > r[8] + .001 for r in shown)
+    deadlines = f"{late:4} {missed:5}" if mode.isdigit() else "   -     -"
+    print(f"{mode:8} {len(shown):4}/{len(samples)}  {duration(1, 6)}  {duration(5, 6)}  "
+          f"{duration(1, 2)}  {deadlines}", flush=True)
+
+
+with tempfile.TemporaryDirectory() as work:
+    binary = Path(work) / "probe"
+    subprocess.run(["xcrun", "clang", "-fobjc-arc", "-O2", "-Wall", "-mmacosx-version-min=14",
+                    "-framework", "AppKit", "-framework", "Metal", "-framework", "QuartzCore",
+                    str(Path(__file__).with_suffix(".m")), "-o", binary], check=True)
+    if args.csv:
+        output_file = args.csv.open("x")
+        writer = csv.writer(output_file)
+        writer.writerow("mode index input callback submit present gpu shown deadline target".split())
+    print("mode     shown    input→shown  GPU→shown    input→draw   late  miss  (p50/p95 ms)")
+    modes = ("synced", "unsynced") if args.compare_sync else ("direct", "display", "1", "2")
+    for mode in reversed(modes) if args.reverse else modes:
+        try:
+            result = subprocess.run([binary, mode], stdout=subprocess.PIPE, timeout=25)
+            output, status = result.stdout, result.returncode
+        except subprocess.TimeoutExpired as error:
+            output, status = error.stdout or b"", "timeout"
+        rows = [list(map(float, line.split(b","))) for line in output.splitlines() if line.count(b",") == 8]
+        if args.csv:
+            writer.writerows([[mode, *r] for r in rows])
+            output_file.flush()
+        if status or len(rows) != 68:
+            raise SystemExit(f"{mode} stopped after {len(rows)} submissions ({status})")
+        report(mode, rows)

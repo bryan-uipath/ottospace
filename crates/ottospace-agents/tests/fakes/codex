@@ -12,6 +12,7 @@ while IFS= read -r line; do
     *'"method":"turn/start"'*) turn=$((turn + 1)); replay "turn$turn.jsonl" ;;
     *'"decision":"accept"'*) replay turn1-accepted.jsonl ;;
     *'"method":"turn/interrupt"'*) replay turn2-interrupted.jsonl ;;
+    *'"method":"turn/steer"'*) [ -f "$FAKE_FIXTURES/steer.jsonl" ] && replay steer.jsonl ;;
   esac
 done
 echo "fake codex: stdin closed" >&2

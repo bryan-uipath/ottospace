@@ -3,7 +3,6 @@
 //! read (`ViewerRead`) and drew (`ViewerScrolled`); never its text. See `docs/ai/file-viewer.md`.
 
 use super::{Effect, Kind, Mode, Model, PaneId};
-use crate::features::Feature;
 use crate::layout::Axis;
 use crate::viewer::{self, Lines, Read, RoutineTabs, Shows, Viewer};
 use crate::vim::{self, Press};
@@ -42,10 +41,8 @@ impl Model {
                 // A diff's hunk steps: `]c`, `[c`; a review's file steps, `]f`, `[f`.
                 || (view.diff && (matches!(key, "]" | "[") || (matches!(key, "c" | "f") && view.bracket.is_some())))
                 // Comments': `V`, a selection's keys, `]n`, `[n`.
-                || self.viewer_comment_takes(view, key)
-                || (self.features.on(Feature::DiffComments)
-                    && view.selectable()
-                    && (matches!(key, "]" | "[") || (key == "n" && view.bracket.is_some())))
+                || Self::viewer_comment_takes(view, key)
+                || (view.selectable() && (matches!(key, "]" | "[") || (key == "n" && view.bracket.is_some())))
         })
     }
 
@@ -99,6 +96,8 @@ impl Model {
     /// `from` (an empty `from` shows it). A reused viewer, or one opened to be, leaves the
     /// keyboard where it was: the next file `from` names goes there too. At lines (`at`), a
     /// viewer of the file in `from`'s tab moves to them and marks them, focused unless `reuse`.
+    /// `tab`: a new viewer is a pane tab where `tab_target` says, if anywhere.
+    #[allow(clippy::too_many_arguments)] // `OpenFile`'s fields, as given.
     pub(super) fn open_file(
         &mut self,
         path: String,
@@ -106,6 +105,7 @@ impl Model {
         beside: Option<PaneId>,
         reuse: bool,
         at: Option<Lines>,
+        tab: bool,
         effects: &mut Vec<Effect>,
     ) {
         // The user's is said on the bar; a client's request is answered by the shell (`control`).
@@ -137,7 +137,10 @@ impl Model {
             }
             return;
         }
-        if let Some(id) = from.filter(|_| reuse).and_then(|from| self.reusable(from)) {
+        // With `reuse`, a viewer named `beside` takes the file itself: e.g. a proof viewer that
+        // filled an empty tab, so has no opener to be found by.
+        let named = beside.filter(|id| reuse && self.viewers.get(id).is_some_and(|view| !view.diff));
+        if let Some(id) = named.or_else(|| from.filter(|_| reuse).and_then(|from| self.reusable(from))) {
             // A diff of the file is not the file: it shows the file instead.
             let diff = self.viewers.get(&id).is_some_and(|view| view.diff);
             let same = !diff && self.pane(id).is_some_and(|pane| pane.kind == Kind::File { path: path.clone() });
@@ -147,10 +150,17 @@ impl Model {
                 }
                 // A mark of the file it showed stands for it no more.
                 self.marks.forget_pane(id);
-                self.viewers.insert(id, Viewer::at(&path, at, from));
+                let opener = if named == Some(id) { self.viewers.get(&id).and_then(|view| view.opener) } else { from };
+                self.viewers.insert(id, Viewer::at(&path, at, opener));
                 effects.push(Effect::ViewFile { pane: id });
             }
             return;
+        }
+        if let Some(to) = tab.then(|| self.tab_target(self.active, beside)).flatten() {
+            let id = self.open_tab(to, Kind::File { path: path.clone() }, effects);
+            self.viewers.insert(id, Viewer::at(&path, at, None));
+            effects.push(Effect::ViewFile { pane: id });
+            return self.focus(id, effects);
         }
         let id = self.open(Kind::File { path: path.clone() }, axis, from, effects);
         let opener = from.filter(|from| reuse && *from != id);
@@ -162,7 +172,8 @@ impl Model {
     }
 
     /// `OpenFile` of task `owner`'s agent: in its workspace (`owner_place`). Off screen, in its tab
-    /// behind: the tab on show and the keyboard stay.
+    /// behind: the tab on show and the keyboard stay. `tab`: as `open_file`'s, in that workspace.
+    #[allow(clippy::too_many_arguments)] // `OpenFile`'s fields, as given.
     pub(super) fn open_file_owned(
         &mut self,
         path: String,
@@ -170,26 +181,37 @@ impl Model {
         beside: Option<PaneId>,
         at: Option<Lines>,
         owner: crate::tasks::TaskId,
+        tab: bool,
         effects: &mut Vec<Effect>,
     ) {
         if !viewer::sound(&path) {
             return;
         }
-        let (tab, from) = match self.owner_place(owner, beside) {
+        let (place, from) = match self.owner_place(owner, beside) {
             None => return,
-            Some(super::spaces::Place::Shown(from)) => return self.open_file(path, axis, from, false, at, effects),
-            Some(super::spaces::Place::Behind(tab, from)) => (tab, from),
+            // Its place's pane is its conversation unless named: a tab joins a named pane or a file's.
+            Some(super::spaces::Place::Shown(from)) => {
+                return match tab.then(|| self.tab_target(self.active, beside.and(from))).flatten() {
+                    Some(to) => self.open_file(path, axis, Some(to), false, at, true, effects),
+                    None => self.open_file(path, axis, from, false, at, false, effects),
+                };
+            }
+            Some(super::spaces::Place::Behind(place, from)) => (place, from),
         };
         self.recent_files.retain(|seen| *seen != path);
         self.recent_files.insert(0, path.clone());
         self.recent_files.truncate(crate::goto::MOST_RECENT);
         let at = at.and_then(|at| Lines::new(at.first, at.last));
         // A viewer of the file in that tab moves to the lines: found from its focused pane if none is named.
-        let anchor = from.or(self.tabs[tab].focused);
+        let anchor = from.or(self.tabs[place].focused);
         if let Some((id, at)) = at.and_then(|at| Some((self.viewer_of(&path, anchor?)?, at))) {
             return self.mark_lines(id, &path, at, effects);
         }
-        let id = self.open_in_background(tab, Kind::File { path: path.clone() }, axis, from, true, effects);
+        let kind = Kind::File { path: path.clone() };
+        let id = match tab.then(|| self.tab_target(place, beside.and(from))).flatten() {
+            Some(to) => self.open_tab(to, kind, effects),
+            None => self.open_in_background(place, kind, axis, from, true, effects),
+        };
         self.viewers.insert(id, Viewer::at(&path, at, None));
         effects.push(Effect::ViewFile { pane: id });
     }
@@ -211,7 +233,7 @@ impl Model {
             return self.focus(id, effects);
         }
         let path = tabs.path().to_string();
-        self.open_file(path.clone(), Axis::Right, None, false, None, effects);
+        self.open_file(path.clone(), Axis::Right, None, false, None, false, effects);
         let opened = self.focused.filter(|id| self.pane(*id).is_some_and(|pane| pane.kind == Kind::File { path }));
         if let Some(view) = opened.and_then(|id| self.viewers.get_mut(&id)) {
             view.routine = Some(tabs);
@@ -311,7 +333,6 @@ impl Model {
     /// A key in the focused viewer: a count, a move (`10j`, `3G`), a diff's `]c` or `[c`, or ⌃G.
     pub(super) fn viewer_key(&mut self, key: &str, effects: &mut Vec<Effect>) {
         let Some(id) = self.keyboard_viewer() else { return };
-        let comments = self.features.on(Feature::DiffComments);
         let Some(view) = self.viewers.get_mut(&id) else { return };
         // A routine's viewer: Tab, its other tab.
         if key == "tab" && view.routine.is_some() {
@@ -319,14 +340,14 @@ impl Model {
         }
         // `d` waits for `c` alone: any other key drops it.
         view.delete &= key == "c";
-        if view.diff || (comments && view.selectable()) {
+        if view.diff || view.selectable() {
             match (view.bracket.take(), key) {
                 (None, "]" | "[") => {
                     (view.bracket, view.pending) = (Some(key == "]"), vim::Keys::default());
                     return;
                 }
                 // The next or previous comment, selected.
-                (Some(forward), "n") if comments => {
+                (Some(forward), "n") => {
                     effects.extend(self.comment_step(id, forward));
                     return;
                 }
@@ -369,7 +390,7 @@ impl Model {
                 _ => {}
             }
         }
-        if comments && let Some(more) = self.viewer_comment_key(id, key) {
+        if let Some(more) = self.viewer_comment_key(id, key) {
             effects.extend(more);
             return;
         }
@@ -518,7 +539,15 @@ mod tests {
     const DOC: &str = "/w/app/README.md";
 
     fn open(m: &mut Model, path: &str, beside: Option<PaneId>, reuse: bool) -> Vec<Effect> {
-        m.update(Action::OpenFile { path: path.into(), axis: Axis::Right, beside, reuse, at: None, owner: None })
+        m.update(Action::OpenFile {
+            path: path.into(),
+            axis: Axis::Right,
+            beside,
+            reuse,
+            at: None,
+            owner: None,
+            tab: false,
+        })
     }
 
     fn file(m: &Model, pane: PaneId) -> Option<String> {
@@ -616,7 +645,7 @@ mod tests {
 
     fn open_at(m: &mut Model, path: &str, beside: Option<PaneId>, reuse: bool, at: (u32, u32)) -> Vec<Effect> {
         let at = Some(Lines { first: at.0, last: at.1 });
-        m.update(Action::OpenFile { path: path.into(), axis: Axis::Right, beside, reuse, at, owner: None })
+        m.update(Action::OpenFile { path: path.into(), axis: Axis::Right, beside, reuse, at, owner: None, tab: false })
     }
 
     fn marked(m: &Model, pane: PaneId) -> Option<(u32, u32)> {
@@ -834,6 +863,7 @@ mod tests {
             reuse: false,
             at: Lines::new(40, 40),
             owner: None,
+            tab: false,
         });
         assert_eq!((m.panes.len(), m.viewer(id).map(|v| (v.diff, v.marked))), (panes + 1, Some((true, None))));
         // A diff view is kept as its file at the top.

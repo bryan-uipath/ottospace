@@ -26,7 +26,8 @@ always translated; a spoken "send" is held off. Not built.
 **Right Option** (⌥ right of the space bar, key code 61), held alone. Read by a local
 `flagsChanged` monitor in ottospace's window, by key code: ⌘⌘'s monitor (`ottospace-mac`'s
 `modifiers.rs`) is global, for other apps, and folds both Options and ⇧ into one `others`, so it
-cannot tell right ⌥ alone.
+cannot tell right ⌥ alone. The local monitor also hands ⌘'s changes to `modifiers`, so ⌘⌘ (say
+anything, `ask`: dictation into Ask, `Target::Ask`) is heard in ottospace's own window too.
 
 | Gesture | Means |
 |---|---|

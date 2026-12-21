@@ -9,6 +9,12 @@ use crate::marks::{self, MAX_NAME, MarkInput};
 use crate::tasks::TaskId;
 
 impl Model {
+    /// Task rows' hover cards and buttons, off while a row menu or a task's name field is open:
+    /// a card drawn below the pointer would cover them.
+    pub fn task_hover(&self) -> bool {
+        self.row_menu.is_none() && !matches!(self.mark_input, Some(MarkInput::Task { .. }))
+    }
+
     /// Starts typing task `id`'s name in its row, as drawn, all selected.
     pub(crate) fn task_rename_edit(&mut self, id: TaskId) {
         let named = self.features.on(Feature::TaskNames);
@@ -122,6 +128,19 @@ mod tests {
             rename(&mut m, title);
             assert_eq!(shown(&m, false), title);
         }
+    }
+
+    /// An agent's rename (`task_rename`, e.g. said by voice): named at once, no field opened;
+    /// cleaned as typed; empty, the title again.
+    #[test]
+    fn an_agents_rename_names_the_task_at_once() {
+        let mut m = model(LONG);
+        m.update(Action::TaskName { id: 1, name: " Snooze\nfocus ".into() }.sent_by(Origin::Socket));
+        assert_eq!((shown(&m, false), m.field().is_none()), ("Snoozefocus".into(), true));
+        m.update(Action::TaskName { id: 1, name: "x".repeat(99) }.sent_by(Origin::Socket));
+        assert_eq!(shown(&m, false).chars().count(), crate::marks::MAX_NAME);
+        m.update(Action::TaskName { id: 1, name: String::new() }.sent_by(Origin::Socket));
+        assert_eq!((shown(&m, true), m.tasks.get(1).map(|t| t.renamed)), (LONG.into(), Some(true)));
     }
 
     #[test]

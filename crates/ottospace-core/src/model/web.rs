@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use super::{Effect, Kind, Model, PaneId};
 use crate::edit::{Edit, Field};
 use crate::marks::MarkInput;
+use crate::tasks::TaskId;
 
 /// Why a client's address, step or field key is refused: a page goes where the user says.
 pub(crate) const USERS_ALONE: &str = "only the user takes a web page somewhere";
@@ -342,6 +343,70 @@ impl Model {
         }
     }
 
+    /// Whether task `task`'s agent may open a page in profile `profile` (none: `default`): the flag on,
+    /// a profile there (`default`, listed, or an open pane's) and not at `off`, and fewer than
+    /// `OPENED_MOST` of its own open. The profile as a pane keeps it (none: the default).
+    pub fn web_open_check(&self, task: TaskId, profile: Option<&str>) -> Result<Option<String>, String> {
+        use crate::agent_mode::{DEFAULT_PROFILE, Level, NO_SUCH_PROFILE, OPENED_MOST};
+        if !self.features.on(crate::features::Feature::WebDevtools) {
+            return Err(crate::features::Feature::WebDevtools.off().into());
+        }
+        let name = match profile.map(str::trim) {
+            None => DEFAULT_PROFILE.to_string(),
+            Some(typed) if typed.eq_ignore_ascii_case(DEFAULT_PROFILE) => DEFAULT_PROFILE.to_string(),
+            Some(typed) => profile_name(typed).ok_or(NO_SUCH_PROFILE)?,
+        };
+        let there = name == DEFAULT_PROFILE
+            || self.agent.profiles.contains_key(&name)
+            || self.panes.iter().any(|pane| self.profile_of(pane.id).as_deref() == Some(name.as_str()));
+        if !there || self.profile_rule(&name).0 == Level::Off {
+            return Err(NO_SUCH_PROFILE.into());
+        }
+        if self.agent.opened.values().filter(|by| **by == task).count() >= OPENED_MOST {
+            return Err(format!("your task has {OPENED_MOST} pages open by web_open: close one first"));
+        }
+        Ok((name != DEFAULT_PROFILE).then_some(name))
+    }
+
+    /// `WebOpen`: the page in a pane of the task's workspace: on show, a split beside its
+    /// conversation (as `open_file`'s), the keyboard where it was; else in its tab behind. Checked
+    /// again: a rule changed since the shell asked stops it.
+    pub(crate) fn web_open(&mut self, task: TaskId, url: String, profile: Option<String>, effects: &mut Vec<Effect>) {
+        // The user opens pages with their own keys and clicks: this is an agent's.
+        if self.by_user {
+            return;
+        }
+        let Ok(profile) = self.web_open_check(task, profile.as_deref()) else { return };
+        if web_url(&url).is_none() {
+            return;
+        }
+        let kind = Kind::Web { url, profile };
+        let right = crate::layout::Axis::Right;
+        let id = match self.owner_place(task, None) {
+            None => return,
+            Some(super::spaces::Place::Behind(at, from)) => {
+                self.open_in_background(at, kind, right, from, false, effects)
+            }
+            // On show: a split beside its conversation, as `open_file`'s; the keyboard stays where it was.
+            // Not `open`: it would take the keyboard, end a mode or fill an empty pane.
+            // A first pane no one's keys are in would take them: in a tab behind instead.
+            Some(super::spaces::Place::Shown(None)) if self.focused.is_none() && self.keys_to_pane() => {
+                let at = self.push_tab_behind(self.task_space(task));
+                self.open_in_background(at, kind, right, None, false, effects)
+            }
+            Some(super::spaces::Place::Shown(from)) => {
+                let was = self.focused;
+                // Beside its conversation, else the focused pane (as `open_page`): never the whole tab.
+                let id = self.add(kind, from.or(was), right);
+                // A tab's first pane must be focused; the conversation keeps the keyboard (`talk.keys`).
+                self.focused = was.or(Some(id));
+                effects.push(Effect::Opened(id));
+                id
+            }
+        };
+        self.agent.opened.insert(id, task);
+    }
+
     /// The user's choice of web pane `pane`'s profile (none: the default); a name only as
     /// `profile_name` keeps it. Its page opens again in that profile (the shell's).
     pub(crate) fn web_profile(&mut self, pane: PaneId, chosen: Option<String>) {
@@ -399,23 +464,28 @@ impl Model {
         path: String,
         beside: Option<PaneId>,
         owner: Option<crate::tasks::TaskId>,
+        tab: bool,
         effects: &mut Vec<Effect>,
     ) {
         if !crate::viewer::sound(&path) {
             return;
         }
         let Some(url) = address(&path) else { return };
+        let kind = Kind::Web { url, profile: None };
         let reload = |pane| Effect::WebGo { pane, step: WebStep::Reload };
+        let named = beside;
         // An owner's: where its workspace takes it, and a pane there showing it already reloads.
         let beside = match owner.map(|owner| self.owner_place(owner, beside)) {
             Some(None) => return,
-            Some(Some(super::spaces::Place::Behind(tab, from))) => {
-                let showing = self.with_stacked(self.leaves_of(tab)).into_iter().find(|id| self.shows_file(*id, &path));
+            Some(Some(super::spaces::Place::Behind(at, from))) => {
+                let showing = self.with_stacked(self.leaves_of(at)).into_iter().find(|id| self.shows_file(*id, &path));
                 if let Some(id) = showing {
                     return effects.push(reload(id));
                 }
-                let kind = Kind::Web { url, profile: None };
-                self.open_in_background(tab, kind, crate::layout::Axis::Right, from, true, effects);
+                match tab.then(|| self.tab_target(at, named.and(from))).flatten() {
+                    Some(to) => self.open_tab(to, kind, effects),
+                    None => self.open_in_background(at, kind, crate::layout::Axis::Right, from, true, effects),
+                };
                 return;
             }
             Some(Some(super::spaces::Place::Shown(from))) => {
@@ -425,14 +495,21 @@ impl Model {
                 }
                 from
             }
-            None if beside.is_some_and(|id| !self.shown_panes().contains(&id)) => return,
+            // A pane kept behind a pane tab stands for its stack's place.
+            None if beside.is_some_and(|id| !self.shown_panes().contains(&self.shown_of(id))) => return,
             None => match self.web_pane(|of| file_path(of).as_deref() == Some(path.as_str())) {
                 Some(id) => return effects.push(reload(id)),
                 None => beside,
             },
         };
+        // A tab joins the pane named, else a file's or page's: never an owner's conversation unnamed.
+        let named = if owner.is_some() { named.and(beside) } else { beside };
+        if let Some(to) = tab.then(|| self.tab_target(self.active, named)).flatten() {
+            self.open_tab(to, kind, effects);
+            return;
+        }
         let keyboard = self.focused;
-        let id = self.add(Kind::Web { url, profile: None }, beside.or(keyboard), crate::layout::Axis::Right);
+        let id = self.add(kind, beside.or(keyboard), crate::layout::Axis::Right);
         self.focused = keyboard.or(Some(id));
         effects.push(Effect::Opened(id));
     }
@@ -817,7 +894,7 @@ mod tests {
         let mut m = Model::default();
         m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
         let typing = m.focused;
-        let open = Action::OpenPage { path: "/tmp/brief/index.html".into(), beside: None, owner: None };
+        let open = Action::OpenPage { path: "/tmp/brief/index.html".into(), beside: None, owner: None, tab: false };
         assert_eq!(m.refusal(&open, Origin::Socket), None);
         m.update(open.clone().sent_by(Origin::Socket));
         // A plain web pane, its address the file's full path.
@@ -830,7 +907,7 @@ mod tests {
         assert_eq!(m.update(open.sent_by(Origin::Socket)), [Effect::WebGo { pane: id, step: WebStep::Reload }]);
         assert_eq!(m.panes.iter().filter(|p| p.kind == web).count(), 1);
         // Chromium's address for it, escaped, at an anchor: still the one pane, reloaded.
-        let cafe = Action::OpenPage { path: "/tmp/brief/café.html".into(), beside: None, owner: None };
+        let cafe = Action::OpenPage { path: "/tmp/brief/café.html".into(), beside: None, owner: None, tab: false };
         m.update(cafe.clone().sent_by(Origin::Socket));
         let at = m.panes.iter().find(|p| matches!(&p.kind, Kind::Web { url, .. } if url.contains("caf"))).map(|p| p.id);
         let at = at.expect("its web pane");
@@ -840,11 +917,18 @@ mod tests {
         let hidden = m.focused;
         m.update(Action::NewTab);
         let panes = m.panes.len();
-        m.update(Action::OpenPage { path: "index.html".into(), beside: None, owner: None }.sent_by(Origin::Socket));
         m.update(
-            Action::OpenPage { path: "/tmp/b.html".into(), beside: Some(99), owner: None }.sent_by(Origin::Socket),
+            Action::OpenPage { path: "index.html".into(), beside: None, owner: None, tab: false }
+                .sent_by(Origin::Socket),
         );
-        m.update(Action::OpenPage { path: "/tmp/b.html".into(), beside: hidden, owner: None }.sent_by(Origin::Socket));
+        m.update(
+            Action::OpenPage { path: "/tmp/b.html".into(), beside: Some(99), owner: None, tab: false }
+                .sent_by(Origin::Socket),
+        );
+        m.update(
+            Action::OpenPage { path: "/tmp/b.html".into(), beside: hidden, owner: None, tab: false }
+                .sent_by(Origin::Socket),
+        );
         assert_eq!(m.panes.len(), panes);
     }
 

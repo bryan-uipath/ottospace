@@ -1,4 +1,4 @@
-//! The Skills section in the shell (`skills` flag): the user's home and the workspace's folder
+//! The Skills section in the shell: the user's home and the workspace's folder
 //! read on a thread of its own while the section is open (`ottospace_routines::skills`), and its
 //! rows drawn under a heading per scope, then per runner. Read-only: a row opens its `SKILL.md` in a viewer.
 
@@ -6,12 +6,11 @@ use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use gpui::{AnyView, Context, IntoElement, ParentElement, Styled, div, prelude::*, px, rgb, svg};
-use ottospace_core::features::Feature;
 use ottospace_core::skills::{Group, Scope, Skill};
 use ottospace_core::{Action, Axis, Origin, Section, projects, theme};
 use ottospace_routines::skills::Globals;
 
-use crate::{Mark, Tooltip, Workspace, config, cut_text, mark, now_ms, rect, row_meta, sidebar_row, ui, well};
+use crate::{Mark, Tooltip, Workspace, config, cut_text, now_ms, rect, row_meta, sidebar_row, ui, well};
 
 /// What to read: the global folders, and the workspace's folder.
 type Ask = (Globals, Option<PathBuf>);
@@ -97,7 +96,7 @@ impl Workspace {
             let hint = "No skills yet: each folder with a SKILL.md in ~/.claude/skills, ~/.codex/skills or ~/.agents/skills is one.";
             div().px_2().text_xs().text_color(rgb(theme::MUTED)).child(hint)
         });
-        let home = config::user_home();
+        let home = std::rc::Rc::new(config::user_home());
         let (mut children, mut rows) = (Vec::new(), Vec::new());
         // `listed`: a row's place among list mode's rows, headings and unfolded skills.
         let mut listed = 0;
@@ -117,37 +116,39 @@ impl Workspace {
                 let count = skills.iter().filter(|s| (s.scope, s.runner) == (skill.scope, skill.runner)).count();
                 rows.push(runner_heading(skill.runner, count).into_any_element());
             }
-            let row = sidebar_row(("skill", at), self.model.list == Some(listed));
+            let home = home.clone();
+            rows.push(self.virtual_row(Some(listed), Some(Mark::Skill(at)), crate::ROW, cx, move |this, cx| {
+                let skill = &this.model.skills.listed[at];
+                let row = sidebar_row(("skill", at), this.model.list == Some(listed));
+                let name = match skill.why {
+                    Some(_) => cut_text(skill.name.clone()).flex_1().text_color(rgb(theme::ERROR)),
+                    None => cut_text(skill.name.clone()).flex_1(),
+                };
+                let link = skill.source.as_ref().map(|_| {
+                    let icon = "icons/codicons/file-symlink-file.svg";
+                    svg().path(icon).flex_none().size(px(theme::ICON_SM)).text_color(rgb(theme::MUTED))
+                });
+                let meta = skill.why.as_ref().map(|_| row_meta("can't read"));
+                let (file, tip) = (skill.file.clone(), tip(skill, &home));
+                row.when(skill.source.is_some(), |row| row.opacity(0.55))
+                    .child(name)
+                    .children(link)
+                    .children(meta)
+                    .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone().into()))))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        let open = Action::OpenFile {
+                            path: file.clone(),
+                            axis: Axis::Right,
+                            beside: None,
+                            reuse: false,
+                            at: None,
+                            owner: None,
+                            tab: false,
+                        };
+                        this.dispatch(open, this.input, window, cx);
+                    }))
+            }));
             listed += 1;
-            let name = match skill.why {
-                Some(_) => cut_text(skill.name.clone()).flex_1().text_color(rgb(theme::ERROR)),
-                None => cut_text(skill.name.clone()).flex_1(),
-            };
-            let link = skill.source.as_ref().map(|_| {
-                let icon = "icons/codicons/file-symlink-file.svg";
-                svg().path(icon).flex_none().size(px(theme::ICON_SM)).text_color(rgb(theme::MUTED))
-            });
-            let meta = skill.why.as_ref().map(|_| row_meta("can't read"));
-            let (file, tip) = (skill.file.clone(), tip(skill, &home));
-            let row = row
-                .when(skill.source.is_some(), |row| row.opacity(0.55))
-                .child(name)
-                .children(link)
-                .children(meta)
-                .child(mark(&self.marks, Mark::Skill(at)))
-                .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone().into()))))
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    let open = Action::OpenFile {
-                        path: file.clone(),
-                        axis: Axis::Right,
-                        beside: None,
-                        reuse: false,
-                        at: None,
-                        owner: None,
-                    };
-                    this.dispatch(open, this.input, window, cx);
-                }));
-            rows.push(row.into_any_element());
         }
         children.extend(well(rows, 0.));
         let list = div().id("skills").flex_1().flex().flex_col().p_2().overflow_y_scroll();
@@ -197,7 +198,7 @@ impl Workspace {
             row["row"] = serde_json::json!(marks.get(&Mark::Skill(at)).copied().map(rect));
             row
         };
-        let on = self.on(Feature::Skills) && self.model.skills.on;
+        let on = self.model.skills.on;
         let rows: Vec<serde_json::Value> =
             self.model.skills.rows().into_iter().enumerate().filter(|_| on).map(row).collect();
         let workspace = on && self.model.skills.dir.is_some();

@@ -124,6 +124,8 @@ pub(crate) struct Sent {
     copy: Option<u64>,
     /// The pasted images on show whose thumbnails were looked for, by id: true, sent.
     thumbs: HashMap<String, bool>,
+    /// The shelf's pictures looked for, by task and piece. Kept: a piece never changes.
+    proof_thumbs: std::collections::HashSet<(ottospace_core::tasks::TaskId, u32)>,
     /// The parts of that copy heard so far (`Ask::Copied`), in order.
     copying: Vec<String>,
     /// How many parts that copy's first said it has.
@@ -288,6 +290,33 @@ fn new_thumbs(thumbs: &mut HashMap<String, bool>, images: &[ottospace_core::task
         thumbs.insert(image.id().to_string(), thumb.is_some());
         if let Some(thumb) = thumb {
             new.insert(image.id().to_string(), json!(thumb));
+        }
+    }
+    (!new.is_empty()).then_some(Value::Object(new))
+}
+
+/// The shelf's pictures (a screenshot, a pair's two) not sent yet, each a `data:` URL by
+/// `<task>:<n>`; one not a picture, or past `MAX_PICTURE`, is drawn as its glyph. None: nothing new.
+fn new_proof_thumbs(
+    sent: &mut std::collections::HashSet<(ottospace_core::tasks::TaskId, u32)>,
+    model: &ottospace_core::Model,
+    task: ottospace_core::tasks::TaskId,
+    pictures: Vec<u32>,
+) -> Option<Value> {
+    let mut new = serde_json::Map::new();
+    for n in pictures {
+        if !sent.insert((task, n)) {
+            continue;
+        }
+        // Its bytes say what it is, as a paste's do: a name is no proof.
+        let thumb = crate::evidence::kept_copy(model, task, n).and_then(|file| {
+            (std::fs::metadata(&file).ok()?.len() <= MAX_PICTURE as u64).then_some(())?;
+            let bytes = std::fs::read(&file).ok()?;
+            let media = crate::conversation::fitting(&bytes, MAX_PICTURE as u64)?;
+            Some(data_url(media.mime(), &bytes))
+        });
+        if let Some(thumb) = thumb {
+            new.insert(format!("{task}:{n}"), json!(thumb));
         }
     }
     (!new.is_empty()).then_some(Value::Object(new))
@@ -819,10 +848,13 @@ impl Workspace {
         // As the native row (`chat_summary`): only while no turn runs, the queue's slot.
         let briefed = self.on(Feature::TaskSummaries) && t.turn.is_none() && t.items().next().is_some();
         let brief = task.filter(|_| briefed).and_then(|id| chat_page::brief(&self.model, id));
+        let handoff = task.and_then(|id| chat_page::handoff(&self.model, id));
         let line = self.agent_line(subject);
         let fact = |name: &str| line.facts.iter().find(|(of, _)| *of == name).map(|(_, value)| value.clone());
         let mode = fact("Mode").and_then(|mode| ottospace_core::talk::unasked(&mode)).map(str::to_string);
-        let offer = self.model.restart_offered(subject).then_some(chat_page::Offer { restart: true });
+        let (restart, unset) = (self.model.restart_offered(subject), self.model.restart_unset(subject));
+        let (resume, resuming) = (self.model.resume_offered(subject), self.model.resuming(subject));
+        let offer = (restart || unset).then_some(chat_page::Offer { restart, unset, resume, resuming });
         let unread = (t.unread_lines() > 0).then(|| {
             let kinds: Vec<String> =
                 t.unread.iter().map(|(kind, n)| format!("{} × {n}", ottospace_core::transcript::clean(kind))).collect();
@@ -845,12 +877,20 @@ impl Workspace {
             chips,
             queue: chat_page::queue(&self.model, chat),
             brief,
+            handoff,
             images: chat.images.iter().map(|image| image.id().to_string()).collect(),
             model: fact("Model").map(|on| self.model.model_chip(subject, &on)),
             switch: !self.model.talk_models(subject).is_empty(),
             mode,
             bypass: line.bypass,
             mic: self.dictate_mic_state(crate::dictate::Spot::Reply),
+            comment: self.composer_comments(subject),
+            comments: chat
+                .images
+                .iter()
+                .filter(|image| image.is_comment())
+                .map(|image| image.id().to_string())
+                .collect(),
             start: start.map(str::to_string),
             offer: offer.filter(|_| chat.drilled().is_none()),
             unread,
@@ -913,6 +953,7 @@ impl Workspace {
         let read = all.filter(|thumb| matches!(thumb, crate::conversation::Thumb::Ready(_)));
         (
             t.dropped,
+            t.said,
             turn,
             verb,
             still,
@@ -921,6 +962,12 @@ impl Workspace {
             foot,
         )
             .hash(&mut hasher);
+        // A proof row says where its piece is now: a new piece, or a check, draws it again.
+        if let Some(task) = subject.task() {
+            let kept: Vec<u32> = self.model.evidence.of(task).map(|p| p.n).collect();
+            let statuses = self.model.evidence.statuses(task).map(|pieces| format!("{pieces:?}"));
+            (kept, statuses).hash(&mut hasher);
+        }
         Some(hasher.finish())
     }
 
@@ -931,6 +978,9 @@ impl Workspace {
             self.chat_talk_follows();
         }
         let still = self.working_still(subject);
+        // Quiet the drawer's spinner and shimmer without hiding running calls' elapsed times.
+        let quiet =
+            host == ChatHost::Talk && (self.model.compose.is_some() || self.model.keyboard_terminal().is_some());
         let foot = self.chat_page_foot(subject);
         let foot_json = serde_json::to_value(&foot).unwrap_or(Value::Null);
         let foot_text = foot_json.to_string();
@@ -949,7 +999,7 @@ impl Workspace {
         let menu_json = serde_json::to_value(&menu).unwrap_or(Value::Null);
         let card_text = format!("{card_json}{ask_json}{menu_json}");
         let clear = self.chat_clear(host, subject);
-        let signature = self.signature(subject, still, &format!("{foot_text}{head_text}{card_text}{clear}"));
+        let signature = self.signature(subject, still, &format!("{foot_text}{head_text}{card_text}{clear}{quiet}"));
         let rows_signature = self.signature(subject, still, "");
         let Some(mut sent) = self.sent_at(host) else { return };
         if !sent.ready || signature.is_none() || sent.signature == signature {
@@ -976,7 +1026,18 @@ impl Workspace {
         // Rows unchanged (a key): the last push's, kept.
         let rows = match sent.view.take() {
             Some(last) if !reset && sent.rows_signature == rows_signature => last.rows,
-            _ => chat_page::rows(transcript, &seen),
+            _ => {
+                let mut rows = chat_page::rows(transcript, &seen);
+                // Each `task_evidence` call's piece: its row draws as proof.
+                let proofs = subject.task().map(|task| chat_page::proof_rows(&self.model, task, transcript));
+                for row in &mut rows {
+                    if let Row::Call(call) = row {
+                        let proof = proofs.iter().flatten().find(|(id, _)| *id == call.id);
+                        call.proof = proof.map(|(_, proof)| proof.clone());
+                    }
+                }
+                rows
+            }
         };
         let mut view = chat_page::around(transcript, &seen, rows);
         view.foot = foot;
@@ -1030,7 +1091,8 @@ impl Workspace {
             "order": order,
             "rows": changed,
             "working": view.working,
-            "still": view.still,
+            "said": view.said,
+            "still": view.still || quiet,
             "clear": clear,
             "calm": crate::dial::calm(),
             "dropped": view.dropped,
@@ -1045,6 +1107,20 @@ impl Workspace {
         };
         if let Some(thumbs) = new_thumbs(&mut sent.thumbs, images) {
             patch["thumbs"] = thumbs;
+        }
+        // The shelf's pictures and the proof rows'.
+        let screenshot = ottospace_core::evidence::Kind::Screenshot;
+        let shelf = view.foot.as_ref().and_then(|foot| foot.brief.as_ref()).and_then(|b| b.shelf.as_ref());
+        let tiles = shelf.into_iter().flat_map(|shelf| &shelf.tiles).filter(|t| t.kind == screenshot);
+        let mut pictures: Vec<u32> = tiles.flat_map(|t| t.before.into_iter().chain([t.n])).collect();
+        pictures.extend(view.rows.iter().filter_map(|row| match row {
+            Row::Call(call) => call.proof.as_ref().filter(|p| p.kind == screenshot).map(|p| p.n),
+            _ => None,
+        }));
+        if let Some(task) = subject.task()
+            && let Some(thumbs) = new_proof_thumbs(&mut sent.proof_thumbs, &self.model, task, pictures)
+        {
+            patch["proof_thumbs"] = thumbs;
         }
         if sent.head != head_text {
             patch["head"] = head_json;
@@ -1524,7 +1600,13 @@ impl Workspace {
                 self.toggle_group(subject, id, cx);
                 crate::chat_trace::mark("toggled", || json!({}));
             }
-            Ask::Row(id) => self.toggle_row(subject, id, cx),
+            // A proof row's click opens its piece beside.
+            Ask::Row(id) => match self.proof_row(subject, id) {
+                Some(row) => {
+                    self.dispatch(Action::EvidenceOpen { task: row.task, n: row.n }, self.input, window, cx);
+                }
+                None => self.toggle_row(subject, id, cx),
+            },
             Ask::Link { id, n, rev, cmd } => {
                 let Some(sent) = self.sent_at(host) else { return };
                 let drawn = sent.links.iter().rev().find(|(at, _)| *at == rev).map(|(_, links)| links);
@@ -1552,10 +1634,27 @@ impl Workspace {
                     self.dispatch(Action::Brief { id, does }, Origin::User, window, cx);
                 }
             }
+            Ask::Handoff => {
+                if let Some(id) = task {
+                    self.dispatch(Action::HandoffFold { id }, Origin::User, window, cx);
+                }
+            }
+            Ask::HandoffContinue => {
+                if let Some(id) = task {
+                    self.dispatch(Action::HandoffContinue { id }, Origin::User, window, cx);
+                }
+            }
             Ask::Mic => self.dictate_toggle(window, cx),
+            Ask::Comment => self.error = self.comment_start(Origin::User, true, window, cx).err(),
             Ask::Model => self.open_row_menu(MenuOf::Model(subject.clone()), false, window, cx),
             Ask::Start => drop(self.dispatch(Action::TalkStart, Origin::User, window, cx)),
             Ask::Offer("offer-restart") => drop(self.dispatch(Action::TalkRestart, Origin::User, window, cx)),
+            Ask::Offer("offer-resume") => {
+                drop(self.dispatch(Action::TalkResume { on: true }, Origin::User, window, cx))
+            }
+            Ask::Offer("offer-resume-cancel") => {
+                drop(self.dispatch(Action::TalkResume { on: false }, Origin::User, window, cx))
+            }
             Ask::Offer(_) => {}
             Ask::Keys => drop(self.dispatch(Action::TalkKeys { on: true }, Origin::User, window, cx)),
             Ask::ImageRemove(id) => drop(self.dispatch(Action::ImageRemove { id }, Origin::User, window, cx)),
@@ -1696,14 +1795,14 @@ impl Workspace {
             Ask::Menu(n) => self.row_menu_choose(Some(n), window, cx),
             // The new-task box's (`task_box`): a conversation's view has none.
             Ask::Open | Ask::More(_) | Ask::Worktree | Ask::Tool(_) | Ask::Chip(_) => {}
+            Ask::Pr { browser } => {
+                if let Some(path) = self.chat_checkout(subject) {
+                    self.dispatch(Action::PrOpen { path, browser }, Origin::User, window, cx);
+                }
+            }
             Ask::Head(id) => match id.as_str() {
                 "talk-wide" => self.drawer_pull(window, cx),
                 "talk-close" => self.drawer_toggle(window, cx),
-                "talk-pr" => {
-                    if let Some(path) = self.chat_checkout(subject) {
-                        self.dispatch(Action::PrOpen { path }, Origin::User, window, cx);
-                    }
-                }
                 name => {
                     // A face, `+n` or a list row: the keyboard to the drawer first (Esc goes back), as natively.
                     if name == "faces-more" || name.starts_with("face:") || name.starts_with("switch:") {
@@ -1731,6 +1830,8 @@ pub(crate) fn snapshot(on: bool, sent: &Sent, origin: [f32; 2]) -> Value {
             "dividers": count(|row| matches!(row, Row::Notice { notice, .. } if divider(notice).is_some())),
             "resumed": count(|row| matches!(row, Row::Notice { notice: ottospace_core::transcript::Notice::Resumed { .. }, .. })),
             "working": view.working.is_some(),
+            // The idle line saying how long ago the last message came; never when.
+            "said": view.said.is_some(),
             // Answered cards' rows by verdict, a stale one apart; never what they asked.
             "allowed": count(|row| matches!(row, Row::Answer { verdict: chat_page::Verdict::Allowed, .. })),
             "denied": count(|row| matches!(row, Row::Answer { verdict: chat_page::Verdict::Denied, .. })),
@@ -1749,12 +1850,19 @@ pub(crate) fn snapshot(on: bool, sent: &Sent, origin: [f32; 2]) -> Value {
             "editing": foot.editing.is_some(),
             "queued": foot.queue.as_ref().map_or(0, |queue| queue.rows.len()),
             "send_now": foot.queue.as_ref().is_some_and(|queue| queue.now.is_some()),
-            "brief": foot.brief.as_ref().map(|brief| json!({ "state": brief.state, "open": brief.open, "needs": brief.needs })),
+            "brief": foot.brief.as_ref().map(|brief| json!({
+                "state": brief.state, "open": brief.open, "needs": brief.needs,
+                "shelf": brief.shelf.as_ref().map(crate::conversation::shelf_json),
+            })),
+            // Never its words: whose, how many it replaced, open.
+            "handoff": foot.handoff.as_ref().map(|h| json!({ "runner": h.runner, "replaced": h.replaced, "open": h.open, "next": h.next })),
             "ghost": foot.ghost,
             "unread": foot.unread.as_ref().map(|(n, _)| *n),
             "unread_open": foot.unread_open,
             "chips": foot.chips.len(),
             "mic": foot.mic,
+            "comment": foot.comment,
+            "comments": foot.comments.len(),
             "images": foot.images.len(),
             "thumbs": foot.images.iter().filter(|id| sent.thumbs.get(*id) == Some(&true)).count(),
         })

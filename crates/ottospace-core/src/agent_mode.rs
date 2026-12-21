@@ -1,5 +1,5 @@
 //! Agent mode on an app pane (`docs/ai/agent-mode.md`): every task may see a hosted window (See),
-//! and later press its controls (See and act: presses are stage (c), none yet). Each pane is at
+//! and press its controls or set a text field's value (See and act: `app_press`, `app_set`). Each pane is at
 //! the default unless the user picked its level; a task's agent asks with its pass, which the
 //! shell turns into a `Caller` before the core decides (`Model::app_access`).
 
@@ -16,8 +16,8 @@ pub const USERS_ALONE: &str = "only the user lets a task see an app";
 pub const SHELLS_ALONE: &str = "only ottospace records what a task did in an app";
 /// ⌘⌃V, the palette or a level with focus on no app pane.
 pub const FOCUS_APP: &str = "focus an app pane to set what its task may do there";
-/// What See and act grants in this build: what See does. Presses come in stage (c).
-pub const ACT_LATER: &str = "Pressing controls comes later: for now See and act only lets the task see";
+/// What See and act grants on an app's window.
+pub const ACT_APP: &str = "A task may also press its controls and set its text fields";
 /// A request with no pass: no task asked.
 pub const NO_PASS: &str =
     "only a task's agent reads an app pane: run it from the agent ottospace started for the task (its pass)";
@@ -31,8 +31,16 @@ pub const EVERY_MS: u64 = 1_000;
 pub const ACT_EVERY_MS: u64 = 300;
 /// Why an act is refused at See.
 pub const SEE_ONLY: &str = "it lets your task see it, not act on it";
-/// Why an act on an app pane is refused: only a web page is acted on yet.
-pub const APPS_SEEN_ONLY: &str = "an app pane is only read and looked at for now; acting is on web panes";
+/// Why a page's act (`web_click`, …) is refused on an app pane.
+pub const NOT_A_PAGE: &str = "an app pane is acted on with app_press and app_set; the web_ tools are for web panes";
+/// Why `app_press` or `app_set` is refused on a web pane.
+pub const NOT_AN_APP: &str = "a web pane is acted on with web_click, web_type, web_key, web_scroll and web_go";
+/// Most characters `app_set` writes at once.
+pub const MAX_SET: usize = 4000;
+/// Window buttons an agent never presses: close would give the window back, the rest move it.
+const WINDOW_BUTTONS: &[&str] = &["AXCloseButton", "AXMinimizeButton", "AXZoomButton", "AXFullScreenButton"];
+/// `web_wait` on an app pane.
+pub const WAITS_ON_PAGES: &str = "web_wait waits on a web pane's page; read an app pane with app_read";
 
 /// How much the task of a pane's workspace may do in it. Ordered: `Act` grants all `See` does.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -90,6 +98,16 @@ pub enum AppUse {
     Scroll,
     /// Sent to an address (`web_go`).
     Go,
+    /// At See and act, on an app's window: a control pressed (`app_press`).
+    Press,
+    /// A text field's value set (`app_set`).
+    Set,
+    /// Its console's errors and warnings read (`web_console`, `web_devtools` flag).
+    Console,
+    /// Waited until a node of its page shows or goes (`web_wait`, `web_devtools` flag).
+    Wait,
+    /// Opened, by the task's agent (`web_open`, `web_devtools` flag).
+    Open,
 }
 
 impl AppUse {
@@ -102,12 +120,27 @@ impl AppUse {
             AppUse::Key => "pressed a key in",
             AppUse::Scroll => "scrolled",
             AppUse::Go => "sent to an address",
+            AppUse::Press => "pressed a control in",
+            AppUse::Set => "set a field in",
+            AppUse::Console => "read the console of",
+            AppUse::Wait => "waited on",
+            AppUse::Open => "opened",
         }
     }
 
     /// Whether it acts on the pane: only at See and act.
     pub fn acts(self) -> bool {
-        !matches!(self, AppUse::Read | AppUse::Look)
+        !matches!(self, AppUse::Read | AppUse::Look | AppUse::Console | AppUse::Wait)
+    }
+
+    /// Whether it needs See and act, on a web pane: an act, or the console (a page's log may carry a token).
+    pub fn needs_act(self) -> bool {
+        self.acts() || self == AppUse::Console
+    }
+
+    /// Whether it acts on an app's window, not a web page.
+    pub fn on_app(self) -> bool {
+        matches!(self, AppUse::Press | AppUse::Set)
     }
 
     /// The least time between two of it on one pane.
@@ -139,6 +172,92 @@ pub struct Grant {
     pub level: Level,
 }
 
+/// Whether a web profile's pages take the Develop tools (`web_eval`): `local`, only a page on this
+/// Mac (`ax_web`'s loopback test, by name); `on`, any page.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Devtools {
+    #[default]
+    Off,
+    Local,
+    On,
+}
+
+/// What the user lets agents do in one web profile (`web_profiles` in the settings): the most its
+/// panes are granted, its DevTools, and the user's words on its logins.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProfileRule {
+    #[serde(default)]
+    pub agents: Option<Level>,
+    #[serde(default)]
+    pub devtools: Option<Devtools>,
+    #[serde(default)]
+    pub about: Option<String>,
+}
+
+/// Why a `WebOpen` is refused from the system: it is a task's agent's request, on the socket.
+pub const AGENTS_OPEN: &str = "web_open is a task's agent's request";
+
+/// The most web panes a task's agent keeps open by `web_open`: one more is refused.
+pub const OPENED_MOST: usize = 5;
+
+/// Why `web_open` names a profile it may not use: the same for one at `off` and one not there, so
+/// the reply says nothing of a profile kept from agents.
+pub const NO_SUCH_PROFILE: &str = "no profile agents may use by that name: see `profiles` in `workspace`";
+
+/// The profile every web pane is in unless the user picks another.
+pub const DEFAULT_PROFILE: &str = "default";
+
+/// A profile as `workspace` lists it: never one at `off`.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ProfileView {
+    pub name: String,
+    pub agents: Level,
+    pub devtools: Devtools,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub about: Option<String>,
+}
+
+/// The settings' rules by the names panes keep (`model::web::profile_name`: `Work` is `work`); a key
+/// no pane can have is left out. Two keys for one profile: the stricter of each.
+pub fn profile_rules(given: &BTreeMap<String, ProfileRule>) -> BTreeMap<String, ProfileRule> {
+    let mut rules: BTreeMap<String, ProfileRule> = BTreeMap::new();
+    for (key, rule) in given {
+        let name = match key.trim().eq_ignore_ascii_case(DEFAULT_PROFILE) {
+            true => DEFAULT_PROFILE.to_string(),
+            false => match crate::model::web::profile_name(key) {
+                Some(name) => name,
+                None => continue,
+            },
+        };
+        let kept = rules.entry(name).or_insert_with(|| rule.clone());
+        kept.agents = least(kept.agents, rule.agents);
+        kept.devtools = least(kept.devtools, rule.devtools);
+    }
+    rules
+}
+
+/// The stricter of two settings: either one unset, the other.
+fn least<T: Ord>(a: Option<T>, b: Option<T>) -> Option<T> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(std::cmp::min(a, b)),
+        (a, b) => a.or(b),
+    }
+}
+
+/// A profile's rule as it holds: unset, `default` is at `act`, `local`; another at `act`, `off`
+/// (agent mode's default level still decides where a pane starts). `unread`: the settings named
+/// rules none could be read of: every profile Off, until they are.
+pub fn profile_rule(rules: &BTreeMap<String, ProfileRule>, unread: bool, name: &str) -> (Level, Devtools) {
+    if unread {
+        return (Level::Off, Devtools::Off);
+    }
+    let rule = rules.get(name);
+    let devtools = if name == DEFAULT_PROFILE { Devtools::Local } else { Devtools::Off };
+    (rule.and_then(|r| r.agents).unwrap_or(Level::Act), rule.and_then(|r| r.devtools).unwrap_or(devtools))
+}
+
 /// What a `workspace` request answers: the space a task works in (or a pane is in), its tabs and
 /// what each pane holds, with its grant. Ids, kinds and names: no terminal's text.
 #[derive(Debug, PartialEq, Serialize)]
@@ -153,6 +272,9 @@ pub struct WorkspaceView {
     pub elsewhere: Vec<PaneView>,
     /// Deprecated: always true. Agent mode was a flag; kept so older readers still parse the reply.
     pub agent_mode: bool,
+    /// The web profiles agents may use: `default`, those the settings list and those of open
+    /// panes, none at `off`.
+    pub profiles: Vec<ProfileView>,
 }
 
 /// A tab of a `WorkspaceView`.
@@ -171,6 +293,9 @@ pub struct PaneView {
     pub cwd: Option<String>,
     /// An app pane's agent mode grant; none for any other pane.
     pub grant: Option<Grant>,
+    /// A web pane's profile; none for another pane, or one at `off` (its name is the user's).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
 }
 
 /// The open menu: whose pane, and the item the keys are on (none when a click opened it).
@@ -196,13 +321,32 @@ pub struct AgentMode {
     /// Restored panes waiting for their window, with the level the user picked in a run before.
     #[serde(skip)]
     pub restored: BTreeMap<PaneId, Waiting>,
+    /// Each web profile's rule, as the settings say (`web_profiles`).
+    #[serde(skip)]
+    pub profiles: BTreeMap<String, ProfileRule>,
+    /// The settings have `web_profiles` but it could not be read: every profile Off (fails closed).
+    #[serde(skip)]
+    pub profiles_unread: bool,
+    /// The web panes a task's agent opened (`web_open`), by the task: their pages load unseen.
+    #[serde(skip)]
+    pub opened: BTreeMap<PaneId, TaskId>,
 }
 
 impl Default for AgentMode {
     fn default() -> Self {
         // The owner's choice (2026-11-16): Act, changeable in the settings.
         let (panes, last, chosen, restored) = (BTreeMap::new(), BTreeMap::new(), BTreeMap::new(), BTreeMap::new());
-        Self { panes, default: Level::Act, menu: None, last, chosen, restored }
+        Self {
+            panes,
+            default: Level::Act,
+            menu: None,
+            last,
+            chosen,
+            restored,
+            profiles: BTreeMap::new(),
+            profiles_unread: false,
+            opened: BTreeMap::new(),
+        }
     }
 }
 
@@ -254,10 +398,137 @@ pub fn seen(mut node: crate::ax::Node) -> crate::ax::Node {
     node
 }
 
+/// A control of an app's window a task may act on, by the `ref` its last `app_read` gave it: found
+/// again by `path` and checked (`sneak_apps::check`: same role, within 2 pt of `at`) before it is.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AppTarget {
+    pub reference: u64,
+    /// Child indices from the window, as the reader counted them.
+    pub path: Vec<usize>,
+    pub role: String,
+    /// Its frame in its window, as read.
+    pub at: crate::ax::Frame,
+    /// A text field whose value is set (`app_set`); else a control pressed (`app_press`).
+    pub field: bool,
+}
+
+/// A password field: never acted on, nor anything under it.
+pub fn secure(node: &crate::ax::Node) -> bool {
+    node.role == "AXSecureTextField" || node.subrole.as_deref() == Some("AXSecureTextField")
+}
+
+/// What a task may do to `node` itself (not its ancestors: `secure`): `Some(true)` set its value (a
+/// settable text field), `Some(false)` press it (`AXPress`); none for a disabled control, a
+/// password field or one of the window's own buttons. Asked at the read and again at the act.
+pub fn act_kind(node: &crate::ax::Node) -> Option<bool> {
+    let field = crate::sneak_apps::focuses(&node.role);
+    let press = !field && node.actions.iter().any(|a| a == "AXPress");
+    let button = node.subrole.as_deref().is_some_and(|s| WINDOW_BUTTONS.contains(&s));
+    let usable = node.enabled != Some(false) && !button && !secure(node) && ((field && node.settable) || press);
+    usable.then_some(field)
+}
+
+/// Gives each control of a read window a task may act on (`act_kind`, drawn, under no password
+/// field) its `ref`, `first` up in tree order, and returns them. A ref is never reused by a later
+/// read (`first` goes on), so one from an older read names nothing.
+pub fn app_refs(root: &mut crate::ax::Node, window: crate::ax::Frame, first: u64) -> Vec<AppTarget> {
+    fn walk(node: &mut crate::ax::Node, path: &mut Vec<usize>, at: (crate::ax::Frame, u64), out: &mut Vec<AppTarget>) {
+        if secure(node) {
+            return;
+        }
+        let (window, first) = at;
+        if let (Some(field), Some(f)) = (act_kind(node), node.frame) {
+            let reference = first + out.len() as u64;
+            node.reference = Some(reference);
+            let at = crate::ax::Frame { x: f.x - window.x, y: f.y - window.y, ..f };
+            out.push(AppTarget { reference, path: path.clone(), role: node.role.clone(), at, field });
+        }
+        for (i, child) in node.children.iter_mut().enumerate() {
+            path.push(i);
+            walk(child, path, (window, first), out);
+            path.pop();
+        }
+    }
+    let mut out = Vec::new();
+    walk(root, &mut Vec::new(), (window, first), &mut out);
+    out
+}
+
+/// The control `reference` names in the task's last read of `pane` (`last`: none read yet), if
+/// `what` (`Press` or `Set`) fits it; a value at most `MAX_SET` characters.
+pub fn app_target<'a>(
+    last: Option<&'a [AppTarget]>,
+    pane: PaneId,
+    reference: u64,
+    what: AppUse,
+    value: Option<&str>,
+) -> Result<&'a AppTarget, String> {
+    let last = last.ok_or_else(|| format!("app_read pane {pane} first: a ref comes from your last read of it"))?;
+    let target = (last.iter().find(|t| t.reference == reference))
+        .ok_or_else(|| format!("no ref {reference} in your last read of pane {pane}: app_read it again"))?;
+    match (what, target.field) {
+        (AppUse::Press, true) => Err(format!("ref {reference} is a text field: app_set it")),
+        (AppUse::Set, false) => Err(format!("ref {reference} is not a text field whose value can be set")),
+        (AppUse::Set, true) if value.is_some_and(|v| v.chars().count() > MAX_SET) => {
+            Err(format!("at most {MAX_SET} characters at once"))
+        }
+        (AppUse::Press | AppUse::Set, _) => Ok(target),
+        _ => Err("not an act on an app".into()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::ax::Node;
+
+    fn el(role: &str, actions: &[&str], x: f64) -> Node {
+        Node {
+            role: role.into(),
+            actions: actions.iter().map(|a| a.to_string()).collect(),
+            frame: Some(crate::ax::Frame { x, y: 60., w: 30., h: 20. }),
+            ..Node::default()
+        }
+    }
+
+    /// Refs go to what a task may act on, in tree order, each with its path and place in its window.
+    #[test]
+    fn refs_go_to_pressable_controls_and_settable_fields_only() {
+        let window = crate::ax::Frame { x: 100., y: 50., w: 400., h: 300. };
+        let field = Node { settable: true, ..el("AXTextField", &[], 140.) };
+        let fixed = el("AXTextField", &[], 180.);
+        let off = Node { enabled: Some(false), ..el("AXButton", &["AXPress"], 220.) };
+        let close = Node { subrole: Some("AXCloseButton".into()), ..el("AXButton", &["AXPress"], 104.) };
+        let secret = Node {
+            settable: true,
+            children: vec![el("AXButton", &["AXPress"], 300.)],
+            ..el("AXSecureTextField", &[], 260.)
+        };
+        let group = Node { children: vec![el("AXButton", &["AXPress"], 120.), field], ..el("AXGroup", &[], 110.) };
+        let mut root = Node {
+            children: vec![close, group, fixed, off, secret, el("AXStaticText", &[], 340.)],
+            ..el("AXWindow", &["AXRaise"], 100.)
+        };
+        let refs = app_refs(&mut root, window, 1);
+        let got: Vec<_> =
+            refs.iter().map(|t| (t.reference, t.path.clone(), t.role.as_str(), t.field, t.at.x)).collect();
+        assert_eq!(got, vec![(1, vec![1, 0], "AXButton", false, 20.), (2, vec![1, 1], "AXTextField", true, 40.)]);
+        assert_eq!(root.children[1].children[0].reference, Some(1), "the reply names it");
+        assert_eq!(root.children[0].reference, None, "the window's close button never");
+        // The next read's refs go on from the last: an older ref names nothing.
+        let again = app_refs(&mut root.clone(), window, 3);
+        assert_eq!(again.iter().map(|t| t.reference).collect::<Vec<_>>(), vec![3, 4]);
+        // A ref is the task's last read's, for what fits it.
+        let last = Some(refs.as_slice());
+        assert_eq!(app_target(last, 4, 1, AppUse::Press, None).map(|t| t.path.clone()), Ok(vec![1, 0]));
+        assert!(app_target(last, 4, 2, AppUse::Press, None).is_err_and(|why| why.contains("app_set it")));
+        assert!(app_target(last, 4, 1, AppUse::Set, Some("hi")).is_err_and(|why| why.contains("not a text field")));
+        assert_eq!(app_target(last, 4, 2, AppUse::Set, Some("hi")).map(|t| t.reference), Ok(2));
+        let long = "a".repeat(MAX_SET + 1);
+        assert!(app_target(last, 4, 2, AppUse::Set, Some(&long)).is_err_and(|why| why.contains("at most")));
+        assert!(app_target(last, 4, 9, AppUse::Press, None).is_err_and(|why| why.contains("app_read it again")));
+        assert!(app_target(None, 4, 1, AppUse::Press, None).is_err_and(|why| why.contains("app_read pane 4 first")));
+    }
 
     #[test]
     fn a_task_sees_no_password_and_no_hidden_characters() {

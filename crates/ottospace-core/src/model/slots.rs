@@ -2611,6 +2611,7 @@ mod tests {
             reuse: false,
             at: None,
             owner: None,
+            tab: false,
         });
         assert_eq!(m.pane(2).map(|p| p.kind.clone()), Some(Kind::File { path: "/tmp/a.md".into() }));
         assert!(!m.slots.contains_key(&2));

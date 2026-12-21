@@ -2,6 +2,7 @@
 //! the mic button, Esc and the shell's news do, and when it ends. Who may send each is
 //! `Model::refusal`.
 
+use super::ask_bar::AskBar;
 use super::{Action, Effect, Model};
 use crate::dictation::{self, Card, On, Press, Proposal, Stage, Target};
 use crate::edit::{Edit, Field};
@@ -29,6 +30,7 @@ impl Model {
                 let shown = self.shown_panes().contains(pane);
                 shown && self.pane(*pane).is_some_and(|pane| pane.kind == super::Kind::Terminal)
             }
+            Target::Ask => self.ask_bar.is_some(),
             field => self.dictate_field(field).is_some(),
         }
     }
@@ -41,7 +43,7 @@ impl Model {
             Target::Reply(subject) => (self.shown_draft_chat())
                 .filter(|chat| chat.subject == *subject && !self.edits(subject))
                 .map(|chat| &chat.draft),
-            Target::Terminal(_) => None,
+            Target::Terminal(_) | Target::Ask => None,
         }
     }
 
@@ -76,23 +78,57 @@ impl Model {
                 Some(Press::Closing) => {}
                 Some(_) => self.dictate_stop(true, effects),
             },
-            // Esc while it closes ends it at once: its mic's last word may never come.
-            Action::DictateCancel if press == Some(Press::Closing) => self.dictation = None,
-            Action::DictateCancel => self.dictate_stop(false, effects),
+            // ⌘⌘: Ask listens at once, hands-free, in place of what it showed; again, or with any
+            // dictation on, it stops and keeps. Under the curtain nobody says anything as the user.
+            Action::SayToggle { .. } if self.curtain.is_some() => {}
+            Action::SayToggle { id, at } => match press {
+                None => {
+                    // A proposal unanswered is said dropped, as one timed out.
+                    if self.ask_bar.as_ref().is_some_and(|bar| bar.proposal.is_some()) {
+                        effects.push(Effect::Notice { text: super::ask_bar::PROPOSAL_GONE.into() });
+                    }
+                    // An ask still waiting goes on in a task of its own.
+                    self.ask_bar_park(effects);
+                    self.ask_bar = Some(AskBar::default());
+                    self.dictation = Some(On::new(id.clone(), Target::Ask, Press::HandsFree, at));
+                    effects.push(Effect::MicOpen { id });
+                    self.ask_warm(effects);
+                }
+                Some(Press::Closing) => {}
+                Some(_) => self.dictate_stop(true, effects),
+            },
+            Action::DictateCancel => {
+                // Esc on say anything closes Ask too: nothing was asked.
+                if self.dictation.as_ref().is_some_and(|on| on.target == Target::Ask) {
+                    self.ask_bar = None;
+                }
+                match press {
+                    // While it closes, it ends at once: its mic's last word may never come.
+                    Some(Press::Closing) => self.dictation = None,
+                    _ => self.dictate_stop(false, effects),
+                }
+            }
             Action::DictateHeard { id, settled, volatile } => {
                 if let Some(on) = self.dictation.as_mut().filter(|on| on.id == id) {
                     on.heard(&settled, &volatile);
                 }
             }
-            // Silence, the window's focus gone, or a failure: the words heard are kept.
-            Action::DictateEnded { id, .. } if self.dictation.as_ref().is_some_and(|on| on.id == id) => {
-                self.dictate_stop(true, effects)
+            // Silence, the window's focus gone, or a failure: the words heard are kept. Not a failed
+            // ask's: half a command is never carried out.
+            Action::DictateEnded { id, why } if self.dictation.as_ref().is_some_and(|on| on.id == id) => {
+                let ask = self.dictation.as_ref().is_some_and(|on| on.target == Target::Ask);
+                self.dictate_stop(!(ask && why == dictation::Ended::Failed), effects)
             }
             Action::DictateEnded { .. } => {}
             Action::DictateClosed { id } => {
                 let closed = self.dictation.take_if(|on| on.id == id && on.press == Press::Closing);
+                let ask = closed.as_ref().is_some_and(|on| on.target == Target::Ask);
                 if let Some(on) = closed.filter(|on| on.keep) {
                     self.dictate_insert(&on, effects);
+                }
+                // Nothing heard on say anything: its empty panel goes with the mic.
+                if ask && self.ask_bar.as_ref().is_some_and(AskBar::empty) {
+                    self.ask_bar = None;
                 }
             }
             // A card over a terminal still there; one before it gives way.
@@ -146,7 +182,7 @@ impl Model {
     /// Stops listening; it stays until the mic's last words came (`DictateClosed`), and no other
     /// starts meanwhile. `keep`: they go in then; else nothing does. A kept one may still be
     /// dropped while it closes, never the other way.
-    fn dictate_stop(&mut self, keep: bool, effects: &mut Vec<Effect>) {
+    pub(super) fn dictate_stop(&mut self, keep: bool, effects: &mut Vec<Effect>) {
         let Some(on) = self.dictation.as_mut() else { return };
         if on.press != Press::Closing {
             effects.push(Effect::MicClose { id: on.id.clone() });
@@ -159,6 +195,13 @@ impl Model {
     /// unless one is there. A field closed meanwhile takes none.
     fn dictate_insert(&mut self, on: &On, effects: &mut Vec<Effect>) {
         let (target, words) = (&on.target, on.words());
+        if *target == Target::Ask {
+            let words = words.trim();
+            if self.ask_bar.is_some() && !words.is_empty() {
+                self.ask_bar_submit(words.into(), effects);
+            }
+            return;
+        }
         if let Target::Terminal(pane) = target {
             let words = words.trim();
             if self.dictate_open(target) && !words.is_empty() {
@@ -180,7 +223,7 @@ impl Model {
             }
             // Its draft, not the "Other…" of a card asked meanwhile.
             Target::Reply(subject) => self.chat_mut(subject).map(|chat| &mut chat.draft),
-            Target::Terminal(_) => None,
+            Target::Terminal(_) | Target::Ask => None,
         };
         if let Some(field) = field {
             field.apply(Edit::Paste(text));
@@ -228,7 +271,9 @@ impl Model {
             self.dictate_card = None;
         }
         let Some(on) = &self.dictation else { return };
-        if on.keep && !self.dictate_open(&on.target) {
+        // The curtain drawn: an ask heard behind it is dropped.
+        let covered = on.target == Target::Ask && self.curtain.is_some();
+        if on.keep && (covered || !self.dictate_open(&on.target)) {
             self.dictate_stop(false, effects);
         }
     }
@@ -573,5 +618,58 @@ mod tests {
         }
         let on = m.dictation.as_ref().map(|on| (on.words(), on.press));
         assert_eq!(on, Some((String::new(), Press::Held { since: 0 })));
+    }
+
+    fn say(m: &mut Model, at: u64) -> Vec<Effect> {
+        m.update(Action::SayToggle { id: "d1".into(), at }.sent_by(Origin::User))
+    }
+
+    #[test]
+    fn say_anything_opens_ask_listening_and_asks_its_words() {
+        let mut m = Model::default();
+        // The kept router warmed as it listens.
+        assert_eq!(say(&mut m, 0), [open(), Effect::AskWarm]);
+        assert!(m.ask_bar().is_some());
+        assert_eq!(m.dictation.as_ref().map(|on| (&on.target, on.press)), Some((&Target::Ask, Press::HandsFree)));
+        system(&mut m, heard("what is next?", ""));
+        assert_eq!(say(&mut m, 900), [close()]);
+        let effects = system(&mut m, closed());
+        assert!(matches!(&effects[..], [Effect::AskDispatch { words, .. }] if words == "what is next?"), "{effects:?}");
+        assert!(m.dictation.is_none() && m.ask_bar().is_some_and(|bar| bar.waiting()));
+    }
+
+    #[test]
+    fn say_anything_dropped_by_esc_or_asks_close_and_only_the_users() {
+        let mut m = Model::default();
+        say(&mut m, 0);
+        system(&mut m, heard("open slack", ""));
+        m.update(Action::DictateCancel.sent_by(Origin::User));
+        assert!(system(&mut m, closed()).is_empty());
+        // Ask closed while listening: nothing is asked.
+        say(&mut m, 10);
+        system(&mut m, heard("open slack", ""));
+        m.update(Action::AskBarClose.sent_by(Origin::User));
+        assert!(system(&mut m, closed()).is_empty());
+        let toggle = Action::SayToggle { id: "d2".into(), at: 20 };
+        assert_eq!(m.refusal(&toggle, Origin::Socket), Some(dictation::USERS_ALONE));
+        assert!(m.update(toggle.sent_by(Origin::Socket)).is_empty());
+    }
+
+    #[test]
+    fn say_anything_keeps_nothing_failed_or_under_the_curtain() {
+        let mut m = Model::default();
+        say(&mut m, 0);
+        system(&mut m, heard("open sla", ""));
+        let failed = Action::DictateEnded { id: "d1".into(), why: Ended::Failed };
+        assert_eq!(system(&mut m, failed), [close()]);
+        assert!(system(&mut m, closed()).is_empty(), "half a command was asked");
+        // Drawn while listening: dropped; drawn, ⌘⌘ opens no mic.
+        say(&mut m, 10);
+        system(&mut m, heard("open slack", ""));
+        m.update(Action::CurtainDraw { now: 1_000, seed: 7 }.sent_by(Origin::User));
+        assert!(m.curtain.is_some());
+        assert!(system(&mut m, closed()).is_empty());
+        assert!(m.dictation.is_none());
+        assert!(say(&mut m, 20).is_empty());
     }
 }

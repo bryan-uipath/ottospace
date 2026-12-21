@@ -920,6 +920,26 @@ mod tests {
         assert_eq!((m.snoozed(1), m.snooze_until(1)), (true, None));
     }
 
+    /// A row's Snooze menu: times alone; its pick snoozes the row as its button did.
+    #[test]
+    fn a_rows_snooze_menu_picks_a_time() {
+        use crate::row_menu::{Item, MenuOf, ROW_SNOOZE_FOR};
+        let mut m = idle();
+        m.update(Action::Tick { now: 10_000 }.sent_by(Origin::System));
+        m.update(Action::ToggleSection { section: crate::model::Section::Tasks });
+        m.update(Action::RowMenu { row: MenuOf::RowSnooze(1), dots: None, keys: false });
+        let items = m.row_menu().map(|(_, items)| items).unwrap_or_default();
+        assert_eq!(items, ROW_SNOOZE_FOR.map(Item::Snooze));
+        assert_eq!(m.row_menu_action(Some(1)), Some(Action::RowSnooze { id: 1, until: 10_000 + 3 * 3_600_000 }));
+        m.update(Action::RowMenuChoose { index: Some(1) });
+        let task = m.tasks.get(1).cloned().expect("task 1");
+        assert_eq!((m.row_menu(), task.snoozed_until()), (None, Some(10_000 + 3 * 3_600_000)));
+        // Done while it is open: it offers nothing, so it closes.
+        m.update(Action::RowMenu { row: MenuOf::RowSnooze(2), dots: None, keys: false });
+        m.update(Action::TaskSetState { id: 2, state: crate::tasks::State::Done }.sent_by(Origin::Socket));
+        assert_eq!(m.row_menu(), None);
+    }
+
     /// Idle, waiting on work of its own (a background review): Snooze waits for its next turn's end.
     #[test]
     fn snooze_on_an_idle_agent_waits_for_its_next_turn() {
@@ -951,6 +971,26 @@ mod tests {
         assert_eq!((m.snoozed(1), needs(&m)), (true, vec![2, 1]));
         replied(&mut m);
         assert_eq!((m.snoozed(1), needs(&m)), (false, vec![1, 2]));
+    }
+
+    /// ⌘J on a task that needs you moves on to the next one, not the same again; past the last, the first.
+    #[test]
+    fn cmd_j_again_moves_down_the_needs_you_stack() {
+        let mut m = idle();
+        for title in ["two", "three"] {
+            let assign = crate::tasks::Assign::default();
+            m.update(Action::TaskAdd { title: title.into(), priority: 3, state: State::NeedsYou, tab: None, assign });
+        }
+        let shown = |m: &Model| m.talk.as_ref().and_then(|t| t.task.task());
+        let mut went = vec![];
+        for _ in 0..4 {
+            m.update(m.next_needs_you());
+            went.push(shown(&m));
+        }
+        // Task 1 on show (`idle`): 2, 3, then back round.
+        assert_eq!(went, [Some(2), Some(3), Some(1), Some(2)]);
+        // `task_pop` (a socket's) still names the first.
+        assert_eq!(m.next_task(), Some(1));
     }
 
     /// Snoozed, in sight: under Snoozed, saying when it is back, until its agent's news or its time.

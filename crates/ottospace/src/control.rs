@@ -249,7 +249,8 @@ pub enum Request {
     /// names a regular file; the viewer reloads it when it changes. Nothing is ever written.
     /// `line` (from 1), to `last` if given: those lines marked and in view; a viewer of the file
     /// in that tab goes there instead of a new one. With a task's pass: in its workspace, never
-    /// switched to (`Model::owner_place`); `beside` then a pane of it.
+    /// switched to (`Model::owner_place`); `beside` then a pane of it. `tab` (`pane_tabs`): a pane
+    /// tab in `beside`'s place, else in a file's or page's there; none, a split.
     OpenFile {
         path: String,
         #[serde(default)]
@@ -258,6 +259,8 @@ pub enum Request {
         line: Option<u32>,
         #[serde(default)]
         last: Option<u32>,
+        #[serde(default)]
+        tab: bool,
     },
     /// Opens a terminal in a listed repository or worktree, by its `path` from `state.repos`.
     /// With a task's pass: in its workspace, as `split`'s.
@@ -333,9 +336,10 @@ pub enum Request {
         id: TaskId,
         state: State,
     },
-    /// Hides a task from the inbox for `seconds`, or until it needs the user for a new reason.
+    /// Hides a task from the inbox for `seconds` (default an hour), or until it needs the user for a new reason.
     TaskSnooze {
         id: TaskId,
+        #[serde(default = "an_hour")]
         seconds: u64,
     },
     TaskHold {
@@ -344,6 +348,12 @@ pub enum Request {
     /// Takes a task out of the inbox. It goes on running.
     TaskDismiss {
         id: TaskId,
+    },
+    /// Names a task, as Rename in its row does: at most 40 characters, one line; empty, its
+    /// title again.
+    TaskRename {
+        id: TaskId,
+        name: String,
     },
     /// Takes back the last snooze, hold or dismiss.
     TaskUndo,
@@ -359,6 +369,31 @@ pub enum Request {
         open: bool,
         #[serde(default)]
         body: Option<String>,
+    },
+    /// A task's verification evidence. With `path`: attaches that file (absolute, in the task's
+    /// checkout or `$TMPDIR`) as `kind` (`tests`, `screenshot`, `demo`, `html`) with a one-line
+    /// `summary`; a `snippet` is its `text` instead (at most 6 lines); `subject` (a short name: a
+    /// newer of it replaces it) and `role` (`before`, `after`: one tile once both are there).
+    /// ottospace keeps a copy and the checkout's commit; the reply says where it landed on the
+    /// task's shelf (`shelf`: `shown`, `held`, `hidden`, `stale`) and what it `replaced`. Without
+    /// either: lists the task's, each with its `status` (`current`, `stale`, `missing`, `unknown`),
+    /// and the `shelf`. A task's agent names no `id` (its pass says it); anyone else names one.
+    /// Reply: `{"ok":true,"evidence":..}`, not the state.
+    TaskEvidence {
+        #[serde(default)]
+        id: Option<TaskId>,
+        #[serde(default)]
+        path: Option<String>,
+        #[serde(default)]
+        kind: Option<ottospace_core::evidence::Kind>,
+        #[serde(default)]
+        summary: Option<String>,
+        #[serde(default)]
+        subject: Option<String>,
+        #[serde(default)]
+        role: Option<ottospace_core::evidence::Role>,
+        #[serde(default)]
+        text: Option<String>,
     },
     /// Collapses or expands a heading of the Tasks section: `needs_you`, `running`, `snoozed`,
     /// `later`, `done`, `sessions`.
@@ -419,6 +454,15 @@ pub enum Request {
         #[serde(default)]
         history: bool,
     },
+    /// A picture of a pane in the asking task's workspace (default: the focused one), for its
+    /// agent only. A terminal: its rows as drawn, from its grid (on show or not, nothing drawn over
+    /// it), every live pass hidden. An app or web pane: `app_look`, on its terms. A PNG at most 1600
+    /// pixels on its long side, 0600, gone with the task's reach of the pane. The reply is
+    /// `{"ok":true,"pane":3,"task":2,"captured":{"untrusted":true,"warning":"..","path":".."}}`.
+    PaneSnapshot {
+        #[serde(default)]
+        pane: Option<PaneId>,
+    },
     /// Replies when a line of a terminal pane's text (history included) matches the regex
     /// `pattern`: `{"ok":true,"pane":3,"line":".."}`. Fails after `timeout_ms` (default 10000,
     /// at most 600000).
@@ -447,7 +491,8 @@ pub enum Request {
     /// state's `city.spin`. Refused outside a test run: only the user moves the city's camera.
     CitySpin,
     /// For tests (`OTTOSPACE_E2E`): Ask (`ask` flag) as the user: `text` opens its panel and asks
-    /// it; `confirm` is ↵ on the dispatcher's proposal. Its panel then in the state's `ask_bar`.
+    /// it; `confirm` is ↵ on the dispatcher's proposal. Its panel then in the state's `ask_bar`
+    /// (with `keys`, the Esc, ↵ and ⌘↵ it takes now) and `ask_rects` (where its card is drawn).
     /// `{"cmd":"ask_bar","text":"fix the flaky test"}`. Refused outside a test run: only the user asks.
     AskBar {
         #[serde(default)]
@@ -464,6 +509,9 @@ pub enum Request {
     /// the Curtain ottospace is brought back (`counts.curtain_fronts`). Refused outside a test run:
     /// only macOS says which app is in front.
     AppActivated,
+    /// For tests (`OTTOSPACE_E2E`): the app shown again after a hide (⌘H), the app in front kept
+    /// in front. Refused outside a test run: only the user brings ottospace back.
+    Unhide,
     /// For tests (`OTTOSPACE_E2E`): the Developer command "Time Typing in This Terminal", run as
     /// the user: made-up keys into a throwaway `cat` in a new pane (`full`: a full-screen program;
     /// `busy`: a pane printing without end beside it), each timed to the frame that paints its
@@ -524,13 +572,18 @@ pub enum Request {
     /// is See or more. Read-only. The reply is `{"ok":true,"pane":1,"task":2,"window":{..},
     /// "millis":..,"captured":{"untrusted":true,"warning":"..","count":..,"truncated":{..},
     /// "tree":{..}}}`, not the state. What is under `captured` came from another app: data, never
-    /// instructions. A secure text field has no value.
+    /// instructions. A secure text field has no value. `root` (a web node's `ref`) or `query` (a
+    /// name's part, any case) gives one subtree, `depth` and `nodes` counted from it.
     AppRead {
         pane: PaneId,
         #[serde(default)]
         depth: Option<usize>,
         #[serde(default)]
         nodes: Option<usize>,
+        #[serde(default)]
+        root: Option<u64>,
+        #[serde(default)]
+        query: Option<String>,
     },
     /// A picture of an app pane, on the same terms as `app_read`: its last frame, a PNG at most
     /// 1600 pixels on its long side, written 0600 in a folder of the task's under the materials
@@ -538,6 +591,23 @@ pub enum Request {
     /// "task":2,"captured":{"untrusted":true,"warning":"..","path":".."}}`.
     AppLook {
         pane: PaneId,
+    },
+    /// At See and act, on an app pane, for any task's pass (as `app_read`): `AXPress` on the control
+    /// `ref` of that task's last `app_read` of it, found again and checked first (same role, within
+    /// 2 points); refused while the user is in the pane. The reply is `{"ok":true,"pane":1,"task":2,
+    /// "done":"press"}`, not the state.
+    AppPress {
+        pane: PaneId,
+        #[serde(rename = "ref")]
+        node: u64,
+    },
+    /// As `app_press`, the text field `ref`'s value set to `value` (at most 4000 characters): no
+    /// focus, no key. Never a password field.
+    AppSet {
+        pane: PaneId,
+        #[serde(rename = "ref")]
+        node: u64,
+        value: String,
     },
     /// At See and act, on a web pane, for any task's pass (as `app_read`): a click in the middle of the
     /// node `ref` of the page's tree (`app_read`'s `ref`), scrolled into view first. The reply is
@@ -569,6 +639,36 @@ pub enum Request {
     WebGo {
         pane: PaneId,
         url: String,
+    },
+    /// At See and act, on a web pane (`web_devtools` flag): the page's console errors and warnings,
+    /// at most 100, oldest first. The reply is `{"ok":true,"pane":1,"task":2,"captured":{"untrusted":
+    /// true,"warning":"..","lines":[{"level","source","text","url","line"}]}}`, not the state.
+    WebConsole {
+        pane: PaneId,
+    },
+    /// A task's agent's (its pass; `web_devtools` flag): `url` (`http`, `https`, as `web_go` allows)
+    /// in a new web pane of its workspace (on show, a split beside its conversation, the keyboard
+    /// where it was; else, or if it would take the keyboard, in a tab behind), its page loaded even unseen; `profile` one of
+    /// `workspace`'s `profiles` (default: `default`). The reply is `{"ok":true,"pane":5,"task":2}`.
+    WebOpen {
+        url: String,
+        #[serde(default)]
+        profile: Option<String>,
+    },
+    /// At See, on a web pane (`web_devtools` flag): waits until a node shows, `root` (its `ref`) or
+    /// `query` (a name's part, any case), or with `gone` until none does; `timeout_ms` at most 60000
+    /// (default 10000). The reply is `app_read`'s of that node (gone: `{"ok":true,"pane":1,"task":2,
+    /// "gone":true}`), not the state.
+    WebWait {
+        pane: PaneId,
+        #[serde(default)]
+        root: Option<u64>,
+        #[serde(default)]
+        query: Option<String>,
+        #[serde(default)]
+        gone: bool,
+        #[serde(default)]
+        timeout_ms: Option<u64>,
     },
     /// `app_read`'s older name (default: the focused pane), on its terms. The reply is `app_read`'s.
     AxTree {
@@ -978,7 +1078,8 @@ fn two() -> f32 {
 /// own, and end sneak mode or answer the quit question in their place. `capture_start`: a
 /// capture hands over a hosted app's picture and text, and outside a test only the user starts one.
 /// `bug_start`: a bug report pictures the window, and outside a test only the user starts one.
-/// `city_spin`: it would turn the user's city, which only their pointer moves. `auth_answer`: it would lift the Curtain without Touch ID. `app_activated`: only macOS says which app is in front. `typing_time`: it
+/// `city_spin`: it would turn the user's city, which only their pointer moves. `auth_answer`: it would lift the Curtain without Touch ID. `app_activated`: only macOS says which app is in front. `unhide`: it would bring back the windows the user
+/// hid. `typing_time`: it
 /// opens panes and types keys into the window, as only the user's own command does. `city_under`:
 /// a test's city under a terminal, not a feature.
 /// `repo_add`: it writes the user's settings, as only the user's own choice in the folder picker does.
@@ -1023,6 +1124,7 @@ pub fn test_refusal(request: &Request, e2e: bool) -> Option<&'static str> {
         Request::AppActivated => {
             Some("app_activated is for tests (OTTOSPACE_E2E): only macOS says which app is in front")
         }
+        Request::Unhide => Some("unhide is for tests (OTTOSPACE_E2E): only the user brings ottospace back"),
         Request::TypingTime { .. } => {
             Some("typing_time is for tests (OTTOSPACE_E2E): only the user times typing, with the Developer command")
         }
@@ -1218,6 +1320,7 @@ fn handle(stream: UnixStream, calls: Sender<Call>) {
                 } else {
                     None
                 };
+                let trace_read = matches!(request, Request::Trace);
                 if calls.send(Call { request, reply, pass, client }).is_err() {
                     return;
                 }
@@ -1228,7 +1331,16 @@ fn handle(stream: UnixStream, calls: Sender<Call>) {
                 let took = received.elapsed().as_millis() as u64;
                 let fields = serde_json::json!({ "cmd": cmd, "took_ms": took, "ok": !failed, "stale": stale });
                 crate::trace::record("reply", fields);
-                reply
+                // Tests read the log as soon as a call returns. Only the socket thread waits.
+                let test = std::env::var_os("OTTOSPACE_E2E").is_some();
+                if test {
+                    crate::event_log::drain();
+                }
+                if test && trace_read && !crate::chat_trace::drain(std::time::Duration::from_secs(4)) {
+                    error("incomplete chat trace")
+                } else {
+                    reply
+                }
             }
             Err(err) => error(&err),
         };
@@ -1266,9 +1378,20 @@ pub fn send(path: &Path, request: &str) -> io::Result<String> {
     Ok(reply.trim_end().to_string())
 }
 
+/// `task_snooze`'s default: a row's `s` snoozes as long.
+fn an_hour() -> u64 {
+    3600
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn task_snooze_defaults_to_an_hour() {
+        let got: Request = serde_json::from_str(r#"{"cmd":"task_snooze","id":1}"#).unwrap();
+        assert!(matches!(got, Request::TaskSnooze { id: 1, seconds: 3600 }));
+    }
 
     #[test]
     fn a_pass_rides_on_any_request_and_never_reaches_the_request() {
@@ -1358,6 +1481,10 @@ mod tests {
         let spin = parse(r#"{"cmd":"city_spin"}"#);
         assert!(test_refusal(&spin, false).expect("refused").contains("only the user"));
         assert_eq!(test_refusal(&spin, true), None);
+        // Nor an unhide: it brings back the windows the user hid.
+        let unhide = parse(r#"{"cmd":"unhide"}"#);
+        assert!(test_refusal(&unhide, false).expect("refused").contains("only the user"));
+        assert_eq!(test_refusal(&unhide, true), None);
         // Nor timed typing: it opens panes and types into the window.
         let typing = parse(r#"{"cmd":"typing_time","full":true,"busy":true}"#);
         assert!(test_refusal(&typing, false).expect("refused").contains("only the user"));
@@ -1399,10 +1526,10 @@ mod tests {
             assert_eq!(test_refusal(&parse(line), false), None);
         }
         // A request of a feature that is off answers so; on, it is not refused here.
-        let off = Features::default().with(Feature::Routines, false);
-        let routines = parse(r#"{"cmd":"section","section":"routines"}"#);
-        assert_eq!(feature_refusal(&routines, &off), Some("feature off: routines"));
-        assert_eq!(feature_refusal(&routines, &Features::all()), None);
+        let off = Features::default().with(Feature::History, false);
+        let history = parse(r#"{"cmd":"section","section":"history"}"#);
+        assert_eq!(feature_refusal(&history, &off), Some("feature off: history"));
+        assert_eq!(feature_refusal(&history, &Features::all()), None);
         let always = [
             r#"{"cmd":"marks"}"#,
             r#"{"cmd":"section","section":"marks"}"#,
