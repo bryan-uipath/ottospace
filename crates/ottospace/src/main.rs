@@ -2883,7 +2883,7 @@ impl Workspace {
                     self.meeting_effect(effect)
                 }
                 Effect::ReadSession { runner, id, past } => agents.extend(self.read_session(runner, id, *past)),
-                Effect::ReadModels { runners } => self.read_models(runners, window, cx),
+                Effect::ReadModels { asked, runners } => self.read_models(*asked, runners, window, cx),
                 Effect::HostSlot { pane, pid, window: id } => self.host_slot(*pane, *pid, *id, window, cx),
                 Effect::WatchSlots { apps } => {
                     self.slot_watch = apps.clone();

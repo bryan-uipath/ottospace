@@ -2569,7 +2569,10 @@ const MAKERS: &[Make] = &[
         shows: g.rng.pick(&[View::Native, View::Native, View::Terminal]),
     },
     |g| Action::RecheckModels { told: g.rng.coin() },
-    |g| Action::ModelsRead { models: vec![(RunnerId::Claude, g.names(AGENTS, 3)), (RunnerId::Codex, Vec::new())] },
+    |g| Action::ModelsRead {
+        asked: if g.rng.one_in(4) { 0 } else { g.m.models_asked },
+        models: vec![(RunnerId::Claude, g.names(AGENTS, 3)), (RunnerId::Codex, Vec::new())],
+    },
     |g| {
         // Mostly the conversation on show, so its cards and turns come and go.
         let keep = !g.rng.one_in(4);
@@ -8253,8 +8256,10 @@ impl Run {
                     );
                 }
                 // Asked by a recheck alone, of every runner.
-                Effect::ReadModels { runners } => ensure!(
-                    matches!(action, Action::RecheckModels { .. }) && runners.len() == RunnerId::ALL.len(),
+                Effect::ReadModels { asked, runners } => ensure!(
+                    matches!(action, Action::RecheckModels { .. })
+                        && runners.len() == RunnerId::ALL.len()
+                        && *asked == m.models_asked,
                     "{origin:?}'s {action:?} read the models of {runners:?}"
                 ),
                 Effect::StopAgent { task } => {

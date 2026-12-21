@@ -2438,8 +2438,9 @@ pub enum Action {
         told: bool,
     },
     /// The models each runner's CLI said it offers (`agent_models` wins); an empty list: not read,
-    /// the last kept. Only the shell's (`Origin::System`).
+    /// the last kept. `asked`: its `ReadModels`'; an older one's is dropped. Only the shell's.
     ModelsRead {
+        asked: u64,
         models: Vec<(RunnerId, Vec<String>)>,
     },
     /// What a conversation's native agent said, in order, read at `at` (ms since 1970). Only
@@ -5906,6 +5907,7 @@ pub enum Effect {
     /// Ask each runner's CLI which models it offers, under what the user's shell runs for it
     /// (`account_switch`, `agent_commands`): answered by `ModelsRead`. Off the main thread.
     ReadModels {
+        asked: u64,
         runners: Vec<(RunnerId, Option<String>)>,
     },
     /// End `task`'s agent, and answer `AgentExited`.
@@ -6618,9 +6620,12 @@ pub struct Model {
     /// What each runner's CLI said it offers (`ModelsRead`).
     #[serde(skip)]
     models_found: std::collections::BTreeMap<RunnerId, Vec<String>>,
-    /// The user's recheck waits for its answer, to say what was read.
+    /// The last `ReadModels` asked: only its answer counts.
     #[serde(skip)]
-    models_told: bool,
+    models_asked: u64,
+    /// The user's recheck whose answer is said, by its `asked`.
+    #[serde(skip)]
+    models_told: Option<u64>,
     /// The saved agents as last read: an `@name` of one starts its runner and model. Never in the
     /// state: its instructions are the user's.
     #[serde(skip)]
@@ -7035,7 +7040,8 @@ impl Default for Model {
             models: agents::Models::default(),
             models_named: Default::default(),
             models_found: Default::default(),
-            models_told: false,
+            models_asked: 0,
+            models_told: None,
             saved_agents: Vec::new(),
             agents_dir: None,
             agent_commands: Default::default(),
@@ -10945,11 +10951,15 @@ impl Model {
                 self.conversation_view = shows;
             }
             Action::RecheckModels { told } => {
-                self.models_told |= told;
+                self.models_asked += 1;
+                let asked = self.models_asked;
+                // A later ask's answer supersedes: the user's is still said, by that one.
+                self.models_told = (told || self.models_told.is_some()).then_some(asked);
                 let runners = RunnerId::ALL.into_iter().map(|runner| (runner, self.runner_command(runner))).collect();
-                effects.push(Effect::ReadModels { runners });
+                effects.push(Effect::ReadModels { asked, runners });
             }
-            Action::ModelsRead { models } => self.models_read(models, effects),
+            Action::ModelsRead { asked, models } if asked == self.models_asked => self.models_read(models, effects),
+            Action::ModelsRead { .. } => {}
             action @ (Action::TaskDecision { .. }
             | Action::AgentEvents { .. }
             | Action::AgentSendFailed { .. }
@@ -12285,7 +12295,14 @@ impl Model {
     /// Each runner's models again: the settings', the CLI's, its own (`Models::with`). The `@`
     /// names the shell read hold the settings' and built-in lists: a CLI's replaces them.
     fn models_again(&mut self) {
-        self.models = agents::Models::with(Some(&self.models_named), &self.models_found);
+        let was =
+            std::mem::replace(&mut self.models, agents::Models::with(Some(&self.models_named), &self.models_found));
+        // An open model menu's rows are places in the list: another list would pick another model.
+        let model_menu =
+            self.row_menu.as_ref().is_some_and(|menu| matches!(menu.row, crate::row_menu::MenuOf::Model(_)));
+        if was != self.models && model_menu {
+            self.row_menu = None;
+        }
         if !self.models_found.is_empty() && !self.known.names.agents.is_empty() {
             let names = std::mem::take(&mut self.known.names.agents);
             self.known.names.agents = agents::names(&self.models, names);
@@ -12304,7 +12321,7 @@ impl Model {
             }
         }
         self.models_again();
-        if std::mem::take(&mut self.models_told) {
+        if self.models_told.take().is_some() {
             effects.push(Effect::Told { text: format!("Models: {}", said.join(" · ")) });
         }
     }
@@ -17473,7 +17490,7 @@ mod tests {
             Action::WorkbookUndo,
             Action::SetAgents { claude: Some(Vec::new()), codex: Some(Vec::new()), default: None, shows: View::Native },
             Action::RecheckModels { told: false },
-            Action::ModelsRead { models: vec![(RunnerId::Claude, vec!["claude-opus-5-6".into()])] },
+            Action::ModelsRead { asked: 0, models: vec![(RunnerId::Claude, vec!["claude-opus-5-6".into()])] },
             Action::TaskTalk { id: 1 },
             Action::TaskCard { id: 1, ticket: Some(1) },
             Action::ComposeEnter,

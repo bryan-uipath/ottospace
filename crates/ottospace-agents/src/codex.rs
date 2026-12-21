@@ -31,13 +31,17 @@ pub fn argv() -> Argv {
 /// The models: `initialize`, then `model/list`. Probe 2026-12-21 (0.179): its `/model` list, the
 /// account's, no turn.
 pub(crate) fn models_ask() -> crate::ModelsAsk {
-    let info = json!({"clientInfo": {"name": "ottospace", "title": "ottospace", "version": env!("CARGO_PKG_VERSION")}});
     let lines = [
-        json!({"id": 1, "method": "initialize", "params": info}),
+        json!({"id": 1, "method": "initialize", "params": client_info()}),
         json!({"method": "initialized"}),
         json!({"id": MODELS, "method": "model/list", "params": {}}),
     ];
     crate::ModelsAsk { argv: argv(), lines: lines.map(|line| line.to_string()).to_vec(), read: models_of }
+}
+
+/// `initialize`'s params: who asks.
+fn client_info() -> Value {
+    json!({"clientInfo": {"name": "ottospace", "title": "ottospace", "version": env!("CARGO_PKG_VERSION")}})
 }
 
 /// The models' `model/list` request id.
@@ -718,9 +722,7 @@ impl Wire for Codex {
     }
 
     fn opening(&mut self) -> Vec<String> {
-        let info =
-            json!({"clientInfo": {"name": "ottospace", "title": "ottospace", "version": env!("CARGO_PKG_VERSION")}});
-        vec![self.request("initialize", info, Asked::Initialize)]
+        vec![self.request("initialize", client_info(), Asked::Initialize)]
     }
 
     fn read(&mut self, line: &str) -> Output {

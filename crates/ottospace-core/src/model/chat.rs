@@ -3587,16 +3587,18 @@ pub(in crate::model) mod tests {
 
     /// The owner: "learn which models are available at startup, and a command to recheck". The
     /// CLI's list replaces the built-in one in the menu and `@`; one not read keeps the last; the
-    /// user's recheck says what was read, the start's says nothing; `agent_models` wins.
+    /// user's recheck says what was read, the start's says nothing; an older ask's answer is
+    /// dropped; an open model menu closes on a new list; `agent_models` wins.
     #[test]
     fn the_models_the_cli_offers_replace_the_built_in_ones() {
-        use crate::row_menu::{Item, MenuOf};
+        use crate::row_menu::MenuOf;
         use crate::runner::RunnerId::{Claude, Codex};
         let mut m = two_live();
         let one = first(&m);
-        let read = |m: &mut Model, claude: &[&str]| {
+        let read = |m: &mut Model, asked: u64, claude: &[&str]| {
             let claude = claude.iter().map(|id| id.to_string()).collect();
-            m.update(Action::ModelsRead { models: vec![(Claude, claude), (Codex, Vec::new())] }.sent_by(Origin::System))
+            let models = vec![(Claude, claude), (Codex, Vec::new())];
+            m.update(Action::ModelsRead { asked, models }.sent_by(Origin::System))
         };
         let labels = |m: &mut Model| {
             m.update(Action::RowMenu { row: MenuOf::Model(one.clone()), dots: None, keys: true });
@@ -3612,18 +3614,22 @@ pub(in crate::model) mod tests {
         m.update(Action::SetKnown { line, typing: None, names: Some(names), paths: vec![], entries: vec![] });
         // At start: every runner asked, under its account switch; nothing told.
         let ask = Action::RecheckModels { told: true }.sent_by(Origin::System);
-        assert_eq!(m.update(ask), [Effect::ReadModels { runners: vec![(Claude, None), (Codex, None)] }]);
-        assert_eq!(read(&mut m, &["claude-opus-5-6", "claude-fable-5-2"]), []);
+        assert_eq!(m.update(ask), [Effect::ReadModels { asked: 1, runners: vec![(Claude, None), (Codex, None)] }]);
+        // The menu open meanwhile closes: its rows would name other models.
+        m.update(Action::RowMenu { row: MenuOf::Model(one.clone()), dots: None, keys: true });
+        assert_eq!(read(&mut m, 1, &["claude-opus-5-6", "claude-fable-5-2"]), []);
+        assert_eq!(m.row_menu(), None);
         assert_eq!(labels(&mut m), ["opus-5.6", "fable-5.2"]);
         assert_eq!(m.known.names.agents[..4], ["claude", "claude-opus-5-6", "claude-fable-5-2", "codex"]);
         assert_eq!(m.known.names.agents.last().map(String::as_str), Some("ana"));
-        // The user's recheck is told; a list not read keeps the last.
+        // The user's recheck is told; a list not read keeps the last; the older ask's answer is dropped.
         m.update(Action::RecheckModels { told: false });
+        assert_eq!(read(&mut m, 1, &["claude-opus-5-5"]), []);
         let told = Effect::Told { text: "Models: Claude Code not read · Codex not read".into() };
-        assert_eq!(read(&mut m, &[]), [told]);
+        assert_eq!(read(&mut m, 2, &[]), [told]);
         assert_eq!(labels(&mut m), ["opus-5.6", "fable-5.2"]);
         // A client's list is refused.
-        let forged = Action::ModelsRead { models: vec![(Claude, vec!["made-up".into()])] };
+        let forged = Action::ModelsRead { asked: 2, models: vec![(Claude, vec!["made-up".into()])] };
         assert_eq!(m.update(forged.sent_by(Origin::Socket)), []);
         assert_eq!(labels(&mut m), ["opus-5.6", "fable-5.2"]);
         // The settings' list wins.

@@ -20,6 +20,7 @@ impl Workspace {
     /// Asks every runner at once; the core hears all of them together.
     pub(crate) fn read_models(
         &mut self,
+        asked: u64,
         runners: &[(RunnerId, Option<String>)],
         window: &Window,
         cx: &mut Context<Self>,
@@ -37,7 +38,7 @@ impl Workspace {
                 })
                 .await;
             let _ = this.update_in(cx, |this, window, cx| {
-                this.dispatch(Action::ModelsRead { models }, Origin::System, window, cx);
+                this.dispatch(Action::ModelsRead { asked, models }, Origin::System, window, cx);
                 cx.notify();
             });
         })
@@ -67,7 +68,12 @@ fn read(runner: RunnerId, command: Option<&str>) -> Option<Vec<String>> {
     use std::os::unix::process::CommandExt;
     // From an empty folder: no repository's settings load.
     let empty = crate::dictate_card::Fresh::new("ottospace-models").ok()?;
-    run.current_dir(&empty.0).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).process_group(0);
+    run.current_dir(&empty.0).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+    // A session of its own, as `Driver::spawn`: no `zsh -i` stops on the terminal ottospace started from.
+    // SAFETY: `setsid` is async-signal-safe and touches no memory of ours.
+    unsafe {
+        run.pre_exec(|| if libc::setsid() == -1 { Err(std::io::Error::last_os_error()) } else { Ok(()) });
+    }
     let mut child = run.spawn().ok()?;
     let group = child.id() as libc::pid_t;
     let (mut stdin, stdout) = (child.stdin.take()?, child.stdout.take()?);
@@ -84,16 +90,24 @@ fn read(runner: RunnerId, command: Option<&str>) -> Option<Vec<String>> {
             break;
         }
     }
-    // Answered or not: stdin closed ends it; one that stays is ended.
+    // Answered or not: stdin closed ends it; then its group, whatever stayed (a wrapper's child).
     drop(stdin);
     let ended = Instant::now();
-    while matches!(child.try_wait(), Ok(None)) && ended.elapsed() < Duration::from_secs(3) {
+    while !exited(group) && ended.elapsed() < Duration::from_secs(3) {
         std::thread::sleep(Duration::from_millis(50));
     }
-    if matches!(child.try_wait(), Ok(None)) {
-        // SAFETY: a signal to the group this child leads.
-        unsafe { libc::kill(-group, libc::SIGKILL) };
-        let _ = child.wait();
-    }
+    // SAFETY: plain integers. Not reaped yet, so the group its id names is still its own.
+    unsafe { libc::killpg(group, libc::SIGKILL) };
+    let _ = child.wait();
     found
+}
+
+/// Whether `pid`, our child, has exited, leaving it unreaped (`WNOWAIT`).
+fn exited(pid: libc::pid_t) -> bool {
+    // SAFETY: `info` is a zeroed `siginfo_t` that `waitid` writes into.
+    let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+    let flags = libc::WEXITED | libc::WNOWAIT | libc::WNOHANG;
+    let waited = unsafe { libc::waitid(libc::P_PID, pid as libc::id_t, &mut info, flags) };
+    // With `WNOHANG`, a child still running leaves `si_pid` 0.
+    waited != 0 || unsafe { info.si_pid() } != 0
 }

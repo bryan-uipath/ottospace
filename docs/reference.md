@@ -758,8 +758,8 @@ review the export PR >canvas-app @codex $code-review /src/export
 - **A runner and a model.** `@claude-opus-5-5` is Claude Code with the model `claude-opus-5-5`
   (Claude's ids start with `claude-`, so the tag is the id); `@codex-gpt-6-astra` is Codex with
   `gpt-6-astra`. The dropdown offers each runner's models, 8 rows on show, ↑ ↓ the rest: those its
-  CLI lists, asked at each start in the background (Claude Code's `initialize`, Codex's
-  `model/list`; no API call, after your `account_switch`, so your account's own), else the built-in
+  CLI lists, asked at each start in the background (Claude Code's `initialize`, no API call; Codex's
+  `model/list`, which may fetch its catalog; after your `account_switch`, so your account's own), else the built-in
   ones (the `agent_models` default); the `agent_models` [setting](#settings) replaces a runner's
   list. Recheck Models (the palette, the Tasks menu) asks again and says what it read; a CLI that
   did not answer keeps its last list. A word of the name finds a row: `@opus`. A model that is not listed works by
