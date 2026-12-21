@@ -28529,6 +28529,59 @@ fn the_city_lights_a_checkouts_change_by_kind_and_a_click_opens_its_diff() {
     );
 }
 
+/// With `change_dots` on, a change is drawn by file, never a folder's glow: the files large
+/// enough show it on their own buildings (no dot), and the removed one, with no building, is a red
+/// dot; a click on it opens nothing (the box under it is not its file).
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn with_change_dots_a_removed_file_is_a_dot_and_its_click_opens_nothing() {
+    let root = support::temp(&format!("ottospace-e2e-city-dots-{}", std::process::id()));
+    let app = root.join("repos/app");
+    let commit = |message: &str| {
+        git(&app, &["add", "-A"]);
+        git(&app, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", message]);
+    };
+    std::fs::create_dir_all(&app).unwrap();
+    git(&app, &["init", "-q", "-b", "main"]);
+    for (file, lines) in [("src/a.rs", 40), ("src/b.rs", 60), ("docs/c.md", 20), ("README.md", 30)] {
+        std::fs::create_dir_all(app.join(file).parent().unwrap()).unwrap();
+        std::fs::write(app.join(file), "made-up line\n".repeat(lines)).unwrap();
+    }
+    commit("one");
+    git(&app, &["checkout", "-q", "-b", "feature"]);
+    std::fs::write(app.join("src/a.rs"), "made-up change\n".repeat(40)).unwrap();
+    std::fs::write(app.join("src/new.rs"), "made-up\n".repeat(25)).unwrap();
+    std::fs::remove_file(app.join("docs/c.md")).unwrap();
+    commit("the change");
+    let app = app.canonicalize().unwrap();
+    let home = user_folder("city-dots", &json!({"repos": [app], "restore_layout": false}).to_string());
+    let env = [
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("GIT_CONFIG_GLOBAL", "/dev/null"),
+        ("GIT_CONFIG_NOSYSTEM", "1"),
+        ("OTTOSPACE_FEATURES", "change_dots"),
+    ];
+    let otto = Otto::launch_with("city-dots", &env);
+    otto.call(json!({"cmd": "open_repo", "path": app}));
+    otto.call(json!({"cmd": "close"}));
+    let changes = otto.wait_for("the removed file's dot", |o| {
+        let c = o.call(json!({"cmd": "state"}))["city"]["changes"].clone();
+        (c["lit"]["added"] == 1 && c["dots"].as_array().is_some_and(|d| !d.is_empty())).then_some(c)
+    });
+    assert_eq!(changes["glows"], json!(0), "no folder glows: {changes}");
+    let dots = changes["dots"].as_array().unwrap();
+    assert_eq!(dots.len(), 1, "the large files have no dot: {changes}");
+    assert_eq!((&dots[0]["kind"], &dots[0]["files"]), (&json!("removed"), &json!(1)), "{changes}");
+    assert!(!changes.to_string().contains("c.md"), "no path: {changes}");
+    let at = [dots[0]["at"][0].as_f64().unwrap(), dots[0]["at"][1].as_f64().unwrap()];
+    for action in ["down", "up"] {
+        otto.call(json!({"cmd": "mouse", "action": action, "x": at[0], "y": at[1], "as": "user"}));
+    }
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let panes = otto.call(json!({"cmd": "state"}))["state"]["panes"].clone();
+    assert_eq!(panes, json!([]), "a removed file's dot opens nothing");
+}
+
 /// The picture names the city: top folders on their plinths, files on labels
 /// over them, reported as `plinth`; GPUI names none, and none of the names is in the state. A turn
 /// keeps them, moved with the camera.

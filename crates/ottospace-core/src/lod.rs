@@ -71,7 +71,7 @@ pub struct Tree {
     /// Each removed file's nearest folder still there, by block (none: the top, the city's
     /// middle), its lines and path (`with_files`): it has no building of its own, so its dot
     /// stands at that folder's middle.
-    removed: Vec<(Option<usize>, u32, String)>,
+    removed: Vec<(Vec<usize>, u32, String)>,
 }
 
 /// Each box's level: open or not, and when it last changed (ms; none: settled long ago).
@@ -83,6 +83,16 @@ pub struct Detail {
 
 /// `wanted` merged: strongest first, each into the first dot under `DOT_MERGE_PT` from it, by
 /// distance on screen (`size` points), else a dot of its own.
+/// The box round `blocks`, if any.
+fn span<'a>(mut blocks: impl Iterator<Item = &'a Block>) -> Option<Block> {
+    let first = *blocks.next()?;
+    Some(blocks.fold(first, |a, b| Block {
+        min: std::array::from_fn(|k| a.min[k].min(b.min[k])),
+        max: std::array::from_fn(|k| a.max[k].max(b.max[k])),
+        ..a
+    }))
+}
+
 fn merge_dots(mut wanted: Vec<(Status, [f32; 2], u32, Member, f32)>, size: [f32; 2]) -> Vec<Dot> {
     wanted.sort_by_key(|(s, ..)| std::cmp::Reverse(s.strength()));
     let pt = |at: [f32; 2]| [at[0] * size[0], at[1] * size[1]];
@@ -180,15 +190,28 @@ impl Tree {
         let folders: std::collections::HashMap<&str, usize> = (blocks.iter().enumerate())
             .filter_map(|(i, b)| Some((place(b).filter(|p| p.group)?.id.trim_end_matches('/'), i)))
             .collect();
+        // A folder of one child has no plinth: its place is what stands in it (`Tree::new`).
+        let mut under: std::collections::HashMap<&str, Vec<usize>> = Default::default();
+        for (i, b) in blocks.iter().enumerate() {
+            let Some(mut path) = place(b).filter(|p| !p.group).map(|p| p.id.trim_end_matches('/')) else { continue };
+            while let Some((up, _)) = path.rsplit_once('/') {
+                path = up;
+                if folders.contains_key(path) {
+                    break;
+                }
+                under.entry(path).or_default().push(i);
+            }
+        }
         self.removed = (files.iter().filter(|f| f.status == Status::Removed))
             .map(|f| {
                 let mut path = f.path.as_str();
-                let folder = std::iter::from_fn(|| {
+                let on = std::iter::from_fn(|| {
                     path = path.rsplit_once('/')?.0;
                     Some(path)
                 })
-                .find_map(|p| folders.get(p).copied());
-                (folder, size(f), f.path.clone())
+                .find_map(|p| folders.get(p).map(|i| vec![*i]).or_else(|| under.get(p).cloned()))
+                .unwrap_or_default();
+                (on, size(f), f.path.clone())
             })
             .collect();
         self
@@ -199,9 +222,11 @@ impl Tree {
         self.removed.get(k).map(|(.., path)| path.as_str())
     }
 
-    /// The folder a removed file's dot stands on (`Member::Removed`), by block.
-    pub fn removed_block(&self, k: usize) -> Option<usize> {
-        self.removed.get(k)?.0
+    /// Where a removed file's dot stands (`Member::Removed`): its nearest folder's box (at the
+    /// top, the city's).
+    pub fn removed_ground(&self, scene: &Scene, k: usize) -> Option<Block> {
+        let on = &self.removed.get(k)?.0;
+        if on.is_empty() { span(scene.blocks.iter()) } else { span(on.iter().filter_map(|i| scene.blocks.get(*i))) }
     }
 
     pub fn with_changes(mut self, changes: &[Option<Status>]) -> Tree {
@@ -288,14 +313,16 @@ impl Tree {
         }
         // A removed file: at its folder's middle on the ground, however near.
         // The city's middle on the ground: a removed file at the top has no folder.
-        let whole = || {
-            let (lo, hi) = (scene.blocks.iter()).fold(([f32::MAX; 3], [f32::MIN; 3]), |(lo, hi), b| {
-                (std::array::from_fn(|k| lo[k].min(b.min[k])), std::array::from_fn(|k| hi[k].max(b.max[k])))
-            });
-            scene.blocks.first().map(|first| Block { min: lo, max: hi, ..*first })
-        };
-        for (k, &(i, lines, _)) in self.removed.iter().enumerate() {
-            let Some(b) = i.map_or_else(whole, |i| scene.blocks.get(i).copied()) else { continue };
+        // Once, not per file: a change may remove thousands.
+        let whole = std::cell::OnceCell::new();
+        for (k, (on, lines, _)) in self.removed.iter().enumerate() {
+            let lines = *lines;
+            let b = if on.is_empty() {
+                *whole.get_or_init(|| span(scene.blocks.iter()))
+            } else {
+                span(on.iter().filter_map(|i| scene.blocks.get(*i)))
+            };
+            let Some(b) = b else { continue };
             let middle = [(b.min[0] + b.max[0]) / 2., b.min[1], (b.min[2] + b.max[2]) / 2.];
             if let Some(at) = project(middle).filter(|(x, y)| (0. ..=1.).contains(x) && (0. ..=1.).contains(y)) {
                 wanted.push((Status::Removed, [at.0, at.1], lines, Member::Removed(k), 1.));
@@ -680,7 +707,8 @@ mod tests {
     #[test]
     fn a_removed_file_is_a_dot_at_its_folder() {
         use crate::review::{File, Status};
-        let files: Vec<(String, u64)> = (0..400).map(|i| (format!("a/b{}/f{i}.rs", i % 4), 2000)).collect();
+        let mut files: Vec<(String, u64)> = (0..400).map(|i| (format!("a/b{}/f{i}.rs", i % 4), 2000)).collect();
+        files.push(("solo/keep.rs".into(), 2000));
         let plan = atlas::atlas(&atlas::repo(&files));
         let layout = scene::layout(&plan, &[], 1.6, scene::LOWER);
         let gone = |path: &str| File {
@@ -692,13 +720,15 @@ mod tests {
             commits: 0,
             binary: false,
         };
-        let changes = [gone("a/b1/old.rs"), gone("a/b9/x/old.rs"), gone("top.rs")];
+        let changes = [gone("a/b1/old.rs"), gone("a/b9/x/old.rs"), gone("top.rs"), gone("solo/old.rs")];
         let tree = Tree::new(&plan, &layout.blocks).with_files(&plan, &layout.blocks, &changes);
         let folder = |id: &str| {
             layout.blocks.iter().position(|b| b.place.is_some_and(|p| plan.places[p].id.trim_end_matches('/') == id))
         };
-        let at: Vec<(Option<usize>, u32)> = tree.removed.iter().map(|(i, lines, _)| (*i, *lines)).collect();
-        assert_eq!(at, [(folder("a/b1"), 9), (folder("a"), 9), (None, 9)]);
+        let at: Vec<(Vec<usize>, u32)> = tree.removed.iter().map(|(on, lines, _)| (on.clone(), *lines)).collect();
+        let one = |id: &str| folder(id).into_iter().collect::<Vec<_>>();
+        // `solo` has one child, no plinth: its dot stands on what it holds still.
+        assert_eq!(at, [(one("a/b1"), 9), (one("a"), 9), (vec![], 9), (one("solo/keep.rs"), 9)]);
         assert_eq!(tree.removed_path(1), Some("a/b9/x/old.rs"));
         let n = layout.blocks.len();
         for open in [false, true] {
@@ -706,7 +736,7 @@ mod tests {
             (scene.shown, _) =
                 tree.apply(&mut scene.blocks, &Detail { open: vec![open; n], since: vec![None; n] }, 0, 0);
             let dots = tree.change_dots(&scene, [100_000., 100_000.]);
-            assert_eq!(dots.iter().filter(|d| d.status == Status::Removed).count(), 3, "open {open}");
+            assert_eq!(dots.iter().filter(|d| d.status == Status::Removed).count(), 4, "open {open}");
         }
     }
 
