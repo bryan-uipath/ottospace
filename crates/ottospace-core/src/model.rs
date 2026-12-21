@@ -1477,7 +1477,7 @@ pub enum Action {
     AwakeUnlocked {
         on: bool,
     },
-    /// Draw the Curtain over ottospace (`curtain`): the user's palette command or menu item.
+    /// Draw the Curtain over ottospace: the user's palette command or menu item.
     CurtainDraw {
         now: u64,
         /// A random number of the shell's: when its face peeks.
@@ -6603,7 +6603,7 @@ pub struct Model {
     /// Stay awake: the ☕ menu's pick, the power source, the hold (`awake`).
     #[serde(skip)]
     pub awake: crate::awake::Awake,
-    /// The Curtain over ottospace while it is up (`curtain`). In the state: when, its prompt, its ask.
+    /// The Curtain over ottospace while it is up. In the state: when, its prompt, its ask.
     pub curtain: Option<crate::curtain::Curtain>,
     /// The Curtain's first-use note was shown once (`curtain_noted` in the settings).
     #[serde(skip)]

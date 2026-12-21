@@ -36,11 +36,11 @@ pub fn app_menus(features: &ottospace_core::features::Features) -> Vec<Menu> {
                 MenuItem::separator(),
                 item("Features…", features::ShowFeatures),
                 MenuItem::separator(),
-            ]
-            .into_iter()
-            .chain([item("Draw the Curtain", commands::DrawCurtain)])
-            .chain([item("Hide ottospace", Hide), MenuItem::separator(), item("Quit ottospace", Quit)])
-            .collect(),
+                item("Draw the Curtain", commands::DrawCurtain),
+                item("Hide ottospace", Hide),
+                MenuItem::separator(),
+                item("Quit ottospace", Quit),
+            ],
         },
         Menu {
             name: "File".into(),
