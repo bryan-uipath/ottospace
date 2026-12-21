@@ -1733,6 +1733,15 @@ fn keep_on_top(window: &Window) {
     }
 }
 
+fn apply_display_sync(window: &Window, enabled: bool) {
+    if let Some(view) = ns_view(window) {
+        // SAFETY: GPUI's own view, on the main thread.
+        if let Some(actual) = unsafe { ottospace_mac::window::set_display_sync(view, enabled) } {
+            event_log::event("display_sync", serde_json::json!({ "enabled": actual }));
+        }
+    }
+}
+
 /// The window's `NSView`, for the test requests that hand it an event.
 fn ns_view(window: &Window) -> Option<*mut std::ffi::c_void> {
     match HasWindowHandle::window_handle(window).ok()?.as_raw() {
@@ -2221,7 +2230,13 @@ impl Workspace {
         // What `settings.json` says at start: what is wrong in it stays in the toast until mended.
         let settings_read = config::settings_stamp();
         if let Some(text) = config::get().home.as_ref().map(|_| config::settings_text().unwrap_or_default()) {
-            model.update(Action::SettingsRead { text, written: false }.sent_by(Origin::System));
+            let effects = model.update(Action::SettingsRead { text, written: false }.sent_by(Origin::System));
+            // Use the read matching the stamp, falling back to startup's valid keys on a parse error.
+            let settings = effects.iter().find_map(|effect| match effect {
+                Effect::ApplySettings { settings } => Some(settings.as_ref()),
+                _ => None,
+            });
+            apply_display_sync(window, settings.unwrap_or(&config::get().settings).developer.display_sync());
         }
         // Before the first tick: a job asked at start must follow `briefer.md`.
         let dir = tags::agents_dir().map(|dir| dir.to_string_lossy().into_owned());
@@ -3197,6 +3212,7 @@ impl Workspace {
                 Effect::Clip { text } => self.copy_text(text.clone(), None, Verb::Copied, cx),
                 Effect::ApplySettings { settings } => {
                     self.apply_features(settings, cx);
+                    apply_display_sync(window, settings.developer.display_sync());
                     agents.push(Action::BugRepo { facts: bug::repo_facts(settings) });
                     agents.extend(awake::from_settings(settings, &self.model.awake));
                     config::set_live(settings.as_ref().clone())

@@ -184,6 +184,7 @@ fn fields_of(event: &str) -> &'static [&'static str] {
         // A ⌘ shortcut (never a plain key, which is typing): what took it, in which mode.
         "key" => &["keys", "mode", "focus", "by", "taken"],
         "displays" => &["count", "sizes"],
+        "display_sync" => &["enabled"],
         "window_display" => &["display", "size"],
         "window_state" => &["visible", "key"],
         "hidden_wait" => &["key", "n"],
@@ -541,6 +542,7 @@ mod tests {
         vec![
             ("start", start),
             ("displays", displays.clone()),
+            ("display_sync", json!({ "enabled": false })),
             ("window_display", json!({ "display": 1, "size": "1728x1117" })),
             ("window_state", json!({ "visible": 0, "key": 1 })),
             ("hidden_wait", json!({ "key": 1, "n": 1 })),
