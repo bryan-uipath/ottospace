@@ -297,7 +297,8 @@ jq -c 'select(.ev == "typing_frames" or .ev == "workspace_frames")' "${OTTOSPACE
 | `crates/ottospace-agents` | Speaks to Claude Code (`claude -p`, stream-json) and Codex (`codex app-server`) in their structured modes: starts, sends, reads events. Not wired into the app yet. See `docs/ai/agent-runners.md` |
 | `crates/ottospace-routines` | Reads routine files (ottobot's skill format) in `~/.ottospace/routines`, read-only, and each cron's next fire. See `docs/ai/routines.md` |
 | `crates/ottospace-link` | Remote workers' link: frames, Noise handshakes, pairing rules, wire messages. Pure; not wired into the app yet. See `docs/ai/remote-workers/plan.md` |
-| `crates/ottospace-worker-core` | A remote worker's rules: policy and its decisions, the job journal's table, leases, pending approvals. Pure; not wired into a worker yet. See `docs/ai/remote-workers/plan.md` |
+| `crates/ottospace-worker-core` | A remote worker's rules: policy and its decisions, the job journal's table, leases, pending approvals. Pure; `ottospace-worker` runs on it. See `docs/ai/remote-workers/plan.md` |
+| `crates/ottospace-worker` | The remote worker's binary (macOS first): pairing at its console, the dialer, the job journal, the runner under a guard, ending a job's processes, a control socket. Tested over loopback against a small main (`tests/loopback.rs`) |
 | `crates/ottospace` | The app: GPUI views, terminal, control socket, `ctl` client. Turns input into `Action`s, carries out `Effect`s. The network only to read the calendar feed (`calendar_ics`), through `/usr/bin/curl`, `https:` only, and the open and closed pull requests of listed GitHub repositories, through the user's `gh` (`repos_prs`; `prs.rs`), read-only, a fixed argv; and, started only by the user, listing the user's repositories and cloning one the user chose, through the user's `gh` (`clone.rs`), each a fixed argv |
 | `sdk/` | TypeScript client for the control socket: [`sdk/README.md`](../sdk/README.md). Tests: `npm test` in `sdk/`, after `cargo build -p ottospace` |
 | `harness/` | Local input test page (`python3 -m http.server 8765 -d harness`) |
@@ -313,7 +314,8 @@ jq -c 'select(.ev == "typing_frames" or .ev == "workspace_frames")' "${OTTOSPACE
   app: their build scripts need Apple's SDK (Swift bridges, `cc`, `bindgen`), which is not put on
   a Linux runner.
 - `.github/workflows/macos.yml`, the one macOS job: clippy over the workspace, `cargo test
-  --workspace`, `cargo e2e` under cargo-nextest (a failed test is tried twice more, and one that
+  --workspace`, the remote worker's tests (worker-core, its unit and loopback tests) as their own
+  step, `cargo e2e` under cargo-nextest (a failed test is tried twice more, and one that
   then passes is listed as flaky in the summary, with the slowest tests and waits; failure folders
   are an artifact), the SDK's tests against a private instance, then `cargo e2e-apps`. One build;
   each suite runs though an earlier one failed, and the summary names the failed tests. On every

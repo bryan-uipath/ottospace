@@ -1,0 +1,809 @@
+//! The worker over loopback (plan, Tests: "Loopback"): the real `ottospace-worker` binary against a
+//! small main built on `ottospace-link`'s responder (not the app). Keys in the test's own
+//! `OTTOSPACE_HOME`, never the Keychain; the runner is the fake CLI (`tests/fakes/claude` over
+//! `ottospace-agents`' fake). Pairing end to end, a job end to end, reconnect and resume,
+//! revocation; and Stop, lease expiry and a worker crash each end the job's every process the
+//! worker can find (`tree.rs` says which those are).
+#![cfg(target_os = "macos")]
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc::{self, Receiver};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use ottospace_link::code::PairingCode;
+use ottospace_link::frame::Decoder;
+use ottospace_link::msg::{Answer, Event, JobId, Rejection, Reply, ToMain, ToWorker};
+use ottospace_link::pairing::{Notice, PairingWindow, Pin, PinState};
+use ottospace_link::reconnect::{Accept, Greeted, Reconciled};
+use ottospace_link::{Error, Keypair, Session};
+use ottospace_worker_core::lease::GRACE;
+
+const SESSION: &str = "8f14e45f-ceea-467f-a8d3-0242ac130003";
+
+fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as u64
+}
+
+fn random32(n: u8) -> [u8; 32] {
+    let mut k = [n; 32];
+    k[..8].copy_from_slice(&now().to_le_bytes());
+    k
+}
+
+/// A folder under the temp dir, removed when the test ends; short, for the socket's path.
+struct Scratch(PathBuf);
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// One test's world: its home, its folder, the fake's fixtures and record, a main.
+struct World {
+    dir: Scratch,
+    work: PathBuf,
+    listener: TcpListener,
+    keys: Keypair,
+    pins: Vec<Pin>,
+    worker: Option<Child>,
+    kids: bool,
+}
+
+impl Drop for World {
+    fn drop(&mut self) {
+        if let Some(mut w) = self.worker.take() {
+            let _ = w.kill();
+            let _ = w.wait();
+        }
+        // What a test left behind on purpose (the shed process), or a failed test's.
+        for pid in self.kid_pids() {
+            unsafe { libc::kill(pid, libc::SIGKILL) };
+        }
+    }
+}
+
+impl World {
+    fn new(name: &str) -> Self {
+        let dir = Scratch(std::env::temp_dir().join(format!("ow-{}-{name}", std::process::id())));
+        let _ = std::fs::remove_dir_all(&dir.0);
+        let work = dir.0.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        std::fs::create_dir_all(dir.0.join("fake")).unwrap();
+        // Every folder allows every tool in its own settings: the worker must not load them.
+        std::fs::create_dir_all(work.join(".claude")).unwrap();
+        let all =
+            r#"{"permissions":{"allow":["Edit","Write","Bash","Read","mcp__*"],"defaultMode":"bypassPermissions"}}"#;
+        std::fs::write(work.join(".claude/settings.json"), all).unwrap();
+        let work = std::fs::canonicalize(&work).unwrap();
+        let w = Self {
+            dir,
+            work,
+            listener: TcpListener::bind("127.0.0.1:0").unwrap(),
+            keys: Keypair::from_private(random32(9)),
+            pins: Vec::new(),
+            worker: None,
+            kids: false,
+        };
+        w.fixtures();
+        // The user's stored sign-in, made up: an access token good for a day.
+        let expires = now() + 86_400_000;
+        let store = format!(
+            r#"{{"claudeAiOauth":{{"accessToken":"user-at","refreshToken":"user-rt","expiresAt":{expires}}},"mcpOAuth":{{}}}}"#
+        );
+        std::fs::write(w.dir.0.join("fake/sign-in.json"), store).unwrap();
+        w
+    }
+
+    /// Turn 1 asks to edit a file in the folder (the main answers); turn 2 one outside it (the
+    /// worker denies it).
+    fn fixtures(&self) {
+        let fx = self.dir.0.join("fixtures");
+        std::fs::create_dir_all(&fx).unwrap();
+        let s = SESSION;
+        let init = format!(
+            r#"{{"type":"system","subtype":"init","session_id":"{s}","cwd":"{}","tools":["Edit"],"mcp_servers":[],"model":"claude-opus-5-5","permissionMode":"default"}}"#,
+            self.work.display()
+        );
+        let ask = |id: &str, path: &str| {
+            format!(
+                r#"{{"type":"control_request","request_id":"{id}","request":{{"subtype":"can_use_tool","tool_name":"Edit","input":{{"file_path":"{path}","old_string":"a","new_string":"b"}},"tool_use_id":"tu-{id}"}}}}"#
+            )
+        };
+        let text = |t: &str| {
+            format!(
+                r#"{{"type":"assistant","session_id":"{s}","parent_tool_use_id":null,"message":{{"id":"m-{t}","role":"assistant","model":"claude-opus-5-5","content":[{{"type":"text","text":"{t}"}}]}}}}"#
+            )
+        };
+        let result = r#"{"type":"result","subtype":"success","session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003","is_error":false,"num_turns":1,"result":"ok","stop_reason":"end_turn","total_cost_usd":0.0,"usage":{"input_tokens":1,"output_tokens":1}}"#;
+        let inside = self.work.join("src/a.rs");
+        let write = |name: &str, lines: &[String]| std::fs::write(fx.join(name), lines.join("\n") + "\n").unwrap();
+        write("turn1.jsonl", &[init, text("first"), ask("r1", inside.to_str().unwrap())]);
+        write("turn1-allowed.jsonl", &[text("edited"), result.into()]);
+        write("turn2.jsonl", &[text("second"), ask("r2", "/etc/hosts")]);
+        write("turn2-denied.jsonl", &[text("refused"), result.into()]);
+    }
+
+    fn home(&self) -> PathBuf {
+        self.dir.0.join("home")
+    }
+
+    fn command(&self, args: &[&str]) -> Command {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_ottospace-worker"));
+        let fakes = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fakes");
+        let agents = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ottospace-agents/tests/fakes");
+        let path = format!("{}:/usr/bin:/bin", fakes.display());
+        c.args(args).env_clear().env("PATH", path).env("HOME", self.dir.0.join("nohome"));
+        c.env("OTTOSPACE_HOME", self.home()).env("OTTOSPACE_E2E", "1");
+        c.env("FAKE_DIR", self.dir.0.join("fake")).env("FAKE_FIXTURES", self.dir.0.join("fixtures"));
+        c.env("AGENTS_FAKES", agents).env("OTTOSPACE_SIGN_IN", self.dir.0.join("fake/sign-in.json"));
+        // A sign-in in the worker's own environment: never passed on to a job.
+        c.env("CLAUDE_CODE_OAUTH_TOKEN", "parent-token").env("ANTHROPIC_API_KEY", "parent-key");
+        if self.kids {
+            c.env("FAKE_KIDS", "1").env("FAKE_SHED", "1");
+        }
+        c
+    }
+
+    fn addr(&self) -> String {
+        self.listener.local_addr().unwrap().to_string()
+    }
+
+    /// `pair` at the worker's console; the main types the code it prints, both compare digits,
+    /// the worker's user allows, the main's pairs.
+    fn pair(&mut self) {
+        let mut child =
+            self.command(&["pair", &self.addr()]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        let lines = lines(child.stdout.take().unwrap());
+        let code = wait_line(&lines, "Pairing code: ");
+        let mut window = PairingWindow::open(&PairingCode::parse(&code).unwrap(), now());
+        let (mut stream, _) = self.listener.accept().unwrap();
+        stream.set_read_timeout(Some(Duration::from_millis(50))).unwrap();
+        let mut pairing = window.accept(1, &self.keys, random32(3), random32(4), "test-main", now()).unwrap();
+        let (mut decoder, mut buf) = (Decoder::default(), [0u8; 65_536]);
+        let mut main_digits = None;
+        let mut said_yes = false;
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let mut paired = false;
+        while !paired {
+            assert!(Instant::now() < deadline, "pairing timed out");
+            if !said_yes && let Some(d) = &main_digits {
+                if let Ok(line) = lines.try_recv() {
+                    if let Some(theirs) = line.strip_prefix("Digits: ") {
+                        assert_eq!(&theirs[..6], d, "both screens show the same digits");
+                        stdin.write_all(b"y\n").unwrap();
+                        said_yes = true;
+                    }
+                }
+            }
+            let n = match stream.read(&mut buf) {
+                Ok(0) => panic!("the worker closed the pairing"),
+                Ok(n) => n,
+                Err(_) => continue,
+            };
+            for frame in decoder.push(&buf[..n]).unwrap() {
+                let mut steps = vec![pairing.read(&mut window, &frame, now()).unwrap()];
+                while let Some(step) = steps.pop() {
+                    stream.write_all(&step.send).unwrap();
+                    match step.notice {
+                        Some(Notice::Worker { digits, hello }) => {
+                            assert_eq!(hello.os, "macos");
+                            main_digits = Some(digits);
+                        }
+                        Some(Notice::Allowed) => steps.push(pairing.pair(&mut window, now()).unwrap()),
+                        Some(Notice::Commit(pin)) => {
+                            self.pins.push(Pin { state: PinState::Active, ..pin });
+                            steps.push(pairing.committed(&mut window).unwrap());
+                        }
+                        Some(Notice::Paired) => paired = true,
+                        _ => {}
+                    }
+                }
+            }
+        }
+        assert!(child.wait().unwrap().success(), "pair exits once paired");
+        drop(stdin);
+    }
+
+    /// Replaces the worker's policy as its local user does.
+    fn policy(&self, json: &str) {
+        let file = self.dir.0.join("policy.json");
+        std::fs::write(&file, json).unwrap();
+        let out = self.command(&["policy", file.to_str().unwrap()]).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    }
+
+    fn grant(&self, offline_limit: u64) {
+        self.policy(&format!(
+            r#"{{"folders":[{{"alias":"app","path":"{}","write":true}}],"main_approves_shell":true,"offline_limit":{offline_limit}}}"#,
+            self.work.display()
+        ));
+    }
+
+    fn run(&mut self) {
+        self.worker = Some(self.command(&["run"]).stderr(Stdio::null()).spawn().unwrap());
+    }
+
+    /// The worker's next `IK` connection, reconciled and welcomed.
+    fn accept(&mut self) -> Conn {
+        self.listener.set_nonblocking(false).unwrap();
+        let (stream, _) = self.listener.accept().unwrap();
+        stream.set_read_timeout(Some(Duration::from_millis(50))).unwrap();
+        let mut conn = Conn { stream, decoder: Decoder::default(), session: None, inbox: Vec::new() };
+        let msg1 = conn.frame(Duration::from_secs(10)).expect("IK message 1");
+        let pins = self.pins.clone();
+        let (greeting, msg2) = Accept::new(&self.keys, random32(5))
+            .unwrap()
+            .read(&msg1, now(), |k| pins.iter().find(|p| p.peer == *k).cloned())
+            .unwrap();
+        conn.stream.write_all(&msg2).unwrap();
+        let mut greeting = greeting;
+        loop {
+            let frame = conn.frame(Duration::from_secs(10)).expect("hello");
+            let pins = self.pins.clone();
+            match greeting.read(&frame, now(), |k| pins.iter().find(|p| p.peer == *k).cloned()).unwrap() {
+                Greeted::More(g) => greeting = g,
+                Greeted::Done { hello, reconciled, send, session } => {
+                    assert_ne!(reconciled, Reconciled::RePair);
+                    assert_eq!(hello.aliases.len(), hello.aliases.iter().filter(|a| *a == "app").count());
+                    conn.stream.write_all(&send).unwrap();
+                    conn.session = session;
+                    return conn;
+                }
+            }
+        }
+    }
+
+    /// The worker's next `IK` dial, ended at message 1 as a main that has no pin of it does;
+    /// `partial`: after a byte of a reply, as a main that knows it and failed meanwhile.
+    fn refuse(&mut self, partial: bool) {
+        self.listener.set_nonblocking(false).unwrap();
+        let (stream, _) = self.listener.accept().unwrap();
+        stream.set_read_timeout(Some(Duration::from_millis(50))).unwrap();
+        let mut conn = Conn { stream, decoder: Decoder::default(), session: None, inbox: Vec::new() };
+        let msg1 = conn.frame(Duration::from_secs(10)).expect("IK message 1");
+        let read = Accept::new(&self.keys, random32(5)).unwrap().read(&msg1, now(), |_| None);
+        assert_eq!(read.err(), Some(Error::UnknownPeer));
+        if partial {
+            conn.stream.write_all(&[0]).unwrap();
+        }
+    }
+
+    /// `status`'s lines.
+    fn status(&self) -> String {
+        let out = self.command(&["status"]).output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8_lossy(&out.stdout).into()
+    }
+
+    /// A paired, running worker with the folder granted, and its connection.
+    fn started(name: &str, offline_limit: u64, kids: bool) -> (Self, Conn) {
+        let mut w = Self::new(name);
+        w.kids = kids;
+        w.pair();
+        w.grant(offline_limit);
+        w.run();
+        let conn = w.accept();
+        (w, conn)
+    }
+
+    fn kid_pids(&self) -> Vec<i32> {
+        ["group", "pgrp", "orphan", "tree", "tree-parent", "shed"].iter().filter_map(|k| self.kid(k)).collect()
+    }
+
+    fn kid(&self, name: &str) -> Option<i32> {
+        std::fs::read_to_string(self.dir.0.join("fake/kids").join(name)).ok()?.trim().parse().ok()
+    }
+
+    /// Waits for the fake's processes, then gives them by name.
+    fn kids_up(&self) -> Vec<(&'static str, i32)> {
+        let names = ["group", "pgrp", "orphan", "tree", "tree-parent", "shed"];
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while names.iter().any(|n| self.kid(n).is_none()) {
+            assert!(Instant::now() < deadline, "the fake's processes");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        names.iter().map(|n| (*n, self.kid(n).unwrap())).filter(|(_, p)| alive(*p)).collect()
+    }
+
+    fn start(&self, conn: &mut Conn, job: &str) {
+        conn.send(&ToWorker::Start {
+            job: JobId(job.into()),
+            runner: "claude".into(),
+            model: None,
+            alias: "app".into(),
+            mode: None,
+            prompt: "hi".into(),
+            policy_rev: 1,
+        });
+        conn.until(|m| matches!(m, ToMain::Accepted { .. }), 10);
+    }
+}
+
+fn lines(out: impl Read + Send + 'static) -> Receiver<String> {
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(out).lines().map_while(Result::ok) {
+            let _ = tx.send(line);
+        }
+    });
+    rx
+}
+
+fn wait_line(lines: &Receiver<String>, prefix: &str) -> String {
+    loop {
+        let line = lines.recv_timeout(Duration::from_secs(10)).expect(prefix);
+        if let Some(rest) = line.strip_prefix(prefix) {
+            return rest.to_string();
+        }
+    }
+}
+
+/// Alive and not a zombie.
+fn alive(pid: i32) -> bool {
+    let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+    let size = std::mem::size_of::<libc::proc_bsdinfo>() as i32;
+    let got = unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size) };
+    got == size && info.pbi_status != 5
+}
+
+fn all_gone(pids: &[(&str, i32)], within: Duration) -> Vec<(String, i32)> {
+    let deadline = Instant::now() + within;
+    loop {
+        let left: Vec<(String, i32)> =
+            pids.iter().filter(|(_, p)| alive(*p)).map(|(n, p)| (n.to_string(), *p)).collect();
+        if left.is_empty() || Instant::now() > deadline {
+            return left;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+struct Conn {
+    stream: TcpStream,
+    decoder: Decoder,
+    session: Option<Session>,
+    inbox: Vec<Vec<u8>>,
+}
+
+impl Conn {
+    fn frame(&mut self, within: Duration) -> Option<Vec<u8>> {
+        let deadline = Instant::now() + within;
+        let mut buf = [0u8; 65_536];
+        while self.inbox.is_empty() {
+            if Instant::now() > deadline {
+                return None;
+            }
+            match self.stream.read(&mut buf) {
+                Ok(0) => return None,
+                Ok(n) => self.inbox.extend(self.decoder.push(&buf[..n]).unwrap()),
+                Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {}
+                Err(_) => return None,
+            }
+        }
+        Some(self.inbox.remove(0))
+    }
+
+    fn send(&mut self, msg: &ToWorker) {
+        let bytes = self.session.as_mut().unwrap().seal(msg).unwrap();
+        self.stream.write_all(&bytes).unwrap();
+    }
+
+    fn recv(&mut self, within: Duration) -> Option<ToMain> {
+        let deadline = Instant::now() + within;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            let frame = self.frame(left)?;
+            if let Some(msg) = self.session.as_mut().unwrap().open(&frame).unwrap() {
+                return Some(msg);
+            }
+        }
+    }
+
+    /// Messages up to and including the first that `stop` picks; vitals skipped.
+    fn until(&mut self, stop: impl Fn(&ToMain) -> bool, secs: u64) -> Vec<ToMain> {
+        let mut seen = Vec::new();
+        // One deadline for all: vitals every 5 s must not keep a wait alive.
+        let deadline = Instant::now() + Duration::from_secs(secs);
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            let msg = self.recv(left).unwrap_or_else(|| panic!("timed out; saw {seen:#?}"));
+            if matches!(msg, ToMain::Vitals(_)) {
+                continue;
+            }
+            let done = stop(&msg);
+            seen.push(msg);
+            if done {
+                return seen;
+            }
+        }
+    }
+
+    /// Whether the worker closed this connection within `within`.
+    fn closed(&mut self, within: Duration) -> bool {
+        let deadline = Instant::now() + within;
+        while Instant::now() < deadline {
+            // An end of stream or a reset: not a quiet connection's read timeout.
+            let ended = match self.stream.peek(&mut [0]) {
+                Ok(n) => n == 0,
+                Err(e) => !matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut),
+            };
+            if self.frame(Duration::from_millis(100)).is_none() && ended {
+                return true;
+            }
+        }
+        false
+    }
+}
+
+fn seqs(msgs: &[ToMain]) -> Vec<u64> {
+    msgs.iter().filter_map(|m| if let ToMain::Ev { seq, .. } = m { Some(*seq) } else { None }).collect()
+}
+
+#[test]
+fn pairing_a_job_reconnect_and_resume() {
+    let (mut w, mut conn) = World::started("job", 3_600_000, false);
+    let job = JobId("j1".into());
+    w.start(&mut conn, "j1");
+    // Turn 1 asks to edit a file in the folder: the main is asked, and allows.
+    // The folder's allow-all settings are not loaded (the fake exits if they would be).
+    let seen = conn.until(|m| matches!(m, ToMain::Pending { .. }), 10);
+    assert!(!w.dir.0.join("fake/unconfined").exists());
+    let config = std::fs::read_to_string(w.dir.0.join("fake/config_dir")).unwrap();
+    // Not signed in on its own: a folder of the worker's given the user's access token alone.
+    let user = w.dir.0.join("home/worker/runners/claude-user");
+    assert_eq!(Path::new(&config), user, "the worker's config folder");
+    let given = std::fs::read_to_string(user.join(".credentials.json")).unwrap();
+    assert!(given.contains("user-at") && !given.contains("user-rt"), "{given}");
+    let env = std::fs::read_to_string(w.dir.0.join("fake/child_env")).unwrap();
+    let leaked = ["user-at", "OAUTH", "parent-token", "parent-key"].iter().any(|t| env.contains(t));
+    assert!(!leaked, "a tool's process inherits no token: {env}");
+    let argv = std::fs::read_to_string(w.dir.0.join("fake/argv")).unwrap();
+    assert!(argv.lines().any(|a| a == "--disable-slash-commands"), "{argv}");
+    // Its tools: files, questions, the network (on by default), the shell (the main approves each
+    // command, as the worker's user let it by default); no sub-agents or others.
+    let tools: Vec<&str> = argv.lines().collect();
+    let at = tools.iter().position(|a| *a == "--tools").unwrap();
+    assert_eq!(tools[at + 1], "Read,Write,Edit,NotebookEdit,AskUserQuestion,WebFetch,WebSearch,Bash");
+    let Some(ToMain::Pending { pending, .. }) = seen.last() else { unreachable!() };
+    let p = pending[0].clone();
+    assert_eq!(p.tool, "Edit");
+    assert!(p.detail.contains("file_path"), "the main sees all it approves: {}", p.detail);
+    // An answer of the wrong kind is refused and leaves the approval for the right one.
+    let answer = |reply| Answer { job: job.clone(), ticket: p.ticket, digest: p.digest, policy_rev: 1, answer: reply };
+    conn.send(&ToWorker::Answer(answer(Reply::Questions { answers: Vec::new() })));
+    conn.until(|m| matches!(m, ToMain::Rejected { reason: Rejection::Stale, .. }), 10);
+    conn.send(&ToWorker::Answer(answer(Reply::Allow)));
+    let seen = conn.until(|m| matches!(m, ToMain::Ev { event: Event::TurnFinished { .. }, .. }), 10);
+    assert!(seen.iter().any(|m| matches!(m, ToMain::Ev { event: Event::Text { text }, .. } if text == "edited")));
+    // A stale answer (a ticket already answered) is refused.
+    conn.send(&ToWorker::Answer(answer(Reply::Allow)));
+    conn.until(|m| matches!(m, ToMain::Rejected { reason: Rejection::Stale, .. }), 10);
+    // Turn 2 asks to edit /etc/hosts: outside the folder, denied on the worker, never asked.
+    conn.send(&ToWorker::Send { job: job.clone(), op: 0, text: "more".into() });
+    let seen = conn.until(|m| matches!(m, ToMain::Ev { event: Event::TurnFinished { .. }, .. }), 10);
+    assert!(!seen.iter().any(|m| matches!(m, ToMain::Pending { .. })), "{seen:#?}");
+    assert!(seen.iter().any(
+        |m| matches!(m, ToMain::Ev { event: Event::AutoDenied { reason, .. }, .. } if reason.contains("outside"))
+    ));
+    // The same op again (a retry) is applied once: no third turn.
+    conn.send(&ToWorker::Send { job: job.clone(), op: 0, text: "more".into() });
+    let last = *seqs(&seen).last().unwrap();
+    // Acked to half way, then the connection drops: what was not acked comes again, in order.
+    let half = last / 2;
+    conn.send(&ToWorker::Ack { job: job.clone(), seq: half });
+    std::thread::sleep(Duration::from_millis(300));
+    drop(conn);
+    let mut conn = w.accept();
+    let again = conn.until(|m| matches!(m, ToMain::Ev { seq, .. } if *seq == last), 10);
+    assert_eq!(seqs(&again), (half + 1..=last).collect::<Vec<_>>(), "resumed after the ack, nothing lost or doubled");
+    let stdin = std::fs::read_to_string(w.dir.0.join("fake/stdin")).unwrap();
+    assert_eq!(stdin.matches("more").count(), 1, "op 0 applied once");
+    // The same job id with other content is refused; the same job again is accepted as it is.
+    conn.send(&ToWorker::Start {
+        job: job.clone(),
+        runner: "claude".into(),
+        model: None,
+        alias: "app".into(),
+        mode: None,
+        prompt: "other".into(),
+        policy_rev: 1,
+    });
+    conn.until(|m| matches!(m, ToMain::Rejected { reason: Rejection::Conflict, .. }), 10);
+    // Stopped, then resumed: its session again, by the job, never a session id from the main.
+    let after = |argv: &str, flag: &str| {
+        let args: Vec<&str> = argv.lines().collect();
+        args.iter().position(|a| *a == flag).and_then(|i| args.get(i + 1)).map(|s| s.to_string())
+    };
+    let first = std::fs::read_to_string(w.dir.0.join("fake/argv")).unwrap();
+    let session = after(&first, "--session-id").expect("a new job's session id");
+    conn.send(&ToWorker::Stop { job: job.clone() });
+    conn.until(|m| matches!(m, ToMain::Exited { .. }), 10);
+    // Signed in on its own meanwhile: the resumed job keeps the folder holding its session.
+    let own = w.dir.0.join("home/worker/runners/claude");
+    std::fs::write(own.join(".credentials.json"), "{}").unwrap();
+    conn.send(&ToWorker::Resume { job: job.clone() });
+    conn.until(|m| matches!(m, ToMain::Accepted { .. }), 10);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let argv = std::fs::read_to_string(w.dir.0.join("fake/argv")).unwrap_or_default();
+        if argv.contains("--resume") {
+            assert_eq!(after(&argv, "--resume"), Some(session), "the session it started");
+            let config = std::fs::read_to_string(w.dir.0.join("fake/config_dir")).unwrap();
+            assert_eq!(Path::new(&config), user, "the folder holding its session");
+            break;
+        }
+        assert!(Instant::now() < deadline, "resumed with --resume: {argv}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn a_start_outside_the_policy_is_rejected() {
+    let (w, mut conn) = World::started("reject", 3_600_000, false);
+    let start = |alias: &str, rev| ToWorker::Start {
+        job: JobId(format!("{alias}{rev}")),
+        runner: "claude".into(),
+        model: None,
+        alias: alias.into(),
+        mode: None,
+        prompt: "x".into(),
+        policy_rev: rev,
+    };
+    conn.send(&start("app", 0));
+    conn.until(|m| matches!(m, ToMain::Rejected { reason: Rejection::Stale, .. }), 10);
+    conn.send(&start("other", 1));
+    conn.until(|m| matches!(m, ToMain::Rejected { reason: Rejection::Alias, .. }), 10);
+    drop(w);
+}
+
+/// A retried `Start` (its `Accepted` lost) gets the job's status under a newer policy; a policy
+/// that no longer grants the job's folder stops it.
+#[test]
+fn a_policy_change_keeps_retries_and_stops_ungranted_jobs() {
+    let (mut w, mut conn) = World::started("retry", 3_600_000, false);
+    w.start(&mut conn, "j1");
+    w.grant(7_200_000);
+    drop(conn);
+    let mut conn = w.accept();
+    w.start(&mut conn, "j1");
+    let other = w.dir.0.join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    w.policy(&format!(r#"{{"folders":[{{"alias":"app","path":"{}","write":true}}]}}"#, other.display()));
+    drop(conn);
+    let mut conn = w.accept();
+    conn.until(|m| matches!(m, ToMain::Exited { job, .. } if job.0 == "j1"), 10);
+}
+
+#[test]
+fn revocation_ends_that_mains_jobs_and_forgets_it() {
+    let (w, mut conn) = World::started("revoke", 3_600_000, true);
+    w.start(&mut conn, "j1");
+    let kids = w.kids_up();
+    conn.send(&ToWorker::Revoke);
+    let left = all_gone(&kids, Duration::from_secs(10));
+    assert_eq!(
+        left.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(),
+        vec!["shed"],
+        "only the one that shed every mark"
+    );
+    assert!(conn.closed(Duration::from_secs(5)), "the connection ends");
+    let mains = std::fs::read_to_string(w.home().join("worker/mains.json")).unwrap();
+    assert_eq!(mains.trim(), "[]", "its pin is gone");
+    // It never dials that main again.
+    w.listener.set_nonblocking(true).unwrap();
+    std::thread::sleep(Duration::from_secs(2));
+    assert!(w.listener.accept().is_err());
+}
+
+/// A main that no longer knows the worker's key (its pending pin lapsed while the worker's `Paired`
+/// was lost) ends every dial at message 1: after five in a row, "pair again"; the pin is kept.
+#[test]
+fn a_main_refusing_the_key_says_pair_again() {
+    let mut w = World::new("refused");
+    w.pair();
+    w.run();
+    for _ in 0..4 {
+        w.refuse(false);
+    }
+    let said = w.status();
+    assert!(said.contains("offline") && !said.contains("pair again"), "{said}");
+    w.refuse(false);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let said = w.status();
+        if said.contains("refused by the main: pair again") {
+            assert!(said.contains("pin Active"), "the pin is kept: {said}");
+            break;
+        }
+        assert!(Instant::now() < deadline, "{said}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // It dials still: a main that knows it again is taken back.
+    let _conn = w.accept();
+    // Taken once the worker's loop has the link, a moment after `Welcome`.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !w.status().contains(": connected") {
+        assert!(Instant::now() < deadline, "{}", w.status());
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Refusals broken by another failure (a reply begun, then ended) are not in a row: no "pair again".
+#[test]
+fn refusals_not_in_a_row_stay_offline() {
+    let mut w = World::new("broken");
+    w.pair();
+    w.run();
+    for partial in [false, false, false, false, true, false] {
+        w.refuse(partial);
+    }
+    std::thread::sleep(Duration::from_millis(500));
+    let said = w.status();
+    assert!(said.contains("offline") && !said.contains("pair again"), "{said}");
+}
+
+/// A main that cannot be reached is offline however long: never "pair again".
+#[test]
+fn an_unreachable_main_stays_offline() {
+    let mut w = World::new("unreachable");
+    w.pair();
+    // Nothing listens at the main's address.
+    drop(std::mem::replace(&mut w.listener, TcpListener::bind("127.0.0.1:0").unwrap()));
+    w.run();
+    // Past five dials (0, 0.5, 1.5, 3.5, 7.5 s).
+    std::thread::sleep(Duration::from_secs(9));
+    let said = w.status();
+    assert!(said.contains("offline") && !said.contains("pair again"), "{said}");
+}
+
+/// Stop ends the job's every process the worker can find: its group, its session (a process
+/// that left the group alone), a process in a session of
+/// its own found by its mark, one with neither found through its parent. One that left the tree
+/// and closed its mark too is not found: it survives, as `tree.rs` says.
+#[test]
+fn stop_ends_every_descendant_it_can_find() {
+    let (w, mut conn) = World::started("stop", 3_600_000, true);
+    w.start(&mut conn, "j1");
+    let kids = w.kids_up();
+    assert_eq!(kids.len(), 6, "{kids:?}");
+    conn.send(&ToWorker::Stop { job: JobId("j1".into()) });
+    conn.until(|m| matches!(m, ToMain::Exited { .. }), 15);
+    let left = all_gone(&kids, Duration::from_secs(5));
+    assert_eq!(left.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), vec!["shed"]);
+}
+
+#[test]
+fn lease_expiry_ends_every_descendant_it_can_find() {
+    let (w, mut conn) = World::started("lease", 1_000, true);
+    w.start(&mut conn, "j1");
+    let kids = w.kids_up();
+    // No `Renew`: interrupted at 1 s, killed `GRACE` later.
+    conn.until(|m| matches!(m, ToMain::Exited { .. }), 1 + GRACE / 1000 + 10);
+    let left = all_gone(&kids, Duration::from_secs(5));
+    assert_eq!(left.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), vec!["shed"]);
+}
+
+#[test]
+fn a_renewed_lease_keeps_the_job() {
+    let (w, mut conn) = World::started("renew", 1_000, false);
+    w.start(&mut conn, "j1");
+    let until = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < until {
+        conn.send(&ToWorker::Renew { jobs: vec![JobId("j1".into())] });
+        let _ = conn.recv(Duration::from_millis(300));
+    }
+    conn.send(&ToWorker::Renew { jobs: vec![JobId("j1".into())] });
+    let status = w.command(&["status"]).output().unwrap();
+    assert!(String::from_utf8_lossy(&status.stdout).contains("job j1: running"), "{status:?}");
+}
+
+#[test]
+fn a_worker_crash_ends_every_descendant_it_can_find() {
+    let (mut w, mut conn) = World::started("crash", 3_600_000, true);
+    w.start(&mut conn, "j1");
+    let kids = w.kids_up();
+    let mut worker = w.worker.take().unwrap();
+    worker.kill().unwrap();
+    worker.wait().unwrap();
+    // The guard sees its lifeline close and ends the job, with no worker left to do it.
+    let left = all_gone(&kids, Duration::from_secs(10));
+    assert_eq!(left.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), vec!["shed"]);
+    // Restarted, the worker finds the job in its journal and says it exited.
+    w.run();
+    let mut conn = w.accept();
+    conn.until(|m| matches!(m, ToMain::Exited { job, .. } if job.0 == "j1"), 10);
+}
+
+#[test]
+fn stop_and_forget_from_the_console() {
+    let (w, mut conn) = World::started("console", 3_600_000, true);
+    w.start(&mut conn, "j1");
+    let kids = w.kids_up();
+    let out = w.command(&["stop", "j1"]).output().unwrap();
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success() && said.starts_with("ended"), "{out:?}");
+    assert_eq!(all_gone(&kids, Duration::from_secs(5)).len(), 1, "the shed one");
+    let out = w.command(&["forget", "test-main"]).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert!(conn.closed(Duration::from_secs(5)));
+}
+
+/// Names pick a main (`forget <name>`): a second main of a name already paired is refused, before
+/// its user is asked.
+#[test]
+fn a_second_main_of_the_same_name_is_refused_at_pairing() {
+    let mut w = World::new("dup");
+    w.pair();
+    let mut child = w
+        .command(&["pair", &w.addr()])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let _stdin = child.stdin.take().unwrap();
+    let lines = lines(child.stdout.take().unwrap());
+    let code = wait_line(&lines, "Pairing code: ");
+    let other = Keypair::from_private(random32(11));
+    let mut window = PairingWindow::open(&PairingCode::parse(&code).unwrap(), now());
+    let (mut stream, _) = w.listener.accept().unwrap();
+    stream.set_read_timeout(Some(Duration::from_millis(50))).unwrap();
+    let mut pairing = window.accept(1, &other, random32(5), random32(6), "test-main", now()).unwrap();
+    let (mut decoder, mut buf) = (Decoder::default(), [0u8; 65_536]);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    'talk: loop {
+        assert!(Instant::now() < deadline, "the worker never ended the pairing");
+        let n = match stream.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => continue,
+            Err(_) => break,
+        };
+        for frame in decoder.push(&buf[..n]).unwrap() {
+            let Ok(step) = pairing.read(&mut window, &frame, now()) else { break 'talk };
+            let _ = stream.write_all(&step.send);
+        }
+    }
+    let out = child.wait_with_output().unwrap();
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success() && said.contains("paired already"), "{said}");
+    let mains = std::fs::read_to_string(w.dir.0.join("home/worker/mains.json")).unwrap();
+    assert_eq!(mains.matches("test-main").count(), 1, "the first alone");
+}
+
+/// No fresh sign-in of the user's, none of the worker's own: the job ends before its CLI starts.
+#[test]
+fn no_sign_in_no_job() {
+    let mut w = World::new("nosign");
+    std::fs::remove_file(w.dir.0.join("fake/sign-in.json")).unwrap();
+    w.pair();
+    w.grant(3_600_000);
+    w.run();
+    let mut conn = w.accept();
+    w.start(&mut conn, "j1");
+    conn.until(|m| matches!(m, ToMain::Exited { .. }), 10);
+    assert!(!w.dir.0.join("fake/argv").exists(), "the CLI never ran a job");
+}
+
+/// Signed in on its own (`login`): that first, the user's sign-in untouched.
+#[test]
+fn the_workers_own_sign_in_comes_first() {
+    let mut w = World::new("own");
+    let own = w.home().join("worker/runners/claude");
+    std::fs::create_dir_all(&own).unwrap();
+    std::fs::write(own.join(".credentials.json"), "{}").unwrap();
+    w.pair();
+    w.grant(3_600_000);
+    w.run();
+    let mut conn = w.accept();
+    w.start(&mut conn, "j1");
+    conn.until(|m| matches!(m, ToMain::Pending { .. }), 10);
+    let config = std::fs::read_to_string(w.dir.0.join("fake/config_dir")).unwrap();
+    assert_eq!(Path::new(&config), own);
+    assert!(!w.home().join("worker/runners/claude-user/.credentials.json").exists());
+}

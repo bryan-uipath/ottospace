@@ -170,7 +170,9 @@ write while `main_approves_shell` is on.
 | App control | The allowed app | Same | Same |
 
 A restriction the OS cannot enforce is refused, never shown as on. `AskMain` is the drawer's card;
-`AskLocal` is Later, so refused.
+`AskLocal` is Later, so refused. A request is decided by its station (a command is the shell's)
+and by each path it names; the strictest stands. The main is shown the whole request it approves
+(over 32 KB: denied). A policy change stops a job whose folder it no longer grants as bound.
 
 ## 6. The worker's overlay
 

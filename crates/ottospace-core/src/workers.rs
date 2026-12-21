@@ -141,11 +141,13 @@ pub struct Choice {
     pub reason: String,
 }
 
-/// Why `worker` can never take the task, link aside: e.g. `has no codex`. None: it can.
+/// Why `worker` can never take the task, link aside: e.g. `has no web`. None: it can.
 pub fn unfit(worker: &Worker, ask: &Ask) -> Option<String> {
     let runner = ask.runner.unwrap_or(RunnerId::DEFAULT);
     let granted = |alias: &str| worker.aliases.iter().any(|a| a.eq_ignore_ascii_case(alias));
     match ask.alias {
+        // A runner the worker cannot confine is refused, whatever its `Hello` claims.
+        _ if runner.spec().confined.is_none() => Some(format!("does not run {}", runner.name())),
         _ if !worker.runners.contains(&runner) => Some(format!("has no {}", runner.name())),
         None => Some("needs a repository".into()),
         Some(alias) if !granted(alias) => Some(format!("has no {alias}")),
@@ -258,7 +260,9 @@ mod tests {
         let lost = Worker { link: Link::Lost { since: 0 }, ..w.clone() };
         assert!(!eligible(&lost, &ask()) && unfit(&lost, &ask()).is_none());
         let codex = Ask { runner: Some(RunnerId::Codex), ..ask() };
-        assert_eq!(unfit(&w, &codex).as_deref(), Some("has no codex"));
+        assert_eq!(unfit(&w, &codex).as_deref(), Some("does not run codex"));
+        let claims = Worker { runners: vec![RunnerId::Claude, RunnerId::Codex], ..w.clone() };
+        assert_eq!(unfit(&claims, &codex).as_deref(), Some("does not run codex"), "never confined");
         assert_eq!(unfit(&w, &Ask { alias: Some("web"), ..ask() }).as_deref(), Some("has no web"));
         assert_eq!(unfit(&w, &Ask { alias: None, ..ask() }).as_deref(), Some("needs a repository"));
         let cased = Worker { aliases: vec!["App".into()], ..w.clone() };
