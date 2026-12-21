@@ -112,6 +112,8 @@ pub(crate) struct Link {
     pub(crate) digits: Option<String>,
     /// When the user pressed Pair: the worker finishes within `COMMIT_WAIT`.
     confirmed: Option<Instant>,
+    /// The pane last redrawn for its clocks: a pairing's, a lease's.
+    drawn: Option<Instant>,
 }
 
 impl Default for Link {
@@ -134,6 +136,7 @@ impl Default for Link {
             code: String::new(),
             digits: None,
             confirmed: None,
+            drawn: None,
         }
     }
 }
@@ -333,6 +336,17 @@ impl Workspace {
         if !matches!(self.model.pairing, Some(core_workers::Pairing::Code { .. })) && !self.workers.code.is_empty() {
             self.workers.code.clear();
         }
+        // Its clocks count down in the pane: once a second while one runs and it shows.
+        let shown = self.model.sidebar() == Some(ottospace_core::Section::Machines);
+        let counting = matches!(
+            self.model.pairing,
+            Some(core_workers::Pairing::Waiting { .. } | core_workers::Pairing::Compare { .. })
+        );
+        let clocks = counting || self.model.workers.iter().any(|w| w.link != WorkerLink::Up);
+        if shown && clocks && self.workers.drawn.is_none_or(|at| at.elapsed() >= Duration::from_secs(1)) {
+            self.workers.drawn = Some(Instant::now());
+            cx.notify();
+        }
     }
 
     /// The listener on the wanted addresses: started, moved or stopped.
@@ -501,6 +515,7 @@ impl Workspace {
                             runners: hello.runners.iter().filter_map(|r| RunnerId::named(r)).collect(),
                             aliases: hello.aliases,
                             policy_rev: hello.policy_rev,
+                            offline_limit: hello.offline_limit,
                         };
                         self.dispatch(Action::WorkerSaid { worker, said }, Origin::Worker(worker), window, cx);
                     }
@@ -801,7 +816,20 @@ impl Workspace {
         });
         let now = now_ms();
         let workers: Vec<serde_json::Value> = (self.model.workers.iter())
-            .map(|w| serde_json::json!({ "name": w.name, "state": crate::machines::state_word(w, now) }))
+            .map(|w| {
+                let tasks = self.model.worker_tasks(w.id).len();
+                // Its load while up only: the last reading is stale once its link is lost.
+                let up = w.vitals.filter(|_| w.link == WorkerLink::Up);
+                serde_json::json!({
+                    "name": w.name,
+                    "state": crate::machines::state_word(w, now),
+                    "cpu": up.map(|v| v.cpu),
+                    "memory": up.map(|v| v.memory),
+                    "lease_left": w.lease_left(now),
+                    "open": self.model.machines_open.contains(&w.id),
+                    "tasks": tasks,
+                })
+            })
             .collect();
         serde_json::json!({
             "listening": !self.workers.listening.is_empty(),
@@ -824,6 +852,7 @@ fn restored(p: &Paired, now: u64) -> Worker {
         aliases: Vec::new(),
         policy_rev: 0,
         vitals: None,
+        offline_limit: 0,
     }
 }
 

@@ -68,6 +68,8 @@ pub struct Worker {
     /// Its policy's revision: a job names the one it was chosen under.
     pub policy_rev: u64,
     pub vitals: Option<Vitals>,
+    /// Its jobs' lease (ms) with this Mac gone, as its hello said: 0, not said.
+    pub offline_limit: u64,
 }
 
 impl Worker {
@@ -78,6 +80,14 @@ impl Worker {
             Link::Lost { since } if now.saturating_sub(since) < RECONNECTING => State::Reconnecting,
             Link::Lost { since } => State::Offline { since },
         }
+    }
+
+    /// Its link lost with jobs running at its last word: ms until it stops them (0: stopped).
+    /// None: no lease runs (up, idle, or the limit not said).
+    pub fn lease_left(&self, now: u64) -> Option<u64> {
+        let Link::Lost { since } = self.link else { return None };
+        let busy = self.vitals.is_some_and(|v| v.jobs > 0);
+        (busy && self.offline_limit > 0).then(|| since.saturating_add(self.offline_limit).saturating_sub(now))
     }
 }
 
@@ -176,7 +186,15 @@ pub fn unique_name(tag: &str, taken: &[&str]) -> String {
 /// What a worker says of itself: at each connection, and its load now and then.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Said {
-    Hello { os: Os, arch: String, runners: Vec<RunnerId>, aliases: Vec<String>, policy_rev: u64 },
+    /// `offline_limit`: its jobs' lease (ms) with the main gone; 0, not said.
+    Hello {
+        os: Os,
+        arch: String,
+        runners: Vec<RunnerId>,
+        aliases: Vec<String>,
+        policy_rev: u64,
+        offline_limit: u64,
+    },
     Vitals(Vitals),
 }
 
@@ -206,8 +224,20 @@ pub fn refusal(action: &Action, origin: Origin) -> Option<&'static str> {
         }
         (Action::WorkerLost { .. }, Origin::System) => None,
         (Action::WorkerLost { .. }, _) => Some(SHELLS_ALONE),
-        (Action::MachinesPair | Action::MachinesPairConfirm | Action::MachinesPairCancel, Origin::User) => None,
-        (Action::MachinesPair | Action::MachinesPairConfirm | Action::MachinesPairCancel, _) => Some(PAIRS_ALONE),
+        (
+            Action::MachinesPair
+            | Action::MachinesPairConfirm
+            | Action::MachinesPairCancel
+            | Action::MachineOpen { .. },
+            Origin::User,
+        ) => None,
+        (
+            Action::MachinesPair
+            | Action::MachinesPairConfirm
+            | Action::MachinesPairCancel
+            | Action::MachineOpen { .. },
+            _,
+        ) => Some(PAIRS_ALONE),
         (Action::MachinesPairing { .. } | Action::WorkersRestore { .. }, Origin::System) => None,
         (Action::MachinesPairing { .. } | Action::WorkersRestore { .. }, _) => Some(LINKS_ALONE),
         _ => None,
@@ -336,6 +366,7 @@ mod tests {
             aliases: vec!["app".into()],
             policy_rev: 1,
             vitals: None,
+            offline_limit: 0,
         }
     }
 

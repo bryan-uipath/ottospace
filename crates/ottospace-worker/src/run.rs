@@ -211,6 +211,7 @@ pub(crate) fn run(home: &Home) -> Result<(), String> {
         aliases: Vec::new(),
         apps: Vec::new(),
         policy_rev: 0,
+        offline_limit: 0,
     };
     let dialing = mains.keys().copied().collect();
     let shared = Arc::new(Mutex::new(Shared { keys, mains, hello, refused: BTreeMap::new(), dialing }));
@@ -1248,6 +1249,7 @@ impl Worker<'_> {
         s.hello.aliases = self.policy.folders.iter().map(|f| f.alias.clone()).collect();
         s.hello.apps = self.policy.apps.clone();
         s.hello.policy_rev = self.policy.rev;
+        s.hello.offline_limit = self.policy.offline_limit;
     }
 
     fn control(&mut self, req: Req) -> Reply {
@@ -1606,6 +1608,7 @@ mod tests {
             aliases: Vec::new(),
             apps: Vec::new(),
             policy_rev: 0,
+            offline_limit: 0,
         };
         let shared = Arc::new(Mutex::new(Shared {
             keys: Keypair::from_private([7; 32]),

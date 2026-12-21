@@ -2065,9 +2065,12 @@ To pair a worker: run `ottospace-worker pair <this Mac's address>:7879` on it, w
 here, Pair a worker…, type the code, ↵. Both show six digits: when they match, allow on the worker,
 then Pair here. The code is good for one pairing within two minutes. The listener takes `workers.port`
 on loopback and the `workers.interfaces` only while a worker is paired or a pairing is open. A
-worker's row says online, busy, reconnecting or offline; Remove forgets its key (and tells it, if
-connected). The state's `machines` gives `listening`, the `pairing` step, how many characters are
-`typed` and each worker's `name` and `state`: never the code or the digits.
+worker's row says online, busy, reconnecting or offline, and under it its CPU and memory while up;
+lost with jobs running, how long they go on before it stops them (its offline limit). A click on the
+row shows its tasks not done; again hides them. Remove forgets its key (and tells it, if connected).
+The state's `machines` gives `listening`, the `pairing` step, how many characters are `typed` and
+each worker's `name`, `state`, `cpu`, `memory`, `lease_left` (ms), `open` and `tasks` (a count):
+never the code or the digits.
 
 ### Changes
 

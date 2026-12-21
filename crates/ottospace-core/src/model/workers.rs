@@ -7,6 +7,12 @@ use crate::tasks::{MAX_TAG, TaskId};
 use crate::workers::{self, Ask, Choice, Link, PairStep, Pairing, Said, Worker, WorkerId};
 
 impl Model {
+    /// A row the user opened stays open while its worker is still here (a restore, a re-pair).
+    fn prune_open(&mut self) {
+        let here: Vec<WorkerId> = self.workers.iter().map(|w| w.id).collect();
+        self.machines_open.retain(|id| here.contains(id));
+    }
+
     /// A worker's, or the user's, action on the list or a task's machine.
     pub(super) fn worker_act(&mut self, action: Action, effects: &mut Vec<Effect>) {
         match action {
@@ -14,6 +20,7 @@ impl Model {
             Action::WorkersRestore { workers } => {
                 self.workers.clear();
                 workers.into_iter().for_each(|w| self.add_worker(w));
+                self.prune_open();
             }
             // The code field takes the keyboard: the section's, as list mode's.
             Action::MachinesPair => {
@@ -36,6 +43,13 @@ impl Model {
                 other => self.pairing = other,
             },
             Action::MachinesPairing { pair } => self.pair_step(pair),
+            Action::MachineOpen { worker } => {
+                if self.machines_open.contains(&worker) {
+                    self.machines_open.retain(|w| *w != worker);
+                } else if self.workers.iter().any(|w| w.id == worker) {
+                    self.machines_open.push(worker);
+                }
+            }
             // Its tasks not yet started run here again: none waits for a worker that is gone. Their
             // alias stays: the repository the user named.
             Action::WorkerRemove { worker } => {
@@ -43,6 +57,7 @@ impl Model {
                     effects.push(Effect::WorkerForget(worker));
                 }
                 self.workers.retain(|w| w.id != worker);
+                self.machines_open.retain(|w| *w != worker);
                 let unstarted: Vec<TaskId> = (self.tasks.list.iter())
                     .filter(|t| t.machine == Some(worker))
                     .map(|t| t.id)
@@ -56,12 +71,13 @@ impl Model {
                 let Some(w) = self.workers.iter_mut().find(|w| w.id == worker) else { return };
                 match said {
                     // A new link: the old vitals are of before. Its aliases as a `>` tag can name them.
-                    Said::Hello { os, arch, runners, aliases, policy_rev } => {
+                    Said::Hello { os, arch, runners, aliases, policy_rev, offline_limit } => {
                         let aliases = aliases
                             .into_iter()
                             .filter(|a| crate::compose::taggable('>', a) && a.chars().count() <= MAX_TAG);
                         let aliases = aliases.take(workers::MAX_ALIASES).collect();
                         (w.os, w.arch, w.runners, w.aliases, w.policy_rev) = (os, arch, runners, aliases, policy_rev);
+                        w.offline_limit = offline_limit;
                         (w.link, w.vitals) = (Link::Up, None);
                     }
                     Said::Vitals(vitals) => w.vitals = Some(vitals),
@@ -80,6 +96,11 @@ impl Model {
             }
             _ => {}
         }
+    }
+
+    /// The tasks on `worker` not done, oldest first: what its row shows open.
+    pub fn worker_tasks(&self, worker: WorkerId) -> Vec<&crate::tasks::Task> {
+        self.tasks.list.iter().filter(|t| t.machine == Some(worker) && t.undone()).collect()
     }
 
     /// Its name must read as a `%` tag, and name it alone.
@@ -113,6 +134,7 @@ impl Model {
             (Some(Pairing::Confirmed { .. }), PairStep::Paired { worker }) => {
                 self.workers.retain(|w| w.id != worker.id);
                 self.add_worker(worker);
+                self.prune_open();
                 None
             }
             (Some(Pairing::Code { error }), PairStep::Failed { .. }) => Some(Pairing::Code { error }),
@@ -196,6 +218,7 @@ mod tests {
             aliases: vec!["app".into()],
             policy_rev: 1,
             vitals: None,
+            offline_limit: 0,
         }
     }
 
@@ -233,6 +256,7 @@ mod tests {
             runners: vec![RunnerId::Claude, RunnerId::Codex],
             aliases: Vec::new(),
             policy_rev: 2,
+            offline_limit: 0,
         };
         // Another worker's word for it is refused, whole.
         assert!(m.update(said(hello.clone()).sent_by(Origin::Worker(WorkerId(3)))).is_empty());
@@ -320,6 +344,46 @@ mod tests {
         assert!(m.update(Action::WorkersRestore { workers: vec![atlas()] }.sent_by(Origin::User)).is_empty());
         m.update(Action::WorkersRestore { workers: vec![atlas(), twin] }.sent_by(Origin::System));
         assert_eq!(m.workers, [atlas()]);
+    }
+
+    #[test]
+    fn a_workers_row_opens_by_the_users_click_and_closes_with_its_worker_gone() {
+        let mut m = paired();
+        let open = Action::MachineOpen { worker: WorkerId(9) };
+        m.update(open.clone().sent_by(Origin::Socket));
+        assert!(m.machines_open.is_empty(), "only the user opens a row");
+        m.update(Action::MachineOpen { worker: WorkerId(3) }.sent_by(Origin::User));
+        assert!(m.machines_open.is_empty(), "no row for a worker not paired");
+        m.update(open.clone().sent_by(Origin::User));
+        assert_eq!(m.machines_open, [WorkerId(9)]);
+        m.update(open.clone().sent_by(Origin::User));
+        assert!(m.machines_open.is_empty(), "again: closed");
+        m.update(open.sent_by(Origin::User));
+        m.update(Action::WorkersRestore { workers: vec![atlas()] }.sent_by(Origin::System));
+        assert_eq!(m.machines_open, [WorkerId(9)], "a restore keeps a row its worker still has");
+        // Re-paired under a name another worker has: refused, and its row goes with it.
+        let mini = Worker { id: WorkerId(10), name: "mini".into(), ..atlas() };
+        m.update(Action::WorkersRestore { workers: vec![atlas(), mini] }.sent_by(Origin::System));
+        m.pairing = Some(Pairing::Confirmed { peer: peer() });
+        let renamed = Worker { name: "mini".into(), ..atlas() };
+        m.update(Action::MachinesPairing { pair: PairStep::Paired { worker: renamed } }.sent_by(Origin::System));
+        assert!(m.machines_open.is_empty(), "{:?}", m.workers);
+        m.update(Action::WorkersRestore { workers: vec![atlas()] }.sent_by(Origin::System));
+        m.update(Action::MachineOpen { worker: WorkerId(9) }.sent_by(Origin::User));
+        m.update(Action::WorkerRemove { worker: WorkerId(9) }.sent_by(Origin::User));
+        assert!(m.machines_open.is_empty());
+    }
+
+    #[test]
+    fn a_lost_workers_lease_counts_down_only_with_jobs_and_a_limit() {
+        let busy = Vitals { cpu: 1, memory: 1, on_battery: false, jobs: 1, at: 0 };
+        let w = Worker { link: Link::Lost { since: 1_000 }, vitals: Some(busy), offline_limit: 60_000, ..atlas() };
+        assert_eq!(w.lease_left(31_000), Some(30_000));
+        assert_eq!(w.lease_left(90_000), Some(0), "past it: stopped");
+        assert_eq!(Worker { offline_limit: 0, ..w.clone() }.lease_left(2_000), None, "no limit said");
+        assert_eq!(Worker { link: Link::Up, ..w.clone() }.lease_left(2_000), None, "up: no lease runs");
+        let idle = Vitals { jobs: 0, ..busy };
+        assert_eq!(Worker { vitals: Some(idle), ..w }.lease_left(2_000), None, "no job to stop");
     }
 
     #[test]
@@ -467,7 +531,14 @@ mod tests {
         let said = |said| Action::WorkerSaid { worker: WorkerId(9), said }.sent_by(Origin::Worker(WorkerId(9)));
         m.update(said(Said::Vitals(busy)));
         let aliases = vec!["app".into(), "/etc".into(), "a b".into(), "x".repeat(MAX_TAG + 1)];
-        let hello = Said::Hello { os: Os::Windows, arch: "x".into(), runners: vec![], aliases, policy_rev: 2 };
+        let hello = Said::Hello {
+            os: Os::Windows,
+            arch: "x".into(),
+            runners: vec![],
+            aliases,
+            policy_rev: 2,
+            offline_limit: 0,
+        };
         m.update(said(hello));
         assert_eq!((m.workers[0].vitals, m.workers[0].aliases.clone()), (None, vec!["app".to_string()]));
         assert_eq!(m.workers[0].state(6), State::Online);

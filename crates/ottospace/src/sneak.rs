@@ -370,6 +370,17 @@ impl Workspace {
                 return self.open_row_menu(ottospace_core::row_menu::MenuOf::ChangesPr, true, window, cx);
             }
             ("bar", "pin") => Some(Action::SidebarPin),
+            // Machines' buttons and a worker's row (`machine:0`) and its Remove: as their clicks.
+            ("machines", "add" | "again") => Some(Action::MachinesPair),
+            ("machines", "pair") => Some(Action::MachinesPairConfirm),
+            ("machines", "cancel" | "reject" | "close") => Some(Action::MachinesPairCancel),
+            ("machine" | "machine-remove", _) => {
+                let worker = number.and_then(|at| self.model.workers.get(at as usize)).map(|w| w.id);
+                worker.map(|worker| match kind {
+                    "machine" => Action::MachineOpen { worker },
+                    _ => Action::WorkerRemove { worker },
+                })
+            }
             // A tile of the overview (`zoom_out`): into its tab, as its click.
             ("zoom-tile", _) => number.map(|tab| Action::ZoomEnter { tab: Some(tab) }),
             ("zoom-tidy", _) => Some(Action::ZoomTidy),

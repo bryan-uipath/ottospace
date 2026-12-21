@@ -3,7 +3,7 @@
 
 use gpui::{Context, IntoElement, ParentElement, SharedString, Styled, div, prelude::*, px, rgb};
 use ottospace_core::workers::{Pairing, State, Worker, os_name};
-use ottospace_core::{Action, theme};
+use ottospace_core::{Action, progress, theme};
 
 use crate::skills::sub_heading;
 use crate::{Workspace, cut_text, now_ms, row_meta, sidebar_row, ui, well};
@@ -18,6 +18,26 @@ pub(crate) fn state_text(worker: &Worker, now: u64) -> String {
     match worker.state(now) {
         State::Offline { since } => format!("offline · {}", ottospace_core::tasks::age(since, now)),
         _ => state_word(worker, now).into(),
+    }
+}
+
+/// Its OS, then its load while up (`Windows x86_64 · CPU 12% · memory 40%`), or how long its jobs
+/// go on without this Mac.
+fn detail_line(worker: &Worker, now: u64) -> String {
+    let os = format!("{} {}", os_name(worker.os), worker.arch);
+    if let Some(left) = worker.lease_left(now) {
+        return match left {
+            0 => format!("{os} · past its offline limit: its jobs are being stopped"),
+            // Counted from when this Mac saw it go: the worker's own clock may run a little ahead.
+            ms => format!("{os} · its jobs stop in about {} unless this Mac is back", progress::duration(ms)),
+        };
+    }
+    match worker.vitals.filter(|_| worker.link == ottospace_core::workers::Link::Up) {
+        Some(v) => {
+            let battery = if v.on_battery { " · on battery" } else { "" };
+            format!("{os} · CPU {}% · memory {}%{battery}", v.cpu, v.memory)
+        }
+        None => os,
     }
 }
 
@@ -144,27 +164,43 @@ impl Workspace {
     pub(crate) fn render_machines_section(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let now = now_ms();
         let workers = &self.model.workers;
-        let rows: Vec<gpui::AnyElement> = workers
-            .iter()
-            .enumerate()
-            .map(|(at, worker)| {
-                let id = worker.id;
-                let remove = ui::button(
-                    ("machine-remove", at),
-                    ui::Button::Ghost(ui::Face::Label("Remove".into())),
-                    ui::State::Rest,
-                )
-                .child(self.controls.mark(format!("machine-remove:{at}")))
+        let mut rows: Vec<gpui::AnyElement> = Vec::new();
+        for (at, worker) in workers.iter().enumerate() {
+            let id = worker.id;
+            let remove = ui::button(
+                ("machine-remove", at),
+                ui::Button::Ghost(ui::Face::Label("Remove".into())),
+                ui::State::Rest,
+            )
+            .child(self.controls.mark(format!("machine-remove:{at}")))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                drop(this.dispatch(Action::WorkerRemove { worker: id }, this.input, window, cx));
+            }));
+            // A click opens its tasks under it, or closes them.
+            let row = sidebar_row(("machine", at), false)
+                .child(self.controls.mark(format!("machine:{at}")))
+                .child(cut_text(worker.name.clone()).flex_1())
+                .child(row_meta(state_text(worker, now)))
+                .child(remove)
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    drop(this.dispatch(Action::WorkerRemove { worker: id }, this.input, window, cx));
+                    drop(this.dispatch(Action::MachineOpen { worker: id }, this.input, window, cx));
                 }));
-                sidebar_row(("machine", at), false)
-                    .child(cut_text(worker.name.clone()).flex_1())
-                    .child(row_meta(format!("{} · {}", os_name(worker.os), state_text(worker, now))))
-                    .child(remove)
-                    .into_any_element()
-            })
-            .collect();
+            rows.push(row.into_any_element());
+            rows.push(hint(detail_line(worker, now)));
+            if self.model.machines_open.contains(&id) {
+                let tasks = self.model.worker_tasks(id);
+                if tasks.is_empty() {
+                    rows.push(hint("No tasks on it."));
+                }
+                for task in tasks {
+                    let group = task.state.group().map_or("", |g| g.title());
+                    let line = div().flex().gap_2().pl_4().pr_2().text_xs();
+                    let line = line.child(cut_text(task.title.clone()).flex_1()).child(row_meta(group));
+                    rows.push(line.into_any_element());
+                }
+            }
+        }
         let add = ui::Button::Ghost(ui::Face::Label("Pair a worker…".into()));
         let pair =
             (self.model.pairing.is_none()).then(|| self.machines_button("machines:add", add, Action::MachinesPair, cx));
