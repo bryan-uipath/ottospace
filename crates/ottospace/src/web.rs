@@ -1575,6 +1575,32 @@ mod cef_pages {
         }
     }
 
+    wrap_request_handler! {
+        struct Certs;
+
+        impl RequestHandler {
+            // A web page on this Mac (`ax_web::on_this_mac`): a dev server's own certificate
+            // (self-signed, `vite --https`) passes, as Chrome's `allow-insecure-localhost`; elsewhere refused.
+            fn on_certificate_error(
+                &self,
+                _browser: Option<&mut Browser>,
+                _cert_error: Errorcode,
+                request_url: Option<&CefString>,
+                _ssl_info: Option<&mut Sslinfo>,
+                callback: Option<&mut Callback>,
+            ) -> ::std::os::raw::c_int {
+                let url = request_url.map(CefString::to_string).unwrap_or_default();
+                match callback.filter(|_| ottospace_core::ax_web::on_this_mac(&url)) {
+                    Some(callback) => {
+                        callback.cont();
+                        1
+                    }
+                    None => 0,
+                }
+            }
+        }
+    }
+
     wrap_client! {
         struct PageClient {
             render_handler: RenderHandler,
@@ -3041,7 +3067,10 @@ mod cef_pages {
             Shapes::new(painter.clone(), chat),
             Menus::new(painter.clone()),
             Keys::new(Host),
-            local.clone().map(|(url, images)| Local::new(url, !chat, images, painter)),
+            Some(match local.clone() {
+                Some((url, images)) => Local::new(url, !chat, images, painter),
+                None => Certs::new(),
+            }),
         );
         // A page of ours is marked for its renderer: no WebRTC in it (`web_scheme::OURS`).
         // Unmarked, its renderer would leave WebRTC in: no page instead.

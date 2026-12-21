@@ -301,17 +301,31 @@ pub fn agent_address(typed: &str, loopback: bool) -> Result<(String, Option<Stri
     let url = crate::model::web::address(typed)
         .filter(|url| crate::model::web::web_url(url).is_some())
         .ok_or("not a web address: http or https only")?;
+    let host = host_of(&url);
+    let (reach, named) = reach(&host);
+    allowed(reach, loopback)?;
+    let lookup = (named && reach == Reach::Internet).then_some(host);
+    Ok((url, lookup))
+}
+
+/// An address's host, lower case, without its port, brackets or a last `.`: `https://[::1]:8/` is `::1`.
+fn host_of(url: &str) -> String {
     let rest = url.split_once("://").map(|(_, rest)| rest).unwrap_or_default();
-    let host_port = rest.split(['/', '?', '#']).next().unwrap_or_default().to_ascii_lowercase();
+    let host_port = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    // A sign-in before the host (`user:pass@`) is not it.
+    let host_port = host_port.rsplit_once('@').map_or(host_port, |(_, host)| host).to_ascii_lowercase();
     let host = match host_port.strip_prefix('[') {
         Some(v6) => v6.split(']').next().unwrap_or_default().to_string(),
         None => host_port.rsplit_once(':').map_or(host_port.clone(), |(host, _)| host.to_string()),
     };
-    let host = host.trim_end_matches('.');
-    let (reach, named) = reach(host);
-    allowed(reach, loopback)?;
-    let lookup = (named && reach == Reach::Internet).then(|| host.to_string());
-    Ok((url, lookup))
+    host.trim_end_matches('.').to_string()
+}
+
+/// Whether a page's address is on this Mac (`localhost`, `*.localhost`, `127.x`, `::1`), as a
+/// browser reads it: a certificate error there is a dev server's own (`web.rs`), passed.
+/// e.g. `https://localhost:5174/` is; `https://10.0.0.5/` and `https://made.up/` are not.
+pub fn on_this_mac(url: &str) -> bool {
+    url.get(..8).is_some_and(|s| s.eq_ignore_ascii_case("https://")) && reach(&host_of(url)).0 == Reach::Loopback
 }
 
 /// Whether the addresses a name looked up (`agent_address`'s) are all where a task may go: none
@@ -535,6 +549,38 @@ pub fn console(events: &[(String, serde_json::Value)]) -> Vec<ConsoleLine> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_page_on_this_mac_is_read_as_a_browser_reads_it() {
+        for url in [
+            "https://localhost:5174/",
+            "https://LOCALHOST/a",
+            "https://app.localhost/",
+            "https://127.0.0.1:8443/x",
+            "https://127.1/",
+            "https://[::1]:3000/",
+            "https://localhost./",
+        ] {
+            assert!(on_this_mac(url), "{url}");
+        }
+        for url in [
+            "https://made.up/",
+            "https://10.0.0.5/",
+            "https://192.168.1.1/",
+            "https://localhost.made.up/",
+            "https://127.0.0.1.nip.io/",
+            "http://localhost/",
+            "https://made.up@127.0.0.1.made.up/",
+            "https://[::ffff:127.0.0.1]/",
+            "https://０x7f.1/",
+        ] {
+            assert!(!on_this_mac(url), "{url}");
+        }
+        // A sign-in is not the host: `localhost@made.up` goes to made.up.
+        assert!(!on_this_mac("https://localhost@made.up/"));
+        assert!(on_this_mac("https://made.up@localhost/"));
+    }
+
     use super::*;
 
     #[test]

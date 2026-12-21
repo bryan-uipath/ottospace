@@ -17852,6 +17852,67 @@ fn a_tasks_web_open_splits_its_page_in_chromium() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// In the web bundle: a page on this Mac with its own certificate (self-signed, as `vite --https`'s)
+/// loads; Chromium refuses that certificate anywhere else (`ax_web::on_this_mac`, unit-tested).
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_self_signed_page_on_this_mac_loads_in_chromium() {
+    let Some(bin) = web_bin() else { return };
+    let (root, record, mut env) = native_setup("web-cert", &[], &[("FAKE_SAY_PASS", "1")]);
+    // A made-up page over TLS, its certificate made here and trusted by no one: macOS's own openssl.
+    let served = root.join("served");
+    std::fs::create_dir_all(&served).unwrap();
+    std::fs::write(served.join("page.html"), "<h1>made-up secure page</h1>").unwrap();
+    let made = std::process::Command::new("/usr/bin/openssl")
+        .args(["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=localhost"])
+        .args(["-keyout", "key.pem", "-out", "cert.pem"])
+        .current_dir(&served)
+        .output()
+        .unwrap();
+    assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    struct Kill(std::process::Child);
+    impl Drop for Kill {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let _server = Kill(
+        std::process::Command::new("/usr/bin/openssl")
+            .args(["s_server", "-quiet", "-WWW", "-cert", "cert.pem", "-key", "key.pem", "-accept", &port.to_string()])
+            .current_dir(&served)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    env.push(("OTTOSPACE_E2E_WEB".into(), "1".into()));
+    env.push(("OTTOSPACE_FEATURES".into(), "web_devtools".into()));
+    let pairs: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let otto = launch_web(&bin, "web-cert", &pairs);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "first >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    let file = record.join("pass");
+    otto.start_task(1);
+    let pass = otto.wait_for("its pass", |_| {
+        std::fs::read_to_string(&file).ok().filter(|t| t.ends_with('\n')).map(|t| t.trim().to_string())
+    });
+    let url = format!("https://localhost:{port}/page.html");
+    let opened = otto.raw(&json!({"cmd": "web_open", "pass": pass, "url": url}).to_string());
+    let page = opened["pane"].as_u64().unwrap_or_else(|| panic!("{opened}"));
+    let read = otto.wait_for("the page read", |o| {
+        let reply =
+            o.raw(&json!({"cmd": "app_read", "pane": page, "pass": pass, "query": "made-up secure"}).to_string());
+        std::thread::sleep(Duration::from_millis(1100));
+        (reply["ok"] == true).then_some(reply)
+    });
+    assert!(read["captured"]["tree"].to_string().contains("made-up secure page"), "{read}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// A made-up Chrome folder at `dir` (`OTTOSPACE_CHROME_HOME`): one profile whose cookie file
 /// (the columns the reader reads, values in plain text) holds 127.0.0.1's `sid=fresh`, its session
 /// cookie `tab=s` (no expiry), an expired cookie of it, and one of another site.
