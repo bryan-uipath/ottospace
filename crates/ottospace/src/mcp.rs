@@ -135,6 +135,12 @@ const TOOLS: [Tool; 29] = [
         args: &[PANE, ("url", "string", "http or https", true)],
     },
     Tool {
+        name: "web_open",
+        about: "Open an address in a new web pane of your workspace; its pane id.",
+        cmd: Some("web_open"),
+        args: &[("url", "string", "http or https", true), ("profile", "string", "a workspace profile", false)],
+    },
+    Tool {
         name: "open_file",
         about: "Show the user a workspace file: HTML as a page (keyboard stays theirs), else a viewer.",
         cmd: Some("open_file"),

@@ -1267,6 +1267,14 @@ pub enum Action {
         path: String,
         browser: bool,
     },
+    /// Task `task`'s agent opens `url` (checked by the shell: `ax_web::agent_address`) in a web pane of
+    /// its own workspace, never focused, in profile `profile` (none: the default), one agents may
+    /// use (`Model::web_open_check`). Its page loads unseen (`web_devtools` flag).
+    WebOpen {
+        task: TaskId,
+        url: String,
+        profile: Option<String>,
+    },
     /// The user's choice of web pane `pane`'s profile in its header (none: the default; a new
     /// name makes one). Its page opens again there.
     WebProfile {
@@ -3886,6 +3894,7 @@ impl Action {
             | Action::CitySmall { .. }
             | Action::PrOpen { .. }
             | Action::LinkOpen { .. }
+            | Action::WebOpen { .. }
             | Action::WebProfile { .. }
             | Action::WebPopOut { .. }
             | Action::WebStep { .. }
@@ -4328,6 +4337,7 @@ impl Action {
     /// one must say. What only loads data (marks, pins, the Dock) is of none: it is kept.
     pub fn feature(&self) -> Option<Feature> {
         match self {
+            Action::WebOpen { .. } => Some(Feature::WebDevtools),
             // The settings' pick is kept while the flag is off; the hold is none then (`judge_awake`).
             Action::SetZone { .. } | Action::SetPower { .. } | Action::Awake { .. } | Action::AwakeUnlocked { .. } => {
                 None
@@ -6931,14 +6941,18 @@ impl Model {
     /// The focused web pane (or DevTools pane), while ottospace has the keyboard and nothing over it does (a box,
     /// a menu, a text field, the week's focus editor): its page takes the keys and shows its caret.
     pub fn keyboard_web(&self) -> Option<PaneId> {
+        let id = self.focused.filter(|_| self.keys_to_pane())?;
+        matches!(self.pane(id)?.kind, Kind::Web { .. } | Kind::WebTools { .. } | Kind::Page { .. }).then_some(id)
+    }
+
+    /// Nothing but the focused pane would take a key: no mode, field, box or menu holds it.
+    pub(crate) fn keys_to_pane(&self) -> bool {
         // An open text field (the slot dialog's title words, a mark's name) has the keys.
         let free = self.mode() == Mode::Normal
             && !self.holds_keyboard()
             && self.focus_edit.is_none()
             && self.field().is_none();
-        let menu = self.row_menu().is_some() || self.agent.menu.is_some();
-        let id = self.focused.filter(|_| free && !menu)?;
-        matches!(self.pane(id)?.kind, Kind::Web { .. } | Kind::WebTools { .. } | Kind::Page { .. }).then_some(id)
+        free && self.row_menu().is_none() && self.agent.menu.is_none()
     }
 
     /// The new-task box, the picker, the key reference, visual mode, sneak mode or the quit
@@ -6987,6 +7001,7 @@ impl Model {
             // Only ottospace records what a task did in an app: no client forges or hides a row.
             // The user's is ignored (`app_used`): the shell sends it as its own.
             Action::AppUsed { .. } if origin == Origin::Socket => Some(crate::agent_mode::SHELLS_ALONE),
+            Action::WebOpen { .. } if origin == Origin::System => Some(crate::agent_mode::AGENTS_OPEN),
             // What an app is and what its tree did are the shell's: a client's would aim a write
             // at another process. Turning a mode off is the user's click.
             Action::AxFacts { .. } | Action::AxModeChecked { .. } | Action::AxModeFilled { .. }
@@ -8680,6 +8695,7 @@ impl Model {
             Action::WebNew { axis } => self.web_new(axis, effects),
             Action::WebTools { axis } => self.web_tools(axis, effects),
             Action::WebProfile { pane, profile } => self.web_profile(pane, profile),
+            Action::WebOpen { task, url, profile } => self.web_open(task, url, profile, effects),
             Action::CookieImportOpen { pane } => self.cookie_import_open(pane, effects),
             Action::CookieImportListed { id, sources, source, sites, pane_site } => {
                 self.cookie_import_listed(id, sources, source, sites, pane_site)
@@ -16092,6 +16108,7 @@ mod tests {
         Action::SetHeads { .. },
         Action::CitySmall { .. },
         Action::PrOpen { .. },
+        Action::WebOpen { .. },
         Action::WebProfile { .. },
         Action::CookieImportOpen { .. },
         Action::CookieImportListed { .. },
@@ -16671,6 +16688,7 @@ mod tests {
             Action::SetHeads { heads: Vec::new(), at: 0, calm: false },
             Action::CitySmall { panes: vec![1] },
             Action::PrOpen { path: text(), browser: false },
+            Action::WebOpen { task: 1, url: "https://example.com/".into(), profile: None },
             Action::WebProfile { pane: 1, profile: Some(text()) },
             Action::CookieImportOpen { pane: 1 },
             Action::CookieImportListed { id: 1, sources: Vec::new(), source: 0, sites: vec![text()], pane_site: None },
@@ -17973,6 +17991,7 @@ mod tests {
                     Action::EvidenceChecked { .. } if origin == Origin::Socket => Some(crate::evidence::SHELLS_ALONE),
                     Action::RestoreEvidence { .. } if origin == Origin::Socket => Some(crate::evidence::SHELLS_ALONE),
                     Action::LocalDay { .. } if origin == Origin::Socket => Some(finish::DAY_SHELLS),
+                    Action::WebOpen { .. } if origin == Origin::System => Some(crate::agent_mode::AGENTS_OPEN),
                     Action::TalkKeys { on: true } if m.talk.as_ref().is_some_and(|t| !t.open) => {
                         Some(rail::DRAWER_USERS)
                     }
@@ -18827,6 +18846,72 @@ mod tests {
         m.update(Action::WebProfile { pane: page, profile: Some("work".into()) });
         m.update(Action::AgentLevel { pane: Some(page), level: Level::Act });
         assert_eq!(m.agent.level(page), Level::Off);
+    }
+
+    /// A task's agent's `web_open`: a page in its own workspace, split beside on show, the keyboard
+    /// where it was; never in a profile at `off` (refused as one not there), at most `OPENED_MOST` open.
+    #[test]
+    fn a_tasks_web_open_splits_a_page_into_its_own_workspace() {
+        use crate::agent_mode::{Level, NO_SUCH_PROFILE, OPENED_MOST};
+        let mut m = Model::default();
+        let task = add_task(&mut m, "book the flight", State::Running);
+        m.update(Action::SpaceOpen { space: task_space(task) });
+        let rules = r#"{"web_profiles": {"personal": {"agents": "off"}, "work": {"agents": "see"}}}"#;
+        m.update(Action::SettingsRead { text: rules.into(), written: false }.sent_by(Origin::System));
+        m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
+        let (focused, active) = (m.focused, m.active);
+        assert!(focused.is_some());
+        let open = |m: &mut Model, profile: Option<&str>| {
+            let action =
+                Action::WebOpen { task, url: "https://example.com/a".into(), profile: profile.map(Into::into) };
+            m.update(action.sent_by(Origin::Socket));
+        };
+        open(&mut m, None);
+        let webs =
+            |m: &Model| m.panes.iter().filter(|p| matches!(p.kind, Kind::Web { .. })).map(|p| p.id).collect::<Vec<_>>();
+        let page = webs(&m)[0];
+        assert_eq!((m.focused, m.active), (focused, active), "the keyboard and the tab stay");
+        assert!(m.layout.as_ref().is_some_and(|l| l.leaves().contains(&page)), "split beside, on show");
+        assert_eq!(
+            m.tab_of(page).and_then(|id| m.tabs.iter().find(|t| t.id == id)).map(|t| t.space.clone()),
+            Some(task_space(task))
+        );
+        assert_eq!((m.agent.level(page), m.agent.opened.get(&page)), (Level::Act, Some(&task)));
+        // A profile kept from agents reads as one not there; `work` opens, at its cap.
+        assert_eq!(m.web_open_check(task, Some("personal")), Err(NO_SUCH_PROFILE.into()));
+        assert_eq!(m.web_open_check(task, Some("nowhere")), Err(NO_SUCH_PROFILE.into()));
+        open(&mut m, Some("personal"));
+        assert_eq!(webs(&m).len(), 1);
+        open(&mut m, Some("Work"));
+        let work = webs(&m)[1];
+        assert_eq!((m.profile_of(work).as_deref(), m.agent.level(work)), (Some("work"), Level::See));
+        // The system never opens one; past the most, refused.
+        let refused =
+            m.refusal(&Action::WebOpen { task, url: "https://example.com/".into(), profile: None }, Origin::System);
+        assert_eq!(refused, Some(crate::agent_mode::AGENTS_OPEN));
+        for _ in 2..OPENED_MOST {
+            open(&mut m, None);
+        }
+        assert!(m.web_open_check(task, None).is_err_and(|why| why.contains("close one first")));
+        // Its tab's first pane, the conversation in the drawer: focused, the keyboard still the conversation's.
+        let other = add_task(&mut m, "pack", State::Triaged);
+        m.update(Action::TaskTalk { id: other });
+        let keys = m.talk.as_ref().map(|t| t.keys);
+        let action = Action::WebOpen { task: other, url: "https://example.com/".into(), profile: None };
+        m.update(action.sent_by(Origin::Socket));
+        let page = m.agent.opened.iter().find(|(_, t)| **t == other).map(|(p, _)| *p);
+        assert_eq!(m.talk.as_ref().map(|t| t.keys), keys);
+        assert!(page.is_some() && m.keyboard_web().is_none());
+        // No one's keys anywhere (its conversation collapsed, no pane): behind, the keyboard to no page.
+        let third = add_task(&mut m, "pay", State::Triaged);
+        m.update(Action::SpaceOpen { space: task_space(third) });
+        m.talk = None;
+        let active = m.active;
+        let action = Action::WebOpen { task: third, url: "https://example.com/".into(), profile: None };
+        m.update(action.sent_by(Origin::Socket));
+        let page = m.agent.opened.iter().find(|(_, t)| **t == third).map(|(p, _)| *p);
+        assert!(page.is_some());
+        assert_eq!((m.keyboard_web(), m.focused, m.active), (None, None, active));
     }
 
     /// Rules the first read cannot take (a wrong value, or another key wrong) still cap: unreadable,
@@ -28235,6 +28320,7 @@ mod tests {
                     Action::EvidenceChecked { .. } if origin == Origin::Socket => Some(crate::evidence::SHELLS_ALONE),
                     Action::RestoreEvidence { .. } if origin == Origin::Socket => Some(crate::evidence::SHELLS_ALONE),
                     Action::LocalDay { .. } if origin == Origin::Socket => Some(finish::DAY_SHELLS),
+                    Action::WebOpen { .. } if origin == Origin::System => Some(crate::agent_mode::AGENTS_OPEN),
                     Action::TalkKeys { on: true } if m.talk.as_ref().is_some_and(|t| !t.open) => {
                         Some(rail::DRAWER_USERS)
                     }

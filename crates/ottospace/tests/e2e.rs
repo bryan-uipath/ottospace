@@ -17786,6 +17786,72 @@ fn a_tasks_web_wait_waits_for_a_node_in_chromium() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// In the web bundle, with `web_devtools`: a task's agent's `web_open` splits its page into its own
+/// workspace on show, the user's focus where it was, and `app_read` reads it. A profile kept from agents, the local network and a file are refused.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_tasks_web_open_splits_its_page_in_chromium() {
+    let Some(bin) = web_bin() else { return };
+    let port = page_server("<h1>made-up opened page</h1>");
+    let (root, record, mut env) = native_setup("web-open", &[], &[("FAKE_SAY_PASS", "1")]);
+    let home = root.join("home");
+    let mut settings: Value =
+        serde_json::from_str(&std::fs::read_to_string(home.join("settings.json")).unwrap()).unwrap();
+    settings["web_profiles"] = json!({"hidden-x": {"agents": "off"}});
+    std::fs::write(home.join("settings.json"), settings.to_string()).unwrap();
+    env.push(("OTTOSPACE_E2E_WEB".into(), "1".into()));
+    env.push(("OTTOSPACE_FEATURES".into(), "web_devtools".into()));
+    let pairs: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let otto = launch_web(&bin, "web-open", &pairs);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "first >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    let file = record.join("pass");
+    otto.start_task(1);
+    let pass = otto.wait_for("its pass", |_| {
+        std::fs::read_to_string(&file).ok().filter(|t| t.ends_with('\n')).map(|t| t.trim().to_string())
+    });
+    let before = otto.call(json!({"cmd": "state"}))["state"].clone();
+    let open = |args: Value| {
+        let mut request = json!({"cmd": "web_open", "pass": pass});
+        request.as_object_mut().unwrap().extend(args.as_object().cloned().unwrap_or_default());
+        otto.raw(&request.to_string())
+    };
+    let opened = open(json!({"url": format!("http://127.0.0.1:{port}/")}));
+    let page = opened["pane"].as_u64().unwrap_or_else(|| panic!("{opened}"));
+    assert_eq!(opened["task"], 1, "{opened}");
+    let after = otto.call(json!({"cmd": "state"}))["state"].clone();
+    // The keyboard stays: its field, and a focused pane (a tab's first takes focus, not the keyboard).
+    assert_eq!(after["field"]["of"], before["field"]["of"], "the keyboard stays");
+    if !before["focused"].is_null() {
+        assert_eq!(after["focused"], before["focused"], "the focus stays");
+    }
+    // Split beside, unless it would be the first pane with no one's keys anywhere: then in a tab behind.
+    let split = after["layout"].to_string().contains(&format!("\"leaf\":{page}"));
+    assert!(split || before["focused"].is_null(), "split beside: {}", after["layout"]);
+    assert_eq!(after["active"], before["active"], "the tab on show stays");
+    let read = otto.wait_for("the page read", |o| {
+        let reply =
+            o.raw(&json!({"cmd": "app_read", "pane": page, "pass": pass, "query": "made-up opened"}).to_string());
+        std::thread::sleep(Duration::from_millis(1100));
+        (reply["ok"] == true).then_some(reply)
+    });
+    assert!(read["captured"]["tree"].to_string().contains("made-up opened page"), "{read}");
+    for (args, said) in [
+        (json!({"url": "https://example.com/", "profile": "hidden-x"}), "no profile agents may use"),
+        (json!({"url": "https://example.com/", "profile": "nowhere"}), "no profile agents may use"),
+        (json!({"url": "http://10.0.0.1/"}), "local network"),
+        (json!({"url": "file:///etc/hosts"}), "http or https"),
+    ] {
+        let refused = open(args);
+        assert!(refused["error"].as_str().is_some_and(|e| e.contains(said)), "{said}: {refused}");
+    }
+    let state = otto.call(json!({"cmd": "state"}));
+    assert!(!state.to_string().contains("hidden-x"), "an off profile is named nowhere");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// A made-up Chrome folder at `dir` (`OTTOSPACE_CHROME_HOME`): one profile whose cookie file
 /// (the columns the reader reads, values in plain text) holds 127.0.0.1's `sid=fresh`, its session
 /// cookie `tab=s` (no expiry), an expired cookie of it, and one of another site.

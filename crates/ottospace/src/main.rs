@@ -4568,6 +4568,10 @@ impl Workspace {
                     self.serve_web_console(pane, pass, reply, window, cx);
                     continue;
                 }
+                Request::WebOpen { url, profile } => {
+                    self.serve_web_open(url, profile, pass, reply, window, cx);
+                    continue;
+                }
                 Request::WebWait { pane, root, query, gone, timeout_ms } => {
                     self.serve_web_wait(pane, Pick { root, query }, gone, timeout_ms, pass, reply, window, cx);
                     continue;
@@ -12194,7 +12198,8 @@ impl Render for Workspace {
         let keyboard = self.model.keyboard_web().filter(|_| window.is_window_active());
         let webs = self.model.panes.iter().filter_map(|p| match &p.kind {
             Kind::Web { url, profile } => {
-                Some((p.id, url.as_str(), profile.as_deref(), shown.contains(&p.id), keyboard == Some(p.id)))
+                let unseen = self.model.agent.opened.contains_key(&p.id);
+                Some((p.id, url.as_str(), profile.as_deref(), unseen, shown.contains(&p.id), keyboard == Some(p.id)))
             }
             _ => None,
         });

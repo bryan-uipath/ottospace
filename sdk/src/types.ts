@@ -3673,6 +3673,13 @@ export interface AppActReply {
 }
 
 /** `webClick`, `webType`, `webKey`, `webScroll`, `webGo`: what was done. */
+/** `webOpen`: the new web pane. */
+export interface WebOpenReply {
+  ok: true;
+  pane: PaneId;
+  task: TaskId;
+}
+
 export interface WebActReply {
   ok: true;
   pane: PaneId;

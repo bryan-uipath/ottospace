@@ -646,6 +646,15 @@ pub enum Request {
     WebConsole {
         pane: PaneId,
     },
+    /// A task's agent's (its pass; `web_devtools` flag): `url` (`http`, `https`, as `web_go` allows)
+    /// in a new web pane of its workspace (on show, a split beside its conversation, the keyboard
+    /// where it was; else, or if it would take the keyboard, in a tab behind), its page loaded even unseen; `profile` one of
+    /// `workspace`'s `profiles` (default: `default`). The reply is `{"ok":true,"pane":5,"task":2}`.
+    WebOpen {
+        url: String,
+        #[serde(default)]
+        profile: Option<String>,
+    },
     /// At See, on a web pane (`web_devtools` flag): waits until a node shows, `root` (its `ref`) or
     /// `query` (a name's part, any case), or with `gone` until none does; `timeout_ms` at most 60000
     /// (default 10000). The reply is `app_read`'s of that node (gone: `{"ok":true,"pane":1,"task":2,
