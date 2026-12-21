@@ -3733,10 +3733,10 @@ export function snapshot(value: unknown): Snapshot {
         })(bar.step ?? null, `${at}.step`),
       };
     })(o.ask_bar, "ask_bar"),
-    ask_rects: orNull((value, at) => ({ panel: orNull(rect)(fields(value, at).panel, `${at}.panel`) }))(
-      o.ask_rects,
-      "ask_rects",
-    ),
+    ask_rects: orNull((value, at) => {
+      const rects = fields(value, at);
+      return { panel: orNull(rect)(rects.panel, `${at}.panel`), close: orNull(rect)(rects.close, `${at}.close`) };
+    })(o.ask_rects, "ask_rects"),
     marks: list(mark)(o.marks, "marks"),
     mark_removed: orNull(str)(o.mark_removed, "mark_removed"),
     unfilled: list((value, at) => {

@@ -277,7 +277,9 @@ impl Model {
             rows.reverse();
             input.push_str(&fence("conversation", &rows.join("\n")));
         }
-        let open = self.task_inbox().into_iter().filter(|(group, _)| *group != Group::Done);
+        // A moved ask's own task is no one's to message: its agent would hide its Send.
+        let asks = |task: &crate::tasks::Task| self.dispatches.iter().any(|d| d.task == task.id);
+        let open = self.task_inbox().into_iter().filter(|(group, task)| *group != Group::Done && !asks(task));
         let row = |(_, task): (Group, &crate::tasks::Task)| {
             let title = grants.read.then_some(&task.title);
             serde_json::json!({ "id": task.id, "title": title, "state": task.state }).to_string()
@@ -309,6 +311,11 @@ impl Model {
     /// listed. Anything else is `none`, saying why.
     pub fn remote_say_check(&self, decision: Decision, grants: Grants) -> Decision {
         let too_long = |text: &str| text.chars().count() > MAX_TEXT;
+        if let Decision::Message { task, .. } | Decision::Snooze { task, .. } = decision
+            && self.dispatches.iter().any(|d| d.task == task)
+        {
+            return nothing("that task is an ask's");
+        }
         match decision {
             Decision::Message { task, text } => {
                 let text = text.trim().to_string();

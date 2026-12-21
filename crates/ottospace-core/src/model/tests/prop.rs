@@ -2773,7 +2773,10 @@ const MAKERS: &[Make] = &[
     |g| {
         // Mostly the ask waiting, so its decision is checked and carried out; mostly of the task
         // it looked at, so the user's own words are sent at once.
-        let asked = g.m.ask_bar().and_then(|bar| bar.asked.as_ref()).map(|asked| (asked.id, asked.context.task));
+        // Or an ask moved into a task, waiting there.
+        let moved = g.m.dispatches.iter().filter_map(|d| d.asked.as_ref()).last();
+        let asked =
+            g.m.ask_bar().and_then(|bar| bar.asked.as_ref()).or(moved).map(|asked| (asked.id, asked.context.task));
         let id = match asked {
             Some((id, _)) if g.rng.below(4) > 0 => id,
             _ => g.rng.below(4) as u64,
@@ -2798,6 +2801,16 @@ const MAKERS: &[Make] = &[
     },
     |_| Action::AskBarConfirm,
     |g| Action::AskBarKey { enter: g.rng.coin(), chord: g.rng.coin() },
+    |g| {
+        // Mostly a moved ask's task with a proposal.
+        let proposed = g.m.dispatches.iter().filter(|d| d.proposal.is_some()).map(|d| d.task).last();
+        let task = proposed.filter(|_| g.rng.below(4) > 0).unwrap_or_else(|| g.task());
+        Action::AskTaskAnswer { task, send: g.rng.coin() }
+    },
+    |g| {
+        let moved = g.m.dispatches.iter().map(|d| d.task).last();
+        Action::AskTaskFiled { ask: moved.unwrap_or_else(|| g.task()), task: g.task() }
+    },
     |g| {
         // A few made-up projects, a path sometimes twice.
         let project = |g: &mut Gen| Project {
@@ -3380,6 +3393,9 @@ fn selects_tab(action: &Action) -> bool {
             | Action::TaskDone { .. }
             | Action::DoneUndo
             | Action::WorkbookNew { .. }
+            // A moved ask's Send, and the task it filed: its conversation goes over to the target.
+            | Action::AskTaskAnswer { .. }
+            | Action::AskTaskFiled { .. }
             | Action::TaskTalk { .. }
             // A routine's run is shown in its task's space, as a task's talk is.
             | Action::RoutineRun { .. }
@@ -6002,6 +6018,8 @@ impl Run {
         let talk_before = m.talk.clone();
         // Ask's message to task `t`: the dispatcher's answer, or the user's ↵ on its proposal.
         let ask_proposal_before = m.ask_bar().and_then(|bar| bar.proposal.clone());
+        let moved_proposals: Vec<(TaskId, Routed)> =
+            m.dispatches.iter().filter_map(|d| Some((d.task, d.proposal.clone()?))).collect();
         let ask_messages = |t: TaskId| match &action {
             Action::AskBarRouted { answer: Ok(answer), .. } if origin == Origin::System => {
                 matches!(Routed::parse(answer), Routed::Message { task, .. } if task == t)
@@ -6009,6 +6027,10 @@ impl Run {
             Action::AskBarConfirm | Action::AskBarKey { enter: true, .. } if origin == Origin::User => {
                 matches!(&ask_proposal_before, Some(Routed::Message { task, .. }) if *task == t)
             }
+            // Send on a moved ask's proposal, in its task.
+            Action::AskTaskAnswer { task: ask, send: true } if origin == Origin::User => moved_proposals
+                .iter()
+                .any(|(of, proposal)| of == ask && matches!(proposal, Routed::Message { task, .. } if *task == t)),
             _ => false,
         };
         let asks = |subject: &Subject| subject.task().is_some_and(ask_messages);
@@ -7699,7 +7721,12 @@ impl Run {
                 Effect::AskFile { .. } => {
                     let answered = origin != Origin::Socket && matches!(action, Action::AskBarRouted { .. });
                     let confirmed = origin == Origin::User
-                        && matches!(action, Action::AskBarConfirm | Action::AskBarKey { enter: true, .. });
+                        && matches!(
+                            action,
+                            Action::AskBarConfirm
+                                | Action::AskBarKey { enter: true, .. }
+                                | Action::AskTaskAnswer { send: true, .. }
+                        );
                     ensure!(answered || confirmed, "{origin:?}'s {action:?} filed a task from Ask")
                 }
                 Effect::OpenApp { app } => {
@@ -7830,7 +7857,10 @@ impl Run {
                             && matches!(action, Action::RemoteMessage { .. } | Action::RemoteTask { .. }))
                         || matches!(
                             action,
-                            Action::AskBarRouted { .. } | Action::AskBarConfirm | Action::AskBarKey { enter: true, .. }
+                            Action::AskBarRouted { .. }
+                                | Action::AskBarConfirm
+                                | Action::AskBarKey { enter: true, .. }
+                                | Action::AskTaskAnswer { send: true, .. }
                         );
                     ensure!(
                         (asked && waits && !listed) || ticked,
@@ -8303,6 +8333,16 @@ impl Run {
                 }
                 Effect::Told { text } => {
                     let cloned = origin != Origin::Socket && matches!(action, Action::CloneDone { .. });
+                    // Where an ask moved, and what its answer did there.
+                    let asked = (user
+                        && matches!(
+                            action,
+                            Action::AskBarClose
+                                | Action::AskBarKey { .. }
+                                | Action::SayToggle { .. }
+                                | Action::AskTaskAnswer { .. }
+                        ))
+                        || (origin != Origin::Socket && matches!(action, Action::AskBarRouted { .. }));
                     ensure!(
                         (user
                             && matches!(
@@ -8313,7 +8353,8 @@ impl Run {
                                     | Action::RowMenuChoose { .. }
                             ))
                             || answered
-                            || cloned,
+                            || cloned
+                            || asked,
                         "{origin:?} is told {text:?}"
                     )
                 }
@@ -14554,6 +14595,18 @@ fn a_users_pr_click_may_open_a_web_pane() {
             .sent_by(Origin::System),
         Action::SetPrs { repo: "relative".into(), prs: vec![pr], branches: vec![branch] }.sent_by(Origin::User),
         Action::PrOpen { path: "relative".into(), browser: false }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// A dispatcher's answer from any origin but the socket's may tell its failure, as the model
+/// refuses only the socket's (`SHELLS_ALONE`) (seed 791).
+#[test]
+fn seed_791_a_routed_failure_is_told() {
+    replay(&[
+        Action::AskBarSubmit { text: "tile slack and zoom".into() }.sent_by(Origin::User),
+        Action::SayToggle { id: "d".into(), at: 60000 }.sent_by(Origin::User),
+        Action::AskBarRouted { id: 1, answer: Err("it took too long".into()) }.sent_by(Origin::User),
     ])
     .unwrap();
 }

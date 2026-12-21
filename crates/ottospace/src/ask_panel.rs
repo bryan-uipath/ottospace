@@ -8,7 +8,7 @@ use gpui::{AnyElement, Context, Div, Window, div, prelude::*, px, rgb};
 use ottospace_core::ax::Frame;
 use ottospace_core::dictation::{Press, Target};
 use ottospace_core::model::ask_bar::{Step, USER};
-use ottospace_core::model::remote_say::Decision;
+use ottospace_core::tasks::TaskId;
 use ottospace_core::{Action, Origin, theme};
 use ottospace_mac::hotkey;
 
@@ -45,7 +45,7 @@ fn test_run() -> bool {
 impl Workspace {
     /// The card, by the ask's step (`Model::ask_step`): listening; asking, a one-line pill; the
     /// proposal; the outcome, under the words it answers. None while Ask is closed.
-    fn ask_panel_card(&self, marks: &Marks) -> Option<Div> {
+    fn ask_panel_card(&self, marks: &Marks, cx: &mut Context<Self>) -> Option<Div> {
         let step = self.model.ask_step()?;
         let muted = |text: String| div().text_xs().text_color(rgb(theme::MUTED)).child(text);
         let text = |text: String| div().text_sm().text_color(rgb(theme::TEXT)).child(text);
@@ -69,24 +69,33 @@ impl Workspace {
                 let quoted = div().flex_1().min_w_0().truncate().text_xs().text_color(rgb(theme::MUTED));
                 let quoted = quoted.child(format!("“{words}”"));
                 let card = div().relative().w(px(PILL)).h(px(PILL_HIGH)).px_3().rounded_full().bg(rgb(theme::RAISED));
+                // ×: the card goes, the ask goes on in a task of its own (as Esc, or ⌘⌘ again).
+                let close = div()
+                    .id("ask-pill-close")
+                    .relative()
+                    .flex_none()
+                    .px_1()
+                    .cursor_pointer()
+                    .text_xs()
+                    .text_color(rgb(theme::MUTED))
+                    .child("×")
+                    .child(mark(marks, Mark::AskPillClose))
+                    .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
+                        this.dispatch(Action::AskBarClose, Origin::User, window, cx);
+                        cx.notify();
+                    }));
                 let row = div().size_full().flex().items_center().gap_2().child(line).children(secs);
                 let card = card.border_1().border_color(rgb(theme::BORDER_STRONG)).child(mark(marks, Mark::AskPanel));
-                return Some(card.child(row.child(quoted)));
+                return Some(card.child(row.child(quoted).child(close)));
             }
             Step::Proposal { words, decision } => {
                 let shown = self.model.remote_say_shown(decision, USER);
-                let title = shown.title.unwrap_or_default();
-                // A new task's tags and repository, as ↵ files them.
-                let tags = decision.line().and_then(|line| line.lines().next().map(str::to_string));
-                let repo = match decision {
-                    Decision::NewTask { repo: Some(repo), .. } => format!(" in {repo}"),
-                    _ => String::new(),
-                };
-                let (what, key) = match shown.action {
-                    "message" => (format!("Send to {title}?"), "send"),
-                    "new_task" => (format!("New task: {}{repo}?", tags.unwrap_or(title)), "file"),
-                    "snooze" => (format!("Snooze {title}?"), "snooze"),
-                    other => (other.to_string(), "do it"),
+                let (what, action) = self.model.ask_proposal_what(decision);
+                let (what, key) = match action {
+                    "message" => (format!("{what}?"), "send"),
+                    "new_task" => (format!("{what}?"), "file"),
+                    "snooze" => (format!("{what}?"), "snooze"),
+                    _ => (what, "do it"),
                 };
                 let keys = if self.ask.away {
                     format!("⌘↵ {key} · ⌘⌘ say again")
@@ -123,22 +132,56 @@ impl Workspace {
         Some(card.border_1().border_color(rgb(theme::BORDER_STRONG)).child(mark(marks, Mark::AskPanel)).child(body))
     }
 
+    /// A moved ask's task, in its conversation's place (`Model::ask_preamble`): the words, the
+    /// dispatcher's step, its proposal with Send and Drop, what it did, the task it went on in.
+    pub(crate) fn ask_preamble_view(&self, task: TaskId, cx: &mut Context<Self>) -> Option<Div> {
+        let p = self.model.ask_preamble(task)?;
+        let muted = |text: String| div().text_xs().text_color(rgb(theme::MUTED)).child(text);
+        let text = |text: String| div().text_sm().text_color(rgb(theme::TEXT)).child(text);
+        let (phase, next) = self.sweep.now(crate::dial::calm() || !p.waiting).unzip();
+        let asking = div().text_sm().child(ui::shimmer(p.asking, phase)).children(next);
+        let answer = |send: bool| {
+            cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, window, cx| {
+                this.dispatch(Action::AskTaskAnswer { task, send }, this.input, window, cx);
+                cx.notify();
+            })
+        };
+        let (on_send, on_drop) = (answer(true), answer(false));
+        let proposal = p.proposal.map(|line| {
+            let send = self.talk_button("ask-send", "Send", "Carry it out as yours").on_click(on_send);
+            let drop = self.talk_button("ask-drop", "Drop", "Send nothing").on_click(on_drop);
+            // Buttons above the line: a long one never pushes them out of reach.
+            div().flex().flex_col().gap_1().child(div().flex().gap_1().child(send).child(drop)).child(text(line))
+        });
+        let target = p.target.map(|(id, name)| {
+            let open = cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, window, cx| {
+                this.dispatch(Action::TaskTalk { id }, this.input, window, cx);
+                cx.notify();
+            });
+            self.talk_button("ask-target", &format!("Open {name} →"), "Its conversation").on_click(open)
+        });
+        let head =
+            div().text_xs().font_weight(gpui::FontWeight::MEDIUM).text_color(rgb(theme::MUTED)).child("Dispatcher");
+        let body = div().p_3().flex().flex_col().gap_2().child(head).child(muted(format!("You said: “{}”", p.words)));
+        Some(body.child(asking).children(proposal).children(p.outcome.map(text)).children(target))
+    }
+
     /// In a test run: the card over the window's top, centred. Outside one the panel draws it.
-    pub(crate) fn render_ask(&self) -> Option<Div> {
+    pub(crate) fn render_ask(&self, cx: &mut Context<Self>) -> Option<Div> {
         if !test_run() {
             return None;
         }
-        let card = self.ask_panel_card(&self.marks)?;
+        let card = self.ask_panel_card(&self.marks, cx)?;
         // The pill takes no clicks: the workspace under it goes on taking them.
         let pill = matches!(self.model.ask_step(), Some(Step::Asking { .. }));
         let card = if pill { card } else { card.occlude() };
         Some(div().absolute().top(px(48.)).left_0().right_0().flex().justify_center().child(card))
     }
 
-    fn draw_ask_panel(&mut self, _: usize, _: &mut Window, _: &mut Context<Self>) -> AnyElement {
+    fn draw_ask_panel(&mut self, _: usize, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let marks = self.ask.panel.marks.clone();
         marks.borrow_mut().clear();
-        self.ask_panel_card(&marks).map_or_else(|| div().into_any_element(), IntoElement::into_any_element)
+        self.ask_panel_card(&marks, cx).map_or_else(|| div().into_any_element(), IntoElement::into_any_element)
     }
 
     /// Each tick: Ask's ⌘↵ from another app, held only while it sends, then the panel opened,
@@ -201,7 +244,8 @@ impl Workspace {
     /// Test runs only: where the panel's card is drawn, while Ask is open. Never its words.
     pub(crate) fn ask_rects(&self) -> Option<serde_json::Value> {
         self.model.ask_bar().filter(|_| test_run())?;
-        let panel = self.marks.borrow().get(&Mark::AskPanel).copied().map(crate::rect);
-        Some(serde_json::json!({ "panel": panel }))
+        let marks = self.marks.borrow();
+        let (panel, close) = (marks.get(&Mark::AskPanel).copied(), marks.get(&Mark::AskPillClose).copied());
+        Some(serde_json::json!({ "panel": panel.map(crate::rect), "close": close.map(crate::rect) }))
     }
 }

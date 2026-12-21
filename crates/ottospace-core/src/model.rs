@@ -2937,6 +2937,19 @@ pub enum Action {
         enter: bool,
         chord: bool,
     },
+    /// Send (`send`) or Drop on the proposal of an ask moved into task `task` (`Dispatch`), in its
+    /// conversation. Checked again, then carried out as the user's. Only the user's.
+    AskTaskAnswer {
+        task: crate::tasks::TaskId,
+        send: bool,
+    },
+    /// The task the dispatcher filed for the ask moved into task `ask` (`Effect::AskFile`) was
+    /// filed as `task`: its preamble names it, and a conversation on the ask goes over to it. Only
+    /// the shell's.
+    AskTaskFiled {
+        ask: crate::tasks::TaskId,
+        task: crate::tasks::TaskId,
+    },
     /// Start the shown conversation's agent, or go on with its session: the drawer's Resume
     /// session (Start agent), Take over, ↵ in an ended composer. Selecting a conversation (its
     /// row, its rail cell, its tab) never starts one. Only the user's.
@@ -4115,6 +4128,8 @@ impl Action {
             | Action::AskBarRouted { .. }
             | Action::AskBarConfirm
             | Action::AskBarKey { .. }
+            | Action::AskTaskAnswer { .. }
+            | Action::AskTaskFiled { .. }
             | Action::SetProjects { .. }
             | Action::SetRoutines { .. }
             | Action::SetRoutineNotes { .. }
@@ -4366,6 +4381,8 @@ impl Action {
             | Action::AskBarRouted { .. }
             | Action::AskBarConfirm
             | Action::AskBarKey { .. }
+            | Action::AskTaskAnswer { .. }
+            | Action::AskTaskFiled { .. }
             | Action::SayToggle { .. } => Some(Feature::Ask),
             Action::CurtainDraw { .. }
             | Action::CurtainStir { .. }
@@ -5506,6 +5523,8 @@ pub enum Effect {
     /// then filed as the user's (`TaskFromLine`).
     AskFile {
         line: String,
+        /// The ask moved into this task (`Dispatch`), told the new task's id (`AskTaskFiled`).
+        ask: Option<crate::tasks::TaskId>,
     },
     /// The terminal's visual-mode cursor turns on or off.
     Visual {
@@ -5918,6 +5937,10 @@ pub struct Model {
     /// Asks sent to the dispatcher so far: the next one's id.
     #[serde(skip)]
     ask_bar_asks: u64,
+    /// Asks moved into tasks (`ask_bar::Dispatch`): each one's preamble. Kept while the app runs;
+    /// never in the state: the words are the user's.
+    #[serde(skip)]
+    pub(crate) dispatches: Vec<ask_bar::Dispatch>,
     /// The uid of the main window's display.
     #[serde(skip)]
     pub(crate) main_display: Option<String>,
@@ -6616,6 +6639,7 @@ impl Default for Model {
             desktop: desktop::Desktop::default(),
             ask_bar: None,
             ask_bar_asks: 0,
+            dispatches: Vec::new(),
             main_display: None,
             on_left: None,
             sidebar_width: crate::sidebar::WIDTH,
@@ -10950,7 +10974,9 @@ impl Model {
             | Action::AskBarSubmit { .. }
             | Action::AskBarRouted { .. }
             | Action::AskBarConfirm
-            | Action::AskBarKey { .. }) => self.ask_bar_act(action, effects),
+            | Action::AskBarKey { .. }
+            | Action::AskTaskAnswer { .. }
+            | Action::AskTaskFiled { .. }) => self.ask_bar_act(action, effects),
             Action::SetProjects { on, listed } => {
                 self.projects.on = on;
                 self.projects.set(listed);
@@ -11219,6 +11245,7 @@ impl Model {
         }
         if !self.features.on(Feature::Ask) {
             self.ask_bar = None;
+            self.ask_off();
         }
         if !self.features.on(Feature::Curtain) {
             self.curtain = None;
@@ -11716,7 +11743,8 @@ impl Model {
         // The user's own opening (a click, ↵, ⌘J) of a task put away or done: a task like any
         // other again; a done one's session gone on with.
         let start = match &subject {
-            Subject::Task(id) if self.by_user => {
+            // A moved ask's task (`ask_bar::Dispatch`) is read, never revived: it has no agent.
+            Subject::Task(id) if self.by_user && !self.dispatches.iter().any(|d| d.task == *id) => {
                 let done = self.revive(*id, effects);
                 start || (done && self.tasks.get(*id).is_some_and(|task| task.session.is_some()))
             }
@@ -16403,6 +16431,8 @@ mod tests {
         Action::AskBarRouted { .. },
         Action::AskBarConfirm,
         Action::AskBarKey { .. },
+        Action::AskTaskAnswer { .. },
+        Action::AskTaskFiled { .. },
         Action::TalkStart,
         Action::SetProjects { .. },
         Action::SetRoutines { .. },
@@ -17014,6 +17044,8 @@ mod tests {
             Action::AskBarRouted { id: 1, answer: Err(text()) },
             Action::AskBarConfirm,
             Action::AskBarKey { enter: true, chord: false },
+            Action::AskTaskAnswer { task: 1, send: true },
+            Action::AskTaskFiled { ask: 1, task: 2 },
             Action::TalkStart,
             Action::SetProjects { on: true, listed: Vec::new() },
             Action::SetRoutines { dir: Some("/r".into()), listed: Vec::new(), broken: Vec::new() },
@@ -17857,8 +17889,11 @@ mod tests {
                     | Action::AskBarClose
                     | Action::AskBarSubmit { .. }
                     | Action::AskBarConfirm
-                    | Action::AskBarKey { .. } => Some(ask_bar::USERS_ALONE),
-                    Action::AskBarRouted { .. } if origin == Origin::Socket => Some(ask_bar::SHELLS_ALONE),
+                    | Action::AskBarKey { .. }
+                    | Action::AskTaskAnswer { .. } => Some(ask_bar::USERS_ALONE),
+                    Action::AskBarRouted { .. } | Action::AskTaskFiled { .. } if origin == Origin::Socket => {
+                        Some(ask_bar::SHELLS_ALONE)
+                    }
                     Action::HistoryOpen { .. } => Some(crate::history::USERS_ALONE),
                     Action::AgentSendFailed { .. } if origin != Origin::System => Some(chat::RUNNERS_ALONE),
                     Action::AgentEvents { .. } if origin == Origin::Socket => Some(chat::RUNNERS_ALONE),
@@ -28188,8 +28223,11 @@ mod tests {
                     | Action::AskBarClose
                     | Action::AskBarSubmit { .. }
                     | Action::AskBarConfirm
-                    | Action::AskBarKey { .. } => Some(ask_bar::USERS_ALONE),
-                    Action::AskBarRouted { .. } if origin == Origin::Socket => Some(ask_bar::SHELLS_ALONE),
+                    | Action::AskBarKey { .. }
+                    | Action::AskTaskAnswer { .. } => Some(ask_bar::USERS_ALONE),
+                    Action::AskBarRouted { .. } | Action::AskTaskFiled { .. } if origin == Origin::Socket => {
+                        Some(ask_bar::SHELLS_ALONE)
+                    }
                     Action::HistoryOpen { .. } => Some(crate::history::USERS_ALONE),
                     Action::AgentSendFailed { .. } if origin != Origin::System => Some(chat::RUNNERS_ALONE),
                     Action::AgentEvents { .. } if origin == Origin::Socket => Some(chat::RUNNERS_ALONE),
