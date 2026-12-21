@@ -1,0 +1,32 @@
+# The dispatch slip (`ask`, the web bundle: `--bin target/web/ottospace.app/Contents/MacOS/ottospace`):
+# an ask put away goes on in a task of its own; the conversation it went on in shows it first. Your
+# own words, sent at once and tagged Send (`done`), folded by its row (`folded`); the dispatcher's
+# words held open with Send and Drop (`held`), then sent (`sent`).
+{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_E2E_WEB":"1","OTTOSPACE_FEATURES":"ask","OTTOSPACE_SAY":"{ROOT}/router.sh"}}
+{"cmd":"split","kind":"empty"}
+{"cmd":"task_new","line":"fix the made-up login redirect >app"}
+{"cmd":"section","section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"until":"drawer.page.rows.says","is":2}
+{"until":"drawer.page.ready","is":true}
+{"cmd":"ask_bar","text":"hurry up, the release is at five"}
+{"until":"ask_rects.close","exists":true}
+{"click":{"rect":"ask_rects.close"}}
+{"until":"drawer.page.dispatched.state","is":"done"}
+{"settle":1200}
+{"shot":"done"}
+{"click":"chat-dispatch:1:fold"}
+{"until":"drawer.page.dispatched.open","is":false}
+{"settle":600}
+{"shot":"folded"}
+{"cmd":"ask_bar","text":"tell it to keep the return path"}
+{"until":"ask_rects.close","exists":true}
+{"click":{"rect":"ask_rects.close"}}
+{"until":"drawer.page.dispatched.state","is":"held"}
+{"settle":1000}
+{"shot":"held"}
+{"click":"chat-dispatch:1:send"}
+{"until":"drawer.page.dispatched.state","is":"done"}
+{"settle":1200}
+{"shot":"sent"}

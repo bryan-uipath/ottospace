@@ -87,6 +87,8 @@ impl Model {
                     if self.ask_bar.as_ref().is_some_and(|bar| bar.proposal.is_some()) {
                         effects.push(Effect::Notice { text: super::ask_bar::PROPOSAL_GONE.into() });
                     }
+                    // An ask still waiting goes on in a task of its own.
+                    self.ask_bar_park(effects);
                     self.ask_bar = Some(AskBar::default());
                     self.dictation = Some(On::new(id.clone(), Target::Ask, Press::HandsFree, at));
                     effects.push(Effect::MicOpen { id });
