@@ -21882,7 +21882,8 @@ fn an_agent_picked_in_the_model_menu_takes_the_task_at_the_next_message() {
     assert!(row["why"].is_null(), "{row}");
     otto.user_key("escape");
     // The next message: its agent is asked for a handoff, the message held.
-    otto.user_click(middle(otto.control("talk:composer")));
+    let composer = otto.wait_for("the composer", |o| o.control_opt("talk:composer"));
+    otto.user_click(middle(composer));
     otto.user_key("m a d e space u p enter");
     otto.wait_for("the ask", |_| stdin().contains("task_handoff").then_some(()));
     assert!(!stdin().contains("made up"), "held: {}", stdin());
