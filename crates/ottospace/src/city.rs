@@ -3603,7 +3603,7 @@ fn paint(
         .filter(|(_, b)| city_labels::sized(*b, [w, h]))
         .collect();
     // A review's change with `change_dots`: its files are named by their pins, no other file is.
-    let pinned = made.key.dots && made.key.rise == 1000 && made.scene.changes.iter().any(Option::is_some);
+    let pinned = made.key.dots && made.key.rise == 1000 && !made.key.changes.is_empty();
     marks.retain(|(m, _)| !(pinned && m.tier == Tier::File));
     let extent = |b: &[f32; 4]| b[2].max(b[3]);
     // A review's changed files first (`city_labels::place_first`), then the largest, whatever its tier.
@@ -3668,21 +3668,39 @@ fn paint(
     // names already drawn; where none fits, its dot alone (a hover names it).
     let mut pins = 0;
     if pinned && !moved {
+        // The review list's selected file first, its own name even among others; then the largest.
+        let selected = cursor.and_then(|id| {
+            let file = box_of(made, id).or_else(|| box_of(made, &format!("{id}/"))).map(lod::Member::File);
+            let removed = || (0..).map_while(|k| made.tree.removed_path(k).map(|p| (k, p))).find(|(_, p)| *p == id);
+            file.or_else(|| removed().map(|(k, _)| lod::Member::Removed(k)))
+        });
+        let has = |d: &lod::Dot| selected.is_some_and(|m| d.members.contains(&m));
         let mut wanted = made.tree.change_pins(&made.scene, [w, h]);
-        wanted.sort_by_key(|d| std::cmp::Reverse(d.lines));
-        let texts: Vec<String> = wanted.iter().map(|d| pin_name(made, d)).collect();
+        wanted.sort_by_key(|d| (!has(d), std::cmp::Reverse(d.lines)));
+        let texts: Vec<String> = wanted.iter().map(|d| pin_name(made, d, selected.filter(|_| has(d)))).collect();
         let lines: Vec<gpui::ShapedLine> =
             texts.iter().map(|t| shape(t, Hsla::from(rgb(theme::TEXT)), theme::TEXT_2XS, window)).collect();
         let anchors: Vec<([f32; 2], [f32; 2])> = (wanted.iter().zip(&lines))
             .map(|(d, line)| ([d.at[0] * w, d.at[1] * h], [f32::from(line.width) + 8., theme::TEXT_2XS + 4.]))
             .collect();
-        let taken: Vec<[f32; 4]> = avoid.iter().copied().chain(names.iter().map(|(.., b)| local(*b))).collect();
-        for ((d, line), r) in wanted.iter().zip(&lines).zip(city_labels::pins(&anchors, [w, h], &taken)) {
-            let Some(r) = r else { continue };
-            let colour = Hsla::from(rgb(d.status.colour()));
+        // Clear of the names drawn, the hints and every dot (a name never hides a change).
+        let dot_rects = change_dots.iter().map(|(d, at)| {
+            let r = dot_radius(d);
+            let o = [at[0] - f32::from(bounds.origin.x), at[1] - f32::from(bounds.origin.y)];
+            [o[0] - r, o[1] - r, 2. * r, 2. * r]
+        });
+        let taken: Vec<[f32; 4]> =
+            avoid.iter().copied().chain(names.iter().map(|(.., b)| local(*b))).chain(dot_rects).collect();
+        let placed: Vec<_> = (wanted.iter().zip(&lines).zip(city_labels::pins(&anchors, [w, h], &taken)))
+            .filter_map(|((d, line), r)| Some((d, line, r?)))
+            .collect();
+        // Every beam under every name: a later beam never crosses an earlier name.
+        for (d, _, r) in &placed {
             let foot = bounds.origin + point(px(d.at[0] * w), px(d.at[1] * h));
             let end = bounds.origin + point(px(r[0] + r[2] / 2.), px(r[1] + r[3]));
-            paint_beam(window, foot, end, colour.opacity(0.6), 1., 0., false);
+            paint_beam(window, foot, end, Hsla::from(rgb(d.status.colour())).opacity(0.6), 1., 0., false);
+        }
+        for (_, line, r) in placed {
             let label =
                 Bounds { origin: bounds.origin + point(px(r[0]), px(r[1])), size: gpui::size(px(r[2]), px(r[3])) };
             window.paint_quad(
@@ -4079,11 +4097,16 @@ fn dot_under(dots: &[(lod::Dot, [f32; 2])], at: Point<Pixels>) -> Option<usize> 
         .map(|(i, _)| i)
 }
 
-/// A pin's name: its file's, or how many files it stands for.
-fn pin_name(made: &Made, dot: &lod::Dot) -> String {
-    match dot.files {
-        1 => dot_names(made, dot).rsplit('/').next().unwrap_or_default().to_string(),
-        n => format!("{n} files"),
+/// A pin's name: its file's; of several, the `selected` one's and how many more, else how many.
+fn pin_name(made: &Made, dot: &lod::Dot, selected: Option<lod::Member>) -> String {
+    let file = |m: lod::Member| {
+        let one = lod::Dot { files: 1, members: vec![m], ..dot.clone() };
+        dot_names(made, &one).rsplit('/').next().unwrap_or_default().to_string()
+    };
+    match (dot.files, selected) {
+        (1, _) => dot.members.first().map(|m| file(*m)).unwrap_or_default(),
+        (n, Some(m)) => format!("{} +{}", file(m), n - 1),
+        (n, None) => format!("{n} files"),
     }
 }
 
