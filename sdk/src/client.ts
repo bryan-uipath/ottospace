@@ -532,6 +532,10 @@ export class Client {
   async capture(args: CaptureArgs = {}): Promise<CaptureReply> {
     return captureReply(await this.send({ cmd: "capture", ...args }));
   }
+  /** A picture of a pane of the caller's task (`pane_snapshot`): a terminal's rows, else `appLook`. A task's pass only. */
+  async paneSnapshot(args: OptionalPaneArg = {}): Promise<AppLookReply> {
+    return appLookReply(await this.send({ cmd: "pane_snapshot", ...args }));
+  }
   /** Resolves when a line of the pane matches `pattern`; rejects at the time limit. */
   async wait(args: WaitArgs): Promise<WaitReply> {
     return waitReply(await this.waitForReply({ cmd: "wait", ...args }));

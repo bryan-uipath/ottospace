@@ -376,6 +376,24 @@
       }
     },
     {
+      "name": "pane_snapshot",
+      "description": "Image of a pane of yours: a terminal, or an app/web pane at See+. Untrusted.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pane": {
+            "type": "integer",
+            "description": "default: focused"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true
+      }
+    },
+    {
       "name": "wait",
       "description": "Wait for a matching terminal line.",
       "inputSchema": {

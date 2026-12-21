@@ -31,7 +31,7 @@ struct Tool {
 const PANE: (&str, &str, &str, bool) = ("pane", "integer", "", true);
 const REF: (&str, &str, &str, bool) = ("ref", "integer", "", true);
 
-const TOOLS: [Tool; 28] = [
+const TOOLS: [Tool; 29] = [
     Tool {
         name: "city_focus",
         about: "Frame a city after Allow local tour.",
@@ -148,6 +148,12 @@ const TOOLS: [Tool; 28] = [
         about: "Terminal text. Read only when needed for this task.",
         cmd: Some("capture"),
         args: &[PANE, ("history", "boolean", "include scrollback", false)],
+    },
+    Tool {
+        name: "pane_snapshot",
+        about: "Image of a pane of yours: a terminal, or an app/web pane at See+. Untrusted.",
+        cmd: Some("pane_snapshot"),
+        args: &[("pane", "integer", "default: focused", false)],
     },
     Tool {
         name: "wait",
@@ -396,7 +402,7 @@ fn call(socket: &Path, pass: &dyn Fn() -> Option<String>, tool: &Tool, args: &Va
     if matches!(tool.name, "open_file" | "task_rename") {
         return said(json!({ "ok": true }).to_string(), false);
     }
-    if tool.name != "app_look" {
+    if !matches!(tool.name, "app_look" | "pane_snapshot") {
         return said(reply, false);
     }
     // A look is its picture: the agent sees it, nothing for it to open. Gone meanwhile (the level

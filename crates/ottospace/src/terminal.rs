@@ -999,11 +999,7 @@ impl Terminal {
     /// A row that hides a live pass (`lines`) gives none: its spans would hold the digits.
     pub fn styled(&self) -> Vec<serde_json::Value> {
         let (screen, lines) = (self.screen(), self.lines());
-        let whole = |row: usize, spans: &Vec<Span>| {
-            let text: String = spans.iter().map(|s| s.text.as_str()).collect();
-            lines.get(row).is_some_and(|line| text.trim_end() == line)
-        };
-        let rows = screen.rows.iter().enumerate().filter(|(row, spans)| whole(*row, spans));
+        let rows = screen.rows.iter().enumerate().filter(|(row, spans)| whole(spans, lines.get(*row)));
         let spans = rows.flat_map(|(row, spans)| spans.iter().filter(|s| s.styled()).map(move |s| (row, s)));
         let json = |(row, span): (usize, &Span)| {
             let mut value = serde_json::to_value(span).unwrap_or_default();
@@ -1012,6 +1008,44 @@ impl Terminal {
         };
         spans.map(json).collect()
     }
+
+    /// `screen` for a client's picture (`pane_snapshot`): a row that hides a live pass (`lines`) is its
+    /// hidden text, plain.
+    pub fn screen_hiding(&self) -> Screen {
+        // One lock: rows and lines of one instant.
+        let term = self.term.lock();
+        hiding(screen_of(&term, self.grid.rows), &lines_of(&term))
+    }
+}
+
+/// `screen`, each row that does not read as its line of `lines` (a pass hidden in it) as that line, plain.
+fn hiding(mut screen: Screen, lines: &[String]) -> Screen {
+    for (row, spans) in screen.rows.iter_mut().enumerate() {
+        if !whole(spans, lines.get(row)) {
+            let text = lines.get(row).cloned().unwrap_or_default();
+            let (fg, cells) = (palette::FOREGROUND, text.chars().count());
+            let plain = Span {
+                text,
+                col: 0,
+                cells,
+                alone: false,
+                fg,
+                bg: None,
+                bold: false,
+                italic: false,
+                strike: false,
+                underline: None,
+            };
+            *spans = vec![plain];
+        }
+    }
+    screen
+}
+
+/// A row's spans read as `line`, its text with every live pass hidden: no pass is in them.
+fn whole(spans: &[Span], line: Option<&String>) -> bool {
+    let text: String = spans.iter().map(|s| s.text.as_str()).collect();
+    line.is_some_and(|line| text.trim_end() == line)
 }
 
 /// `Terminal::screen`: the `rows` on show, styled, and the cursor.
@@ -1840,6 +1874,21 @@ mod tests {
 
     fn print(term: &mut Term<VoidListener>, text: &str) {
         Processor::<StdSyncHandler>::new().advance(term, text.as_bytes());
+    }
+
+    /// A client's picture of a terminal (`pane_snapshot`) draws a live pass as `[hidden]`: no digit of it.
+    #[test]
+    fn a_snapshot_hides_a_live_pass() {
+        let dir = crate::pass::minted_dir("snapshot");
+        let live = crate::pass::Live::mint_in(dir.as_ref()).unwrap();
+        let hex = live.pass().hex();
+        let term = term(40, 3, &format!("\x1b[1mPASS={hex}\x1b[0m\r\nkept"));
+        let screen = hiding(screen_of(&term, 3), &lines_of(&term));
+        let rows: Vec<String> =
+            screen.rows.iter().map(|spans| spans.iter().map(|s| s.text.as_str()).collect()).collect();
+        assert_eq!(rows[0], "PASS=[hidden]");
+        assert!(rows[1].starts_with("kept"), "{rows:?}");
+        assert!(!rows.concat().contains(&hex[..8]), "{rows:?}");
     }
 
     #[test]

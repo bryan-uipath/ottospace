@@ -725,7 +725,7 @@ fn has_tools(runner: RunnerId, served: bool) -> bool {
 /// `open_file` (a pane), `task_decision` (a question), `task_new` (a captured task),
 /// `task_handoff` (its own task's checkpoint), `task_evidence` (a file kept for its own task's review)
 /// and `task_rename` (a task's name, as the user asked).
-pub const MCP_TOOLS: [&str; 20] = [
+pub const MCP_TOOLS: [&str; 21] = [
     "workspace",
     "open_file",
     "task_new",
@@ -737,6 +737,7 @@ pub const MCP_TOOLS: [&str; 20] = [
     "web_console",
     "web_wait",
     "capture",
+    "pane_snapshot",
     "wait",
     "task_brief",
     "task_decision",

@@ -123,6 +123,7 @@ const CALLS: Array<(client: Client) => Promise<unknown>> = [
   (c) => c.taskPop(),
   (c) => c.taskOpen({ id: 1 }),
   (c) => c.capture({ pane: 1, history: true }),
+  (c) => c.paneSnapshot({ pane: 1 }),
   (c) => c.wait({ pane: 1, pattern: "^done$", timeout_ms: 1000 }),
   (c) => c.captureStart({ pane: 1 }),
   (c) => c.bugStart(),

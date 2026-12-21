@@ -454,6 +454,15 @@ pub enum Request {
         #[serde(default)]
         history: bool,
     },
+    /// A picture of a pane in the asking task's workspace (default: the focused one), for its
+    /// agent only. A terminal: its rows as drawn, from its grid (on show or not, nothing drawn over
+    /// it), every live pass hidden. An app or web pane: `app_look`, on its terms. A PNG at most 1600
+    /// pixels on its long side, 0600, gone with the task's reach of the pane. The reply is
+    /// `{"ok":true,"pane":3,"task":2,"captured":{"untrusted":true,"warning":"..","path":".."}}`.
+    PaneSnapshot {
+        #[serde(default)]
+        pane: Option<PaneId>,
+    },
     /// Replies when a line of a terminal pane's text (history included) matches the regex
     /// `pattern`: `{"ok":true,"pane":3,"line":".."}`. Fails after `timeout_ms` (default 10000,
     /// at most 600000).
