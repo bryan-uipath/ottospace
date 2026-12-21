@@ -154,7 +154,7 @@ impl Live {
 
 /// One `Base` line per line of `text`, as the buffer counts them.
 fn identity(text: &str) -> Vec<Line> {
-    (0..text.bytes().filter(|b| *b == b'\n').count() + 1).map(Line::Base).collect()
+    (0..text.matches('\n').count() + 1).map(Line::Base).collect()
 }
 
 /// `marks` (by byte, in order) moved by an edit: at `at`, `removed` bytes gave way to `inserted`.
