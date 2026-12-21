@@ -22238,8 +22238,8 @@ fn a_task_decision_carries_the_proof_it_names_and_the_users_click_opens_it() {
     assert!(viewers(&otto).is_empty(), "a client's click");
     otto.user_click(middle(tile));
     otto.wait_for("the page beside", |o| Some(viewers(o)).filter(|v| !v.is_empty()));
-    // The card is still the user's to answer, beside the piece.
-    otto.user_click(middle(otto.control("talk:chat-ask-decline")));
+    // The card is still the user's to answer, beside the piece: the keyboard stayed, so Esc declines.
+    otto.user_key("escape");
     let mut reply = String::new();
     BufReader::new(stream).read_line(&mut reply).unwrap();
     assert_eq!(serde_json::from_str::<Value>(&reply).unwrap(), json!({"ok":true, "declined":true}));
