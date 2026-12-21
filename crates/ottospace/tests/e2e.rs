@@ -21166,8 +21166,9 @@ fn made_launch(name: &str) -> (PathBuf, PathBuf, String, String, Otto) {
     let made = home.canonicalize().unwrap().join("worktrees/app").join(branch).to_string_lossy().into_owned();
     otto.user_key("enter");
     otto.wait_for("the first reply, in its worktree", |o| answered(o).then_some(()));
-    // Its empty space's box put aside: Done's controls show.
+    // Its empty space's box put aside: Done's controls show, once the drawer is drawn again.
     otto.talk_back();
+    otto.wait_for("Done drawn", |o| (!finish(o)["rects"]["done"].is_null()).then_some(()));
     assert!(Path::new(&made).join(".git").is_file(), "no worktree at {made}");
     (root, home, app, made, otto)
 }
