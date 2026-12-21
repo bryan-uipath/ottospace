@@ -183,13 +183,13 @@ impl Model {
         let opener = from.filter(|from| reuse && *from != id);
         self.viewers.insert(id, Viewer::at(&path, at, opener));
         effects.push(Effect::ViewFile { pane: id });
-        // Back to the opener without focusing it again: the drawer keeps its conversation and its
+        // Back to the opener without focusing it again, and the drawer keeps its conversation and its
         // keyboard (Esc still answers its card), even when the opener is another conversation's pane.
         if let Some(from) = opener {
             self.focused = Some(from);
-            if let Some(talk) = self.talk.as_mut() {
-                talk.keys = keys;
-            }
+        }
+        if let Some(talk) = self.talk.as_mut().filter(|_| reuse) {
+            talk.keys = keys;
         }
     }
 
@@ -686,6 +686,11 @@ mod tests {
             assert_eq!((m.focused, talk), (Some(from), Some((task.clone(), true))));
             assert_eq!(m.viewers.values().filter(|v| v.opener == Some(from)).count(), 1);
         }
+        // The keyboard in the drawer with no pane focused: the new viewer is focused, the drawer keeps it.
+        m.focused = None;
+        m.talk = Some(Talk { task: task.clone(), open: true, keys: true });
+        m.open_file("/w/app/lone.png".into(), Axis::Right, None, true, None, false, &mut Vec::new());
+        assert_eq!(m.talk.as_ref().map(|t| (t.task.clone(), t.keys)), Some((task, true)));
     }
 
     #[test]
