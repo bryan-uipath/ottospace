@@ -2134,8 +2134,8 @@ pub enum Action {
         path: String,
         beside: Option<PaneId>,
     },
-    /// The HTML file at `path` (absolute) as a page of ours (`web::Page::File`), right of `beside`
-    /// (default: the focused pane); the keyboard stays where it was. A pane showing it already stays.
+    /// The HTML file at `path` (absolute) in a web pane on its `file:///` address, right of `beside`
+    /// (default: the focused pane); the keyboard stays where it was. A pane showing it already reloads.
     /// The shell's answer to a client's `open_file` of an `.html` file, in a build that draws pages.
     /// `owner`, `tab`: as `OpenFile`'s.
     OpenPage {
@@ -2936,6 +2936,30 @@ pub enum Action {
     AskBarKey {
         enter: bool,
         chord: bool,
+    },
+    /// Send (`send`) or Drop on the proposal of an ask moved into task `task` (`Dispatch`), in its
+    /// conversation. Checked again, then carried out as the user's. Only the user's.
+    AskTaskAnswer {
+        task: crate::tasks::TaskId,
+        send: bool,
+    },
+    /// A moved ask's preamble opened or folded (`Model::dispatched`), by its row's click. Only the
+    /// user's.
+    AskPreFold {
+        ask: u64,
+    },
+    /// Undo (`redo` false) or Redo on what moved ask `ask` arranged (a snooze), from its line: one
+    /// it no longer offers does nothing. Only the user's.
+    AskUndo {
+        ask: u64,
+        redo: bool,
+    },
+    /// The task the dispatcher filed for the ask moved into task `ask` (`Effect::AskFile`) was
+    /// filed as `task`: its preamble names it, and a conversation on the ask goes over to it. Only
+    /// the shell's.
+    AskTaskFiled {
+        ask: crate::tasks::TaskId,
+        task: crate::tasks::TaskId,
     },
     /// Start the shown conversation's agent, or go on with its session: the drawer's Resume
     /// session (Start agent), Take over, ↵ in an ended composer. Selecting a conversation (its
@@ -4115,6 +4139,10 @@ impl Action {
             | Action::AskBarRouted { .. }
             | Action::AskBarConfirm
             | Action::AskBarKey { .. }
+            | Action::AskTaskAnswer { .. }
+            | Action::AskPreFold { .. }
+            | Action::AskUndo { .. }
+            | Action::AskTaskFiled { .. }
             | Action::SetProjects { .. }
             | Action::SetRoutines { .. }
             | Action::SetRoutineNotes { .. }
@@ -4366,6 +4394,10 @@ impl Action {
             | Action::AskBarRouted { .. }
             | Action::AskBarConfirm
             | Action::AskBarKey { .. }
+            | Action::AskTaskAnswer { .. }
+            | Action::AskPreFold { .. }
+            | Action::AskUndo { .. }
+            | Action::AskTaskFiled { .. }
             | Action::SayToggle { .. } => Some(Feature::Ask),
             Action::CurtainDraw { .. }
             | Action::CurtainStir { .. }
@@ -5244,11 +5276,12 @@ pub enum Effect {
         url: String,
     },
     /// The page of ours in pane `pane` (None: the drawer's conversation) opens again, its file read
-    /// again: after a crash, or an agent's `OpenPage` of the file it shows.
+    /// again: after a crash.
     PageReload {
         pane: Option<PaneId>,
     },
-    /// Web pane `pane`'s page steps back, forward or reloads (the user's ‹ › ↻).
+    /// Web pane `pane`'s page steps back, forward or reloads (the user's ‹ › ↻; an agent's `OpenPage`
+    /// of the file it shows, reloaded).
     WebGo {
         pane: PaneId,
         step: web::WebStep,
@@ -5499,10 +5532,15 @@ pub enum Effect {
         words: String,
         context: remote_say::Context,
     },
+    /// Ask opened or listening: the dispatcher's kept router started if none is
+    /// ready, so the words find it warm. Never a say: nothing is sent to it.
+    AskWarm,
     /// A new task the dispatcher filed for Ask: the line, `>repo` first, read by the tags reader,
     /// then filed as the user's (`TaskFromLine`).
     AskFile {
         line: String,
+        /// The ask moved into this task (`Dispatch`), told the new task's id (`AskTaskFiled`).
+        ask: Option<crate::tasks::TaskId>,
     },
     /// The terminal's visual-mode cursor turns on or off.
     Visual {
@@ -5574,8 +5612,8 @@ pub enum Effect {
     Reveal {
         path: String,
     },
-    /// Open the HTML file at `path` in the default browser, outside ottospace's sandbox: the user's
-    /// own act (a page's title menu).
+    /// Open the HTML file at `path` in the default browser: the user's own act (a page's title menu,
+    /// a web pane's ↗ on a local file).
     OpenFileInBrowser {
         path: String,
     },
@@ -5915,6 +5953,10 @@ pub struct Model {
     /// Asks sent to the dispatcher so far: the next one's id.
     #[serde(skip)]
     ask_bar_asks: u64,
+    /// Asks moved into tasks (`ask_bar::Dispatch`): each one's preamble. Kept while the app runs;
+    /// never in the state: the words are the user's.
+    #[serde(skip)]
+    pub(crate) dispatches: Vec<ask_bar::Dispatch>,
     /// The uid of the main window's display.
     #[serde(skip)]
     pub(crate) main_display: Option<String>,
@@ -6613,6 +6655,7 @@ impl Default for Model {
             desktop: desktop::Desktop::default(),
             ask_bar: None,
             ask_bar_asks: 0,
+            dispatches: Vec::new(),
             main_display: None,
             on_left: None,
             sidebar_width: crate::sidebar::WIDTH,
@@ -8030,6 +8073,8 @@ impl Model {
         let dictated = matches!(sent.action, Action::DictateClosed { .. });
         let ticked = matches!(sent.action, Action::Tick { .. });
         let space_was = self.space().clone();
+        let talk_was = self.talk_open_task();
+        let ended = self.asks_ended();
         let mut effects = self.step(sent);
         self.close_emptied_task_spaces(&task_spaces_held, &mut effects);
         self.settle_verdicts(&states, &mut effects);
@@ -8147,7 +8192,17 @@ impl Model {
         let changed = origin != Origin::User && !dictated && self.compose_line() != line.as_ref();
         self.compose_theirs = (self.compose_theirs || changed) && self.compose_line().is_some_and(|l| !l.is_empty());
         self.settle_history(space_was);
+        // The conversation left: a dispatcher's preamble shown ended in it folds (`ask_seen`).
+        if self.talk_open_task() != talk_was {
+            self.ask_seen(talk_was, &ended);
+        }
+        self.ask_snoozes_watch();
         effects
+    }
+
+    /// The task whose conversation the drawer shows open.
+    fn talk_open_task(&self) -> Option<TaskId> {
+        self.talk.as_ref().filter(|talk| talk.open).and_then(|talk| talk.task.task())
     }
 
     fn step(&mut self, sent: Envelope) -> Vec<Effect> {
@@ -8615,14 +8670,11 @@ impl Model {
         (self.list, self.rail_focus) = (None, None);
         // A pane already open on it is focused, not opened again: one on show first.
         // Not a closing workspace's: focusing it would cancel the user's close.
-        let shown = self.shown_panes();
-        let on = |p: &&Pane| matches!(&p.kind, Kind::Web { url: of, .. } if *of == url) && !self.in_closing(p.id);
-        let open: Vec<PaneId> = self.panes.iter().filter(on).map(|p| p.id).collect();
-        match open.iter().find(|id| shown.contains(id)).or(open.first()) {
-            Some(&id) => self.focus(id, effects),
+        match self.web_pane(|of| of == url) {
+            Some(id) => self.focus(id, effects),
             // A pane on show only: one of another tab would switch tabs.
             None => {
-                let beside = pane.filter(|pane| shown.contains(pane));
+                let beside = pane.filter(|pane| self.shown_panes().contains(pane));
                 let profile = self.web_profile_here();
                 self.open(Kind::Web { url, profile }, Axis::Right, beside, effects);
             }
@@ -8731,13 +8783,16 @@ impl Model {
             }
             Action::CookieImportFailed { id, failed } => self.cookie_import_failed(id, failed),
             Action::CookieImportClose => self.cookie_import_close(effects),
-            Action::WebPopOut { pane } => {
-                if let Some(Kind::Web { url, .. }) = self.pane(pane).map(|p| &p.kind)
-                    && let Some(url) = web::web_url(url)
-                {
-                    effects.push(Effect::OpenWeb { url });
+            // A page by its address; a local file (`file:///…`) by its path.
+            Action::WebPopOut { pane } => match self.pane(pane).map(|p| &p.kind) {
+                Some(Kind::Web { url, .. }) if let Some(url) = web::web_url(url) => {
+                    effects.push(Effect::OpenWeb { url })
                 }
-            }
+                Some(Kind::Web { url, .. }) if let Some(path) = web::file_path(url) => {
+                    effects.push(Effect::OpenFileInBrowser { path })
+                }
+                _ => {}
+            },
             Action::WebAddressEdit { pane } => self.web_address_edit(pane, effects),
             Action::WebStep { pane, step } => {
                 if matches!(self.pane(pane).map(|p| &p.kind), Some(Kind::Web { .. })) {
@@ -10947,7 +11002,11 @@ impl Model {
             | Action::AskBarSubmit { .. }
             | Action::AskBarRouted { .. }
             | Action::AskBarConfirm
-            | Action::AskBarKey { .. }) => self.ask_bar_act(action, effects),
+            | Action::AskBarKey { .. }
+            | Action::AskTaskAnswer { .. }
+            | Action::AskPreFold { .. }
+            | Action::AskUndo { .. }
+            | Action::AskTaskFiled { .. }) => self.ask_bar_act(action, effects),
             Action::SetProjects { on, listed } => {
                 self.projects.on = on;
                 self.projects.set(listed);
@@ -11216,6 +11275,7 @@ impl Model {
         }
         if !self.features.on(Feature::Ask) {
             self.ask_bar = None;
+            self.ask_off();
         }
         if !self.features.on(Feature::Curtain) {
             self.curtain = None;
@@ -11713,7 +11773,8 @@ impl Model {
         // The user's own opening (a click, ↵, ⌘J) of a task put away or done: a task like any
         // other again; a done one's session gone on with.
         let start = match &subject {
-            Subject::Task(id) if self.by_user => {
+            // A moved ask's task (`ask_bar::Dispatch`) is read, never revived: it has no agent.
+            Subject::Task(id) if self.by_user && !self.dispatches.iter().any(|d| d.task == *id) => {
                 let done = self.revive(*id, effects);
                 start || (done && self.tasks.get(*id).is_some_and(|task| task.session.is_some()))
             }
@@ -16400,6 +16461,10 @@ mod tests {
         Action::AskBarRouted { .. },
         Action::AskBarConfirm,
         Action::AskBarKey { .. },
+        Action::AskTaskAnswer { .. },
+        Action::AskPreFold { .. },
+        Action::AskUndo { .. },
+        Action::AskTaskFiled { .. },
         Action::TalkStart,
         Action::SetProjects { .. },
         Action::SetRoutines { .. },
@@ -17011,6 +17076,10 @@ mod tests {
             Action::AskBarRouted { id: 1, answer: Err(text()) },
             Action::AskBarConfirm,
             Action::AskBarKey { enter: true, chord: false },
+            Action::AskTaskAnswer { task: 1, send: true },
+            Action::AskPreFold { ask: 1 },
+            Action::AskUndo { ask: 1, redo: false },
+            Action::AskTaskFiled { ask: 1, task: 2 },
             Action::TalkStart,
             Action::SetProjects { on: true, listed: Vec::new() },
             Action::SetRoutines { dir: Some("/r".into()), listed: Vec::new(), broken: Vec::new() },
@@ -17854,8 +17923,13 @@ mod tests {
                     | Action::AskBarClose
                     | Action::AskBarSubmit { .. }
                     | Action::AskBarConfirm
-                    | Action::AskBarKey { .. } => Some(ask_bar::USERS_ALONE),
-                    Action::AskBarRouted { .. } if origin == Origin::Socket => Some(ask_bar::SHELLS_ALONE),
+                    | Action::AskBarKey { .. }
+                    | Action::AskTaskAnswer { .. }
+                    | Action::AskPreFold { .. }
+                    | Action::AskUndo { .. } => Some(ask_bar::USERS_ALONE),
+                    Action::AskBarRouted { .. } | Action::AskTaskFiled { .. } if origin == Origin::Socket => {
+                        Some(ask_bar::SHELLS_ALONE)
+                    }
                     Action::HistoryOpen { .. } => Some(crate::history::USERS_ALONE),
                     Action::AgentSendFailed { .. } if origin != Origin::System => Some(chat::RUNNERS_ALONE),
                     Action::AgentEvents { .. } if origin == Origin::Socket => Some(chat::RUNNERS_ALONE),
@@ -19111,7 +19185,7 @@ mod tests {
             .filter_map(|id| m.pane(id).map(|p| p.kind.clone()))
             .collect();
         assert!(theirs.contains(&Kind::File { path: "/w/a.md".into() }), "{theirs:?}");
-        assert!(theirs.iter().any(|kind| matches!(kind, Kind::Page { .. })), "{theirs:?}");
+        assert!(theirs.iter().any(|kind| matches!(kind, Kind::Web { .. })), "{theirs:?}");
         assert!(opened(&m, task));
         // A file with no owner opens here, beside the focused pane, as before.
         m.update(file("/w/c.md", None).sent_by(Origin::Socket));
@@ -19343,7 +19417,7 @@ mod tests {
         m.update(page(None).sent_by(Origin::Socket));
         let here = m.space().clone();
         m.update(page(Some(task)).sent_by(Origin::Socket));
-        let pages = |m: &Model| m.panes.iter().filter(|p| matches!(p.kind, Kind::Page { .. })).count();
+        let pages = |m: &Model| m.panes.iter().filter(|p| matches!(p.kind, Kind::Web { .. })).count();
         assert_eq!((m.space(), pages(&m)), (&here, 2), "its own page, in its workspace");
         assert!(opened(&m, task) && !opened(&m, joined), "its row alone");
         let at = |first| Some(crate::viewer::Lines { first, last: first });
@@ -19376,7 +19450,7 @@ mod tests {
         let pages = |m: &Model| {
             m.shown_panes()
                 .into_iter()
-                .filter(|id| matches!(m.pane(*id).map(|p| &p.kind), Some(Kind::Page { .. })))
+                .filter(|id| matches!(m.pane(*id).map(|p| &p.kind), Some(Kind::Web { .. })))
                 .count()
         };
         m.update(
@@ -19393,7 +19467,7 @@ mod tests {
         let page = |path: &str, task, tab| {
             Action::OpenPage { path: path.into(), beside: None, owner: Some(task), tab }.sent_by(Origin::Socket)
         };
-        let is_page = |m: &Model, id: &PaneId| matches!(m.pane(*id).map(|p| &p.kind), Some(Kind::Page { .. }));
+        let is_page = |m: &Model, id: &PaneId| matches!(m.pane(*id).map(|p| &p.kind), Some(Kind::Web { .. }));
         let mut m = Model::default();
         m.update(Action::SetFeatures { features: Features::all() });
         term(&mut m);
@@ -28185,8 +28259,13 @@ mod tests {
                     | Action::AskBarClose
                     | Action::AskBarSubmit { .. }
                     | Action::AskBarConfirm
-                    | Action::AskBarKey { .. } => Some(ask_bar::USERS_ALONE),
-                    Action::AskBarRouted { .. } if origin == Origin::Socket => Some(ask_bar::SHELLS_ALONE),
+                    | Action::AskBarKey { .. }
+                    | Action::AskTaskAnswer { .. }
+                    | Action::AskPreFold { .. }
+                    | Action::AskUndo { .. } => Some(ask_bar::USERS_ALONE),
+                    Action::AskBarRouted { .. } | Action::AskTaskFiled { .. } if origin == Origin::Socket => {
+                        Some(ask_bar::SHELLS_ALONE)
+                    }
                     Action::HistoryOpen { .. } => Some(crate::history::USERS_ALONE),
                     Action::AgentSendFailed { .. } if origin != Origin::System => Some(chat::RUNNERS_ALONE),
                     Action::AgentEvents { .. } if origin == Origin::Socket => Some(chat::RUNNERS_ALONE),

@@ -17,6 +17,8 @@ use crate::{Marks, Workspace, ns_view};
 pub(crate) type Draw = fn(&mut Workspace, usize, &mut Window, &mut Context<Workspace>) -> AnyElement;
 /// The panel `at` of those a workspace keeps for one use.
 pub(crate) type Slot = fn(&mut Workspace, usize) -> &mut Panel;
+/// A key (`"enter"`, no modifier) pressed while the panel is key: true if the workspace took it.
+pub(crate) type Keys = fn(&mut Workspace, &str, &mut Window, &mut Context<Workspace>) -> bool;
 
 /// The panel's root: the workspace draws it.
 struct View {
@@ -44,6 +46,11 @@ pub(crate) struct Panel {
     pub(crate) marks: Marks,
     /// One of the Curtain's (`ottospace_mac::window::curtain_panel`): else over a live app.
     pub(crate) cover: bool,
+    /// Keys it takes while key (Ask's ↵ and Esc), set before it opens.
+    pub(crate) keys: Option<Keys>,
+    /// Every key pressed in it, caught before ottospace's bindings: ⌘Q meant for the app under it
+    /// never quits ottospace.
+    intercept: Option<gpui::Subscription>,
 }
 
 impl Panel {
@@ -77,6 +84,7 @@ impl Panel {
             self.frame = None;
             // Opened again, it has drawn nothing yet.
             self.marks.borrow_mut().clear();
+            self.intercept = None;
             if let Some(handle) = self.handle.take() {
                 cx.defer(move |cx| drop(handle.update(cx, |_, window, _| window.remove_window())));
             }
@@ -134,9 +142,23 @@ fn open(ws: WeakEntity<Workspace>, frame: Frame, at: usize, draw: Draw, slot: Sl
         ..Default::default()
     };
     let view = ws.clone();
-    let cover = ws.update(cx, |ws, _| slot(ws, at).cover).unwrap_or(false);
+    let (cover, keys) = ws.update(cx, |ws, _| (slot(ws, at).cover, slot(ws, at).keys)).unwrap_or((false, None));
     let opened = cx.open_window(options, move |_, cx| cx.new(|_| View { ws: view, draw, at }));
     let handle: Option<AnyWindowHandle> = opened.ok().map(Into::into);
+    let intercept = handle.zip(keys).map(|(handle, keys)| {
+        let ws = ws.clone();
+        cx.intercept_keystrokes(move |event, window, cx| {
+            if window.window_handle() != handle {
+                return;
+            }
+            let plain = event.keystroke.modifiers == gpui::Modifiers::default();
+            let key = event.keystroke.key.clone();
+            if plain {
+                let _ = ws.update(cx, |ws, cx| keys(ws, &key, window, cx));
+            }
+            cx.stop_propagation();
+        })
+    });
     if let Some(handle) = handle {
         let _ = handle.update(cx, |_, window, _| {
             if let Some(view) = ns_view(window) {
@@ -155,6 +177,7 @@ fn open(ws: WeakEntity<Workspace>, frame: Frame, at: usize, draw: Draw, slot: Sl
         match (handle, panel.frame) {
             (Some(handle), Some(now)) => {
                 panel.handle = Some(handle);
+                panel.intercept = intercept;
                 // Moved while it opened.
                 if now != frame {
                     place(handle, now, cx);
