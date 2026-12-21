@@ -5403,6 +5403,19 @@ impl Workspace {
                 return Some(why);
             }
         }
+        // A file the user edits (`editor`): what changes or saves it is theirs alone, typing too.
+        if self.model.keyboard_editor().is_some() && self.model.field().is_none() {
+            let m = key.modifiers;
+            let types = !m.control && !m.platform && (key.key.chars().count() == 1 || key.key == "space");
+            let input = ottospace_core::caret::Input::Type { text: String::new(), over: None, mark: false };
+            let action = match types {
+                true => Action::ViewerInput { input, at: 0 },
+                false => Action::ViewerKey { key: viewer::with_mods(key) },
+            };
+            if let Some(why) = self.model.refusal(&action, Origin::Socket) {
+                return Some(why);
+            }
+        }
         // The clone dialog types, moves and clones for the user alone.
         if self.model.clone.is_some() {
             return Some(ottospace_core::clone::USERS_ALONE);

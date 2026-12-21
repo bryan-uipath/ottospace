@@ -1576,12 +1576,12 @@ fn arrow_name(event: &KeyDownEvent) -> Option<String> {
     if m.control || !matches!(key.as_str(), "left" | "right" | "up" | "down") {
         return None;
     }
-    Some(with_mods(event))
+    Some(with_mods(&event.keystroke))
 }
 
 /// A key with its ⌘, ⌥ and ⇧, in the order the core names them (`cmd-alt-shift-left`).
-pub(crate) fn with_mods(event: &KeyDownEvent) -> String {
-    let (key, m) = (&event.keystroke.key, event.keystroke.modifiers);
+pub(crate) fn with_mods(keystroke: &gpui::Keystroke) -> String {
+    let (key, m) = (&keystroke.key, keystroke.modifiers);
     let on = |on: bool, name: &'static str| if on { name } else { "" };
     format!("{}{}{}{key}", on(m.platform, "cmd-"), on(m.alt, "alt-"), on(m.shift, "shift-"))
 }

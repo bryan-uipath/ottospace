@@ -165,7 +165,7 @@ pub(crate) fn edit_name(event: &KeyDownEvent) -> Option<String> {
     if m.control || m.function && key != "delete" {
         return None;
     }
-    let name = crate::viewer::with_mods(event);
+    let name = crate::viewer::with_mods(&event.keystroke);
     caret::edit_key(&name).filter(|_| name != "cmd-x").map(|_| name)
 }
 
