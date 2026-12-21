@@ -52,6 +52,11 @@ impl Untrusted {
     pub fn text(&self) -> &str {
         &self.0
     }
+
+    /// A worker's text as its link carried it (`ottospace-link`), at most `max` bytes.
+    pub fn carried(text: &str, max: usize) -> Self {
+        Self::new(text, max)
+    }
 }
 
 impl fmt::Debug for Untrusted {
@@ -603,7 +608,11 @@ fn kind_of(text: Option<&str>) -> String {
 
 /// A model id as a label: a name in the core's sense (no option-like or credential-like text).
 fn model_of(value: &Value) -> Option<String> {
-    let id = value.as_str()?;
+    model_name(value.as_str()?)
+}
+
+/// `model_of` for a model id as text: a worker's, as its link carried it.
+pub fn model_name(id: &str) -> Option<String> {
     // `[1m]` marks a 1M-token window, as in `ottospace-sessions`: `claude-opus-5-5[1m]`.
     let bare = id.strip_suffix("[1m]").unwrap_or(id);
     // Not credential-shaped (`ghs_…`): a name goes to the state.

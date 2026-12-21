@@ -31889,6 +31889,98 @@ fn the_machines_pane_pairs_a_real_worker_by_its_code_then_it_connects_and_is_rem
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// A task tagged `%atlas` runs on that paired worker (the real `ottospace-worker` over loopback,
+/// the fake `claude` on its `PATH`): its `Start` names the folder by its alias, never a path; the
+/// worker runs it and its reply shows in the conversation here, drawn natively whatever the
+/// conversation view (it has no terminal here).
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_task_tagged_for_a_paired_worker_runs_there_and_its_reply_shows_here() {
+    use std::process::Stdio;
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let settings = json!({"features": {"workers": true}, "workers": {"port": port}, "conversation_view": "terminal"});
+    let home = user_folder("machines-task", &settings.to_string());
+    let otto = Otto::launch_with("machines-task", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
+    // The worker's own folder: its home, the granted `app`, the fake's record and fixtures.
+    let wdir = support::temp(&format!("ottospace-e2e-wt-{}", std::process::id()));
+    let (work, fake, fixtures) = (wdir.join("work"), wdir.join("fake"), wdir.join("fixtures"));
+    for dir in [&work, &fake, &fixtures] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let work = work.canonicalize().unwrap();
+    let init = format!(
+        r#"{{"type":"system","subtype":"init","session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003","cwd":{},"tools":[],"mcp_servers":[],"model":"claude-opus-5-5","permissionMode":"default"}}"#,
+        json!(work)
+    );
+    let text = r#"{"type":"assistant","session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003","parent_tool_use_id":null,"message":{"id":"m-1","role":"assistant","model":"claude-opus-5-5","content":[{"type":"text","text":"Hello from atlas."}]}}"#;
+    let result = r#"{"type":"result","subtype":"success","session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003","is_error":false,"num_turns":1,"result":"ok","stop_reason":"end_turn","total_cost_usd":0.0,"usage":{"input_tokens":1,"output_tokens":1}}"#;
+    std::fs::write(fixtures.join("turn1.jsonl"), [init.as_str(), text, result].join("\n") + "\n").unwrap();
+    let expires = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() + 86_400_000;
+    let store = format!(
+        r#"{{"claudeAiOauth":{{"accessToken":"at","refreshToken":"rt","expiresAt":{expires}}},"mcpOAuth":{{}}}}"#
+    );
+    std::fs::write(fake.join("sign-in.json"), store).unwrap();
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf();
+    let worker = |args: &[&str]| {
+        let mut c = Command::new(worker_bin());
+        let path = format!("{}:/usr/bin:/bin", crates.join("ottospace-worker/tests/fakes").display());
+        c.args(args).env_clear().env("PATH", path).env("HOME", wdir.join("nohome"));
+        c.env("OTTOSPACE_HOME", wdir.join("home")).env("OTTOSPACE_E2E", "1");
+        c.env("FAKE_DIR", &fake).env("FAKE_FIXTURES", &fixtures);
+        c.env("AGENTS_FAKES", crates.join("ottospace-agents/tests/fakes"));
+        c.env("OTTOSPACE_SIGN_IN", fake.join("sign-in.json"));
+        c
+    };
+    let policy = wdir.join("policy.json");
+    std::fs::write(&policy, json!({"folders": [{"alias": "app", "path": work, "write": true}]}).to_string()).unwrap();
+    assert!(worker(&["policy", policy.to_str().unwrap()]).output().unwrap().status.success(), "the folder granted");
+    // Paired by its code, as `the_machines_pane_pairs_a_real_worker_by_its_code…` checks step by step.
+    otto.call(json!({"cmd": "section", "section": "machines", "as": "user"}));
+    otto.user_click(at(otto.control("machines:add"), 0.5, 0.5));
+    let addr = format!("127.0.0.1:{port}");
+    let mut pair = Killed(worker(&["pair", &addr]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap());
+    let mut lines = BufReader::new(pair.0.stdout.take().unwrap()).lines().map_while(Result::ok);
+    let code = lines.find_map(|l| l.strip_prefix("Pairing code: ").map(str::to_string)).unwrap();
+    let spelled: Vec<String> = code.chars().map(|c| c.to_ascii_lowercase().to_string()).collect();
+    otto.call(json!({"cmd": "key", "keys": spelled.join(" "), "as": "user"}));
+    otto.call(json!({"cmd": "key", "keys": "enter", "as": "user"}));
+    otto.wait_for("the digits to compare", |o| (o.drawn()["machines"]["pairing"] == "compare").then_some(()));
+    pair.0.stdin.as_mut().unwrap().write_all(b"y\n").unwrap();
+    otto.wait_for("the worker's allow", |o| (o.drawn()["machines"]["pairing"] == "allowed").then_some(()));
+    otto.user_click(at(otto.control("machines:pair"), 0.5, 0.5));
+    assert!(pair.0.wait().unwrap().success(), "paired");
+    let run = Killed(worker(&["run"]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
+    otto.wait_for("online", |o| (o.drawn()["machines"]["workers"][0]["state"] == "online").then_some(()));
+    // The user's own line, tagged: filed for atlas, its folder by its alias (no `app` here).
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.user_key("cmd-n");
+    otto.user_key("s a y space h i space % a t l a s space > a p p");
+    otto.user_key("enter");
+    let task = otto.wait_for("the task filed", |o| {
+        let state = o.call(json!({"cmd": "state"}));
+        state["state"]["tasks"]["list"].as_array()?.first().cloned()
+    });
+    assert!(task["machine"].is_u64() && task["alias"] == "app", "{task}");
+    // The worker ran it: the prompt on the fake's stdin there, in the granted folder.
+    let stdin = otto.wait_for("the prompt on the worker", |_| {
+        std::fs::read_to_string(fake.join("stdin")).ok().filter(|s| s.contains("say hi"))
+    });
+    assert!(!stdin.contains("%atlas"), "{stdin}");
+    let chat = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"].clone();
+    let chat = otto.wait_for("its reply here", |o| {
+        let c = chat(o);
+        (c["transcript"]["turn"].is_null() && c["replies"].as_array()?.len() == 1).then_some(c)
+    });
+    assert_eq!(chat["native"], true, "{chat}");
+    // Its row in Machines lists it while it is not done.
+    otto.call(json!({"cmd": "section", "section": "machines", "as": "user"}));
+    assert_eq!(otto.drawn()["machines"]["workers"][0]["tasks"], 1);
+    drop(run);
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
+    let _ = std::fs::remove_dir_all(&wdir);
+}
+
 /// The History section (`history`): the listed repository's past sessions, Claude Code's and
 /// Codex's, newest first, read only while it is open; a click shows one read-only in the drawer.
 /// Never a title, model, path or word in the state.

@@ -517,6 +517,10 @@ impl Model {
     pub fn talk_view(&self, subject: &Subject) -> View {
         let picked = self.views.iter().find(|(of, _)| of == subject).map(|(_, view)| *view);
         let native = self.drawable(subject);
+        // A worker's task is drawn from its events: it has no terminal here.
+        if self.on_worker(subject) {
+            return View::Native;
+        }
         picked.filter(|_| native).unwrap_or(if native { self.conversation_view } else { View::Terminal })
     }
 
@@ -527,7 +531,7 @@ impl Model {
         let Some(subject) = self.talk.as_ref().map(|talk| &talk.task) else { return false };
         let busy = self.chat(subject).is_some_and(|chat| chat.transcript.live && chat.transcript.busy());
         // Stopping: the stop stands; a switch now would start it again in the other view.
-        self.drawable(subject) && !busy && !self.is_ending(subject)
+        self.drawable(subject) && !busy && !self.is_ending(subject) && !self.on_worker(subject)
     }
 
     /// "Try another account" under a turn that failed on its account's limit (`limit_stopped`), while
