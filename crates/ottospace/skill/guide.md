@@ -1082,13 +1082,20 @@ With the same flag, at See, a task waits for its web page instead of sleeping an
 ```sh
 ottospace ctl '{"cmd":"web_wait","pane":4,"query":"Saved"}'
 ottospace ctl '{"cmd":"web_wait","pane":4,"root":12,"gone":true,"timeout_ms":30000}'
+ottospace ctl '{"cmd":"web_wait","pane":4,"quiet":true,"requests":"/api/"}'
 ```
 
 `web_wait` reads the page's tree every half second until a node shows: `query` (part of its name,
 any case) or `root` (a `ref` of `app_read`'s tree). It replies as `app_read` with that node's
 subtree. With `"gone":true` it waits until none shows, and replies
-`{"ok":true,"pane":4,"task":7,"gone":true}`. `timeout_ms` is at most 60000 (default 10000); past it,
-an error.
+`{"ok":true,"pane":4,"task":7,"gone":true}`. With `"quiet":true` instead (at See and act, as `web_network`) it waits until no request
+of the page has been in flight for `quiet_ms` (default 500), as Playwright's `networkidle`, and
+replies `{"ok":true,"pane":4,"task":7,"quiet":true,"waited_ms":800}`. `requests` counts only those
+whose address, without its query, holds it (any case): `"/api/"` ignores analytics. A WebSocket or EventSource never
+counts, nor a request in flight 5 s after the wait first saw it (a long poll); WebRTC is not seen.
+A page polling every few seconds goes quiet between polls. It sees requests made since your task
+held the page, not a cross-site frame's or worker's. `timeout_ms` is at most 60000 (default
+10000); past it, an error (`quiet`: how many are still in flight; `web_network` lists them).
 
 With the same flag, your task opens its own page rather than borrowing the user's:
 

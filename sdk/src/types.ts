@@ -4066,11 +4066,25 @@ export interface WebWaitArgs {
   root?: number;
   query?: string;
   gone?: boolean;
+  /** Until no request has been in flight for `quiet_ms` (default 500). Not with a node's fields. */
+  quiet?: boolean;
+  quiet_ms?: number;
+  /** With `quiet`: only requests whose address holds it count. */
+  requests?: string;
   timeout_ms?: number;
 }
 
 /** `webWait`: the node's subtree, as `appRead`'s; with `gone`, that none shows. */
 export type WebWaitReply = AppReadReply | { ok: true; pane: PaneId; task: TaskId; gone: true };
+
+/** `webWait` with `quiet`: how long the page took to go quiet. */
+export interface WebWaitQuietReply {
+  ok: true;
+  pane: PaneId;
+  task: TaskId;
+  quiet: true;
+  waited_ms: number;
+}
 
 export interface AppReadArgs {
   pane: PaneId;

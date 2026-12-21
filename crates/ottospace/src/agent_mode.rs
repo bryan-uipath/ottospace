@@ -102,6 +102,12 @@ const PAGE_FAILED: &str = "the page did not do";
 const WEB_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 /// `web_wait`'s longest wait, and how often it reads the page again: as often as `app_read` may.
 const WAIT_MOST_MS: u64 = 60_000;
+
+/// What `web_wait` waits for: a node to show (`gone`: to go), or the page's requests to go quiet.
+pub(crate) enum Until {
+    Node { pick: Pick, gone: bool },
+    Quiet { quiet_ms: Option<u64>, requests: Option<String> },
+}
 const WAIT_EVERY: std::time::Duration = std::time::Duration::from_millis(agent_mode::EVERY_MS);
 
 thread_local! {
@@ -809,13 +815,12 @@ impl Workspace {
     }
 
     /// `web_wait`: the page's tree read again until the pick finds a node (`gone`: none), each read
-    /// as `app_read`'s, checked again; then `app_read`'s reply of that node.
-    #[allow(clippy::too_many_arguments)]
+    /// as `app_read`'s, checked again; then `app_read`'s reply of that node. Or its requests looked
+    /// at until quiet (`Until::Quiet`).
     pub(crate) fn serve_web_wait(
         &mut self,
         pane: PaneId,
-        pick: Pick,
-        gone: bool,
+        until: Until,
         timeout_ms: Option<u64>,
         pass: Option<Pass>,
         reply: Sender<String>,
@@ -832,6 +837,18 @@ impl Workspace {
         let task = match access {
             Ok(task) => task,
             Err(why) => return drop(reply.send(control::error(&why))),
+        };
+        let (pick, gone) = match until {
+            Until::Node { pick, gone } => (pick, gone),
+            // On the page's requests, `web_network`'s: at See and act.
+            Until::Quiet { .. }
+                if !self.model.agent.panes.get(&pane).is_some_and(|grant| grant.level >= Level::Act) =>
+            {
+                return drop(reply.send(control::error("`quiet` waits on the page's requests: at See and act only")));
+            }
+            Until::Quiet { quiet_ms, requests } => {
+                return self.wait_quiet(pane, (task, pass), (quiet_ms, requests), timeout_ms, reply, cx);
+            }
         };
         if pick.is_none() {
             return drop(reply.send(control::error("name a root or a query to wait for")));
@@ -884,6 +901,64 @@ impl Workspace {
                     break control::error(&format!("the node {what} after {} ms{why}", limit.as_millis()));
                 }
                 cx.background_executor().timer(WAIT_EVERY).await;
+            };
+            WAITING.with_borrow_mut(|waiting| waiting.remove(&pane));
+            let _ = reply.send(answer);
+        })
+        .detach();
+    }
+
+    /// `web_wait`'s `quiet`, at See and act: the page's requests looked at every 100 ms until none counted has been
+    /// in flight for `quiet_ms` (`ax_web::Quiet`); past the timeout, an error counting those in flight.
+    fn wait_quiet(
+        &mut self,
+        pane: PaneId,
+        (task, pass): (TaskId, Option<Pass>),
+        (quiet_ms, requests): (Option<u64>, Option<String>),
+        timeout_ms: Option<u64>,
+        reply: Sender<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if !WAITING.with_borrow_mut(|waiting| waiting.insert(pane)) {
+            return drop(reply.send(control::error("this page is already waited on: try again when that wait ends")));
+        }
+        let limit = timeout_ms.unwrap_or(10_000).min(WAIT_MOST_MS);
+        let quiet_ms = quiet_ms.unwrap_or(500).min(limit);
+        cx.spawn(async move |this, cx| {
+            let started = std::time::Instant::now();
+            let mut quiet = ottospace_core::ax_web::Quiet::default();
+            let answer = loop {
+                let looked = this.update(cx, |this, _| {
+                    let granted = this.model.agent.panes.get(&pane).is_some_and(|grant| grant.level >= Level::Act);
+                    let seeing = granted
+                        && this.still_answers(pane, (task, pass.as_ref()))
+                        && this.model.features.on(ottospace_core::features::Feature::WebDevtools);
+                    seeing.then(|| this.web.requests(pane))
+                });
+                let net = match looked.ok().flatten() {
+                    None => break control::error("agent mode is no longer See and act on this pane"),
+                    Some(None) => break control::error("no page open in this pane: it opens once on show"),
+                    Some(Some(net)) => net,
+                };
+                let now = started.elapsed().as_millis() as u64;
+                let pending = match quiet.look(&net, requests.as_deref(), now, quiet_ms) {
+                    Ok(()) => {
+                        let reply = serde_json::json!({ "ok": true, "pane": pane, "task": task, "quiet": true, "waited_ms": now });
+                        break reply.to_string();
+                    }
+                    Err(pending) => pending,
+                };
+                // How many, never which: their addresses are the page's (`web_network` lists them).
+                if now >= limit {
+                    let still = match pending.len() {
+                        0 => String::new(),
+                        n => format!(": {n} still in flight (`web_network` lists them; `requests` waits on some alone)"),
+                    };
+                    break control::error(&format!("the page's network was not quiet after {limit} ms{still}"));
+                }
+                // The last look at the limit itself.
+                let next = (limit - now).min(100);
+                cx.background_executor().timer(std::time::Duration::from_millis(next)).await;
             };
             WAITING.with_borrow_mut(|waiting| waiting.remove(&pane));
             let _ = reply.send(answer);

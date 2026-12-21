@@ -335,7 +335,7 @@
     },
     {
       "name": "web_wait",
-      "description": "At See on a web pane: wait until a node shows (or goes); its subtree. Untrusted.",
+      "description": "At See on a web pane: wait until a node shows (or goes; its subtree); at See and act, until its requests go quiet. Untrusted.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -353,6 +353,18 @@
           "gone": {
             "type": "boolean",
             "description": "until none"
+          },
+          "quiet": {
+            "type": "boolean",
+            "description": "until no request"
+          },
+          "quiet_ms": {
+            "type": "integer",
+            "description": "default 500"
+          },
+          "requests": {
+            "type": "string",
+            "description": "URL part, no query"
           },
           "timeout_ms": {
             "type": "integer",

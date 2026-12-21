@@ -18336,6 +18336,95 @@ fn a_tasks_web_network_lists_its_pages_requests_in_chromium() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// In the web bundle: a task's `web_wait` with `quiet` returns once the page's requests (those
+/// `requests` names) have been in flight none for `quiet_ms`; a long poll stops counting 5 s after
+/// the wait first saw it, and a timeout names what is still in flight (`ax_web::Quiet`).
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_tasks_web_wait_returns_once_its_pages_requests_go_quiet_in_chromium() {
+    use std::io::{BufRead, BufReader, Write};
+    let Some(bin) = web_bin() else { return };
+    // `/busy`: a page fetching `/slow` (answered after 1.5 s) and `/never` (a long poll, unanswered).
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            std::thread::spawn(move || {
+                let (mut line, mut first) = (String::new(), String::new());
+                let mut reader = BufReader::new(&stream);
+                while reader.read_line(&mut line).is_ok_and(|n| n > 0) && line != "\r\n" {
+                    if first.is_empty() {
+                        first = line.clone();
+                    }
+                    line.clear();
+                }
+                let busy = "<h1>made-up busy page</h1><script>fetch('/slow'); fetch('/never?token=made-up')</script>";
+                let body = match first.split(' ').nth(1).unwrap_or_default() {
+                    "/busy" => busy,
+                    "/slow" => {
+                        std::thread::sleep(Duration::from_millis(1500));
+                        "made-up slow"
+                    }
+                    path if path.starts_with("/never") => {
+                        std::thread::sleep(Duration::from_secs(60));
+                        return;
+                    }
+                    _ => "<h1>made-up plain page</h1>",
+                };
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = (&stream).write_all((head + body).as_bytes());
+            });
+        }
+    });
+    let (root, record, mut env) = native_setup("web-quiet", &[], &[("FAKE_SAY_PASS", "1")]);
+    env.push(("OTTOSPACE_E2E_WEB".into(), "1".into()));
+    env.push(("OTTOSPACE_FEATURES".into(), "web_devtools".into()));
+    let pairs: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let otto = launch_web(&bin, "web-quiet", &pairs);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "first >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    let file = record.join("pass");
+    otto.start_task(1);
+    let pass = otto.wait_for("its pass", |_| {
+        std::fs::read_to_string(&file).ok().filter(|t| t.ends_with('\n')).map(|t| t.trim().to_string())
+    });
+    // Opened on a plain page (recorded from a moment after), then sent to the busy one.
+    let opened =
+        otto.raw(&json!({"cmd": "web_open", "pass": pass, "url": format!("http://127.0.0.1:{port}/")}).to_string());
+    let page = opened["pane"].as_u64().unwrap_or_else(|| panic!("{opened}"));
+    std::thread::sleep(Duration::from_millis(1000));
+    otto.raw(
+        &json!({"cmd": "web_go", "pane": page, "pass": pass, "url": format!("http://127.0.0.1:{port}/busy")})
+            .to_string(),
+    );
+    let wait = |extra: serde_json::Value| {
+        std::thread::sleep(Duration::from_millis(1100));
+        let mut ask = json!({"cmd": "web_wait", "pane": page, "pass": pass, "quiet": true});
+        ask.as_object_mut().unwrap().extend(extra.as_object().cloned().unwrap_or_default());
+        otto.raw(&ask.to_string())
+    };
+    // `/slow` alone: quiet once it is answered, within the long poll's 5 s (the filter reached it).
+    let slow = wait(json!({"requests": "/SLOW", "timeout_ms": 4000}));
+    assert_eq!(slow["quiet"], true, "{slow}");
+    // All of them, briefly: the long poll is still in flight, counted, never named.
+    let busy = wait(json!({"timeout_ms": 2000}));
+    let why = busy["error"].as_str().unwrap_or_default();
+    assert!(why.contains("1 still in flight") && !why.contains("never"), "{busy}");
+    // Given longer: the long poll stops counting 5 s after the wait first saw it.
+    let all = wait(json!({"timeout_ms": 15000}));
+    assert_eq!(all["quiet"], true, "{all}");
+    assert!(all["waited_ms"].as_u64().unwrap_or_default() >= 5000, "{all}");
+    // Not with a node's fields.
+    let both = wait(json!({"query": "made-up"}));
+    assert!(both["error"].as_str().unwrap_or_default().contains("not a node"), "{both}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// In the web bundle: each step of a page a task holds is checked at its profile's reach (local, the
 /// default): a redirect, or a script, from a page on this Mac to the local network is stopped, never
 /// sent, and the task's read says why (`web::Guard`, `ax_web::hop`).

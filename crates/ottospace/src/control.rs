@@ -754,7 +754,8 @@ pub enum Request {
     /// At See, on a web pane (`web_devtools` flag): waits until a node shows, `root` (its `ref`) or
     /// `query` (a name's part, any case), or with `gone` until none does; `timeout_ms` at most 60000
     /// (default 10000). The reply is `app_read`'s of that node (gone: `{"ok":true,"pane":1,"task":2,
-    /// "gone":true}`), not the state.
+    /// "gone":true}`), not the state. With `quiet` instead: until no request (`requests`: one whose
+    /// address holds it) has been in flight for `quiet_ms` (default 500; `ax_web::Quiet`).
     WebWait {
         pane: PaneId,
         #[serde(default)]
@@ -763,6 +764,12 @@ pub enum Request {
         query: Option<String>,
         #[serde(default)]
         gone: bool,
+        #[serde(default)]
+        quiet: bool,
+        #[serde(default)]
+        quiet_ms: Option<u64>,
+        #[serde(default)]
+        requests: Option<String>,
         #[serde(default)]
         timeout_ms: Option<u64>,
     },
