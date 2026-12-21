@@ -97,6 +97,7 @@ import type {
   DisplaysReply,
   WebConsoleReply,
   WebWaitReply,
+  WebOpenReply,
   WebProfile,
   ConsoleLine,
   AppReadReply,
@@ -1763,7 +1764,12 @@ function chatWorking(value: unknown, at: string): ChatWorking {
 
 function chatHandoff(value: unknown, at: string): ChatHandoff {
   const o = fields(value, at);
-  return { runner: orNull(str)(o.runner, `${at}.runner`), replaced: num(o.replaced, `${at}.replaced`), open: bool(o.open, `${at}.open`) };
+  return {
+    runner: orNull(str)(o.runner, `${at}.runner`),
+    replaced: num(o.replaced, `${at}.replaced`),
+    open: bool(o.open, `${at}.open`),
+    next: orNull(str)(o.next, `${at}.next`),
+  };
 }
 
 function chatSummary(value: unknown, at: string): ChatSummary {
@@ -4129,6 +4135,11 @@ export function displaysReply(value: unknown): DisplaysReply {
     return { index: num(d.index, `${at}.index`), frame: frame(d.frame, `${at}.frame`), main: bool(d.main, `${at}.main`) };
   };
   return { ok: true, displays: list(display)(o.displays, "displays") };
+}
+
+export function webOpenReply(value: unknown): WebOpenReply {
+  const o = fields(value, "reply");
+  return { ok: true, pane: num(o.pane, "pane"), task: num(o.task, "task") };
 }
 
 export function appActReply(value: unknown): AppActReply {

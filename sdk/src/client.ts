@@ -14,6 +14,7 @@ import {
   displaysReply,
   webConsoleReply,
   webWaitReply,
+  webOpenReply,
   calendarReply,
   noteReply,
   decisionFileReply,
@@ -61,6 +62,7 @@ import type {
   WebConsoleReply,
   WebWaitArgs,
   WebWaitReply,
+  WebOpenReply,
   AppReadArgs,
   AppReadReply,
   CalendarArgs,
@@ -536,6 +538,10 @@ export class Client {
   async capture(args: CaptureArgs = {}): Promise<CaptureReply> {
     return captureReply(await this.send({ cmd: "capture", ...args }));
   }
+  /** A picture of a pane of the caller's task (`pane_snapshot`): a terminal's rows, else `appLook`. A task's pass only. */
+  async paneSnapshot(args: OptionalPaneArg = {}): Promise<AppLookReply> {
+    return appLookReply(await this.send({ cmd: "pane_snapshot", ...args }));
+  }
   /** Resolves when a line of the pane matches `pattern`; rejects at the time limit. */
   async wait(args: WaitArgs): Promise<WaitReply> {
     return waitReply(await this.waitForReply({ cmd: "wait", ...args }));
@@ -694,6 +700,13 @@ export class Client {
   /** The page sent to `url` (http or https). */
   async webGo(args: { pane: number; url: string }): Promise<WebActReply> {
     return webActReply(await this.send({ cmd: "web_go", ...args }));
+  }
+  /**
+   * A task's agent's (`web_devtools` flag): `url` in a new web pane of its workspace (on show, a
+   * split beside its conversation), loaded seen or not; `profile` one of `workspace`'s `profiles` (default: `default`).
+   */
+  async webOpen(args: { url: string; profile?: string }): Promise<WebOpenReply> {
+    return webOpenReply(await this.send({ cmd: "web_open", ...args }));
   }
   /**
    * At See and act on a web pane (`web_devtools` flag): its console's errors and warnings, at most

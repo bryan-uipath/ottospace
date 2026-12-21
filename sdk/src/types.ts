@@ -90,6 +90,8 @@ export interface ChatHandoff {
   runner: string | null;
   replaced: number;
   open: boolean;
+  /** Who its Continue hands the task to ("Codex"); null: none offered. */
+  next: string | null;
 }
 
 /** The summary row: on its way, read, or none coming (a failed answer); its checked links' kinds. */
@@ -3698,6 +3700,13 @@ export interface AppActReply {
 }
 
 /** `webClick`, `webType`, `webKey`, `webScroll`, `webGo`: what was done. */
+/** `webOpen`: the new web pane. */
+export interface WebOpenReply {
+  ok: true;
+  pane: PaneId;
+  task: TaskId;
+}
+
 export interface WebActReply {
   ok: true;
   pane: PaneId;

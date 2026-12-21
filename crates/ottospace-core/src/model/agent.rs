@@ -37,6 +37,7 @@ impl Model {
         self.agent.restored = restored.into_iter().filter(|(pane, _)| self.waits_for_window(*pane)).collect();
         self.agent.chosen.retain(|pane, _| apps.contains(pane));
         self.agent.last.retain(|pane, _| apps.contains(pane));
+        self.agent.opened.retain(|pane, _| apps.contains(pane));
         // Never above its profile's `agents` (a web pane's): the user's cap on what its logins do.
         let level = |pane: &PaneId| {
             let level = self.agent.chosen.get(pane).copied().unwrap_or(self.agent.default);

@@ -1546,6 +1546,11 @@ const MAKERS: &[Make] = &[
         let names = [None, Some("work".to_string()), Some("default".to_string()), Some("Not a name!".to_string())];
         Action::WebProfile { pane: g.pane(), profile: g.rng.pick(&names) }
     },
+    |g| {
+        let names = [None, Some("work".to_string()), Some("Default".to_string()), Some("../x".to_string())];
+        let urls = ["https://example.com/a", "http://127.0.0.1:5174/", "file:///etc/hosts"];
+        Action::WebOpen { task: g.task(), url: g.rng.pick(&urls).to_string(), profile: g.rng.pick(&names) }
+    },
     |g| Action::WebPopOut { pane: g.pane() },
     |g| Action::CookieImportOpen { pane: g.pane() },
     |g| {
@@ -1672,6 +1677,7 @@ const MAKERS: &[Make] = &[
         question: Box::new(crate::ask::task_question("What?", "Now", "Wait", vec![], true).unwrap()),
     },
     |g| Action::HandoffFold { id: g.task() },
+    |g| Action::HandoffContinue { id: g.task() },
     |g| Action::TaskHandoff {
         id: g.task(),
         // Now and then empty: saves nothing.
@@ -3161,6 +3167,7 @@ const MAKERS: &[Make] = &[
             AppUse::Set,
             AppUse::Console,
             AppUse::Wait,
+            AppUse::Open,
         ]),
         refused: g.rng.coin().then(|| g.text()),
         at: g.time(),
@@ -5632,6 +5639,7 @@ impl Run {
         let discard_asked = m.confirm.as_ref().and_then(|c| c.discard.as_ref()).map(|d| d.task);
         let done_asked = m.confirm.as_ref().and_then(|c| c.done);
         let switching = m.switching.clone();
+        let continuing = m.continuing.clone();
         let import_before = m.cookie_import.is_some();
         let chats_before = m.chats.clone();
         let queued_before: Vec<TaskId> = m.tasks.list.iter().filter(|t| !t.queued.is_empty()).map(|t| t.id).collect();
@@ -6945,6 +6953,8 @@ impl Run {
         };
         let picked = matches!(action, Action::WebNew { .. } | Action::PickerChoose { .. });
         let link = user && (opens(Some(&action)) || opens(menu_chose.as_ref()) || picked);
+        // Or a task's agent's `web_open`, on the socket.
+        let link = link || (origin == Origin::Socket && matches!(action, Action::WebOpen { .. }));
         let back = webs(m) <= webs_before + waiting_webs;
         ensure!(webs(m) <= webs_before || link || back, "{origin:?}'s {action:?} opened a web pane");
         // git's answer to the user's delete, as the shell says it.
@@ -7697,6 +7707,8 @@ impl Run {
                     // So does the end of an agent the user stopped to switch its view.
                     let switched = switching.contains(subject) && matches!(action, Action::AgentExited { .. });
                     let resumes = matches!(start, agents::Start::Resume { .. });
+                    // A switch of runner the user's Continue asked for starts a new session, once its agent is gone.
+                    let handed = switched && !resumes && subject.task().is_some_and(|id| continuing.contains(&id));
                     // And the worktree the user's ↵ asked for, made: the task they started starts there.
                     let made = matches!(&action, Action::WorktreeAdded { asked: at, fresh: true, .. }
                         if making_before.iter().any(|w| Subject::Task(w.task) == *subject && w.asked == *at));
@@ -7750,7 +7762,7 @@ impl Run {
                                 && m.later.started.iter().any(|(of, _)| *of == id)
                         });
                     ensure!(
-                        user || made || fired || timed || device || ((asked || switched) && resumes),
+                        user || made || fired || timed || device || handed || ((asked || switched) && resumes),
                         "{origin:?} started an agent for {subject:?}"
                     );
                     ensure!(!gone(subject) && m.agent_runs(subject), "an agent starts for nothing: {subject:?}");
@@ -14283,6 +14295,50 @@ fn seed_270_a_filled_empty_pane_keeps_its_folder() {
 
 /// An `Open` onto a focused empty pane a task's agent opened in its folder fills it there, as a
 /// `Fill` does: the check knew only `Fill` (seed 840).
+#[test]
+fn a_continue_of_a_running_agent_starts_the_next_runner_once_it_exits() {
+    let assign = Assign { agent: None, paths: vec![], resolved: vec![], skills: vec![] };
+    let add = Action::TaskAdd { title: "a".into(), priority: 1, state: State::Triaged, tab: None, assign };
+    let given = crate::handoff::Given { summary: "done".into(), ..Default::default() };
+    replay(&[
+        add.sent_by(Origin::User),
+        Action::TaskTalk { id: 1 }.sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
+        Action::AgentStarted { task: Subject::Task(1), session: None, at: 1 }.sent_by(Origin::System),
+        Action::TaskHandoff { id: 1, given: Box::new(given), at: 1 }.sent_by(Origin::Socket),
+        Action::HandoffContinue { id: 1 }.sent_by(Origin::User),
+        Action::AgentExited { task: Subject::Task(1) }.sent_by(Origin::System),
+    ])
+    .unwrap();
+}
+
+#[test]
+fn seed_162_a_continue_while_its_agent_ends_switches_nothing() {
+    let none = || Assign { agent: None, paths: vec![], resolved: vec![], skills: vec![] };
+    let add = |title: &str, priority| Action::TaskAdd {
+        title: title.into(),
+        priority,
+        state: State::Triaged,
+        tab: None,
+        assign: none(),
+    };
+    replay(&[
+        add("a", 2).sent_by(Origin::User),
+        add("b", 1).sent_by(Origin::User),
+        Action::TaskTalk { id: 2 }.sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
+        Action::TaskDone { id: 2 }.sent_by(Origin::User),
+        Action::TaskHandoff {
+            id: 2,
+            given: Box::new(crate::handoff::Given { summary: "done".into(), ..Default::default() }),
+            at: 1,
+        }
+        .sent_by(Origin::User),
+        Action::HandoffContinue { id: 2 }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
 #[test]
 fn seed_840_an_open_onto_an_owned_empty_pane_keeps_its_folder() {
     replay(&[

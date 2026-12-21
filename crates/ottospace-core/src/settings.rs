@@ -324,6 +324,15 @@ pub struct Developer {
     /// 0.72 over the box, `FOOT_LOWER`): for picking. Not documented for users.
     #[serde(default)]
     pub city_frame: Option<f32>,
+    /// Sync the main window to display refresh. Disabling this can cause tearing.
+    #[serde(default)]
+    pub display_sync: Option<bool>,
+}
+
+impl Developer {
+    pub fn display_sync(&self) -> bool {
+        self.display_sync.unwrap_or(true)
+    }
 }
 
 /// One of `calendar_colors`: a title that holds `match` (case ignored) takes `color`.
@@ -1803,6 +1812,20 @@ mod tests {
         // A removed feature's flag too.
         let removed = r#"{"features": {"multi_monitor": true}}"#;
         assert!(Settings::parse(removed).is_ok() && retired_flags(removed, crate::features::RETIRED).len() == 1);
+    }
+
+    #[test]
+    fn display_sync_defaults_on_and_can_be_disabled() {
+        for (text, enabled) in [
+            ("{}", true),
+            (r#"{"developer":{}}"#, true),
+            (r#"{"developer":{"display_sync":false}}"#, false),
+            (r#"{"developer":{"display_sync":true}}"#, true),
+        ] {
+            let (settings, wrong) = Settings::read(text);
+            assert!(wrong.is_empty(), "{wrong:?}");
+            assert_eq!(settings.developer.display_sync(), enabled);
+        }
     }
 
     #[test]

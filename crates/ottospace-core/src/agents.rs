@@ -725,7 +725,7 @@ fn has_tools(runner: RunnerId, served: bool) -> bool {
 /// `open_file` (a pane), `task_decision` (a question), `task_new` (a captured task),
 /// `task_handoff` (its own task's checkpoint), `task_evidence` (a file kept for its own task's review)
 /// and `task_rename` (a task's name, as the user asked).
-pub const MCP_TOOLS: [&str; 22] = [
+pub const MCP_TOOLS: [&str; 23] = [
     "workspace",
     "windows",
     "displays",
@@ -739,6 +739,7 @@ pub const MCP_TOOLS: [&str; 22] = [
     "web_console",
     "web_wait",
     "capture",
+    "pane_snapshot",
     "wait",
     "task_brief",
     "task_decision",
@@ -752,8 +753,8 @@ pub const MCP_TOOLS: [&str; 22] = [
 
 /// Tools acting on an app or a web page or moving a city camera are served, never let run unasked,
 /// so the runner asks the user before each, as its own permission mode says.
-pub const MCP_ACTS: [&str; 8] =
-    ["city_focus", "app_press", "app_set", "web_click", "web_type", "web_key", "web_scroll", "web_go"];
+pub const MCP_ACTS: [&str; 9] =
+    ["city_focus", "app_press", "app_set", "web_click", "web_type", "web_key", "web_scroll", "web_go", "web_open"];
 
 /// What ottospace's MCP server tells an agent at its start (`initialize`'s `instructions`): the
 /// guidance with its tools.

@@ -110,6 +110,16 @@ Times use the Core Animation clock. The CSV records seconds. The summary reports
 
 This measures sparse updates without GPUI, hardware input or panel scanout. Display selection, occlusion and refresh rate matter. The app still uses CVDisplayLink.
 
+### Main window display sync
+
+To try lower latency, set `"display_sync": false` inside `developer` in `~/.ottospace/settings.json`. Keep any other developer keys.
+
+```json
+{ "developer": { "display_sync": false } }
+```
+
+Changes apply live to the main GPUI layer. Set it to `true` or remove the key to restore synchronized presentation. Check the `display_sync` event in the app log for the resulting value after a change. Unsynchronized presentation can tear or skip frames. Compare scrolling and typing on the same display. The city's separate live layers keep their own timing.
+
 ### Comparing display sync
 
 Keep the same main display, refresh settings, power source and workload for both runs. Use a new directory per revision to preserve the raw samples.

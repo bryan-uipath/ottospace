@@ -454,6 +454,15 @@ pub enum Request {
         #[serde(default)]
         history: bool,
     },
+    /// A picture of a pane in the asking task's workspace (default: the focused one), for its
+    /// agent only. A terminal: its rows as drawn, from its grid (on show or not, nothing drawn over
+    /// it), every live pass hidden. An app or web pane: `app_look`, on its terms. A PNG at most 1600
+    /// pixels on its long side, 0600, gone with the task's reach of the pane. The reply is
+    /// `{"ok":true,"pane":3,"task":2,"captured":{"untrusted":true,"warning":"..","path":".."}}`.
+    PaneSnapshot {
+        #[serde(default)]
+        pane: Option<PaneId>,
+    },
     /// Replies when a line of a terminal pane's text (history included) matches the regex
     /// `pattern`: `{"ok":true,"pane":3,"line":".."}`. Fails after `timeout_ms` (default 10000,
     /// at most 600000).
@@ -651,6 +660,15 @@ pub enum Request {
     /// true,"warning":"..","lines":[{"level","source","text","url","line"}]}}`, not the state.
     WebConsole {
         pane: PaneId,
+    },
+    /// A task's agent's (its pass; `web_devtools` flag): `url` (`http`, `https`, as `web_go` allows)
+    /// in a new web pane of its workspace (on show, a split beside its conversation, the keyboard
+    /// where it was; else, or if it would take the keyboard, in a tab behind), its page loaded even unseen; `profile` one of
+    /// `workspace`'s `profiles` (default: `default`). The reply is `{"ok":true,"pane":5,"task":2}`.
+    WebOpen {
+        url: String,
+        #[serde(default)]
+        profile: Option<String>,
     },
     /// At See, on a web pane (`web_devtools` flag): waits until a node shows, `root` (its `ref`) or
     /// `query` (a name's part, any case), or with `gone` until none does; `timeout_ms` at most 60000

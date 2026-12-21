@@ -110,7 +110,7 @@ impl Pages {
 
     pub(crate) fn sync(
         &mut self,
-        _panes: Vec<(PaneId, &str, Option<&str>, bool, bool)>,
+        _panes: Vec<(PaneId, &str, Option<&str>, bool, bool, bool)>,
         _tools: Vec<Tools>,
         _local: Vec<Local>,
     ) {
@@ -1683,14 +1683,15 @@ mod cef_pages {
             matches!(self, Pages::Running(_))
         }
 
-        /// A page for each web pane in `panes` (pane, url, profile, on show, focused); the page of
+        /// A page for each web pane in `panes` (pane, url, profile, loads unseen: a task's agent opened
+        /// it, on show, focused); the page of
         /// a pane gone is closed, and one not on show is hidden: Chromium paints nothing for it
         /// meanwhile. The focused one's page has the keyboard: its caret blinks, its fields take
         /// keys. A pane whose profile changed has its page closed, and opened again in that one.
         /// Each of `tools` gets its page's DevTools once both are open, and loses them with it.
         pub(crate) fn sync(
             &mut self,
-            panes: Vec<(PaneId, &str, Option<&str>, bool, bool)>,
+            panes: Vec<(PaneId, &str, Option<&str>, bool, bool, bool)>,
             tools: Vec<super::Tools>,
             local: Vec<super::Local>,
         ) {
@@ -1721,13 +1722,14 @@ mod cef_pages {
             {
                 served.retain(|url, _| pages.values().any(|page| page.local.as_ref() == Some(url)));
             }
-            for (pane, url, profile, shown, _) in &panes {
+            for (pane, url, profile, unseen, shown, _) in &panes {
                 // None for a pane with no address yet (⌘B's): its first address opens it. A page
                 // made blank and sent somewhere after held Chromium's shutdown up for seconds.
-                // Only once on show: a restored tab not looked at contacts no site.
+                // Only once on show: a restored tab not looked at contacts no site. A task's agent's
+                // `web_open` loads at once: it asked for that page.
                 if !pages.contains_key(pane)
                     && !url.is_empty()
-                    && *shown
+                    && (*shown || *unseen)
                     && let Some(page) = open(url, *profile, false)
                 {
                     pages.insert(*pane, page);

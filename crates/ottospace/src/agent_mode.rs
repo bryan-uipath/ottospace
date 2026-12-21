@@ -97,6 +97,8 @@ const WAIT_MOST_MS: u64 = 60_000;
 const WAIT_EVERY: std::time::Duration = std::time::Duration::from_millis(agent_mode::EVERY_MS);
 
 thread_local! {
+    /// The tasks whose `web_open` is on its way (a name looked up): one at a time each.
+    static OPENING: std::cell::RefCell<std::collections::HashSet<TaskId>> = Default::default();
     /// The panes a `web_wait` reads now: one at a time each.
     static WAITING: std::cell::RefCell<std::collections::HashSet<PaneId>> = Default::default();
 }
@@ -622,6 +624,88 @@ impl Workspace {
         .detach();
     }
 
+    /// `web_open`: a task's agent's page in its workspace (`Model::web_open_check`), its address as
+    /// `web_go`'s (a name looked up: none on the local network). The reply names the new pane.
+    pub(crate) fn serve_web_open(
+        &mut self,
+        url: String,
+        profile: Option<String>,
+        pass: Option<Pass>,
+        reply: Sender<String>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let task = match self.caller(pass.as_ref()) {
+            Caller::Task(task) => task,
+            Caller::Unknown => return drop(reply.send(control::error("this pass is no running agent's"))),
+            Caller::Anyone => return drop(reply.send(control::error(agent_mode::NO_PASS))),
+        };
+        // No Chromium (a lite build, or it failed to start): no page would load.
+        if !self.web.running() {
+            return drop(reply.send(control::error("no web pages in this build or run: Chromium is not running")));
+        }
+        // One open a task at a time: its name lookup holds a worker until it answers.
+        if !OPENING.with_borrow_mut(|opening| opening.insert(task)) {
+            return drop(reply.send(control::error("your task's last web_open is still on its way: try again")));
+        }
+        let checked = self
+            .model
+            .web_open_check(task, profile.as_deref())
+            .and_then(|_| ottospace_core::ax_web::agent_address(&url, loopback()).map_err(str::to_string));
+        let (url, lookup) = match checked {
+            Ok(checked) => checked,
+            Err(why) => {
+                OPENING.with_borrow_mut(|opening| opening.remove(&task));
+                return drop(reply.send(control::error(&why)));
+            }
+        };
+        cx.spawn_in(window, async move |this, cx| {
+            let reply = |answer: String| {
+                OPENING.with_borrow_mut(|opening| opening.remove(&task));
+                drop(reply.send(answer));
+            };
+            // A name is looked up first, as for `web_go`: one rebinding to `10.x` is refused.
+            if let Some(host) = lookup {
+                let found = cx
+                    .background_executor()
+                    .spawn(async move {
+                        use std::net::ToSocketAddrs;
+                        (host.as_str(), 0).to_socket_addrs().map(|found| found.map(|a| a.ip()).collect::<Vec<_>>())
+                    })
+                    .await
+                    .unwrap_or_default();
+                if let Err(why) = ottospace_core::ax_web::agent_resolved(&found, loopback()) {
+                    return reply(control::error(why));
+                }
+            }
+            let answer = this.update_in(cx, |this, window, cx| {
+                // The pass may have ended during the lookup.
+                if this.caller(pass.as_ref()) != Caller::Task(task) {
+                    return control::error("your task's agent ended meanwhile: nothing opened");
+                }
+                // `web_go_loopback` may have changed during the lookup.
+                if let Err(why) = ottospace_core::ax_web::agent_address(&url, loopback()) {
+                    return control::error(why);
+                }
+                let before: Vec<PaneId> = this.model.agent.opened.keys().copied().collect();
+                let action = Action::WebOpen { task, url, profile };
+                this.dispatch(action, Origin::Socket, window, cx);
+                let opened = this.model.agent.opened.iter().find(|(pane, by)| **by == task && !before.contains(pane));
+                match opened.map(|(pane, _)| *pane) {
+                    Some(pane) => {
+                        let at = now_ms();
+                        let used = Action::AppUsed { task, pane, what: AppUse::Open, refused: None, at };
+                        this.dispatch(used, Origin::System, window, cx);
+                        serde_json::json!({ "ok": true, "pane": pane, "task": task }).to_string()
+                    }
+                    None => control::error("no page opened: its workspace is gone, or a rule changed"),
+                }
+            });
+            reply(answer.unwrap_or_else(|_| control::error("ottospace is closing")));
+        })
+        .detach();
+    }
+
     /// After every step: an act in flight goes no further once the user is in its pane, their
     /// sneak labels it, its grant is below Act or its window changed.
     pub(crate) fn gate_app_acts(&self) {
@@ -721,9 +805,9 @@ impl Workspace {
         .detach();
     }
 
-    /// As `still_sees`, and the asker's pass still `task`'s: an agent stopped while it waits gets nothing.
+    /// As `may_look`, and the asker's pass still `task`'s: an agent stopped while it waits gets nothing.
     fn still_answers(&self, pane: PaneId, (task, pass): (TaskId, Option<&Pass>)) -> bool {
-        self.still_sees(pane) && self.caller(pass) == Caller::Task(task)
+        self.may_look(pane, task) && self.caller(pass) == Caller::Task(task)
     }
 
     fn serve_read(
@@ -786,6 +870,50 @@ impl Workspace {
         let frame = crate::Frame(frame);
         let make = move || crate::collect::frame_png(&frame, Some(LOOK_MOST)).ok_or("the picture could not be made");
         self.keep_look(pane, (task, pass), make, reply, cx);
+    }
+
+    /// `pane_snapshot`: a picture of a pane in the asking task's workspace. A terminal's rows drawn as it
+    /// draws them, every live pass hidden, on show or not; an app or web pane is `app_look`.
+    pub(crate) fn serve_pane_snapshot(
+        &mut self,
+        pane: Option<PaneId>,
+        pass: Option<Pass>,
+        reply: Sender<String>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(pane) = pane.or(self.model.focused) else {
+            return drop(reply.send(control::error("no pane to snapshot")));
+        };
+        // Its own workspace's panes only, also an app's or a page's (`app_look` lets any task look).
+        let caller = self.caller(pass.as_ref());
+        let task = self.model.pane_access(pane, caller).and_then(|()| match caller {
+            Caller::Task(task) => Ok(task),
+            _ => Err("pane_snapshot is for a task's agent: its pass says whose panes it may picture".to_string()),
+        });
+        let task = match task {
+            Ok(task) => task,
+            Err(why) => return drop(reply.send(control::error(&why))),
+        };
+        let Some(terminal) = self.terminals.get(&pane) else {
+            return self.serve_app(pane, AppUse::Look, pass, (None, None), Pick::default(), reply, window, cx);
+        };
+        // From the grid, not the window: nothing drawn over the pane is in it.
+        let screen = terminal.screen_hiding();
+        let (cols, rows) = terminal.grid_size();
+        let cell = [f64::from(f32::from(self.cell.width)), f64::from(f32::from(self.cell.height))];
+        let size = [cols as f64 * cell[0], rows as f64 * cell[1]];
+        let scale = f64::from(window.scale_factor()).min(LOOK_MOST as f64 / size[0].max(size[1]).max(1.));
+        let make = move || screen.picture(size, cell, scale).ok_or("the picture could not be made");
+        self.keep_look(pane, (task, pass), make, reply, cx);
+    }
+
+    /// A look folder's pane may still be pictured for `task`: a terminal of its workspace, else at See or more.
+    fn may_look(&self, pane: PaneId, task: TaskId) -> bool {
+        match self.terminals.contains_key(&pane) {
+            true => self.model.pane_access(pane, Caller::Task(task)).is_ok(),
+            false => self.still_sees(pane),
+        }
     }
 
     /// A web pane's page: its accessibility tree, as Chromium's DevTools give it, made into an app's
@@ -879,10 +1007,6 @@ impl Workspace {
             return drop(reply.send(control::error("no folder to keep the picture in")));
         };
         let name = format!("look-{count}.png");
-        // At most `LOOKS_KEPT` a folder: the one that many before goes.
-        if let Some(old) = count.checked_sub(LOOKS_KEPT) {
-            let _ = std::fs::remove_file(dir.join(format!("look-{old}.png")));
-        }
         let folder = dir.clone();
         let work = cx.background_executor().spawn(async move {
             let png = make()?;
@@ -895,10 +1019,13 @@ impl Workspace {
             // See again) is no longer tracked, so it goes, picture and all.
             let seeing = this
                 .update(cx, |this, _| {
-                    let tracked = this.looks.folders.get(&(pane, task)).is_some_and(|(at, _)| *at == folder);
-                    if !tracked {
-                        let _ = std::fs::remove_dir_all(&folder);
+                    let latest = this.looks.folders.get(&(pane, task)).filter(|(at, _)| *at == folder).map(|(_, n)| *n);
+                    match latest {
+                        None => drop(std::fs::remove_dir_all(&folder)),
+                        // At most `LOOKS_KEPT` a folder, once written: one finished late goes too.
+                        Some(latest) => evict_looks(&folder, latest),
                     }
+                    let tracked = latest.is_some();
                     tracked && this.still_answers(pane, (task, pass.as_ref()))
                 })
                 .unwrap_or(false);
@@ -910,7 +1037,7 @@ impl Workspace {
                 }
                 Ok(path) => {
                     let _ = std::fs::remove_file(path);
-                    control::error("agent mode went off on this pane while it was looked at")
+                    control::error("the pane left your reach while it was pictured (agent mode off, or moved)")
                 }
                 Err(why) => control::error(why),
             };
@@ -944,11 +1071,23 @@ impl Workspace {
         self.looks.refs.retain(|(pane, _), _| acts(pane));
         self.gate_app_acts();
         let gone: Vec<(PaneId, TaskId)> =
-            self.looks.folders.keys().filter(|(pane, _)| !self.still_sees(*pane)).copied().collect();
+            self.looks.folders.keys().filter(|(pane, task)| !self.may_look(*pane, *task)).copied().collect();
         for key in gone {
             if let Some((dir, _)) = self.looks.folders.remove(&key) {
                 let _ = std::fs::remove_dir_all(dir);
             }
+        }
+    }
+}
+
+/// Removes the pictures in `folder` numbered `LOOKS_KEPT` or more before `latest`.
+fn evict_looks(folder: &std::path::Path, latest: u32) {
+    let Ok(entries) = std::fs::read_dir(folder) else { return };
+    for path in entries.flatten().map(|entry| entry.path()) {
+        let n =
+            path.file_name().and_then(|n| n.to_str()?.strip_prefix("look-")?.strip_suffix(".png")?.parse::<u32>().ok());
+        if n.is_some_and(|n| n + LOOKS_KEPT <= latest) {
+            let _ = std::fs::remove_file(path);
         }
     }
 }
