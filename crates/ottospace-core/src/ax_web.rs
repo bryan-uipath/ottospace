@@ -318,14 +318,34 @@ fn host_of(url: &str) -> String {
         Some(v6) => v6.split(']').next().unwrap_or_default().to_string(),
         None => host_port.rsplit_once(':').map_or(host_port.clone(), |(host, _)| host.to_string()),
     };
-    host.trim_end_matches('.').to_string()
+    // One last dot, as Chromium drops it: `localhost.` is `localhost`, `localhost..` is not.
+    host.strip_suffix('.').unwrap_or(&host).to_string()
 }
 
 /// Whether a page's address is on this Mac (`localhost`, `*.localhost`, `127.x`, `::1`), as a
-/// browser reads it: a certificate error there is a dev server's own (`web.rs`), passed.
-/// e.g. `https://localhost:5174/` is; `https://10.0.0.5/` and `https://made.up/` are not.
-pub fn on_this_mac(url: &str) -> bool {
-    url.get(..8).is_some_and(|s| s.eq_ignore_ascii_case("https://")) && reach(&host_of(url)).0 == Reach::Loopback
+/// browser reads it. e.g. `https://localhost:5174/` is; `https://10.0.0.5/` and `https://made.up/` are not.
+fn on_this_mac(url: &str) -> bool {
+    let web = ["http://", "https://"].iter().any(|s| url.get(..s.len()).is_some_and(|u| u.eq_ignore_ascii_case(s)));
+    web && reach(&host_of(url)).0 == Reach::Loopback
+}
+
+/// An address's scheme, host and port, lower case: `HTTPS://LocalHost:5174/a` is `https://localhost:5174`.
+fn origin(url: &str) -> Option<String> {
+    let (scheme, rest) = url.split_once("://")?;
+    let host_port = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let host_port = host_port.rsplit_once('@').map_or(host_port, |(_, host)| host);
+    Some(format!("{scheme}://{host_port}").to_ascii_lowercase())
+}
+
+/// Whether a web pane's page goes on past a certificate error at `url` (`web.rs`): a dev server's
+/// own (self-signed, `vite --https`) on this Mac, when the pane was sent there (`asked`: the user's
+/// address, `web_go`'s, `web_open`'s; same scheme, host and port) or the page it leaves is on this
+/// Mac (`from`). A page from elsewhere never sends it, or a form, to one: a local admin page's
+/// certificate is still refused. e.g. asked `https://localhost:5174/`, `https://localhost:5174/a` goes.
+pub fn certificate_passes(url: &str, asked: Option<&str>, from: Option<&str>) -> bool {
+    let https = url.get(..8).is_some_and(|s| s.eq_ignore_ascii_case("https://"));
+    let asked = asked.and_then(origin).is_some_and(|asked| Some(asked) == origin(url));
+    https && on_this_mac(url) && (asked || from.is_some_and(on_this_mac))
 }
 
 /// Whether the addresses a name looked up (`agent_address`'s) are all where a task may go: none
@@ -550,6 +570,8 @@ pub fn console(events: &[(String, serde_json::Value)]) -> Vec<ConsoleLine> {
 #[cfg(test)]
 mod tests {
 
+    use super::*;
+
     #[test]
     fn a_page_on_this_mac_is_read_as_a_browser_reads_it() {
         for url in [
@@ -560,6 +582,8 @@ mod tests {
             "https://127.1/",
             "https://[::1]:3000/",
             "https://localhost./",
+            "http://localhost/",
+            "https://made.up@localhost/",
         ] {
             assert!(on_this_mac(url), "{url}");
         }
@@ -569,19 +593,40 @@ mod tests {
             "https://192.168.1.1/",
             "https://localhost.made.up/",
             "https://127.0.0.1.nip.io/",
-            "http://localhost/",
             "https://made.up@127.0.0.1.made.up/",
             "https://[::ffff:127.0.0.1]/",
             "https://０x7f.1/",
+            "https://localhost@made.up/",
+            "https://localhost../",
+            "ftp://localhost/",
         ] {
             assert!(!on_this_mac(url), "{url}");
         }
-        // A sign-in is not the host: `localhost@made.up` goes to made.up.
-        assert!(!on_this_mac("https://localhost@made.up/"));
-        assert!(on_this_mac("https://made.up@localhost/"));
     }
 
-    use super::*;
+    /// Past a certificate error only on this Mac, and only where the pane was sent or from a page
+    /// there: a page from elsewhere never takes it to a local admin page.
+    #[test]
+    fn a_certificate_error_passes_only_where_the_pane_was_sent_on_this_mac() {
+        let dev = "https://localhost:5174/app";
+        assert!(certificate_passes(dev, Some("https://localhost:5174/"), None));
+        assert!(certificate_passes(dev, Some("HTTPS://LocalHost:5174"), Some("https://made.up/")));
+        // From a page on this Mac (its reload, a link of it), http or https.
+        assert!(certificate_passes(dev, None, Some("http://127.0.0.1:3000/")));
+        assert!(certificate_passes(dev, Some("https://made.up/"), Some("https://localhost:5174/")));
+        // A page from elsewhere, or a redirect from where it was sent, to another port or host here.
+        assert!(!certificate_passes(
+            "https://localhost:9443/admin",
+            Some("https://made.up/"),
+            Some("https://made.up/")
+        ));
+        assert!(!certificate_passes("https://localhost:9443/", Some("https://localhost:5174/"), Some("about:blank")));
+        assert!(!certificate_passes("https://localhost:9443/", None, None));
+        // Never off this Mac, never plain http.
+        assert!(!certificate_passes("https://made.up/", Some("https://made.up/"), Some("https://localhost/")));
+        assert!(!certificate_passes("https://10.0.0.5/", Some("https://10.0.0.5/"), None));
+        assert!(!certificate_passes("http://localhost:5174/", Some("http://localhost:5174/"), None));
+    }
 
     #[test]
     fn a_pages_console_keeps_its_errors_and_warnings_and_no_query() {

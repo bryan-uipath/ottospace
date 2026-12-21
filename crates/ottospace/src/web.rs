@@ -148,6 +148,8 @@ impl Pages {
 
     pub(crate) fn load(&self, _pane: PaneId, _url: &str) {}
 
+    pub(crate) fn asked(&self, _pane: PaneId, _url: &str) {}
+
     pub(crate) fn go(&self, _pane: PaneId, _step: ottospace_core::model::web::WebStep) {}
 
     pub(crate) fn history(&self, _pane: PaneId) -> (bool, bool) {
@@ -419,6 +421,9 @@ mod cef_pages {
 
     /// What a page's render handler writes and its pane reads; both on the main thread.
     struct Frame {
+        /// The address its pane was last sent to (the user's, `web_go`'s, `web_open`'s): a certificate
+        /// error there, on this Mac, passes (`ax_web::certificate_passes`).
+        asked: Option<String>,
         /// The pane's size in points, as `view_rect` tells Chromium.
         size: (i32, i32),
         /// Its top-left in the window: a pointer's place is from there.
@@ -1576,21 +1581,25 @@ mod cef_pages {
     }
 
     wrap_request_handler! {
-        struct Certs;
+        struct Certs { painter: Painter }
 
         impl RequestHandler {
-            // A web page on this Mac (`ax_web::on_this_mac`): a dev server's own certificate
-            // (self-signed, `vite --https`) passes, as Chrome's `allow-insecure-localhost`; elsewhere refused.
+            // A dev server's own certificate (self-signed, `vite --https`) on this Mac passes where the
+            // pane was sent, or from a page there (`ax_web::certificate_passes`); else refused.
             fn on_certificate_error(
                 &self,
-                _browser: Option<&mut Browser>,
+                browser: Option<&mut Browser>,
                 _cert_error: Errorcode,
                 request_url: Option<&CefString>,
                 _ssl_info: Option<&mut Sslinfo>,
                 callback: Option<&mut Callback>,
             ) -> ::std::os::raw::c_int {
                 let url = request_url.map(CefString::to_string).unwrap_or_default();
-                match callback.filter(|_| ottospace_core::ax_web::on_this_mac(&url)) {
+                // The page it leaves: not yet the new one, which waits on this answer.
+                let from = browser.and_then(|browser| browser.main_frame()).map(|frame| CefString::from(&frame.url()).to_string());
+                let asked = self.painter.frame.borrow().asked.clone();
+                let passes = ottospace_core::ax_web::certificate_passes(&url, asked.as_deref(), from.as_deref());
+                match callback.filter(|_| passes) {
                     Some(callback) => {
                         callback.cont();
                         1
@@ -2213,9 +2222,20 @@ mod cef_pages {
     impl Pages {
         /// Pane `pane`'s page goes to `url` (the user's address).
         pub(crate) fn load(&self, pane: PaneId, url: &str) {
+            self.asked(pane, url);
             let Pages::Running(pages) = self else { return };
             if let Some(frame) = pages.get(&pane).and_then(|page| page.browser.main_frame()) {
                 frame.load_url(Some(&url.into()));
+            }
+        }
+
+        /// Pane `pane` is sent to `url` (the user's address, a task's `web_go`): a certificate error
+        /// there, on this Mac, passes (`ax_web::certificate_passes`).
+        pub(crate) fn asked(&self, pane: PaneId, url: &str) {
+            if let Pages::Running(pages) = self
+                && let Some(page) = pages.get(&pane)
+            {
+                page.frame.borrow_mut().asked = Some(url.to_string());
             }
         }
 
@@ -3026,6 +3046,7 @@ mod cef_pages {
             Opened::Chat(url) => (false, Some((url, false)), true, true),
         };
         let frame = Rc::new(RefCell::new(Frame {
+            asked: Some(url.to_string()),
             size: (800, 600),
             origin: Point::default(),
             wheel: (0., 0.),
@@ -3069,7 +3090,7 @@ mod cef_pages {
             Keys::new(Host),
             Some(match local.clone() {
                 Some((url, images)) => Local::new(url, !chat, images, painter),
-                None => Certs::new(),
+                None => Certs::new(painter),
             }),
         );
         // A page of ours is marked for its renderer: no WebRTC in it (`web_scheme::OURS`).

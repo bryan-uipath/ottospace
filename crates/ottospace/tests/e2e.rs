@@ -17859,18 +17859,35 @@ fn a_tasks_web_open_splits_its_page_in_chromium() {
 fn a_self_signed_page_on_this_mac_loads_in_chromium() {
     let Some(bin) = web_bin() else { return };
     let (root, record, mut env) = native_setup("web-cert", &[], &[("FAKE_SAY_PASS", "1")]);
-    // A made-up page over TLS, its certificate made here and trusted by no one: macOS's own openssl.
-    let served = root.join("served");
-    std::fs::create_dir_all(&served).unwrap();
-    std::fs::write(served.join("page.html"), "<h1>made-up secure page</h1>").unwrap();
+    // A made-up page over TLS on 127.0.0.1 alone, its certificate made here and trusted by no one
+    // (macOS's own openssl), served by Python's `ssl`: the page only, its key never served.
     let made = std::process::Command::new("/usr/bin/openssl")
         .args(["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=localhost"])
         .args(["-keyout", "key.pem", "-out", "cert.pem"])
-        .current_dir(&served)
+        .current_dir(&root)
         .output()
         .unwrap();
     assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
-    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    const SERVE: &str = r#"
+import http.server, ssl, sys
+cert, key, body = sys.argv[1:4]
+class Page(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        out = body.encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html")
+        self.send_header("Content-Length", str(len(out)))
+        self.end_headers()
+        self.wfile.write(out)
+    def log_message(self, *args):
+        pass
+server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Page)
+tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+tls.load_cert_chain(cert, key)
+server.socket = tls.wrap_socket(server.socket, server_side=True)
+print(server.server_address[1], flush=True)
+server.serve_forever()
+"#;
     struct Kill(std::process::Child);
     impl Drop for Kill {
         fn drop(&mut self) {
@@ -17878,15 +17895,21 @@ fn a_self_signed_page_on_this_mac_loads_in_chromium() {
             let _ = self.0.wait();
         }
     }
-    let _server = Kill(
-        std::process::Command::new("/usr/bin/openssl")
-            .args(["s_server", "-quiet", "-WWW", "-cert", "cert.pem", "-key", "key.pem", "-accept", &port.to_string()])
-            .current_dir(&served)
-            .stdout(std::process::Stdio::null())
+    let mut server = Kill(
+        std::process::Command::new("python3")
+            .args(["-I", "-c", SERVE])
+            .arg(root.join("cert.pem"))
+            .arg(root.join("key.pem"))
+            .arg("<h1>made-up secure page</h1>")
+            .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::null())
             .spawn()
             .unwrap(),
     );
+    // Its port, said once it listens.
+    let mut line = String::new();
+    std::io::BufRead::read_line(&mut std::io::BufReader::new(server.0.stdout.as_mut().unwrap()), &mut line).unwrap();
+    let port: u16 = line.trim().parse().unwrap_or_else(|_| panic!("no port: {line:?}"));
     env.push(("OTTOSPACE_E2E_WEB".into(), "1".into()));
     env.push(("OTTOSPACE_FEATURES".into(), "web_devtools".into()));
     let pairs: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
@@ -17899,7 +17922,7 @@ fn a_self_signed_page_on_this_mac_loads_in_chromium() {
     let pass = otto.wait_for("its pass", |_| {
         std::fs::read_to_string(&file).ok().filter(|t| t.ends_with('\n')).map(|t| t.trim().to_string())
     });
-    let url = format!("https://localhost:{port}/page.html");
+    let url = format!("https://localhost:{port}/");
     let opened = otto.raw(&json!({"cmd": "web_open", "pass": pass, "url": url}).to_string());
     let page = opened["pane"].as_u64().unwrap_or_else(|| panic!("{opened}"));
     let read = otto.wait_for("the page read", |o| {
@@ -17910,6 +17933,7 @@ fn a_self_signed_page_on_this_mac_loads_in_chromium() {
     });
     assert!(read["captured"]["tree"].to_string().contains("made-up secure page"), "{read}");
     drop(otto);
+    drop(server);
     let _ = std::fs::remove_dir_all(&root);
 }
 
