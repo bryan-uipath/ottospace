@@ -143,7 +143,8 @@ impl Model {
                 self.prune_open();
                 None
             }
-            (Some(Pairing::Code { error }), PairStep::Failed { .. }) => Some(Pairing::Code { error }),
+            // This Mac's key refused while typing: said in the field, which stays.
+            (Some(Pairing::Code { .. }), PairStep::Failed { why }) => Some(Pairing::Code { error: Some(why) }),
             (Some(_), PairStep::Failed { why }) => Some(Pairing::Failed { why }),
             (pairing, _) => pairing,
         };
@@ -406,6 +407,17 @@ mod tests {
         // A name written by hand that is no interface's is unchecked all the same.
         read(&mut m, r#"{"workers": {"interfaces": ["Wi-Fi"]}}"#);
         assert_eq!(m.update(check("Wi-Fi", false).sent_by(Origin::User)), save(&[]));
+    }
+
+    #[test]
+    fn a_new_pairing_says_connecting_and_a_key_refused_while_typing_is_said_in_the_field() {
+        let new = Worker { link: Link::New { since: 1_000 }, ..atlas() };
+        assert_eq!(new.state(2_000), State::Connecting);
+        assert_eq!(new.state(1_000 + workers::RECONNECTING), State::Offline { since: 1_000 });
+        let mut m = Model { pairing: Some(Pairing::Code { error: None }), ..Model::default() };
+        let why = "This Mac's key: the Keychain refused".to_string();
+        m.update(Action::MachinesPairing { pair: PairStep::Failed { why: why.clone() } }.sent_by(Origin::System));
+        assert_eq!(m.pairing, Some(Pairing::Code { error: Some(why) }));
     }
 
     #[test]

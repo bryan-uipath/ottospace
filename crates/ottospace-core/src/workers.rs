@@ -32,11 +32,13 @@ pub struct Vitals {
     pub at: u64,
 }
 
-/// Whether the link is up. `Lost` since `since` (ms): reconnecting a while, then offline.
+/// Whether the link is up. `Lost` since `since` (ms): reconnecting a while, then offline. `New`:
+/// paired (or this Mac started) at `since`, not connected yet: connecting a while, then offline.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Link {
     Up,
     Lost { since: u64 },
+    New { since: u64 },
 }
 
 /// A worker's state as its row says it: `online`, `busy`, `reconnecting`, `offline · 12m`.
@@ -45,6 +47,7 @@ pub enum State {
     Online,
     Busy,
     Reconnecting,
+    Connecting,
     Offline { since: u64 },
 }
 
@@ -77,8 +80,11 @@ impl Worker {
         match self.link {
             Link::Up if self.vitals.is_some_and(|v| v.jobs > 0) => State::Busy,
             Link::Up => State::Online,
-            Link::Lost { since } if now.saturating_sub(since) < RECONNECTING => State::Reconnecting,
-            Link::Lost { since } => State::Offline { since },
+            Link::Lost { since } | Link::New { since } if now.saturating_sub(since) >= RECONNECTING => {
+                State::Offline { since }
+            }
+            Link::Lost { .. } => State::Reconnecting,
+            Link::New { .. } => State::Connecting,
         }
     }
 

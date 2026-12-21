@@ -30816,6 +30816,11 @@ fn the_machines_pane_pairs_a_real_worker_by_its_code_then_it_connects_and_is_rem
     let mut pair = Killed(worker(&["pair", &addr]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap());
     let mut lines = BufReader::new(pair.0.stdout.take().unwrap()).lines().map_while(Result::ok);
     let code = lines.find_map(|l| l.strip_prefix("Pairing code: ").map(str::to_string)).unwrap();
+    // A typo is said, and what was typed stays to mend.
+    otto.call(json!({"cmd": "key", "keys": "a b c enter", "as": "user"}));
+    let m = otto.drawn()["machines"].clone();
+    assert_eq!((&m["pairing"], &m["typed"]), (&json!("mistyped"), &json!(3)));
+    otto.call(json!({"cmd": "key", "keys": "backspace backspace backspace", "as": "user"}));
     // A client's keys type nothing into the field; the user's do.
     let spelled: Vec<String> = code.chars().map(|c| c.to_ascii_lowercase().to_string()).collect();
     otto.call(json!({"cmd": "key", "keys": spelled.join(" ")}));
@@ -30838,7 +30843,7 @@ fn the_machines_pane_pairs_a_real_worker_by_its_code_then_it_connects_and_is_rem
         let m = o.drawn()["machines"].clone();
         (m["pairing"].is_null() && m["workers"].as_array()?.len() == 1).then_some(m)
     });
-    assert_eq!(r["workers"][0]["state"], "reconnecting", "paired; not dialed yet");
+    assert_eq!(r["workers"][0]["state"], "connecting", "paired; not dialed yet");
     assert!(pair.0.wait().unwrap().success(), "the worker's pair ends paired");
     // Its run dials with its pinned key and says hello: online.
     let run = Killed(worker(&["run"]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());

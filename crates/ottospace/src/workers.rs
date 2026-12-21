@@ -810,20 +810,21 @@ impl Workspace {
 
     /// The user's Enter in the code field: the code parsed, the window opened.
     pub(crate) fn pair_code_enter(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let code = std::mem::take(&mut self.workers.code);
         // This Mac's key first: a Keychain prompt now, when the user asked, and its refusal said.
         let home = config::get().home.clone();
         if let Some(Err(e)) = home.map(|home| self.workers.load_keys(&home, true)) {
             let step = PairStep::Failed { why: format!("This Mac's key: {e}") };
             return drop(self.dispatch(Action::MachinesPairing { pair: step }, Origin::System, window, cx));
         }
-        let step = match PairingCode::parse(&code) {
+        // A typo keeps what was typed, to mend.
+        let step = match PairingCode::parse(&self.workers.code) {
             Ok(code) => {
+                self.workers.code.clear();
                 let now = now_ms();
                 (self.workers.window, self.workers.held) = (Some(PairingWindow::open(&code, now)), None);
                 PairStep::Waiting { closes: now + WINDOW_MS }
             }
-            Err(_) => PairStep::Mistyped { why: "That is not the code: check each character.".into() },
+            Err(_) => PairStep::Mistyped { why: "That code has a typo: check the 21 characters.".into() },
         };
         self.dispatch(Action::MachinesPairing { pair: step }, Origin::System, window, cx);
     }
@@ -1015,7 +1016,7 @@ fn restored(p: &Paired, now: u64) -> Worker {
         name: p.name.clone(),
         os: os_of(&p.os),
         arch: p.arch.clone(),
-        link: WorkerLink::Lost { since: now },
+        link: WorkerLink::New { since: now },
         runners: Vec::new(),
         aliases: Vec::new(),
         policy_rev: 0,

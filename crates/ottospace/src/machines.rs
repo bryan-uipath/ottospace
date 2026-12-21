@@ -17,6 +17,7 @@ fn hint(text: impl Into<SharedString>) -> gpui::AnyElement {
 pub(crate) fn state_text(worker: &Worker, now: u64) -> String {
     match worker.state(now) {
         State::Offline { since } => format!("offline · {}", ottospace_core::tasks::age(since, now)),
+        State::Connecting => "paired · connecting".into(),
         _ => state_word(worker, now).into(),
     }
 }
@@ -32,7 +33,12 @@ fn detail_line(worker: &Worker, now: u64) -> String {
             ms => format!("{os} · its jobs stop in about {} unless this Mac is back", progress::duration(ms)),
         };
     }
-    match worker.vitals.filter(|_| worker.link == ottospace_core::workers::Link::Up) {
+    let up = worker.link == ottospace_core::workers::Link::Up;
+    // Up, but no folder shared: it can run nothing yet.
+    if up && worker.aliases.is_empty() {
+        return format!("{os} · no folder shared yet: on {}, Add folder…", worker.name);
+    }
+    match worker.vitals.filter(|_| up) {
         Some(v) => {
             let battery = if v.on_battery { " · on battery" } else { "" };
             format!("{os} · CPU {}% · memory {}%{battery}", v.cpu, v.memory)
@@ -47,14 +53,9 @@ pub(crate) fn state_word(worker: &Worker, now: u64) -> &'static str {
         State::Online => "online",
         State::Busy => "busy",
         State::Reconnecting => "reconnecting",
+        State::Connecting => "connecting",
         State::Offline { .. } => "offline",
     }
-}
-
-/// `m:ss` until `closes`.
-fn left(closes: u64, now: u64) -> String {
-    let secs = closes.saturating_sub(now) / 1000;
-    format!("{}:{:02}", secs / 60, secs % 60)
 }
 
 impl Workspace {
@@ -81,7 +82,6 @@ impl Workspace {
 
     /// The pairing under way: the code field, the wait, the digits with Pair, or why it failed.
     fn render_pairing(&self, pairing: &Pairing, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let now = now_ms();
         let line = |text: String| div().text_xs().text_color(rgb(theme::MUTED)).child(text);
         let ghost = |text: &str| ui::Button::Ghost(ui::Face::Label(SharedString::from(text.to_string())));
         let buttons = |children: Vec<gpui::AnyElement>| div().flex().gap_1().pt_1().children(children);
@@ -109,13 +109,13 @@ impl Workspace {
                     .children(error.clone().map(|e| div().text_xs().text_color(rgb(theme::ERROR)).child(e)))
                     .child(buttons(vec![cancel]))
             }
-            Pairing::Waiting { closes } => {
+            Pairing::Waiting { .. } => {
                 let cancel = self.machines_button("machines:cancel", ghost("Cancel"), Action::MachinesPairCancel, cx);
-                body.child(line(format!("Waiting for the worker… {} left", left(*closes, now))))
+                body.child(line("Waiting for the worker…".into()))
                     .child(self.reach_line("machines:copy-pair", &reach, cx))
                     .child(buttons(vec![cancel]))
             }
-            Pairing::Compare { peer, allowed, closes } => {
+            Pairing::Compare { peer, allowed, .. } => {
                 let digits = self.workers.digits.clone().unwrap_or_default();
                 let (a, b) = digits.split_at(digits.len() / 2);
                 let pair = match allowed {
@@ -139,7 +139,7 @@ impl Workspace {
                     .child(div().text_size(px(22.)).child(format!("{a} {b}")))
                     .child(line(match allowed {
                         true => "Same digits on both screens? Pair.".into(),
-                        false => format!("Same digits? Allow on the worker first. {} left", left(*closes, now)),
+                        false => "Same digits? Allow on the worker first.".into(),
                     }))
                     .child(buttons(vec![pair, reject]))
             }
