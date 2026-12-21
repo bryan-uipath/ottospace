@@ -380,7 +380,8 @@ impl Workspace {
                 ottospace_core::row_menu::Item::Model(_)
                 | ottospace_core::row_menu::Item::Snooze(_)
                 | ottospace_core::row_menu::Item::Awake(_)
-                | ottospace_core::row_menu::Item::AgentColour(_) => self.model.menu_label(*item),
+                | ottospace_core::row_menu::Item::AgentColour(_)
+                | ottospace_core::row_menu::Item::Priority(_) => self.model.menu_label(*item),
                 item => item.label().into(),
             };
             serde_json::json!({"item": item, "label": label, "why": why, "rect": drawn})

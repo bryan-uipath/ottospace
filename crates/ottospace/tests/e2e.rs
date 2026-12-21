@@ -2002,7 +2002,7 @@ fn a_client_renames_a_task() {
 }
 
 /// A right click on a task's row: Rename types its name in the row; ↵ keeps it, over the
-/// summarizer's; empty gives the title back.
+/// summarizer's; empty gives the title back. Its priority is set there too.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_task_is_renamed_in_its_row_from_its_right_click() {
@@ -2010,14 +2010,18 @@ fn a_task_is_renamed_in_its_row_from_its_right_click() {
     otto.call(json!({"cmd": "task_add", "title": "hi, can you look at the made-up thing", "state": "needs_you"}));
     otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     let task = |o: &Otto| o.call(json!({"cmd": "state"}))["state"]["tasks"]["list"][0].clone();
-    let rename = |o: &Otto, keys: &str| {
+    // Its menu: Rename, then its priority, its own checked.
+    let menu = |o: &Otto| {
         let p = at(o.control("task:1"), 0.5, 0.3);
         for action in ["down", "up"] {
             o.call(json!({"cmd": "mouse", "action": action, "button": "right", "x": p[0], "y": p[1], "as": "user"}));
         }
-        let menu = o.drawn()["row_menu"].clone();
+        o.drawn()["row_menu"].clone()
+    };
+    let rename = |o: &Otto, keys: &str| {
+        let menu = menu(o);
         let labels: Vec<&str> = menu["items"].as_array().unwrap().iter().filter_map(|i| i["label"].as_str()).collect();
-        assert_eq!(labels, ["Rename"], "{menu}");
+        assert_eq!(labels, ["Rename", "P1 · urgent", "P2", "✓ P3 · default", "P4", "P5"], "{menu}");
         o.user_click(at(rect(&menu["items"][0]["rect"]), 0.5, 0.5));
         o.user_key(keys)
     };
@@ -2033,6 +2037,11 @@ fn a_task_is_renamed_in_its_row_from_its_right_click() {
     rename(&otto, "cmd-a backspace enter");
     let t = task(&otto);
     assert_eq!((t["name"].as_str(), t["renamed"].as_bool()), (None, Some(true)), "{t}");
+    // P1 from its menu: kept, and checked the next time.
+    let p1 = menu(&otto);
+    otto.user_click(at(rect(&p1["items"][1]["rect"]), 0.5, 0.5));
+    assert_eq!(task(&otto)["priority"], 1);
+    assert_eq!(menu(&otto)["items"][1]["label"], "✓ P1 · urgent");
 }
 
 /// An empty tab of a checkout offers its explorer: a File explorer row (⌘O) between Terminal
