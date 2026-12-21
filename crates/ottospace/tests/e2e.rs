@@ -13514,8 +13514,8 @@ fn nothing_is_drawn_over_the_window_buttons_with_a_section_or_the_drawer_open_or
     clear("the drawer, no section");
 }
 
-/// A short window folds the left rail's tools (Skills, Marks, Changes, the transcript here) into one …: Repos and Tasks
-/// keep their cells. The user's click lists the tools beside it, a line each, and one opens its
+/// A short window folds the left rail's tools (Skills, Marks, Changes, the transcript here) into one …: Repos, Tasks and
+/// Agents keep their cells. The user's click lists the tools beside it, a line each, and one opens its
 /// section; the keys stop on the … once, ⌘⌥→ lists them, ↵ opens one's list. At CI's size nothing folds.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
@@ -13536,7 +13536,7 @@ fn a_short_window_folds_the_rails_tools_into_a_more_that_lists_them() {
     let more = otto.wait_for("the tools folded", |o| o.control_opt("rail:more"));
     let rails: Vec<String> =
         otto.controls().into_iter().map(|(id, _)| id).filter(|id| id.starts_with("rail:")).collect();
-    assert_eq!(rails, ["rail:repos", "rail:tasks", "rail:more"], "{rails:?}");
+    assert_eq!(rails, ["rail:repos", "rail:tasks", "rail:agents", "rail:more"], "{rails:?}");
 
     // The user's click: the tools beside the …, its foot on the …'s.
     let user_click = |p: [f64; 2]| {
@@ -13585,11 +13585,12 @@ fn a_short_window_folds_the_rails_tools_into_a_more_that_lists_them() {
     );
     otto.user_key("escape");
 
-    // The keys: Repos, Tasks, then the … once, and round again.
+    // The keys: Repos, Tasks, Agents, then the … once, and round again.
     otto.user_key("cmd-alt-left");
     let focus = |keys: &str| otto.user_key(keys)["focus"].clone();
     assert_eq!(focus("cmd-alt-left"), json!({"rail": "repos"}));
-    assert_eq!((focus("down"), focus("down")), (json!({"rail": "tasks"}), json!("rail_more")));
+    assert_eq!((focus("down"), focus("down")), (json!({"rail": "tasks"}), json!({"rail": "agents"})));
+    assert_eq!(focus("down"), json!("rail_more"));
     assert_eq!(focus("down"), json!({"rail": "repos"}));
     assert_eq!(focus("up"), json!("rail_more"));
     // ⌘⌥→ (as → and ↵) lists the tools, the keys on the first; ↵ opens its list with the keys.
