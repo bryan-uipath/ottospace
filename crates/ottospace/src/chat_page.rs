@@ -597,9 +597,10 @@ impl Workspace {
 
     /// The shown conversation was a kept pane's: that page is its now, the old one that pane's.
     /// Before any push to the shown one's page, which would load it there anew.
-    fn chat_talk_follows(&self) {
+    /// True if it swapped them.
+    fn chat_talk_follows(&self) -> bool {
         let talk = self.chat_page_held().map(|subject| crate::talk::key(&subject));
-        let Some(talk) = talk.filter(|talk| self.drawer.page.borrow().key != *talk) else { return };
+        let Some(talk) = talk.filter(|talk| self.drawer.page.borrow().key != *talk) else { return false };
         let mut kept = self.drawer.kept.borrow_mut();
         if let Some((pane, sent)) = kept.iter_mut().find(|(_, sent)| sent.key == talk) {
             let mut page = self.drawer.page.borrow_mut();
@@ -611,7 +612,9 @@ impl Workspace {
                 (sent.began, sent.signature) = (sent.serial + 1, None);
             }
             self.web.chat_swap(ChatHost::Talk, ChatHost::Pane(*pane));
+            return true;
         }
+        false
     }
 
     /// One page for each kept conversation pane (`chat_pages_kept`), laid out at its pane's size.
@@ -1117,6 +1120,8 @@ impl Workspace {
             "calm": crate::dial::calm(),
             "dropped": view.dropped,
             "clicks": sent.clicks,
+            // A kept pane's: its header's buttons act on the press, which also focuses its pane.
+            "kept": host != ChatHost::Talk,
         });
         // The pasted images' thumbnails, each looked for once, as the native chips' (`image_chips`);
         // a removed image's forgotten, as the page forgets it.
@@ -1468,7 +1473,7 @@ impl Workspace {
     pub(crate) fn chat_page_heard(&mut self, window: &Window, cx: &mut Context<Self>) {
         // A press that focused a kept pane: its page is the shown one's before its click is heard,
         // so the click acts (Allow, Send now, Done) at once.
-        self.chat_talk_follows();
+        let swapped = self.chat_talk_follows();
         let heard = self.web.chat_take(ChatHost::Talk);
         if heard.is_empty() {
             return self.chat_kept_heard(window, cx);
@@ -1494,12 +1499,21 @@ impl Workspace {
                 continue;
             }
             let Some(subject) = subject.clone() else { continue };
+            // Swapped in by the press that sent it: its header as kept, which the press was on (the
+            // shown one's may differ: none over a sub-agent).
+            let empty = View::default();
+            let pressed = swapped
+                .then(|| chat_page::ask(&message, self.drawer.page.borrow().view.as_ref().unwrap_or(&empty), &key))
+                .filter(|asked| matches!(asked, Ok(Ask::Head(_))));
             // Read against the model as it is now: a click queued across a file read anew names an
             // entry since replaced, whose revision is newer than the one drawn (`ask` refuses it).
             self.chat_page_push(ChatHost::Talk, &subject);
             let sent = self.drawer.page.borrow();
-            let empty = View::default();
             let asked = chat_page::ask(&message, sent.view.as_ref().unwrap_or(&empty), &key);
+            let asked = match (asked, pressed) {
+                (Err(_), Some(pressed)) => pressed,
+                (asked, _) => asked,
+            };
             // A place in the draft measured on an older one (a key came between): dropped.
             let stale = matches!(asked, Ok(Ask::Press { .. } | Ask::Drag(_) | Ask::Caret { .. }))
                 && serde_json::from_str::<Value>(&message)
@@ -1940,6 +1954,7 @@ pub(crate) fn snapshot(on: bool, sent: &Sent, origin: [f32; 2]) -> Value {
                 "matrix": rect("talk:matrix"),
                 "spent": rect("talk:spent"),
                 "strip": rect("talk:strip"),
+                "done": rect("talk:talk-done"),
             })
         });
         json!({

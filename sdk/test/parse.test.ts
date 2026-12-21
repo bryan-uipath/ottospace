@@ -324,7 +324,7 @@ function replyWith(overlay: unknown): Record<string, unknown> {
         echo: { n: 3, p50: 20, p95: 25, max: 26 },
         frames: null,
         head: null,
-        card: { ticket: 4, icon: "shell", allowable: false, cut: true, expanded: false, diff: false, claim: true, why: false, more: 1, note: { chars: 3, keys: true }, rect: [900, 700, 400, 200] },
+        card: { ticket: 4, icon: "shell", allowable: false, cut: true, expanded: false, diff: false, claim: true, why: false, more: 1, note: { chars: 3, keys: true }, rect: [900, 700, 400, 200], allow: [1100, 860, 60, 24] },
         ask: { ticket: 5, tabs: 2, answered: 1, tab: 1, review: false, multi: true, rows: 4, cursor: 3, picked: [0, 3], rec: null, missing: 0, other: { chars: 5, keys: true }, submit: "Next", more: 0, rect: null },
         menu: { rows: 4, on: 1, next: 3, selected: null, turn: true },
         dispatched: { state: "held", open: true, held: true, outcome: false, lines: [{ trust: "held", state: "held" }] },

@@ -2112,6 +2112,7 @@ function chatPageHead(value: unknown, at: string): ChatPageHead {
       matrix: orNull(rect)(r.matrix, `${at}.matrix`),
       spent: orNull(rect)(r.spent, `${at}.spent`),
       strip: orNull(rect)(r.strip, `${at}.strip`),
+      done: orNull(rect)(r.done, `${at}.done`),
     };
   };
   return {

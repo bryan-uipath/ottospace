@@ -20128,6 +20128,39 @@ fn a_kept_panes_card_is_allowed_by_the_first_click() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// A kept conversation pane mid-turn (`pane_tabs`, task 495): the user's first click on its Done
+/// marks the task done, though focusing it adds Stop to its header before the button is let go.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_kept_panes_done_acts_on_the_first_click() {
+    let Some(bin) = web_bin() else { return };
+    const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003""#;
+    let init =
+        format!(r#"{{"type":"system","subtype":"init",{S},"model":"claude-opus-5-5","permissionMode":"default"}}"#);
+    let working = format!(
+        r#"{{"type":"stream_event",{S},"parent_tool_use_id":null,"event":{{"type":"content_block_delta","index":0,"delta":{{"type":"text_delta","text":"Working"}}}}}}"#
+    );
+    let fixtures = vec![("turn1.jsonl", format!("{init}\n{working}\n{{\"_sleep\":30}}\n{}", said("Planned.")))];
+    let (otto, root, _) = web_started("page-kept-done", &bin, true, &fixtures, "pane_tabs", &[]);
+    otto.wait_for("the turn", |o| {
+        (o.call(json!({"cmd": "state"}))["drawer"]["page"]["rows"]["working"] == true).then_some(())
+    });
+    let task_pane = otto.call(json!({"cmd": "state"}))["state"]["focused"].as_u64().unwrap();
+    session_beside(&otto, &root);
+    let done = otto.wait_for("the kept page's Done", |o| {
+        let page = kept_page(o, task_pane)?;
+        page["head"]["rects"]["done"].is_array().then(|| rect(&page["head"]["rects"]["done"]))
+    });
+    otto.wait_for("the sidebar gone", |o| {
+        o.call(json!({"cmd": "state"}))["overlays"]["sidebar"].is_null().then_some(())
+    });
+    otto.user_click(at(done, 0.5, 0.5));
+    let task = |o: &Otto| o.call(json!({"cmd": "state"}))["state"]["tasks"]["list"][0].clone();
+    otto.wait_for("done", |o| Some(task(o)).filter(|t| t["state"] == "done"));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// A conversation in Terminal view kept beside another (`pane_tabs`): a page of its own, its
 /// transcript read from its session's file, read-only. The user's click on it shows its terminal;
 /// its view stays Terminal and its agent runs on.

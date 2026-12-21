@@ -1284,7 +1284,7 @@ export interface ChatPageHead {
   faces_more: number;
   switcher: boolean;
   /** Test runs only: where its parts were drawn, in the window's points. */
-  rects: { head: Rect | null; matrix: Rect | null; spent: Rect | null; strip: Rect | null } | null;
+  rects: { head: Rect | null; matrix: Rect | null; spent: Rect | null; strip: Rect | null; done: Rect | null } | null;
 }
 
 export interface ChatPageFoot {
