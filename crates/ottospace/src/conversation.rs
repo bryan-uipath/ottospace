@@ -24,7 +24,6 @@ use ottospace_core::activity::Station;
 use ottospace_core::agents::{self, Start};
 use ottospace_core::ask::{Act, Form};
 use ottospace_core::diff::{self, Change, Diff, Sign};
-use ottospace_core::features::Feature;
 use ottospace_core::gist;
 use ottospace_core::links::Target;
 use ottospace_core::model::chat::{self, Key, Primary};
@@ -2670,7 +2669,7 @@ impl Workspace {
     fn chat_summary(&self, subject: &Subject, chat: &chat::Chat, cx: &mut Context<Self>) -> Option<Div> {
         let id = subject.task()?;
         let t = &chat.transcript;
-        if !self.on(Feature::TaskSummaries) || t.turn.is_some() || t.items().next().is_none() {
+        if !self.model.briefing().briefs || t.turn.is_some() || t.items().next().is_none() {
             return None;
         }
         // `Summary::parse` cleaned its text. A click opens a brief, or asks again for a failed one.

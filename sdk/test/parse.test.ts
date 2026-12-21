@@ -514,12 +514,12 @@ test("a conversation pane parses: whose it is", () => {
   assert.deepEqual(parsed.state.panes.map((p) => p.kind), panes.map((p) => p.kind));
 });
 
-test("task_names parses as a flag, and a task's name as its row's words", () => {
+test("whisper parses as a flag, and a task's name as its row's words", () => {
   const reply = replyWith(null);
   const state = reply.state as Record<string, unknown>;
   const task = { id: 1, title: "hi, can you help me with the made-up thing", state: "needs_you", priority: 3, dismissed: false, project: null, repo: null, agent: null, paths: [], resolved: [], skills: [], created: null, session: null, refs: [], title_generated: false, materials: [], name: "Made-up thing" };
-  const parsed = snapshot({ ...reply, state: { ...state, features: ["task_names"], tasks: { ...(state.tasks as object), list: [task] } } });
-  assert.deepEqual(parsed.state.features, ["task_names"]);
+  const parsed = snapshot({ ...reply, state: { ...state, features: ["whisper"], tasks: { ...(state.tasks as object), list: [task] } } });
+  assert.deepEqual(parsed.state.features, ["whisper"]);
   assert.equal(parsed.state.tasks.list[0]?.name, "Made-up thing");
 });
 

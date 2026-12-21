@@ -108,7 +108,7 @@ impl Model {
 
     /// A row's name: its task's name as its row says it (`Task::shown_name`); else `named`.
     pub fn row_named(&self, subject: &Subject) -> String {
-        let named = self.features.on(crate::features::Feature::TaskNames);
+        let named = self.briefing.names;
         match subject {
             Subject::Task(id) => self.tasks.get(*id).map(|task| task.shown_name(named).to_string()).unwrap_or_default(),
             _ => self.named(subject),
@@ -291,7 +291,7 @@ mod tests {
         assert_eq!(m.confirm.as_ref().map(Confirm::title).as_deref(), Some("Quit ottospace?"));
     }
 
-    /// A task with a short name (`task_names`): its row says the name, not the long title; the flag
+    /// A task with a short name (`task_names`): its row says the name, not the long title; the setting
     /// off, the title.
     #[test]
     fn an_agent_row_says_its_tasks_short_name() {
@@ -302,9 +302,8 @@ mod tests {
         }
         ask(&mut m);
         assert_eq!(sections(&m), [(ENDS, vec!["agent · Login fix".to_string()])]);
-        // The flag off: the full title, as its row.
-        let off = crate::features::Features::all().with(crate::features::Feature::TaskNames, false);
-        m.update(Action::SetFeatures { features: off });
+        // The setting off: the full title, as its row.
+        crate::model::names::tests::summarize(&mut m, r#"{"task_names": false}"#);
         assert_eq!(sections(&m), [(ENDS, vec!["agent · fix login".to_string()])]);
     }
 

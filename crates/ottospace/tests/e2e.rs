@@ -2001,8 +2001,8 @@ fn a_client_renames_a_task() {
     assert_eq!(otto.call(json!({"cmd": "state"}))["state"]["tasks"]["list"][0]["name"], Value::Null);
 }
 
-/// A right click on a task's row: Rename types its name in the row; ↵ keeps it, drawn with
-/// `task_names` off; empty gives the title back.
+/// A right click on a task's row: Rename types its name in the row; ↵ keeps it, over the
+/// summarizer's; empty gives the title back.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_task_is_renamed_in_its_row_from_its_right_click() {
@@ -5110,7 +5110,7 @@ fn a_remote_device_reads_a_tasks_name_needs_line_and_brief() {
     for program in [&name, &brief] {
         std::fs::set_permissions(program, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
-    env.push(("OTTOSPACE_FEATURES".into(), "remote,task_names,task_summaries".into()));
+    env.push(("OTTOSPACE_FEATURES".into(), "remote".into()));
     env.push(("OTTOSPACE_SUMMARIZE".into(), name.to_str().unwrap().into()));
     env.push(("OTTOSPACE_TASK_SUMMARY".into(), brief.to_str().unwrap().into()));
     let otto = launch_env("remote-brief", &env);
@@ -8967,7 +8967,7 @@ fn features_lists_each_flag_on_two_lines_and_finds_it_by_id_or_name() {
         assert!(!row["name"].as_str().unwrap_or("").contains('_'), "{row}");
     }
     // By name: its place in `ALL` moves as flags are retired.
-    let names = rows.iter().find(|row| row["name"] == "Short task names").expect("listed");
+    let names = rows.iter().find(|row| row["name"] == "Whisper speech to text").expect("listed");
     assert_eq!(names["on"], json!(false), "{names}");
     // A filter typed and cleared: the first row whole again.
     otto.user_key("z z");
@@ -8976,14 +8976,14 @@ fn features_lists_each_flag_on_two_lines_and_finds_it_by_id_or_name() {
     // An Experimental flag, found first, has its flask.
     let side = &otto.user_key("s i d e _ q u e s t i o n s")["palette_rows"][0];
     assert_eq!((&side["stage"], side["stage_rect"].is_array()), (&json!("Experimental"), true), "{side}");
-    for query in ["t a s k _ n a m e s", "s h o r t t a s k"] {
+    for query in ["w h i s p e r", "w h i s p e r space s p"] {
         let found = otto.user_key(&format!("cmd-a backspace {query}"));
         let first = &found["palette_rows"][0]["name"];
-        assert_eq!(first, "Short task names", "{query}: {}", found["palette_rows"]);
+        assert_eq!(first, "Whisper speech to text", "{query}: {}", found["palette_rows"]);
     }
     // ↵ turns it on: the state's features change.
     let on = otto.user_key("enter");
-    assert_eq!(on["state"]["features"], json!(["task_names"]));
+    assert_eq!(on["state"]["features"], json!(["whisper"]));
 }
 
 /// The mark called `name`, as the state has it.
@@ -19234,8 +19234,7 @@ fn the_page_brief_comes_open_folds_on_the_users_click_and_its_suggestion_is_take
     std::fs::write(&brief, body).unwrap();
     std::fs::set_permissions(&brief, std::fs::Permissions::from_mode(0o755)).unwrap();
     let extra = [("OTTOSPACE_TASK_SUMMARY".to_string(), brief.to_str().unwrap().to_string())];
-    let features = "task_summaries,suggested_reply";
-    let (otto, chat_root, _) = web_chat("page-brief", &bin, &fixtures, features, &extra);
+    let (otto, chat_root, _) = web_chat("page-brief", &bin, &fixtures, "", &extra);
     let now = |o: &Otto| o.call(json!({"cmd": "state"}));
     let draft = |o: &Otto| now(o)["drawer"]["native"]["chats"]["1"]["draft_chars"].clone();
     let middle = |r: [f64; 4]| [r[0] + r[2] / 2., r[1] + r[3] / 2.];
@@ -31390,7 +31389,6 @@ fn the_changes_section_switches_between_a_tasks_pull_requests() {
     );
     script(format!("#!/bin/sh\ncat > /dev/null\necho '{answer}'\n"), &brief);
     for (key, value) in [
-        ("OTTOSPACE_FEATURES", "task_summaries"),
         ("OTTOSPACE_TASK_SUMMARY", brief.to_str().unwrap()),
         ("OTTOSPACE_GH", gh.to_str().unwrap()),
         ("GIT_CONFIG_GLOBAL", "/dev/null"),
@@ -32191,11 +32189,7 @@ fn a_long_task_title_is_named_by_the_summarizer_once_and_a_short_one_never_asks(
     let home = user_folder("task-names", r#"{"summarize": {"model": "haiku"}}"#);
     std::fs::create_dir_all(home.join("agents")).unwrap();
     std::fs::write(home.join("agents/briefer.md"), "---\nrunner: claude\nmodel: sonnet\n---\n").unwrap();
-    let env = [
-        ("OTTOSPACE_FEATURES", "task_names"),
-        ("OTTOSPACE_SUMMARIZE", summarize.to_str().unwrap()),
-        ("OTTOSPACE_HOME", home.to_str().unwrap()),
-    ];
+    let env = [("OTTOSPACE_SUMMARIZE", summarize.to_str().unwrap()), ("OTTOSPACE_HOME", home.to_str().unwrap())];
     let otto = Otto::launch_with("task-names", &env);
     let long = "hi, can you help me investigate why the made-up snooze button loses focus";
     otto.call(json!({"cmd": "task_add", "title": long, "state": "needs_you"}));
@@ -32232,7 +32226,11 @@ fn a_task_that_needs_you_says_what_in_a_line_summarized_once_from_the_reply() {
     );
     std::fs::write(&summarize, body).unwrap();
     std::fs::set_permissions(&summarize, std::fs::Permissions::from_mode(0o755)).unwrap();
-    env.push(("OTTOSPACE_FEATURES".into(), "task_names".into()));
+    // A line, not a brief: `task_summaries` off.
+    let file = root.join("home/settings.json");
+    let mut settings: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    settings["summarize"] = json!({"task_summaries": false});
+    std::fs::write(&file, settings.to_string()).unwrap();
     env.push(("OTTOSPACE_SUMMARIZE".into(), summarize.to_str().unwrap().into()));
     let otto = launch_env("needs-line", &env);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
@@ -32256,7 +32254,7 @@ fn a_task_that_needs_you_says_what_in_a_line_summarized_once_from_the_reply() {
     assert!(sent.contains(&format!("<reply>{reply}</reply>")), "{sent}");
 }
 
-/// With `suggested_reply`, the brief's suggestion: ghost text in the empty composer that the
+/// The brief's suggestion (`summarize.suggested_reply`): ghost text in the empty composer that the
 /// user's ⇥ takes, never sent; then, asked again, choices that ⌥2 or a click takes. Never its words.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
@@ -32279,7 +32277,6 @@ fn a_briefs_suggested_reply_is_taken_into_the_composer_by_the_users_tab_or_optio
     );
     std::fs::write(&brief, body).unwrap();
     std::fs::set_permissions(&brief, std::fs::Permissions::from_mode(0o755)).unwrap();
-    env.push(("OTTOSPACE_FEATURES".into(), "task_summaries,suggested_reply".into()));
     env.push(("OTTOSPACE_TASK_SUMMARY".into(), brief.to_str().unwrap().into()));
     let otto = launch_env("suggest", &env);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
@@ -32349,7 +32346,6 @@ fn the_brief_shows_the_agents_proof_and_the_users_click_opens_a_piece_beside() {
     let answer = r#"{"status":"Made-up fix done","next":"Review","needs_you":null,"artifacts":[]}"#;
     std::fs::write(&brief, format!("#!/bin/sh\ncat > /dev/null\necho '{answer}'\n")).unwrap();
     std::fs::set_permissions(&brief, std::fs::Permissions::from_mode(0o755)).unwrap();
-    env.push(("OTTOSPACE_FEATURES".into(), "task_summaries".into()));
     env.push(("OTTOSPACE_TASK_SUMMARY".into(), brief.to_str().unwrap().into()));
     let otto = launch_env("shelf", &env);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
@@ -32512,7 +32508,6 @@ fn a_task_that_needs_you_is_briefed_once_at_its_chats_foot_and_its_needs_is_its_
     );
     std::fs::write(&brief, body).unwrap();
     std::fs::set_permissions(&brief, std::fs::Permissions::from_mode(0o755)).unwrap();
-    env.push(("OTTOSPACE_FEATURES".into(), "task_summaries".into()));
     env.push(("OTTOSPACE_TASK_SUMMARY".into(), brief.to_str().unwrap().into()));
     let otto = launch_env("brief", &env);
     otto.call(json!({"cmd": "split", "kind": "empty"}));

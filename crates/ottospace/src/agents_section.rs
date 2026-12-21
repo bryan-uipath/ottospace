@@ -2,7 +2,6 @@
 //! (`Model::personas`). A task's row opens its conversation, as in Tasks.
 
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div, prelude::*, px, rgb};
-use ottospace_core::features::Feature;
 use ottospace_core::list::ListRow;
 use ottospace_core::model::Action;
 use ottospace_core::model::personas::{Kind, Persona};
@@ -47,7 +46,7 @@ impl Workspace {
                     sidebar_row(("agent-task", id as usize), this.model.list == Some(at))
                         .pl(px(30.))
                         .child(dot)
-                        .children(task_title_cells(task, this.on(Feature::TaskNames)))
+                        .children(task_title_cells(task, this.model.briefing().names))
                         .on_click(open_task(id, cx))
                 }));
                 at += 1;

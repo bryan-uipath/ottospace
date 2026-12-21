@@ -4536,9 +4536,6 @@ impl Action {
             | Action::BtwFailed { .. }
             | Action::BtwUse { .. }
             | Action::BtwClose => Some(Feature::SideQuestions),
-            Action::TaskNamed { .. } | Action::TaskNeeds { .. } => Some(Feature::TaskNames),
-            Action::Brief { does: crate::summary::Act::Take(_), .. } => Some(Feature::SuggestedReply),
-            Action::TaskSummarized { .. } | Action::Brief { .. } => Some(Feature::TaskSummaries),
             // Every pane's window going, a slot's or not: of no flag. Nor a new window's offer.
             Action::AgentDraft { .. }
             | Action::CurtainDraw { .. }
@@ -4582,7 +4579,12 @@ impl Action {
             | Action::AxFacts { .. }
             | Action::AxModeChecked { .. }
             | Action::AxModeFilled { .. }
-            | Action::AxModeOff { .. } => None,
+            | Action::AxModeOff { .. }
+            // Behind settings now (`summarize`), not a flag.
+            | Action::TaskNamed { .. }
+            | Action::TaskNeeds { .. }
+            | Action::TaskSummarized { .. }
+            | Action::Brief { .. } => None,
             // Shared with workbooks (a name typed, a row's letter), or data a restore reads.
             Action::MarkType { .. }
             | Action::MarkBackspace
@@ -6318,6 +6320,9 @@ pub struct Model {
     /// `summarize.hosts` as the settings say now: a link off them is no link (`brief_link`).
     #[serde(skip)]
     brief_hosts: Vec<String>,
+    /// `summarize`'s `task_names`, `task_summaries` and `suggested_reply` as the settings say now.
+    #[serde(skip)]
+    briefing: crate::settings::Briefing,
     /// The briefer's and dispatcher's model where their file names none: `summarize.model`, then
     /// `dictation.translate_model` (haiku by default).
     #[serde(skip)]
@@ -6865,6 +6870,7 @@ impl Default for Model {
             handoffs_open: Vec::new(),
             continuing: Vec::new(),
             brief_hosts: Vec::new(),
+            briefing: Default::default(),
             legacy_models: legacy_models(&crate::settings::Settings::default()),
             dispatcher_mode: Default::default(),
             found: Vec::new(),
@@ -8185,6 +8191,10 @@ impl Model {
         // A feature that is off is absent: its actions change nothing and ask for nothing.
         // Nor does a pane become a slot but by `SlotMake`.
         if self.disabled(&sent.action).is_some() || sent.action.makes_slot_kind() || sent.action.makes_unsound_file() {
+            return Vec::new();
+        }
+        // Nor do the briefer's while their setting is off (`summarize`).
+        if !self.briefing_allows(&sent.action) {
             return Vec::new();
         }
         let (origin, line) = (sent.origin, self.compose_line().cloned());
@@ -11899,6 +11909,22 @@ impl Model {
         agents::briefer(&self.saved_agents, &self.legacy_models.0)
     }
 
+    /// What the briefer is asked for as the settings say now (`summarize`).
+    pub fn briefing(&self) -> crate::settings::Briefing {
+        self.briefing
+    }
+
+    /// Whether `action`, the briefer's or its brief's, may run: its setting is on.
+    fn briefing_allows(&self, action: &Action) -> bool {
+        let b = self.briefing;
+        match action {
+            Action::TaskNamed { .. } | Action::TaskNeeds { .. } => b.names,
+            Action::Brief { does: crate::summary::Act::Take(_), .. } => b.briefs && b.suggest,
+            Action::TaskSummarized { .. } | Action::Brief { .. } => b.briefs,
+            _ => true,
+        }
+    }
+
     /// `dispatcher.permission_mode`: the dispatcher's `--permission-mode` (`PermissionMode::flag`).
     pub fn dispatcher_mode(&self) -> crate::settings::PermissionMode {
         self.dispatcher_mode
@@ -14257,7 +14283,7 @@ impl Model {
         Some(Card {
             id,
             title: task.title.clone(),
-            name: Some(task.shown_name(self.features.on(Feature::TaskNames)).to_string()).filter(|n| *n != task.title),
+            name: Some(task.shown_name(self.briefing.names).to_string()).filter(|n| *n != task.title),
             priority: task.priority,
             filed: task.created.map(|at| tasks::age(at, now)),
             // Snoozed, captured and on hold are all Later; a done one is Done.
@@ -15306,6 +15332,7 @@ impl Model {
         if let Some(started) = self.settings_file.started().filter(|_| first && settings.is_none()) {
             (self.agent_commands, self.account_switch) = agent_commands(started);
             self.brief_hosts = brief_hosts(started);
+            self.briefing = crate::settings::Briefing::of(text);
             self.legacy_models = legacy_models(started);
             self.dispatcher_mode = dispatcher_mode(started);
             self.agent_colours = started.agent_colors.as_ref().map(crate::agents::colours).unwrap_or_default();
@@ -15332,6 +15359,7 @@ impl Model {
         let Some(settings) = settings else { return };
         self.window_rules = settings.windows.clone();
         self.brief_hosts = brief_hosts(&settings);
+        self.briefing = crate::settings::Briefing::of(text);
         self.legacy_models = legacy_models(&settings);
         self.dispatcher_mode = dispatcher_mode(&settings);
         self.agent_colours = settings.agent_colors.as_ref().map(crate::agents::colours).unwrap_or_default();

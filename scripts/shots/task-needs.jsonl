@@ -1,4 +1,4 @@
-# A task that needs you says what under its row (`task_names`, on in home/settings.json): its agent's
+# A task that needs you says what under its row (`summarize.task_names`; `task_summaries` off in home/settings.json): its agent's
 # last reply summarized by the summarizer's stand-in; its long title named too.
 {"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_SUMMARIZE":"{ROOT}/summarize"}}
 {"cmd":"split","kind":"empty"}

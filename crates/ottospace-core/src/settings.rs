@@ -171,7 +171,7 @@ pub struct Settings {
     /// What hears transcripts and dictation (Whisper only with its flag on): `{"engine": "whisper", "whisper_model": "base.en"}`.
     #[serde(default)]
     pub speech: Option<crate::speech::Speech>,
-    /// Short task names (`task_names` flag): `{"runner": "claude", "model": "haiku"}`.
+    /// The briefer's names and briefs: `{"model": "haiku", "task_summaries": false}`.
     #[serde(default)]
     pub summarize: Option<Summarize>,
     /// The dispatcher (a device's say, dictation): `{"permission_mode": "default"}`. Yours alone:
@@ -901,8 +901,8 @@ impl Remote {
     }
 }
 
-/// What names tasks (`task_names` flag): a few words for a long title; and briefs them
-/// (`task_summaries` flag).
+/// What names tasks (`task_names`): a few words for a long title; and briefs them
+/// (`task_summaries`). Each sends the task's text to the briefer.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Summarize {
@@ -915,12 +915,47 @@ pub struct Summarize {
     /// Hosts a brief's links may go to beside `github.com`, exactly: `["uipath.atlassian.net"]`.
     #[serde(default)]
     pub hosts: Vec<String>,
+    /// A long title named in a few words, and a needs line under a task that needs you. Default: true.
+    #[serde(default)]
+    pub task_names: Option<bool>,
+    /// A task that waits for you briefed: its title, last exchanges and pull request read. Default: true.
+    #[serde(default)]
+    pub task_summaries: Option<bool>,
+    /// A brief also drafts your likely answer, with `task_summaries` on. Default: true.
+    #[serde(default)]
+    pub suggested_reply: Option<bool>,
 }
 
 impl Summarize {
     /// The model to name with.
     pub fn model(&self) -> &str {
         self.model.as_deref().unwrap_or("haiku")
+    }
+}
+
+/// What the briefer is asked for (`summarize`): names and needs lines, briefs, suggested replies.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Briefing {
+    pub names: bool,
+    pub briefs: bool,
+    pub suggest: bool,
+}
+
+impl Default for Briefing {
+    fn default() -> Self {
+        Self { names: true, briefs: true, suggest: true }
+    }
+}
+
+impl Briefing {
+    /// As the file's text says, each key alone: `summarize.<key>`, else the retired flag
+    /// `features.<key>` (an old opt-out holds), else on. A wrong sibling key (a bad
+    /// `summarize.hosts`) does not turn an opt-out back on.
+    pub fn of(text: &str) -> Self {
+        let keys = object(text).unwrap_or_default();
+        let at = |object: &str, key: &str| keys.get(object).and_then(|o| o.get(key)).and_then(|v| v.as_bool());
+        let on = |key: &str| at("summarize", key).or_else(|| at("features", key)).unwrap_or(true);
+        Self { names: on("task_names"), briefs: on("task_summaries"), suggest: on("suggested_reply") }
     }
 }
 
@@ -1803,14 +1838,14 @@ mod tests {
             wrong,
             [
                 "features: \"pane_tabs\" must be true or false",
-                "features: \"tabs\" is not a feature: the features are task_names, pane_tabs, task_summaries, suggested_reply, side_questions, whisper, remote, desktop_tools, awake, cookie_import, ask, native_editing, web_devtools, editor, workers, ghost_cursor"
+                "features: \"tabs\" is not a feature: the features are pane_tabs, side_questions, whisper, remote, desktop_tools, awake, cookie_import, ask, native_editing, web_devtools, editor, workers, ghost_cursor"
             ]
         );
         assert!(Settings::parse(r#"{"features": {"tabs": true}}"#).unwrap_err().contains("side_questions, whisper"));
         assert!(Settings::parse(r#"{"features": {"whisper": 1}}"#).is_err());
         assert_eq!(Settings::parse("{}").unwrap().features(), crate::features::Features::default());
         // A test run's: a preview flag the file does not name is off.
-        let named = Settings::read(r#"{"features": {"whisper": true, "task_names": false}}"#).0.features_named();
+        let named = Settings::read(r#"{"features": {"whisper": true, "pane_tabs": false}}"#).0.features_named();
         assert_eq!(named, crate::features::Features::parse_list("whisper").unwrap());
         // Features… writes one flag: the others, and the rest of the file, stay.
         let text = "{\n  \"tasks\": \"t\",\n  \"features\": {\"whisper\": true}\n}\n";
