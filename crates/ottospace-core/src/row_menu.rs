@@ -378,11 +378,9 @@ impl Model {
                 let shown = self.talk.as_ref().is_some_and(|talk| talk.open && talk.task == *subject);
                 let count = if shown { self.talk_models(subject).len().min(u8::MAX.into()) } else { 0 };
                 // The agents first (their colours), then its runner's models, then the other runner's.
-                let all = if shown { self.talk_agents(subject) } else { Vec::new() };
-                let all = all.len().min(u8::MAX.into()) as u8;
-                let agents =
-                    if shown { self.talk_agents(subject).iter().filter(|to| to.colour.is_some()).count() } else { 0 };
-                let agents = (agents as u8).min(all);
+                let list = if shown { self.talk_agents(subject) } else { Vec::new() };
+                let all = list.len().min(u8::MAX.into()) as u8;
+                let agents = (list.iter().filter(|to| to.colour.is_some()).count().min(u8::MAX.into()) as u8).min(all);
                 return (0..agents)
                     .map(Item::Persona)
                     .chain((0..count as u8).map(Item::Model))

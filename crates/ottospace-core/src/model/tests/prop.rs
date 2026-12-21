@@ -5660,6 +5660,7 @@ impl Run {
         let continuing = m.continuing.clone();
         let import_before = m.cookie_import.is_some();
         let chats_before = m.chats.clone();
+        let handing_before = m.handing.clone();
         let queued_before: Vec<TaskId> = m.tasks.list.iter().filter(|t| !t.queued.is_empty()).map(|t| t.id).collect();
         let webs = |m: &Model| m.panes.iter().filter(|p| matches!(p.kind, Kind::Web { .. })).count();
         let webs_before = webs(m);
@@ -7864,8 +7865,11 @@ impl Run {
                     };
                     let done = origin == Origin::System
                         && matches!(&action, Action::RoutineVerdict { task: t, text, .. } if Subject::Task(*t) == *task || (normal(text) && cleared(*t)));
+                    // Or a handover the user picked and asked for, its handoff saved.
+                    let handed =
+                        handing_before.iter().any(|h| Some(h.task) == task.task() && h.armed && h.asked.is_some());
                     ensure!(
-                        (user || done) && m.agent_runs(task),
+                        (user || done || handed) && m.agent_runs(task),
                         "{origin:?} stops the agent of {task:?}, or none runs"
                     );
                 }

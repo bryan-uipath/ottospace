@@ -1,5 +1,6 @@
 # The model at the drawer's foot: a menu of Claude's models, the one it runs on checked; a pick
-# switches the running agent, and the foot says the new one.
+# switches the running agent, and the foot says the new one. `agents` on: the worker is row 0.
+{"env":{"OTTOSPACE_FEATURES":"agents"}}
 {"cmd":"split","kind":"empty"}
 {"cmd":"task_new","line":"add a cache >app"}
 {"cmd":"section","section":"tasks"}
@@ -11,7 +12,7 @@
 {"click":"talk:talk-model"}
 {"settle":300}
 {"shot":"menu"}
-{"click":"row-menu:3"}
+{"click":"row-menu:4"}
 {"until":"drawer.native.chats.1.transcript.model","is":"claude-haiku-5-5"}
 {"settle":300}
 {"shot":"switched"}

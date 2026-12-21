@@ -962,7 +962,12 @@
     if (f.brief) foot.appendChild(brief(f.brief));
     // A card docks over the composer, in the queue's and brief's slot: the composer never moves.
     if (card) { foot.appendChild(cardEl(card)); const r = foot.querySelector(".c8-req"); if (r) r.scrollTop = reqTop; }
-    if (menu) foot.appendChild(menuEl(menu));
+    if (menu) {
+      foot.appendChild(menuEl(menu));
+      // A long menu scrolls: the keys' row kept in view.
+      const cur = foot.querySelector(".c8-mi.cur");
+      if (cur) cur.scrollIntoView({ block: "nearest" });
+    }
     if (ask) {
       foot.appendChild(askEl(ask));
       // A long card scrolls its rows: the cursor's kept in view.

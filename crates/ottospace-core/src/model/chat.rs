@@ -56,8 +56,12 @@ pub(crate) struct Handing {
     pub to: Handover,
     /// The user sent a message since the pick: it waits for the handover; a queue before it does not.
     pub armed: bool,
+    /// The first held message's id: those queued before it still go to the outgoing agent.
+    pub from: u64,
     /// Its agent asked for a handoff (`handover_ask`): the one it had then, its time. None: not yet.
     pub asked: Option<Option<u64>>,
+    /// A turn ended with none saved: the user's next ↵ asks again (a later handoff still counts).
+    pub again: bool,
 }
 
 /// One conversation drawn natively.
@@ -512,8 +516,11 @@ impl Model {
 
     /// The user's message, a handover picked: it waits for it from now on.
     fn handover_arm(&mut self, subject: &Subject) {
-        if let Some(handing) = self.handing.iter_mut().find(|handing| Some(handing.task) == subject.task()) {
-            handing.armed = true;
+        let last = self.queue_of(subject).last().map_or(0, |queued| queued.id);
+        if let Some(handing) = self.handing.iter_mut().find(|handing| Some(handing.task) == subject.task())
+            && !handing.armed
+        {
+            (handing.armed, handing.from) = (true, last);
         }
     }
 
@@ -555,8 +562,12 @@ impl Model {
         if self.handover_own(id, key) {
             return self.send_queued(&Subject::Task(id), effects);
         }
-        let (armed, asked) = was.map_or((false, None), |was| (was.armed, was.asked));
-        self.handing.push(Handing { task: id, to, armed, asked });
+        if let Some(chat) = self.chat_mut(&Subject::Task(id)) {
+            chat.model_next = None;
+        }
+        let (armed, from, asked, again) =
+            was.map_or((false, 0, None, false), |was| (was.armed, was.from, was.asked, was.again));
+        self.handing.push(Handing { task: id, to, armed, from, asked, again });
     }
 
     /// The user's next message, a handover waiting: its agent is asked for a handoff first, the
@@ -565,10 +576,11 @@ impl Model {
         let Some(id) = subject.task() else { return false };
         let before = self.tasks.get(id).and_then(|task| task.handoff.as_ref()).map(|handoff| handoff.at);
         let Some(handing) = self.handing.iter_mut().find(|handing| handing.task == id) else { return false };
-        if !handing.armed || handing.asked.is_some() {
+        if !handing.armed || (handing.asked.is_some() && !handing.again) {
             return false;
         }
-        handing.asked = Some(before);
+        handing.again = false;
+        handing.asked = Some(handing.asked.unwrap_or(before));
         let text = format!(
             "The user is handing this task to {} from your next turn on. Save a handoff now with \
              task_handoff (what is done, decisions, what is open, how to verify), then stop: do not \
@@ -594,6 +606,13 @@ impl Model {
         // Only a handoff newer than the ask.
         if saved.is_none() || saved <= before {
             if ended {
+                // Asked again at the user's next ↵; the messages wait for it.
+                if let Some(handing) = self.handing.iter_mut().find(|handing| handing.task == id) {
+                    handing.again = true;
+                }
+                if let Some(chat) = self.chat_mut(&subject) {
+                    chat.held = true;
+                }
                 let text = format!("{} not started yet: its agent saved no handoff", to.name);
                 effects.push(Effect::Notice { text });
             }
@@ -964,7 +983,12 @@ impl Model {
             return;
         }
         // A handover waiting: its agent saves a handoff first; the messages wait for the next one.
-        if self.handover_ask(subject, effects) || self.handover_holds(subject) {
+        let first = self.queue_of(subject).first().map(|queued| queued.id);
+        let early = subject
+            .task()
+            .and_then(|id| self.handing(id))
+            .is_some_and(|handing| handing.armed && first.is_some_and(|first| first < handing.from));
+        if !early && (self.handover_ask(subject, effects) || self.handover_holds(subject)) {
             return;
         }
         // A device's message, sent unasked to an agent that asks nothing: the user's ↵ sends it, or not.
@@ -1061,10 +1085,13 @@ impl Model {
     /// is idle, else queued. False: not sent (the queue is full).
     pub(super) fn send_message(&mut self, subject: &Subject, text: String, effects: &mut Vec<Effect>) -> bool {
         let now = self.now;
-        let waits = !self.queue_of(subject).is_empty();
+        let waits = !self.queue_of(subject).is_empty() || subject.task().is_some_and(|id| self.handing(id).is_some());
         let Some(chat) = self.chat_mut(subject) else { return false };
         if chat.transcript.busy() || waits {
             let queued = self.enqueue(subject, text, Vec::new(), effects);
+            if queued {
+                self.handover_arm(subject);
+            }
             self.send_queued(subject, effects);
             return queued;
         }
@@ -1698,11 +1725,11 @@ impl Model {
                 }
                 // Messages wait already, or a handover: this one behind them; they go in order once it runs.
                 let handing = subject.task().is_some_and(|id| self.handing(id).is_some());
-                self.handover_arm(&subject);
                 if handing || !self.queue_of(&subject).is_empty() {
                     if !self.enqueue(&subject, text, self.draft_images(&subject), effects) {
                         return;
                     }
+                    self.handover_arm(&subject);
                     self.clear_draft(&subject);
                     if let Some(chat) = self.chat_mut(&subject) {
                         chat.held = false;
@@ -1730,9 +1757,9 @@ impl Model {
                     return self.chat_act(Action::TalkSendNow, effects);
                 }
                 let handing = subject.task().is_some_and(|id| self.handing(id).is_some());
-                self.handover_arm(&subject);
                 if busy || handing || !self.queue_of(&subject).is_empty() {
                     if self.enqueue(&subject, text, self.draft_images(&subject), effects) {
+                        self.handover_arm(&subject);
                         self.clear_draft(&subject);
                     }
                     return self.send_queued(&subject, effects);
@@ -1909,13 +1936,21 @@ impl Model {
             Action::TalkInterrupt => {
                 if let Some(chat) = self.shown_chat_mut().filter(|chat| chat.transcript.turn.is_some()) {
                     chat.held = true;
-                    effects.push(Effect::AgentInterrupt { task: chat.subject.clone() });
+                    let subject = chat.subject.clone();
+                    // A handover picked ends with it: the messages wait for the user's ↵.
+                    self.handing.retain(|handing| Some(handing.task) != subject.task());
+                    effects.push(Effect::AgentInterrupt { task: subject });
                 }
             }
             Action::TalkModel { model } => {
                 let Some(subject) = shown.filter(|subject| self.talk_models(subject).contains(&model)) else { return };
                 let Some(chat) = self.chat_mut(&subject) else { return };
                 let turn = chat.transcript.turn.is_some();
+                // It takes back a handover picked: the messages held go to the agent it runs.
+                if let Some(id) = subject.task().filter(|id| self.handing(*id).is_some()) {
+                    self.handing.retain(|handing| handing.task != id);
+                    self.send_queued(&subject, effects);
+                }
                 // The one it runs on asks nothing (`claude-opus-5-5` would drop its `[1m]` window),
                 // and takes back a pick waiting for the turn's end.
                 if self.talk_on(&subject, &model) {
@@ -3525,7 +3560,7 @@ pub(in crate::model) mod tests {
     }
 
     /// The model menu's agents: the worker and the saved ones (never the dispatcher or the briefer),
-    /// dimmed until a handoff is saved; a pick goes on with that agent, on its own runner, from it.
+    /// listed first; a pick goes on with that agent, on its own runner, at the user's next message.
     #[test]
     fn an_agent_picked_in_the_model_menu_takes_the_task_at_the_next_message() {
         use crate::model::personas::WORKER;
@@ -3638,6 +3673,71 @@ pub(in crate::model) mod tests {
         assert!(m.handing(id).is_some_and(|handing| handing.asked.is_some()));
         m.update(Action::TaskStop { id: two.clone() });
         assert!(m.handing(id).is_none());
+    }
+
+    /// A turn over with no handoff asks again at the user's next ↵; Stop and a model pick take the
+    /// handover back.
+    #[test]
+    fn a_handover_asks_again_and_stop_or_a_model_pick_ends_it() {
+        use crate::{agents, handoff::Given};
+        let fresh = || {
+            let mut m = two_live();
+            let saved = vec![agents::Saved::new("bob".into(), Some("codex"), None, "Be Bob.")];
+            m.update(Action::SetSavedAgents { saved, dir: None }.sent_by(Origin::System));
+            let two = second(&m);
+            let id = two.task().unwrap();
+            m.update(Action::TaskTalk { id });
+            m.update(Action::HandoffContinue { id, agent: Some("@bob".into()) });
+            typed(&mut m, "go");
+            m.update(Action::TalkSend);
+            (m, two, id)
+        };
+        let asks = |effects: &[Effect]| {
+            effects.iter().any(|e| matches!(e, Effect::AgentSend { text, .. } if text.contains("task_handoff")))
+        };
+        // No handoff: held, asked again at the next ↵.
+        let (mut m, two, id) = fresh();
+        events(&mut m, &two, vec![Event::TurnStarted, Event::TurnFinished { outcome: Outcome::Completed }]);
+        assert!(m.handing(id).is_some_and(|handing| handing.again));
+        assert!(asks(&m.update(Action::TalkSend)));
+        // Saved mid-turn, then the user's Stop: nothing switches.
+        let (mut m, two, id) = fresh();
+        events(&mut m, &two, vec![Event::TurnStarted]);
+        let given = Box::new(Given { summary: "tests pass".into(), ..Given::default() });
+        m.update(Action::TaskHandoff { id, given, at: 5 }.sent_by(Origin::Socket));
+        m.update(Action::TalkInterrupt);
+        assert!(m.handing(id).is_none());
+        let ended = events(&mut m, &two, vec![Event::TurnFinished { outcome: Outcome::Completed }]);
+        assert!(!ended.iter().any(|e| matches!(e, Effect::StopAgent { .. })), "{ended:?}");
+        // A model of its own runner picked after: the handover is taken back.
+        let (mut m, two, id) = fresh();
+        events(&mut m, &two, vec![Event::TurnStarted, Event::TurnFinished { outcome: Outcome::Completed }]);
+        m.update(Action::TalkModel { model: "claude-haiku-5-5".into() });
+        assert!(m.handing(id).is_none());
+        assert!(!asks(&m.update(Action::TalkSend)));
+    }
+
+    /// Queued before the pick, then one after: the first goes to the outgoing agent, then the ask.
+    #[test]
+    fn a_message_queued_before_the_pick_goes_to_the_outgoing_agent_first() {
+        use crate::agents;
+        let mut m = two_live();
+        let saved = vec![agents::Saved::new("bob".into(), Some("codex"), None, "Be Bob.")];
+        m.update(Action::SetSavedAgents { saved, dir: None }.sent_by(Origin::System));
+        let two = second(&m);
+        let id = two.task().unwrap();
+        m.update(Action::TaskTalk { id });
+        events(&mut m, &two, vec![Event::TurnStarted]);
+        typed(&mut m, "early");
+        m.update(Action::TalkSend);
+        m.update(Action::HandoffContinue { id, agent: Some("@bob".into()) });
+        typed(&mut m, "late");
+        m.update(Action::TalkSend);
+        let sent = events(&mut m, &two, vec![Event::TurnFinished { outcome: Outcome::Completed }]);
+        assert_eq!(sent, [Effect::AgentSend { task: two.clone(), text: "early".into() }]);
+        let asked = events(&mut m, &two, vec![Event::TurnStarted, Event::TurnFinished { outcome: Outcome::Completed }]);
+        assert!(asked.iter().any(|e| matches!(e, Effect::AgentSend { text, .. } if text.contains("task_handoff"))));
+        assert_eq!(texts(&m, &two), ["late"]);
     }
 
     #[test]
