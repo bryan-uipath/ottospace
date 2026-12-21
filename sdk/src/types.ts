@@ -223,7 +223,6 @@ export type Feature =
   | "side_questions"
   | "whisper"
   | "cookie_import"
-  | "curtain"
   | "desktop_tools"
   | "editor"
   | "workers";
@@ -2183,7 +2182,7 @@ export interface Model {
   inspector: InspectorState | null;
   /** The quit question while it is up. */
   confirm: Confirm | null;
-  /** The Curtain over the window while it is up (`curtain` flag): drawn at `since` (ms), its prompt open until `prompt_until`, macOS asked (`asking`). */
+  /** The Curtain over the window while it is up: drawn at `since` (ms), its prompt open until `prompt_until`, macOS asked (`asking`). */
   curtain: Curtain | null;
   /** The user's drag of a Workspaces row or a top-row space, while it lasts: the place it takes if dropped now, among the rows listed or the spaces shown. Only the user drags one. */
   reorder: { item: ReorderItem; to: number } | null;

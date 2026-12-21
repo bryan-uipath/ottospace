@@ -24,7 +24,6 @@ pub fn app_menus(features: &ottospace_core::features::Features) -> Vec<Menu> {
     ];
     let mark_tab = [MenuItem::separator(), item("Mark Tab", MarkTab), item("Go to Mark…", MarkJump)];
     let pane_tabs = features.on(ottospace_core::features::Feature::PaneTabs);
-    let curtain = features.on(ottospace_core::features::Feature::Curtain);
     vec![
         Menu {
             name: "ottospace".into(),
@@ -39,7 +38,7 @@ pub fn app_menus(features: &ottospace_core::features::Features) -> Vec<Menu> {
                 MenuItem::separator(),
             ]
             .into_iter()
-            .chain(curtain.then(|| item("Draw the Curtain", commands::DrawCurtain)))
+            .chain([item("Draw the Curtain", commands::DrawCurtain)])
             .chain([item("Hide ottospace", Hide), MenuItem::separator(), item("Quit ottospace", Quit)])
             .collect(),
         },

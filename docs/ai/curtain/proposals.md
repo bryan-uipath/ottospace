@@ -89,7 +89,7 @@ Where the sections below disagree, **Decided** (at the end) wins, then **Slices*
 
 ## Slices
 
-1. **Core and an in-window curtain.** The `curtain` flag; its Actions, Effects and origins; the
+1. **Core and an in-window curtain.** The `curtain` flag (retired 2026-12-21: always on); its Actions, Effects and origins; the
    face as decided (hidden, the peek: fade in, look left, look right, blink, fade out; a key or
    click: in at once squinting, with the prompt; 5 s idle: out); the curtain's fade in and the
    wink over a lifted model; drawn over ottospace's window only; Touch ID or the password to lift;

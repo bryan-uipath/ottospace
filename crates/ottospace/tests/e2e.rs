@@ -18,7 +18,6 @@ const TIMEOUT: Duration = Duration::from_secs(40);
 /// The flags a test that needs a feature behind one names: off by default, as for the user.
 const SIDE_QUESTIONS: (&str, &str) = ("OTTOSPACE_FEATURES", "side_questions");
 const AWAKE: (&str, &str) = ("OTTOSPACE_FEATURES", "awake");
-const CURTAIN: (&str, &str) = ("OTTOSPACE_FEATURES", "curtain");
 const DESKTOP_TOOLS: (&str, &str) = ("OTTOSPACE_FEATURES", "desktop_tools");
 
 /// A running ottospace on a private socket. Killed on drop, so a failed assert leaves no window.
@@ -14552,7 +14551,7 @@ fn the_meeting_timeline_alerts_and_only_the_user_joins_or_dismisses() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_curtain_takes_every_key_and_only_the_systems_yes_lifts_it() {
-    let otto = Otto::launch_with("curtain", &[CURTAIN]);
+    let otto = Otto::launch("curtain");
     assert_eq!(otto.call(json!({"cmd": "split"}))["state"]["panes"][0]["kind"]["type"], "terminal");
     let state = |o: &Otto| o.call(json!({"cmd": "state"}))["state"].clone();
     let asks = |o: &Otto| o.call(json!({"cmd": "state"}))["counts"]["auth_asks"].clone();
@@ -14631,7 +14630,7 @@ fn the_curtain_takes_every_key_and_only_the_systems_yes_lifts_it() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_curtain_face_peeks_squints_at_a_key_and_winks_as_it_lifts() {
-    let otto = Otto::launch_with("curtain-face", &[CURTAIN]);
+    let otto = Otto::launch("curtain-face");
     otto.call(json!({"cmd": "split"}));
     let face = |o: &Otto| o.call(json!({"cmd": "state"}))["curtain_face"].clone();
     let frames = |o: &Otto| o.call(json!({"cmd": "state"}))["counts"]["curtain_frames"].as_u64().unwrap_or(0);
@@ -14672,7 +14671,7 @@ fn the_curtain_face_peeks_squints_at_a_key_and_winks_as_it_lifts() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_curtain_eyes_follow_the_pointer_and_never_open_the_prompt() {
-    let otto = Otto::launch_with("curtain-follow", &[CURTAIN]);
+    let otto = Otto::launch("curtain-follow");
     let state = |o: &Otto| o.call(json!({"cmd": "state"}));
     let face = |o: &Otto| state(o)["curtain_face"].clone();
     let frames = |o: &Otto| state(o)["counts"]["curtain_frames"].as_u64().unwrap_or(0);
@@ -14713,7 +14712,7 @@ fn the_curtain_eyes_follow_the_pointer_and_never_open_the_prompt() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn under_reduce_motion_the_curtain_face_shows_only_with_the_prompt() {
-    let otto = Otto::launch_with("curtain-face-still", &[CURTAIN, ("OTTOSPACE_REDUCE_MOTION", "1")]);
+    let otto = Otto::launch_with("curtain-face-still", &[("OTTOSPACE_REDUCE_MOTION", "1")]);
     let face = |o: &Otto| o.call(json!({"cmd": "state"}))["curtain_face"].clone();
     let frames = |o: &Otto| o.call(json!({"cmd": "state"}))["counts"]["curtain_frames"].clone();
     otto.user_key("cmd-shift-p d r a w space t h e space c u r t a i n enter");
@@ -14739,7 +14738,7 @@ fn under_reduce_motion_the_curtain_face_shows_only_with_the_prompt() {
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn on_a_low_battery_the_curtain_lets_the_mac_sleep_and_says_how_to_lock() {
     let low = ("OTTOSPACE_POWER", r#"{"source":"battery","level":15}"#);
-    let otto = Otto::launch_with("curtain-battery", &[CURTAIN, low]);
+    let otto = Otto::launch_with("curtain-battery", &[low]);
     let up = otto.user_key("cmd-shift-p d r a w space t h e space c u r t a i n enter");
     assert!(up["state"]["curtain"].is_object(), "{}", up["state"]["curtain"]);
     assert_eq!(up["curtain_drawn"]["low_battery"], true, "{}", up["curtain_drawn"]);

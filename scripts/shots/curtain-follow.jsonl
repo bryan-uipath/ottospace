@@ -1,7 +1,6 @@
-# The Curtain's eyes follow the user's pointer (`curtain` flag): drawn, its first peek let pass,
+# The Curtain's eyes follow the user's pointer: drawn, its first peek let pass,
 # the pointer circles the face (calm, the eye on its side the more open, lids up and down); a key
 # squints it with the prompt and the squint follows too. Pictures: left, above, the squint right.
-{"env":{"OTTOSPACE_FEATURES":"curtain"}}
 {"cmd":"task_add","title":"made-up fix","state":"running"}
 {"cmd":"task_add","title":"made-up review","state":"needs_you"}
 {"cmd":"key","keys":"cmd-shift-p","as":"user"}

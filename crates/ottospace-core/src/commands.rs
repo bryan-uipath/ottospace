@@ -61,14 +61,6 @@ macro_rules! commands {
                 match self { $(Command::$variant => Group::$group),* }
             }
 
-            /// The flag it is behind: off, it is not listed, nor is its menu item.
-            pub fn feature(self) -> Option<Feature> {
-                match self {
-                    Command::DrawCurtain => Some(Feature::Curtain),
-                    _ => None,
-                }
-            }
-
             /// The flag that retires it: on, it is not listed, nor is its menu item.
             pub fn retired_by(self) -> Option<Feature> {
                 match self {

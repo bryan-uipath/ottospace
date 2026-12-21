@@ -4120,10 +4120,7 @@ fn check_workers(m: &Model) -> Result<(), String> {
 fn check(m: &Model) -> Result<(), String> {
     // The Curtain up keeps the display on and unlocked, whatever Stay awake says, but on a low battery.
     ensure!(
-        m.curtain.is_none()
-            || !m.features.on(crate::features::Feature::Curtain)
-            || m.curtain_below_floor()
-            || m.awake.held == crate::awake::Hold::Unlocked,
+        m.curtain.is_none() || m.curtain_below_floor() || m.awake.held == crate::awake::Hold::Unlocked,
         "the Curtain is up but {:?} is held",
         m.awake.held
     );
