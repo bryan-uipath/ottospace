@@ -484,7 +484,7 @@ impl Field {
 
 /// The word segments (UAX #29) of `text` as (range, is a word). Spaces and punctuation are
 /// segments that are not words. Each CJK ideograph is its own word: there is no dictionary here.
-fn segments(text: &str) -> impl DoubleEndedIterator<Item = (Range<usize>, bool)> + '_ {
+pub(crate) fn segments(text: &str) -> impl DoubleEndedIterator<Item = (Range<usize>, bool)> + '_ {
     text.split_word_bound_indices().map(|(i, s)| (i..i + s.len(), s.chars().any(char::is_alphanumeric)))
 }
 

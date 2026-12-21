@@ -226,17 +226,7 @@ impl Model {
                     let cursor = vim::moved(motion, count, cursor, last, view.page);
                     view.select = Some([anchor, cursor]);
                     // The cursor stays on show.
-                    let page = view.page.max(1);
-                    let top = if cursor < view.top {
-                        cursor
-                    } else if cursor >= view.top.saturating_add(page) {
-                        cursor + 1 - page
-                    } else {
-                        view.top
-                    };
-                    let top = view.most.map_or(top, |most| top.min(most));
-                    if top != view.top {
-                        view.top = top;
+                    if let Some(top) = view.follow(cursor) {
                         effects.push(Effect::ViewerScroll { pane: id, top });
                     }
                 }

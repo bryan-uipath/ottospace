@@ -48,19 +48,10 @@ impl Model {
             None => Caret::at(was.head),
         };
         let line = buffer.line_of(now.head) as u32;
-        view.caret = Some(now);
-        // The caret's line on show: the view moves as little as it can.
-        let page = view.page.max(1);
-        let top = if line < view.top {
-            line
-        } else if line >= view.top.saturating_add(page) {
-            line + 1 - page
-        } else {
-            view.top
-        };
-        let top = view.most.map_or(top, |most| top.min(most));
-        if top != view.top {
-            view.top = top;
+        // A count typed before it is dropped, as another key would.
+        (view.caret, view.pending) = (Some(now), Default::default());
+        // The caret's line on show.
+        if let Some(top) = view.follow(line) {
             effects.push(Effect::ViewerScroll { pane: id, top });
         }
         true
@@ -184,6 +175,9 @@ mod tests {
         assert_eq!(keys(&mut m, &["cmd-down"]), vec![Effect::ViewerScroll { pane: id, top: 80 }]);
         assert_eq!(keys(&mut m, &["cmd-shift-up"]), vec![Effect::ViewerScroll { pane: id, top: 0 }]);
         assert_eq!(at(&m, id), Some((long.len(), 0)));
+        // A count before an arrow is dropped: `j` after it scrolls one line.
+        keys(&mut m, &["5", "left", "j"]);
+        assert_eq!(m.viewer(id).map(|v| v.top), Some(1));
     }
 
     #[test]

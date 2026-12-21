@@ -160,8 +160,9 @@ impl Caret {
         let Some((from, clicks)) = self.pressed.clone() else { return self.clone() };
         let from = buffer.snap(from.start)..buffer.snap(from.end);
         let to = unit(buffer, buffer.snap(to), clicks);
-        // Backwards, the pressed unit stays selected and the caret leads.
-        let (anchor, head) = if to.start < from.start { (from.end, to.start) } else { (from.start, to.end) };
+        // The pressed unit stays selected; backwards, the caret leads.
+        let (anchor, head) =
+            if to.start < from.start { (from.end, to.start) } else { (from.start, to.end.max(from.end)) };
         Caret { anchor, head, goal: None, pressed: Some((from, clicks)) }
     }
 
@@ -178,8 +179,9 @@ fn unit(buffer: &Buffer, at: usize, clicks: u8) -> Range<usize> {
     match clicks {
         0 | 1 => at..at,
         2 => {
+            // A word's ends on grapheme boundaries: a cluster is never split.
             let word = edit::word_at(buffer.line(line), at - start);
-            start + word.start..start + word.end
+            buffer.snap(start + word.start)..buffer.snap_up(start + word.end)
         }
         _ => start..buffer.line_start(line + 1),
     }
@@ -204,7 +206,9 @@ fn step(buffer: &Buffer, at: usize, to: Move) -> usize {
         // Moved within the line, and for a word onto one.
         let landed = next != within && (!word || on_word(text, next, forward));
         if landed {
-            return buffer.line_start(line) + next;
+            // A word's end inside a cluster (`\u{600}🙂`) goes on to the cluster's end.
+            let at = buffer.line_start(line) + next;
+            return if forward { buffer.snap_up(at) } else { buffer.snap(at) };
         }
         // At the line's edge: a character steps over its break; a word looks on the next line.
         if forward {
@@ -229,15 +233,10 @@ fn step(buffer: &Buffer, at: usize, to: Move) -> usize {
     }
 }
 
-/// True if a word move to `at` reached a word: `edit::target` goes to the line's end or start
-/// when none is left.
+/// True if a word move to `at` reached a word (`__init__` too): `edit::target` goes to the line's
+/// end or start when none is left.
 fn on_word(text: &str, at: usize, forward: bool) -> bool {
-    let (before, after) = text.split_at(at);
-    if forward {
-        before.chars().next_back().is_some_and(char::is_alphanumeric)
-    } else {
-        after.chars().next().is_some_and(char::is_alphanumeric)
-    }
+    edit::segments(text).any(|(r, word)| word && if forward { r.end == at } else { r.start == at })
 }
 
 #[cfg(test)]
@@ -292,6 +291,10 @@ mod tests {
         assert_eq!(go(&b, 16, &["alt-left"]).head, 3, "`main`, the line before");
         assert_eq!(go(&b, 28, &["alt-right"]).head, TEXT.len(), "no word left: the end");
         assert_eq!(go(&b, 3, &["alt-left", "alt-left"]).head, 0);
+        // `_` is a word's: `__init__` is one word, the move stops at its ends.
+        let b = Buffer::new("def __init__(self):\n    pass\n");
+        assert_eq!(go(&b, 3, &["alt-right"]).head, 12);
+        assert_eq!(go(&b, 12, &["alt-left"]).head, 4);
     }
 
     #[test]
@@ -318,6 +321,7 @@ mod tests {
         assert_eq!(w.selection(), 3..7);
         let back = w.dragged(&b, 0);
         assert_eq!((back.anchor, back.head), (7, 0));
+        assert_eq!(w.dragged(&b, 4).selection(), 3..7, "forward inside it: the word stays whole");
         assert_eq!(Caret::default().click(&b, 16, 3, false).selection(), 12..27, "the line, its break too");
         // Shift-click extends from the anchor; released, a drag does nothing.
         let s = c.click(&b, 20, 1, true);
@@ -326,6 +330,9 @@ mod tests {
         // Inside a cluster: snapped to its start.
         let e = Buffer::new("ae\u{301}b");
         assert_eq!(Caret::default().click(&e, 2, 1, false).head, 1);
+        // A word that ends inside a cluster selects the cluster whole.
+        let p = Buffer::new("\u{600}🙂");
+        assert_eq!(Caret::default().click(&p, 0, 2, false).selection(), 0..6);
     }
 
     #[test]

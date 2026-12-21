@@ -326,6 +326,8 @@ Design note: `docs/ai/attention/plan.md`.
     while it shows) were drawn; never the words. Null outside a test run.
   - State field `viewers[n].marked_rect` (drawn): where a viewer's first marked line is drawn, while
     its pane shows. Null outside a test run.
+  - State fields `viewers[n].caret_rect` and `lines_rect` (drawn, `editor` flag): where a viewer's
+    caret bar and its lines are drawn. Null outside a test run.
   - State field `city`: the code city of the first empty place on show that draws one:
     `on` (`"tab"` or `{"pane": id}`), `pictures` (kept, one per folder, lit files and
     size), `small` (the places too small for a city, drawing their lattice), `places`, `groups`,

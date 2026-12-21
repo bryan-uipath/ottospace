@@ -387,6 +387,23 @@ impl Viewer {
         }
         self.marked = at;
     }
+
+    /// Row `row` put on show, the view moving as little as it can. `Some`: its new top.
+    pub(crate) fn follow(&mut self, row: u32) -> Option<u32> {
+        let page = self.page.max(1);
+        let top = if row < self.top {
+            row
+        } else if row >= self.top.saturating_add(page) {
+            row + 1 - page
+        } else {
+            self.top
+        };
+        let top = self.most.map_or(top, |most| top.min(most));
+        (top != self.top).then(|| {
+            self.top = top;
+            top
+        })
+    }
 }
 
 /// Lines shown above a marked range when the view goes to it.

@@ -578,6 +578,9 @@ impl Workspace {
                 actions.push(Action::ViewerRead { pane: *id, path: path.clone(), read });
                 if let Some(text) = text {
                     actions.push(Action::ViewerText { pane: *id, path: path.clone(), text });
+                } else if view.keep && matches!(view.body, Body::Lines(..)) {
+                    // Read before `editor` was on: again, for its text.
+                    view.read(*shows);
                 }
                 cx.notify();
             }
@@ -746,8 +749,9 @@ impl Workspace {
     /// nothing typed and no lines marked is left for the toast, a shortcut for its binding.
     pub(crate) fn viewer_key(&mut self, event: &KeyDownEvent, window: &Window, cx: &mut Context<Self>) -> bool {
         // With the editor's caret, an arrow keeps its modifiers: ⇧ extends, ⌥ a word, ⌘ the ends.
-        let caret =
-            self.model.keyboard_viewer().and_then(|id| self.model.viewer(id)).is_some_and(|v| v.caret.is_some());
+        // Not while `V` selects lines: its moves are plain ones.
+        let caret = (self.model.keyboard_viewer().and_then(|id| self.model.viewer(id)))
+            .is_some_and(|v| v.caret.is_some() && v.select.is_none());
         let Some(key) = caret.then(|| arrow_name(event)).flatten().or_else(|| key_name(event)) else { return false };
         // Not the viewer's (a shortcut such as ⌃Tab): it goes on to its binding, and drops a count.
         let takes = self.model.viewer_takes(&key);
@@ -928,10 +932,10 @@ impl Workspace {
                                     Some(colours) => colours.line(at),
                                     None => marks.get(at).map_or(Vec::new(), |marks| highlight::within(marks, &line)),
                                 };
-                                let text = source_line(line.clone(), runs);
+                                let lit = (caret.as_ref().zip(this.model.viewer_buffer(id)))
+                                    .map(|(c, b)| (lit_row(b, c, at), Rc::<str>::from(line.as_str())));
+                                let text = source_line(line, runs);
                                 let layout = text.layout().clone();
-                                let lit =
-                                    caret.as_ref().zip(this.model.viewer_buffer(id)).map(|(c, b)| lit_row(b, c, at));
                                 let on = marked.as_ref().is_some_and(|marked| marked.contains(&at));
                                 div()
                                     .h(px(LINE))
@@ -949,9 +953,9 @@ impl Workspace {
                                         |row, noted| row.child(crate::shown_mark(noted, crate::Mark::ViewerMarked(id))),
                                     )
                                     .map(|row| notes.on(row, at))
-                                    .when_some(lit, |row, lit| {
+                                    .when_some(lit, |row, (lit, line)| {
                                         let painted = lit_canvas(lit, layout.clone(), focused, noted.clone(), id);
-                                        let press = layout.clone();
+                                        let (press, down) = (layout.clone(), line.clone());
                                         row.child(painted)
                                             .on_mouse_down(
                                                 gpui::MouseButton::Left,
@@ -959,25 +963,31 @@ impl Workspace {
                                                     if e.modifiers.platform {
                                                         return;
                                                     }
-                                                    let column = column_at(&press, &line, e.position);
                                                     let clicks = e.click_count.clamp(1, 3) as u8;
+                                                    let column = column_at(&press, &down, e.position, clicks == 1);
                                                     let pointer = Pointer::Down { clicks, shift: e.modifiers.shift };
                                                     this.viewer_point(id, at, column, pointer, window, cx);
                                                 }),
                                             )
                                             .on_mouse_move(cx.listener({
-                                                let (layout, line) = (layout.clone(), lines.get(at).cloned());
+                                                let (layout, line) = (layout.clone(), line.clone());
                                                 move |this, e: &gpui::MouseMoveEvent, window, cx| {
-                                                    let line = line.as_deref().unwrap_or_default();
                                                     let pointer = match e.pressed_button {
                                                         Some(gpui::MouseButton::Left) => Pointer::Drag,
                                                         _ => Pointer::Up,
                                                     };
-                                                    let column = column_at(&layout, line, e.position);
+                                                    let column = column_at(&layout, &line, e.position, true);
                                                     this.viewer_point(id, at, column, pointer, window, cx);
                                                 }
                                             }))
                                             .on_mouse_up(
+                                                gpui::MouseButton::Left,
+                                                cx.listener(move |this, _: &gpui::MouseUpEvent, window, cx| {
+                                                    this.viewer_point(id, at, 0, Pointer::Up, window, cx);
+                                                }),
+                                            )
+                                            // Let go off the rows: a later press there drags nothing.
+                                            .on_mouse_up_out(
                                                 gpui::MouseButton::Left,
                                                 cx.listener(move |this, _: &gpui::MouseUpEvent, window, cx| {
                                                     this.viewer_point(id, at, 0, Pointer::Up, window, cx);
@@ -1379,8 +1389,9 @@ fn lit_canvas(
 }
 
 /// The byte of `line` nearest `at` as its row's text was laid out: past a glyph's middle, the
-/// boundary after it. Left of the text, 0; right of it, its end.
-fn column_at(layout: &gpui::TextLayout, line: &str, at: Point<Pixels>) -> u32 {
+/// boundary after it; not `nearest` (a word's click), the glyph under it. Left of the text, 0;
+/// right of it, its end.
+fn column_at(layout: &gpui::TextLayout, line: &str, at: Point<Pixels>, nearest: bool) -> u32 {
     let text = layout.bounds();
     let at = point(at.x, text.top() + text.size.height / 2.);
     let found = match layout.index_for_position(at) {
@@ -1389,7 +1400,7 @@ fn column_at(layout: &gpui::TextLayout, line: &str, at: Point<Pixels>) -> u32 {
     let next = line.get(found..).and_then(|rest| rest.chars().next()).map(|c| found + c.len_utf8());
     let edges = next.and_then(|next| Some((layout.position_for_index(found)?.x, layout.position_for_index(next)?.x)));
     let column = match (next, edges) {
-        (Some(next), Some((from, to))) if at.x > from + (to - from) / 2. => next,
+        (Some(next), Some((from, to))) if nearest && at.x > from + (to - from) / 2. => next,
         _ => found,
     };
     column as u32
