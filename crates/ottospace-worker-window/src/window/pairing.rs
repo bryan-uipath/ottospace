@@ -19,12 +19,16 @@ pub(crate) struct Pairing {
     pub(crate) id: u64,
     pub(crate) addr: String,
     pub(crate) code: Option<String>,
+    /// When the code was made: it is spent `WINDOW_MS` later.
+    pub(crate) code_at: Option<std::time::Instant>,
     pub(crate) allows: Vec<String>,
     pub(crate) main: Option<String>,
     pub(crate) digits: Option<String>,
     /// Why it can't reach the Mac's pairing yet, as `pair` last said; gone once the Mac answers.
     pub(crate) waiting: Option<String>,
     pub(crate) answered: bool,
+    /// Answered Allow: the digits stay, and the Mac's Pair is next.
+    pub(crate) allowed: bool,
     /// The box beside `SHELL_BY_MAIN`: unchecked, Allow first turns it off.
     pub(crate) shell_by_main: bool,
     /// Paired (`true`), or why not.
@@ -64,11 +68,13 @@ impl Pairing {
             id: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             addr: addr.into(),
             code: None,
+            code_at: None,
             allows: Vec::new(),
             main: None,
             digits: None,
             waiting: None,
             answered: false,
+            allowed: false,
             shell_by_main: true,
             outcome: None,
             child: None,
@@ -107,7 +113,7 @@ impl Pairing {
         // The prompt has no newline: the next line follows it.
         let line = line.trim_start_matches("Allow? [y/N] ");
         if let Some(code) = line.strip_prefix("Pairing code: ") {
-            self.code = Some(code.trim().into());
+            (self.code, self.code_at) = (Some(code.trim().into()), Some(std::time::Instant::now()));
         } else if let Some(allow) = line.strip_prefix("  ") {
             self.allows.push(allow.into());
         } else if let Some(why) = line.strip_prefix("Waiting: ") {
@@ -127,10 +133,28 @@ impl Pairing {
     }
 
     pub(crate) fn answer(&mut self, allow: bool) {
-        self.answered = true;
+        (self.answered, self.allowed) = (true, allow);
         if let Some(stdin) = &mut self.stdin {
             let _ = stdin.write_all(if allow { b"y\n" } else { b"n\n" });
         }
+    }
+
+    /// A test run's pairing, no worker run: `pair`'s lines, then `=allowed`, `=paired <name>` or
+    /// `=failed <why>`. Pictures each screen (`windows.yml`).
+    pub(crate) fn fixture(addr: &str, script: &str) -> Self {
+        let mut p = Self::new(addr);
+        for line in script.lines() {
+            match line.split_once(' ').unwrap_or((line, "")) {
+                ("=allowed", _) => (p.answered, p.allowed) = (true, true),
+                ("=paired", name) => (p.answered, p.allowed, p.paired) = (true, true, Some(name.into())),
+                ("=failed", why) => p.outcome = Some((false, why.into())),
+                _ => p.read(line),
+            }
+        }
+        if let Some(name) = &p.paired {
+            p.outcome = Some((true, format!("Paired with {name}.")));
+        }
+        p
     }
 
     pub(crate) fn cancel(&mut self) {
@@ -175,5 +199,15 @@ mod tests {
         assert!(p.open(), "open: no policy saved until it ends");
         p.outcome = Some((false, "rejected".into()));
         assert!(!p.open());
+    }
+
+    #[test]
+    fn a_fixture_draws_each_screen_without_a_worker() {
+        let p = Pairing::fixture("192.0.2.10:7879", "Pairing code: A-B-C\nMain: studio-mac\nDigits: 482913\n=allowed");
+        assert!(p.code_at.is_some() && p.allowed && p.child.is_none());
+        let p = Pairing::fixture("a", "Main: studio-mac\n=paired studio-mac");
+        assert_eq!(p.outcome, Some((true, "Paired with studio-mac.".into())));
+        let p = Pairing::fixture("a", "=failed no answer");
+        assert_eq!(p.outcome, Some((false, "no answer".into())));
     }
 }

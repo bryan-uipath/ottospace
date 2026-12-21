@@ -599,7 +599,8 @@ Design note: `docs/ai/attention/plan.md`.
   of the seven pure crates, those a Windows worker runs (`ottospace-agents`' fakes there:
   `tests/fakes/fake.rs`, a native program), and of the worker (its unit and loopback tests; its
   fake `claude` is `ottospace-worker-fake`) and its window, their clippy (`-D unused`); then the
-  window, beside a live worker, launched and pictured (the artifact `worker-window`); then both in
+  window, beside a live worker, launched and pictured (the artifact `worker-window`), and each
+  pairing screen from a made-up pairing (`OTTOSPACE_WORKER_WINDOW_PAIRING`, in a test run); then both in
   release, zipped (`ottospace-worker-windows`), which a run on `main` publishes as the
   `worker-windows-latest` prerelease's assets (its `publish` job, the only one with a write token).
   Never on pull requests; not in "main is red" yet.
