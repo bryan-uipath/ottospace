@@ -7,10 +7,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
-use ottospace_agents::{Event, Input, MAX_DETAIL, MAX_TEXT, Process, Untrusted};
+use ottospace_agents::{Answer, Event, Input, MAX_DETAIL, MAX_TEXT, Process, Ticket, Untrusted};
 use ottospace_core::activity::Station;
-use ottospace_core::transcript::{By, Outcome, Status};
+use ottospace_core::ask::{self, Choice, Question};
+use ottospace_core::transcript::{By, Outcome, Status, Text};
 use ottospace_core::workers::WorkerId;
+use ottospace_link::Key;
 use ottospace_link::msg::{self, JobId, Rejection, ToWorker};
 use ottospace_sessions::station;
 
@@ -19,14 +21,24 @@ pub(crate) struct Remote {
     worker: WorkerId,
     job: JobId,
     events: Receiver<Event>,
-    out: Sender<(JobId, ToWorker)>,
+    out: Sender<(JobId, Asked)>,
     reaped: Arc<AtomicBool>,
     op: AtomicU64,
 }
 
+/// What a conversation asks of its job: a message, or its answer to a card (by its number here).
+enum Asked {
+    Msg(ToWorker),
+    Answer(u64, msg::Reply),
+}
+
 impl Remote {
     fn to(&self, msg: ToWorker) -> io::Result<()> {
-        self.out.send((self.job.clone(), msg)).map_err(|_| io::Error::other("the link is gone"))
+        self.ask(Asked::Msg(msg))
+    }
+
+    fn ask(&self, asked: Asked) -> io::Result<()> {
+        self.out.send((self.job.clone(), asked)).map_err(|_| io::Error::other("the link is gone"))
     }
 }
 
@@ -39,6 +51,10 @@ impl Process for Remote {
                 self.to(ToWorker::Send { job, op: self.op.fetch_add(1, Ordering::Relaxed), text })
             }
             Input::Interrupt => self.to(ToWorker::Interrupt { job }),
+            Input::Answer { ticket, answer } => {
+                let n = ticket.relayed_id().ok_or_else(|| io::Error::other("not a worker's request"))?;
+                self.ask(Asked::Answer(n, reply_of(answer)))
+            }
             _ => Err(io::Error::new(io::ErrorKind::Unsupported, "not on a worker yet")),
         }
     }
@@ -67,7 +83,9 @@ impl Process for Remote {
 /// The link's end of a job. `start`: its `Start`, sent at once and again at each connection
 /// until answered (the worker's journal makes a retry safe). `queued`: what waits for the
 /// worker's link. `kept`: the `Send`s written, again at each connection (the worker applies an
-/// `op` once). `stopping`: Stop pressed, said again at each connection until it ends.
+/// `op` once). `stopping`: Stop pressed, said again at each connection until it ends. `asks`: the
+/// worker's requests shown here as cards. `rev`: the worker's policy revision, for answers.
+/// `link`: its connections counted. `held`: connected again, its answers wait for the worker's list.
 struct Job {
     worker: WorkerId,
     tx: Sender<Event>,
@@ -79,13 +97,28 @@ struct Job {
     queued: Vec<ToWorker>,
     kept: Vec<ToWorker>,
     stopping: bool,
+    asks: Vec<Ask>,
+    shown: u64,
+    rev: u64,
+    link: u64,
+    held: bool,
+}
+
+/// A worker's pending request, a card here (`n`: its number here). `answer`: ours, and the
+/// connection it went out on (`None`: not yet): said again only if the worker, connected again,
+/// still lists it.
+struct Ask {
+    n: u64,
+    ticket: msg::Ticket,
+    digest: Key,
+    answer: Option<(msg::Answer, Option<u64>)>,
 }
 
 /// The jobs on workers, and what their conversations asked to send.
 pub(crate) struct Jobs {
     jobs: HashMap<JobId, Job>,
-    out: Sender<(JobId, ToWorker)>,
-    asked: Receiver<(JobId, ToWorker)>,
+    out: Sender<(JobId, Asked)>,
+    asked: Receiver<(JobId, Asked)>,
 }
 
 impl Default for Jobs {
@@ -98,8 +131,8 @@ impl Default for Jobs {
 impl Jobs {
     /// A new job: its `Start` queued, its conversation's `Remote` returned.
     pub(crate) fn start(&mut self, worker: WorkerId, start: ToWorker) -> Option<Remote> {
-        let ToWorker::Start { job, .. } = &start else { return None };
-        let job = job.clone();
+        let ToWorker::Start { job, policy_rev, .. } = &start else { return None };
+        let (job, rev) = (job.clone(), *policy_rev);
         let (tx, events) = channel();
         let reaped = Arc::new(AtomicBool::new(false));
         let entry = Job {
@@ -113,6 +146,11 @@ impl Jobs {
             queued: Vec::new(),
             kept: Vec::new(),
             stopping: false,
+            asks: Vec::new(),
+            shown: 0,
+            rev,
+            link: 0,
+            held: false,
         };
         self.jobs.insert(job.clone(), entry);
         Some(Remote { worker, job, events, out: self.out.clone(), reaped, op: AtomicU64::new(0) })
@@ -128,8 +166,19 @@ impl Jobs {
     /// What the conversations asked, queued on their jobs. A Stop before the worker had its
     /// `Start` ends the job here: the worker never runs it.
     pub(crate) fn take_asked(&mut self) {
-        while let Ok((job, msg)) = self.asked.try_recv() {
+        while let Ok((job, asked)) = self.asked.try_recv() {
             let Some(j) = self.jobs.get_mut(&job) else { continue };
+            let msg = match asked {
+                Asked::Msg(msg) => msg,
+                // Bound to the request as the worker sent it; one answer each.
+                Asked::Answer(n, answer) => {
+                    let Some(a) = j.asks.iter_mut().find(|a| a.n == n && a.answer.is_none()) else { continue };
+                    let (ticket, digest, policy_rev) = (a.ticket, a.digest, j.rev);
+                    let answer = msg::Answer { job: job.clone(), ticket, digest, policy_rev, answer };
+                    a.answer = Some((answer, None));
+                    continue;
+                }
+            };
             if matches!(msg, ToWorker::Stop { .. }) {
                 if !j.sent {
                     drop(j.tx.send(Event::Note { text: note("Stopped before its worker had it.") }));
@@ -148,6 +197,8 @@ impl Jobs {
     pub(crate) fn outgoing(&mut self, worker: WorkerId, connected: bool) -> Vec<ToWorker> {
         let mut out = Vec::new();
         for (job, j) in self.jobs.iter_mut().filter(|(_, j)| j.worker == worker) {
+            j.link += u64::from(connected);
+            j.held |= connected;
             if !j.answered && (connected || !j.sent) {
                 out.push(j.start.clone());
             }
@@ -164,8 +215,20 @@ impl Jobs {
                 }
                 out.push(msg);
             }
+            // Answers go on a link whose list of requests came: one may have closed while away.
+            if !j.held {
+                for (answer, on) in j.asks.iter_mut().filter_map(|a| a.answer.as_mut()).filter(|(_, on)| on.is_none()) {
+                    out.push(ToWorker::Answer(answer.clone()));
+                    *on = Some(j.link);
+                }
+            }
         }
         out
+    }
+
+    /// `worker`'s policy revision now, from its `Hello`: what an answer is bound to.
+    pub(crate) fn hello(&mut self, worker: WorkerId, rev: u64) {
+        self.jobs.values_mut().filter(|j| j.worker == worker).for_each(|j| j.rev = rev);
     }
 
     /// The answered jobs on `worker`, for its `Renew`.
@@ -189,6 +252,11 @@ impl Jobs {
         let say = |j: &Job, event: Event| drop(j.tx.send(event));
         match msg {
             M::Accepted { .. } => j.answered = true,
+            // Once it runs, a refusal is of an answer: the request stays the worker's to close.
+            M::Rejected { .. } if j.answered => {
+                let text = "The worker refused that answer: the request it named has changed or is gone.";
+                say(j, Event::Note { text: note(text) });
+            }
             M::Rejected { reason, .. } => {
                 say(j, Event::Note { text: note(&format!("The worker refused it: {}.", refused(&reason))) });
                 self.end(&job, None);
@@ -197,16 +265,14 @@ impl Jobs {
                 j.answered = true;
                 if seq > j.seq {
                     j.seq = seq;
-                    if let Some(event) = event_of(event) {
-                        say(j, event);
+                    match event {
+                        msg::Event::PermissionClosed { ticket } => closed(j, ticket),
+                        event => event_of(event).into_iter().for_each(|event| say(j, event)),
                     }
                 }
                 return vec![ToWorker::Ack { job, seq }];
             }
-            M::Pending { .. } => {
-                let text = "It waits for an approval on the worker: answering it here comes next.";
-                say(j, Event::Note { text: note(text) });
-            }
+            M::Pending { pending, .. } => return pending_now(j, &job, pending),
             M::Gap { .. } => say(j, Event::Note { text: note("Some of its output was lost while away.") }),
             // Its last reply, whole, in place of what the ring lost.
             M::Snapshot { last_turn, .. } if !last_turn.is_empty() => {
@@ -254,6 +320,109 @@ impl Jobs {
     #[cfg(test)]
     fn has(&self, job: &JobId) -> bool {
         self.jobs.contains_key(job)
+    }
+}
+
+/// The worker closed `ticket` (the runner withdrew it, the policy changed, the screen locked):
+/// its card goes, unanswered.
+fn closed(j: &mut Job, ticket: msg::Ticket) {
+    let Some(at) = j.asks.iter().rposition(|a| a.ticket == ticket) else { return };
+    let ask = j.asks.remove(at);
+    // An answer taken spends the request: closed, ours never reached it.
+    match ask.answer {
+        None => drop(j.tx.send(Event::PermissionClosed { ticket: Ticket::relayed(ask.n) })),
+        Some(_) => drop(j.tx.send(Event::Note { text: note(UNREACHED) })),
+    }
+}
+
+/// An answer of ours the worker closed the request before it took.
+const UNREACHED: &str = "The worker closed that request before your answer reached it.";
+
+/// The worker's requests waiting now, all of them: each new one a card, one it no longer lists
+/// gone, and an answer of ours it still waits for after a lost connection said again. Returns
+/// what to send.
+fn pending_now(j: &mut Job, job: &JobId, pending: Vec<msg::Pending>) -> Vec<ToWorker> {
+    let listed = |a: &Ask| pending.iter().any(|p| p.ticket == a.ticket && p.digest == a.digest);
+    let (kept, gone): (Vec<Ask>, Vec<Ask>) = std::mem::take(&mut j.asks).into_iter().partition(listed);
+    j.asks = kept;
+    // Unlisted: taken, if ours went on this link; else closed, ours (if any) never reaching it.
+    let (link, rev) = (j.link, j.rev);
+    for ask in gone {
+        match ask.answer {
+            None => drop(j.tx.send(Event::PermissionClosed { ticket: Ticket::relayed(ask.n) })),
+            Some((_, on)) if on.is_none_or(|on| on < link) => drop(j.tx.send(Event::Note { text: note(UNREACHED) })),
+            Some(_) => {}
+        }
+    }
+    j.held = false;
+    let mut back = Vec::new();
+    for p in pending {
+        if let Some(a) = j.asks.iter_mut().find(|a| a.ticket == p.ticket && a.digest == p.digest) {
+            if let Some((answer, on)) = a.answer.as_mut().filter(|(_, on)| on.is_none_or(|on| on < link)) {
+                // Under the worker's policy now: a request from before a change is closed, never listed.
+                answer.policy_rev = rev;
+                back.push(ToWorker::Answer(answer.clone()));
+                *on = Some(link);
+            }
+            continue;
+        }
+        j.shown += 1;
+        let n = j.shown;
+        let (tool, label) = (station::tool_label(&p.tool), label(&p.label));
+        let event = match questions(&p.questions) {
+            Some(questions) => ottospace_agents::relayed(n, tool, label, &p.detail, questions),
+            None => {
+                Event::AutoDenied { tool, label, reason: "a question here cannot show", detail: Untrusted::default() }
+            }
+        };
+        let mut ask = Ask { n, ticket: p.ticket, digest: p.digest, answer: None };
+        // Not shown: denied at once (the worker takes no Allow for a request with questions).
+        if let Event::AutoDenied { reason, .. } = &event {
+            let message = Some(format!("ottospace denied this: {reason}."));
+            let answer = msg::Answer {
+                job: job.clone(),
+                ticket: p.ticket,
+                digest: p.digest,
+                policy_rev: j.rev,
+                answer: msg::Reply::Deny { message },
+            };
+            back.push(ToWorker::Answer(answer.clone()));
+            ask.answer = Some((answer, Some(link)));
+        }
+        j.asks.push(ask);
+        drop(j.tx.send(event));
+    }
+    back
+}
+
+/// A worker's questions as a card shows them, checked as a local runner's (`ask`'s limits, each
+/// text whole). `Some(empty)`: none, a permission card. `None`: none a card can show.
+fn questions(asked: &[msg::Question]) -> Option<Vec<Question>> {
+    if asked.len() > ask::MAX_QUESTIONS {
+        return None;
+    }
+    let text = |t: &str| (t.len() <= MAX_DETAIL).then(|| Text::new(t));
+    let read = |q: &msg::Question| {
+        let choice = |(l, d): &(String, String)| {
+            Some(Choice { label: text(l).filter(|l| !l.is_empty())?, description: text(d)? })
+        };
+        let options = q.options.iter().map(choice).collect::<Option<Vec<Choice>>>()?;
+        (options.len() <= ask::MAX_OPTIONS).then_some(())?;
+        Some(Question { header: text(&q.header)?, question: text(&q.question)?, options, multi: q.multi })
+    };
+    let read: Vec<Question> = asked.iter().map(read).collect::<Option<_>>()?;
+    let alike = read.iter().enumerate().any(|(i, q)| read[..i].iter().any(|o| o.question == q.question));
+    (!alike).then_some(read)
+}
+
+/// A card's answer as the link carries it.
+fn reply_of(answer: Answer) -> msg::Reply {
+    match answer {
+        Answer::Allow => msg::Reply::Allow,
+        Answer::Deny { message } => msg::Reply::Deny { message },
+        Answer::Questions(chosen) => msg::Reply::Questions {
+            answers: chosen.into_iter().map(|c| msg::Chosen { options: c.options, other: c.other }).collect(),
+        },
     }
 }
 
@@ -310,7 +479,7 @@ fn event_of(event: msg::Event) -> Option<Event> {
         E::Note { text: t } => Event::Note { text: detail(&t) },
         E::DeniedBy { tool, by } => Event::DeniedBy { tool: station::tool_label(&tool), by: By::named(&by) },
         E::ModelFallback { from, to } => Event::ModelFallback { from: model(from), to: model(Some(to))? },
-        // Its approval comes as `Pending`.
+        // Its request comes whole as `Pending`; its closing is `closed`'s.
         E::Permission { .. } | E::PermissionClosed { .. } => return None,
         E::AutoDenied { tool, label: l, reason: _, detail: d } => Event::AutoDenied {
             tool: station::tool_label(&tool),
@@ -442,6 +611,158 @@ mod tests {
         let fallback = event_of(msg::Event::ModelFallback { from: None, to: "--dangerously".into() });
         assert!(fallback.is_none(), "{fallback:?}");
         assert_eq!(label(&format!("token {secret}")), ottospace_core::secrets::hide(&format!("token {secret}")));
+    }
+
+    fn pending(ticket: u64, digest: u8) -> msg::Pending {
+        msg::Pending {
+            ticket: msg::Ticket(ticket),
+            digest: [digest; 32],
+            tool: "Bash".into(),
+            label: "cargo test".into(),
+            detail: r#"{"command":"cargo test"}"#.into(),
+            questions: Vec::new(),
+        }
+    }
+
+    fn asked(job: &str, pending: Vec<msg::Pending>) -> ToMain {
+        ToMain::Pending { job: JobId(job.into()), pending }
+    }
+
+    /// A worker's request is a card here; its answer goes back bound to the request and the
+    /// worker's policy now, once. After a lost connection it is said again only while the
+    /// worker, connected again, still lists the request.
+    #[test]
+    fn a_workers_request_is_a_card_whose_answer_goes_back_bound_to_it() {
+        let mut jobs = Jobs::default();
+        let remote = jobs.start(WorkerId(1), start("a")).unwrap();
+        jobs.outgoing(WorkerId(1), false);
+        jobs.heard(WorkerId(1), ToMain::Accepted { job: JobId("a".into()) });
+        jobs.hello(WorkerId(1), 4);
+        assert_eq!(jobs.heard(WorkerId(1), asked("a", vec![pending(7, 1)])), []);
+        let Ok(Event::Permission { ticket, tool, label, detail, cut: false, questions, .. }) =
+            remote.events().try_recv()
+        else {
+            panic!("a card")
+        };
+        assert_eq!((tool.as_str(), label.as_str(), questions.len()), ("Bash", "cargo test", 0));
+        assert!(detail.text().contains("cargo test") && ticket.full().text().contains("command"));
+        jobs.heard(WorkerId(1), asked("a", vec![pending(7, 1)]));
+        assert!(remote.events().try_recv().is_err(), "listed again: one card");
+        remote.send(Input::Answer { ticket: ticket.clone(), answer: Answer::Allow }).unwrap();
+        remote.send(Input::Answer { ticket, answer: Answer::Allow }).unwrap();
+        jobs.take_asked();
+        let answer = msg::Answer {
+            job: JobId("a".into()),
+            ticket: msg::Ticket(7),
+            digest: [1; 32],
+            policy_rev: 4,
+            answer: msg::Reply::Allow,
+        };
+        let allow = ToWorker::Answer(answer);
+        assert_eq!(jobs.outgoing(WorkerId(1), false), std::slice::from_ref(&allow), "once");
+        assert_eq!(jobs.heard(WorkerId(1), asked("a", vec![pending(7, 1)])), [], "not lost: not again");
+        // The link drops; connected again, the worker still waits for it: said again, once.
+        assert_eq!(jobs.outgoing(WorkerId(1), true), []);
+        assert_eq!(jobs.heard(WorkerId(1), asked("a", vec![pending(7, 1)])), std::slice::from_ref(&allow));
+        assert_eq!(jobs.heard(WorkerId(1), asked("a", vec![pending(7, 1)])), []);
+        // A worker that restarted numbers from 1 again, under another digest: a new card.
+        jobs.heard(WorkerId(1), asked("a", vec![pending(7, 2)]));
+        assert!(matches!(remote.events().try_recv(), Ok(Event::Permission { .. })));
+    }
+
+    #[test]
+    fn a_request_the_worker_closed_leaves_its_card_and_a_refused_answer_is_said() {
+        let mut jobs = Jobs::default();
+        let remote = jobs.start(WorkerId(1), start("a")).unwrap();
+        jobs.heard(WorkerId(1), ToMain::Accepted { job: JobId("a".into()) });
+        jobs.heard(WorkerId(1), asked("a", vec![pending(1, 1), pending(2, 1)]));
+        let shown: Vec<Event> = remote.events().try_iter().collect();
+        assert_eq!(shown.len(), 2);
+        let closed = msg::Event::PermissionClosed { ticket: msg::Ticket(1) };
+        jobs.heard(WorkerId(1), ToMain::Ev { job: JobId("a".into()), seq: 1, event: closed });
+        let Ok(Event::PermissionClosed { ticket }) = remote.events().try_recv() else { panic!("closed") };
+        assert_eq!(ticket.relayed_id(), Some(1));
+        // Gone from the list (its closing lost): closed too.
+        jobs.heard(WorkerId(1), asked("a", vec![pending(3, 1)]));
+        let said: Vec<Event> = remote.events().try_iter().collect();
+        assert!(
+            matches!(&said[..], [Event::PermissionClosed { ticket }, Event::Permission { .. }] if ticket.relayed_id() == Some(2))
+        );
+        // Running, a `Rejected` refuses an answer: the job goes on.
+        jobs.heard(WorkerId(1), ToMain::Rejected { job: JobId("a".into()), reason: Rejection::Stale });
+        assert!(matches!(remote.events().try_recv(), Ok(Event::Note { .. })));
+        assert!(!remote.reaped() && jobs.has(&JobId("a".into())));
+    }
+
+    /// An answer given while the worker was away waits for its list of requests: sent if the
+    /// request is still there, else said to have missed it. A closing after our answer says so too.
+    #[test]
+    fn an_answer_given_while_away_waits_for_the_workers_list() {
+        let mut jobs = Jobs::default();
+        let remote = jobs.start(WorkerId(1), start("a")).unwrap();
+        jobs.outgoing(WorkerId(1), false);
+        jobs.heard(WorkerId(1), ToMain::Accepted { job: JobId("a".into()) });
+        jobs.heard(WorkerId(1), asked("a", vec![pending(1, 1), pending(2, 1)]));
+        let cards: Vec<Ticket> = remote
+            .events()
+            .try_iter()
+            .filter_map(|e| if let Event::Permission { ticket, .. } = e { Some(ticket) } else { None })
+            .collect();
+        for ticket in cards {
+            remote.send(Input::Answer { ticket, answer: Answer::Allow }).unwrap();
+        }
+        jobs.take_asked();
+        // Connected again before they went: held for the list.
+        assert_eq!(jobs.outgoing(WorkerId(1), true), []);
+        let back = jobs.heard(WorkerId(1), asked("a", vec![pending(2, 1)]));
+        assert!(matches!(&back[..], [ToWorker::Answer(msg::Answer { ticket: msg::Ticket(2), .. })]), "{back:?}");
+        assert!(
+            matches!(remote.events().try_recv(), Ok(Event::Note { text }) if text.text().contains("before your answer"))
+        );
+        // The worker then closes it all the same: ours did not take.
+        let closed = msg::Event::PermissionClosed { ticket: msg::Ticket(2) };
+        jobs.heard(WorkerId(1), ToMain::Ev { job: JobId("a".into()), seq: 1, event: closed });
+        assert!(matches!(remote.events().try_recv(), Ok(Event::Note { .. })));
+        // An empty list closes a card left open.
+        jobs.heard(WorkerId(1), asked("a", vec![pending(3, 1)]));
+        assert!(matches!(remote.events().try_recv(), Ok(Event::Permission { .. })));
+        jobs.heard(WorkerId(1), asked("a", Vec::new()));
+        assert!(matches!(remote.events().try_recv(), Ok(Event::PermissionClosed { .. })));
+    }
+
+    /// A worker's request its card would not draw as it came is denied, never shown in part.
+    #[test]
+    fn a_request_with_hidden_marks_is_denied() {
+        let mut jobs = Jobs::default();
+        let remote = jobs.start(WorkerId(1), start("a")).unwrap();
+        let hidden = msg::Pending { detail: "command: echo \u{1b}[2K hi".into(), ..pending(1, 1) };
+        let back = jobs.heard(WorkerId(1), asked("a", vec![hidden]));
+        assert!(
+            matches!(&back[..], [ToWorker::Answer(msg::Answer { answer: msg::Reply::Deny { .. }, .. })]),
+            "{back:?}"
+        );
+        assert!(matches!(remote.events().try_recv(), Ok(Event::AutoDenied { .. })));
+    }
+
+    /// A question a card cannot show (an option's label too long) is denied at once, and shown
+    /// denied: the worker takes no Allow for a request with questions.
+    #[test]
+    fn a_question_a_card_cannot_show_is_denied_at_once() {
+        let mut jobs = Jobs::default();
+        let remote = jobs.start(WorkerId(1), start("a")).unwrap();
+        let q = msg::Question {
+            header: "H".into(),
+            question: "Which?".into(),
+            options: vec![("x".repeat(MAX_DETAIL + 1), String::new())],
+            multi: false,
+        };
+        let back = jobs.heard(WorkerId(1), asked("a", vec![msg::Pending { questions: vec![q], ..pending(1, 1) }]));
+        assert!(
+            matches!(&back[..], [ToWorker::Answer(msg::Answer { answer: msg::Reply::Deny { .. }, .. })]),
+            "{back:?}"
+        );
+        assert!(matches!(remote.events().try_recv(), Ok(Event::AutoDenied { .. })));
+        assert_eq!(jobs.heard(WorkerId(1), asked("a", vec![pending(1, 1)])), [], "denied once");
     }
 
     #[test]

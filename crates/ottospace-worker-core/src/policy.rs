@@ -111,7 +111,7 @@ impl Default for Policy {
 /// What the worker's machine can do now: passed in, as this crate reads no system.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Host {
-    /// An OS sandbox confines the agent (Seatbelt on macOS: not built before slice 7). Without
+    /// An OS sandbox confines the agent (Seatbelt on macOS: not built before slice 8). Without
     /// one, what only it would enforce is refused or asked locally.
     pub sandbox: bool,
     /// The screen is locked: app control pauses.
