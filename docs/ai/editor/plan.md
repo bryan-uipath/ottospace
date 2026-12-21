@@ -2,7 +2,7 @@
 
 Merged from three brainstorms (`brainstorm-fable.md`, `brainstorm-opus.md`, `brainstorm-astra.md`).
 Owner's ask, 2026-12-20: grow the read-only viewer into a lightweight editor; vim-inspired but
-insert by default, vim (Normal by default) opt-in; Onivim-style smooth scroll and cursor glide;
+insert by default, vim (Normal by default) opt-in; smooth scroll and cursor glide;
 selections and motions very visible; changes selectable and commented; GitHub PR comments inline,
 read and posted, with back-and-forth navigation.
 
