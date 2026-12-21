@@ -1811,7 +1811,6 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `awake` | Experimental | off | Stay awake: Keeps the Mac from sleeping, and its screen from locking, while an agent works on the adapter (Auto), for a time you pick (On), or never (Off) |
 | `cookie_import` | Experimental | off | Import sign-ins from Chrome: In the web build, a web pane's ⋯ imports the sites you tick from a Chrome profile into the pane's profile (a filter and Tick N tick many at once); with it on, every profile keeps session cookies over a quit. Unfinished: no Refresh yet, and the profile keeps them under Chromium's fixed key, not your Keychain (docs/ai/web-sign-in-via-chrome.md) |
 | `ask` | Experimental | off | Ask: quick asks from any app: A pop-up for quick asks: "open Slack", "tile Slack and Zoom" and "undo" are done at once (with desktop_tools on), anything else goes to the dispatcher (design: docs/ai/desktop-tools.md) |
-| `history` | Preview | on | History: The past Claude Code and Codex sessions of your listed repositories on the left rail, newest first; a row shows its transcript, read-only (design: docs/ai/history.md) |
 | `curtain` | Preview | on | The Curtain: Dims every display, blurred, and keeps the Mac awake and unlocked while you are away; Touch ID or your password lifts it. Not a lock: Force Quit still gets past it (design: docs/ai/curtain/proposals.md) |
 | `native_editing` | Experimental | off | Native editing: Draw the New Task text field in the app while Chromium draws the surrounding controls |
 | `web_devtools` | Experimental | off | Web DevTools for agents: A task's agent reads a web pane's console errors and warnings at See and act (design: docs/ai/web-agent-tools.md) |
@@ -2039,7 +2038,7 @@ skills. The state's `skills_bar` gives `on`, `workspace` (the workspace has a fo
 
 ### History
 
-With `history` on, History, last at the rail's foot, lists the past Claude Code and Codex sessions
+History, last at the rail's foot, lists the past Claude Code and Codex sessions
 of the listed repositories and their worktrees, newest first, at most 500: a dot (lit while one
 works), its title (else its repository) and how long ago; its hover gives the repository, runner,
 model and when it was last active. Sessions you hid stay hidden. Read only while the section is open

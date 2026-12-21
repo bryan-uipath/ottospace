@@ -1,4 +1,4 @@
-//! The History section (`history` flag): the past agent sessions of the listed repositories and
+//! The History section: the past agent sessions of the listed repositories and
 //! their worktrees, as the shell last read them, newest first. Read-only (`docs/ai/history.md`).
 
 use serde::Serialize;

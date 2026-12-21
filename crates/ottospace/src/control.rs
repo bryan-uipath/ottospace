@@ -1231,7 +1231,6 @@ pub fn test_refusal(request: &Request, e2e: bool) -> Option<&'static str> {
 pub fn feature_refusal(request: &Request, features: &Features) -> Option<&'static str> {
     let feature = match request {
         Request::PaneTabNew => Feature::PaneTabs,
-        Request::Section { section, .. } => section.feature()?,
         _ => return None,
     };
     (!features.on(feature)).then(|| feature.off())
@@ -1562,10 +1561,10 @@ mod tests {
             assert_eq!(test_refusal(&parse(line), false), None);
         }
         // A request of a feature that is off answers so; on, it is not refused here.
-        let off = Features::default().with(Feature::History, false);
-        let history = parse(r#"{"cmd":"section","section":"history"}"#);
-        assert_eq!(feature_refusal(&history, &off), Some("feature off: history"));
-        assert_eq!(feature_refusal(&history, &Features::all()), None);
+        let off = Features::default().with(Feature::PaneTabs, false);
+        let tab = parse(r#"{"cmd":"pane_tab_new"}"#);
+        assert_eq!(feature_refusal(&tab, &off), Some("feature off: pane_tabs"));
+        assert_eq!(feature_refusal(&tab, &Features::all()), None);
         let always = [
             r#"{"cmd":"marks"}"#,
             r#"{"cmd":"section","section":"marks"}"#,
