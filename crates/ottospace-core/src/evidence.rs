@@ -13,13 +13,17 @@ pub const MAX_SUMMARY: usize = 280;
 /// A file's size, as copied.
 pub const MAX_BYTES: u64 = 50 * 1024 * 1024;
 pub const SHELLS_ALONE: &str = "kept evidence is read by ottospace alone";
+pub const USERS_ALONE: &str = "only the user opens a piece of evidence";
+/// The call's tool, as each runner's transcript names it (`station::tool_label` of
+/// `mcp__ottospace_task__task_evidence`): drawn as a proof row.
+pub const TOOL: &str = "ottospace_task/task_evidence";
 /// A subject's length: a short name, `chart`, `retry-path`.
 pub const MAX_SUBJECT: usize = 60;
 /// A snippet: a few lines of text, under the shelf's tiles.
 pub const MAX_SNIPPET_LINES: usize = 6;
 pub const MAX_SNIPPET_BYTES: usize = 600;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
     /// A test run's output, as text.
@@ -209,6 +213,74 @@ pub enum Place {
     Missing,
 }
 
+/// The piece a `task_evidence` call's reply says it kept: `{"ok":true,"evidence":{"n":2,…}}`,
+/// also as an MCP result's text (`[{"type":"text","text":"{…}"}]`). `None`: refused, or cut.
+pub(crate) fn reply_n(output: &str) -> Option<u32> {
+    fn find(v: &serde_json::Value, depth: u8) -> Option<u32> {
+        use serde_json::Value;
+        let deeper = |v: &Value| (depth < 4).then(|| find(v, depth + 1)).flatten();
+        match v {
+            Value::Object(o) => match o.get("evidence").and_then(|e| e["n"].as_u64()) {
+                Some(n) => u32::try_from(n).ok(),
+                None => o.values().find_map(deeper),
+            },
+            Value::Array(a) => a.iter().find_map(deeper),
+            Value::String(s) => serde_json::from_str(s).ok().as_ref().and_then(deeper),
+            _ => None,
+        }
+    }
+    find(&serde_json::from_str(output).ok()?, 0)
+}
+
+/// What a `task_evidence` call's detail names, to find the piece it attached when its reply is not
+/// kept: a snippet's text, else its file's name, and what its arguments say of it. E.g. Claude
+/// Code's detail of a path, `/w/out/after.png`, or Codex's arguments, `{"path":"out/after.png",
+/// "kind":"screenshot",…}`.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct Link {
+    named: Named,
+    kind: Option<Kind>,
+    subject: Option<String>,
+    role: Option<Role>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum Named {
+    File(String),
+    Text(String),
+}
+
+pub(crate) fn link(detail: &str) -> Option<Link> {
+    let file = |path: &str| std::path::Path::new(path).file_name()?.to_str().map(|name| Named::File(name.into()));
+    match serde_json::from_str::<serde_json::Value>(detail) {
+        Ok(args) if args.is_object() => {
+            let named = match (args["text"].as_str(), args["path"].as_str()) {
+                (Some(text), _) => Named::Text(text.trim().to_string()),
+                (None, Some(path)) => file(path)?,
+                (None, None) => return None,
+            };
+            let kind = serde_json::from_value(args["kind"].clone()).ok();
+            let role = serde_json::from_value(args["role"].clone()).ok();
+            Some(Link { named, kind, subject: args["subject"].as_str().map(Into::into), role })
+        }
+        _ => file(detail.trim()).map(|named| Link { named, kind: None, subject: None, role: None }),
+    }
+}
+
+impl Link {
+    /// `p` is what a call naming this attached.
+    pub(crate) fn names(&self, p: &Proof) -> bool {
+        let named = match &self.named {
+            Named::Text(text) => p.text.as_deref().is_some_and(|t| t.trim() == text),
+            Named::File(name) => p.text.is_none() && p.name == *name,
+        };
+        named
+            && self.kind.is_none_or(|kind| kind == p.kind)
+            && self.subject.as_ref().is_none_or(|s| p.subject.as_ref() == Some(s))
+            && self.role.is_none_or(|role| p.role == Some(role))
+    }
+}
+
 /// A piece's key: a newer of the same replaces it.
 fn key(p: &Proof) -> (Kind, &str, Option<Role>) {
     (p.kind, p.subject.as_deref().unwrap_or(&p.name), p.role)
@@ -357,6 +429,36 @@ pub(crate) mod tests {
             verdict: None,
             text: None,
         }
+    }
+
+    /// A call's reply says its piece, as the wire or an MCP result's text carries it.
+    #[test]
+    fn a_calls_reply_says_the_piece_it_kept() {
+        assert_eq!(reply_n(r#"{"ok":true,"evidence":{"n":2,"kind":"tests"}}"#), Some(2));
+        let mcp = r#"[{"type":"text","text":"{\"ok\":true,\"evidence\":{\"n\":7}}"}]"#;
+        assert_eq!(reply_n(mcp), Some(7));
+        assert_eq!(reply_n(r#"{"ok":false,"error":"the summary is empty"}"#), None);
+        assert_eq!(reply_n(r#"{"ok":true,"evidence":{"n":4294967297}}"#), None);
+        assert_eq!(reply_n(r#"{"ok":true,"evid"#), None, "cut");
+    }
+
+    /// With no reply kept, a call's detail names its piece: Claude Code's path, Codex's
+    /// arguments (with what they say of it), a snippet's text.
+    #[test]
+    fn a_calls_detail_links_to_the_piece_it_attached() {
+        let names = |detail: &str, p: &Proof| link(detail).is_some_and(|l| l.names(p));
+        assert_eq!(link(r#"{"kind":"tests"}"#), None);
+        assert_eq!(link(""), None);
+        let file = proof(1, None);
+        let snippet =
+            Proof { kind: Kind::Snippet, name: "snippet.txt".into(), text: Some("a\nb\n".into()), ..proof(1, None) };
+        assert!(names("/w/out/test.log", &file));
+        assert!(names(r#"{"path":"out/test.log","kind":"tests"}"#, &file));
+        assert!(!names(r#"{"path":"out/test.log","kind":"tests","role":"after"}"#, &file), "another role");
+        assert!(!names(r#"{"path":"out/test.log","kind":"tests","subject":"x"}"#, &file), "another subject");
+        assert!(!names("/w/snippet.txt", &snippet), "a snippet by its text alone");
+        assert!(names(r#"{"kind":"snippet","text":" a\nb\n"}"#, &snippet));
+        assert!(!names(r#"{"kind":"snippet","text":"a"}"#, &snippet));
     }
 
     #[test]

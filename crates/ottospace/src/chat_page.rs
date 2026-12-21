@@ -301,19 +301,15 @@ fn new_proof_thumbs(
     sent: &mut std::collections::HashSet<(ottospace_core::tasks::TaskId, u32)>,
     model: &ottospace_core::Model,
     task: ottospace_core::tasks::TaskId,
-    shelf: &ottospace_core::chat_page::BriefShelf,
+    pictures: Vec<u32>,
 ) -> Option<Value> {
-    use ottospace_core::evidence::Kind;
-    let dir = crate::config::evidence_dir()?.join(task.to_string());
-    let pictures = shelf.tiles.iter().filter(|t| t.kind == Kind::Screenshot);
     let mut new = serde_json::Map::new();
-    for n in pictures.flat_map(|t| t.before.into_iter().chain([t.n])) {
+    for n in pictures {
         if !sent.insert((task, n)) {
             continue;
         }
         // Its bytes say what it is, as a paste's do: a name is no proof.
-        let thumb = model.evidence.of(task).find(|p| p.n == n).and_then(|p| {
-            let file = dir.join(&p.file);
+        let thumb = crate::evidence::kept_copy(model, task, n).and_then(|file| {
             (std::fs::metadata(&file).ok()?.len() <= MAX_PICTURE as u64).then_some(())?;
             let bytes = std::fs::read(&file).ok()?;
             let media = crate::conversation::fitting(&bytes, MAX_PICTURE as u64)?;
@@ -966,6 +962,12 @@ impl Workspace {
             foot,
         )
             .hash(&mut hasher);
+        // A proof row says where its piece is now: a new piece, or a check, draws it again.
+        if let Some(task) = subject.task() {
+            let kept: Vec<u32> = self.model.evidence.of(task).map(|p| p.n).collect();
+            let statuses = self.model.evidence.statuses(task).map(|pieces| format!("{pieces:?}"));
+            (kept, statuses).hash(&mut hasher);
+        }
         Some(hasher.finish())
     }
 
@@ -1024,7 +1026,18 @@ impl Workspace {
         // Rows unchanged (a key): the last push's, kept.
         let rows = match sent.view.take() {
             Some(last) if !reset && sent.rows_signature == rows_signature => last.rows,
-            _ => chat_page::rows(transcript, &seen),
+            _ => {
+                let mut rows = chat_page::rows(transcript, &seen);
+                // Each `task_evidence` call's piece: its row draws as proof.
+                let proofs = subject.task().map(|task| chat_page::proof_rows(&self.model, task, transcript));
+                for row in &mut rows {
+                    if let Row::Call(call) = row {
+                        let proof = proofs.iter().flatten().find(|(id, _)| *id == call.id);
+                        call.proof = proof.map(|(_, proof)| proof.clone());
+                    }
+                }
+                rows
+            }
         };
         let mut view = chat_page::around(transcript, &seen, rows);
         view.foot = foot;
@@ -1095,9 +1108,17 @@ impl Workspace {
         if let Some(thumbs) = new_thumbs(&mut sent.thumbs, images) {
             patch["thumbs"] = thumbs;
         }
+        // The shelf's pictures and the proof rows'.
+        let screenshot = ottospace_core::evidence::Kind::Screenshot;
         let shelf = view.foot.as_ref().and_then(|foot| foot.brief.as_ref()).and_then(|b| b.shelf.as_ref());
-        if let (Some(task), Some(shelf)) = (subject.task(), shelf)
-            && let Some(thumbs) = new_proof_thumbs(&mut sent.proof_thumbs, &self.model, task, shelf)
+        let tiles = shelf.into_iter().flat_map(|shelf| &shelf.tiles).filter(|t| t.kind == screenshot);
+        let mut pictures: Vec<u32> = tiles.flat_map(|t| t.before.into_iter().chain([t.n])).collect();
+        pictures.extend(view.rows.iter().filter_map(|row| match row {
+            Row::Call(call) => call.proof.as_ref().filter(|p| p.kind == screenshot).map(|p| p.n),
+            _ => None,
+        }));
+        if let Some(task) = subject.task()
+            && let Some(thumbs) = new_proof_thumbs(&mut sent.proof_thumbs, &self.model, task, pictures)
         {
             patch["proof_thumbs"] = thumbs;
         }
@@ -1579,7 +1600,13 @@ impl Workspace {
                 self.toggle_group(subject, id, cx);
                 crate::chat_trace::mark("toggled", || json!({}));
             }
-            Ask::Row(id) => self.toggle_row(subject, id, cx),
+            // A proof row's click opens its piece beside.
+            Ask::Row(id) => match self.proof_row(subject, id) {
+                Some(row) => {
+                    self.dispatch(Action::EvidenceOpen { task: row.task, n: row.n }, self.input, window, cx);
+                }
+                None => self.toggle_row(subject, id, cx),
+            },
             Ask::Link { id, n, rev, cmd } => {
                 let Some(sent) = self.sent_at(host) else { return };
                 let drawn = sent.links.iter().rev().find(|(at, _)| *at == rev).map(|(_, links)| links);

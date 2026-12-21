@@ -586,7 +586,15 @@ fn item_completed(item: &Value, ours: bool, emit: &mut Vec<Event>) {
         _ if describe(item).is_some() => {
             let Some(id) = opaque(&item["id"]) else { return };
             let failed = matches!(item["status"].as_str(), Some("failed" | "declined")) || item["success"] == false;
-            emit.push(Event::ToolEnd { id, failed, output: Untrusted::default() });
+            // An MCP call's result: what a `task_evidence` reply says it kept (`evidence::reply_n`).
+            let output = match item["type"].as_str() {
+                Some("mcpToolCall") => {
+                    let output = ottospace_core::gist::output(&item["result"]["content"]);
+                    Untrusted::new(output.text(), ottospace_core::gist::MAX_OUTPUT)
+                }
+                _ => Untrusted::default(),
+            };
+            emit.push(Event::ToolEnd { id, failed, output });
         }
         _ => {}
     }
@@ -1298,6 +1306,27 @@ mod tests {
         assert_eq!(code(&json!({"httpConnectionFailed": {"httpStatusCode": 502}}), "error"), "httpConnectionFailed");
         assert_eq!(code(&json!("sk-secret made up"), "error"), "error");
         assert_eq!(code(&json!({"sk-secret": 1}), "error"), "error");
+    }
+
+    /// A `task_evidence` call is the proof row's tool, and its end keeps the reply naming its piece.
+    #[test]
+    fn a_task_evidence_calls_end_keeps_its_reply() {
+        let mut codex = codex();
+        let reply = r#"{"ok":true,"evidence":{"n":3}}"#;
+        let item = json!({"type": "mcpToolCall", "id": "call_p", "server": "ottospace_task", "tool": "task_evidence",
+            "arguments": {"path": "/w/after.png"}, "status": "completed",
+            "result": {"content": [{"type": "text", "text": reply}]}});
+        let start =
+            codex.read(&json!({"method": "item/started", "params": {"item": item, "threadId": UUID}}).to_string());
+        let Some(Event::ToolStart { tool, .. }) = start.events.iter().find(|e| matches!(e, Event::ToolStart { .. }))
+        else {
+            panic!("{start:?}")
+        };
+        assert_eq!(tool, ottospace_core::evidence::TOOL);
+        let end =
+            codex.read(&json!({"method": "item/completed", "params": {"item": item, "threadId": UUID}}).to_string());
+        let Some(Event::ToolEnd { output, failed: false, .. }) = end.events.last() else { panic!("{end:?}") };
+        assert_eq!(output.text(), reply);
     }
 
     #[test]

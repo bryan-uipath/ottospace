@@ -179,7 +179,36 @@
     return card;
   }
 
+  // A `task_evidence` call: its piece's picture or lead, summary, commit and place; a click opens it.
+  function proof(c) {
+    const p = c.proof;
+    const r = el("div", "call proof" + (c.sub ? " sub" : ""));
+    r.dataset.row = c.id;
+    ctl(r, "chat-proof:" + key + ":" + c.id);
+    const lead = el("span", "plead" + (p.failing ? " fail" : p.verdict ? " pass" : ""), p.lead);
+    if (p.kind === "screenshot") lead.dataset.proof = p.task + ":" + p.n;
+    r.appendChild(lead);
+    const desc = el("span", "desc");
+    desc.appendChild(el("span", "words", p.label));
+    if (p.snippet) desc.appendChild(el("code", null, p.snippet));
+    r.appendChild(desc);
+    r.appendChild(el("span", "dur", p.said));
+    pictured(r);
+    return r;
+  }
+
+  // A proof row's lead becomes its picture once the app sent it.
+  function pictured(root) {
+    for (const s of root.querySelectorAll(".plead[data-proof]")) {
+      const src = proofThumbs.get(s.dataset.proof);
+      if (!src) continue;
+      const i = el("img", "pthumb"); i.src = src; i.alt = "";
+      s.replaceWith(i);
+    }
+  }
+
   function call(c) {
+    if (c.proof) return proof(c);
     const r = el("div", "call" + (c.sub ? " sub" : ""));
     r.dataset.row = c.id;
     ctl(r, "chat-row:" + key + ":" + c.id);
@@ -1438,6 +1467,7 @@
     }
     for (const [id, src] of Object.entries(patch.thumbs || {})) thumbs.set(id, src);
     for (const [id, src] of Object.entries(patch.proof_thumbs || {})) proofThumbs.set(id, src);
+    if (patch.proof_thumbs) pictured(stream);
     // A removed image's thumbnail forgotten, as the app forgets it.
     if ("foot" in patch) for (const id of thumbs.keys()) if (!(patch.foot && patch.foot.images.includes(id))) thumbs.delete(id);
     if ("card" in patch) card = patch.card;

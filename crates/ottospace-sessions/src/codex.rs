@@ -330,6 +330,9 @@ fn record_events(record: &Value, cursor: &mut Cursor, events: &mut Vec<Event>) {
             let label = mcp(tool, payload).unwrap_or_else(|| station::tool_label(tool));
             let patch = payload["input"].as_str().filter(|_| cursor.edits && tool == "apply_patch");
             let diff = patch.and_then(ottospace_core::diff::codex_patch);
+            if cursor.edits && label == ottospace_core::evidence::TOOL {
+                track(&mut cursor.proofs, id.clone());
+            }
             emit(What::ToolStart { id: id.clone(), tool: label, station, summary, detail: None, diff, gist: None });
             if kind == "web_search_call" {
                 // A web search is written once, when it is over.
@@ -348,7 +351,9 @@ fn record_events(record: &Value, cursor: &mut Cursor, events: &mut Vec<Event>) {
             let refined = cursor.refined.remove(&id);
             let (failed, station, summary) =
                 refined.map_or((false, None, None), |r| (r.failed, Some(r.station), Some(r.summary)));
-            emit(What::ToolEnd { id, failed, station, summary, output: None });
+            // A proof call's reply, which names its piece.
+            let output = cursor.proofs.remove(&id).then(|| ottospace_core::gist::output(&payload["output"]));
+            emit(What::ToolEnd { id, failed, station, summary, output });
         }
         _ => {}
     }
@@ -593,6 +598,40 @@ mod tests {
             _ => None,
         });
         ends.collect()
+    }
+
+    /// A `task_evidence` call's reply is kept, for a cursor that keeps outputs: it names the
+    /// proof row's piece. Another call's is not.
+    #[test]
+    fn a_task_evidence_calls_reply_is_kept() {
+        let call = |id: &str, name: &str| {
+            record(
+                "response_item",
+                json!({"type": "function_call", "call_id": id, "name": name,
+                "namespace": "mcp__ottospace_task__", "arguments": "{}"}),
+            )
+        };
+        let done = |id: &str| {
+            record(
+                "response_item",
+                json!({"type": "function_call_output", "call_id": id,
+                "output": "{\"ok\":true,\"evidence\":{\"n\":2}}"}),
+            )
+        };
+        let records = [call("a", "task_evidence"), call("b", "workspace"), done("a"), done("b")];
+        let read = |mut cursor: Cursor| {
+            let mut events = Vec::new();
+            records.iter().for_each(|r| record_events(r, &mut cursor, &mut events));
+            assert!(cursor.proofs.is_empty(), "nothing kept once ended");
+            let outputs = events.into_iter().filter_map(|e| match e.what {
+                What::ToolEnd { output, .. } => Some(output.map(|o| o.text().to_string())),
+                _ => None,
+            });
+            outputs.collect::<Vec<_>>()
+        };
+        let reply = Some(r#"{"ok":true,"evidence":{"n":2}}"#.to_string());
+        assert_eq!(read(Cursor { edits: true, ..Cursor::default() }), [reply, None]);
+        assert_eq!(read(Cursor::default()), [None, None]);
     }
 
     #[test]
