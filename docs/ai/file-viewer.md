@@ -115,7 +115,7 @@ A pane that shows a file, read only. Owner-approved plan: A the viewer, B a mark
     `Changed`; a save's stamp is the written file's own (`fstat`), so a write after it is read.
   - Deferred: one buffer per file across panes (two viewers of one file edit separately) and a
     three-way merge.
-  - With `diff_comments`, letters type; the gutter's + (`ViewerComment`) comments on the caret's
+  - Letters type; the gutter's + (`ViewerComment`) comments on the caret's
     lines through the same composer.
 
 ## What the renderer gets wrong in the fixture (input for C)

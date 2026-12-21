@@ -25793,6 +25793,9 @@ fn a_viewer_types_undoes_and_saves_its_file() {
     // A client's ⌘S is refused; the user's writes through the link.
     let refused = otto.raw(&json!({"cmd": "key", "keys": "cmd-s"}).to_string());
     assert_eq!(refused["error"], "only the user edits and saves a file in a viewer", "{refused}");
+    // Nor does a client's letter type into it.
+    let refused = otto.raw(&json!({"cmd": "key", "keys": "q"}).to_string());
+    assert_eq!(refused["error"], "only the user edits and saves a file in a viewer", "{refused}");
     assert_eq!(disk(), "let a = 1;\n");
     otto.user_key("cmd-s");
     otto.wait_for("saved", |o| (view(&o.call(json!({"cmd": "state"})), 2)["dirty"].is_null()).then_some(()));
