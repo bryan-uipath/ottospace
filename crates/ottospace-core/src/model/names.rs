@@ -309,7 +309,11 @@ impl Model {
         if let Act::Proof(n) = act {
             let shelf = self.evidence.statuses(id).map(|pieces| crate::evidence::shelf(&pieces));
             if shelf.is_some_and(|shelf| shelf.shows(n)) {
-                effects.push(Effect::OpenEvidence { task: id, n });
+                effects.push(Effect::OpenEvidence {
+                    task: id,
+                    n,
+                    keys: self.talk.as_ref().is_some_and(|talk| talk.keys),
+                });
             }
             return;
         }

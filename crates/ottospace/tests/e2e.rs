@@ -32691,8 +32691,12 @@ fn a_task_evidence_call_is_a_proof_row_and_the_users_click_opens_its_piece() {
     let row = format!("chat-proof:1:{}", shown[0]["row"]);
     otto.click(middle(otto.control(&row)), 1);
     assert!(viewers(&otto).is_empty(), "a client's click");
+    let keys = |o: &Otto| o.call(json!({"cmd": "state"}))["state"]["talk"]["keys"].clone();
+    assert_eq!(keys(&otto), true, "the conversation has the keyboard");
     otto.user_click(middle(otto.control(&row)));
     otto.wait_for("the picture beside", |o| Some(viewers(o)).filter(|v| v[..] == [json!("image")]));
+    // Opening a piece leaves the keyboard in the conversation.
+    assert_eq!(keys(&otto), true, "the keyboard stays");
 }
 
 #[test]
