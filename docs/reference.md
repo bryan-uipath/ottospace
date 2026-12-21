@@ -1394,7 +1394,7 @@ says so.
   folder glows in the strongest kind under it (added over modified). With `change_dots` on, a
   changed file too small to see, or in a closed folder, is a dot at its own footprint in its kind's
   colour instead (sized by its lines changed; close ones merge, added over modified); large enough, its building shows it:
-  its footprint glows faintly and its inset is lit, at its base, where new work is. A removed file, with no building, is a red dot at its nearest folder's middle. A review list's cursor puts
+  its footprint glows faintly and its inset is lit, at its base, where new work is. A removed file, with no building, is a red dot at its nearest folder's middle. Every changed file's name stands on a thin beam from its place (the largest changes first; one with no room is a dot alone, named by a hover); no other file is named. A review list's cursor puts
   a beam from its file's base in the city on its tab. A click on a lit building opens its diff, through
   that list if there is one (ticked), else in the city's place. Changed files are named first.
   One read serves the list and the city.

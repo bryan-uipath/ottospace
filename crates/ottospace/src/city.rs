@@ -794,6 +794,8 @@ struct Place {
     cursor_beam: Option<[f32; 4]>,
     /// The changes layer's dots the last paint drew (`lod::Tree::change_dots`), window points.
     change_dots: Vec<(lod::Dot, [f32; 2])>,
+    /// The changed files' names the last paint drew on beams (`city_labels::pins`).
+    pins: usize,
     /// Go-to's lit boxes (`city_goto`), their beams as drawn, and its highlighted one's.
     goto_lit: usize,
     goto_beams: Vec<[f32; 4]>,
@@ -1484,9 +1486,13 @@ fn make(
         if rising {
             picks.clear();
         } else {
+            // A review's change with `change_dots`: no file named here, its pins name the changed ones.
+            let pinned = key.dots && !key.changes.is_empty();
             let boards = city_walls::billboards(
                 &scene,
-                |place| gpu.measure(&name(place)?),
+                |place| {
+                    gpu.measure(&name(place).filter(|_| !pinned || plan.places.get(place).is_some_and(|p| p.group))?)
+                },
                 view,
                 scale,
                 picks,
@@ -1735,20 +1741,23 @@ impl Drawn {
             }),
             "changes": made.filter(|made| !made.key.changes.is_empty()).map(|made| {
                 let painted = place.map_or(&[][..], |place| &place.change_dots[..]);
-                changes(made, [x, y, w, h], place.and_then(|place| place.cursor_beam), painted)
+                let pins = place.map_or(0, |place| place.pins);
+                changes(made, [x, y, w, h], place.and_then(|place| place.cursor_beam), painted, pins)
             }),
         })
     }
 }
 
 /// The changes layer as drawn (`review`), never a path: the change's files by kind, the buildings
-/// lit by kind, the dots of those too small to see (`lod::Tree::change_dots`), a point over each lit building's top (window
+/// lit by kind, the dots of those too small to see (`lod::Tree::change_dots`), how many names on
+/// beams, a point over each lit building's top (window
 /// points, for a test's click) and the list's cursor's beam.
 fn changes(
     made: &Made,
     [x, y, w, h]: [f32; 4],
     cursor: Option<[f32; 4]>,
     painted: &[(lod::Dot, [f32; 2])],
+    pins: usize,
 ) -> serde_json::Value {
     use ottospace_core::review::Status;
     let count = |of: &[Status], status: Status| of.iter().filter(|s| **s == status).count();
@@ -1769,7 +1778,7 @@ fn changes(
         (painted.iter()).map(|(d, at)| serde_json::json!({ "kind": d.status, "at": at, "files": d.files })).collect();
     let by = |of: &[Status]| serde_json::json!({ "added": count(of, Status::Added), "modified": count(of, Status::Modified), "renamed": count(of, Status::Renamed), "removed": count(of, Status::Removed) });
     serde_json::json!({
-        "listed": by(&listed), "lit": by(&drawn), "glows": glows, "dots": dots,
+        "listed": by(&listed), "lit": by(&drawn), "glows": glows, "dots": dots, "pins": pins,
         "spots": lit.iter().map(|(s, at)| serde_json::json!({ "kind": s, "at": at })).collect::<Vec<_>>(),
         "cursor": cursor,
     })
@@ -3593,6 +3602,9 @@ fn paint(
         .map(|m| (m, [m.bounds[0] * w, m.bounds[1] * h, m.bounds[2] * w, m.bounds[3] * h]))
         .filter(|(_, b)| city_labels::sized(*b, [w, h]))
         .collect();
+    // A review's change with `change_dots`: its files are named by their pins, no other file is.
+    let pinned = made.key.dots && made.key.rise == 1000 && made.scene.changes.iter().any(Option::is_some);
+    marks.retain(|(m, _)| !(pinned && m.tier == Tier::File));
     let extent = |b: &[f32; 4]| b[2].max(b[3]);
     // A review's changed files first (`city_labels::place_first`), then the largest, whatever its tier.
     let changed: std::collections::HashSet<usize> =
@@ -3651,6 +3663,34 @@ fn paint(
         crate::dial::disc(window, at, r * 2.6, colour.opacity(0.22 * alpha));
         crate::dial::disc(window, at, r, colour.opacity(alpha));
         change_dots.push((dot, [f32::from(at.x), f32::from(at.y)]));
+    }
+    // Each changed file's name on a beam from its place, the largest changes first, clear of the
+    // names already drawn; where none fits, its dot alone (a hover names it).
+    let mut pins = 0;
+    if pinned && !moved {
+        let mut wanted = made.tree.change_pins(&made.scene, [w, h]);
+        wanted.sort_by_key(|d| std::cmp::Reverse(d.lines));
+        let texts: Vec<String> = wanted.iter().map(|d| pin_name(made, d)).collect();
+        let lines: Vec<gpui::ShapedLine> =
+            texts.iter().map(|t| shape(t, Hsla::from(rgb(theme::TEXT)), theme::TEXT_2XS, window)).collect();
+        let anchors: Vec<([f32; 2], [f32; 2])> = (wanted.iter().zip(&lines))
+            .map(|(d, line)| ([d.at[0] * w, d.at[1] * h], [f32::from(line.width) + 8., theme::TEXT_2XS + 4.]))
+            .collect();
+        let taken: Vec<[f32; 4]> = avoid.iter().copied().chain(names.iter().map(|(.., b)| local(*b))).collect();
+        for ((d, line), r) in wanted.iter().zip(&lines).zip(city_labels::pins(&anchors, [w, h], &taken)) {
+            let Some(r) = r else { continue };
+            let colour = Hsla::from(rgb(d.status.colour()));
+            let foot = bounds.origin + point(px(d.at[0] * w), px(d.at[1] * h));
+            let end = bounds.origin + point(px(r[0] + r[2] / 2.), px(r[1] + r[3]));
+            paint_beam(window, foot, end, colour.opacity(0.6), 1., 0., false);
+            let label =
+                Bounds { origin: bounds.origin + point(px(r[0]), px(r[1])), size: gpui::size(px(r[2]), px(r[3])) };
+            window.paint_quad(
+                fill(label, Hsla::from(rgb(theme::BACKGROUND)).opacity(0.8)).corner_radii(px(theme::RADIUS_MD)),
+            );
+            let _ = line.paint(label.origin + point(px(4.), px(1.)), px(r[3] - 2.), window, cx);
+            pins += 1;
+        }
     }
     // Each lit building's beam, steady and thin in its task's colour (a hovered one's over it).
     let mut lit_beams = Vec::new();
@@ -3804,7 +3844,7 @@ fn paint(
         place.tiles = tiles;
         (place.names, place.beacon, place.shown) = (names, beacon, Some(shown));
         (place.fading, place.lit_beams, place.cursor_beam) = (since, lit_beams, cursor_beam);
-        place.change_dots = change_dots;
+        (place.change_dots, place.pins) = (change_dots, pins);
         (place.goto_lit, place.goto_beams, place.goto_selected) = (goto_lit, goto_beams, goto_selected);
         (place.fade, place.first_ms, place.fell_back) = (fade, first_ms, false);
         (place.icons, place.hovered_agent, place.glimmer) = (icons, hovered_agent, glimmer);
@@ -4032,6 +4072,14 @@ fn dot_under(dots: &[(lod::Dot, [f32; 2])], at: Point<Pixels>) -> Option<usize> 
     let (x, y) = (f32::from(at.x), f32::from(at.y));
     let reach = |d: &lod::Dot| (dot_radius(d) + 6.).max(10.);
     dots.iter().rposition(|(d, p)| (x - p[0]).powi(2) + (y - p[1]).powi(2) <= reach(d).powi(2))
+}
+
+/// A pin's name: its file's, or how many files it stands for.
+fn pin_name(made: &Made, dot: &lod::Dot) -> String {
+    match dot.files {
+        1 => dot_names(made, dot).rsplit('/').next().unwrap_or_default().to_string(),
+        n => format!("{n} files"),
+    }
 }
 
 /// What a dot stands for: one file's path, else how many and their names, strongest first.

@@ -3447,6 +3447,7 @@ function cityChanges(value: unknown, at: string): CityChanges {
     lit: changeCounts(o.lit, `${at}.lit`),
     glows: num(o.glows, `${at}.glows`),
     dots: list(dot)(o.dots, `${at}.dots`),
+    pins: num(o.pins, `${at}.pins`),
     spots: list(spot)(o.spots, `${at}.spots`),
     cursor: orNull(segment)(o.cursor, `${at}.cursor`),
   };

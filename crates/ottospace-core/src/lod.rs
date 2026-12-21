@@ -217,6 +217,17 @@ impl Tree {
     /// The same file is at the same place open or closed: zooming never moves or drops one. Only
     /// those in the picture.
     pub fn change_dots(&self, scene: &Scene, size: [f32; 2]) -> Vec<Dot> {
+        self.changes_at(scene, size, true)
+    }
+
+    /// Every changed file's place in the picture, as `change_dots` but large ones too: where its
+    /// name's beam rises from, at any zoom.
+    pub fn change_pins(&self, scene: &Scene, size: [f32; 2]) -> Vec<Dot> {
+        self.changes_at(scene, size, false)
+    }
+
+    /// `change_dots` (`hide`: none once large enough) or `change_pins`.
+    fn changes_at(&self, scene: &Scene, size: [f32; 2], hide: bool) -> Vec<Dot> {
         let Some(camera) = scene.camera else { return Vec::new() };
         // One matrix for every point: a change of thousands of files is projected each frame.
         let m = camera.matrix();
@@ -234,7 +245,8 @@ impl Tree {
             let y = b.min[1];
             let corners =
                 [[b.min[0], y, b.min[2]], [b.max[0], y, b.min[2]], [b.max[0], y, b.max[2]], [b.min[0], y, b.max[2]]];
-            if on == i
+            if hide
+                && on == i
                 && let [Some(p0), Some(p1), Some(p2), Some(p3)] = corners.map(project)
             {
                 let span = |k: fn(&(f32, f32)) -> f32, s: f32| {
@@ -595,8 +607,12 @@ mod tests {
         for (a, b) in closed.iter().zip(&open) {
             assert!((a.at[0] - b.at[0]).abs() < 0.02 && a.status == b.status, "{a:?} {b:?}");
         }
-        // Large enough on screen, open: each file's own highlight, no dot.
+        // Large enough on screen, open: each file's own highlight, no dot; its pin stays.
         assert!(dots(true, 100_000.).is_empty());
+        let mut scene = layout.scene(&View::default());
+        scene.changes = block_changes(&plan, &scene.blocks, &changes);
+        (scene.shown, _) = tree.apply(&mut scene.blocks, &Detail { open: vec![true; n], since: vec![None; n] }, 0, 0);
+        assert_eq!(tree.change_pins(&scene, [100_000., 100_000.]).len(), 3);
         // Closed, each at its own footprint's middle on the ground: new work is at the base.
         let mut scene = layout.scene(&View::default());
         scene.changes = block_changes(&plan, &scene.blocks, &changes);
