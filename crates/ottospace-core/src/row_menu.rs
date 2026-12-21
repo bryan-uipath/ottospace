@@ -377,9 +377,17 @@ impl Model {
             MenuOf::Model(subject) => {
                 let shown = self.talk.as_ref().is_some_and(|talk| talk.open && talk.task == *subject);
                 let count = if shown { self.talk_models(subject).len().min(u8::MAX.into()) } else { 0 };
-                // Then the agents it may go on with, from its handoff.
-                let agents = if shown { self.talk_agents(subject).len().min(u8::MAX.into()) } else { 0 };
-                return (0..count as u8).map(Item::Model).chain((0..agents as u8).map(Item::Persona)).collect();
+                // The agents first (their colours), then its runner's models, then the other runner's.
+                let all = if shown { self.talk_agents(subject) } else { Vec::new() };
+                let all = all.len().min(u8::MAX.into()) as u8;
+                let agents =
+                    if shown { self.talk_agents(subject).iter().filter(|to| to.colour.is_some()).count() } else { 0 };
+                let agents = (agents as u8).min(all);
+                return (0..agents)
+                    .map(Item::Persona)
+                    .chain((0..count as u8).map(Item::Model))
+                    .chain((agents..all).map(Item::Persona))
+                    .collect();
             }
             // A slot's acts, with Swap and Re-sort among its app's; an app pane's: keep it as one.
             MenuOf::Pane(id) if self.slots.contains_key(id) => return self.slot_items(*id),

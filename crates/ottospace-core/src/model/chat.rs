@@ -432,8 +432,8 @@ impl Model {
         saved && !self.ending.contains(&Subject::Task(id)) && !self.session_away(id)
     }
 
-    /// What a task's model menu hands it to (`agents` on): another runner's models, then the worker
-    /// and each saved agent that runs something. Never the dispatcher or the briefer: theirs are
+    /// What a task's model menu hands it to (`agents` on): the worker and each saved agent that runs
+    /// something, then another runner's models. Never the dispatcher or the briefer: theirs are
     /// ottospace's jobs. Its own runner's models are `talk_models`: those switch in place.
     pub fn talk_agents(&self, subject: &Subject) -> Vec<Handover> {
         let Subject::Task(_) = subject else { return Vec::new() };
@@ -457,7 +457,7 @@ impl Model {
             colour: Some(p.colour),
             name: p.name,
         });
-        models.chain(agents).collect()
+        agents.chain(models).collect()
     }
 
     /// A model as the model menu names it: `opus-5.5`; with `agents` on, its runner's name before
@@ -3537,18 +3537,19 @@ pub(in crate::model) mod tests {
         let two = second(&m);
         let id = two.task().unwrap();
         m.update(Action::TaskTalk { id });
-        // Codex's models, each named with its runner, then the worker (its own) and Bob.
+        // The worker (its own) and Bob first, then Codex's models, each named with its runner.
         let all = m.talk_agents(&two);
         assert!(all.iter().any(|to| to.key.starts_with("codex-") && to.name.starts_with("codex · ")));
-        let keys: Vec<&str> = all.iter().rev().take(2).map(|to| to.key.as_str()).collect();
-        assert_eq!(keys, ["@bob", WORKER]);
+        let keys: Vec<&str> = all.iter().take(2).map(|to| to.key.as_str()).collect();
+        assert_eq!(keys, [WORKER, "@bob"]);
         assert!(m.handover_own(id, WORKER) && !m.handover_own(id, "@bob"));
         let menu = |m: &mut Model| {
             m.update(Action::RowMenu { row: MenuOf::Model(two.clone()), dots: None, keys: true });
             m.row_menu().map(|(_, items)| items).unwrap_or_default()
         };
         let items = menu(&mut m);
-        let bob = items.iter().position(|item| *item == Item::Persona((all.len() - 1) as u8)).unwrap();
+        assert_eq!(items[..2], [Item::Persona(0), Item::Persona(1)], "the agents first");
+        let bob = items.iter().position(|item| *item == Item::Persona(1)).unwrap();
         // Picked: nothing stops; Bob waits for the user's next message.
         assert!(m.update(Action::RowMenuChoose { index: Some(bob) }).is_empty());
         let items = menu(&mut m);
@@ -3887,17 +3888,17 @@ pub(in crate::model) mod tests {
         events(&mut m, &one, vec![Event::Started { session: None, model, mode: None }]);
         m.update(Action::RowMenu { row: MenuOf::Model(one.clone()), dots: None, keys: true });
         let items = m.row_menu().map(|(_, items)| items).unwrap_or_default();
-        // Its runner's models first, then Codex's and the worker (its own, checked), named so.
-        assert_eq!(items[..4], (0..4).map(Item::Model).collect::<Vec<_>>());
+        // The worker first (its own, checked), then its runner's models, then Codex's, named so.
+        assert_eq!(items[..5], [Item::Persona(0), Item::Model(0), Item::Model(1), Item::Model(2), Item::Model(3)]);
         let labels: Vec<String> = items.iter().map(|item| m.menu_label(*item)).collect();
         assert_eq!(
-            labels[..4],
-            ["claude · fable-5.2", "✓ claude · opus-5.5", "claude · sonnet-5.5", "claude · haiku-5.5"]
+            labels[..5],
+            ["✓ worker", "claude · fable-5.2", "✓ claude · opus-5.5", "claude · sonnet-5.5", "claude · haiku-5.5"]
         );
-        assert!(labels[4].starts_with("codex · ") && labels.last().map(String::as_str) == Some("✓ worker"));
+        assert!(labels[5].starts_with("codex · "));
         let task = one.clone();
         let haiku = Effect::AgentSetModel { task, model: "claude-haiku-5-5".into() };
-        assert_eq!(m.update(Action::RowMenuChoose { index: Some(3) }), [haiku.clone()]);
+        assert_eq!(m.update(Action::RowMenuChoose { index: Some(4) }), [haiku.clone()]);
         assert_eq!(m.row_menu(), None);
         // The client's own: refused, menu or not.
         let pick = Action::TalkModel { model: "claude-haiku-5-5".into() };
@@ -3983,7 +3984,8 @@ pub(in crate::model) mod tests {
         // The menu says it waits: the page's foot, the native label.
         m.update(Action::RowMenu { row: crate::row_menu::MenuOf::Model(one.clone()), dots: None, keys: true });
         let menu = crate::chat_page::model_menu(&m, &one).expect("the menu");
-        assert_eq!((menu.foot, menu.rows[3].next, menu.rows[1].on), ("From the next turn", true, true));
+        // After the worker's row.
+        assert_eq!((menu.foot, menu.rows[4].next, menu.rows[2].on), ("From the next turn", true, true));
         assert_eq!(m.menu_label(crate::row_menu::Item::Model(3)), "claude · haiku-5.5 · next turn");
         m.update(Action::RowMenuClose);
         typed(&mut m, "next");
