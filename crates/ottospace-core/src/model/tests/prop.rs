@@ -6105,7 +6105,7 @@ impl Run {
         let rail_shown = m.rail_shown().filter(|_| m.waits_for(&action, origin).is_none() && !over);
         let (sidebar_was, collapsed_was, pinned_was) = (m.sidebar().is_some(), m.drawer_collapsed(), m.sidebar_pinned);
         let section_was = m.sidebar();
-        let transcript_was = m.transcript_left();
+        let (transcript_was, listened_was) = (m.transcript_left(), m.listen_shown());
         let paned_was = m.paned_talk();
         let (pane_tabs_was, folded_was) = (m.features.on(crate::features::Feature::PaneTabs), m.folded);
         let tabs_were = m.tools_left();
@@ -6228,12 +6228,14 @@ impl Run {
         }
         // Pinned, no client or timer moves the panes by opening or closing the sidebar, a section or
         // the transcript (swapping one for another moves none); a restore may, and a section gone
-        // (its flag off, no feed) closes it, as tabs in panes turned off takes the transcript to the drawer.
+        // (its flag off, no feed) closes it, as tabs in panes turned on or off moves the transcript
+        // between the drawer and the left rail.
         let gone = section_was.is_some_and(|section| !m.sections().contains(&section));
         let open_was = sidebar_was || transcript_was;
         if origin != Origin::User && !m.restores_pinned(&action) && pinned_was && m.sidebar_pinned && !gone {
             ensure!(
-                open_was == m.on_left.is_some() || (transcript_was && tabs_were != m.tools_left()),
+                open_was == m.on_left.is_some()
+                    || (listened_was && tabs_were != m.tools_left() && transcript_was != m.transcript_left()),
                 "{action:?} from {origin:?} opened or closed the pinned sidebar"
             );
         }
@@ -14754,6 +14756,20 @@ fn seed_791_a_routed_failure_is_told() {
         Action::AskBarSubmit { text: "tile slack and zoom".into() }.sent_by(Origin::User),
         Action::SayToggle { id: "d".into(), at: 60000 }.sent_by(Origin::User),
         Action::AskBarRouted { id: 1, answer: Err("it took too long".into()) }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// Pinned, the drawer's transcript went to the left rail as tabs in panes turned on: the check
+/// allowed only the way back (#1115 narrowed it; a stacked PR's seeds, after #1283).
+#[test]
+fn tabs_in_panes_on_moves_the_pinned_transcript_left() {
+    replay(&[
+        Action::ListenFixture.sent_by(Origin::System),
+        Action::Adopt { kind: Kind::Empty, beside: None, seen: None }.sent_by(Origin::User),
+        Action::TalkToggle.sent_by(Origin::User),
+        Action::SidebarPin.sent_by(Origin::User),
+        set_features(&["pane_tabs"]).sent_by(Origin::System),
     ])
     .unwrap();
 }
