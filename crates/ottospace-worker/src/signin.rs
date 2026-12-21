@@ -41,7 +41,7 @@ pub(crate) fn config(
         return Err(format!("the worker's own sign-in has lapsed: `ottospace-worker login {program}`"));
     }
     let s = c.sign_in;
-    let token = stored(&s).and_then(|json| token(&json, &s, now)).ok_or(
+    let token = stored(&s, c.config_env).and_then(|json| token(&json, &s, now)).ok_or(
         "no Claude sign-in here: run `claude` on this machine (its sign-in lasts 8 h), or `ottospace-worker login claude`",
     )?;
     home::write_json(&user.join(s.file), &token)?;
@@ -55,15 +55,13 @@ pub(crate) fn scrub(command: &mut Command, r: RunnerId) {
     }
 }
 
-/// `<home>/runners/<name>`, made 0700.
+/// `<home>/runners/<name>`, made 0700 (Windows: under the home's protected DACL).
 pub(crate) fn dir(home: &Home, name: &str) -> Result<PathBuf, String> {
-    use std::os::unix::fs::DirBuilderExt;
-    let dir = home.path(&format!("runners/{name}"));
-    std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(&dir)
-        .map_err(|e| format!("{}: {e}", dir.display()))?;
+    let dir = home.path("runners").join(name);
+    let mut builder = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.recursive(true).create(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     Ok(dir)
 }
 
@@ -110,17 +108,50 @@ fn output_within(mut command: Command) -> Option<(bool, Vec<u8>)> {
 }
 
 /// The store's JSON. A test run reads only `OTTOSPACE_SIGN_IN` (a made-up store), never the user's.
-fn stored(s: &SignIn) -> Option<Vec<u8>> {
+fn stored(s: &SignIn, config_env: &str) -> Option<Vec<u8>> {
     if Home::test_run() {
         return std::fs::read(std::env::var_os("OTTOSPACE_SIGN_IN")?).ok();
     }
-    // As the CLI reads it, through `/usr/bin/security`, which the item's access list trusts: no
-    // Keychain prompt. The secret goes to this pipe only.
+    user_store(s, config_env)
+}
+
+/// As the CLI reads it, through `/usr/bin/security`, which the item's access list trusts: no
+/// Keychain prompt. The secret goes to this pipe only.
+#[cfg(target_os = "macos")]
+fn user_store(s: &SignIn, _: &str) -> Option<Vec<u8>> {
     let user = std::env::var("USER").ok()?;
     let mut command = Command::new("/usr/bin/security");
     command.args(["find-generic-password", "-s", s.keychain_service, "-a", &user, "-w"]);
     let (ok, out) = output_within(command)?;
     ok.then_some(out)
+}
+
+/// `<file>` in the user's config folder.
+#[cfg(windows)]
+fn user_store(s: &SignIn, config_env: &str) -> Option<Vec<u8>> {
+    std::fs::read(user_dir(s, config_env)?.join(s.file)).ok()
+}
+
+/// The user's config folders: the one they name (`config_env`, not empty), and `~\<config_dir>`,
+/// as `ottospace_sessions::config_dirs` reads them. The first is the runner's.
+#[cfg(windows)]
+fn user_dir_list(s: &SignIn, config_env: &str) -> Vec<PathBuf> {
+    let set = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
+    let default = set("USERPROFILE").map(|home| home.join(s.config_dir));
+    set(config_env).into_iter().chain(default).collect()
+}
+
+#[cfg(windows)]
+fn user_dir(s: &SignIn, config_env: &str) -> Option<PathBuf> {
+    user_dir_list(s, config_env).into_iter().next()
+}
+
+/// Every confined runner's config folder of the user's, the default too (it may still hold a
+/// sign-in): no job's folder holds one or is in one.
+#[cfg(windows)]
+pub(crate) fn user_dirs() -> Vec<PathBuf> {
+    let dirs = RunnerId::ALL.iter().filter_map(|r| r.spec().confined);
+    dirs.flat_map(|c| user_dir_list(&c.sign_in, c.config_env)).collect()
 }
 
 /// What the worker's config folder is given from the store: `{<key>: {accessToken, expiresAt,
@@ -146,6 +177,8 @@ fn token(json: &[u8], s: &SignIn, now: u64) -> Option<serde_json::Value> {
 mod tests {
     use super::*;
 
+    /// `sh` for a child that outlives it: unix only.
+    #[cfg(unix)]
     #[test]
     fn a_probe_ends_at_its_deadline_though_a_child_holds_its_output() {
         let mut command = Command::new("/bin/sh");

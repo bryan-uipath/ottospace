@@ -1,9 +1,8 @@
 //! The job journal on disk: `journal.jsonl`, a `Record` a line, each synced before the worker acts
 //! on it. Compacted when opened. A torn last line (a crash mid-write) is dropped: its act never ran.
 
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io::{self, Write};
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
 
 use ottospace_worker_core::jobs::{Jobs, Record};
@@ -25,7 +24,7 @@ impl Journal {
             text.push(b'\n');
         }
         home::write_private(&path, &text)?;
-        let file = OpenOptions::new().append(true).mode(0o600).open(&path)?;
+        let file = home::private().append(true).open(&path)?;
         Ok((Self { file }, jobs))
     }
 

@@ -5,22 +5,51 @@ edition.workspace = true
 publish.workspace = true
 license.workspace = true
 rust-version.workspace = true
+default-run = "ottospace-worker"
 
 [lints]
 workspace = true
 
+# The worker's fake `claude` as a native program, for Windows' loopback tests (`tests/loopback.rs`).
+[[bin]]
+name = "ottospace-worker-fake"
+path = "tests/fakes/claude.rs"
+test = false
+bench = false
+doc = false
+
 # A remote worker (`docs/ai/remote-workers/plan.md`): dials a paired main, runs its jobs under the
-# worker's policy. macOS first: elsewhere it says so and exits, so everything is macOS-only.
-[target.'cfg(target_os = "macos")'.dependencies]
+# worker's policy. macOS and Windows: elsewhere it says so and exits.
+[target.'cfg(any(target_os = "macos", windows))'.dependencies]
 ottospace-agents = { path = "../ottospace-agents" }
 ottospace-core = { path = "../ottospace-core" }
 ottospace-link = { path = "../ottospace-link" }
 ottospace-worker-core = { path = "../ottospace-worker-core" }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1"
+
+[target.'cfg(target_os = "macos")'.dependencies]
 # Process lists, signals, the lifeline pipe. Already in the lock file.
 libc = "0.2"
 # The screen's lock state (`screen.rs`): the same version security-framework uses.
 core-foundation = "0.10"
 # The worker's key in the Keychain (`WhenUnlockedThisDeviceOnly`, the data protection keychain).
 security-framework = { version = "3", features = ["OSX_10_15"] }
+
+# Windows: DPAPI (the key), the control pipe and its DACL, the home's DACL, the input desktop and
+# session (the lock), vitals, the system's generator, the Run value (start at login). Already in the lock file.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Security_Cryptography",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_Pipes",
+    "Win32_System_Registry",
+    "Win32_System_RemoteDesktop",
+    "Win32_System_StationsAndDesktops",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+] }

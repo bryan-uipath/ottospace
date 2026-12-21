@@ -63,6 +63,8 @@ fn kill_group(group: &i32, reaped: &Mutex<bool>) -> io::Result<()> {
 pub struct Driver {
     /// The CLI's process group: its own id. Killing it ends the tools and servers it started too.
     group: Group,
+    /// The CLI's process id, as spawned.
+    pid: u32,
     /// True once the CLI is reaped: its id may then name another group, so nothing is killed.
     reaped: Arc<Mutex<bool>>,
     /// `None` once stopped.
@@ -72,6 +74,11 @@ pub struct Driver {
 }
 
 impl Driver {
+    /// The process it spawned: a survivor's id when killing it failed.
+    pub fn pid(&self) -> u32 {
+        self.pid
+    }
+
     /// Starts `command` (its program, argv and directory already set) with piped stdio, in a
     /// process group of its own, and writes the protocol's opening lines.
     pub fn spawn(mut command: Command, protocol: impl Wire) -> io::Result<Self> {
@@ -86,6 +93,7 @@ impl Driver {
         #[cfg(windows)]
         windows::prepare(&mut command);
         let mut child = command.spawn()?;
+        let pid = child.id();
         #[cfg(unix)]
         let group = i32::try_from(child.id()).map_err(|_| io::Error::other("pid out of range"))?;
         #[cfg(windows)]
@@ -116,13 +124,7 @@ impl Driver {
         let (reading, replies, killing) = (protocol.clone(), writes.clone(), reaped.clone());
         let kill = move || drop(kill_group(&killed, &killing));
         thread::spawn(move || read(stdout, &reading, &replies, &tx, (&tail, tailing), &exit, kill));
-        Ok(Self { group, reaped, writes: Some(writes), protocol, events })
-    }
-
-    /// The CLI's process id (its group's too).
-    #[cfg(unix)]
-    pub fn pid(&self) -> i32 {
-        self.group
+        Ok(Self { group, pid, reaped, writes: Some(writes), protocol, events })
     }
 }
 

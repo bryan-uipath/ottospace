@@ -1,7 +1,8 @@
 name: Windows
 
-# The crates a Windows worker runs, tested on Windows (remote-workers plan, slice 3). Pushes to
-# main and by hand only: a pull request takes no Windows runner. Not part of "main is red" yet.
+# The crates a Windows worker runs, tested on Windows (remote-workers plan, slices 3 and 4b): the
+# worker's unit and loopback tests, and its window built, run and pictured. Pushes to main and by
+# hand only: a pull request takes no Windows runner. Not part of "main is red" yet.
 on:
   push:
     branches: [main]
@@ -21,7 +22,7 @@ env:
 jobs:
   test:
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       # Fixtures as committed: tests compare their bytes, which CRLF would change.
       - name: Line endings
@@ -40,3 +41,40 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Unit tests
         run: cargo test -p ottospace-core -p ottospace-link -p ottospace-worker-core -p ottospace-remote -p ottospace-agents -p ottospace-sessions -p ottospace-routines --locked --no-fail-fast
+      # The worker: its unit tests and `tests/loopback.rs` (a job's tree ended by its Job Object on
+      # Stop, lease expiry and a worker crash), and the window's.
+      - name: Worker tests
+        run: cargo test -p ottospace-worker -p ottospace-worker-window --locked --no-fail-fast
+      # The window on the runner's desktop, beside a live worker with a job waiting on an approval
+      # (`loopback.rs`'s `window_demo`): a screenshot of it, as an artifact.
+      - name: Window
+        shell: pwsh
+        run: |
+          cargo build -p ottospace-worker -p ottospace-worker-window --locked
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          New-Item -ItemType Directory -Force shots | Out-Null
+          $demo = Join-Path $env:RUNNER_TEMP "ow-demo"
+          $env:OW_DEMO = $demo
+          $test = Start-Process -FilePath cargo -ArgumentList "test -p ottospace-worker --locked --test loopback window_demo -- --ignored --exact" -PassThru -NoNewWindow
+          $null = $test.Handle  # keeps its exit code readable
+          $deadline = (Get-Date).AddMinutes(5)
+          while (-not (Test-Path $demo) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 500 }
+          $home_ = (Get-Content $demo)[0]
+          $env:OTTOSPACE_HOME = $home_
+          $w = Start-Process -FilePath target\debug\ottospace-worker-window.exe -PassThru
+          Start-Sleep -Seconds 8
+          $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
+          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Left, $b.Top, 0, 0, $bmp.Size)
+          $bmp.Save("shots/window.png")
+          $early = $w.HasExited
+          Stop-Process -Id $w.Id -ErrorAction SilentlyContinue
+          New-Item -ItemType File -Force "$demo.done" | Out-Null
+          if (-not $test.WaitForExit(120000)) { Stop-Process -Id $test.Id -Force }
+          if ($early) { throw "the window exited before its screenshot: $($w.ExitCode)" }
+          if (-not $test.HasExited -or $test.ExitCode -ne 0) { throw "the demo failed: $($test.ExitCode)" }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: worker-window
+          path: shots

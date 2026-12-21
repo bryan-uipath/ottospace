@@ -659,7 +659,8 @@ impl Workspace {
         }
         let name = runner.name();
         let driver = Driver::spawn(command, wire).map_err(|err| format!("{name}: {err}"))?;
-        let pid = driver.pid();
+        // Fits: `spawn` refused a unix pid past `i32`.
+        let pid = driver.pid() as i32;
         if let Some(text) = prompt {
             driver.send(Input::Send { text, images }).map_err(|err| format!("{name}: {err}"))?;
         }
