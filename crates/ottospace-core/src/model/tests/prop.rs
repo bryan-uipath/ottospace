@@ -7689,11 +7689,11 @@ impl Run {
                     let ask = origin == Origin::User && matches!(action, Action::AskBarSubmit { .. });
                     ensure!(ask || said_to_ask, "{origin:?}'s {action:?} dispatched")
                 }
-                // The router warmed only as the user opens Ask or says anything, with `say_warm` on.
+                // The router warmed only as the user opens Ask or says anything.
                 Effect::AskWarm => {
                     let opened =
                         origin == Origin::User && matches!(action, Action::AskBarOpen | Action::SayToggle { .. });
-                    ensure!(opened && m.features.on(Feature::SayWarm), "{origin:?}'s {action:?} warmed the router")
+                    ensure!(opened, "{origin:?}'s {action:?} warmed the router")
                 }
                 // A task Ask files: the dispatcher's answer, or the user's ↵ on its proposal.
                 Effect::AskFile { .. } => {

@@ -223,11 +223,9 @@ impl Model {
         }
     }
 
-    /// Ask opened or listening: the kept router started now (`say_warm`), ready when the words come.
+    /// Ask opened or listening: the kept router started now, ready when the words come.
     pub(super) fn ask_warm(&self, effects: &mut Vec<Effect>) {
-        if self.features.on(Feature::SayWarm) {
-            effects.push(Effect::AskWarm);
-        }
+        effects.push(Effect::AskWarm);
     }
 
     fn ask_bar_confirm(&mut self, effects: &mut Vec<Effect>) {
@@ -852,14 +850,9 @@ mod tests {
     }
 
     #[test]
-    fn opening_ask_warms_the_router_only_with_say_warm_on() {
+    fn opening_ask_warms_the_router() {
         let mut m = model();
         assert_eq!(m.update(Action::AskBarOpen.sent_by(Origin::User)), [Effect::AskWarm]);
-        let features = Features::all().with(Feature::SayWarm, false);
-        m.update(Action::SetFeatures { features }.sent_by(Origin::System));
-        assert_eq!(m.update(Action::AskBarOpen.sent_by(Origin::User)), []);
-        let toggle = m.update(Action::SayToggle { id: "d1".into(), at: 0 }.sent_by(Origin::User));
-        assert!(!toggle.contains(&Effect::AskWarm), "{toggle:?}");
     }
 
     fn submit_open(m: &mut Model, text: &str) -> Vec<Effect> {

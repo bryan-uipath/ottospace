@@ -217,7 +217,7 @@ come first.
    asking, a one-line pill (`Asking the dispatcher…`, swept by `ui::shimmer`, still under Reduce
    Motion, and its seconds, the core due each whole second), which takes no key and, in a test
    run's window, no click; the proposal; the outcome, under `You said: …`, a local match's saying
-   `Done here, no dispatcher`. With `say_warm` on, an ask goes to say's kept router, one process
+   `Done here, no dispatcher`. An ask goes to say's kept router, one process
    shared with remote devices: Ask opening or ⌘⌘ listening starts it (`Effect::AskWarm`), so the
    words find it warm. An ask never waits behind a device's say (a start under way at most 500 ms):
    busy, or failed but for time, it goes to a router started for it; a device's say waits for an

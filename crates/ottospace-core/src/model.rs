@@ -5499,7 +5499,7 @@ pub enum Effect {
         words: String,
         context: remote_say::Context,
     },
-    /// Ask opened or listening, `say_warm` on: the dispatcher's kept router started if none is
+    /// Ask opened or listening: the dispatcher's kept router started if none is
     /// ready, so the words find it warm. Never a say: nothing is sent to it.
     AskWarm,
     /// A new task the dispatcher filed for Ask: the line, `>repo` first, read by the tags reader,

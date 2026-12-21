@@ -4559,14 +4559,14 @@ esac
     assert_eq!(tasks(&otto).len(), 1);
 }
 
-/// With `say_warm` on, Ask shares the kept router (`OTTOSPACE_SAY_WARM`), started as Ask opens; its
+/// Ask shares the kept router (`OTTOSPACE_SAY_WARM`), started as Ask opens; its
 /// card steps through asking (a narrow pill, its seconds counted) to the outcome. No one-shot router
 /// is named: an ask it answered went to none.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn ask_steps_through_the_kept_router_started_as_it_opens() {
     use std::os::unix::fs::PermissionsExt;
-    let (root, _record, mut env) = native_setup("ask-warm", &[], &[("OTTOSPACE_FEATURES", "ask,say_warm")]);
+    let (root, _record, mut env) = native_setup("ask-warm", &[], &[("OTTOSPACE_FEATURES", "ask")]);
     let (kept, starts) = (root.join("kept"), root.join("starts"));
     let script = format!(
         r#"#!/bin/sh

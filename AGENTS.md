@@ -224,7 +224,7 @@ Design note: `docs/ai/attention/plan.md`.
     controls are drawn, by id, while a report is open) is null outside a test run.
   - `ask_bar` (`"text"`, `"confirm"`): Ask (`ask` flag) as the user's: `text` opens its panel and asks
     it, `confirm` is ↵ on the dispatcher's proposal (a test run's dispatcher is `OTTOSPACE_SAY`'s
-    stand-in, `OTTOSPACE_SAY_WARM`'s with `say_warm`). The state's `ask_bar` (`said`, `waiting`, `proposal`, `step`: the card's
+    stand-in, its kept router `OTTOSPACE_SAY_WARM`'s). The state's `ask_bar` (`said`, `waiting`, `proposal`, `step`: the card's
     `name`, `listening`, `asking` with its `secs`, `proposal`, `outcome` with `here`, a local match's; `keys`: the Esc and ↵ its
     panel takes now, and `send`, ⌘↵ from another app, armed 500 ms after a proposal shows) and `ask_rects` (`panel`: where its card is drawn; a test run draws it in the
     window, never a float panel) are null outside a test run. Outside a test run only the user asks.
