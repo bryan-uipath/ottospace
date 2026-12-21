@@ -145,6 +145,9 @@ fn new_id(at: u64) -> String {
     format!("t{at}-{}", COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
 }
 
+/// The drawer's width below which its meter drops its words (`Hearing speech`).
+const WORDS_ROOM: f32 = 300.;
+
 /// What the header's buttons do, said on hover.
 const STOP_TIP: &str = "Stop transcribing: it ends, its file kept. Starting again makes a new file · ⌘⌃T";
 const PAUSE_TIP: &str = "Pause: stops listening until you resume, in the same file";
@@ -895,7 +898,8 @@ impl Workspace {
                     .text_xs()
                     .text_color(rgb(colour))
                     .child(bars(self.listen_level()))
-                    .child(div().min_w_0().truncate().child(hearing.label()))
+                    // Narrower than `WORDS_ROOM`: the bars alone, not a word cut short ("Hea").
+                    .when(width >= WORDS_ROOM, |d| d.child(div().min_w_0().truncate().child(hearing.label())))
                     // Named by what it hears only in a test run: every mark is a sneak target, and
                     // sneak mode's state goes to every client.
                     .when(std::env::var_os("OTTOSPACE_E2E").is_some(), |d| {
