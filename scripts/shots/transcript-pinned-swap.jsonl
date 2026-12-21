@@ -1,4 +1,4 @@
-# The transcript pinned over the left rail (`pane_tabs`): a client's section takes its place, as it
+# The transcript pinned over the left rail: a client's section takes its place, as it
 # would another section's. Made-up file and lines (transcript-idle's fixture), made-up tasks.
 {"env":{"OTTOSPACE_LISTEN_FIXTURE":"{REPO}/scripts/shots/transcript-idle/fixture.jsonl","OTTOSPACE_LISTEN_APPS":"{REPO}/scripts/shots/transcript-idle/apps.json"}}
 {"write":"home/transcripts/{DATE}-0930-zoom-us.md","text":"# Transcript: zoom.us, {DATE} 09:30\n\n- Started: {DATE} 09:30 (+00:00)\n- Ended: 10:12, 42 minutes\n- App: zoom.us (us.zoom.xos)\n- Microphone: off\n- Started by: you\n\n> Heard on this Mac.\n\n- 09:30:04 **them**: Morning, let's start with the release.\n"}

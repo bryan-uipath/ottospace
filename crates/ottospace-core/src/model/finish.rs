@@ -742,6 +742,15 @@ mod tests {
     use crate::model::tests::started;
     use crate::transcript::{Event, Outcome, Text};
 
+    /// The tasks of the workspace on show that ⌘⌥] / ⌘⌥[ step through: not put away, done only in
+    /// front (the rail's, which is drawn no more).
+    fn rail(m: &Model) -> Vec<RailItem> {
+        let front = m.front(m.space());
+        let done = |id: &TaskId| m.tasks.get(*id).is_some_and(|task| task.state == State::Done);
+        let shown = |id: &TaskId| (Some(*id) == front || !done(id)) && !m.put_away(*id);
+        m.space_tasks(m.space()).into_iter().filter(shown).map(|id| RailItem::Task { id }).collect()
+    }
+
     /// One task whose native agent answered and idles, its conversation shown with the keyboard.
     fn idle() -> Model {
         let mut m = Model::default();
@@ -773,27 +782,28 @@ mod tests {
     fn done_on_an_idle_task_stops_its_agent_seals_it_and_undo_brings_it_back() {
         let mut m = idle();
         assert_eq!(m.finish(&ONE), Some(Buttons { done: true, snooze: true }));
-        assert_eq!((m.rail(), m.done_key()), (vec![RailItem::Task { id: 1 }], Some(Action::TaskDone { id: 1 })));
+        assert_eq!((rail(&m), m.done_key()), (vec![RailItem::Task { id: 1 }], Some(Action::TaskDone { id: 1 })));
         let effects = m.update(Action::TaskDone { id: 1 });
         assert_eq!(effects, [Effect::StopAgent { task: ONE }, Effect::Seal { task: 1 }]);
-        assert_eq!((state(&m, 1), m.put_away(1), m.rail()), (Some(State::Done), true, vec![]));
-        // The drawer folded into the rail; the workspace stays on the row, with no task in front.
-        assert!(m.drawer_collapsed());
+        assert_eq!((state(&m, 1), m.put_away(1), rail(&m)), (Some(State::Done), true, vec![]));
+        // No conversation in front; the workspace stays on the row, with no task in front.
+        assert!(m.talk.is_none());
         assert_eq!((m.front(m.space()), m.space().clone()), (None, crate::model::Owner::Task { id: 1 }));
         assert_eq!(m.done_notice().map(|n| (n.kind, n.text)), Some((notice::Kind::Undo, "Done · fix login".into())));
         // Its stopping agent's last word moves it nowhere.
         events(&mut m, vec![Event::Exited { code: Some(0), signal: None, details: false }]);
         m.update(Action::AgentExited { task: ONE }.sent_by(Origin::System));
         assert_eq!(state(&m, 1), Some(State::Done));
-        // Undo: as it was, in front, the drawer on it; its agent is not started again.
+        // Undo: as it was, in front, its conversation open in its pane; its agent is not started again.
         assert!(m.seal_plays(1));
         assert_eq!(m.update(Action::DoneUndo), []);
         assert!(!m.seal_plays(1), "an Undo ends the seal");
         assert_eq!(
-            (state(&m, 1), m.put_away(1), m.rail()),
+            (state(&m, 1), m.put_away(1), rail(&m)),
             (Some(State::NeedsYou), false, vec![RailItem::Task { id: 1 }])
         );
-        assert_eq!((m.drawer_collapsed(), m.done_notice()), (false, None));
+        let open = m.talk.as_ref().is_some_and(|talk| talk.open) && m.talk_pane(&ONE).is_some();
+        assert_eq!((open, m.done_notice()), (true, None));
         assert_eq!(m.composer_button(), Some(Primary::Resume));
     }
 
@@ -845,7 +855,7 @@ mod tests {
         assert_eq!(m.done_key(), None, "⌘↵ mid-turn sends now: a second press stops nothing");
         let effects = m.update(Action::TaskDone { id: 1 });
         assert!(effects.contains(&Effect::StopAgent { task: ONE }), "{effects:?}");
-        assert_eq!((state(&m, 1), m.put_away(1), m.rail()), (Some(State::Done), true, vec![]));
+        assert_eq!((state(&m, 1), m.put_away(1), rail(&m)), (Some(State::Done), true, vec![]));
         // Undo: its turn was stopped with it, so it needs the user, not running.
         m.update(Action::AgentExited { task: ONE }.sent_by(Origin::System));
         m.update(Action::DoneUndo);
@@ -858,7 +868,7 @@ mod tests {
         let mut m = idle();
         m.update(Action::TaskAwait { id: 1, until: None });
         replied(&mut m);
-        assert_eq!((m.put_away(1), m.rail()), (false, vec![RailItem::Task { id: 1 }]));
+        assert_eq!((m.put_away(1), rail(&m)), (false, vec![RailItem::Task { id: 1 }]));
     }
 
     /// A state reported while snoozed (done, by a client) ends the snooze: never away with its agent on.
@@ -877,12 +887,12 @@ mod tests {
         events(&mut m, vec![Event::TurnStarted]);
         let effects = m.update(Action::TaskAwait { id: 1, until: None });
         assert!(!effects.iter().any(|e| matches!(e, Effect::StopAgent { .. })), "{effects:?}");
-        assert_eq!((m.put_away(1), m.rail(), m.agent_runs(&ONE)), (true, vec![], true));
+        assert_eq!((m.put_away(1), rail(&m), m.agent_runs(&ONE)), (true, vec![], true));
         assert_eq!(state(&m, 1), Some(State::Running));
         let text = Event::Text { text: Text::new("Merged.") };
         events(&mut m, vec![text, Event::TurnFinished { outcome: Outcome::Completed }]);
         assert_eq!(
-            (m.put_away(1), m.rail(), state(&m, 1)),
+            (m.put_away(1), rail(&m), state(&m, 1)),
             (false, vec![RailItem::Task { id: 1 }], Some(State::NeedsYou))
         );
     }
@@ -903,7 +913,7 @@ mod tests {
         events(&mut m, vec![text, Event::TurnFinished { outcome: Outcome::Completed }]);
         assert_eq!((m.put_away(1), m.needs_you()), (true, 0), "its news waits for its time");
         m.update(Action::Tick { now: 20_000 }.sent_by(Origin::System));
-        assert_eq!((m.put_away(1), m.rail(), m.needs_you()), (false, vec![RailItem::Task { id: 1 }], 1));
+        assert_eq!((m.put_away(1), rail(&m), m.needs_you()), (false, vec![RailItem::Task { id: 1 }], 1));
     }
 
     /// A row's snooze and a header's both: the task is back at the later, and says so.
@@ -970,7 +980,7 @@ mod tests {
         events(&mut m, vec![Event::TurnStarted]);
         assert!(m.put_away(1), "at work: still snoozed");
         replied(&mut m);
-        assert_eq!((m.put_away(1), m.rail()), (false, vec![RailItem::Task { id: 1 }]));
+        assert_eq!((m.put_away(1), rail(&m)), (false, vec![RailItem::Task { id: 1 }]));
     }
 
     /// Snoozed, still Needs you: last under its heading, and ⌘J opens another first.
@@ -1114,7 +1124,7 @@ mod tests {
         let mut m = idle();
         m.update(Action::TaskAwait { id: 1, until: None });
         m.update(Action::AgentExited { task: ONE }.sent_by(Origin::System));
-        assert_eq!((m.put_away(1), m.rail()), (false, vec![RailItem::Task { id: 1 }]));
+        assert_eq!((m.put_away(1), rail(&m)), (false, vec![RailItem::Task { id: 1 }]));
         assert_eq!(m.finish(&ONE), Some(Buttons { done: true, snooze: false }), "no agent: nothing to wait on");
         assert_eq!(m.update(Action::TaskAwait { id: 1, until: None }), []);
     }
@@ -1151,7 +1161,7 @@ mod tests {
         assert_eq!((front(&m), m.drawer_collapsed(), m.put_away(3)), (Some(1), true, true));
         m.update(Action::TaskDone { id: 1 });
         assert_eq!(front(&m), Some(2));
-        let ids: Vec<RailItem> = m.rail();
+        let ids: Vec<RailItem> = rail(&m);
         assert_eq!(ids, [RailItem::Task { id: 2 }]);
     }
 
@@ -1176,7 +1186,7 @@ mod tests {
         let mut m = idle();
         m.update(Action::TaskDone { id: 1 });
         m.update(Action::TaskSetState { id: 1, state: State::NeedsYou }.sent_by(Origin::System));
-        assert_eq!((m.put_away(1), m.rail()), (false, vec![RailItem::Task { id: 1 }]));
+        assert_eq!((m.put_away(1), rail(&m)), (false, vec![RailItem::Task { id: 1 }]));
     }
 
     const ROOT: &str = "/home/.ottospace/worktrees";
@@ -1273,7 +1283,7 @@ mod tests {
     }
 
     /// Done on the one task of the workspace made for it: the workspace leaves the row and
-    /// Workspaces, the neighbour on show. Undo brings it back, on show, the drawer on its task.
+    /// Workspaces, the neighbour on show. Undo brings it back, on show, its conversation in its pane.
     #[test]
     fn done_on_the_one_task_of_its_own_workspace_takes_the_workspace_off_the_row() {
         let mut m = in_its_worktree();
@@ -1287,7 +1297,7 @@ mod tests {
         m.update(Action::DoneUndo);
         assert_eq!((on_row(&m), m.space() == &of, m.front(&of)), (true, true, Some(1)));
         assert_eq!(m.workbooks.bound_to(1), book, "back in Workspaces");
-        assert!(!m.drawer_collapsed());
+        assert!(m.talk.as_ref().is_some_and(|talk| talk.open) && m.talk_pane(&ONE).is_some(), "its pane on show");
         // Its time up, the task opened again from Tasks: the workspace is back too.
         m.update(Action::TaskDone { id: 1 });
         m.update(Action::Tick { now: m.now + DONE_MS }.sent_by(Origin::System));
@@ -1661,7 +1671,8 @@ mod tests {
         assert!(m.worktree_done(WORKTREE));
         assert!(!m.worktree_done("/code/app"), "the repository's own folder");
         m.update(Action::Split { axis: crate::Axis::Right, kind: crate::model::Kind::Terminal });
-        let pane = m.panes.last().map(|p| p.id).unwrap_or_default();
+        let terminal = m.panes.iter().rev().find(|p| p.kind == crate::model::Kind::Terminal);
+        let pane = terminal.map(|p| p.id).unwrap_or_default();
         let terminals =
             vec![crate::model::TerminalInfo { pane, cwd: Some(WORKTREE.into()), program: None, shell: None }];
         m.update(Action::SetTerminals { terminals, home: None }.sent_by(Origin::System));
@@ -1744,7 +1755,7 @@ mod tests {
         let resumes = effects.iter().any(|e| matches!(e, Effect::ReadSession { .. }));
         assert!(resumes, "{effects:?}");
         assert_eq!(
-            (state(&m, 1), m.put_away(1), m.rail()),
+            (state(&m, 1), m.put_away(1), rail(&m)),
             (Some(State::NeedsYou), false, vec![RailItem::Task { id: 1 }])
         );
     }
@@ -2185,7 +2196,8 @@ mod tests {
         assert!(m.confirm.is_none());
         // A terminal's shell went into it.
         let mut m = asked();
-        let pane = m.panes.last().map(|p| p.id).unwrap_or_default();
+        let terminal = m.panes.iter().rev().find(|p| p.kind == crate::model::Kind::Terminal);
+        let pane = terminal.map(|p| p.id).unwrap_or_default();
         let terminals =
             vec![crate::model::TerminalInfo { pane, cwd: Some(WORKTREE.into()), program: None, shell: None }];
         m.update(Action::SetTerminals { terminals, home: None }.sent_by(Origin::System));

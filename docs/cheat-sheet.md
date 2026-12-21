@@ -50,15 +50,14 @@ ottospace            # opens on the Repos list
 | Go to a workspace, checkout, task or file | ⌘P then ⌫ (at once from Home): type part of its name, ↵ goes there. Tab or `/` lists its files; ↵ opens one. `>` for commands |
 | Edit the settings | ⌘, (Open Settings): `settings.json` in your editor, in a tab of its own |
 | See what an app exposes to accessibility | Focus its pane, ⌘⇧P, "inspector": its tree in a panel on the right, counted by role. Click a row to outline it |
-| Switch tab (of the task on show) | ⌘1 … ⌘9 · ⌘⇧] ⌘⇧[ · ⌃Tab |
-| Switch task or workspace | ⌘P, or its row in Tasks. With `pane_tabs` off, the top row: ⌘⌃1 … ⌘⌃9 · ⌘⌃] ⌘⌃[ |
+| Switch tab (of the focused pane) | ⌘1 … ⌘9 · ⌘⇧] ⌘⇧[ · ⌃Tab |
+| Switch task or workspace | ⌘P, or its row in Tasks |
 | Go to Welcome (the home screen, off the top row) | Go to Welcome in the palette |
 | Back to the workspace you were on (a new task's or bug report's opened) | ⌃-, or ‹ on the top row; ⌃⇧- forward again. Right-click ‹ (or hold it) for the last 10 |
-| Tabs in panes (on by default; `"features": { "pane_tabs": false }` for the drawer) | A task's conversation and the inspector are panes, each pane with tabs of its own; the top row heads the workspace: repository › worktree, its title, pull request. Tools sit at the foot of the left rail. Where this sheet says the drawer, read the conversation's pane |
+| Tabs in panes | A task's conversation and the inspector are panes, each pane with tabs of its own; the top row heads the workspace: repository › worktree, its title, pull request. Tools sit at the foot of the left rail. Where this sheet says the drawer, read the conversation's pane |
 | Conversation as a page (web build) | A native conversation is drawn by a page of ottospace's own: transcript, header, composer, permission and question cards, the model menu; and the new-task box, its where and who as one-click rows. The lite build draws it natively |
-| Switch what the drawer shows (`pane_tabs` off) | The rail at the drawer's right edge: the workspace's tasks by urgency and + on top, the transcript at the foot · ⌘⌥] ⌘⌥[ |
-| New workspace | + on the top row (`pane_tabs` off); with it, ⌘T on Welcome |
-| Hide the task on show (a workspace: close it) | ⌘⌃W, or (`pane_tabs` off) its × on the top row. A task's row in Tasks, or go-to (⌘P), opens it again |
+| New workspace | ⌘T on Welcome |
+| Hide the task on show (a workspace: close it) | ⌘⌃W. A task's row in Tasks, or go-to (⌘P), opens it again |
 | Close the tab and its panes | ⌘⇧W |
 | Rename a tab | Right click it ▸ Rename, or double-click its title, or ⌘⇧P ▸ Rename Tab: type, ↵. Empty gives the automatic name back |
 | Every tab of the workspace at once, as tiles | ⌘⇧\; arrows or H J K L select, ↵ or a click goes in, Esc or ⌘⇧\\ back |
@@ -130,7 +129,7 @@ workspace; tabs of nothing (a dismissed task's, a client's) go to the workspace 
 
 | I want to | Do |
 |---|---|
-| Make a new, empty one | + on the top row (`pane_tabs` off; with it, ⌘T on Welcome): "Workspace 2", one empty tab, selected. It never takes the tab on show |
+| Make a new, empty one | ⌘T on Welcome: "Workspace 2", one empty tab, selected. It never takes the tab on show |
 | Reorder | Drag its space on the top row: the order is kept. A task's tab of no workspace drags anywhere and keeps its place. Esc puts it back |
 | Close it | Its ×, ⌘⌃W, or close its last tab: off the list; Undo on a toast for six seconds. A terminal in it runs a program: asked first |
 | Go to it | Go-to (⌘P, then ⌫ in a checkout), its name, ↵ |
@@ -180,7 +179,7 @@ Key Counts forgets it.
 | Take the agent's likely answer (`summarize.suggested_reply`, with `task_summaries`; on by default) | Once its brief lands, in the empty composer: ⇥ takes the ghost text; when the agent offered choices, ⌥1–3 or a click on a chip takes one. Never sent: edit it, ↵ sends. Typing hides it |
 | Finish a task's conversation | ✓ Done in its header (or ⌘↵ in it while the agent idles): done, its agent stopped (mid-turn too), off the rail; Undo on a toast for 6 s, or New task here ⌘N. Its own worktree (made by the box) is removed unless dirty or in use; the branch stays. Hover Done to see which worktree and whether it goes. The composer's Stop stops only the turn |
 | Keep it working, come back later | Snooze in its header while its agent runs: off the rail, the agent goes on; under Later in Tasks (`when it needs you`, mid-turn too); back on the rail at the next thing that needs you (its turn ends, it asks, it exits). Its menu also snoozes for 1 hour, 3 hours or until tomorrow 09:00: back at that time alone. Opening its row keeps it snoozed |
-| Switch between running agents | Click its task on the top row, or ⌘⌃1 … ⌘⌃9 |
+| Switch between running agents | Its row in Tasks, or ⌘P |
 | See a task's tabs | Click its row, or ⌘J for the next that needs you: its space |
 | Let tasks see an app pane | Every app pane is at See and act for every task by default (`agent_mode` setting). The robot in the pane's header, or ⌘⌃V, changes one pane: Off, See, See and act (presses controls, sets text fields). Every read is a row in the reading task's chat |
 | Keep a web profile from agents | `web_profiles` in the settings: per profile, the most agents get (`agents`: `off`, `see`, `act`), `devtools`, `reach` (where agents may send its pages: `public`, `local` the default, `network`) and `about` (your words on its logins). `off` hides the profile from agents |

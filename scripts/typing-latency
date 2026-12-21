@@ -318,7 +318,7 @@ def main():
             env["OTTOSPACE_REDUCE_MOTION"] = "1"
         if args.lattice:
             env["OTTOSPACE_CITY_NO_GPU"] = "1"
-        flags = ["agents", "web_panes", "web_conversation", "pane_tabs", "code_city", "city_behind", "city_live_layer"]
+        flags = ["agents", "web_panes", "web_conversation", "code_city", "city_behind", "city_live_layer"]
         if stress in ("repos", "changes"):
             env.update(GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1")
         if args.native_editing:

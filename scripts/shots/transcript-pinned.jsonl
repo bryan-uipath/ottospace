@@ -1,4 +1,4 @@
-# The transcript over the left rail (`pane_tabs`), pinned beside the panes as a section is, open
+# The transcript over the left rail, pinned beside the panes as a section is, open
 # after a click on a pane; a finished one open read-only, its file a click from a viewer. Made-up
 # file and lines (transcript-idle's fixture).
 {"env":{"OTTOSPACE_LISTEN_FIXTURE":"{REPO}/scripts/shots/transcript-idle/fixture.jsonl","OTTOSPACE_LISTEN_APPS":"{REPO}/scripts/shots/transcript-idle/apps.json"}}

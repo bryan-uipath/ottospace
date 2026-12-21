@@ -13,7 +13,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::{fs, thread};
 
 use ottospace_core::ax::{Frame, Node};
-use ottospace_core::features::{Feature, Features};
+
 use ottospace_core::model::Owner;
 use ottospace_core::model::desktop::Region;
 use ottospace_core::tasks::{Heading, State, TaskId};
@@ -110,9 +110,9 @@ pub enum Request {
         #[serde(default)]
         new_tab: bool,
     },
-    /// A new tab of Workspace, selected.
+    /// As `PaneTabNew`; from Home, a tab of the workspace selected last.
     NewTab,
-    /// With `pane_tabs`: a new, empty tab in the focused pane, shown; what it showed is kept behind it.
+    /// A new, empty tab in the focused pane, shown; what it showed is kept behind it.
     PaneTabNew,
     /// Selects a tab by its index in `state.tabs`, and with it its space (a hidden one comes back).
     SelectTab {
@@ -250,7 +250,7 @@ pub enum Request {
     /// names a regular file; the viewer reloads it when it changes. Nothing is ever written.
     /// `line` (from 1), to `last` if given: those lines marked and in view; a viewer of the file
     /// in that tab goes there instead of a new one. With a task's pass: in its workspace, never
-    /// switched to (`Model::owner_place`); `beside` then a pane of it. `tab` (`pane_tabs`): a pane
+    /// switched to (`Model::owner_place`); `beside` then a pane of it. `tab`: a pane
     /// tab in `beside`'s place, else in a file's or page's there; none, a split.
     OpenFile {
         path: String,
@@ -1321,16 +1321,6 @@ pub fn test_refusal(request: &Request, e2e: bool) -> Option<&'static str> {
     }
 }
 
-/// Why a request of a feature that is off is refused: `feature off: <name>`. Off, a feature has
-/// no request of its own; what only reads the state answers with its part empty.
-pub fn feature_refusal(request: &Request, features: &Features) -> Option<&'static str> {
-    let feature = match request {
-        Request::PaneTabNew => Feature::PaneTabs,
-        _ => return None,
-    };
-    (!features.on(feature)).then(|| feature.off())
-}
-
 /// Pane kinds a client may create. App panes come from `open_app`.
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -1654,24 +1644,6 @@ mod tests {
         ];
         for line in ordinary {
             assert_eq!(test_refusal(&parse(line), false), None);
-        }
-        // A request of a feature that is off answers so; on, it is not refused here.
-        let off = Features::default().with(Feature::PaneTabs, false);
-        let tab = parse(r#"{"cmd":"pane_tab_new"}"#);
-        assert_eq!(feature_refusal(&tab, &off), Some("feature off: pane_tabs"));
-        assert_eq!(feature_refusal(&tab, &Features::all()), None);
-        let always = [
-            r#"{"cmd":"marks"}"#,
-            r#"{"cmd":"section","section":"marks"}"#,
-            r#"{"cmd":"section","section":"projects"}"#,
-            r#"{"cmd":"week_focus"}"#,
-            r#"{"cmd":"decision","id":1}"#,
-        ];
-        for line in [r#"{"cmd":"section","section":"repos"}"#, r#"{"cmd":"picker"}"#, r#"{"cmd":"state"}"#]
-            .into_iter()
-            .chain(always)
-        {
-            assert_eq!(feature_refusal(&parse(line), &off), None, "{line}");
         }
         // Nor a directory for the Repos list: it is written to the user's settings.
         let add = parse(r#"{"cmd":"repo_add","path":"/tmp/app"}"#);

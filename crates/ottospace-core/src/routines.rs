@@ -1660,7 +1660,9 @@ mod tests {
             owner: None,
             tab: false,
         });
-        let viewer = m.focused;
+        // Its conversation keeps the keyboard: the viewer opens beside it.
+        let viewer =
+            m.panes.iter().find(|pane| matches!(pane.kind, crate::model::Kind::File { .. })).map(|pane| pane.id);
         m.update(Action::Split { axis: crate::layout::Axis::Down, kind: crate::model::Kind::Terminal });
         assert_ne!(m.focused, viewer);
         assert!(!m.update(ask.clone()).iter().any(|e| matches!(e, Effect::OpenReport { .. })));

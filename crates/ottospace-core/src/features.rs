@@ -29,7 +29,6 @@ impl Stage {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Feature {
-    PaneTabs,
     SideQuestions,
     Whisper,
     Remote,
@@ -47,8 +46,7 @@ pub enum Feature {
 }
 
 /// Every flag, in the order the docs and the palette list them.
-pub const ALL: [Feature; 15] = [
-    Feature::PaneTabs,
+pub const ALL: [Feature; 14] = [
     Feature::SideQuestions,
     Feature::Whisper,
     Feature::Remote,
@@ -106,6 +104,7 @@ pub const RETIRED: &[&str] = &[
     "task_names",
     "task_summaries",
     "suggested_reply",
+    "pane_tabs",
 ];
 
 /// Flags of removed features: a setting of one is ignored, never said. e.g. `apps_section`.
@@ -121,7 +120,6 @@ impl Feature {
     /// Its key under `features` in `settings.json`.
     pub fn name(self) -> &'static str {
         match self {
-            Feature::PaneTabs => "pane_tabs",
             Feature::SideQuestions => "side_questions",
             Feature::Whisper => "whisper",
             Feature::Remote => "remote",
@@ -155,7 +153,6 @@ impl Feature {
             | Feature::GhostCursor
             | Feature::ChangeDots
             | Feature::WarmTarget => Stage::Experimental,
-            Feature::PaneTabs => Stage::Preview,
         }
     }
 
@@ -167,7 +164,6 @@ impl Feature {
     /// Its name as the palette shows it, e.g. "Whisper speech to text" for `whisper`.
     pub fn title(self) -> &'static str {
         match self {
-            Feature::PaneTabs => "Tabs in panes",
             Feature::SideQuestions => "Side questions (btw)",
             Feature::Whisper => "Whisper speech to text",
             Feature::Remote => "Remote devices (dev transport)",
@@ -193,9 +189,6 @@ impl Feature {
     /// What it does, after its title: no name, no key.
     pub fn description(self) -> &'static str {
         match self {
-            Feature::PaneTabs => {
-                "Each pane holds tabs of its own, one shown at a time: the new-tab key opens one in the focused pane, the tab keys step through its tabs"
-            }
             Feature::SideQuestions => {
                 "In a Claude Code conversation, \"btw\" at the composer's foot opens a column beside it: a side question to the running agent, answered from its context without entering the conversation; \"Use as my answer\" fills the card's Other… or the composer, unsent"
             }
@@ -248,7 +241,6 @@ impl Feature {
     /// What a socket request of a feature that is off answers.
     pub fn off(self) -> &'static str {
         match self {
-            Feature::PaneTabs => "feature off: pane_tabs",
             Feature::SideQuestions => "feature off: side_questions",
             Feature::Whisper => "feature off: whisper",
             Feature::Remote => "feature off: remote",
@@ -408,12 +400,10 @@ mod tests {
             Features::from_settings(&set(&[("whisper", true)])),
             Features::default().with(Feature::Whisper, true)
         );
-        assert_eq!(Features::from_settings(&set(&[("pane_tabs", false)])).0, Vec::<Feature>::new());
         assert_eq!(
-            Features::all().with(Feature::PaneTabs, false),
+            Features::all().with(Feature::Whisper, false),
             Features(vec![
                 Feature::SideQuestions,
-                Feature::Whisper,
                 Feature::Remote,
                 Feature::DesktopTools,
                 Feature::Awake,
@@ -430,7 +420,6 @@ mod tests {
         );
         assert_eq!(
             Features::default()
-                .with(Feature::PaneTabs, true)
                 .with(Feature::SideQuestions, true)
                 .with(Feature::Whisper, true)
                 .with(Feature::Remote, true)
@@ -447,7 +436,7 @@ mod tests {
                 .with(Feature::WarmTarget, true),
             Features::all()
         );
-        let list = " warm_target,change_dots,ghost_cursor,workers,editor,web_devtools,native_editing,ask,cookie_import,awake,desktop_tools,remote,whisper,side_questions,pane_tabs ";
+        let list = " warm_target,change_dots,ghost_cursor,workers,editor,web_devtools,native_editing,ask,cookie_import,awake,desktop_tools,remote,whisper,side_questions ";
         assert_eq!(Features::parse_list(list).unwrap(), Features::all());
         assert_eq!(Features::parse_list("").unwrap(), Features(Vec::new()));
         assert_eq!(Features::parse_list("code_city,place_box,whisper").unwrap(), Features(vec![Feature::Whisper]));
@@ -485,7 +474,6 @@ mod tests {
             assert_eq!(
                 names,
                 [
-                    ("pane_tabs", true),
                     ("side_questions", false),
                     ("whisper", false),
                     ("remote", false),
@@ -524,7 +512,7 @@ mod tests {
         assert_eq!(wrong("whisper", &yes), None);
         assert_eq!(
             wrong("bookmarks", &yes).unwrap(),
-            "\"bookmarks\" is not a feature: the features are pane_tabs, side_questions, whisper, remote, desktop_tools, awake, cookie_import, ask, native_editing, web_devtools, editor, workers, ghost_cursor, change_dots, warm_target"
+            "\"bookmarks\" is not a feature: the features are side_questions, whisper, remote, desktop_tools, awake, cookie_import, ask, native_editing, web_devtools, editor, workers, ghost_cursor, change_dots, warm_target"
         );
         assert_eq!(wrong("whisper", &serde_json::json!("on")).unwrap(), "\"whisper\" must be true or false");
         assert!(retired("tabs", &["tabs"]).unwrap().contains("stable now") && retired("routines", RETIRED).is_some());

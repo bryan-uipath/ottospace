@@ -4436,10 +4436,7 @@ fn check(m: &Model) -> Result<(), String> {
     let reference = m.key_reference(|_| true);
     let keys =
         reference.groups.iter().flat_map(|(_, lines)| lines).filter(|l| matches!(l, crate::key_use::Line::Key { .. }));
-    ensure!(
-        keys.count() + reference.known.len() == crate::key_use::ALL.iter().filter(|b| m.binding_on(**b)).count(),
-        "the key reference: {reference:?}"
-    );
+    ensure!(keys.count() + reference.known.len() == crate::key_use::ALL.len(), "the key reference: {reference:?}");
     // Projects is open, or has the rail's keyboard, only while a folder is set; each listed once,
     // those the user placed first.
     let projects_shown =
@@ -4594,7 +4591,6 @@ fn check(m: &Model) -> Result<(), String> {
     if let Some(lost) = m.listen.lost {
         ensure!(m.pane(lost).is_some() && m.listen.on.is_none(), "a lost mark on {lost} with {:?}", m.listen.on);
     }
-    ensure!(!m.listen_shown() || !m.listen_hidden(), "the transcript over what has the keyboard in the drawer");
     // Tabs, their trees and the panes.
     ensure!(!m.tabs.is_empty(), "no tabs");
     ensure!(m.active < m.tabs.len(), "tab {} is on show, of {}", m.active, m.tabs.len());
@@ -4705,23 +4701,19 @@ fn check(m: &Model) -> Result<(), String> {
             _ => None,
         })
         .collect();
-    let open = m.inspector.as_ref().map(|i| i.pane).filter(|_| m.features.on(crate::features::Feature::PaneTabs));
+    let open = m.inspector.as_ref().map(|i| i.pane);
     ensure!(
         inspecting.iter().all(|of| Some(*of) == open) && inspecting.len() <= 1,
         "inspector panes {inspecting:?}, open {open:?}"
     );
-    if m.features.on(crate::features::Feature::PaneTabs) {
-        let spaces = m.spaces.iter().filter(|space| space.of != Owner::Home);
-        let more = spaces.map(|space| (space.of.clone(), m.space_tabs(&space.of).len())).find(|(_, n)| *n > 1);
-        ensure!(more.is_none(), "with tabs in panes, a space has more than one tab: {more:?}");
-        // And the conversation open has its pane in the tab on show, once no picture is annotated.
-        let annotating = m.annotated().is_some();
-        let open = m
-            .talk
-            .as_ref()
-            .filter(|talk| talk.open && !annotating && !matches!(m.space(), Owner::Home | Owner::Decisions));
-        ensure!(open.is_none_or(|talk| m.talk_pane(&talk.task).is_some()), "the open {open:?} has no pane");
-    }
+    let spaces = m.spaces.iter().filter(|space| space.of != Owner::Home);
+    let more = spaces.map(|space| (space.of.clone(), m.space_tabs(&space.of).len())).find(|(_, n)| *n > 1);
+    ensure!(more.is_none(), "a space has more than one tab: {more:?}");
+    // And the conversation open has its pane in the tab on show, once no picture is annotated.
+    let annotating = m.annotated().is_some();
+    let open =
+        m.talk.as_ref().filter(|talk| talk.open && !annotating && !matches!(m.space(), Owner::Home | Owner::Decisions));
+    ensure!(open.is_none_or(|talk| m.talk_pane(&talk.task).is_some()), "the open {open:?} has no pane");
     let mut ids: Vec<PaneId> = m.panes.iter().map(|p| p.id).collect();
     ensure!(unique(&ids), "two panes share an id: {ids:?}");
     ensure!(ids.iter().all(|id| (1..=m.next_id).contains(id)), "a pane's id is past the last one given: {ids:?}");
@@ -4796,10 +4788,6 @@ fn check(m: &Model) -> Result<(), String> {
         let selected = inspector.selected.as_ref();
         ensure!(selected.is_none() || inspector.selected_node().is_some(), "the inspector selects {selected:?}");
         ensure!(!(inspector.filtering && m.live.is_some()), "the inspector's filter has the keyboard over a live app");
-        // In the drawer it covers it: nothing there has the keyboard. In its pane (`pane_tabs`) it covers none.
-        let covered = !m.tools_left()
-            && (m.talk.as_ref().is_some_and(|talk| talk.keys) || m.capture.as_ref().is_some_and(|draft| draft.typing));
-        ensure!(!covered, "the drawer under the inspector has the keyboard");
         for row in &rows {
             let shown = format!("{}{}", row.role, row.text);
             ensure!(shown.chars().all(|c| !c.is_control() && c != '\u{202e}'), "a row shows {shown:?}");
@@ -5559,7 +5547,7 @@ fn check_viewers(m: &Model) -> Result<(), String> {
 }
 
 /// Each tab that holds a pane, by id, with its panes: where every pane is.
-/// Panes and tabs' panes, as sets, with the conversations of `m` left out (`pane_tabs`): a task's
+/// Panes and tabs' panes, as sets, with the conversations of `m` left out: a task's
 /// start shows its conversation in a pane (an empty one it fills, or a tab over the focused one).
 type PanesHeld = (Vec<Pane>, Vec<(u32, Vec<PaneId>)>);
 fn but_talks(m: &Model, (panes, tabs): &PanesHeld) -> PanesHeld {
@@ -5737,29 +5725,9 @@ fn check_zones(m: &Model) -> Result<(), String> {
     if let Some(crate::model::zones::RailFocus::Right(item)) = m.rail_focus {
         ensure!(m.rail().contains(&item), "the keyboard on {item:?}, not on the rail");
     }
-    // The drawer's rail: this workspace's tasks by urgency, each once, then (below the divider)
-    // the transcript, there whenever it can be had; the transcript selected while it is shown.
-    let rail = m.rail();
-    let task = |item: &RailItem| match item {
-        RailItem::Task { id } => Some(*id),
-        RailItem::Transcript => None,
-    };
-    let tasks: Vec<TaskId> = rail.iter().filter_map(task).collect();
-    let transcript = rail.iter().position(|item| *item == RailItem::Transcript);
-    let placed = transcript.is_none_or(|at| at + 1 == rail.len());
-    ensure!(placed && transcript.is_some() == (m.listen_item() && !m.tools_left()), "the transcript on {rail:?}");
-    // Tabs in panes: no right rail; over the left one, a section or the transcript.
-    ensure!(!m.tools_left() || rail.is_empty(), "with tabs in panes, a right rail {rail:?}");
-    // The transcript is the left rail's with tabs in panes, the drawer's without: never the other's.
-    ensure!(!(m.tools_left() && m.listen.shown), "the drawer's transcript with tabs in panes");
-    ensure!(m.tools_left() || !m.transcript_left(), "the transcript over the left rail without tabs in panes");
-    let sections = rail.windows(2).all(|two| two[0].section() <= two[1].section());
-    ensure!(sections, "the rail's sections out of order: {rail:?}");
-    let ordered = tasks.windows(2).all(|two| m.urgency(two[0]) <= m.urgency(two[1]));
-    ensure!(unique(&tasks) && ordered, "the rail's tasks out of order: {tasks:?}");
-    if m.listen_shown() && !m.tools_left() {
-        ensure!(m.rail_selected() == Some(RailItem::Transcript), "the transcript shown, the rail on {rail:?}");
-    }
+    // No right rail; over the left one, a section or the transcript: never the drawer's.
+    ensure!(m.rail().is_empty(), "a right rail {:?}", m.rail());
+    ensure!(!m.listen.shown, "the drawer's transcript");
     Ok(())
 }
 
@@ -6380,10 +6348,7 @@ impl Run {
         let rail_shown = m.rail_shown().filter(|_| m.waits_for(&action, origin).is_none() && !over);
         let (sidebar_was, collapsed_was, pinned_was) = (m.sidebar().is_some(), m.drawer_collapsed(), m.sidebar_pinned);
         let section_was = m.sidebar();
-        let (transcript_was, listened_was) = (m.transcript_left(), m.listen_shown());
-        let paned_was = m.paned_talk();
-        let (pane_tabs_was, folded_was) = (m.features.on(crate::features::Feature::PaneTabs), m.folded);
-        let tabs_were = m.tools_left();
+        let transcript_was = m.transcript_left();
         let decisions_before = m.decisions.is_some();
         let zoom_before = m.zoom.clone();
         let made = |m: &Model| {
@@ -6497,24 +6462,16 @@ impl Run {
                 sidebar_was || restored || m.sidebar().is_none(),
                 "{action:?} from {origin:?} opened the sidebar overlay"
             );
-            // Tabs in panes turned off: the welcome, which had no drawer, is in it again (seed 1421), and
-            // so is the transcript off the left rail (seed 1981).
-            let undrawn = tabs_were && !m.tools_left() && (m.welcome_shown() || m.listen_shown());
-            let opened = collapsed_was && !m.drawer_collapsed() && !m.unpaned(paned_was.as_ref()) && !undrawn;
+            let opened = collapsed_was && !m.drawer_collapsed();
             ensure!(!opened, "{action:?} from {origin:?} opened the drawer overlay");
         }
         // Pinned, no client or timer moves the panes by opening or closing the sidebar, a section or
         // the transcript (swapping one for another moves none); a restore may, and a section gone
-        // (its flag off, no feed) closes it, as tabs in panes turned on or off moves the transcript
-        // between the drawer and the left rail.
+        // (its flag off, no feed) closes it.
         let gone = section_was.is_some_and(|section| !m.sections().contains(&section));
         let open_was = sidebar_was || transcript_was;
         if origin != Origin::User && !m.restores_pinned(&action) && pinned_was && m.sidebar_pinned && !gone {
-            ensure!(
-                open_was == m.on_left.is_some()
-                    || (listened_was && tabs_were != m.tools_left() && transcript_was != m.transcript_left()),
-                "{action:?} from {origin:?} opened or closed the pinned sidebar"
-            );
+            ensure!(open_was == m.on_left.is_some(), "{action:?} from {origin:?} opened or closed the pinned sidebar");
         }
         // The overview is a view: its steps add, close and move no tab or pane. Only the user opens
         // it, and leaving it lands on a tab that exists: the one it opened on, or the one chosen.
@@ -6955,27 +6912,12 @@ impl Run {
         // Only the user changes what the drawer's rail has selected: after another's step in the
         // same space, an item still on the rail stays selected, unless a new-task box or the
         // editor took the drawer from the transcript.
-        // Nor tabs in panes off moving the keyed conversation into the drawer: it hides the transcript.
-        let keyed_unpaned = m.unpaned(paned_was.as_ref()) && m.talk.as_ref().is_some_and(|talk| talk.keys);
-        // Nor the transcript shown over the left rail as tabs in panes go off: it would open the
-        // drawer by the way, so it folds, kept to open again (seed 1622).
-        let transcript = Some(crate::model::rail::Folded::Transcript);
-        let unleft = pane_tabs_was
-            && !m.features.on(crate::features::Feature::PaneTabs)
-            && folded_was != transcript
-            && m.folded == transcript;
-        // Nor the transcript over the left rail moved into the drawer as tabs in panes go off: shown
-        // there, it is the drawer's selection (it was no rail item's before).
-        let moved_in = transcript_was && !m.features.on(crate::features::Feature::PaneTabs) && m.listen.shown;
         if let (of, Some(item)) = &rail_before
             && origin != Origin::User
             && m.space() == of
             && m.rail().contains(item)
             && m.compose.is_none()
             && m.editing.is_none()
-            && !keyed_unpaned
-            && !unleft
-            && !moved_in
         {
             ensure!(m.rail_selected() == Some(*item), "{origin:?}'s {action:?} moved the rail from {item:?}");
         }
@@ -7700,11 +7642,7 @@ impl Run {
                 | Action::NewEmptyTab
                 | Action::PickerChoose { .. }
         );
-        let pane_tabs = m.features.on(crate::features::Feature::PaneTabs);
-        ensure!(
-            !(undrafted && pane_tabs && m.bar_draft().is_some()),
-            "{origin:?}'s {action:?} put a draft in the drawer"
-        );
+        ensure!(!(undrafted && m.bar_draft().is_some()), "{origin:?}'s {action:?} put a draft in the drawer");
         for pane in m.panes.iter().filter(|p| unnamed && p.kind == Kind::Terminal) {
             if kinds_before.iter().any(|(id, kind)| *id == pane.id && *kind == Kind::Terminal) {
                 continue;
@@ -9211,7 +9149,7 @@ fn mark(of: MarkOf, key: char, uid: &str) -> Action {
 
 const BASES: &[(&str, Setup)] = &[
     ("empty", &[]),
-    // Two tabs, nested splits, an app pane.
+    // Nested splits, a pane of two tabs, an app pane.
     (
         "splits",
         &[
@@ -9303,14 +9241,15 @@ const BASES: &[(&str, Setup)] = &[
             |_| Action::Open { kind: app(1), axis: Axis::Right, beside: None },
             |_| Action::Split { axis: Axis::Right, kind: Kind::Terminal },
             |_| Action::Open { kind: slack(2), axis: Axis::Down, beside: Some(1) },
-            |_| Action::PaneWants { pane: 1, content: [400., 600.], outer: [406., 638.], window: [520., 600.] },
             |_| Action::NewTab,
             |_| Action::Open { kind: app(3), axis: Axis::Right, beside: None },
             |_| Action::SelectTab { index: 0 },
+            // Last: a change of the layout asks for a fresh measure.
+            |_| Action::PaneWants { pane: 1, content: [400., 600.], outer: [406., 638.], window: [520., 600.] },
         ],
     ),
-    // Marks of a terminal, an app and two tabs: one tab closed and built again with a pane
-    // that waits for its window, one mark just removed.
+    // Marks of a terminal, an app and a tab: the tab closed and built again with a pane that
+    // waits for its window, one mark just removed.
     (
         "marks",
         &[
@@ -9319,12 +9258,9 @@ const BASES: &[(&str, Setup)] = &[
             |_| Action::Open { kind: slack(7), axis: Axis::Right, beside: None },
             |_| mark(MarkOf::Pane(None), 'b', "u2"),
             |_| mark(MarkOf::Tab(None), 'c', "u3"),
-            |_| Action::NewTab,
-            // The box its empty tab opened put aside.
-            |_| Action::ComposeEscape,
             |_| terminal(),
-            |_| mark(MarkOf::Tab(None), 'd', "u4"),
-            |_| Action::CloseTab { index: Some(0) },
+            |_| mark(MarkOf::Pane(None), 'd', "u4"),
+            |_| Action::CloseTab { index: None },
             |_| Action::MarkGo { mark: MarkRef::Key('c'), axis: Axis::Right },
             |_| Action::MarksChecked { missing: vec![Need::Dir("/gone".into())] },
             |_| Action::MarkRemove { mark: MarkRef::Key('d') },
@@ -10185,7 +10121,8 @@ fn every_start_is_in_its_mode() {
         run.m
     };
     let (splits, tasks, hosted, marks) = (model(1), model(2), model(3), model(4));
-    assert_eq!((splits.tabs.len(), splits.panes.len()), (3, 6));
+    // One layout a space: Home's tab and the workspace's, its new tab one in a pane.
+    assert_eq!((splits.tabs.len(), splits.panes.len()), (2, 7));
     // In normal mode: Esc closed the Tasks section the base opened (an overlay).
     assert_eq!((tasks.tasks.list.len(), tasks.sessions_bar().count, tasks.sidebar()), (3, 2, None));
     assert!(hosted.pane(1).is_some_and(|pane| pane.fit.is_some()));
@@ -10400,7 +10337,7 @@ fn talk_cycle_from_a_new_tab_focuses_a_pane_its_tab_holds() {
             .sent_by(Origin::System),
         Action::DecisionsOpen.into(),
         Action::OverlayDismiss.into(),
-        set_features(&["pane_tabs"]).sent_by(Origin::System),
+        set_features(&[]).sent_by(Origin::System),
         Action::NewEmptyTab.into(),
         Action::TalkCycle { delta: 1 }.into(),
     ])
@@ -10541,7 +10478,7 @@ fn cookie_import_opened_again_ends_the_old_import_first() {
 #[test]
 fn a_rail_click_on_a_conversation_in_its_pane_leaves_the_drawer_collapsed() {
     replay(&[
-        set_features(&["pane_tabs", "place_box"]).sent_by(Origin::User),
+        set_features(&["place_box"]).sent_by(Origin::User),
         Action::TaskFromLine { line: "a".into(), known: Known::default(), open: true, body: None, by: None }.into(),
         Action::RailSelect { item: RailItem::Task { id: 1 } }.into(),
     ])
@@ -10569,7 +10506,7 @@ fn the_cards_own_conversation_stays_when_decisions_comes_on_show() {
         Action::AgentStarted { task: Subject::Task(2), session: None, at: 1 }.sent_by(Origin::System),
         asks(2).sent_by(Origin::System),
         Action::DecisionsOpen.into(),
-        set_features(&["pane_tabs"]).sent_by(Origin::System),
+        set_features(&[]).sent_by(Origin::System),
         Action::SpaceSelect { index: 0 }.into(),
         Action::CloseTabAsked { index: Some(0), running: vec![running(2), running(3)] }.into(),
         Action::ZoomOut.into(),
@@ -10600,26 +10537,6 @@ fn a_pick_in_the_awake_menu_saves_it() {
         Action::RowMenuChoose { index: Some(2) }.into(),
     ])
     .unwrap();
-}
-
-/// `pane_tabs` turned off while the transcript showed over the left rail: the step folded the
-/// drawer it moved into, the rail's selection gone (seed 1981). It stays shown there, as a
-/// conversation leaving its pane does.
-#[test]
-fn pane_tabs_off_keeps_the_transcript_shown_in_the_drawer() {
-    let mut m = Model::default();
-    for action in [
-        Action::ListenFixture.sent_by(Origin::System),
-        Action::Open { kind: Kind::Terminal, axis: Axis::Down, beside: None }.into(),
-        set_features(&["pane_tabs"]).into(),
-        Action::ListenStart { source: crate::listen::Source::Pane(1), mic: false, id: "t2".into(), at: 1 }.into(),
-    ] {
-        m.update(action);
-    }
-    // Over the left rail it is no drawer's selection; in the drawer again, it is.
-    assert_eq!((m.transcript_left(), m.rail_selected()), (true, None));
-    m.update(set_features(&[]).sent_by(Origin::System));
-    assert_eq!((m.listen_shown(), m.drawer_collapsed(), m.rail_selected()), (true, false, Some(RailItem::Transcript)));
 }
 
 /// A routine's report page, marked: recorded as a terminal, so the mark stood for a pane of
@@ -10662,7 +10579,7 @@ fn a_conversation_pane_in_decisions_leaves_visual_modes_focus() {
         Action::DecisionsOpen.into(),
         Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.into(),
         Action::ToggleVisual.into(),
-        set_features(&["routines", "pane_tabs", "task_summaries", "suggested_reply"]).sent_by(Origin::System),
+        set_features(&["routines", "task_summaries", "suggested_reply"]).sent_by(Origin::System),
     ])
     .unwrap();
 }
@@ -10692,7 +10609,7 @@ fn a_conversation_pane_dropped_in_decisions_closes_its_emptied_space() {
         Action::AgentEvents { task: Subject::Task(2), events: vec![Said::TurnStarted, ask], at: 5 }
             .sent_by(Origin::System),
         Action::DecisionsOpen.into(),
-        set_features(&["routines", "task_names", "pane_tabs", "task_summaries", "changes"]).into(),
+        set_features(&["routines", "task_names", "task_summaries", "changes"]).into(),
         Action::TaskTalk { id: 1 }.into(),
         Action::RowSnooze { id: 1, until: 0 }.into(),
         Action::DropPane { source: 3, target: 2, zone: Zone::Left }.into(),
@@ -10749,12 +10666,11 @@ fn seed_825_a_slot_filled_before_its_pick_opens_stays_a_slot() {
 #[test]
 fn seed_296_a_conversations_pane_over_the_annotated_picture_ends_the_markup() {
     replay(&[
-        // After the restore, tabs in panes is off.
         restore_layout("{\"version\":1,\"selected\":0,\"tabs\":[{\"title\":\"Tab 1\",\"focused\":1,\"layout\":{\"leaf\":1},\"panes\":[{\"id\":1,\"kind\":{\"type\":\"terminal\"}}]}]}", "[]", "\"/code/app\"", false).sent_by(Origin::User),
         Action::TaskFromLine { line: "a".into(), known: Known::default(), open: true, body: None, by: None }.sent_by(Origin::User),
         Action::CaptureStart { pane: None, draft: "d".into(), word: "k3f9a2c41b7d".into(), facts: vec![], images: true }
             .sent_by(Origin::User),
-        set_features(&["pane_tabs"]).sent_by(Origin::System),
+        set_features(&[]).sent_by(Origin::System),
     ])
     .unwrap();
 }
@@ -10764,7 +10680,7 @@ fn seed_296_a_conversations_pane_over_the_annotated_picture_ends_the_markup() {
 #[test]
 fn seed_703_a_refused_step_leaves_the_drawer_as_it_was() {
     replay(&[
-        set_features(&["place_box", "pane_tabs"]).sent_by(Origin::User),
+        set_features(&["place_box"]).sent_by(Origin::User),
         Action::TaskAdd {
             title: "zoom".into(),
             priority: 200,
@@ -10829,7 +10745,7 @@ fn seed_265_a_gone_tasks_pane_emptied_is_seen_by_the_place_box() {
     };
     replay(&[
         Action::SetSessions { found: vec![found], day: 0 }.sent_by(Origin::System),
-        set_features(&["place_box", "pane_tabs"]).sent_by(Origin::User),
+        set_features(&["place_box"]).sent_by(Origin::User),
         Action::SessionAdopt { runner: "codex".into(), id: "s1".into() }.sent_by(Origin::User),
         restore_tasks("[]", 0).sent_by(Origin::User),
         Action::ReorderCancel.sent_by(Origin::Socket),
@@ -10846,7 +10762,7 @@ fn a_conversations_pane_stacked_over_a_terminal_in_visual_mode_ends_it() {
         Action::TaskTalk { id: 1 }.sent_by(Origin::User),
         Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
         Action::ToggleVisual.sent_by(Origin::User),
-        set_features(&["pane_tabs"]).sent_by(Origin::System),
+        set_features(&[]).sent_by(Origin::System),
     ])
     .unwrap();
 }
@@ -10854,7 +10770,7 @@ fn a_conversations_pane_stacked_over_a_terminal_in_visual_mode_ends_it() {
 /// Pane tabs turned on (decisions off) folded a live app pane's tab into the task's space, its
 /// conversation's pane in front: the app kept the keyboard off screen.
 #[test]
-fn seed_1_pane_tabs_on_parks_a_live_app_folded_away() {
+fn seed_1_parks_a_live_app_folded_away() {
     replay(&[
         Action::TaskAdd { title: "a".into(), priority: 2, state: State::Triaged, tab: None, assign: Assign::default() }
             .sent_by(Origin::User),
@@ -10889,112 +10805,17 @@ fn seed_1_pane_tabs_on_parks_a_live_app_folded_away() {
         }
         .sent_by(Origin::User),
         Action::Enter { pane: 2 }.sent_by(Origin::User),
-        set_features(&[
-            "code_city",
-            "city_goto",
-            "routines",
-            "place_box",
-            "task_names",
-            "pane_tabs",
-            "task_summaries",
-            "skills",
-        ])
-        .sent_by(Origin::User),
+        set_features(&["code_city", "city_goto", "routines", "place_box", "task_names", "task_summaries", "skills"])
+            .sent_by(Origin::User),
     ])
     .unwrap();
-}
-
-/// Pane tabs turned on while a capture was annotated: the conversation's pane was stacked over the
-/// picture's pane, hiding it. Now the pane waits for the annotation's end.
-#[test]
-fn seed_50_pane_tabs_on_keeps_the_annotated_pane_on_show() {
-    let capture = || Action::CaptureStart {
-        pane: None,
-        draft: "d1".into(),
-        word: "k3f9a2c41b7d".into(),
-        facts: vec![],
-        images: true,
-    };
-    let steps = [
-        Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign: Assign::default() }
-            .sent_by(Origin::User),
-        Action::TaskTalk { id: 1 }.sent_by(Origin::User),
-        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
-        capture().sent_by(Origin::User),
-        set_features(&["pane_tabs"]).sent_by(Origin::User),
-        capture().sent_by(Origin::User),
-        Action::AnnotateLeave { title: false }.sent_by(Origin::User),
-    ];
-    replay(&steps).unwrap();
-
-    let mut m = Model::default();
-    for sent in &steps[..5] {
-        m.update(sent.clone());
-    }
-    // The annotated pane stays focused and on show, and the capture key takes it again.
-    let shown = m.layout.as_ref().map(|layout| layout.leaves()).unwrap_or_default();
-    assert_eq!((m.focused, shown), (Some(1), vec![1]));
-    let effects = m.update(steps[5].clone());
-    assert!(effects.iter().any(|effect| matches!(effect, Effect::Snapshot { pane: 1, .. })), "{effects:?}");
-    // Annotation over, the conversation has its pane.
-    m.update(steps[6].clone());
-    assert!(m.talk_pane(&Subject::Task(1)).is_some());
-}
-
-/// Back to app ended an annotation the chat's pane waited for: the pane was stacked over the app
-/// and parked it, or filled the empty pane beside it and took the focus from the live app.
-#[test]
-fn seed_50_back_to_app_keeps_the_app_live() {
-    for beside in [false, true] {
-        let app = Kind::App { window: 1, title: "w1".into(), bundle: None, name: "app".into() };
-        let mut steps = vec![
-            Action::TaskAdd {
-                title: "b".into(),
-                priority: 1,
-                state: State::Triaged,
-                tab: None,
-                assign: Assign::default(),
-            }
-            .sent_by(Origin::User),
-            Action::TaskTalk { id: 1 }.sent_by(Origin::User),
-            // The box its empty space opened put aside.
-            Action::ComposeEscape.sent_by(Origin::User),
-            Action::Open { kind: app, axis: Axis::Right, beside: None }.sent_by(Origin::User),
-        ];
-        if beside {
-            steps.push(Action::Open { kind: Kind::Empty, axis: Axis::Right, beside: None }.sent_by(Origin::User));
-        }
-        steps.extend([
-            Action::Enter { pane: 1 }.sent_by(Origin::User),
-            Action::CaptureStart {
-                pane: None,
-                draft: "d1".into(),
-                word: "k3f9a2c41b7d".into(),
-                facts: vec![],
-                images: true,
-            }
-            .sent_by(Origin::User),
-            set_features(&["pane_tabs"]).sent_by(Origin::User),
-            Action::CaptureBack.sent_by(Origin::User),
-        ]);
-        replay(&steps).unwrap();
-
-        let mut m = Model::default();
-        for sent in &steps {
-            m.update(sent.clone());
-        }
-        let shown = m.layout.as_ref().map(|layout| layout.leaves()).unwrap_or_default();
-        assert!(shown.contains(&1), "beside {beside}: {shown:?}");
-        assert_eq!((m.live, m.focused), (Some(1), Some(1)), "beside {beside}");
-        assert!(m.talk_pane(&Subject::Task(1)).is_some(), "beside {beside}");
-    }
 }
 
 /// A client closed the pane of the chat the user typed in: it took the keys from the chat.
 #[test]
 fn seed_237_a_client_leaves_the_chats_pane_open() {
     replay(&[
-        set_features(&["pane_tabs"]).sent_by(Origin::System),
+        set_features(&[]).sent_by(Origin::System),
         Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
         Action::TaskFromLine { line: "deploy".into(), known: Known::default(), open: true, body: None, by: None }
             .sent_by(Origin::User),
@@ -11006,7 +10827,7 @@ fn seed_237_a_client_leaves_the_chats_pane_open() {
 /// Pane tabs turned on folded an empty tab on show behind the kept one, and the swap took the keys
 /// from the chat typed in.
 #[test]
-fn seed_242_pane_tabs_on_keeps_the_chats_keys() {
+fn seed_242_keeps_the_chats_keys() {
     let task = |title: &str, priority| Action::TaskAdd {
         title: title.into(),
         priority,
@@ -11021,7 +10842,7 @@ fn seed_242_pane_tabs_on_keeps_the_chats_keys() {
         Action::TalkStart.sent_by(Origin::User),
         Action::NewTab.sent_by(Origin::User),
         Action::TaskCard { id: 2, ticket: Some(2) }.sent_by(Origin::User),
-        set_features(&["pane_tabs"]).sent_by(Origin::System),
+        set_features(&[]).sent_by(Origin::System),
     ])
     .unwrap();
 }
@@ -13988,7 +13809,7 @@ fn seed_1559_closing_the_sidebar_overlay_back_to_the_chat_hides_the_transcript()
     .unwrap();
 }
 
-/// A file opened beside a pane's tab kept behind (`pane_tabs`): it went in no tree and its tab
+/// A file opened beside a pane's tab kept behind: it went in no tree and its tab
 /// focused a pane it did not hold. The tab is shown first.
 #[test]
 fn seed_13_a_file_opened_beside_a_tab_kept_behind_shows_that_tab_first() {
@@ -14082,7 +13903,7 @@ fn seed_398_a_tab_folded_into_view_lets_its_slot_offer() {
         Action::SlotGiveBack { pane: 2 }.sent_by(Origin::User),
         Action::NewTab.sent_by(Origin::Socket),
         slot_windows("{\"bundle\":null,\"name\":\"app\",\"running\":true,\"windows\":[{\"pid\":2,\"window\":2,\"title\":\"SLOTSEEN general\",\"identifier\":\"slotseen.other\",\"subrole\":\"AXStandardWindow\",\"frame\":{\"x\":2000.0,\"y\":0.0,\"w\":400.0,\"h\":300.0},\"sheet\":false},{\"pid\":0,\"window\":10,\"title\":\"SLOTSEEN general\",\"identifier\":\"slotseen.main\",\"subrole\":\"AXDialog\",\"frame\":{\"x\":0.0,\"y\":0.0,\"w\":800.0,\"h\":600.0},\"sheet\":true},{\"pid\":1,\"window\":2,\"title\":\"SLOTSEEN w1\",\"identifier\":\"slotseen.other\",\"subrole\":\"AXStandardWindow\",\"frame\":{\"x\":0.0,\"y\":0.0,\"w\":60.0,\"h\":40.0},\"sheet\":true}],\"displays\":[{\"x\":0.0,\"y\":0.0,\"w\":1920.0,\"h\":1080.0},{\"x\":1920.0,\"y\":0.0,\"w\":1920.0,\"h\":1080.0}],\"frontmost\":null}").sent_by(Origin::System),
-        set_features(&["place_box", "task_names", "pane_tabs"]).sent_by(Origin::User),
+        set_features(&["place_box", "task_names"]).sent_by(Origin::User),
     ])
     .unwrap();
 }
@@ -14107,25 +13928,8 @@ fn seed_1104_a_later_line_put_aside_and_taken_back_in_one_step() {
     .unwrap();
 }
 
-/// Tabs in panes turned off by settings moves the open conversation from its pane to the drawer,
-/// as it was: no overlay opened by the way, so it keeps the keys the user typed with.
-#[test]
-fn seed_55_tabs_in_panes_off_keeps_the_chats_keys() {
-    replay(&[
-        Action::TaskAdd { title: "a".into(), priority: 2, state: State::Triaged, tab: None, assign: Assign::default() }
-            .sent_by(Origin::User),
-        Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign: Assign::default() }
-            .sent_by(Origin::User),
-        Action::TaskTalk { id: 2 }.sent_by(Origin::User),
-        Action::TalkStart.sent_by(Origin::User),
-        set_features(&["pane_tabs"]).sent_by(Origin::User),
-        set_features(&[]).sent_by(Origin::System),
-    ])
-    .unwrap();
-}
-
-/// The flag turned on with the inspector open in the drawer, then a conversation's keys: under
-/// `pane_tabs` the inspector is a pane and covers no drawer, so the conversation may have them.
+/// The flag turned on with the inspector open in the drawer, then a conversation's keys: with
+/// tabs in panes the inspector is a pane and covers no drawer, so the conversation may have them.
 #[test]
 fn seed_267_with_tabs_in_panes_the_inspector_covers_no_conversation() {
     replay(&[
@@ -14169,18 +13973,18 @@ fn seed_267_with_tabs_in_panes_the_inspector_covers_no_conversation() {
         Action::DecisionsOpen.sent_by(Origin::User),
         Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
         Action::InspectorOpen { pane: 2, app: "Fixture".into() }.sent_by(Origin::User),
-        set_features(&["routines", "task_names", "pane_tabs"]).sent_by(Origin::User),
+        set_features(&["routines", "task_names"]).sent_by(Origin::User),
         Action::TalkStart.sent_by(Origin::User),
     ])
     .unwrap();
 }
 
-/// The inspector opened on its own pane (`pane_tabs`): an inspector's pane reads no window, so
+/// The inspector opened on its own pane: an inspector's pane reads no window, so
 /// nothing changes; the open one keeps its pane.
 #[test]
 fn seed_1835_the_inspector_is_not_opened_on_its_own_pane() {
     replay(&[
-        set_features(&["pane_tabs"]).sent_by(Origin::User),
+        set_features(&[]).sent_by(Origin::User),
         Action::NewEmptyTab.sent_by(Origin::Socket),
         Action::InspectorOpen { pane: 2, app: "".into() }.sent_by(Origin::User),
         Action::InspectorOpen { pane: 3, app: "".into() }.sent_by(Origin::User),
@@ -14195,7 +13999,7 @@ fn seed_231_the_inspectors_pane_is_not_marked() {
     replay(&[
         Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
         Action::InspectorOpen { pane: 1, app: "Fixture".into() }.sent_by(Origin::User),
-        set_features(&["routines", "pane_tabs", "task_summaries"]).sent_by(Origin::User),
+        set_features(&["routines", "task_summaries"]).sent_by(Origin::User),
         Action::MarkAdd {
             of: MarkOf::Pane(Some(2)),
             name: None,
@@ -14242,47 +14046,10 @@ fn seed_124_the_inspector_hidden_behind_a_conversation_gives_the_keys_back() {
         Action::DecisionsOpen.sent_by(Origin::User),
         Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
         Action::InspectorOpen { pane: 2, app: "Fixture".into() }.sent_by(Origin::User),
-        set_features(&["place_box", "pane_tabs", "skills"]).sent_by(Origin::User),
+        set_features(&["place_box", "skills"]).sent_by(Origin::User),
         Action::MovePane { pane: None, tab: 1 }.sent_by(Origin::User),
     ])
     .unwrap();
-}
-
-/// Tabs in panes off with the transcript over the left rail and the conversation in its pane: the
-/// conversation wins the drawer. With no keys the transcript moves into the drawer, still shown.
-#[test]
-fn tabs_in_panes_off_moves_the_transcript_into_the_drawer() {
-    let mut run = Run::default();
-    let steps = [
-        Action::ListenFixture.sent_by(Origin::System),
-        set_features(&["pane_tabs"]).sent_by(Origin::User),
-        Action::TaskAdd { title: "a".into(), priority: 1, state: State::Triaged, tab: None, assign: Assign::default() }
-            .sent_by(Origin::User),
-        Action::TaskTalk { id: 1 }.sent_by(Origin::User),
-        Action::ListenShow { on: true }.sent_by(Origin::User),
-        set_features(&[]).sent_by(Origin::System),
-    ];
-    steps.into_iter().try_for_each(|sent| run.step(sent)).unwrap();
-    assert!(run.m.listen_shown() && !run.m.drawer_collapsed(), "the transcript left the drawer");
-}
-
-/// As above, the conversation keyed: it keeps the keys in the drawer, and the transcript hides.
-#[test]
-fn tabs_in_panes_off_keeps_the_keyed_conversation_over_the_transcript() {
-    let mut run = Run::default();
-    let steps = [
-        Action::ListenFixture.sent_by(Origin::System),
-        set_features(&["pane_tabs"]).sent_by(Origin::User),
-        Action::TaskAdd { title: "a".into(), priority: 1, state: State::Triaged, tab: None, assign: Assign::default() }
-            .sent_by(Origin::User),
-        Action::TaskTalk { id: 1 }.sent_by(Origin::User),
-        Action::TalkStart.sent_by(Origin::User),
-        Action::ListenShow { on: true }.sent_by(Origin::User),
-        set_features(&[]).sent_by(Origin::System),
-    ];
-    steps.into_iter().try_for_each(|sent| run.step(sent)).unwrap();
-    assert!(run.m.talk.as_ref().is_some_and(|talk| talk.open && talk.keys), "the chat lost its keys");
-    assert!(!run.m.listen_shown(), "the transcript still shows");
 }
 
 /// A client's restore snoozed the card's task while the user typed to it: the card is held until
@@ -14378,7 +14145,7 @@ fn seed_27_a_cards_end_closes_its_inspectors_pane() {
         .sent_by(Origin::System),
         Action::DecisionsOpen.sent_by(Origin::User),
         Action::InspectorOpen { pane: 1, app: "".into() }.sent_by(Origin::User),
-        set_features(&["pane_tabs"]).sent_by(Origin::System),
+        set_features(&[]).sent_by(Origin::System),
         restore_tasks("[]", 4294967295).sent_by(Origin::Socket),
     ])
     .unwrap();
@@ -14397,7 +14164,7 @@ fn seed_43_a_rail_click_beside_a_captures_box_opens_the_section() {
             beside: Some(1),
         }
         .sent_by(Origin::User),
-        set_features(&["pane_tabs"]).sent_by(Origin::User),
+        set_features(&[]).sent_by(Origin::User),
         Action::CaptureStart {
             pane: Some(3),
             draft: "u1".into(),
@@ -14432,7 +14199,7 @@ fn seed_1977_a_window_gone_closes_no_conversation() {
             beside: None,
         }
         .sent_by(Origin::User),
-        set_features(&["pane_tabs"]).sent_by(Origin::User),
+        set_features(&[]).sent_by(Origin::User),
         Action::TaskFromLine { line: "fix".into(), known: Known::default(), open: true, body: None, by: None }
             .sent_by(Origin::User),
         Action::WindowGone { pane: 2, app_running: true, at: 60000, was: Some(gone) }.sent_by(Origin::System),
@@ -14440,23 +14207,12 @@ fn seed_1977_a_window_gone_closes_no_conversation() {
     .unwrap();
 }
 
-/// With `pane_tabs` there is no drawer: a client's step at the fresh start folds no box away.
+/// There is no drawer: a client's step at the fresh start folds no box away.
 #[test]
 fn seed_1253_with_tabs_in_panes_a_clients_step_at_the_fresh_start_folds_nothing() {
     replay(&[
-        set_features(&["pane_tabs", "task_summaries"]).sent_by(Origin::User),
+        set_features(&["task_summaries"]).sent_by(Origin::User),
         Action::DictateCardKey { enter: true }.sent_by(Origin::Socket),
-    ])
-    .unwrap();
-}
-
-/// Tabs in panes turned off by the settings file: the welcome, which had no drawer, is in it again.
-/// That is the flag's own undoing, not a client opening the drawer over the user's work.
-#[test]
-fn seed_1421_tabs_in_panes_turned_off_puts_the_welcome_back_in_the_drawer() {
-    replay(&[
-        set_features(&["task_names", "pane_tabs", "skills"]).sent_by(Origin::System),
-        set_features(&["place_box", "task_names", "suggested_reply"]).sent_by(Origin::System),
     ])
     .unwrap();
 }
@@ -14506,7 +14262,7 @@ fn seed_68_visual_mode_ends_when_a_flag_moves_the_focus() {
         Action::DecisionsOpen.sent_by(Origin::User),
         Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
         Action::ToggleVisual.sent_by(Origin::User),
-        set_features(&["pane_tabs"]).sent_by(Origin::User),
+        set_features(&[]).sent_by(Origin::User),
     ])
     .unwrap();
 }
@@ -14520,7 +14276,7 @@ fn seed_1839_a_hidden_slot_offers_nothing() {
         slot_make(2, 1, "{\"select\":{},\"pick\":\"any\",\"matching\":\"manual\",\"absent\":\"wait\",\"closed\":\"keep\"}").sent_by(Origin::User),
         Action::SpaceOpen { space: Owner::Home }.sent_by(Origin::User),
         slot_windows("{\"bundle\":null,\"name\":\"app\",\"running\":true,\"windows\":[{\"pid\":0,\"window\":12,\"title\":\"SLOTSEEN general\",\"identifier\":null,\"subrole\":\"AXStandardWindow\",\"frame\":{\"x\":0.0,\"y\":0.0,\"w\":60.0,\"h\":40.0},\"sheet\":false},{\"pid\":0,\"window\":1,\"title\":\"SLOTSEEN general\",\"identifier\":\"slotseen.main\",\"subrole\":\"AXStandardWindow\",\"frame\":{\"x\":0.0,\"y\":0.0,\"w\":60.0,\"h\":40.0},\"sheet\":false},{\"pid\":1,\"window\":10,\"title\":\"SLOTSEEN w1\",\"identifier\":\"slotseen.main\",\"subrole\":\"AXStandardWindow\",\"frame\":{\"x\":2000.0,\"y\":0.0,\"w\":400.0,\"h\":300.0},\"sheet\":false}],\"displays\":[{\"x\":0.0,\"y\":0.0,\"w\":1920.0,\"h\":1080.0},{\"x\":1920.0,\"y\":0.0,\"w\":1920.0,\"h\":1080.0}],\"frontmost\":12}").sent_by(Origin::System),
-        set_features(&["place_box", "task_names", "pane_tabs", "suggested_reply"]).sent_by(Origin::User),
+        set_features(&["place_box", "task_names", "suggested_reply"]).sent_by(Origin::User),
         Action::Adopt { kind: Kind::File { path: "/w/app/README.md".into() }, beside: None, seen: None }.sent_by(Origin::User),
         Action::SetSessions { found: vec![Found { runner: "claude".into(), id: "s3".into(), cwd: "relative".into(), repo: "/code/app".into(), started: Some(18446744073709551615), last_activity: Some(1), len: None, active: true, station: None, label: None, title: Some("\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}".into()), model: None, held: true, subagents: 1, sub_files: vec![",$s".into()] }, Found { runner: "codex".into(), id: "8f14e45f-ceea-467f-a8d3-0242ac130004".into(), cwd: "relative".into(), repo: "../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..../..".into(), started: Some(60000), last_activity: Some(1), len: Some(2), active: true, station: None, label: Some("#x\u{200b}".into()), title: Some("#tag >repo @agent p0\nnext line\u{202e}".into()), model: Some("not a model".into()), held: false, subagents: 0, sub_files: vec![",~/İ".into()] }, Found { runner: "codex".into(), id: "s3".into(), cwd: "مرحبا".into(), repo: "relative".into(), started: None, last_activity: None, len: None, active: false, station: None, label: Some("cargo test".into()), title: Some("p1".into()), model: None, held: true, subagents: 2, sub_files: vec!["docs/a.md".into(), "$".into()] }, Found { runner: "claude".into(), id: "s2".into(), cwd: "/tmp".into(), repo: "/code/canvas".into(), started: Some(0), last_activity: Some(0), len: None, active: true, station: None, label: None, title: None, model: None, held: false, subagents: 1, sub_files: vec!["docs/a.md".into()] }], day: 1 }.sent_by(Origin::Socket),
         Action::SlotGiveBack { pane: 2 }.sent_by(Origin::User),
@@ -14561,7 +14317,7 @@ fn seed_1383_an_empty_panes_inspector_opens_beside_it() {
         mark(MarkOf::Tab(None), 'c', "u3").into(),
         Action::CloseTab { index: Some(0) }.into(),
         Action::MarkGo { mark: MarkRef::Key('c'), axis: Axis::Right }.into(),
-        set_features(&["pane_tabs"]).into(),
+        set_features(&[]).into(),
         // The box the empty pane's arrival opened put aside: the inspector is the user's.
         Action::ComposeEscape.into(),
         Action::InspectorOpen { pane: 2, app: "Slack".into() }.into(),
@@ -14688,20 +14444,6 @@ fn a_devices_queued_message_waits_once_its_agent_asks_nothing() {
     .unwrap();
 }
 
-/// Seed 1622: tabs in panes turned off by a timer, the transcript shown over the left rail: it
-/// folds rather than open the drawer by the way, and the rail is not the step's to keep.
-#[test]
-fn tabs_in_panes_off_folds_the_transcript_over_the_left_rail() {
-    replay(&[
-        Action::ListenAvailable { on: true }.sent_by(Origin::System),
-        Action::Adopt { kind: Kind::Terminal, beside: None, seen: None }.sent_by(Origin::User),
-        Action::ListenShow { on: true }.sent_by(Origin::User),
-        set_features(&["place_box", "pane_tabs", "task_summaries", "skills", "changes"]).sent_by(Origin::System),
-        set_features(&["place_box", "task_summaries", "web_conversation", "changes"]).sent_by(Origin::System),
-    ])
-    .unwrap();
-}
-
 /// A client's line put aside, the view moved, a client's box filed by the user: the empty place
 /// reopens its box with the line put aside, not empty.
 #[test]
@@ -14779,7 +14521,7 @@ fn a_new_tasks_city_beside_its_conversation_is_no_pane_moved() {
     };
     replay(&[
         added.into(),
-        set_features(&["pane_tabs"]).into(),
+        set_features(&[]).into(),
         Action::RepoClick { path: "/code/app".into(), axis: Axis::Right }.into(),
         Action::TaskFromLine { line: "x".into(), known: Known::default(), open: true, body: None, by: None }.into(),
     ])
@@ -14796,7 +14538,7 @@ fn a_task_beside_a_file_opens_its_city_and_moves_nothing() {
             repos: vec![Repo { name: "canvas".into(), path: "/code/canvas".into(), branch: None, worktrees: vec![] }],
         }
         .sent_by(Origin::System),
-        set_features(&["pane_tabs"]).sent_by(Origin::System),
+        set_features(&[]).sent_by(Origin::System),
         Action::TaskFromLine { line: ">canvas x".into(), known: Known::default(), open: true, body: None, by: None }
             .into(),
     ])
@@ -15004,7 +14746,6 @@ fn seed_1962_a_left_transcript_leaves_the_agent_chip() {
         set_features(&[
             "routines",
             "place_box",
-            "pane_tabs",
             "parakeet",
             "remote",
             "agents",
@@ -15146,7 +14887,22 @@ fn tabs_in_panes_on_moves_the_pinned_transcript_left() {
         Action::Adopt { kind: Kind::Empty, beside: None, seen: None }.sent_by(Origin::User),
         Action::TalkToggle.sent_by(Origin::User),
         Action::SidebarPin.sent_by(Origin::User),
-        set_features(&["pane_tabs"]).sent_by(Origin::System),
+        set_features(&[]).sent_by(Origin::System),
+    ])
+    .unwrap();
+}
+
+/// A client's day step opened the Calendar in the pinned transcript's place, then closed it as
+/// opened by the way: the transcript was gone with it (seed 1857).
+#[test]
+fn seed_1857_a_clients_day_step_leaves_the_pinned_transcript() {
+    replay(&[
+        Action::ListenFixture.sent_by(Origin::System),
+        Action::SidebarPin.sent_by(Origin::User),
+        Action::RailSelect { item: RailItem::Transcript }.sent_by(Origin::User),
+        Action::SetCalendar { on: true, notify: false, links_only: false, hide_free: true, colors: vec![] }
+            .sent_by(Origin::User),
+        Action::CalendarDay { step: crate::calendar::DayStep::Today }.sent_by(Origin::Socket),
     ])
     .unwrap();
 }

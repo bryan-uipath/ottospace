@@ -82,8 +82,6 @@ pub fn action(command: Command) -> Box<dyn gpui::Action> {
         Command::NewTab => Box::new(NewTab),
         Command::MoveTabToTask => Box::new(MoveTabToTask),
         Command::NextTab => Box::new(NextTab),
-        Command::NextSpace => Box::new(NextSpace),
-        Command::PrevSpace => Box::new(PrevSpace),
         Command::NextChat => Box::new(NextChat),
         Command::PrevChat => Box::new(PrevChat),
         Command::HideSpace => Box::new(HideSpace),
@@ -678,10 +676,7 @@ mod tests {
 
     fn menu_items() -> Vec<(String, &'static str)> {
         let mut out = Vec::new();
-        // Tabs in panes off: the commands it retires are in the menus.
-        let features =
-            ottospace_core::features::Features::all().with(ottospace_core::features::Feature::PaneTabs, false);
-        for menu in menus::app_menus(&features) {
+        for menu in menus::app_menus() {
             walk(&menu.items, &mut out);
         }
         out
@@ -704,20 +699,6 @@ mod tests {
         }
         for command in &commands {
             assert!(items.contains(command), "command {command:?} is in no menu");
-        }
-    }
-
-    /// Tabs in panes on: a command it retires is in no menu, the others are.
-    #[test]
-    fn a_retired_command_is_in_no_menu() {
-        let feature = ottospace_core::features::Feature::PaneTabs;
-        let mut out = Vec::new();
-        for menu in menus::app_menus(&ottospace_core::features::Features::all()) {
-            walk(&menu.items, &mut out);
-        }
-        for command in ALL.iter() {
-            let listed = out.contains(&(command.name().to_string(), action(*command).name()));
-            assert_eq!(listed, command.retired_by() != Some(feature), "{command:?}");
         }
     }
 

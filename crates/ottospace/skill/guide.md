@@ -114,7 +114,7 @@ below. Its rules hold for both.
 | `state.page_stops` | Each page of ottospace's own (a report, the conversation) whose renderer ended: `pane` (null: the drawer's conversation), `stop` (`webrtc`: WebRTC could not be taken out of it, so it never ran, and it offers no Reload; `crashed`: any other end, which the user may Reload), `reload` and `end` (`how`, `code`). Never its address |
 | `state.new_window`, `state.edited` | Null, or the app "New window" waits for (`app`, `since` in ms; null again once its window is in a pane or about 3 s passed, which a toast says); and the owned app panes whose app says they have unsaved changes: the user's close of one asks first (`state.confirm.edited`) |
 | `state.tabs`, `state.active` | Every tab (`id`, `title`, and `space`: whose it is, as in `spaces`) and the index of the one showing; `active` is null while Home is on show (Home has no tab: a fresh start has none). Requests take the index, not the `id` |
-| `state.stacks` | Panes of several tabs (with the `pane_tabs` flag): each `tabs` (pane ids, in the strip's order) and `shown`, the one drawn in that pane's place; the others are in no `layout`, kept until shown. `pane_tab_new` opens an empty tab in the focused pane (refused with the flag off); `focus` on a pane kept behind shows it; `close` of the shown one shows the next. |
+| `state.stacks` | Panes of several tabs: each `tabs` (pane ids, in the strip's order) and `shown`, the one drawn in that pane's place; the others are in no `layout`, kept until shown. `pane_tab_new` opens an empty tab in the focused pane; `focus` on a pane kept behind shows it; `close` of the shown one shows the next. |
 | `spaces`, `badges` | The top row in order, hidden spaces too (not Home, which is off the row): each `of` (`{"kind":"task","id":3}`, `{"kind":"session","runner":..,"id":..}`, `{"kind":"workbook","id":1}`), `hidden`, `selected` (the tab on show's; none while Home is on show) `tabs` (indexes into `state.tabs`, side by side), `tasks` (its tasks, the most urgent first; a workspace may hold several), `front` (the task whose conversation the drawer shows there, or null; only the user changes it), `worktree` (its default worktree, a `path` from `state.repos`, where its new terminals and tasks start; null: none. Only the user's click on a Repos row sets one: no request does) and `glyph`, what its item shows before its name: `{"kind":"tasks"}` (its badges), `{"kind":"app","name":..}` (a workspace of no task whose tabs hold one app pane and nothing else: that app's icon) or `{"kind":"name"}`. `badges`: each live task's two letters by id; a task's identity colour is `colour` on the task (an index into a palette of 8) |
 | `tab_panes` | Pane ids of each tab, in tab order |
 | `state.decisions` | Null, or the user's Decisions workspace (space `{"kind":"decisions"}`, its one pane `{"type":"decision"}`): `tab`, `pane`, the card on show (`task`, `ticket`; null while triage shows), `changed` (the card on show changed since it was first drawn: the user's next key only says they saw it), `week` (null, or the week's focus card on show: `{"proposal": revision}` or `"carry"`; or a setting's, `settings_propose`: `{"setting": revision}`), `sort` (null, or triage on show: `item`, the filed decision being sorted, null on its card; `claims`, `role`, `done`, `left`), `at` of `of`, and `queue` (each `task`, `ticket`, `priority`, `since`, `area`: the place of this week's focus area it is in, null for none, never its name; the one on show first, then in rank: this week's focus first, then priority, then the longest waiting). Ids and times only: the question is the task's card (`drawer.native`). Only the user opens it, answers, skips, puts off or closes it; a client is refused |
@@ -135,7 +135,7 @@ below. Its rules hold for both.
 | `state.confirm` | Null, or the quit question the user raised (⌘Q, the menu's Quit, the window's close button): `running`, the terminals a quit would end something in, each `pane`, `program` (its name, or null) and `background` (false: the program in front of the shell; true: a background or stopped job of the shell). It is the user's to answer: only the user's own keys and clicks cancel it. From the socket, while it is up: `key` with `enter` or `q` quits and `key` with `escape` cancels; any other `key` (also `cmd-q`), every pointer request (`mouse_down`, `mouse_drag`, `mouse`, `drag`) and every request that would take the keyboard (`enter`, `picker`, `compose`, `keys`, `ax_overlay`) fails with `the quit question is up` and changes nothing. Every other request runs underneath and leaves it up, e.g. `split`, `focus`, `close`, `new_tab`, `type`, `scroll`. A pane that closes leaves `running`; when it empties the question goes away, and ottospace does not quit. `quit` never asks, and quits under the question too. Or, with `close` set (a workspace id), the user's "Close this workspace?" for one whose terminals in `running` run something: only the user answers it. Or, with `edited` set (a pane), the user's "Close <title>? It has unsaved changes" for an owned app pane: only the user answers it; your `close` of that pane closes it without asking, and its app may ask on screen. Or, with `delete` set (a path), the user's "Delete this worktree?" from a worktree row's menu: only the user answers it (⌘↵ deletes, ↵ alone does nothing, Esc or any other key keeps it; your `key` is refused: "only the user deletes a worktree"). |
 | `state.keys` | True while the key reference covers the window |
 | `state.sidebar` | The open rail section, or null |
-| `state.features` | The feature flags that are on, e.g. `whisper`, `remote`. Read-only. With `pane_tabs` off, `pane_tab_new` answers `feature off: pane_tabs` |
+| `state.features` | The feature flags that are on, e.g. `whisper`, `remote`. Read-only |
 | `state.offers` | Windows apps opened by themselves, floating, each offered in its app pane's header: `pane` and `window` (its id). Never its title. Only the user puts one in a pane or dismisses the offer: a click of yours on it is refused. A new window never splits a pane by itself; a dialog or panel is offered too. `state.offer_list`: the pane whose grouped offers' list the user opened, or null |
 | `state.slot_dialog` | The slot dialog while the user has it open: `pane`, `has_id`, `by` (`any`, `id`, `title`), `test`, `has_kind`, `pick`, `matching`, `editing`; null else. Never the window's title or id, nor a title rule's words. Only the user opens it |
 | `state.slots` | Each slot, by its pane's id, filled or not: `status` (`absent`: its app is not running; `empty`; `offered`: a window matches, and the user may bring it in; `filled`; `away`: its window went, and a window of the same app may come back), `matches` (how many windows it could offer) and `matching` (`manual` or `automatic`). Never what it selects or a window's title. A slot is the user's: you cannot make, fill, clear, close, move or swap one; `open_app` beside one opens a new pane |
@@ -896,7 +896,7 @@ ottospace ctl '{"cmd":"close_tab","index":1}'
 ```
 
 The top row is a row of spaces: each open task, session the user opened and workspace of the user's (`{"kind":"workbook"}`),
-each holding its own tabs. Home, the welcome screen (`{"kind":"home"}`: the user's overview of
+each holding one tab, its panes each with tabs of their own (`new_tab` there is `pane_tab_new`). Home, the welcome screen (`{"kind":"home"}`: the user's overview of
 every task), is not on the row: it never holds a tab or a pane, and `open_space` with
 `{"kind":"home"}` (or the palette's Go to Welcome) shows it. One space, or Home, is
 selected: its tab on show is drawn, and the drawer shows its agent's chat (none for Home or a
@@ -911,7 +911,7 @@ fails with `the user is typing in the chat`, and nothing else you send moves the
 user writes a new task, your `escape`, ↵ and close of the box fail with `the user is writing a new
 task` (a line you put or typed in is yours to file). Closing a
 space's last tab closes the space (your `hide_space` keeps a workspace of the user's; your `close_tab` of its last tab discards it, with no Undo); with none left, Home is on show. A workspace of the user's opens
-from their go-to (⌘P) only, and only they make one (+ on the top row, `pane_tabs` off: a new, empty one, its space
+from their go-to (⌘P) only, and only they make one (⌘T on Welcome: a new, empty one, its space
 after the selected one); yours is refused.
 
 Apps:
@@ -1237,14 +1237,13 @@ those after a spelled label. Ids: `rail:<section>`
 (`tasks`, `repos`, `marks`), `bar:add` (Tasks: the new-task box; Repos: the folder picker, for the user alone), `talk:talk-close`, `talk:talk-hide` (a session's Hide: as its row's, and the user's folds the drawer), `listen-collapse` (the drawer's ← and →: the user's alone), `listen-file` (the path of the file the transcript on is written to: opens it read-only in a viewer; the user's alone), `repo-remove:<path>` (under the pointer; the user's alone), `repo-go:<path>` (a repository's →: its own folder's workspace, the new-task box open there; the user's alone), `repo:<path>`,
 `task:<id>`, `mark:<id>` (go to it), `mark-key:<id>`, `mark-rename:<id>`, `mark-remove:<id>`,
 `mark-undo`, `tab:<tab id>`, `tab-close:<tab id>`, `top:split_right`,
-`top:split_down`, `top:new_workspace` (the top row's +, `pane_tabs` off: a new, empty workspace, for the user alone), `space:<n>` (the nth space of `spaces`: selects it),
-`space-hide:<n>` (its ×: hides it), `header:<pane>` (focus), `close:<pane>`, `fit:<pane>` (only
+`top:split_down`, `space:<n>` (the nth space of `spaces`: selects it),
+`header:<pane>` (focus), `close:<pane>`, `fit:<pane>` (only
 while the header shows `fit`), `pane:<pane>` (focus;
 an app pane gets the keyboard, as `enter`), `home:new_task`, `home-row:<task>`, `home-node:<task>`.
 A `close:`, `tab-close:` or `mark-remove:` label always has two letters. A control whose click a
 key does too has no letters: its pill shows the key (`key`: `top:split_right` `⌘E`, `top:fill`,
-`top:bug`, `tab:<id>` of the first nine `⌘1`–`⌘9`, `space:<n>` of the first nine not selected
-`⌘⌃1`–`⌘⌃9`, `drawer-rail:new`, `drawer:new_task` and Tasks' `bar:add` `⌘N`), and Home's rows, which
+`top:bug`, `tab:<id>` of the first nine `⌘1`–`⌘9`, `drawer-rail:new`, `drawer:new_task` and Tasks' `bar:add` `⌘N`), and Home's rows, which
 draw their keys, get no pill. The key is shown for the user: while the mode is on a client's key
 is refused, so send `escape`, then the key.
 
@@ -1330,7 +1329,7 @@ An app pane whose grant is `see` or `act`: `app_read` or
 `elsewhere` (and `state.panes`), on the same terms. A terminal's text is the user's: read it only if
 they asked.
 
-Open a second workspace for a different job:
+A tab in the focused pane for a different job, then a split of it:
 
 ```sh
 ottospace ctl '{"cmd":"new_tab"}'

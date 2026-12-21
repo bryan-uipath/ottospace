@@ -45,7 +45,7 @@ pub(crate) enum WebEdit {
 }
 
 /// Where a conversation page is drawn: the shown conversation's place (the drawer, or its pane), or
-/// another conversation pane on show (`pane_tabs`), each its own page; or the new-task box's.
+/// another conversation pane on show, each its own page; or the new-task box's.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(crate) enum ChatHost {
     Talk,

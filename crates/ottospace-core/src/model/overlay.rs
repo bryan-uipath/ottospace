@@ -15,7 +15,6 @@
 
 use super::zones::Target;
 use super::{Action, Effect, Envelope, Left, Mode, Model, Origin, Owner, PaneId, rail};
-use crate::talk::Subject;
 
 /// Why a client's pull of the drawer out over the panes, or back, is refused.
 pub const WIDE_USERS: &str = "only the user pulls the drawer out or back";
@@ -53,7 +52,6 @@ pub(super) struct Before {
     /// What is open from the left rail, a section or the transcript.
     on_left: Option<Left>,
     collapsed: bool,
-    paned: Option<Subject>,
     target: Target,
     view: (u32, Owner, Option<PaneId>),
     /// The focused pane was empty.
@@ -91,24 +89,10 @@ impl Model {
             sidebar: self.sidebar().is_some(),
             on_left: self.on_left,
             collapsed: self.drawer_collapsed(),
-            paned: self.paned_talk(),
             target: self.focus_target(),
             view,
             empty: self.focused_empty(),
         }
-    }
-
-    /// The open conversation, in its pane (`pane_tabs`).
-    pub(crate) fn paned_talk(&self) -> Option<Subject> {
-        let talk = self.talk.as_ref().filter(|talk| talk.open)?;
-        self.talk_pane(&talk.task).map(|_| talk.task.clone())
-    }
-
-    /// Tabs in panes went off and the conversation open in its pane, `was`, is open in the drawer now,
-    /// keys and all (`talk_panes_off`): no overlay opened by the way (seed 55).
-    pub(crate) fn unpaned(&self, was: Option<&Subject>) -> bool {
-        let open = |s: &Subject| self.talk.as_ref().is_some_and(|talk| talk.open && talk.task == *s);
-        !self.features.on(crate::features::Feature::PaneTabs) && was.is_some_and(open)
     }
 
     /// A popup over everything (a row's menu, the palette, the picker, the quit question, the key
@@ -194,12 +178,12 @@ impl Model {
             if !before.sidebar && self.sidebar().is_some() && !self.restores_pinned(&before.action) {
                 self.close_overlay_sidebar();
                 self.set_sidebar(None);
+                // The transcript it took the place of is back (seed 1857).
+                if before.on_left == Some(Left::Transcript) {
+                    self.on_left = before.on_left;
+                }
             }
-            // Nor a flag turned off: the fresh start's box, or the transcript off the left rail, is the
-            // drawer's again (no `pane_tabs`), as a conversation leaving its pane.
-            let flag =
-                matches!(before.action, Action::SetFeatures { .. }) && (self.welcome_shown() || self.listen_shown());
-            if before.collapsed && !self.drawer_collapsed() && !self.unpaned(before.paned.as_ref()) && !flag {
+            if before.collapsed && !self.drawer_collapsed() {
                 self.fold_drawer(effects);
             }
         }
@@ -305,7 +289,7 @@ mod tests {
     use crate::layout::Dir;
     use crate::model::{Kind, Section};
 
-    /// Two terminals and a task with its conversation in the drawer.
+    /// Two terminals and a task with its conversation a tab (3) over the first; the keys on the second.
     fn workspace() -> Model {
         let mut m = Model::default();
         m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
@@ -313,9 +297,9 @@ mod tests {
         m.update(Action::Focus { pane: 1 });
         m.update(Action::OpenCompose { text: "one".into() });
         m.update(Action::ComposeSubmit { open: true });
-        // The keys to the pane, the drawer left open: the user's TalkKeys would fold it.
-        m.talk_keys(false, &mut Vec::new());
-        assert_eq!((m.drawer_collapsed(), m.focus_target()), (false, Target::Pane(1)));
+        assert_eq!(m.talk_pane(&crate::talk::Subject::Task(1)), Some(3));
+        m.update(Action::Focus { pane: 2 });
+        assert_eq!(m.focus_target(), Target::Pane(2));
         m
     }
 
@@ -349,7 +333,7 @@ mod tests {
             m.update(Action::ToggleSection { section: Section::Repos });
             assert_eq!(m.sidebar(), Some(Section::Repos), "{close:?}");
             m.update(close.clone());
-            assert_eq!((m.sidebar(), m.focus_target()), (None, Target::Pane(1)), "{close:?}");
+            assert_eq!((m.sidebar(), m.focus_target()), (None, Target::Pane(2)), "{close:?}");
         }
     }
 
@@ -441,66 +425,19 @@ mod tests {
     }
 
     #[test]
-    fn the_drawer_folds_on_a_click_outside_or_the_keys_leaving_it_and_esc_stays_the_agents() {
-        let mut m = workspace();
-        assert!(!m.drawer_collapsed());
-        m.update(Action::OverlayDismiss);
-        assert!(m.drawer_collapsed());
-        // ⌘⇧R opens it with the keyboard; Esc is the agent's (the shell types it), the drawer stays.
-        m.update(Action::TalkToggle);
-        assert_eq!((m.drawer_collapsed(), m.focus_target()), (false, Target::Drawer));
-        // ← to a pane: it folds, the keyboard on the pane it left.
-        m.update(Action::FocusDir { dir: Dir::Left });
-        assert_eq!((m.drawer_collapsed(), m.focus_target()), (true, Target::Pane(1)));
-        // ⌘L gives the keyboard back to the pane: it folds too.
-        m.update(Action::TalkToggle);
-        m.update(Action::TalkKeys { on: false });
-        assert_eq!((m.drawer_collapsed(), m.focus_target()), (true, Target::Pane(1)));
-        // Open by its rail item, the keys on a pane: a move between panes keeps it.
-        m.update(Action::RailSelect { item: rail::RailItem::Task { id: 1 } });
-        m.update(Action::FocusDir { dir: Dir::Right });
-        assert!(!m.drawer_collapsed(), "the keys were not in it");
-    }
-
-    #[test]
     fn both_open_at_once_and_the_sidebar_gives_the_keyboard_back_to_the_conversation() {
         let mut m = workspace();
         m.update(Action::TalkKeys { on: true });
-        assert_eq!(m.focus_target(), Target::Drawer);
+        assert_eq!(m.focus_target(), Target::Pane(3));
         m.update(Action::ToggleSection { section: Section::Repos });
-        assert!(m.sidebar().is_some() && !m.drawer_collapsed());
+        assert!(m.sidebar().is_some() && m.talk_pane(&crate::talk::Subject::Task(1)).is_some());
         assert_eq!(m.mode(), Mode::List);
         m.update(Action::LeaveList);
-        assert_eq!((m.sidebar(), m.focus_target(), m.drawer_collapsed()), (None, Target::Drawer, false));
-        // One click outside both closes both.
+        assert_eq!((m.sidebar(), m.focus_target()), (None, Target::Pane(3)));
+        // A click outside closes the sidebar; the conversation's pane stays.
         m.update(Action::ToggleSection { section: Section::Repos });
         m.update(Action::OverlayDismiss);
-        assert!(m.sidebar().is_none() && m.drawer_collapsed());
-        // Review: the drawer folded while the sidebar had the keyboard; Esc there does not reopen it.
-        m.update(Action::TalkToggle);
-        m.update(Action::ToggleSection { section: Section::Repos });
-        m.update(Action::TalkToggle);
-        assert!(m.sidebar().is_some() && m.drawer_collapsed());
-        m.update(Action::LeaveList);
-        assert!(m.sidebar().is_none() && m.drawer_collapsed());
-    }
-
-    /// The box sent while its editor (⌃G) still runs: the editor writes no box, and keeps no drawer open.
-    #[test]
-    fn an_editor_on_a_sent_box_lets_the_drawer_fold() {
-        let mut m = workspace();
-        m.update(Action::OpenCompose { text: "two".into() });
-        m.update(Action::EditorOpen);
-        // On the open box: a click outside leaves it under the editor.
-        m.update(Action::OverlayDismiss);
-        assert!(m.compose.is_some() && m.editing.is_some());
-        m.update(Action::ComposeSubmit { open: true });
-        assert!(m.compose.is_none() && m.editing.is_some() && !m.drawer_collapsed());
-        m.update(Action::OverlayDismiss);
-        assert!(m.drawer_collapsed());
-        // Nor does a client's step open it again.
-        m.update(Action::TaskTalk { id: 2 }.sent_by(Origin::Socket));
-        assert!(m.drawer_collapsed());
+        assert!(m.sidebar().is_none() && m.talk_pane(&crate::talk::Subject::Task(1)).is_some());
     }
 
     /// `g` typed in a viewer, then the sidebar opened: its list has the keyboard, the count goes.
@@ -523,57 +460,6 @@ mod tests {
         m.update(Action::ToggleSection { section: Section::Marks });
         assert!(matches!(m.focus_target(), Target::List(_)));
         assert_eq!(pane.and_then(|id| m.viewer(id)).and_then(|v| v.pending.pending()), None);
-    }
-
-    /// The user's ⌘N floats the box centred over the panes; ↵ makes the task the drawer's. A client's
-    /// box, one reopened with ⌘⇧R, one with nothing open, and the flag off: in the drawer, as before.
-    #[test]
-    fn the_users_box_is_centred_and_its_enter_leaves_the_drawer_on_the_task() {
-        let mut m = workspace();
-        m.update(Action::TalkToggle);
-        m.update(Action::OpenCompose { text: "two".into() });
-        assert!(m.compose_centred() && m.compose_host() == Some(super::super::Host::Drawer));
-        m.update(Action::ComposeEnter);
-        let two = m.tasks.list.last().map(|task| task.id);
-        assert!(!m.compose_centred() && m.compose.is_none() && !m.drawer_collapsed());
-        assert_eq!(m.talk.as_ref().and_then(|talk| talk.task.task()), two);
-        // ⌃G: the editor has its line in the drawer; back from it, centred again.
-        m.update(Action::OpenCompose { text: "edit".into() });
-        m.update(Action::EditorOpen);
-        assert!(m.compose.is_some() && !m.compose_centred());
-        m.update(Action::EditorDone { saved: None, more: false }.sent_by(Origin::System));
-        assert!(m.compose_centred());
-        m.update(Action::ComposeEscape);
-        // ⇧↵ and Esc close it too: nothing centred stays.
-        for close in [Action::ComposeSubmit { open: false }, Action::ComposeEscape] {
-            m.update(Action::OpenCompose { text: "three".into() });
-            assert!(m.compose_centred(), "{close:?}");
-            m.update(close.clone());
-            assert!(!m.compose_centred() && m.compose.is_none(), "{close:?}");
-        }
-        // Folded by a click outside, ⌘⇧R reopens it in the drawer.
-        m.update(Action::OpenCompose { text: "four".into() });
-        m.update(Action::OverlayDismiss);
-        assert!(m.compose.is_none() && m.drawer_collapsed());
-        m.update(Action::TalkToggle);
-        assert!(m.compose.is_some() && !m.compose_centred());
-        m.update(Action::ComposeEscape);
-        // ⌘⇧R twice: folded, then back in the drawer.
-        m.update(Action::OpenCompose { text: "five".into() });
-        m.update(Action::TalkToggle);
-        assert!(m.compose.is_none() && m.drawer_collapsed());
-        m.update(Action::TalkToggle);
-        assert!(m.compose.is_some() && !m.compose_centred() && !m.drawer_collapsed());
-        m.update(Action::ComposeEscape);
-        // A client's box, where the drawer is open: in the drawer.
-        let mut m = workspace();
-        m.update(Action::OpenCompose { text: "theirs".into() }.sent_by(Origin::Socket));
-        assert!(m.compose.is_some() && !m.compose_centred());
-        m.update(Action::ComposeEscape);
-        // Nothing open at all: the box is the drawer's own.
-        let mut m = Model::default();
-        m.update(Action::OpenCompose { text: String::new() });
-        assert!(m.welcome() && m.compose.is_some() && !m.compose_centred());
     }
 
     /// Tabs in panes: no drawer, so a client's box, the editor's and the fresh start's are centred.
@@ -600,27 +486,13 @@ mod tests {
         assert!(m.compose_centred());
     }
 
-    /// The previews on by default, then turned off at launch (a settings file, a test run): the
-    /// fresh start's box is in the drawer, not folded away.
+    /// A client's draft opens the box, centred: an agent offers a line for the user to file.
     #[test]
-    fn tabs_in_panes_turned_off_at_launch_leaves_the_fresh_starts_box_in_the_drawer() {
-        use crate::features::{Feature, Features};
-        let mut m = Model::default();
-        m.update(Action::SetFeatures { features: Features::default() }.sent_by(Origin::System));
-        let off = Features::default().with(Feature::PaneTabs, false);
-        m.update(Action::SetFeatures { features: off }.sent_by(Origin::System));
-        assert!(m.welcome_shown() && !m.drawer_collapsed(), "{:?}", m.folded);
-    }
-
-    /// A client's draft opens the drawer with its box: an agent offers a line for the user to file.
-    #[test]
-    fn a_clients_draft_opens_the_drawer_with_its_box() {
+    fn a_clients_draft_opens_the_box() {
         let mut m = workspace();
-        m.update(Action::TalkToggle);
-        assert!(m.drawer_collapsed());
         assert_eq!(m.refusal(&Action::OpenCompose { text: "theirs".into() }, Origin::Socket), None);
         m.update(Action::OpenCompose { text: "theirs".into() }.sent_by(Origin::Socket));
-        assert!(!m.drawer_collapsed() && !m.compose_centred() && m.compose.is_some());
+        assert!(m.compose_centred() && m.compose.is_some());
         assert!(m.sidebar().is_none());
     }
 

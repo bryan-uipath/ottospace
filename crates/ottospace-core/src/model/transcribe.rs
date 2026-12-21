@@ -80,27 +80,14 @@ impl Model {
         dots
     }
 
-    /// The drawer shows the transcript only while nothing that takes keys is in it: the new-task
-    /// box, the conversation with the keyboard and the editor take it back, so no key goes unseen.
-    /// Over the left rail (`tools_left`) nothing hides it, as nothing hides a section.
-    pub(crate) fn listen_hidden(&self) -> bool {
-        // Over the left rail it is a section's peer, not the drawer's: what the drawer holds hides none.
-        if self.tools_left() {
-            return false;
-        }
-        let talk = self.talk.as_ref().is_some_and(|talk| talk.keys);
-        self.compose.is_some() || talk || self.editing.is_some()
-    }
-
     pub(super) fn settle_listen(&mut self) {
-        // Tabs in panes turned on or off: the transcript shown goes to the left rail, or back to the drawer.
-        if self.tools_left() && self.listen.shown {
+        // A start shows it (`Listen::start`): over the left rail.
+        if self.listen.shown {
             self.listen.shown = false;
             self.show_listen(true);
-        } else if !self.tools_left() && self.transcript_left() {
-            (self.on_left, self.listen.shown) = (None, true);
         }
-        if self.listen_hidden() || !self.listen_item() {
+        // There it is a section's peer: nothing hides it but its source gone.
+        if !self.listen_item() {
             self.show_listen(false);
         }
         // A past one is open only on the idle view, and only while Today lists it.
@@ -195,10 +182,7 @@ impl Model {
             // The drawer on the transcript, idle or on (the pane's dot, the menu bar's Show): in
             // its pane's tab while one is on.
             Action::ListenShow { on: true } => {
-                // Over the left rail it shows where the user is (`tools_left`), as the drawer rail's did.
-                if let Some(pane) = self.listen.pane().filter(|_| !self.tools_left()) {
-                    self.show_tab_of(pane, effects);
-                }
+                // Over the left rail it shows where the user is: its source pane's tab is not brought up.
                 self.show_listen(self.listen_item());
             }
             Action::ListenShow { on: false } => self.show_listen(false),
@@ -738,9 +722,10 @@ mod tests {
         assert_eq!(m.listen_dots(), both);
         m.update(Action::WorkbookNew { uid: "00000000000000a1".into() });
         assert_ne!(*m.space(), space);
-        assert_eq!(m.listen_dots(), [listen::Dot::Space(space)], "its tab's row is not drawn");
+        assert_eq!(m.listen_dots(), [listen::Dot::Space(space.clone())], "its tab's row is not drawn");
+        // Shown over the left rail where the user is: its pane's space is not brought up.
         m.update(Action::ListenShow { on: true });
-        assert_eq!(m.listen_dots(), both);
+        assert_eq!(m.listen_dots(), [listen::Dot::Space(space)]);
         // None on, none anywhere.
         m.update(Action::ListenStop { at: 5_000 });
         assert_eq!(m.listen_dots(), []);
@@ -816,26 +801,14 @@ mod tests {
         assert_eq!(m.listen.lost, None);
     }
 
+    /// The transcript's header has no ×: its ← hides it into the left rail, as a section's.
     #[test]
-    fn the_top_rows_mark_shows_its_pane_and_the_drawer_on_it() {
+    fn the_headers_key_hides_the_transcript_and_it_goes_on() {
         let mut m = model();
         m.update(start(2));
-        assert!(m.listen_shown(), "a start opens the drawer on it");
+        assert!(m.transcript_left(), "a start shows it over the left rail");
         m.update(Action::ListenShow { on: false });
-        m.update(Action::NewTab);
-        let tab = m.active;
-        m.update(Action::ListenShow { on: true });
-        assert!(m.listen_shown() && m.active != tab);
-        assert!(m.layout.as_ref().is_some_and(|l| l.leaves().contains(&2)));
-    }
-
-    /// The transcript's header has no ×: its → (⌘⇧R) collapses the drawer into its rail, as on a conversation.
-    #[test]
-    fn the_drawers_key_closes_the_drawer_on_the_transcript() {
-        let mut m = model();
-        m.update(start(2));
-        m.update(Action::TalkToggle);
-        assert!(!m.listen_shown() && m.listen.on.is_some(), "closed, and still on");
+        assert!(!m.listen_shown() && m.listen.on.is_some(), "hidden, and still on");
         m.update(Action::ListenShow { on: true });
         assert!(m.listen_shown());
     }
@@ -862,17 +835,6 @@ mod tests {
         assert_eq!(status(&m), Some(Status::Paused));
         m.update(resume);
         assert_eq!(status(&m), Some(Status::On));
-    }
-
-    #[test]
-    fn what_takes_keys_in_the_drawer_takes_it_from_the_transcript() {
-        let mut m = model();
-        m.update(start(2));
-        m.update(Action::OpenCompose { text: String::new() });
-        assert!(!m.listen_shown(), "the new-task box is not typed in unseen");
-        m.update(Action::CloseCompose);
-        m.update(Action::ListenShow { on: true });
-        assert!(m.listen_shown());
     }
 
     #[test]

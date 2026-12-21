@@ -93,11 +93,11 @@ pub enum Kind {
     /// A page of ottospace's own drawn by Chromium (`web::Page`): a local file the shell checks, the
     /// network shut. Never made from an action's kind: only `PageOpen`.
     Page { page: web::Page },
-    /// A conversation (`pane_tabs`): a task's, or a session's no task owns, drawn as the drawer
+    /// A conversation: a task's, or a session's no task owns, drawn as the drawer
     /// draws it. Never made from an action's kind: the shown conversation's opening makes it
     /// (`settle_talk_pane`).
     Conversation { subject: Subject },
-    /// The accessibility inspector on pane `of` (`pane_tabs`), beside it. Never made from an
+    /// The accessibility inspector on pane `of`, beside it. Never made from an
     /// action's kind: the inspector's opening makes it (`settle_inspector_pane`).
     Inspector { of: PaneId },
     /// The code city of its tab's folder, as an empty place draws it, without the hints
@@ -701,7 +701,7 @@ fn offered(installed: &[Installed], running: &[String], items: &[PickItem]) -> V
 }
 
 /// What is open from the left rail, over the panes or, pinned, beside them: a section's list, or
-/// with tabs in panes (`tools_left`) the transcript. One at a time: opening one replaces the other.
+/// the transcript. One at a time: opening one replaces the other.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Left {
     Section(Section),
@@ -983,14 +983,14 @@ pub enum Action {
     CycleTab {
         delta: i32,
     },
-    /// ⌘T with `pane_tabs`: a new, empty tab in the focused pane, shown; the content there before
+    /// ⌘T: a new, empty tab in the focused pane, shown; the content there before
     /// is kept behind it. No pane on show: a first one. On Home: as `NewEmptyTab`.
     PaneTabNew,
     /// The focused pane's next (positive) or previous tab. It wraps.
     PaneTabStep {
         delta: i32,
     },
-    /// ⌘1–9 with `pane_tabs`: the focused pane's tab `index`, from 0, if it has one.
+    /// ⌘1–9: the focused pane's tab `index`, from 0, if it has one.
     PaneTabAt {
         index: usize,
     },
@@ -2157,7 +2157,7 @@ pub enum Action {
     /// its tab, shows it instead, and the keyboard stays on `beside` (`docs/ai/file-viewer.md`).
     /// `at`: those lines marked and in view; a viewer of the file in that tab goes there instead.
     /// `owner`: the task whose agent asked (its pass); it opens in that task's workspace (`owner_place`).
-    /// `tab` (`pane_tabs`): a pane tab in `beside`'s place, else in a file's or page's there
+    /// `tab`: a pane tab in `beside`'s place, else in a file's or page's there
     /// (`tab_target`); none, a split as without.
     OpenFile {
         path: String,
@@ -4590,7 +4590,6 @@ impl Action {
             | Action::CookieImportWritten { .. }
             | Action::CookieImportFailed { .. }
             | Action::CookieImportClose => Some(Feature::CookieImport),
-            Action::PaneTabNew | Action::PaneTabStep { .. } | Action::PaneTabAt { .. } => Some(Feature::PaneTabs),
             Action::ViewerText { .. }
             | Action::ViewerPoint { .. }
             | Action::ViewerInput { .. }
@@ -4652,7 +4651,10 @@ impl Action {
             | Action::TaskNamed { .. }
             | Action::TaskNeeds { .. }
             | Action::TaskSummarized { .. }
-            | Action::Brief { .. } => None,
+            | Action::Brief { .. }
+            | Action::PaneTabNew
+            | Action::PaneTabStep { .. }
+            | Action::PaneTabAt { .. } => None,
             // Shared with workbooks (a name typed, a row's letter), or data a restore reads.
             Action::MarkType { .. }
             | Action::MarkBackspace
@@ -5254,7 +5256,7 @@ pub enum Effect {
     /// glides in from where the city stood across the workspace. Draw-only; none under Reduce Motion.
     CityGlide(PaneId),
     /// A task started now has its conversation in pane `0`: the new-task box grows into it
-    /// (`pane_tabs`, `docs/ai/pane-tabs.md`, "The new task's animation").
+    /// (`docs/ai/pane-tabs.md`, "The new task's animation").
     TaskFill(PaneId),
     Closed(Pane),
     /// Write the clipboard's text the user pasted (`Action::Paste`) to terminal `pane`.
@@ -6138,7 +6140,7 @@ pub struct Model {
     copy_last: u64,
     /// Never empty.
     pub tabs: Vec<Tab>,
-    /// Panes holding more than one content (`pane_tabs`), in any tab.
+    /// Panes holding more than one content, in any tab.
     pub stacks: Vec<stacks::Stack>,
     /// Index into `tabs`.
     pub active: usize,
@@ -7115,8 +7117,8 @@ impl Default for Model {
             focus_edit: None,
             setting_asks: Default::default(),
             // In this crate's tests every feature is on (a test of one that is off turns it off).
-            // Every flag but `pane_tabs`, which folds a space's tabs into one: its own tests turn it on.
-            features: if cfg!(test) { Features::all().with(Feature::PaneTabs, false) } else { Features::default() },
+            // In this crate's tests every feature is on (a test of one that is off turns it off).
+            features: if cfg!(test) { Features::all() } else { Features::default() },
             settings_pane: None,
             cameras: city::Cameras::default(),
             viewers: Default::default(),
@@ -7901,9 +7903,8 @@ impl Model {
                 if self.talk.as_ref().is_some_and(|talk| talk.keys)
                     && (action.takes_keyboard()
                         || matches!(action, Action::TalkToggle | Action::FocusList)
-                        // With tabs in panes the chat is a pane: moving one focuses it.
-                        || self.features.on(Feature::PaneTabs)
-                            && matches!(action, Action::MovePane { .. } | Action::DropPane { .. })
+                        // The chat is a pane: moving one focuses it.
+                        || matches!(action, Action::MovePane { .. } | Action::DropPane { .. })
                         // Closing its pane takes the keys too (seed 237).
                         || self.closes_talk_pane(action)) =>
             {
@@ -8434,16 +8435,6 @@ impl Model {
         self.settle_viewers(&mut effects);
         self.settle_explorers(&mut effects);
         self.settle_reviews();
-        // A client's step left a fresh start in a collapsed drawer with nothing to reopen: its box waits for ⌘⇧R.
-        // No drawer with tabs in panes.
-        if origin != Origin::User
-            && self.drawer_collapsed()
-            && !self.drawer_opens()
-            && self.welcome()
-            && !self.tools_left()
-        {
-            self.folded = Some(rail::Folded::Box);
-        }
         // Something shows in the drawer's place, or nothing is left to reopen: nothing to keep from a client.
         if !self.drawer_collapsed() || !self.drawer_opens() {
             self.folded = None;
@@ -8501,7 +8492,7 @@ impl Model {
         let user = origin == Origin::User;
         // The user's click on the rail item the drawer shows is ⌘⇧R, as the left rail's open cell. Asked
         // before the box's line is put aside, which would show the item under it. A conversation in its
-        // pane (`pane_tabs`) leaves the drawer collapsed: no toggle, which would open the box there (seed 341).
+        // pane leaves the drawer collapsed: no toggle, which would open the box there (seed 341).
         let action = match action {
             Action::RailSelect { item } if user && self.rail_shown() == Some(item) && !self.drawer_collapsed() => {
                 Action::TalkToggle
@@ -8573,9 +8564,8 @@ impl Model {
         }
         // The inspector's filter gives the keyboard back on the user's other moves.
         // ← and → leave it by the zones (`zones`), which know it had the keyboard.
-        // In its pane (`pane_tabs`), a row's click or fold keeps the filter: the pane is focused.
-        let in_pane =
-            self.tools_left() && matches!(action, Action::InspectorSelect { .. } | Action::InspectorFold { .. });
+        // In its pane, a row's click or fold keeps the filter: the pane is focused.
+        let in_pane = matches!(action, Action::InspectorSelect { .. } | Action::InspectorFold { .. });
         let own_filter = in_pane
             || matches!(
                 action,
@@ -8775,8 +8765,6 @@ impl Model {
             draft.typing = false;
         }
         self.by_user = user;
-        // The inspector shows in the drawer's place: what the drawer is asked to show next takes it back.
-        let (drawer, inspecting) = (self.drawer_view(), matches!(action, Action::InspectorOpen { .. }));
         // While the user types in the drawer, no one else moves what their keys go to.
         let typing = !user && (self.talk.as_ref().is_some_and(|talk| talk.keys) || self.composing());
         let shown = typing.then(|| (self.tabs[self.active].id, self.talk.clone()));
@@ -8837,11 +8825,6 @@ impl Model {
         }
         if let Some(talk) = self.talk.as_mut().filter(|_| failed) {
             talk.keys = false;
-        }
-        let view = self.drawer_view();
-        // In a pane of its own (`pane_tabs`), the drawer's view leaves it be.
-        if !inspecting && view != drawer && view.shows() && !self.features.on(Feature::PaneTabs) {
-            self.inspector = None;
         }
         self.by_user = false;
         self.settle_capture(&mut effects);
@@ -9332,13 +9315,9 @@ impl Model {
                     None => {}
                 }
             }
-            // Tabs in panes: a new tab in a workspace is one in its focused pane (a space has one
-            // layout, `settle_one_layout`).
-            Action::NewTab | Action::NewEmptyTab
-                if self.features.on(Feature::PaneTabs) && *self.space() != Owner::Home =>
-            {
-                self.pane_tab_new(effects)
-            }
+            // A new tab in a workspace is one in its focused pane (a space has one layout,
+            // `settle_one_layout`).
+            Action::NewTab | Action::NewEmptyTab if *self.space() != Owner::Home => self.pane_tab_new(effects),
             Action::NewTab => {
                 // The user's joins the selected space; a client's is no space's: `settle_home`
                 // gives it to the workspace selected last.
@@ -10341,9 +10320,8 @@ impl Model {
                     let choice = |feature| FeatureChoice { feature, on: self.features.on(feature) };
                     crate::features::ALL.into_iter().map(choice).collect()
                 });
-                let hidden = self.hidden_commands();
                 let query = Field::new("", MAX_FILTER);
-                self.palette = Some(Palette { query, selected: 0, tasks, features, hidden, goto: None });
+                self.palette = Some(Palette { query, selected: 0, tasks, features, goto: None });
             }
             Action::PaletteGoTo => {
                 self.act(Action::PaletteOpen, effects);
@@ -11635,10 +11613,6 @@ impl Model {
             self.ask_bar = None;
             self.ask_off();
         }
-        if !self.features.on(Feature::PaneTabs) {
-            self.talk_panes_off(effects);
-            self.unstack_all();
-        }
         let sections = self.sections();
         if self.sidebar().is_some_and(|section| !sections.contains(&section)) {
             self.set_sidebar(None);
@@ -11649,18 +11623,11 @@ impl Model {
         {
             self.rail_focus = Some(zones::RailFocus::Left(Section::Tasks));
         }
-        let (hidden, on) = (self.hidden_commands(), self.features.clone());
+        let on = self.features.clone();
         if let Some(palette) = &mut self.palette {
             palette.features.iter_mut().flatten().for_each(|choice| choice.on = on.on(choice.feature));
-            palette.hidden = hidden;
             palette.selected = palette.selected.min(palette.count().saturating_sub(1));
         }
-    }
-
-    /// The commands a feature that is on retires: the palette does not list them.
-    fn hidden_commands(&self) -> Vec<Command> {
-        let off = |command: &Command| command.retired_by().is_some_and(|feature| self.features.on(feature));
-        commands::ALL.iter().copied().filter(off).collect()
     }
 
     /// The folders and runners whose new sessions the shell should read (`AgentSessions`): an
@@ -12209,8 +12176,8 @@ impl Model {
         // stays there: a start never changes the tab on show.
         let own = self.spaces.iter().any(|space| space.of == Owner::of(&subject));
         let fresh = !own && !asked && !self.agent_runs(&subject);
-        // Tabs in panes: Home and Decisions hold no conversation pane, so a session gets a space of its own.
-        let paneless = self.features.on(Feature::PaneTabs) && matches!(self.space(), Owner::Home | Owner::Decisions);
+        // Home and Decisions hold no conversation pane, so a session gets a space of its own.
+        let paneless = matches!(self.space(), Owner::Home | Owner::Decisions);
         let glance = matches!(subject, Subject::Session { .. }) && (fresh || self.glanced(&subject)) && !paneless;
         if glance {
             self.glance = Some((self.space().clone(), subject.clone()));
@@ -12367,7 +12334,7 @@ impl Model {
         self.opened.iter_mut().for_each(rename);
         self.starting.iter_mut().for_each(|(subject, _)| rename(subject));
         self.talk.iter_mut().for_each(|talk| rename(&mut talk.task));
-        // Its pane (`pane_tabs`) goes with it: else the task's would be a second.
+        // Its pane goes with it: else the task's would be a second.
         for pane in &mut self.panes {
             if let Kind::Conversation { subject } = &mut pane.kind {
                 rename(subject);
@@ -12546,13 +12513,9 @@ impl Model {
     /// Still the drawer's box to every rule (`compose_host`); ↵ grows it into the drawer.
     /// Not while the user's editor has its line (⌃G), nor once nothing is open: the drawer has it then.
     pub fn compose_centred(&self) -> bool {
-        // Nor while its ✎ marks up: it is tucked away.
-        // Tabs in panes: no drawer, so a client's box and the editor's are centred too.
-        if self.tools_left() {
-            return self.compose_host() == Some(Host::Drawer) && !self.pen_marking();
-        }
-        let drawers = self.edits_compose() || self.welcome() || self.pen_marking();
-        self.compose_centred && self.compose_host() == Some(Host::Drawer) && !drawers
+        // Nor while its ✎ marks up: it is tucked away. No drawer, so a client's box and the editor's
+        // are centred too.
+        self.compose_host() == Some(Host::Drawer) && !self.pen_marking()
     }
 
     /// The new-task box's line has the keyboard: it is open, and nothing is over it.
@@ -14563,9 +14526,7 @@ impl Model {
         Some(match &sent.action {
             Action::KeyUsed { binding, at } => {
                 let mut uses = self.key_use.clone();
-                if self.binding_on(*binding) {
-                    uses.press(*binding, *at);
-                }
+                uses.press(*binding, *at);
                 uses
             }
             Action::ResetKeyUse => KeyUse::default(),
@@ -14583,19 +14544,8 @@ impl Model {
             Mode::Visual => Some(key_use::Group::Visual),
             _ => None,
         };
-        let listed = |binding| has_key(binding) && self.binding_on(binding);
+        let listed = |binding| has_key(binding);
         self.key_use.reference(self.now, mode, listed, self.keys_known_open)
-    }
-
-    /// Whether `binding`'s keys are on: counted, and listed. Not while a feature that retires it
-    /// is on.
-    pub fn binding_on(&self, binding: Binding) -> bool {
-        // ⌘⌃1–9 go to workspaces, and are no command's: retired by tabs in panes.
-        let retired = match binding {
-            Binding::SpaceNumber => Command::NextSpace.retired_by(),
-            _ => binding.commands().iter().find_map(|command| command.retired_by()),
-        };
-        retired.is_none_or(|feature| !self.features.on(feature))
     }
 
     /// The sessions whose work the shell reads (`SessionWork`), as (runner, id, where the task's
@@ -15633,7 +15583,7 @@ impl Model {
     }
 
     /// Pane ids of each tab, in tab order. The state dump uses it to show which tab holds a pane.
-    /// Tabs kept behind a pane's shown one too (`pane_tabs`).
+    /// Tabs kept behind a pane's shown one too.
     pub fn tab_panes(&self) -> Vec<Vec<PaneId>> {
         self.tab_leaves().into_iter().map(|leaves| self.with_stacked(leaves)).collect()
     }
@@ -15966,8 +15916,7 @@ impl Model {
     /// Tabs in panes: the selected workspace's conversation is closed.
     fn talk_closed_here(&self) -> bool {
         let here = self.space_subject(self.space());
-        self.features.on(Feature::PaneTabs)
-            && !matches!(self.space(), Owner::Home | Owner::Decisions)
+        !matches!(self.space(), Owner::Home | Owner::Decisions)
             && self.talk.as_ref().is_some_and(|talk| !talk.open && Some(&talk.task) == here.as_ref())
     }
 
@@ -16034,17 +15983,12 @@ impl Model {
             Zone::Right => (Axis::Right, false),
             Zone::Top => (Axis::Down, true),
             Zone::Bottom => (Axis::Down, false),
-            // With `pane_tabs` it joins the pane's tabs (`docs/ai/pane-tabs.md`).
-            Zone::Center if self.features.on(Feature::PaneTabs) => {
+            // It joins the pane's tabs (`docs/ai/pane-tabs.md`).
+            Zone::Center => {
                 self.detach(source);
                 self.stack_onto(target, source);
                 return self.focus(source, effects);
             }
-            Zone::Center if !self.stacked_behind(source) => {
-                self.swap_panes(source, target);
-                return self.focus(source, effects);
-            }
-            Zone::Center => return,
         };
         // Already there: taking it out and putting it back would reset the split's ratio.
         let here = |tree: &Node| tree.is_split(target, source, axis, before);
@@ -16181,11 +16125,10 @@ impl Model {
         self.talk_pane_focused(id, effects);
         // The user's focus on the inspector's pane: its rows take the keys; on another, they go.
         let inspecting = matches!(self.pane(id).map(|p| &p.kind), Some(Kind::Inspector { .. }));
-        let in_panes = self.tools_left();
         if let Some(inspector) = self.inspector.as_mut() {
             if self.by_user && inspecting {
                 inspector.filtering = true;
-            } else if in_panes && !inspecting {
+            } else if !inspecting {
                 inspector.filtering = false;
             }
         }
@@ -16264,7 +16207,14 @@ mod tests {
     pub(crate) fn started(m: &mut Model, select: Action) -> Vec<Effect> {
         let mut effects = m.update(select);
         effects.extend(m.update(Action::TalkStart));
-        effects
+        without_panes(effects)
+    }
+
+    /// `effects` without those of panes opened (a conversation's, its city's): what an agent's start
+    /// asks, e.g. `[StartAgent { .. }]`.
+    pub(crate) fn without_panes(effects: Vec<Effect>) -> Vec<Effect> {
+        let pane = |e: &Effect| matches!(e, Effect::Opened(_) | Effect::CityGlide(_) | Effect::TaskFill(_));
+        effects.into_iter().filter(|e| !pane(e)).collect()
     }
     use crate::edit::Motion;
     use crate::layout::Axis::{Down, Right};
@@ -18017,7 +17967,7 @@ mod tests {
     }
 
     #[test]
-    fn the_inspector_takes_the_drawers_place_and_gives_it_back() {
+    fn the_inspector_waits_for_the_box_and_stays_in_its_pane_under_it() {
         let mut m = Model::default();
         m.update(Action::Split { axis: Right, kind: Kind::Terminal });
         // Not over the new-task box while it has the keyboard: the box would type unseen.
@@ -18025,11 +17975,11 @@ mod tests {
         m.update(Action::InspectorOpen { pane: 1, app: "A".into() });
         assert!(m.inspector.is_none());
         m.update(Action::CloseCompose);
-        // A drawer that closes under it leaves it there; what the drawer is asked to show next takes the place back.
+        // In its pane it is in no drawer's place: the box opened over it leaves it open.
         m.update(Action::InspectorOpen { pane: 1, app: "A".into() });
         assert!(m.inspector.is_some());
         m.update(Action::OpenCompose { text: "fix".into() });
-        assert_eq!((m.inspector.is_none(), m.compose_line().cloned()), (true, Some("fix".into())));
+        assert_eq!((m.inspector.is_none(), m.compose_line().cloned()), (false, Some("fix".into())));
     }
 
     /// Go-to's rows as listed for its query: each name.
@@ -18706,7 +18656,7 @@ mod tests {
                     _ if remote::sent_by_devices(action) => false,
                     // A worker's status, a pairing or a lost link from the wrong sender.
                     _ if crate::workers::refusal(action, origin).is_some() => false,
-                    // Of a feature off (`pane_tabs` in these tests): it does nothing.
+                    // Of a feature off: it does nothing.
                     _ if action.feature().is_some_and(|feature| !m.features.on(feature)) => false,
                     _ => origin == Origin::User,
                 };
@@ -18729,8 +18679,8 @@ mod tests {
     #[test]
     fn a_label_never_reaches_a_control_that_is_no_longer_drawn_or_the_one_that_took_its_place() {
         let mut m = Model::in_workspace();
-        m.update(Action::NewTab);
-        m.update(Action::NewTab);
+        new_workspace(&mut m);
+        new_workspace(&mut m);
         assert_eq!(m.tabs.iter().map(|t| t.id).collect::<Vec<_>>(), [1, 2, 3, HOME_TAB]);
         m.update(Action::Sneak { targets: tab_bar(&[1, 2, 3]) });
         let second = label_of(&m, "tab-close:2").expect("a label on tab 2's ×");
@@ -18849,9 +18799,10 @@ mod tests {
         assert_eq!((home.nodes.len(), home.needs_you.len()), (1, 1));
         m.update(Action::Split { axis: Right, kind: Kind::Empty });
         assert!(m.home(&[]).is_none(), "a pane makes a workspace, which is on show");
-        // A workspace's new tab has no pane yet, and is not Home.
+        // A workspace's new tab is an empty pane's, and is not Home.
         m.update(Action::NewTab);
-        assert!(m.home(&[]).is_none() && m.layout.is_none());
+        let focused = m.focused.and_then(|id| m.pane(id)).map(|p| p.kind.clone());
+        assert!(m.home(&[]).is_none() && focused == Some(Kind::Empty));
         // Home is, with no pane ever.
         m.update(Action::SpaceOpen { space: Owner::Home });
         assert!(m.home(&[]).is_some() && m.tab_panes()[m.active].is_empty());
@@ -19201,7 +19152,8 @@ mod tests {
         let mut m = Model::default();
         m.update(Action::Split { axis: Right, kind: Kind::Terminal });
         let effects = m.update(Action::NewEmptyTab.sent_by(Origin::User));
-        assert_eq!((m.tabs.len(), m.active, m.tabs[1].title.as_str()), (3, 1, "Tab 2"));
+        // A tab of the focused pane, the terminal kept behind it.
+        assert_eq!(m.stacks, [stacks::Stack { tabs: vec![1, 2], shown: 2 }]);
         assert_eq!((m.layout.as_ref().map(Node::leaves), m.focused), (Some(vec![2]), Some(2)));
         assert_eq!(
             (m.pane(2).map(|p| p.kind.clone()), m.mode(), m.picker.is_none()),
@@ -19242,19 +19194,18 @@ mod tests {
             assert_eq!(m.update(Action::EditSettings.sent_by(origin)), []);
         }
         assert_eq!(m.tabs.len(), 2);
-        // The user's: a tab of the selected workspace, its terminal running the editor.
+        // The user's: a tab of the focused pane in the selected workspace, its terminal running the editor.
         assert_eq!(m.update(Action::EditSettings), [Effect::Opened(2), Effect::EditSettings { pane: 2 }]);
-        let settings = (m.tabs.len(), m.active, m.tabs[1].title.as_str(), &m.tabs[1].space);
-        assert_eq!(settings, (3, 1, "Settings", &WORKSPACE));
-        // Again, from another tab: that tab and its pane come forward, nothing opens.
-        m.update(Action::SelectTab { index: 0 });
+        assert_eq!((m.tabs.len(), m.space(), m.focused), (2, &WORKSPACE, Some(2)));
+        assert_eq!(m.stacks, [stacks::Stack { tabs: vec![2, 1], shown: 2 }]);
+        // Again, from another tab: that tab comes forward, nothing opens.
+        m.update(Action::Focus { pane: 1 });
         assert_eq!(m.update(Action::EditSettings), []);
-        assert_eq!((m.tabs.len(), m.active, m.focused), (3, 1, Some(2)));
+        assert_eq!((m.tabs.len(), m.focused), (2, Some(2)));
         // Its editor quit and the pane closed: the next opens another.
         m.update(Action::Close { pane: Some(2) }.sent_by(Origin::System));
         let effects = m.update(Action::EditSettings);
         assert_eq!(effects, [Effect::Opened(3), Effect::EditSettings { pane: 3 }]);
-        assert_eq!(tab_titles(&m).last(), Some(&"Settings"));
     }
 
     #[test]
@@ -19308,16 +19259,22 @@ mod tests {
     #[test]
     fn a_new_tab_takes_the_lowest_free_number() {
         let mut m = Model::in_workspace();
-        m.update(Action::NewTab);
-        m.update(Action::NewTab);
+        new_workspace(&mut m);
+        new_workspace(&mut m);
         assert_eq!(tab_titles(&m), ["Tab 1", "Tab 2", "Tab 3"]);
         // Close the middle one: the next tab is "Tab 2" again, not "Tab 4".
         m.update(Action::CloseTab { index: Some(1) });
-        m.update(Action::NewTab);
+        new_workspace(&mut m);
         assert_eq!(tab_titles(&m), ["Tab 1", "Tab 3", "Tab 2"]);
         // Ids stay unique: they are not the number in the title.
         let ids: std::collections::HashSet<u32> = m.tabs.iter().map(|t| t.id).collect();
         assert_eq!(ids.len(), m.tabs.len());
+    }
+
+    /// ⌘T on Home: a new workspace, its one tab on show.
+    fn new_workspace(m: &mut Model) {
+        m.update(Action::SpaceOpen { space: Owner::Home });
+        m.update(Action::NewTab);
     }
 
     /// The titles of the tabs on the bar: not Home's own tab, which is after them all.
@@ -19351,14 +19308,10 @@ mod tests {
         // The user's app on Home: a workspace of it alone shows the app.
         m.update(Action::Open { kind: app(1), axis: Right, beside: None });
         assert_eq!((m.space(), glyphs(&m)), (&WORKSPACE, vec![slack.clone()]));
-        // An empty tab beside it holds nothing: still the app.
-        m.update(Action::NewTab);
-        assert_eq!(m.glyph(&WORKSPACE), slack);
-        // A terminal there, or an empty pane beside the app: two panes, the name.
+        // A terminal beside it, or an empty pane: two panes, the name.
         term(&mut m);
         assert_eq!(m.glyph(&WORKSPACE), Glyph::Name);
-        m.update(Action::SelectTab { index: 0 });
-        m.update(Action::CloseTab { index: Some(1) });
+        m.update(Action::Close { pane: None });
         assert_eq!(m.glyph(&WORKSPACE), slack);
         m.update(Action::Split { axis: Right, kind: Kind::Empty });
         assert_eq!(m.glyph(&WORKSPACE), Glyph::Name);
@@ -19647,7 +19600,7 @@ mod tests {
         m.update(action.sent_by(Origin::Socket));
         let page = m.agent.opened.iter().find(|(_, t)| **t == third).map(|(p, _)| *p);
         assert!(page.is_some());
-        assert_eq!((m.keyboard_web(), m.focused, m.active), (None, None, active));
+        assert_eq!((m.keyboard_web(), m.active), (None, active));
     }
 
     /// Rules the first read cannot take (a wrong value, or another key wrong) still cap: unreadable,
@@ -19914,35 +19867,14 @@ mod tests {
         assert_eq!((m.space(), m.focused), (&here, mine));
     }
 
-    /// Its workspace on show, a task's agent's split of its pane in another of its tabs goes there,
-    /// behind; one stacked behind a pane tab, beside the pane its stack draws.
+    /// A task's agent's split of its pane stacked behind a pane tab goes beside the pane its stack
+    /// draws, not the focused one.
     #[test]
-    fn a_tasks_split_of_its_pane_in_another_tab_or_a_stack_goes_there() {
+    fn a_tasks_split_of_its_pane_in_a_stack_goes_beside_the_one_drawn() {
         let mut m = Model::default();
-        m.update(Action::SetFeatures { features: Features::all().with(Feature::PaneTabs, false) });
         let task = add_task(&mut m, "build on the PR", State::Running);
         m.update(Action::TaskTalk { id: task });
         m.update(Action::Split { axis: Right, kind: Kind::Terminal });
-        let (id, shell) = (m.tabs[m.active].id, m.focused);
-        m.update(Action::NewTab);
-        m.update(Action::ComposeEscape);
-        m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
-        let (here, mine) = (m.active, m.focused);
-        assert_eq!(m.tabs[here].space, task_space(task), "a second tab of its workspace");
-        let theirs = m.tabs.iter().position(|tab| tab.id == id).unwrap_or_default();
-        let before = m.leaves_of(theirs);
-        m.update(
-            Action::OpenOwned { kind: Kind::Terminal, axis: Down, beside: shell, cwd: None, owner: task }
-                .sent_by(Origin::Socket),
-        );
-        let new = m.leaves_of(theirs).into_iter().find(|id| !before.contains(id));
-        let under = new
-            .zip(shell)
-            .is_some_and(|(new, shell)| m.tree_at(theirs).is_some_and(|t| t.is_split(shell, new, Down, false)));
-        assert!(under, "under its shell, in that tab");
-        assert_eq!((m.active, m.focused), (here, mine), "the tab on show and focus stay");
-        // A pane stacked behind a pane tab: beside the pane its stack draws, not the focused one.
-        m.update(Action::SetFeatures { features: Features::all() });
         m.update(Action::PaneTabNew);
         m.update(Action::ComposeEscape);
         let drawn = m.focused;
@@ -19960,18 +19892,21 @@ mod tests {
         assert!(under, "under the pane its stack draws");
     }
 
-    /// A client's split of a pane (no pass): in a tab behind, there, the tab on show and focus left
-    /// alone; an empty split adds a pane, never fills an empty one.
+    /// A client's split of a pane (no pass): in a workspace behind, there, the one on show and focus
+    /// left alone; an empty split adds a pane, never fills an empty one.
     #[test]
     fn a_clients_split_of_a_pane_goes_where_its_tab_is() {
         let mut m = Model::default();
         m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
         let (id, first) = (m.tabs[m.active].id, m.focused.unwrap_or_default());
+        // Another workspace, made at Home.
+        m.update(Action::SpaceOpen { space: Owner::Home });
         m.update(Action::NewTab);
         m.update(Action::ComposeEscape);
         m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
         let (here, mine) = (m.active, m.focused);
         let theirs = m.tabs.iter().position(|tab| tab.id == id).unwrap_or_default();
+        assert_ne!(here, theirs, "behind");
         let split = |kind, pane| Action::SplitBeside { kind, axis: Down, pane }.sent_by(Origin::Socket);
         m.update(split(Kind::Terminal, first));
         let new = m.leaves_of(theirs).into_iter().find(|id| *id != first);
@@ -20136,9 +20071,9 @@ mod tests {
         assert_eq!(theirs.iter().map(|id| m.stack_shown(*id).map(|s| s.tabs.len())).collect::<Vec<_>>(), [Some(2)]);
     }
 
-    /// `tab` for a file: a viewer joins the pane named as a tab, focused; with the flag off it splits.
+    /// `tab` for a file: a viewer joins the pane named as a tab, focused.
     #[test]
-    fn a_file_opened_as_a_tab_joins_the_pane_named_and_splits_with_the_flag_off() {
+    fn a_file_opened_as_a_tab_joins_the_pane_named() {
         let open = |path: &str, beside| Action::OpenFile {
             path: path.into(),
             axis: Right,
@@ -20161,10 +20096,6 @@ mod tests {
         let c = m.focused.unwrap_or_default();
         assert_eq!((m.shown_panes().len(), m.stack_shown(c).map(|s| s.tabs.len())), (2, Some(2)), "on the shell's");
         assert_eq!(m.pane(c).map(|p| p.kind.clone()), Some(Kind::File { path: "/w/c.md".into() }));
-        m.update(Action::SetFeatures { features: Features::all().with(Feature::PaneTabs, false) });
-        let panes = m.shown_panes().len();
-        m.update(open("/w/d.md", None).sent_by(Origin::Socket));
-        assert_eq!(m.shown_panes().len(), panes + 1);
     }
 
     /// With `reuse`, a viewer named `beside` takes the file itself, keeping its opener: a proof
@@ -20210,7 +20141,9 @@ mod tests {
         assert_eq!((view.task, view.tabs.len()), (Some(task), 1));
         let panes: Vec<_> = view.tabs[0].panes.iter().map(|pane| (pane.id, pane.kind.clone(), pane.grant)).collect();
         let act = Grant { level: Level::Act };
-        assert_eq!(panes, [(slack, app(1), Some(act)), (shell, Kind::Terminal, None)]);
+        // Its conversation's pane too.
+        let talk = (2, Kind::Conversation { subject: Subject::Task(task) }, None);
+        assert_eq!(panes, [(slack, app(1), Some(act)), (shell, Kind::Terminal, None), talk]);
         assert!(view.elsewhere.is_empty(), "no other workspace yet");
         // No pass: the space of the pane named; none named, nothing.
         assert_eq!(m.workspace_view(Caller::Anyone, Some(shell)).map(|v| (v.task, v.space)), Ok((None, view.space)));
@@ -20325,12 +20258,6 @@ mod tests {
         m.update(Action::Close { pane: None });
         m.update(Action::Close { pane: None });
         assert_eq!((m.space(), m.layout.is_none()), (&WORKSPACE, true));
-        // Off, the user's close of a task's last pane leaves it, as before.
-        m.update(Action::SetFeatures { features: Features::all().with(Feature::PaneTabs, false) });
-        m.update(Action::SpaceOpen { space: task_space(1) });
-        term(&mut m);
-        m.update(Action::Close { pane: None });
-        assert!(has(&m, &task_space(1)));
     }
 
     #[test]
@@ -20352,28 +20279,16 @@ mod tests {
         // Opened, a task's space is made at the row's end: one empty tab, named for its repository.
         assert_eq!(m.update(Action::SpaceOpen { space: task_space(1) }), []);
         assert_eq!((m.space(), tab_titles(&m), m.layout.is_none()), (&task_space(1), vec!["Tab 1", "app-2"], true));
-        // The user's new tab joins the selected space, and so does a client's: Home takes none.
+        // The user's new tab is one of the selected space's, and so is a client's: Home takes none.
         m.update(Action::NewTab);
         m.update(Action::ComposeEscape);
-        assert_eq!(row(&m), [(WORKSPACE, false, vec![0]), (task_space(1), false, vec![1, 2])]);
         m.update(Action::NewTab.sent_by(Origin::Socket));
-        assert_eq!((m.active, m.space()), (3, &task_space(1)));
-        assert_eq!(row(&m), [(WORKSPACE, false, vec![0]), (task_space(1), false, vec![1, 2, 3])]);
-        // ⌘1… (and ⌘⇧⌥1…) count the selected space's tabs only.
-        assert_eq!((m.visible_tab(1), m.visible_tab(3)), (Some(2), None));
-        // Cycling stays in the space; a space shows the tab it showed last.
-        m.update(Action::CycleTab { delta: 1 });
-        m.update(Action::CycleTab { delta: 1 });
-        assert_eq!(m.active, 2);
-        m.update(Action::SpaceSelect { index: 0 });
-        m.update(Action::CycleTab { delta: -1 });
-        assert_eq!(m.active, 0);
-        m.update(Action::SpaceOpen { space: Owner::Home });
-        m.update(Action::SpaceSelect { index: 1 });
-        assert_eq!(m.active, 2);
+        let tabs = m.focused.and_then(|pane| m.stack_of(pane)).map(|stack| stack.tabs.len());
+        assert_eq!((m.space(), tabs), (&task_space(1), Some(2)));
+        assert_eq!(row(&m), [(WORKSPACE, false, vec![0]), (task_space(1), false, vec![1])]);
         // Going to a task opens its space; a task there is not opens none.
         m.update(Action::TaskGo { id: Some(2) });
-        assert_eq!((m.space(), m.tabs.len()), (&task_space(2), 6));
+        assert_eq!((m.space(), m.tabs.len()), (&task_space(2), 4));
         m.update(Action::TaskGo { id: Some(9) });
         assert_eq!(m.space(), &task_space(2));
     }
@@ -20412,22 +20327,16 @@ mod tests {
         m.update(Action::SpaceOpen { space: task_space(a) }); // tab 2
         m.update(Action::SpaceOpen { space: task_space(b) }); // tab 3
         m.update(Action::SpaceSelect { index: 0 });
-        m.update(Action::NewTab); // tab 4, the workspace's
         let ids = |m: &Model| m.tabs.iter().filter(|tab| tab.id != HOME_TAB).map(|tab| tab.id).collect::<Vec<_>>();
-        assert_eq!(ids(&m), [1, 4, 2, 3]);
-        // Onto another space's tab: it takes that space, before it. The tab on show stays on show,
-        // its new space selected.
-        m.update(Action::TabPlace { tab: Some(4), at: TabAt::Before(2) });
-        assert_eq!((ids(&m), m.tabs[m.active].id, m.space()), (vec![1, 4, 2, 3], 4, &task_space(a)));
-        // Onto a space: the end of its tabs. A space left with none goes.
+        assert_eq!(ids(&m), [1, 2, 3]);
+        // Onto a space: its panes join that space's one tab. A space left with none goes.
         m.update(Action::TabPlace { tab: Some(2), at: TabAt::End(task_space(b)) });
+        let moved = vec![(WORKSPACE, false, vec![0]), (task_space(b), false, vec![1])];
+        assert_eq!((ids(&m), row(&m)), (vec![1, 3], moved.clone()));
         // Home takes no tab.
-        m.update(Action::TabPlace { tab: Some(4), at: TabAt::End(Owner::Home) });
-        m.update(Action::TabPlace { tab: Some(4), at: TabAt::Before(HOME_TAB) });
-        assert_eq!((ids(&m), m.space()), (vec![1, 4, 3, 2], &task_space(a)));
-        m.update(Action::TabPlace { tab: Some(4), at: TabAt::End(WORKSPACE) });
-        assert_eq!((ids(&m), m.space()), (vec![1, 4, 3, 2], &WORKSPACE));
-        assert_eq!(row(&m), [(WORKSPACE, false, vec![0, 1]), (task_space(b), false, vec![2, 3])]);
+        m.update(Action::TabPlace { tab: Some(3), at: TabAt::End(Owner::Home) });
+        m.update(Action::TabPlace { tab: Some(3), at: TabAt::Before(HOME_TAB) });
+        assert_eq!((ids(&m), row(&m)), (vec![1, 3], moved));
         // A client moves nothing, and a dismissed task takes no tab.
         let theirs = Action::TabPlace { tab: Some(1), at: TabAt::End(task_space(a)) };
         assert_eq!(m.refusal(&theirs, Origin::Socket), Some(TABS_USERS));
@@ -20518,7 +20427,7 @@ mod tests {
         m.update(Action::PaletteTasks);
         assert_eq!(titles(&m), ["docs", "Workspace 2"]);
         m.update(Action::PaletteChoose { index: Some(1) });
-        assert_eq!((m.space(), m.tabs[m.active].id, m.spaces().len()), (&WORKSPACE, 1, 2));
+        assert_eq!((m.space(), m.spaces().len()), (&WORKSPACE, 2));
     }
 
     #[test]
@@ -20560,13 +20469,10 @@ mod tests {
         term(&mut m);
         let (a, b) = (add_task(&mut m, "a", State::Running), add_task(&mut m, "b", State::Running));
         m.update(Action::SpaceOpen { space: task_space(a) });
-        m.update(Action::NewTab);
         m.update(Action::SpaceOpen { space: task_space(b) });
         m.update(Action::SpaceSelect { index: 1 });
-        // Within its space, its right neighbour takes its place, else the left one.
-        m.update(Action::CloseTab { index: None });
-        assert_eq!((m.tab_task(), tab_titles(&m)), (Some(a), vec!["Tab 1", "a", "b"]));
-        // The last tab of a space: the space goes, its right neighbour on the row is selected.
+        assert_eq!(m.tab_task(), Some(a));
+        // A space's one tab: the space goes, its right neighbour on the row is selected.
         m.update(Action::CloseTab { index: None });
         assert_eq!((m.tab_task(), m.spaces().len(), m.tasks.get(a).is_some()), (Some(b), 3, true));
         // The row's last space: its left one. The last workspace's last tab: Home, which keeps
@@ -20596,14 +20502,14 @@ mod tests {
         m.update(Action::SpaceOpen { space: Owner::Home });
         m.update(Action::OpenCompose { text: "fix zoom >app".into() });
         assert_eq!((m.joins(), m.compose_status().as_deref()), (None, Some("↵ start · ⌘⇧↵ later · ⌃G editor · Esc")));
-        let effects = m.update(Action::ComposeEnter);
+        let effects = without_panes(m.update(Action::ComposeEnter));
         assert!(matches!(effects[..], [Effect::StartAgent { .. }]), "{effects:?}");
         assert_eq!((m.tab_task(), m.mode(), m.tabs.len()), (Some(1), Mode::Talk, 3));
         let app = (WORKSPACE, false, vec![0]);
         assert_eq!(row(&m), [app, (task_space(1), false, vec![1])]);
-        // The workspace's tab is as it was.
+        // The workspace's tab is as it was: the task's panes are its own space's.
         m.update(Action::SpaceSelect { index: 0 });
-        assert_eq!((pane_tabs(&m)[..1].to_vec(), m.layout.clone(), m.focused, m.panes.clone()), before);
+        assert_eq!((pane_tabs(&m)[..1].to_vec(), m.layout.clone(), m.focused, m.panes[..2].to_vec()), before);
         // Filed for later: no space.
         m.update(Action::OpenCompose { text: "later".into() });
         m.update(Action::ComposeSubmit { open: false });
@@ -20626,15 +20532,17 @@ mod tests {
         m.update(Action::NewTab);
         term(&mut m);
         let book = Owner::Workbook { id: 1 };
-        let before = (pane_tabs(&m), m.tabs[m.active].id, m.layout.clone(), m.panes.clone());
-        assert_eq!(row(&m), [(book.clone(), false, vec![0, 1])]);
+        let before = (m.tabs[m.active].id, m.panes.clone());
+        assert_eq!(row(&m), [(book.clone(), false, vec![0])]);
         m.update(Action::OpenCompose { text: "fix zoom".into() });
         assert_eq!(m.compose_status().as_deref(), Some("↵ start in this workspace · ⌘⇧↵ later · ⌃G editor · Esc"));
         m.update(Action::ComposeEnter);
-        // The workspace is the task's space: where it was on the row, with all its tabs. It is
+        // The workspace is the task's space: where it was on the row, with its tab. It is
         // still listed, bound to the task, and its row opens the task's space.
-        assert_eq!(row(&m), [(task_space(1), false, vec![0, 1])]);
-        assert_eq!((pane_tabs(&m), m.tabs[m.active].id, m.layout.clone(), m.panes.clone()), before);
+        assert_eq!(row(&m), [(task_space(1), false, vec![0])]);
+        assert_eq!((m.tabs[m.active].id, m.panes[..2].to_vec()), before);
+        // Its conversation in front of the pane on show.
+        assert_eq!(pane_tabs(&m)[0], (1, vec![3, 1, 2]));
         let listed =
             |m: &Model| m.workbook_rows().iter().map(|row| (row.name.clone(), row.task, row.open)).collect::<Vec<_>>();
         assert_eq!(listed(&m), [("Workspace 2".to_string(), Some(1), true)]);
@@ -20645,8 +20553,8 @@ mod tests {
         // workspace goes to the task's space: it has no other.
         m.update(Action::SpaceOpen { space: Owner::Home });
         term(&mut m);
-        m.update(Action::TabPlace { tab: Some(3), at: TabAt::End(book.clone()) });
-        assert_eq!((m.space_tabs(&task_space(1)).len(), m.spaces().iter().any(|space| space.of == book)), (3, false));
+        m.update(Action::TabPlace { tab: Some(m.tabs[m.active].id), at: TabAt::End(book.clone()) });
+        assert_eq!((m.space_tabs(&task_space(1)).len(), m.spaces().iter().any(|space| space.of == book)), (1, false));
         // A task started from it is in it too, in front: no space is made. It goes again.
         m.update(Action::OpenCompose { text: "another".into() });
         assert!(m.compose_binds());
@@ -20659,25 +20567,17 @@ mod tests {
         m.update(Action::AgentExited { task: Subject::Task(1) }.sent_by(Origin::System));
         m.update(Action::RowDismiss { id: 1 });
         assert_eq!(m.spaces()[1].of, book);
-        assert_eq!((m.space_tabs(&book).len(), listed(&m)[0].1, m.panes.len()), (3, None, 3));
+        let terminals = m.panes.iter().filter(|pane| pane.kind == Kind::Terminal).count();
+        assert_eq!((m.space_tabs(&book).len(), listed(&m)[0].1, terminals), (1, None, 3));
         // The dismissal taken back: bound again, in place.
         m.update(Action::TaskUndo);
         assert_eq!(
             (&m.spaces()[1].of, m.space_tabs(&task_space(1)).len(), listed(&m)[0].1),
-            (&task_space(1), 3, Some(1))
+            (&task_space(1), 1, Some(1))
         );
     }
 
-    /// A model with a kept workspace of two tabs and a task `first >app` started in it.
-    /// The tasks on the drawer's rail, in order.
-    fn rail_tasks(m: &Model) -> Vec<TaskId> {
-        let task = |item| match item {
-            rail::RailItem::Task { id } => Some(id),
-            rail::RailItem::Transcript => None,
-        };
-        m.rail().into_iter().filter_map(task).collect()
-    }
-
+    /// A model with a kept workspace, a pane of two tabs, and a task `first >app` started in it.
     fn workspace_of_one_task() -> Model {
         let mut m = Model::default();
         m.update(Action::SetRepos { repos: listed() });
@@ -20750,13 +20650,16 @@ mod tests {
     #[test]
     fn a_task_started_in_a_workspace_that_has_tasks_joins_it_in_front_and_shares_its_folder() {
         let mut m = workspace_of_one_task();
-        let before = (pane_tabs(&m), m.tabs[m.active].id, m.layout.clone(), m.panes.clone(), row(&m));
+        let before = (m.tabs[m.active].id, m.panes.clone(), row(&m));
         m.update(Action::OpenCompose { text: "second".into() });
         let said = "↵ start in this workspace · ⌘⇧↵ later · ⌃G editor · Esc";
         assert_eq!(m.compose_status().as_deref(), Some(said));
         let effects = m.update(Action::ComposeEnter);
-        // No space is made, no pane moves; the new one is in front, in the first one's folder.
-        assert_eq!((pane_tabs(&m), m.tabs[m.active].id, m.layout.clone(), m.panes.clone(), row(&m)), before);
+        // No space is made, no pane moves; the new one is in front, in the first one's folder, its
+        // conversation (5) in front of the first one's (3).
+        assert_eq!((m.tabs[m.active].id, m.panes[..4].to_vec(), row(&m)), before);
+        assert_eq!(pane_tabs(&m), [(1, vec![5, 4, 1, 2, 3]), (0, vec![])]);
+        assert_eq!(m.pane(5).map(|pane| &pane.kind), Some(&Kind::Conversation { subject: Subject::Task(2) }));
         let cwd = effects.iter().find_map(|effect| match effect {
             Effect::StartAgent { task: Subject::Task(2), cwd, .. } => cwd.clone(),
             _ => None,
@@ -20766,10 +20669,7 @@ mod tests {
             (Some("/code/app"), Some("/code/app"))
         );
         let of = task_space(1);
-        assert_eq!(
-            (m.members(&of), m.front(&of), m.tab_task(), rail_tasks(&m)),
-            (vec![1, 2], Some(2), Some(2), vec![1, 2])
-        );
+        assert_eq!((m.members(&of), m.front(&of), m.tab_task()), (vec![1, 2], Some(2), Some(2)));
         assert_eq!(m.talk.as_ref().map(|talk| (&talk.task, talk.open)), Some((&Subject::Task(2), true)));
         assert_eq!((m.task_space(2), m.space_title(&of)), (of.clone(), "Workspace 2".to_string()));
         // Its own `>repo` wins.
@@ -20785,8 +20685,6 @@ mod tests {
             (m.members(&of), m.front(&of), m.task_space(4), m.task_space(5)),
             (vec![1, 2, 3], Some(3), task_space(4), task_space(5))
         );
-        // A workspace of one task: the rail still shows it.
-        assert_eq!(rail_tasks(&workspace_of_one_task()), [1]);
     }
 
     /// git's answer to the user's + opens the checkout's workspace, as a click on its row would;
@@ -20857,19 +20755,26 @@ mod tests {
             |m: &mut Model, id| m.update(Action::AgentExited { task: Subject::Task(id) }.sent_by(Origin::System));
         let state = |id, state| Action::TaskSetState { id, state }.sent_by(Origin::Socket);
         let of = task_space(1);
-        let tabs = pane_tabs(&m);
+        // Each tab's panes, whichever conversation is in front.
+        let kept = |m: &Model| {
+            let sorted = |(tab, mut ids): (u32, Vec<PaneId>)| {
+                ids.sort();
+                (tab, ids)
+            };
+            pane_tabs(m).into_iter().map(sorted).collect::<Vec<_>>()
+        };
+        let tabs = kept(&m);
         // Its badges on the top row: the most urgent first.
         m.update(state(1, State::NeedsYou));
         m.update(state(2, State::Running));
         assert_eq!((m.space_tasks(&of), m.front(&of)), (vec![1, 2, 3], Some(3)));
         // An agent's report of done takes no conversation from under the user; the user's own
-        // done gives way to the most urgent one that is not. Done, it leaves the rail.
+        // done gives way to the most urgent one that is not.
         m.update(state(3, State::Done));
-        assert_eq!((m.front(&of), rail_tasks(&m)), (Some(3), vec![1, 2, 3]));
+        assert_eq!(m.front(&of), Some(3));
         m.update(Action::TalkFront { task: 2 });
-        assert_eq!(rail_tasks(&m), [1, 2]);
         m.update(Action::TaskSetState { id: 2, state: State::Done });
-        assert_eq!((m.front(&of), rail_tasks(&m)), (Some(1), vec![1]));
+        assert_eq!(m.front(&of), Some(1));
         m.update(state(2, State::Running));
         // The front one dismissed, by anyone: the most urgent remaining.
         m.update(Action::TalkFront { task: 2 });
@@ -20887,8 +20792,8 @@ mod tests {
         exited(&mut m, 1);
         m.update(Action::RowDismiss { id: 1 });
         let heir = task_space(3);
-        assert_eq!(row(&m), [(heir.clone(), false, vec![0, 1])]);
-        assert_eq!((pane_tabs(&m), m.members(&heir), m.workbooks.bound_to(3)), (tabs.clone(), vec![3], Some(1)));
+        assert_eq!(row(&m), [(heir.clone(), false, vec![0])]);
+        assert_eq!((kept(&m), m.members(&heir), m.workbooks.bound_to(3)), (tabs.clone(), vec![3], Some(1)));
         // Taken back: in it again, as one of its tasks.
         m.update(Action::TaskUndo);
         assert_eq!((m.members(&heir), m.task_space(1), m.front(&heir)), (vec![3, 1], heir.clone(), Some(3)));
@@ -20897,8 +20802,8 @@ mod tests {
         m.update(Action::RowDismiss { id: 1 });
         m.update(Action::RowDismiss { id: 3 });
         let book = Owner::Workbook { id: 1 };
-        assert_eq!(row(&m), [(book, false, vec![0, 1])]);
-        assert_eq!((pane_tabs(&m), m.workbooks.list[0].task), (tabs, None));
+        assert_eq!(row(&m), [(book, false, vec![0])]);
+        assert_eq!((kept(&m), m.workbooks.list[0].task), (tabs, None));
     }
 
     /// With #178: ↵ while the dropdown shows rows takes a row. It adds no task and joins nothing;
@@ -20959,13 +20864,8 @@ mod tests {
         let of = task_space(1);
         let states: Vec<State> = r.tasks.list.iter().map(|task| task.state).collect();
         assert_eq!(states, [State::NeedsYou; 3]);
-        assert_eq!(
-            (r.space(), r.members(&of), r.front(&of), rail_tasks(&r)),
-            (&of, vec![1, 2, 3], Some(2), vec![1, 2, 3])
-        );
+        assert_eq!((r.space(), r.members(&of), r.front(&of)), (&of, vec![1, 2, 3], Some(2)));
         assert_eq!(r.workbooks.bound_to(1), Some(1));
-        // The restore's drawer waits behind the rail: the user opens it.
-        r.update(Action::TalkToggle);
         // The front one's ↵ goes on with its session; so does each other's, once in front.
         for (id, session) in [(2, HELD), (3, BUSY), (1, IDLE)] {
             r.update(Action::TalkFront { task: id });
@@ -21055,7 +20955,7 @@ mod tests {
     fn the_users_tab_click_puts_the_new_task_aside() {
         let mut m = Model::default();
         term(&mut m);
-        m.update(Action::NewTab);
+        new_workspace(&mut m);
         m.update(Action::ComposeEscape);
         m.update(Action::OpenCompose { text: "half".into() });
         assert_eq!(m.compose_host(), Some(Host::Drawer));
@@ -21223,7 +21123,7 @@ mod tests {
         assert_eq!((m.notice_hidden.len(), line(&m), cursor(&m), m.mode()), (1, "mine", Some(3), Mode::Compose));
         assert_eq!(m.waits_for(&Action::EditSettings, Origin::User), None);
         m.update(Action::EditSettings);
-        assert_eq!((m.tabs.len(), m.settings_pane.is_some(), line(&m), m.mode()), (3, true, "<closed>", Mode::Normal));
+        assert_eq!((m.tabs.len(), m.settings_pane.is_some(), line(&m), m.mode()), (2, true, "<closed>", Mode::Normal));
         m.update(Action::OpenCompose { text: String::new() });
         assert_eq!((line(&m), cursor(&m)), ("mine", Some(3)));
         // The top row's + makes a workspace: the line is put aside, and back in the box its empty place opens.
@@ -21720,9 +21620,14 @@ mod tests {
         let id = m.tasks.list[first].id;
         let of = task_space(id);
         assert_eq!((m.space(), m.front(&of)), (&of, Some(id)));
-        assert_eq!((m.tabs.iter().map(|tab| tab.id).collect::<Vec<_>>(), m.tab_panes()), (tabs.clone(), panes.clone()));
+        // Its tabs kept, each pane in it (its conversation joins them).
+        let kept = |m: &Model| {
+            let now = m.tab_panes();
+            panes.iter().zip(&now).all(|(was, now)| was.iter().all(|pane| now.contains(pane)))
+        };
+        assert_eq!((m.tabs.iter().map(|tab| tab.id).collect::<Vec<_>>(), kept(&m)), (tabs.clone(), true));
         m.update(Action::TaskDone { id });
-        assert_eq!((m.tabs.iter().map(|tab| tab.id).collect::<Vec<_>>(), m.tab_panes()), (tabs, panes));
+        assert_eq!((m.tabs.iter().map(|tab| tab.id).collect::<Vec<_>>(), kept(&m)), (tabs, true));
         assert_eq!(m.space_worktree(&of), Some("/code/app"), "its checkout, not the worktree Done removes");
     }
 
@@ -22196,10 +22101,6 @@ mod tests {
         // Collapsed (its ↦): the pane closes, the terminal back.
         m.update(Action::TalkToggle);
         assert_eq!((talks(&m), open(&m), m.focused), (vec![], Some(false), shell));
-        m.update(Action::TalkToggle);
-        // The flag off: it leaves its pane, open, for the drawer.
-        m.update(Action::SetFeatures { features: Features::all().with(Feature::PaneTabs, false) });
-        assert_eq!((talks(&m), open(&m), m.drawer_collapsed()), (vec![], Some(true), false));
     }
 
     /// Task 183: ⌘W on a pending task's conversation, its workspace's only pane, keeps the
@@ -22281,12 +22182,7 @@ mod tests {
         // A captured task's row: it opens, nothing starts, nothing grows.
         let a = add_task(&mut m, "a", State::Captured);
         assert!(fills(&m.update(Action::TaskTalk { id: a })).is_empty());
-        // The flag off: the drawer, none.
-        m.update(Action::SetFeatures { features: Features::all().with(Feature::PaneTabs, false) });
-        m.update(Action::OpenCompose { text: "another".into() });
-        assert!(fills(&m.update(Action::ComposeEnter)).is_empty());
         // In a new worktree, its agent started once it is made: it grows at the box's ↵.
-        m.update(Action::SetFeatures { features: Features::all() });
         m.update(Action::SetRepos { repos: branched() });
         let dirs = repos::RepoDirs { worktrees: Some("/home/.ottospace/worktrees".into()), ..Default::default() };
         m.update(Action::SetRepoDirs { dirs });
@@ -22309,8 +22205,9 @@ mod tests {
         assert!(!m.update(Action::TaskTalk { id: a }).iter().any(|e| matches!(e, Effect::StartAgent { .. })));
         let shown = |m: &Model| m.talk.as_ref().filter(|t| t.open).and_then(|t| t.task.task());
         assert_eq!((shown(&m), m.tab_task()), (Some(a), Some(a)));
-        // Another space, the drawer open: it shows that one's, starting nothing.
-        assert_eq!(m.update(Action::SpaceSelect { index: 1 }), []);
+        // Another space, the conversation open: it shows that one's in a pane, starting nothing.
+        let effects = m.update(Action::SpaceSelect { index: 1 });
+        assert!(!effects.iter().any(|e| matches!(e, Effect::StartAgent { .. })), "{effects:?}");
         assert_eq!((shown(&m), m.agent_runs(&Subject::Task(b))), (Some(b), false));
         // A workspace of no task, and Home: no chat. Back: the drawer opens as it was.
         m.update(Action::SpaceSelect { index: 0 });
@@ -22319,10 +22216,6 @@ mod tests {
         assert!(m.talk.is_none());
         m.update(Action::SpaceSelect { index: 2 });
         assert_eq!(shown(&m), Some(a));
-        // Closed: it stays closed.
-        m.update(Action::TalkToggle);
-        m.update(Action::SpaceSelect { index: 1 });
-        assert_eq!((shown(&m), m.talk.as_ref().map(|t| t.task.clone())), (None, Some(Subject::Task(b))));
         // The keyboard in the drawer: a client's change of space waits; a tab change in the space does not.
         started(&mut m, Action::TaskTalk { id: a }); // starts it: the keyboard goes in
         assert_eq!(m.mode(), Mode::Talk);
@@ -22332,9 +22225,9 @@ mod tests {
         assert_eq!(m.refusal(&Action::SelectTab { index: m.active }, Origin::Socket), None);
         m.update(theirs.clone().sent_by(Origin::Socket));
         assert_eq!((shown(&m), m.mode()), (Some(a), Mode::Talk));
-        // The user's: the keyboard goes where the user went, its empty place's box.
+        // The user's: the keyboard leaves the chat, the user gone to b's space.
         m.update(theirs);
-        assert_eq!((shown(&m), m.mode()), (Some(b), Mode::Compose));
+        assert_eq!((shown(&m), m.mode()), (Some(b), Mode::Normal));
     }
 
     /// Home is off the top row: the palette opens it. Places start at the first workspace;
@@ -22396,9 +22289,9 @@ mod tests {
         let panes = m.panes.clone();
         // Hidden: off the row, its right neighbour selected; its tabs, panes and agent stay.
         assert_eq!(m.update(Action::SpaceHide { index: None }), []);
-        assert_eq!((m.tab_task(), m.shown_spaces().len(), m.tabs.len()), (Some(b), 2, 5));
+        assert_eq!((m.tab_task(), m.shown_spaces().len(), m.tabs.len()), (Some(b), 2, 4));
         assert_eq!((m.panes.clone(), m.agent_runs(&Subject::Task(a))), (panes, true));
-        assert_eq!(row(&m)[1], (task_space(a), true, vec![1, 2]));
+        assert_eq!(row(&m)[1], (task_space(a), true, vec![1]));
         // Selecting counts the row's spaces alone; cycling skips the hidden one.
         m.update(Action::SpaceSelect { index: 0 });
         m.update(Action::SpaceCycle { delta: 1 });
@@ -22407,9 +22300,9 @@ mod tests {
         m.update(Action::SpaceOpen { space: Owner::Home });
         m.update(Action::SpaceHide { index: None });
         assert!(!m.spaces()[0].hidden);
-        // Its row opens it again where it was, on the tab it showed last; its chat is there.
+        // Its row opens it again where it was, on its one tab; its chat is there.
         m.update(Action::TaskTalk { id: a });
-        assert_eq!((m.space(), row(&m)[1].1, m.active, m.tabs.len()), (&task_space(a), false, 2, 5));
+        assert_eq!((m.space(), row(&m)[1].1, m.active, m.tabs.len()), (&task_space(a), false, 1, 4));
         assert_eq!(m.talk.as_ref().map(|t| (&t.task, t.open)), Some((&Subject::Task(a), true)));
         // A tab of a hidden space selected by its place shows it again too.
         m.update(Action::SpaceHide { index: None });
@@ -22428,14 +22321,16 @@ mod tests {
         started(&mut m, Action::TaskTalk { id: a });
         m.update(Action::AgentExited { task: Subject::Task(a) }.sent_by(Origin::System));
         // Dismissed: off the row and out of the drawer. Its tab, still on show, is the
-        // workspace selected last's: b's, whose conversation the drawer is on.
+        // workspace selected last's: b's, whose conversation is shown; its panes kept, in one layout.
         m.update(Action::RowDismiss { id: a });
         let talks = m.talk.as_ref().map(|talk| talk.task.clone());
         assert_eq!((talks, m.space(), m.spaces().len()), (Some(Subject::Task(b)), &task_space(b), 2));
-        assert_eq!((m.space_tabs(&Owner::Home).len(), m.panes.len(), m.focused), (1, 1, Some(1)));
-        // Taken back: its tab is its space's again.
+        assert_eq!((m.space_tabs(&Owner::Home).len(), m.space_tabs(&task_space(b)).len()), (1, 1));
+        assert!(m.talk_pane(&Subject::Task(b)).is_some() && m.with_stacked(m.leaves_of(m.active)).contains(&1));
+        // Taken back: its tab is its space's again, on show, its panes with it.
         m.update(Action::TaskUndo);
-        assert_eq!((m.tab_task(), m.spaces().len()), (Some(a), 3));
+        assert_eq!((m.tab_task(), m.space()), (Some(a), &task_space(a)));
+        assert!(m.with_stacked(m.leaves_of(m.active)).contains(&1));
     }
 
     /// Review: a dismissed task's tab in a workspace made for it, that workspace closed, then the
@@ -22594,11 +22489,12 @@ mod tests {
         assert_eq!(m.tasks.get(3).and_then(|t| t.snoozed_until()), Some(9));
         m.update(Action::TaskUndo);
         assert_eq!(m.tasks.get(3).map(|t| (t.state, t.snoozed_until())), Some((State::Parked, None)));
-        // ↵ on a task shows its space and its chat, starting nothing; its empty tab's box opens.
+        // ↵ on a task shows its space and its chat, in its pane, starting nothing.
         m.update(Action::ListMove { delta: -2 });
-        assert_eq!(m.update(Action::ListChoose { axis: Right }), []);
+        assert_eq!(m.update(Action::ListChoose { axis: Right }), [Effect::Opened(1)]);
+        assert!(m.talk_pane(&Subject::Task(1)) == Some(1));
         let shown = (m.tab_task(), m.mode(), m.talk.as_ref().and_then(|talk| talk.task.task()));
-        assert_eq!(shown, (Some(1), Mode::Compose, Some(1)));
+        assert_eq!(shown, (Some(1), Mode::Normal, Some(1)));
     }
 
     #[test]
@@ -23235,7 +23131,7 @@ mod tests {
         // Two tabs of one title; a terminal in a repository running vim; an app pane.
         m.update(Action::Split { axis: Right, kind: Kind::Terminal });
         m.update(Action::Open { kind: app(7), axis: Right, beside: None });
-        m.update(Action::NewTab);
+        new_workspace(&mut m);
         m.tabs[1].title = m.tabs[0].title.clone();
         m.update(Action::SelectTab { index: 0 });
         let info =
@@ -23448,7 +23344,7 @@ mod tests {
         assert_eq!((m.compose_refs.len(), m.tasks.list[2].refs.len()), (0, 0));
         // A name that ends as a clause does reads as itself first, then without the dot.
         m.tabs[0].title = "notes v1.".into();
-        m.update(Action::NewTab);
+        new_workspace(&mut m);
         // The line put aside, back in the new tab's box: closed, its names hold nothing.
         m.update(Action::CloseCompose);
         m.tabs[1].title = "plan".into();
@@ -23698,7 +23594,7 @@ mod tests {
         // ↵ with no list open does what the pickers say.
         let plan = m.compose_plan().expect("open");
         assert_eq!((plan.agent.as_str(), plan.dir.as_deref()), ("claude-fable-5-2", Some("app")));
-        let effects = m.update(Action::ComposeEnter);
+        let effects = without_panes(m.update(Action::ComposeEnter));
         assert!(matches!(effects[..], [Effect::StartAgent { .. }]), "{effects:?}");
         // The task filed is the pickers' too.
         let task = m.tasks.list.last().expect("filed");
@@ -24077,7 +23973,7 @@ mod tests {
         let (needs, later) = (m.card(1, now).unwrap(), m.card(4, now).unwrap());
         assert_eq!((needs.workspace.as_str(), needs.filed.as_deref()), ("1 tab · 0 panes", Some("3h")));
         assert_eq!((later.tags.as_slice(), later.priority), (&["#canvas".to_string(), ">app-2".into()][..], 1));
-        assert_eq!(later.workspace, "2 tabs · 0 panes");
+        assert_eq!(later.workspace, "1 tab · 1 pane");
         // List mode walks the headings and rows in the order drawn.
         m.update(Action::ToggleSection { section: Section::Tasks });
         let (heading, task) = (ListRow::Heading, ListRow::Task);
@@ -24563,22 +24459,6 @@ mod tests {
         Effect::StartAgent { task: subject, start, cwd: Some(cwd.into()), brief: None, command: None }
     }
 
-    /// A session's space: no task, so nothing in front; ⌘⌥] / ⌘⌥[ still reach the transcript.
-    #[test]
-    fn in_a_sessions_space_the_rail_keys_start_from_the_top_or_the_foot() {
-        use crate::model::rail::RailItem;
-        let mut m = conversations();
-        m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
-        m.update(Action::ListenFixture.sent_by(Origin::System));
-        m.update(Action::SessionOpen { runner: "claude".into(), id: IDLE.into() });
-        assert_eq!((m.rail(), m.rail_selected(), m.drawer_collapsed()), (vec![RailItem::Transcript], None, false));
-        m.update(Action::TalkCycle { delta: 1 });
-        assert_eq!(m.rail_selected(), Some(RailItem::Transcript));
-        m.show_listen(false);
-        m.update(Action::TalkCycle { delta: -1 });
-        assert_eq!(m.rail_selected(), Some(RailItem::Transcript));
-    }
-
     /// A session another terminal holds is watched, read-only: what it did, no card, no turn;
     /// once idle it may be taken over, by the user's click.
     #[test]
@@ -24697,23 +24577,26 @@ mod tests {
     }
 
     #[test]
-    fn opening_a_session_goes_on_with_it_in_the_drawer_where_it_started() {
+    fn opening_a_session_goes_on_with_it_in_its_pane_where_it_started() {
         let mut m = conversations();
-        let open = |m: &mut Model, runner: &str, id: &str| {
-            started(m, Action::SessionOpen { runner: runner.into(), id: id.into() })
+        // The agents it starts: its conversation's pane opening is none.
+        let open = |m: &mut Model, runner: &str, id: &str| -> Vec<Effect> {
+            let effects = started(m, Action::SessionOpen { runner: runner.into(), id: id.into() });
+            effects.into_iter().filter(|e| matches!(e, Effect::StartAgent { .. })).collect()
         };
         let idle = of_session("claude", IDLE);
         // Gone on with in the folder it started in, below the repository: `claude --resume`
-        // finds a session by its directory. No task, no pane, no tab: looked at in place.
+        // finds a session by its directory. No task; from Home, a space of its own, its
+        // conversation the one pane.
         assert_eq!(open(&mut m, "claude", IDLE), [resumed(idle.clone(), "claude", IDLE, "/code/app/crates/core")]);
-        assert_eq!((m.tasks.list.len(), m.panes.len(), m.tabs.len(), m.mode()), (0, 0, 1, Mode::Talk));
+        assert_eq!((m.tasks.list.len(), m.panes.len(), m.mode()), (0, 1, Mode::Talk));
+        assert_eq!((m.space(), m.talk_pane(&idle)), (&Owner::of(&idle), Some(1)));
         assert_eq!(m.talk, Some(Talk { task: idle.clone(), open: true, keys: true }));
         // Once: a second open, before the shell says it started and after, starts nothing.
         assert_eq!(open(&mut m, "claude", IDLE), []);
         m.update(Action::AgentStarted { task: idle.clone(), session: None, at: 1 }.sent_by(Origin::System));
         assert_eq!((open(&mut m, "claude", IDLE), m.agents.clone()), (vec![], vec![idle.clone()]));
-        // Over the space on show; it is at work only while its file says so.
-        assert_eq!(m.glance.as_ref().map(|(_, subject)| subject), Some(&idle));
+        // It is at work only while its file says so.
         assert!(!m.talk_working(&idle));
         // Stop ends it; a click goes on with it again.
         assert_eq!(m.update(Action::TaskStop { id: idle.clone() }), [Effect::StopAgent { task: idle.clone() }]);
@@ -24914,6 +24797,10 @@ mod tests {
             past: Vec::new(),
         };
         let ask = |past: bool| Effect::ReadSession { runner: "claude".into(), id: HELD.into(), past };
+        // The agents started: opening a conversation's pane is no start.
+        let starts = |effects: Vec<Effect>| -> Vec<Effect> {
+            effects.into_iter().filter(|e| matches!(e, Effect::StartAgent { .. })).collect()
+        };
         // A task adopted from it, at work there: nothing to take over, until the stray is known.
         let adopted = || {
             let mut m = conversations();
@@ -24927,7 +24814,7 @@ mod tests {
         let mut m = adopted();
         let task = Subject::Task(1);
         assert_eq!(m.tasks.get(1).map(|t| t.state), Some(State::Running));
-        assert_eq!(started(&mut m, Action::TaskTalk { id: 1 }), []);
+        assert_eq!(starts(started(&mut m, Action::TaskTalk { id: 1 })), []);
         assert!(!m.take_over_ready(&task) && m.stray(&task).is_none());
         system(&mut m, Action::SessionStrays { strays: vec![stray()] });
         assert!(m.take_over_ready(&task) && m.stray(&task).is_some());
@@ -24946,7 +24833,7 @@ mod tests {
         // A session no task has: gone on with as itself.
         let mut m = conversations();
         let held = of_session("claude", HELD);
-        assert_eq!(started(&mut m, Action::SessionOpen { runner: "claude".into(), id: HELD.into() }), []);
+        assert_eq!(starts(started(&mut m, Action::SessionOpen { runner: "claude".into(), id: HELD.into() })), []);
         system(&mut m, Action::SessionStrays { strays: vec![stray()] });
         assert_eq!(m.update(stop()), [Effect::StopStray { group: 42, started: 7 }, ask(false)]);
         assert_eq!(system(&mut m, read(false)), [resumed(held, "claude", HELD, "/code/app")]);
@@ -25025,9 +24912,16 @@ mod tests {
         let read = |m: &mut Model, text: serde_json::Value| {
             m.update(Action::SettingsRead { text: text.to_string(), written: false }.sent_by(Origin::System));
         };
-        let command = |effects: Vec<Effect>| match &effects[..] {
-            [Effect::StartAgent { command, .. }] => command.clone(),
-            _ => panic!("{effects:?}"),
+        // Its one start, beside its conversation's pane opening.
+        let command = |effects: Vec<Effect>| {
+            let mut starts = effects.iter().filter_map(|effect| match effect {
+                Effect::StartAgent { command, .. } => Some(command.clone()),
+                _ => None,
+            });
+            match (starts.next(), starts.next()) {
+                (Some(command), None) => command,
+                _ => panic!("{effects:?}"),
+            }
         };
         let line = |line: &str| Action::TaskFromLine {
             line: line.into(),
@@ -25089,18 +24983,24 @@ mod tests {
             (m.agents.clone(), m.talk.clone()),
             (vec![Subject::Task(1)], Some(Talk { task: Subject::Task(1), open: true, keys: true }))
         );
-        // The session's space is the task's now: its one empty tab, no shell.
-        assert_eq!((m.panes.len(), m.tabs.len(), m.tab_task()), (0, 2, Some(1)), "no shell tab");
+        // The session's space is the task's now: its one pane the conversation, no shell.
+        assert_eq!((m.panes.len(), m.tabs.len(), m.tab_task()), (1, 2, Some(1)), "no shell tab");
+        assert_eq!(m.talk_pane(&Subject::Task(1)).map(|id| m.panes.iter().any(|p| p.id == id)), Some(true));
         // Not open: the task's conversation, gone on with where the session started.
         m.update(Action::SetSessions {
             found: vec![Found { repo: "/code/app".into(), ..session("claude", HELD, "/code/app/web", false, 2_000) }],
             day: 0,
         });
-        assert_eq!(adopt(&mut m, "claude", HELD), [resumed(Subject::Task(2), "claude", HELD, "/code/app/web")]);
+        // Its one start, its conversation's pane opening beside it.
+        let starts: Vec<Effect> = adopt(&mut m, "claude", HELD)
+            .into_iter()
+            .filter(|effect| matches!(effect, Effect::StartAgent { .. }))
+            .collect();
+        assert_eq!(starts, [resumed(Subject::Task(2), "claude", HELD, "/code/app/web")]);
         assert_eq!(m.tasks.get(2).and_then(|task| task.repo.as_deref()), Some("/code/app"));
         // At work elsewhere: the task, its conversation with the note, no second program.
         let mut m = conversations();
-        assert_eq!(adopt(&mut m, "codex", BUSY), []);
+        assert!(adopt(&mut m, "codex", BUSY).iter().all(|effect| !matches!(effect, Effect::StartAgent { .. })));
         assert_eq!(m.talk.as_ref().map(|talk| &talk.task), Some(&Subject::Task(1)));
         assert!(m.talk_note().is_some_and(|note| note.contains("running in another terminal")));
     }
@@ -25129,8 +25029,6 @@ mod tests {
         m.update(Action::Focus { pane: b });
         m.update(Action::PaneTabNew);
         assert_eq!(m.talks_kept(), [(a, idle)]);
-        m.update(Action::SetFeatures { features: Features::all().with(Feature::PaneTabs, false) });
-        assert_eq!(m.talks_kept(), []);
     }
 
     /// Tabs in panes: a kept conversation in Terminal view is read from its session's file, to show
@@ -26365,12 +26263,12 @@ mod tests {
         m.update(Action::ToggleSection { section: Section::Tasks });
         assert_eq!(click(&mut m, "there"), []);
         assert_eq!((m.list, m.mode(), m.focused), (Some(2), Mode::List, Some(2)), "after the heading and the first");
-        // Choosing it: its conversation in the drawer, no pane, no task. A client's opens nothing.
+        // Choosing it: its conversation in a pane, no task. A client's opens nothing.
         m.update(Action::ListChoose { axis: Right }.sent_by(Origin::Socket));
         assert_eq!((m.list, m.panes.len(), m.talk.is_none()), (Some(2), 2, true), "a client's opens nothing");
         m.update(Action::ListChoose { axis: Right });
         let there = Subject::Session { runner: "claude".into(), id: "there".into() };
-        assert_eq!((m.list, m.panes.len(), m.tasks.list.len()), (None, 2, 0));
+        assert_eq!((m.list, m.panes.len(), m.tasks.list.len()), (None, 3, 0));
         assert_eq!(m.talk.as_ref().map(|talk| &talk.task), Some(&there));
         // Looked at in place: no space of its own.
         assert_eq!(m.glance.as_ref().map(|(_, subject)| subject), Some(&there));
@@ -26408,8 +26306,9 @@ mod tests {
         m.update(Action::SetSessions { found: found(), day: 0 });
         m.update(Action::SessionHide { runner: "codex".into(), id: "hidden".into() });
         m.update(Action::SessionAdopt { runner: "codex".into(), id: "adopted".into() });
-        // The workspace's: first after Home.
+        // The workspace's: first after Home. Its terminal shown, not the session's conversation over it.
         m.update(Action::SpaceSelect { index: 0 });
+        m.update(Action::Focus { pane: 2 });
         let panes = |m: &Model| m.sessions_bar().rows.iter().map(|row| (row.id.clone(), row.pane)).collect::<Vec<_>>();
         assert_eq!(panes(&m), [("here".to_string(), Some(2)), ("past".to_string(), None)], "an idle one is in no pane");
         // The picker, the new-task box, the key reference and visual mode keep the focus where it
@@ -26897,7 +26796,7 @@ mod tests {
         // Adopted from a session at work in the user's own terminal: no second program on it.
         let link = sessions::Link { runner: "claude".into(), id: UUID.into(), state: Some(State::Running) };
         m.tasks.link(1, link);
-        assert_eq!(started(&mut m, Action::TaskTalk { id: 1 }), []);
+        assert_eq!(without_panes(started(&mut m, Action::TaskTalk { id: 1 })), []);
         assert!(m.talk_note().is_some_and(|note| note.contains("running in another terminal")));
         // Ours: started, then gone. Its session never written: the next click starts a new one.
         m.tasks.unlink(1);
@@ -26942,7 +26841,8 @@ mod tests {
         assert_eq!((m.update(Action::ComposeEnter), line(&m), m.tasks.list.len()), (vec![], "fix #canvas ", 4));
         // Nothing to take: the task is added and its agent started, with the keyboard.
         let effects = m.update(Action::ComposeEnter);
-        assert!(matches!(effects[..], [Effect::StartAgent { task: Subject::Task(5), .. }]), "{effects:?}");
+        let starts: Vec<&Effect> = effects.iter().filter(|e| matches!(e, Effect::StartAgent { .. })).collect();
+        assert!(matches!(starts[..], [Effect::StartAgent { task: Subject::Task(5), .. }]), "{effects:?}");
         assert_eq!(
             (m.tasks.list.len(), m.mode(), m.talk.as_ref().and_then(|talk| talk.task.task())),
             (5, Mode::Talk, Some(5))
@@ -27059,8 +26959,8 @@ mod tests {
         let mut m = Model::default();
         m.update(Action::SetRepos { repos: listed() });
         m.update(Action::OpenCompose { text: "fix zoom >app".into() });
-        // Its agent, in the drawer, with the keyboard, in its repository. Its space opens, one
-        // empty tab; nothing the user had changes.
+        // Its agent, in its conversation's pane, with the keyboard, in its repository. Its space
+        // opens, the conversation filling it; nothing the user had changes.
         let launch = agents::Launch {
             runner: RunnerId::Claude,
             model: None,
@@ -27079,9 +26979,14 @@ mod tests {
             brief: None,
             command: None,
         };
-        assert_eq!(m.update(Action::ComposeSubmit { open: true }), [agent]);
+        let effects = m.update(Action::ComposeSubmit { open: true });
+        assert_eq!(effects.first(), Some(&agent));
+        assert!(effects.contains(&Effect::TaskFill(1)), "{effects:?}");
         assert_eq!((m.compose.as_ref().map(Field::text), m.tab_task(), m.mode()), (None, Some(1), Mode::Talk));
-        assert_eq!((m.tabs.len(), m.layout.is_none(), m.tabs[0].layout.is_none()), (2, true, true));
+        let conversation = m.talk_pane(&Subject::Task(1));
+        assert!(conversation.is_some_and(|id| m.shown_panes().contains(&id)), "{:?}", m.layout);
+        assert_eq!((m.tabs.len(), m.tabs[0].layout.is_none()), (2, true));
+        let panes = m.panes.len();
         // No title: nothing is filed, nothing opens, the box stays.
         m.update(Action::OpenCompose { text: "p1".into() });
         assert_eq!(m.update(Action::ComposeSubmit { open: true }), []);
@@ -27096,7 +27001,7 @@ mod tests {
             by: None,
         };
         assert_eq!(m.update(theirs.sent_by(Origin::Socket)), []);
-        assert_eq!((m.tab_task(), m.tasks.list.len(), m.panes.len(), m.tabs.len()), (Some(1), 2, 0, 2));
+        assert_eq!((m.tab_task(), m.tasks.list.len(), m.panes.len(), m.tabs.len()), (Some(1), 2, panes, 2));
     }
 
     #[test]
@@ -27824,7 +27729,7 @@ mod tests {
         assert_eq!((m.space_title(m.space()), m.active, m.tabs.len()), ("app 2".to_string(), 1, 5));
         // A client's is the workspace selected last's: it makes none while there is one.
         m.update(Action::OpenRepo { path: "/code/app".into(), axis: Right }.sent_by(Origin::Socket));
-        assert_eq!((m.space_title(m.space()), m.active, m.workbooks.list.len()), ("app 2".to_string(), 2, 3));
+        assert_eq!((m.space_title(m.space()), m.active, m.workbooks.list.len()), ("app 2".to_string(), 1, 3));
     }
 
     #[test]
@@ -27844,30 +27749,13 @@ mod tests {
     }
 
     #[test]
-    fn each_tab_keeps_its_own_panes_and_focus() {
-        let mut m = Model::default();
-        assert_eq!((m.tabs.len(), m.active), (1, 0));
-        term(&mut m);
-        term(&mut m);
-        m.update(Action::Focus { pane: 1 });
-        m.update(Action::NewTab);
-        assert_eq!((m.active, m.layout.is_none(), m.focused), (1, true, None));
-        term(&mut m);
-        assert_eq!(m.layout.as_ref().unwrap().leaves(), [3]);
-        m.update(Action::SelectTab { index: 0 });
-        assert_eq!((m.layout.as_ref().unwrap().leaves(), m.focused), (vec![1, 2], Some(1)));
-        m.update(Action::CycleTab { delta: -1 });
-        assert_eq!((m.active, m.focused), (1, Some(3)));
-        assert_eq!(ids(&m), [1, 2, 3]);
-    }
-
-    #[test]
-    fn switching_tabs_parks_the_live_app() {
+    fn a_new_tab_over_the_live_app_parks_it() {
         let mut m = Model::default();
         m.update(Action::Open { kind: app(1), axis: Right, beside: None });
         m.update(Action::Enter { pane: 1 });
-        assert_eq!(m.update(Action::NewTab), [Effect::Parked(1)]);
-        // The app's keys end: the new tab's box at its foot has the keyboard.
+        // A tab in its pane: the app behind it is parked.
+        assert_eq!(m.update(Action::NewTab), [Effect::Parked(1), Effect::Opened(2)]);
+        // Its empty place offers the new-task box.
         assert_eq!(m.mode(), Mode::Compose);
     }
 
@@ -27875,33 +27763,27 @@ mod tests {
     fn closing_a_tab_closes_its_panes_and_the_last_one_shows_home() {
         let mut m = Model::default();
         term(&mut m);
-        m.update(Action::NewTab);
         term(&mut m);
-        term(&mut m);
-        // Close the background tab: the active tab is untouched.
-        let effects = m.update(Action::CloseTab { index: Some(0) });
-        assert_eq!(effects, [Effect::Closed(Pane { id: 1, kind: Kind::Terminal, cwd: None, fit: None, owned: false })]);
-        assert_eq!((m.tabs.len(), m.active, m.focused), (2, 0, Some(3)));
-        // Close the last tab: its panes go, and Home is on show.
-        assert_eq!(m.update(Action::CloseTab { index: None }).len(), 2);
+        // A pane's tab kept behind goes with the rest.
+        m.update(Action::PaneTabNew);
+        assert_eq!(m.update(Action::CloseTab { index: None }).len(), 3);
         assert_eq!((m.tabs.len(), m.panes.len(), m.layout.is_none()), (1, 0, true));
         assert_eq!((m.tabs[0].id, m.space()), (HOME_TAB, &Owner::Home));
     }
 
     #[test]
-    fn closing_a_pane_moves_focus_within_its_tab() {
+    fn closing_a_pane_moves_focus_within_its_tabs() {
         let mut m = Model::default();
         term(&mut m);
         term(&mut m);
-        m.update(Action::NewTab);
-        term(&mut m);
-        m.update(Action::SelectTab { index: 0 });
-        m.update(Action::Close { pane: Some(2) });
-        assert_eq!(m.focused, Some(1)); // not pane 3, which is in the other tab
-        // A pane closed in a background tab leaves that tab's tree.
+        m.update(Action::PaneTabNew);
         m.update(Action::Close { pane: Some(3) });
-        m.update(Action::SelectTab { index: 1 });
-        assert_eq!((m.layout.is_none(), m.focused), (true, None));
+        assert_eq!(m.focused, Some(2)); // its pane's tab, not pane 1 beside it
+        // A tab kept behind, closed, leaves its pane's tabs; the one shown stays.
+        m.update(Action::PaneTabNew);
+        m.update(Action::Close { pane: Some(2) });
+        let shown = (m.layout.as_ref().map(Node::leaves), m.focused, m.stacks.is_empty());
+        assert_eq!(shown, (Some(vec![1, 4]), Some(4), true));
     }
 
     #[test]
@@ -27921,7 +27803,7 @@ mod tests {
     }
 
     #[test]
-    fn only_the_users_pointer_drags_a_divider_in_any_tab() {
+    fn only_the_users_pointer_drags_a_divider_in_any_workspace() {
         let mut m = Model::default();
         term(&mut m);
         term(&mut m);
@@ -27944,12 +27826,12 @@ mod tests {
         // An evened split is not as the drag left it: the hold is over.
         m.update(Action::DividerDrag { pane: 1, axis: Right, ratio: 0.2 });
         assert_eq!(shares(&m), [(1, 50.0), (2, 50.0)]);
-        // A background tab's divider moves too.
+        // A background workspace's divider moves too.
         m.update(Action::DividerHold { pane: 1, axis: Right });
         m.update(Action::DividerDrag { pane: 1, axis: Right, ratio: 0.2 });
-        m.update(Action::NewTab);
+        m.update(Action::SpaceOpen { space: Owner::Home });
         m.update(Action::DividerDrag { pane: 1, axis: Right, ratio: 0.4 });
-        m.update(Action::SelectTab { index: 0 });
+        m.update(Action::SpaceOpen { space: WORKSPACE });
         assert_eq!(shares(&m), [(1, 40.0), (2, 60.0)]);
     }
 
@@ -28021,7 +27903,7 @@ mod tests {
             Action::Split { axis: Right, kind: Kind::Empty },
             Action::MovePane { pane: Some(1), tab: 1 },
         ];
-        m.update(Action::NewTab);
+        new_workspace(&mut m);
         m.update(Action::SelectTab { index: 0 });
         m.update(Action::Focus { pane: 2 });
         for action in moves {
@@ -28079,7 +27961,7 @@ mod tests {
     }
 
     #[test]
-    fn fit_reaches_a_pane_in_a_background_tab_and_the_shell_reports_only_a_new_measure() {
+    fn fit_reaches_a_pane_in_a_background_space_and_the_shell_reports_only_a_new_measure() {
         let mut m = Model::default();
         m.update(Action::Open { kind: app(1), axis: Right, beside: None });
         m.update(Action::Open { kind: app(2), axis: Right, beside: None });
@@ -28090,13 +27972,12 @@ mod tests {
         assert!(!m.wants_changed(2, measure.0, measure.1, measure.2));
         assert!(m.wants_changed(2, measure.0, measure.1, [494., 766.]), "it fits now: the hint must go");
         assert!(!m.wants_changed(9, measure.0, measure.1, measure.2), "no such pane");
-        // Another tab comes forward; the pane is fitted where it is, and its tab stays behind.
-        m.update(Action::NewTab);
-        assert_eq!(m.active, 1);
+        // Home comes forward; the pane is fitted where it is, and its workspace stays behind.
+        m.update(Action::SpaceOpen { space: Owner::Home });
         assert_eq!(m.fit_refusal(Some(2)), None);
         m.update(Action::Fit { pane: Some(2) });
-        assert_eq!(m.active, 1);
-        m.update(Action::SelectTab { index: 0 });
+        assert_eq!(m.space(), &Owner::Home);
+        m.update(Action::SpaceOpen { space: WORKSPACE });
         assert_eq!(shares(&m), [(1, 38.0), (2, 62.0)]);
     }
 
@@ -28120,7 +28001,7 @@ mod tests {
         let mut m = Model::default();
         m.update(Action::Open { kind: app(1), axis: Right, beside: None });
         term(&mut m);
-        m.update(Action::NewTab);
+        new_workspace(&mut m);
         term(&mut m);
         m.update(Action::SelectTab { index: 0 });
         m.update(Action::Enter { pane: 1 });
@@ -28141,7 +28022,7 @@ mod tests {
         assert_eq!((m.layout.is_none(), m.focused), (true, None));
         // A pane that arrives beside a live app takes focus, so the app gives the keyboard back.
         m.update(Action::SelectTab { index: 1 });
-        m.update(Action::NewTab);
+        new_workspace(&mut m);
         term(&mut m);
         m.update(Action::Enter { pane: 1 });
         assert_eq!(m.update(Action::MovePane { pane: Some(4), tab: 1 }), [Effect::Parked(1)]);
@@ -28198,85 +28079,32 @@ mod tests {
         // A terminal beside it (⌘D would fill it: it is alone).
         m.update(Action::Split { axis: Right, kind: Kind::Empty });
         m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: Some(2) });
-        m.update(Action::NewTab);
         term(&mut m);
         // An edge of the empty pane 1: 3 lands beside it. It is not put into it, as `Open` would.
         m.update(Action::DropPane { source: 3, target: 1, zone: Zone::Bottom });
-        assert_eq!(m.tab_panes(), [vec![1, 3, 2], vec![], vec![]]);
+        assert_eq!(m.tab_panes(), [vec![1, 3, 2], vec![]]);
         assert_eq!((m.pane(1).map(|p| &p.kind), m.focused), (Some(&Kind::Empty), Some(3)));
-        // The centre: the empty pane trades places like any other, and can be the one dragged.
+        // The centre: a pane joins the empty pane's tabs like any other's, shown in its place; the
+        // empty one is kept behind it, still empty.
         m.update(Action::DropPane { source: 2, target: 1, zone: Zone::Center });
-        m.update(Action::DropPane { source: 1, target: 3, zone: Zone::Left });
-        assert_eq!((m.tab_panes()[0].clone(), m.focused), (vec![2, 1, 3], Some(1)));
+        assert_eq!((m.layout.as_ref().map(Node::leaves), m.focused), (Some(vec![2, 3]), Some(2)));
+        assert_eq!((m.stacked_behind(1), m.pane(1).map(|p| &p.kind)), (true, Some(&Kind::Empty)));
         assert_eq!(ids(&m), [1, 2, 3]);
     }
 
     #[test]
-    fn a_drop_leaves_an_empty_tab_and_a_tab_it_empties_is_empty_and_none_is_home() {
+    fn a_pane_dropped_on_the_centre_joins_its_tabs_and_a_live_app_stays_live() {
         let mut m = Model::default();
-        term(&mut m);
-        term(&mut m);
-        m.update(Action::NewTab);
-        // The tab on show has no panes. A drop between panes of the other tab (the socket can
-        // name them) brings that tab forward.
-        assert!(m.layout.is_none() && m.home(&[]).is_none());
-        m.update(Action::DropPane { source: 2, target: 1, zone: Zone::Top });
-        assert_eq!((m.active, m.focused, m.layout.is_some()), (0, Some(2), true));
-        // The only pane of a tab dropped in another tab: the view follows the pane, and the tab
-        // it left is empty when it is shown again: the workspace's, not Home.
-        m.update(Action::SelectTab { index: 1 });
-        term(&mut m);
-        m.update(Action::DropPane { source: 3, target: 1, zone: Zone::Right });
-        assert_eq!((m.tab_panes(), m.active), (vec![vec![2, 1, 3], vec![], vec![]], 0));
-        assert!(m.layout.is_some());
-        m.update(Action::SelectTab { index: 1 });
-        assert!(m.layout.is_none() && m.home(&[]).is_none() && m.space() == &WORKSPACE);
-        // A pane moved to Home's own tab (the socket can name its place) is not Home's: a tab
-        // of the workspace selected last.
-        m.update(Action::MovePane { pane: Some(3), tab: 2 });
-        assert_eq!((m.tab_panes(), m.active), (vec![vec![2, 1], vec![], vec![3], vec![]], 2));
-        assert_eq!((m.space(), m.space_tabs(&Owner::Home)), (&WORKSPACE, vec![3]));
-    }
-
-    #[test]
-    fn a_pane_dropped_on_the_centre_swaps_and_a_live_app_stays_live() {
-        let mut m = Model::default();
-        // Without pane tabs: a drop on the centre swaps.
-        m.update(Action::SetFeatures { features: Features::all().with(Feature::PaneTabs, false) });
         m.update(Action::Open { kind: app(1), axis: Right, beside: None });
         term(&mut m);
         m.update(Action::Enter { pane: 1 });
-        // The dragged pane is live: it stays so, and the shell re-places its window.
+        // The dragged pane is live: it stays so, shown in 2's place, and the shell re-places its window.
         assert_eq!(m.update(Action::DropPane { source: 1, target: 2, zone: Zone::Center }), []);
-        assert_eq!(m.layout.as_ref().unwrap().leaves(), [2, 1]);
+        assert_eq!(m.layout.as_ref().unwrap().leaves(), [1]);
         assert_eq!((m.focused, m.live), (Some(1), Some(1)));
         // Another pane dropped beside it takes focus, so the app gives the keyboard back.
         assert_eq!(m.update(Action::DropPane { source: 2, target: 1, zone: Zone::Bottom }), [Effect::Parked(1)]);
         assert_eq!((m.focused, m.live), (Some(2), None));
-    }
-
-    #[test]
-    fn a_drop_reaches_across_tabs_and_brings_the_panes_tab_forward() {
-        let mut m = Model::default();
-        // Without pane tabs: a drop on the centre swaps.
-        m.update(Action::SetFeatures { features: Features::all().with(Feature::PaneTabs, false) });
-        term(&mut m);
-        term(&mut m);
-        m.update(Action::NewTab);
-        term(&mut m);
-        // 1, focused in the background tab, swaps with 3 of the tab on show: 1 comes to this
-        // tab, and the other tab focuses 3.
-        m.update(Action::Focus { pane: 1 });
-        m.update(Action::SelectTab { index: 1 });
-        m.update(Action::DropPane { source: 1, target: 3, zone: Zone::Center });
-        assert_eq!(m.tab_panes(), [vec![3, 2], vec![1], vec![]]);
-        assert_eq!((m.active, m.focused), (1, Some(1)));
-        m.update(Action::SelectTab { index: 0 });
-        assert_eq!(m.focused, Some(3));
-        // 1 lands beside 2 in the tab on show; the tab it left is empty and stays.
-        m.update(Action::DropPane { source: 1, target: 2, zone: Zone::Left });
-        assert_eq!(m.tab_panes(), [vec![3, 1, 2], vec![], vec![]]);
-        assert_eq!((m.active, m.focused, m.tabs.len()), (0, Some(1), 3));
     }
 
     #[test]
@@ -28293,11 +28121,10 @@ mod tests {
         let task = m.tasks.list[0].id;
         m.update(Action::SpaceOpen { space: Owner::Task { id: task } });
         term(&mut m);
-        m.update(Action::NewTab);
         term(&mut m);
         // Place 0 on the bar is the workspace's first tab: it comes first on the row.
         m.update(Action::MovePane { pane: None, tab: 0 });
-        assert_eq!(m.tab_panes(), [vec![1, 3], vec![2], vec![], vec![]]);
+        assert_eq!(m.tab_panes(), [vec![1, 3], vec![2], vec![]]);
         assert_eq!((m.active, m.tab_task()), (0, None));
     }
 
@@ -28305,7 +28132,7 @@ mod tests {
     fn adopt_joins_the_tab_of_its_sibling() {
         let mut m = Model::default();
         m.update(Action::Open { kind: app(1), axis: Right, beside: None });
-        m.update(Action::NewTab);
+        new_workspace(&mut m);
         term(&mut m);
         // DevTools appears for the app in the background tab.
         m.update(Action::Adopt { kind: app(9), beside: Some(1), seen: None });
@@ -28323,21 +28150,25 @@ mod tests {
         m.update(Action::ClosePicker);
         assert_eq!(m.tabs.len(), 2);
         m.update(Action::OpenPicker { axis: Right, new_tab: true, items: vec![PickItem::Terminal] });
+        // A tab of the focused pane.
         assert_eq!(m.update(Action::PickerChoose { index: None }), [Effect::Opened(2)]);
-        assert_eq!((m.tabs.len(), m.active, m.layout.as_ref().unwrap().leaves()), (3, 1, vec![2]));
+        assert_eq!((m.tabs.len(), m.layout.as_ref().unwrap().leaves()), (2, vec![2]));
+        assert_eq!(m.stacks, [stacks::Stack { tabs: vec![2, 1], shown: 2 }]);
     }
 
     #[test]
-    fn entering_a_background_app_pane_shows_its_tab() {
+    fn entering_an_app_pane_kept_behind_shows_its_tab() {
         let mut m = Model::default();
         m.update(Action::Open { kind: app(1), axis: Right, beside: None });
-        m.update(Action::NewTab);
-        term(&mut m);
+        m.update(Action::PaneTabNew);
+        assert_eq!(m.layout.as_ref().map(Node::leaves), Some(vec![2]));
         assert_eq!(m.update(Action::Enter { pane: 1 }), [Effect::Live(1)]);
-        assert_eq!((m.active, m.focused, m.live), (0, Some(1), Some(1)));
-        assert_eq!(m.tab_panes(), [vec![1], vec![2], vec![]]);
-        // Active tab or background tab: each pane names its own tab.
-        assert_eq!((m.tab_of(1), m.tab_of(2), m.tab_of(9)), (Some(m.tabs[0].id), Some(m.tabs[1].id), None));
+        assert_eq!((m.focused, m.live, m.layout.as_ref().map(Node::leaves)), (Some(1), Some(1), Some(vec![1])));
+        // Shown or kept behind: each pane names its tab.
+        assert_eq!(
+            (m.tab_of(1), m.tab_of(2), m.tab_of(9)),
+            (Some(m.tabs[m.active].id), Some(m.tabs[m.active].id), None)
+        );
     }
 
     #[test]
@@ -28677,10 +28508,11 @@ mod tests {
         assert_eq!(m.focus_terminal(false), None, "another app is in front");
         m.update(Action::Focus { pane: 1 });
         assert_eq!(m.focus_terminal(true), Some(1));
-        // Another tab: none of this one's terminals.
+        // Another tab in its pane: no terminal on show there.
         m.update(Action::NewEmptyTab);
+        m.update(Action::ComposeEscape);
         assert_eq!(m.focus_terminal(true), None);
-        m.update(Action::SelectTab { index: 0 });
+        m.update(Action::PaneTabStep { delta: -1 });
         assert_eq!(m.focus_terminal(true), Some(1));
         // The key reference over the panes takes the keyboard.
         m.update(Action::ToggleKeys);
