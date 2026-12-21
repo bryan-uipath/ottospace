@@ -12887,7 +12887,10 @@ impl Model {
         // An effort is in the agent's tag: `@claude@high` keeps `@claude`.
         let level = |word: &str| {
             let name = word.strip_prefix('@')?.trim_end_matches(compose::clause_end);
-            agents::split(name).1.map(|level| level.len() + 1)
+            let (agent, level) = agents::split(name);
+            // Only an agent's tag: `@jane@max` of no agent named `jane` is the user's text.
+            let known = compose::agent(&self.known.names, agent).is_some();
+            (known && compose::spelled(&self.known.names.agents, name).is_none()).then_some(level?.len() + 1)
         };
         // Only the title's tags: the body is text.
         let (listed, pointed) =
@@ -23790,6 +23793,11 @@ mod tests {
         let draft = m.draft("try @codex@xhigh @claude@turbo2");
         assert_eq!((draft.agent.as_deref(), draft.effort.as_deref()), (Some("codex"), Some("xhigh")));
         assert_eq!(draft.title, "try @claude@turbo2");
+        // A pick strips a level only from an agent's tag: `@jane@max` is the user's text.
+        let mut m = composing();
+        keys(&mut m, "ask @jane@max @claude@high");
+        m.update(Action::ComposePick { mark: '!', name: Some("low".into()) });
+        assert_eq!(line(&m), "ask @jane@max @claude");
     }
 
     /// Keys only: Tab steps through the pickers' lists and back to the line, ↓ moves, ↵ takes, and

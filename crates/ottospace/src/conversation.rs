@@ -729,6 +729,11 @@ impl Workspace {
             let text = "Its agent's instructions and images stay on this Mac: the worker has the task's words alone.";
             self.workers.jobs.note(&job, text);
         }
+        if let Some(level) = &launch.effort {
+            self.workers
+                .jobs
+                .note(&job, &format!("Its effort ({level}) stays on this Mac: the worker's CLI uses its own."));
+        }
         // Unsent: the worker cannot have it, so Run here is offered. Else it may run there now.
         if !up {
             let text = match unsent {

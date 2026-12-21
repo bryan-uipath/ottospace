@@ -645,6 +645,8 @@ impl Model {
     fn continue_with(&mut self, id: crate::tasks::TaskId, tag: String, effects: &mut Vec<Effect>) {
         self.tasks.set_persona(id, None);
         self.tasks.set_agent(id, tag.clone());
+        // A level picked for the outgoing agent is not the next one's.
+        self.tasks.set_effort(id, None);
         self.file_persona(id, tag);
         self.continuing.retain(|task| *task != id);
         self.continuing.push(id);
@@ -704,19 +706,22 @@ impl Model {
     }
 
     /// The effort levels task `subject`'s agent can be picked at: its runner and model's
-    /// (`Models::levels`). None: no task, or a runner and model that take none.
+    /// (`Models::levels`), the model it runs on once known. None: no task, one on a worker (its
+    /// `Start` carries none), or a runner and model that take none.
     pub fn talk_efforts(&self, subject: &Subject) -> Vec<String> {
-        let Some(task) = subject.task().and_then(|id| self.tasks.get(id)) else { return Vec::new() };
+        let task = subject.task().and_then(|id| self.tasks.get(id)).filter(|_| !self.on_worker(subject));
+        let Some(task) = task else { return Vec::new() };
         let name = task.agent.as_deref().or(task.persona.as_deref()).unwrap_or(self.default_agent());
         let (models, saved) = (&self.models, &self.saved_agents);
         let Some(launch) = agents::launch(Some(name), self.default_agent(), models, saved, String::new()) else {
             return Vec::new();
         };
         // Continued on another runner, its tag not yet its own: none to offer.
-        if self.runner_of(subject) != Some(launch.runner) {
+        if task.session.as_ref().is_some_and(|link| RunnerId::named(&link.runner) != Some(launch.runner)) {
             return Vec::new();
         }
-        self.models.levels(launch.runner, launch.model.as_deref())
+        let running = self.chat(subject).and_then(|chat| chat.transcript.model.clone());
+        self.models.levels(launch.runner, running.or(launch.model).as_deref())
     }
 
     /// Task `subject`'s effort pick, and the level its agent runs at with none.
@@ -734,10 +739,11 @@ impl Model {
     }
 
     /// Whether an effort picked now takes effect at once (`TalkEffort`): its agent idle here, on
-    /// its session.
+    /// its session, in a native view (a terminal's turn is not seen), no sub-agent at work.
     pub fn effort_now(&self, subject: &Subject) -> bool {
         let linked = subject.task().and_then(|id| self.tasks.get(id)).is_some_and(|task| task.session.is_some());
-        linked && self.agent_runs(subject) && self.talk_switchable()
+        let idle = self.chat(subject).is_some_and(|chat| chat.transcript.live && !chat.transcript.waits_on_subtasks());
+        linked && idle && self.agent_runs(subject) && self.talk_switchable()
     }
 
     /// The model `subject`'s resume runs on: the one the user last picked (`TalkModel`), a task's
@@ -2036,8 +2042,13 @@ impl Model {
                 }
                 let (id, now) = (task.id, self.effort_now(&subject));
                 self.tasks.set_effort(id, effort);
-                // Idle, on its session: it goes on at the new level now, as a switch of view does.
+                // Idle, on its session: it goes on at the new level now, as `TalkRestart` does; a
+                // message written meanwhile goes to the new process.
                 if now && !self.switching.contains(&subject) {
+                    if let Some(chat) = self.chat_mut(&subject) {
+                        chat.transcript.stopping = true;
+                    }
+                    self.ending.push(subject.clone());
                     self.switching.push(subject.clone());
                     effects.push(Effect::StopAgent { task: subject });
                 }
@@ -4242,6 +4253,11 @@ pub(in crate::model) mod tests {
         // On its session and idle: it ends, then goes on with it at the level.
         let session = "8f14e45f-ceea-467f-a8d3-0242ac130003".to_string();
         m.tasks.link(id, crate::sessions::Link { runner: "claude".into(), id: session.clone(), state: None });
+        // A terminal's turn is not seen: from its next start, never a stop.
+        let live = |m: &mut Model, on: bool| m.chat_mut(&one).map(|chat| chat.transcript.live = on);
+        live(&mut m, false);
+        assert!(!m.effort_now(&one));
+        live(&mut m, true);
         assert_eq!(m.update(high), [Effect::StopAgent { task: one.clone() }]);
         let resumed = m.update(Action::AgentExited { task: one.clone() }.sent_by(Origin::System));
         let effort = |start: &crate::agents::Start| match start {

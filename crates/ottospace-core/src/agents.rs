@@ -107,11 +107,17 @@ pub fn is_effort(level: &str) -> bool {
     (1..=MAX_EFFORT).contains(&level.len()) && level.chars().all(|c| c.is_ascii_lowercase())
 }
 
+/// True if `level` is a runner's built-in level (`RunnerSpec::effort`): what a typed tag may end in,
+/// so a slip (`@claude@hihg`) or a name's own `@` (`ana@work`) is no level.
+pub fn known_effort(level: &str) -> bool {
+    RunnerId::ALL.iter().filter_map(|runner| runner.spec().effort).any(|effort| effort.levels.contains(&level))
+}
+
 /// A tag's name and its effort: `claude-opus-5-6@high` → (`claude-opus-5-6`, `high`), as ottobot's
-/// `runner/model@effort`. A tail that is no effort level stays in the name.
+/// `runner/model@effort`. A tail that is no known level stays in the name.
 pub fn split(tag: &str) -> (&str, Option<&str>) {
     match tag.rsplit_once('@') {
-        Some((name, level)) if !name.is_empty() && is_effort(level) => (name, Some(level)),
+        Some((name, level)) if !name.is_empty() && known_effort(level) => (name, Some(level)),
         _ => (tag, None),
     }
 }
@@ -143,10 +149,15 @@ pub fn effort(
     let runner = agent.runner?;
     let worker = resolve(default, models, saved);
     let worker_effort = default_effort.filter(|_| worker.runner == Some(runner));
-    let level = picked.or(agent.effort.as_deref()).or(worker_effort)?;
     // As it starts: a bare runner on the worker's model (`launch`).
     let model = agent.model.or(worker.model.filter(|_| worker.runner == Some(runner)));
-    models.levels(runner, model.as_deref()).into_iter().find(|known| known == level)
+    // The first its model takes: a pick left from another agent gives way to this one's own.
+    let levels = models.levels(runner, model.as_deref());
+    [picked, agent.effort.as_deref(), worker_effort]
+        .into_iter()
+        .flatten()
+        .find(|level| levels.iter().any(|l| l == level))
+        .map(String::from)
 }
 
 /// True if `id` can be a model's id: letters, digits, and `.`, `-` or `_` between them one at a
@@ -351,9 +362,7 @@ pub fn model_tag(runner: Option<&str>, model: Option<&str>) -> Option<String> {
 
 /// ottobot's `model:` text's first candidate's effort: `claude/opus@high | codex` → `high`.
 pub fn model_effort(model: &str) -> Option<String> {
-    let first = model.split('|').next()?.trim();
-    let (_, level) = first.split_once('@')?;
-    is_effort(level).then(|| level.to_string())
+    split(model.split('|').next()?.trim()).1.map(String::from)
 }
 
 /// ottobot's `model:` text's first candidate, its effort dropped: `codex/gpt-6-astra@high |
@@ -1105,7 +1114,8 @@ mod tests {
     fn a_tag_carries_an_effort_and_each_runner_takes_it_its_way() {
         assert_eq!(split("claude-opus-5-6@high"), ("claude-opus-5-6", Some("high")));
         assert_eq!(split("claude@xhigh"), ("claude", Some("xhigh")));
-        for plain in ["claude", "a@B", "@high", "a@--x", "a@"] {
+        // Only a runner's level: a slip, or a name's own `@`, is the name.
+        for plain in ["claude", "a@B", "@high", "a@--x", "a@", "claude@hihg", "ana@work"] {
             assert_eq!(split(plain), (plain, None), "{plain}");
         }
         assert_eq!(effort_args(RunnerId::Claude, Some("high")), ["--effort", "high"]);
@@ -1147,6 +1157,9 @@ mod tests {
         assert_eq!(effort(opus, None, opus, None), None);
         // A level its model does not take, or a model that takes none: the CLI's own.
         assert_eq!(effort(opus, Some("xhigh"), opus, None), None);
+        // A pick its model does not take gives way to the agent's own, then the worker's.
+        assert_eq!(effort("bob", Some("xhigh"), opus, None).as_deref(), Some("low"));
+        assert_eq!(effort(opus, Some("xhigh"), opus, Some("high")).as_deref(), Some("high"));
         assert_eq!(effort("claude-haiku-5-5", Some("high"), opus, None), None);
         // The worker's effort is for its runner: Codex keeps its own.
         assert_eq!(effort("codex", None, opus, Some("high")), None);

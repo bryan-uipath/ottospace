@@ -370,6 +370,10 @@ pub fn spelled<'a>(names: &'a [String], typed: &str) -> Option<&'a String> {
 /// outright (`claude-opus-9`), as typed: a new model needs no list. An effort level after it
 /// stays: `claude@high`.
 pub fn agent(names: &Names, typed: &str) -> Option<String> {
+    // A saved agent's own name first: `ana@high.md` is `@ana@high`.
+    if let Some(name) = spelled(&names.agents, typed) {
+        return Some(name.clone());
+    }
     let (name, effort) = crate::agents::split(typed);
     let model = || crate::agents::typed(name).map(|_| name.to_string());
     let agent = spelled(&names.agents, name).cloned().or_else(model)?;

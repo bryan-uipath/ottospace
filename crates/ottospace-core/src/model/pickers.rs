@@ -54,6 +54,10 @@ impl Model {
 
     /// The effort levels the box's agent takes (`Models::levels`): none, no effort picker.
     pub(super) fn compose_efforts(&self) -> Vec<String> {
+        // A worker's task (`%atlas`): its `Start` carries no level.
+        if self.compose_draft().is_some_and(|draft| draft.machine.is_some()) {
+            return Vec::new();
+        }
         let Some(plan) = self.compose_plan() else { return Vec::new() };
         let (default, models, saved) = (self.default_agent(), &self.models, &self.saved_agents);
         let launch = agents::launch(Some(&plan.agent), default, models, saved, String::new());

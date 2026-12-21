@@ -765,7 +765,8 @@ review the export PR >canvas-app @codex $code-review /src/export
   Name saved agents otherwise.
 - **An effort.** `@claude-opus-5-6@high`, `@codex-gpt-6-astra@high`, `@claude@high`: the agent
   starts at that effort level (Claude Code's `--effort`, Codex's `-c model_reasoning_effort`), and a
-  resume keeps it. Its picker sits beside the agent's while its model takes levels, offering only
+  resume keeps it. A typed level is one of `low`, `medium`, `high`, `xhigh`, `max`; another word
+  stays in the name. A worker's task (`%`) takes none: its CLI's own. Its picker sits beside the agent's while its model takes levels, offering only
   those its CLI lists for it (else Claude's `low` to `max`, Codex's `low` to `high`). Else a saved
   agent's `effort:`, else `default_effort` (only on the worker's runner), else none: the CLI's own.
   In a conversation the chip beside the model's changes it: an idle agent on its session goes on at
