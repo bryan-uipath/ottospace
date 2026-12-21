@@ -1969,9 +1969,9 @@ Its agent is its `agent:` (`agent: bob`, a [saved agent](#tags) or any `@agent` 
 runs Claude's default model, and an ottobot alias (`investigate`) the default agent. With neither,
 the worker: `default_agent` as it is at the run, one place to change them all. A saved
 agent's `model:` reads the same way, but keeps a Claude alias as its `--model` (`claude/opus`: `--model opus`).
-Its effort is its `effort:` (`high`), else its agent's `@high` (`agent: claude-opus-5-6@high`), else
-its model's (`claude/opus@high`), else its saved agent's, else `default_effort`; a level its model
-does not take is left out. Its row's hover says who runs it and at what (`agent the worker
+Its effort is the first its model takes of its `effort:` (`high`), its agent's `@high` (`agent:
+claude-opus-5-6@high`) and its model's (`claude/opus@high`; any level its CLI lists, `ultra`), else its
+saved agent's, else `default_effort`. Its row's hover says who runs it and at what (`agent the worker
 (claude-opus-5-6) · effort high`). A run asks
 for permissions (a prompt makes its task need you), unless its routine is armed, its file unchanged
 and asking for `bypassPermissions`: then it asks nothing (Claude's `--permission-mode

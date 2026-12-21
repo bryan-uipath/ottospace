@@ -13400,6 +13400,7 @@ impl Model {
             return self.talk_to(at_work, false, effects);
         }
         if let Some(id) = self.routine_last(name).filter(|task| unstarted(task)).map(|task| task.id) {
+            self.routine_refile(id, &routine);
             return self.talk_to(Subject::Task(id), true, effects);
         }
         let id = self.routine_file(&routine, dir, crate::routines::FILED_BY[0]);
@@ -13570,9 +13571,19 @@ impl Model {
         self.tasks.set_routine(id, &routine.name);
         self.tasks.set_folder(id, Some(dir));
         self.tasks.set_body(id, Some(routine.instructions(by)));
-        self.assign(id, Assign { agent: routine.agent(), effort: routine.effort(), ..Assign::default() });
+        let (agent, effort) = self.routine_who(routine);
+        self.assign(id, Assign { agent, effort, ..Assign::default() });
         self.routines.filed.push(id);
         id
+    }
+
+    /// An unstarted run started again: its agent and level as its routine says now (its file may
+    /// have changed since).
+    fn routine_refile(&mut self, id: TaskId, routine: &crate::routines::Routine) {
+        let Some(task) = self.tasks.get(id) else { return };
+        let (paths, resolved, skills) = (task.paths.clone(), task.resolved.clone(), task.skills.clone());
+        let (agent, effort) = self.routine_who(routine);
+        self.assign(id, Assign { agent, effort, paths, resolved, skills });
     }
 
     /// The armed routines due now fire (`Routines::due`), each once per scheduled time: the one
@@ -13596,10 +13607,13 @@ impl Model {
                 continue;
             }
             // A run whose start failed is started again, never filed twice.
+            let Some(routine) = self.routines.listed.iter().find(|r| r.name == name).cloned() else { continue };
             let id = match self.routine_last(&name).filter(|task| unstarted(task)).map(|task| task.id) {
-                Some(id) => id,
+                Some(id) => {
+                    self.routine_refile(id, &routine);
+                    id
+                }
                 None => {
-                    let Some(routine) = self.routines.listed.iter().find(|r| r.name == name).cloned() else { continue };
                     let Some(dir) = self.routines.run_dir(&routine) else { continue };
                     self.routine_file(&routine, dir, crate::routines::FILED_BY[1])
                 }
@@ -13625,8 +13639,7 @@ impl Model {
         let armed = self.routines.armed(routine) == crate::routines::Armed::On;
         let as_filed = task.title == routine.title()
             && filed.contains(&task.body)
-            && task.agent == routine.agent()
-            && task.effort == routine.effort()
+            && (task.agent.clone(), task.effort.clone()) == self.routine_who(routine)
             && task.folder.is_some()
             && task.folder == self.routines.run_dir(routine)
             && task.skills.is_empty()
@@ -13668,12 +13681,25 @@ impl Model {
     /// Who runs `routine` and at what effort, as its hover says: `agent bob · effort high`, `agent the
     /// worker (claude-opus-5-6)`. None named: the worker as set now.
     pub fn routine_runner(&self, routine: &crate::routines::Routine) -> String {
-        let (default, tag) = (self.default_agent(), routine.agent());
+        let (default, (tag, picked)) = (self.default_agent(), self.routine_who(routine));
         let name = tag.as_deref().unwrap_or(default);
         let (models, saved, worker) = (&self.models, &self.saved_agents, self.default_effort.as_deref());
-        let effort = agents::effort(name, routine.effort().as_deref(), default, worker, models, saved);
-        let agent = tag.map_or_else(|| format!("the worker ({default})"), |tag| tag.clone());
+        let effort = agents::effort(name, picked.as_deref(), default, worker, models, saved);
+        let agent = tag.unwrap_or_else(|| format!("the worker ({default})"));
         effort.map_or_else(|| format!("agent {agent}"), |level| format!("agent {agent} · effort {level}"))
+    }
+
+    /// The agent tag and level `routine`'s run is filed with: a saved agent by its whole name
+    /// (`ana@high`), else its `agent:`'s or model's tag; the first of its levels (`efforts`) its
+    /// model takes. None: the worker, at its agent's own or `default_effort`.
+    fn routine_who(&self, routine: &crate::routines::Routine) -> (Option<String>, Option<String>) {
+        let whole = routine.agent.clone().filter(|name| self.is_saved(name));
+        let agent = whole.clone().or_else(|| routine.agent());
+        let (default, models, saved) = (self.default_agent(), &self.models, &self.saved_agents);
+        let launch = agents::launch(agent.as_deref(), default, models, saved, String::new());
+        let takes = launch.map(|launch| models.levels(launch.runner, launch.model.as_deref())).unwrap_or_default();
+        let effort = routine.efforts(whole.is_some()).into_iter().find(|level| takes.contains(level));
+        (agent, effort)
     }
 
     /// The routine `name`'s latest run: its newest task.

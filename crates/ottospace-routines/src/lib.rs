@@ -323,8 +323,8 @@ pub(crate) mod tests {
         // `effort:` its level, checked; the model's `@high` its effort too.
         let high = parse("h.md", "---\nagent: claude-opus-5-6\neffort: high\ntrigger:\n  watch: x\n---\n", 0);
         let high = high.unwrap().unwrap();
-        assert_eq!((high.agent().as_deref(), high.effort().as_deref()), (Some("claude-opus-5-6"), Some("high")));
-        assert_eq!(event.effort().as_deref(), Some("high"));
+        assert_eq!((high.agent().as_deref(), high.efforts(false)), (Some("claude-opus-5-6"), vec!["high".to_string()]));
+        assert_eq!(event.efforts(false), ["high"]);
         let odd = parse("o.md", "---\neffort: --max\ntrigger:\n  watch: x\n---\n", 0).unwrap();
         assert_eq!(odd.err().as_deref(), Some(r#"effort "--max": not a level, e.g. high"#));
         assert_eq!(parse("Daily.MD", "---\ntrigger:\n  watch: x\n---\n", 0).unwrap().unwrap().name, "Daily");

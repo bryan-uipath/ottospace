@@ -794,16 +794,18 @@ impl Routine {
     /// The `@agent` tag its run starts (`agents::read` reads it): its `agent`, else its model's
     /// (`agents::model_tag`); none, the default agent.
     pub fn agent(&self) -> Option<String> {
-        let agent = self.agent.as_deref().map(|agent| agents::split(agent).0.to_string());
+        let agent = self.agent.as_deref().map(|agent| agents::split_file(agent).0.to_string());
         agent.or_else(|| agents::model_tag(None, self.model.as_deref()))
     }
 
-    /// The effort its run asks for: its `effort`, else its agent's `@high`, else its model's. None:
-    /// its agent's own, else the worker's (`agents::effort`).
-    pub fn effort(&self) -> Option<String> {
-        let tagged = self.agent.as_deref().and_then(|agent| agents::split(agent).1).map(String::from);
-        let effort = self.effort.clone().or(tagged).or_else(|| self.model.as_deref().and_then(agents::model_effort));
-        effort.filter(|level| agents::is_effort(level))
+    /// The levels its run asks for, first first: its `effort`, its agent's `@high` (none for a
+    /// saved agent named whole, `whole`), its model's. `Model::routine_who` takes the first its
+    /// model takes.
+    pub fn efforts(&self, whole: bool) -> Vec<String> {
+        let tagged = self.agent.as_deref().filter(|_| !whole).and_then(|agent| agents::split_file(agent).1);
+        let model = self.model.as_deref().and_then(agents::model_effort);
+        let levels = [self.effort.clone(), tagged.map(String::from), model].into_iter().flatten();
+        levels.filter(|level| agents::is_effort(level)).collect()
     }
 
     /// What its run is asked after its name: what ottospace says of a run (`by`: `the user`, `its
@@ -1100,6 +1102,21 @@ mod tests {
         assert_eq!(run(&mut m, bob.clone()), some("claude-sonnet-5-6", "medium"));
         let bob = Routine { name: "g".into(), model: Some("claude/opus@xhigh".into()), ..bob };
         assert_eq!(run(&mut m, bob), some("claude-sonnet-5-6", "xhigh"));
+        // A saved agent named whole, `@` and all: its own level.
+        let ana = crate::agents::Saved::new("ana@high".into(), Some("claude"), Some("claude-opus-5-6@low"), "");
+        let bob = crate::agents::Saved::new("bob".into(), Some("claude"), Some("claude-sonnet-5-6@medium"), "Be Bob.");
+        m.update(Action::SetSavedAgents { saved: vec![ana, bob], dir: None }.sent_by(Origin::System));
+        let ana = Routine { agent: Some("ana@high".into()), ..cron("j", None) };
+        assert_eq!(run(&mut m, ana), some("claude-opus-5-6", "low"));
+        // A CLI's own level (`ultra`); the first of its levels its model takes.
+        let found = crate::agents::Found { id: "gpt-6-astra".into(), efforts: vec!["low".into(), "ultra".into()] };
+        let read = Action::ModelsRead { asked: 0, models: vec![(crate::runner::RunnerId::Codex, vec![found])] };
+        m.update(read.sent_by(Origin::System));
+        let ultra = Routine { agent: Some("codex-gpt-6-astra@ultra".into()), ..cron("k", None) };
+        assert_eq!(run(&mut m, ultra), some("gpt-6-astra", "ultra"));
+        let first =
+            Routine { effort: Some("max".into()), model: Some("codex/gpt-6-astra@low".into()), ..cron("l", None) };
+        assert_eq!(run(&mut m, first), some("gpt-6-astra", "low"));
         // Its hover says who and at what.
         assert_eq!(m.routine_runner(&cron("h", None)), "agent the worker (claude-opus-5-5) · effort max");
         let bob = Routine { agent: Some("bob".into()), ..cron("i", None) };
