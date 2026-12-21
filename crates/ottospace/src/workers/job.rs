@@ -64,18 +64,21 @@ impl Process for Remote {
     }
 }
 
-/// The link's end of a job. `start`: its `Start`, sent again at each connection until answered
-/// (the worker's journal makes a retry safe). `queued`: what waits for the worker's link.
+/// The link's end of a job. `start`: its `Start`, sent at once and again at each connection
+/// until answered (the worker's journal makes a retry safe). `queued`: what waits for the
+/// worker's link. `kept`: the `Send`s written, again at each connection (the worker applies an
+/// `op` once). `stopping`: Stop pressed, said again at each connection until it ends.
 struct Job {
     worker: WorkerId,
     tx: Sender<Event>,
     reaped: Arc<AtomicBool>,
     start: ToWorker,
-    /// Sent on this connection: a new job's `Start` goes out at once, then at each connection.
     sent: bool,
     answered: bool,
     seq: u64,
     queued: Vec<ToWorker>,
+    kept: Vec<ToWorker>,
+    stopping: bool,
 }
 
 /// The jobs on workers, and what their conversations asked to send.
@@ -99,34 +102,68 @@ impl Jobs {
         let job = job.clone();
         let (tx, events) = channel();
         let reaped = Arc::new(AtomicBool::new(false));
-        let queued = Vec::new();
-        let entry = Job { worker, tx, reaped: reaped.clone(), start, sent: false, answered: false, seq: 0, queued };
+        let entry = Job {
+            worker,
+            tx,
+            reaped: reaped.clone(),
+            start,
+            sent: false,
+            answered: false,
+            seq: 0,
+            queued: Vec::new(),
+            kept: Vec::new(),
+            stopping: false,
+        };
         self.jobs.insert(job.clone(), entry);
         Some(Remote { worker, job, events, out: self.out.clone(), reaped, op: AtomicU64::new(0) })
     }
 
-    /// What the conversations asked, queued on their jobs.
-    pub(crate) fn take_asked(&mut self) {
-        while let Ok((job, msg)) = self.asked.try_recv() {
-            if let Some(j) = self.jobs.get_mut(&job) {
-                j.queued.push(msg);
-            }
+    /// A note of ours in `job`'s conversation: what the worker is not told.
+    pub(crate) fn note(&self, job: &JobId, text: &str) {
+        if let Some(j) = self.jobs.get(job) {
+            drop(j.tx.send(Event::Note { text: note(text) }));
         }
     }
 
-    /// What `worker` should be sent now, its link up: a new job's `Start`; on `connected`, each
-    /// unanswered `Start` again and a `Resume` for each answered job (the worker replays what was
-    /// not acked).
+    /// What the conversations asked, queued on their jobs. A Stop before the worker had its
+    /// `Start` ends the job here: the worker never runs it.
+    pub(crate) fn take_asked(&mut self) {
+        while let Ok((job, msg)) = self.asked.try_recv() {
+            let Some(j) = self.jobs.get_mut(&job) else { continue };
+            if matches!(msg, ToWorker::Stop { .. }) {
+                if !j.sent {
+                    drop(j.tx.send(Event::Note { text: note("Stopped before its worker had it.") }));
+                    self.end(&job, None);
+                    continue;
+                }
+                j.stopping = true;
+            }
+            j.queued.push(msg);
+        }
+    }
+
+    /// What `worker` should be sent now, its link up: a new job's `Start`, then what its
+    /// conversation asked. On `connected`, each unanswered `Start` again, its `Send`s again and a
+    /// pressed Stop again; the worker replays what was not acked by itself.
     pub(crate) fn outgoing(&mut self, worker: WorkerId, connected: bool) -> Vec<ToWorker> {
         let mut out = Vec::new();
         for (job, j) in self.jobs.iter_mut().filter(|(_, j)| j.worker == worker) {
-            match (j.answered, connected || !j.sent) {
-                (true, true) if connected => out.push(ToWorker::Resume { job: job.clone() }),
-                (false, true) => out.push(j.start.clone()),
-                _ => {}
+            if !j.answered && (connected || !j.sent) {
+                out.push(j.start.clone());
             }
             j.sent = true;
-            out.append(&mut j.queued);
+            if connected {
+                out.extend(j.kept.iter().cloned());
+                if j.stopping && !j.queued.iter().any(|m| matches!(m, ToWorker::Stop { .. })) {
+                    out.push(ToWorker::Stop { job: job.clone() });
+                }
+            }
+            for msg in j.queued.drain(..) {
+                if matches!(msg, ToWorker::Send { .. }) {
+                    j.kept.push(msg.clone());
+                }
+                out.push(msg);
+            }
         }
         out
     }
@@ -154,7 +191,7 @@ impl Jobs {
             M::Accepted { .. } => j.answered = true,
             M::Rejected { reason, .. } => {
                 say(j, Event::Note { text: note(&format!("The worker refused it: {}.", refused(&reason))) });
-                return self.end(&job, None);
+                self.end(&job, None);
             }
             M::Ev { seq, event, .. } => {
                 j.answered = true;
@@ -170,9 +207,12 @@ impl Jobs {
                 let text = "It waits for an approval on the worker: answering it here comes next.";
                 say(j, Event::Note { text: note(text) });
             }
-            M::Gap { .. } | M::Snapshot { .. } => {
-                say(j, Event::Note { text: note("Some of its output was lost while away.") });
+            M::Gap { .. } => say(j, Event::Note { text: note("Some of its output was lost while away.") }),
+            // Its last reply, whole, in place of what the ring lost.
+            M::Snapshot { last_turn, .. } if !last_turn.is_empty() => {
+                say(j, Event::Text { text: Untrusted::carried(&last_turn, MAX_TEXT) });
             }
+            M::Snapshot { .. } => {}
             M::Survivors { pids, .. } => {
                 let text = format!("{} of its processes outlived it on the worker.", pids.len());
                 say(j, Event::Note { text: note(&text) });
@@ -180,7 +220,8 @@ impl Jobs {
             M::Exited { code, signal, .. } => {
                 j.answered = true;
                 let ack = ToWorker::Ack { job: job.clone(), seq: j.seq };
-                return [self.end(&job, Some((code, signal))), vec![ack]].concat();
+                self.end(&job, Some((code, signal)));
+                return vec![ack];
             }
             M::Hello(_) | M::Vitals(_) | M::Artifacts { .. } => {}
         }
@@ -201,13 +242,12 @@ impl Jobs {
     }
 
     /// The job ends: its conversation hears `Exited`.
-    fn end(&mut self, job: &JobId, exit: Option<(Option<i32>, Option<i32>)>) -> Vec<ToWorker> {
+    fn end(&mut self, job: &JobId, exit: Option<(Option<i32>, Option<i32>)>) {
         if let Some(j) = self.jobs.remove(job) {
             let (code, signal) = exit.unwrap_or((None, None));
             drop(j.tx.send(Event::Exited { code, signal, stderr: Untrusted::default() }));
             j.reaped.store(true, Ordering::Relaxed);
         }
-        Vec::new()
     }
 
     /// Whether `job` is still on its worker as far as this Mac knows.
@@ -268,7 +308,7 @@ fn event_of(event: msg::Event) -> Option<Event> {
             summary: detail(&summary),
         },
         E::Note { text: t } => Event::Note { text: detail(&t) },
-        E::DeniedBy { tool, by } => Event::DeniedBy { tool: station::tool_label(&tool), by: by_named(&by) },
+        E::DeniedBy { tool, by } => Event::DeniedBy { tool: station::tool_label(&tool), by: By::named(&by) },
         E::ModelFallback { from, to } => Event::ModelFallback { from: model(from), to: model(Some(to))? },
         // Its approval comes as `Pending`.
         E::Permission { .. } | E::PermissionClosed { .. } => return None,
@@ -294,28 +334,13 @@ fn event_of(event: msg::Event) -> Option<Event> {
     })
 }
 
-fn by_named(name: &str) -> By {
-    match name {
-        "settings" => By::Settings,
-        "mode" => By::Mode,
-        "auto_mode" => By::AutoMode,
-        "hook" => By::Hook,
-        "folder" => By::Folder,
-        "safety" => By::Safety,
-        "sandbox" => By::Sandbox,
-        "nobody" => By::Nobody,
-        _ => By::Other,
-    }
-}
-
 /// The most of a tool's label kept: a path's end, a host, a command's first words.
 const MAX_LABEL: usize = 120;
 
-/// A tool's label as a worker said it: one line, no control characters, nothing credential-shaped,
-/// at most `MAX_LABEL` characters.
+/// A tool's label as a worker said it: one line of characters that show (no control or
+/// direction-turning ones), nothing credential-shaped, at most `MAX_LABEL` characters.
 fn label(text: &str) -> String {
-    let line: String = text.chars().map(|c| if c.is_control() { ' ' } else { c }).take(MAX_LABEL).collect();
-    ottospace_core::secrets::hide(line.trim())
+    ottospace_core::secrets::hide(&ottospace_core::capture::plain(text, MAX_LABEL))
 }
 
 #[cfg(test)]
@@ -336,7 +361,7 @@ mod tests {
     }
 
     #[test]
-    fn a_start_is_sent_until_answered_then_its_job_resumes() {
+    fn a_start_is_sent_until_answered_and_a_send_and_stop_are_said_again() {
         let mut jobs = Jobs::default();
         let remote = jobs.start(WorkerId(1), start("a")).unwrap();
         assert_eq!(jobs.outgoing(WorkerId(2), true), [], "another worker's");
@@ -345,12 +370,31 @@ mod tests {
         assert_eq!(jobs.outgoing(WorkerId(1), true), [start("a")]);
         assert_eq!(jobs.outgoing(WorkerId(1), true), [start("a")], "again at the next connection");
         jobs.heard(WorkerId(1), ToMain::Accepted { job: JobId("a".into()) });
-        assert_eq!(jobs.outgoing(WorkerId(1), true), [ToWorker::Resume { job: JobId("a".into()) }]);
+        assert_eq!(jobs.outgoing(WorkerId(1), true), [], "answered: the worker replays by itself, never a Resume");
         remote.send(Input::Send { text: "more".into(), images: Vec::new() }).unwrap();
         jobs.take_asked();
         let sent = ToWorker::Send { job: JobId("a".into()), op: 0, text: "more".into() };
-        assert_eq!(jobs.outgoing(WorkerId(1), false), [sent], "queued until its link is up");
+        assert_eq!(jobs.outgoing(WorkerId(1), false), std::slice::from_ref(&sent), "queued until its link is up");
+        assert_eq!(jobs.outgoing(WorkerId(1), false), []);
+        let mut remote = remote;
+        remote.stop();
+        jobs.take_asked();
+        let stop = ToWorker::Stop { job: JobId("a".into()) };
+        assert_eq!(jobs.outgoing(WorkerId(1), false), std::slice::from_ref(&stop));
+        assert_eq!(jobs.outgoing(WorkerId(1), true), [sent, stop], "a Send and a Stop said again: either may be lost");
         assert_eq!(jobs.of(WorkerId(1)), [JobId("a".into())]);
+    }
+
+    #[test]
+    fn a_stop_before_the_worker_had_it_ends_it_here() {
+        let mut jobs = Jobs::default();
+        let mut remote = jobs.start(WorkerId(1), start("a")).unwrap();
+        remote.stop();
+        jobs.take_asked();
+        assert_eq!(jobs.outgoing(WorkerId(1), true), [], "never started there");
+        let said: Vec<Event> = remote.events().try_iter().collect();
+        assert!(matches!(&said[..], [Event::Note { .. }, Event::Exited { .. }]), "{said:?}");
+        assert!(remote.reaped());
     }
 
     #[test]
@@ -386,7 +430,10 @@ mod tests {
         };
         let Some(Event::ToolStart { id, tool, station, label: shown, detail, .. }) = event_of(tool) else { panic!() };
         assert_eq!((id.len(), tool.as_str(), station), (16, "tool", Station::Other));
-        assert!(shown.chars().count() <= MAX_LABEL && !shown.chars().any(char::is_control), "{shown}");
+        assert!(
+            shown.chars().count() <= MAX_LABEL + 1 && !shown.contains('\u{1b}') && !shown.contains('\n'),
+            "{shown}"
+        );
         assert!(detail.text().len() <= MAX_DETAIL);
         let error = event_of(msg::Event::Error { kind: "bad\u{7}kind with spaces".into(), retrying: false });
         assert!(matches!(error, Some(Event::Error { kind, .. }) if kind == "other"));

@@ -42,8 +42,8 @@ const NEWS: usize = 256;
 const COMMIT_WAIT: Duration = Duration::from_secs(30);
 /// How often the interfaces' addresses are read again.
 const ADDRESSES_EVERY: Duration = Duration::from_secs(5);
-/// How often each worker's jobs' lease is renewed: often, as a policy's offline limit may be short.
-const RENEW_EVERY: Duration = Duration::from_secs(1);
+/// How often each worker's jobs' lease is renewed: well inside the shortest offline limit (1 s).
+const RENEW_EVERY: Duration = Duration::from_millis(250);
 /// A refused key is asked for again this long after, or at the user's Pair.
 const KEY_RETRY: Duration = Duration::from_secs(10 * 60);
 

@@ -9656,7 +9656,11 @@ impl Model {
                             let text = format!("Later · {}", when.label(self.now, &self.zone));
                             effects.push(Effect::Notice { text });
                         }
-                        (None, Some(new)) => self.start_in_worktree(id, new, effects),
+                        // A worker's task makes no worktree here: it runs in the worker's folder.
+                        (None, Some(new)) if !self.on_worker(&Subject::Task(id)) => {
+                            self.start_in_worktree(id, new, effects)
+                        }
+                        (None, Some(_)) => self.start_sharing(id, open, false, effects),
                         (None, None) => self.start_sharing(id, open, shares, effects),
                     }
                 }
@@ -11655,11 +11659,8 @@ impl Model {
             // Its worktree is being made: it starts there once it is (`worktree_made`).
             Subject::Task(id) if self.making.iter().any(|making| making.task == *id) => None,
             // A worker's task starts there once (the shell sends it, plan §7); once it ran, nothing
-            // here resumes it.
-            Subject::Task(id)
-                if self.tasks.get(*id).is_some_and(|t| t.machine.is_some() && t.started_at.is_some())
-                    && self.features.on(Feature::Workers) =>
-            {
+            // here runs it again, the flag on or off.
+            Subject::Task(id) if self.tasks.get(*id).is_some_and(|t| t.machine.is_some() && t.started_at.is_some()) => {
                 None
             }
             Subject::Task(id) => {
@@ -13138,8 +13139,13 @@ impl Model {
         let id = self.file(draft.title, draft.priority.unwrap_or(3), State::Captured);
         self.tasks.set_machine(id, machine);
         // A repository only a worker has: kept by its alias, as this Mac has no path for it. Kept
-        // with no worker picked too, so the line loses nothing.
-        self.tasks.set_alias(id, draft.repo.clone().filter(|_| path.is_none()));
+        // with no worker picked too, so the line loses nothing. A worker's task keeps the alias
+        // its routing checked: a worktree's `>name` is its repository's (`machine_for`).
+        let alias = match machine {
+            Some(_) => draft.repo.as_deref().map(|name| self.repo_of(name).unwrap_or(name).to_string()),
+            None => draft.repo.clone().filter(|_| path.is_none()),
+        };
+        self.tasks.set_alias(id, alias);
         // The line as typed, for the first message's bubble; not a title made up for it.
         if !made_up {
             self.tasks.set_line(id, line);

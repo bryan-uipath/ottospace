@@ -695,12 +695,12 @@ impl Workspace {
         let Start::New(launch) = start else { return Err("a worker's session goes on only while it runs".into()) };
         let w = self.model.workers.iter().find(|w| w.id == worker).ok_or("its worker is not paired")?;
         let task = subject.task().and_then(|id| self.model.tasks.get(id)).ok_or("a worker runs tasks only")?;
-        // The worker grants a folder by its repository's name.
-        let repo = task.repo.as_deref().and_then(|path| Path::new(path).file_name()?.to_str());
-        let alias = task.alias.as_deref().or(repo).ok_or("a worker needs its repository")?.to_string();
+        // The worker grants a folder by its repository's name: the alias its routing checked.
+        let alias = task.alias.clone().ok_or("a worker needs its repository")?;
         let job = crate::talk::new_uuid().ok_or("no random bytes for a job id")?;
+        let job = ottospace_link::msg::JobId(job);
         let msg = ottospace_link::msg::ToWorker::Start {
-            job: ottospace_link::msg::JobId(job),
+            job: job.clone(),
             runner: launch.runner.spec().terminal.program.into(),
             model: launch.model.clone(),
             alias,
@@ -710,6 +710,11 @@ impl Workspace {
         };
         let name = w.name.clone();
         let remote = self.workers.jobs.start(worker, msg).ok_or("no job")?;
+        // What a worker's `Start` cannot carry is said, never dropped unseen.
+        if launch.instructions.is_some() || !launch.images.is_empty() {
+            let text = "Its agent's instructions and images stay on this Mac: the worker has the task's words alone.";
+            self.workers.jobs.note(&job, text);
+        }
         let model = launch.model.clone().unwrap_or_else(|| format!("{} on {name}", launch.runner.name()));
         let native = Native {
             driver: Box::new(remote),

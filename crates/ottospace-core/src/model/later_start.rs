@@ -138,7 +138,7 @@ impl Model {
                 later.missed = true;
                 continue;
             };
-            let fresh = later.worktree.clone();
+            let fresh = later.worktree.clone().filter(|_| task.machine.is_none());
             task.later = None;
             self.later.started.push((id, runner));
             match fresh {
