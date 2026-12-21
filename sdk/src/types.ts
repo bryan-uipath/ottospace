@@ -511,6 +511,8 @@ export interface ViewerDrawn {
     | null;
   /** A test run's: where the first marked line is drawn, while it shows. */
   marked_rect?: Rect | null;
+  /** A test run's (null otherwise): each coloured run of the lines on show, and what coloured it. */
+  styled?: ViewerSpan[] | null;
   /** A test run's, with the editor's caret (`editor`): where the caret is drawn (null while the viewer has no keyboard), and its lines. */
   caret_rect?: Rect | null;
   lines_rect?: Rect;
@@ -2538,6 +2540,14 @@ export interface StyledSpan {
   strike: boolean;
   /** `curly`: SGR 4:3; `color`: SGR 58, null for the text's. */
   underline: { curly: boolean; color: number | null } | null;
+}
+
+/** A coloured run of a viewer's line: its row (0 the file's first) and bytes in it, never its text. */
+export interface ViewerSpan {
+  row: number;
+  from: number;
+  to: number;
+  token: "keyword" | "type" | "string" | "number" | "comment" | "key" | "function" | "punctuation" | "added" | "removed" | "hunk";
 }
 
 /** `[x, y, w, h]` in points. */

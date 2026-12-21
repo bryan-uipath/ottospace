@@ -54,8 +54,10 @@ read and posted, with back-and-forth navigation.
   displaced bytes are kept until the next read, and a stamp that changed after the rename shows the
   conflict foot with them. PR 3 tests a write injected between check and rename, and a save
   through a symlink.
-- **Syntax on edit**: draw the keystroke at once; tree-sitter `Tree::edit` + budgeted reparse
-  tagged by revision, stale results dropped; lexer meanwhile.
+- **Syntax on edit** (PR 4, `recolour.rs`): the keystroke drawn at once with the last colours
+  moved through the edit (never plain, never the lexer for a grammar's file); tree-sitter
+  `Tree::edit` + a budgeted reparse off the main thread, one at a time; a result for an older
+  text is kept and the edits since moved into it.
 - **Animation is the shell's**, over a model that already moved: cursor glides on motions, snaps
   on typing; scroll eases; retargets from where it is painted; long jumps cover a page, not the
   distance. Flashes (yank, delete seam, landing line) follow the clip pattern: timed state in the core
