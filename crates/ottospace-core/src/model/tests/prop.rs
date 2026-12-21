@@ -4971,7 +4971,7 @@ fn check(m: &Model) -> Result<(), String> {
             MenuOf::Awake => m.features.on(Feature::Awake),
             // The shown conversation's agent runs natively on a runner that changes models.
             MenuOf::Model(subject) => {
-                m.talk.as_ref().is_some_and(|talk| talk.task == *subject) && !m.talk_models(subject).is_empty()
+                m.talk.as_ref().is_some_and(|talk| talk.task == *subject) && m.talk_switch(subject)
             }
             // A task's Snooze: while its header offers it.
             MenuOf::Snooze(id) => m.finish(&Subject::Task(*id)).is_some_and(|b| b.snooze),

@@ -416,7 +416,9 @@ impl Model {
         if !self.features.on(crate::features::Feature::Agents) {
             return Vec::new();
         }
-        let offered = |p: &Persona| matches!(p.kind, Kind::Worker | Kind::Saved) && !p.broken;
+        // A saved agent only as its file runs: a `claude.md` is the runner's name, not the file.
+        let offered =
+            |p: &Persona| !p.broken && (p.kind == Kind::Worker || (p.kind == Kind::Saved && self.is_saved(&p.name)));
         let agents: Vec<Persona> = self.personas().into_iter().filter(offered).collect();
         let own = self.task_agent_key(*id);
         if agents.iter().all(|p| Some(p.key()) == own) { Vec::new() } else { agents }
@@ -430,16 +432,33 @@ impl Model {
     /// The agent task `id` works under, as its row's key: a saved agent's (`@bob`), else the worker.
     pub fn task_agent_key(&self, id: crate::tasks::TaskId) -> Option<String> {
         let task = self.tasks.get(id)?;
-        let saved = task.who().filter(|name| self.is_saved(name));
-        Some(saved.map_or_else(|| WORKER.to_string(), |name| format!("@{}", name.to_lowercase())))
+        Some(self.agent_key(task.who()))
+    }
+
+    /// The row's key of the agent tag `who` starts, as `personas` files it: a saved agent's
+    /// (`@bob`), a built-in's file its row (`briefer`), else the worker.
+    fn agent_key(&self, who: Option<&str>) -> String {
+        let Some(name) = who.filter(|name| self.is_saved(name)) else { return WORKER.to_string() };
+        let name = name.to_lowercase();
+        if crate::agents::BUILTIN.contains(&name.as_str()) { name } else { format!("@{name}") }
     }
 
     /// Why task `id` may not go on with agent `key` now; none: it may.
-    pub fn agent_switch_why(&self, id: crate::tasks::TaskId, key: &str) -> Option<&'static str> {
-        if self.task_agent_key(id).as_deref() == Some(key) {
-            return Some("Its agent already");
+    pub(crate) fn agent_switch_why(&self, id: crate::tasks::TaskId, key: &str) -> Option<&'static str> {
+        // The worker is the default: a saved one when it names one (`default_agent: bob`).
+        let picked = if key == WORKER { self.agent_key(Some(self.default_agent())) } else { key.to_string() };
+        let ready = self.tasks.live(id).is_some_and(|task| task.handoff.is_some());
+        if self.task_agent_key(id) == Some(picked) {
+            Some("Its agent already")
+        } else if !ready {
+            Some(crate::handoff::NO_HANDOFF)
+        } else if self.ending.contains(&Subject::Task(id)) {
+            Some("Its agent is ending")
+        } else if self.session_away(id) {
+            Some("Its session is at work elsewhere")
+        } else {
+            None
         }
-        (!self.handoff_ready(id)).then_some(crate::handoff::NO_HANDOFF)
     }
 
     /// True if task `id`'s session is at work or held outside ottospace's drawer: a terminal of
@@ -3319,7 +3338,11 @@ pub(in crate::model) mod tests {
         let given = Given { summary: "tests pass".into(), open: vec!["docs".into()], ..Given::default() };
         m.update(Action::TaskHandoff { id, given: Box::new(given), at: 1 }.sent_by(Origin::Socket));
         assert_eq!(m.handoff_next(id), Some(RunnerId::Codex));
-        assert_eq!(m.update(Action::HandoffContinue { id, agent: None }.sent_by(Origin::Socket)), [], "a client's: refused");
+        assert_eq!(
+            m.update(Action::HandoffContinue { id, agent: None }.sent_by(Origin::Socket)),
+            [],
+            "a client's: refused"
+        );
         // Its agent runs: it ends first, one writer at a time; then the next runner starts.
         assert_eq!(m.update(Action::HandoffContinue { id, agent: None }), [Effect::StopAgent { task: two.clone() }]);
         let effects = m.update(Action::AgentExited { task: two.clone() }.sent_by(Origin::System));
@@ -3354,6 +3377,7 @@ pub(in crate::model) mod tests {
     /// dimmed until a handoff is saved; a pick goes on with that agent, on its own runner, from it.
     #[test]
     fn an_agent_picked_in_the_model_menu_goes_on_from_the_handoff() {
+        use crate::model::personas::{Kind, WORKER};
         use crate::row_menu::{Item, MenuOf};
         use crate::{agents, handoff::Given, runner::RunnerId};
         let mut m = two_live();
@@ -3390,6 +3414,16 @@ pub(in crate::model) mod tests {
         // Its own agent, or one not offered (the dispatcher): nothing.
         assert_eq!(m.agent_switch_why(id, "@bob"), Some("Its agent already"));
         assert!(m.update(Action::HandoffContinue { id, agent: Some("dispatcher".into()) }).is_empty());
+        // The worker is Bob while Bob is the default: his own, refused; its agent ending, said.
+        m.default_agent = Some("bob".into());
+        assert_eq!(m.agent_switch_why(id, WORKER), Some("Its agent already"));
+        m.default_agent = None;
+        m.ending.push(two.clone());
+        assert_eq!(m.agent_switch_why(id, WORKER), Some("Its agent is ending"));
+        // A file named for a runner (`claude.md`) starts the runner, not the file: never offered.
+        let saved = vec![agents::Saved::new("claude".into(), Some("codex"), None, "Not Claude.")];
+        m.update(Action::SetSavedAgents { saved, dir: None }.sent_by(Origin::System));
+        assert!(m.talk_agents(&two).iter().all(|p| p.kind == Kind::Worker));
     }
 
     #[test]

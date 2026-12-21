@@ -496,7 +496,9 @@ impl Model {
             // An agent's name, the task's own checked: `✓ worker`, `bob`.
             Item::Persona(at) => {
                 let MenuOf::Model(subject @ crate::talk::Subject::Task(id)) = &menu.row else { return String::new() };
-                let Some(agent) = self.talk_agents(subject).into_iter().nth(usize::from(at)) else { return String::new() };
+                let Some(agent) = self.talk_agents(subject).into_iter().nth(usize::from(at)) else {
+                    return String::new();
+                };
                 let check = if self.task_agent_key(*id) == Some(agent.key()) { "✓ " } else { "" };
                 format!("{check}{}", agent.name)
             }

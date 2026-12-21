@@ -131,8 +131,9 @@ impl Model {
                 // Personas first: the default, then the saved agents, then each runner and its models.
                 let saved = |name: &String| self.is_saved(name);
                 names.sort_by_key(|name| (!name.eq_ignore_ascii_case(default), !saved(name)));
-                // The default is the worker, unless a saved agent is the default.
-                let worker = if self.is_saved(default) { "default" } else { "worker · default" };
+                // The default is the worker (`agents` on), unless a saved agent is the default.
+                let agents = self.features.on(crate::features::Feature::Agents);
+                let worker = if agents && !self.is_saved(default) { "worker · default" } else { "default" };
                 let detail = |name: &str| match name.eq_ignore_ascii_case(default) {
                     true => worker.into(),
                     false => self.agent_kind(name),
