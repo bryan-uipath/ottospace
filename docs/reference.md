@@ -111,7 +111,7 @@ Short version: [cheat-sheet.md](cheat-sheet.md).
 | ⌘⇧P | [Command palette](#command-palette): run any command of the menu bar by name. Type to filter, ↑/↓ or ⌃N/⌃P move, ↵ runs, Esc or ⌘⇧P closes |
 | ⌘O / ⌘⇧O | [File explorer](#file-explorer) of the checkout on show, right of / below the focused pane |
 | ⌥⌘I / ⌥⌘⇧I | In the web bundle: the focused page's DevTools in a pane right of / below it (also Inspect Page and Inspect Page Below in the Pane menu and the palette); one open already is focused, and on DevTools the key goes back to its page. Chromium's own DevTools page, connected to the page through a WebSocket on 127.0.0.1 at a secret path. Its page closed, the pane stays and says so; a restart brings it back empty |
-| ⌘B / ⌘⇧B | In the web bundle: a web page right of / below the focused pane, its address to type (also Web page in ⌘E's list, New Web Page and New Web Page Below in the Pane menu and the palette); ⌘B on a web pane: its address. A web pane's header has ‹ › ↻, ↗ (the page in the default browser, the pane kept) and its address: click it to type another (`http`/`https`; a bare host gets `https://`, one with a port or a local one `http://`; a local file as `/path`, `~/path` or `file:///path`, yours to open, never a task's), ↵ goes there; anything else stays typed and a toast says why. Its profile chip picks the logins and cookies it uses: `default`, a profile made before, or New Profile… (a name of letters, digits, `-` and `_`); each profile is kept in `<home>/web/profile-<name>` |
+| ⌘B / ⌘⇧B | In the web bundle: a web page right of / below the focused pane, its address to type (also Web page in ⌘E's list, New Web Page and New Web Page Below in the Pane menu and the palette); ⌘B on a web pane: its address. A web pane's header has ‹ › ↻, ↗ (the page, or local file, in the default browser, the pane kept) and its address: click it to type another (`http`/`https`; a bare host gets `https://`, one with a port or a local one `http://`; a local file as `/path`, `~/path` or `file:///path`, yours to open, never a task's), ↵ goes there; anything else stays typed and a toast says why. Its profile chip picks the logins and cookies it uses: `default`, a profile made before, or New Profile… (a name of letters, digits, `-` and `_`); each profile is kept in `<home>/web/profile-<name>` |
 | ⌘P | [Go to](#go-to): a file of the checkout on show (↵ opens, ⌘↵ below); ⌫ for a place by name, Tab or `/` for its files; `>` for the commands |
 | ⌘, | Open Settings: `settings.json` in your editor, in a tab of its own (see [Settings](#settings)) |
 | ⌘⌘ or F18 | From any app: take the keyboard back and bring ottospace forward. With `ask` on, ⌘⌘ says anything instead; F18 still returns |
@@ -1294,15 +1294,13 @@ before. A terminal's ⌘-clicks reuse the one viewer they opened beside it, and 
 in the terminal.
 
 An agent's `open_file` (its MCP tool, or the request) of an `.html` file, in the web build, opens
-it as a page right of the focused pane instead, as a routine's report is drawn: its own file,
-`data:`, images and videos (`.webm`, `.mp4`, `.m4v`, `.mov`, streamed from the file) in its folder
-or under it, and `https:` images, fonts, stylesheets and media from public hosts, nothing else.
-Chromium's open build decodes VP9 and AV1, not H.264 or HEVC: such a video stays blank (Open in
-browser plays it). The keyboard stays where it was; opened again, it reads its file again.
+it in a web pane right of the focused pane instead, its address the file's full path
+(`file:///…`), as a click on an HTML file's path in a chat does. Chromium's open build decodes VP9
+and AV1, not H.264 or HEVC: such a video stays blank. The keyboard stays where it was; opened
+again, it reloads.
 
-A file pane's title (a viewer's, or such a page's) shows its full path on hover; your click on it
-opens **Copy path** and **Reveal in Finder**, and for a page **Open in browser** (the default
-browser, outside the sandbox: its videos and scripts run there).
+A file pane's title (a viewer's) shows its full path on hover; your click on it opens **Copy path**
+and **Reveal in Finder**.
 
 A task's agent's `open_file`, `split` and `open_repo` open in that task's workspace: beside its
 conversation while it is on show (`open_file`'s `beside` or `split`'s `pane` names another pane

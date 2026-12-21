@@ -2134,8 +2134,8 @@ pub enum Action {
         path: String,
         beside: Option<PaneId>,
     },
-    /// The HTML file at `path` (absolute) as a page of ours (`web::Page::File`), right of `beside`
-    /// (default: the focused pane); the keyboard stays where it was. A pane showing it already stays.
+    /// The HTML file at `path` (absolute) in a web pane on its `file:///` address, right of `beside`
+    /// (default: the focused pane); the keyboard stays where it was. A pane showing it already reloads.
     /// The shell's answer to a client's `open_file` of an `.html` file, in a build that draws pages.
     /// `owner`, `tab`: as `OpenFile`'s.
     OpenPage {
@@ -5261,11 +5261,12 @@ pub enum Effect {
         url: String,
     },
     /// The page of ours in pane `pane` (None: the drawer's conversation) opens again, its file read
-    /// again: after a crash, or an agent's `OpenPage` of the file it shows.
+    /// again: after a crash.
     PageReload {
         pane: Option<PaneId>,
     },
-    /// Web pane `pane`'s page steps back, forward or reloads (the user's ‹ › ↻).
+    /// Web pane `pane`'s page steps back, forward or reloads (the user's ‹ › ↻; an agent's `OpenPage`
+    /// of the file it shows, reloaded).
     WebGo {
         pane: PaneId,
         step: web::WebStep,
@@ -5596,8 +5597,8 @@ pub enum Effect {
     Reveal {
         path: String,
     },
-    /// Open the HTML file at `path` in the default browser, outside ottospace's sandbox: the user's
-    /// own act (a page's title menu).
+    /// Open the HTML file at `path` in the default browser: the user's own act (a page's title menu,
+    /// a web pane's ↗ on a local file).
     OpenFileInBrowser {
         path: String,
     },
@@ -8642,14 +8643,11 @@ impl Model {
         (self.list, self.rail_focus) = (None, None);
         // A pane already open on it is focused, not opened again: one on show first.
         // Not a closing workspace's: focusing it would cancel the user's close.
-        let shown = self.shown_panes();
-        let on = |p: &&Pane| matches!(&p.kind, Kind::Web { url: of, .. } if *of == url) && !self.in_closing(p.id);
-        let open: Vec<PaneId> = self.panes.iter().filter(on).map(|p| p.id).collect();
-        match open.iter().find(|id| shown.contains(id)).or(open.first()) {
-            Some(&id) => self.focus(id, effects),
+        match self.web_pane(|of| of == url) {
+            Some(id) => self.focus(id, effects),
             // A pane on show only: one of another tab would switch tabs.
             None => {
-                let beside = pane.filter(|pane| shown.contains(pane));
+                let beside = pane.filter(|pane| self.shown_panes().contains(pane));
                 let profile = self.web_profile_here();
                 self.open(Kind::Web { url, profile }, Axis::Right, beside, effects);
             }
@@ -8758,13 +8756,16 @@ impl Model {
             }
             Action::CookieImportFailed { id, failed } => self.cookie_import_failed(id, failed),
             Action::CookieImportClose => self.cookie_import_close(effects),
-            Action::WebPopOut { pane } => {
-                if let Some(Kind::Web { url, .. }) = self.pane(pane).map(|p| &p.kind)
-                    && let Some(url) = web::web_url(url)
-                {
-                    effects.push(Effect::OpenWeb { url });
+            // A page by its address; a local file (`file:///…`) by its path.
+            Action::WebPopOut { pane } => match self.pane(pane).map(|p| &p.kind) {
+                Some(Kind::Web { url, .. }) if let Some(url) = web::web_url(url) => {
+                    effects.push(Effect::OpenWeb { url })
                 }
-            }
+                Some(Kind::Web { url, .. }) if let Some(path) = web::file_path(url) => {
+                    effects.push(Effect::OpenFileInBrowser { path })
+                }
+                _ => {}
+            },
             Action::WebAddressEdit { pane } => self.web_address_edit(pane, effects),
             Action::WebStep { pane, step } => {
                 if matches!(self.pane(pane).map(|p| &p.kind), Some(Kind::Web { .. })) {
@@ -19149,7 +19150,7 @@ mod tests {
             .filter_map(|id| m.pane(id).map(|p| p.kind.clone()))
             .collect();
         assert!(theirs.contains(&Kind::File { path: "/w/a.md".into() }), "{theirs:?}");
-        assert!(theirs.iter().any(|kind| matches!(kind, Kind::Page { .. })), "{theirs:?}");
+        assert!(theirs.iter().any(|kind| matches!(kind, Kind::Web { .. })), "{theirs:?}");
         assert!(opened(&m, task));
         // A file with no owner opens here, beside the focused pane, as before.
         m.update(file("/w/c.md", None).sent_by(Origin::Socket));
@@ -19381,7 +19382,7 @@ mod tests {
         m.update(page(None).sent_by(Origin::Socket));
         let here = m.space().clone();
         m.update(page(Some(task)).sent_by(Origin::Socket));
-        let pages = |m: &Model| m.panes.iter().filter(|p| matches!(p.kind, Kind::Page { .. })).count();
+        let pages = |m: &Model| m.panes.iter().filter(|p| matches!(p.kind, Kind::Web { .. })).count();
         assert_eq!((m.space(), pages(&m)), (&here, 2), "its own page, in its workspace");
         assert!(opened(&m, task) && !opened(&m, joined), "its row alone");
         let at = |first| Some(crate::viewer::Lines { first, last: first });
@@ -19414,7 +19415,7 @@ mod tests {
         let pages = |m: &Model| {
             m.shown_panes()
                 .into_iter()
-                .filter(|id| matches!(m.pane(*id).map(|p| &p.kind), Some(Kind::Page { .. })))
+                .filter(|id| matches!(m.pane(*id).map(|p| &p.kind), Some(Kind::Web { .. })))
                 .count()
         };
         m.update(
@@ -19431,7 +19432,7 @@ mod tests {
         let page = |path: &str, task, tab| {
             Action::OpenPage { path: path.into(), beside: None, owner: Some(task), tab }.sent_by(Origin::Socket)
         };
-        let is_page = |m: &Model, id: &PaneId| matches!(m.pane(*id).map(|p| &p.kind), Some(Kind::Page { .. }));
+        let is_page = |m: &Model, id: &PaneId| matches!(m.pane(*id).map(|p| &p.kind), Some(Kind::Web { .. }));
         let mut m = Model::default();
         m.update(Action::SetFeatures { features: Features::all() });
         term(&mut m);
