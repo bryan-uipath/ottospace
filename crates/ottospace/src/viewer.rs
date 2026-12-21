@@ -165,6 +165,10 @@ struct Motion {
     widest: Cell<f32>,
     /// A snap sideways while painting: one more frame draws it.
     redraw: Cell<bool>,
+    /// The sideways scroll the rows were laid out with this frame, and the text area's width the
+    /// caret was last followed in (narrowed, it is followed again).
+    shown_left: Cell<f32>,
+    wide: Cell<f32>,
 }
 
 impl Motion {
@@ -871,7 +875,9 @@ impl Workspace {
         }
         let caret = self.model.viewer(id).and_then(|view| view.caret.as_ref());
         let (Some(caret), Some(buffer)) = (caret, self.model.viewer_buffer(id)) else {
+            // No caret (`editor` off): no text left scrolled sideways.
             m.aimed.set(None);
+            m.left.set(snapped(0.));
             return;
         };
         m.bottom.set(buffer.lines().saturating_sub(1) as f32 * LINE);
@@ -879,7 +885,15 @@ impl Workspace {
         if m.aimed.get() == Some(aim) {
             return;
         }
-        let snap = m.still.get() || m.dragging.get() || m.aimed.get().is_none_or(|(_, version)| version != aim.1);
+        let edited = m.aimed.get().is_some_and(|(_, version)| version != aim.1);
+        let snap = m.still.get() || m.dragging.get() || edited || m.aimed.get().is_none();
+        // An edit lands the view too, so the caret it snapped to shows.
+        if let (true, Some(_)) = (edited, m.set.get()) {
+            let y = m.top.get().to().clamp(0., f32::from(handle.max_offset().height).max(0.));
+            handle.set_offset(point(handle.offset().x, -px(y)));
+            m.top.set(snapped(y));
+            m.set.set(None);
+        }
         m.aimed.set(Some(aim));
         m.snap.set(snap);
         m.measured.set(false);
@@ -991,6 +1005,14 @@ impl Workspace {
         }
         let line = line.min(u32::MAX as usize) as u32;
         self.dispatch(Action::ViewerPoint { pane: id, line, column, pointer }, self.input, window, cx);
+        // Let go where the drag's last move was drawn: the next move glides.
+        let at = self.model.viewer(id).and_then(|v| v.caret.as_ref()).map(|c| c.head);
+        let at = at.zip(self.model.viewer_buffer(id).map(Buffer::version));
+        if let Some(view) = self.viewers.get(&id).filter(|_| pointer == Pointer::Up)
+            && view.motion.aimed.get() == at
+        {
+            view.motion.dragging.set(false);
+        }
         cx.notify();
     }
 
@@ -1150,6 +1172,7 @@ impl Workspace {
                 let plus = caret.is_some();
                 let motion = view.map(|view| view.motion.clone()).unwrap_or_default();
                 let left = motion.left.get().at(motion.now.get()).max(0.);
+                motion.shown_left.set(left);
                 let digits = rows.max(1).to_string().len();
                 // The marked lines, by place in `lines`; a test run notes where the first is drawn.
                 let marked = self.model.viewer(id).and_then(|view| view.marked);
@@ -1361,7 +1384,7 @@ impl Workspace {
                 if m.head.get() {
                     // The view at rest: as far again as its top and left edge have yet to go.
                     let top = -f32::from(handle.offset().y) - m.top_to(&handle);
-                    let left = m.left.get().at(now).max(0.) - m.left.get().to();
+                    let left = m.shown_left.get() - m.left.get().to();
                     let landed = bar(m.row.get().to(), m.x.get().to()) + point(px(left), px(top));
                     caret_at.set(Some(landed));
                     if let Some(noted) = &noted {
@@ -1761,7 +1784,8 @@ fn lit_canvas(lit: Lit, layout: gpui::TextLayout, focused: bool, at: usize, m: R
         m.widest.set(m.widest.get().max(width + f32::from(start - row.left()) + m.left.get().at(now).max(0.)));
         if let Some(head) = lit.caret {
             m.head.set(true);
-            if !m.measured.replace(true) {
+            let narrowed = m.wide.replace(f32::from(row.size.width)) != f32::from(row.size.width);
+            if !m.measured.replace(true) || narrowed {
                 let to = x(head).map_or(0., |p| f32::from(p - start));
                 let mut glide = m.x.get();
                 match m.snap.get() {

@@ -96,13 +96,7 @@ impl Glide {
 /// text's start) shows `MARGIN` from either edge: unmoved while it does; never left of the start.
 pub fn across(left: f32, width: f32, at: f32) -> f32 {
     let margin = MARGIN.min(width / 4.);
-    if at - margin < left {
-        (at - margin).max(0.)
-    } else if at + margin > left + width {
-        at + margin - width
-    } else {
-        left
-    }
+    crate::list::reveal(left, width, (at - margin, at + margin)).max(0.)
 }
 
 #[cfg(test)]
