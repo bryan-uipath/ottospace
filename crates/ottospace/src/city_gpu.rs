@@ -455,7 +455,9 @@ impl Boxes {
                 boxes.insets.push((i, instance(&inset, delays[i], Some(tint), 1., b.min[1], None)));
                 if dots {
                     // A little wider than the building, so it shows round the glass.
-                    let faint = ottospace_core::palette::dim(0x09090b, colour);
+                    // Half its colour, half the dark: faint, yet seen once its dot has gone.
+                    let half = |s: u32| ((colour >> s & 0xff) + (0x09090b >> s & 0xff)) / 2 << s;
+                    let faint = half(16) | half(8) | half(0);
                     let mut foot = Block { kind: Kind::Lit(faint), ..*b };
                     for axis in [0, 2] {
                         let margin = (b.max[axis] - b.min[axis]) * FOOTPRINT_MARGIN;

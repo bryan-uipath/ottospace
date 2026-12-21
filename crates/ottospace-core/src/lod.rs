@@ -60,9 +60,10 @@ pub struct Tree {
     changed: Vec<Option<Status>>,
     /// Each changed file's lines added and removed, by block (`with_files`): its dot's size.
     lines: Vec<u32>,
-    /// Each removed file's nearest folder still there, by block, and its lines (`with_files`): it
-    /// has no building of its own, so its dot stands at that folder's middle.
-    removed: Vec<(usize, u32, String)>,
+    /// Each removed file's nearest folder still there, by block (none: the top, the city's
+    /// middle), its lines and path (`with_files`): it has no building of its own, so its dot
+    /// stands at that folder's middle.
+    removed: Vec<(Option<usize>, u32, String)>,
 }
 
 /// Each box's level: open or not, and when it last changed (ms; none: settled long ago).
@@ -158,7 +159,7 @@ impl Tree {
     /// (`review::Status::strength`), by block (`review::block_changes`); a lit leaf's colour first.
     /// Only with `change_dots` off: on, a change is a dot (`change_dots`), never a glow.
     /// `files`' sizes, by block; and their removed ones, each at its nearest folder `atlas` still
-    /// has (none at the top).
+    /// has (at the top: the city's middle).
     pub fn with_files(mut self, atlas: &Atlas, blocks: &[Block], files: &[crate::review::File]) -> Tree {
         let size = |f: &crate::review::File| f.added + f.removed;
         let by_path: std::collections::HashMap<&str, u32> = files.iter().map(|f| (f.path.as_str(), size(f))).collect();
@@ -171,14 +172,14 @@ impl Tree {
             .filter_map(|(i, b)| Some((place(b).filter(|p| p.group)?.id.trim_end_matches('/'), i)))
             .collect();
         self.removed = (files.iter().filter(|f| f.status == Status::Removed))
-            .filter_map(|f| {
+            .map(|f| {
                 let mut path = f.path.as_str();
-                loop {
+                let folder = std::iter::from_fn(|| {
                     path = path.rsplit_once('/')?.0;
-                    if let Some(&i) = folders.get(path) {
-                        return Some((i, size(f), f.path.clone()));
-                    }
-                }
+                    Some(path)
+                })
+                .find_map(|p| folders.get(p).copied());
+                (folder, size(f), f.path.clone())
             })
             .collect();
         self
@@ -191,7 +192,7 @@ impl Tree {
 
     /// The folder a removed file's dot stands on (`Member::Removed`), by block.
     pub fn removed_block(&self, k: usize) -> Option<usize> {
-        self.removed.get(k).map(|(i, ..)| *i)
+        self.removed.get(k)?.0
     }
 
     pub fn with_changes(mut self, changes: &[Option<Status>]) -> Tree {
@@ -241,7 +242,8 @@ impl Tree {
                     let v = [p0, p1, p2, p3].map(|p| k(&p));
                     (v.iter().copied().fold(f32::MIN, f32::max) - v.iter().copied().fold(f32::MAX, f32::min)) * s
                 };
-                if span(|p| p.0, size[0]).max(span(|p| p.1, size[1])) >= DOT_HIDE_PT {
+                // Its sides' mean (a thin sliver seen edge-on is not seen).
+                if (span(|p| p.0, size[0]) * span(|p| p.1, size[1])).sqrt() >= DOT_HIDE_PT {
                     continue;
                 }
             }
@@ -251,8 +253,15 @@ impl Tree {
             }
         }
         // A removed file: at its folder's middle on the ground, however near.
+        // The city's middle on the ground: a removed file at the top has no folder.
+        let whole = || {
+            let (lo, hi) = (scene.blocks.iter()).fold(([f32::MAX; 3], [f32::MIN; 3]), |(lo, hi), b| {
+                (std::array::from_fn(|k| lo[k].min(b.min[k])), std::array::from_fn(|k| hi[k].max(b.max[k])))
+            });
+            scene.blocks.first().map(|first| Block { min: lo, max: hi, ..*first })
+        };
         for (k, &(i, lines, _)) in self.removed.iter().enumerate() {
-            let Some(b) = scene.blocks.get(i) else { continue };
+            let Some(b) = i.map_or_else(whole, |i| scene.blocks.get(i).copied()) else { continue };
             let middle = [(b.min[0] + b.max[0]) / 2., b.min[1], (b.min[2] + b.max[2]) / 2.];
             if let Some(at) = project(middle).filter(|(x, y)| (0. ..=1.).contains(x) && (0. ..=1.).contains(y)) {
                 wanted.push((Status::Removed, [at.0, at.1], lines, Member::Removed(k)));
@@ -614,7 +623,7 @@ mod tests {
     }
 
     /// A removed file has no building: its dot is red, at its nearest folder still there's middle,
-    /// at any zoom; one at the top has none.
+    /// at any zoom; one at the top at the city's middle.
     #[test]
     fn a_removed_file_is_a_dot_at_its_folder() {
         use crate::review::{File, Status};
@@ -635,8 +644,8 @@ mod tests {
         let folder = |id: &str| {
             layout.blocks.iter().position(|b| b.place.is_some_and(|p| plan.places[p].id.trim_end_matches('/') == id))
         };
-        let at: Vec<(usize, u32)> = tree.removed.iter().map(|(i, lines, _)| (*i, *lines)).collect();
-        assert_eq!(at, [(folder("a/b1").unwrap_or_default(), 9), (folder("a").unwrap_or_default(), 9)]);
+        let at: Vec<(Option<usize>, u32)> = tree.removed.iter().map(|(i, lines, _)| (*i, *lines)).collect();
+        assert_eq!(at, [(folder("a/b1"), 9), (folder("a"), 9), (None, 9)]);
         assert_eq!(tree.removed_path(1), Some("a/b9/x/old.rs"));
         let n = layout.blocks.len();
         for open in [false, true] {
@@ -644,7 +653,7 @@ mod tests {
             (scene.shown, _) =
                 tree.apply(&mut scene.blocks, &Detail { open: vec![open; n], since: vec![None; n] }, 0, 0);
             let dots = tree.change_dots(&scene, [100_000., 100_000.]);
-            assert_eq!(dots.iter().filter(|d| d.status == Status::Removed).count(), 2, "open {open}");
+            assert_eq!(dots.iter().filter(|d| d.status == Status::Removed).count(), 3, "open {open}");
         }
     }
 
