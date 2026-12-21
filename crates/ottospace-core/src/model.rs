@@ -1556,6 +1556,10 @@ pub enum Action {
     MachinesPairConfirm,
     /// The user's Cancel or Reject: the pairing ends, its code burned.
     MachinesPairCancel,
+    /// The user's click on a worker's row: its tasks shown under it, or hidden again.
+    MachineOpen {
+        worker: crate::workers::WorkerId,
+    },
     /// The paired workers as the shell keeps them, read at start. The shell's alone.
     WorkersRestore {
         workers: Vec<crate::workers::Worker>,
@@ -4219,6 +4223,7 @@ impl Action {
             | Action::MachinesPairing { .. }
             | Action::MachinesPairConfirm
             | Action::MachinesPairCancel
+            | Action::MachineOpen { .. }
             | Action::WorkersRestore { .. }
             | Action::ActStarted { .. }
             | Action::ActEnded { .. } => false,
@@ -4540,6 +4545,7 @@ impl Action {
             | Action::MachinesPairing { .. }
             | Action::MachinesPairConfirm
             | Action::MachinesPairCancel
+            | Action::MachineOpen { .. }
             | Action::WorkersRestore { .. } => Some(Feature::Workers),
             Action::ActStarted { .. } | Action::ActEnded { .. } => Some(Feature::GhostCursor),
             Action::RemoteAnswer { .. }
@@ -6511,6 +6517,9 @@ pub struct Model {
     /// The Machines pane's pairing under way, if any.
     #[serde(skip)]
     pub pairing: Option<crate::workers::Pairing>,
+    /// The workers whose rows show their tasks: the user's clicks.
+    #[serde(skip)]
+    pub machines_open: Vec<crate::workers::WorkerId>,
     /// Each pane's last act, replayed by the ghost cursor (`ghost_cursor`).
     #[serde(skip)]
     pub acts: std::collections::BTreeMap<PaneId, crate::act::Act>,
@@ -6974,6 +6983,7 @@ impl Default for Model {
             cookie_import: None,
             workers: Vec::new(),
             pairing: None,
+            machines_open: Vec::new(),
             acts: std::collections::BTreeMap::new(),
             cookie_import_asks: 0,
             cloning: None,
@@ -11361,6 +11371,7 @@ impl Model {
             | Action::MachinesPairing { .. }
             | Action::MachinesPairConfirm
             | Action::MachinesPairCancel
+            | Action::MachineOpen { .. }
             | Action::WorkersRestore { .. }) => self.worker_act(action, effects),
             action @ (Action::ActStarted { .. } | Action::ActEnded { .. }) => self.act_act(action),
             // Only the instance that runs routines (it holds their folder) pauses them.
@@ -16831,6 +16842,7 @@ mod tests {
         Action::MachinesPairing { .. },
         Action::MachinesPairConfirm,
         Action::MachinesPairCancel,
+        Action::MachineOpen { .. },
         Action::WorkersRestore { .. },
         Action::ActStarted { .. },
         Action::ActEnded { .. },
@@ -17017,6 +17029,7 @@ mod tests {
             aliases: Vec::new(),
             policy_rev: 0,
             vitals: None,
+            offline_limit: 0,
         }
     }
 
@@ -17497,6 +17510,7 @@ mod tests {
             Action::MachinesPairing { pair: crate::workers::PairStep::Allowed },
             Action::MachinesPairConfirm,
             Action::MachinesPairCancel,
+            Action::MachineOpen { worker: crate::workers::WorkerId(1) },
             Action::WorkersRestore { workers: vec![sample_worker()] },
             Action::ActStarted {
                 pane: 1,
@@ -18261,7 +18275,10 @@ mod tests {
                         Some(crate::workers::USERS_ALONE)
                     }
                     Action::WorkerLost { .. } if origin != Origin::System => Some(crate::workers::SHELLS_ALONE),
-                    Action::MachinesPair | Action::MachinesPairConfirm | Action::MachinesPairCancel
+                    Action::MachinesPair
+                    | Action::MachinesPairConfirm
+                    | Action::MachinesPairCancel
+                    | Action::MachineOpen { .. }
                         if origin != Origin::User =>
                     {
                         Some(crate::workers::PAIRS_ALONE)
@@ -28700,7 +28717,10 @@ mod tests {
                         Some(crate::workers::USERS_ALONE)
                     }
                     Action::WorkerLost { .. } if origin != Origin::System => Some(crate::workers::SHELLS_ALONE),
-                    Action::MachinesPair | Action::MachinesPairConfirm | Action::MachinesPairCancel
+                    Action::MachinesPair
+                    | Action::MachinesPairConfirm
+                    | Action::MachinesPairCancel
+                    | Action::MachineOpen { .. }
                         if origin != Origin::User =>
                     {
                         Some(crate::workers::PAIRS_ALONE)

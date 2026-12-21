@@ -31633,6 +31633,23 @@ fn the_machines_pane_pairs_a_real_worker_by_its_code_then_it_connects_and_is_rem
     // Its run dials with its pinned key and says hello: online.
     let run = Killed(worker(&["run"]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
     otto.wait_for("online", |o| (o.drawn()["machines"]["workers"][0]["state"] == "online").then_some(()));
+    // Its load comes every few seconds; a click on its row shows its tasks (none), the user's alone.
+    let row = otto.wait_for("its load", |o| {
+        let w = o.drawn()["machines"]["workers"][0].clone();
+        (w["cpu"].is_u64() && w["memory"].is_u64()).then_some(w)
+    });
+    assert_eq!((&row["lease_left"], &row["open"], &row["tasks"]), (&Value::Null, &json!(false), &json!(0)));
+    otto.click(at(otto.control("machine:0"), 0.5, 0.5), 1);
+    assert_eq!(otto.drawn()["machines"]["workers"][0]["open"], false, "a client's click opens nothing");
+    otto.user_click(at(otto.control("machine:0"), 0.5, 0.5));
+    assert_eq!(otto.drawn()["machines"]["workers"][0]["open"], true);
+    // Its run gone: reconnecting, no lease with no job; back: online again.
+    let _ = run.kill();
+    let _ = run.wait();
+    otto.wait_for("lost", |o| (o.drawn()["machines"]["workers"][0]["state"] == "reconnecting").then_some(()));
+    assert_eq!(otto.drawn()["machines"]["workers"][0]["lease_left"], Value::Null);
+    let mut run = worker(&["run"]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+    otto.wait_for("back", |o| (o.drawn()["machines"]["workers"][0]["state"] == "online").then_some(()));
     // Remove: the worker is told and forgets this Mac; the list is empty, the port closed.
     otto.user_click(at(otto.control("machine-remove:0"), 0.5, 0.5));
     otto.wait_for("removed", |o| {

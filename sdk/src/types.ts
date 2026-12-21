@@ -1404,6 +1404,15 @@ export interface MachineRow {
   /** The worker's `%` tag name. */
   name: string;
   state: "online" | "busy" | "reconnecting" | "offline";
+  /** Percent, while up and once it said. */
+  cpu: number | null;
+  memory: number | null;
+  /** Its link lost with jobs running: ms until it stops them. Null: no lease runs. */
+  lease_left: number | null;
+  /** The user opened its row: its tasks show under it. */
+  open: boolean;
+  /** Its tasks not done. */
+  tasks: number;
 }
 
 export interface SkillsBar {

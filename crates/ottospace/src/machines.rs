@@ -21,6 +21,19 @@ pub(crate) fn state_text(worker: &Worker, now: u64) -> String {
     }
 }
 
+/// Its load while up (`CPU 12% · memory 40%`), else how long its jobs go on without this Mac.
+fn vitals_line(worker: &Worker, now: u64) -> Option<String> {
+    if let Some(left) = worker.lease_left(now) {
+        return Some(match left {
+            0 => "Its jobs stopped: this Mac was gone past its offline limit.".into(),
+            ms => format!("Its jobs stop in {} unless this Mac is back.", self::left(now + ms, now)),
+        });
+    }
+    let v = worker.vitals.filter(|_| worker.link == ottospace_core::workers::Link::Up)?;
+    let battery = if v.on_battery { " · on battery" } else { "" };
+    Some(format!("CPU {}% · memory {}%{battery}", v.cpu, v.memory))
+}
+
 /// Its state in a word, for the state: `online`, `busy`, `reconnecting`, `offline`.
 pub(crate) fn state_word(worker: &Worker, now: u64) -> &'static str {
     match worker.state(now) {
@@ -144,27 +157,43 @@ impl Workspace {
     pub(crate) fn render_machines_section(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let now = now_ms();
         let workers = &self.model.workers;
-        let rows: Vec<gpui::AnyElement> = workers
-            .iter()
-            .enumerate()
-            .map(|(at, worker)| {
-                let id = worker.id;
-                let remove = ui::button(
-                    ("machine-remove", at),
-                    ui::Button::Ghost(ui::Face::Label("Remove".into())),
-                    ui::State::Rest,
-                )
-                .child(self.controls.mark(format!("machine-remove:{at}")))
+        let mut rows: Vec<gpui::AnyElement> = Vec::new();
+        for (at, worker) in workers.iter().enumerate() {
+            let id = worker.id;
+            let remove = ui::button(
+                ("machine-remove", at),
+                ui::Button::Ghost(ui::Face::Label("Remove".into())),
+                ui::State::Rest,
+            )
+            .child(self.controls.mark(format!("machine-remove:{at}")))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                drop(this.dispatch(Action::WorkerRemove { worker: id }, this.input, window, cx));
+            }));
+            // A click opens its tasks under it, or closes them.
+            let row = sidebar_row(("machine", at), false)
+                .child(self.controls.mark(format!("machine:{at}")))
+                .child(cut_text(worker.name.clone()).flex_1())
+                .child(row_meta(format!("{} · {}", os_name(worker.os), state_text(worker, now))))
+                .child(remove)
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    drop(this.dispatch(Action::WorkerRemove { worker: id }, this.input, window, cx));
+                    drop(this.dispatch(Action::MachineOpen { worker: id }, this.input, window, cx));
                 }));
-                sidebar_row(("machine", at), false)
-                    .child(cut_text(worker.name.clone()).flex_1())
-                    .child(row_meta(format!("{} · {}", os_name(worker.os), state_text(worker, now))))
-                    .child(remove)
-                    .into_any_element()
-            })
-            .collect();
+            rows.push(row.into_any_element());
+            rows.extend(vitals_line(worker, now).map(hint));
+            if self.model.machines_open.contains(&id) {
+                let tasks = self.model.worker_tasks(id);
+                if tasks.is_empty() {
+                    rows.push(hint("No tasks on it."));
+                }
+                for task in tasks {
+                    let group = task.state.group().map_or("", |g| g.title());
+                    let line = div().flex().gap_2().pl_4().pr_2().text_xs();
+                    let line = line.child(cut_text(task.title.clone()).flex_1()).child(row_meta(group));
+                    rows.push(line.into_any_element());
+                }
+            }
+        }
         let add = ui::Button::Ghost(ui::Face::Label("Pair a worker…".into()));
         let pair =
             (self.model.pairing.is_none()).then(|| self.machines_button("machines:add", add, Action::MachinesPair, cx));

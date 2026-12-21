@@ -2310,6 +2310,11 @@ function machineRow(value: unknown, at: string): MachineRow {
   return {
     name: str(o.name, `${at}.name`),
     state: oneOf(MACHINE_STATES, "a worker's state")(o.state, `${at}.state`),
+    cpu: orNull(num)(o.cpu, `${at}.cpu`),
+    memory: orNull(num)(o.memory, `${at}.memory`),
+    lease_left: orNull(num)(o.lease_left, `${at}.lease_left`),
+    open: bool(o.open, `${at}.open`),
+    tasks: num(o.tasks, `${at}.tasks`),
   };
 }
 
