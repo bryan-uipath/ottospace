@@ -1400,6 +1400,7 @@ async fn web_act(
                 .map_err(|_| "the window is gone")?;
             // A name is looked up first: one of `127.0.0.1` is this Mac's, one rebinding to `10.x` refused.
             if let Some(host) = lookup {
+                let named = host.clone();
                 let found = cx
                     .background_executor()
                     .spawn(async move {
@@ -1412,6 +1413,8 @@ async fn web_act(
                 let now = reach(this, cx)?;
                 ottospace_core::ax_web::agent_address(&url, now)?;
                 ottospace_core::ax_web::agent_resolved(&found, now)?;
+                // Its answers passed: the page's steps there go without a second lookup.
+                this.update(cx, |this, _| this.web.checked(pane, named, now)).map_err(|_| "ottospace is closing")?;
             }
             if this.read_with(cx, |this, _| this.web_goes.get(&pane) != Some(&go)).unwrap_or(true) {
                 return Err("a newer web_go on this pane came first: not sent".into());

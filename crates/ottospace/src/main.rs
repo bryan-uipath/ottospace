@@ -3107,7 +3107,7 @@ impl Workspace {
                 },
                 Effect::OpenPr { .. } => {}
                 Effect::WebLoad { pane, url } => self.web.load(*pane, url),
-                Effect::WebGo { pane, step } => self.web.go(*pane, *step),
+                Effect::WebGo { pane, step, user } => self.web.go(*pane, *step, *user),
                 Effect::PageReload { pane } => self.page_reload(*pane),
                 Effect::OpenWeb { url } => match std::env::var_os("OTTOSPACE_E2E") {
                     Some(_) => self.link_opens += 1,

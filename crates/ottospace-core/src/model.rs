@@ -5396,10 +5396,11 @@ pub enum Effect {
         pane: Option<PaneId>,
     },
     /// Web pane `pane`'s page steps back, forward or reloads (the user's ‹ › ↻; an agent's `OpenPage`
-    /// of the file it shows, reloaded).
+    /// of the file it shows, reloaded). `user`: the user's own, its steps never checked (`web::Guard`).
     WebGo {
         pane: PaneId,
         step: web::WebStep,
+        user: bool,
     },
     /// The user asked for a worktree of the repository at `repo` on `branch` (checked) at `path`,
     /// inside `root` (`worktrees_dir`): `git worktree add`, then `Action::WorktreeAdded`.
@@ -8980,7 +8981,7 @@ impl Model {
             Action::WebAddressEdit { pane } => self.web_address_edit(pane, effects),
             Action::WebStep { pane, step } => {
                 if matches!(self.pane(pane).map(|p| &p.kind), Some(Kind::Web { .. })) {
-                    effects.push(Effect::WebGo { pane, step });
+                    effects.push(Effect::WebGo { pane, step, user: true });
                 }
             }
             Action::PageReload { pane, stop } => self.page_reload(pane, stop, effects),

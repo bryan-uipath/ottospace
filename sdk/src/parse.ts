@@ -4178,6 +4178,7 @@ export function appReadReply(value: unknown): AppReadReply {
       truncated: truncated(captured.truncated, "captured.truncated"),
       tree: axNode(captured.tree, "captured.tree"),
       ...(captured.url !== undefined ? { url: str(captured.url, "captured.url") } : {}),
+      ...(captured.stopped !== undefined ? { stopped: str(captured.stopped, "captured.stopped") } : {}),
     },
   };
 }

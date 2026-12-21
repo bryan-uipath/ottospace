@@ -8832,7 +8832,7 @@ impl Run {
                     ensure!(web, "{url} is loaded in pane {pane}");
                 }
                 // Or an `OpenPage` of the file it shows, reloaded.
-                Effect::WebGo { pane, step } => {
+                Effect::WebGo { pane, step, .. } => {
                     let again = *step == crate::model::web::WebStep::Reload
                         && matches!(&action, Action::OpenPage { path, .. } if matches!(m.pane(*pane).map(|p| &p.kind),
                             Some(Kind::Web { url, .. }) if crate::model::web::file_path(url).as_ref() == Some(path)));

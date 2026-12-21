@@ -296,7 +296,7 @@ const NOT_LOOPBACK: &str = "on the local network: this page's profile has reach 
 /// Refused at any reach.
 const UNREAD: &str = "a host that cannot be read as an address";
 /// Refused at any reach.
-const NEVER: &str = "an address no task may reach: unspecified, multicast, broadcast or a cloud metadata service";
+pub const NEVER: &str = "an address no task may reach: unspecified, multicast, broadcast or a cloud metadata service";
 
 /// Where a task may send its page (`web_go`, `web_open`): a web address (`model::web::address`) as
 /// far as its profile's `reach` lets: the internet; this Mac (`localhost`, `127.x`, `::1`) from
@@ -425,7 +425,8 @@ fn ip_reach(ip: std::net::IpAddr) -> Reach {
 
 /// What one step of a navigation (a redirect, a script's, a click's) in a page a task holds may do,
 /// at its profile's reach: go, go once `host`'s answers pass (`agent_resolved`), or stop. A page's
-/// own `about:`, `data:`, `blob:` and `javascript:` steps go: they reach no host.
+/// own `about:`, `data:`, `blob:` and `javascript:` steps go: they reach no host; `file:` too (a
+/// file `open_file` shows, reloaded; Chromium keeps a web page from it).
 #[derive(Debug, PartialEq, Eq)]
 pub enum Hop {
     Go,
@@ -435,7 +436,7 @@ pub enum Hop {
 
 pub fn hop(url: &str, reach: WebReach) -> Hop {
     let scheme = url.split_once(':').map(|(scheme, _)| scheme.to_ascii_lowercase()).unwrap_or_default();
-    if matches!(scheme.as_str(), "about" | "data" | "blob" | "javascript") {
+    if matches!(scheme.as_str(), "about" | "data" | "blob" | "javascript" | "file") {
         return Hop::Go;
     }
     match agent_address(url, reach) {
@@ -445,22 +446,43 @@ pub fn hop(url: &str, reach: WebReach) -> Hop {
     }
 }
 
-/// How long after the user's own click, key or address a new navigation is still theirs.
-pub const USERS_HOP: std::time::Duration = std::time::Duration::from_secs(2);
+/// Whether two addresses are one as Chromium writes it: scheme and host in any case, an empty path
+/// `/`. e.g. `HTTPS://Example.com` is `https://example.com/`.
+pub fn same_address(a: &str, b: &str) -> bool {
+    let canon = |url: &str| {
+        let rest = url.split_once("://")?.1;
+        let tail = &rest[rest.find(['/', '?', '#']).unwrap_or(rest.len())..];
+        let slash = if tail.starts_with('/') { "" } else { "/" };
+        Some(format!("{}{slash}{tail}", origin(url)?))
+    };
+    canon(a).is_some_and(|a| Some(a) == canon(b))
+}
 
-/// Whether a step of a navigation is the user's, never checked: a redirect is its navigation's
-/// (`was`); a new one is the user's when their own click, key or address came within `USERS_HOP`
-/// and after the task's last act. e.g. a link the user clicked 0.3 s ago, the task idle: theirs.
-pub fn users_hop(
-    redirect: bool,
-    was: bool,
-    user_ago: Option<std::time::Duration>,
-    task_ago: Option<std::time::Duration>,
-) -> bool {
-    match (redirect, user_ago) {
-        (true, _) => was,
-        (false, Some(user)) => user <= USERS_HOP && task_ago.is_none_or(|task| user < task),
-        (false, None) => false,
+/// How long after the user's own click, key or address a new navigation is still theirs.
+const USERS_HOP: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// When the user last acted on a page, and the task: each `None` for never, else how long ago.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Lately {
+    /// Their address or ‹ › ↻: the browser's own controls.
+    pub ui: Option<std::time::Duration>,
+    /// Their click or key in the page.
+    pub input: Option<std::time::Duration>,
+    pub task: Option<std::time::Duration>,
+}
+
+/// Whether a step of a main frame's navigation is the user's, never checked: a redirect is its
+/// navigation's (`was`). A new one is theirs after their address or ‹ › ↻, or a click or key the
+/// page turned into a navigation (`gesture`, Chromium's word), within `USERS_HOP` and after the
+/// task's last act. e.g. a link the user clicked 0.3 s ago, the task idle: theirs; a page's timer
+/// after their click (no gesture), or a frame's step: checked.
+pub fn users_hop(redirect: bool, was: bool, gesture: bool, lately: Lately) -> bool {
+    let recent = |ago: Option<std::time::Duration>| {
+        ago.is_some_and(|ago| ago <= USERS_HOP && lately.task.is_none_or(|task| ago < task))
+    };
+    match redirect {
+        true => was,
+        false => recent(lately.ui) || (gesture && recent(lately.input)),
     }
 }
 
@@ -1011,20 +1033,32 @@ mod tests {
         assert_eq!(hop("http://router.local/", WebReach::Local), Hop::Stop(NOT_LOOPBACK));
         assert_eq!(hop("http://169.254.169.254/", WebReach::Network), Hop::Stop(NEVER));
         assert_eq!(hop("https://example.com/a", WebReach::Public), Hop::Look("example.com".into()));
-        assert!(matches!(hop("file:///etc/passwd", WebReach::Network), Hop::Stop(_)));
+        assert_eq!(hop("file:///tmp/made-up.html", WebReach::Public), Hop::Go, "a file open_file shows");
         assert_eq!(hop("about:blank", WebReach::Public), Hop::Go);
     }
 
     #[test]
+    fn an_address_is_one_as_chromium_writes_it() {
+        assert!(same_address("https://Example.com", "https://example.com/"));
+        assert!(same_address("http://127.0.0.1:8/a?b", "http://127.0.0.1:8/a?b"));
+        assert!(same_address("https://x.example?q", "https://x.example/?q"));
+        assert!(!same_address("https://example.com/a", "https://example.com/b"));
+        assert!(!same_address("about:blank", "about:blank"), "no host: never the same");
+    }
+
+    #[test]
     fn a_navigation_is_the_users_only_just_after_their_own_input() {
-        let s = std::time::Duration::from_millis;
-        assert!(users_hop(false, false, Some(s(300)), None), "their click, the task idle");
-        assert!(users_hop(false, false, Some(s(300)), Some(s(5000))), "the task acted before");
-        assert!(!users_hop(false, false, Some(s(300)), Some(s(100))), "the task acted since");
-        assert!(!users_hop(false, false, Some(s(2500)), None), "too long ago: a page's own");
-        assert!(!users_hop(false, false, None, None));
-        assert!(users_hop(true, true, None, Some(s(1))), "a redirect is its navigation's");
-        assert!(!users_hop(true, false, Some(s(1)), None));
+        let s = |ms| Some(std::time::Duration::from_millis(ms));
+        let input = |ago, task| Lately { input: ago, task, ..Lately::default() };
+        assert!(users_hop(false, false, true, input(s(300), None)), "their click, the task idle");
+        assert!(users_hop(false, false, true, input(s(300), s(5000))), "the task acted before");
+        assert!(!users_hop(false, false, true, input(s(300), s(100))), "the task acted since");
+        assert!(!users_hop(false, false, false, input(s(300), None)), "no gesture: the page's timer");
+        assert!(!users_hop(false, false, true, input(s(2500), None)), "too long ago: a page's own");
+        assert!(users_hop(false, false, false, Lately { ui: s(50), ..Lately::default() }), "their address");
+        assert!(!users_hop(false, false, true, Lately::default()));
+        assert!(users_hop(true, true, false, input(None, s(1))), "a redirect is its navigation's");
+        assert!(!users_hop(true, false, true, input(s(1), None)));
     }
 
     #[test]
